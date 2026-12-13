@@ -212,6 +212,71 @@ The v1 type catalogue is **open**. These forty-three types have producers in `ag
 | `feedback/record` | an operator rated one assistant message (§4.0.24) | `targetSeq` (seq of the assistant row), `rating` (`like`/`dislike`), optional `note`, `idempotencyKey` |
 | `progress/update` | the model reported how far a long task has got (§4.0.19) | `text` (one line, at most 512 bytes), optional `percent` (0–100) |
 
+### 4.0 Event classes
+
+The table above says what producers write. This table says what a **client** may
+do with a row. The class is not a storage rule: every class is appended to the
+same log, and the log remains the only truth.
+
+| `type` | class |
+| --- | --- |
+| `session/start` | durable |
+| `session/system` | durable |
+| `session/end` | durable |
+| `session/archived` | durable |
+| `session/renamed` | durable |
+| `turn/start` | durable |
+| `turn/end` | durable |
+| `user/message` | durable |
+| `assistant/message` | durable |
+| `tool/call` | durable |
+| `tool/result` | durable |
+| `approval/request` | durable |
+| `approval/decision` | durable |
+| `compaction/summary` | durable |
+| `error` | durable |
+| `goal/created` | durable |
+| `goal/continued` | durable |
+| `goal/ended` | durable |
+| `context/compressed` | durable |
+| `subagent/catalog` | durable |
+| `subagent/descriptor` | durable |
+| `compaction/start` | durable |
+| `compaction/end` | durable |
+| `compaction/summary-error` | durable |
+| `agent/inbox` | durable |
+| `file/write` | durable |
+| `file/revert` | durable |
+| `terminal/run` | durable |
+| `terminal/end` | durable |
+| `workbench/switch` | durable |
+| `session/approve` | durable |
+| `sandbox/mode` | durable |
+| `command/run` | durable |
+| `feedback/record` | durable |
+| `step/start` | live |
+| `step/end` | live |
+| `llm/call` | live |
+| `request/header` | live |
+| `request/context` | live |
+| `assistant/attempt` | live |
+| `agent/status` | live |
+| `progress/update` | live |
+| `hook/rewrite` | capability |
+
+**durable** — a fact a reader folds to reconstruct the session. Ignoring it
+changes what the client believes happened.
+
+**live** — process telemetry. It is useful to an observer and for diagnosis, but
+a client may ignore it without changing the transcript it presents.
+
+**capability** — a row produced by an installed capability. A host that did not
+install that capability may ignore it without claiming the session did less.
+`hook/rewrite` is the only capability row this build writes today.
+
+An unknown type has no class. A reader must treat it as data (skip and count),
+not assign it a class by guessing.
+
 An `error` written by this build carries `category` and `nextAction`; a reader of
 old logs derives the class from `code` and `retryable` (the CLI does) instead of
 refusing the row. `category` never reverses `retryable`: a retryable error can

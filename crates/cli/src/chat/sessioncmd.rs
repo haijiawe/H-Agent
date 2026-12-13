@@ -2,11 +2,12 @@
 //! turn. `fork` is a rewrite-free copy and says nothing about a provider, a model
 //! or stdin; `list`/`show`/`export` read the same logs without a provider either.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::{Error, ErrorKind, SessionId};
+use agent_evolution_core::{Error, ErrorKind, EventType, SessionId};
 use agent_evolution_session::{fork, ForkOptions, Projection, SessionView, Snapshot};
 
 use crate::{one_line, reorder_flags};
@@ -21,9 +22,17 @@ Try 'agent-evolution session <command> --help' for one command.
 Commands:
   list [--json]        list sessions in the data directory, newest first
   show <id> [--json]   print one session's projection
+  format <id> [--json] report the log's format version and event classes
+  migrate <old-dir> [flags]  one-way import of a retired v0..v4 tree as a v1 log
   export <id> [--out <path>]  copy the raw JSONL log to stdout or a file
   fork <parentId>      copy a session up to one of its seqs into a new session
   archive <sessionId>  record that the session starts no new work
+
+`format` is read-only: it opens the log and reports the version every row
+claims, the number of rows, and how many rows are durable, live or capability.
+A foreign format is reported as an error, not guessed at. `migrate` is a thin
+alias for `agent-evolution import <old-dir>`: it reads one retired v0..v4 tree
+and writes one new v1 log; it never rewrites the source in place.
 
 Flags for list:
   --json            print one JSON array instead of columns
@@ -68,6 +77,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         }
         "list" => run_list(&args[1..], stdout, stderr),
         "show" => run_show(&args[1..], stdout, stderr),
+        "format" => run_format(&args[1..], stdout, stderr),
+        "migrate" => crate::importcmd::run(&args[1..], stdout, stderr),
         "export" => run_export(&args[1..], stdout, stderr),
         "fork" => run_fork(&args[1..], stdout, stderr),
         "archive" => run_archive(&args[1..], stdout, stderr),
@@ -382,6 +393,229 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
 
 /// Copies the exact JSONL bytes. No projection and no rewrite, because export
 /// is the path an operator uses when they want the log as evidence.
+/// Reports the on-disk format without projecting or repairing it. This is the
+/// read-only half of migration: an operator can see whether a log is v1 and
+/// what kinds of rows it carries before deciding to import or archive it.
+fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    if crate::wants_help(args) {
+        let _ = stdout.write_all(USAGE.as_bytes());
+        return EXIT_OK;
+    }
+    let mut json = false;
+    let mut id: Option<String> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            other if other.starts_with('-') => {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution session format: unknown flag {other:?}\n\n{USAGE}"
+                );
+                return EXIT_USAGE;
+            }
+            other => {
+                if id.is_some() {
+                    let _ = writeln!(
+                        stderr,
+                        "agent-evolution session format: one session id at a time\n\n{USAGE}"
+                    );
+                    return EXIT_USAGE;
+                }
+                id = Some(other.to_string());
+            }
+        }
+    }
+    let Some(raw_id) = id else {
+        let _ = writeln!(
+            stderr,
+            "agent-evolution session format: needs a session id\n\n{USAGE}"
+        );
+        return EXIT_USAGE;
+    };
+    let id = match SessionId::parse(raw_id.clone()) {
+        Ok(id) => id.as_str().to_string(),
+        Err(_) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session format: {raw_id:?} is not a usable session id\n\n{USAGE}"
+            );
+            return EXIT_USAGE;
+        }
+    };
+    let data_dir = match crate::default_data_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session format: read config: {}",
+                one_line(err.message())
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    let path = data_dir.join("sessions").join(format!("{id}.jsonl"));
+    let body = match fs::read_to_string(&path) {
+        Ok(body) => body,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session format: read {}: {}",
+                path.display(),
+                one_line(&err.to_string())
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    let mut version: Option<u64> = None;
+    let mut counts: BTreeMap<String, (Option<&'static str>, u64)> = BTreeMap::new();
+    let mut rows = 0u64;
+    for (line_number, line) in body.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let value: serde_json::Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution session format: line {}: {}",
+                    line_number + 1,
+                    one_line(&err.to_string())
+                );
+                return EXIT_FAILURE;
+            }
+        };
+        let Some(v) = value.get("v").and_then(serde_json::Value::as_u64) else {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session format: line {}: no \"v\" member",
+                line_number + 1
+            );
+            return EXIT_FAILURE;
+        };
+        if let Some(expected) = version {
+            if expected != v {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution session format: line {}: version {v} after version {expected}",
+                    line_number + 1
+                );
+                return EXIT_FAILURE;
+            }
+        } else {
+            version = Some(v);
+        }
+        let typ = value
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        if typ.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session format: line {}: no \"type\" member",
+                line_number + 1
+            );
+            return EXIT_FAILURE;
+        }
+        let class = EventType::class_for(typ).map(|class| class.as_str());
+        let entry = counts.entry(typ.to_string()).or_insert((class, 0));
+        entry.1 += 1;
+        rows += 1;
+    }
+    let Some(version) = version else {
+        let _ = writeln!(
+            stderr,
+            "agent-evolution session format: {} has no records",
+            path.display()
+        );
+        return EXIT_FAILURE;
+    };
+    let class_count = |wanted: &str| -> u64 {
+        counts
+            .values()
+            .filter(|(class, _)| *class == Some(wanted))
+            .map(|(_, count)| *count)
+            .sum()
+    };
+    let unknown: u64 = counts
+        .values()
+        .filter(|(class, _)| class.is_none())
+        .map(|(_, count)| *count)
+        .sum();
+    let rows_by_class = [
+        ("durable", class_count("durable")),
+        ("live", class_count("live")),
+        ("capability", class_count("capability")),
+    ];
+
+    if json {
+        let types: Vec<serde_json::Value> = counts
+            .iter()
+            .map(|(typ, (class, count))| {
+                serde_json::json!({
+                    "type": typ,
+                    "class": class,
+                    "count": count,
+                })
+            })
+            .collect();
+        let doc = serde_json::json!({
+            "session": id,
+            "path": path,
+            "version": version,
+            "events": rows,
+            "classes": {
+                "durable": class_count("durable"),
+                "live": class_count("live"),
+                "capability": class_count("capability"),
+                "unknown": unknown,
+            },
+            "types": types,
+        });
+        return match serde_json::to_string(&doc) {
+            Ok(line) => {
+                let _ = writeln!(stdout, "{line}");
+                EXIT_OK
+            }
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution session format: report: {}",
+                    one_line(&err.to_string())
+                );
+                EXIT_FAILURE
+            }
+        };
+    }
+
+    let mut write = || -> std::io::Result<()> {
+        writeln!(stdout, "session: {id}")?;
+        writeln!(stdout, "file: {}", path.display())?;
+        writeln!(stdout, "version: {version}")?;
+        writeln!(stdout, "events: {rows}")?;
+        for (class, count) in rows_by_class {
+            writeln!(stdout, "{class}: {count}")?;
+        }
+        writeln!(stdout, "unknown: {unknown}")?;
+        for (typ, (class, count)) in &counts {
+            writeln!(stdout, "{}  {count}\t{typ}", class.unwrap_or("unknown"))?;
+        }
+        Ok(())
+    };
+    match write() {
+        Ok(()) => EXIT_OK,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session format: write: {}",
+                one_line(&err.to_string())
+            );
+            EXIT_FAILURE
+        }
+    }
+}
+
 fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if crate::wants_help(args) {
         let _ = stdout.write_all(USAGE.as_bytes());
@@ -1030,6 +1264,18 @@ mod tests {
         let mut err = Vec::new();
         assert_eq!(run(&args(&["--help"]), &mut out, &mut err), EXIT_OK);
         assert!(String::from_utf8_lossy(&out).contains("agent-evolution session <command>"));
+        assert!(err.is_empty());
+    }
+
+    #[test]
+    fn migrate_is_the_import_verb() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        assert_eq!(
+            run(&args(&["migrate", "--help"]), &mut out, &mut err),
+            EXIT_OK
+        );
+        assert!(String::from_utf8_lossy(&out).contains("agent-evolution import"));
         assert!(err.is_empty());
     }
 

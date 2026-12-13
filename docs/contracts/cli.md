@@ -84,6 +84,8 @@ a bug, not contract. `agent-evolution` does not use exit code `1` for "unknown c
 | `agent-evolution daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
 | `agent-evolution session list [--json]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
 | `agent-evolution session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
+| `agent-evolution session format <id> [--json]` | — | the log's version, event count and per-class counts, or one JSON object, on stdout; read-only | `0`, `1` or `2` |
+| `agent-evolution session migrate <old-dir> [flags]` | — | alias for `import`: one new session id and path, or one JSON object | `0`, `1` or `2` |
 | `agent-evolution session export <id> [--out <path>]` | — | raw JSONL on stdout, or the `--out` file (stdout stays empty) | `0`, `1` or `2` |
 | `agent-evolution session fork <parentId> [flags]` | — | the new session id (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
 | `agent-evolution session archive <sessionId> [flags]` | — | one sentence (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |

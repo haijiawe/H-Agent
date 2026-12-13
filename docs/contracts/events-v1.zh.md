@@ -197,6 +197,66 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十三种
 | `feedback/record` | 操作者给一条 assistant 消息点了赞或踩（§4.0.24） | `targetSeq`（assistant 行的 seq）、`rating`（`like`/`dislike`）、可选 `note`、`idempotencyKey` |
 | `progress/update` | 模型报告了一件长任务干到哪了（§4.0.19） | `text`（一行，至多 512 字节）、可选 `percent`（0–100） |
 
+### 4.0 事件类别
+
+上面的表说生产者写什么；这张表说**客户端**可以拿一行做什么。类别不是存储策略：
+三种类别都追加进同一份日志，日志仍然是唯一的真相。
+
+| `type` | class |
+| --- | --- |
+| `session/start` | durable |
+| `session/system` | durable |
+| `session/end` | durable |
+| `session/archived` | durable |
+| `session/renamed` | durable |
+| `turn/start` | durable |
+| `turn/end` | durable |
+| `user/message` | durable |
+| `assistant/message` | durable |
+| `tool/call` | durable |
+| `tool/result` | durable |
+| `approval/request` | durable |
+| `approval/decision` | durable |
+| `compaction/summary` | durable |
+| `error` | durable |
+| `goal/created` | durable |
+| `goal/continued` | durable |
+| `goal/ended` | durable |
+| `context/compressed` | durable |
+| `subagent/catalog` | durable |
+| `subagent/descriptor` | durable |
+| `compaction/start` | durable |
+| `compaction/end` | durable |
+| `compaction/summary-error` | durable |
+| `agent/inbox` | durable |
+| `file/write` | durable |
+| `file/revert` | durable |
+| `terminal/run` | durable |
+| `terminal/end` | durable |
+| `workbench/switch` | durable |
+| `session/approve` | durable |
+| `sandbox/mode` | durable |
+| `command/run` | durable |
+| `feedback/record` | durable |
+| `step/start` | live |
+| `step/end` | live |
+| `llm/call` | live |
+| `request/header` | live |
+| `request/context` | live |
+| `assistant/attempt` | live |
+| `agent/status` | live |
+| `progress/update` | live |
+| `hook/rewrite` | capability |
+
+**durable**——读者必须折叠才能重建会话的事实。忽略它会改变客户端认为发生过什么。
+
+**live**——进程遥测。它对观察者和诊断有用，但客户端忽略它不会改变呈现的对话。
+
+**capability**——由已安装能力产生的一行。没有安装该能力的宿主可以忽略它，同时不必
+声称这个会话做得更少。本构建今天唯一写出的 capability 行是 `hook/rewrite`。
+
+未知类型没有类别。读者必须把它当数据（跳过并计数），不能靠猜给它安一个类别。
+
 本构建写入的 `error` 带 `category` 与 `nextAction`；读旧日志的读者从 `code` 与
 `retryable` 推出分类（CLI 就是这么做的），而不是拒绝这一行。`category` 永不反转
 `retryable`：可重试的错误仍可能需要更窄的动作，而终局错误不得原样重试。

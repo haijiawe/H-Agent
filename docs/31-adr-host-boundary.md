@@ -60,7 +60,27 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 - **不把 `into_parts()` 当普通拆分。** 拆开后 runtime 先 drop 会让 agent 持有失效工具句柄；
   这是调用方重新承担的契约，不是 `Host` 的推荐用法。
 
-## 4. 验证
+## 4. 协议壳：为什么没有 ACP
+
+2026-12-13 的决定：不把 ACP、SDK 或第二种 stdin/stdout Agent 协议塞进内核。当前对外的
+协议入口只有两类，另有第三类由调用方自己组：
+
+| 入口 | 它是什么 | 谁拥有 |
+| --- | --- | --- |
+| `Host` | 库级门面：一轮、一个 runtime、一个 agent | 库宿主 |
+| `agent-evolution daemon` + HTTP/WS | 跨进程常驻宿主 | CLI/server |
+| Tauri、脚本、第三方的 ACP 壳 | 调用 `Host` 或现有 HTTP API 的适配器 | 树外代码 |
+
+理由：ACP 在 [09-platform-tier.md](09-platform-tier.md) §6 与
+[13-handover.md](13-handover.md) 的「非目标」里已经明确排除；把它加进内核会同时带来
+第二套会话身份、第二套取消语义和第二个 provider 配置面。内核已经提供了 `Host` 和
+`/api/*` 两个稳定接缝，一个 ACP 适配器应当是一个独立 crate/进程，解析协议、翻译成
+`Host` 调用，而不是让 `crates/agent` 认识 ACP。
+
+这条边界不是“永远不做协议”：要做时，先有真实调用方与一条一致性用例，再在新 crate
+里实现；`crates/core`、`crates/session`、`crates/agent` 不出现 ACP 类型。
+
+## 5. 验证
 
 - `crates/runtime/src/host.rs` 的 `host_owns_the_runtime_for_the_whole_turn` 证明一轮内
   runtime 与 agent 同生共死。

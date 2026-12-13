@@ -82,6 +82,7 @@ use agent_evolution_exec::{Runner, Sandbox};
 use crate::asker::Asker;
 use crate::remote::RemoteShell;
 use crate::truncate::Limits;
+use crate::world::{ExecutionSurface, ExecutionWorld};
 use crate::Tool;
 
 pub use ask::{AskUserTool, ASK_CODE_UNANSWERED};
@@ -223,11 +224,34 @@ impl Options {
             ..Self::default()
         }
     }
+
+    /// Which surfaces this option set will actually reach.
+    ///
+    /// This is the one answer [`all`] branches on. A remote field that is `None`
+    /// cannot make the world remote, and a world that says `local` never builds
+    /// a remote tool.
+    pub fn world(&self) -> ExecutionWorld {
+        ExecutionWorld::from_surfaces(
+            if self.remote_fs.is_some() {
+                ExecutionSurface::Remote
+            } else {
+                ExecutionSurface::Local
+            },
+            if self.remote.is_some() {
+                ExecutionSurface::Remote
+            } else {
+                ExecutionSurface::Local
+            },
+        )
+    }
 }
 
 /// Construct the builtin set for these options.
 pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     let limits = options.limits;
+    let world = options.world();
+    let files_remote = world.files().is_remote();
+    let processes_remote = world.processes().is_remote();
     // The shell tool starts child processes, so it is the tool a sandbox mode is
     // about. Handing it the enforcer here is what makes `--sandbox` describe the
     // kernel rather than the policy layer: without it the mode only decided which
@@ -250,10 +274,16 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     if let Some(sandbox) = &options.sandbox {
         shell = shell.with_sandbox(Arc::clone(sandbox));
     }
-    if let Some(remote) = &options.remote {
-        shell = shell.with_remote(remote.clone());
+    if processes_remote {
+        if let Some(remote) = &options.remote {
+            shell = shell.with_remote(remote.clone());
+        }
     }
-    let mut tools: Vec<Arc<dyn Tool>> = if let Some(remote) = &options.remote_fs {
+    let mut tools: Vec<Arc<dyn Tool>> = if files_remote {
+        let remote = options
+            .remote_fs
+            .as_ref()
+            .expect("a remote file world was built from a remote_fs option");
         let fs = RemoteFs::new(remote.clone());
         let verify = VerifyTool::new(limits)
             .with_remote(fs.shell())
@@ -355,7 +385,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // sandbox they are not registered: `job` is not another way to run a command
     // unconfined. Remote file mode omits it too, rather than pretending a local
     // process table governs a remote workspace.
-    if options.remote_fs.is_none() {
+    if !files_remote {
         if let Some(sandbox) = &options.sandbox {
             let mut job = JobTool::new(limits, Some(Arc::clone(sandbox)));
             if let Some(session) = &receipt_session {
@@ -380,7 +410,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // tool falls back to `<workspace>/.agent-evolution/presented.jsonl` and says so.
     // Remote mode omits it because its paths are local and the file tools
     // deliberately never write a local path.
-    if options.remote_fs.is_none() {
+    if !files_remote {
         tools.push(Arc::new(
             PresentTool::new(limits, options.data_dir.clone())
                 .with_receipts_option(receipt_session.as_deref(), &options.data_dir),
@@ -391,7 +421,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // a Node 22 runtime on this machine, and the prompt is its confinement
     // because it does not run inside the shell sandbox. It writes a local PNG,
     // so remote mode leaves it out.
-    if options.browser && options.remote_fs.is_none() {
+    if options.browser && !files_remote {
         tools.push(Arc::new(BrowserCheck::new()));
         tools.push(Arc::new(BrowserSessionTool::new(limits)));
     }
@@ -420,7 +450,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
         tools.push(Arc::new(ComputerTool::new(limits)));
     }
 
-    if options.remote_fs.is_none() {
+    if !files_remote {
         let mut worktree = WorktreeTool::new(limits);
         if let Some(runner) = &options.runner {
             worktree = worktree.with_runner(Arc::clone(runner));
@@ -458,5 +488,43 @@ impl Sorted for Vec<String> {
     fn tap_sorted(mut self) -> Self {
         self.sort();
         self
+    }
+}
+
+#[cfg(test)]
+mod world_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_option_set_is_local() {
+        let options = Options::new(Limits::default());
+        let world = options.world();
+        assert!(world.is_local());
+        assert!(!world.files().is_remote());
+        assert!(!world.processes().is_remote());
+    }
+
+    #[test]
+    fn the_remote_fields_are_the_only_way_to_leave_local() {
+        let remote = RemoteShell::new("example.test", "/srv/workspace").expect("valid remote");
+        let mut options = Options::new(Limits::default());
+        options.remote_fs = Some(remote.clone());
+        assert!(options.world().files().is_remote());
+        assert!(!options.world().processes().is_remote());
+
+        options.remote_fs = None;
+        options.remote = Some(remote);
+        assert!(!options.world().files().is_remote());
+        assert!(options.world().processes().is_remote());
+    }
+
+    #[test]
+    fn a_remote_file_surface_does_not_build_a_local_job_tool() {
+        let remote = RemoteShell::new("example.test", "/srv/workspace").expect("valid remote");
+        let mut options = Options::new(Limits::default());
+        options.remote_fs = Some(remote);
+        let names = names(&options);
+        assert!(!names.iter().any(|name| name == "job"));
+        assert!(names.iter().any(|name| name == "fs_read"));
     }
 }

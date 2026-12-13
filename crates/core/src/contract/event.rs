@@ -19,6 +19,43 @@ use serde_json::Value;
 /// The one format this build writes and the newest it reads.
 pub const FORMAT_VERSION: u8 = 1;
 
+/// How a client should treat one event type.
+///
+/// The log is still the only truth; the class says what a client may do with a
+/// row without changing its own state. A class is not a storage policy: all
+/// three kinds are appended to the same file.
+///
+/// * [`Durable`](EventClass::Durable) — a fact a reader folds to reconstruct
+///   the session. Dropping it changes what the client believes happened.
+/// * [`Live`](EventClass::Live) — process telemetry. A reader may ignore it
+///   without changing the transcript; it exists for observers and diagnostics.
+/// * [`Capability`](EventClass::Capability) — a row produced by an installed
+///   capability (a hook today). A host that did not install that capability can
+///   ignore it without claiming the session did less.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventClass {
+    Durable,
+    Live,
+    Capability,
+}
+
+impl EventClass {
+    pub const ALL: &'static [EventClass] = &[
+        EventClass::Durable,
+        EventClass::Live,
+        EventClass::Capability,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventClass::Durable => "durable",
+            EventClass::Live => "live",
+            EventClass::Capability => "capability",
+        }
+    }
+}
+
 /// An event type as a string constant.
 ///
 /// A newtype rather than a bare `&str` so that the set of types a writer may
@@ -332,6 +369,59 @@ impl EventType {
     pub fn known(self) -> bool {
         EventType::ALL.iter().any(|t| t.0 == self.0)
     }
+
+    /// The class this type belongs to. An unknown type is data, so it has no
+    /// class; a reader must not guess one into existence.
+    pub fn class(self) -> Option<EventClass> {
+        Self::class_for(self.0)
+    }
+
+    /// The same mapping for a type name that is only borrowed from a log line.
+    /// A reader uses this on `serde_json::Value::as_str` without having to
+    /// pretend the name is `'static`.
+    pub fn class_for(typ: &str) -> Option<EventClass> {
+        let class = match typ {
+            "session/start"
+            | "session/system"
+            | "session/end"
+            | "session/archived"
+            | "session/renamed"
+            | "turn/start"
+            | "turn/end"
+            | "user/message"
+            | "assistant/message"
+            | "tool/call"
+            | "tool/result"
+            | "approval/request"
+            | "approval/decision"
+            | "compaction/summary"
+            | "error"
+            | "goal/created"
+            | "goal/continued"
+            | "goal/ended"
+            | "context/compressed"
+            | "subagent/catalog"
+            | "subagent/descriptor"
+            | "compaction/start"
+            | "compaction/end"
+            | "compaction/summary-error"
+            | "agent/inbox"
+            | "file/write"
+            | "file/revert"
+            | "terminal/run"
+            | "terminal/end"
+            | "workbench/switch"
+            | "session/approve"
+            | "sandbox/mode"
+            | "command/run"
+            | "feedback/record" => EventClass::Durable,
+            "step/start" | "step/end" | "llm/call" | "request/header" | "request/context"
+            | "assistant/attempt" | "agent/status" | "progress/update" => EventClass::Live,
+            "hook/rewrite" => EventClass::Capability,
+            _ => return None,
+        };
+        Some(class)
+    }
 }
 
 impl std::fmt::Display for EventType {
@@ -396,6 +486,13 @@ impl Event {
     /// Is this a type this build understands?
     pub fn known(&self) -> bool {
         EventType::ALL.iter().any(|t| t.0 == self.typ)
+    }
+
+    /// The class of this row, or `None` when its type is not one this build
+    /// knows. A reader uses this on a borrowed `&str`; no `'static` claim is
+    /// required.
+    pub fn class(&self) -> Option<EventClass> {
+        EventType::class_for(&self.typ)
     }
 
     /// Parse one line of a log.

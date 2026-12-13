@@ -30,6 +30,8 @@ pub mod registry;
 pub mod remote;
 #[path = "execution/truncate.rs"]
 pub mod truncate;
+#[path = "execution/world.rs"]
+pub mod world;
 
 pub use approval::{
     call_target, AllowAll, ApprovalRequest, Approver, Decision, DecisionRecorder, Policy,
@@ -72,6 +74,7 @@ pub use remote::{RemoteSandbox, RemoteShell, ERR_REMOTE_ESCALATION, ERR_REMOTE_I
 pub use truncate::{
     effective_limits, truncate, DefaultLimits, Limits, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES,
 };
+pub use world::{ExecutionSurface, ExecutionWorld};
 
 /// A deliberately local shape mirroring the agent crate's `ToolRunner`. The
 /// agent is written concurrently and this crate must not depend on it; a small

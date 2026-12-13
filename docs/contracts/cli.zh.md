@@ -77,6 +77,8 @@ agent-evolution <command> [flags]
 | `agent-evolution daemon <command>` | — | `start`、`stop`、`status`；stdout 上一行人话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
 | `agent-evolution session list [--json]` | — | stdout 上的列（`id`、`updated`、`status`、`title`）或一个 JSON 数组 | `0`、`1` 或 `2` |
 | `agent-evolution session show <id> [--json]` | — | stdout 上的投影摘要，或一个带 `snapshot` 的 JSON 对象 | `0`、`1` 或 `2` |
+| `agent-evolution session format <id> [--json]` | — | stdout 上的日志版本、事件数与各类别计数，或一个 JSON 对象；只读 | `0`、`1` 或 `2` |
+| `agent-evolution session migrate <old-dir> [flags]` | — | `import` 的别名：一个新的会话 id 与路径，或一个 JSON 对象 | `0`、`1` 或 `2` |
 | `agent-evolution session export <id> [--out <path>]` | — | stdout 上的原始 JSONL，或写到 `--out` 文件（此时 stdout 为空） | `0`、`1` 或 `2` |
 | `agent-evolution session fork <parentId> [flags]` | — | stdout 上新会话 id（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
 | `agent-evolution session archive <sessionId> [flags]` | — | stdout 上一句话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |

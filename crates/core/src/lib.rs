@@ -29,7 +29,7 @@ pub use contract::{event, ids};
 pub use encoding::{codec, json};
 pub use primitives::{digest, error, text};
 
-pub use contract::event::{Event, EventType};
+pub use contract::event::{Event, EventClass, EventType};
 pub use contract::ids::{new_id, SessionId};
 pub use encoding::json::canonical;
 pub use primitives::digest::{fingerprint, sha256_bytes, sha256_hex, Sha256};

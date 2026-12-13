@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use agent_evolution_core::EventType;
+use agent_evolution_core::{EventClass, EventType};
 
 /// The repository root, found from this crate's manifest directory.
 fn root() -> PathBuf {
@@ -102,6 +102,66 @@ fn spelled(n: usize) -> String {
         };
     }
     n.to_string()
+}
+
+/// The pairs in the class table of `events-v1.md` §4.0.
+fn class_catalogue(document: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut in_table = false;
+    for line in document.lines() {
+        if line.starts_with("| `type` | class |") {
+            in_table = true;
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        if !line.starts_with('|') {
+            break;
+        }
+        let mut cells = line.split('|').map(str::trim);
+        let _ = cells.next();
+        let Some(typ) = cells.next().and_then(|cell| cell.strip_prefix('`')) else {
+            continue;
+        };
+        let Some(typ) = typ.strip_suffix('`') else {
+            continue;
+        };
+        let Some(class) = cells.next() else {
+            continue;
+        };
+        if typ.is_empty() || class.is_empty() {
+            continue;
+        }
+        found.push((typ.to_string(), class.to_string()));
+    }
+    found
+}
+
+#[test]
+fn the_event_class_table_matches_the_code() {
+    let document = read("docs/contracts/events-v1.md");
+    let documented = class_catalogue(&document);
+    let implemented: Vec<(String, String)> = EventType::ALL
+        .iter()
+        .filter_map(|typ| {
+            typ.class()
+                .map(|class| (typ.as_str().to_string(), class.as_str().to_string()))
+        })
+        .collect();
+
+    assert_eq!(documented.len(), implemented.len());
+    for pair in &implemented {
+        assert!(
+            documented.contains(pair),
+            "the class table is missing or disagreeing on {pair:?}"
+        );
+    }
+    assert!(EventType("future/thing").class().is_none());
+    assert!(EventType::class_for("future/thing").is_none());
+    for class in EventClass::ALL {
+        assert!(documented.iter().any(|(_, found)| found == class.as_str()));
+    }
 }
 
 #[test]

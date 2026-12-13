@@ -28,7 +28,11 @@ function countCrates() {
 
 function countEventTypes() {
   const source = read('crates/core/src/contract/event.rs');
-  const block = source.match(/pub const ALL:[^=]*=\s*&\[([\s\S]*?)\];/);
+  // Match the event catalogue specifically. `pub const ALL` is also a name
+  // EventClass uses, and a loose regex silently counts zero types from it.
+  const block = source.match(
+    /pub const ALL:\s*&'static \[EventType\]\s*=\s*&\[([\s\S]*?)\];/,
+  );
   if (!block) throw new Error('EventType::ALL not found');
   return (block[1].match(/EventType::/g) ?? []).length;
 }
