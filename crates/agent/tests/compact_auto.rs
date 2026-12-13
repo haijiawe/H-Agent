@@ -65,6 +65,7 @@ fn run_turn_tokens(
     opt.context = ContextBudget {
         window_tokens: 100_000,
         compact_at_tokens,
+        reserve_output_tokens: 0,
         image_tokens: 2048,
     };
     let agent = Agent::new(opt).expect("new agent");

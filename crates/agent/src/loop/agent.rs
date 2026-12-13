@@ -109,10 +109,14 @@ pub struct PruneOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextBudget {
     /// The model's context window, when the operator stated it. Zero means
-    /// unknown; the value is diagnostic and is not used to guess a budget.
+    /// unknown. A stated window is a hard ceiling: a request whose estimated
+    /// input plus its output reserve exceeds it is refused before it is sent.
     pub window_tokens: usize,
     /// Estimated input tokens that trigger compaction. Zero disables token mode.
     pub compact_at_tokens: usize,
+    /// Output room held back when the request carries no `maxTokens`. Zero
+    /// leaves nothing held back.
+    pub reserve_output_tokens: usize,
     /// Tokens charged per image part. Zero is treated as one by the estimator.
     pub image_tokens: usize,
 }
@@ -122,6 +126,7 @@ impl Default for ContextBudget {
         Self {
             window_tokens: 0,
             compact_at_tokens: 0,
+            reserve_output_tokens: 0,
             image_tokens: crate::budget::DEFAULT_IMAGE_TOKENS,
         }
     }
@@ -1651,6 +1656,37 @@ impl Agent {
         fill.filter(|percent| *percent >= crate::budget::WARN_AT_PERCENT)
     }
 
+    /// Refuse a request that cannot fit the operator-stated window even under
+    /// the conservative estimator. Zero means "no window stated", never a
+    /// zero-token window; a request with no stated window is not checked here.
+    fn context_window_error(&self, req: &Request, estimated_tokens: usize) -> Option<Error> {
+        let window = self.opt.context.window_tokens;
+        if window == 0 {
+            return None;
+        }
+        let reserve = req
+            .max_tokens
+            .filter(|n| *n > 0)
+            .map(|n| n as usize)
+            .unwrap_or(self.opt.context.reserve_output_tokens);
+        if estimated_tokens.saturating_add(reserve) <= window {
+            return None;
+        }
+        let reserve_note = if reserve > 0 {
+            format!(" plus up to {reserve} output tokens")
+        } else {
+            String::new()
+        };
+        Some(refusal_error(
+            format!(
+                "agent: this request is about {estimated_tokens} input tokens{reserve_note}; \
+                 the stated context window is {window}. Compact the session or raise \
+                 context.contextWindowTokens. The request was not sent."
+            ),
+            "context_overflow",
+        ))
+    }
+
     fn step(
         &self,
         turn: u32,
@@ -1793,6 +1829,27 @@ impl Agent {
                 admission: None,
             };
         }
+
+        // A stated window is a hard ceiling, not a suggestion. Check the built
+        // request after both hooks have had their say, because that is the only
+        // byte sequence the provider will see. The estimator is deliberately an
+        // upper bound (three ASCII bytes per token, one token per non-ASCII
+        // character), so a request it rejects may still fit a dense-English tokenizer; this is
+        // the safe side of that uncertainty, because sending a request the loop
+        // cannot bound under the window spends a round trip on a provider 400.
+        let estimated_tokens =
+            crate::budget::request_tokens(&req.messages, &req.tools, self.opt.context.image_tokens);
+        if let Some(e) = self.context_window_error(&req, estimated_tokens) {
+            self.record_error(e.message(), "context_overflow", false);
+            let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+            return StepOut {
+                text: String::new(),
+                stop: STOP_ERROR,
+                calls: Vec::new(),
+                error: Some(e),
+                admission: None,
+            };
+        }
         let names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
         // One row per request built, before it goes out. The reason names why a
         // fresh request exists at all: adopting an HTTP-recorded turn, the tool
@@ -1845,6 +1902,8 @@ impl Agent {
                 req.reasoning_effort.as_deref(),
                 req.max_tokens,
                 self.opt.context.window_tokens,
+                estimated_tokens,
+                self.opt.context.compact_at_tokens,
                 &req.stop,
                 system_bytes,
                 &system_fingerprint,

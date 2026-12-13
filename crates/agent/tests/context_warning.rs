@@ -153,6 +153,7 @@ fn the_token_budget_is_what_the_notice_is_measured_against() {
         // ~4 KB of ASCII is ~1.35k estimated tokens; 1.55k is ~87% full — past the
         // warning line, with room below it so no compaction fires.
         compact_at_tokens: 1_550,
+        reserve_output_tokens: 0,
         image_tokens: 2_048,
     };
     let agent = Agent::new(opt).expect("new agent");

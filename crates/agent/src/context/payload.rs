@@ -231,6 +231,8 @@ pub fn request_context(
     reasoning_effort: Option<&str>,
     max_tokens: Option<i64>,
     context_window: usize,
+    estimated_tokens: usize,
+    compact_at_tokens: usize,
     stop: &[String],
     system_bytes: usize,
     system_fingerprint: &str,
@@ -264,6 +266,14 @@ pub fn request_context(
     // tell the difference between "small window" and "unrecorded".
     if context_window > 0 {
         m.insert("contextWindow".into(), json!(context_window));
+    }
+    // Token-based compaction has two numbers a reader cannot derive from the
+    // message count: how large the request is under the loop's own estimator,
+    // and where the loop will compact. Both are absent when no token budget was
+    // stated, so logs written before this member existed keep their shape.
+    if compact_at_tokens > 0 {
+        m.insert("estimatedTokens".into(), json!(estimated_tokens));
+        m.insert("compactAtTokens".into(), json!(compact_at_tokens));
     }
     if !stop.is_empty() {
         m.insert("stop".into(), json!(stop));
@@ -406,6 +416,10 @@ pub fn error_class(code: &str, retryable: bool) -> (&'static str, &'static str) 
             "terminal",
             "split the task or raise --max-steps; retrying unchanged will hit the same wall",
         ),
+        "context_overflow" => (
+            "configuration",
+            "compact the session, prune old tool results, or raise context.contextWindowTokens; the request was not sent",
+        ),
         _ => (
             "terminal",
             "stop retrying; read the message and change the request or the environment",
@@ -521,6 +535,7 @@ mod tests {
     fn a_retryable_error_is_not_reported_as_terminal() {
         assert_eq!(error_class("", true).0, "retryable");
         assert_eq!(error_class("invalid_request", false).0, "configuration");
+        assert_eq!(error_class("context_overflow", false).0, "configuration");
         assert_eq!(error_class("something_new", false).0, "terminal");
     }
 }

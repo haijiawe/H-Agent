@@ -23,6 +23,7 @@ pub fn budget(cfg: &Config) -> ContextBudget {
     ContextBudget {
         window_tokens: window,
         compact_at_tokens: compact,
+        reserve_output_tokens: cfg.context.reserve_output_tokens as usize,
         image_tokens: cfg.context.image_tokens as usize,
     }
 }
@@ -72,6 +73,7 @@ mod tests {
         let budget = budget(&cfg);
         assert_eq!(budget.window_tokens, 100_000);
         assert_eq!(budget.compact_at_tokens, 76_800);
+        assert_eq!(budget.reserve_output_tokens, 4_000);
     }
 
     #[test]
