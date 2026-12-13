@@ -965,6 +965,44 @@ impl OAuthConfig {
             out.preset = line.id.to_string();
         }
         match out.preset_name().as_str() {
+            "anthropic"
+            | "claude"
+            | "openai-codex"
+            | "codex"
+            | "kimi"
+            | "kimi-coding"
+            | "minimax-code"
+            | "minimax"
+            | "minimax-coding"
+            | "minimax-code-global"
+            | "minimax-global"
+            | "minimax-code-intl"
+            | "xai"
+            | "grok"
+            | "openrouter"
+            | "github-copilot"
+            | "copilot"
+            | "workbuddy"
+            | "workbuddy-cn"
+            | "glm-coding-plan"
+            | "glm"
+            | "zcode"
+            | "glm-coding-plan-intl"
+            | "glm-intl"
+            | "zai" => {
+                Self::apply_oauth_presets(&mut out);
+                Self::apply_device_presets(&mut out);
+                Self::apply_region_presets(&mut out);
+            }
+            "relayone" => out.preset = "relayone".to_string(),
+            "opencode-zen" | "opencode" => out.preset = "opencode-zen".to_string(),
+            _ => {}
+        }
+        out
+    }
+
+    fn apply_oauth_presets(out: &mut Self) {
+        match out.preset_name().as_str() {
             "anthropic" | "claude" => {
                 if out.preset.trim().is_empty() {
                     out.preset = "anthropic".to_string();
@@ -1007,6 +1045,12 @@ impl OAuthConfig {
                     "https://auth.openai.com/codex/device",
                 );
             }
+            _ => {}
+        }
+    }
+
+    fn apply_device_presets(out: &mut Self) {
+        match out.preset_name().as_str() {
             "kimi" | "kimi-coding" => {
                 if out.preset.trim().is_empty() {
                     out.preset = "kimi".to_string();
@@ -1090,6 +1134,12 @@ impl OAuthConfig {
                     "https://api.github.com/copilot_internal/v2/token",
                 );
             }
+            _ => {}
+        }
+    }
+
+    fn apply_region_presets(out: &mut Self) {
+        match out.preset_name().as_str() {
             "workbuddy" | "workbuddy-cn" => {
                 // WorkBuddy's browser authorization has no OAuth client id and
                 // no token URL in the RFC 8628 sense; the CLI polls its plugin
@@ -1128,7 +1178,6 @@ impl OAuthConfig {
             }
             _ => {}
         }
-        out
     }
 
     /// `json` when the token endpoint speaks JSON instead of form encoding.
@@ -1293,89 +1342,162 @@ impl Config {
     /// Go's `json.Unmarshal` into a pre-populated struct keeps a default when
     /// the member is absent (`{"skills":{}}` keeps the default roots). Serde's
     /// `#[serde(default)]` cannot express "keep the caller's value", so the
-    /// raw form makes presence explicit and this function applies it field by
-    /// field.
+    /// raw form makes presence explicit and the helpers below apply it field
+    /// by field.
     fn apply_raw(&mut self, raw: RawConfig) {
-        if let Some(v) = raw.profile {
+        self.apply_connection(
+            raw.profile,
+            raw.model,
+            raw.provider,
+            raw.base_url,
+            raw.custom_providers,
+            raw.ca_file,
+        );
+        self.apply_paths(raw.data_dir, raw.sandbox, raw.debug);
+        self.apply_capabilities(raw.mcp, raw.skills, raw.lsp);
+        self.apply_subagent(raw.subagent, raw.sandbox_access);
+        self.apply_content(
+            raw.search,
+            raw.memory,
+            raw.plugins,
+            raw.experts,
+            raw.workbench,
+            raw.team,
+        );
+        self.apply_web_store(raw.web, raw.store);
+        self.apply_runtime(
+            raw.cache,
+            raw.verify,
+            raw.context,
+            raw.model_defaults,
+            raw.oauth,
+            raw.fallback,
+        );
+    }
+
+    fn apply_connection(
+        &mut self,
+        profile: Option<String>,
+        model: Option<String>,
+        provider: Option<String>,
+        base_url: Option<String>,
+        custom_providers: Option<Vec<CustomProviderConfig>>,
+        ca_file: Option<String>,
+    ) {
+        if let Some(v) = profile {
             self.profile = v;
         }
-        if let Some(v) = raw.model {
+        if let Some(v) = model {
             self.model = v;
         }
-        if let Some(v) = raw.provider {
+        if let Some(v) = provider {
             self.provider = v;
         }
-        if let Some(v) = raw.base_url {
+        if let Some(v) = base_url {
             self.base_url = v;
         }
-        if let Some(v) = raw.custom_providers {
+        if let Some(v) = custom_providers {
             self.custom_providers = v;
         }
-        if let Some(v) = raw.ca_file {
+        if let Some(v) = ca_file {
             self.ca_file = Some(v);
         }
-        if let Some(v) = raw.data_dir {
+    }
+
+    fn apply_paths(
+        &mut self,
+        data_dir: Option<String>,
+        sandbox: Option<String>,
+        debug: Option<bool>,
+    ) {
+        if let Some(v) = data_dir {
             self.data_dir = v;
         }
-        if let Some(v) = raw.sandbox {
+        if let Some(v) = sandbox {
             self.sandbox = v;
         }
-        if let Some(v) = raw.debug {
+        if let Some(v) = debug {
             self.debug = v;
         }
-        if let Some(mcp) = raw.mcp {
-            if let Some(servers) = mcp.servers {
+    }
+
+    fn apply_capabilities(
+        &mut self,
+        mcp: Option<RawMCPConfig>,
+        skills: Option<RawSkillsConfig>,
+        lsp: Option<RawLspConfig>,
+    ) {
+        if let Some(v) = mcp {
+            if let Some(servers) = v.servers {
                 self.mcp.servers = servers;
             }
         }
-        if let Some(skills) = raw.skills {
-            if let Some(roots) = skills.roots {
+        if let Some(v) = skills {
+            if let Some(roots) = v.roots {
                 self.skills.roots = roots;
             }
         }
-        if let Some(lsp) = raw.lsp {
-            if let Some(servers) = lsp.servers {
+        if let Some(v) = lsp {
+            if let Some(servers) = v.servers {
                 self.lsp.servers = servers;
             }
         }
-        if let Some(subagent) = raw.subagent {
-            if let Some(max_depth) = subagent.max_depth {
+    }
+
+    fn apply_subagent(
+        &mut self,
+        subagent: Option<RawSubagentConfig>,
+        access: Option<RawSandboxAccessConfig>,
+    ) {
+        if let Some(v) = subagent {
+            if let Some(max_depth) = v.max_depth {
                 self.subagent.max_depth = max_depth;
             }
-            if let Some(max_active) = subagent.max_active {
+            if let Some(max_active) = v.max_active {
                 self.subagent.max_active = max_active;
             }
-            if let Some(providers) = subagent.providers {
+            if let Some(providers) = v.providers {
                 self.subagent.providers = providers;
             }
-            if let Some(backend) = subagent.backend {
+            if let Some(backend) = v.backend {
                 self.subagent.backend = backend;
             }
         }
-        if let Some(access) = raw.sandbox_access {
-            if access.read.is_some() {
-                self.sandbox_access.read = access.read;
+        if let Some(v) = access {
+            if v.read.is_some() {
+                self.sandbox_access.read = v.read;
             }
-            if access.write.is_some() {
-                self.sandbox_access.write = access.write;
+            if v.write.is_some() {
+                self.sandbox_access.write = v.write;
             }
-            if access.network.is_some() {
-                self.sandbox_access.network = access.network;
+            if v.network.is_some() {
+                self.sandbox_access.network = v.network;
             }
-            if access.memory_max_mb.is_some() {
-                self.sandbox_access.memory_max_mb = access.memory_max_mb;
+            if v.memory_max_mb.is_some() {
+                self.sandbox_access.memory_max_mb = v.memory_max_mb;
             }
-            if access.pids_max.is_some() {
-                self.sandbox_access.pids_max = access.pids_max;
+            if v.pids_max.is_some() {
+                self.sandbox_access.pids_max = v.pids_max;
             }
-            if access.cpu_max.is_some() {
-                self.sandbox_access.cpu_max = access.cpu_max;
+            if v.cpu_max.is_some() {
+                self.sandbox_access.cpu_max = v.cpu_max;
             }
-            if access.net_allowlist.is_some() {
-                self.sandbox_access.net_allowlist = access.net_allowlist;
+            if v.net_allowlist.is_some() {
+                self.sandbox_access.net_allowlist = v.net_allowlist;
             }
         }
-        if let Some(mut search) = raw.search {
+    }
+
+    fn apply_content(
+        &mut self,
+        search: Option<SearchConfig>,
+        memory: Option<MemoryConfig>,
+        plugins: Option<RawPluginsConfig>,
+        experts: Option<RawExpertsConfig>,
+        workbench: Option<RawWorkbenchConfig>,
+        team: Option<RawTeamConfig>,
+    ) {
+        if let Some(mut search) = search {
             // An explicitly present but empty `"search": {}` means "use the
             // built-in provider"; an absent section still means "no search
             // tool". Writing the section is the operator's opt-in to queries
@@ -1385,62 +1507,76 @@ impl Config {
             }
             self.search = search;
         }
-        if let Some(memory) = raw.memory {
-            self.memory = memory;
+        if let Some(v) = memory {
+            self.memory = v;
         }
-        if let Some(plugins) = raw.plugins {
-            if let Some(enabled) = plugins.enabled {
+        if let Some(v) = plugins {
+            if let Some(enabled) = v.enabled {
                 self.plugins.enabled = enabled;
             }
-            if let Some(dir) = plugins.dir {
+            if let Some(dir) = v.dir {
                 self.plugins.dir = dir;
             }
         }
-        if let Some(experts) = raw.experts {
-            if let Some(roots) = experts.roots {
+        if let Some(v) = experts {
+            if let Some(roots) = v.roots {
                 self.experts.roots = roots;
             }
         }
-        if let Some(workbench) = raw.workbench {
-            if let Some(roots) = workbench.roots {
+        if let Some(v) = workbench {
+            if let Some(roots) = v.roots {
                 self.workbench.roots = roots;
             }
         }
-        if let Some(team) = raw.team {
-            if let Some(max_parallel) = team.max_parallel {
+        if let Some(v) = team {
+            if let Some(max_parallel) = v.max_parallel {
                 self.team.max_parallel = max_parallel;
             }
         }
-        if let Some(web) = raw.web {
-            if let Some(max) = web.max_resident_sessions {
+    }
+
+    fn apply_web_store(&mut self, web: Option<RawWebConfig>, store: Option<RawStoreConfig>) {
+        if let Some(v) = web {
+            if let Some(max) = v.max_resident_sessions {
                 self.web.max_resident_sessions = max;
             }
-            if let Some(idle) = web.resident_idle_secs {
+            if let Some(idle) = v.resident_idle_secs {
                 self.web.resident_idle_secs = idle;
             }
         }
-        if let Some(store) = raw.store {
-            if let Some(fsync) = store.fsync {
+        if let Some(v) = store {
+            if let Some(fsync) = v.fsync {
                 self.store.fsync = fsync;
             }
         }
-        if let Some(cache) = raw.cache {
-            self.cache = cache;
+    }
+
+    fn apply_runtime(
+        &mut self,
+        cache: Option<CacheConfig>,
+        verify: Option<VerifyConfig>,
+        context: Option<ContextConfig>,
+        model_defaults: Option<Vec<ModelDefaultConfig>>,
+        oauth: Option<OAuthConfig>,
+        fallback: Option<Vec<FallbackRouteConfig>>,
+    ) {
+        if let Some(v) = cache {
+            self.cache = v;
         }
-        if let Some(verify) = raw.verify {
-            self.verify = verify;
+        if let Some(v) = verify {
+            self.verify = v;
         }
-        if let Some(context) = raw.context {
-            self.context = context;
+        if let Some(v) = context {
+            self.context = v;
         }
-        if let Some(model_defaults) = raw.model_defaults {
-            self.model_defaults = model_defaults;
+        if let Some(v) = model_defaults {
+            self.model_defaults = v;
         }
-        if let Some(oauth) = raw.oauth {
-            self.oauth = oauth;
+        if let Some(v) = oauth {
+            self.oauth = v;
         }
-        if let Some(fallback) = raw.fallback {
-            self.fallback = fallback;
+        if let Some(v) = fallback {
+            self.fallback = v;
         }
     }
 
@@ -1452,6 +1588,22 @@ impl Config {
     /// [`Config::usable_mcp_servers`]. A bad sandbox mode or negative depth is
     /// still an ordinary validation failure and must stop the start.
     pub fn validate(&self) -> Result<()> {
+        self.validate_basics()?;
+        self.validate_formats()?;
+        let custom_ids = self.validate_custom_providers()?;
+        self.validate_provider(&custom_ids)?;
+        self.validate_fallback()?;
+        self.validate_search_and_oauth(&custom_ids)?;
+        self.validate_subagent()?;
+        self.validate_tool_limits()?;
+        self.validate_model_defaults()?;
+        self.validate_context_window()?;
+        self.validate_mcp()?;
+        self.validate_cache()?;
+        Ok(())
+    }
+
+    fn validate_basics(&self) -> Result<()> {
         match self.sandbox.as_str() {
             SANDBOX_READ_ONLY | SANDBOX_WORKSPACE_WRITE | SANDBOX_FULL_ACCESS => {}
             "" => {
@@ -1488,6 +1640,10 @@ impl Config {
                 "config: sandboxAccess.netAllowlist requires sandboxAccess.network: true",
             ));
         }
+        Ok(())
+    }
+
+    fn validate_formats(&self) -> Result<()> {
         match self.store.fsync.as_str() {
             FSYNC_TURN | FSYNC_EVERY => {}
             "" => {
@@ -1519,147 +1675,188 @@ impl Config {
                 "config: memory.embedding needs both endpoint and model, or neither",
             ));
         }
+        Ok(())
+    }
+
+    fn validate_custom_providers(&self) -> Result<std::collections::BTreeSet<String>> {
         let mut custom_ids = std::collections::BTreeSet::new();
         for (index, custom) in self.custom_providers.iter().enumerate() {
-            let id = custom.id.trim();
-            let id_ok = !id.is_empty()
-                && id.len() <= 64
-                && id
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-                && id
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-            if !id_ok {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!(
-                        "config: customProviders[{index}].id must be 1..=64 lowercase ASCII letters, digits, '-' or '_'"
-                    ),
-                ));
-            }
-            if custom.id != id {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!("config: customProviders[{index}].id cannot have surrounding spaces"),
-                ));
-            }
-            if subscription::find(id).is_some()
-                || matches!(
-                    id,
-                    "openai"
-                        | "openai-compatible"
-                        | "anthropic"
-                        | "claude"
-                        | "gemini"
-                        | "google"
-                        | "responses"
-                        | "openai-responses"
-                        | "codex"
-                        | "openai-codex"
-                        | "github-copilot"
-                        | "copilot"
-                )
-            {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!(
-                        "config: customProviders[{index}].id {id:?} collides with a built-in line"
-                    ),
-                ));
-            }
-            if !custom_ids.insert(id.to_string()) {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!("config: customProviders names {id:?} twice"),
-                ));
-            }
-            if custom.label.trim().is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!("config: customProviders[{index}].label is empty"),
-                ));
-            }
-            let api = custom.api.trim().to_ascii_lowercase();
-            if !matches!(api.as_str(), "openai" | "responses" | "anthropic") {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!(
-                        "config: customProviders[{index}].api {api:?} must be openai, responses or anthropic"
-                    ),
-                ));
-            }
-            let url = custom.base_url.trim();
-            if url.is_empty()
-                || (!url.starts_with("https://")
-                    && !url.starts_with("http://127.0.0.1")
-                    && !url.starts_with("http://localhost"))
-                || url.chars().any(char::is_control)
-                || url.chars().any(char::is_whitespace)
-            {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!(
-                        "config: customProviders[{index}].baseUrl must be https (or loopback for a local test server)"
-                    ),
-                ));
-            }
-            if !custom.api_key_env.trim().is_empty()
-                && !custom
-                    .api_key_env
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!(
-                        "config: customProviders[{index}].apiKeyEnv {:?} is not an environment variable name",
-                        custom.api_key_env
-                    ),
-                ));
-            }
-            if custom.models.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Invalid,
-                    format!("config: customProviders[{index}] needs at least one model"),
-                ));
-            }
-            let mut model_ids = std::collections::BTreeSet::new();
-            for (model_index, model) in custom.models.iter().enumerate() {
-                let model_id = model.id.trim();
-                if model_id.is_empty() {
-                    return Err(Error::new(
-                        ErrorKind::Invalid,
-                        format!(
-                            "config: customProviders[{index}].models[{model_index}].id is empty"
-                        ),
-                    ));
-                }
-                if model.id != model_id {
-                    return Err(Error::new(
-                        ErrorKind::Invalid,
-                        format!(
-                            "config: customProviders[{index}].models[{model_index}].id cannot have surrounding spaces"
-                        ),
-                    ));
-                }
-                if !model_ids.insert(model_id.to_string()) {
-                    return Err(Error::new(
-                        ErrorKind::Invalid,
-                        format!("config: customProviders[{index}] names model {model_id:?} twice"),
-                    ));
-                }
-                if model.name.chars().any(char::is_control) {
-                    return Err(Error::new(
-                        ErrorKind::Invalid,
-                        format!(
-                            "config: customProviders[{index}].models[{model_index}].name contains a control character"
-                        ),
-                    ));
-                }
-            }
+            self.validate_custom_provider(index, custom, &mut custom_ids)?;
         }
+        Ok(custom_ids)
+    }
+
+    fn validate_custom_provider(
+        &self,
+        index: usize,
+        custom: &CustomProviderConfig,
+        custom_ids: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        Self::validate_custom_provider_identity(index, custom, custom_ids)?;
+        Self::validate_custom_provider_endpoint(index, custom)?;
+        if custom.models.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}] needs at least one model"),
+            ));
+        }
+        let mut model_ids = std::collections::BTreeSet::new();
+        for (model_index, model) in custom.models.iter().enumerate() {
+            Self::validate_custom_model(index, model_index, model, &mut model_ids)?;
+        }
+        Ok(())
+    }
+
+    fn validate_custom_provider_identity(
+        index: usize,
+        custom: &CustomProviderConfig,
+        custom_ids: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        let id = custom.id.trim();
+        let id_ok = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+            && id
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+        if !id_ok {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].id must be 1..=64 lowercase ASCII letters, digits, '-' or '_'"
+                ),
+            ));
+        }
+        if custom.id != id {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}].id cannot have surrounding spaces"),
+            ));
+        }
+        if subscription::find(id).is_some()
+            || matches!(
+                id,
+                "openai"
+                    | "openai-compatible"
+                    | "anthropic"
+                    | "claude"
+                    | "gemini"
+                    | "google"
+                    | "responses"
+                    | "openai-responses"
+                    | "codex"
+                    | "openai-codex"
+                    | "github-copilot"
+                    | "copilot"
+            )
+        {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}].id {id:?} collides with a built-in line"),
+            ));
+        }
+        if !custom_ids.insert(id.to_string()) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders names {id:?} twice"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_custom_provider_endpoint(
+        index: usize,
+        custom: &CustomProviderConfig,
+    ) -> Result<()> {
+        if custom.label.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}].label is empty"),
+            ));
+        }
+        let api = custom.api.trim().to_ascii_lowercase();
+        if !matches!(api.as_str(), "openai" | "responses" | "anthropic") {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].api {api:?} must be openai, responses or anthropic"
+                ),
+            ));
+        }
+        let url = custom.base_url.trim();
+        if url.is_empty()
+            || (!url.starts_with("https://")
+                && !url.starts_with("http://127.0.0.1")
+                && !url.starts_with("http://localhost"))
+            || url.chars().any(char::is_control)
+            || url.chars().any(char::is_whitespace)
+        {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].baseUrl must be https (or loopback for a local test server)"
+                ),
+            ));
+        }
+        if !custom.api_key_env.trim().is_empty()
+            && !custom
+                .api_key_env
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].apiKeyEnv {:?} is not an environment variable name",
+                    custom.api_key_env
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_custom_model(
+        index: usize,
+        model_index: usize,
+        model: &CustomModelConfig,
+        model_ids: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        let model_id = model.id.trim();
+        if model_id.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}].models[{model_index}].id is empty"),
+            ));
+        }
+        if model.id != model_id {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].models[{model_index}].id cannot have surrounding spaces"
+                ),
+            ));
+        }
+        if !model_ids.insert(model_id.to_string()) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}] names model {model_id:?} twice"),
+            ));
+        }
+        if model.name.chars().any(char::is_control) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].models[{model_index}].name contains a control character"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_provider(&self, custom_ids: &std::collections::BTreeSet<String>) -> Result<()> {
         let provider = self.provider.trim().to_ascii_lowercase();
         let legacy_provider = matches!(
             provider.as_str(),
@@ -1687,6 +1884,10 @@ impl Config {
                 ),
             ));
         }
+        Ok(())
+    }
+
+    fn validate_fallback(&self) -> Result<()> {
         let mut fallback_names = std::collections::BTreeSet::new();
         for (index, route) in self.fallback.iter().enumerate() {
             let name = route.name.trim();
@@ -1752,6 +1953,13 @@ impl Config {
                 ));
             }
         }
+        Ok(())
+    }
+
+    fn validate_search_and_oauth(
+        &self,
+        custom_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<()> {
         match self.search.provider.trim().to_ascii_lowercase().as_str() {
             "" | "json" | "generic" | "duckduckgo" | "ddg" | "bing" => {}
             other => {
@@ -1774,8 +1982,12 @@ impl Config {
             ));
         }
         if self.oauth.is_configured() {
-            validate_oauth(&self.oauth.resolved(), &custom_ids)?;
+            validate_oauth(&self.oauth.resolved(), custom_ids)?;
         }
+        Ok(())
+    }
+
+    fn validate_subagent(&self) -> Result<()> {
         if self.subagent.max_depth < 0 {
             return Err(Error::new(
                 ErrorKind::Invalid,
@@ -1837,6 +2049,10 @@ impl Config {
                 ),
             ));
         }
+        Ok(())
+    }
+
+    fn validate_tool_limits(&self) -> Result<()> {
         if self.team.max_parallel < 0 {
             return Err(Error::new(
                 ErrorKind::Invalid,
@@ -1855,6 +2071,10 @@ impl Config {
                 ),
             ));
         }
+        Ok(())
+    }
+
+    fn validate_model_defaults(&self) -> Result<()> {
         let mut default_models = std::collections::BTreeSet::new();
         for (index, row) in self.model_defaults.iter().enumerate() {
             let model = row.model.trim();
@@ -1923,6 +2143,10 @@ impl Config {
                 ));
             }
         }
+        Ok(())
+    }
+
+    fn validate_context_window(&self) -> Result<()> {
         if self.context.image_tokens == 0 {
             return Err(Error::new(
                 ErrorKind::Invalid,
@@ -1959,6 +2183,10 @@ impl Config {
                 ));
             }
         }
+        Ok(())
+    }
+
+    fn validate_mcp(&self) -> Result<()> {
         let problems = self.mcp_warnings();
         if !problems.is_empty() {
             let message = format!("config: {}", problems.join("; "));
@@ -1966,6 +2194,10 @@ impl Config {
                 Error::new(ErrorKind::Invalid, message).with_source(MCPConfigError { problems })
             );
         }
+        Ok(())
+    }
+
+    fn validate_cache(&self) -> Result<()> {
         // A declaration is a promise about someone else's cache behaviour, so a
         // typo in it must fail here rather than silently fall back to "unknown"
         // and disable the very gate it was meant to open.
@@ -2207,75 +2439,14 @@ impl Config {
             if server.disabled {
                 continue;
             }
-            let mut at = format!("mcp.servers[{index}]");
-            let name = server.name.trim();
-            if name.is_empty() {
-                problems.push((
-                    index,
-                    format!(
-                        "{at}: name is empty (it is the middle segment of mcp__<server>__<tool>)"
-                    ),
-                ));
+            if let Some(problem) = Self::mcp_identity_problem(index, server, &mut seen) {
+                problems.push((index, problem));
                 continue;
             }
-            if let Some(first) = seen.get(name) {
-                problems.push((
-                    index,
-                    format!(
-                        "{at} ({name:?}): duplicate server name (first declared at mcp.servers[{first}])"
-                    ),
-                ));
+            let at = format!("mcp.servers[{index}] ({:?})", server.name);
+            if let Some(problem) = Self::mcp_connection_problem(server, &at) {
+                problems.push((index, problem));
                 continue;
-            }
-            seen.insert(name, index);
-            at = format!("{at} ({:?})", server.name);
-
-            if server.command.is_empty() && server.url.trim().is_empty() {
-                problems.push((
-                    index,
-                    format!("{at}: needs \"command\" (stdio) or \"url\" (http)"),
-                ));
-                continue;
-            }
-            if !server.transport.is_empty()
-                && server.transport != MCP_TRANSPORT_STDIO
-                && server.transport != MCP_TRANSPORT_HTTP
-            {
-                problems.push((
-                    index,
-                    format!(
-                        "{at}: transport {:?} is not {:?} or {:?}",
-                        server.transport, MCP_TRANSPORT_STDIO, MCP_TRANSPORT_HTTP
-                    ),
-                ));
-                continue;
-            }
-            match server.effective_transport() {
-                MCP_TRANSPORT_STDIO => {
-                    if server.command.is_empty() {
-                        problems.push((
-                            index,
-                            format!("{at}: transport \"stdio\" needs a non-empty \"command\""),
-                        ));
-                        continue;
-                    }
-                }
-                MCP_TRANSPORT_HTTP => {
-                    if server.url.trim().is_empty() {
-                        problems.push((
-                            index,
-                            format!("{at}: transport \"http\" needs a non-empty \"url\""),
-                        ));
-                        continue;
-                    }
-                }
-                _ => {
-                    problems.push((
-                        index,
-                        format!("{at}: both \"command\" and \"url\" are set; add \"transport\" to choose"),
-                    ));
-                    continue;
-                }
             }
             if server.timeout_ms < 0 {
                 problems.push((
@@ -2291,41 +2462,86 @@ impl Config {
                 continue;
             }
             if let Some(oauth) = &server.oauth {
-                let mut bad = false;
-                for (field, url) in [
-                    ("authorizationUrl", oauth.authorization_url.as_str()),
-                    ("tokenUrl", oauth.token_url.as_str()),
-                    ("registrationUrl", oauth.registration_url.as_str()),
-                ] {
-                    if !url.trim().is_empty() && !oauth_https_or_loopback(url) {
-                        problems.push((
-                            index,
-                            format!(
-                                "{at}: oauth.{field} must be HTTPS (loopback HTTP is allowed for tests)"
-                            ),
-                        ));
-                        bad = true;
-                    }
-                }
-                if !oauth.redirect_uri.trim().is_empty() && !is_loopback_url(&oauth.redirect_uri) {
-                    problems.push((
-                        index,
-                        format!("{at}: oauth.redirectUri must be a loopback HTTP(S) URL"),
-                    ));
-                    bad = true;
-                }
-                for scope in &oauth.scopes {
-                    if scope.trim().is_empty() || scope.split_whitespace().count() != 1 {
-                        problems.push((
-                            index,
-                            format!("{at}: oauth.scopes entry {scope:?} is not one scope token"),
-                        ));
-                        bad = true;
-                    }
-                }
-                if bad {
-                    continue;
-                }
+                problems.extend(
+                    Self::mcp_oauth_problems(oauth, &at)
+                        .into_iter()
+                        .map(|problem| (index, problem)),
+                );
+            }
+        }
+        problems
+    }
+
+    fn mcp_identity_problem<'a>(
+        index: usize,
+        server: &'a MCPServerConfig,
+        seen: &mut std::collections::HashMap<&'a str, usize>,
+    ) -> Option<String> {
+        let name = server.name.trim();
+        if name.is_empty() {
+            return Some(format!(
+                "mcp.servers[{index}]: name is empty (it is the middle segment of mcp__<server>__<tool>)"
+            ));
+        }
+        if let Some(first) = seen.get(name) {
+            return Some(format!(
+                "mcp.servers[{index}] ({name:?}): duplicate server name (first declared at mcp.servers[{first}])"
+            ));
+        }
+        seen.insert(name, index);
+        None
+    }
+
+    fn mcp_connection_problem(server: &MCPServerConfig, at: &str) -> Option<String> {
+        if server.command.is_empty() && server.url.trim().is_empty() {
+            return Some(format!("{at}: needs \"command\" (stdio) or \"url\" (http)"));
+        }
+        if !server.transport.is_empty()
+            && server.transport != MCP_TRANSPORT_STDIO
+            && server.transport != MCP_TRANSPORT_HTTP
+        {
+            return Some(format!(
+                "{at}: transport {:?} is not {:?} or {:?}",
+                server.transport, MCP_TRANSPORT_STDIO, MCP_TRANSPORT_HTTP
+            ));
+        }
+        match server.effective_transport() {
+            MCP_TRANSPORT_STDIO if server.command.is_empty() => Some(format!(
+                "{at}: transport \"stdio\" needs a non-empty \"command\""
+            )),
+            MCP_TRANSPORT_HTTP if server.url.trim().is_empty() => Some(format!(
+                "{at}: transport \"http\" needs a non-empty \"url\""
+            )),
+            MCP_TRANSPORT_STDIO | MCP_TRANSPORT_HTTP => None,
+            _ => Some(format!(
+                "{at}: both \"command\" and \"url\" are set; add \"transport\" to choose"
+            )),
+        }
+    }
+
+    fn mcp_oauth_problems(oauth: &MCPOAuthConfig, at: &str) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (field, url) in [
+            ("authorizationUrl", oauth.authorization_url.as_str()),
+            ("tokenUrl", oauth.token_url.as_str()),
+            ("registrationUrl", oauth.registration_url.as_str()),
+        ] {
+            if !url.trim().is_empty() && !oauth_https_or_loopback(url) {
+                problems.push(format!(
+                    "{at}: oauth.{field} must be HTTPS (loopback HTTP is allowed for tests)"
+                ));
+            }
+        }
+        if !oauth.redirect_uri.trim().is_empty() && !is_loopback_url(&oauth.redirect_uri) {
+            problems.push(format!(
+                "{at}: oauth.redirectUri must be a loopback HTTP(S) URL"
+            ));
+        }
+        for scope in &oauth.scopes {
+            if scope.trim().is_empty() || scope.split_whitespace().count() != 1 {
+                problems.push(format!(
+                    "{at}: oauth.scopes entry {scope:?} is not one scope token"
+                ));
             }
         }
         problems
@@ -2344,6 +2560,26 @@ fn validate_oauth(
     let preset = oauth.preset_name();
     let line = subscription::find(&preset);
     let custom_api_key = custom_ids.contains(&preset);
+    validate_oauth_account(oauth, line, custom_api_key)?;
+    validate_oauth_flow(oauth, line, &preset, custom_api_key)?;
+    validate_oauth_urls(oauth)?;
+    match oauth.token_style().as_str() {
+        "" | "form" | "json" => {}
+        other => {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: oauth.tokenStyle {other:?} is unknown (want form|json)"),
+            ))
+        }
+    }
+    Ok(())
+}
+
+fn validate_oauth_account(
+    oauth: &OAuthConfig,
+    line: Option<&'static subscription::SubscriptionLine>,
+    custom_api_key: bool,
+) -> Result<()> {
     if !oauth.account.trim().is_empty() {
         if oauth.account != oauth.account.trim() {
             return Err(Error::new(
@@ -2373,6 +2609,15 @@ fn validate_oauth(
             ));
         }
     }
+    Ok(())
+}
+
+fn validate_oauth_flow(
+    oauth: &OAuthConfig,
+    line: Option<&'static subscription::SubscriptionLine>,
+    preset: &str,
+    custom_api_key: bool,
+) -> Result<()> {
     if line.is_none() && !preset.is_empty() && !custom_api_key {
         return Err(Error::new(
             ErrorKind::Invalid,
@@ -2421,6 +2666,10 @@ fn validate_oauth(
             }
         }
     }
+    Ok(())
+}
+
+fn validate_oauth_urls(oauth: &OAuthConfig) -> Result<()> {
     for (name, url) in [
         ("tokenUrl", oauth.token_url.as_str()),
         (
@@ -2442,15 +2691,6 @@ fn validate_oauth(
             ErrorKind::Invalid,
             "config: oauth.redirectUri must be a loopback HTTP(S) URL",
         ));
-    }
-    match oauth.token_style().as_str() {
-        "" | "form" | "json" => {}
-        other => {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                format!("config: oauth.tokenStyle {other:?} is unknown (want form|json)"),
-            ))
-        }
     }
     Ok(())
 }

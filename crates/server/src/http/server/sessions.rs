@@ -265,674 +265,419 @@ impl Server {
     }
 
     pub(super) fn handle_api(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
-        // Not under `/sessions`: this describes the process, not one log. It is
-        // a GET only, and it answers from an in-memory snapshot -- no plugin
-        // process, no filesystem walk, nothing on the request path.
-        if segments.len() == 1 && segments[0] == "capabilities" {
-            return match request.method.as_str() {
-                "GET" => Ok(Response::json(200, &self.capability_report())),
-                _ => Err(method_not_allowed("GET")),
-            };
+        match segments.first().copied() {
+            Some("capabilities") if segments.len() == 1 => self.handle_capabilities(request),
+            Some("index") => self.handle_index(request, segments),
+            Some("doctor") if segments.len() == 1 => self.handle_doctor(request),
+            Some("providers") => self.handle_providers(request, segments),
+            Some("github") => self.handle_github(request, segments),
+            Some("market") => self.dispatch_market(request, segments),
+            Some("skills") => self.dispatch_skills(request, segments),
+            Some("mcp") => self.dispatch_mcp(request, segments),
+            Some("teams") => self.handle_teams(request, segments),
+            Some("workspaces") => self.handle_workspaces(request, segments),
+            Some("schedules") => self.handle_schedules(request, segments),
+            Some("permissions") if segments.len() == 1 => self.handle_permissions(request),
+            Some("workbenches") if segments.len() == 1 => self.handle_workbenches(request),
+            Some("presents") if segments.len() == 1 => self.handle_presents(request),
+            Some("memory") => self.handle_memory(request, segments),
+            Some("search") if segments.len() == 1 => self.handle_search(request),
+            Some("sessions") => self.handle_sessions(request, segments),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        // The derived session index: `GET /api/index` reads the totals and
-        // `POST /api/index/rebuild` re-derives them from the logs. The CLI owns
-        // the data directory; a server embedded without it says 501 rather than
-        // opening a database it was never told about.
-        if segments.first().copied() == Some("index") {
-            let admin = || {
-                self.shared.options.index_admin.as_ref().ok_or_else(|| {
+    }
+
+    fn handle_capabilities(&self, request: &Request) -> ApiResult<Response> {
+        match request.method.as_str() {
+            "GET" => Ok(Response::json(200, &self.capability_report())),
+            _ => Err(method_not_allowed("GET")),
+        }
+    }
+
+    fn handle_index(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        let admin = || {
+            self.shared.options.index_admin.as_ref().ok_or_else(|| {
+                ApiFailure::new(
+                    501,
+                    code::NOT_IMPLEMENTED,
+                    "the session index is not available in this process",
+                )
+            })
+        };
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => admin()?
+                .stats()
+                .map(|report| Response::json(200, &report))
+                .map_err(|message| {
                     ApiFailure::new(
-                        501,
-                        code::NOT_IMPLEMENTED,
-                        "the session index is not available in this process",
+                        500,
+                        code::INTERNAL,
+                        format!("the session index could not be read: {message}"),
                     )
-                })
-            };
-            match (segments.len(), request.method.as_str()) {
-                (1, "GET") => {
-                    return admin()?
-                        .stats()
-                        .map(|report| Response::json(200, &report))
-                        .map_err(|message| {
-                            ApiFailure::new(
-                                500,
-                                code::INTERNAL,
-                                format!("the session index could not be read: {message}"),
-                            )
-                        });
-                }
-                (1, _) => return Err(method_not_allowed("GET")),
-                (2, "POST") if segments[1] == "rebuild" => {
-                    self.prepare_post(request)?;
-                    return admin()?
-                        .rebuild()
-                        .map(|report| Response::json(200, &report))
-                        .map_err(|message| {
-                            ApiFailure::new(
-                                500,
-                                code::INTERNAL,
-                                format!("the session index could not be rebuilt: {message}"),
-                            )
-                        });
-                }
-                (2, _) if segments[1] == "rebuild" => return Err(method_not_allowed("POST")),
-                _ => {}
-            }
-        }
-        // The same environment report the CLI prints. Like `capabilities`, it
-        // describes the process rather than one log; unlike `capabilities`, it
-        // may do bounded I/O (git, a model probe, a disk stat), so the handle is
-        // supplied by the CLI and a server embedded without one answers 501.
-        if segments.len() == 1 && segments[0] == "doctor" {
-            return match request.method.as_str() {
-                "GET" => {
-                    let admin = self.shared.options.doctor_admin.as_ref().ok_or_else(|| {
+                }),
+            (1, _) => Err(method_not_allowed("GET")),
+            (2, "POST") if segments[1] == "rebuild" => {
+                self.prepare_post(request)?;
+                admin()?
+                    .rebuild()
+                    .map(|report| Response::json(200, &report))
+                    .map_err(|message| {
                         ApiFailure::new(
-                            501,
-                            code::NOT_IMPLEMENTED,
-                            "environment diagnostics are not available in this process",
+                            500,
+                            code::INTERNAL,
+                            format!("the session index could not be rebuilt: {message}"),
                         )
-                    })?;
-                    admin
-                        .report()
-                        .map(|report| Response::json(200, &report))
-                        .map_err(|message| {
-                            ApiFailure::new(
-                                500,
-                                code::INTERNAL,
-                                format!("environment diagnostics could not run: {message}"),
-                            )
-                        })
-                }
-                _ => Err(method_not_allowed("GET")),
-            };
+                    })
+            }
+            (2, _) if segments[1] == "rebuild" => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        // The model line this process started with. Like `capabilities`, it is a
-        // process fact from an in-memory snapshot: building it needs `config.json`
-        // and the token file, which this crate must not learn to read. A server
-        // embedded without that snapshot answers 200 with `available:false`,
-        // because "I cannot describe my line" is a fact, not a missing route.
-        //
-        // The write half is deliberately a trait from `agent-evolution-cli`: this crate
-        // checks the HTTP shape, never reads a config or a token file, and maps
-        // "needs a credential" to 409 so the panel can say what to do next.
-        if segments.first().copied() == Some("providers") {
-            let method = request.method.as_str();
-            let admin = || {
-                self.shared.options.provider_admin.as_ref().ok_or_else(|| {
+    }
+
+    fn handle_doctor(&self, request: &Request) -> ApiResult<Response> {
+        match request.method.as_str() {
+            "GET" => {
+                let admin = self.shared.options.doctor_admin.as_ref().ok_or_else(|| {
                     ApiFailure::new(
                         501,
                         code::NOT_IMPLEMENTED,
-                        "provider administration is not available in this process",
+                        "environment diagnostics are not available in this process",
                     )
-                })
-            };
-            return match (segments.len(), method) {
-                (1, "GET") => {
-                    // The report is a startup snapshot. The reasoning level is
-                    // the one field this process moves without a restart, so
-                    // overlay the live value instead of showing a stale row.
-                    let mut report =
-                        serde_json::to_value(&self.shared.options.providers).map_err(|error| {
-                            ApiFailure::new(
-                                500,
-                                code::INTERNAL,
-                                format!("encode the provider report: {error}"),
-                            )
-                        })?;
-                    if let (Some(admin), Some(defaults)) = (
-                        self.shared.options.provider_admin.as_ref(),
-                        report
-                            .get_mut("defaults")
-                            .and_then(serde_json::Value::as_object_mut),
-                    ) {
-                        if let Some(effort) = admin.live_effort() {
-                            defaults.insert(
-                                "reasoningEffort".to_string(),
-                                serde_json::Value::String(effort),
-                            );
-                        }
-                    }
-                    Ok(Response::json(200, &report))
-                }
-                (1, _) => Err(method_not_allowed("GET")),
-                (2, "GET") if segments[1] == "custom" => admin()?
-                    .custom_providers()
-                    .map(|reply| Response::json(200, &reply))
-                    .map_err(provider_admin_failure),
-                (2, "POST") if segments[1] == "custom" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::CustomProviderRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "a custom provider needs an id, base URL and at least one model",
-                            )
-                        })?;
-                    admin()?
-                        .save_custom_provider(body)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (3, "DELETE") if segments[1] == "custom" => {
-                    self.prepare_post(request)?;
-                    admin()?
-                        .delete_custom_provider(segments[2])
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "POST") if segments[1] == "select" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::SelectRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "a provider switch needs a provider",
-                            )
-                        })?;
-                    admin()?
-                        .select(body)
-                        .map(|mutation| Response::json(200, &mutation))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "POST") if segments[1] == "key" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::KeyRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "an API key needs a provider and a key",
-                            )
-                        })?;
-                    admin()?
-                        .set_key(body)
-                        .map(|mutation| Response::json(200, &mutation))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "POST") if segments[1] == "oauth" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::OAuthRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "a browser login needs a provider",
-                            )
-                        })?;
-                    admin()?
-                        .begin_oauth(body)
-                        .map(|start| Response::json(202, &start))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "POST") if segments[1] == "probe" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::ProbeRequest =
-                        self.parse_json(request)?.unwrap_or_default();
-                    admin()?
-                        .probe(body)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "POST") if segments[1] == "defaults" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::DefaultsRequest =
-                        self.parse_json(request)?.unwrap_or_default();
-                    admin()?
-                        .write_defaults(body)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "GET") if segments[1] == "model" => admin()?
-                    .current_model()
-                    .map(|reply| Response::json(200, &reply))
-                    .map_err(provider_admin_failure),
-                (2, "POST") if segments[1] == "effort" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::EffortRequest =
-                        self.parse_json(request)?.unwrap_or_default();
-                    admin()?
-                        .select_effort(body)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "POST") if segments[1] == "model" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::ModelSwitchRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                400,
-                                code::BAD_REQUEST,
-                                "POST /api/providers/model needs a JSON object",
-                            )
-                        })?;
-                    admin()?
-                        .select_model(&body.model)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (3, "POST") if segments[1] == "catalog" && segments[2] == "draft" => {
-                    self.prepare_post(request)?;
-                    let body: crate::providers_route::DraftCatalogRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                400,
-                                code::BAD_REQUEST,
-                                "POST /api/providers/catalog/draft needs a JSON object",
-                            )
-                        })?;
-                    admin()?
-                        .catalog_draft(body)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (2, "GET") if segments[1] == "catalog" => {
-                    let body = crate::providers_route::CatalogRequest {
-                        provider: request.query("provider").unwrap_or("").trim().to_string(),
-                        account: request.query("account").unwrap_or("").trim().to_string(),
-                    };
-                    admin()?
-                        .catalog(body)
-                        .map(|reply| Response::json(200, &reply))
-                        .map_err(provider_admin_failure)
-                }
-                (3, "GET") if segments[1] == "oauth" => admin()?
-                    .oauth_status(segments[2])
-                    .map(|status| Response::json(200, &status))
-                    .map_err(provider_admin_failure),
-                (2, "GET") if segments[1] == "models" => {
-                    Ok(Response::json(200, &self.observed_models()))
-                }
-                (2, _) if segments[1] == "models" => Err(method_not_allowed("GET")),
-                (2, _) if segments[1] == "catalog" => Err(method_not_allowed("GET")),
-                (2, _)
-                    if matches!(
-                        segments[1],
-                        "select" | "key" | "oauth" | "probe" | "defaults" | "model" | "effort"
-                    ) =>
-                {
-                    Err(method_not_allowed("POST"))
-                }
-                (3, _) if segments[1] == "catalog" && segments[2] == "draft" => {
-                    Err(method_not_allowed("POST"))
-                }
-                (3, _) if segments[1] == "oauth" => Err(method_not_allowed("GET")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
+                })?;
+                admin
+                    .report()
+                    .map(|report| Response::json(200, &report))
+                    .map_err(|message| {
+                        ApiFailure::new(
+                            500,
+                            code::INTERNAL,
+                            format!("environment diagnostics could not run: {message}"),
+                        )
+                    })
+            }
+            _ => Err(method_not_allowed("GET")),
         }
-        if segments.first().copied() == Some("github") {
-            return match (segments.len(), request.method.as_str()) {
-                (2, "GET") if segments[1] == "credential" => self.handle_github_credential(),
-                (2, "POST") if segments[1] == "credential" => {
-                    self.handle_github_credential_save(request)
-                }
-                (2, "DELETE") if segments[1] == "credential" => {
-                    self.handle_github_credential_remove(request)
-                }
-                (2, _) if segments[1] == "credential" => {
-                    Err(method_not_allowed("GET, POST, DELETE"))
-                }
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
+    }
+
+    fn handle_github(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (2, "GET") if segments[1] == "credential" => self.handle_github_credential(),
+            (2, "POST") if segments[1] == "credential" => {
+                self.handle_github_credential_save(request)
+            }
+            (2, "DELETE") if segments[1] == "credential" => {
+                self.handle_github_credential_remove(request)
+            }
+            (2, _) if segments[1] == "credential" => Err(method_not_allowed("GET, POST, DELETE")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        // The local plugin market. The index URL is an operator input, so the
-        // server never chooses a store; `GET` reads `<dataDir>/market`, and the
-        // three POSTs shell out to the CLI's own market command.
-        if segments.first().copied() == Some("market") {
-            return match (segments.len(), request.method.as_str()) {
-                (1, "GET") => self.handle_market(),
-                (2, "POST") if segments[1] == "search" => self.handle_market_search(request),
-                (2, "POST") if segments[1] == "install" => self.handle_market_install(request),
-                (2, "POST") if segments[1] == "remove" => self.handle_market_remove(request),
-                (1, _) => Err(method_not_allowed("GET")),
-                (2, _) => Err(method_not_allowed("POST")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
+    }
+
+    fn dispatch_market(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => self.handle_market(),
+            (2, "POST") if segments[1] == "search" => self.handle_market_search(request),
+            (2, "POST") if segments[1] == "install" => self.handle_market_install(request),
+            (2, "POST") if segments[1] == "remove" => self.handle_market_remove(request),
+            (1, _) => Err(method_not_allowed("GET")),
+            (2, _) => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        if segments.first().copied() == Some("skills") {
-            return match (segments.len(), request.method.as_str()) {
-                (1, "GET") => self.handle_skills(),
-                (1, "PUT") => self.handle_skill_roots(request),
-                (1, "POST") => self.handle_skill_create(request),
-                (2, "GET") => self.handle_skill_detail(segments[1]),
-                (2, "POST") if segments[1] == "install" => self.handle_skill_install(request),
-                (2, "PUT") => self.handle_skill_update(request, segments[1]),
-                (2, "DELETE") => self.handle_skill_delete(request, segments[1]),
-                (3, "POST") if segments[2] == "enable" => {
-                    self.handle_skill_toggle(request, segments[1], true)
-                }
-                (3, "POST") if segments[2] == "disable" => {
-                    self.handle_skill_toggle(request, segments[1], false)
-                }
-                (3, "POST") if segments[2] == "open" => {
-                    self.handle_skill_open(request, segments[1])
-                }
-                (1, _) => Err(method_not_allowed("GET, PUT, POST")),
-                (2, _) if segments[1] == "install" => Err(method_not_allowed("POST")),
-                (2, _) => Err(method_not_allowed("GET, PUT, DELETE")),
-                (3, _) => Err(method_not_allowed("POST")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
+    }
+
+    fn dispatch_skills(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => self.handle_skills(),
+            (1, "PUT") => self.handle_skill_roots(request),
+            (1, "POST") => self.handle_skill_create(request),
+            (2, "GET") => self.handle_skill_detail(segments[1]),
+            (2, "POST") if segments[1] == "install" => self.handle_skill_install(request),
+            (2, "PUT") => self.handle_skill_update(request, segments[1]),
+            (2, "DELETE") => self.handle_skill_delete(request, segments[1]),
+            (3, "POST") if segments[2] == "enable" => {
+                self.handle_skill_toggle(request, segments[1], true)
+            }
+            (3, "POST") if segments[2] == "disable" => {
+                self.handle_skill_toggle(request, segments[1], false)
+            }
+            (3, "POST") if segments[2] == "open" => self.handle_skill_open(request, segments[1]),
+            (1, _) => Err(method_not_allowed("GET, PUT, POST")),
+            (2, _) if segments[1] == "install" => Err(method_not_allowed("POST")),
+            (2, _) => Err(method_not_allowed("GET, PUT, DELETE")),
+            (3, _) => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        if segments.first().copied() == Some("mcp") {
-            return match (segments.len(), request.method.as_str()) {
-                (1, "GET") => self.handle_mcp(),
-                (2, "POST") if segments[1] == "install" => self.handle_mcp_install(request),
-                (2, "PUT") => self.handle_mcp_update(request, segments[1]),
-                (3, "POST") if segments[2] == "enable" => {
-                    self.handle_mcp_toggle(request, segments[1], true)
-                }
-                (3, "POST") if segments[2] == "disable" => {
-                    self.handle_mcp_toggle(request, segments[1], false)
-                }
-                (3, "POST") if segments[2] == "remove" => {
-                    self.handle_mcp_remove(request, segments[1])
-                }
-                (3, "POST") if segments[2] == "probe" => {
-                    self.handle_mcp_probe(request, segments[1])
-                }
-                (3, "GET") if segments[2] == "oauth" => self.handle_mcp_oauth_status(segments[1]),
-                (4, "POST") if segments[2] == "oauth" && segments[3] == "login" => {
-                    self.handle_mcp_oauth_login(request, segments[1])
-                }
-                (4, "POST") if segments[2] == "oauth" && segments[3] == "logout" => {
-                    self.handle_mcp_oauth_logout(request, segments[1])
-                }
-                (1, _) => Err(method_not_allowed("GET")),
-                (2, _) if segments[1] == "install" => Err(method_not_allowed("POST")),
-                (2, _) => Err(method_not_allowed("PUT")),
-                (3, _) => Err(method_not_allowed("POST, GET")),
-                (4, _) => Err(method_not_allowed("POST")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
+    }
+
+    fn dispatch_mcp(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => self.handle_mcp(),
+            (2, "POST") if segments[1] == "install" => self.handle_mcp_install(request),
+            (2, "PUT") => self.handle_mcp_update(request, segments[1]),
+            (3, "POST") if segments[2] == "enable" => {
+                self.handle_mcp_toggle(request, segments[1], true)
+            }
+            (3, "POST") if segments[2] == "disable" => {
+                self.handle_mcp_toggle(request, segments[1], false)
+            }
+            (3, "POST") if segments[2] == "remove" => self.handle_mcp_remove(request, segments[1]),
+            (3, "POST") if segments[2] == "probe" => self.handle_mcp_probe(request, segments[1]),
+            (3, "GET") if segments[2] == "oauth" => self.handle_mcp_oauth_status(segments[1]),
+            (4, "POST") if segments[2] == "oauth" && segments[3] == "login" => {
+                self.handle_mcp_oauth_login(request, segments[1])
+            }
+            (4, "POST") if segments[2] == "oauth" && segments[3] == "logout" => {
+                self.handle_mcp_oauth_logout(request, segments[1])
+            }
+            (1, _) => Err(method_not_allowed("GET")),
+            (2, _) if segments[1] == "install" => Err(method_not_allowed("POST")),
+            (2, _) => Err(method_not_allowed("PUT")),
+            (3, _) => Err(method_not_allowed("POST, GET")),
+            (4, _) => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        // A window on what `agent-evolution team run` left behind: two GETs that read
-        // files and start nothing. It sits beside `capabilities` for the same
-        // reason -- it describes the machine, not one session log -- and it
-        // answers on a machine that has never run a team, because "no boards"
-        // is a fact and not an error.
-        if segments.first().copied() == Some("teams") {
-            return match segments.len() {
-                1 => match request.method.as_str() {
-                    "GET" => Ok(Response::json(200, &self.team_boards()?)),
-                    "POST" => self.handle_team_dispatch(request),
-                    _ => Err(method_not_allowed("GET, POST")),
-                },
-                2 => match request.method.as_str() {
-                    "GET" if segments[1] == "roster" => self.handle_team_roster(),
-                    "GET" => self.handle_team_board(segments[1]),
-                    _ => Err(method_not_allowed("GET")),
-                },
-                3 if segments[2] == "retry" => match request.method.as_str() {
-                    "POST" => self.handle_team_retry(request, segments[1]),
-                    _ => Err(method_not_allowed("POST")),
-                },
-                3 if segments[2] == "stop" => match request.method.as_str() {
-                    "POST" => self.handle_team_stop(request, segments[1]),
-                    _ => Err(method_not_allowed("POST")),
-                },
-                3 if segments[2] == "log" => match request.method.as_str() {
-                    "GET" => self.handle_team_log(segments[1]),
-                    _ => Err(method_not_allowed("GET")),
-                },
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
-        }
-        // The read side of `present`: the tool hands the operator a path, and
-        // this is the only thing that turns the manifest into something openable.
-        // A GET that reads one file and starts nothing, beside `teams` for the
-        // same reason -- it describes the machine, not one session log -- and it
-        // answers on a box that has never presented anything, because "nothing
-        // has been handed over" is a fact and not an error.
-        // The packs this process can run. Beside `capabilities` for the same
-        // reason: it describes the machine, not one log, and it answers from the
-        // options the CLI filled in — no directory walk on the request path.
-        // The permission presets this process offers, beside `workbenches` for
-        // the same reason: they describe the machine, not one log. Which preset
-        // a session is in belongs to the session detail.
-        if segments.len() == 1 && segments[0] == "permissions" {
-            return match request.method.as_str() {
-                "GET" => Ok(Response::json(
-                    200,
-                    &super::permissions::catalog(
-                        self.shared.options.capabilities.mode.as_str(),
-                        self.shared.options.default_approve.as_str(),
-                    ),
-                )),
+    }
+
+    fn handle_teams(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match segments.len() {
+            1 => match request.method.as_str() {
+                "GET" => Ok(Response::json(200, &self.team_boards()?)),
+                "POST" => self.handle_team_dispatch(request),
+                _ => Err(method_not_allowed("GET, POST")),
+            },
+            2 => match request.method.as_str() {
+                "GET" if segments[1] == "roster" => self.handle_team_roster(),
+                "GET" => self.handle_team_board(segments[1]),
                 _ => Err(method_not_allowed("GET")),
-            };
-        }
-        if segments.len() == 1 && segments[0] == "workbenches" {
-            return match request.method.as_str() {
-                "GET" => Ok(Response::json(
-                    200,
-                    &agent_evolution_protocol::WorkbenchCatalog {
-                        workbenches: self.shared.options.workbenches.clone(),
-                        approvals: self.shared.options.approvals.clone(),
-                        default_approve: self.shared.options.default_approve.clone(),
-                    },
-                )),
+            },
+            3 if segments[2] == "retry" => match request.method.as_str() {
+                "POST" => self.handle_team_retry(request, segments[1]),
+                _ => Err(method_not_allowed("POST")),
+            },
+            3 if segments[2] == "stop" => match request.method.as_str() {
+                "POST" => self.handle_team_stop(request, segments[1]),
+                _ => Err(method_not_allowed("POST")),
+            },
+            3 if segments[2] == "log" => match request.method.as_str() {
+                "GET" => self.handle_team_log(segments[1]),
                 _ => Err(method_not_allowed("GET")),
-            };
+            },
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        // Choosing a workspace folder. The page cannot name a local directory,
-        // so the process that owns the desktop opens its own chooser; `POST`
-        // starts the job, `GET .../{id}` reports the answer. Beside
-        // `workbenches` because both describe the machine, not one log.
-        if segments.first().copied() == Some("workspaces") {
-            let admin = || {
-                self.shared.options.folder_admin.as_ref().ok_or_else(|| {
-                    ApiFailure::new(
-                        501,
-                        code::NOT_IMPLEMENTED,
-                        "a folder chooser is not available in this process",
-                    )
-                })
-            };
-            return match (segments.len(), request.method.as_str()) {
-                (2, "POST") if segments[1] == "pick" => {
-                    self.prepare_post(request)?;
-                    let body: crate::folder_route::PickRequest =
-                        self.parse_json(request)?.unwrap_or_default();
-                    admin()?
-                        .begin_pick(body)
-                        .map(|start| Response::json(202, &start))
-                        .map_err(provider_admin_failure)
-                }
-                (3, "GET") if segments[1] == "pick" => admin()?
-                    .pick_status(segments[2])
-                    .map(|status| Response::json(200, &status))
-                    .map_err(provider_admin_failure),
-                (2, _) if segments[1] == "pick" => Err(method_not_allowed("POST")),
-                (3, _) if segments[1] == "pick" => Err(method_not_allowed("GET")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such route")),
-            };
+    }
+
+    fn handle_workspaces(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        let admin = || {
+            self.shared.options.folder_admin.as_ref().ok_or_else(|| {
+                ApiFailure::new(
+                    501,
+                    code::NOT_IMPLEMENTED,
+                    "a folder chooser is not available in this process",
+                )
+            })
+        };
+        match (segments.len(), request.method.as_str()) {
+            (2, "POST") if segments[1] == "pick" => {
+                self.prepare_post(request)?;
+                let body: crate::folder_route::PickRequest =
+                    self.parse_json(request)?.unwrap_or_default();
+                admin()?
+                    .begin_pick(body)
+                    .map(|start| Response::json(202, &start))
+                    .map_err(provider_admin_failure)
+            }
+            (3, "GET") if segments[1] == "pick" => admin()?
+                .pick_status(segments[2])
+                .map(|status| Response::json(200, &status))
+                .map_err(provider_admin_failure),
+            (2, _) if segments[1] == "pick" => Err(method_not_allowed("POST")),
+            (3, _) if segments[1] == "pick" => Err(method_not_allowed("GET")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such route")),
         }
-        // Scheduled tasks: what `agent-evolution schedule add` recorded, plus each rule's
-        // next occurrence. Beside `teams` and `presents` for the same reason --
-        // it describes the machine, not one session log -- and it answers on a
-        // box that has never scheduled anything, because "no tasks" is a fact.
-        // It does not tick: the CLI owns delivery, and a GET that opened a turn
-        // would be a scheduler nobody asked for.
-        if segments.first().copied() == Some("schedules") {
-            let data_dir = self.shared.options.data_dir.clone();
-            return match (segments.len(), request.method.as_str()) {
-                (1, "GET") => Ok(Response::json(
-                    200,
-                    &crate::schedule_route::report(&data_dir, now_millis()),
-                )),
-                (1, "POST") => {
-                    self.prepare_post(request)?;
-                    let body: crate::schedule_route::AddRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "a scheduled task needs a rule and a prompt",
-                            )
-                        })?;
-                    crate::schedule_route::add(&data_dir, &body, now_millis())
-                        .map(|report| Response::json(201, &report))
-                        .map_err(schedule_failure)
-                }
-                (2, "DELETE") => {
-                    self.prepare_post(request)?;
-                    crate::schedule_route::remove(&data_dir, segments[1], now_millis())
-                        .map(|report| Response::json(200, &report))
-                        .map_err(schedule_failure)
-                }
-                (2, "PATCH") => {
-                    self.prepare_post(request)?;
-                    let body: crate::schedule_route::UpdateRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "a schedule update needs at least one field",
-                            )
-                        })?;
-                    crate::schedule_route::update(&data_dir, segments[1], &body, now_millis())
-                        .map(|report| Response::json(200, &report))
-                        .map_err(schedule_failure)
-                }
-                (3, "POST") if segments[2] == "run" => {
-                    self.prepare_post(request)?;
-                    crate::schedule_route::run(&data_dir, segments[1], now_millis())
-                        .map(|report| Response::json(200, &report))
-                        .map_err(schedule_failure)
-                }
-                (1, _) => Err(method_not_allowed("GET, POST")),
-                (2, _) => Err(method_not_allowed("DELETE, PATCH")),
-                (3, _) => Err(method_not_allowed("POST")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
-        }
-        if segments.len() == 1 && segments[0] == "presents" {
-            return match request.method.as_str() {
-                "GET" => Ok(Response::json(
-                    200,
-                    &crate::present_route::Report::read(&self.shared.options.data_dir),
-                )),
-                _ => Err(method_not_allowed("GET")),
-            };
-        }
-        // 记忆：跨会话、跨重启的那些「值得记住的事」。它和 `teams`/`schedules` 一样
-        // 描述的是这台机器而不是某一条会话日志，所以它必须在 `sessions` 的分派之前
-        // 接住自己 —— 否则 `/api/memory` 会掉进下面那句「不是 sessions 就 404」。
-        //
-        // 三条路由写在同一处，因为它们共用一套错误映射：读坏了是 500（绝不是空列表），
-        // 请求不成立是 422 且一行不写，忘记一个不存在的 id 是 404 且一行不写。
-        if segments.first().copied() == Some("memory") {
-            let data_dir = self.shared.options.data_dir.clone();
-            return match (segments.len(), request.method.as_str()) {
-                (1, "GET") => {
-                    let scope = request
-                        .query("scope")
-                        .unwrap_or(agent_evolution_protocol::memory_scope::GLOBAL);
-                    let workspace = request.query("workspace").unwrap_or("");
-                    crate::memory_route::report(&data_dir, scope, workspace)
-                        .map(|report| Response::json(200, &report))
-                        .map_err(memory_failure)
-                }
-                (1, "POST") => {
-                    self.prepare_post(request)?;
-                    let body: MemoryRememberRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(422, code::UNPROCESSABLE, "a memory needs a text")
-                        })?;
-                    // 整个「读最后一行 → 追加一行」在 memory 自己的 sidecar 锁下面：
-                    // 没有它，两个并发 POST 会读到同一个 last_seq，写出两行 seq 相同的
-                    // 记录，而 seq 稠密正是这份文件能被折叠的前提。
-                    crate::memory_route::remember(
-                        &data_dir,
-                        &body.scope,
-                        &body.workspace,
-                        &body.text,
-                        now_millis(),
-                    )
-                    .map(|entry| Response::json(201, &entry))
-                    .map_err(memory_failure)
-                }
-                (2, "POST") if segments[1] == "forget" => {
-                    self.prepare_post(request)?;
-                    let body: MemoryForgetRequest = self.parse_json(request)?.ok_or_else(|| {
+    }
+
+    fn handle_schedules(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        let data_dir = self.shared.options.data_dir.clone();
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => Ok(Response::json(
+                200,
+                &crate::schedule_route::report(&data_dir, now_millis()),
+            )),
+            (1, "POST") => {
+                self.prepare_post(request)?;
+                let body: crate::schedule_route::AddRequest =
+                    self.parse_json(request)?.ok_or_else(|| {
                         ApiFailure::new(
                             422,
                             code::UNPROCESSABLE,
-                            "which memory should be forgotten?",
+                            "a scheduled task needs a rule and a prompt",
                         )
                     })?;
-                    crate::memory_route::forget(&data_dir, &body.id, now_millis())
-                        .map(|row| Response::json(200, &row))
-                        .map_err(memory_failure)
-                }
-                (2, "POST") if segments[1] == "compact" => {
-                    self.prepare_post(request)?;
-                    let body: MemoryCompactRequest =
-                        self.parse_json(request)?.ok_or_else(|| {
-                            ApiFailure::new(
-                                422,
-                                code::UNPROCESSABLE,
-                                "a compact request needs a scope",
-                            )
-                        })?;
-                    crate::memory_route::compact(
-                        &data_dir,
-                        &body.scope,
-                        &body.workspace,
-                        body.dry_run,
-                        now_millis(),
-                    )
+                crate::schedule_route::add(&data_dir, &body, now_millis())
+                    .map(|report| Response::json(201, &report))
+                    .map_err(schedule_failure)
+            }
+            (2, "DELETE") => {
+                self.prepare_post(request)?;
+                crate::schedule_route::remove(&data_dir, segments[1], now_millis())
+                    .map(|report| Response::json(200, &report))
+                    .map_err(schedule_failure)
+            }
+            (2, "PATCH") => {
+                self.prepare_post(request)?;
+                let body: crate::schedule_route::UpdateRequest =
+                    self.parse_json(request)?.ok_or_else(|| {
+                        ApiFailure::new(
+                            422,
+                            code::UNPROCESSABLE,
+                            "a schedule update needs at least one field",
+                        )
+                    })?;
+                crate::schedule_route::update(&data_dir, segments[1], &body, now_millis())
+                    .map(|report| Response::json(200, &report))
+                    .map_err(schedule_failure)
+            }
+            (3, "POST") if segments[2] == "run" => {
+                self.prepare_post(request)?;
+                crate::schedule_route::run(&data_dir, segments[1], now_millis())
+                    .map(|report| Response::json(200, &report))
+                    .map_err(schedule_failure)
+            }
+            (1, _) => Err(method_not_allowed("GET, POST")),
+            (2, _) => Err(method_not_allowed("DELETE, PATCH")),
+            (3, _) => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
+        }
+    }
+
+    fn handle_permissions(&self, request: &Request) -> ApiResult<Response> {
+        match request.method.as_str() {
+            "GET" => Ok(Response::json(
+                200,
+                &super::permissions::catalog(
+                    self.shared.options.capabilities.mode.as_str(),
+                    self.shared.options.default_approve.as_str(),
+                ),
+            )),
+            _ => Err(method_not_allowed("GET")),
+        }
+    }
+
+    fn handle_workbenches(&self, request: &Request) -> ApiResult<Response> {
+        match request.method.as_str() {
+            "GET" => Ok(Response::json(
+                200,
+                &agent_evolution_protocol::WorkbenchCatalog {
+                    workbenches: self.shared.options.workbenches.clone(),
+                    approvals: self.shared.options.approvals.clone(),
+                    default_approve: self.shared.options.default_approve.clone(),
+                },
+            )),
+            _ => Err(method_not_allowed("GET")),
+        }
+    }
+
+    fn handle_presents(&self, request: &Request) -> ApiResult<Response> {
+        match request.method.as_str() {
+            "GET" => Ok(Response::json(
+                200,
+                &crate::present_route::Report::read(&self.shared.options.data_dir),
+            )),
+            _ => Err(method_not_allowed("GET")),
+        }
+    }
+
+    fn handle_memory(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        let data_dir = self.shared.options.data_dir.clone();
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => {
+                let scope = request
+                    .query("scope")
+                    .unwrap_or(agent_evolution_protocol::memory_scope::GLOBAL);
+                let workspace = request.query("workspace").unwrap_or("");
+                crate::memory_route::report(&data_dir, scope, workspace)
                     .map(|report| Response::json(200, &report))
                     .map_err(memory_failure)
-                }
-                (1, _) => Err(method_not_allowed("GET, POST")),
-                (2, _) => Err(method_not_allowed("POST")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            };
-        }
-        // 跨会话消息检索：在所有会话日志里找含查询文本的 user/assistant 消息。
-        // 它和 `teams`/`schedules`/`memory` 一样描述的是这台机器而不是某一条会话日志，
-        // 所以必须在下面那句「不是 sessions 就 404」之前接住自己 —— 否则
-        // `/api/search` 会被当成一个会话 id 的子路径，回的 404 看起来像路由不存在。
-        //
-        // 只读：不追加事件、不建目录、不建索引、不起进程，空数据目录上照样能答。
-        // 空查询是 400 而不是「全部命中」：空串匹配每一行，那不是人在搜索框里想要的。
-        if segments.len() == 1 && segments[0] == "search" {
-            if request.method != "GET" {
-                return Err(method_not_allowed("GET"));
             }
-            let query = request.query("q").unwrap_or("").trim();
-            if query.is_empty() {
-                return Err(ApiFailure::new(
-                    400,
-                    code::BAD_REQUEST,
-                    "the q parameter is required: an empty query matches every message",
-                ));
+            (1, "POST") => {
+                self.prepare_post(request)?;
+                let body: MemoryRememberRequest = self.parse_json(request)?.ok_or_else(|| {
+                    ApiFailure::new(422, code::UNPROCESSABLE, "a memory needs a text")
+                })?;
+                crate::memory_route::remember(
+                    &data_dir,
+                    &body.scope,
+                    &body.workspace,
+                    &body.text,
+                    now_millis(),
+                )
+                .map(|entry| Response::json(201, &entry))
+                .map_err(memory_failure)
             }
-            // 默认 20、上限 100：一次搜索是给人看的，不是导出。
-            let limit = parse_positive(
-                request.query("limit"),
-                SEARCH_LIMIT_DEFAULT,
-                SEARCH_LIMIT_MAX,
-                "limit must be a positive integer",
-            )?;
-            return crate::search_route::search(&self.shared.options.data_dir, query, limit)
-                .map(|report| Response::json(200, &report))
-                .map_err(|error| {
-                    // 读坏了就是 500，绝不是空列表：空列表只意味着「确实没有」。
+            (2, "POST") if segments[1] == "forget" => {
+                self.prepare_post(request)?;
+                let body: MemoryForgetRequest = self.parse_json(request)?.ok_or_else(|| {
                     ApiFailure::new(
-                        500,
-                        code::LOG_READ_FAILED,
-                        format!("the session logs could not be read: {}", error.0),
+                        422,
+                        code::UNPROCESSABLE,
+                        "which memory should be forgotten?",
                     )
-                });
+                })?;
+                crate::memory_route::forget(&data_dir, &body.id, now_millis())
+                    .map(|row| Response::json(200, &row))
+                    .map_err(memory_failure)
+            }
+            (2, "POST") if segments[1] == "compact" => {
+                self.prepare_post(request)?;
+                let body: MemoryCompactRequest = self.parse_json(request)?.ok_or_else(|| {
+                    ApiFailure::new(422, code::UNPROCESSABLE, "a compact request needs a scope")
+                })?;
+                crate::memory_route::compact(
+                    &data_dir,
+                    &body.scope,
+                    &body.workspace,
+                    body.dry_run,
+                    now_millis(),
+                )
+                .map(|report| Response::json(200, &report))
+                .map_err(memory_failure)
+            }
+            (1, _) => Err(method_not_allowed("GET, POST")),
+            (2, _) => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
-        if segments.first().copied() != Some("sessions") {
-            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint"));
+    }
+
+    fn handle_search(&self, request: &Request) -> ApiResult<Response> {
+        if request.method != "GET" {
+            return Err(method_not_allowed("GET"));
         }
+        let query = request.query("q").unwrap_or("").trim();
+        if query.is_empty() {
+            return Err(ApiFailure::new(
+                400,
+                code::BAD_REQUEST,
+                "the q parameter is required: an empty query matches every message",
+            ));
+        }
+        let limit = parse_positive(
+            request.query("limit"),
+            SEARCH_LIMIT_DEFAULT,
+            SEARCH_LIMIT_MAX,
+            "limit must be a positive integer",
+        )?;
+        crate::search_route::search(&self.shared.options.data_dir, query, limit)
+            .map(|report| Response::json(200, &report))
+            .map_err(|error| {
+                ApiFailure::new(
+                    500,
+                    code::LOG_READ_FAILED,
+                    format!("the session logs could not be read: {}", error.0),
+                )
+            })
+    }
+
+    fn handle_sessions(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
         match segments.len() {
             1 => match request.method.as_str() {
                 "GET" => self.handle_list(request),
@@ -943,94 +688,7 @@ impl Server {
                 "GET" => self.handle_detail(segments[1]),
                 _ => Err(method_not_allowed("GET")),
             },
-            3 => match segments[2] {
-                "events" if request.method == "GET" => self.handle_events(request, segments[1]),
-                "log" if request.method == "GET" => self.handle_session_log(segments[1]),
-                "delete" if request.method == "POST" => self.handle_delete(request, segments[1]),
-                "fork" if request.method == "POST" => self.handle_fork(request, segments[1]),
-                "messages" if request.method == "POST" => {
-                    self.handle_post_message(request, segments[1])
-                }
-                "retry" if request.method == "POST" => self.handle_retry_turn(request, segments[1]),
-                "cancel" if request.method == "POST" => self.handle_cancel(request, segments[1]),
-                "steer" if request.method == "POST" => self.handle_steer(request, segments[1]),
-                "workbench" if request.method == "POST" => {
-                    self.handle_switch_workbench(request, segments[1])
-                }
-                "approve" if request.method == "POST" => {
-                    self.handle_set_approve(request, segments[1])
-                }
-                "permission" if request.method == "POST" => {
-                    self.handle_set_permission(request, segments[1])
-                }
-                "rename" if request.method == "POST" => self.handle_rename(request, segments[1]),
-                "archive" if request.method == "POST" => self.handle_archive(request, segments[1]),
-                "command" if request.method == "POST" => self.handle_command(request, segments[1]),
-                "compact" if request.method == "POST" => self.handle_compact(request, segments[1]),
-                "feedback" if request.method == "POST" => {
-                    self.handle_feedback(request, segments[1])
-                }
-                "goal" if request.method == "GET" => self.handle_goal(segments[1]),
-                "goal" if request.method == "POST" => self.handle_goal_start(request, segments[1]),
-                "inbox" if request.method == "GET" => self.handle_inbox(segments[1]),
-                "todos" if request.method == "GET" => self.handle_todos(segments[1]),
-                "usage" if request.method == "GET" => self.handle_usage(segments[1]),
-                "activity" if request.method == "GET" => self.handle_activity(request, segments[1]),
-                "subagents" if request.method == "POST" => {
-                    self.handle_subagent_spawn(request, segments[1])
-                }
-                "subagents" if request.method == "GET" => self.handle_subagents(segments[1]),
-                "delivery" if request.method == "GET" => self.handle_delivery(segments[1]),
-                "worktrees" if request.method == "GET" || request.method == "POST" => {
-                    self.handle_worktrees(request, segments[1])
-                }
-                "checkpoints" if request.method == "GET" => self.handle_checkpoints(segments[1]),
-                "files" if request.method == "GET" => {
-                    self.handle_workspace_files(request, segments[1])
-                }
-                "file" if request.method == "GET" => {
-                    self.handle_workspace_file(request, segments[1])
-                }
-                "file" if request.method == "PUT" => {
-                    self.handle_workspace_write(request, segments[1])
-                }
-                "revert" if request.method == "POST" => {
-                    self.handle_workspace_revert(request, segments[1])
-                }
-                "diff" if request.method == "GET" => {
-                    self.handle_workspace_diff(request, segments[1])
-                }
-                "search" if request.method == "GET" => {
-                    self.handle_workspace_search(request, segments[1])
-                }
-                "stream" => Err(method_not_allowed("GET")),
-                "events" => Err(method_not_allowed("GET")),
-                "log" => Err(method_not_allowed("GET")),
-                "fork" => Err(method_not_allowed("POST")),
-                "messages" => Err(method_not_allowed("POST")),
-                "retry" => Err(method_not_allowed("POST")),
-                "cancel" => Err(method_not_allowed("POST")),
-                "steer" => Err(method_not_allowed("POST")),
-                "workbench" => Err(method_not_allowed("POST")),
-                "command" => Err(method_not_allowed("POST")),
-                "compact" => Err(method_not_allowed("POST")),
-                "feedback" => Err(method_not_allowed("POST")),
-                "goal" => Err(method_not_allowed("GET, POST")),
-                "inbox" => Err(method_not_allowed("GET")),
-                "todos" => Err(method_not_allowed("GET")),
-                "usage" => Err(method_not_allowed("GET")),
-                "activity" => Err(method_not_allowed("GET")),
-                "subagents" => Err(method_not_allowed("GET, POST")),
-                "delivery" => Err(method_not_allowed("GET")),
-                "worktrees" => Err(method_not_allowed("GET, POST")),
-                "checkpoints" => Err(method_not_allowed("GET")),
-                "files" => Err(method_not_allowed("GET")),
-                "file" => Err(method_not_allowed("GET, PUT")),
-                "revert" => Err(method_not_allowed("POST")),
-                "diff" => Err(method_not_allowed("GET")),
-                "search" => Err(method_not_allowed("GET")),
-                _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
-            },
+            3 => self.handle_session_action(request, segments),
             4 if segments[2] == "pr" && segments[3] == "publish" => {
                 if request.method != "POST" {
                     return Err(method_not_allowed("POST"));
@@ -1099,6 +757,326 @@ impl Server {
             }
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
+    }
+
+    fn session_methods(action: &str) -> Option<&'static str> {
+        match action {
+            "events" | "log" | "inbox" | "todos" | "usage" | "activity" | "delivery"
+            | "checkpoints" | "files" | "diff" | "search" | "stream" => Some("GET"),
+            "delete" | "fork" | "messages" | "retry" | "cancel" | "steer" | "workbench"
+            | "approve" | "permission" | "rename" | "archive" | "command" | "compact"
+            | "feedback" | "revert" => Some("POST"),
+            "goal" | "subagents" | "worktrees" => Some("GET, POST"),
+            "file" => Some("GET, PUT"),
+            _ => None,
+        }
+    }
+
+    fn handle_session_action(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match request.method.as_str() {
+            "GET" => self.handle_session_get(request, segments),
+            "POST" => self.handle_session_post(request, segments),
+            "PUT" => self.handle_session_put(request, segments),
+            _ => self.handle_session_method_not_allowed(segments),
+        }
+    }
+
+    fn handle_session_get(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match segments[2] {
+            "events" => self.handle_events(request, segments[1]),
+            "log" => self.handle_session_log(segments[1]),
+            "goal" => self.handle_goal(segments[1]),
+            "inbox" => self.handle_inbox(segments[1]),
+            "todos" => self.handle_todos(segments[1]),
+            "usage" => self.handle_usage(segments[1]),
+            "activity" => self.handle_activity(request, segments[1]),
+            "subagents" => self.handle_subagents(segments[1]),
+            "delivery" => self.handle_delivery(segments[1]),
+            "worktrees" => self.handle_worktrees(request, segments[1]),
+            "checkpoints" => self.handle_checkpoints(segments[1]),
+            "files" => self.handle_workspace_files(request, segments[1]),
+            "file" => self.handle_workspace_file(request, segments[1]),
+            "diff" => self.handle_workspace_diff(request, segments[1]),
+            "search" => self.handle_workspace_search(request, segments[1]),
+            _ => self.handle_session_method_not_allowed(segments),
+        }
+    }
+
+    fn handle_session_post(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match segments[2] {
+            "delete" => self.handle_delete(request, segments[1]),
+            "fork" => self.handle_fork(request, segments[1]),
+            "messages" => self.handle_post_message(request, segments[1]),
+            "retry" => self.handle_retry_turn(request, segments[1]),
+            "cancel" => self.handle_cancel(request, segments[1]),
+            "steer" => self.handle_steer(request, segments[1]),
+            "workbench" => self.handle_switch_workbench(request, segments[1]),
+            "approve" => self.handle_set_approve(request, segments[1]),
+            "permission" => self.handle_set_permission(request, segments[1]),
+            "rename" => self.handle_rename(request, segments[1]),
+            "archive" => self.handle_archive(request, segments[1]),
+            "command" => self.handle_command(request, segments[1]),
+            "compact" => self.handle_compact(request, segments[1]),
+            "feedback" => self.handle_feedback(request, segments[1]),
+            "goal" => self.handle_goal_start(request, segments[1]),
+            "subagents" => self.handle_subagent_spawn(request, segments[1]),
+            "worktrees" => self.handle_worktrees(request, segments[1]),
+            "revert" => self.handle_workspace_revert(request, segments[1]),
+            _ => self.handle_session_method_not_allowed(segments),
+        }
+    }
+
+    fn handle_session_put(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match segments[2] {
+            "file" => self.handle_workspace_write(request, segments[1]),
+            _ => self.handle_session_method_not_allowed(segments),
+        }
+    }
+
+    fn handle_session_method_not_allowed(&self, segments: &[&str]) -> ApiResult<Response> {
+        match Self::session_methods(segments[2]) {
+            Some(methods) => Err(method_not_allowed(methods)),
+            None => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
+        }
+    }
+
+    fn provider_admin(&self) -> ApiResult<&crate::providers_route::AdminHandle> {
+        self.shared.options.provider_admin.as_ref().ok_or_else(|| {
+            ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "provider administration is not available in this process",
+            )
+        })
+    }
+
+    fn handle_providers(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => self.provider_report(),
+            (1, _) => Err(method_not_allowed("GET")),
+            (2, "GET") if segments[1] == "custom" => self.provider_custom_get(),
+            (2, "POST") if segments[1] == "custom" => self.provider_custom_save(request),
+            (3, "DELETE") if segments[1] == "custom" => {
+                self.provider_custom_delete(request, segments[2])
+            }
+            (2, "POST") if segments[1] == "select" => self.provider_select(request),
+            (2, "POST") if segments[1] == "key" => self.provider_key(request),
+            (2, "POST") if segments[1] == "oauth" => self.provider_oauth(request),
+            (2, "POST") if segments[1] == "probe" => self.provider_probe(request),
+            (2, "POST") if segments[1] == "defaults" => self.provider_defaults(request),
+            (2, "POST") if segments[1] == "effort" => self.provider_effort(request),
+            (2, "POST") if segments[1] == "model" => self.provider_model(request),
+            (2, "GET") if segments[1] == "model" => self.provider_model_get(),
+            (2, "GET") if segments[1] == "catalog" => self.provider_catalog(request),
+            (3, "POST") if segments[1] == "catalog" && segments[2] == "draft" => {
+                self.provider_catalog_draft(request)
+            }
+            (3, "GET") if segments[1] == "oauth" => self.provider_oauth_status(segments[2]),
+            (2, "GET") if segments[1] == "models" => {
+                Ok(Response::json(200, &self.observed_models()))
+            }
+            (2, _) if segments[1] == "models" => Err(method_not_allowed("GET")),
+            (2, _) if segments[1] == "catalog" => Err(method_not_allowed("GET")),
+            (2, _)
+                if matches!(
+                    segments[1],
+                    "select" | "key" | "oauth" | "probe" | "defaults" | "model" | "effort"
+                ) =>
+            {
+                Err(method_not_allowed("POST"))
+            }
+            (3, _) if segments[1] == "catalog" && segments[2] == "draft" => {
+                Err(method_not_allowed("POST"))
+            }
+            (3, _) if segments[1] == "oauth" => Err(method_not_allowed("GET")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
+        }
+    }
+
+    fn provider_report(&self) -> ApiResult<Response> {
+        let mut report = serde_json::to_value(&self.shared.options.providers).map_err(|error| {
+            ApiFailure::new(
+                500,
+                code::INTERNAL,
+                format!("encode the provider report: {error}"),
+            )
+        })?;
+        if let (Some(admin), Some(defaults)) = (
+            self.shared.options.provider_admin.as_ref(),
+            report
+                .get_mut("defaults")
+                .and_then(serde_json::Value::as_object_mut),
+        ) {
+            if let Some(effort) = admin.live_effort() {
+                defaults.insert(
+                    "reasoningEffort".to_string(),
+                    serde_json::Value::String(effort),
+                );
+            }
+        }
+        Ok(Response::json(200, &report))
+    }
+
+    fn provider_custom_get(&self) -> ApiResult<Response> {
+        self.provider_admin()?
+            .custom_providers()
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_custom_save(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::CustomProviderRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    "a custom provider needs an id, base URL and at least one model",
+                )
+            })?;
+        self.provider_admin()?
+            .save_custom_provider(body)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_custom_delete(&self, request: &Request, id: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        self.provider_admin()?
+            .delete_custom_provider(id)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_select(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::SelectRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    "a provider switch needs a provider",
+                )
+            })?;
+        self.provider_admin()?
+            .select(body)
+            .map(|mutation| Response::json(200, &mutation))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_key(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::KeyRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    "an API key needs a provider and a key",
+                )
+            })?;
+        self.provider_admin()?
+            .set_key(body)
+            .map(|mutation| Response::json(200, &mutation))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_oauth(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::OAuthRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "a browser login needs a provider")
+            })?;
+        self.provider_admin()?
+            .begin_oauth(body)
+            .map(|start| Response::json(202, &start))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_probe(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::ProbeRequest =
+            self.parse_json(request)?.unwrap_or_default();
+        self.provider_admin()?
+            .probe(body)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_defaults(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::DefaultsRequest =
+            self.parse_json(request)?.unwrap_or_default();
+        self.provider_admin()?
+            .write_defaults(body)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_effort(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::EffortRequest =
+            self.parse_json(request)?.unwrap_or_default();
+        self.provider_admin()?
+            .select_effort(body)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_model(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::ModelSwitchRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(
+                    400,
+                    code::BAD_REQUEST,
+                    "POST /api/providers/model needs a JSON object",
+                )
+            })?;
+        self.provider_admin()?
+            .select_model(&body.model)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_model_get(&self) -> ApiResult<Response> {
+        self.provider_admin()?
+            .current_model()
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_catalog(&self, request: &Request) -> ApiResult<Response> {
+        let body = crate::providers_route::CatalogRequest {
+            provider: request.query("provider").unwrap_or("").trim().to_string(),
+            account: request.query("account").unwrap_or("").trim().to_string(),
+        };
+        self.provider_admin()?
+            .catalog(body)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_catalog_draft(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::providers_route::DraftCatalogRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(
+                    400,
+                    code::BAD_REQUEST,
+                    "POST /api/providers/catalog/draft needs a JSON object",
+                )
+            })?;
+        self.provider_admin()?
+            .catalog_draft(body)
+            .map(|reply| Response::json(200, &reply))
+            .map_err(provider_admin_failure)
+    }
+
+    fn provider_oauth_status(&self, id: &str) -> ApiResult<Response> {
+        self.provider_admin()?
+            .oauth_status(id)
+            .map(|status| Response::json(200, &status))
+            .map_err(provider_admin_failure)
     }
 
     /// One session's goal, folded from its own log.

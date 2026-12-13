@@ -429,9 +429,9 @@ pub(super) struct ResidentHost {
     /// Arc would keep the turn alive while the next turn built a second agent
     /// for the same session, which is two writers on one log.
     pub(super) in_flight: AtomicUsize,
-    /// Dropped with the host. `WiredTools` owns the plugin host and the MCP
+    /// Dropped with the host. `Runtime` owns the plugin host and the MCP
     /// children; dropping it unloads the plugins whose tools this agent exposes.
-    pub(super) _wired: crate::wiring::WiredTools,
+    pub(super) _runtime: agent_evolution_runtime::Runtime,
 }
 
 /// A borrowed resident host. Dropping the lease makes the host evictable again.
@@ -743,50 +743,51 @@ impl WebRunner {
         // A no-tool workbench must not install the executor adapter: its
         // `batch` wrapper would still be advertised as a one-tool schema.
         let tool_less = pack.tools.is_empty();
-        let wired = crate::wiring::build(crate::wiring::BuildOptions {
-            cfg: self.env.cfg.as_ref(),
-            log: Some(log_path.clone()),
-            provider: Arc::clone(&self.provider),
-            model: model.clone(),
-            data_dir: self.env.data_dir.clone(),
-            workspace: self.workspace.clone(),
-            sandbox: sandbox.as_str().to_string(),
-            remote: self.remote.clone(),
-            remote_sandbox: self.remote_sandbox.clone(),
-            remote_fs: self.remote_fs.clone(),
-            exec_sandbox,
-            approver,
-            child_approver,
-            mcp_auth: Some(Arc::new(crate::runtime_host::HostMcpAuth)),
-            memory: Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
-                self.env.data_dir.clone(),
-                self.env.cfg.as_ref(),
-            ))),
-            limits: DefaultLimits,
-            system: self.env.system.clone(),
-            parent_session: session_id.to_string(),
-            goal: false,
-            workbench: Some(pack),
-            asker: Some(Arc::new(WebAsker {
-                calls: crate::chat::CallLocator::new(Arc::clone(&log)),
-                log: Arc::clone(&log),
-                session: session_id.to_string(),
-                path: log_path.clone(),
-                cancel: cancel.clone(),
-            })),
-        })
-        .map_err(|e| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
-                format!("web: wiring: {}", e.message()),
-            )
-        })?;
-        note_diagnostics(&self.env.data_dir, &wired.notes);
+        let runtime =
+            agent_evolution_runtime::Runtime::build(agent_evolution_runtime::RuntimeOptions {
+                cfg: self.env.cfg.as_ref(),
+                log: Some(log_path.clone()),
+                provider: Arc::clone(&self.provider),
+                model: model.clone(),
+                data_dir: self.env.data_dir.clone(),
+                workspace: self.workspace.clone(),
+                sandbox: sandbox.as_str().to_string(),
+                remote: self.remote.clone(),
+                remote_sandbox: self.remote_sandbox.clone(),
+                remote_fs: self.remote_fs.clone(),
+                exec_sandbox,
+                approver,
+                child_approver,
+                mcp_auth: Some(Arc::new(crate::runtime_host::HostMcpAuth)),
+                memory: Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
+                    self.env.data_dir.clone(),
+                    self.env.cfg.as_ref(),
+                ))),
+                limits: DefaultLimits,
+                system: self.env.system.clone(),
+                parent_session: session_id.to_string(),
+                goal: false,
+                workbench: Some(pack),
+                asker: Some(Arc::new(WebAsker {
+                    calls: crate::chat::CallLocator::new(Arc::clone(&log)),
+                    log: Arc::clone(&log),
+                    session: session_id.to_string(),
+                    path: log_path.clone(),
+                    cancel: cancel.clone(),
+                })),
+            })
+            .map_err(|e| {
+                agent_evolution_core::Error::new(
+                    agent_evolution_core::ErrorKind::Invalid,
+                    format!("web: wiring: {}", e.message()),
+                )
+            })?;
+        note_diagnostics(&self.env.data_dir, runtime.notes());
         // The catalog must come from the same registry the executor will
         // advertise. A hand-written list would keep naming a tool this platform
         // dropped, and the model would search for something that cannot exist.
-        let tool_catalog = wired.catalog();
-        let executor = wired.executor();
+        let tool_catalog = runtime.catalog();
+        let executor = runtime.executor();
         let auto_verify = (self.env.cfg.verify.after_edit
             && executor.specs().iter().any(|spec| spec.name == "verify"))
         .then(|| self.env.cfg.verify.only.clone());
@@ -849,7 +850,7 @@ impl WebRunner {
                 .map(agent_evolution_tool::builtin::remote_fs::RemoteFs::new),
         ));
         opts.hidden = Some(Arc::new(crate::context_tools::hidden_hook(&log_path)));
-        opts.hooks = wired.hooks().clone();
+        opts.hooks = runtime.hooks().clone();
         opts.on_delta = Some(on_delta);
         opts.on_reasoning = Some(on_reasoning);
         opts.steering = Some(steering);
@@ -915,7 +916,7 @@ impl WebRunner {
                 self.env.cfg.as_ref(),
             ),
             in_flight: AtomicUsize::new(0),
-            _wired: wired,
+            _runtime: runtime,
         });
         hosts.insert(session_id.to_string(), Arc::clone(&host), now);
         host.in_flight.fetch_add(1, Ordering::SeqCst);

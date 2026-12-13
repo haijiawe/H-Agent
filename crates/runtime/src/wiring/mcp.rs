@@ -300,6 +300,14 @@ impl Tool for McpNotificationTool {
 /// here is advertised from the next request without restarting the session.
 /// Removal is immediate: a tool the server withdrew disappears from the
 /// registry, and a call already in flight keeps the `Arc` it looked up.
+struct RefreshBatch {
+    attempted: usize,
+    problems: Vec<String>,
+    tools: Option<ToolRefresh>,
+    resources: Option<ListRefresh>,
+    prompts: Option<ListRefresh>,
+}
+
 pub(super) struct McpRefreshTool {
     pub(super) client: Arc<Mutex<Box<dyn Client>>>,
     pub(super) server: String,
@@ -466,46 +474,46 @@ impl McpRefreshTool {
     }
 }
 
-impl Tool for McpRefreshTool {
-    fn spec(&self) -> ToolSpec {
-        self.spec.clone()
-    }
-
-    fn call(&self, _call: Call) -> ToolResult {
+impl McpRefreshTool {
+    fn refresh(&self) -> RefreshBatch {
         let mut guard = match self.client.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        let mut attempted = 0usize;
-        let mut problems = Vec::new();
-        let mut tools: Option<ToolRefresh> = None;
+        let mut batch = RefreshBatch {
+            attempted: 0,
+            problems: Vec::new(),
+            tools: None,
+            resources: None,
+            prompts: None,
+        };
         if self.surfaces.tools {
-            attempted += 1;
+            batch.attempted += 1;
             match guard.tools() {
-                Ok(defs) => tools = Some(self.apply_tools(defs)),
-                Err(err) => problems.push(format!("tools/list: {err}")),
+                Ok(defs) => batch.tools = Some(self.apply_tools(defs)),
+                Err(err) => batch.problems.push(format!("tools/list: {err}")),
             }
         }
-        let mut resources: Option<ListRefresh> = None;
         if self.surfaces.resources {
-            attempted += 1;
+            batch.attempted += 1;
             match guard.resources() {
-                Ok(list) => resources = Some(self.apply_resources(list)),
-                Err(err) => problems.push(format!("resources/list: {err}")),
+                Ok(list) => batch.resources = Some(self.apply_resources(list)),
+                Err(err) => batch.problems.push(format!("resources/list: {err}")),
             }
         }
-        let mut prompts: Option<ListRefresh> = None;
         if self.surfaces.prompts {
-            attempted += 1;
+            batch.attempted += 1;
             match guard.prompts() {
-                Ok(list) => prompts = Some(self.apply_prompts(list)),
-                Err(err) => problems.push(format!("prompts/list: {err}")),
+                Ok(list) => batch.prompts = Some(self.apply_prompts(list)),
+                Err(err) => batch.problems.push(format!("prompts/list: {err}")),
             }
         }
-        drop(guard);
+        batch
+    }
 
+    fn render_body(&self, batch: &RefreshBatch) -> String {
         let mut body = format!("mcp_refresh: server {:?}", self.server);
-        if let Some((total, added, removed, skipped)) = &tools {
+        if let Some((total, added, removed, skipped)) = &batch.tools {
             body.push_str(&format!(
                 " now lists {total} tool(s); {} added, {} removed.",
                 added.len(),
@@ -526,7 +534,7 @@ impl Tool for McpRefreshTool {
         } else if !self.surfaces.tools {
             body.push_str(" (tools not refreshed)");
         }
-        if let Some((total, added, removed)) = &resources {
+        if let Some((total, added, removed)) = &batch.resources {
             body.push_str(&format!(
                 "\nResources: {total} now; {} added, {} removed.",
                 added.len(),
@@ -539,7 +547,7 @@ impl Tool for McpRefreshTool {
                 body.push_str(&format!("\nResource removed: {}", removed.join(", ")));
             }
         }
-        if let Some((total, added, removed)) = &prompts {
+        if let Some((total, added, removed)) = &batch.prompts {
             body.push_str(&format!(
                 "\nPrompts: {total} now; {} added, {} removed.",
                 added.len(),
@@ -552,15 +560,17 @@ impl Tool for McpRefreshTool {
                 body.push_str(&format!("\nPrompt removed: {}", removed.join(", ")));
             }
         }
-        if !problems.is_empty() {
-            body.push_str(&format!("\nNot refreshed: {}", problems.join("; ")));
+        if !batch.problems.is_empty() {
+            body.push_str(&format!("\nNot refreshed: {}", batch.problems.join("; ")));
         }
         body.push_str(
             "\nNew tools are advertised from the next model request. Resource and prompt lists changed here take effect on the next request too; a surface this server did not declare as changeable stays fixed until restart.",
         );
-        let (body, cut) = truncate(&body, effective_limits(self.limits));
+        body
+    }
 
-        if attempted > 0 && problems.len() == attempted {
+    fn finish(&self, batch: RefreshBatch, body: String, cut: bool) -> ToolResult {
+        if batch.attempted > 0 && batch.problems.len() == batch.attempted {
             return ToolResult::error(CODE_MCP_CALL_FAILED, body);
         }
         let mut out = ToolResult::ok(body)
@@ -578,19 +588,19 @@ impl Tool for McpRefreshTool {
                 }
                 json!(names)
             });
-        if let Some((total, added, removed, _)) = tools {
+        if let Some((total, added, removed, _)) = batch.tools {
             out = out
                 .with_meta("total", json!(total))
                 .with_meta("added", json!(added))
                 .with_meta("removed", json!(removed));
         }
-        if let Some((total, added, removed)) = resources {
+        if let Some((total, added, removed)) = batch.resources {
             out = out.with_meta(
                 "resources",
                 json!({"total": total, "added": added, "removed": removed}),
             );
         }
-        if let Some((total, added, removed)) = prompts {
+        if let Some((total, added, removed)) = batch.prompts {
             out = out.with_meta(
                 "prompts",
                 json!({"total": total, "added": added, "removed": removed}),
@@ -598,6 +608,18 @@ impl Tool for McpRefreshTool {
         }
         out.truncated = cut;
         out
+    }
+}
+
+impl Tool for McpRefreshTool {
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+
+    fn call(&self, _call: Call) -> ToolResult {
+        let batch = self.refresh();
+        let (body, cut) = truncate(&self.render_body(&batch), effective_limits(self.limits));
+        self.finish(batch, body, cut)
     }
 
     fn parallel_safe(&self) -> bool {

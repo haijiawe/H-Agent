@@ -58,6 +58,7 @@ import { ProviderSection } from './ProviderSection';
 import { SectionShell } from './SectionShell';
 import { CapabilityAdmin } from './CapabilityAdmin';
 import { MarketSection } from './MarketSection';
+import { DeveloperSection } from './DeveloperSection';
 import { AgentPresetsSection } from './AgentPresetsSection';
 import { DoctorSection } from './DoctorSection';
 import { IndexSection } from './IndexSection';
@@ -170,6 +171,7 @@ const SECTION_LINKS = [
   { id: 'skills', label: 'settings.section.skills', glyph: '⌘', group: 'settings.nav.group.configuration' },
   { id: 'mcp', label: 'settings.section.mcp', glyph: '⇄', group: 'settings.nav.group.configuration' },
   { id: 'market', label: 'settings.section.market', glyph: '▣', group: 'settings.nav.group.configuration' },
+  { id: 'developer', label: 'settings.section.developer', glyph: '⌁', group: 'settings.nav.group.configuration' },
   { id: 'maintenance', label: 'settings.section.maintenance', glyph: '✚', group: 'settings.nav.group.runtime' },
 ] as const;
 
@@ -1116,8 +1118,18 @@ export function SettingsPage({
             </SectionShell>
 
             <SectionShell
-              id="maintenance"
+              id="developer"
               index={8}
+              title={ui('settings.section.developer')}
+              lead={ui('settings.developer.lead')}
+              active={activeSection === 'developer'}
+            >
+              <DeveloperSection onOpenSection={(section) => setActiveSection(section)} />
+            </SectionShell>
+
+            <SectionShell
+              id="maintenance"
+              index={9}
               title={ui('settings.section.maintenance')}
               lead={ui('settings.maintenance.lead')}
               active={activeSection === 'maintenance'}

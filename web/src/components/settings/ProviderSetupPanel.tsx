@@ -716,8 +716,9 @@ export function ProviderSetupPanel({
       setFailure(null);
       try {
         let reply = await writer.saveCustomProvider(request);
-        if (key.trim() !== '' && writer.setProviderKey !== undefined) {
-          await writer.setProviderKey(request.id, key.trim(), request.models[0]!.id, '');
+        const firstModel = request.models[0]?.id;
+        if (key.trim() !== '' && firstModel !== undefined && writer.setProviderKey !== undefined) {
+          await writer.setProviderKey(request.id, key.trim(), firstModel, '');
           if (writer.customProviders !== undefined) {
             reply = await writer.customProviders();
           }

@@ -1,0 +1,102 @@
+# 30 二次开发的最小样例
+
+> 面向要在这棵树里加东西的人。下面按改动成本列插件、内置工具、设置页三条路径，
+> 每条都给出一个可运行的文件。
+
+## 1. 加一个插件
+
+样例：[`examples/plugins/hello/`](../examples/plugins/hello/README.md)。
+
+它只有一个 `plugin.json` 和一个 Node 入口，工具名是 `greet`。复制目录，改
+`plugin.json` 的 `name` 和 `entry`，再改 `callTool` 里的分支。
+
+```text
+node scripts/check-plugin-example.cjs
+```
+
+门禁会启动样例，走 `initialize` → `tools/list` → `tools/call` → `shutdown`，
+并检查 stdout 的每一帧都是 JSON。插件不参与 Rust 构建，没有第二套编译产物。
+
+三条规则：
+
+- stdout 只放 JSON-RPC 帧，诊断走 stderr；
+- 每个答复的 `id` 原样回送；
+- 工具拒绝执行时返回 `{output, isError: true}`，不是 JSON-RPC error。
+
+## 2. 加一个内置工具
+
+样例：[`crates/tool/examples/echo_tool.rs`](../crates/tool/examples/echo_tool.rs)。
+
+```text
+cargo run -p agent-evolution-tool --example echo_tool
+```
+
+它实现 `Tool::spec` 与 `Tool::call`，注册进 `Registry`，然后直接调用一次。接进
+宿主还要两步：
+
+1. 在 `crates/tool/src/builtin/mod.rs` 注册；
+2. 在 `crates/tool/src/safety/policy.rs` 点名允许/审批规则。
+
+没被点名的工具会被兜底策略拒绝。写文件、起进程或问人的工具必须
+`parallel_safe() == false`；只读工具才可以并行。
+
+## 3. 加一个设置页面
+
+样例：[`web/src/components/settings/DeveloperSection.tsx`](../web/src/components/settings/DeveloperSection.tsx)。
+
+它给出页面内容需要的部分：导航、i18n、局部状态、CSS 和测试；`SectionShell`
+外壳和稳定 id 在 `SettingsPage.tsx` 里。复制后按下面五步接进去：
+
+1. 在 `SettingsPage.tsx` 的 `SECTION_LINKS` 加一项，并在渲染区加一个 `SectionShell`；
+2. 给新节一个稳定 `id`，导航和 `aria-controls` 都从它生成；
+3. 在 `i18n.ts` 加中文键，`i18n.en.ts` 按中文源串补英文；
+4. 样式放 `web/src/styles/panels/settings-refresh.css`，颜色只用 Morrow token；
+5. 加一个 `*.test.tsx`，至少钉住“未选中时不挂载子组件”和页面自己的状态。
+
+验证：
+
+```text
+cd web
+npm run typecheck
+npx vitest run src/components/settings/DeveloperSection.test.tsx
+```
+
+## 4. 库级复用 runtime
+
+要在另一个宿主里复用工具装配，用稳定门面：
+
+```rust
+let runtime = agent_evolution_runtime::Runtime::build(
+    agent_evolution_runtime::RuntimeOptions { /* 与 BuildOptions 相同的字段 */ },
+)?;
+let executor = runtime.executor();
+let catalog = runtime.catalog();
+```
+
+`RuntimeOptions` 是 `BuildOptions` 的稳定别名；`Runtime` 持有 MCP 子进程与插件宿主，
+drop 时关闭它们。还没迁移的调用方可以继续使用
+`agent_evolution_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
+`Runtime::as_wired` / `Runtime::into_wired` 拿到低层值。
+
+## 共同门禁
+
+```text
+pwsh -File check.ps1
+```
+
+协议改动还要过 `node scripts/check-protocol.cjs`。它检查结构体成员、`Option` 的可选性、
+基础类型族，以及 `code`/`status`/`decision`/`kind`/`attachment_kind` 的全部字符串常量。
+
+`node scripts/check-quality.cjs` 是另一道预算：生产 Rust（`#[cfg(test)]` 之前）不允许
+`unwrap()`、`todo!`、`unimplemented!` 或 `dbg!`；Web 源码不允许 `any` 类型逃逸、
+`@ts-ignore`、`@ts-expect-error`、`@ts-nocheck` 或遗留的 `console.log`。`expect`、`panic`、
+`allow`、`unsafe` 和 `eslint-disable` 有数量上限，新增会失败，降低后再把上限调低。
+`node --test scripts/check-quality.test.cjs` 用四个夹具验证门禁本身。
+
+## 相关
+
+- [`AGENTS.md`](../AGENTS.md) — 改任何文件前先读
+- [`crates/README.md`](../crates/README.md) — 「我想做 X，去哪」
+- [`crates/tool/README.md`](../crates/tool/README.md) — 工具边界与策略
+- [`crates/plugin/PROTOCOL.md`](../crates/plugin/PROTOCOL.md) — 插件 JSON-RPC 契约
+- [`web/src/components/README.md`](../web/src/components/README.md) — 组件功能域

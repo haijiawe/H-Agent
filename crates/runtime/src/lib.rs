@@ -4,11 +4,100 @@
 //! used to live in `agent-evolution-cli`. The CLI keeps its command parsing, OAuth login
 //! and memory prompt wiring; those are product adapters, not runtime policy.
 //!
-//! The next step is to rename `BuildOptions`/`WiredTools` into the stable
-//! `RuntimeOptions`/`Runtime` facade.
+//! A host that wants the stable surface should call [`Runtime::build`] with
+//! [`RuntimeOptions`]. `wiring::BuildOptions` and `wiring::WiredTools` remain
+//! public as the low-level implementation, so an existing caller can migrate one
+//! name at a time without changing behaviour.
 
 pub mod bridges;
 pub mod context_tools;
 pub mod wiring;
 
 pub use wiring::{build, BuildOptions, McpAuth, WiredTools};
+
+use std::sync::Arc;
+
+use agent_evolution_tool::{Policy, Registry};
+
+/// The stable name for the inputs needed to assemble one runtime.
+///
+/// The fields still live on [`BuildOptions`] during the migration window;
+/// callers that use this alias are insulated from the module path moving again.
+pub type RuntimeOptions<'a> = BuildOptions<'a>;
+
+/// A built runtime, owning every registry, policy and child process it created.
+///
+/// Dropping it closes the MCP clients and unloads the plugin host in the same
+/// order the low-level [`WiredTools`] did. The accessors are the stable API;
+/// [`Runtime::into_wired`] is the escape hatch for code that still needs the
+/// raw wiring.
+pub struct Runtime {
+    inner: WiredTools,
+}
+
+impl Runtime {
+    /// Build the full tool set for one turn.
+    pub fn build(options: RuntimeOptions<'_>) -> agent_evolution_core::Result<Self> {
+        wiring::build(options).map(Self::from_wired)
+    }
+
+    /// Adopt a runtime that was assembled through [`wiring::build`].
+    pub fn from_wired(inner: WiredTools) -> Self {
+        Self { inner }
+    }
+
+    /// The raw wiring, for callers that have not migrated yet.
+    pub fn as_wired(&self) -> &WiredTools {
+        &self.inner
+    }
+
+    /// Consume the facade and return the raw wiring.
+    pub fn into_wired(self) -> WiredTools {
+        self.inner
+    }
+
+    /// The executor the loop runs tools through.
+    pub fn executor(&self) -> agent_evolution_tool::Executor {
+        self.inner.executor()
+    }
+
+    /// Names in registry order, for the `tools=N` diagnostic line.
+    pub fn names(&self) -> Vec<String> {
+        self.inner.names()
+    }
+
+    /// Every advertised tool with its description, sorted by name.
+    pub fn catalog(&self) -> Vec<agent_evolution_llm::ToolSpec> {
+        self.inner.catalog()
+    }
+
+    /// The plugin host, if any plugin was loaded.
+    pub fn plugins(&self) -> Option<&Arc<agent_evolution_plugin::Host>> {
+        self.inner.plugins()
+    }
+
+    /// The hook seams a loaded plugin contributed.
+    pub fn hooks(&self) -> &agent_evolution_agent::Hooks {
+        self.inner.hooks()
+    }
+
+    /// Warnings collected while wiring (skipped MCP servers, skill problems).
+    pub fn notes(&self) -> &[String] {
+        &self.inner.notes
+    }
+
+    /// The registry, exposed for diagnostics and tests.
+    pub fn registry(&self) -> &Arc<Registry> {
+        &self.inner.registry
+    }
+
+    /// The policy that gates every tool call.
+    pub fn policy(&self) -> &Arc<dyn Policy> {
+        &self.inner.policy
+    }
+
+    /// Close every MCP client now. Dropping the runtime does the same thing.
+    pub fn close(&mut self) {
+        self.inner.close();
+    }
+}

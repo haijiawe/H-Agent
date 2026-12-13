@@ -837,24 +837,13 @@ impl Agent {
             Err(e) => return (RunResult::default(), Some(e)),
         };
         let mut turn = next_turn(&snap);
-        // Attachments arrive as bodies in the caller's blob store, so the loop
-        // only asks for the parts it was told it can supply. With no hook this
-        // is byte for byte the text-only history it has always built.
-        let hidden = self.opt.hidden.clone();
-        let hide = move |seq: u64| hidden.as_ref().map(|hook| hook(seq)).unwrap_or(false);
-        // The same builder runs twice when a compaction happens below: once for
-        // the history as the log stands, and once after the summary is appended.
-        let build = |snapshot: &Snapshot| match &self.opt.attachments {
-            Some(hook) => to_llm_messages_hiding(snapshot, system, hook.as_ref(), &hide),
-            None => to_llm_messages_hiding(snapshot, system, &|_| Vec::new(), &hide),
-        };
         // Trimming happens on the snapshot, before any builder sees it: every
         // wrapper above `to_llm_messages` and every hook downstream then agree
         // on one history, and the log stays untouched — the trim is a property
         // of this request, not a fact about the session. That is why it is not
         // recorded as `context/compressed`; it is a wire-level view.
         let mut pruned = self.prune_snapshot(&mut snap);
-        let mut history = build(&snap);
+        let mut history = self.build_history(&snap, system);
 
         // PromptRecorded: adopt the turn the HTTP layer already opened instead
         // of writing turn/start + user/message a second time.
@@ -887,42 +876,8 @@ impl Agent {
         // of the next turn; doing it inside the step loop would need a second
         // history builder and could drop a tool call whose result is still in
         // flight.
-        // Two thresholds can request the same operation. Bytes remain the
-        // fallback for every caller that has not stated a window; tokens are
-        // the honest choice when the operator has, because tool schemas and
-        // CJK text do not scale with bytes the way ASCII prose does.
-        let over_tokens = self.opt.context.compact_at_tokens > 0 && {
-            let tools = self
-                .opt
-                .tools
-                .as_ref()
-                .map(|runner| runner.specs())
-                .unwrap_or_default();
-            crate::budget::request_tokens(&history, &tools, self.opt.context.image_tokens)
-                > self.opt.context.compact_at_tokens
-        };
-        if (self.opt.compact_after_bytes > 0
-            && request_bytes(&history) > self.opt.compact_after_bytes)
-            || over_tokens
-        {
-            match self.compact_now() {
-                Ok(true) => match self.snapshot() {
-                    // A summary replaces the older half, so the prune pass runs
-                    // again on what is left: the counts reported from here on
-                    // describe the history this request actually carries.
-                    Ok(mut fresh) => {
-                        pruned = self.prune_snapshot(&mut fresh);
-                        history = build(&fresh);
-                    }
-                    Err(e) => return (RunResult::default(), Some(e)),
-                },
-                // Nothing was replaceable (the tail is all there is) or the
-                // summarizer failed and said so on the log. The turn proceeds:
-                // compaction is best effort, and refusing to run because a
-                // housekeeping step failed would be worse than a large request.
-                Ok(false) => {}
-                Err(e) => return (RunResult::default(), Some(e)),
-            }
+        if let Err(e) = self.compact_if_needed(&mut history, &mut pruned, system) {
+            return (RunResult::default(), Some(e));
         }
 
         // The repetition reminder is derived here rather than recorded: the log
@@ -989,6 +944,58 @@ impl Agent {
             },
             error,
         )
+    }
+
+    fn build_history(&self, snapshot: &Snapshot, system: &str) -> Vec<Message> {
+        // Attachments arrive as bodies in the caller's blob store, so the loop
+        // only asks for the parts it was told it can supply. With no hook this
+        // is byte for byte the text-only history it has always built.
+        let hidden = self.opt.hidden.clone();
+        let hide = move |seq: u64| hidden.as_ref().map(|hook| hook(seq)).unwrap_or(false);
+        match &self.opt.attachments {
+            Some(hook) => to_llm_messages_hiding(snapshot, system, hook.as_ref(), &hide),
+            None => to_llm_messages_hiding(snapshot, system, &|_| Vec::new(), &hide),
+        }
+    }
+
+    fn compact_if_needed(
+        &self,
+        history: &mut Vec<Message>,
+        pruned: &mut Pruned,
+        system: &str,
+    ) -> Result<()> {
+        // Two thresholds can request the same operation. Bytes remain the
+        // fallback for every caller that has not stated a window; tokens are
+        // the honest choice when the operator has, because tool schemas and
+        // CJK text do not scale with bytes the way ASCII prose does.
+        let over_tokens = self.opt.context.compact_at_tokens > 0 && {
+            let tools = self
+                .opt
+                .tools
+                .as_ref()
+                .map(|runner| runner.specs())
+                .unwrap_or_default();
+            crate::budget::request_tokens(history, &tools, self.opt.context.image_tokens)
+                > self.opt.context.compact_at_tokens
+        };
+        if !(self.opt.compact_after_bytes > 0
+            && request_bytes(history) > self.opt.compact_after_bytes)
+            && !over_tokens
+        {
+            return Ok(());
+        }
+        // Nothing was replaceable (the tail is all there is) or the summarizer
+        // said so on the log. The turn proceeds: compaction is best effort.
+        if !self.compact_now()? {
+            return Ok(());
+        }
+        let mut fresh = self.snapshot()?;
+        // A summary replaces the older half, so the prune pass runs again on
+        // what is left: the counts reported from here on describe the history
+        // this request actually carries.
+        *pruned = self.prune_snapshot(&mut fresh);
+        *history = self.build_history(&fresh, system);
+        Ok(())
     }
 
     // ---- setup ------------------------------------------------------------

@@ -423,6 +423,7 @@ describe('SettingsPage section tabs', () => {
       'skills',
       'mcp',
       'market',
+      'developer',
       'maintenance',
     ]);
 

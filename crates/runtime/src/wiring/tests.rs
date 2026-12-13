@@ -809,6 +809,19 @@ fn build_options<'a>(cfg: &'a Config, data_dir: &Path, workspace: &str) -> Build
     }
 }
 
+#[test]
+fn runtime_facade_exposes_the_wired_registry() {
+    let cfg = Config::defaults();
+    let base = scratch("runtime-facade");
+    let workspace = base.to_string_lossy().to_string();
+    let options = build_options(&cfg, &base, &workspace);
+    let runtime = crate::Runtime::build(options).expect("the facade must build the same wiring");
+
+    assert_eq!(runtime.names(), runtime.registry().names());
+    assert!(runtime.names().iter().any(|name| name == "shell"));
+    assert!(!runtime.catalog().is_empty(), "built-ins must be visible");
+}
+
 /// Copy the plugin crate's reference plugin into a scratch root, because
 /// `agent-evolution-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (

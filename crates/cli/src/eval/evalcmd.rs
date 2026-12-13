@@ -88,448 +88,527 @@ struct Options {
     gate: bool,
 }
 
+/// Mutable form of `Options`: the parser fills it in, then validation decides
+/// whether the combination is legal.
+struct RawOptions {
+    json: bool,
+    list: bool,
+    task: Option<String>,
+    keep: bool,
+    general: bool,
+    live: bool,
+    model: String,
+    live_task: Option<String>,
+    gaia: Option<PathBuf>,
+    gaia_level: Option<String>,
+    gaia_limit: Option<usize>,
+    repeat: usize,
+    repeat_given: bool,
+    baseline: Option<PathBuf>,
+    history: Option<PathBuf>,
+    brief: Option<PathBuf>,
+    trend: bool,
+    gate: bool,
+}
+
+impl RawOptions {
+    fn new() -> Self {
+        Self {
+            json: false,
+            list: false,
+            task: None,
+            keep: false,
+            general: false,
+            live: false,
+            model: String::new(),
+            live_task: None,
+            gaia: None,
+            gaia_level: None,
+            gaia_limit: None,
+            repeat: 1,
+            repeat_given: false,
+            baseline: None,
+            history: None,
+            brief: None,
+            trend: false,
+            gate: false,
+        }
+    }
+
+    fn into_options(self) -> Options {
+        Options {
+            json: self.json,
+            list: self.list,
+            task: self.task,
+            keep: self.keep,
+            general: self.general,
+            live: self.live,
+            model: self.model,
+            live_task: self.live_task,
+            gaia: self.gaia,
+            gaia_level: self.gaia_level,
+            gaia_limit: self.gaia_limit,
+            repeat: self.repeat,
+            baseline: self.baseline,
+            history: self.history,
+            brief: self.brief,
+            trend: self.trend,
+            gate: self.gate,
+        }
+    }
+}
+
 fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
-    let mut json = false;
-    let mut list = false;
-    let mut task: Option<String> = None;
-    let mut keep = false;
-    let mut general = false;
-    let mut live = false;
-    let mut model = String::new();
-    let mut live_task: Option<String> = None;
-    let mut gaia: Option<PathBuf> = None;
-    let mut gaia_level: Option<String> = None;
-    let mut gaia_limit: Option<usize> = None;
-    let mut repeat = 1usize;
-    let mut repeat_given = false;
-    let mut baseline: Option<PathBuf> = None;
-    let mut history: Option<PathBuf> = None;
-    let mut brief: Option<PathBuf> = None;
-    let mut trend = false;
-    let mut gate = false;
+    let mut raw = RawOptions::new();
     let mut index = 0;
     while index < args.len() {
-        let arg = &args[index];
-        index += 1;
-        match arg.as_str() {
-            "--json" => json = true,
-            "--list" => list = true,
-            "--keep" => keep = true,
-            "--general" => general = true,
-            "--live" => live = true,
-            "--model" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --model needs a value\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                model = value.clone();
-                index += 1;
-            }
-            "--live-task" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --live-task needs a value\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                live_task = Some(value.clone());
-                index += 1;
-            }
-            "--gaia" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia needs a file\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia needs a file\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                if gaia.is_some() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: only one --gaia may be given\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                gaia = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--gaia-level" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia-level needs 1, 2, 3 or all\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                let Some(level) = normalize_gaia_level(value) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia-level must be 1, 2, 3 or all\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                gaia_level = Some(level);
-                index += 1;
-            }
-            "--gaia-limit" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia-limit needs a positive integer\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                let Ok(limit) = value.parse::<usize>() else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia-limit must be a positive integer\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if limit == 0 {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --gaia-limit must be a positive integer\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                gaia_limit = Some(limit);
-                index += 1;
-            }
-            "--repeat" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --repeat needs an integer from 1 to 10\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                let Ok(count) = value.parse::<usize>() else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --repeat needs an integer from 1 to 10\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if !(1..=10).contains(&count) {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --repeat needs an integer from 1 to 10\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                repeat = count;
-                repeat_given = true;
-                index += 1;
-            }
-            "--baseline" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --baseline needs a file\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --baseline needs a file\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                baseline = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--history" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --history needs a directory\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --history needs a directory\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                history = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--brief" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --brief needs a directory\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --brief needs a directory\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                brief = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--trend" => trend = true,
-            "--gate" => gate = true,
-            "--task" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --task needs a value\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if task.is_some() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: only one --task may be given\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                if value.is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --task needs a non-empty name\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                task = Some(value.clone());
-                index += 1;
-            }
-            other if other.starts_with("--task=") => {
-                let value = &other["--task=".len()..];
-                if task.is_some() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: only one --task may be given\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                if value.is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution eval: --task needs a non-empty name\n\n{USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                task = Some(value.to_string());
-            }
-            other if other.starts_with('-') => {
-                let _ = writeln!(
+        parse_option(&mut raw, args, &mut index, stderr)?;
+    }
+    validate_options(raw, stderr)
+}
+
+fn fail(stderr: &mut dyn Write, message: &str) -> i32 {
+    let _ = writeln!(stderr, "{message}\n\n{USAGE}");
+    EXIT_USAGE
+}
+
+fn take_value<'a>(
+    args: &'a [String],
+    index: &mut usize,
+    message: &str,
+    stderr: &mut dyn Write,
+) -> Result<&'a str, i32> {
+    match args.get(*index) {
+        Some(value) => {
+            *index += 1;
+            Ok(value)
+        }
+        None => Err(fail(stderr, message)),
+    }
+}
+
+fn parse_option(
+    raw: &mut RawOptions,
+    args: &[String],
+    index: &mut usize,
+    stderr: &mut dyn Write,
+) -> Result<(), i32> {
+    let arg = &args[*index];
+    *index += 1;
+    match arg.as_str() {
+        "--json" => raw.json = true,
+        "--list" => raw.list = true,
+        "--keep" => raw.keep = true,
+        "--general" => raw.general = true,
+        "--live" => raw.live = true,
+        "--trend" => raw.trend = true,
+        "--gate" => raw.gate = true,
+        "--model" => {
+            raw.model = take_value(
+                args,
+                index,
+                "agent-evolution eval: --model needs a value",
+                stderr,
+            )?
+            .to_string();
+        }
+        "--live-task" => {
+            raw.live_task = Some(
+                take_value(
+                    args,
+                    index,
+                    "agent-evolution eval: --live-task needs a value",
                     stderr,
-                    "agent-evolution eval: unknown flag {other:?}\n\n{USAGE}"
-                );
-                return Err(EXIT_USAGE);
-            }
-            other => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution eval: unexpected argument {:?}\n\n{USAGE}",
+                )?
+                .to_string(),
+            );
+        }
+        "--task" => parse_task(raw, args, index, stderr)?,
+        other if other.starts_with("--task=") => parse_task_equals(raw, other, stderr)?,
+        "--gaia" | "--gaia-level" | "--gaia-limit" => {
+            parse_gaia_option(raw, arg, args, index, stderr)?;
+        }
+        "--repeat" => parse_repeat(raw, args, index, stderr)?,
+        "--baseline" | "--history" | "--brief" => {
+            parse_path_option(raw, arg, args, index, stderr)?;
+        }
+        other if other.starts_with('-') => {
+            return Err(fail(
+                stderr,
+                &format!("agent-evolution eval: unknown flag {other:?}"),
+            ));
+        }
+        other => {
+            return Err(fail(
+                stderr,
+                &format!(
+                    "agent-evolution eval: unexpected argument {:?}",
                     one_line(other)
-                );
-                return Err(EXIT_USAGE);
-            }
+                ),
+            ));
         }
     }
-    if list && task.is_some() {
-        let _ = writeln!(
+    Ok(())
+}
+
+fn parse_task(
+    raw: &mut RawOptions,
+    args: &[String],
+    index: &mut usize,
+    stderr: &mut dyn Write,
+) -> Result<(), i32> {
+    let value = take_value(
+        args,
+        index,
+        "agent-evolution eval: --task needs a value",
+        stderr,
+    )?;
+    set_task(raw, value, stderr)
+}
+
+fn parse_task_equals(raw: &mut RawOptions, arg: &str, stderr: &mut dyn Write) -> Result<(), i32> {
+    let value = &arg["--task=".len()..];
+    set_task(raw, value, stderr)
+}
+
+fn set_task(raw: &mut RawOptions, value: &str, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.task.is_some() {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --list and --task cannot be combined\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: only one --task may be given",
+        ));
     }
-    if gaia.is_some() {
-        if list {
-            let _ = writeln!(
+    if value.is_empty() {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --task needs a non-empty name",
+        ));
+    }
+    raw.task = Some(value.to_string());
+    Ok(())
+}
+
+fn parse_gaia_option(
+    raw: &mut RawOptions,
+    arg: &str,
+    args: &[String],
+    index: &mut usize,
+    stderr: &mut dyn Write,
+) -> Result<(), i32> {
+    match arg {
+        "--gaia" => {
+            let value = take_value(
+                args,
+                index,
+                "agent-evolution eval: --gaia needs a file",
                 stderr,
-                "agent-evolution eval: --gaia and --list cannot be combined\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+            )?;
+            if value.trim().is_empty() {
+                return Err(fail(stderr, "agent-evolution eval: --gaia needs a file"));
+            }
+            if raw.gaia.is_some() {
+                return Err(fail(
+                    stderr,
+                    "agent-evolution eval: only one --gaia may be given",
+                ));
+            }
+            raw.gaia = Some(PathBuf::from(value));
         }
-        if task.is_some() {
-            let _ = writeln!(
+        "--gaia-level" => {
+            let value = take_value(
+                args,
+                index,
+                "agent-evolution eval: --gaia-level needs 1, 2, 3 or all",
                 stderr,
-                "agent-evolution eval: --gaia and --task cannot be combined\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+            )?;
+            let Some(level) = normalize_gaia_level(value) else {
+                return Err(fail(
+                    stderr,
+                    "agent-evolution eval: --gaia-level must be 1, 2, 3 or all",
+                ));
+            };
+            raw.gaia_level = Some(level);
         }
-        if live_task.is_some() {
-            let _ = writeln!(
+        "--gaia-limit" => {
+            let value = take_value(
+                args,
+                index,
+                "agent-evolution eval: --gaia-limit needs a positive integer",
                 stderr,
-                "agent-evolution eval: --gaia and --live-task cannot be combined\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+            )?;
+            let Ok(limit) = value.parse::<usize>() else {
+                return Err(fail(
+                    stderr,
+                    "agent-evolution eval: --gaia-limit must be a positive integer",
+                ));
+            };
+            if limit == 0 {
+                return Err(fail(
+                    stderr,
+                    "agent-evolution eval: --gaia-limit must be a positive integer",
+                ));
+            }
+            raw.gaia_limit = Some(limit);
+        }
+        _ => unreachable!("caller only sends gaia flags"),
+    }
+    Ok(())
+}
+
+fn parse_repeat(
+    raw: &mut RawOptions,
+    args: &[String],
+    index: &mut usize,
+    stderr: &mut dyn Write,
+) -> Result<(), i32> {
+    let value = take_value(
+        args,
+        index,
+        "agent-evolution eval: --repeat needs an integer from 1 to 10",
+        stderr,
+    )?;
+    let Ok(count) = value.parse::<usize>() else {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --repeat needs an integer from 1 to 10",
+        ));
+    };
+    if !(1..=10).contains(&count) {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --repeat needs an integer from 1 to 10",
+        ));
+    }
+    raw.repeat = count;
+    raw.repeat_given = true;
+    Ok(())
+}
+
+fn parse_path_option(
+    raw: &mut RawOptions,
+    arg: &str,
+    args: &[String],
+    index: &mut usize,
+    stderr: &mut dyn Write,
+) -> Result<(), i32> {
+    let (message, slot): (&str, &mut Option<PathBuf>) = match arg {
+        "--baseline" => (
+            "agent-evolution eval: --baseline needs a file",
+            &mut raw.baseline,
+        ),
+        "--history" => (
+            "agent-evolution eval: --history needs a directory",
+            &mut raw.history,
+        ),
+        "--brief" => (
+            "agent-evolution eval: --brief needs a directory",
+            &mut raw.brief,
+        ),
+        _ => unreachable!("caller only sends path flags"),
+    };
+    let value = take_value(args, index, message, stderr)?;
+    if value.trim().is_empty() {
+        return Err(fail(stderr, message));
+    }
+    *slot = Some(PathBuf::from(value));
+    Ok(())
+}
+
+fn validate_options(raw: RawOptions, stderr: &mut dyn Write) -> Result<Options, i32> {
+    validate_combinations(&raw, stderr)?;
+    validate_gaia(&raw, stderr)?;
+    validate_live(&raw, stderr)?;
+    validate_general(&raw, stderr)?;
+    validate_repeat(&raw, stderr)?;
+    validate_baseline(&raw, stderr)?;
+    validate_trend(&raw, stderr)?;
+    validate_history(&raw, stderr)?;
+    validate_brief(&raw, stderr)?;
+    validate_gate(&raw, stderr)?;
+    Ok(raw.into_options())
+}
+
+fn validate_combinations(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.list && raw.task.is_some() {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --list and --task cannot be combined",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_gaia(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.gaia.is_some() {
+        if raw.list {
+            return Err(fail(
+                stderr,
+                "agent-evolution eval: --gaia and --list cannot be combined",
+            ));
+        }
+        if raw.task.is_some() {
+            return Err(fail(
+                stderr,
+                "agent-evolution eval: --gaia and --task cannot be combined",
+            ));
+        }
+        if raw.live_task.is_some() {
+            return Err(fail(
+                stderr,
+                "agent-evolution eval: --gaia and --live-task cannot be combined",
+            ));
         }
     } else {
-        if gaia_level.is_some() {
-            let _ = writeln!(
+        if raw.gaia_level.is_some() {
+            return Err(fail(
                 stderr,
-                "agent-evolution eval: --gaia-level requires --gaia\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+                "agent-evolution eval: --gaia-level requires --gaia",
+            ));
         }
-        if gaia_limit.is_some() {
-            let _ = writeln!(
+        if raw.gaia_limit.is_some() {
+            return Err(fail(
                 stderr,
-                "agent-evolution eval: --gaia-limit requires --gaia\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+                "agent-evolution eval: --gaia-limit requires --gaia",
+            ));
         }
     }
-    if !live && gaia.is_none() && (!model.trim().is_empty() || live_task.is_some()) {
-        let _ = writeln!(
+    Ok(())
+}
+
+fn validate_live(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if !raw.live && raw.gaia.is_none() && (!raw.model.trim().is_empty() || raw.live_task.is_some())
+    {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --model and --live-task require --live or --gaia\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --model and --live-task require --live or --gaia",
+        ));
     }
-    if general {
-        if gaia.is_some() {
-            let _ = writeln!(
+    Ok(())
+}
+
+fn validate_general(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.general {
+        if raw.gaia.is_some() {
+            return Err(fail(
                 stderr,
-                "agent-evolution eval: --general and --gaia cannot be combined\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+                "agent-evolution eval: --general and --gaia cannot be combined",
+            ));
         }
-        if live_task.is_some() {
-            let _ = writeln!(
+        if raw.live_task.is_some() {
+            return Err(fail(
                 stderr,
-                "agent-evolution eval: --general and --live-task cannot be combined\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
-        }
-    }
-    if repeat_given && !(general && live) {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution eval: --repeat requires --general and --live\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
-    if baseline.is_some() && !(general && live) {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution eval: --baseline requires --general and --live\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
-    if baseline.is_some() && list {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution eval: --baseline cannot be combined with --list\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
-    if trend {
-        if !general || history.is_none() {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution eval: --trend requires --general and --history <dir>\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
-        }
-        if live
-            || list
-            || task.is_some()
-            || baseline.is_some()
-            || repeat_given
-            || gate
-            || gaia.is_some()
-            || live_task.is_some()
-        {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution eval: --trend is read-only and cannot be combined with run flags\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+                "agent-evolution eval: --general and --live-task cannot be combined",
+            ));
         }
     }
-    if history.is_some() && !(general && (live || trend)) {
-        let _ = writeln!(
+    Ok(())
+}
+
+fn validate_repeat(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.repeat_given && !(raw.general && raw.live) {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --history requires --general and --live (or --trend)\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --repeat requires --general and --live",
+        ));
     }
-    if history.is_some() && list {
-        let _ = writeln!(
+    Ok(())
+}
+
+fn validate_baseline(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.baseline.is_some() && !(raw.general && raw.live) {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --history cannot be combined with --list\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --baseline requires --general and --live",
+        ));
     }
-    if brief.is_some() && !(general && live) {
-        let _ = writeln!(
+    if raw.baseline.is_some() && raw.list {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --brief requires --general and --live\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --baseline cannot be combined with --list",
+        ));
     }
-    if brief.is_some() && list {
-        let _ = writeln!(
+    Ok(())
+}
+
+fn validate_trend(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if !raw.trend {
+        return Ok(());
+    }
+    if !raw.general || raw.history.is_none() {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --brief cannot be combined with --list\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --trend requires --general and --history <dir>",
+        ));
     }
-    if gate && !(general && live) {
-        let _ = writeln!(
+    if raw.live
+        || raw.list
+        || raw.task.is_some()
+        || raw.baseline.is_some()
+        || raw.repeat_given
+        || raw.gate
+        || raw.gaia.is_some()
+        || raw.live_task.is_some()
+    {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --gate requires --general and --live\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --trend is read-only and cannot be combined with run flags",
+        ));
     }
-    if gate && baseline.is_none() {
-        let _ = writeln!(
+    Ok(())
+}
+
+fn validate_history(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.history.is_some() && !(raw.general && (raw.live || raw.trend)) {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --gate requires --baseline <file>\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --history requires --general and --live (or --trend)",
+        ));
     }
-    if gate && list {
-        let _ = writeln!(
+    if raw.history.is_some() && raw.list {
+        return Err(fail(
             stderr,
-            "agent-evolution eval: --gate cannot be combined with --list\n\n{USAGE}"
-        );
-        return Err(EXIT_USAGE);
+            "agent-evolution eval: --history cannot be combined with --list",
+        ));
     }
-    Ok(Options {
-        json,
-        list,
-        task,
-        keep,
-        general,
-        live,
-        model,
-        live_task,
-        gaia,
-        gaia_level,
-        gaia_limit,
-        repeat,
-        baseline,
-        history,
-        brief,
-        trend,
-        gate,
-    })
+    Ok(())
+}
+
+fn validate_brief(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.brief.is_some() && !(raw.general && raw.live) {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --brief requires --general and --live",
+        ));
+    }
+    if raw.brief.is_some() && raw.list {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --brief cannot be combined with --list",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_gate(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
+    if raw.gate && !(raw.general && raw.live) {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --gate requires --general and --live",
+        ));
+    }
+    if raw.gate && raw.baseline.is_none() {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --gate requires --baseline <file>",
+        ));
+    }
+    if raw.gate && raw.list {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --gate cannot be combined with --list",
+        ));
+    }
+    Ok(())
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {

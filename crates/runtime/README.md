@@ -2,7 +2,7 @@
 dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool and wiring modules
-public: [bridges, context_tools, wiring, build, BuildOptions, WiredTools, McpAuth]
+public: [bridges, context_tools, wiring, build, BuildOptions, WiredTools, McpAuth, Runtime, RuntimeOptions]
 may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-context, agent-evolution-core, agent-evolution-exec, agent-evolution-experts, agent-evolution-llm, agent-evolution-mcp, agent-evolution-net, agent-evolution-plugin, agent-evolution-session, agent-evolution-skill, agent-evolution-subagent, agent-evolution-team, agent-evolution-tool, agent-evolution-workbench]
 must_not:
   - import agent-evolution-cli or agent-evolution-server
@@ -25,14 +25,16 @@ gate: cargo run -q -p archcheck --offline
 产品接线；这个 crate 只接收已经配置好的 provider、workspace、data dir、approver、
 sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在一起，供其他宿主复用。
 
-当前已经迁入 `bridges`、`context_tools` 和 `wiring`。CLI 通过 re-export 使用它们，
-所以 `agent-evolution chat`/`agent-evolution web` 的行为不变；下一步是把 `BuildOptions`/`WiredTools`
-改名成更稳定的 `RuntimeOptions`/`Runtime` 门面。
+当前已经迁入 `bridges`、`context_tools` 和 `wiring`。CLI 通过 `Runtime::build(RuntimeOptions)` 使用它们，
+所以 `agent-evolution chat`/`agent-evolution web` 的行为不变；`wiring::build`/`BuildOptions`/`WiredTools`
+仍然公开，作为迁移窗口内的低层实现。
 
 ## 公开面
 
-`bridges`、`context_tools`、`wiring` 模块，以及 `build`、`BuildOptions`、`WiredTools`、
-`McpAuth`。`McpAuth` 是宿主注入点：交互式 OAuth 留在 CLI，runtime 只要 token。
+稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`catalog`、`names`、
+`registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
+`bridges`、`context_tools`、`wiring` 模块，以及 `build`、`BuildOptions`、`WiredTools`、`McpAuth` 仍可用。
+`McpAuth` 是宿主注入点：交互式 OAuth 留在 CLI，runtime 只要 token。
 
 ## 依赖与边界
 

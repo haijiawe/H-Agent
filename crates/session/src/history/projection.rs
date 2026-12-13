@@ -489,7 +489,28 @@ impl Projection {
         if event.seq != 0 {
             self.last_seq = event.seq;
         }
+        match event.typ.as_str() {
+            "session/start" | "session/renamed" | "session/end" | "workbench/switch"
+            | "session/approve" | "sandbox/mode" => self.apply_session_event(event),
+            "turn/start" | "turn/end" => self.apply_turn_event(event),
+            "user/message" | "assistant/message" => self.apply_message_event(event),
+            "tool/call" | "tool/result" => self.apply_tool_event(event),
+            "approval/request" | "approval/decision" => self.apply_approval_event(event),
+            "compaction/summary" => self.apply_compaction_event(event),
+            "error" => self.apply_error_event(event),
+            _ => {
+                // Forward compatibility includes types this build knows in the
+                // envelope but has no fold rule for (step/start, step/end,
+                // llm/call): they are counted as skipped, exactly like a type
+                // from a newer writer, because the projection cannot claim to
+                // have understood them.
+                self.skipped += 1;
+                Ok(())
+            }
+        }
+    }
 
+    fn apply_session_event(&mut self, event: &Event) -> Result<()> {
         match event.typ.as_str() {
             "session/start" => {
                 let payload: SessionStartPayload = decode(event)?;
@@ -557,6 +578,13 @@ impl Projection {
                 self.ended = true;
                 self.end_reason = payload.reason;
             }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn apply_turn_event(&mut self, event: &Event) -> Result<()> {
+        match event.typ.as_str() {
             "turn/start" => {
                 let payload: TurnStartPayload = decode(event)?;
                 let retry_of = if payload.retry_of_camel != 0 {
@@ -570,6 +598,13 @@ impl Projection {
                 let payload: TurnEndPayload = decode(event)?;
                 self.end_turn(event, &payload.reason);
             }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn apply_message_event(&mut self, event: &Event) -> Result<()> {
+        match event.typ.as_str() {
             "user/message" => {
                 let payload: MessagePayload = decode(event)?;
                 self.push_message(Message {
@@ -614,117 +649,120 @@ impl Projection {
                     ..Message::default()
                 });
             }
-            "tool/call" => {
-                let payload: ToolCallPayload = decode(event)?;
-                let call_id = take_first_non_empty([
-                    payload.call_id_camel,
-                    payload.call_id_snake,
-                    payload.id,
-                ]);
-                let call_id = if call_id.is_empty() {
-                    format!("seq-{}", event.seq)
-                } else {
-                    call_id
-                };
-                if self.call_index.contains_key(&call_id) {
-                    return Ok(());
-                }
-                let name = take_first_non_empty([payload.name, payload.tool_name]);
-                let index = self.tool_calls.len();
-                self.tool_calls.push(ToolCall {
-                    call_id: call_id.clone(),
-                    name: name.clone(),
-                    turn: event.turn,
-                    step: event.step,
-                    seq: event.seq,
-                    args: payload.args.clone(),
-                    status: CALL_PENDING.to_string(),
-                    ..ToolCall::default()
-                });
-                self.call_index.insert(call_id.clone(), index);
-                self.attach_call(&call_id, &name, payload.args, event.turn, event.step);
-            }
-            "tool/result" => {
-                let payload: ToolResultPayload = decode(event)?;
-                let call_id = take_first_non_empty([
-                    payload.call_id_camel,
-                    payload.call_id_snake,
-                    payload.id,
-                ]);
-                let call_id = if call_id.is_empty() {
-                    format!("seq-{}", event.seq)
-                } else {
-                    call_id
-                };
-                let error_code = take_first_non_empty([payload.error_code_snake, payload.code]);
-                let status = if !error_code.is_empty()
-                    || !payload.error.is_empty()
-                    || payload.ok == Some(false)
-                {
-                    CALL_ERROR
-                } else {
-                    CALL_OK
-                };
-                let mut output =
-                    take_first_non_empty([payload.output, payload.text, payload.content]);
-                if output.is_empty() && status == CALL_ERROR {
-                    output = payload.error;
-                }
-                let is_error = status == CALL_ERROR;
+            _ => {}
+        }
+        Ok(())
+    }
 
-                if let Some(&index) = self.call_index.get(&call_id) {
-                    let call = &mut self.tool_calls[index];
-                    call.status = status.to_string();
-                    call.output = output.clone();
-                    call.error_code = error_code;
-                    call.result_seq = event.seq;
-                    let name = call.name.clone();
-                    self.push_message(Message {
-                        kind: MESSAGE_TOOL.to_string(),
-                        turn: event.turn,
-                        step: event.step,
-                        seq: event.seq,
-                        ts: event.ts,
-                        text: output,
-                        call_id,
-                        name,
-                        is_error,
-                        meta: payload.meta,
-                        ..Message::default()
-                    });
-                } else {
-                    // A result without its call is still shown. Hiding it
-                    // would make "the tool ran but the log lost the request"
-                    // indistinguishable from "nothing happened".
-                    let index = self.tool_calls.len();
-                    self.tool_calls.push(ToolCall {
-                        call_id: call_id.clone(),
-                        name: String::new(),
-                        turn: event.turn,
-                        step: event.step,
-                        seq: event.seq,
-                        status: status.to_string(),
-                        output: output.clone(),
-                        error_code,
-                        orphan: true,
-                        result_seq: event.seq,
-                        ..ToolCall::default()
-                    });
-                    self.call_index.insert(call_id.clone(), index);
-                    self.push_message(Message {
-                        kind: MESSAGE_TOOL.to_string(),
-                        turn: event.turn,
-                        step: event.step,
-                        seq: event.seq,
-                        ts: event.ts,
-                        text: output,
-                        call_id,
-                        is_error,
-                        meta: payload.meta,
-                        ..Message::default()
-                    });
-                }
-            }
+    fn apply_tool_event(&mut self, event: &Event) -> Result<()> {
+        match event.typ.as_str() {
+            "tool/call" => self.apply_tool_call(event),
+            "tool/result" => self.apply_tool_result(event),
+            _ => Ok(()),
+        }
+    }
+
+    fn apply_tool_call(&mut self, event: &Event) -> Result<()> {
+        let payload: ToolCallPayload = decode(event)?;
+        let call_id = Self::call_id_of(
+            [payload.call_id_camel, payload.call_id_snake, payload.id],
+            event.seq,
+        );
+        if self.call_index.contains_key(&call_id) {
+            return Ok(());
+        }
+        let name = take_first_non_empty([payload.name, payload.tool_name]);
+        let index = self.tool_calls.len();
+        self.tool_calls.push(ToolCall {
+            call_id: call_id.clone(),
+            name: name.clone(),
+            turn: event.turn,
+            step: event.step,
+            seq: event.seq,
+            args: payload.args.clone(),
+            status: CALL_PENDING.to_string(),
+            ..ToolCall::default()
+        });
+        self.call_index.insert(call_id.clone(), index);
+        self.attach_call(&call_id, &name, payload.args, event.turn, event.step);
+        Ok(())
+    }
+
+    fn apply_tool_result(&mut self, event: &Event) -> Result<()> {
+        let payload: ToolResultPayload = decode(event)?;
+        let call_id = Self::call_id_of(
+            [payload.call_id_camel, payload.call_id_snake, payload.id],
+            event.seq,
+        );
+        let error_code = take_first_non_empty([payload.error_code_snake, payload.code]);
+        let status =
+            if !error_code.is_empty() || !payload.error.is_empty() || payload.ok == Some(false) {
+                CALL_ERROR
+            } else {
+                CALL_OK
+            };
+        let mut output = take_first_non_empty([payload.output, payload.text, payload.content]);
+        if output.is_empty() && status == CALL_ERROR {
+            output = payload.error;
+        }
+        let is_error = status == CALL_ERROR;
+        if let Some(&index) = self.call_index.get(&call_id) {
+            let call = &mut self.tool_calls[index];
+            call.status = status.to_string();
+            call.output = output.clone();
+            call.error_code = error_code;
+            call.result_seq = event.seq;
+            let name = call.name.clone();
+            self.push_message(Message {
+                kind: MESSAGE_TOOL.to_string(),
+                turn: event.turn,
+                step: event.step,
+                seq: event.seq,
+                ts: event.ts,
+                text: output,
+                call_id,
+                name,
+                is_error,
+                meta: payload.meta,
+                ..Message::default()
+            });
+        } else {
+            // A result without its call is still shown. Hiding it would make
+            // "the tool ran but the log lost the request" indistinguishable
+            // from "nothing happened".
+            let index = self.tool_calls.len();
+            self.tool_calls.push(ToolCall {
+                call_id: call_id.clone(),
+                name: String::new(),
+                turn: event.turn,
+                step: event.step,
+                seq: event.seq,
+                status: status.to_string(),
+                output: output.clone(),
+                error_code,
+                orphan: true,
+                result_seq: event.seq,
+                ..ToolCall::default()
+            });
+            self.call_index.insert(call_id.clone(), index);
+            self.push_message(Message {
+                kind: MESSAGE_TOOL.to_string(),
+                turn: event.turn,
+                step: event.step,
+                seq: event.seq,
+                ts: event.ts,
+                text: output,
+                call_id,
+                is_error,
+                meta: payload.meta,
+                ..Message::default()
+            });
+        }
+        Ok(())
+    }
+
+    fn apply_approval_event(&mut self, event: &Event) -> Result<()> {
+        match event.typ.as_str() {
             "approval/request" => {
                 let payload: ApprovalRequestPayload = decode(event)?;
                 let id = take_first_non_empty([
@@ -781,76 +819,78 @@ impl Projection {
                     }
                 }
             }
-            "compaction/summary" => {
-                // A summary hides only the range its `replaces` field names.
-                // It is written after the current turn's `user/message` when
-                // auto-compaction runs at a turn boundary, so clearing every
-                // message here would also drop the prompt that just arrived.
-                // Insert the summary where the first replaced record sat and
-                // keep everything outside the range in log order.
-                let payload: CompactionPayload = decode(event)?;
-                let summary = Message {
-                    kind: MESSAGE_SUMMARY.to_string(),
-                    turn: event.turn,
-                    seq: event.seq,
-                    ts: event.ts,
-                    text: take_first_non_empty([payload.text, payload.summary]),
-                    ..Message::default()
-                };
-                match payload.replaces {
-                    Some(range) => {
-                        // Locate the first message the summary actually
-                        // replaces. Scanning by `seq >= from` alone would land
-                        // on an older summary, whose own seq is newer than the
-                        // range it stands for, and put this summary before it.
-                        let insert_at = self
-                            .messages
-                            .iter()
-                            .position(|message| {
-                                message.seq >= range.from && message.seq <= range.to
-                            })
-                            .or_else(|| {
-                                self.messages.iter().position(|message| {
-                                    message.kind != MESSAGE_SUMMARY && message.seq > range.to
-                                })
-                            })
-                            .unwrap_or(self.messages.len());
-                        self.messages
-                            .retain(|message| message.seq < range.from || message.seq > range.to);
-                        let insert_at = insert_at.min(self.messages.len());
-                        self.messages.insert(insert_at, summary);
-                    }
-                    // Old summaries without a readable range were written as a
-                    // new visible beginning; keep that behaviour for them.
-                    None => {
-                        self.messages.clear();
-                        self.push_message(summary);
-                    }
-                }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn apply_compaction_event(&mut self, event: &Event) -> Result<()> {
+        // A summary hides only the range its `replaces` field names. It is
+        // written after the current turn's `user/message` when auto-compaction
+        // runs at a turn boundary, so clearing every message here would also
+        // drop the prompt that just arrived. Insert the summary where the
+        // first replaced record sat and keep everything outside the range.
+        let payload: CompactionPayload = decode(event)?;
+        let summary = Message {
+            kind: MESSAGE_SUMMARY.to_string(),
+            turn: event.turn,
+            seq: event.seq,
+            ts: event.ts,
+            text: take_first_non_empty([payload.text, payload.summary]),
+            ..Message::default()
+        };
+        match payload.replaces {
+            Some(range) => {
+                // Locate the first message the summary actually replaces.
+                // Scanning by `seq >= from` alone would land on an older
+                // summary, whose own seq is newer than the range it stands
+                // for, and put this summary before it.
+                let insert_at = self
+                    .messages
+                    .iter()
+                    .position(|message| message.seq >= range.from && message.seq <= range.to)
+                    .or_else(|| {
+                        self.messages.iter().position(|message| {
+                            message.kind != MESSAGE_SUMMARY && message.seq > range.to
+                        })
+                    })
+                    .unwrap_or(self.messages.len());
+                self.messages
+                    .retain(|message| message.seq < range.from || message.seq > range.to);
+                let insert_at = insert_at.min(self.messages.len());
+                self.messages.insert(insert_at, summary);
             }
-            "error" => {
-                let payload: ErrorPayload = decode(event)?;
-                self.push_message(Message {
-                    kind: MESSAGE_ERROR.to_string(),
-                    turn: event.turn,
-                    step: event.step,
-                    seq: event.seq,
-                    ts: event.ts,
-                    text: take_first_non_empty([payload.message, payload.error]),
-                    is_error: true,
-                    ..Message::default()
-                });
-            }
-            _ => {
-                // Forward compatibility includes types this build knows in the
-                // envelope but has no fold rule for (step/start, step/end,
-                // llm/call): they are counted as skipped, exactly like a type
-                // from a newer writer, because the projection cannot claim to
-                // have understood them.
-                self.skipped += 1;
+            // Old summaries without a readable range were written as a new
+            // visible beginning; keep that behaviour for them.
+            None => {
+                self.messages.clear();
+                self.push_message(summary);
             }
         }
         Ok(())
+    }
+
+    fn apply_error_event(&mut self, event: &Event) -> Result<()> {
+        let payload: ErrorPayload = decode(event)?;
+        self.push_message(Message {
+            kind: MESSAGE_ERROR.to_string(),
+            turn: event.turn,
+            step: event.step,
+            seq: event.seq,
+            ts: event.ts,
+            text: take_first_non_empty([payload.message, payload.error]),
+            is_error: true,
+            ..Message::default()
+        });
+        Ok(())
+    }
+    fn call_id_of(parts: [String; 3], seq: u64) -> String {
+        let call_id = take_first_non_empty(parts);
+        if call_id.is_empty() {
+            format!("seq-{seq}")
+        } else {
+            call_id
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {

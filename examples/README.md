@@ -9,6 +9,11 @@
 | --- | --- | --- |
 | [`plugins/hello/`](plugins/hello/README.md) | 最小的插件：一个 `plugin.json` 加一个 `index.js`，讲 stdio JSON-RPC | 见它自己的 README |
 
+工具与页面的样例分别放在它们自己的 crate/界面目录，见
+[`docs/30-extension-recipes.md`](../docs/30-extension-recipes.md)：
+`crates/tool/examples/echo_tool.rs` 与
+`web/src/components/settings/DeveloperSection.tsx`。
+
 ## 插件的三条事实
 
 1. **语言由作者定。** 宿主只讲 stdio 上的一行一条 JSON-RPC，所以 Python、Node、Rust、

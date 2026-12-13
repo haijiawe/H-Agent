@@ -3341,6 +3341,118 @@
   white-space: nowrap;
 }
 
+/* ---------- 开发示例：一张可复制的三栏工作台 ---------- */
+
+.settings-developer {
+  display: grid;
+  gap: 14px;
+}
+
+.settings-developer-recipes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-developer-recipe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-inset);
+}
+
+.settings-developer-recipe h3 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-developer-recipe p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.settings-developer-recipe code {
+  display: block;
+  overflow-x: hidden;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface) 70%, var(--surface-inset));
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.settings-developer-live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-inset) 80%, var(--surface));
+}
+
+.settings-developer-live h3 {
+  margin: 0 0 3px;
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-developer-live p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.settings-developer-live button {
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-1);
+  font-size: 10px;
+}
+
+.settings-developer-live button:hover {
+  border-color: var(--gold);
+}
+
+.settings-developer-live output {
+  min-width: 72px;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 9px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .settings-developer-recipes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-developer-live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-developer-live output {
+    text-align: left;
+  }
+}
+
 @media (max-width: 760px) {
   .settings-capability-examples {
     grid-template-columns: minmax(0, 1fr);

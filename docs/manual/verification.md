@@ -3,8 +3,9 @@
 > 本页保留本机与 hosted runner 上实际跑过的证据，以及这个构建明确不声称的能力。
 > 返回 [手册总览](../manual.md)｜构建与发布步骤见 [参考与运维](reference.md)
 
-**当前（2026-12-12 审计）：** 本机 HEAD 是 `cfdd648`；`check.ps1` 在本机全绿（2803 条 Rust
-测试、Web 测试/构建/包体预算均通过），真实浏览器门禁另跑 Edge 与 Chrome，各 28/28。
+**当前（2026-12-12 审计）：** 本机 HEAD 是 `facc574`，本轮改动尚未提交；`check.ps1` 的每一步已分别
+跑绿（2822 条 Rust 测试、1518 条 Web 测试，typecheck、构建与包体预算均通过，默认门禁为 18 步）。
+真实浏览器门禁本轮没有重跑；设置页新增的“开发示例”在内置浏览器里人工验收，命令换行与状态按钮均已确认。
 下文的数字按各自日期读，不是同一天的读数；CI 的最近一次全绿仍是历史记录，不代表这个
 未推送的 HEAD 已被远端 CI 覆盖。
 
@@ -119,9 +120,10 @@
   那些是评审与 `Cargo.toml` 的事。
 
 - `make check` 在作者机器上跑不了，因为没装 GNU make。它的分步命令被直接跑过，并且就是上面那些
-  预期输出的来源；`check.ps1` 在 Windows 上跑同样的十四步（fmt/lint/links/doc-counts/protocol/
-  translations/browser-syntax/arch/test/eval，加 web 的 typecheck / vitest / build / bundle-budget）。
-  浏览器门禁是 opt-in，不在默认十四步里。CI 仍把 `web` 四步放在单独的 job 里，但本地这道门与它同义。
+  预期输出的来源；`check.ps1` 在 Windows 上跑同样的十八步（fmt/lint/links/doc-counts/protocol/
+  protocol-selftest/plugin-example/quality/quality-selftest/translations/browser-syntax/arch/test/eval，
+  加 web 的 typecheck / vitest / build / bundle-budget）。
+  浏览器门禁是 opt-in，不在默认十八步里。CI 仍把 `web` 四步放在单独的 job 里，但本地这道门与它同义。
 
 ## 关于参照文档的说明
 

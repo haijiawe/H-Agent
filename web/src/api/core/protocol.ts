@@ -39,6 +39,10 @@ export const CodeUnsupportedMedia = "unsupported_media_type" as const;
 export const CodeUnprocessable = "unprocessable_entity" as const;
 export const CodePreconditionFailed = "precondition_required" as const;
 export const CodeMethodNotAllowed = "method_not_allowed" as const;
+/** A route exists in this build but this process was not wired for it. */
+export const CodeNotImplemented = "not_implemented" as const;
+/** The response carries Retry-After; the client should wait before retrying. */
+export const CodeRateLimited = "rate_limited" as const;
 export const CodeInternal = "internal_error" as const;
 export const CodeLogReadFailed = "log_read_failed" as const;
 
@@ -53,6 +57,8 @@ export type ErrorCode =
   | typeof CodeUnprocessable
   | typeof CodePreconditionFailed
   | typeof CodeMethodNotAllowed
+  | typeof CodeNotImplemented
+  | typeof CodeRateLimited
   | typeof CodeInternal
   | typeof CodeLogReadFailed;
 

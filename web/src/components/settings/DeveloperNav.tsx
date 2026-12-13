@@ -5,12 +5,13 @@
 // them one click, without turning the panels into a nested menu.
 import { t as ui } from '../../i18n';
 
-export type DeveloperSection = 'skills' | 'mcp' | 'market';
+export type DeveloperSection = 'skills' | 'mcp' | 'market' | 'developer';
 
 const ITEMS: readonly { id: DeveloperSection; label: string; glyph: string }[] = [
   { id: 'skills', label: 'cap.develop.skills', glyph: '⌘' },
   { id: 'mcp', label: 'cap.develop.mcp', glyph: '⇄' },
   { id: 'market', label: 'cap.develop.market', glyph: '▣' },
+  { id: 'developer', label: 'cap.develop.guide', glyph: '⌁' },
 ];
 
 export function DeveloperNav({

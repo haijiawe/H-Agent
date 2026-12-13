@@ -206,265 +206,20 @@ impl Tool for ShellTool {
             Ok(args) => args,
             Err(result) => return result,
         };
-        let command = args.command.trim().to_string();
-        let limits = self.effective_limits();
-        if command.is_empty() {
-            return Result::error(
-                SHELL_CODE_EMPTY_COMMAND,
-                "shell: command is empty; pass the command line to run in \"command\", for example {\"command\":\"go test ./...\"}",
-            );
-        }
-
-        let idempotency_key = args.idempotency_key.trim().to_string();
-        if !idempotency_key.is_empty() {
-            if self.receipts.is_none() {
-                return Result::error(
-                    receipt::CODE_UNAVAILABLE,
-                    "shell: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
-                );
-            }
-            if !receipt::valid_key(&idempotency_key) {
-                return Result::error(
-                    crate::contract::ERR_BAD_ARGS,
-                    "shell: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
-                );
-            }
-        }
-
-        // Danger is checked before any process starts and never consults policy
-        // or sandbox mode. Nothing above this line can turn the refusal off.
-        if let Some(reason) = dangerous(&command) {
-            let (output, truncated) = truncate(&format!("blocked: {reason}\n\n{command}"), limits);
-            return Result {
-                output,
-                truncated,
-                is_error: true,
-                code: SHELL_CODE_BLOCKED.to_string(),
-                meta: meta_of([("blocked", json!(reason))]),
-                parts: Vec::new(),
-            };
-        }
-
-        let escalated = args.escalate && call.approved_escalation;
-        if args.escalate && !call.approved_escalation {
-            return Result::error(
-                SHELL_CODE_ESCALATION,
-                "shell: this call asks for an unsandboxed run, but no approval proof came with it. The executor must ask the operator first; a model cannot grant this to itself.",
-            );
-        }
-
-        let mut requested_extra_write = Vec::new();
-        for raw in &args.extra_write {
-            let path = raw.trim();
-            if path.is_empty() {
-                continue;
-            }
-            if !Path::new(path).is_absolute() {
-                return Result::error(
-                    crate::contract::ERR_BAD_ARGS,
-                    format!(
-                        "shell: extraWrite path {path:?} is not absolute. Name the exact absolute directory or file; relative paths would silently widen the workspace."
-                    ),
-                );
-            }
-            if !requested_extra_write
-                .iter()
-                .any(|existing| existing == path)
-            {
-                requested_extra_write.push(path.to_string());
-            }
-        }
-        if !requested_extra_write.is_empty() && !call.approved_escalation {
-            return Result::error(
-                SHELL_CODE_ESCALATION,
-                "shell: this call asks for additional writable paths, but no approval proof came with it. The executor must ask the operator first; extraWrite is never a grant the model can give itself.",
-            );
-        }
-        if !requested_extra_write.is_empty() && self.remote.is_some() {
-            return Result::error(
-                ERR_REMOTE_ESCALATION,
-                "remote shell: extraWrite changes the local sandbox, which does not run the remote command. The remote account is the only boundary; this call is refused.",
-            );
-        }
-        // An approved extraWrite creates a one-call policy: the base policy
-        // plus the named roots, and the command stays confined. `escalate`
-        // remains the stronger escape hatch and, when both are present, wins.
-        let active_sandbox: Option<Arc<dyn Sandbox>> = if requested_extra_write.is_empty()
-            || escalated
-        {
-            self.sandbox.clone()
-        } else {
-            let Some(sandbox) = &self.sandbox else {
-                return Result::error(
-                    SHELL_CODE_SANDBOX,
-                    "shell: extraWrite was approved, but this host gave the tool no sandbox to widen. Refusing rather than running the command unconfined.",
-                );
-            };
-            let mut policy = sandbox.policy();
-            for path in &requested_extra_write {
-                if !policy.extra_write.iter().any(|existing| existing == path) {
-                    policy.extra_write.push(path.clone());
-                }
-            }
-            match sandbox.for_policy(&policy) {
-                Ok(Some(one_call)) => Some(one_call),
-                Ok(None) => {
-                    return Result::error(
-                        SHELL_CODE_SANDBOX,
-                        "shell: this sandbox cannot vary its policy per call, so the approved extraWrite roots cannot be installed. Refusing rather than running with a different boundary than the operator approved.",
-                    )
-                }
-                Err(error) => {
-                    return Result::error(
-                        SHELL_CODE_SANDBOX,
-                        format!(
-                            "shell: the per-call sandbox for the approved extraWrite roots could not be built: {}",
-                            error.message()
-                        ),
-                    )
-                }
-            }
+        let mut prepared = match self.prepare(&call, args) {
+            Ok(prepared) => prepared,
+            Err(result) => return result,
         };
-
-        let (timeout_ms, requested_ms, clamped) = shell_timeout(args.timeout_ms);
-        // A deadline stamped on the call is a ceiling over what the model asked
-        // for: whichever is smaller wins. The shell tool declares no budget of its
-        // own (a long command is the whole point of it), but an outer caller — a
-        // subagent with a turn budget, a future scheduler — can still set one, and
-        // then the command must not outlive it.
-        let (timeout_ms, budget_clamped) = match call.remaining() {
-            Some(left) => {
-                let left_ms = left.as_millis().max(1) as i64;
-                (timeout_ms.min(left_ms), timeout_ms > left_ms)
-            }
-            None => (timeout_ms, false),
-        };
-        let workspace = if call.workspace.is_empty() {
-            std::env::current_dir()
-                .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        } else {
-            call.workspace.clone()
-        };
-        let mut exec_command = if let Some(remote) = &self.remote {
-            if args.escalate {
-                return Result::error(
-                    ERR_REMOTE_ESCALATION,
-                    "remote shell: a remote command is already outside Agent Evolution's local sandbox; escalate has no meaning here",
-                );
-            }
-            if let Some(RemoteSandbox::Unavailable { reason }) = remote.sandbox() {
-                return Result::error(
-                    "remote_sandbox_unavailable",
-                    format!(
-                        "remote sandbox was requested but cannot be installed on {}: {reason}; refusing to run without it",
-                        remote.target()
-                    ),
-                );
-            }
-            remote.command(&command, Duration::from_millis(timeout_ms as u64))
-        } else {
-            let (path, argv, cmd_line) = shell_invocation(&command);
-            let mut local = Command::new(path)
-                .args(argv)
-                .dir(workspace.clone())
-                .timeout(Duration::from_millis(timeout_ms as u64));
-            if let Some(line) = cmd_line {
-                local = local.cmd_line(line);
-            }
-            local
-        };
-        // A remote call must not attach the local enforcer: it would constrain
-        // only the `ssh` client process, not the command on the remote host,
-        // and its refusals would read as remote failures. The remote account is
-        // the boundary, which is why the CLI only accepts full-access here.
-        if let Some(sandbox) = &active_sandbox {
-            if !escalated && self.remote.is_none() {
-                exec_command = exec_command.sandbox(Arc::clone(sandbox));
-            }
-        }
-
-        // Claim the key before the process starts. A crash from here on leaves
-        // `started`, so the next call refuses instead of running the side effect
-        // a second time. The claim is finished with the actual result below.
-        let mut claim = None;
-        if !idempotency_key.is_empty() {
-            let receipt_workspace = self
-                .remote
-                .as_ref()
-                .map(|remote| remote.workspace().to_string())
-                .unwrap_or_else(|| workspace.clone());
-            let scope = match &self.remote {
-                Some(remote) => format!(
-                    "ssh:{}:{}:{}:{}",
-                    remote.target(),
-                    remote.workspace(),
-                    remote
-                        .sandbox()
-                        .map(|sandbox| sandbox.name())
-                        .unwrap_or("none"),
-                    timeout_ms
-                ),
-                None => format!(
-                    "local:{}:{}:{}:{}",
-                    if escalated {
-                        "escalated"
-                    } else {
-                        active_sandbox
-                            .as_ref()
-                            .map(|sandbox| sandbox.name())
-                            .unwrap_or("none")
-                    },
-                    requested_extra_write.join(";"),
-                    timeout_ms,
-                    escalated
-                ),
-            };
-            let receipts = self
-                .receipts
-                .as_ref()
-                .expect("the key was rejected before this when receipts are absent");
-            match receipts.begin(&receipt_workspace, &idempotency_key, &scope, &command) {
-                Ok(Lookup::Fresh(claimed)) => claim = Some(claimed),
-                Ok(Lookup::Finished(mut result)) => {
-                    result.meta.insert("idempotentReplay".into(), json!(true));
-                    return result;
-                }
-                Ok(Lookup::Ambiguous) => {
-                    return Result::error(
-                        receipt::CODE_AMBIGUOUS,
-                        "shell: this idempotencyKey was claimed but no result was recorded; the command may have run. Inspect the workspace before doing anything else. Nothing ran now. Use a new key only if you intend to run the command again.",
-                    );
-                }
-                Ok(Lookup::Conflict) => {
-                    return Result::error(
-                        receipt::CODE_CONFLICT,
-                        "shell: this idempotencyKey was already used for a different command or execution scope. Nothing ran. Use a different key for this operation.",
-                    );
-                }
-                Ok(Lookup::Unreadable(reason)) => {
-                    return Result::error(
-                        receipt::CODE_AMBIGUOUS,
-                        format!(
-                            "shell: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing ran now. Inspect the workspace instead of guessing."
-                        ),
-                    );
-                }
-                Err(err) => {
-                    return Result::error(
-                        receipt::CODE_FAILED,
-                        format!(
-                            "shell: the idempotency receipt could not be claimed ({err}); nothing ran."
-                        ),
-                    );
-                }
-            }
-        }
-
         let cancelled = self
             .cancelled
             .clone()
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        let Some(exec_command) = prepared.exec_command.take() else {
+            return Result::error(
+                SHELL_CODE_EXEC_FAILED,
+                "shell: the command was not prepared; nothing ran.",
+            );
+        };
         let (executed, run_error) = match &self.runner {
             Some(runner) => match runner.run(exec_command) {
                 Ok(result) => (result, None),
@@ -475,197 +230,591 @@ impl Tool for ShellTool {
                 Err(err) => (empty_exec_result(), Some(err)),
             },
         };
-
-        // A nonzero exit is normally command data. Only the selected backend's
-        // own stderr dialect turns it into a sandbox outcome, and runner failure
-        // takes precedence over denial because the command never ran.
-        let sandbox_outcome = if escalated || run_error.is_some() {
+        let sandbox_outcome = if prepared.escalated || run_error.is_some() {
             None
         } else {
-            active_sandbox
+            prepared
+                .active_sandbox
                 .as_deref()
                 .and_then(|sandbox| classify_sandbox_outcome(sandbox, &executed))
         };
-
-        let mut meta = vec![
-            ("exitCode", json!(executed.exit_code)),
-            ("timeoutMs", json!(timeout_ms)),
-            ("durationMs", json!(executed.duration.as_millis() as i64)),
-            ("stdoutBytes", json!(executed.stdout.len() as i64)),
-            ("stderrBytes", json!(executed.stderr.len() as i64)),
-        ];
-        if escalated {
-            meta.push(("escalated", json!(true)));
-            meta.push(("sandbox", json!("none")));
-        } else if let Some(remote) = &self.remote {
-            meta.push(("sandbox", json!("ssh")));
-            meta.push(("remoteTarget", json!(remote.target())));
-            meta.push(("remoteWorkspace", json!(remote.workspace())));
-            if let Some(sandbox) = remote.sandbox() {
-                meta.push(("remoteSandbox", json!(sandbox.name())));
-                meta.push(("remoteSandboxFilesystem", json!(sandbox.is_available())));
-                meta.push(("remoteSandboxProcessTree", json!(sandbox.is_available())));
-                if let Some(reason) = sandbox.reason() {
-                    meta.push(("remoteSandboxReason", json!(reason)));
-                }
-            }
-        } else if let Some(sandbox) = &active_sandbox {
-            meta.push(("sandbox", json!(sandbox.name())));
-            meta.push(("sandboxEnforcement", json!(sandbox.enforcement().as_str())));
-            if !requested_extra_write.is_empty() {
-                meta.push(("sandboxPolicy", json!("per-call")));
-                meta.push(("sandboxExtraWrite", json!(requested_extra_write)));
-            }
-        }
-        if let Some(outcome) = &sandbox_outcome {
-            meta.push(("sandboxOutcome", json!(outcome.kind())));
-            meta.push(("sandboxSignature", json!(outcome.signature())));
-            if let Some(path) = outcome.denied_path() {
-                meta.push((
-                    "sandboxRemediation",
-                    json!({
-                        "action": "add-extra-write-or-escalate",
-                        "path": path,
-                    }),
-                ));
-            } else if matches!(outcome, SandboxOutcome::Denied(..)) {
-                meta.push((
-                    "sandboxRemediation",
-                    json!({"action": "add-extra-write-or-escalate"}),
-                ));
-            }
-        }
-        if !args.description.is_empty() {
-            meta.push(("description", json!(args.description)));
-        }
-        if clamped {
-            meta.push(("timeoutRequestedMs", json!(requested_ms)));
-            meta.push(("timeoutClamped", json!(true)));
-        }
-        if budget_clamped {
-            meta.push(("timeoutBudgetMs", json!(timeout_ms)));
-        }
-        if executed.truncated {
-            meta.push(("captureTruncated", json!(true)));
-        }
-        let mut notes = Vec::new();
-        if escalated {
-            notes.push(
-                "[escalated] this command ran without the sandbox by operator approval; it used the operator's own privileges."
-                    .to_string(),
-            );
-        }
-        if let Some(remote) = &self.remote {
-            notes.push(format!(
-                "[ssh] this command ran on {} at {}.",
-                remote.target(),
-                remote.workspace()
-            ));
-        }
-        if let Some(outcome) = &sandbox_outcome {
-            notes.push(outcome.note(active_sandbox.as_deref()));
-        }
-        if !requested_extra_write.is_empty() && !escalated {
-            notes.push(format!(
-                "[sandbox policy] this command ran under an approved one-call policy: the base sandbox plus writable roots {}. The grant ended with this call.",
-                requested_extra_write.join(", ")
-            ));
-        }
-        let line_break_note = shell_line_break_warning(&command);
-        if !line_break_note.is_empty() {
-            notes.push(line_break_note);
-            meta.push(("lineBreakTruncated", json!(true)));
-        }
-        let note = notes.join("\n");
-        let meta = meta_of(meta);
-
-        let mut result = match run_error {
-            None => {
-                let header = with_note(
-                    &note,
-                    &success_header(&executed, clamped, requested_ms, timeout_ms),
-                );
-                let (output, cut) = truncate(
-                    &compose(&header, &executed.stdout, &executed.stderr),
-                    limits,
-                );
-                Result {
-                    output,
-                    truncated: cut || executed.truncated,
-                    is_error: false,
-                    code: String::new(),
-                    meta,
-                    parts: Vec::new(),
-                }
-            }
-            Some(err) => {
-                let message = err.message();
-                let (code, header) = if cancelled.load(Ordering::Relaxed) {
-                    (
-                        CODE_CANCELLED,
-                        format!(
-                            "[cancelled] the command was stopped after {} ms; it and every process it started were killed",
-                            executed.duration.as_millis()
-                        ),
-                    )
-                } else if message.starts_with(ERR_TIMEOUT) {
-                    (
-                        CODE_TIMEOUT,
-                        format!(
-                            "[timeout] the command was stopped after {} ms (timeout_ms={})\n[hint] if it was still doing useful work, raise timeout_ms (maximum {}) or run it in the background",
-                            executed.duration.as_millis(),
-                            timeout_ms,
-                            MAX_TIMEOUT_MS
-                        ),
-                    )
-                } else if message.starts_with(ERR_SANDBOX) {
-                    (
-                        SHELL_CODE_SANDBOX,
-                        format!("[sandbox] the command was not run: {message}\n[hint] the sandbox enforcer refused this process, so nothing executed. Fix the enforcer or the command. If the command genuinely needs a path or network outside the workspace, retry once with \"escalate\": true; that asks the operator, and if approved this one command runs without the sandbox. Do not retry expecting a different result without either change."),
-                    )
-                } else {
-                    (
-                        SHELL_CODE_EXEC_FAILED,
-                        format!("[error] the command could not be run: {message}"),
-                    )
-                };
-                let header = with_note(&note, &header);
-                let (output, cut) = truncate(
-                    &compose(&header, &executed.stdout, &executed.stderr),
-                    limits,
-                );
-                Result {
-                    output,
-                    truncated: cut || executed.truncated,
-                    is_error: true,
-                    code: code.to_string(),
-                    meta,
-                    parts: Vec::new(),
-                }
-            }
-        };
-
+        let meta = self.result_meta(&prepared, &executed, sandbox_outcome.as_ref());
+        let note = self.result_notes(&prepared, sandbox_outcome.as_ref());
+        let mut result = compose_shell_result(
+            run_error,
+            &executed,
+            &prepared,
+            &note,
+            meta,
+            self.cancelled.as_ref(),
+        );
         if let Some(outcome) = &sandbox_outcome {
             result.is_error = true;
             result.code = outcome.code().to_string();
         }
-
-        if let Some(claim) = claim {
-            if let Err(err) = claim.finish(&result) {
-                result.output = format!(
-                    "{}\n\n[idempotency] the command finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Inspect the workspace and use a new key only if you intend to run the command again.",
-                    result.output
-                );
-                result.is_error = true;
-                result.code = receipt::CODE_FAILED.to_string();
-                result
-                    .meta
-                    .insert("idempotencyReceiptFailed".into(), json!(true));
-            } else {
-                result.meta.insert("idempotentReplay".into(), json!(false));
-            }
+        if let Some(claim) = prepared.claim.take() {
+            finish_claim(claim, &mut result);
         }
         result
+    }
+}
+
+impl ShellTool {
+    fn prepare(&self, call: &Call, args: ShellArgs) -> Prepared<PreparedShell> {
+        let request = self.validate_request(call, args)?;
+        let active_sandbox = self.active_sandbox(request.escalated, &request.extra_write)?;
+        let (timeout_ms, requested_ms, clamped) = shell_timeout(request.timeout_ms);
+        let (timeout_ms, budget_clamped) = match call.remaining() {
+            Some(left) => {
+                let left_ms = left.as_millis().max(1) as i64;
+                (timeout_ms.min(left_ms), timeout_ms > left_ms)
+            }
+            None => (timeout_ms, false),
+        };
+        let workspace = workspace_of(call);
+        let mut exec_command = self.exec_command(&request, timeout_ms, &workspace)?;
+        // A remote call must not attach the local enforcer: it would constrain
+        // only the `ssh` client process, not the command on the remote host,
+        // and its refusals would read as remote failures.
+        if let Some(sandbox) = &active_sandbox {
+            if !request.escalated && self.remote.is_none() {
+                exec_command = exec_command.sandbox(Arc::clone(sandbox));
+            }
+        }
+        let claim = self.claim(&request, &active_sandbox, &workspace, timeout_ms)?;
+        Ok(PreparedShell {
+            command: request.command,
+            limits: request.limits,
+            description: request.description,
+            escalated: request.escalated,
+            extra_write: request.extra_write,
+            active_sandbox,
+            timeout_ms,
+            requested_ms,
+            clamped,
+            budget_clamped,
+            exec_command: Some(exec_command),
+            claim,
+        })
+    }
+
+    fn validate_request(&self, call: &Call, args: ShellArgs) -> Prepared<ShellRequest> {
+        let command = args.command.trim().to_string();
+        if command.is_empty() {
+            return Err(Result::error(
+                SHELL_CODE_EMPTY_COMMAND,
+                "shell: command is empty; pass the command line to run in \"command\", for example {\"command\":\"go test ./...\"}",
+            ));
+        }
+        let idempotency_key = args.idempotency_key.trim().to_string();
+        if !idempotency_key.is_empty() {
+            if self.receipts.is_none() {
+                return Err(Result::error(
+                    receipt::CODE_UNAVAILABLE,
+                    "shell: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+                ));
+            }
+            if !receipt::valid_key(&idempotency_key) {
+                return Err(Result::error(
+                    crate::contract::ERR_BAD_ARGS,
+                    "shell: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+                ));
+            }
+        }
+        // Danger is checked before any process starts and never consults policy
+        // or sandbox mode. Nothing above this line can turn the refusal off.
+        if let Some(reason) = dangerous(&command) {
+            return Err(blocked_result(&command, &reason, self.effective_limits()));
+        }
+        let escalated = args.escalate && call.approved_escalation;
+        if args.escalate && !call.approved_escalation {
+            return Err(Result::error(
+                SHELL_CODE_ESCALATION,
+                "shell: this call asks for an unsandboxed run, but no approval proof came with it. The executor must ask the operator first; a model cannot grant this to itself.",
+            ));
+        }
+        let extra_write = validate_extra_write(&args.extra_write, call, self.remote.is_some())?;
+        Ok(ShellRequest {
+            command,
+            limits: self.effective_limits(),
+            description: args.description,
+            timeout_ms: args.timeout_ms,
+            escalated,
+            extra_write,
+            idempotency_key,
+        })
+    }
+
+    fn active_sandbox(
+        &self,
+        escalated: bool,
+        extra_write: &[String],
+    ) -> Prepared<Option<Arc<dyn Sandbox>>> {
+        // An approved extraWrite creates a one-call policy: the base policy
+        // plus the named roots, and the command stays confined. `escalate`
+        // remains the stronger escape hatch and, when both are present, wins.
+        if extra_write.is_empty() || escalated {
+            return Ok(self.sandbox.clone());
+        }
+        let Some(sandbox) = &self.sandbox else {
+            return Err(Result::error(
+                SHELL_CODE_SANDBOX,
+                "shell: extraWrite was approved, but this host gave the tool no sandbox to widen. Refusing rather than running the command unconfined.",
+            ));
+        };
+        Ok(Some(widen_sandbox(sandbox, extra_write)?))
+    }
+
+    fn exec_command(
+        &self,
+        request: &ShellRequest,
+        timeout_ms: i64,
+        workspace: &str,
+    ) -> Prepared<Command> {
+        if let Some(remote) = &self.remote {
+            if request.escalated {
+                return Err(Result::error(
+                    ERR_REMOTE_ESCALATION,
+                    "remote shell: a remote command is already outside Agent Evolution's local sandbox; escalate has no meaning here",
+                ));
+            }
+            if let Some(RemoteSandbox::Unavailable { reason }) = remote.sandbox() {
+                return Err(Result::error(
+                    "remote_sandbox_unavailable",
+                    format!(
+                        "remote sandbox was requested but cannot be installed on {}: {reason}; refusing to run without it",
+                        remote.target()
+                    ),
+                ));
+            }
+            return Ok(remote.command(&request.command, Duration::from_millis(timeout_ms as u64)));
+        }
+        let (path, argv, cmd_line) = shell_invocation(&request.command);
+        let mut local = Command::new(path)
+            .args(argv)
+            .dir(workspace.to_string())
+            .timeout(Duration::from_millis(timeout_ms as u64));
+        if let Some(line) = cmd_line {
+            local = local.cmd_line(line);
+        }
+        Ok(local)
+    }
+
+    fn claim(
+        &self,
+        request: &ShellRequest,
+        active_sandbox: &Option<Arc<dyn Sandbox>>,
+        workspace: &str,
+        timeout_ms: i64,
+    ) -> Prepared<Option<receipt::Claim>> {
+        // Claim the key before the process starts. A crash from here on leaves
+        // `started`, so the next call refuses instead of running the side effect
+        // a second time. The claim is finished with the actual result below.
+        if request.idempotency_key.is_empty() {
+            return Ok(None);
+        }
+        let receipt_workspace = self
+            .remote
+            .as_ref()
+            .map(|remote| remote.workspace().to_string())
+            .unwrap_or_else(|| workspace.to_string());
+        let scope = receipt_scope(self.remote.as_ref(), request, active_sandbox, timeout_ms);
+        let Some(receipts) = self.receipts.as_ref() else {
+            return Err(Result::error(
+                receipt::CODE_UNAVAILABLE,
+                "shell: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+            ));
+        };
+        match receipts.begin(
+            &receipt_workspace,
+            &request.idempotency_key,
+            &scope,
+            &request.command,
+        ) {
+            Ok(Lookup::Fresh(claimed)) => Ok(Some(claimed)),
+            Ok(Lookup::Finished(mut result)) => {
+                result.meta.insert("idempotentReplay".into(), json!(true));
+                Err(result)
+            }
+            Ok(Lookup::Ambiguous) => Err(Result::error(
+                receipt::CODE_AMBIGUOUS,
+                "shell: this idempotencyKey was claimed but no result was recorded; the command may have run. Inspect the workspace before doing anything else. Nothing ran now. Use a new key only if you intend to run the command again.",
+            )),
+            Ok(Lookup::Conflict) => Err(Result::error(
+                receipt::CODE_CONFLICT,
+                "shell: this idempotencyKey was already used for a different command or execution scope. Nothing ran. Use a different key for this operation.",
+            )),
+            Ok(Lookup::Unreadable(reason)) => Err(Result::error(
+                receipt::CODE_AMBIGUOUS,
+                format!(
+                    "shell: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing ran now. Inspect the workspace instead of guessing."
+                ),
+            )),
+            Err(err) => Err(Result::error(
+                receipt::CODE_FAILED,
+                format!("shell: the idempotency receipt could not be claimed ({err}); nothing ran."),
+            )),
+        }
+    }
+
+    fn result_meta(
+        &self,
+        prepared: &PreparedShell,
+        executed: &ExecResult,
+        outcome: Option<&SandboxOutcome>,
+    ) -> crate::contract::Meta {
+        let mut meta = vec![
+            ("exitCode", json!(executed.exit_code)),
+            ("timeoutMs", json!(prepared.timeout_ms)),
+            ("durationMs", json!(executed.duration.as_millis() as i64)),
+            ("stdoutBytes", json!(executed.stdout.len() as i64)),
+            ("stderrBytes", json!(executed.stderr.len() as i64)),
+        ];
+        push_sandbox_meta(&mut meta, self, prepared, outcome);
+        if !prepared.description.is_empty() {
+            meta.push(("description", json!(prepared.description)));
+        }
+        if prepared.clamped {
+            meta.push(("timeoutRequestedMs", json!(prepared.requested_ms)));
+            meta.push(("timeoutClamped", json!(true)));
+        }
+        if prepared.budget_clamped {
+            meta.push(("timeoutBudgetMs", json!(prepared.timeout_ms)));
+        }
+        if executed.truncated {
+            meta.push(("captureTruncated", json!(true)));
+        }
+        if !shell_line_break_warning(&prepared.command).is_empty() {
+            meta.push(("lineBreakTruncated", json!(true)));
+        }
+        meta_of(meta)
+    }
+
+    fn result_notes(&self, prepared: &PreparedShell, outcome: Option<&SandboxOutcome>) -> String {
+        let mut notes = sandbox_notes(self, prepared, outcome);
+        let line_break_note = shell_line_break_warning(&prepared.command);
+        if !line_break_note.is_empty() {
+            notes.push(line_break_note);
+        }
+        notes.join("\n")
+    }
+}
+type Prepared<T> = std::result::Result<T, Result>;
+
+struct ShellRequest {
+    command: String,
+    limits: Limits,
+    description: String,
+    timeout_ms: i64,
+    escalated: bool,
+    extra_write: Vec<String>,
+    idempotency_key: String,
+}
+
+struct PreparedShell {
+    command: String,
+    limits: Limits,
+    description: String,
+    escalated: bool,
+    extra_write: Vec<String>,
+    active_sandbox: Option<Arc<dyn Sandbox>>,
+    timeout_ms: i64,
+    requested_ms: i64,
+    clamped: bool,
+    budget_clamped: bool,
+    exec_command: Option<Command>,
+    claim: Option<receipt::Claim>,
+}
+
+fn blocked_result(command: &str, reason: &str, limits: Limits) -> Result {
+    let (output, truncated) = truncate(&format!("blocked: {reason}\n\n{command}"), limits);
+    Result {
+        output,
+        truncated,
+        is_error: true,
+        code: SHELL_CODE_BLOCKED.to_string(),
+        meta: meta_of([("blocked", json!(reason))]),
+        parts: Vec::new(),
+    }
+}
+
+fn validate_extra_write(raw_paths: &[String], call: &Call, remote: bool) -> Prepared<Vec<String>> {
+    let mut requested = Vec::new();
+    for raw in raw_paths {
+        let path = raw.trim();
+        if path.is_empty() {
+            continue;
+        }
+        if !Path::new(path).is_absolute() {
+            return Err(Result::error(
+                crate::contract::ERR_BAD_ARGS,
+                format!(
+                    "shell: extraWrite path {path:?} is not absolute. Name the exact absolute directory or file; relative paths would silently widen the workspace."
+                ),
+            ));
+        }
+        if !requested.iter().any(|existing| existing == path) {
+            requested.push(path.to_string());
+        }
+    }
+    if !requested.is_empty() && !call.approved_escalation {
+        return Err(Result::error(
+            SHELL_CODE_ESCALATION,
+            "shell: this call asks for additional writable paths, but no approval proof came with it. The executor must ask the operator first; extraWrite is never a grant the model can give itself.",
+        ));
+    }
+    if !requested.is_empty() && remote {
+        return Err(Result::error(
+            ERR_REMOTE_ESCALATION,
+            "remote shell: extraWrite changes the local sandbox, which does not run the remote command. The remote account is the only boundary; this call is refused.",
+        ));
+    }
+    Ok(requested)
+}
+
+fn widen_sandbox(sandbox: &Arc<dyn Sandbox>, extra_write: &[String]) -> Prepared<Arc<dyn Sandbox>> {
+    let mut policy = sandbox.policy();
+    for path in extra_write {
+        if !policy.extra_write.iter().any(|existing| existing == path) {
+            policy.extra_write.push(path.clone());
+        }
+    }
+    match sandbox.for_policy(&policy) {
+        Ok(Some(one_call)) => Ok(one_call),
+        Ok(None) => Err(Result::error(
+            SHELL_CODE_SANDBOX,
+            "shell: this sandbox cannot vary its policy per call, so the approved extraWrite roots cannot be installed. Refusing rather than running with a different boundary than the operator approved.",
+        )),
+        Err(error) => Err(Result::error(
+            SHELL_CODE_SANDBOX,
+            format!(
+                "shell: the per-call sandbox for the approved extraWrite roots could not be built: {}",
+                error.message()
+            ),
+        )),
+    }
+}
+
+fn workspace_of(call: &Call) -> String {
+    if call.workspace.is_empty() {
+        std::env::current_dir()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        call.workspace.clone()
+    }
+}
+
+fn receipt_scope(
+    remote: Option<&RemoteShell>,
+    request: &ShellRequest,
+    active_sandbox: &Option<Arc<dyn Sandbox>>,
+    timeout_ms: i64,
+) -> String {
+    match remote {
+        Some(remote) => format!(
+            "ssh:{}:{}:{}:{}",
+            remote.target(),
+            remote.workspace(),
+            remote
+                .sandbox()
+                .map(|sandbox| sandbox.name())
+                .unwrap_or("none"),
+            timeout_ms
+        ),
+        None => format!(
+            "local:{}:{}:{}:{}",
+            if request.escalated {
+                "escalated"
+            } else {
+                active_sandbox
+                    .as_ref()
+                    .map(|sandbox| sandbox.name())
+                    .unwrap_or("none")
+            },
+            request.extra_write.join(";"),
+            timeout_ms,
+            request.escalated
+        ),
+    }
+}
+
+fn push_sandbox_meta(
+    meta: &mut Vec<(&'static str, Value)>,
+    tool: &ShellTool,
+    prepared: &PreparedShell,
+    outcome: Option<&SandboxOutcome>,
+) {
+    if prepared.escalated {
+        meta.push(("escalated", json!(true)));
+        meta.push(("sandbox", json!("none")));
+    } else if let Some(remote) = &tool.remote {
+        meta.push(("sandbox", json!("ssh")));
+        meta.push(("remoteTarget", json!(remote.target())));
+        meta.push(("remoteWorkspace", json!(remote.workspace())));
+        if let Some(sandbox) = remote.sandbox() {
+            meta.push(("remoteSandbox", json!(sandbox.name())));
+            meta.push(("remoteSandboxFilesystem", json!(sandbox.is_available())));
+            meta.push(("remoteSandboxProcessTree", json!(sandbox.is_available())));
+            if let Some(reason) = sandbox.reason() {
+                meta.push(("remoteSandboxReason", json!(reason)));
+            }
+        }
+    } else if let Some(sandbox) = &prepared.active_sandbox {
+        meta.push(("sandbox", json!(sandbox.name())));
+        meta.push(("sandboxEnforcement", json!(sandbox.enforcement().as_str())));
+        if !prepared.extra_write.is_empty() {
+            meta.push(("sandboxPolicy", json!("per-call")));
+            meta.push(("sandboxExtraWrite", json!(prepared.extra_write)));
+        }
+    }
+    if let Some(outcome) = outcome {
+        meta.push(("sandboxOutcome", json!(outcome.kind())));
+        meta.push(("sandboxSignature", json!(outcome.signature())));
+        if let Some(path) = outcome.denied_path() {
+            meta.push((
+                "sandboxRemediation",
+                json!({
+                    "action": "add-extra-write-or-escalate",
+                    "path": path,
+                }),
+            ));
+        } else if matches!(outcome, SandboxOutcome::Denied(..)) {
+            meta.push((
+                "sandboxRemediation",
+                json!({"action": "add-extra-write-or-escalate"}),
+            ));
+        }
+    }
+}
+
+fn sandbox_notes(
+    tool: &ShellTool,
+    prepared: &PreparedShell,
+    outcome: Option<&SandboxOutcome>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if prepared.escalated {
+        notes.push(
+            "[escalated] this command ran without the sandbox by operator approval; it used the operator's own privileges."
+                .to_string(),
+        );
+    }
+    if let Some(remote) = &tool.remote {
+        notes.push(format!(
+            "[ssh] this command ran on {} at {}.",
+            remote.target(),
+            remote.workspace()
+        ));
+    }
+    if let Some(outcome) = outcome {
+        notes.push(outcome.note(prepared.active_sandbox.as_deref()));
+    }
+    if !prepared.extra_write.is_empty() && !prepared.escalated {
+        notes.push(format!(
+            "[sandbox policy] this command ran under an approved one-call policy: the base sandbox plus writable roots {}. The grant ended with this call.",
+            prepared.extra_write.join(", ")
+        ));
+    }
+    notes
+}
+
+fn compose_shell_result(
+    run_error: Option<agent_evolution_exec::Error>,
+    executed: &ExecResult,
+    prepared: &PreparedShell,
+    note: &str,
+    meta: crate::contract::Meta,
+    cancelled: Option<&Arc<AtomicBool>>,
+) -> Result {
+    match run_error {
+        None => {
+            let header = with_note(
+                note,
+                &success_header(
+                    executed,
+                    prepared.clamped,
+                    prepared.requested_ms,
+                    prepared.timeout_ms,
+                ),
+            );
+            let (output, cut) = truncate(
+                &compose(&header, &executed.stdout, &executed.stderr),
+                prepared.limits,
+            );
+            Result {
+                output,
+                truncated: cut || executed.truncated,
+                is_error: false,
+                code: String::new(),
+                meta,
+                parts: Vec::new(),
+            }
+        }
+        Some(err) => {
+            let message = err.message();
+            let (code, header) = if cancelled
+                .map(|flag| flag.load(Ordering::Relaxed))
+                .unwrap_or(false)
+            {
+                (
+                    CODE_CANCELLED,
+                    format!(
+                        "[cancelled] the command was stopped after {} ms; it and every process it started were killed",
+                        executed.duration.as_millis()
+                    ),
+                )
+            } else if message.starts_with(ERR_TIMEOUT) {
+                (
+                    CODE_TIMEOUT,
+                    format!(
+                        "[timeout] the command was stopped after {} ms (timeout_ms={})\n[hint] if it was still doing useful work, raise timeout_ms (maximum {}) or run it in the background",
+                        executed.duration.as_millis(),
+                        prepared.timeout_ms,
+                        MAX_TIMEOUT_MS
+                    ),
+                )
+            } else if message.starts_with(ERR_SANDBOX) {
+                (
+                    SHELL_CODE_SANDBOX,
+                    format!("[sandbox] the command was not run: {message}\n[hint] the sandbox enforcer refused this process, so nothing executed. Fix the enforcer or the command. If the command genuinely needs a path or network outside the workspace, retry once with \"escalate\": true; that asks the operator, and if approved this one command runs without the sandbox. Do not retry expecting a different result without either change."),
+                )
+            } else {
+                (
+                    SHELL_CODE_EXEC_FAILED,
+                    format!("[error] the command could not be run: {message}"),
+                )
+            };
+            let header = with_note(note, &header);
+            let (output, cut) = truncate(
+                &compose(&header, &executed.stdout, &executed.stderr),
+                prepared.limits,
+            );
+            Result {
+                output,
+                truncated: cut || executed.truncated,
+                is_error: true,
+                code: code.to_string(),
+                meta,
+                parts: Vec::new(),
+            }
+        }
+    }
+}
+
+fn finish_claim(claim: receipt::Claim, result: &mut Result) {
+    if let Err(err) = claim.finish(result) {
+        result.output = format!(
+            "{}\n\n[idempotency] the command finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Inspect the workspace and use a new key only if you intend to run the command again.",
+            result.output
+        );
+        result.is_error = true;
+        result.code = receipt::CODE_FAILED.to_string();
+        result
+            .meta
+            .insert("idempotencyReceiptFailed".into(), json!(true));
+    } else {
+        result.meta.insert("idempotentReplay".into(), json!(false));
     }
 }
 

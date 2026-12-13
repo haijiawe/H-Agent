@@ -1,3 +1,7 @@
+// Wiring helpers take the pieces they connect; a context struct would only
+// rename the same list, so the argument count is intentional here.
+#![allow(clippy::too_many_arguments)]
+
 //! Tool wiring shared by every host: the built-ins plus the bridges that reach
 //! outside this process (MCP servers, installed skills, subagent delegation,
 //! plugins, experts and teams).
@@ -473,20 +477,11 @@ fn one_line(text: &str, max: usize) -> String {
 // host-owned memory storage and project-instruction reader. The reusable
 // runtime only keeps the pure workbench composition in [`system_for`].
 
-/// Builds the full tool set for one command.
-///
-/// Refuses (rather than notes) when the workbench names a tool this build does
-/// not provide: a pack that promised `shell` and got a turn without it would
-/// discover the gap mid-call, and the model would improvise around a tool the
-/// operator believed was there.
-pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredTools> {
-    let mut notes: Notes = Vec::new();
-    let logger = NoteLogger::default();
-
-    // --- Platform tools ----------------------------------------------------
-    // The network client is built once per command, not per turn: TLS roots are
-    // expensive to assemble, and a bad CA file must be reported once rather than
-    // surfacing as a failing `web_fetch` in the middle of a conversation.
+/// Resolves platform capabilities once, before any tool is registered.
+fn platform_options(
+    options: &BuildOptions<'_>,
+    notes: &mut Notes,
+) -> agent_evolution_tool::Options {
     let mut tool_options = agent_evolution_tool::Options::new(options.limits);
     tool_options.data_dir = options.data_dir.clone();
     tool_options.goal = options.goal;
@@ -604,394 +599,20 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
             notes.push(format!("web tools disabled: {err}"));
         }
     }
+    tool_options
+}
 
-    let registry = Arc::new(Registry::new(agent_evolution_tool::all(&tool_options)));
-    // Memory is optional here: the CLI passes its server-backed tool, while a
-    // host without memory simply does not offer the capability. It is still a
-    // normal tool, so it gets an allow rule in every sandbox mode.
-    let mut bridge_rules: Vec<agent_evolution_tool::Rule> = Vec::new();
-    if let Some(memory) = options.memory.clone() {
-        let memory_name = memory.spec().name;
-        registry.register_arc(memory);
-        bridge_rules.push(agent_evolution_tool::Rule::new(
-            memory_name,
-            "",
-            agent_evolution_tool::ACTION_ALLOW,
-        ));
-    }
-    let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
-    // The live half of the policy. MCP refresh tools append a rule here when a
-    // server reveals a tool after startup; the overlay reads it on every call.
-    let shared_bridge_rules: Arc<RwLock<Vec<agent_evolution_tool::Rule>>> =
-        Arc::new(RwLock::new(Vec::new()));
-
-    // --- Context (addressable compression) ---------------------------------
-    // These three read and describe the session log, so they are registered only
-    // when the caller handed over the log it is writing. All three are `allow`:
-    // they never touch the workspace, the network or a child process — the only
-    // thing `compress` changes is which records the next request pays for, and
-    // the loop records that as an event like any other.
-    if let Some(log) = &options.log {
-        for tool in crate::context_tools::tools(options.limits, log) {
-            registry.register_arc(tool);
-        }
-        for name in [
-            crate::context_tools::TOOL_COMPRESS,
-            crate::context_tools::TOOL_DECOMPRESS,
-            crate::context_tools::TOOL_SEARCH,
-        ] {
-            bridge_rules.push(agent_evolution_tool::Rule::new(
-                name,
-                "",
-                agent_evolution_tool::ACTION_ALLOW,
-            ));
-        }
-    }
-
-    // --- MCP ---------------------------------------------------------------
-    let mut contributed: BTreeSet<String> = BTreeSet::new();
-    for server in options.cfg.usable_mcp_servers() {
-        let mut headers: Vec<String> = server
-            .headers
-            .iter()
-            .map(|(name, value)| format!("{name}: {value}"))
-            .collect();
-        if let Some(oauth) = server.oauth.as_ref() {
-            let Some(auth) = options.mcp_auth.as_ref() else {
-                notes.push(format!(
-                    "mcp server skipped: {:?}: oauth: no host MCP auth",
-                    server.name
-                ));
-                continue;
-            };
-            match auth.access_token(
-                oauth,
-                &server.name,
-                &options.cfg.data_dir,
-                options.cfg.ca_file.as_deref(),
-            ) {
-                Ok(token) => {
-                    // OAuth is the configured credential for this server. Do
-                    // not send two Authorization headers if the operator also
-                    // left one in `headers`.
-                    headers.retain(|header| {
-                        !header.to_ascii_lowercase().starts_with("authorization:")
-                    });
-                    headers.push(format!("Authorization: Bearer {token}"));
-                }
-                Err(err) => {
-                    notes.push(format!(
-                        "mcp server skipped: {:?}: oauth: {err}",
-                        server.name
-                    ));
-                    continue;
-                }
-            }
-        }
-        let mut spec = McpServer {
-            name: server.name.clone(),
-            transport: transport_of(server.effective_transport()),
-            command: server.command.clone(),
-            env: server.env.clone(),
-            url: server.url.clone(),
-            headers,
-            timeout_ms: if server.timeout_ms > 0 {
-                server.timeout_ms as u64
-            } else {
-                0
-            },
-        };
-        if spec.name.trim().is_empty() {
-            spec.name = server.name.clone();
-        }
-
-        let mut client = match agent_evolution_mcp::dial(&spec, Arc::new(logger.clone())) {
-            Ok(client) => client,
-            Err(err) => {
-                // One bad server must not cost the operator the other servers
-                // or the turn: say which one and continue.
-                notes.push(format!("mcp server skipped: {:?}: {err}", server.name,));
-                continue;
-            }
-        };
-        let info = match client.initialize() {
-            Ok(info) => info,
-            Err(err) => {
-                notes.push(format!(
-                    "mcp server skipped: {:?}: initialize: {err}",
-                    server.name
-                ));
-                let _ = client.close();
-                continue;
-            }
-        };
-        let defs = match client.tools() {
-            Ok(defs) => defs,
-            Err(err) => {
-                notes.push(format!(
-                    "mcp server skipped: {:?}: list tools: {err}",
-                    server.name
-                ));
-                let _ = client.close();
-                continue;
-            }
-        };
-        // Resources and prompts are negotiated surfaces, not guesses: only ask
-        // when the server declared them. A method-level failure stays a note,
-        // because one broken surface must not remove the server's tools.
-        let mut resources = Vec::new();
-        if info.capabilities.get("resources").is_some() {
-            match client.resources() {
-                Ok(list) => resources = list,
-                Err(err) => notes.push(format!(
-                    "mcp server {:?}: resources/list failed: {err}",
-                    server.name
-                )),
-            }
-        }
-        let mut prompts = Vec::new();
-        if info.capabilities.get("prompts").is_some() {
-            match client.prompts() {
-                Ok(list) => prompts = list,
-                Err(err) => notes.push(format!(
-                    "mcp server {:?}: prompts/list failed: {err}",
-                    server.name
-                )),
-            }
-        }
-        let handle: Arc<Mutex<Box<dyn Client>>> = Arc::new(Mutex::new(client));
-        clients.push(Arc::clone(&handle));
-        let mut surfaces = McpSurfaces::of(&info.capabilities);
-        let has_resources = info.capabilities.get("resources").is_some();
-        let has_prompts = info.capabilities.get("prompts").is_some();
-        let has_changes = mcp_change_surface(&info.capabilities);
-        let resource_name = format!(
-            "{MCP_NAME_PREFIX}{}__resources",
-            escape_mcp_name(&server.name)
-        );
-        let prompt_name = format!(
-            "{MCP_NAME_PREFIX}{}__prompts",
-            escape_mcp_name(&server.name)
-        );
-        let changes_name = format!(
-            "{MCP_NAME_PREFIX}{}__changes",
-            escape_mcp_name(&server.name)
-        );
-        let refresh_name = format!(
-            "{MCP_NAME_PREFIX}{}__refresh",
-            escape_mcp_name(&server.name)
-        );
-        let mut reserved: BTreeSet<String> = BTreeSet::new();
-        // Claim bridge names before remote tools, whether or not the list is
-        // empty right now. A remote tool that happens to be called `resources`
-        // must not take the name a later `resources/list` refresh needs.
-        let owns_resource = has_resources && contributed.insert(resource_name.clone());
-        if has_resources {
-            reserved.insert(resource_name.clone());
-        }
-        let owns_prompt = has_prompts && contributed.insert(prompt_name.clone());
-        if has_prompts {
-            reserved.insert(prompt_name.clone());
-        }
-        // A bridge this server could not claim belongs to another server with
-        // the same escaped name; refreshing it would overwrite the winner.
-        surfaces.resources &= owns_resource;
-        surfaces.prompts &= owns_prompt;
-        let owns_changes = has_changes && contributed.insert(changes_name.clone());
-        if has_changes {
-            reserved.insert(changes_name.clone());
-        }
-        let owns_refresh = surfaces.any() && contributed.insert(refresh_name.clone());
-        if surfaces.any() {
-            reserved.insert(refresh_name.clone());
-        }
-
-        let mut server_tools: BTreeSet<String> = BTreeSet::new();
-        for def in defs {
-            let remote = def.name.trim().to_string();
-            if remote.is_empty() {
-                // A nameless remote tool cannot be called or named.
-                continue;
-            }
-            let name = mcp_tool_name(&server.name, &remote);
-            if !contributed.insert(name.clone()) {
-                // A server listing the same tool twice would give the registry
-                // two entries with one name, and registration panics on that.
-                continue;
-            }
-            server_tools.insert(name.clone());
-            let tool = McpTool {
-                client: Arc::clone(&handle),
-                server: server.name.clone(),
-                remote: remote.clone(),
-                spec: mcp_spec(&name, &server.name, &remote, &def),
-                name: name.clone(),
-                limits: options.limits,
-            };
-            registry.register_arc(Arc::new(tool));
-            // Every remote tool asks, whatever the sandbox mode says: the call
-            // leaves this process and the operator should see it first. The
-            // rule is prepended by `merge`, so it beats the mode defaults.
-            bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
-        }
-
-        if owns_resource && !resources.is_empty() {
-            registry.register_arc(Arc::new(McpResourceTool {
-                client: Arc::clone(&handle),
-                server: server.name.clone(),
-                spec: mcp_resource_spec(&resource_name, &server.name, &resources),
-                limits: options.limits,
-            }));
-            bridge_rules.push(agent_evolution_tool::Rule::new(
-                resource_name.clone(),
-                "",
-                ACTION_ASK,
-            ));
-        }
-        let resource_known: BTreeSet<String> = resources
-            .iter()
-            .map(|resource| resource.uri.trim().to_string())
-            .filter(|uri| !uri.is_empty())
-            .collect();
-
-        if owns_prompt && !prompts.is_empty() {
-            registry.register_arc(Arc::new(McpPromptTool {
-                client: Arc::clone(&handle),
-                server: server.name.clone(),
-                spec: mcp_prompt_spec(&prompt_name, &server.name, &prompts),
-                limits: options.limits,
-                prompts: prompts.clone(),
-            }));
-            bridge_rules.push(agent_evolution_tool::Rule::new(
-                prompt_name.clone(),
-                "",
-                ACTION_ASK,
-            ));
-        }
-        let prompt_known: BTreeSet<String> = prompts
-            .iter()
-            .map(|prompt| prompt.name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .collect();
-
-        if owns_changes {
-            let subscribable = info
-                .capabilities
-                .get("resources")
-                .and_then(|resources| resources.get("subscribe"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let mut actions = vec!["poll"];
-            if subscribable {
-                actions.push("subscribe");
-                actions.push("unsubscribe");
-            }
-            let mut hints = Vec::new();
-            if surfaces.tools {
-                hints.push(
-                    "`notifications/tools/list_changed`: the tool list changed; call the refresh bridge.",
-                );
-            }
-            if surfaces.resources {
-                hints.push(
-                    "`notifications/resources/list_changed`: the resource list changed; call the refresh bridge.",
-                );
-            }
-            if surfaces.prompts {
-                hints.push(
-                    "`notifications/prompts/list_changed`: the prompt list changed; call the refresh bridge.",
-                );
-            }
-            let hint_text = if hints.is_empty() {
-                "This server declared no `listChanged` capability, so a list change requires restarting the session.".to_string()
-            } else {
-                hints.join(" ")
-            };
-            let description = format!(
-                "Read change notifications queued by the MCP server {:?}, or subscribe to one resource URI when the server declared `resources.subscribe`. A poll drains the queue; it does not replay. {hint_text} The server runs outside agent-evolution; every call asks for approval.",
-                server.name
-            );
-            let schema = json!({
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": actions },
-                    "uri": { "type": "string", "description": "Required by subscribe and unsubscribe." }
-                },
-                "required": ["action"],
-                "additionalProperties": false
-            });
-            registry.register_arc(Arc::new(McpNotificationTool {
-                client: Arc::clone(&handle),
-                server: server.name.clone(),
-                spec: ToolSpec {
-                    name: changes_name.clone(),
-                    description,
-                    schema,
-                },
-                limits: options.limits,
-            }));
-            bridge_rules.push(agent_evolution_tool::Rule::new(
-                changes_name.clone(),
-                "",
-                ACTION_ASK,
-            ));
-        }
-
-        // A `listChanged` declaration is a promise that the list can move. The
-        // registry and both bridge specs are live, so one explicit refresh is
-        // enough; without any such promise the bridge would be a button that
-        // can only fail.
-        if owns_refresh {
-            let mut lists = Vec::new();
-            if surfaces.tools {
-                lists.push("tool");
-            }
-            if surfaces.resources {
-                lists.push("resource");
-            }
-            if surfaces.prompts {
-                lists.push("prompt");
-            }
-            let description = format!(
-                "Re-read the {} list(s) of the MCP server {:?} and update this session. Use after a change notification from `{}`. New tools and list entries take effect on the next model request; removed tools disappear immediately. A surface the server did not declare as changeable is left alone. The server runs outside agent-evolution; every call asks for approval.",
-                lists.join(" and "),
-                server.name,
-                changes_name
-            );
-            let schema = json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            });
-            registry.register_arc(Arc::new(McpRefreshTool {
-                client: Arc::clone(&handle),
-                server: server.name.clone(),
-                registry: Arc::clone(&registry),
-                extra: Arc::clone(&shared_bridge_rules),
-                known: Arc::new(Mutex::new(server_tools)),
-                resource_known: Arc::new(Mutex::new(resource_known)),
-                prompt_known: Arc::new(Mutex::new(prompt_known)),
-                surfaces,
-                resource_name: resource_name.clone(),
-                prompt_name: prompt_name.clone(),
-                owns_resource,
-                owns_prompt,
-                reserved: reserved.clone(),
-                spec: ToolSpec {
-                    name: refresh_name.clone(),
-                    description,
-                    schema,
-                },
-                limits: options.limits,
-            }));
-            bridge_rules.push(agent_evolution_tool::Rule::new(
-                refresh_name.clone(),
-                "",
-                ACTION_ASK,
-            ));
-        }
-    }
-
+/// Loads enabled plugins and registers their tools.
+fn register_plugins(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    contributed: &mut BTreeSet<String>,
+    notes: &mut Notes,
+) -> (
+    Option<Arc<agent_evolution_plugin::Host>>,
+    agent_evolution_agent::Hooks,
+) {
     // --- Plugins -----------------------------------------------------------
     // A plugin is a child process the operator named in `plugins.enabled`. The
     // host is started here but spawns nothing until a plugin is loaded, and a
@@ -1086,6 +707,818 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         plugin_host = Some(host);
     }
 
+    (plugin_host, plugin_hooks)
+}
+
+/// Builds the full tool set for one command.
+///
+/// Refuses rather than notes when the workbench names a tool this build does
+/// not provide: the turn would otherwise run without a tool the operator
+/// believed was there.
+struct PreparedMcp {
+    name: String,
+    handle: Arc<Mutex<Box<dyn Client>>>,
+    info: agent_evolution_mcp::ServerInfo,
+    defs: Vec<agent_evolution_mcp::ToolDef>,
+    resources: Vec<agent_evolution_mcp::ResourceDef>,
+    prompts: Vec<agent_evolution_mcp::PromptDef>,
+}
+
+fn mcp_headers(
+    server: &agent_evolution_config::MCPServerConfig,
+    options: &BuildOptions<'_>,
+    notes: &mut Notes,
+) -> Option<Vec<String>> {
+    let mut headers: Vec<String> = server
+        .headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect();
+    if let Some(oauth) = server.oauth.as_ref() {
+        let Some(auth) = options.mcp_auth.as_ref() else {
+            notes.push(format!(
+                "mcp server skipped: {:?}: oauth: no host MCP auth",
+                server.name
+            ));
+            return None;
+        };
+        match auth.access_token(
+            oauth,
+            &server.name,
+            &options.cfg.data_dir,
+            options.cfg.ca_file.as_deref(),
+        ) {
+            Ok(token) => {
+                // OAuth is the configured credential for this server. Do
+                // not send two Authorization headers if the operator also
+                // left one in `headers`.
+                headers.retain(|header| !header.to_ascii_lowercase().starts_with("authorization:"));
+                headers.push(format!("Authorization: Bearer {token}"));
+            }
+            Err(err) => {
+                notes.push(format!(
+                    "mcp server skipped: {:?}: oauth: {err}",
+                    server.name
+                ));
+                return None;
+            }
+        }
+    }
+    Some(headers)
+}
+
+fn connect_mcp_server(
+    options: &BuildOptions<'_>,
+    server: &agent_evolution_config::MCPServerConfig,
+    logger: &NoteLogger,
+    notes: &mut Notes,
+) -> Option<PreparedMcp> {
+    let headers = mcp_headers(server, options, notes)?;
+    let mut spec = McpServer {
+        name: server.name.clone(),
+        transport: transport_of(server.effective_transport()),
+        command: server.command.clone(),
+        env: server.env.clone(),
+        url: server.url.clone(),
+        headers,
+        timeout_ms: if server.timeout_ms > 0 {
+            server.timeout_ms as u64
+        } else {
+            0
+        },
+    };
+    if spec.name.trim().is_empty() {
+        spec.name = server.name.clone();
+    }
+
+    let mut client = match agent_evolution_mcp::dial(&spec, Arc::new(logger.clone())) {
+        Ok(client) => client,
+        Err(err) => {
+            // One bad server must not cost the operator the other servers
+            // or the turn: say which one and continue.
+            notes.push(format!("mcp server skipped: {:?}: {err}", server.name,));
+            return None;
+        }
+    };
+    let info = match client.initialize() {
+        Ok(info) => info,
+        Err(err) => {
+            notes.push(format!(
+                "mcp server skipped: {:?}: initialize: {err}",
+                server.name
+            ));
+            let _ = client.close();
+            return None;
+        }
+    };
+    let defs = match client.tools() {
+        Ok(defs) => defs,
+        Err(err) => {
+            notes.push(format!(
+                "mcp server skipped: {:?}: list tools: {err}",
+                server.name
+            ));
+            let _ = client.close();
+            return None;
+        }
+    };
+    // Resources and prompts are negotiated surfaces, not guesses: only ask
+    // when the server declared them. A method-level failure stays a note,
+    // because one broken surface must not remove the server's tools.
+    let mut resources = Vec::new();
+    if info.capabilities.get("resources").is_some() {
+        match client.resources() {
+            Ok(list) => resources = list,
+            Err(err) => notes.push(format!(
+                "mcp server {:?}: resources/list failed: {err}",
+                server.name
+            )),
+        }
+    }
+    let mut prompts = Vec::new();
+    if info.capabilities.get("prompts").is_some() {
+        match client.prompts() {
+            Ok(list) => prompts = list,
+            Err(err) => notes.push(format!(
+                "mcp server {:?}: prompts/list failed: {err}",
+                server.name
+            )),
+        }
+    }
+    let handle: Arc<Mutex<Box<dyn Client>>> = Arc::new(Mutex::new(client));
+    Some(PreparedMcp {
+        name: server.name.clone(),
+        handle,
+        info,
+        defs,
+        resources,
+        prompts,
+    })
+}
+
+fn register_remote_tools(
+    options: &BuildOptions<'_>,
+    server_name: &str,
+    handle: &Arc<Mutex<Box<dyn Client>>>,
+    defs: Vec<agent_evolution_mcp::ToolDef>,
+    contributed: &mut BTreeSet<String>,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) -> BTreeSet<String> {
+    let mut server_tools: BTreeSet<String> = BTreeSet::new();
+    for def in defs {
+        let remote = def.name.trim().to_string();
+        if remote.is_empty() {
+            // A nameless remote tool cannot be called or named.
+            continue;
+        }
+        let name = mcp_tool_name(server_name, &remote);
+        if !contributed.insert(name.clone()) {
+            // A server listing the same tool twice would give the registry
+            // two entries with one name, and registration panics on that.
+            continue;
+        }
+        server_tools.insert(name.clone());
+        let tool = McpTool {
+            client: Arc::clone(handle),
+            server: server_name.to_string(),
+            remote: remote.clone(),
+            spec: mcp_spec(&name, server_name, &remote, &def),
+            name: name.clone(),
+            limits: options.limits,
+        };
+        registry.register_arc(Arc::new(tool));
+        // Every remote tool asks, whatever the sandbox mode says: the call
+        // leaves this process and the operator should see it first. The
+        // rule is prepended by `merge`, so it beats the mode defaults.
+        bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+    }
+    server_tools
+}
+
+fn register_mcp_lists(
+    options: &BuildOptions<'_>,
+    server_name: &str,
+    handle: &Arc<Mutex<Box<dyn Client>>>,
+    resources: Vec<agent_evolution_mcp::ResourceDef>,
+    prompts: Vec<agent_evolution_mcp::PromptDef>,
+    resource_name: &str,
+    prompt_name: &str,
+    owns_resource: bool,
+    owns_prompt: bool,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    if owns_resource && !resources.is_empty() {
+        registry.register_arc(Arc::new(McpResourceTool {
+            client: Arc::clone(handle),
+            server: server_name.to_string(),
+            spec: mcp_resource_spec(resource_name, server_name, &resources),
+            limits: options.limits,
+        }));
+        bridge_rules.push(agent_evolution_tool::Rule::new(
+            resource_name,
+            "",
+            ACTION_ASK,
+        ));
+    }
+    let resource_known: BTreeSet<String> = resources
+        .iter()
+        .map(|resource| resource.uri.trim().to_string())
+        .filter(|uri| !uri.is_empty())
+        .collect();
+
+    if owns_prompt && !prompts.is_empty() {
+        registry.register_arc(Arc::new(McpPromptTool {
+            client: Arc::clone(handle),
+            server: server_name.to_string(),
+            spec: mcp_prompt_spec(prompt_name, server_name, &prompts),
+            limits: options.limits,
+            prompts: prompts.clone(),
+        }));
+        bridge_rules.push(agent_evolution_tool::Rule::new(prompt_name, "", ACTION_ASK));
+    }
+    let prompt_known: BTreeSet<String> = prompts
+        .iter()
+        .map(|prompt| prompt.name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    (resource_known, prompt_known)
+}
+
+fn register_mcp_changes(
+    options: &BuildOptions<'_>,
+    server_name: &str,
+    handle: &Arc<Mutex<Box<dyn Client>>>,
+    capabilities: &Value,
+    surfaces: &McpSurfaces,
+    changes_name: &str,
+    owns_changes: bool,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) {
+    if owns_changes {
+        let subscribable = capabilities
+            .get("resources")
+            .and_then(|resources| resources.get("subscribe"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut actions = vec!["poll"];
+        if subscribable {
+            actions.push("subscribe");
+            actions.push("unsubscribe");
+        }
+        let mut hints = Vec::new();
+        if surfaces.tools {
+            hints.push(
+                    "`notifications/tools/list_changed`: the tool list changed; call the refresh bridge.",
+                );
+        }
+        if surfaces.resources {
+            hints.push(
+                    "`notifications/resources/list_changed`: the resource list changed; call the refresh bridge.",
+                );
+        }
+        if surfaces.prompts {
+            hints.push(
+                    "`notifications/prompts/list_changed`: the prompt list changed; call the refresh bridge.",
+                );
+        }
+        let hint_text = if hints.is_empty() {
+            "This server declared no `listChanged` capability, so a list change requires restarting the session.".to_string()
+        } else {
+            hints.join(" ")
+        };
+        let description = format!(
+                "Read change notifications queued by the MCP server {:?}, or subscribe to one resource URI when the server declared `resources.subscribe`. A poll drains the queue; it does not replay. {hint_text} The server runs outside agent-evolution; every call asks for approval.",
+                server_name
+            );
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": actions },
+                "uri": { "type": "string", "description": "Required by subscribe and unsubscribe." }
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        });
+        registry.register_arc(Arc::new(McpNotificationTool {
+            client: Arc::clone(handle),
+            server: server_name.to_string(),
+            spec: ToolSpec {
+                name: changes_name.to_string(),
+                description,
+                schema,
+            },
+            limits: options.limits,
+        }));
+        bridge_rules.push(agent_evolution_tool::Rule::new(
+            changes_name,
+            "",
+            ACTION_ASK,
+        ));
+    }
+}
+
+struct McpBridgeNames {
+    resource_name: String,
+    prompt_name: String,
+    changes_name: String,
+    refresh_name: String,
+    owns_resource: bool,
+    owns_prompt: bool,
+    owns_changes: bool,
+    owns_refresh: bool,
+    reserved: BTreeSet<String>,
+}
+
+fn claim_mcp_bridge_names(
+    server_name: &str,
+    capabilities: &Value,
+    surfaces: &mut McpSurfaces,
+    contributed: &mut BTreeSet<String>,
+) -> McpBridgeNames {
+    let has_resources = capabilities.get("resources").is_some();
+    let has_prompts = capabilities.get("prompts").is_some();
+    let has_changes = mcp_change_surface(capabilities);
+    let resource_name = format!(
+        "{MCP_NAME_PREFIX}{}__resources",
+        escape_mcp_name(server_name)
+    );
+    let prompt_name = format!("{MCP_NAME_PREFIX}{}__prompts", escape_mcp_name(server_name));
+    let changes_name = format!("{MCP_NAME_PREFIX}{}__changes", escape_mcp_name(server_name));
+    let refresh_name = format!("{MCP_NAME_PREFIX}{}__refresh", escape_mcp_name(server_name));
+    let mut reserved: BTreeSet<String> = BTreeSet::new();
+    // Claim bridge names before remote tools, whether or not the list is
+    // empty right now. A remote tool that happens to be called `resources`
+    // must not take the name a later `resources/list` refresh needs.
+    let owns_resource = has_resources && contributed.insert(resource_name.clone());
+    if has_resources {
+        reserved.insert(resource_name.clone());
+    }
+    let owns_prompt = has_prompts && contributed.insert(prompt_name.clone());
+    if has_prompts {
+        reserved.insert(prompt_name.clone());
+    }
+    // A bridge this server could not claim belongs to another server with
+    // the same escaped name; refreshing it would overwrite the winner.
+    surfaces.resources &= owns_resource;
+    surfaces.prompts &= owns_prompt;
+    let owns_changes = has_changes && contributed.insert(changes_name.clone());
+    if has_changes {
+        reserved.insert(changes_name.clone());
+    }
+    let owns_refresh = surfaces.any() && contributed.insert(refresh_name.clone());
+    if surfaces.any() {
+        reserved.insert(refresh_name.clone());
+    }
+    McpBridgeNames {
+        resource_name,
+        prompt_name,
+        changes_name,
+        refresh_name,
+        owns_resource,
+        owns_prompt,
+        owns_changes,
+        owns_refresh,
+        reserved,
+    }
+}
+
+fn register_mcp_refresh(
+    options: &BuildOptions<'_>,
+    server_name: &str,
+    handle: &Arc<Mutex<Box<dyn Client>>>,
+    registry: &Arc<Registry>,
+    shared_bridge_rules: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    resource_name: &str,
+    prompt_name: &str,
+    changes_name: &str,
+    refresh_name: &str,
+    owns_resource: bool,
+    owns_prompt: bool,
+    owns_refresh: bool,
+    reserved: &BTreeSet<String>,
+    server_tools: BTreeSet<String>,
+    resource_known: BTreeSet<String>,
+    prompt_known: BTreeSet<String>,
+    surfaces: McpSurfaces,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) {
+    if owns_refresh {
+        let mut lists = Vec::new();
+        if surfaces.tools {
+            lists.push("tool");
+        }
+        if surfaces.resources {
+            lists.push("resource");
+        }
+        if surfaces.prompts {
+            lists.push("prompt");
+        }
+        let description = format!(
+                "Re-read the {} list(s) of the MCP server {:?} and update this session. Use after a change notification from `{}`. New tools and list entries take effect on the next model request; removed tools disappear immediately. A surface the server did not declare as changeable is left alone. The server runs outside agent-evolution; every call asks for approval.",
+                lists.join(" and "),
+                server_name,
+                changes_name
+            );
+        let schema = json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        });
+        registry.register_arc(Arc::new(McpRefreshTool {
+            client: Arc::clone(handle),
+            server: server_name.to_string(),
+            registry: Arc::clone(registry),
+            extra: Arc::clone(shared_bridge_rules),
+            known: Arc::new(Mutex::new(server_tools)),
+            resource_known: Arc::new(Mutex::new(resource_known)),
+            prompt_known: Arc::new(Mutex::new(prompt_known)),
+            surfaces,
+            resource_name: resource_name.to_string(),
+            prompt_name: prompt_name.to_string(),
+            owns_resource,
+            owns_prompt,
+            reserved: reserved.clone(),
+            spec: ToolSpec {
+                name: refresh_name.to_string(),
+                description,
+                schema,
+            },
+            limits: options.limits,
+        }));
+        bridge_rules.push(agent_evolution_tool::Rule::new(
+            refresh_name,
+            "",
+            ACTION_ASK,
+        ));
+    }
+}
+
+fn register_mcp_servers(
+    options: &BuildOptions<'_>,
+    notes: &mut Notes,
+    registry: &Arc<Registry>,
+    clients: &mut Vec<Arc<Mutex<Box<dyn Client>>>>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    shared_bridge_rules: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    logger: &NoteLogger,
+) -> BTreeSet<String> {
+    // --- MCP ---------------------------------------------------------------
+    let mut contributed: BTreeSet<String> = BTreeSet::new();
+    for server in options.cfg.usable_mcp_servers() {
+        let Some(prepared) = connect_mcp_server(options, &server, logger, notes) else {
+            continue;
+        };
+        clients.push(Arc::clone(&prepared.handle));
+        let PreparedMcp {
+            name,
+            handle,
+            info,
+            defs,
+            resources,
+            prompts,
+        } = prepared;
+        let server_name = name;
+        let mut surfaces = McpSurfaces::of(&info.capabilities);
+        let McpBridgeNames {
+            resource_name,
+            prompt_name,
+            changes_name,
+            refresh_name,
+            owns_resource,
+            owns_prompt,
+            owns_changes,
+            owns_refresh,
+            reserved,
+        } = claim_mcp_bridge_names(
+            &server_name,
+            &info.capabilities,
+            &mut surfaces,
+            &mut contributed,
+        );
+
+        let server_tools = register_remote_tools(
+            options,
+            &server_name,
+            &handle,
+            defs,
+            &mut contributed,
+            registry,
+            bridge_rules,
+        );
+        let (resource_known, prompt_known) = register_mcp_lists(
+            options,
+            &server_name,
+            &handle,
+            resources,
+            prompts,
+            &resource_name,
+            &prompt_name,
+            owns_resource,
+            owns_prompt,
+            registry,
+            bridge_rules,
+        );
+        register_mcp_changes(
+            options,
+            &server_name,
+            &handle,
+            &info.capabilities,
+            &surfaces,
+            &changes_name,
+            owns_changes,
+            registry,
+            bridge_rules,
+        );
+        register_mcp_refresh(
+            options,
+            &server_name,
+            &handle,
+            registry,
+            shared_bridge_rules,
+            &resource_name,
+            &prompt_name,
+            &changes_name,
+            &refresh_name,
+            owns_resource,
+            owns_prompt,
+            owns_refresh,
+            &reserved,
+            server_tools,
+            resource_known,
+            prompt_known,
+            surfaces,
+            bridge_rules,
+        );
+    }
+
+    contributed
+}
+
+fn register_team(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    policy: &Arc<dyn Policy>,
+    team_wanted: bool,
+    expert_set: Option<&agent_evolution_experts::Set>,
+    allowed: Option<&BTreeSet<String>>,
+    logger: &NoteLogger,
+    notes: &mut Notes,
+) {
+    // --- Team tool (registered now that the policy exists) -------------------
+    if team_wanted
+        && allowed
+            .as_ref()
+            .is_none_or(|set| set.contains(bridges::TEAM_TOOL_NAME))
+    {
+        match build_worker_runner(
+            options,
+            Arc::clone(registry),
+            Arc::clone(policy),
+            logger.clone(),
+        ) {
+            Ok(runner) => {
+                let workers = Arc::new(bridges::SubagentWorkers::new(
+                    Arc::clone(&runner),
+                    options.workspace.clone(),
+                ));
+                let tool = bridges::TeamTool::new(
+                    workers,
+                    bridges::team_root(&options.data_dir),
+                    options.cfg.team.max_parallel as usize,
+                    options.limits,
+                );
+                // A member's `expert` is expanded only when a roster exists;
+                // without one the plain tool stays, exactly like `subagent`,
+                // and the schema does not advertise a field it would ignore.
+                match expert_set {
+                    Some(set) => registry.register_arc(Arc::new(bridges::ExpertAwareTeam::new(
+                        Arc::new(tool.with_expert_field()),
+                        set.clone(),
+                    ))),
+                    None => registry.register_arc(Arc::new(tool)),
+                }
+            }
+            Err(err) => notes.push(format!("team tool skipped: {}", err.message())),
+        }
+    }
+}
+
+fn subagent_options(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    policy: &Arc<dyn Policy>,
+    logger: &NoteLogger,
+) -> agent_evolution_subagent::Options {
+    let auto_verify = auto_verify_group(registry, options.cfg);
+    let parent_runner: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ExecutorRunner {
+        executor: Executor::new(
+            Arc::clone(registry),
+            ExecutorOptions {
+                policy: Some(Arc::clone(policy)),
+                approver: None,
+                limits: options.limits,
+                workspace: options.workspace.clone(),
+                spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
+            },
+        ),
+        auto_verify,
+    });
+    let mut sub = agent_evolution_subagent::Options::new(
+        Arc::clone(&options.provider),
+        options.data_dir.clone(),
+        options.workspace.clone(),
+        options.model.clone(),
+    );
+    sub.system = options.system.clone();
+    configure_child_search(&mut sub, options.workbench);
+    sub.tools = Some(Arc::clone(&parent_runner));
+    sub.max_depth = options.cfg.subagent.max_depth as usize;
+    // Zero means "the package default" (one, serial). A higher number lets the
+    // model fan out; excess children queue on the runner's pool.
+    sub.max_active = options.cfg.subagent.max_active.max(0) as usize;
+    sub.logger = Arc::new(logger.clone());
+    sub
+}
+
+fn configure_subagent_providers(
+    sub: &mut agent_evolution_subagent::Options,
+    options: &BuildOptions<'_>,
+    notes: &mut Notes,
+) {
+    for entry in &options.cfg.subagent.providers {
+        let mut backend =
+            agent_evolution_subagent::ProcessBackend::new(&entry.program, entry.args.clone());
+        if entry.timeout_secs > 0 {
+            backend =
+                backend.with_timeout(std::time::Duration::from_secs(entry.timeout_secs as u64));
+        }
+        match sub
+            .providers
+            .register_named(entry.name.trim(), Arc::new(backend))
+        {
+            Ok(()) => notes.push(format!("subagent provider {:?} registered", entry.name)),
+            Err(err) => notes.push(format!(
+                "subagent provider {:?} skipped: {}",
+                entry.name,
+                err.message()
+            )),
+        }
+    }
+}
+
+fn register_subagent(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    policy: &Arc<dyn Policy>,
+    expert_set: Option<&agent_evolution_experts::Set>,
+    allowed: Option<&BTreeSet<String>>,
+    shared_bridge_rules: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    logger: &NoteLogger,
+    notes: &mut Notes,
+) {
+    // --- Subagent ----------------------------------------------------------
+    // Only when the operator asked for it: `maxDepth` defaults to zero, and a
+    // tool nobody configured is a tool that spends a turn discovering that.
+    if options.cfg.subagent.max_depth > 0
+        && allowed
+            .as_ref()
+            .is_none_or(|set| set.contains(agent_evolution_subagent::TOOL_NAME))
+    {
+        let mut sub = subagent_options(options, registry, policy, logger);
+        configure_subagent_providers(&mut sub, options, notes);
+        if !options.cfg.subagent.backend.trim().is_empty() {
+            sub.backend_name = Some(options.cfg.subagent.backend.trim().to_string());
+        }
+        sub.parent_session_id = options.parent_session.clone();
+        if !options.parent_session.is_empty() {
+            // The parent log, so the runner can reserve a sibling name and hand
+            // the loop a catalog row. The runner only reads this path.
+            sub.parent_log = Some(
+                options
+                    .data_dir
+                    .join("sessions")
+                    .join(format!("{}.jsonl", options.parent_session)),
+            );
+        }
+        sub.policy = Some(Arc::clone(policy));
+        sub.approver = options.child_approver.clone();
+        sub.limits = options.limits;
+        match agent_evolution_subagent::Runner::new(sub) {
+            Ok(runner) => {
+                let runner = Arc::new(runner);
+                let tool = runner.tool();
+                match expert_set {
+                    Some(set) => registry.register_arc(Arc::new(
+                        bridges::ExpertAwareSubagent::new(tool, set.clone()),
+                    )),
+                    None => registry.register_arc(tool),
+                }
+                // A child is another model call, so enabling `maxDepth` makes
+                // the tool exist but does not pre-approve every delegation.
+                // Gate it exactly like `team`: ask in every sandbox mode.
+                push_bridge_rule(
+                    shared_bridge_rules,
+                    agent_evolution_tool::Rule::new(
+                        agent_evolution_subagent::TOOL_NAME,
+                        "",
+                        agent_evolution_tool::ACTION_ASK,
+                    ),
+                );
+            }
+            Err(err) => notes.push(format!("subagent tool skipped: {}", err.message())),
+        }
+    }
+}
+
+fn register_context_tools(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) {
+    // --- Context (addressable compression) ---------------------------------
+    // These three read and describe the session log, so they are registered only
+    // when the caller handed over the log it is writing. All three are `allow`:
+    // they never touch the workspace, the network or a child process — the only
+    // thing `compress` changes is which records the next request pays for, and
+    // the loop records that as an event like any other.
+    if let Some(log) = &options.log {
+        for tool in crate::context_tools::tools(options.limits, log) {
+            registry.register_arc(tool);
+        }
+        for name in [
+            crate::context_tools::TOOL_COMPRESS,
+            crate::context_tools::TOOL_DECOMPRESS,
+            crate::context_tools::TOOL_SEARCH,
+        ] {
+            bridge_rules.push(agent_evolution_tool::Rule::new(
+                name,
+                "",
+                agent_evolution_tool::ACTION_ALLOW,
+            ));
+        }
+    }
+}
+
+fn register_memory_tool(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) {
+    if let Some(memory) = options.memory.clone() {
+        let memory_name = memory.spec().name;
+        registry.register_arc(memory);
+        bridge_rules.push(agent_evolution_tool::Rule::new(
+            memory_name,
+            "",
+            agent_evolution_tool::ACTION_ALLOW,
+        ));
+    }
+}
+
+pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredTools> {
+    let mut notes: Notes = Vec::new();
+    let logger = NoteLogger::default();
+
+    // --- Platform tools ----------------------------------------------------
+    // The network client is built once per command, not per turn: TLS roots are
+    // expensive to assemble, and a bad CA file must be reported once rather than
+    // surfacing as a failing `web_fetch` in the middle of a conversation.
+    let tool_options = platform_options(&options, &mut notes);
+    let registry = Arc::new(Registry::new(agent_evolution_tool::all(&tool_options)));
+    // Memory is optional here: the CLI passes its server-backed tool, while a
+    // host without memory simply does not offer the capability. It is still a
+    // normal tool, so it gets an allow rule in every sandbox mode.
+    let mut bridge_rules: Vec<agent_evolution_tool::Rule> = Vec::new();
+    register_memory_tool(&options, &registry, &mut bridge_rules);
+    let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
+    // The live half of the policy. MCP refresh tools append a rule here when a
+    // server reveals a tool after startup; the overlay reads it on every call.
+    let shared_bridge_rules: Arc<RwLock<Vec<agent_evolution_tool::Rule>>> =
+        Arc::new(RwLock::new(Vec::new()));
+
+    // --- Context (addressable compression) ---------------------------------
+    register_context_tools(&options, &registry, &mut bridge_rules);
+
+    let mut contributed = register_mcp_servers(
+        &options,
+        &mut notes,
+        &registry,
+        &mut clients,
+        &mut bridge_rules,
+        &shared_bridge_rules,
+        &logger,
+    );
+    let (plugin_host, plugin_hooks) = register_plugins(
+        &options,
+        &registry,
+        &mut bridge_rules,
+        &mut contributed,
+        &mut notes,
+    );
     // --- Experts -----------------------------------------------------------
     let expert_set = surfaces::find_experts(&options, &mut notes);
     surfaces::register_expert_tool(&options, &registry, &mut bridge_rules, &expert_set);
@@ -1131,147 +1564,26 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     let policy: Arc<dyn Policy> =
         Arc::new(OverlayPolicy::new(base, Arc::clone(&shared_bridge_rules)));
 
-    // --- Team tool (registered now that the policy exists) -------------------
-    if team_wanted
-        && allowed
-            .as_ref()
-            .is_none_or(|set| set.contains(bridges::TEAM_TOOL_NAME))
-    {
-        match build_worker_runner(
-            &options,
-            Arc::clone(&registry),
-            Arc::clone(&policy),
-            logger.clone(),
-        ) {
-            Ok(runner) => {
-                let workers = Arc::new(bridges::SubagentWorkers::new(
-                    Arc::clone(&runner),
-                    options.workspace.clone(),
-                ));
-                let tool = bridges::TeamTool::new(
-                    workers,
-                    bridges::team_root(&options.data_dir),
-                    options.cfg.team.max_parallel as usize,
-                    options.limits,
-                );
-                // A member's `expert` is expanded only when a roster exists;
-                // without one the plain tool stays, exactly like `subagent`,
-                // and the schema does not advertise a field it would ignore.
-                match &expert_set {
-                    Some(set) => registry.register_arc(Arc::new(bridges::ExpertAwareTeam::new(
-                        Arc::new(tool.with_expert_field()),
-                        set.clone(),
-                    ))),
-                    None => registry.register_arc(Arc::new(tool)),
-                }
-            }
-            Err(err) => notes.push(format!("team tool skipped: {}", err.message())),
-        }
-    }
-
-    // --- Subagent ----------------------------------------------------------
-    // Only when the operator asked for it: `maxDepth` defaults to zero, and a
-    // tool nobody configured is a tool that spends a turn discovering that.
-    if options.cfg.subagent.max_depth > 0
-        && allowed
-            .as_ref()
-            .is_none_or(|set| set.contains(agent_evolution_subagent::TOOL_NAME))
-    {
-        let auto_verify = auto_verify_group(&registry, options.cfg);
-        let child_approver = options.child_approver.clone();
-        let parent_runner: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ExecutorRunner {
-            executor: Executor::new(
-                Arc::clone(&registry),
-                ExecutorOptions {
-                    policy: Some(Arc::clone(&policy)),
-                    approver: None,
-                    limits: options.limits,
-                    workspace: options.workspace.clone(),
-                    spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
-                    batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
-                },
-            ),
-            auto_verify,
-        });
-        let mut sub = agent_evolution_subagent::Options::new(
-            Arc::clone(&options.provider),
-            options.data_dir.clone(),
-            options.workspace.clone(),
-            options.model.clone(),
-        );
-        sub.system = options.system.clone();
-        configure_child_search(&mut sub, options.workbench);
-        sub.tools = Some(Arc::clone(&parent_runner));
-        sub.max_depth = options.cfg.subagent.max_depth as usize;
-        // Zero means "the package default" (one, serial). A higher number lets the
-        // model fan out; excess children queue on the runner's pool.
-        sub.max_active = options.cfg.subagent.max_active.max(0) as usize;
-        // Named out-of-process backends. Registering one is the operator saying
-        // "this child leaves the process"; not naming a default keeps the
-        // in-process path, so nothing is rerouted by accident.
-        for entry in &options.cfg.subagent.providers {
-            let mut backend =
-                agent_evolution_subagent::ProcessBackend::new(&entry.program, entry.args.clone());
-            if entry.timeout_secs > 0 {
-                backend =
-                    backend.with_timeout(std::time::Duration::from_secs(entry.timeout_secs as u64));
-            }
-            match sub
-                .providers
-                .register_named(entry.name.trim(), Arc::new(backend))
-            {
-                Ok(()) => notes.push(format!("subagent provider {:?} registered", entry.name)),
-                Err(err) => notes.push(format!(
-                    "subagent provider {:?} skipped: {}",
-                    entry.name,
-                    err.message()
-                )),
-            }
-        }
-        if !options.cfg.subagent.backend.trim().is_empty() {
-            sub.backend_name = Some(options.cfg.subagent.backend.trim().to_string());
-        }
-        sub.parent_session_id = options.parent_session.clone();
-        if !options.parent_session.is_empty() {
-            // The parent log, so the runner can reserve a sibling name and hand
-            // the loop a catalog row. The runner only reads this path.
-            sub.parent_log = Some(
-                options
-                    .data_dir
-                    .join("sessions")
-                    .join(format!("{}.jsonl", options.parent_session)),
-            );
-        }
-        sub.logger = Arc::new(logger.clone());
-        sub.policy = Some(Arc::clone(&policy));
-        sub.approver = child_approver;
-        sub.limits = options.limits;
-        match agent_evolution_subagent::Runner::new(sub) {
-            Ok(runner) => {
-                let runner = Arc::new(runner);
-                let tool = runner.tool();
-                match &expert_set {
-                    Some(set) => registry.register_arc(Arc::new(
-                        bridges::ExpertAwareSubagent::new(tool, set.clone()),
-                    )),
-                    None => registry.register_arc(tool),
-                }
-                // A child is another model call, so enabling `maxDepth` makes
-                // the tool exist but does not pre-approve every delegation.
-                // Gate it exactly like `team`: ask in every sandbox mode.
-                push_bridge_rule(
-                    &shared_bridge_rules,
-                    agent_evolution_tool::Rule::new(
-                        agent_evolution_subagent::TOOL_NAME,
-                        "",
-                        agent_evolution_tool::ACTION_ASK,
-                    ),
-                );
-            }
-            Err(err) => notes.push(format!("subagent tool skipped: {}", err.message())),
-        }
-    }
-
+    register_team(
+        &options,
+        &registry,
+        &policy,
+        team_wanted,
+        expert_set.as_ref(),
+        allowed.as_ref(),
+        &logger,
+        &mut notes,
+    );
+    register_subagent(
+        &options,
+        &registry,
+        &policy,
+        expert_set.as_ref(),
+        allowed.as_ref(),
+        &shared_bridge_rules,
+        &logger,
+        &mut notes,
+    );
     // Every name the pack allowed must really exist now. The two bridges above
     // can fail to build (a roster with no team, a runner that would not start),
     // and a turn that silently lacked a tool the pack promised is the trap this
