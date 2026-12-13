@@ -125,21 +125,33 @@ impl ToolAdmission {
     ///
     /// The group is already filtered by plan mode, the repeat guard and hooks;
     /// this method only enforces the catalog and then hands the run to the
-    /// executor's batch primitive. An unadvertised call forces the slow,
-    /// sequential path because it must never reach the runner.
+    /// executor's batch primitive. An unadvertised call is refused in place,
+    /// and the advertised calls on either side still go through the batch
+    /// path, so one stray name never serializes the whole group.
     pub fn execute_batch(
         &self,
         calls: &[ToolCall],
         max_parallel: usize,
     ) -> Vec<Result<ToolResult>> {
-        if calls.iter().all(|call| self.knows(&call.name)) {
-            return self.executor.execute_batch(calls, max_parallel);
+        let mut results = Vec::with_capacity(calls.len());
+        let mut start = 0;
+        while start < calls.len() {
+            if !self.knows(&calls[start].name) {
+                results.push(self.execute(calls[start].clone()));
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while end < calls.len() && self.knows(&calls[end].name) {
+                end += 1;
+            }
+            results.extend(
+                self.executor
+                    .execute_batch(&calls[start..end], max_parallel),
+            );
+            start = end;
         }
-        calls
-            .iter()
-            .cloned()
-            .map(|call| self.execute(call))
-            .collect()
+        results
     }
 }
 
@@ -440,6 +452,43 @@ mod tests {
         }
     }
 
+    struct BatchRecorder {
+        batches: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    }
+
+    impl ToolExecutor for BatchRecorder {
+        fn specs(&self) -> Vec<ToolSpec> {
+            vec![spec("read")]
+        }
+
+        fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+            Ok(ToolResult {
+                output: format!("ran {}", call.id),
+                ..ToolResult::default()
+            })
+        }
+
+        fn parallel_safe(&self, name: &str) -> bool {
+            name == "read"
+        }
+
+        fn execute_batch(
+            &self,
+            calls: &[ToolCall],
+            _max_parallel: usize,
+        ) -> Vec<agent_evolution_core::Result<ToolResult>> {
+            self.batches
+                .lock()
+                .expect("batches")
+                .push(calls.iter().map(|call| call.id.clone()).collect());
+            calls
+                .iter()
+                .cloned()
+                .map(|call| self.execute(call))
+                .collect()
+        }
+    }
+
     #[test]
     fn retain_rebuilds_the_admitted_names() {
         let mut catalog = ToolCatalog::new(vec![spec("read"), spec("write")]);
@@ -531,5 +580,42 @@ mod tests {
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].as_ref().expect("slow").output, "ran slow");
         assert_eq!(results[1].as_ref().expect("fast").output, "ran fast");
+    }
+
+    #[test]
+    fn an_unadvertised_call_is_refused_without_serializing_its_neighbours() {
+        let batches = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let executor: Arc<dyn ToolExecutor> = Arc::new(BatchRecorder {
+            batches: Arc::clone(&batches),
+        });
+        let admission = ToolAdmission::new(Arc::clone(&executor), executor.describe());
+        let calls = vec![
+            ToolCall {
+                id: "before".into(),
+                name: "read".into(),
+                args: json!({}),
+            },
+            ToolCall {
+                id: "stray".into(),
+                name: "write".into(),
+                args: json!({}),
+            },
+            ToolCall {
+                id: "after".into(),
+                name: "read".into(),
+                args: json!({}),
+            },
+        ];
+        let results = admission.execute_batch(&calls, 2);
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].as_ref().expect("before").output, "ran before");
+        let refused = results[1].as_ref().expect("stray");
+        assert!(refused.is_error);
+        assert_eq!(refused.code, "unknown_tool");
+        assert_eq!(results[2].as_ref().expect("after").output, "ran after");
+        assert_eq!(
+            batches.lock().expect("batches").as_slice(),
+            &[vec!["before".to_string()], vec!["after".to_string()]]
+        );
     }
 }

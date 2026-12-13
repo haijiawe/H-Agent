@@ -571,4 +571,43 @@ impl agent_evolution_agent::ToolRunner for ToolRunnerAdapter {
             parts: result.parts,
         })
     }
+
+    fn execute_batch(
+        &self,
+        calls: &[agent_evolution_llm::ToolCall],
+        max_parallel: usize,
+    ) -> Vec<Result<AgentToolResult>> {
+        // An edit may trigger auto-verify after it, and a batch group is
+        // read-only by construction. Keep the single/edit path on `run` so
+        // auto-verify cannot be skipped by a mis-grouped call.
+        if calls.len() <= 1 || calls.iter().any(|call| is_edit_tool(&call.name)) {
+            return calls
+                .iter()
+                .cloned()
+                .map(|call| self.execute(call))
+                .collect();
+        }
+        let inputs = calls
+            .iter()
+            .map(|call| ToolCall::from_tool_call(call, self.executor.workspace()))
+            .collect();
+        self.executor
+            .run_batch(inputs, max_parallel)
+            .into_iter()
+            .map(|result| {
+                Ok(AgentToolResult {
+                    output: result.output,
+                    is_error: result.is_error,
+                    code: result.code,
+                    truncated: result.truncated,
+                    meta: if result.meta.is_empty() {
+                        None
+                    } else {
+                        Some(Value::Object(result.meta))
+                    },
+                    parts: result.parts,
+                })
+            })
+            .collect()
+    }
 }

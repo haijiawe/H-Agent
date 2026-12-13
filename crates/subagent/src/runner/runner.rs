@@ -1417,6 +1417,37 @@ struct ChildToolRunner {
     workspace: String,
 }
 
+impl ChildToolRunner {
+    fn executor(&self) -> Executor {
+        Executor::new(
+            Arc::clone(&self.registry),
+            ExecutorOptions {
+                policy: self.policy.clone(),
+                approver: self.approver.clone(),
+                limits: self.limits,
+                workspace: self.workspace.clone(),
+                spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
+            },
+        )
+    }
+
+    fn adapt(result: agent_evolution_tool::Result) -> ToolResult {
+        ToolResult {
+            output: result.output,
+            is_error: result.is_error,
+            code: result.code,
+            truncated: result.truncated,
+            meta: if result.meta.is_empty() {
+                None
+            } else {
+                Some(serde_json::Value::Object(result.meta))
+            },
+            parts: result.parts,
+        }
+    }
+}
+
 impl ToolRunner for ChildToolRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         self.registry.specs()
@@ -1427,31 +1458,20 @@ impl ToolRunner for ChildToolRunner {
     }
 
     fn run(&self, call: ToolCall) -> Result<ToolResult> {
-        let executor = Executor::new(
-            Arc::clone(&self.registry),
-            ExecutorOptions {
-                policy: self.policy.clone(),
-                approver: self.approver.clone(),
-                limits: self.limits,
-                workspace: self.workspace.clone(),
-                spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
-            },
-        );
         let fc = ToolCallInput::from_tool_call(&call, &self.workspace);
-        let r = executor.run(fc);
-        Ok(ToolResult {
-            output: r.output,
-            is_error: r.is_error,
-            code: r.code,
-            truncated: r.truncated,
-            meta: if r.meta.is_empty() {
-                None
-            } else {
-                Some(serde_json::Value::Object(r.meta))
-            },
-            parts: r.parts,
-        })
+        Ok(Self::adapt(self.executor().run(fc)))
+    }
+
+    fn execute_batch(&self, calls: &[ToolCall], max_parallel: usize) -> Vec<Result<ToolResult>> {
+        let inputs: Vec<ToolCallInput> = calls
+            .iter()
+            .map(|call| ToolCallInput::from_tool_call(call, &self.workspace))
+            .collect();
+        self.executor()
+            .run_batch(inputs, max_parallel)
+            .into_iter()
+            .map(|result| Ok(Self::adapt(result)))
+            .collect()
     }
 }
 
