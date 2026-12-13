@@ -770,6 +770,119 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A background child settles after the turn that launched it has already
+    /// returned. No HTTP request exists for that row, so the log itself must
+    /// wake the idle host: this is the difference between "the turn drains what
+    /// was already queued" and "the host is resident".
+    #[test]
+    fn an_idle_host_is_woken_by_a_queue_written_after_its_turn() {
+        let dir =
+            std::env::temp_dir().join(format!("agent-evolution-web-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let server = Arc::new(
+            agent_evolution_server::Server::new(ServerOptions {
+                addr: "127.0.0.1:0".to_string(),
+                data_dir: dir.clone(),
+                version: "test".to_string(),
+                token: "test-token".to_string(),
+                ..ServerOptions::default()
+            })
+            .expect("server"),
+        );
+        let session = "web_watch_session";
+        server
+            .append_event(
+                session,
+                &Event::new(session, EventType::SESSION_START, Some(json!({}))),
+            )
+            .expect("session/start");
+        for typ in [EventType::TURN_START, EventType::USER_MESSAGE] {
+            let mut event = Event::new(session, typ, Some(json!({ "text": "first question" })));
+            event.turn = 1;
+            server.append_event(session, &event).expect("open turn");
+        }
+
+        let runner = WebRunner::new(
+            Arc::clone(&server),
+            Arc::new(FixedProvider("answer".to_string())),
+            String::new(),
+            "fixed-model".to_string(),
+            dir.to_string_lossy().to_string(),
+            SandboxMode::ReadOnly,
+            WebApproveMode::Never,
+            TurnEnv {
+                cfg: Arc::new(Config::default()),
+                data_dir: dir.clone(),
+                system: String::new(),
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
+                    agent_evolution_workbench::builtin().expect("built-in packs parse"),
+                )),
+                selected: crate::workbenches::DEFAULT_SLUG.to_string(),
+            },
+        );
+        runner
+            .run_turn(&TurnContext::default(), session, "first question")
+            .expect("turn runs");
+
+        // The host is now idle. A background child's settlement is appended by
+        // the subagent runner, not by a request, so only the watcher can see it.
+        let queued = agent_evolution_agent::inbox::Msg::new("background child settled")
+            .expect("message id")
+            .with_source("subagent");
+        let empty = agent_evolution_agent::inbox::fold(&[]);
+        let enqueue = agent_evolution_agent::inbox::enqueue(
+            session,
+            agent_evolution_agent::inbox::Target::NextTurn,
+            &empty,
+            &queued,
+        );
+        server.append_event(session, &enqueue).expect("queued");
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut events = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(server.path(session)) {
+                if let Ok(parsed) = parse_log(&text) {
+                    let ends = parsed
+                        .iter()
+                        .filter(|event| event.typ == EventType::TURN_END.as_str())
+                        .count();
+                    if ends >= 2 {
+                        events = parsed;
+                        break;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let ends = events
+            .iter()
+            .filter(|event| event.typ == EventType::TURN_END.as_str())
+            .count();
+        assert_eq!(
+            ends, 2,
+            "the idle host must run the settlement without another message"
+        );
+        let asked: Vec<&str> = events
+            .iter()
+            .filter(|event| event.typ == EventType::USER_MESSAGE.as_str())
+            .filter_map(|event| event.payload.as_ref()?.get("text")?.as_str())
+            .collect();
+        assert!(
+            asked.contains(&"background child settled"),
+            "the watcher's prompt must reach the model, saw {asked:?}"
+        );
+        let left = agent_evolution_agent::inbox::fold(&events);
+        assert!(
+            left.is_empty(),
+            "the watcher must consume the settlement, saw {left:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A chat workbench must reach the provider with no tools and without the
     /// repository's standing instructions. The unit test covers the prompt
     /// function; this one covers the wiring a real web turn goes through.

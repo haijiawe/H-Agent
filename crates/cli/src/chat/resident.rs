@@ -9,11 +9,12 @@
 //! could sit unread for hours.
 //!
 //! DSH solves this with a resident agent: a long-lived object per session that
-//! owns an inbox and a phase, woken by events. This tree has no resident object,
-//! because the loop is a function of the log (I1) and a process that is not
-//! running has no inbox to keep. What it has is [`agent_evolution_agent::Agent::kick`],
-//! which claims queued messages and runs each as one turn — so "resident" here
-//! means a loop that keeps asking, not an object that stays alive.
+//! owns an inbox and a phase, woken by events. This tree's web host is resident
+//! (one per live session), but the queue consumer is still
+//! [`agent_evolution_agent::Agent::kick`]: the host polls the log for work it did
+//! not start, and a process that is not running loses nothing because the queue
+//! is rows. "Resident" here means a loop that keeps asking, not an inbox object
+//! that stays alive.
 //!
 //! The bound matters. Draining is work that reaches a model, so a queue that keeps
 //! refilling itself (a child settling inside a drain, which settles another) must

@@ -2,6 +2,16 @@
 
 use super::*;
 
+use std::collections::HashSet;
+
+/// How often a resident host checks the log for work it did not start.
+///
+/// A background child settles after its parent's turn has already returned; the
+/// post-turn drain cannot see a row that does not exist yet. Polling the folded
+/// inbox is cheap (the cursor reads only the tail), and 250 ms is below the time
+/// it takes a model turn to become visible to the operator.
+const INBOX_WATCH_MS: u64 = 250;
+
 /// What every turn needs in order to rebuild its tool set: the config the
 /// external bridges read, the data directory a subagent session must land in,
 /// the system prompt, and the capability packs a session may run under. Bundled
@@ -433,6 +443,10 @@ pub(super) struct ResidentHost {
     /// Arc would keep the turn alive while the next turn built a second agent
     /// for the same session, which is two writers on one log.
     pub(super) in_flight: AtomicUsize,
+    /// Set once the host has served its first turn. Before that, a queue entry
+    /// belongs to the prompt the host is being built for; the watcher must not
+    /// steal it and run it out of order.
+    pub(super) has_turned: std::sync::atomic::AtomicBool,
 }
 
 /// A borrowed resident host. Dropping the lease makes the host evictable again.
@@ -461,25 +475,93 @@ impl ResidentHost {
         self.inner.agent()
     }
 
-    pub(super) fn turn(&self, ctx: &TurnContext, data_dir: &Path, text: &str) {
-        let _guard = self.lock.lock().expect("web: host lock poisoned");
-        *self.slot.lock().expect("web: turn slot poisoned") = Some(ctx.clone());
-        // The cancellation flag outlives the turn it stopped. Without this the
-        // second turn of a session would begin already cancelled, which is the
-        // kind of bug that only shows up after an operator presses stop once.
+    /// Start the one watcher this host gets.
+    ///
+    /// It holds a `Weak`, not an `Arc`: the cache remains free to evict the host
+    /// as soon as its last turn lease is gone, and the thread exits when the
+    /// upgrade fails. `seen` is the set of pending ids this watcher has already
+    /// tried; without it a capped drain would be retried every tick, turning
+    /// `MAX_DRAINED_TURNS` into an unbounded loop.
+    pub(super) fn start_inbox_watcher(self: &Arc<Self>, data_dir: PathBuf) {
+        let weak = Arc::downgrade(self);
+        let watcher_dir = data_dir.clone();
+        let spawned = thread::Builder::new()
+            .name("agent-evolution-inbox-watch".to_string())
+            .spawn(move || {
+                let mut seen = HashSet::new();
+                loop {
+                    thread::sleep(Duration::from_millis(INBOX_WATCH_MS));
+                    let Some(host) = weak.upgrade() else {
+                        return;
+                    };
+                    if !host.has_turned.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    host.drain_if_unseen(&watcher_dir, &mut seen);
+                }
+            });
+        if let Err(error) = spawned {
+            note_diagnostics(
+                &data_dir,
+                &[format!("inbox watcher did not start: {error}")],
+            );
+        }
+    }
+
+    /// Run the queue if it contains an id this watcher has not attempted yet.
+    ///
+    /// The host lock is `try_lock`: a user turn owns it while it runs, and
+    /// waiting here would put the watcher's work behind an unbounded model turn.
+    /// The next tick will find the host free. Holding the lock while draining
+    /// is deliberate: a second writer on the same log is the bug this lock
+    /// exists to prevent.
+    pub(super) fn drain_if_unseen(&self, data_dir: &Path, seen: &mut HashSet<String>) {
+        let Ok(_guard) = self.lock.try_lock() else {
+            return;
+        };
+        if !self.agent().when_idle() {
+            return;
+        }
+        let pending = match self.agent().pending() {
+            Ok(pending) => pending,
+            Err(_) => return,
+        };
+        if pending.paused {
+            // An unpause is a new state with the same ids; forget them so it
+            // becomes eligible again.
+            seen.clear();
+            return;
+        }
+        if pending.is_empty() {
+            seen.clear();
+            return;
+        }
+        let ids: HashSet<String> = pending
+            .next_step
+            .iter()
+            .chain(pending.next_turn.iter())
+            .map(|msg| msg.id.clone())
+            .collect();
+        seen.retain(|id| ids.contains(id));
+        if ids.iter().all(|id| seen.contains(id)) {
+            return;
+        }
+        seen.extend(ids);
+        // There is no HTTP request for these turns. A stale slot would send
+        // their deltas to a closed response, and a stale cancel flag from the
+        // last stopped turn would cancel them before they began. A poisoned
+        // slot means an earlier turn panicked; there is no live sink to clear,
+        // so skipping it is safer than aborting the queue.
+        if let Ok(mut slot) = self.slot.lock() {
+            *slot = None;
+        }
         self.cancel.reset();
-        // The configured prompt was built with this host, including the
-        // memory snapshot and tool catalog in force when the session started.
-        // It is deliberately frozen for the host's lifetime: rebuilding it per
-        // turn lets the post-turn memory extractor rewrite the system prefix,
-        // and a provider prefix cache cannot hit once its first bytes moved.
-        // New memories stay available through the memory tool and are picked up
-        // by the next host build (a new session, or a resumed evicted host).
-        let (run, run_error) = self.agent().run(text);
-        // A session can accumulate work while this turn ran: a background
-        // subagent's answer is a `next-turn` message, another process's steer is
-        // a `next-step` one, and a second POST is accepted while the first turn
-        // is still going. Nothing consumes those until something asks.
+        self.drain_inbox(data_dir);
+    }
+
+    /// Drain queued work and report a stopped or capped pass. Returns whether
+    /// the cap stopped it with work still queued.
+    pub(super) fn drain_inbox(&self, data_dir: &Path) -> bool {
         let drained = crate::resident::drain(self.agent());
         if let Some(err) = &drained.error {
             note_diagnostics(
@@ -498,6 +580,38 @@ impl ResidentHost {
                     crate::resident::MAX_DRAINED_TURNS
                 )],
             );
+        }
+        drained.capped
+    }
+
+    pub(super) fn turn(&self, ctx: &TurnContext, data_dir: &Path, text: &str) {
+        let _guard = self.lock.lock().expect("web: host lock poisoned");
+        *self.slot.lock().expect("web: turn slot poisoned") = Some(ctx.clone());
+        // The cancellation flag outlives the turn it stopped. Without this the
+        // second turn of a session would begin already cancelled, which is the
+        // kind of bug that only shows up after an operator presses stop once.
+        self.cancel.reset();
+        // The configured prompt was built with this host, including the
+        // memory snapshot and tool catalog in force when the session started.
+        // It is deliberately frozen for the host's lifetime: rebuilding it per
+        // turn lets the post-turn memory extractor rewrite the system prefix,
+        // and a provider prefix cache cannot hit once its first bytes moved.
+        // New memories stay available through the memory tool and are picked up
+        // by the next host build (a new session, or a resumed evicted host).
+        let (run, run_error) = self.agent().run(text);
+        // A session can accumulate work while this turn ran: a background
+        // subagent's answer is a `next-turn` message, another process's steer is
+        // a `next-step` one, and a second POST is accepted while the first turn
+        // is still going. Nothing consumes those until something asks. If that
+        // pass hit the cap, leave the watcher off: it would immediately spend
+        // another cap on the same queue, and the next operator turn is the right
+        // place to resume it.
+        let capped = self.drain_inbox(data_dir);
+        // Only after the first turn may the watcher touch the queue. A host is
+        // built inside the turn that will own it, and a watcher that ran first
+        // would execute the queued prompt before the one the operator just sent.
+        if !capped {
+            self.has_turned.store(true, Ordering::Release);
         }
         // Extraction runs after the turn has been written and drained, on a
         // worker thread: the answer is already streamed and the HTTP turn must
@@ -946,7 +1060,9 @@ impl WebRunner {
             )
             .map(|extractor| extractor.with_source_session(session_id)),
             in_flight: AtomicUsize::new(0),
+            has_turned: std::sync::atomic::AtomicBool::new(false),
         });
+        host.start_inbox_watcher(self.env.data_dir.clone());
         hosts.insert(session_id.to_string(), Arc::clone(&host), now);
         host.in_flight.fetch_add(1, Ordering::SeqCst);
         let evicted = hosts.evict(
