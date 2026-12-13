@@ -1,4 +1,4 @@
-//! A gzip (RFC 1952) member reader, on top of [`crate::inflate`].
+//! A gzip (RFC 1952) member reader, on top of [`crate::inflate()`].
 //!
 //! Why this is separate from DEFLATE: a `.tar.gz` is a gzip member whose payload
 //! is a tar; a bare `.tar` is the same bytes without the wrapper. The tar reader

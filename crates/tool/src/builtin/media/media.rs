@@ -1,13 +1,12 @@
 //! `read_media`: the container facts an agent can trust about audio and video.
 //!
-//! This is deliberately not a decoder. Agent Evolution has no bundled codec library and
-//! no speech model; a tool that claimed to "watch" a video or "listen" to audio
-//! would either invent an answer or hide a large external dependency. What this
-//! module does is the part that needs no codec: parse the container header and
-//! report duration, tracks, codecs, resolution, sample rate and channel count.
-//! `frames` and `transcript` are explicit extension points for an operator-
-//! supplied ffmpeg/ASR command; when those are absent the tool refuses that
-//! action instead of returning a plausible-looking empty result.
+//! No decoder is bundled: Agent Evolution has no codec library and no speech
+//! model. A tool that claimed to "watch" a video or "listen" to audio would either
+//! invent an answer or hide a large external dependency. This module parses the
+//! container header and reports duration, tracks, codecs, resolution, sample rate
+//! and channel count. `frames` and `transcript` call an operator-supplied
+//! ffmpeg/ASR command; when those commands are absent the action is refused
+//! rather than answered with an empty result.
 //!
 //! The parsers are small subsets, not format validators:
 //! * WAV: RIFF chunks and `fmt ` / `data`.
@@ -1469,7 +1468,6 @@ mod tests {
     use agent_evolution_exec::Runner;
     use agent_evolution_llm::ContentPart;
     use std::collections::VecDeque;
-    use std::io::Write;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1977,13 +1975,5 @@ mod tests {
         out.extend(boxed(b"ftyp", ftyp));
         out.extend(moov);
         out
-    }
-
-    // Keep the unused import warning away from the helper set above; tests that
-    // write fixtures use this, and a future fixture reader may too.
-    #[allow(dead_code)]
-    fn write_all(path: &Path, bytes: &[u8]) {
-        let mut file = fs::File::create(path).expect("create");
-        file.write_all(bytes).expect("write");
     }
 }

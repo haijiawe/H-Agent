@@ -44,7 +44,7 @@ impl Mode {
 
 /// A tool allow/deny filter, the way a persona narrows a child's tools.
 ///
-/// The filter is applied by [`crate::runner::Runner::child_tools`], not merely
+/// The filter is applied by `crate::runner::Runner::child_tools`, not merely
 /// recorded: `allow` is an allow-list when present (`Some(vec![])` means "no
 /// tools"), and `deny` always wins over `allow`. Names are the advertised tool
 /// names (`fs_read`, `mcp__server__tool`, ...), so a filter never depends on a

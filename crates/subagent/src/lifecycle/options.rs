@@ -298,9 +298,8 @@ impl Options {
 
     /// Restrict every child this runner starts to the named tools.
     ///
-    /// `None` keeps the historical "inherit the parent surface"; `Some(vec![])`
-    /// is the explicit "no tools" instruction and is deliberately different from
-    /// `None`. `deny` can be combined with the builder below.
+    /// `None` inherits the parent surface; `Some(vec![])` means no tools. A deny
+    /// list can be combined with the builder below.
     pub fn with_tool_allow(mut self, allow: Option<Vec<String>>) -> Self {
         self.tool_filter = match (self.tool_filter.take(), allow) {
             (None, None) => None,

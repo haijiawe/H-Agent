@@ -16,7 +16,7 @@
 //! decision is recomputed from the log every time it is asked.
 //!
 //! The fence is still here, not dropped: [`Next::Running`] is only reachable when
-//! the claim re-checks [`FenceOutcome::Valid`] against the same slice the
+//! the claim re-checks [`crate::FenceOutcome::Valid`] against the same slice the
 //! decision was made from, so "the log says round 3" and "I am allowed to run
 //! round 3" are answered by one read.
 

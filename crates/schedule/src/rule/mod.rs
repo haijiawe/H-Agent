@@ -94,7 +94,7 @@ impl Freq {
     }
 }
 
-/// A day of the week. Monday is zero, matching both [`crate::civil`] and the
+/// A day of the week. Monday is zero, matching both `crate::civil` and the
 /// order `BYDAY` is usually written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Weekday(u8);

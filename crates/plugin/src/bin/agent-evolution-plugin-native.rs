@@ -1,14 +1,11 @@
 //! A native plugin: the `runtime: "exec"` path, with no interpreter in front.
 //!
-//! This exists for two reasons. The first is coverage: every other integration
-//! test spawns Node or Python, so `Runtime::Exec` had only ever been tested as a
-//! string that parses (`manifest.rs`), never as a process that answers. The
-//! second is that "write it in Rust if you want it fast" is a claim about cold
-//! start, and a claim nobody has run is a guess.
+//! It covers `Runtime::Exec` as a process that actually answers; every other
+//! integration test spawns Node or Python. It also gives cold start a measured
+//! number instead of a claim.
 //!
-//! It is deliberately the smallest thing that is still a real plugin: one tool
-//! that succeeds, one that fails, and the four protocol rules that decide whether
-//! a plugin works at all —
+//! The plugin is intentionally minimal: one tool that succeeds, one that fails,
+//! and the four protocol rules that decide whether a plugin works at all —
 //!
 //! 1. stdout carries protocol frames and nothing else. Diagnostics go to stderr.
 //! 2. Every reply echoes the request's `id` verbatim, whatever JSON type it is.
@@ -21,6 +18,7 @@
 
 use std::io::{BufRead, Write};
 
+use agent_evolution_plugin::protocol::code;
 use serde_json::{json, Value};
 
 const NAME: &str = "native";
@@ -46,7 +44,7 @@ fn main() {
                     json!({
                         "jsonrpc": "2.0",
                         "id": Value::Null,
-                        "error": { "code": -32700, "message": format!("parse error: {err}") }
+                        "error": { "code": code::PARSE_ERROR, "message": format!("parse error: {err}") }
                     }),
                 );
                 continue;
@@ -66,7 +64,7 @@ fn main() {
                 Err(message) => json!({
                     "jsonrpc": "2.0",
                     "id": id,
-                    "error": { "code": -32602, "message": message }
+                    "error": { "code": code::INVALID_PARAMS, "message": message }
                 }),
             },
             "shutdown" => {
@@ -78,7 +76,7 @@ fn main() {
             other => json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "error": { "code": -32601, "message": format!("no method named {other:?}") }
+                "error": { "code": code::METHOD_NOT_FOUND, "message": format!("no method named {other:?}") }
             }),
         };
         if is_notification || reply.is_null() {

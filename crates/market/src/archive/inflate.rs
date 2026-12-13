@@ -21,7 +21,7 @@
 //!
 //! Bit order is the one place this is easy to get wrong, so it is stated once
 //! and tested: DEFLATE fills bytes least-significant bit first, and a Huffman
-//! code is stored most-significant bit first. [`BitReader::read`] walks a code
+//! code is stored most-significant bit first. `BitReader::read` walks a code
 //! one bit at a time so no reversal is needed anywhere; that is slower than a
 //! table-driven decoder and much harder to get wrong, and a plugin tarball is
 //! a few hundred kilobytes.

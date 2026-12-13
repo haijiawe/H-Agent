@@ -231,7 +231,7 @@ impl Client {
     /// The headers are for things the server cannot be asked to work without —
     /// an `Authorization` bearer token, for instance. Credentials are only sent
     /// to the configured endpoint and are never carried across a redirect to a
-    /// different origin; browser-shaped headers are (see [`Client::execute`]).
+    /// different origin; browser-shaped headers are (see `Client::execute`).
     pub fn post_json_with_headers(
         &self,
         url: &str,

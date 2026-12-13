@@ -45,10 +45,6 @@ pub const CODE_BAD_EVENT: &str = "bad_event";
 pub const CODE_STREAM: &str = "stream_broken";
 pub const CODE_INVALID_REQUEST: &str = "invalid_request";
 pub const CODE_TRANSPORT: &str = "transport";
-#[allow(dead_code)]
-pub const CODE_CANCELED: &str = "canceled";
-#[allow(dead_code)]
-pub const CODE_TIMEOUT: &str = "timeout";
 pub const CODE_CLOSED: &str = "stream_closed";
 
 /// Text of the error returned after [`crate::Stream::close`].

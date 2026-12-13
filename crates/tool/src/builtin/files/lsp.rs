@@ -33,19 +33,6 @@ impl LspTool {
             manager: Arc::new(Mutex::new(LspManager::new(servers))),
         }
     }
-
-    pub fn server_names(&self) -> Vec<String> {
-        self.manager
-            .lock()
-            .map(|manager| {
-                manager
-                    .servers()
-                    .iter()
-                    .map(|server| server.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
 }
 
 impl Tool for LspTool {

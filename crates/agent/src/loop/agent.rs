@@ -1723,10 +1723,9 @@ impl Agent {
         self.cur_step.store(step_no, Ordering::SeqCst);
         let _ = self.emit(turn, step_no, step_start(index, &self.opt.model));
 
-        // One overflow retry per step. Compaction is done here, not before the
-        // step, because only the built request (after hooks) knows the real
-        // estimate; it is safe here because the previous tool round has closed
-        // and no call is in flight. A second overflow after compaction fails.
+        // One overflow retry per step. Only the built request, after both hooks,
+        // knows the real estimate; the previous tool round has closed, so no call
+        // is in flight. A second overflow fails.
         let mut overflow_compacted = false;
         'attempt: loop {
             let mut catalog = self

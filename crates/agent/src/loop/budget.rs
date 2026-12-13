@@ -15,9 +15,9 @@ use agent_evolution_llm::{ContentPart, Message, ToolSpec};
 
 /// Tokens charged for one image when the caller has no better number.
 ///
-/// A 1024x1024 high-detail image is usually below this; a larger image can
-/// exceed it. The value is deliberately conservative because under-counting an
-/// image is the failure mode that produces a provider 400.
+/// A 1024x1024 high-detail image usually fits below this; a larger image can
+/// exceed it. Under-counting an image produces a provider 400, so the value is
+/// conservative.
 pub const DEFAULT_IMAGE_TOKENS: usize = 2048;
 
 /// Fixed per-message cost for role markers and framing.
@@ -26,13 +26,11 @@ const MESSAGE_OVERHEAD: usize = 4;
 /// The fraction of a compaction threshold at which the model is warned.
 ///
 /// The threshold itself belongs to the caller (`compact_after_bytes` or
-/// `compact_at_tokens`); this is the line *before* it. The point is that the
-/// model hears about the limit while the history is still small enough to do
-/// something about it — write the open question down, land the current step —
-/// instead of meeting the summary at a turn boundary with no say in the matter.
-/// 80 is far enough from the wall that an ordinary step does not usually cross
-/// it, and close enough that the notice is not forgotten before the wall is.
-/// It is a *warning*, never a gate: a request can pass it and keep running.
+/// `compact_at_tokens`); this is the line before it. The warning arrives while
+/// the history is still small enough to leave in a usable state: the model can
+/// close the current step instead of meeting a summary at a turn boundary with
+/// no say in it. It is advisory, not a gate: a request may cross this line and
+/// continue.
 pub const WARN_AT_PERCENT: usize = 80;
 
 /// How full a request is against a stated budget, as a whole percentage.

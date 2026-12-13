@@ -147,7 +147,7 @@ fn ended(data_dir: &Path, session_id: &str) -> Result<bool> {
 ///
 /// Every hop reads the *previous* session's log for its `session/start`
 /// `parent`. A missing log is [`ErrorKind::NotFound`] naming the id; a chain
-/// that points back at itself (or runs past [`MAX_ANCESTRY`] hops) is
+/// that points back at itself (or runs past `MAX_ANCESTRY` hops) is
 /// [`ErrorKind::Refused`] — a forged log must not turn into a hang. A parent
 /// that is not shaped like a session id is [`ErrorKind::Invalid`] and is never
 /// joined onto a path.

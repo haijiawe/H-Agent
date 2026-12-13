@@ -2,7 +2,7 @@
 # Every recipe assumes only .cargo/config.toml: no exported CC, no PATH edits,
 # no environment variables beyond what cargo reads itself.
 
-.PHONY: web web-check build test fmt lint links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch eval eval-gate browser-check check bench bench-run bench-record bench-check release
+.PHONY: web web-check build test fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch eval eval-gate browser-check check bench bench-run bench-record bench-check release
 
 EVAL_BASELINE ?= .agent-evolution/general-baseline.json
 EVAL_HISTORY ?= .agent-evolution/eval-history
@@ -25,6 +25,9 @@ fmt:
 
 lint:
 	cargo clippy -- -D warnings
+
+doc:
+	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --offline
 
 links:
 	node scripts/check-links.cjs
@@ -73,7 +76,7 @@ browser-check:
 	node tests/browser/check.mjs
 	cargo run -q -p agent-evolution-tool --offline --example browser_check
 
-check: fmt lint links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch test eval web-check bench-check
+check: fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch test eval web-check bench-check
 
 bench:
 	cargo bench --offline

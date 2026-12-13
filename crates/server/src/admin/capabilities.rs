@@ -22,7 +22,7 @@
 //! discovered by the CLI, because discovering it means reading roots that belong
 //! to crates above this one. Build vocabulary cannot: `events` comes from
 //! `agent_evolution_core::EventType::ALL` and `routes` from [`crate::ROUTES`], both of
-//! which this crate already has. [`crate::Server::capability_report`] therefore
+//! which this crate already has. `crate::Server::capability_report` therefore
 //! fills those two on every request, so no caller can forget them and no
 //! snapshot can claim a build knows zero event types.
 

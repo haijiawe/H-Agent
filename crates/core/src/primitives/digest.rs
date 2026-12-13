@@ -1,24 +1,16 @@
-//! Two digests, and the difference between them matters.
+//! Hashing helpers shared by the crates that write logs and files.
 //!
-//! This module holds both because the alternative is a second definition in
-//! whichever crate needed it next, and two digests of the same bytes that do not
-//! agree are worse than none.
+//! Both live here so the same bytes cannot acquire two incompatible definitions.
 
 /// FNV-1a over the bytes, as sixteen lowercase hex characters.
 ///
-/// A change detector, not a security boundary. The agent needs to answer one
-/// question without storing a second copy of the thing it is asking about: "is
-/// the input to this request the same as the input to the last one?" A
-/// fingerprint answers it in sixteen characters instead of duplicating an
-/// eight-kilobyte system prompt on every step.
+/// Used for request fingerprints: the loop compares a request with the previous
+/// one without copying an eight-kilobyte system prompt into every step. A
+/// one-character edit must change the value; 64 bits are enough for that, and
+/// an adversary who can choose the bytes already writes the log.
 ///
-/// FNV-1a 64-bit, deliberately. Not SHA-256, because this is not defending
-/// anything: an adversary who can choose the bytes already writes the log. The
-/// property that matters here is that a one-character edit changes the digest,
-/// and 2^-64 is far below the odds of the disk corrupting a line first.
-///
-/// Stable across versions and platforms: this value is written to logs and
-/// compared years later, so it must never change with a compiler upgrade.
+/// Stable across versions and platforms: values are written to logs and
+/// compared years later, so they must not change with a compiler upgrade.
 pub fn fingerprint(bytes: &[u8]) -> String {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -32,14 +24,11 @@ pub fn fingerprint(bytes: &[u8]) -> String {
 
 /// SHA-256 over the bytes, as sixty-four lowercase hex characters.
 ///
-/// This one **is** a wire-format value, which is a different job from
-/// [`fingerprint`]: a `file/write` record states the digest of the bytes it
-/// saved, and a reader on any platform, written in any language, may check it
-/// against the file. A non-cryptographic digest would make that check the
-/// reader's word against this crate's, and the point of writing it down is that
-/// neither has to be trusted. `ring` is already in the binary for rustls, so
-/// this costs no new code; `sha2` would have put a second implementation of the
-/// same function in the same binary.
+/// This is a wire-format value, which is a different job from [`fingerprint`]:
+/// a `file/write` record states the digest of the bytes it saved, and a reader
+/// on any platform may check it against the file. `ring` already ships for
+/// rustls, so this costs no new dependency; `sha2` would add a second
+/// implementation of the same function to the binary.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex_lower(&sha256_bytes(bytes))
 }

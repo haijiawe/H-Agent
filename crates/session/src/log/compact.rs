@@ -484,7 +484,7 @@ fn replaced_span(event: &Event) -> (SeqSpan, u64) {
 /// inclusive `(from, to)` bounds. Returns `None` for every other event type.
 ///
 /// A summary with no readable `replaces` range is treated the same way
-/// [`replaced_span`] treats it: it covers everything up to its own seq. That is
+/// `replaced_span` treats it: it covers everything up to its own seq. That is
 /// the strongest claim the record can make, so a writer checking for an
 /// overlapping range fails closed instead of appending a second summary for
 /// history that may already be represented.

@@ -9,13 +9,10 @@
 //!   fresh turn.
 //!
 //! Both live in the log, not in memory. The queue is a fold of `agent/inbox`
-//! rows, so a second process sees the same pending work and a crash cannot lose
-//! a message that was already accepted. The in-process deque a synchronous loop
-//! would otherwise use is exactly the second copy of the truth that AGENTS.md
-//! rule 1 forbids.
+//! rows, so another process sees the same pending work and a crash cannot lose
+//! an accepted message. An in-process deque would be a second source of truth.
 //!
-//! The row is a splice, not an append-only list of additions, because a queue
-//! has to express removal too:
+//! The row is a splice because a queue must express removal as well as addition:
 //!
 //! ```text
 //! {"target":"next-turn","start":0,"removed":1,"inserted":[{"id":"...","text":"..."}]}

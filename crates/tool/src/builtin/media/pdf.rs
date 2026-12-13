@@ -340,7 +340,7 @@ type Dict = BTreeMap<String, Value>;
 #[derive(Clone, Debug)]
 enum Value {
     Null,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // parsed for completeness; no caller reads boolean values
     Bool(bool),
     Int(i64),
     Real(f64),

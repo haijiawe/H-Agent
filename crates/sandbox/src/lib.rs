@@ -24,7 +24,6 @@ mod noop;
 mod resolve;
 
 #[cfg(target_os = "windows")]
-#[allow(dead_code)]
 #[path = "platform/appcontainer.rs"]
 mod appcontainer;
 #[cfg(target_os = "windows")]
@@ -523,7 +522,7 @@ pub fn appcontainer_available() -> bool {
 /// Delete the package profiles this crate created for this user, and report what
 /// happened. Windows only: the other platforms do not leave identities behind.
 ///
-/// See [`appcontainer::prune`] for why this is maintenance rather than tidiness.
+/// See `appcontainer::prune` for why this is maintenance rather than tidiness.
 #[cfg(target_os = "windows")]
 pub fn prune_appcontainer_profiles() -> agent_evolution_core::Result<appcontainer::PruneReport> {
     appcontainer::prune()

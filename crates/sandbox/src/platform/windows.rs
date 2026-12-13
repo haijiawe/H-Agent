@@ -44,12 +44,14 @@ impl crate::Platform for WindowsPlatform {
                 network: false,
                 process_tree: true,
                 enforced: false,
-                detail: "windows: neither an AppContainer profile nor a restricted-token backend is available for this process, so only \
-                         the job object applies — process tree, per-process and per-job commit memory \
-                         and a process-count cap. Filesystem and network are NOT confined, so \
-                         read-only is refused and workspace-write reports filesystem=false rather \
-                         than silently downgrading to 'process limits only'"
-                    .to_string(),
+                detail: format!(
+                    "windows: neither an AppContainer profile nor a restricted-token backend is available for this process, so only \
+                     the job object applies — process tree, per-process and per-job commit memory \
+                     and a process-count cap. Filesystem and network are NOT confined, so \
+                     read-only is refused and workspace-write reports filesystem=false rather \
+                     than silently downgrading to 'process limits only'{}",
+                    appcontainer::unavailable_hint()
+                ),
             };
         }
         if appcontainer::available() {

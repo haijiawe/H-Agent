@@ -110,14 +110,13 @@ pub fn write(data_dir: &Path, src: &Source, plan: &Plan) -> Result<String> {
     }
 
     commit(&temp.0, &final_path)?;
-    // The Go oracle answers with the path it wrote (`internal/import/write.go`
-    // returns `final`), and the CLI prints it as the second stdout line. Returning
-    // the id here would make the two implementations disagree about what `Write`
-    // answers, which is exactly the kind of drift a port must not introduce.
+    // The Go oracle returns the path it wrote (`internal/import/write.go` returns
+    // `final`), and the CLI prints it as the second stdout line. An id here would
+    // make the two implementations disagree about `Write`'s answer.
     Ok(final_path.display().to_string())
 }
 
-/// Contract alias for [`write`].
+/// Contract alias for [`write()`].
 #[allow(non_snake_case)]
 pub fn Write(data_dir: &Path, src: &Source, plan: &Plan) -> Result<String> {
     write(data_dir, src, plan)

@@ -444,7 +444,7 @@ impl std::fmt::Display for EventType {
 /// One record.
 ///
 /// Field order here is the order in the struct, not the order on disk: line
-/// order comes from [`canonical`], which sorts keys. Do not add
+/// order comes from [`crate::canonical`], which sorts keys. Do not add
 /// `#[serde(rename_all)]` — the wire names are the Rust names, deliberately, so
 /// a grep for a payload key finds both sides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

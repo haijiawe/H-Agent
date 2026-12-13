@@ -299,15 +299,6 @@ pub struct SkillCreateRequest {
     pub root: String,
 }
 
-/// Delete one skill directory after validating that it really is a child of a
-/// configured root. The UI confirms first; this type has no `force` switch.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillDeleteRequest {
-    #[serde(default)]
-    pub name: String,
-}
-
 /// Open a skill in the desktop editor or file manager. `target` is `file` or
 /// `folder`; the server resolves the path itself and never accepts a caller
 /// supplied path.

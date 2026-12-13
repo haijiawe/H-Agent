@@ -170,7 +170,7 @@ pub struct Options {
     pub addr: String,
     pub data_dir: PathBuf,
     pub version: String,
-    /// Empty means "load or create <dataDir>/token".
+    /// Empty means "load or create `<dataDir>/token`".
     pub token: String,
     /// `None` means no runner: `POST /messages` answers 503, which is how the
     /// HTTP conformance corpus exercises the surface without a model.

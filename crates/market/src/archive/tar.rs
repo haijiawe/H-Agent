@@ -6,13 +6,13 @@
 //! `prefix` and `name`, a long name arrives as a *previous* pseudo-entry, and
 //! the checksum has two historical definitions. A reader that gets any of that
 //! subtly wrong extracts a tarball with the wrong names, which after
-//! [`crate::install`] records them is a bundle nobody can uninstall.
+//! [`crate::install()`] records them is a bundle nobody can uninstall.
 //!
-//! **Safety is decided here, in [`Archive::parse`], not at write time.** Every
+//! **Safety is decided here, in [`parse_tar()`], not at write time.** Every
 //! entry path is checked for absoluteness, `..` components, Windows drive
 //! prefixes and NUL bytes before any bytes are written; a tarball with even one
 //! such entry is refused as a whole rather than partially extracted. The
-//! canonicalisation check in [`crate::unpack`] is the second line of defence,
+//! canonicalisation check in [`crate::unpack()`] is the second line of defence,
 //! because two checks that are not the same check catch different mistakes.
 
 use agent_evolution_core::Result;

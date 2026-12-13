@@ -860,7 +860,7 @@ pub struct TerminalDeniedFrame {
     pub reason: String,
 }
 
-/// 记忆的作用域。与 Morrow 的 \`'project' | 'global'\` 一一对应：全局的那份跨工作区，
+/// 记忆的作用域。与 Morrow 的 `'project' | 'global'` 一一对应：全局的那份跨工作区，
 /// 项目的那份必须指名一个工作区。这两个词是线上契约，所以它和别的词汇表一样住在
 /// 这个文件里，而不是散落在路由实现里。
 pub mod memory_scope {
@@ -868,12 +868,12 @@ pub mod memory_scope {
     pub const PROJECT: &str = "project";
 }
 
-/// 一条活着的记忆，即 \`<dataDir>/memory/memory.jsonl\` 里一个 entry 行折叠之后的样子。
+/// 一条活着的记忆，即 `<dataDir>/memory/memory.jsonl` 里一个 entry 行折叠之后的样子。
 ///
-/// \`v\` 与 \`seq\` 是从盘上原样带过来的：客户端要能看见「第几行」，否则它无法解释
-/// 为什么两条记忆的顺序是这样。\`workspace\` 对 global 作用域是空串（不是缺席）：
+/// `v` 与 `seq` 是从盘上原样带过来的：客户端要能看见「第几行」，否则它无法解释
+/// 为什么两条记忆的顺序是这样。`workspace` 对 global 作用域是空串（不是缺席）：
 /// 一个键在有和没有之间摇摆，会让折叠出两种「同一个 global」。
-/// \`supersedes\` 指向被这条记忆替换掉的旧条目：写入近义归并时，新行会显式带上它，
+/// `supersedes` 指向被这条记忆替换掉的旧条目：写入近义归并时，新行会显式带上它，
 /// 旧条目随后的 forget 行仍然在盘上，读者能解释「为什么少了一条」。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryEntry {
@@ -905,9 +905,9 @@ pub struct MemoryEntry {
     pub confidence: Option<u8>,
 }
 
-/// \`POST /api/memory/forget\` 追加的那一行。
+/// `POST /api/memory/forget` 追加的那一行。
 ///
-/// 它有自己的 \`id\`（这一行是新记录），\`forget\` 指向被忘记的那条 entry。把两者
+/// 它有自己的 `id`（这一行是新记录），`forget` 指向被忘记的那条 entry。把两者
 /// 混成一个字段会让「谁忘了谁」在读日志时无法回答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryForgetRow {
@@ -920,14 +920,14 @@ pub struct MemoryForgetRow {
     pub forget: String,
 }
 
-/// \`GET /api/memory\` 的答案：折叠后的条目，以及这份文件在哪。
+/// `GET /api/memory` 的答案：折叠后的条目，以及这份文件在哪。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryList {
     pub entries: Vec<MemoryEntry>,
     pub path: String,
 }
 
-/// \`POST /api/memory\` 的请求体。\`workspace\` 缺省为空串，于是「漏了一个字段」
+/// `POST /api/memory` 的请求体。`workspace` 缺省为空串，于是「漏了一个字段」
 /// 和「显式说了空」是同一件事，判定只有一条：project 作用域下它必须非空。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRememberRequest {
@@ -947,7 +947,7 @@ pub struct MemoryRememberRequest {
     pub confidence: Option<u8>,
 }
 
-/// \`POST /api/memory/forget\` 的请求体，只有一个要忘记的 entry id。
+/// `POST /api/memory/forget` 的请求体，只有一个要忘记的 entry id。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryForgetRequest {
     pub id: String,
@@ -979,10 +979,10 @@ pub struct MemoryCompactReport {
     pub path: String,
 }
 
-/// \`POST /api/memory/compact\` 的请求体。
+/// `POST /api/memory/compact` 的请求体。
 ///
-/// \`dryRun\` 为真时只回答会忘记哪些、保留哪些，不追加任何行。作用域语义与
-/// \`GET /api/memory\` 一致：缺省的 \`workspace\` 对 global 无意义，对 project
+/// `dryRun` 为真时只回答会忘记哪些、保留哪些，不追加任何行。作用域语义与
+/// `GET /api/memory` 一致：缺省的 `workspace` 对 global 无意义，对 project
 /// 必须非空。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

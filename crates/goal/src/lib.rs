@@ -3,7 +3,7 @@
 //! The state lives in the session log, not in memory: a harness that restarts
 //! mid-goal must be able to answer "was I still working on something, and how
 //! many rounds in?" by reading the same file it already replays. So the three
-//! `goal/*` events are the state, and [`fold`] is the state machine. Nothing
+//! `goal/*` events are the state, and [`fold()`] is the state machine. Nothing
 //! here holds a lock, a thread or a timer — a goal that could not be justified
 //! by the log would be a goal that survives a crash while its evidence does not.
 //!

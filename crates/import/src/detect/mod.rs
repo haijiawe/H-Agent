@@ -16,7 +16,7 @@ use crate::error::{
     err, with_location, ERR_BAD_HEADER, ERR_BAD_LOG, ERR_COMPRESSED, ERR_NO_DIR, ERR_NO_SESSION,
     ERR_UNSUPPORTED_VERSION,
 };
-use crate::jsonx::{parse_object, raw_bool, raw_i64, raw_string};
+use crate::jsonx::{parse_object, raw_i64, raw_string};
 
 /// Newest old generation this converter understands (catalog currentVersion 4).
 pub(crate) const OLD_FORMAT_MAX: i64 = 4;
@@ -45,16 +45,7 @@ pub(crate) struct OldHeader {
     pub created_at: i64,
     pub cwd: String,
     pub profile: String,
-    // Parsed for forward compatibility with the old envelope, but no v1 event
-    // carries them; Go's compiler ignores these too. Kept so the header mirror
-    // stays complete for future mapping work.
-    #[allow(dead_code)]
-    pub origin: String,
     pub parent: String,
-    #[allow(dead_code)]
-    pub seeded: bool,
-    #[allow(dead_code)]
-    pub depth: i64,
 }
 
 /// One event row of an old log. `seq`/`time` are absent from the recorded
@@ -63,11 +54,6 @@ pub(crate) struct OldHeader {
 pub(crate) struct OldRecord {
     pub typ: String,
     pub data: Option<Value>,
-    /// Present in real logs, absent from recorded snapshots. Kept in the
-    /// mirror; the mapping deliberately derives event ids from content, not
-    /// from the old seq.
-    #[allow(dead_code)]
-    pub seq: i64,
     pub time: i64,
     /// 1-based physical line, used in drop reasons and errors.
     pub line: usize,
@@ -489,10 +475,7 @@ fn parse_header(line: &str) -> Result<OldHeader> {
         created_at,
         cwd: raw_string(&obj, "cwd").unwrap_or_default(),
         profile: raw_string(&obj, "agentPreset").unwrap_or_default(),
-        origin: raw_string(&obj, "origin").unwrap_or_default(),
         parent: raw_string(&obj, "parentSession").unwrap_or_default(),
-        seeded: raw_bool(&obj, "isSeeded").unwrap_or(false),
-        depth: raw_i64(&obj, "delegationDepth").unwrap_or(0),
     })
 }
 
@@ -507,14 +490,12 @@ fn parse_record(line: &str, line_no: usize) -> Result<OldRecord> {
             format_args!("row has no string type at line {line_no}"),
         ));
     }
-    let seq = raw_i64(&obj, "seq").filter(|value| *value > 0).unwrap_or(0);
     let time = raw_i64(&obj, "time")
         .filter(|value| *value > 0)
         .unwrap_or(0);
     Ok(OldRecord {
         typ,
         data: obj.get("data").cloned(),
-        seq,
         time,
         line: line_no,
     })

@@ -6,7 +6,7 @@
 //! satisfy that schema; the parent then reads the arguments back out of the
 //! child's own log (`tool/call.args`), exactly like it already reads the final
 //! text. Calling the tool completes the task: every later tool call is rejected
-//! by [`GuardedTool`], and the loop refuses a second structured submission.
+//! by `GuardedTool`, and the loop refuses a second structured submission.
 //!
 //! Why there is no JSON-schema crate: the workspace dependency budget is nine
 //! crates and none of them is a schema engine. We do not need all of JSON

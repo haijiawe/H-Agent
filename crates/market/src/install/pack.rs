@@ -1,11 +1,11 @@
 //! The producer half: turn a directory into a bundle the consumer half accepts.
 //!
-//! [`crate::install`] is deliberately the only way bytes become an installed
+//! [`crate::install()`] is deliberately the only way bytes become an installed
 //! bundle, and it verifies a SHA-256 and unpacks a tar/gzip. This module produces
 //! exactly that artifact, using the *same* format constants the reader checks, so
 //! a packed bundle is one the installer can read by construction rather than by
 //! luck. The tar writer emits ustar headers; the gzip wrapper uses stored
-//! (uncompressed) DEFLATE blocks, which [`crate::inflate`] accepts — a plugin is
+//! (uncompressed) DEFLATE blocks, which [`crate::inflate()`] accepts — a plugin is
 //! small and already-compressed text, so a real compressor would buy little and
 //! cost a second encoder to audit.
 //!

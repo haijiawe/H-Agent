@@ -80,6 +80,15 @@ Step 'fmt'  { cargo fmt --all -- --check }
 if (-not $SkipLint) {
     Step 'lint' { cargo clippy --workspace --all-targets --offline -- -D warnings }
 }
+Step 'doc' {
+    $old = $env:RUSTDOCFLAGS
+    try {
+        $env:RUSTDOCFLAGS = '-D warnings'
+        cargo doc --workspace --no-deps --offline
+    } finally {
+        $env:RUSTDOCFLAGS = $old
+    }
+}
 Step 'links' { node scripts/check-links.cjs }
 Step 'doc-counts' { node scripts/check-doc-counts.cjs }
 Step 'protocol' { node scripts/check-protocol.cjs }

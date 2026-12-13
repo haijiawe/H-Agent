@@ -28,10 +28,10 @@
 //!
 //! # Dependency budget
 //!
-//! `flate2` and `tar` are not in it, so [`inflate`] is a hand-written RFC 1951
+//! `flate2` and `tar` are not in it, so [`mod@inflate`] is a hand-written RFC 1951
 //! decoder (stored, fixed-Huffman and dynamic-Huffman blocks) and [`tar`] is a
 //! hand-written reader. `ring` supplies SHA-256, which is already in the budget
-//! for TLS. The tests are what keep that honest: the vectors in [`inflate`] are
+//! for TLS. The tests are what keep that honest: the vectors in [`mod@inflate`] are
 //! pinned from a reference implementation, and one real `tar -czf` blob produced
 //! on this machine is embedded with its digest pinned.
 //!

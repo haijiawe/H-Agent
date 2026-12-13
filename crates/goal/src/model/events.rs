@@ -1,7 +1,7 @@
 //! The three `goal/*` rows, and nothing else.
 //!
 //! Each constructor is the only place a payload shape is written, so the fold in
-//! [`crate::fold`] and the writers in the CLI cannot drift apart without one of
+//! [`crate::fold()`] and the writers in the CLI cannot drift apart without one of
 //! them failing a test. They take `&Goal` rather than loose numbers on purpose:
 //! a caller that has not folded the goal does not know its revision, and a
 //! continuation written with a guessed revision is a broken fence.

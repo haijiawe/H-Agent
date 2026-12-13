@@ -1,15 +1,12 @@
-//! The JSON-RPC 2.0 wire shapes, and the framing rules on top of them.
+//! JSON-RPC 2.0 framing: one object per line.
 //!
-//! One object per line, nothing else. This is the same framing `agent-evolution-mcp`
-//! speaks, and it is deliberately blunt: a length-prefixed binary format would
-//! make a plugin in Python or Node harder to write for no gain, because the
-//! numbers already say the round trip costs the same either way
-//! (`docs/09-platform-tier.md` §2.3).
+//! This is the same framing `agent-evolution-mcp` uses. A length-prefixed binary
+//! format would make Python and Node plugins harder to write without changing
+//! the round-trip cost (`docs/09-platform-tier.md` §2.3).
 //!
-//! Every name here is the name on the wire. `PROTOCOL.md` documents exactly
-//! these fields, and the reference plugin in `tests/reference-node/` is written
-//! from that document alone — so a rename in this file without the same rename
-//! there is a broken contract, not a refactor.
+//! Every name here is the wire name. `PROTOCOL.md` documents these fields, and
+//! the reference plugin in `tests/reference-node/` is written from that document
+//! alone. A rename here without the same rename there breaks the contract.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

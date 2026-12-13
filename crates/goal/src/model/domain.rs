@@ -97,7 +97,7 @@ pub struct Goal {
     /// so two entries that both folded the same goal see the same number and can
     /// agree on which of them may write the next round. A log written before
     /// this field existed folds to `0`, which is exactly what a fresh goal is, so
-    /// an old session resumes without a rewrite. See [`crate::fold`].
+    /// an old session resumes without a rewrite. See [`crate::fold()`].
     pub revision: u64,
     pub status: Status,
 }

@@ -23,10 +23,9 @@ use crate::sse::{
 };
 use crate::{CachePolicy, ContentPart, Delta, Message, Provider, ProviderError, Request, Stream};
 
-#[allow(unused_imports)]
 pub use crate::sse::{
-    provider_error, CODE_BAD_EVENT, CODE_CANCELED, CODE_CLOSED, CODE_INVALID_REQUEST, CODE_STREAM,
-    CODE_TIMEOUT, CODE_TRANSPORT, MAX_ERROR_BODY, PROVIDER_NAME,
+    provider_error, CODE_BAD_EVENT, CODE_CLOSED, CODE_INVALID_REQUEST, CODE_STREAM, CODE_TRANSPORT,
+    MAX_ERROR_BODY,
 };
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
