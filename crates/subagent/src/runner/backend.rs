@@ -295,45 +295,68 @@ impl Backend for ProcessBackend {
 
         // Read on a thread so the timeout does not depend on the worker exiting.
         let (tx, rx) = mpsc::channel();
-        let reader = std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = String::new();
-            let read = reader.read_line(&mut buf);
-            let _ = tx.send((read, buf));
-        });
-
-        let outcome = match rx.recv_timeout(self.timeout) {
-            Ok((read, buf)) => {
-                let n = read.map_err(|e| {
-                    Error::new(
-                        ErrorKind::Io,
-                        format!("subagent backend: read response: {e}"),
-                    )
-                })?;
-                if n == 0 {
-                    return Err(Error::new(
-                        ErrorKind::Io,
-                        "subagent backend: the worker closed its output without a response line",
-                    ));
-                }
-                BackendOutcome::parse_line(buf.trim_end())
+        let reader = match std::thread::Builder::new()
+            .name("subagent-reader".to_string())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut buf = String::new();
+                let read = reader.read_line(&mut buf);
+                let _ = tx.send((read, buf));
+            }) {
+            Ok(reader) => reader,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::new(
+                    ErrorKind::Io,
+                    format!("subagent backend: cannot start reader thread: {error}"),
+                ));
             }
+        };
+
+        let (outcome, join_reader) = match rx.recv_timeout(self.timeout) {
+            Ok((read, buf)) => (
+                (|| {
+                    let n = read.map_err(|e| {
+                        Error::new(
+                            ErrorKind::Io,
+                            format!("subagent backend: read response: {e}"),
+                        )
+                    })?;
+                    if n == 0 {
+                        return Err(Error::new(
+                            ErrorKind::Io,
+                            "subagent backend: the worker closed its output without a response line",
+                        ));
+                    }
+                    BackendOutcome::parse_line(buf.trim_end())
+                })(),
+                true,
+            ),
             Err(_) => {
                 let _ = child.kill();
-                Err(Error::new(
-                    ErrorKind::Refused,
-                    format!(
-                        "subagent backend: the worker did not answer within {}s",
-                        self.timeout.as_secs()
-                    ),
-                ))
+                (
+                    Err(Error::new(
+                        ErrorKind::Refused,
+                        format!(
+                            "subagent backend: the worker did not answer within {}s",
+                            self.timeout.as_secs()
+                        ),
+                    )),
+                    false,
+                )
             }
         };
 
         // Reap the worker regardless; its exit status is not the verdict (the
         // response line is), but a crash mid-line already surfaced above.
         let _ = child.wait();
-        let _ = reader.join();
+        // On timeout the worker may have left a descendant holding stdout.
+        // Joining here would make the timeout unbounded; detach the reader and
+        // let it finish when the pipe finally closes.
+        if join_reader {
+            let _ = reader.join();
+        }
         outcome
     }
 }

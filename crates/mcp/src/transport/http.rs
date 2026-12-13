@@ -269,9 +269,11 @@ impl<R: BufRead> Read for BodyReader<R> {
                     }
                 }
                 let allowed = self.allowance(buf.len())?;
-                let wanted = match self.mode {
-                    BodyMode::Chunked(remaining) => remaining.min(allowed),
-                    _ => unreachable!(),
+                // `next_chunk` may have replaced the mode, so read the chunk
+                // size again rather than trusting the match arm's old copy.
+                let wanted = match &self.mode {
+                    BodyMode::Chunked(remaining) => (*remaining).min(allowed),
+                    _ => return Ok(0),
                 };
                 let n = self.inner.read(&mut buf[..wanted])?;
                 if n == 0 {

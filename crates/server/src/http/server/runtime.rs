@@ -185,9 +185,18 @@ impl Server {
         // the first read returns WouldBlock before the client's request
         // arrives and the server answers a valid request with 400. A worker
         // owns a single connection, so blocking here is the right mode.
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+        // These three settings are the connection's liveness bound: if the OS
+        // refuses them, serving the socket could park a worker forever.
+        if stream.set_nonblocking(false).is_err()
+            || stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .is_err()
+            || stream
+                .set_write_timeout(Some(Duration::from_secs(30)))
+                .is_err()
+        {
+            return;
+        }
 
         let peer_loopback = stream
             .peer_addr()
