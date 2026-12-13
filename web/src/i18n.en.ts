@@ -681,7 +681,7 @@ const EN_BY_ZH: Record<string, string> = {
   "决定文件与进程操作有没有边界：受约束时越界会被拒绝，而不是默默放行；约束不起来时进程拒绝启动，\n                  而不是安静地不受约束地跑。": "Decides whether file and process operations have bounds: when constrained, violations are refused rather than silently allowed; when constraints cannot be applied, the process refuses to start\n                  rather than running quietly unconstrained.",
   "决定哪些工具调用要先停下来等人点同意；它不改变沙箱，沙箱也不改变它。": "Decides which tool calls stop for a human approval; it does not change the sandbox, and the sandbox does not change it.",
   "关于": "About",
-  "Agent Evolution 是一个本地优先的编码代理：事件日志是唯一真相，界面只是它的一面镜子。": "Agent Evolution is a local-first coding agent: the event log is the source of truth, and the UI is only its mirror.",
+  "Agent Evolution 是一个本地优先的通用 Agent 宿主：事件日志是唯一真相，界面只是它的一面镜子。": "Agent Evolution is a local-first general-purpose agent host: the event log is the source of truth, and the UI is only its mirror.",
   "版本": "Version",
   "（没读到：": " (not read: ",
   "界面": "UI",

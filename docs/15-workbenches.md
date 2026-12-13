@@ -65,7 +65,7 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 - **包只减工具，从不授权。** 沙箱与审批仍是进程级的两个开关，deny 不是沙箱：写作包收走 shell 之后，agent 仍然能写文件，那是策略与审批管的事。
 - `--no-tools` 与过滤不冲突：它给 agent 传一个空的执行器，注册表照常装配。
 - **`search: true` + `core: [...]` 是第二层收窄**：只把 `core` 里的工具和 `tool_search` 直接广告给模型；其余工具由模型搜索命中后，在下一步追加到工具列表。`core` 必须是 `tools` 的子集，`search: true` 时不能为空；`batch` 不进入核心，也不进入搜索结果。这样工具定义的前缀在未搜索时保持稳定，搜索只增加本轮后面的工具，不会每轮按用户问题重排整个工具数组。
-- **`coding` 是这条规则的第一个使用者**：核心是文件读写、`fs_glob`/`fs_grep`、`shell`、`environment`、`verify`、`todo_write`、`present`，再加上 `subagent`。`subagent` 只在配置真的启用 `subagent.maxDepth` 时才注册，所以没启用时核心名单里虽然有它、工具数组里也不会多出 schema；启用时它直接可见，省掉主 agent 每次派工前先 `tool_search` 的一轮。`repo_map`、`read_image`、`read_pdf`、`web_fetch`、`web_search`、`browser_check`、`worktree`、`lsp` 仍走 `tool_search`。
+- **`coding` 与 `general` 是这条规则的使用者**：`coding` 的核心是文件读写、`fs_glob`/`fs_grep`、`shell`、`environment`、`verify`、`todo_write`、`present`，再加上 `subagent`；`general` 的核心是跨行业常用的文件、Shell、网页、图片/PDF/媒体、数据检查与交付工具，`repo_map`/`worktree`/`verify`/`lsp` 这类编码长尾仍走 `tool_search`。`subagent` 只在配置真的启用 `subagent.maxDepth` 时才注册，所以没启用时核心名单里虽然有它、工具数组里也不会多出 schema；启用时它直接可见，省掉主 agent 每次派工前先 `tool_search` 的一轮。
 - **search 也下沉到子代理**：`subagent` 与 team worker 继承当前包的 `search`/`core`。子代理仍先按自己的 `ToolFilter` 过滤父工具，再只广告 core + `tool_search`；系统提示里的目录在同一份过滤结果上生成，因此不会列出一个它调用不到的工具。嵌套的 `subagent` 与结构化输出的 `structured_output` 始终留在 core，避免收窄工具时把派工或收尾能力一起藏掉。
 - **审批只在宿主显式注入时下沉**：子代理默认没有 approver，遇到 `Decision::Ask` 仍然 fail closed（`no_approver`），不会替操作者点头。CLI 仅在 `--approve=always` 下通过 `BuildOptions::child_approver` 注入常驻自动批准器；Web 注入 `WebChildApprover`，它把 child 的请求写进父会话日志（`from:"subagent"`，归属父回合），浏览器批准后子代理继续。父执行器对 child 已批准的同一调用不再二次询问（`run_in_preapproved`），但保留 `Deny` 复核。`prompt` 仍不继承审批。
 
@@ -91,7 +91,7 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 
 | 包 | dock | tabs | 工具 |
 | --- | --- | --- | --- |
-| general | none | files, terminal | 全量 |
+| general | none | files, terminal | 核心 + `tool_search` |
 | chat | none | 空 | 空 |
 | coding | files | files, terminal | 核心 + `tool_search` |
 | writing | manuscript | manuscript, files | 全量减 shell、worktree |
@@ -106,7 +106,7 @@ dock 是这个工作台默认打开的右栏页，tabs 是它的停靠面允许�
 
 - **已补上的（前端阶段一/二）**（归属与逐件差异见 [16-chat-ui-port.md](16-chat-ui-port.md)）：三列外壳与受控列宽、设计令牌与亮暗主题、左栏导航、新建会话页（按包建会话）、会话头部与工作台切换器、外观设置页、右栏停靠 chrome、文件/终端/手稿三条包声明页、跨包计划页与计划摘要条、改动页的 diff + 终端双区、回合尾的本轮改动摘要与精准定位、旧 Transcript 回退路径的改动行、命令与上下文八件的接线、停靠开合/页签与右栏宽度的本地记忆、左栏版本号、自建全局浏览器页签、结构化附件与图片通路。双区里的整页终端和下区终端同属一个每会话 `TerminalStore`：一条 socket、一份日志，面板卸载不停止共享连接，路由切换才停。**仍未做**：中列对话的完整呈现层重构（未搬项见 [16-chat-ui-port.md](16-chat-ui-port.md) §7）、词条收编。长会话 older 分页已在 `web/src/api/core/stream.ts` 实现，不再列为未做。
 - **skills 与 experts 已生效**：`pack.skills` / `pack.experts` 非空时，装配层只把列出的技能交给 `skill` 工具、只把列出的专家交给 `expert` 工具；空数组表示「不限制」，不是「全部禁用」。包名了本机没有的 slug 会在启动诊断里报出来，不会被静默当成空名册。团队只有在协调者与全部成员都被保留时才留下，避免提示词点名一个调用不到的成员。内置包四个都没有写这两个字段，因此行为不变。
-- **`tool_search` 长尾加载已生效（coding）**：`crates/agent/src/loop/search.rs` 的 `SearchingRunner` 只广告 `core` + `tool_search`；搜索命中后在下一步追加完整 `ToolSpec`，模型直接调用，调用仍走原执行器，策略、审批与工具钩子看到的是真实工具名。`batch` 不进入核心，也不进入搜索结果；未加载的工具直接被拒，并提示先搜索。`tool_search {"list": true}` 只返回长尾工具名和一句话，不加载任何东西；搜索索引还为内置工具收了中文能力词（如 `仓库结构`、`看图`、`联网搜索`），只影响搜索，不改变 `repo_map` 这类 wire name。`search: true` 的包还会在包正文后得到一份从注册表生成的同名目录：core 已直接可用所以不重复，MCP/plugin 等目录外工具仍走 `list`；目录随本机构建变化，不靠手写维护。子代理与 team worker 继承同一套 search，但目录按它自己的 `ToolFilter` 过滤结果生成，见 §4。
+- **`tool_search` 长尾加载已生效（coding 与 general）**：`crates/agent/src/loop/search.rs` 的 `SearchingRunner` 只广告 `core` + `tool_search`；搜索命中后在下一步追加完整 `ToolSpec`，模型直接调用，调用仍走原执行器，策略、审批与工具钩子看到的是真实工具名。`batch` 不进入核心，也不进入搜索结果；未加载的工具直接被拒，并提示先搜索。`tool_search {"list": true}` 只返回长尾工具名和一句话，不加载任何东西；搜索索引还为内置工具收了中文能力词（如 `仓库结构`、`看图`、`联网搜索`），只影响搜索，不改变 `repo_map` 这类 wire name。`search: true` 的包还会在包正文后得到一份从注册表生成的同名目录：core 已直接可用所以不重复，MCP/plugin 等目录外工具仍走 `list`；目录随本机构建变化，不靠手写维护。子代理与 team worker 继承同一套 search，但目录按它自己的 `ToolFilter` 过滤结果生成，见 §4。
 - 能力面报告（GET /api/control/capabilities.ts）没有加工作台段；目录走独立的 GET /api/workspace/workbenches.ts（契约 §4.24）。理由：能力面回答「本构建能不能」，目录回答「本进程提供哪些包」，读者不同，少改一处冻结契约。目录同时携带 `approvals` / `defaultApprove`，让新建会话页只能在本进程启动参数允许的范围内选更严的审批模式；它不改变工作台，也不放开沙箱。
 - 包不热重载：改配置根里的包要重启进程，改内置包要重新编译。
 - 工作台不改沙箱与审批，也不按工作台加载插件。
@@ -146,7 +146,7 @@ dock 是这个工作台默认打开的右栏页，tabs 是它的停靠面允许�
 真机另跑了一轮 29 条断言（`agent-evolution web` 加一个把每次请求记下来的假 provider），全过。其中三条是上面那层测试给不了的：
 
 - 目录、建会话、切换、重放、409、轮后切换在真实 HTTP 上的状态码与信封；
-- 假 provider 记下的工具清单：默认包与编程包各 14 个工具（含 shell 与 worktree），写作包 12 个、两者都不在；
+- 假 provider 记下的工具清单：默认包与编程包各 14 个工具（含 shell 与 worktree），写作包 12 个、两者都不在；这条是当时 `general` 还广告全量 schema 的快照，现在 `general` 也走核心 + `tool_search`。
 - 切换之后同一会话的第二轮，系统消息换成了新包的正文，而历史仍然照旧重放（角色序列 system、user、assistant、user）——这证明常驻 host 真的按新 slug 重建了，而不是只改了投影里的一个字符串。
 
 全量门禁：`check.ps1` ok，`cargo test --workspace --offline` 117 套 1621 passed / 0 failed（这件事之前是 113 套 1540）；web 42 文件 413 passed，`tsc --noEmit` 干净。这里的 web 数字是后端那次提交时的基线；前端阶段二三四落地之后是 **57 文件 626 passed**，另有真机探针三组（外壳 58、停靠与手稿 31、设置页与过程三档 22）全过，见 [16-chat-ui-port.md](16-chat-ui-port.md) §6。

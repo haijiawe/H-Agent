@@ -297,6 +297,14 @@ fn the_packs_shipped_in_this_tree_validate() {
     let set = scan(&root).expect("the shipped packs must scan");
     let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
     assert_eq!(slugs, ["chat", "coding", "general", "writing"]);
+    let general = set.get("general").expect("general");
+    assert!(
+        general.search,
+        "general must load long-tail tools on demand"
+    );
+    assert!(general.core.iter().any(|name| name == "fs_read"));
+    assert!(general.core.iter().any(|name| name == "web_fetch"));
+    assert!(!general.core.iter().any(|name| name == "repo_map"));
     let writing = set.get("writing").expect("writing");
     assert_eq!(writing.dock, Dock::Manuscript);
     assert_eq!(writing.deny, ["shell".to_string(), "worktree".to_string()]);

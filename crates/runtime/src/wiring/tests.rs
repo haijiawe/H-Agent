@@ -1971,10 +1971,13 @@ fn a_search_pack_lists_registry_long_tail_without_core_tools() {
 
     let general = set.get("general").expect("general");
     let prompt = system_for_with_tools(Some(general), "base", &tools);
-    assert!(
-        !prompt.contains("## 原生工具目录"),
-        "a pack that advertises every schema must not pay for a catalog: {prompt}"
-    );
+    assert!(prompt.contains("## 原生工具目录"), "{prompt}");
+    assert!(prompt.contains("`repo_map` — Map definitions"), "{prompt}");
+    assert!(!prompt.contains("`fs_read` —"), "{prompt}");
+    assert!(!prompt.contains("`read_pdf` —"), "{prompt}");
+    assert!(!prompt.contains("`batch` —"), "{prompt}");
+    assert!(!prompt.contains("`mcp__files__read` —"), "{prompt}");
+    assert!(!prompt.contains("`reference.echo` —"), "{prompt}");
 }
 
 #[test]

@@ -93,6 +93,23 @@ mod tests {
         let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
         assert_eq!(slugs, ["general", "chat", "coding", "writing"]);
         assert_eq!(set.get("general").expect("general").dock, Dock::None);
+        let general = set.get("general").expect("general");
+        assert!(
+            general.search,
+            "general must load long-tail tools on demand"
+        );
+        for name in ["fs_read", "fs_write", "shell", "web_fetch", "data_inspect"] {
+            assert!(
+                general.core.iter().any(|tool| tool == name),
+                "general core must carry {name}"
+            );
+        }
+        for name in ["repo_map", "worktree", "verify", "batch"] {
+            assert!(
+                !general.core.iter().any(|tool| tool == name),
+                "general core must not carry coding-only {name}"
+            );
+        }
         assert_eq!(set.get("chat").expect("chat").dock, Dock::None);
         assert!(
             set.get("chat").expect("chat").tools.is_empty(),

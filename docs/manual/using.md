@@ -407,8 +407,13 @@ git 工作树，在工作树里跑一个 `agent-evolution chat` 修复回合，�
 是**日志里的事实**（`workbench/switch`），重启之后还在。
 
 内置四个：`general`、`chat`、`coding`、`writing`（源文件在 `workbenches/<slug>/WORKBENCH.md`，
-用 `include_str!` 编进二进制）。`chat` 是纯问答包：`tools: []`，也不注入仓库的 `AGENTS.md`，
+用 `include_str!` 编进二进制）。`general` 是默认工作台，不预设行业或任务类型；`coding` 只是其中一个
+可切换的 profile，不是产品身份。`chat` 是纯问答包：`tools: []`，也不注入仓库的 `AGENTS.md`，
 所以问一句概念不会被两万 token 的工程上下文拖慢。自定义包放进配置根（默认 `<dataDir>/workbenches/`）。
+
+`general` 与 `coding` 都声明了 `search: true` 和一份 `core`：`core` 的工具每一步直接广告，
+其余工具只出现在原生工具目录里，模型按名字发 `tool_search` 加载 schema 后再调用。`general`
+的 `core` 是跨行业常用工具，`repo_map`、`worktree`、`verify` 这类编码长尾留给 `coding` 或按需加载。
 
 解析是**拒绝式**的：`tools` 必填（漏写等于完全不限制）、key 是闭集（`tool:` 这种 typo 会被拒，
 而不是被忽略）、`slug` 必须等于目录名。

@@ -11,7 +11,7 @@
 DOCX/XLSX 读写与 PPTX 标题/要点读写，其余未开工。**
 **基线：`b4a8f1c`（Wave 0 之前的仓库基线）。**
 
-这份文档回答一个问题：`agent-evolution` 已经是一个能写代码的本地 Agent 宿主，离“通用
+这份文档回答一个问题：`agent-evolution` 已经是一个能干活、也能写代码的本地 Agent 宿主，离“通用
 Agent 工作台”还差什么，按什么顺序补，怎样才算补完。
 
 它不重复 [26 号文档](26-agent-console-admin.md) 的七类管理面缺口，也不重复

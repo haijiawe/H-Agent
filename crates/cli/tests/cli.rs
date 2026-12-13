@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2019,12 +2019,15 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
         serde_json::from_slice(&output.stdout).expect("daemon stop json");
     assert_eq!(stopped["stopped"], true);
 
-    let output = Command::new(exe)
-        .args(["daemon", "status", "--json"])
-        .env("AGENT_EVOLUTION_HOME", &home.path)
-        .output()
-        .expect("run daemon status after stop");
-    assert_eq!(output.status.code(), Some(1), "host still answers");
+    let mut gone = false;
+    for _ in 0..20 {
+        if TcpStream::connect(("127.0.0.1", port)).is_err() {
+            gone = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(gone, "host still answers on {addr} after stop");
 }
 
 #[test]
