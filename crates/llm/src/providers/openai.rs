@@ -34,6 +34,10 @@ const ENV_BASE_URL: &str = "AGENT_EVOLUTION_BASE_URL";
 const ENV_API_KEY: &str = "AGENT_EVOLUTION_API_KEY";
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A connect that never returns turns a dead endpoint into a frozen CLI. The
+/// request itself has no total deadline because a stream may legitimately run
+/// for minutes; only the TCP handshake gets one.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A catalogue is metadata, not a transcript. One megabyte is enough for
 /// hundreds of models and keeps a hostile endpoint from pinning memory.
 #[allow(dead_code)] // read by the CLI/server; the by-path test module never builds a catalogue
@@ -430,12 +434,19 @@ impl Client {
             None => return Err(transport_error("no address for host")),
         };
 
-        let stream = match TcpStream::connect(socket_addr) {
+        let stream = match TcpStream::connect_timeout(&socket_addr, CONNECT_TIMEOUT) {
             Ok(stream) => stream,
             Err(e) => return Err(transport_error(&format!("{e}"))),
         };
-        let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+        // Cancellation polls the socket with a 200 ms read timeout. If the
+        // socket refuses that setting, the request could block past a cancel,
+        // so fail here instead of pretending the timeout is in force.
+        if let Err(e) = stream.set_read_timeout(Some(READ_TIMEOUT)) {
+            return Err(transport_error(&format!("read timeout: {e}")));
+        }
+        if let Err(e) = stream.set_write_timeout(Some(WRITE_TIMEOUT)) {
+            return Err(transport_error(&format!("write timeout: {e}")));
+        }
         let shutdown = stream.try_clone().ok();
         let mut stream = match transport {
             Transport::Plain => ConnectionStream::Plain(stream),

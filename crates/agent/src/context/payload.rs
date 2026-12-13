@@ -5,10 +5,12 @@
 //! object has exactly the members the contract lists.
 
 use agent_evolution_core::EventType;
-use agent_evolution_llm::Usage;
+use agent_evolution_llm::{CachePolicy, Request, Usage};
 use serde_json::{json, Map, Value};
 
 use crate::stream::StreamRecord;
+
+pub const CODE_CONTEXT_OVERFLOW: &str = "context_overflow";
 
 pub const STOP_END_TURN: &str = "end_turn";
 pub const STOP_TOOL_USE: &str = "tool_use";
@@ -201,6 +203,21 @@ pub fn request_header(
     )
 }
 
+/// The facts a `request/context` row describes, bundled so the one call site
+/// cannot swap two same-shaped numbers by accident.
+pub(crate) struct RequestFacts<'a> {
+    pub request: &'a Request,
+    pub provider: &'a str,
+    pub context_window: usize,
+    pub estimated_tokens: usize,
+    pub compact_at_tokens: usize,
+    pub system_bytes: usize,
+    pub system_fingerprint: &'a str,
+    pub tools_fingerprint: &'a str,
+    pub pruned: crate::agent::Pruned,
+    pub policy: &'a CachePolicy,
+}
+
 /// One row per request, saying what the request actually carried.
 ///
 /// `request/header` answers "why is this request being made". This answers "what
@@ -213,95 +230,76 @@ pub fn request_header(
 /// their say — because that is the prefix a provider caches. `session/system`
 /// records what was configured; the two rows answer different questions.
 ///
-/// `provider` and `provider_name` are the caller's, not ours: the loop does not
-/// know what endpoint a `Provider` talks to, and inventing a name here would be
-/// a guess written into a log.
-// Nine arguments is over clippy's line, and the alternative is worse: a struct
-// built at the one call site that reads its fields by position anyway. Every
-// argument here is a distinct fact about the request, and folding any two into a
-// tuple would hide which is which.
-#[allow(clippy::too_many_arguments)]
-pub fn request_context(
-    provider: &str,
-    model: &str,
-    messages: usize,
-    tools: usize,
-    temperature: Option<f64>,
-    top_p: Option<f64>,
-    reasoning_effort: Option<&str>,
-    max_tokens: Option<i64>,
-    context_window: usize,
-    estimated_tokens: usize,
-    compact_at_tokens: usize,
-    stop: &[String],
-    system_bytes: usize,
-    system_fingerprint: &str,
-    tools_fingerprint: &str,
-    pruned: crate::agent::Pruned,
-    policy: &agent_evolution_llm::CachePolicy,
-) -> (EventType, Value) {
+/// `provider` is the caller's, not ours: the loop does not know what endpoint a
+/// `Provider` talks to, and inventing a name here would be a guess written into
+/// a log.
+pub(crate) fn request_context(facts: RequestFacts<'_>) -> (EventType, Value) {
+    let request = facts.request;
     let mut m = Map::new();
-    if !provider.is_empty() {
-        m.insert("provider".into(), json!(provider));
+    if !facts.provider.is_empty() {
+        m.insert("provider".into(), json!(facts.provider));
     }
-    m.insert("model".into(), json!(model));
-    m.insert("messages".into(), json!(messages));
-    m.insert("tools".into(), json!(tools));
-    if let Some(temperature) = temperature {
+    m.insert("model".into(), json!(request.model));
+    m.insert("messages".into(), json!(request.messages.len()));
+    m.insert("tools".into(), json!(request.tools.len()));
+    if let Some(temperature) = request.temperature {
         m.insert("temperature".into(), json!(temperature));
     }
-    if let Some(top_p) = top_p {
+    if let Some(top_p) = request.top_p {
         m.insert("topP".into(), json!(top_p));
     }
-    if let Some(reasoning_effort) = reasoning_effort {
+    if let Some(reasoning_effort) = request.reasoning_effort.as_deref() {
         if !reasoning_effort.trim().is_empty() {
             m.insert("reasoningEffort".into(), json!(reasoning_effort.trim()));
         }
     }
-    if let Some(max_tokens) = max_tokens {
+    if let Some(max_tokens) = request.max_tokens {
         m.insert("maxTokens".into(), json!(max_tokens));
     }
     // Zero is "the operator did not state a window", not a window of zero. The
     // loop never guesses one from the model name, and a reader must be able to
     // tell the difference between "small window" and "unrecorded".
-    if context_window > 0 {
-        m.insert("contextWindow".into(), json!(context_window));
+    if facts.context_window > 0 {
+        m.insert("contextWindow".into(), json!(facts.context_window));
     }
     // Token-based compaction has two numbers a reader cannot derive from the
     // message count: how large the request is under the loop's own estimator,
     // and where the loop will compact. Both are absent when no token budget was
     // stated, so logs written before this member existed keep their shape.
-    if compact_at_tokens > 0 {
-        m.insert("estimatedTokens".into(), json!(estimated_tokens));
-        m.insert("compactAtTokens".into(), json!(compact_at_tokens));
+    if facts.compact_at_tokens > 0 {
+        m.insert("estimatedTokens".into(), json!(facts.estimated_tokens));
+        m.insert("compactAtTokens".into(), json!(facts.compact_at_tokens));
     }
-    if !stop.is_empty() {
-        m.insert("stop".into(), json!(stop));
+    if !request.stop.is_empty() {
+        m.insert("stop".into(), json!(request.stop));
     }
-    m.insert("systemBytes".into(), json!(system_bytes));
-    m.insert("systemFingerprint".into(), json!(system_fingerprint));
+    m.insert("systemBytes".into(), json!(facts.system_bytes));
+    m.insert("systemFingerprint".into(), json!(facts.system_fingerprint));
     // Only when the request actually carried a table. A tool-less request has
     // no table to describe, and a constant digest on every such row would be
     // weight for nothing.
-    if !tools_fingerprint.is_empty() {
-        m.insert("toolsFingerprint".into(), json!(tools_fingerprint));
+    if !facts.tools_fingerprint.is_empty() {
+        m.insert("toolsFingerprint".into(), json!(facts.tools_fingerprint));
     }
     // The policy this request was actually built under. `agent-evolution trace` prefers
     // these three members over its own built-in table, because a log has to be
     // readable on a machine that never saw the operator's `[cache]` section:
     // re-deriving the policy there would make the same bytes mean two things.
-    m.insert("cacheMode".into(), json!(policy.mode.label()));
-    m.insert("cacheScope".into(), json!(policy.scope.label()));
-    m.insert("cacheRewrite".into(), json!(policy.allows_history_rewrite));
+    m.insert("cacheMode".into(), json!(facts.policy.mode.label()));
+    m.insert("cacheScope".into(), json!(facts.policy.scope.label()));
+    m.insert(
+        "cacheRewrite".into(),
+        json!(facts.policy.allows_history_rewrite),
+    );
     // The trim is a property of this request, not of the session, so it is
     // reported here and nowhere else. Absent means "the history went out as the
     // log folded it" — which is also what a reader sees in a log written before
     // the knob existed.
-    if pruned.results > 0 {
-        m.insert("pruned".into(), json!(pruned.results));
-        m.insert("prunedBytes".into(), json!(pruned.bytes_saved));
+    if facts.pruned.results > 0 {
+        m.insert("pruned".into(), json!(facts.pruned.results));
+        m.insert("prunedBytes".into(), json!(facts.pruned.bytes_saved));
     }
-    if pruned.blocked {
+    if facts.pruned.blocked {
         m.insert("pruneBlocked".into(), json!(true));
     }
     (EventType::REQUEST_CONTEXT, Value::Object(m))

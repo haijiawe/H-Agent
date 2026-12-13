@@ -31,9 +31,9 @@ use crate::inbox::{Inbox, Msg, Target};
 use crate::payload::{
     assistant_attempt, clip_system, error_event, llm_call, normalize_stop, request_context,
     request_header, step_end, step_start, stop_with_calls, turn_end, turn_reason,
-    turn_start_attempt, usage_payload, user_message, AttemptAccounting, CODE_CANCELLED,
-    CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META, MAX_SYSTEM_BYTES, STOP_CANCELLED,
-    STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE,
+    turn_start_attempt, usage_payload, user_message, AttemptAccounting, RequestFacts,
+    CODE_CANCELLED, CODE_CONTEXT_OVERFLOW, CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META,
+    MAX_SYSTEM_BYTES, STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE,
 };
 use crate::repeat::Decision;
 use crate::stream::{StreamRecord, StreamRecorder};
@@ -1683,7 +1683,7 @@ impl Agent {
                  the stated context window is {window}. Compact the session or raise \
                  context.contextWindowTokens. The request was not sent."
             ),
-            "context_overflow",
+            CODE_CONTEXT_OVERFLOW,
         ))
     }
 
@@ -1840,7 +1840,7 @@ impl Agent {
         let estimated_tokens =
             crate::budget::request_tokens(&req.messages, &req.tools, self.opt.context.image_tokens);
         if let Some(e) = self.context_window_error(&req, estimated_tokens) {
-            self.record_error(e.message(), "context_overflow", false);
+            self.record_error(e.message(), CODE_CONTEXT_OVERFLOW, false);
             let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
             return StepOut {
                 text: String::new(),
@@ -1892,25 +1892,18 @@ impl Agent {
         let _ = self.emit(
             turn,
             step_no,
-            request_context(
-                &self.opt.provider_name,
-                &self.opt.model,
-                req.messages.len(),
-                req.tools.len(),
-                req.temperature,
-                req.top_p,
-                req.reasoning_effort.as_deref(),
-                req.max_tokens,
-                self.opt.context.window_tokens,
+            request_context(RequestFacts {
+                request: &req,
+                provider: &self.opt.provider_name,
+                context_window: self.opt.context.window_tokens,
                 estimated_tokens,
-                self.opt.context.compact_at_tokens,
-                &req.stop,
+                compact_at_tokens: self.opt.context.compact_at_tokens,
                 system_bytes,
-                &system_fingerprint,
-                &tools_fingerprint,
+                system_fingerprint: &system_fingerprint,
+                tools_fingerprint: &tools_fingerprint,
                 pruned,
-                &self.opt.cache,
-            ),
+                policy: &self.opt.cache,
+            }),
         );
         let _ = self.emit(
             turn,
