@@ -259,3 +259,27 @@ fn a_width_of_one_is_the_old_serial_loop() {
     assert_eq!(runner.max_active(), 1);
     assert_eq!(tool_result_call_ids(&events), vec!["a", "b", "c"]);
 }
+
+/// A repeat-refused call inside a parallel run must still get its own result.
+///
+/// The refusal is decided before the group runs, but the calls after it are
+/// still in the group. If the loop simply skips the refused slot and advances
+/// past the whole group, that call ends the turn with no `tool/result` at all,
+/// which is an orphan in the log and a hard error for the turn.
+#[test]
+fn a_refused_read_inside_a_parallel_group_still_gets_a_result() {
+    let ids = [
+        "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11",
+    ];
+    let calls: Vec<(&str, &str)> = ids.iter().map(|id| ("read", *id)).collect();
+    let (_runner, events) = run_with("parallel-refused", &calls, &[], None);
+    let ids = tool_result_call_ids(&events);
+    assert_eq!(ids.len(), 12, "every call needs a result row");
+    let last = events
+        .iter()
+        .rev()
+        .find(|event| event.typ == EventType::TOOL_RESULT.0)
+        .expect("last result");
+    let payload = last.payload.as_ref().expect("payload");
+    assert_eq!(payload["code"], "repeat_refused");
+}

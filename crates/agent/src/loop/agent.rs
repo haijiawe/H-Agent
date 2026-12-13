@@ -2582,7 +2582,15 @@ impl Agent {
                 next += 1;
                 continue;
             }
-            let end = tools.batch_end(calls, next);
+            let mut end = tools.batch_end(calls, next);
+            // A repeat refusal is decided per call, not a barrier for the reads
+            // around it. Cut the group before the first refused call so the
+            // normal branch below handles it; otherwise advancing past the
+            // group would leave that call without a `tool/result` and turn the
+            // whole step into an orphan error.
+            if let Some(refused_at) = (next + 1..end).find(|index| refused[*index].is_some()) {
+                end = refused_at;
+            }
             // Vetoes are decided before any call in the group starts, so a hook
             // cannot observe a half-run batch. A vetoed call keeps its slot and
             // gets a result; it simply never reaches the runner.

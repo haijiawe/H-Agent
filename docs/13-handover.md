@@ -162,7 +162,7 @@ node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东�
 - **调度**：`crates/agent/src/loop/tool.rs` 的 `ToolAdmission::batch_end` 把**连续**的 safe 调用切段，`execute_batch` 按 `Options::max_parallel`（新常量 `DEFAULT_MAX_PARALLEL = 10`）`chunks` 分块，每块用 `std::thread::scope` 起线程、再按句柄顺序 `join`；`run_tools` 只负责计划、重复、钩子与落盘，不再自己起线程。不安全的调用是屏障：它两侧的调用不会重叠，所以「写之后读」的顺序一定成立。
 - **顺序是契约不是副产品**：结果按**调用顺序**落日志，而不是完成顺序。有一条测试专门钉这件事（慢 200ms / 中 40ms / 快 1ms 三个读，完成顺序是倒的，日志里的 `callId` 仍是 `slow,fast,fastest`）。
 - **任一条返回错误时**：同组里已经发出的调用不撤回（只有只读工具会被标成 safe，所以代价是「多发了几次读」）；工具 panic 只让那一条变成 `Refused`，不带走整轮。审批仍是串行的——`Approver` 在调用线程上问人，并行组里混进需要审批的调用时它自己排队。
-- **测试**：`crates/agent/tests/parallel_tools.rs` 五条（三条读真的重叠、结果按调用序、不安全调用永不重叠、宽度上限生效、宽度为 1 就是老的串行循环），`crates/tool/src/execution/registry.rs` 两条（声明来自工具本身且未知名是 false；内置工具的声明与副作用一致）。整个 workspace 从 1633 涨到 1640 通过 / 119 套。
+- **测试**：`crates/agent/tests/parallel_tools.rs` 六条（三条读真的重叠、结果按调用序、不安全调用永不重叠、宽度上限生效、宽度为 1 就是老的串行循环、并行组内的重复拒跑仍写一条 `repeat_refused` 结果而不是留下孤儿槽位），`crates/tool/src/execution/registry.rs` 两条（声明来自工具本身且未知名是 false；内置工具的声明与副作用一致）。整个 workspace 从 1633 涨到 1640 通过 / 119 套。
 - **还差的**：参考实现能在批次里记录「跳过」（中止后未执行的调用各留一行）与「提前结束」（某一工具宣告整轮收工），agent-evolution 这两件都没有——中止时未开始的调用直接不跑、不留行。这一条写进了 `docs/agent-gaps.md` 的 I 节，与 `ask_user`、重复调用提醒、每工具超时、spill、自动压缩并列。
 ### agent 能力补齐：重复调用提醒（2026-11-23）
 
