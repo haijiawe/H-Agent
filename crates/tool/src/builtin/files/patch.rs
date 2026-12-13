@@ -676,23 +676,14 @@ fn write_plan(planned: &Planned) -> io::Result<()> {
             )
         }
         PlanOp::Update => {
-            #[cfg(unix)]
-            let permissions = fs::metadata(&planned.path)?.permissions();
-            #[cfg(not(unix))]
-            let _ = fs::metadata(&planned.path)?;
+            // Update means the file must already exist. `write_atomic` owns
+            // mode preservation; it fails closed if the old mode cannot be
+            // read or copied, rather than widening the replacement.
+            fs::metadata(&planned.path)?;
             fs_tool::write_atomic(
                 &planned.path,
                 planned.after.as_deref().unwrap_or_default().as_bytes(),
-            )?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(
-                    &planned.path,
-                    fs::Permissions::from_mode(permissions.mode()),
-                );
-            }
-            Ok(())
+            )
         }
         PlanOp::Delete => fs::remove_file(&planned.path),
     }

@@ -56,11 +56,18 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if let Ok(metadata) = fs::metadata(path) {
-                let _ = fs::set_permissions(
-                    &temporary,
-                    fs::Permissions::from_mode(metadata.permissions().mode()),
-                );
+            match fs::metadata(path) {
+                Ok(metadata) => {
+                    fs::set_permissions(
+                        &temporary,
+                        fs::Permissions::from_mode(metadata.permissions().mode()),
+                    )?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                // The target exists but its mode cannot be read. Continuing
+                // would publish the temp file's umask-derived mode, which may
+                // be wider than the file it replaces.
+                Err(error) => return Err(error),
             }
         }
         match fs::rename(&temporary, path) {
@@ -732,14 +739,6 @@ impl FsEdit {
         };
         if let Err(err) = write_atomic(&absolute, updated.as_bytes()) {
             return path_error("fs_edit", &rel, err);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(
-                &absolute,
-                fs::Permissions::from_mode(metadata.permissions().mode()),
-            );
         }
         let mut result = Result::ok(format!("replaced {replacements} occurrence(s) in {rel}"))
             .with_meta("replacements", json!(replacements))
@@ -1444,6 +1443,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_keeps_the_existing_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch("write-mode");
+        let target = dir.join("secret.txt");
+        fs::write(&target, "old").expect("seed");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("mode");
+
+        write_atomic(&target, b"new").expect("atomic write");
+
+        let mode = fs::metadata(&target)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the replacement kept the old file's mode");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn write_call(dir: &Path, args: serde_json::Value) -> Call {
