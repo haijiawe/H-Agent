@@ -774,21 +774,29 @@ fn build_agent(
     for note in runtime.notes() {
         let _ = writeln!(stderr, "agent-evolution chat: {note}");
     }
+    // A workbench that asks for no tools is a conversation pack. The executor
+    // would still advertise its `batch` wrapper, so the adapter must not be
+    // installed at all; otherwise a pure chat turn pays for a one-tool schema.
+    let tool_less = inputs.opts.no_tools || pack.tools.is_empty();
     // The catalog is rendered from the registry this process just built, so
     // the prompt cannot list a tool that the platform dropped. The earlier
     // `system` is still what subagents inherit; the main turn gets the catalog.
-    let system = crate::memory_prompt::system_with_memory_query_and_tools(
+    // A tool-less turn gets no catalog: listing names the model cannot load is
+    // both a lie and the largest avoidable part of its prefix.
+    let catalog = if tool_less {
+        Vec::new()
+    } else {
+        runtime.catalog()
+    };
+    let system = crate::memory_prompt::system_with_memory_query_and_tools_opt(
         Some(pack),
         &inputs.opts.system,
         &setup.data_dir,
         inputs.workspace,
         inputs.prompt,
-        &runtime.catalog(),
+        &catalog,
+        !tool_less,
     );
-    // A workbench that asks for no tools is a conversation pack. The executor
-    // would still advertise its `batch` wrapper, so the adapter must not be
-    // installed at all; otherwise a pure chat turn pays for a one-tool schema.
-    let tool_less = inputs.opts.no_tools || pack.tools.is_empty();
     let auto_verify = (inputs.cfg.verify.after_edit
         && runtime
             .executor()
@@ -840,8 +848,16 @@ fn build_agent(
         last_step: 0,
     }));
     let options = build_agent_options(inputs, setup, tools, system, &delta, &watch);
-    let host = agent_evolution_runtime::Host::from_runtime(runtime, options)
-        .map_err(|e| runtime_error_str(stderr, &format!("agent: {}", e.message())))?;
+    // `Host::from_runtime` treats `None` as "install the runtime executor";
+    // a tool-less turn means the opposite. Using the default here would put the
+    // 31-tool schema back on the wire after the prompt had already stopped
+    // advertising it.
+    let host = if tool_less {
+        agent_evolution_runtime::Host::from_runtime_without_default_runner(runtime, options)
+    } else {
+        agent_evolution_runtime::Host::from_runtime(runtime, options)
+    }
+    .map_err(|e| runtime_error_str(stderr, &format!("agent: {}", e.message())))?;
     Ok(PreparedTurn {
         host,
         tool_names,

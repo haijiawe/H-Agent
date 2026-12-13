@@ -238,6 +238,7 @@ pub(super) fn run_live_card(
             passed: false,
             checks: 0,
             steps: 0,
+            model_calls: 0,
             tool_calls: 0,
             tool_errors: 0,
             input_tokens: 0,
@@ -245,6 +246,9 @@ pub(super) fn run_live_card(
             cache_read_tokens: 0,
             cache_write_tokens: 0,
             human_interventions: 0,
+            model_ms: 0,
+            tool_ms: 0,
+            other_ms: 0,
             elapsed_ms: 0,
             final_text: String::new(),
             error: Some(message.clone()),
@@ -253,6 +257,7 @@ pub(super) fn run_live_card(
         },
     };
     report.elapsed_ms = started.elapsed().as_millis() as u64;
+    report.other_ms = (report.elapsed_ms as i64 - report.model_ms - report.tool_ms).max(0);
     if keep {
         report.kept_dir = Some(base.to_string_lossy().into_owned());
     } else {
@@ -363,6 +368,7 @@ pub(super) fn run_live_card_inner(
         passed: failures.is_empty(),
         checks,
         steps,
+        model_calls: stats.requests,
         tool_calls: stats.tool_calls,
         tool_errors: stats.tool_errors,
         input_tokens: stats.input_tokens,
@@ -370,6 +376,9 @@ pub(super) fn run_live_card_inner(
         cache_read_tokens: stats.cache_read_tokens,
         cache_write_tokens: stats.cache_write_tokens,
         human_interventions: stats.approvals,
+        model_ms: stats.model_ms,
+        tool_ms: stats.tool_ms,
+        other_ms: 0,
         elapsed_ms: 0,
         final_text,
         error,
@@ -572,17 +581,21 @@ pub(super) fn render_live_human(stdout: &mut dyn Write, doc: &LiveRunReport<'_>)
         };
         let _ = writeln!(
             stdout,
-            "{} live {}{} {:<11} checks={} steps={} tools={} errors={} tokens={}/{} wall={}ms  {}",
+            "{} live {}{} {:<11} checks={} steps={} calls={} tools={} errors={} tokens={}/{} model={}ms tools={}ms other={}ms wall={}ms  {}",
             if report.passed { "PASS" } else { "FAIL" },
             attempt,
             report.id,
             report.title,
             report.checks,
             report.steps,
+            report.model_calls,
             report.tool_calls,
             report.tool_errors,
             report.input_tokens,
             report.output_tokens,
+            report.model_ms,
+            report.tool_ms,
+            report.other_ms,
             report.elapsed_ms,
             if report.passed { "" } else { "see failures" }
         );
@@ -610,11 +623,12 @@ pub(super) fn render_live_human(stdout: &mut dyn Write, doc: &LiveRunReport<'_>)
     if let Some(metrics) = doc.metrics.as_ref() {
         let _ = writeln!(
             stdout,
-            "kernel: success={}/{} ({:.1}%) steps={} tools={} errors={} tokens={}/{} cache={}/{} interventions={} p50={}ms p95={}ms",
+            "kernel: success={}/{} ({:.1}%) steps={} calls={} tools={} errors={} tokens={}/{} cache={}/{} interventions={} model={}ms tools={}ms other={}ms p50={}ms p95={}ms",
             metrics.passed,
             metrics.total,
             metrics.success_rate * 100.0,
             metrics.steps,
+            metrics.model_calls,
             metrics.tool_calls,
             metrics.tool_errors,
             metrics.input_tokens,
@@ -622,6 +636,9 @@ pub(super) fn render_live_human(stdout: &mut dyn Write, doc: &LiveRunReport<'_>)
             metrics.cache_read_tokens,
             metrics.cache_write_tokens,
             metrics.human_interventions,
+            metrics.model_ms,
+            metrics.tool_ms,
+            metrics.other_ms,
             metrics.latency_p50_ms,
             metrics.latency_p95_ms
         );

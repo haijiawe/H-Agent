@@ -57,15 +57,33 @@ pub fn system_with_memory_query_and_tools(
     query: &str,
     tools: &[agent_evolution_llm::ToolSpec],
 ) -> String {
+    system_with_memory_query_and_tools_opt(pack, base, data_dir, workspace, query, tools, true)
+}
+
+/// The same prompt, with an explicit answer to "does this turn have tools?".
+///
+/// `--no-tools` is not the same as an empty catalog: the workbench still owns
+/// its prompt, but the turn has no memory/fs/shell tools to call. Passing that
+/// distinction separately keeps the caller from advertising a tool the
+/// registry did not install.
+pub fn system_with_memory_query_and_tools_opt(
+    pack: Option<&agent_evolution_workbench::Workbench>,
+    base: &str,
+    data_dir: &Path,
+    workspace: &str,
+    query: &str,
+    tools: &[agent_evolution_llm::ToolSpec],
+    tooling: bool,
+) -> String {
     let mut out = agent_evolution_runtime::wiring::system_for_with_tools(pack, base, tools);
     out.push_str("\n\n");
     out.push_str(TRUST_RULE);
     // A pack that grants no tools is a conversation pack. Repository
     // instructions describe how to change this tree; injecting them into a
     // pure Q&A turn only adds tokens and biases the model toward acting.
-    let conversation_only = pack.map(|pack| pack.tools.is_empty()).unwrap_or(false);
+    let conversation_only = !tooling || pack.map(|pack| pack.tools.is_empty()).unwrap_or(false);
     if !conversation_only {
-        if let Some(project) = crate::instructions::block_all(workspace) {
+        if let Some(project) = crate::instructions::block(workspace) {
             out.push_str(&project);
         }
     }
@@ -234,6 +252,56 @@ mod tests {
             "",
         );
         assert!(prompt.contains("project instructions"), "{prompt}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_tool_less_turn_drops_the_catalog_and_repository_instructions() {
+        let dir = scratch("tool-less");
+        let workspace = dir.join("workspace");
+        fs::create_dir_all(&workspace).expect("workspace");
+        fs::write(workspace.join("AGENTS.md"), "PROJECT-RULE: change files").expect("agents");
+        let set = agent_evolution_workbench::builtin().expect("builtin");
+        let general = set.get("general").expect("general pack");
+        let prompt = system_with_memory_query_and_tools_opt(
+            Some(general),
+            "base",
+            &dir,
+            &workspace.to_string_lossy(),
+            "",
+            &[],
+            false,
+        );
+        assert!(!prompt.contains("project instructions"), "{prompt}");
+        assert!(
+            !prompt.contains("the `memory` tool is available"),
+            "{prompt}"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_system_prompt_carries_the_root_rule_but_not_nested_package_rules() {
+        let dir = scratch("root-only");
+        let workspace = dir.join("workspace");
+        fs::create_dir_all(workspace.join("crates").join("api")).expect("workspace");
+        fs::write(workspace.join("AGENTS.md"), "ROOT-RULE").expect("root");
+        fs::write(
+            workspace.join("crates").join("api").join("AGENTS.md"),
+            "PACKAGE-RULE",
+        )
+        .expect("nested");
+        let set = agent_evolution_workbench::builtin().expect("builtin");
+        let general = set.get("general").expect("general pack");
+        let prompt = system_with_memory_query(
+            Some(general),
+            "base",
+            &dir,
+            &workspace.to_string_lossy(),
+            "",
+        );
+        assert!(prompt.contains("ROOT-RULE"), "{prompt}");
+        assert!(!prompt.contains("PACKAGE-RULE"), "{prompt}");
         let _ = fs::remove_dir_all(dir);
     }
 }

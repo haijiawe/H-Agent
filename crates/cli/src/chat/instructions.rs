@@ -1,8 +1,10 @@
 //! Project instructions that live beside the code.
 //!
-//! A coding agent that makes the model discover `AGENTS.md` on its own is
-//! guessing: the file is a standing instruction, not a tool result. This module
-//! reads it once per turn and gives the system-prompt builder a bounded block.
+//! The workspace-root rule is a standing instruction: a coding agent that makes
+//! the model discover it on its own is guessing. This module reads it once per
+//! turn and gives the system-prompt builder a bounded block. Package-level rules
+//! below the root are read when the model works in that directory, so every
+//! turn does not pay for every package.
 //!
 //! The content is untrusted workspace text. It is capped, it never follows a
 //! symlink, and a file that is not UTF-8 is skipped rather than mangled. The
@@ -98,6 +100,11 @@ fn read_one(root: &Path, file: &'static str, relative: &str) -> Option<ProjectIn
 }
 
 /// The system-prompt block, including a greppable marker.
+///
+/// The system prompt carries the root rule only. Nested `AGENTS.md` files are
+/// package instructions: the model reads the one for a directory when it edits
+/// there, through `fs_read`. Injecting every nested rule into every request
+/// spends the same tokens on a question that will never touch that package.
 pub fn block(workspace: &str) -> Option<String> {
     let loaded = load(workspace)?;
     let mut out = format!(

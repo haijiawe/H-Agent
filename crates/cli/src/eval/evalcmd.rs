@@ -1896,6 +1896,7 @@ pub(crate) struct LogStats {
     pub(crate) cache_write_tokens: i64,
     pub(crate) approvals: usize,
     pub(crate) model_ms: i64,
+    pub(crate) tool_ms: i64,
 }
 
 fn usage(input: i64, output: i64) -> Usage {
@@ -2141,15 +2142,23 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
             if event.typ == EventType::APPROVAL_REQUEST.0 {
                 stats.approvals += 1;
             }
-            if event.typ == EventType::TOOL_RESULT.0
-                && event
+            if event.typ == EventType::TOOL_RESULT.0 {
+                if event
                     .payload
                     .as_ref()
                     .and_then(|payload| payload.get("ok"))
                     .and_then(Value::as_bool)
                     == Some(false)
-            {
-                stats.tool_errors += 1;
+                {
+                    stats.tool_errors += 1;
+                }
+                stats.tool_ms += event
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("meta"))
+                    .and_then(|meta| meta.get("durationMs"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
             }
             if event.typ == EventType::ASSISTANT_MESSAGE.0 {
                 stats.requests += 1;

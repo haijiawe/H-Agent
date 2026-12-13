@@ -1108,9 +1108,11 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
 卡。它沿用 `--general` 的离线 fixture 与 live 规则，也沿用同一组 `--task`、`--repeat`、
 `--baseline`、`--history`、`--brief`、`--gate`、`--trend`、收窄后的工具面和工具调用预算。
 一次 live kernel 报告的 `mode` 是 `kernel-live`，并带一个可选的 `metrics` 对象，成员为
-`passed`、`total`、`successRate`、`steps`、`toolCalls`、`toolErrors`、`inputTokens`、
+`passed`、`total`、`successRate`、`steps`、`modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、
 `outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、
-`latencyP50Ms`、`latencyP95Ms`。`humanInterventions` 数的是 `approval/request` 行。这些
+`modelMs`、`toolMs`、`otherMs`、`latencyP50Ms`、`latencyP95Ms`。`humanInterventions` 数的是
+`approval/request` 行。`modelMs` 是模型调用耗时之和，`toolMs` 是工具结果
+`meta.durationMs` 之和，`otherMs` 是 wall 减去这两项。这些
 计数按尝试计，所以 `metrics` 里的 `passed`/`total` 是尝试数，不是唯一卡数。`--kernel` 与
 `--general` 不能同用。
 
@@ -1297,15 +1299,16 @@ gate: FAIL
 `--general --live --json` 是一个对象，含 `mode`（`general-live`）、`agentRan`（`true`）、
 `model`、`recordedAt`、`repeat`、`passed`、`total`、`tasks`，以及可选的 `baseline` 与
 `gate`。每个任务报告含 `id`、`title`、`attempt`、`passed`、`checks`、`steps`、
-`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、`cacheReadTokens`、
-`cacheWriteTokens`、`humanInterventions`、`elapsedMs`、`finalText`、`error`、`failures`，
-带 `--keep` 时还可选 `keptDir`。`attempt` 是从 1 开始的重复序号；不带 `--repeat` 时是
+`modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、`cacheReadTokens`、
+`cacheWriteTokens`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、`elapsedMs`、
+`finalText`、`error`、`failures`，带 `--keep` 时还可选 `keptDir`。`attempt` 是从 1 开始的重复序号；不带 `--repeat` 时是
 `1`。`recordedAt` 是报告的 UTC 时间。`finalText` 是最后一轮的最终答复；`error` 是准备/
 运行错误字符串或 `null`；`failures` 是数组，成功时为空。`--kernel --live --json` 使用同
 一个对象，`mode` 是 `kernel-live`，并多一个 `metrics` 对象，含 `passed`、`total`、
-`successRate`、`steps`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、
-`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、`latencyP50Ms`、
-`latencyP95Ms`。带 `--baseline` 时，`baseline` 含 `path`、`recorded`（这次运行写了文件
+`successRate`、`steps`、`modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、
+`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、
+`latencyP50Ms`、`latencyP95Ms`。`modelMs` 是记录的模型调用耗时之和，`toolMs` 是工具结果
+`meta.durationMs` 之和，`otherMs` 是 wall 减去这两项。带 `--baseline` 时，`baseline` 含 `path`、`recorded`（这次运行写了文件
 时为 true）、`model`、`repeat` 与 `tasks`；每个 baseline 任务含 `id`、`passed`、`total`、
 `currentPassed`、`currentTotal`，其中 `passed`/`total` 是保存的那次，
 `currentPassed`/`currentTotal` 是本次。带 `--gate` 时，`gate` 含 `failed` 与

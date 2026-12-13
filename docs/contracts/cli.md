@@ -1307,11 +1307,14 @@ as `--general`, the same `--task`, `--repeat`, `--baseline`, `--history`,
 `--brief`, `--gate` and `--trend` flags, and the same narrowed tool surface and
 tool-call budget. A live kernel report has `mode` `kernel-live` and carries an
 optional `metrics` object with `passed`, `total`, `successRate`, `steps`,
-`toolCalls`, `toolErrors`, `inputTokens`, `outputTokens`, `cacheReadTokens`,
-`cacheWriteTokens`, `humanInterventions`, `latencyP50Ms` and `latencyP95Ms`.
-`humanInterventions` counts `approval/request` rows. The counts are per attempt,
-so `passed`/`total` in `metrics` count attempts, not unique cards. `--kernel` and
-`--general` cannot be combined.
+`modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`, `outputTokens`,
+`cacheReadTokens`, `cacheWriteTokens`, `humanInterventions`, `modelMs`,
+`toolMs`, `otherMs`, `latencyP50Ms` and `latencyP95Ms`. `humanInterventions`
+counts `approval/request` rows. `modelMs` is the sum of logged model-call
+durations, `toolMs` is the sum of tool-result `meta.durationMs`, and `otherMs`
+is wall time minus both. The counts are per attempt, so `passed`/`total` in
+`metrics` count attempts, not unique cards. `--kernel` and `--general` cannot
+be combined.
 
 A card can include a `command` check to prove a CLI capability rather than a
 file shape:
@@ -1527,17 +1530,18 @@ shapes with modes `kernel-offline` and `kernel`.
 `--general --live --json` is one object with `mode` (`general-live`), `agentRan`
 (`true`), `model`, `recordedAt`, `repeat`, `passed`, `total`, `tasks`, and
 optional `baseline` and `gate`. Each task report has `id`, `title`, `attempt`,
-`passed`, `checks`, `steps`, `toolCalls`, `toolErrors`, `inputTokens`,
+`passed`, `checks`, `steps`, `modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`,
 `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `humanInterventions`,
-`elapsedMs`, `finalText`, `error`, `failures`, and optionally `keptDir`.
+`modelMs`, `toolMs`, `otherMs`, `elapsedMs`, `finalText`, `error`, `failures`, and
+optionally `keptDir`.
 `attempt` is the 1-based repetition index; without `--repeat` it is `1`.
 `recordedAt` is the UTC timestamp of the report. `finalText` is the last turn's
 final answer. `error` is a setup/runtime error string or `null`; `failures` is
 an array and is empty on success. `--kernel --live --json` uses the same object
 with `mode` (`kernel-live`) and an `metrics` object carrying `passed`, `total`,
-`successRate`, `steps`, `toolCalls`, `toolErrors`, `inputTokens`,
+`successRate`, `steps`, `modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`,
 `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `humanInterventions`,
-`latencyP50Ms`, and `latencyP95Ms`. With `--baseline`, `baseline` has `path`,
+`modelMs`, `toolMs`, `otherMs`, `latencyP50Ms`, and `latencyP95Ms`. With `--baseline`, `baseline` has `path`,
 `recorded` (true when this run wrote the file), `model`, `repeat`, and `tasks`;
 each baseline task has `id`, `passed`, `total`, `currentPassed`, and
 `currentTotal`, where `passed`/`total` are the saved run and

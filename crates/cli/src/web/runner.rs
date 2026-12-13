@@ -899,13 +899,18 @@ impl WebRunner {
         // The web surface sent no system prompt at all before workbenches existed;
         // the pack's body is the first one it sends. `system_for` keeps any base
         // prompt below a separator so neither half can be read as the other.
-        opts.system = crate::memory_prompt::system_with_memory_query_and_tools(
+        // A conversation pack has no runner; listing native tools it cannot
+        // load would spend prefix on names that can only return an error.
+        let tooling = opts.tools.is_some();
+        let catalog: &[agent_evolution_llm::ToolSpec] = if tooling { &tool_catalog } else { &[] };
+        opts.system = crate::memory_prompt::system_with_memory_query_and_tools_opt(
             Some(&pack),
             &self.env.system,
             &self.env.data_dir,
             &self.workspace,
             "",
-            &tool_catalog,
+            catalog,
+            tooling,
         );
         opts.workbench = slug.clone();
 

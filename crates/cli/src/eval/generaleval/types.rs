@@ -316,6 +316,7 @@ pub(super) struct LiveTaskReport {
     pub(super) passed: bool,
     pub(super) checks: usize,
     pub(super) steps: usize,
+    pub(super) model_calls: usize,
     pub(super) tool_calls: usize,
     pub(super) tool_errors: usize,
     pub(super) input_tokens: i64,
@@ -324,6 +325,10 @@ pub(super) struct LiveTaskReport {
     pub(super) cache_write_tokens: i64,
     /// `approval/request` rows. A human was asked to decide during this attempt.
     pub(super) human_interventions: usize,
+    pub(super) model_ms: i64,
+    pub(super) tool_ms: i64,
+    /// Elapsed time not attributable to a model call or a tool call.
+    pub(super) other_ms: i64,
     pub(super) elapsed_ms: u64,
     pub(super) final_text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -349,6 +354,7 @@ pub(super) struct KernelMetrics {
     pub(super) total: usize,
     pub(super) success_rate: f64,
     pub(super) steps: usize,
+    pub(super) model_calls: usize,
     pub(super) tool_calls: usize,
     pub(super) tool_errors: usize,
     pub(super) input_tokens: i64,
@@ -356,6 +362,9 @@ pub(super) struct KernelMetrics {
     pub(super) cache_read_tokens: i64,
     pub(super) cache_write_tokens: i64,
     pub(super) human_interventions: usize,
+    pub(super) model_ms: i64,
+    pub(super) tool_ms: i64,
+    pub(super) other_ms: i64,
     pub(super) latency_p50_ms: u64,
     pub(super) latency_p95_ms: u64,
 }

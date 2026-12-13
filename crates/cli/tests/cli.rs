@@ -2676,6 +2676,26 @@ fn no_tools_reports_zero_tools_and_an_empty_json_list() {
     let report: serde_json::Value =
         serde_json::from_str(stdout.trim()).expect("one JSON report on stdout");
     assert_eq!(report["tools"], serde_json::json!([]));
+    // The JSON report is what the CLI printed; this row is what the provider
+    // actually received. Before the host fix, `tools=0` in the report coexisted
+    // with 31 tool schemas on the wire because `Host::from_runtime` refilled
+    // the empty runner.
+    let log = dir.path.join("sessions").join("nt.jsonl");
+    let text = fs::read_to_string(&log).expect("read no-tools session log");
+    let context: Vec<serde_json::Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["type"] == "request/context")
+        .collect();
+    assert_eq!(context.len(), 1, "one request row: {text}");
+    assert_eq!(context[0]["payload"]["tools"], serde_json::json!(0));
+    assert!(
+        context[0]["payload"]["systemBytes"]
+            .as_u64()
+            .unwrap_or(u64::MAX)
+            < 10_000,
+        "tool-less prompt should not carry the repository rules: {text}"
+    );
     assert_eq!(fake.count(), 1);
 }
 
@@ -3053,6 +3073,7 @@ fn web_subagent_prompt_starts_a_real_child_turn() {
         let text = fs::read_to_string(&child_log).unwrap_or_default();
         if text.contains("\"text\":\"second turn\"")
             && text.matches("\"type\":\"turn/start\"").count() >= 2
+            && text.contains("\"text\":\"ok\"")
         {
             break;
         }

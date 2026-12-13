@@ -16,6 +16,7 @@ pub(super) fn kernel_metrics(reports: &[LiveTaskReport]) -> KernelMetrics {
             passed as f64 / total as f64
         },
         steps: reports.iter().map(|report| report.steps).sum(),
+        model_calls: reports.iter().map(|report| report.model_calls).sum(),
         tool_calls: reports.iter().map(|report| report.tool_calls).sum(),
         tool_errors: reports.iter().map(|report| report.tool_errors).sum(),
         input_tokens: reports.iter().map(|report| report.input_tokens).sum(),
@@ -26,6 +27,9 @@ pub(super) fn kernel_metrics(reports: &[LiveTaskReport]) -> KernelMetrics {
             .iter()
             .map(|report| report.human_interventions)
             .sum(),
+        model_ms: reports.iter().map(|report| report.model_ms).sum(),
+        tool_ms: reports.iter().map(|report| report.tool_ms).sum(),
+        other_ms: reports.iter().map(|report| report.other_ms).sum(),
         latency_p50_ms: percentile(&latencies, 50),
         latency_p95_ms: percentile(&latencies, 95),
     }
@@ -208,6 +212,7 @@ pub(super) fn write_task_brief(
     body.push_str(&format!("- Task: `{}`\n", task.id));
     body.push_str(&format!("- Checks: {}\n", task.checks));
     body.push_str(&format!("- Steps: {}\n", task.steps));
+    body.push_str(&format!("- Model calls: {}\n", task.model_calls));
     body.push_str(&format!("- Tool calls: {}\n", task.tool_calls));
     body.push_str(&format!("- Tool errors: {}\n", task.tool_errors));
     body.push_str(&format!(
@@ -215,6 +220,10 @@ pub(super) fn write_task_brief(
         task.input_tokens, task.output_tokens
     ));
     body.push_str(&format!("- Elapsed: {} ms\n", task.elapsed_ms));
+    body.push_str(&format!(
+        "- Time: model {} ms, tools {} ms, other {} ms\n",
+        task.model_ms, task.tool_ms, task.other_ms
+    ));
     body.push_str(&format!(
         "- Kept workspace: {}\n\n",
         task.kept_dir
