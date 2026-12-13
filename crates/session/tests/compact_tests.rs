@@ -624,6 +624,28 @@ fn compact_log_is_idempotent_and_respects_the_floor() {
 }
 
 #[test]
+fn compact_log_carries_the_summarizer_metadata() {
+    let dir = TempDir::new("compact-meta");
+    let store = seeded(&dir, 5);
+    let summarizer = MetadataSummarizer;
+    assert!(compact_log(&store, &summarizer, 0, 1).expect("compact log"));
+
+    let events = read_all(&store);
+    let summary = events
+        .iter()
+        .find(|e| e.typ == EventType::COMPACTION_SUMMARY.as_str())
+        .expect("a summary");
+    let meta = summary
+        .payload
+        .as_ref()
+        .and_then(|p| p.get("meta"))
+        .expect("metadata");
+    assert_eq!(meta["model"], json!("test-model"));
+    assert_eq!(meta["usage"]["inputTokens"], json!(12));
+    assert_eq!(meta["usage"]["outputTokens"], json!(4));
+}
+
+#[test]
 fn last_compacted_span_reports_the_newest_range() {
     let dir = TempDir::new("compact-span");
     let store = seeded(&dir, 9);
@@ -709,6 +731,23 @@ impl Summarizer for RecordingSummarizer {
         let to = events.last().map(|e| e.seq).unwrap_or(0);
         self.seen.lock().expect("lock").push((from, to));
         Ok("recorded".to_string())
+    }
+}
+
+/// A summarizer with accounting facts, so the test proves the writer copies
+/// metadata onto the summary row instead of dropping it on the floor.
+struct MetadataSummarizer;
+
+impl Summarizer for MetadataSummarizer {
+    fn summarize(&self, _events: &[Event]) -> agent_evolution_core::Result<String> {
+        Ok("meta summary".to_string())
+    }
+
+    fn metadata(&self) -> Option<Value> {
+        Some(json!({
+            "model": "test-model",
+            "usage": {"inputTokens": 12, "outputTokens": 4},
+        }))
     }
 }
 

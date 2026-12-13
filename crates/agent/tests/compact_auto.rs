@@ -148,6 +148,11 @@ fn a_long_history_is_compacted_before_the_request_goes_out() {
         payload.pointer("/replaces/from").and_then(|v| v.as_u64()),
         Some(1)
     );
+    assert_eq!(
+        payload.pointer("/meta/model").and_then(|v| v.as_str()),
+        Some(MODEL),
+        "the auto-compaction row names the model that wrote the summary"
+    );
 
     // Two requests: the summary, then the turn itself.
     let requests = provider.requests();

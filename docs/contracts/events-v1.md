@@ -184,7 +184,7 @@ The v1 type catalogue is **open**. These forty-three types have producers in `ag
 | `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2) |
 | `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs`, optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`) |
 | `approval/decision` | the user answered | `approvalId`, `callId`, `decision` (`allow` \| `deny`), `decidedBy`, optional `note` |
-| `compaction/summary` | history is compacted | `summary`, `replaces` (`{from,to}` seq range) |
+| `compaction/summary` | history is compacted | `summary`, `replaces` (`{from,to}` seq range), optional `meta` (`{model?, usage?}`) |
 | `error` | the harness failed a step | `message`, optional `code`, `retryable`, `category` (`retryable` \| `configuration` \| `terminal`), `nextAction` |
 | `goal/created` | a goal begins: keep working until it is done or blocked | `goalId`, `text`, `maxRounds`, optional `revision` (u64) |
 | `goal/continued` | a continuation round is opened by the harness, not by a person | `goalId`, `round`, optional `revision` (u64) |
@@ -195,10 +195,10 @@ The v1 type catalogue is **open**. These forty-three types have producers in `ag
 | `subagent/descriptor` | a child session records how it was created, once, inside its first turn (§4.0.5) | `version` (3), `mode`, `provider`, optional `label`, optional `agentProvider` \| `agentModel` \| `agentReasoningEffort` \| `persona` \| `toolFilter` |
 | `compaction/start` | a compaction transaction opens, before the summarizer runs (§4.0.6) | `from`, `to` (the seq range the transaction intends to fold) |
 | `compaction/end` | the transaction closes | `ok` (bool), optional `reason` (`empty` \| `error` \| `already compacted`) |
-| `compaction/summary-error` | a summary could not be produced, so the history stays visible (§4.0.6) | `reason` (`empty` \| `error`), `message` |
+| `compaction/summary-error` | a summary could not be produced, so the history stays visible (§4.0.6) | `reason` (`empty` \| `error`), `message`, optional `meta` (`{model?, usage?}`) |
 | `request/header` | the loop names a request it is about to send (§4.0.7) | `reason` (`initial` \| `series` \| `change` \| `resume`), `model`, `messages` (count), `tools` (names) |
 | `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
-| `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code` |
+| `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage` |
 | `agent/inbox` | one change to the durable input queues (§4.0.8) | `target` (`next turn` \| `next step`), `start`, `removed`, `inserted` (`[{id,text}]`) |
 | `agent/status` | a resident loop entered or left a phase (§4.0.8) | `phase` (`running` \| `maintenance` \| `idle`) |
 | `file/write` | a person saved a buffer through the editor (§4.0.10) | `path` (workspace relative), `bytes`, `sha256` |
@@ -626,10 +626,16 @@ Two additive rows record them.
   later step of the same run. The message bodies are deliberately absent: they are
   already on earlier rows, and copying them would make this row as large as the
   request itself.
-  `assistant/attempt{attempt,outcome,retryable,message?,code?}` is written for
-  every provider attempt that did **not** become the visible answer. `outcome` is
-  `retry` (the loop will try again), `error` (it will not), or `cancelled`.
-  `attempt` is 0 based within the step.
+  `assistant/attempt{attempt,outcome,retryable,message?,code?,durationMs?,firstTokenMs?,usage?}`
+  is written for every provider attempt that did **not** become the visible answer.
+  `outcome` is `retry` (the loop will try again), `error` (it will not), or
+  `cancelled`. `attempt` is 0 based within the step. `durationMs` is this attempt's
+  own wall time; `firstTokenMs` is measured from this attempt's start, not from the
+  turn's first byte, so a retry's wait does not inflate the successful attempt's
+  decode latency. `usage` is this attempt's own consumption, not a running total.
+  `assistant/message.usage` remains the step total and therefore includes the
+  failed attempts that preceded the visible one; subtract the attempt rows to
+  recover the visible attempt's share, and do not add them on top of the message.
 
 **The successful attempt writes no `assistant/attempt` row.** It is the single
 `assistant/message` the step already records, so a reader that folds only
@@ -1249,13 +1255,19 @@ Compaction shortens what a reader renders without touching what the log holds. I
 appends **one** event and nothing else:
 
 ```json
-{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13}}
+{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13},"meta":{"model":"m","usage":{"inputTokens":120,"outputTokens":18}}}
 ```
 
   `summary` is non-empty text. The old range now reads as what it was said to be.
   `replaces.from` and `replaces.to` are inclusive `seq` values naming the range the
   summary stands in for. It is descriptive: it **never** authorises deleting or editing
   those records, and a full replay of the log still sees them.
+
+  `meta` is optional accounting metadata for the one summarizer call: `model` names
+  the model that wrote the text, and `usage` is the provider-reported usage object
+  already defined in §3. An absent `usage` means the provider did not report it,
+  never zero. `meta` is an object when present and is never mixed into `summary`;
+  readers that do not know it keep the row as an opaque, still-readable summary.
 
 **What may be replaced.** A writer choosing a range must satisfy all of the following:
 

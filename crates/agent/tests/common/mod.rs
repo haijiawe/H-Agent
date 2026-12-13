@@ -57,6 +57,9 @@ pub fn open_store(path: &PathBuf) -> Store {
 /// immediate failure to open a stream (carrying retry metadata).
 pub enum Response {
     Deltas(Vec<Delta>),
+    /// Deltas followed by a stream error, so a test can prove what a failed
+    /// attempt already consumed before it failed.
+    DeltasThenErr(Vec<Delta>, Error),
     StartErr(Error),
     /// A stream that triggers cancellation from inside its first `recv`, then
     /// keeps returning deltas (which the loop must ignore once cancelled).
@@ -104,6 +107,13 @@ impl Provider for ScriptedProvider {
         match response {
             Response::Deltas(deltas) => Ok(Box::new(ScriptedStream {
                 deltas: std::collections::VecDeque::from(deltas),
+                error: None,
+                closes: Arc::clone(&self.closes),
+                closed: false,
+            })),
+            Response::DeltasThenErr(deltas, error) => Ok(Box::new(ScriptedStream {
+                deltas: std::collections::VecDeque::from(deltas),
+                error: Some(error),
                 closes: Arc::clone(&self.closes),
                 closed: false,
             })),
@@ -120,6 +130,7 @@ impl Provider for ScriptedProvider {
 
 struct ScriptedStream {
     deltas: std::collections::VecDeque<Delta>,
+    error: Option<Error>,
     closes: Arc<Mutex<usize>>,
     closed: bool,
 }
@@ -159,7 +170,13 @@ impl Stream for CancellingStream {
 
 impl Stream for ScriptedStream {
     fn recv(&mut self) -> Result<Option<Delta>> {
-        Ok(self.deltas.pop_front())
+        if let Some(delta) = self.deltas.pop_front() {
+            return Ok(Some(delta));
+        }
+        if let Some(error) = self.error.take() {
+            return Err(error);
+        }
+        Ok(None)
     }
     fn close(&mut self) {
         if !self.closed {

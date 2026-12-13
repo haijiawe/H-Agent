@@ -169,7 +169,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十三种
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2） |
 | `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`，可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
 | `approval/decision` | 用户答复了 | `approvalId`、`callId`、`decision`（`allow` \| `deny`）、`decidedBy`，可选的 `note` |
-| `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围） |
+| `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围），可选的 `meta`（`{model?, usage?}`） |
 | `error` | 框架让某一步失败了 | `message`，可选的 `code`、`retryable`、`category`（`retryable` \| `configuration` \| `terminal`）、`nextAction` |
 | `goal/created` | 目标开始：一直干到完成或被阻塞 | `goalId`、`text`、`maxRounds`，可选的 `revision`（u64） |
 | `goal/continued` | 一个续作轮由框架开启，而不是由人开启 | `goalId`、`round`，可选的 `revision`（u64） |
@@ -180,10 +180,10 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十三种
 | `subagent/descriptor` | 子会话在它第一个轮次内一次性记录自己是如何被创建的（§4.0.5） | `version`（3）、`mode`、`provider`，可选的 `label`，可选的 `agentProvider` \| `agentModel` \| `agentReasoningEffort` \| `persona` \| `toolFilter` |
 | `compaction/start` | 一次压缩事务开启，在摘要器运行之前（§4.0.6） | `from`、`to`（该事务打算折叠的 seq 范围） |
 | `compaction/end` | 事务关闭 | `ok`（布尔），可选的 `reason`（`empty` \| `error` \| `already compacted`） |
-| `compaction/summary-error` | 摘要没能产出，所以历史仍然可见（§4.0.6） | `reason`（`empty` \| `error`）、`message` |
+| `compaction/summary-error` | 摘要没能产出，所以历史仍然可见（§4.0.6） | `reason`（`empty` \| `error`）、`message`，可选的 `meta`（`{model?, usage?}`） |
 | `request/header` | 循环为它即将发出的请求命名（§4.0.7） | `reason`（`initial` \| `series` \| `change` \| `resume`）、`model`、`messages`（数量）、`tools`（名字） |
 | `request/context` | 循环记录一个请求实际携带了什么（§4.0.9） | 可选的 `provider`、`model`、`messages`（数量）、`tools`（数量）、可选的 `temperature`、可选的 `maxTokens`、可选的 `contextWindow`、可选的 `stop`、`systemBytes`、`systemFingerprint`、可选的 `toolsFingerprint`、可选的 `pruned`、可选的 `prunedBytes`、可选的 `pruneBlocked`、可选的 `cacheMode`、可选的 `cacheScope`、可选的 `cacheRewrite` |
-| `assistant/attempt` | 一次**没有**成为可见答案的 provider 尝试（§4.0.7） | `attempt`（从 0 开始）、`outcome`（`retry` \| `error` \| `cancelled`）、`retryable`（布尔），可选的 `message`，可选的 `code` |
+| `assistant/attempt` | 一次**没有**成为可见答案的 provider 尝试（§4.0.7） | `attempt`（从 0 开始）、`outcome`（`retry` \| `error` \| `cancelled`）、`retryable`（布尔），可选的 `message`，可选的 `code`，可选的 `durationMs`，可选的 `firstTokenMs`，可选的 `usage` |
 | `agent/inbox` | 对持久输入队列的一次改动（§4.0.8） | `target`（`next turn` \| `next step`）、`start`、`removed`、`inserted`（`[{id,text}]`） |
 | `agent/status` | 一个常驻循环进入或离开某个阶段（§4.0.8） | `phase`（`running` \| `maintenance` \| `idle`） |
 | `file/write` | 一个人通过编辑器保存了缓冲区（§4.0.10） | `path`（工作区相对路径）、`bytes`、`sha256` |
@@ -586,9 +586,14 @@ id，都会在写出第一个事件之前失败。这就是让子会话挺过重
   HTTP 层已经记录过的轮次时是 `resume`，当工具集与上一个请求不同时是 `change`，
   对同一次运行之后每一步是 `series`。消息正文刻意缺席：它们已经在更早的行上了，
   复制它们会让这一行和请求本身一样大。
-  `assistant/attempt{attempt,outcome,retryable,message?,code?}` 对每一次**没有**成为
-  可见答案的 provider 尝试写一次。`outcome` 是 `retry`（循环会再试）、`error`（不会）
-  或 `cancelled`。`attempt` 在步内从 0 开始。
+  `assistant/attempt{attempt,outcome,retryable,message?,code?,durationMs?,firstTokenMs?,usage?}`
+  对每一次**没有**成为可见答案的 provider 尝试写一次。`outcome` 是 `retry`（循环会再试）、
+  `error`（不会）或 `cancelled`。`attempt` 在步内从 0 开始。`durationMs` 是这一次尝试
+  自己的墙钟时间；`firstTokenMs` 从这一次尝试开始计时，而不是从轮次的第一个字节开始，
+  所以重试的等待不会抬高成功那一次的解码延迟。`usage` 是这一次尝试自己的消耗，不是累计
+  总额。`assistant/message.usage` 仍然是这一步的总量，因此包含可见尝试之前的失败尝试；
+  要看可见尝试自己的份额，应当从总量里减去 attempt 行，而不是把 attempt 行再加到
+  message 上。
 
 **成功的尝试不写 `assistant/attempt` 行。** 它就是该步已经记录的那唯一一条
 `assistant/message`，所以只折叠 `assistant/message` 的读者看到的，正是这些行出现之前
@@ -1092,12 +1097,17 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 压缩缩短读者渲染的内容，而不触碰日志所持有的东西。它追加**一个**事件，别的不追加：
 
 ```json
-{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13}}
+{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13},"meta":{"model":"m","usage":{"inputTokens":120,"outputTokens":18}}}
 ```
 
   `summary` 是非空文本。老范围现在被说成曾经是什么，就是它。
   `replaces.from` 与 `replaces.to` 是含端点的 `seq` 值，指认摘要所代替的范围。它
   是描述性的：它**永不**授权删除或编辑那些记录，对日志的完整重放仍然能看到它们。
+
+  `meta` 是那一次摘要调用可选的记账元数据：`model` 指名写出这段文本的模型，`usage`
+  是 §3 已定义的、provider 报告的用量对象。`usage` 缺席表示 provider 没有报告它，
+  永远不是零。`meta` 存在时必须是对象，且永不混进 `summary`；不认识它的读者仍然把
+  这一行当作可读的摘要保留下来。
 
 **什么可以被替换。** 选择范围的写者必须满足以下全部条件：
 

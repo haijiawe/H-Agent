@@ -126,6 +126,10 @@ fn summarizer_happy_path_and_usage() {
     let (last, reported) = s.last_usage();
     assert!(reported);
     assert_eq!(last.input_tokens, 10);
+    let meta = s.metadata_json().expect("model and usage metadata");
+    assert_eq!(meta["model"], json!(MODEL));
+    assert_eq!(meta["usage"]["inputTokens"], json!(10));
+    assert_eq!(meta["usage"]["outputTokens"], json!(5));
     // One provider call, no retries.
     assert_eq!(provider.requests().len(), 1);
     assert_eq!(provider.close_count(), 1);

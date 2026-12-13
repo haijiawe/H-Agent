@@ -516,6 +516,28 @@ pub fn compact(
     summary: &str,
     now_ms: Option<i64>,
 ) -> Result<()> {
+    compact_with_meta(store, plan, summary, None, now_ms)
+}
+
+/// Like [`compact`], but carries optional accounting metadata (`model`,
+/// `usage`, `usageReported`, …) on the summary row. The metadata is a nested
+/// object, never mixed into the summary text, and a non-object is refused so
+/// a reader never has to guess the shape of a known member.
+pub fn compact_with_meta(
+    store: &Store,
+    plan: &CompactPlan,
+    summary: &str,
+    meta: Option<&Value>,
+    now_ms: Option<i64>,
+) -> Result<()> {
+    if let Some(meta) = meta {
+        if !meta.is_object() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "session: compaction metadata must be a JSON object",
+            ));
+        }
+    }
     if plan.from == 0 || plan.to < plan.from {
         return Err(Error::new(
             ErrorKind::Invalid,
@@ -582,11 +604,17 @@ pub fn compact(
         }
     }
 
-    let payload = json!({
-        "summary": summary,
-        "replaces": {"from": plan.from, "to": plan.to},
-    });
-    let mut event = Event::new(session_id, EventType::COMPACTION_SUMMARY, Some(payload));
+    let mut payload = serde_json::Map::new();
+    payload.insert("summary".into(), json!(summary));
+    payload.insert("replaces".into(), json!({"from": plan.from, "to": plan.to}));
+    if let Some(meta) = meta {
+        payload.insert("meta".into(), meta.clone());
+    }
+    let mut event = Event::new(
+        session_id,
+        EventType::COMPACTION_SUMMARY,
+        Some(Value::Object(payload)),
+    );
     if let Some(ms) = now_ms {
         event.ts = ms;
     }
@@ -601,6 +629,13 @@ pub fn compact(
 /// dependency, so `agent-evolution-session` must not import one to name the shape it wants.
 pub trait Summarizer {
     fn summarize(&self, events: &[Event]) -> Result<String>;
+
+    /// Accounting facts about the call that produced the last summary. The
+    /// session crate cannot name a provider or a token type, so the shape stays
+    /// an opaque object; a summarizer with nothing to report returns `None`.
+    fn metadata(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// A deterministic, offline [`Summarizer`]: it joins each event's type and a short
@@ -798,11 +833,16 @@ pub fn compact_log(
     let summary = match summarizer.summarize(&covered) {
         Ok(text) if !text.trim().is_empty() => text,
         Ok(_) => {
+            let mut payload =
+                json!({"reason": "empty", "message": "the summarizer returned no text"});
+            if let Some(meta) = summarizer.metadata() {
+                payload["meta"] = meta;
+            }
             append_control(
                 store,
                 &session_id,
                 EventType::COMPACTION_SUMMARY_ERROR,
-                json!({"reason": "empty", "message": "the summarizer returned no text"}),
+                payload,
             )?;
             append_control(
                 store,
@@ -813,11 +853,15 @@ pub fn compact_log(
             return Ok(false);
         }
         Err(err) => {
+            let mut payload = json!({"reason": "error", "message": err.message()});
+            if let Some(meta) = summarizer.metadata() {
+                payload["meta"] = meta;
+            }
             append_control(
                 store,
                 &session_id,
                 EventType::COMPACTION_SUMMARY_ERROR,
-                json!({"reason": "error", "message": err.message()}),
+                payload,
             )?;
             append_control(
                 store,
@@ -828,10 +872,11 @@ pub fn compact_log(
             return Ok(false);
         }
     };
+    let meta = summarizer.metadata();
 
     // A real clock, never zero: the summary is a normal log record, and a zero ts
     // would make it the first event on every timestamp-ordered reader.
-    match compact(store, &plan, &summary, None) {
+    match compact_with_meta(store, &plan, &summary, meta.as_ref(), None) {
         Ok(()) => {
             append_control(
                 store,

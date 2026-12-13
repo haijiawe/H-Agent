@@ -11,10 +11,12 @@ use std::sync::{Arc, Mutex};
 use agent_evolution_core::{Error, ErrorKind, Event, Result};
 use agent_evolution_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
 use agent_evolution_session::{Projection, Snapshot};
+use serde_json::{Map, Value};
 
 use crate::cancel::Cancel;
 use crate::err::is_cancelled;
 use crate::history::to_llm_messages;
+use crate::payload::usage_payload;
 
 /// Frozen instruction, byte-for-byte from the Go reference. It is part of the
 /// contract: a different instruction produces a different (non-replayable)
@@ -88,6 +90,25 @@ impl ProviderSummarizer {
         let u = self.usage.lock().map(|g| *g).unwrap_or_default();
         let reported = self.usage_reported.lock().map(|g| *g).unwrap_or(false);
         (u, reported)
+    }
+
+    /// Accounting metadata for a `compaction/summary` row: the model that wrote
+    /// the summary and the usage the provider reported. A provider that sent no
+    /// usage leaves the member out; absent means not measured, never zero.
+    pub fn metadata_json(&self) -> Option<Value> {
+        let mut meta = Map::new();
+        if !self.model.is_empty() {
+            meta.insert("model".into(), Value::String(self.model.clone()));
+        }
+        let (usage, reported) = self.last_usage();
+        if reported {
+            meta.insert("usage".into(), usage_payload(&usage));
+        }
+        if meta.is_empty() {
+            None
+        } else {
+            Some(Value::Object(meta))
+        }
     }
 
     /// Fold an ordered event range into messages, then summarize them.
@@ -420,5 +441,12 @@ impl Drop for SummarizerClose {
 impl agent_evolution_session::Summarizer for ProviderSummarizer {
     fn summarize(&self, events: &[Event]) -> Result<String> {
         ProviderSummarizer::summarize(self, events)
+    }
+
+    /// The model that wrote the summary and the usage the provider reported for
+    /// that one call. `usage` is omitted when the provider did not report it,
+    /// matching the event contract: absent means not measured, never zero.
+    fn metadata(&self) -> Option<Value> {
+        self.metadata_json()
     }
 }

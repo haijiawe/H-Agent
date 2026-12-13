@@ -297,6 +297,16 @@ pub fn request_context(
 
 /// One row per provider attempt that did **not** become the visible answer.
 ///
+/// What one failed provider attempt consumed and how long it took. Kept as a
+/// struct because the values travel together and `assistant_attempt` would
+/// otherwise cross the argument-count lint for no readability gain.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AttemptAccounting {
+    pub usage: Usage,
+    pub duration_ms: i64,
+    pub first_token_ms: Option<i64>,
+}
+
 /// The successful attempt still lands as exactly one `assistant/message`; this
 /// row exists so a retried or abandoned attempt is on the record instead of
 /// leaving a turn that looks like a single call.
@@ -306,6 +316,7 @@ pub fn assistant_attempt(
     message: &str,
     code: &str,
     retryable: bool,
+    accounting: &AttemptAccounting,
 ) -> (EventType, Value) {
     let mut m = Map::new();
     m.insert("attempt".into(), json!(attempt));
@@ -316,6 +327,21 @@ pub fn assistant_attempt(
     }
     if !code.is_empty() {
         m.insert("code".into(), json!(code));
+    }
+    if accounting.duration_ms > 0 {
+        m.insert("durationMs".into(), json!(accounting.duration_ms));
+    }
+    if let Some(first) = accounting.first_token_ms {
+        if first > 0 && first <= accounting.duration_ms {
+            m.insert("firstTokenMs".into(), json!(first));
+        }
+    }
+    // A failed attempt can still have consumed tokens before it failed. Keep
+    // its own consumption on its own row; the successful attempt's usage
+    // remains on `assistant/message`, and the two must not be added together
+    // by a reader that does not know this rule.
+    if accounting.usage.total() > 0 {
+        m.insert("usage".into(), usage_payload(&accounting.usage));
     }
     (EventType::ASSISTANT_ATTEMPT, Value::Object(m))
 }
@@ -414,6 +440,36 @@ mod tests {
         let value = usage_payload(&usage);
         assert!(value.get("uncachedInputTokens").is_none());
         assert_eq!(value["inputTokens"], json!(11));
+    }
+
+    #[test]
+    fn a_failed_attempt_keeps_its_own_usage_and_timing() {
+        let usage = Usage {
+            input_tokens: 21,
+            output_tokens: 7,
+            ..Default::default()
+        };
+        let accounting = AttemptAccounting {
+            usage,
+            duration_ms: 84,
+            first_token_ms: Some(13),
+        };
+        let (typ, value) = assistant_attempt(1, "retry", "reset", "io", true, &accounting);
+        assert_eq!(typ, EventType::ASSISTANT_ATTEMPT);
+        assert_eq!(value["attempt"], json!(1));
+        assert_eq!(value["usage"]["inputTokens"], json!(21));
+        assert_eq!(value["usage"]["outputTokens"], json!(7));
+        assert_eq!(value["durationMs"], json!(84));
+        assert_eq!(value["firstTokenMs"], json!(13));
+    }
+
+    #[test]
+    fn an_attempt_without_usage_or_timing_keeps_those_members_absent() {
+        let (_, value) =
+            assistant_attempt(0, "error", "boom", "", false, &AttemptAccounting::default());
+        assert!(value.get("usage").is_none());
+        assert!(value.get("durationMs").is_none());
+        assert!(value.get("firstTokenMs").is_none());
     }
 
     #[test]

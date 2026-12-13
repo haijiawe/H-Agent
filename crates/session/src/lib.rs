@@ -26,11 +26,11 @@ pub use history::projection::{
 pub use history::view::{status, title_from_text, SessionView, TITLE_CHARS};
 pub use log::blobs::{is_valid_name, Blobs};
 pub use log::compact::{
-    compact, compact_log, is_already_compacted, is_empty_summary, is_invalid_log, is_invalid_plan,
-    last_compacted_span, open_compaction, plan_compaction, plan_compaction_from_store,
-    summary_range, CompactPlan, CompactionPlanner, Summarizer, TruncatingSummarizer,
-    DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES, ERR_ALREADY_COMPACTED, ERR_EMPTY_SUMMARY,
-    ERR_INVALID_LOG, ERR_INVALID_PLAN,
+    compact, compact_log, compact_with_meta, is_already_compacted, is_empty_summary,
+    is_invalid_log, is_invalid_plan, last_compacted_span, open_compaction, plan_compaction,
+    plan_compaction_from_store, summary_range, CompactPlan, CompactionPlanner, Summarizer,
+    TruncatingSummarizer, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES, ERR_ALREADY_COMPACTED,
+    ERR_EMPTY_SUMMARY, ERR_INVALID_LOG, ERR_INVALID_PLAN,
 };
 pub use log::fork::{fork, ForkOptions, ForkResult};
 pub use log::store::{

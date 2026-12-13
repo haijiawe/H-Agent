@@ -47,6 +47,25 @@ impl Scratch {
     fn session(&self, id: &str, parent: Option<&str>) {
         write_head(&self.sessions(), id, parent);
     }
+
+    /// Append the one terminal record a finished session writes.
+    fn end(&self, id: &str) {
+        let store = Store::open(
+            self.sessions().join(format!("{id}.jsonl")),
+            agent_evolution_session::Options {
+                no_fsync: true,
+                ..Default::default()
+            },
+        )
+        .expect("open log");
+        store
+            .append(&Event::new(
+                id,
+                EventType::SESSION_END,
+                Some(json!({"reason": "done"})),
+            ))
+            .expect("append session/end");
+    }
 }
 
 impl Drop for Scratch {
@@ -158,6 +177,26 @@ fn a_grandparent_may_interrupt_any_descendant() {
             &Caller::Session("parent-0001".into()),
             "grand-0001"
         ),
+        Verdict::Allow
+    );
+}
+
+#[test]
+fn a_session_that_ended_has_no_live_interrupt_authority() {
+    let dir = tree("ended-caller");
+    dir.end("parent-0001");
+    let reason = deny_reason(check(
+        dir.path(),
+        &Caller::Session("parent-0001".into()),
+        "child-0001",
+    ));
+    assert!(reason.contains("session/end"), "{reason}");
+    assert!(reason.contains("live"), "{reason}");
+
+    // The operator is not a session and is still allowed: a leftover marker
+    // must remain cleanable after the ancestor's turn loop is gone.
+    assert_eq!(
+        check(dir.path(), &Caller::User, "child-0001"),
         Verdict::Allow
     );
 }

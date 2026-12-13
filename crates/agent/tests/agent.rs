@@ -1327,6 +1327,47 @@ fn a_retried_attempt_is_recorded_before_the_answer() {
     assert_eq!(answers, 1, "the successful attempt is the only answer");
 }
 
+/// A failed attempt can consume tokens before it fails. Those tokens belong to
+/// that attempt's row, not to the successful answer after the retry.
+#[test]
+fn a_failed_attempt_records_the_usage_it_consumed() {
+    let path = temp_log("attempt-usage");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::DeltasThenErr(
+            vec![Delta {
+                usage: Some(Usage {
+                    input_tokens: 9,
+                    output_tokens: 2,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            retryable_error("reset after usage", "io"),
+        ),
+        Response::Deltas(final_step("recovered")),
+    ]));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = SYSTEM.into();
+    opt.clock = fixed_clock();
+    opt.max_retries = 2;
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (result, error) = agent.run("ping");
+    assert!(error.is_none(), "turn failed: {:?}", error);
+    assert_eq!(result.text, "recovered");
+
+    let events = read_all(&open_store(&path));
+    let attempt = events
+        .iter()
+        .find(|e| e.typ == "assistant/attempt")
+        .expect("the failed attempt must leave a row");
+    let payload = attempt.payload.as_ref().expect("payload");
+    assert_eq!(payload["usage"]["inputTokens"], json!(9));
+    assert_eq!(payload["usage"]["outputTokens"], json!(2));
+    assert_eq!(payload["outcome"], json!("retry"));
+}
+
 /// G1: the header says why a request exists. The first one of a turn is
 /// `initial`; the one after a tool result is the next of the same `series`.
 #[test]

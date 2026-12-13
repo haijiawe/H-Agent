@@ -121,6 +121,27 @@ fn parent_of(data_dir: &Path, session_id: &str) -> Result<Option<String>> {
     })
 }
 
+/// Whether `session_id` has written its terminal `session/end`. A session that
+/// ended is no longer a live ancestor: its authority dies with its turn loop,
+/// even though its log remains readable. A missing log is an error, because a
+/// missing fact must not be read as "still live".
+fn ended(data_dir: &Path, session_id: &str) -> Result<bool> {
+    let path = child_log_path(data_dir, session_id);
+    let mut ended = false;
+    let existed = crate::list::scan_log(&path, |event| {
+        if event.typ == EventType::SESSION_END.as_str() {
+            ended = true;
+        }
+    })?;
+    if !existed {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            format!("no session log for {session_id} at {}", path.display()),
+        ));
+    }
+    Ok(ended)
+}
+
 /// The ancestor chain of `child_id`: `[direct parent, grandparent, ...]`, ending
 /// at the root. Does not include `child_id` itself.
 ///
@@ -192,9 +213,10 @@ pub fn describe_ancestry(chain: &[String]) -> String {
 /// Decide whether `caller` may interrupt `target_child`.
 ///
 /// The order is the order of the DSH rules: the operator always may; a hostile
-/// target id is refused; a session may interrupt its parent or any deeper
-/// ancestor; a session may not interrupt itself, one of its descendants, or an
-/// unrelated session. Any failure to read the tree denies, never allows.
+/// target id is refused; a session may interrupt its descendants; a live
+/// ancestor may do so only while its own log has no `session/end`; a session may
+/// not interrupt itself, an ancestor, or an unrelated session. Any failure to
+/// read the tree denies, never allows.
 ///
 /// # Panics
 ///
@@ -210,6 +232,11 @@ pub fn check(data_dir: &Path, caller: &Caller, target_child: &str) -> Verdict {
     if caller_id == target_child {
         return Verdict::Deny(format!("cannot interrupt yourself ({target_child})"));
     }
+    // DSH's authority is a *live* ancestor, not any historical one. A parent
+    // whose own log already has `session/end` has no turn loop left to speak
+    // from; allowing it would let a finished session act after its lifetime.
+    // Read the target chain first so a broken target still names its missing
+    // link before this check runs.
     let chain = match ancestry(data_dir, target_child) {
         Ok(chain) => chain,
         Err(error) => {
@@ -218,6 +245,17 @@ pub fn check(data_dir: &Path, caller: &Caller, target_child: &str) -> Verdict {
             ));
         }
     };
+    match ended(data_dir, caller_id) {
+        Ok(false) => {}
+        Ok(true) => {
+            return Verdict::Deny(format!(
+                "caller {caller_id} already wrote session/end, so it has no live interrupt authority"
+            ));
+        }
+        Err(error) => {
+            return Verdict::Deny(format!("cannot prove caller {caller_id} is live: {error}"));
+        }
+    }
     if chain.iter().any(|id| id == caller_id) {
         // The direct parent and every grandparent land here: authority flows
         // down the tree, so any ancestor may stop any descendant.

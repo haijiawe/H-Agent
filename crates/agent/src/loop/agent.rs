@@ -31,9 +31,9 @@ use crate::inbox::{Inbox, Msg, Target};
 use crate::payload::{
     assistant_attempt, clip_system, error_event, llm_call, normalize_stop, request_context,
     request_header, step_end, step_start, stop_with_calls, turn_end, turn_reason,
-    turn_start_attempt, usage_payload, user_message, CODE_CANCELLED, CODE_SKIPPED, CONCLUDE_META,
-    FINAL_ANSWER_META, MAX_SYSTEM_BYTES, STOP_CANCELLED, STOP_END_TURN, STOP_ERROR,
-    STOP_MAX_TOKENS, STOP_TOOL_USE,
+    turn_start_attempt, usage_payload, user_message, AttemptAccounting, CODE_CANCELLED,
+    CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META, MAX_SYSTEM_BYTES, STOP_CANCELLED,
+    STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE,
 };
 use crate::repeat::Decision;
 use crate::tool::{EventLog, ToolResult, ToolRunner};
@@ -1190,14 +1190,12 @@ impl Agent {
         let text = match summarizer.summarize(&covered) {
             Ok(text) if !text.trim().is_empty() => text,
             Ok(_) => {
-                self.emit(
-                    0,
-                    0,
-                    (
-                        EventType::COMPACTION_SUMMARY_ERROR,
-                        json!({"reason": "empty", "message": "the summarizer returned no text"}),
-                    ),
-                )?;
+                let mut payload =
+                    json!({"reason": "empty", "message": "the summarizer returned no text"});
+                if let Some(meta) = summarizer.metadata_json() {
+                    payload["meta"] = meta;
+                }
+                self.emit(0, 0, (EventType::COMPACTION_SUMMARY_ERROR, payload))?;
                 self.emit(
                     0,
                     0,
@@ -1209,14 +1207,11 @@ impl Agent {
                 return Ok(false);
             }
             Err(err) => {
-                self.emit(
-                    0,
-                    0,
-                    (
-                        EventType::COMPACTION_SUMMARY_ERROR,
-                        json!({"reason": "error", "message": err.message()}),
-                    ),
-                )?;
+                let mut payload = json!({"reason": "error", "message": err.message()});
+                if let Some(meta) = summarizer.metadata_json() {
+                    payload["meta"] = meta;
+                }
+                self.emit(0, 0, (EventType::COMPACTION_SUMMARY_ERROR, payload))?;
                 self.emit(
                     0,
                     0,
@@ -1228,11 +1223,17 @@ impl Agent {
                 return Ok(false);
             }
         };
-        let payload = json!({
-            "summary": text,
-            "replaces": {"from": plan.from, "to": plan.to},
-        });
-        self.emit(0, 0, (EventType::COMPACTION_SUMMARY, payload))?;
+        let mut payload = Map::new();
+        payload.insert("summary".into(), json!(text));
+        payload.insert("replaces".into(), json!({"from": plan.from, "to": plan.to}));
+        if let Some(meta) = summarizer.metadata_json() {
+            payload.insert("meta".into(), meta);
+        }
+        self.emit(
+            0,
+            0,
+            (EventType::COMPACTION_SUMMARY, Value::Object(payload)),
+        )?;
         self.emit(0, 0, (EventType::COMPACTION_END, json!({"ok": true})))?;
         Ok(true)
     }
@@ -1807,7 +1808,7 @@ impl Agent {
         // measurable. It is passed back separately instead of living on
         // `StreamOut`, so the error paths keep returning one shape.
         let mut first_token_ms = None;
-        let streamed = self.stream(&req, started, &mut first_token_ms);
+        let streamed = self.stream(&req, &mut first_token_ms);
         let duration_ms = (self.opt.clock)() - started;
 
         let mut payload = Map::new();
@@ -1876,7 +1877,7 @@ impl Agent {
         reason.to_string()
     }
 
-    fn stream(&self, req: &Request, started: i64, first_token_ms: &mut Option<i64>) -> StreamOut {
+    fn stream(&self, req: &Request, first_token_ms: &mut Option<i64>) -> StreamOut {
         let mut text = String::new();
         // Reasoning is collected separately from text: it is recorded on the
         // message, never mixed into the answer the user sees.
@@ -1885,13 +1886,22 @@ impl Agent {
         for attempt in 0..=self.opt.max_retries {
             // A retry starts a new attempt: only its own first delta counts.
             *first_token_ms = None;
+            let attempt_started = (self.opt.clock)();
+            let mut attempt_usage = Usage::default();
             let mut agg = Aggregator::new();
             // A stream that fails to open is a provider failure like any other.
             let stream = match self.opt.provider.stream(req) {
                 Ok(s) => s,
                 Err(e) => {
                     if is_cancelled(&e) {
-                        self.record_attempt(attempt, "cancelled", &e);
+                        self.record_attempt(
+                            attempt,
+                            "cancelled",
+                            &e,
+                            &attempt_usage,
+                            (self.opt.clock)() - attempt_started,
+                            *first_token_ms,
+                        );
                         return StreamOut {
                             text,
                             reasoning,
@@ -1907,7 +1917,14 @@ impl Agent {
                         && reasoning.is_empty()
                         && attempt < self.opt.max_retries
                     {
-                        self.record_attempt(attempt, "retry", &e);
+                        self.record_attempt(
+                            attempt,
+                            "retry",
+                            &e,
+                            &attempt_usage,
+                            (self.opt.clock)() - attempt_started,
+                            *first_token_ms,
+                        );
                         self.wait_retry(&e);
                         continue;
                     }
@@ -1915,13 +1932,27 @@ impl Agent {
                     // transient when its code does not say so.
                     match self.hooks_request_retry(attempt, &e) {
                         Ok(true) => {
-                            self.record_attempt(attempt, "retry", &e);
+                            self.record_attempt(
+                                attempt,
+                                "retry",
+                                &e,
+                                &attempt_usage,
+                                (self.opt.clock)() - attempt_started,
+                                *first_token_ms,
+                            );
                             self.wait_retry(&e);
                             continue;
                         }
                         Ok(false) => {}
                         Err(hook_err) => {
-                            self.record_attempt(attempt, "error", &e);
+                            self.record_attempt(
+                                attempt,
+                                "error",
+                                &e,
+                                &attempt_usage,
+                                (self.opt.clock)() - attempt_started,
+                                *first_token_ms,
+                            );
                             self.record_error_from(&hook_err);
                             return StreamOut {
                                 text,
@@ -1933,7 +1964,14 @@ impl Agent {
                             };
                         }
                     }
-                    self.record_attempt(attempt, "error", &e);
+                    self.record_attempt(
+                        attempt,
+                        "error",
+                        &e,
+                        &attempt_usage,
+                        (self.opt.clock)() - attempt_started,
+                        *first_token_ms,
+                    );
                     self.record_error_from(&e);
                     return StreamOut {
                         text,
@@ -1946,12 +1984,29 @@ impl Agent {
                 }
             };
 
-            let consumed = self.consume(stream, &mut agg, &mut usage, started, first_token_ms);
+            let consumed = self.consume(
+                stream,
+                &mut agg,
+                &mut attempt_usage,
+                attempt_started,
+                first_token_ms,
+            );
+            // The step's total includes every attempt; the attempt row keeps
+            // only its own share, so a retry's cost cannot be read as the cost
+            // of the attempt that succeeded.
+            usage.add(attempt_usage);
             text.push_str(&consumed.text);
             reasoning.push_str(&consumed.reasoning);
             if consumed.cancelled {
                 let err = cancelled_error();
-                self.record_attempt(attempt, "cancelled", &err);
+                self.record_attempt(
+                    attempt,
+                    "cancelled",
+                    &err,
+                    &attempt_usage,
+                    (self.opt.clock)() - attempt_started,
+                    *first_token_ms,
+                );
                 return StreamOut {
                     text,
                     reasoning,
@@ -1969,7 +2024,14 @@ impl Agent {
                     && reasoning.is_empty()
                     && attempt < self.opt.max_retries
                 {
-                    self.record_attempt(attempt, "retry", &e);
+                    self.record_attempt(
+                        attempt,
+                        "retry",
+                        &e,
+                        &attempt_usage,
+                        (self.opt.clock)() - attempt_started,
+                        *first_token_ms,
+                    );
                     self.wait_retry(&e);
                     continue;
                 }
@@ -1978,13 +2040,27 @@ impl Agent {
                 if text.is_empty() && reasoning.is_empty() {
                     match self.hooks_request_retry(attempt, &e) {
                         Ok(true) => {
-                            self.record_attempt(attempt, "retry", &e);
+                            self.record_attempt(
+                                attempt,
+                                "retry",
+                                &e,
+                                &attempt_usage,
+                                (self.opt.clock)() - attempt_started,
+                                *first_token_ms,
+                            );
                             self.wait_retry(&e);
                             continue;
                         }
                         Ok(false) => {}
                         Err(hook_err) => {
-                            self.record_attempt(attempt, "error", &e);
+                            self.record_attempt(
+                                attempt,
+                                "error",
+                                &e,
+                                &attempt_usage,
+                                (self.opt.clock)() - attempt_started,
+                                *first_token_ms,
+                            );
                             self.record_error_from(&hook_err);
                             return StreamOut {
                                 text,
@@ -1997,7 +2073,14 @@ impl Agent {
                         }
                     }
                 }
-                self.record_attempt(attempt, "error", &e);
+                self.record_attempt(
+                    attempt,
+                    "error",
+                    &e,
+                    &attempt_usage,
+                    (self.opt.clock)() - attempt_started,
+                    *first_token_ms,
+                );
                 self.record_error_from(&e);
                 return StreamOut {
                     text,
@@ -2011,7 +2094,14 @@ impl Agent {
             let calls = match agg.finish() {
                 Ok(c) => c,
                 Err(e) => {
-                    self.record_attempt(attempt, "error", &e);
+                    self.record_attempt(
+                        attempt,
+                        "error",
+                        &e,
+                        &attempt_usage,
+                        (self.opt.clock)() - attempt_started,
+                        *first_token_ms,
+                    );
                     self.record_error_from(&e);
                     return StreamOut {
                         text,
@@ -2052,7 +2142,15 @@ impl Agent {
     /// `outcome` is `retry` (the loop will try again) or `error` (it will not).
     /// The successful attempt writes no row of this type: it is the single
     /// `assistant/message` the step records.
-    fn record_attempt(&self, attempt: usize, outcome: &str, err: &Error) {
+    fn record_attempt(
+        &self,
+        attempt: usize,
+        outcome: &str,
+        err: &Error,
+        usage: &Usage,
+        duration_ms: i64,
+        first_token_ms: Option<i64>,
+    ) {
         let _ = self.emit(
             self.cur_turn.load(Ordering::SeqCst),
             self.cur_step.load(Ordering::SeqCst),
@@ -2062,6 +2160,11 @@ impl Agent {
                 err.message(),
                 code_of(err),
                 retryable_of(err),
+                &AttemptAccounting {
+                    usage: *usage,
+                    duration_ms,
+                    first_token_ms,
+                },
             ),
         );
     }

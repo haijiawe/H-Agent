@@ -17,6 +17,8 @@
 >
 > **交付记录（2026-11-20）**：P0/P1/P2 项已按波次补齐——C waterfall = `69aa3c9`(W5) + D 波 `01fd95b`（第三相位 `request-error` 决定是否重试）、F revision/CAS = `d6c98b2`(W3)、G 依赖图+journal = `fedd8fe`(W6)、H surfaceOp+pruner = `6150b27`(W4)、E 子代理 = S1–S5(`47118db`/`cec20ec`/`a42df34`/`ea42128`/`cae8d74`) + W1(`5343e28`) + S2/S3/S4 收尾（`maxActive` 配置、`ChildLock`、`Providers` 注册表、`Delivery`/`interrupt`/`deliver`、`continuation` 消息、`delegationDepth` header 权威）。仍欠：F 的 steer（同步 CLI 无异步注入通道，以 pause→cancel 表达）、H 的 image-offload（此设计下无对象可卸，非缺口）；C 的通用 `emit`/`serial` 监听器分发已补（G2 的 `Dispatch`）；F 的 race fence 已补（`agent_evolution_goal::fence` + `goalfence::hook`，每步重校验）；H 的三事件事务/孤儿检测/summary-error 已补（C 波）；`interrupt` 已提供**进程内**版本（按 child id 取消已注册的 token）与**跨进程**版本（`agent-evolution subagent interrupt` 标记文件，长驻 Runner 轮询后 trip 同一 token）；一次性 worker 进程不受跨进程中断影响；A 常驻 phase 机 = G3/G4（`49ab189`，`phase`/`kick`/`when_idle`/`run_maintenance` + 双持久队列 `agent/inbox`）、D attempt 记账 = G1（`09c255e`，`request/header` + `assistant/attempt`）、F steer = G5（`ded692a`，每步先认领 `next-step` 队列）、E 子代理异步 settled 通知 = G6（`Runner::spawn` → 父队列 `next-turn`，工具 `background:true`）。**八项（四项「刻意不做」+ 四项「部分实现」）已全部补齐。**
 >
+> **2026-12-13 补记**：在八项边界上又补了三个真实缺口，不新增层——`assistant/attempt` 现在带本次尝试自己的 `usage`/`durationMs`/`firstTokenMs`（D）；`compaction/summary` 与 `summary-error` 可带 `meta{model,usage}`，自动压缩路径也写（H）；`interrupt` 的调用者若已写 `session/end` 就失去祖先权限，user 仍可清残留 marker（E，live 约束）。其余项（A 常驻、C 扩展点、F 目标、G 团队、I 工具执行、持久化）复核后保持原设计，没有为了“和 DSH 一样”再加抽象。
+>
 > **H 波（2026-11-20，参照 DSH 但按「比他好」重做）**：H1 `request/context` 记实际生效的采样参数与系统提示指纹（DSH 只记 provider/model）`5cc02ed`；H2 `turn/end.cancelledBy` 把停止原因**写进日志**（DSH 只在内存）`226921d`；H3 `agent-evolution-goal` 拆 `domain`/`fold`/`runtime` 且轮次决策变**纯函数** `next(snapshot)`（DSH 是异步有状态 driver），`Superseded` 与 `Ended` 分开 `45bfa5c`；H4 `agent-evolution web` 每轮后抽干队列 `b4be25d`；H5 `session/archived` + `agent-evolution session archive` + 归档祖先拒跑（把 `archive-admission` 做出来）`f74ecbf`；H6 用**证据测试**替代 `deepFreeze` `474677b`；H7 每会话一个常驻 `Agent` 跨轮复用（`host_builds` 计数证明只装配一次）。
 >
 > **2026-11-20 逐符号复核**：补齐的是这八项。对着 DSH 继续逐文件比，当时**仍有 6 项未实现**。其中 6 项已于同日补齐（`listDescendants`、`resolveAgentPath`、`subagentTiming`（库 + CLI + HTTP + 面板）、错误码词表、`interrupt` 祖先权限，以及 `archive-admission`（H5，用 `session/archived` + `agent-evolution session archive` 自建了归档概念））——**这一轮台账里已经没有「刻意不做」的归档项**。见文末「复核」节与 E 表末尾六行。**「与 DSH 结构等价」仍只对已点名符号的那批成立，不要用来概括整个 agent 层。**
@@ -89,13 +91,13 @@ agent-evolution 没有这一层，把"注入当前步"交给 `SteeringHook` 读�
 
 | 能力 | DSH 在哪 | agent-evolution 现状 | 状态 |
 |---|---|---|---|
-| attempt 级事务 `AssistantStreamAttempt`（attemptId） | `core/agent-loop/src/assistant-stream.ts` | 每次**未成为可见答案**的尝试落一条 `assistant/attempt`（`attempt`/`outcome`/`retryable`/`message`/`code`），成功那次仍只落一条 `assistant/message`（G1 `09c255e`）；没有 DSH 的 attemptId 对象，日志里用 `(turn,step,attempt)` 定位 | 已实现（G1） |
+| attempt 级事务 `AssistantStreamAttempt`（attemptId） | `core/agent-loop/src/assistant-stream.ts` | 每次**未成为可见答案**的尝试落一条 `assistant/attempt`（`attempt`/`outcome`/`retryable`/`message`/`code`/`durationMs`/`firstTokenMs`/`usage`），成功那次仍只落一条 `assistant/message`（G1 `09c255e`，用量与耗时本轮补齐）；没有 DSH 的 attemptId 对象，日志里用 `(turn,step,attempt)` 定位 | 已实现（G1 + 本轮） |
 | `request/header`（reason: initial/resume/change/series） | `agent.ts` `buildRequest()` | `crates/agent/src/context/payload.rs` 的 `request_header(reason, model, messages, tools)`，`Agent::request_reason()` 给出四值之一（工具集合变化→`change`，`prompt_recorded`→`resume`）（G1） | 已实现（G1） |
 | `request/context`（provider/model/contextWindow） | `packages/core/agent-loop/src/agent.ts` 的 `buildRequest` | `crates/agent/src/context/payload.rs` 的 `request_context`：`provider`/`model`/`messages`/`tools`/`temperature`/`maxTokens`/`stop`/`systemBytes`/`systemFingerprint`；H1 `request/context` 事件一行一请求 | 已实现（H1，比 DSH 多记采样参数与系统提示指纹） |
 | 失败/取消/流错误落 `assistant/attempt`（**不进模型历史**） | `assistant-stream.ts` `settle()` | `Agent::record_attempt()` 在 `stream()` 的七个失败/取消分支写 `assistant/attempt`（`assistant/attempt` 不在 `to_llm_messages` 的可见类型里，因此永不喂回 provider）（G1） | 已实现（G1） |
 | header 冻结防插件篡改（`deepFreeze`+`WeakSet`） | `agent.ts` `buildRequest()` | Rust 的所有权已经排除了「共享可变请求」这个前提：`Request` 按值传给 provider，hook 只拿到 `&[Message]` 且必须自己 clone 才能改。证据测试代替运行时冻结：`crates/agent/tests/agent.rs` 的 `a_transient_rewrite_does_not_reach_the_next_step`（改写只影响发出的请求，日志仍是操作者的原话）与 `an_earlier_request_is_a_snapshot_not_a_window_into_later_history`（前一个请求不会随后续步骤增长） | 已实现（H6，用测试而非 `Object.freeze`） |
 
-**仍未拿到的**：token 级明细不在 attempt 行里（只有 `assistant/message` 带 usage），所以「第 2 次尝试花了多少 token」还要自己按 attempt 序号配时间戳推。事件顺序、失败原因、是否可重试都已在日志里。
+**已补齐（本轮）**：失败尝试自己的 `usage`、`durationMs`、`firstTokenMs` 现在就在 `assistant/attempt` 行里；`usage` 是这一次尝试的消耗，不是累计总额，重试的等待也不会抬高成功尝试的 `firstTokenMs`。事件顺序、失败原因、是否可重试仍原样保留。
 
 ---
 
@@ -121,7 +123,7 @@ DSH 的 `subagent/subagent` 有 22 个源文件；agent-evolution 的 `crates/su
 | 归档祖先拒收 `archive-admission` | `subagent/src/archive-admission.ts` | `crates/subagent/src/lifecycle/archive.rs` 的 `is_archived`/`admit`：`session/archived` 事件 + `agent-evolution session archive`；runner 的两扇门（起子代理、续跑子代理）逐跳查祖先，命中即 `Refused` 并点名被归档的那个会话；已在跑的一轮不回头查 | 已实现（H5；比 DSH 多一条可回放的日志记录，少一个否决面） |
 | `subagentTiming` 投影（`settledMs`/`active`/`lastTurnCompleted`） | `subagent/src/projection.ts` `subagentTimingProjectionDefinition` | `crates/subagent/src/runner/timing.rs` 的 `Timing{child_id,settled_ms,active,last_turn_completed,turns}` + `of_log`/`of_child`/`children`（时钟倒退计 0、`session/end` 后 `active` 恒 false）；CLI 是 `agent-evolution subagent timing`，HTTP 是 `GET /api/sessions/{id}/subagents`（`crates/server/src/collaboration/subagent_route.rs` 把它与 `list::descendants` 的树拼在一起），面板是 `web/src/components/collaboration/SubagentPanel.tsx` | 已实现（2026-11-20，库 + CLI + HTTP + 面板） |
 | `SubagentErrorCode` 词表（约 35 个具名错误码） | `subagent/src/error.ts` | `crates/subagent/src/tool/error_code.rs` 的 `Code`（**28** 个变体）+ `ALL` + `from_kind`（9 臂穷尽、无 `_ =>`）+ `from_error`（先按文案、后按 kind）。DSH 35 个里 7 个在本 crate 无对应概念（`preset_*`、`model_selection_*`、`subagent_control_*`、`draining`），未硬造；`DUPLICATE_PROVIDER`→`provider_changed`、`LLM_PROVIDER_NOT_FOUND`→`no_provider` | 已实现（2026-11-20） |
-| `interrupt` 的祖先权限校验（只允许 user 或同树 live ancestor） | `subagent/src/manager.ts` `interrupt(target, authority)` | `crates/subagent/src/catalog/authority.rs` 的 `Caller{User,Session}`/`Verdict{Allow,Deny}`/`check`/`ancestry`/`describe_ancestry`：禁止停自己、禁止停祖先、禁止跨树；链路读不出即拒绝（fail closed）；`MAX_ANCESTRY=64` 且遇环 `Refused`。CLI `agent-evolution subagent interrupt --as <id|user>`，默认 user。检查在写 marker **之前**。**仍缺** DSH 的 live 约束（已 `session/end` 的祖先仍算祖先） | 已实现（2026-11-20） |
+| `interrupt` 的祖先权限校验（只允许 user 或同树 live ancestor） | `subagent/src/manager.ts` `interrupt(target, authority)` | `crates/subagent/src/catalog/authority.rs` 的 `Caller{User,Session}`/`Verdict{Allow,Deny}`/`check`/`ancestry`/`describe_ancestry`：禁止停自己、禁止停祖先、禁止跨树；链路读不出即拒绝（fail closed）；`MAX_ANCESTRY=64` 且遇环 `Refused`。CLI `agent-evolution subagent interrupt --as <id|user>`，默认 user。检查在写 marker **之前**。调用者已写 `session/end` 时拒绝（live 约束，本轮补齐）：死掉的祖先不再有中断权限，user 仍可清理残留 marker | 已实现（2026-11-20 + 本轮） |
 
 **代价**：DSH 的子代理是一个能容纳多种后端、能观察失败、能按 schema 交付、能被外部 steer/
 interrupt、能冷恢复的子系统；agent-evolution 是一个刻意最小的递归装置——单并发、depth 链、结果从
@@ -171,6 +173,7 @@ interrupt、能冷恢复的子系统；agent-evolution 是一个刻意最小的�
 | `surfaceOp: {op:'replace',startSeq,endSeq}` 表层改写（唯一表层变更） | `compaction/src/types.ts`、`checkpoint.ts` | `context/compressed` 加可选 `surfaceOp`（`SurfaceOp{Hide,Replace}`）；`agent/history.rs` 的 `to_llm_messages_with_mode` 支持 hide/replace 两模式，仍两遍配对闭合 | 已实现（W4 `6150b27`） |
 | 孤儿锁可检测（start 与 end 间崩溃留痕迹，非虚假成功） | `compaction-basic/src/region.ts` | `crates/session/src/log/compact.rs` 的 `open_compaction(store)->Option<u64>` 报出没有 `compaction/end` 的 `compaction/start`（3 个单测，含手工孤儿 start） | 已实现（C 波） |
 | `compaction/summary-error` waterfall 恢复协议 | `compaction/src/index.ts` | 摘要器报错或返回空白时写 `compaction/summary-error{reason,message}` + `compaction/end{ok:false}`，**不写 summary、不隐藏历史**，且 `compact_log` 返回 `Ok(false)` 不让整轮 turn 失败 | 已实现（C 波，方向=多给） |
+| 摘要记账（model / token / usage） | `compaction/src/index.ts` 的 summary 事件 | `compaction/summary` 与 `summary-error` 现在可带可选 `meta{model?,usage?}`：`ProviderSummarizer::metadata_json()` 从 `last_usage()` 填，`TruncatingSummarizer` 保持无元数据；`usage` 缺席表示 provider 没报，不是零（本轮）。`raw` 不复制：摘要文本本身就是模型输出，额外 raw 只会把同一段正文写两遍 | 已实现（本轮） |
 | image-offload（摘要时省略图片） | `compaction-image-offload/` | **不需要**：附件字节存在 `<dataDir>/blobs/`，事件里只有引用（`{kind,id,mediaType,bytes,…}`），摘要本身是纯文本，事件里没有可卸载的图片负载 | 等价（机制上无对象可卸） |
 | tool-result-pruner（裁剪旧工具结果） | `compaction-tool-result-pruner/` | `crates/context/src/prune/mod.rs` 的 `prune_tool_outputs`（按阈值裁旧 tool/result 正文、保配对、UTF-8 边界） | 已实现（W4 `6150b27`） |
 | tool-pairing 安全切点（按 tool call/result 内容而非 step 标记） | `compaction/src/tool-pairing.ts` | `history.rs` `closed_hidden_set()` 两遍配对闭合（同类保证，机制不同） | 已实现（等价） |
@@ -178,7 +181,7 @@ interrupt、能冷恢复的子系统；agent-evolution 是一个刻意最小的�
 
 **代价**：DSH 能精确表达「哪里被替换、事务是否完整、摘要失败怎么恢复」，并支持图片卸载与
 结果裁剪；agent-evolution 用一条 `compaction/summary` + 事务括号做到「少发旧消息」，失败方向安全，
-C 波补齐了三事件事务、孤儿检测与失败不隐藏；仍差的是通用的 `compaction/summary-error`
+C 波补齐了三事件事务、孤儿检测与失败不隐藏，本轮补了摘要的 model/usage 元数据；仍差的是通用的 `compaction/summary-error`
 waterfall 插件式恢复（agent-evolution 是内建策略，不是可插拔监听器，但观察面 `Dispatch` 已提供）；image-offload 在此设计下无对象可卸。
 
 ---
