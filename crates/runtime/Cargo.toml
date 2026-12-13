@@ -17,6 +17,7 @@ agent-evolution-llm = { path = "../llm" }
 agent-evolution-mcp = { path = "../mcp" }
 agent-evolution-net = { path = "../net" }
 agent-evolution-plugin = { path = "../plugin" }
+agent-evolution-sandbox = { path = "../sandbox" }
 agent-evolution-session = { path = "../session" }
 agent-evolution-skill = { path = "../skill" }
 agent-evolution-subagent = { path = "../subagent" }

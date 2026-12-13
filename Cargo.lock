@@ -208,6 +208,7 @@ dependencies = [
  "agent-evolution-mcp",
  "agent-evolution-net",
  "agent-evolution-plugin",
+ "agent-evolution-sandbox",
  "agent-evolution-session",
  "agent-evolution-skill",
  "agent-evolution-subagent",

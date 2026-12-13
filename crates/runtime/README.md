@@ -1,9 +1,9 @@
 ---
 dir: crates/runtime
 layer: L3
-role: reusable agent runtime assembly; owns the bridge, context-tool and wiring modules
-public: [bridges, context_tools, wiring, harness, build, BuildOptions, WiredTools, McpAuth, Runtime, RuntimeOptions, Harness]
-may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-context, agent-evolution-core, agent-evolution-exec, agent-evolution-experts, agent-evolution-llm, agent-evolution-mcp, agent-evolution-net, agent-evolution-plugin, agent-evolution-session, agent-evolution-skill, agent-evolution-subagent, agent-evolution-team, agent-evolution-tool, agent-evolution-workbench]
+role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
+public: [bridges, context_tools, exec_sandbox, host, wiring, build, BuildOptions, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
+may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-context, agent-evolution-core, agent-evolution-exec, agent-evolution-experts, agent-evolution-llm, agent-evolution-mcp, agent-evolution-net, agent-evolution-plugin, agent-evolution-sandbox, agent-evolution-session, agent-evolution-skill, agent-evolution-subagent, agent-evolution-team, agent-evolution-tool, agent-evolution-workbench]
 must_not:
   - import agent-evolution-cli or agent-evolution-server
   - own CLI argument parsing or UI state
@@ -18,6 +18,8 @@ gate: cargo run -q -p archcheck --offline
 | `bridges/` | 把 MCP、插件、子代理等能力桥成工具 |
 | `context_tools/` | 上下文压缩/检索暴露给模型的工具 |
 | `wiring/` | `build` 装配层：选项、MCP 认证、已接线工具的汇总 |
+| `exec_sandbox.rs` | 把 sandbox crate 的 `Enforcer` 桥成 exec 的 `Sandbox` |
+| `host.rs` | 把 `Runtime` 与一轮 `Agent` 绑成一个生命周期对象 |
 
 ## 做什么
 
@@ -25,16 +27,27 @@ gate: cargo run -q -p archcheck --offline
 产品接线；这个 crate 只接收已经配置好的 provider、workspace、data dir、approver、
 sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在一起，供其他宿主复用。
 
-当前已经迁入 `bridges`、`context_tools` 和 `wiring`。CLI 通过 `Runtime::build(RuntimeOptions)` 使用它们，
-所以 `agent-evolution chat`/`agent-evolution web` 的行为不变；`wiring::build`/`BuildOptions`/`WiredTools`
+当前已经迁入 `bridges`、`context_tools`、`exec_sandbox`、`host` 和 `wiring`。CLI chat 通过
+`Host` 使用这套装配，`agent-evolution chat` 的行为不变；Web 仍直接使用
+`Runtime::build` + `Agent`，尚未迁到 `Host`。`wiring::build`/`BuildOptions`/`WiredTools`
 仍然公开，作为迁移窗口内的低层实现。
 
 ## 公开面
 
 稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
-如果宿主还要跑一轮对话，用 `Harness::new(runtime, agent_options)`：它把 `runtime.runner()` 填进
-`Options::tools`、把插件 hooks 追加到调用方 hooks 之后，再构造 `Agent`；`harness.run(text)` 就是一轮。
+
+`Host` 是客户端最小入口：`Host::from_options(runtime_options, agent_options)` 或
+`Host::from_runtime(runtime, agent_options)` 会填好 tool runner、把插件 hooks 安装在调用方 hooks
+之前，并让 runtime 活到这一轮结束。`host.run(text)` 就是一轮；`host.runtime()` 仍可读 catalog 与诊断。
+一个不依赖 CLI 的可运行样例在 `examples/headless_host.rs`：
+
+```text
+cargo run -p agent-evolution-runtime --example headless_host -- --check
+```
+
+`ExecSandbox` 是 sandbox `Enforcer` 与 exec `Sandbox` 之间的唯一桥；CLI 的同名模块只是转出。
+
 `bridges`、`context_tools`、`wiring` 模块，以及 `build`、`BuildOptions`、`WiredTools`、`McpAuth` 仍可用。
 `McpAuth` 是宿主注入点：交互式 OAuth 留在 CLI，runtime 只要 token。
 
@@ -43,6 +56,9 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 只允许依赖 L0–L2 的产品 crate。`agent` 仍然只认识 `ToolRunner`，不认识 `tool`；
 `runtime` 负责把 `tool` 的执行器桥接给 `agent`。MCP 子进程、插件宿主和团队 worker
 的生命周期由 `runtime` 的持有者负责关闭。
+
+`Host` 不打开会话日志、不选择 provider、不解析 CLI 参数、不决定会话生命周期；它只把
+已经装配好的 runtime 与一轮 agent 绑定，避免 runtime 在第一次工具调用前被 drop。
 
 ## 不要做
 

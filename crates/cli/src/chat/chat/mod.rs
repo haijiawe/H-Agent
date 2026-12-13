@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_evolution_agent::{
-    Agent, EventLog, Options as AgentOptions, ProviderSummarizer, ToolResult as AgentToolResult,
+    EventLog, Options as AgentOptions, ProviderSummarizer, ToolResult as AgentToolResult,
 };
 use agent_evolution_config::Config;
 use agent_evolution_core::{Event, EventType, Result};

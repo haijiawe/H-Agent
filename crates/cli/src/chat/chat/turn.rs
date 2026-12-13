@@ -721,7 +721,7 @@ fn build_provider(
 }
 
 struct PreparedTurn {
-    agent: Agent,
+    host: agent_evolution_runtime::Host,
     tool_names: Vec<String>,
     delta: Arc<Mutex<DeltaState>>,
     watch: TurnWatch,
@@ -734,7 +734,7 @@ fn run_prepared_turn(
     stderr: &mut dyn Write,
 ) -> std::result::Result<i32, i32> {
     let prepared = build_agent(inputs, setup, stderr)?;
-    let (result, run_err) = prepared.agent.run(inputs.prompt);
+    let (result, run_err) = prepared.host.run(inputs.prompt);
     prepared.watch.finish();
     let facts = agent_evolution_agent::turn_facts(
         setup.store.as_ref(),
@@ -839,11 +839,11 @@ fn build_agent(
         wrote: false,
         last_step: 0,
     }));
-    let options = build_agent_options(inputs, setup, &runtime, tools, system, &delta, &watch);
-    let agent = Agent::new(options)
+    let options = build_agent_options(inputs, setup, tools, system, &delta, &watch);
+    let host = agent_evolution_runtime::Host::from_runtime(runtime, options)
         .map_err(|e| runtime_error_str(stderr, &format!("agent: {}", e.message())))?;
     Ok(PreparedTurn {
-        agent,
+        host,
         tool_names,
         delta,
         watch,
@@ -937,7 +937,6 @@ fn write_turn_header(
 fn build_agent_options(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    runtime: &agent_evolution_runtime::Runtime,
     tools: Option<Arc<dyn agent_evolution_agent::ToolRunner>>,
     system: String,
     delta: &Arc<Mutex<DeltaState>>,
@@ -985,9 +984,9 @@ fn build_agent_options(
     // window shrinks here and nowhere else. Read once per turn, before the run:
     // what a turn sends is decided at that moment.
     options.hidden = Some(Arc::new(crate::context_tools::hidden_hook(&setup.log_path)));
-    // A loaded plugin may have contributed a `before_turn` hook; the seam is
-    // inert (and writes no `hook/rewrite`) when the set is empty.
-    options.hooks = runtime.hooks().clone();
+    // A loaded plugin may have contributed a `before_turn` hook; `Host` installs
+    // those before this function's own goal fence. Keeping the merge in one
+    // place is what stops a caller from silently dropping plugin hooks.
     // Where this turn's requests go, as a label for `request/context`, and what
     // that line promises about its prompt cache: one call, because the policy is
     // looked up by that label and splitting the two is how they drift.

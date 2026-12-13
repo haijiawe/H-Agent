@@ -78,16 +78,26 @@ drop 时关闭它们。还没迁移的调用方可以继续使用
 `agent_evolution_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
 `Runtime::as_wired` / `Runtime::into_wired` 拿到低层值。
 
-如果宿主还要跑一轮对话，不要再手写“把 `runtime.runner()` 塞进
-`agent_evolution_agent::Options.tools`、再合并 `runtime.hooks()`”这段装配：
+如果宿主还要跑一轮对话，用 `Host`。它拥有 runtime 和 agent，保证 MCP 客户端与插件
+宿主不会在第一次工具调用前被 drop：
 
 ```rust
-let harness = agent_evolution_runtime::Harness::new(runtime, agent_options)?;
-let (result, error) = harness.run("总结这个目录");
+let host = agent_evolution_runtime::Host::from_runtime(runtime, agent_options)?;
+let (result, error) = host.run("总结这个目录");
 ```
 
-`Harness` 保留调用方自己的 hooks，再把插件 hooks 追加在后面；`harness.agent()` 和
-`harness.runtime()` 仍可拿到两侧，方便取消、快照或诊断。
+`Host::from_options(runtime_options, agent_options)` 是“先建 runtime 再建 host”的快捷路径；
+`host.agent()` 和 `host.runtime()` 仍可拿到两侧，方便取消、快照或诊断。插件 hooks 会安装在
+调用方 hooks 之前，所以调用方不要再把 `runtime.hooks()` 自己复制进 options。
+
+不依赖 CLI 的可运行样例：
+
+```text
+cargo run -p agent-evolution-runtime --example headless_host -- --check
+cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问题"
+```
+
+`--check` 只构建 host，不发模型请求；真跑一轮需要先设置 `AGENT_EVOLUTION_MODEL`。
 
 ## 5. 给插件声明权限
 

@@ -5,16 +5,19 @@
 //! and memory prompt wiring; those are product adapters, not runtime policy.
 //!
 //! A host that wants the stable surface should call [`Runtime::build`] with
-//! [`RuntimeOptions`]. `wiring::BuildOptions` and `wiring::WiredTools` remain
-//! public as the low-level implementation, so an existing caller can migrate one
-//! name at a time without changing behaviour.
+//! [`RuntimeOptions`]. A host that also wants to run turns should keep the
+//! runtime and agent together in [`Host`]. `wiring::BuildOptions` and
+//! `wiring::WiredTools` remain public as the low-level implementation, so an
+//! existing caller can migrate one name at a time without changing behaviour.
 
 pub mod bridges;
 pub mod context_tools;
-pub mod harness;
+pub mod exec_sandbox;
+pub mod host;
 pub mod wiring;
 
-pub use harness::Harness;
+pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};
+pub use host::Host;
 pub use wiring::{build, BuildOptions, McpAuth, WiredTools};
 
 use std::sync::Arc;
