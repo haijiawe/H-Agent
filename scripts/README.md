@@ -44,8 +44,9 @@ node scripts/sync.cjs --message-file msg.txt
 node scripts/sync.cjs --no-commit "..."   # 只推送已有的 HEAD
 ```
 
-token 从 `$env:GITHUB_PAT` 或 `$env:AGENT_EVOLUTION_CREDENTIALS` 指向的 YAML（默认 `D:\dsh\.credentials.yaml`）
-里的 `GITHUB_PAT:` 读，从不打印。若哪天 `git push` 能用了，删掉这个脚本是**改进**而不是损失。
+token 从 `$env:GITHUB_PAT` 或 `$env:AGENT_EVOLUTION_CREDENTIALS` 指向的 YAML 里的
+`GITHUB_PAT:` 读，从不打印；没有默认凭证路径，两个都没设时直接报错。这个脚本现在只是
+API 流程的备用路径；`git push` 可用时不必经过它。
 
 ## 新东西放哪
 

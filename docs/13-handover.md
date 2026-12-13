@@ -73,9 +73,9 @@ node scripts/sync.cjs --no-commit        # 推送并对齐当前 HEAD
 node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东西
 ```
 
-第三步是大家会忘的那一步。通过 API 创建的提交是一个新对象，所以即使树逐字节相同，它的 SHA 也和本地不同；`sync.cjs` 在本地重建那个对象（API 会把时间戳归一到 `Z` 并丢掉消息末尾的换行，所以它两个维度都试），并且**拒绝移动分支**，除非重建对象哈希到 GitHub 报出的那个 SHA。它从 `$GITHUB_PAT`，或 `$AGENT_EVOLUTION_CREDENTIALS`（默认 `D:\dsh\.credentials.yaml`）里的 `GITHUB_PAT:` 读 token，且从不打印它。
+第三步是大家会忘的那一步。通过 API 创建的提交是一个新对象，所以即使树逐字节相同，它的 SHA 也和本地不同；`sync.cjs` 在本地重建那个对象（API 会把时间戳归一到 `Z` 并丢掉消息末尾的换行，所以它两个维度都试），并且**拒绝移动分支**，除非重建对象哈希到 GitHub 报出的那个 SHA。它从 `$GITHUB_PAT`，或 `$AGENT_EVOLUTION_CREDENTIALS` 指向的 YAML 里的 `GITHUB_PAT:` 读 token，且从不打印它；没有默认凭证路径，两个都没设时直接报错。
 
-如果你哪天把 `git push` 弄通了，删掉 `scripts/sync.cjs`，回到裸 git——这个脚本只是为了绕开一台机器的网络。
+`git push` 现在可用，日常提交直接用它；`sync.cjs` 保留为 API 流程的备用路径，不再承担唯一的推送通道。
 
 ## 造了什么
 

@@ -171,8 +171,9 @@ node scripts/sync.cjs --dry "信息"                   # 说会发生什么，�
 的时区偏移），并且除非重建出来的对象哈希等于 GitHub 报的那个 SHA，否则拒绝移动分支。
 它跑完之后，`git status` 会显示 `master...origin/master`，前不领先、后不落后。
 
-token 来自 `$GITHUB_PAT`，或者 `$AGENT_EVOLUTION_CREDENTIALS`（默认
-`D:\dsh\.credentials.yaml`）里的 `GITHUB_PAT:`。它永远不会被打印出来。
+token 来自 `$GITHUB_PAT`，或者 `$AGENT_EVOLUTION_CREDENTIALS` 指向的 YAML 里的
+`GITHUB_PAT:`。没有默认路径；两个都没设时 `sync.cjs` 直接报错，不会去猜别的
+checkout 的凭证目录。它永远不会被打印出来。
 
 ## 任务卡
 

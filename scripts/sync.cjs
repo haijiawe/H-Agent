@@ -24,8 +24,9 @@
 //   node scripts/sync.cjs --no-commit          push and align the current HEAD
 //   node scripts/sync.cjs --dry "message"      say what would happen, write nothing
 //
-// The token comes from $GITHUB_PAT, or from `GITHUB_PAT:` in
-// $AGENT_EVOLUTION_CREDENTIALS (default $AGENT_EVOLUTION_CREDENTIALS or D:\dsh\.credentials.yaml).
+// The token comes from $GITHUB_PAT, or from `GITHUB_PAT:` in the YAML named by
+// $AGENT_EVOLUTION_CREDENTIALS. There is no default path: guessing another
+// checkout's credential store is worse than stopping with a clear error.
 // Nothing is logged.
 
 const { execFileSync } = require('node:child_process');
@@ -62,7 +63,10 @@ function gitText(argv) {
 
 function token() {
   if (process.env.GITHUB_PAT) return process.env.GITHUB_PAT;
-  const file = process.env.AGENT_EVOLUTION_CREDENTIALS || path.join('D:', 'dsh', '.credentials.yaml');
+  const file = process.env.AGENT_EVOLUTION_CREDENTIALS;
+  if (!file) {
+    throw new Error('no GitHub token: set GITHUB_PAT, or point AGENT_EVOLUTION_CREDENTIALS at a YAML file containing GITHUB_PAT:');
+  }
   const m = /GITHUB_PAT:\s*(\S+)/.exec(fs.readFileSync(file, 'utf8'));
   if (!m) throw new Error(`no GITHUB_PAT in ${file}`);
   return m[1];
