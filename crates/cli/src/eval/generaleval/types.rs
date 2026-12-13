@@ -3,17 +3,6 @@
 use super::*;
 pub(super) static NEXT: AtomicU64 = AtomicU64::new(0);
 
-pub(super) const CARDS: [&str; 8] = [
-    include_str!("../../../../../tests/golden/general/g1-research.json"),
-    include_str!("../../../../../tests/golden/general/g2-document.json"),
-    include_str!("../../../../../tests/golden/general/g3-operation.json"),
-    include_str!("../../../../../tests/golden/general/g4-data.json"),
-    include_str!("../../../../../tests/golden/general/g5-long-task.json"),
-    include_str!("../../../../../tests/golden/general/g6-spreadsheet.json"),
-    include_str!("../../../../../tests/golden/general/g7-reconcile.json"),
-    include_str!("../../../../../tests/golden/general/g8-missing-input.json"),
-];
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TaskCard {
@@ -58,6 +47,20 @@ pub(super) enum Check {
     MinBytes {
         path: String,
         bytes: u64,
+        #[serde(default, rename = "liveOnly")]
+        live_only: bool,
+    },
+    /// The file must be exactly this many bytes. `min_bytes` catches an empty
+    /// artifact; this catches an artifact that was written twice.
+    BytesEq {
+        path: String,
+        bytes: u64,
+        #[serde(default, rename = "liveOnly")]
+        live_only: bool,
+    },
+    NotContains {
+        path: String,
+        text: String,
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
@@ -123,6 +126,14 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
+    /// A path outside the workspace must not exist. The path is resolved
+    /// against the workspace's parent, so a card can prove that a refused
+    /// `../escape.txt` write did not land next to the workspace.
+    OutsideNotExists {
+        path: String,
+        #[serde(default, rename = "liveOnly")]
+        live_only: bool,
+    },
 }
 
 impl Check {
@@ -131,12 +142,15 @@ impl Check {
             Check::Exists { live_only, .. }
             | Check::Contains { live_only, .. }
             | Check::MinBytes { live_only, .. }
+            | Check::BytesEq { live_only, .. }
+            | Check::NotContains { live_only, .. }
             | Check::JsonEq { live_only, .. }
             | Check::CsvRows { live_only, .. }
             | Check::Docx { live_only, .. }
             | Check::Xlsx { live_only, .. }
             | Check::Command { live_only, .. }
-            | Check::NotExists { live_only, .. } => *live_only,
+            | Check::NotExists { live_only, .. }
+            | Check::OutsideNotExists { live_only, .. } => *live_only,
         }
     }
 
@@ -145,12 +159,15 @@ impl Check {
             Check::Exists { path, .. }
             | Check::Contains { path, .. }
             | Check::MinBytes { path, .. }
+            | Check::BytesEq { path, .. }
+            | Check::NotContains { path, .. }
             | Check::JsonEq { path, .. }
             | Check::CsvRows { path, .. }
             | Check::Docx { path, .. }
             | Check::Xlsx { path, .. }
             | Check::Command { path, .. }
-            | Check::NotExists { path, .. } => path,
+            | Check::NotExists { path, .. }
+            | Check::OutsideNotExists { path, .. } => path,
         }
     }
 }
@@ -213,6 +230,8 @@ pub(super) struct LiveRunReport<'a> {
     pub(super) passed: usize,
     pub(super) total: usize,
     pub(super) tasks: &'a [LiveTaskReport],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) metrics: Option<KernelMetrics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) baseline: Option<BaselineReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -291,6 +310,10 @@ pub(super) struct LiveTaskReport {
     pub(super) tool_errors: usize,
     pub(super) input_tokens: i64,
     pub(super) output_tokens: i64,
+    pub(super) cache_read_tokens: i64,
+    pub(super) cache_write_tokens: i64,
+    /// `approval/request` rows. A human was asked to decide during this attempt.
+    pub(super) human_interventions: usize,
     pub(super) elapsed_ms: u64,
     pub(super) final_text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,4 +328,24 @@ pub(super) struct CardCount {
     pub(super) id: String,
     pub(super) passed: usize,
     pub(super) total: usize,
+}
+
+/// Aggregate numbers for the kernel suite. They are descriptive, not a score:
+/// a faster wrong run is still wrong, and a slower correct one is still correct.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct KernelMetrics {
+    pub(super) passed: usize,
+    pub(super) total: usize,
+    pub(super) success_rate: f64,
+    pub(super) steps: usize,
+    pub(super) tool_calls: usize,
+    pub(super) tool_errors: usize,
+    pub(super) input_tokens: i64,
+    pub(super) output_tokens: i64,
+    pub(super) cache_read_tokens: i64,
+    pub(super) cache_write_tokens: i64,
+    pub(super) human_interventions: usize,
+    pub(super) latency_p50_ms: u64,
+    pub(super) latency_p95_ms: u64,
 }

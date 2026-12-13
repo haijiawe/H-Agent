@@ -37,26 +37,28 @@ pub const USAGE: &str = "usage: agent-evolution eval [flags]
 Run the agent-loop eval. The default scripted provider drives the real agent,
 session log, and tool executor; no network or model call is made. Pass --live
 for the named live tasks, or --gaia <file> for a local GAIA-style dataset.
-Pass --general for the G1-G8 general-task cards: offline fixture checks by
-default, or a live run through the configured provider with --live.
+Pass --general for the G1-G8 general-task cards, or --kernel for the K1-K8
+kernel cards: offline fixture checks by default, or a live run through the
+configured provider with --live.
 
 Flags:
   --json            print one JSON object instead of the human report
   --list            list the task names and what each one exercises
   --task <name>     run only this task (also accepts --task=<name>)
   --general         run the G1-G8 general-task cards (offline, or live with --live)
+  --kernel          run the K1-K8 kernel cards (offline, or live with --live)
   --live            use the configured real provider instead of the scripted one
   --model <id>      model override for --live or --gaia
   --live-task <n>   run only this live task (read_file|write_file|answer)
   --gaia <file>     run a local GAIA-style JSON/JSONL dataset against the live provider
   --gaia-level <n>  only level 1, 2, 3 or all; requires --gaia
   --gaia-limit <n>  run at most n selected GAIA tasks; requires --gaia
-  --repeat <n>      run each general card n times (1-10); requires --general --live
-  --baseline <file> record/compare a passing general-live run; requires --general --live
-  --history <dir>   archive each general-live run as JSON
+  --repeat <n>      run each card n times (1-10); requires --general or --kernel and --live
+  --baseline <file> record/compare a passing card-suite run; requires a suite and --live
+  --history <dir>   archive each card-suite live run as JSON
   --brief <dir>     write an improvement brief for each failed card
-  --trend           read recent runs from --history; requires --general --history
-  --gate            fail when a card is below --baseline; requires --general --live
+  --trend           read recent runs from --history; requires a suite and --history
+  --gate            fail when a card is below --baseline; requires a suite and --live
   --keep            keep each task's temporary workspace and data dir
   -h, --help        print this message
 
@@ -74,6 +76,7 @@ struct Options {
     task: Option<String>,
     keep: bool,
     general: bool,
+    kernel: bool,
     live: bool,
     model: String,
     live_task: Option<String>,
@@ -96,6 +99,7 @@ struct RawOptions {
     task: Option<String>,
     keep: bool,
     general: bool,
+    kernel: bool,
     live: bool,
     model: String,
     live_task: Option<String>,
@@ -119,6 +123,7 @@ impl RawOptions {
             task: None,
             keep: false,
             general: false,
+            kernel: false,
             live: false,
             model: String::new(),
             live_task: None,
@@ -142,6 +147,7 @@ impl RawOptions {
             task: self.task,
             keep: self.keep,
             general: self.general,
+            kernel: self.kernel,
             live: self.live,
             model: self.model,
             live_task: self.live_task,
@@ -156,6 +162,26 @@ impl RawOptions {
             gate: self.gate,
         }
     }
+}
+
+impl Options {
+    fn card_suite(&self) -> Option<&'static crate::generaleval::Suite> {
+        suite_for_flags(self.general, self.kernel)
+    }
+}
+
+fn suite_for_flags(general: bool, kernel: bool) -> Option<&'static crate::generaleval::Suite> {
+    if kernel {
+        Some(&crate::generaleval::KERNEL)
+    } else if general {
+        Some(&crate::generaleval::GENERAL)
+    } else {
+        None
+    }
+}
+
+fn raw_suite(raw: &RawOptions) -> Option<&'static crate::generaleval::Suite> {
+    suite_for_flags(raw.general, raw.kernel)
 }
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
@@ -200,6 +226,7 @@ fn parse_option(
         "--list" => raw.list = true,
         "--keep" => raw.keep = true,
         "--general" => raw.general = true,
+        "--kernel" => raw.kernel = true,
         "--live" => raw.live = true,
         "--trend" => raw.trend = true,
         "--gate" => raw.gate = true,
@@ -435,6 +462,12 @@ fn validate_combinations(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(),
             "agent-evolution eval: --list and --task cannot be combined",
         ));
     }
+    if raw.general && raw.kernel {
+        return Err(fail(
+            stderr,
+            "agent-evolution eval: --general and --kernel cannot be combined",
+        ));
+    }
     Ok(())
 }
 
@@ -487,17 +520,18 @@ fn validate_live(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
 }
 
 fn validate_general(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
-    if raw.general {
+    if raw.general || raw.kernel {
+        let flag = if raw.kernel { "--kernel" } else { "--general" };
         if raw.gaia.is_some() {
             return Err(fail(
                 stderr,
-                "agent-evolution eval: --general and --gaia cannot be combined",
+                &format!("agent-evolution eval: {flag} and --gaia cannot be combined"),
             ));
         }
         if raw.live_task.is_some() {
             return Err(fail(
                 stderr,
-                "agent-evolution eval: --general and --live-task cannot be combined",
+                &format!("agent-evolution eval: {flag} and --live-task cannot be combined"),
             ));
         }
     }
@@ -505,20 +539,20 @@ fn validate_general(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32>
 }
 
 fn validate_repeat(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
-    if raw.repeat_given && !(raw.general && raw.live) {
+    if raw.repeat_given && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "agent-evolution eval: --repeat requires --general and --live",
+            "agent-evolution eval: --repeat requires --general or --kernel and --live",
         ));
     }
     Ok(())
 }
 
 fn validate_baseline(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
-    if raw.baseline.is_some() && !(raw.general && raw.live) {
+    if raw.baseline.is_some() && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "agent-evolution eval: --baseline requires --general and --live",
+            "agent-evolution eval: --baseline requires --general or --kernel and --live",
         ));
     }
     if raw.baseline.is_some() && raw.list {
@@ -534,10 +568,10 @@ fn validate_trend(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
     if !raw.trend {
         return Ok(());
     }
-    if !raw.general || raw.history.is_none() {
+    if raw_suite(raw).is_none() || raw.history.is_none() {
         return Err(fail(
             stderr,
-            "agent-evolution eval: --trend requires --general and --history <dir>",
+            "agent-evolution eval: --trend requires --general or --kernel and --history <dir>",
         ));
     }
     if raw.live
@@ -558,10 +592,10 @@ fn validate_trend(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
 }
 
 fn validate_history(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
-    if raw.history.is_some() && !(raw.general && (raw.live || raw.trend)) {
+    if raw.history.is_some() && !(raw_suite(raw).is_some() && (raw.live || raw.trend)) {
         return Err(fail(
             stderr,
-            "agent-evolution eval: --history requires --general and --live (or --trend)",
+            "agent-evolution eval: --history requires --general or --kernel and --live (or --trend)",
         ));
     }
     if raw.history.is_some() && raw.list {
@@ -574,10 +608,10 @@ fn validate_history(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32>
 }
 
 fn validate_brief(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
-    if raw.brief.is_some() && !(raw.general && raw.live) {
+    if raw.brief.is_some() && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "agent-evolution eval: --brief requires --general and --live",
+            "agent-evolution eval: --brief requires --general or --kernel and --live",
         ));
     }
     if raw.brief.is_some() && raw.list {
@@ -590,10 +624,10 @@ fn validate_brief(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
 }
 
 fn validate_gate(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
-    if raw.gate && !(raw.general && raw.live) {
+    if raw.gate && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "agent-evolution eval: --gate requires --general and --live",
+            "agent-evolution eval: --gate requires --general or --kernel and --live",
         ));
     }
     if raw.gate && raw.baseline.is_none() {
@@ -628,12 +662,20 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             );
             return EXIT_USAGE;
         };
-        return crate::generaleval::trend(options.json, dir, stdout, stderr);
+        let Some(suite) = options.card_suite() else {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution eval: --trend requires --general or --kernel"
+            );
+            return EXIT_USAGE;
+        };
+        return crate::generaleval::trend_for(suite, options.json, dir, stdout, stderr);
     }
-    if options.general {
+    if let Some(suite) = options.card_suite() {
         if options.live {
             return crate::generaleval::run_live(
                 crate::generaleval::LiveOptions {
+                    suite,
                     json: options.json,
                     list: options.list,
                     task: options.task.as_deref(),
@@ -649,7 +691,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 stderr,
             );
         }
-        return crate::generaleval::run(
+        return crate::generaleval::run_suite(
+            suite,
             options.json,
             options.list,
             options.task.as_deref(),
@@ -1849,6 +1892,9 @@ pub(crate) struct LogStats {
     pub(crate) requests: usize,
     pub(crate) input_tokens: i64,
     pub(crate) output_tokens: i64,
+    pub(crate) cache_read_tokens: i64,
+    pub(crate) cache_write_tokens: i64,
+    pub(crate) approvals: usize,
     pub(crate) model_ms: i64,
 }
 
@@ -2092,6 +2138,9 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
             if event.typ == EventType::TOOL_CALL.0 {
                 stats.tool_calls += 1;
             }
+            if event.typ == EventType::APPROVAL_REQUEST.0 {
+                stats.approvals += 1;
+            }
             if event.typ == EventType::TOOL_RESULT.0
                 && event
                     .payload
@@ -2116,6 +2165,14 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
                             .unwrap_or(0);
                         stats.output_tokens += usage
                             .get("outputTokens")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        stats.cache_read_tokens += usage
+                            .get("cacheReadTokens")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        stats.cache_write_tokens += usage
+                            .get("cacheWriteTokens")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
                     }

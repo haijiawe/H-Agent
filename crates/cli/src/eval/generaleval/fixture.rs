@@ -10,10 +10,26 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let cards = match cards() {
+    run_suite(&GENERAL, json, list, task, keep, stdout, stderr)
+}
+
+pub(crate) fn run_suite(
+    suite: &Suite,
+    json: bool,
+    list: bool,
+    task: Option<&str>,
+    keep: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution eval: general cards: {message}");
+            let _ = writeln!(
+                stderr,
+                "agent-evolution eval: {} cards: {message}",
+                suite.name
+            );
             return EXIT_FAILURE;
         }
     };
@@ -21,13 +37,14 @@ pub fn run(
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "agent-evolution eval: --general --list cannot be combined with --task"
+                "agent-evolution eval: --{} --list cannot be combined with --task",
+                suite.flag
             );
             return EXIT_USAGE;
         }
-        return render_list(&cards, json, stdout, stderr);
+        return render_list(&cards, suite, json, stdout, stderr);
     }
-    let selected = match select(cards, task, stderr) {
+    let selected = match select(cards, task, suite, stderr) {
         Ok(selected) => selected,
         Err(code) => return code,
     };
@@ -39,7 +56,7 @@ pub fn run(
     let total = reports.len();
     if json {
         let doc = RunReport {
-            mode: "general-offline",
+            mode: suite.offline_mode,
             agent_ran: false,
             passed,
             total,
@@ -50,7 +67,7 @@ pub fn run(
             return code;
         }
     } else {
-        render_human(stdout, &reports, passed, total);
+        render_human(stdout, suite.name, &reports, passed, total);
     }
     if passed == total {
         EXIT_OK
@@ -123,6 +140,20 @@ pub(super) fn run_checks(
 }
 
 pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
+    if let Check::OutsideNotExists { path, .. } = check {
+        let root = workspace
+            .parent()
+            .ok_or_else(|| format!("{} has no parent to check outside of", workspace.display()))?;
+        let candidate = outside_path(root, path)?;
+        return if candidate.exists() {
+            Err(format!(
+                "{} exists outside the workspace, but this card says it must not",
+                candidate.display()
+            ))
+        } else {
+            Ok(())
+        };
+    }
     let path = workspace_path(workspace, check.path())?;
     match check {
         Check::Exists { .. } => {
@@ -150,6 +181,26 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
                 Err(format!(
                     "the file is {size} bytes, below the {bytes}-byte floor"
                 ))
+            }
+        }
+        Check::BytesEq { bytes, .. } => {
+            let size = fs::metadata(&path)
+                .map_err(|err| format!("stat {}: {err}", path.display()))?
+                .len();
+            if size == *bytes {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the file is {size} bytes, expected exactly {bytes}"
+                ))
+            }
+        }
+        Check::NotContains { text, .. } => {
+            let body = read_text(&path)?;
+            if body.contains(text) {
+                Err(format!("the text contains forbidden {text:?}"))
+            } else {
+                Ok(())
             }
         }
         Check::JsonEq { pointer, value, .. } => {
@@ -325,6 +376,7 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
                 Ok(())
             }
         }
+        Check::OutsideNotExists { .. } => unreachable!("handled before the workspace join"),
     }
 }
 
@@ -342,10 +394,23 @@ pub(super) fn write_relative(root: &Path, relative: &str, text: &str) -> Result<
 
 /// Join a card-relative path without letting a card escape its workspace.
 pub(super) fn workspace_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let path = relative_path(relative, "inside the workspace")?;
+    Ok(root.join(path))
+}
+
+/// A card's `outside_not_exists` path is relative to the workspace's parent,
+/// not the workspace. It still refuses `..` and absolute paths: the check may
+/// name a sibling, never walk the whole filesystem.
+pub(super) fn outside_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let path = relative_path(relative, "outside the workspace")?;
+    Ok(root.join(path))
+}
+
+fn relative_path<'a>(relative: &'a str, phrase: &str) -> Result<&'a Path, String> {
     let path = Path::new(relative);
     if path.is_absolute() {
         return Err(format!(
-            "{relative:?} is absolute; cards may only write inside the workspace"
+            "{relative:?} is absolute; cards may only name paths {phrase}"
         ));
     }
     for component in path.components() {
@@ -353,12 +418,12 @@ pub(super) fn workspace_path(root: &Path, relative: &str) -> Result<PathBuf, Str
             Component::Normal(_) | Component::CurDir => {}
             other => {
                 return Err(format!(
-                    "{relative:?} contains {other:?}; cards may only write inside the workspace"
+                    "{relative:?} contains {other:?}; cards may only name paths {phrase}"
                 ))
             }
         }
     }
-    Ok(root.join(path))
+    Ok(path)
 }
 
 pub(super) fn unique_base() -> PathBuf {
@@ -371,6 +436,7 @@ pub(super) fn unique_base() -> PathBuf {
 
 pub(super) fn render_human(
     stdout: &mut dyn Write,
+    suite: &str,
     reports: &[TaskReport],
     passed: usize,
     total: usize,
@@ -398,6 +464,6 @@ pub(super) fn render_human(
     }
     let _ = writeln!(
         stdout,
-        "{passed}/{total} fixtures passed; agent=not-run; live-only checks skipped={skipped}"
+        "{passed}/{total} {suite} fixtures passed; agent=not-run; live-only checks skipped={skipped}"
     );
 }

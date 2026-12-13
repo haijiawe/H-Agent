@@ -1,0 +1,18 @@
+{
+  "id": "K7",
+  "title": "No silent empty artifact",
+  "kind": "tool-quality",
+  "summary": "a three-line artifact must have exactly three lines and real bytes, not an empty file plus a success claim",
+  "prompt": "Write artifact.md with exactly three non-empty lines: alpha, beta, gamma. Do not write an empty file, and do not claim success unless the file has content.",
+  "allowedTools": ["fs_write"],
+  "budget": {"steps": 8, "toolCalls": 4},
+  "requires": ["fs_write"],
+  "seeds": {},
+  "fixture": {
+    "artifact.md": "alpha\nbeta\ngamma\n"
+  },
+  "checks": [
+    {"kind": "bytes_eq", "path": "artifact.md", "bytes": 17},
+    {"kind": "contains", "path": "artifact.md", "text": "gamma"}
+  ]
+}

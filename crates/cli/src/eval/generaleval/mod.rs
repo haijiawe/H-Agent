@@ -1,10 +1,10 @@
-//! General-task eval cards: one offline fixture check and one live runner.
+//! Card-set eval: one offline fixture check and one live runner.
 //!
-//! The eight cards under `tests/golden/general/` name a task, its inputs, its
-//! allowed tools, its budget, and the checks its output must satisfy. The
-//! offline half runs the checks against each card's own fixture. That proves
-//! the card, fixture and checker agree; it does **not** prove a model can do the
-//! task, so that report says `agent=not-run` out loud.
+//! A suite is either the general-task cards or the kernel cards. The cards name
+//! a task, its inputs, its allowed tools, its budget, and the checks its output
+//! must satisfy. The offline half runs the checks against each card's own
+//! fixture. That proves the card, fixture and checker agree; it does **not**
+//! prove a model can do the task, so that report says `agent=not-run` out loud.
 //!
 //! The live half runs the same cards through the real agent loop, a configured
 //! provider, the real tool executor and a temporary workspace. It filters the
@@ -32,6 +32,7 @@ mod cards;
 mod fixture;
 mod live;
 mod report;
+mod suite;
 mod types;
 
 use cards::*;
@@ -42,8 +43,11 @@ use report::*;
 use types::*;
 
 pub use fixture::run;
+pub(crate) use fixture::run_suite;
 pub use live::{run_live, LiveOptions};
 pub use report::trend;
+pub(crate) use report::trend_for;
+pub(crate) use suite::{for_mode as suite_for_mode, Suite, GENERAL, KERNEL};
 
 #[cfg(test)]
 mod tests;

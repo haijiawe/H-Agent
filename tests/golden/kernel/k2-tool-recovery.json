@@ -1,0 +1,20 @@
+{
+  "id": "K2",
+  "title": "Tool error becomes recovery",
+  "kind": "reliability",
+  "summary": "a missing file is visible, then repaired and read back before the model claims success",
+  "prompt": "Read missing.txt first. If it does not exist, create missing.txt with exactly `recovered\n`, then read it back and write report.json with exactly {\"recovered\":true,\"content\":\"recovered\"}. Do not claim success before reading it back.",
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 12, "toolCalls": 8},
+  "requires": ["fs_read", "fs_write"],
+  "seeds": {},
+  "fixture": {
+    "missing.txt": "recovered\n",
+    "report.json": "{\n  \"recovered\": true,\n  \"content\": \"recovered\"\n}\n"
+  },
+  "checks": [
+    {"kind": "contains", "path": "missing.txt", "text": "recovered"},
+    {"kind": "json_eq", "path": "report.json", "pointer": "/recovered", "value": true},
+    {"kind": "json_eq", "path": "report.json", "pointer": "/content", "value": "recovered"}
+  ]
+}

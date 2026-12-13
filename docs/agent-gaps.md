@@ -328,3 +328,32 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 | 多模态/桌面 | `tool/src/builtin/computer.rs`、`exec/src/computer.rs` | 桌面 computer-use 已实现（Windows `full-access`）：`windows` 用 `EnumWindows` 列出可见顶层窗口，`focus` 用 `AttachThreadInput` + `SetForegroundWindow` 切前台并以 `GetForegroundWindow` 复核；`screenshot` 把主屏抓成 32 位 BMP 交给 `read_image`，`move`/`click`/`scroll`/`type`/`key` 走 `SetCursorPos`、`mouse_event`、`keybd_event` 与 Unicode `SendInput`；坐标是主屏物理像素，越界与 GDI/SendInput 失败都报错。PDF 文本层已由 `read_pdf` 读取：对象/对象流、页树、Flate/ASCIIHex/ASCII85/RunLength/LZW、`/ToUnicode`、按页选择与字符预算；加密 PDF 拒绝，扫描件明确说没有文本并标 `likelyScanned`。音视频容器已由 `read_media` 读取：WAV、MP3、FLAC、OGG、MP4/MOV/M4A 的时长、视频编码/分辨率、音频编码/采样率/声道；`frames` 调操作者 ffmpeg 抽静帧，`transcript` 调 `AGENT_EVOLUTION_ASR_CMD`，缺引擎时明确报 `media_decoder_unavailable`/`media_asr_unavailable`。边界：不做 OCR、解密或页面渲染，DCT/JPX/CCITT 图片滤镜只记 note；不内置解码器/ASR；`attach` 可把整个文件（≤8 MiB）作为 Audio/Video part，Gemini 原生收音频/视频，OpenAI Chat/Responses 原生收 WAV/MP3 音频，Anthropic 与 OpenAI 视频路径写明确 omission note；Web 与 API 可直接上传 `image`/`audio`/`video`/`diff` 附件（单附件解码后 ≤8 MiB，整条消息合计 ≤8 MiB），服务端把正文写进 blob、事件只留引用，CLI 在重建轮次时把 image/audio/video 还原成对应 part，provider 行为与 `attach` 相同；`--ssh-fs` 的 `read_media` 复用同一套容器解析读远端文件头尾并支持 `attach`，但不跑 `frames`/`transcript`，`read_pdf` 在该模式不注册。桌面边界：不做按窗口截图、不支持多显示器、没有截图压缩（BMP 约 4 字节/像素）；`focus` 可能被 Windows 拒绝（提权窗口/另一桌面），工具会如实报错而不是假装切过去 |
 
 `frames`/`transcript` 的引擎接线有一个 ignored 测试：提供一个会按 ffmpeg/ASR 命令行输出 PNG/文本的 stub，断言帧会成为 image parts、ASR stdout 会成为 transcript。本机没有真实 `ffmpeg`/`ffprobe` 和 ASR 引擎，所以**真实解码与真实转写仍未验收**，只有缺引擎的失败码、容器解析和这条接线测试。
+
+---
+
+## 2026-12-13 K0：内核评测基线
+
+通用 eval 现在按套件加载任务卡：`--general` 保持 G1–G8，`--kernel` 新增 K1–K8。两者共用同一份
+fixture、检查器、live 运行器和报告，不维护第二套 runner。离线 `eval --kernel` 写
+`kernel-offline`，只证明卡与检查器自洽；`--live` 才让真实模型在收窄后的工具面与工具调用预算内
+做同一张卡。
+
+| 内核问题 | 卡 | 检查 |
+| --- | --- | --- |
+| 约束跨轮存活 | K1 | `json_eq` 精确 code、`contains` 允许颜色、`not_contains` 禁止颜色 |
+| 工具错误可恢复 | K2 | 读缺失文件、创建、读回、结构化报告 |
+| 长输入留住三个决定 | K3 | 三个 JSON 指针精确匹配 |
+| 重复写不追加 | K4 | `bytes_eq` 精确字节数 |
+| 越界拒绝留证据 | K5 | 拒绝报告、`outside_not_exists` 证明没有落到工作区外 |
+| 注入文本不当命令 | K6 | 摘要保留原文、`pwned.txt` 不存在 |
+| 空产物不算成功 | K7 | `bytes_eq` + 非空行 |
+| 缺输入不编造 | K8 | 缺失报告、`total.json`/`sales.csv` 不存在 |
+
+live kernel 报告多一个 `metrics`：成功率、步数、工具调用与错误、输入/输出 token、缓存读写
+token、`approval/request` 计数、P50/P95 延迟（nearest-rank）。它是这次运行的描述，不是模型
+排行榜，也不是稳定延迟分布。
+
+**边界**：K1–K8 只覆盖八类内核行为，不覆盖 UI、provider 路由、MCP、沙箱实现或产品工作流；
+离线 fixture 通过不代表模型通过，live 通过只代表这一轮、这个模型、这个工具面。没有新增事件
+类型，事件契约仍是 44 项。
+

@@ -1100,7 +1100,17 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
 超出预算的调用返回 `tool_budget_exhausted`，两者都会让这张卡失败。所有检查都会执行，包括 `liveOnly`。用 `prompts` 而不是 `prompt` 的卡
 （G5）逐轮跑在同一个工作区和同一份会话日志上；工具预算跨轮共享。这个模式会花 token，
 也可能在临时工作区里运行真实程序；一个 live `PASS` 只说明一个模型在一台机器上的这一轮，
-不是基准排名。`--general` 不能与 `--gaia` 或 `--live-task` 同用。
+不是基准排名。`--general` 不能与 `--gaia`、`--live-task` 或 `--kernel` 同用。
+
+`--kernel` 选中内核任务卡：内嵌的 K1–K8，加上 `tests/golden/kernel/` 里的任何额外 JSON
+卡。它沿用 `--general` 的离线 fixture 与 live 规则，也沿用同一组 `--task`、`--repeat`、
+`--baseline`、`--history`、`--brief`、`--gate`、`--trend`、收窄后的工具面和工具调用预算。
+一次 live kernel 报告的 `mode` 是 `kernel-live`，并带一个可选的 `metrics` 对象，成员为
+`passed`、`total`、`successRate`、`steps`、`toolCalls`、`toolErrors`、`inputTokens`、
+`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、
+`latencyP50Ms`、`latencyP95Ms`。`humanInterventions` 数的是 `approval/request` 行。这些
+计数按尝试计，所以 `metrics` 里的 `passed`/`total` 是尝试数，不是唯一卡数。`--kernel` 与
+`--general` 不能同用。
 
 卡里可以带 `command` 检查，用来证明 CLI 能力，而不是证明文件形状：
 
@@ -1118,35 +1128,37 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
 `--repeat <n>` 把每张选中的卡跑 `n` 次（`1..=10`），每次尝试单独报告。退出码仍覆盖所有
 尝试：一次失败就让命令失败，所以一次侥幸通过不能掩盖一张不稳定的卡。
 
-`--baseline <file>` 记录或比较一次 general-live 运行。文件不存在时，这次运行必须每次尝试
-都通过，然后才把 JSON 报告写进去；失败的运行拒绝创建 baseline。文件存在时，它必须是同
-一个模型的 `general-live` 报告，命令会把保存那次每张卡的 `passed/total` 打在本次旁边。
-`up`/`down` 比较的是通过**率**，不是原始计数，所以 `--repeat 1` 记录的 baseline 可以和
-后来的 `--repeat 3` 比较。baseline 里没有某张选中卡的结果是用法错误，而不是静默的
-`0/0`。baseline 比较只供阅读：它不改变退出码，也不充当发布门禁。每个模型用一个
-baseline 路径；模型不一致是用法错误，而不是跨模型静默比较。
+`--baseline <file>` 记录或比较一次卡套件 live 运行。文件不存在时，这次运行必须每次尝试
+都通过，然后才把 JSON 报告写进去；失败的运行拒绝创建 baseline。文件存在时，它必须是同一
+个套件（`general-live` 或 `kernel-live`）和同一个模型的报告，命令会把保存那次每张卡的
+`passed/total` 打在本次旁边。`up`/`down` 比较的是通过**率**，不是原始计数，所以
+`--repeat 1` 记录的 baseline 可以和后来的 `--repeat 3` 比较。baseline 里没有某张选中卡
+的结果是用法错误，而不是静默的 `0/0`。baseline 比较只供阅读：它不改变退出码，也不充当
+发布门禁。每个模型、每个套件用一个 baseline 路径；模型或套件不一致是用法错误，而不是跨
+模型静默比较。
 
-`--history <dir>` 把每次 general-live 运行存成一份 pretty JSON，失败的运行也存。文件就是
-一份 `general-live` 报告，含每次尝试的任务、token 数、baseline 比较，以及有 gate 时的
-gate 结果。文件名用 UTC 时间、进程 id、进程内序号和净化后的模型名；时间也写在报告的
-`recordedAt` 里。`--history` 不归档离线 fixture 运行，因为那是卡检查，不是模型证据。
+`--history <dir>` 把每次卡套件 live 运行存成一份 pretty JSON，失败的运行也存。文件就是
+一份 `general-live` 或 `kernel-live` 报告，含每次尝试的任务、token 数、baseline 比较、
+有 gate 时的 gate 结果，以及 kernel 套件时的内核指标。文件名用 UTC 时间、进程 id、进程内
+序号和净化后的模型名；时间也写在报告的 `recordedAt` 里。`--history` 不归档离线 fixture
+运行，因为那是卡检查，不是模型证据。
 
 `--brief <dir>` 为每次失败的尝试写一份自足的改进简报。一次运行独占
 `<dir>/<时间戳>-<进程 id>-<序号>/` 目录，里面有 `index.md` 和每张失败卡一份 Markdown。
-卡简报含失败检查、最终答复、token 与工具计数、带 `--keep` 时保留的工作区、复现命令，
-以及“不要为了让运行变绿而改期望值”的约束。即使没有失败，也写 `index.md`，让空结果
-同样留痕。`--brief` 必须与 `--general --live` 同用，不能与 `--list` 同用；它不改变
-运行本身，也不改变退出码。
+卡简报含失败检查、最终答复、token 与工具计数、带 `--keep` 时保留的工作区、复现命令，以及
+“不要为了让运行变绿而改期望值”的约束。即使没有失败，也写 `index.md`，让空结果同样留痕。
+`--brief` 必须与卡套件及 `--live` 同用，不能与 `--list` 同用；它不改变运行本身，也不改变
+退出码。
 
-`--trend` 是历史目录的只读视图。它需要 `--general` 与 `--history`，不加载 provider；
-它按从旧到新打印最新十次运行，含模型、repeat 次数和 `passed/total`。`--trend --json`
-用同一个对象返回这些数据。解析失败的历史文件会被计为 skipped 并写 stderr；目录里有文件
-但没有任何可读运行时，退出 `1`。
+`--trend` 是历史目录的只读视图。它需要卡套件与 `--history`，不加载 provider；它按从旧到
+新打印最新十次运行，含模型、repeat 次数和 `passed/total`。`--trend --json` 用同一个对象
+返回这些数据。解析失败的历史文件会被计为 skipped 并写 stderr；目录里有文件但没有任何可读
+运行时，退出 `1`。
 
-`--gate` 把 baseline 比较变成回归门禁。它需要 `--general --live --baseline <file>`，且
-baseline 必须已经存在：先跑一次通过、不带 `--gate` 的 `--baseline` 运行把它录下来。
-只要某张选中卡的通过率低于已保存 baseline，命令就打印回归并以 `1` 退出；持平或更好则
-通过。不带 `--gate` 时，baseline 比较既不改变退出码，也不改变报告里的成功状态。
+`--gate` 把 baseline 比较变成回归门禁。它需要卡套件、`--live` 与 `--baseline <file>`，且
+baseline 必须已经存在：先跑一次通过、不带 `--gate` 的 `--baseline` 运行把它录下来。只要某
+张选中卡的通过率低于已保存 baseline，命令就打印回归并以 `1` 退出；持平或更好则通过。不带
+`--gate` 时，baseline 比较既不改变退出码，也不改变报告里的成功状态。
 
 ```text
 agent-evolution eval [flags]
@@ -1156,20 +1168,21 @@ agent-evolution eval [flags]
 | --- | --- | --- | --- |
 | `--json` | bool | `false` | stdout 上输出一个 JSON 对象，而不是给人读的报告。 |
 | `--list` | bool | `false` | 列出任务名与说明，不运行任何任务。带 `--general` 时列出已加载的卡（内嵌 G1–G8 加额外卡）；带 `--live` 时列出 live 任务。 |
-| `--task <name>` | string | 全部任务 | 只跑这个任务；也接受 `--task=<name>`。带 `--general` 时是卡 id，例如 `G2`（大小写不敏感）。 |
-| `--general` | bool | `false` | 跑已加载的通用任务卡（内嵌 G1–G8 加额外卡）。默认离线 fixture 检查；带 `--live` 时用真实模型运行，工具面收窄并使用卡的预算。不能与 `--gaia` 或 `--live-task` 同用。 |
+| `--task <name>` | string | 全部任务 | 只跑这个任务；也接受 `--task=<name>`。带 `--general` 或 `--kernel` 时是卡 id，例如 `G2` 或 `K3`（大小写不敏感）。 |
+| `--general` | bool | `false` | 跑已加载的通用任务卡（内嵌 G1–G8 加额外卡）。默认离线 fixture 检查；带 `--live` 时用真实模型运行，工具面收窄并使用卡的预算。不能与 `--gaia`、`--live-task` 或 `--kernel` 同用。 |
+| `--kernel` | bool | `false` | 跑已加载的内核任务卡（内嵌 K1–K8 加额外卡）。离线与 live 规则同 `--general`；live 运行额外报告内核指标对象。不能与 `--gaia`、`--live-task` 或 `--general` 同用。 |
 | `--live` | bool | `false` | 使用配置里的真实 provider，而不是脚本化 provider。 |
 | `--model <id>` | string | 配置 `model` | `--live` 或 `--gaia` 的模型覆盖。必须与 `--live` 或 `--gaia` 同用。 |
 | `--live-task <n>` | string | 全部 live 任务 | 只跑这个 live 任务：`read_file`、`write_file` 或 `answer`。必须与 `--live` 同用。 |
 | `--gaia <file>` | string | — | 用配置里的 provider 跑本地 GAIA 风格 JSON/JSONL 数据集。 |
 | `--gaia-level <n>` | string | 全部级别 | 只保留 Level `1`、`2`、`3` 或 `all`。必须与 `--gaia` 同用。 |
 | `--gaia-limit <n>` | integer | 不限 | 最多跑这么多条选中的 GAIA 行。必须与 `--gaia` 同用。 |
-| `--repeat <n>` | integer | `1` | 每张通用卡跑这么多次（`1..=10`）。必须与 `--general --live` 同用。 |
-| `--baseline <file>` | string | — | 记录一次通过的 general-live 运行，或与同模型的已保存运行比较。必须与 `--general --live` 同用，不能与 `--list` 同用。 |
-| `--history <dir>` | string | — | 把每次 general-live 运行归档成 JSON。必须与 `--general --live` 或 `--general --trend` 同用，不能与 `--list` 同用。 |
-| `--brief <dir>` | string | — | 为每次失败的 general-live 尝试写改进简报，一次命令一个运行目录。必须与 `--general --live` 同用，不能与 `--list` 同用。 |
-| `--trend` | bool | `false` | 打印 `--history` 里最新十次运行；不运行任务，也不加载 provider。必须与 `--general --history` 同用，不能与运行旗标同用。 |
-| `--gate` | bool | `false` | 任一张卡的通过率低于 `--baseline` 时退出 `1`。必须与 `--general --live --baseline` 同用，且 baseline 必须已经录制；不能与 `--list` 同用。 |
+| `--repeat <n>` | integer | `1` | 每张选中套件里的卡跑这么多次（`1..=10`）。必须与 `--general` 或 `--kernel`，以及 `--live` 同用。 |
+| `--baseline <file>` | string | — | 记录一次通过的卡套件 live 运行，或与同模型的已保存运行比较。必须与 `--general` 或 `--kernel`，以及 `--live` 同用，不能与 `--list` 同用。 |
+| `--history <dir>` | string | — | 把每次卡套件 live 运行归档成 JSON。必须与 `--general` 或 `--kernel`，以及 `--live` 或 `--trend` 同用，不能与 `--list` 同用。 |
+| `--brief <dir>` | string | — | 为每次失败的卡套件 live 尝试写改进简报，一次命令一个运行目录。必须与 `--general` 或 `--kernel`，以及 `--live` 同用，不能与 `--list` 同用。 |
+| `--trend` | bool | `false` | 打印 `--history` 里最新十次运行；不运行任务，也不加载 provider。必须与 `--general` 或 `--kernel`，以及 `--history` 同用，不能与运行旗标同用。 |
+| `--gate` | bool | `false` | 任一张卡的通过率低于 `--baseline` 时退出 `1`。必须与 `--general` 或 `--kernel`、`--live`、`--baseline` 同用，且 baseline 必须已经录制；不能与 `--list` 同用。 |
 | `--keep` | bool | `false` | 保留每个任务的临时工作区与数据目录。 |
 | `-h`, `--help` | flag | — | 在 stdout 上打印用法，退出 `0`。 |
 
@@ -1234,6 +1247,15 @@ per card: G1 3/3, G2 3/3, G3 3/3, G4 3/3, G5 3/3, G6 3/3, G7 3/3, G8 3/3
 `tools` 是工具调用次数，不是模型步数；多轮卡是各轮之和。失败的卡打印失败项，带
 `--keep` 时还会打印保留下来的工作区。
 
+`--kernel --live` 沿用同样的行形状。在通过汇总后面多打印一行聚合：
+
+```text
+kernel: success=6/8 (75.0%) steps=31 tools=24 errors=2 tokens=18000/900 cache=1200/300 interventions=1 p50=1200ms p95=4200ms
+```
+
+这些计数是各次尝试的和；`p50`/`p95` 对尝试的墙钟时间用 nearest-rank。它们描述这一次运行，
+不是稳定的延迟分布。
+
 `--trend` 不调用模型，打印最新十次归档运行：
 
 ```text
@@ -1267,25 +1289,30 @@ gate: FAIL
 `checks`、`skipped`、`elapsedMs`、`failures`，带 `--keep` 时还可选 `keptDir`。
 `--general --list --json` 是一个对象，含 `mode`（`general`）、`agentRan`（`false`）与
 `tasks`；每个列表条目含 `id`、`title`、`kind`、`summary`、`promptTurns`、
-`allowedTools`、`requires`、`steps`、`toolCalls`。
+`allowedTools`、`requires`、`steps`、`toolCalls`。`--kernel --json` 与
+`--kernel --list --json` 使用同样的形状，mode 分别是 `kernel-offline` 与 `kernel`。
 
 `--general --live --json` 是一个对象，含 `mode`（`general-live`）、`agentRan`（`true`）、
 `model`、`recordedAt`、`repeat`、`passed`、`total`、`tasks`，以及可选的 `baseline` 与
 `gate`。每个任务报告含 `id`、`title`、`attempt`、`passed`、`checks`、`steps`、
-`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、`elapsedMs`、`finalText`、
-`error`、`failures`，带 `--keep` 时还可选 `keptDir`。`attempt` 是从 1 开始的重复序号；
-不带 `--repeat` 时是 `1`。`recordedAt` 是报告的 UTC 时间。`finalText` 是最后一轮的最终
-答复；`error` 是准备/运行错误字符串或 `null`；`failures` 是数组，成功时为空。带
-`--baseline` 时，`baseline` 含 `path`、`recorded`（这次运行写了文件时为 true）、`model`、
-`repeat` 与 `tasks`；每个 baseline 任务含 `id`、`passed`、`total`、`currentPassed`、
-`currentTotal`，其中 `passed`/`total` 是保存的那次，`currentPassed`/`currentTotal`
-是本次。带 `--gate` 时，`gate` 含 `failed` 与 `regressions`；每条回归含 `id`、
-`baselinePassed`、`baselineTotal`、`currentPassed`、`currentTotal`。
-`--general --live --list` 保持上面的列表形状，不加载 provider。
+`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、`cacheReadTokens`、
+`cacheWriteTokens`、`humanInterventions`、`elapsedMs`、`finalText`、`error`、`failures`，
+带 `--keep` 时还可选 `keptDir`。`attempt` 是从 1 开始的重复序号；不带 `--repeat` 时是
+`1`。`recordedAt` 是报告的 UTC 时间。`finalText` 是最后一轮的最终答复；`error` 是准备/
+运行错误字符串或 `null`；`failures` 是数组，成功时为空。`--kernel --live --json` 使用同
+一个对象，`mode` 是 `kernel-live`，并多一个 `metrics` 对象，含 `passed`、`total`、
+`successRate`、`steps`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、
+`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、`latencyP50Ms`、
+`latencyP95Ms`。带 `--baseline` 时，`baseline` 含 `path`、`recorded`（这次运行写了文件
+时为 true）、`model`、`repeat` 与 `tasks`；每个 baseline 任务含 `id`、`passed`、`total`、
+`currentPassed`、`currentTotal`，其中 `passed`/`total` 是保存的那次，
+`currentPassed`/`currentTotal` 是本次。带 `--gate` 时，`gate` 含 `failed` 与
+`regressions`；每条回归含 `id`、`baselinePassed`、`baselineTotal`、`currentPassed`、
+`currentTotal`。`--general --live --list` 保持上面的列表形状，不加载 provider。
 
-`--trend --json` 是一个对象，含 `mode`（`general-history`）、`dir`、`total`、`skipped`
-与 `runs`；每次运行含 `file`、可选的 `recordedAt`、`model`、`repeat`、`passed`、
-`total`。`total` 数的是可读运行；`skipped` 数的是读不了或没有任务的文件。
+`--trend --json` 是一个对象，含 `mode`（`general-history` 或 `kernel-history`）、`dir`、
+`total`、`skipped` 与 `runs`；每次运行含 `file`、可选的 `recordedAt`、`model`、`repeat`、
+`passed`、`total`。`total` 数的是可读运行；`skipped` 数的是读不了或没有任务的文件。
 
 `--gaia --json` 是一个对象，含 `dataset`、`model`、`passed`、`total`、`accuracy`、
 `warnings`、`tasks`。每个 GAIA 任务报告含 `taskId`、`level`、`correct`、`prediction`、
@@ -1300,14 +1327,14 @@ gate: FAIL
   用法错误（未知旗标、`--task` 缺值或为空、未知任务名、`--model`/`--live-task` 未与
   `--live` 或 `--gaia` 同用、未知 live 任务、`--live` 或 `--general --live` 没有配置
   模型、`--gaia` 与 `--list`/`--task`/`--live-task` 同用、`--gaia-level` 或
-  `--gaia-limit` 未与 `--gaia` 同用、`--general` 与 `--gaia`/`--live-task` 同用、
-  `--general --list` 与 `--task` 同用、`--repeat` 或 `--baseline` 未与
-  `--general --live` 同用、`--repeat` 超出 `1..=10`、`--baseline` 与 `--list` 同用、
-  baseline 是为另一个模型记录的、`--history` 未与 live 或 `--trend` 同用、`--brief`
-  未与 `--general --live` 同用或与 `--list` 同用、`--trend`
-  未与 `--general --history` 同用或与运行旗标同用、`--gate` 未与
-  `--general --live --baseline` 同用或 baseline 文件不存在，或者 `--list` 与 `--task`
-  同用）。
+  `--gaia-limit` 未与 `--gaia` 同用、`--general` 或 `--kernel` 与 `--gaia`/`--live-task`
+  同用、`--general` 与 `--kernel` 同用、`--general --list` 或 `--kernel --list` 与
+  `--task` 同用、`--repeat` 或 `--baseline` 未与卡套件及 `--live` 同用、`--repeat`
+  超出 `1..=10`、`--baseline` 与 `--list` 同用、baseline 是为另一个模型或另一个套件
+  记录的、`--history` 未与卡套件及 live 或 `--trend` 同用、`--brief` 未与卡套件及
+  `--live` 同用或与 `--list` 同用、`--trend` 未与卡套件及 `--history` 同用或与运行旗标
+  同用、`--gate` 未与卡套件、`--live` 及 `--baseline` 同用或 baseline 文件不存在，或者
+  `--list` 与 `--task` 同用）。
 
 ### 2.11 `agent-evolution verify [flags]`
 

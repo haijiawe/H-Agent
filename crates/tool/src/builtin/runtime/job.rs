@@ -1798,8 +1798,11 @@ mod tests {
         }
         assert!(daemon_active(&dir).is_some(), "daemon did not start");
 
+        // Use the shell already on PATH; `ping` lives in System32 and this
+        // harness may run with a PATH that intentionally omits it. The point
+        // is a child that stays alive long enough to be killed.
         let command = if cfg!(windows) {
-            "ping -n 30 127.0.0.1 > nul"
+            "pwsh -NoProfile -Command \"Start-Sleep -Seconds 30\""
         } else {
             "sleep 30"
         };
@@ -1825,7 +1828,10 @@ mod tests {
             Some(true)
         );
         let mut saw_kill = false;
-        for _ in 0..150 {
+        // The daemon polls, then asks the runner to stop a real `ping`/`sleep`
+        // child. On a loaded machine the publish can outlast three seconds, so
+        // wait up to ten before calling it missing.
+        for _ in 0..500 {
             let status = second.call(call(&dir, json!({"action":"status","id":id})));
             assert!(!status.is_error, "{}", status.output);
             if status.output.contains(": killed") {

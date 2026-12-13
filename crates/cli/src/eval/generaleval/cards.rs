@@ -1,37 +1,31 @@
-//! Loading, selecting and listing the general-task cards.
+//! Loading, selecting and listing the cards of a suite.
 
 use super::*;
 
+#[cfg(test)]
 pub(super) fn cards() -> Result<Vec<TaskCard>, String> {
-    if let Some(dir) = general_card_dir() {
-        return cards_from_dir(&dir);
-    }
-    cards_from_texts(CARDS.iter().map(|text| (*text).to_string()).collect())
+    cards_for(&GENERAL)
 }
 
-/// A checkout may grow its own cards after the binary was compiled. Prefer the
-/// `tests/golden/general` directory of the nearest checkout above the working
-/// directory, and fall back to the embedded eight for an installed binary that
-/// is not sitting in a repository.
-pub(super) fn general_card_dir() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("AGENT_EVOLUTION_GENERAL_CARDS") {
-        let path = PathBuf::from(path);
-        if path.is_dir() {
-            return Some(path);
-        }
-        return None;
+pub(super) fn cards_for(suite: &Suite) -> Result<Vec<TaskCard>, String> {
+    if let Some(dir) = suite.card_dir() {
+        return cards_from_dir_for(suite, &dir);
     }
-    let cwd = std::env::current_dir().ok()?;
-    for ancestor in cwd.ancestors() {
-        let candidate = ancestor.join("tests").join("golden").join("general");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
+    cards_from_texts(
+        suite
+            .embedded
+            .iter()
+            .map(|text| (*text).to_string())
+            .collect(),
+    )
 }
 
+#[cfg(test)]
 pub(super) fn cards_from_dir(dir: &Path) -> Result<Vec<TaskCard>, String> {
+    cards_from_dir_for(&GENERAL, dir)
+}
+
+pub(super) fn cards_from_dir_for(suite: &Suite, dir: &Path) -> Result<Vec<TaskCard>, String> {
     let mut texts = Vec::new();
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|err| format!("read {}: {err}", dir.display()))?
@@ -51,7 +45,7 @@ pub(super) fn cards_from_dir(dir: &Path) -> Result<Vec<TaskCard>, String> {
         texts.push((path.display().to_string(), text));
     }
     if texts.is_empty() {
-        return Err(format!("no general cards in {}", dir.display()));
+        return Err(format!("no {} cards in {}", suite.name, dir.display()));
     }
     cards_from_named_texts(texts)
 }
@@ -94,6 +88,7 @@ pub(super) fn cards_from_named_texts(
 pub(super) fn select(
     cards: Vec<TaskCard>,
     task: Option<&str>,
+    suite: &Suite,
     stderr: &mut dyn Write,
 ) -> Result<Vec<TaskCard>, i32> {
     let Some(name) = task else {
@@ -108,7 +103,8 @@ pub(super) fn select(
             .join(", ");
         let _ = writeln!(
             stderr,
-            "agent-evolution eval: unknown general task {:?}; known: {known}",
+            "agent-evolution eval: unknown {} task {:?}; known: {known}",
+            suite.name,
             one_line(name)
         );
         return Err(EXIT_USAGE);
@@ -118,6 +114,7 @@ pub(super) fn select(
 
 pub(super) fn render_list(
     cards: &[TaskCard],
+    suite: &Suite,
     json: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -142,7 +139,7 @@ pub(super) fn render_list(
         .collect();
     if json {
         let doc = ListReport {
-            mode: "general",
+            mode: suite.list_mode,
             agent_ran: false,
             tasks,
         };

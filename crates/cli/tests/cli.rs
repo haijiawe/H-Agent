@@ -322,7 +322,11 @@ impl FakeLlm {
                 // before dropping the socket; closing with unread bytes is the
                 // other way Windows turns a graceful FIN into an RST.
                 let _ = stream.shutdown(std::net::Shutdown::Write);
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+                // Wait for the client's FIN before dropping. A loaded test box
+                // can take longer than a quarter second to drain and close; if
+                // the socket is dropped first, Windows turns the unread bytes
+                // into an RST and the client sees a flaky os error 10053.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut drain = [0u8; 512];
                 loop {
                     match std::io::Read::read(&mut stream, &mut drain) {
@@ -1009,7 +1013,7 @@ fn eval_repeat_and_baseline_are_gated_on_general_live() {
     let (code, stdout, stderr) = run_cli(&["eval", "--repeat", "2"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--repeat requires --general and --live"),
+        stderr.contains("--repeat requires --general or --kernel and --live"),
         "{stderr}"
     );
 
@@ -1023,7 +1027,7 @@ fn eval_repeat_and_baseline_are_gated_on_general_live() {
     let (code, stdout, stderr) = run_cli(&["eval", "--baseline", "base.json"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--baseline requires --general and --live"),
+        stderr.contains("--baseline requires --general or --kernel and --live"),
         "{stderr}"
     );
 
@@ -1044,7 +1048,7 @@ fn eval_repeat_and_baseline_are_gated_on_general_live() {
     let (code, stdout, stderr) = run_cli(&["eval", "--gate"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--gate requires --general and --live"),
+        stderr.contains("--gate requires --general or --kernel and --live"),
         "{stderr}"
     );
 
@@ -1074,28 +1078,52 @@ fn eval_repeat_and_baseline_are_gated_on_general_live() {
     let (code, stdout, stderr) = run_cli(&["eval", "--general", "--history", "history"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--history requires --general and --live"),
+        stderr.contains("--history requires --general or --kernel and --live"),
         "{stderr}"
     );
 
     let (code, stdout, stderr) = run_cli(&["eval", "--brief", "briefs"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--brief requires --general and --live"),
+        stderr.contains("--brief requires --general or --kernel and --live"),
         "{stderr}"
     );
 
     let (code, stdout, stderr) = run_cli(&["eval", "--general", "--brief", "briefs"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--brief requires --general and --live"),
+        stderr.contains("--brief requires --general or --kernel and --live"),
         "{stderr}"
     );
 
     let (code, stdout, stderr) = run_cli(&["eval", "--trend"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(
-        stderr.contains("--trend requires --general and --history"),
+        stderr.contains("--trend requires --general or --kernel and --history"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn eval_kernel_runs_offline_and_lists_cards() {
+    let (code, stdout, stderr) = run_cli(&["eval", "--kernel", "--list"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains("K1"), "{stdout}");
+    assert!(stdout.contains("K8"), "{stdout}");
+
+    let (code, stdout, stderr) = run_cli(&["eval", "--kernel", "--json"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json report");
+    assert_eq!(value["mode"], "kernel-offline");
+    assert_eq!(value["agentRan"], false);
+    assert_eq!(value["total"], 8);
+    assert_eq!(value["passed"], 8);
+    assert_eq!(value["tasks"][0]["id"], "K1");
+
+    let (code, stdout, stderr) = run_cli(&["eval", "--general", "--kernel"]);
+    assert_eq!(code, 2, "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("--general and --kernel cannot be combined"),
         "{stderr}"
     );
 }

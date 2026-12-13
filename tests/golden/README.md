@@ -10,10 +10,13 @@ Golden 文件解决的是**重构时最贵的那类错误**：投影逻辑改了
 | [`projection/basic.json`](projection/basic.json) | `fixtures/events/v1/happy-path.jsonl` | 折叠成 UI 能直接渲染的行序列 | [`crates/session`](../../crates/session/README.md) 的投影测试 |
 | [`agent/text-turn.json`](agent/text-turn.json) | 一轮纯文本对话（脚本化 provider） | 这一轮**应该**写进日志的完整事件序列 | [`crates/agent`](../../crates/agent/README.md) 的循环测试 |
 | [`general/`](general/README.md) | G1–G8 通用任务卡 | 离线自检 fixture，或真实模型 live 运行（不是逐字节 golden） | `agent-evolution eval --general [--live]` |
+| [`kernel/`](kernel/README.md) | K1–K8 内核任务卡 | 离线自检 fixture，或真实模型 live 运行（不是逐字节 golden） | `agent-evolution eval --kernel [--live]` |
 
-`general/` 是唯一的例外：它不比对字节。离线模式把 `fixture` 写进临时工作区跑 `checks`，
-证明任务卡没有写错；`--live` 模式只写 `seeds`，让真实模型在收窄后的工具面上做同一张卡，
-再跑同一组 `checks`（包括 `liveOnly`）。前者不证明模型会做，后者只证明这一轮、这个模型。
+`general/` 与 `kernel/` 是例外：它们不比对字节。离线模式把 `fixture` 写进临时工作区跑
+`checks`，证明任务卡没有写错；`--live` 模式只写 `seeds`，让真实模型在收窄后的工具面上做
+同一张卡，再跑同一组 `checks`（包括 `liveOnly`）。前者不证明模型会做，后者只证明这一轮、
+这个模型。`kernel/` 的 live 报告还会汇总成功率、步数、token、缓存命中、人工介入和
+P50/P95 延迟；这些数字是这次运行的描述，不是排行榜。
 
 ## 怎么更新一个 golden
 

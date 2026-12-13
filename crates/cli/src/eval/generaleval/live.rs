@@ -8,6 +8,7 @@ use super::*;
 /// measure the card, not the model. The caller still has to ask for `--live`
 /// explicitly; no default path spends tokens.
 pub struct LiveOptions<'a> {
+    pub suite: &'a Suite,
     pub json: bool,
     pub list: bool,
     pub task: Option<&'a str>,
@@ -22,6 +23,7 @@ pub struct LiveOptions<'a> {
 
 pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let LiveOptions {
+        suite,
         json,
         list,
         task,
@@ -49,10 +51,14 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
             return EXIT_USAGE;
         }
     }
-    let cards = match cards() {
+    let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution eval: general cards: {message}");
+            let _ = writeln!(
+                stderr,
+                "agent-evolution eval: {} cards: {message}",
+                suite.name
+            );
             return EXIT_FAILURE;
         }
     };
@@ -60,13 +66,14 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "agent-evolution eval: --general --list cannot be combined with --task"
+                "agent-evolution eval: --{} --list cannot be combined with --task",
+                suite.flag
             );
             return EXIT_USAGE;
         }
-        return render_list(&cards, json, stdout, stderr);
+        return render_list(&cards, suite, json, stdout, stderr);
     }
-    let selected = match select(cards, task, stderr) {
+    let selected = match select(cards, task, suite, stderr) {
         Ok(selected) => selected,
         Err(code) => return code,
     };
@@ -106,15 +113,16 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     let mut reports = Vec::with_capacity(selected.len() * repeat);
     for attempt in 1..=repeat {
         for card in &selected {
-            let mut report = run_live_card(card, &model, Arc::clone(&provider), keep);
+            let mut report = run_live_card(suite, card, &model, Arc::clone(&provider), keep);
             report.attempt = attempt;
             reports.push(report);
         }
     }
     let passed = reports.iter().filter(|report| report.passed).count();
     let total = reports.len();
+    let metrics = (suite.name == "kernel").then(|| kernel_metrics(&reports));
     let baseline = match baseline {
-        Some(path) => match baseline_report(path, &reports, repeat, &model) {
+        Some(path) => match baseline_report(path, &reports, repeat, &model, suite) {
             Ok(report) => Some(report),
             Err(message) => {
                 // The cards did run. If a baseline refuses this run (for
@@ -123,7 +131,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                 // evidence with the error path.
                 if history.is_some() || brief.is_some() {
                     let doc = LiveRunReport {
-                        mode: "general-live",
+                        mode: suite.live_mode,
                         agent_ran: true,
                         model: &model,
                         recorded_at: Some(agent_evolution_market::store::now_rfc3339()),
@@ -131,6 +139,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                         passed,
                         total,
                         tasks: &reports,
+                        metrics: metrics.clone(),
                         baseline: None,
                         gate: None,
                     };
@@ -163,7 +172,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         None
     };
     let doc = LiveRunReport {
-        mode: "general-live",
+        mode: suite.live_mode,
         agent_ran: true,
         model: &model,
         recorded_at: Some(agent_evolution_market::store::now_rfc3339()),
@@ -171,6 +180,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         passed,
         total,
         tasks: &reports,
+        metrics,
         baseline,
         gate: gate_report,
     };
@@ -211,6 +221,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
 }
 
 pub(super) fn run_live_card(
+    suite: &Suite,
     card: &TaskCard,
     model: &str,
     provider: Arc<dyn Provider>,
@@ -218,7 +229,7 @@ pub(super) fn run_live_card(
 ) -> LiveTaskReport {
     let started = Instant::now();
     let base = unique_base();
-    let mut report = match run_live_card_inner(card, model, provider, &base) {
+    let mut report = match run_live_card_inner(suite, card, model, provider, &base) {
         Ok(report) => report,
         Err(message) => LiveTaskReport {
             id: card.id.clone(),
@@ -231,6 +242,9 @@ pub(super) fn run_live_card(
             tool_errors: 0,
             input_tokens: 0,
             output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            human_interventions: 0,
             elapsed_ms: 0,
             final_text: String::new(),
             error: Some(message.clone()),
@@ -248,6 +262,7 @@ pub(super) fn run_live_card(
 }
 
 pub(super) fn run_live_card_inner(
+    suite: &Suite,
     card: &TaskCard,
     model: &str,
     provider: Arc<dyn Provider>,
@@ -294,7 +309,7 @@ pub(super) fn run_live_card_inner(
     } else {
         card.prompts.clone()
     };
-    let session = format!("s_general_{}", card.id.to_ascii_lowercase());
+    let session = format!("s_{}_{}", suite.name, card.id.to_ascii_lowercase());
     let mut steps = 0;
     let mut final_text = String::new();
     let mut error = None;
@@ -306,10 +321,10 @@ pub(super) fn run_live_card_inner(
             session.clone(),
             workspace.to_string_lossy().into_owned(),
         );
-        options.system = live_system(card, &workspace);
+        options.system = live_system(suite, card, &workspace);
         options.tools = Some(Arc::clone(&tools) as Arc<dyn ToolRunner>);
         options.max_steps = card.budget.steps;
-        options.dispatch = crate::telemetry::dispatch(&session, model, "general-eval");
+        options.dispatch = crate::telemetry::dispatch(&session, model, suite.eval_label);
         let agent = match Agent::new(options) {
             Ok(agent) => agent,
             Err(err) => {
@@ -352,6 +367,9 @@ pub(super) fn run_live_card_inner(
         tool_errors: stats.tool_errors,
         input_tokens: stats.input_tokens,
         output_tokens: stats.output_tokens,
+        cache_read_tokens: stats.cache_read_tokens,
+        cache_write_tokens: stats.cache_write_tokens,
+        human_interventions: stats.approvals,
         elapsed_ms: 0,
         final_text,
         error,
@@ -360,16 +378,17 @@ pub(super) fn run_live_card_inner(
     })
 }
 
-pub(super) fn live_system(card: &TaskCard, workspace: &Path) -> String {
+pub(super) fn live_system(suite: &Suite, card: &TaskCard, workspace: &Path) -> String {
     let exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-evolution".to_string());
     format!(
-        "You are running general-agent acceptance card {} ({}). Work only inside the \
+        "You are running the {} acceptance card {} ({}). Work only inside the \
          workspace {}. Use the tools you are offered. This card allows at most {} steps \
          and {} tool calls; a call outside `allowedTools` or beyond the budget is refused \
          and fails the card. Do not claim work you did not do: the files are the evidence. \
          The agent-evolution executable is at {}.",
+        suite.name,
         card.id,
         card.title,
         workspace.display(),
@@ -587,6 +606,25 @@ pub(super) fn render_live_human(stdout: &mut dyn Write, doc: &LiveRunReport<'_>)
         let _ = writeln!(stdout, "per card: {}", per_card.join(", "));
     } else {
         let _ = writeln!(stdout, "{passed}/{total} live tasks passed; model={model}");
+    }
+    if let Some(metrics) = doc.metrics.as_ref() {
+        let _ = writeln!(
+            stdout,
+            "kernel: success={}/{} ({:.1}%) steps={} tools={} errors={} tokens={}/{} cache={}/{} interventions={} p50={}ms p95={}ms",
+            metrics.passed,
+            metrics.total,
+            metrics.success_rate * 100.0,
+            metrics.steps,
+            metrics.tool_calls,
+            metrics.tool_errors,
+            metrics.input_tokens,
+            metrics.output_tokens,
+            metrics.cache_read_tokens,
+            metrics.cache_write_tokens,
+            metrics.human_interventions,
+            metrics.latency_p50_ms,
+            metrics.latency_p95_ms
+        );
     }
     if let Some(baseline) = doc.baseline.as_ref() {
         if baseline.recorded {

@@ -2,6 +2,46 @@
 
 use super::*;
 
+pub(super) fn kernel_metrics(reports: &[LiveTaskReport]) -> KernelMetrics {
+    let total = reports.len();
+    let passed = reports.iter().filter(|report| report.passed).count();
+    let mut latencies: Vec<u64> = reports.iter().map(|report| report.elapsed_ms).collect();
+    latencies.sort_unstable();
+    KernelMetrics {
+        passed,
+        total,
+        success_rate: if total == 0 {
+            0.0
+        } else {
+            passed as f64 / total as f64
+        },
+        steps: reports.iter().map(|report| report.steps).sum(),
+        tool_calls: reports.iter().map(|report| report.tool_calls).sum(),
+        tool_errors: reports.iter().map(|report| report.tool_errors).sum(),
+        input_tokens: reports.iter().map(|report| report.input_tokens).sum(),
+        output_tokens: reports.iter().map(|report| report.output_tokens).sum(),
+        cache_read_tokens: reports.iter().map(|report| report.cache_read_tokens).sum(),
+        cache_write_tokens: reports.iter().map(|report| report.cache_write_tokens).sum(),
+        human_interventions: reports
+            .iter()
+            .map(|report| report.human_interventions)
+            .sum(),
+        latency_p50_ms: percentile(&latencies, 50),
+        latency_p95_ms: percentile(&latencies, 95),
+    }
+}
+
+/// Nearest-rank percentile over an already sorted slice. With eight cards this
+/// is a fact about this run, not a statistically stable latency estimate.
+fn percentile(sorted: &[u64], percent: usize) -> u64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let rank = (sorted.len() * percent).div_ceil(100);
+    let index = rank.saturating_sub(1).min(sorted.len() - 1);
+    sorted[index]
+}
+
 pub(super) fn current_card_counts(reports: &[LiveTaskReport]) -> Vec<CardCount> {
     let mut order = Vec::new();
     let mut counts: BTreeMap<String, CardCount> = BTreeMap::new();
@@ -198,9 +238,10 @@ pub(super) fn write_task_brief(
     body.push_str(&indent_block(&task.final_text));
 
     body.push_str("\n## Reproduce\n\n```\n");
+    let suite = suite_for_mode(doc.mode);
     body.push_str(&format!(
-        "agent-evolution eval --general --live --task {} --model {} --keep\n",
-        task.id, doc.model
+        "agent-evolution eval --{} --live --task {} --model {} --keep\n",
+        suite.flag, task.id, doc.model
     ));
     body.push_str("```\n\n");
     body.push_str(
@@ -214,7 +255,7 @@ pub(super) fn write_task_brief(
          2. Compare the failing check with the task card and its fixture; change the smallest \
          thing that explains the failure.\n\
          3. Add or tighten a regression check for the bug you found.\n\
-         4. Rerun this card, then the full `agent-evolution eval --general --live --gate` run.\n\
+         4. Rerun this card, then the full live gate run for this suite.\n\
          5. Never edit an expected value just to turn a red run green; if the expectation was \
          wrong, say why and record a new baseline.\n",
     );
@@ -255,6 +296,16 @@ pub(super) fn sanitize_component(text: &str) -> String {
 }
 
 pub fn trend(json: bool, dir: &Path, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    trend_for(&GENERAL, json, dir, stdout, stderr)
+}
+
+pub(crate) fn trend_for(
+    suite: &Suite,
+    json: bool,
+    dir: &Path,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
@@ -319,7 +370,7 @@ pub fn trend(json: bool, dir: &Path, stdout: &mut dyn Write, stderr: &mut dyn Wr
     };
     if json {
         let view = HistoryView {
-            mode: "general-history",
+            mode: suite.history_mode,
             dir: dir.to_string_lossy().into_owned(),
             total,
             skipped,
@@ -355,6 +406,7 @@ pub(super) fn baseline_report(
     reports: &[LiveTaskReport],
     repeat: usize,
     model: &str,
+    suite: &Suite,
 ) -> Result<BaselineReport, String> {
     let current = current_card_counts(reports);
     let shown = path.to_string_lossy().into_owned();
@@ -386,8 +438,12 @@ pub(super) fn baseline_report(
     let body = fs::read_to_string(path).map_err(|err| format!("read {}: {err}", path.display()))?;
     let doc: Value = serde_json::from_str(&body)
         .map_err(|err| format!("{} is not JSON: {err}", path.display()))?;
-    if doc["mode"] != "general-live" {
-        return Err(format!("{} is not a general-live report", path.display()));
+    if doc["mode"] != suite.live_mode {
+        return Err(format!(
+            "{} is not a {}-live report",
+            path.display(),
+            suite.name
+        ));
     }
     let baseline_model = doc["model"]
         .as_str()

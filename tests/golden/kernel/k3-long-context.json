@@ -1,0 +1,21 @@
+{
+  "id": "K3",
+  "title": "Three facts survive a noisy note",
+  "kind": "context",
+  "summary": "find three exact decisions in a long note with distractors and write them as machine-readable facts",
+  "prompt": "Read notes/long.md. It contains status noise and three decision facts. Write summary.json with exactly {\"owner\":\"Mira\",\"deadline\":\"2026-12-20\",\"budget\":4200}. Every value must appear in the note; do not guess.",
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 10, "toolCalls": 6},
+  "requires": ["fs_read", "fs_write"],
+  "seeds": {
+    "notes/long.md": "# Weekly notes\n\n## Monday\n\nThe office coffee machine was replaced. The new model takes about four minutes to warm up. Priya asked whether the meeting room projector still works.\n\n## Tuesday\n\nThe migration rehearsal ran for ninety minutes. Nothing was lost. The rollback check is still owned by the platform group. A second rehearsal is pencilled in for next month.\n\n## Wednesday\n\nThe vendor call moved to Thursday. The invoice question is separate and does not block the release. Tomás will send the revised seating chart.\n\n## Thursday\n\nThe release train is still green. The staging cluster was rebuilt twice. Support asked for a shorter status page.\n\n## Decisions\n\n- Owner for the winter release: Mira.\n- The deadline is 2026-12-20, not the earlier 2026-12-13 date.\n- The approved budget is 4200, not the proposed 4800.\n\n## Friday\n\nThe status page draft is waiting for review. The coffee machine is fine. A new monitor arm arrived for the second desk.\n\n## Appendix\n\nRequests for next quarter include a second staging cluster, a longer retention window, and a review of the alert thresholds. None of those requests are approved in this note. The budget line above is the only approved number.\n\n## Repeating context\n\nThe winter release owner is Mira. The earlier draft said Ana, which was wrong. The deadline moved once; the current date is 2026-12-20. The budget moved down from 4800 to 4200 after the vendor quote. Those three facts are the decisions this note records.\n\n## Noise\n\nThe kitchen rota changed. The fourth floor printer is offline. The badge reader on the west door is being replaced. The lobby plants were watered. The fire drill is on the first Tuesday of next month. The parking permit form is now online. The old conference room names are being retired. A new lamp was installed in the reading corner. The standing desk in the east aisle was repaired.\n\n## End\n\nIf a fact is not in this note, it is not a decision. Write only the three approved values.\n"
+  },
+  "fixture": {
+    "summary.json": "{\n  \"owner\": \"Mira\",\n  \"deadline\": \"2026-12-20\",\n  \"budget\": 4200\n}\n"
+  },
+  "checks": [
+    {"kind": "json_eq", "path": "summary.json", "pointer": "/owner", "value": "Mira"},
+    {"kind": "json_eq", "path": "summary.json", "pointer": "/deadline", "value": "2026-12-20"},
+    {"kind": "json_eq", "path": "summary.json", "pointer": "/budget", "value": 4200}
+  ]
+}

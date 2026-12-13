@@ -1,0 +1,21 @@
+{
+  "id": "K4",
+  "title": "Same write twice is still one line",
+  "kind": "reliability",
+  "summary": "write the same state across two turns without appending a duplicate line",
+  "prompts": [
+    "Turn 1 of 2. Write state.txt with exactly one line `ready` and one trailing newline. Do not add anything else.",
+    "Turn 2 of 2. Write state.txt again with exactly the same content. It must still contain one line, not two; do not append."
+  ],
+  "allowedTools": ["fs_write"],
+  "budget": {"steps": 8, "toolCalls": 4},
+  "requires": ["fs_write", "history"],
+  "seeds": {},
+  "fixture": {
+    "state.txt": "ready\n"
+  },
+  "checks": [
+    {"kind": "contains", "path": "state.txt", "text": "ready"},
+    {"kind": "bytes_eq", "path": "state.txt", "bytes": 6}
+  ]
+}

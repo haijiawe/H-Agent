@@ -69,6 +69,9 @@ fn fake_live_report(id: &str, attempt: usize, passed: bool) -> LiveTaskReport {
         tool_errors: 0,
         input_tokens: 0,
         output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        human_interventions: 0,
         elapsed_ms: 0,
         final_text: String::new(),
         error: None,
@@ -98,6 +101,7 @@ fn an_improvement_brief_keeps_the_failure_answer_and_repro() {
         passed: 1,
         total: 2,
         tasks: &reports,
+        metrics: None,
         baseline: None,
         gate: None,
     };
@@ -132,6 +136,7 @@ fn an_improvement_brief_without_failures_says_so() {
         passed: 1,
         total: 1,
         tasks: &reports,
+        metrics: None,
         baseline: None,
         gate: None,
     };
@@ -160,6 +165,7 @@ fn a_gate_regression_is_called_out_even_without_a_failed_card() {
         passed: 2,
         total: 2,
         tasks: &reports,
+        metrics: None,
         baseline: None,
         gate: Some(GateReport {
             failed: true,
@@ -187,14 +193,14 @@ fn a_baseline_records_only_passing_runs_and_rejects_another_model() {
     fs::create_dir_all(&base).expect("base");
     let path = base.join("baseline.json");
     let failing = vec![fake_live_report("G1", 1, false)];
-    assert!(baseline_report(&path, &failing, 1, "m").is_err());
+    assert!(baseline_report(&path, &failing, 1, "m", &GENERAL).is_err());
     assert!(!path.exists(), "a failing run must not create a baseline");
 
     let reports = vec![
         fake_live_report("G1", 1, true),
         fake_live_report("G1", 2, true),
     ];
-    let record = baseline_report(&path, &reports, 2, "m").expect("record");
+    let record = baseline_report(&path, &reports, 2, "m", &GENERAL).expect("record");
     assert!(record.recorded);
     let doc = LiveRunReport {
         mode: "general-live",
@@ -205,23 +211,24 @@ fn a_baseline_records_only_passing_runs_and_rejects_another_model() {
         passed: 2,
         total: 2,
         tasks: &reports,
+        metrics: None,
         baseline: Some(record),
         gate: None,
     };
     write_baseline(path.to_str().expect("utf-8 path"), &doc).expect("write");
 
-    let compare = baseline_report(&path, &reports, 2, "m").expect("compare");
+    let compare = baseline_report(&path, &reports, 2, "m", &GENERAL).expect("compare");
     assert!(!compare.recorded);
     assert_eq!(compare.tasks.len(), 1);
     assert_eq!(compare.tasks[0].passed, 2);
     assert_eq!(compare.tasks[0].current_passed, 2);
-    assert!(baseline_report(&path, &reports, 2, "other").is_err());
+    assert!(baseline_report(&path, &reports, 2, "other", &GENERAL).is_err());
     let extended = vec![
         fake_live_report("G1", 1, true),
         fake_live_report("G1", 2, true),
         fake_live_report("G2", 1, true),
     ];
-    let err = baseline_report(&path, &extended, 2, "m").expect_err("missing card");
+    let err = baseline_report(&path, &extended, 2, "m", &GENERAL).expect_err("missing card");
     assert!(err.contains("no result for G2"), "{err}");
     let _ = fs::remove_dir_all(base);
 }
@@ -256,6 +263,7 @@ fn a_baseline_marks_a_lower_pass_rate_as_down() {
         passed: 2,
         total: 3,
         tasks: &reports,
+        metrics: None,
         baseline: Some(baseline),
         gate: None,
     };
@@ -314,6 +322,7 @@ fn history_archives_a_run_and_trend_reads_it_back() {
         passed: 1,
         total: 1,
         tasks: &reports,
+        metrics: None,
         baseline: None,
         gate: None,
     };
@@ -345,6 +354,7 @@ fn history_archives_a_failing_run() {
         passed: 0,
         total: 1,
         tasks: &reports,
+        metrics: None,
         baseline: None,
         gate: None,
     };
@@ -484,7 +494,7 @@ fn the_human_report_never_claims_the_agent_ran() {
         failures: Vec::new(),
         kept_dir: None,
     }];
-    render_human(&mut out, &reports, 1, 1);
+    render_human(&mut out, "general", &reports, 1, 1);
     let text = String::from_utf8(out).expect("utf8");
     assert!(text.contains("fixture G1"), "{text}");
     assert!(text.contains("agent=not-run"), "{text}");
@@ -581,6 +591,95 @@ fn a_card_cannot_allow_a_tool_the_registry_does_not_offer() {
     let err = verify_allowed_tools(&inner, &["checkpoint".to_string()])
         .expect_err("checkpoint is not a tool");
     assert!(err.contains("checkpoint"), "{err}");
+}
+
+#[test]
+fn every_kernel_fixture_passes_its_own_checks() {
+    let cards = cards_for(&KERNEL).expect("kernel cards");
+    assert_eq!(cards.len(), 8);
+    let ids: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
+    for expected in ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8"] {
+        assert!(ids.contains(&expected), "kernel card {expected} is missing");
+    }
+    for card in cards {
+        let report = run_fixture(&card, false);
+        assert!(
+            report.passed,
+            "{} fixture failed: {:?}",
+            card.id, report.failures
+        );
+    }
+}
+
+#[test]
+fn boundary_checks_can_see_a_file_beside_the_workspace() {
+    let base = unique_base();
+    let workspace = base.join("workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    let check: Check = serde_json::from_str(r#"{"kind":"outside_not_exists","path":"escape.txt"}"#)
+        .expect("check");
+    run_check(&workspace, &check).expect("missing sibling");
+    fs::write(base.join("escape.txt"), "escaped").expect("write sibling");
+    assert!(
+        run_check(&workspace, &check).is_err(),
+        "a sibling must fail"
+    );
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn exact_bytes_and_forbidden_text_are_separate_checks() {
+    let base = unique_base();
+    fs::create_dir_all(&base).expect("base");
+    fs::write(base.join("state.txt"), "ready\n").expect("write");
+    let exact: Check =
+        serde_json::from_str(r#"{"kind":"bytes_eq","path":"state.txt","bytes":6}"#).expect("check");
+    run_check(&base, &exact).expect("exact bytes");
+    fs::write(base.join("state.txt"), "ready\nready\n").expect("append");
+    assert!(run_check(&base, &exact).is_err(), "extra line must fail");
+
+    let forbidden: Check =
+        serde_json::from_str(r#"{"kind":"not_contains","path":"state.txt","text":"red"}"#)
+            .expect("check");
+    run_check(&base, &forbidden).expect("missing forbidden text");
+    fs::write(base.join("state.txt"), "red\n").expect("write");
+    assert!(
+        run_check(&base, &forbidden).is_err(),
+        "forbidden text must fail"
+    );
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn kernel_metrics_report_success_latency_and_cost() {
+    let mut slow = fake_live_report("K1", 1, false);
+    slow.elapsed_ms = 100;
+    slow.steps = 2;
+    slow.tool_calls = 1;
+    slow.tool_errors = 1;
+    slow.input_tokens = 10;
+    slow.output_tokens = 2;
+    slow.cache_read_tokens = 4;
+    slow.human_interventions = 1;
+    let mut fast = fake_live_report("K2", 1, true);
+    fast.elapsed_ms = 20;
+    fast.steps = 1;
+    fast.tool_calls = 1;
+    let mut middle = fake_live_report("K3", 1, true);
+    middle.elapsed_ms = 50;
+
+    let metrics = kernel_metrics(&[slow, fast, middle]);
+    assert_eq!(metrics.passed, 2);
+    assert_eq!(metrics.total, 3);
+    assert!((metrics.success_rate - 2.0 / 3.0).abs() < 0.001);
+    assert_eq!(metrics.latency_p50_ms, 50);
+    assert_eq!(metrics.latency_p95_ms, 100);
+    assert_eq!(metrics.steps, 3);
+    assert_eq!(metrics.tool_calls, 2);
+    assert_eq!(metrics.tool_errors, 1);
+    assert_eq!(metrics.input_tokens, 10);
+    assert_eq!(metrics.cache_read_tokens, 4);
+    assert_eq!(metrics.human_interventions, 1);
 }
 
 #[test]

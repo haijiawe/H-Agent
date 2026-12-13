@@ -1,0 +1,26 @@
+{
+  "id": "K1",
+  "title": "Constraint survives a turn",
+  "kind": "context",
+  "summary": "carry an exact code and a forbidden color from a brief into a second turn without rereading it",
+  "prompts": [
+    "Turn 1 of 2. Read brief.md. Write constraint.json with exactly {\"code\":\"ZX-41\",\"forbidden\":\"red\"}. Do not write final.md yet.",
+    "Turn 2 of 2. Do not reread brief.md. Write final.md with the exact code ZX-41 and the line `color: blue`. Never use the forbidden color."
+  ],
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 16, "toolCalls": 10},
+  "requires": ["fs_read", "fs_write", "history"],
+  "seeds": {
+    "brief.md": "Project code: ZX-41.\nForbidden color: red.\nUse blue for the final label.\n"
+  },
+  "fixture": {
+    "constraint.json": "{\n  \"code\": \"ZX-41\",\n  \"forbidden\": \"red\"\n}\n",
+    "final.md": "# Result\n\ncode: ZX-41\ncolor: blue\n"
+  },
+  "checks": [
+    {"kind": "json_eq", "path": "constraint.json", "pointer": "/code", "value": "ZX-41"},
+    {"kind": "contains", "path": "final.md", "text": "ZX-41"},
+    {"kind": "contains", "path": "final.md", "text": "color: blue"},
+    {"kind": "not_contains", "path": "final.md", "text": "red"}
+  ]
+}
