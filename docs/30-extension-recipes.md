@@ -111,6 +111,23 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 ```
 
 `--check` 只构建 host，不发模型请求；真跑一轮需要先设置 `AGENT_EVOLUTION_MODEL`。
+并发、关闭顺序、`into_parts()` 与“无工具”的精确边界见
+[`31 Host 边界`](31-adr-host-boundary.md)。
+
+### 让一次性命令复用常驻宿主
+
+让一次性命令复用同一个常驻宿主，用 `chat --daemon`：
+
+```text
+agent-evolution web --addr 127.0.0.1:8420 --workspace . --approve web
+agent-evolution chat --daemon auto "总结这个目录"
+```
+
+`web` 是常驻宿主；`chat --daemon` 不再构造本地 runtime，而是打开它的 HTTP API，
+用 `<dataDir>/token` 鉴权，在宿主上建会话、发消息、轮询事件。日志和会话锁都归宿主，
+CLI 进程不碰本地日志。`--approve=always` 会自动放行宿主的审批请求，`prompt` 在终端逐条问，
+`never` 让宿主拒绝需要审批的工具。这个最小闭环不提供 `daemon start/stop/status`，也不把
+`session`、`config` 等只读命令改道；它们仍直接读同一个数据目录。
 
 ## 5. 给插件声明权限
 
@@ -149,6 +166,7 @@ pwsh -File check.ps1
 
 ## 相关
 
+- [`31 Host 边界`](31-adr-host-boundary.md) — 库级宿主的生命周期与并发契约
 - [`AGENTS.md`](../AGENTS.md) — 改任何文件前先读
 - [`crates/README.md`](../crates/README.md) — 「我想做 X，去哪」
 - [`crates/tool/README.md`](../crates/tool/README.md) — 工具边界与策略

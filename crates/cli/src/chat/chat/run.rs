@@ -17,6 +17,12 @@ pub(super) fn run_inner(
 ) -> std::result::Result<i32, i32> {
     let mut opts = parse_chat_flags(args, stderr)?;
 
+    // The daemon path is a different transport, not a different set of rules.
+    // It validates its own supported subset before it touches the network.
+    if !opts.daemon.is_empty() {
+        return daemon::run(&opts, stdout, stderr);
+    }
+
     if !opts.resume.is_empty() && !opts.fork.is_empty() {
         return Err(runtime_error_str(stderr, "--resume and --fork contradict each other: resume continues a session, fork copies it into a new one"));
     }

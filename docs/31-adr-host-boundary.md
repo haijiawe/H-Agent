@@ -1,0 +1,68 @@
+# 31 Host 的使用边界（ADR-0010）
+
+**状态：已接受（2026-12-13）。**
+
+这篇回答一个问题：一个不读 `crates/cli` 的宿主，应该把 `Host` 当成什么、不该当成什么。
+`Host` 是 runtime 与 agent 的组合门面，不是 CLI 的替代品，也不是 daemon。
+
+## 1. 决定
+
+| 问题 | 决定 | 原因 |
+| --- | --- | --- |
+| `Host` 拥有什么 | 一个 `Runtime` 和一个 `Agent` | 工具句柄、MCP 客户端、插件宿主与 loop 必须同生共死；分开持有已经造成过“第一次工具调用前 runtime 被 drop”的实际缺陷 |
+| 字段 drop 顺序 | `agent` 先，`runtime` 后 | 任何还活着的工具句柄都不能晚于服务它的 MCP/插件宿主退出 |
+| 空 `tools` 的含义 | 默认由 `Host::from_runtime` 填成 runtime runner；要表达“这一轮没有工具”必须用 `from_runtime_without_default_runner` | `None` 在两种宿主里含义相反；一个隐式默认会让无工具工作台静默多出 `batch` |
+| hooks 顺序 | 插件 hooks 先，调用方 hooks 后 | 这是 CLI 的实际顺序；调用方不应再复制 `runtime.hooks()` |
+| 并发 | 一个 `Host` 同一时间只跑一轮；调用方负责串行 | `Agent` 的常驻状态、审批和日志顺序都以“一轮一个所有者”为前提；`Host` 不提供并发调度 |
+| 会话与租约 | 由宿主适配器负责 | `Host` 不打开 session log，也不抢 `SessionLease`；这些都是 CLI/Web 的职责 |
+| provider、model、sandbox | 由宿主适配器决定 | `Host` 只接收已经构造好的 `Provider`、`RuntimeOptions` 和 `Agent::Options`；它不解析配置、不读 keychain、不探测远端 |
+| 观测与关闭 | `agent()`/`runtime()` 可借用；`close()` 或 drop 关闭；`into_parts()` 把两个生命周期交还调用方 | 借用是只读的；`into_parts()` 之后顺序责任转移给调用方 |
+
+`Host` 不是：
+
+- 不是 CLI 的参数解析器；
+- 不是会话存储或租约管理器；
+- 不是 provider 注册表；
+- 不是后台 daemon；跨进程常驻是独立进程与协议的问题，不是给 `Host` 加一个线程。
+
+## 2. 最小可运行路径
+
+不依赖 CLI 的样例在
+[`crates/runtime/examples/headless_host.rs`](../crates/runtime/examples/headless_host.rs)：
+
+```text
+cargo run -p agent-evolution-runtime --example headless_host -- --check
+cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问题"
+```
+
+它按下面的顺序装配，任何一步失败都应在自己的适配器里给出可操作错误：
+
+1. 读取 config，构造 `Provider`；
+2. 用 `RuntimeOptions::builder(cfg, provider, model, data_dir, workspace, sandbox)` 建 runtime；
+3. 打开 session log，构造 `Agent::Options`；
+4. 用 `Host::from_runtime(runtime, agent_options)` 把两者绑在一起；
+5. 调 `host.run(prompt)`，`result` 和 `error` 同时看；
+6. 退出前让 `Host` drop，或显式 `host.close()`。
+
+需要先看 catalog 再写 system prompt 的宿主，可以先 `Runtime::build`、读
+`runtime.catalog()`，再把 runtime 交给 `Host::from_runtime`。需要自定义 runner 的宿主
+保留自己的 `options.tools`，不要用 `from_runtime` 的空值填充。
+
+## 3. 不承诺的部分
+
+- **不保证并发安全。** `Host` 没有内部 turn 队列；两个线程同时 `run` 是调用方的错误，
+  不是 `Host` 会替你串行化的事情。
+- **不保证跨进程复用。** 关掉进程，MCP 连接和插件宿主就结束；要跨命令复用，走
+  `agent-evolution web`，再用 `chat --daemon` 连它。`Host` 本身不负责 daemon 的生命周期。
+- **不替你决定权限。** `Host` 会使用传入的 `exec_sandbox` 与 approver；`None` 就是
+  “没有约束/没有人”，不是“自动安全”。
+- **不把 `into_parts()` 当普通拆分。** 拆开后 runtime 先 drop 会让 agent 持有失效工具句柄；
+  这是调用方重新承担的契约，不是 `Host` 的推荐用法。
+
+## 4. 验证
+
+- `crates/runtime/src/host.rs` 的 `host_owns_the_runtime_for_the_whole_turn` 证明一轮内
+  runtime 与 agent 同生共死。
+- `headless_host --check` 证明不依赖 CLI 的装配路径能建立 host 并看到工具目录。
+- `cargo test -p agent-evolution-runtime --lib --offline` 与 `pwsh -File check.ps1` 是合并门禁；
+  后者还覆盖 Web 的常驻宿主路径。

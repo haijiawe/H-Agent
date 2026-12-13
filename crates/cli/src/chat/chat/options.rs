@@ -37,7 +37,8 @@ Run one agent turn and stream the answer to stdout. With no prompt argument the 
                        tool prefix moved before this request is sent\n\
   --goal <text>      pursue a goal: keep opening turns until it ends\n\
   --max-rounds <n>   how many turns a goal may spend (default 10)\n\
-  --max-steps <n>    step budget for one turn; 0 means no step cap (default 64)\n\n\
+  --max-steps <n>    step budget for one turn; 0 means no step cap (default 64)\n\
+  --daemon <url>     run this turn on a running `agent-evolution web` host (url or `auto`)\n\n\
 exit: 0 turn completed, 1 error, 2 usage error, 130 cancelled\n";
 
 pub(super) const CHAT_STDIN_HINT: &str =
@@ -60,6 +61,7 @@ pub(super) const CHAT_VALUE_FLAGS: &[&str] = &[
     "goal",
     "max-rounds",
     "max-steps",
+    "daemon",
 ];
 
 /// Whether bare `agent-evolution` arguments are a prompt (contract §2.5).
@@ -123,6 +125,9 @@ pub(super) struct ChatOptions {
     /// to the trace. It does not choose a session; pair it with `--continue` or
     /// `--resume` when the same conversation is wanted.
     pub(super) cache_friendly: bool,
+    /// `--daemon`: run on an existing `agent-evolution web` process instead of
+    /// building a local host. `auto` means the default loopback address.
+    pub(super) daemon: String,
     pub(super) positionals: Vec<String>,
 }
 
@@ -177,7 +182,7 @@ pub(super) fn parse_chat_flags(
         match name {
             "model" | "session" | "resume" | "fork" | "system" | "workbench" | "approve"
             | "sandbox" | "ssh" | "ssh-workspace" | "ssh-port" | "ssh-identity" | "goal"
-            | "max-rounds" | "max-steps" => {
+            | "max-rounds" | "max-steps" | "daemon" => {
                 let val = value.ok_or_else(|| {
                     usage_error(
                         stderr,
@@ -204,6 +209,7 @@ pub(super) fn parse_chat_flags(
                     "goal" => opts.goal = val,
                     "max-rounds" => opts.max_rounds = val,
                     "max-steps" => opts.max_steps = val,
+                    "daemon" => opts.daemon = val,
                     _ => unreachable!(),
                 }
             }

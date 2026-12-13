@@ -29,6 +29,7 @@ use crate::resident::SessionLease;
 use crate::{goalcmd, one_line};
 
 mod approvals;
+mod daemon;
 mod goal;
 mod options;
 mod run;

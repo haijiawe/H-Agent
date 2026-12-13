@@ -229,7 +229,7 @@ stdout/stderr 的分工是契约：
   `flag` 解析它们之前把 flag 挪到位置参数前面，让每个带值 flag 紧挨着它的值，并尊重 `--`
   终止符（`--` 之后的一切都保留为 prompt 文本，即使它以 `-` 开头）。它认识的带值 flag 有
   `--model`、`--session`、`--resume`、`--fork`、`--system`、`--workbench`、`--approve`、
-  `--sandbox`、`--ssh` 和 `--ssh-workspace`；
+  `--sandbox`、`--ssh`、`--ssh-workspace` 和 `--daemon`；
   未知 flag 出现在哪里都仍然是错误。
 - 没有位置参数时，stdin 被读到 EOF，末尾的 `\r`/`\n` 被去掉：`echo hi | agent-evolution chat` 和
   `agent-evolution chat < prompt.txt` 都能用。这一点加上 `--approve=prompt` 的审批问题，是 `agent-evolution`
@@ -254,6 +254,7 @@ stdout/stderr 的分工是契约：
 | `--continue` | bool | `false` | 继续当前工作区里最新的会话：只读每个 `sessions/*.jsonl` 的第一条 `session/start`，比较 `workspace`；格式坏掉或属于别的工作区的日志跳过。找不到时退出 `1`：`agent-evolution chat: --continue found no session in this workspace`。与 `--session`、`--resume`、`--fork` 互斥。 |
 | `--retry-last` | bool | `false` | 当最后一轮以 `error` 结束、为 `cancelled`、为 `interrupted`、或仍开放时重跑它；需要 `--resume` 或 `--continue`，不接受提示词，并与 `--goal`、`--fork`、`--session` 互斥。提示词取该轮的最后一条用户消息。新轮次保留自己的编号，并记录 `attempt`（被重试轮次加一）与 `retryOf`；失败轮次永不改写。仍开放的轮次先按 `--resume` 相同的规则收尾为 `interrupted`，再重试。已完成的轮次、或没有用户消息的轮次会在任何模型调用前以退出 `1` 拒绝。 |
 | `--cache-friendly` | bool | `false` | 缓存卫生预设：像 `--no-compact` 一样跳过压缩；第一次请求前把当前 `systemFingerprint` / `toolsFingerprint` 与该会话最新一条 `request/context` 比较，打印 `agent-evolution chat: cache: prefix unchanged (…)` 或 `agent-evolution chat: cache: prefix drift: …`。它不选会话、不续会话，要复用同一会话就与 `--continue` 或 `--resume` 连用；也不改线路声明的缓存模式、不额外发请求。 |
+| `--daemon <url\|auto>` | 字符串 | — | 把这一轮交给已在运行的 `agent-evolution web` 宿主，而不是在本机构造 runtime。`auto` 表示 `http://127.0.0.1:8420`；只接受命名 `127.0.0.1` 或 `localhost` 的 `http://` URL。token 从 `<dataDir>/token` 读取，因此宿主或 token 不存在时退出 `1`。会话和日志都在宿主上，这个进程不打开本地日志，也不拿本地会话锁。`--model` 只在宿主新建会话时选模型；已有会话保留自己的模型，`--model` 与 `--resume`、`--session` 或 `--continue` 连用是用法错误。`--session` 必须是宿主上已经存在的会话，因为新会话的 id 由宿主分配。`--approve`、`--workbench` 与 `--json` 也受支持。`--approve=never` 把会话设为 `never`；`prompt` 与 `always` 使用宿主的 `web` 模式——`prompt` 在 stderr 上询问且需要终端，`always` 不问直接放行。`Ctrl+C` 会向宿主发送取消请求并以 `130` 退出。`--goal`、`--fork`、`--retry-last`、`--system`、`--no-tools`、`--sandbox`、所有 `--ssh*`、`--max-steps`、`--max-rounds`、`--no-compact` 和 `--cache-friendly` 都是用法错误：这些语义在宿主启动时就固定了。 |
 | `--fork <id>` | string | — | 把会话 `<id>` 复制到它最后一个 `turn/end` 为止，形成一个新会话，并在那里跑这一轮；父日志永远不会被修改。`--session` 给这份拷贝命名（默认：生成的 id）。与 `--resume` 互斥。 |
 | `--sandbox` | string 枚举 | 配置里的 `sandbox` | 本进程的限定模式：`read-only`、`workspace-write` 或 `full-access`。任何其他值都是用法错误：退出 `2`，`agent-evolution chat: invalid --sandbox "…": use read-only, workspace-write or full-access`，这个判定发生在任何文件访问之前。本机无法强制执行的模式会在这一轮开始前退出 `1`，并给出 `sandbox: mode "…" cannot be enforced on this host: …`。只被部分强制执行的模式会打印一行警告（§2.8）。 |
 | `--ssh <target>` | string | — | 把 `shell` 命令发给一个 OpenSSH 目标（`user@host` 或 `~/.ssh/config` 里的别名），而不是在本机启动。必须同时给 `--ssh-workspace` 且 `--sandbox full-access`：远端进程不在 Agent Evolution 的本地沙箱里，受限模式会夸大实际强制的东西（退出 `2`）。OpenSSH 以 `BatchMode=yes` 和 `StrictHostKeyChecking=yes` 运行；缺 host key 或密钥是报错，绝不变成提示。默认情况下 `fs_*`、`read_image`、`read_media` 与 `read_pdf` 仍使用本地工作区。第一轮开始前，会在 `.agent-evolution` 下双向写一个标记并检查对端可见；不一致时退出 `1`，不会假装两边是同一棵树。两边都必须可写：只读远端树会以 `remote workspace is not writable` 退出 `1`，不被支持。带 `--ssh-fs` 时五个 `fs_*` 工具改操作远端主机；见该行。 |
