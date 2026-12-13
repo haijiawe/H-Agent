@@ -123,57 +123,23 @@ impl ToolAdmission {
 
     /// Run one contiguous group and return results in call order.
     ///
-    /// Completion order is deliberately discarded: the event log's sequence is
-    /// the contract, and a reader must not be able to tell two records were
-    /// produced by two threads. A tool that panics is reported as that call's
-    /// error, not as a dead step.
+    /// The group is already filtered by plan mode, the repeat guard and hooks;
+    /// this method only enforces the catalog and then hands the run to the
+    /// executor's batch primitive. An unadvertised call forces the slow,
+    /// sequential path because it must never reach the runner.
     pub fn execute_batch(
         &self,
         calls: &[ToolCall],
         max_parallel: usize,
     ) -> Vec<Result<ToolResult>> {
-        if calls.is_empty() {
-            return Vec::new();
+        if calls.iter().all(|call| self.knows(&call.name)) {
+            return self.executor.execute_batch(calls, max_parallel);
         }
-        if calls.len() == 1 {
-            return vec![self.execute(calls[0].clone())];
-        }
-        let width = max_parallel.max(1);
-        let mut out = Vec::with_capacity(calls.len());
-        for chunk in calls.chunks(width) {
-            let mut slot: Vec<Option<Result<ToolResult>>> =
-                (0..chunk.len()).map(|_| None).collect();
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = chunk
-                    .iter()
-                    .map(|call| {
-                        let call = call.clone();
-                        scope.spawn(move || self.execute(call))
-                    })
-                    .collect();
-                for (index, handle) in handles.into_iter().enumerate() {
-                    slot[index] = Some(match handle.join() {
-                        Ok(result) => result,
-                        // Unwinding out of the batch would lose the other calls'
-                        // results and leave the step half-recorded; one broken
-                        // tool is one broken call, not a dead session.
-                        Err(_) => Err(Error::new(
-                            ErrorKind::Refused,
-                            "tool panicked while running in parallel",
-                        )),
-                    });
-                }
-            });
-            out.extend(slot.into_iter().map(|result| {
-                result.unwrap_or_else(|| {
-                    Err(Error::new(
-                        ErrorKind::Refused,
-                        "parallel tool slot was never filled",
-                    ))
-                })
-            }));
-        }
-        out
+        calls
+            .iter()
+            .cloned()
+            .map(|call| self.execute(call))
+            .collect()
     }
 }
 
@@ -216,9 +182,9 @@ pub struct ToolResult {
 /// or an embedding application; owned here so the agent crate has no upward
 /// dependency.
 ///
-/// `describe` and `execute` are the boundary. `specs` and `run` stay as the
-/// low-level primitives so existing runners do not need to change; the default
-/// implementations make the two views agree.
+/// `describe`, `execute` and `execute_batch` are the boundary. `specs` and `run`
+/// stay as the low-level primitives so existing runners do not need to change;
+/// the default implementations make the views agree.
 pub trait ToolExecutor: Send + Sync {
     fn specs(&self) -> Vec<ToolSpec>;
     fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult>;
@@ -232,6 +198,64 @@ pub trait ToolExecutor: Send + Sync {
     /// executor that owns a batch pipeline may override this.
     fn execute(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
         self.run(call)
+    }
+
+    /// Run one contiguous group of calls and return results in call order.
+    ///
+    /// The default is the historical scheduler: it runs the group in
+    /// `max_parallel`-sized chunks and joins in call order. A runner that owns
+    /// a batch pipeline (the runtime's `ExecutorRunner` does) overrides it so
+    /// the thread scope lives next to the tool gate, not in this crate.
+    ///
+    /// Grouping is the caller's job: [`ToolAdmission::batch_end`] decides where
+    /// a parallel run ends, because that question needs the step's catalog.
+    fn execute_batch(
+        &self,
+        calls: &[ToolCall],
+        max_parallel: usize,
+    ) -> Vec<agent_evolution_core::Result<ToolResult>> {
+        if calls.is_empty() {
+            return Vec::new();
+        }
+        if calls.len() == 1 {
+            return vec![self.execute(calls[0].clone())];
+        }
+        let width = max_parallel.max(1);
+        let mut out = Vec::with_capacity(calls.len());
+        for chunk in calls.chunks(width) {
+            let mut slot: Vec<Option<agent_evolution_core::Result<ToolResult>>> =
+                (0..chunk.len()).map(|_| None).collect();
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|call| {
+                        let call = call.clone();
+                        scope.spawn(move || self.execute(call))
+                    })
+                    .collect();
+                for (index, handle) in handles.into_iter().enumerate() {
+                    slot[index] = Some(match handle.join() {
+                        Ok(result) => result,
+                        // Unwinding out of the batch would lose the other calls'
+                        // results and leave the step half-recorded; one broken
+                        // tool is one broken call, not a dead session.
+                        Err(_) => Err(Error::new(
+                            ErrorKind::Refused,
+                            "tool panicked while running in parallel",
+                        )),
+                    });
+                }
+            });
+            out.extend(slot.into_iter().map(|result| {
+                result.unwrap_or_else(|| {
+                    Err(Error::new(
+                        ErrorKind::Refused,
+                        "parallel tool slot was never filled",
+                    ))
+                })
+            }));
+        }
+        out
     }
 
     /// Run the same call against a different workspace. A runner that can

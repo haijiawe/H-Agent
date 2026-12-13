@@ -93,6 +93,22 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
         Ok(agent_result(self.executor.run(input)))
     }
 
+    fn execute_batch(
+        &self,
+        calls: &[agent_evolution_llm::ToolCall],
+        max_parallel: usize,
+    ) -> Vec<agent_evolution_core::Result<agent_evolution_agent::ToolResult>> {
+        let inputs = calls
+            .iter()
+            .map(|call| Call::from_tool_call(call, self.executor.workspace()))
+            .collect();
+        self.executor
+            .run_batch(inputs, max_parallel)
+            .into_iter()
+            .map(|out| Ok(agent_result(out)))
+            .collect()
+    }
+
     fn run_in(
         &self,
         call: agent_evolution_llm::ToolCall,

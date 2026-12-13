@@ -303,6 +303,78 @@ impl Executor {
         result
     }
 
+    /// Run one contiguous batch and return results in call order.
+    ///
+    /// A non-parallel call is a barrier and runs alone; consecutive
+    /// `parallel_safe` calls are chunked to `max_parallel`. Grouping is
+    /// repeated here even though `ToolAdmission` already grouped the calls,
+    /// because this method is public: a caller that passes a mixed list still
+    /// must not overlap a write with a read. The event log must not be able to
+    /// tell that two results came from two threads.
+    ///
+    /// Every call still goes through `run`: policy, approval, bounding and
+    /// spilling are not bypassed by concurrency. A tool that panics becomes one
+    /// error result; it does not kill the batch.
+    pub fn run_batch(&self, calls: Vec<Call>, max_parallel: usize) -> Vec<Result> {
+        if calls.is_empty() {
+            return Vec::new();
+        }
+        let width = max_parallel.max(1);
+        let mut pending: Vec<Option<Call>> = calls.into_iter().map(Some).collect();
+        let mut out = Vec::with_capacity(pending.len());
+        let mut start = 0;
+        while start < pending.len() {
+            let mut end = start + 1;
+            if pending[start]
+                .as_ref()
+                .is_some_and(|call| self.parallel_safe(&call.name))
+            {
+                while end < pending.len()
+                    && pending[end]
+                        .as_ref()
+                        .is_some_and(|call| self.parallel_safe(&call.name))
+                {
+                    end += 1;
+                }
+            }
+            for chunk_start in (start..end).step_by(width) {
+                let chunk_end = (chunk_start + width).min(end);
+                let batch: Vec<Call> = (chunk_start..chunk_end)
+                    .filter_map(|index| pending[index].take())
+                    .collect();
+                if batch.len() == 1 {
+                    if let Some(call) = batch.into_iter().next() {
+                        out.push(self.run(call));
+                    }
+                    continue;
+                }
+                let mut slot: Vec<Option<Result>> = (0..batch.len()).map(|_| None).collect();
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = batch
+                        .into_iter()
+                        .map(|call| scope.spawn(move || self.run(call)))
+                        .collect();
+                    for (index, handle) in handles.into_iter().enumerate() {
+                        slot[index] = Some(match handle.join() {
+                            Ok(result) => result,
+                            // A panicking tool is one failed call, not a dead batch.
+                            Err(_) => {
+                                Result::error(CODE_PANIC, "tool panicked while running in parallel")
+                            }
+                        });
+                    }
+                });
+                out.extend(slot.into_iter().map(|result| {
+                    result.unwrap_or_else(|| {
+                        Result::error(CODE_PANIC, "parallel tool slot was never filled")
+                    })
+                }));
+            }
+            start = end;
+        }
+        out
+    }
+
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut specs = self
             .registry
@@ -535,7 +607,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 mod tests {
     use super::*;
     use crate::{ApprovalRequest, Approver, Call, Result, Tool};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct Probe {
         approved: Arc<AtomicBool>,
@@ -593,6 +665,116 @@ mod tests {
         fn approve(&self, _request: ApprovalRequest) -> std::result::Result<bool, String> {
             Ok(false)
         }
+    }
+
+    /// A read-only probe whose per-call delay is keyed by call id, so a batch
+    /// test can make a later call finish first.
+    struct BatchProbe {
+        name: &'static str,
+        safe: bool,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+    }
+
+    impl Tool for BatchProbe {
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: self.name.into(),
+                description: "batch probe".into(),
+                schema: json!({"type":"object"}),
+            }
+        }
+
+        fn call(&self, call: Call) -> Result {
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(now, Ordering::SeqCst);
+            let delay = match call.id.as_str() {
+                "slow" => 80,
+                "fast" => 10,
+                _ => 1,
+            };
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Result::ok(format!("{}:{}", self.name, call.id))
+        }
+
+        fn parallel_safe(&self) -> bool {
+            self.safe
+        }
+    }
+
+    #[test]
+    fn a_batch_never_overlaps_a_serial_probe() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let read = Arc::new(BatchProbe {
+            name: "read",
+            safe: true,
+            active: Arc::clone(&active),
+            max_active: Arc::clone(&max_active),
+        });
+        let write = Arc::new(BatchProbe {
+            name: "write",
+            safe: false,
+            active: Arc::clone(&active),
+            max_active: Arc::clone(&max_active),
+        });
+        let executor = Executor::from_registry(
+            Registry::new(vec![read as Arc<dyn Tool>, write as Arc<dyn Tool>]),
+            ExecutorOptions {
+                workspace: "/ws".into(),
+                ..ExecutorOptions::default()
+            },
+        );
+        let calls = vec![
+            Call::new("slow", "read", json!({}), "/ws"),
+            Call::new("fast", "write", json!({}), "/ws"),
+            Call::new("fastest", "read", json!({}), "/ws"),
+        ];
+        let results = executor.run_batch(calls, 3);
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].output, "read:slow");
+        assert_eq!(results[1].output, "write:fast");
+        assert_eq!(results[2].output, "read:fastest");
+        assert_eq!(
+            max_active.load(Ordering::SeqCst),
+            1,
+            "the write is a barrier; no read may overlap it"
+        );
+    }
+
+    #[test]
+    fn a_batch_runs_at_once_and_records_results_in_call_order() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let probe = Arc::new(BatchProbe {
+            name: "probe",
+            safe: true,
+            active: Arc::clone(&active),
+            max_active: Arc::clone(&max_active),
+        });
+        let executor = Executor::from_registry(
+            Registry::new(vec![probe as Arc<dyn Tool>]),
+            ExecutorOptions {
+                workspace: "/ws".into(),
+                ..ExecutorOptions::default()
+            },
+        );
+        let calls = vec![
+            Call::new("slow", "probe", json!({}), "/ws"),
+            Call::new("fast", "probe", json!({}), "/ws"),
+            Call::new("fastest", "probe", json!({}), "/ws"),
+        ];
+        let results = executor.run_batch(calls, 3);
+        assert_eq!(results.len(), 3, "every call owns one result");
+        assert_eq!(results[0].output, "probe:slow");
+        assert_eq!(results[1].output, "probe:fast");
+        assert_eq!(results[2].output, "probe:fastest");
+        assert_eq!(
+            max_active.load(Ordering::SeqCst),
+            3,
+            "all three probe calls should have been in flight together"
+        );
     }
 
     #[test]
