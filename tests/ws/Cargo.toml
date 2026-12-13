@@ -4,7 +4,7 @@ description = "Language-neutral golden WebSocket transcript runner for the Rust 
 version.workspace = true
 edition = "2021"
 rust-version = "1.100.1"
-license = "UNLICENSED"
+license.workspace = true
 publish = false
 
 # Workspace member: the root Cargo.toml lists tests/ws explicitly.

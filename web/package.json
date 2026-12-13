@@ -7,6 +7,7 @@
     "node": ">=26.14.0"
   },
   "description": "Agent Evolution local Web UI (M3): session list, transcript, tool cards, approvals. No UI kit, no CSS framework, own virtualizer.",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "dev": "vite",
     "build": "node scripts/clean-dist.cjs && vite build",

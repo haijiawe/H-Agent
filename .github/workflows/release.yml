@@ -230,6 +230,9 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Stage license
+        run: cp LICENSE dist/LICENSE
+
       - name: Generate and verify SHA256SUMS
         working-directory: dist
         run: |
@@ -246,6 +249,7 @@ jobs:
           name: agent-evolution-release-artifacts
           path: |
             dist/agent-evolution-*
+            dist/LICENSE
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
@@ -273,4 +277,4 @@ jobs:
             --title "Agent Evolution ${version}" \
             --generate-notes \
             --verify-tag \
-            agent-evolution-* SHA256SUMS
+            agent-evolution-* LICENSE SHA256SUMS
