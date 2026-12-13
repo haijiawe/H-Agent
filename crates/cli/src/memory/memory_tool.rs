@@ -39,6 +39,9 @@ pub struct MemoryTool {
     /// host may build several turns, and a note that disappears into stderr is
     /// not evidence an operator can find later.
     retriever_note: Option<String>,
+    /// The session that owns this tool instance. Remembered facts carry it as
+    /// provenance; the model is not asked to supply a session id it cannot know.
+    source_session: Option<String>,
 }
 
 impl MemoryTool {
@@ -50,6 +53,13 @@ impl MemoryTool {
     pub fn from_config(data_dir: PathBuf, cfg: &Config) -> Self {
         let (retriever, note) = crate::memory_retriever::from_config(cfg);
         Self::with_parts(data_dir, retriever, note)
+    }
+
+    /// Attach the current session as provenance for every `remember` call.
+    pub fn with_source_session(mut self, session: &str) -> Self {
+        let trimmed = session.trim();
+        self.source_session = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        self
     }
 
     /// The seam tests use; production reaches it through [`MemoryTool::from_config`].
@@ -66,6 +76,7 @@ impl MemoryTool {
             data_dir,
             retriever,
             retriever_note,
+            source_session: None,
         }
     }
 
@@ -83,8 +94,12 @@ impl MemoryTool {
                 Err(problem) => return problem_result(problem),
             };
         let mut meta = Meta::new();
+        meta.insert("recallCount".into(), json!(list.entries.len()));
+        let mut ranked = false;
         if let Some(query) = args.get("query").and_then(Value::as_str) {
             if !query.trim().is_empty() {
+                ranked = true;
+                meta.insert("recallQuery".into(), json!(query));
                 match self.retriever.rank(&mut list.entries, query) {
                     Ok(()) => {
                         meta.insert("retrieval".into(), json!(self.retriever.label()));
@@ -101,6 +116,10 @@ impl MemoryTool {
                 }
             }
         }
+        meta.insert(
+            "recallOrder".into(),
+            json!(if ranked { "relevance" } else { "newest-first" }),
+        );
         if let Some(note) = &self.retriever_note {
             meta.insert("retrievalNote".into(), json!(short(note)));
         }
@@ -155,12 +174,16 @@ impl Tool for MemoryTool {
             "recall" => return self.recall(args, scope, workspace),
             "remember" => {
                 let text = args.get("text").and_then(Value::as_str).unwrap_or("");
-                agent_evolution_server::memory_route::remember(
+                agent_evolution_server::memory_route::remember_with_provenance(
                     &self.data_dir,
                     scope,
                     workspace,
                     text,
                     now_ms(),
+                    &agent_evolution_server::memory_route::Provenance {
+                        source_session: self.source_session.clone(),
+                        confidence: None,
+                    },
                 )
                 .and_then(|entry| {
                     serde_json::to_string(&entry)
@@ -333,6 +356,33 @@ mod tests {
     }
 
     #[test]
+    fn remember_carries_the_tool_session_and_recall_explains_the_order() {
+        let dir = scratch("provenance");
+        let tool = MemoryTool::new(dir.clone()).with_source_session("sess-42");
+        let remembered = tool.call(Call::new(
+            "c1",
+            NAME,
+            json!({"action": "remember", "scope": "global", "text": "prefers tabs"}),
+            ".",
+        ));
+        assert!(!remembered.is_error, "{}", remembered.output);
+        let entry: Value = serde_json::from_str(&remembered.output).expect("entry");
+        assert_eq!(entry["sourceSession"], "sess-42");
+
+        let recalled = tool.call(Call::new(
+            "c2",
+            NAME,
+            json!({"action": "recall", "scope": "global", "query": "tabs"}),
+            ".",
+        ));
+        assert!(!recalled.is_error, "{}", recalled.output);
+        assert_eq!(recalled.meta["recallOrder"], "relevance");
+        assert_eq!(recalled.meta["recallQuery"], "tabs");
+        assert_eq!(recalled.meta["recallCount"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn recall_query_ranks_the_relevant_fact_first() {
         let entries = vec![
             agent_evolution_protocol::MemoryEntry {
@@ -344,6 +394,8 @@ mod tests {
                 workspace: "/w".into(),
                 text: "the build uses MSVC".into(),
                 supersedes: None,
+                source_session: None,
+                confidence: None,
             },
             agent_evolution_protocol::MemoryEntry {
                 v: 1,
@@ -354,6 +406,8 @@ mod tests {
                 workspace: "/w".into(),
                 text: "deploy on Fridays is forbidden".into(),
                 supersedes: None,
+                source_session: None,
+                confidence: None,
             },
         ];
         let mut ranked = entries;

@@ -584,8 +584,9 @@ impl Runner {
                 .map(agent_evolution_agent::is_cancelled)
                 .unwrap_or(false);
 
-        let (turns, text) = read_child_facts(&store);
+        let (turns, text, usage) = read_child_facts(&store);
         out.turns = turns;
+        out.usage = usage;
         out.text = text;
         out.structured = read_structured(&store);
 
@@ -709,8 +710,9 @@ impl Runner {
         out.steps = run_result.steps;
         out.error = loop_error;
         out.cancelled = run_result.reason == agent_evolution_agent::TURN_CANCELLED;
-        let (turns, text) = read_child_facts(&store);
+        let (turns, text, usage) = read_child_facts(&store);
         out.turns = turns;
+        out.usage = usage;
         out.text = text;
         out.structured = read_structured(&store);
         Ok(out)

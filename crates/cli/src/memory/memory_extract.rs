@@ -68,6 +68,7 @@ pub struct MemoryExtractor {
     model: String,
     data_dir: PathBuf,
     workspace: String,
+    source_session: Option<String>,
 }
 
 impl MemoryExtractor {
@@ -82,7 +83,15 @@ impl MemoryExtractor {
             model: model.into(),
             data_dir,
             workspace: workspace.into(),
+            source_session: None,
         }
+    }
+
+    /// Stamp every extracted memory with the session it came from.
+    pub fn with_source_session(mut self, session: &str) -> Self {
+        let trimmed = session.trim();
+        self.source_session = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        self
     }
 
     /// `None` when the operator turned the post-turn call off. The switch is
@@ -161,12 +170,16 @@ impl MemoryExtractor {
             if scope == memory_scope::PROJECT && workspace.is_empty() {
                 continue;
             }
-            match agent_evolution_server::memory_route::remember(
+            match agent_evolution_server::memory_route::remember_with_provenance(
                 &self.data_dir,
                 scope,
                 workspace,
                 &text,
                 agent_evolution_core::now_millis(),
+                &agent_evolution_server::memory_route::Provenance {
+                    source_session: self.source_session.clone(),
+                    confidence: Some((confidence * 100.0).round().clamp(0.0, 100.0) as u8),
+                },
             ) {
                 Ok(entry) => written.push(entry),
                 Err(problem) => {

@@ -200,6 +200,39 @@ mod tests {
         );
     }
 
+    /// Every advertised tool is a promise the model can only keep if the spec
+    /// is a usable object schema with a real description. A malformed spec is
+    /// not a runtime failure a model can recover from, so this is a gate on the
+    /// builtin set rather than a per-call error.
+    #[test]
+    fn builtin_specs_are_well_formed() {
+        let registry = Registry::new(crate::builtin::all(&crate::builtin::Options::default()));
+        for spec in registry.specs() {
+            assert!(!spec.name.trim().is_empty(), "{spec:?}");
+            assert!(
+                spec.description.trim().len() >= 20,
+                "{} has no usable description: {:?}",
+                spec.name,
+                spec.description
+            );
+            assert_eq!(
+                spec.schema.get("type").and_then(|value| value.as_str()),
+                Some("object"),
+                "{} is not an object schema: {}",
+                spec.name,
+                spec.schema
+            );
+            assert!(
+                spec.schema
+                    .get("properties")
+                    .is_some_and(|value| value.is_object()),
+                "{} has no properties object: {}",
+                spec.name,
+                spec.schema
+            );
+        }
+    }
+
     /// The declarations themselves are the contract: if someone marks a writer
     /// safe, two side effects race and the log cannot explain the outcome.
     #[test]

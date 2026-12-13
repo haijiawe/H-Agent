@@ -18,7 +18,7 @@ use agent_evolution_cli::{reorder_flags, run, USAGE};
 use agent_evolution_core::{Event, EventType};
 use agent_evolution_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "agent-evolution — an agent harness\n\nusage:\n  agent-evolution --version              print version (fast path, no config)\n  agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout\n  agent-evolution \"<prompt>\"             shorthand for agent-evolution chat\n  agent-evolution web [flags]            serve the browser UI on loopback\n  agent-evolution daemon <command>       start, stop or inspect a resident host\n  agent-evolution session <command>      operate on a session log without running a turn\n  agent-evolution config <command>       read or write one config key\n  agent-evolution trace <sessionId>      summarize one session log for debugging\n  agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)\n  agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  agent-evolution eval [flags]           run the deterministic agent-loop eval\n  agent-evolution verify [flags]         run the repository's declared verify commands\n  agent-evolution pr [flags]             render a PR draft from a session log\n  agent-evolution github <command>       save or remove the GitHub token for PR publish\n  agent-evolution import <old-dir>       import a session tree from the old harness\n  agent-evolution index [flags]          rebuild or query the search index\n  agent-evolution memory <command>       list, forget, or compact the memory notebook\n  agent-evolution goal <command>         record, inspect or close a goal\n  agent-evolution schedule <command>     record recurring prompts and run the ones due\n  agent-evolution job daemon [flags]     run the background-job host for a workspace\n  agent-evolution job stop [flags]       ask that host to stop and wait for it\n  agent-evolution plugin <command>       inspect the installed plugin set\n  agent-evolution expert <command>       list or show the expert roster\n  agent-evolution skill <command>        list or show the skills the model was offered\n  agent-evolution self <command>         repair an eval failure in an isolated worktree\n  agent-evolution subagent <command>     list, walk, resume, stop, or run a child\n  agent-evolution team <command>         list teams, or run one over a shared board\n  agent-evolution market <command>       install or remove plugin bundles\n  agent-evolution office <command>       read or write Office documents natively\n  agent-evolution doctor [flags]         check the environment\n  agent-evolution help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "agent-evolution — an agent harness\n\nusage:\n  agent-evolution --version              print version (fast path, no config)\n  agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout\n  agent-evolution \"<prompt>\"             shorthand for agent-evolution chat\n  agent-evolution web [flags]            serve the browser UI on loopback\n  agent-evolution daemon <command>       start, stop or inspect a resident host\n  agent-evolution session <command>      operate on a session log without running a turn\n  agent-evolution config <command>       read or write one config key\n  agent-evolution trace <sessionId>      summarize one session log for debugging\n  agent-evolution cost [flags]           aggregate tokens and optional cost across sessions\n  agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)\n  agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  agent-evolution eval [flags]           run the deterministic agent-loop eval\n  agent-evolution verify [flags]         run the repository's declared verify commands\n  agent-evolution pr [flags]             render a PR draft from a session log\n  agent-evolution github <command>       save or remove the GitHub token for PR publish\n  agent-evolution import <old-dir>       import a session tree from the old harness\n  agent-evolution index [flags]          rebuild or query the search index\n  agent-evolution memory <command>       list, forget, or compact the memory notebook\n  agent-evolution goal <command>         record, inspect or close a goal\n  agent-evolution schedule <command>     record recurring prompts and run the ones due\n  agent-evolution job daemon [flags]     run the background-job host for a workspace\n  agent-evolution job stop [flags]       ask that host to stop and wait for it\n  agent-evolution plugin <command>       inspect the installed plugin set\n  agent-evolution expert <command>       list or show the expert roster\n  agent-evolution skill <command>        list or show the skills the model was offered\n  agent-evolution self <command>         repair an eval failure in an isolated worktree\n  agent-evolution subagent <command>     list, walk, resume, stop, or run a child\n  agent-evolution team <command>         list teams, or run one over a shared board\n  agent-evolution market <command>       install or remove plugin bundles\n  agent-evolution office <command>       read or write Office documents natively\n  agent-evolution doctor [flags]         check the environment\n  agent-evolution help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -835,6 +835,54 @@ fn trace_reads_one_log_and_refuses_a_missing_one() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     assert!(stderr.contains("no such session log"), "{stderr}");
+}
+
+#[test]
+fn cost_aggregates_sessions_and_says_when_nothing_is_priced() {
+    let dir = TempDir::new("cost");
+    fs::create_dir_all(dir.path.join("sessions")).expect("sessions dir");
+    for session in ["s1", "s2"] {
+        let log = dir.path.join("sessions").join(format!("{session}.jsonl"));
+        fs::write(
+            &log,
+            [
+                format!(r#"{{"v":1,"seq":1,"id":"e1","ts":1000,"session":"{session}","turn":1,"type":"turn/start"}}"#),
+                format!(r#"{{"v":1,"seq":2,"id":"e2","ts":1000,"session":"{session}","turn":1,"type":"request/header","payload":{{"model":"m1"}}}}"#),
+                format!(r#"{{"v":1,"seq":3,"id":"e3","ts":1000,"session":"{session}","turn":1,"type":"request/context","payload":{{"provider":"p1"}}}}"#),
+                format!(r#"{{"v":1,"seq":4,"id":"e4","ts":1000,"session":"{session}","turn":1,"type":"assistant/message","payload":{{"usage":{{"inputTokens":100,"outputTokens":50,"cacheReadTokens":10,"cacheWriteTokens":20,"uncachedInputTokens":90}}}}}}"#),
+                format!(r#"{{"v":1,"seq":5,"id":"e5","ts":1000,"session":"{session}","turn":1,"type":"turn/end","payload":{{"reason":"completed"}}}}"#),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .expect("write log");
+    }
+
+    let (code, stdout, stderr) = run_cli(&[
+        "cost",
+        "--json",
+        "--data-dir",
+        dir.path.to_str().expect("utf8 temp path"),
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json report");
+    assert_eq!(value["sessionsRead"], 2);
+    assert_eq!(value["totals"]["turns"], 2);
+    assert_eq!(value["totals"]["inputTokens"], 200);
+    assert_eq!(value["totals"]["outputTokens"], 100);
+    assert_eq!(value["priced"], false);
+    assert!(value["totals"].get("costUsd").is_none(), "{value}");
+
+    let (code, stdout, stderr) = run_cli(&[
+        "cost",
+        "--group-by",
+        "model",
+        "--data-dir",
+        dir.path.to_str().expect("utf8 temp path"),
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("m1"), "{stdout}");
+    assert!(stdout.contains("no price configured"), "{stdout}");
 }
 
 #[test]

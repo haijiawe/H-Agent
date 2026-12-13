@@ -92,6 +92,7 @@ agent-evolution <command> [flags]
 | `agent-evolution import <old-dir> [flags]` | — | stdout 上的计划或结果，诊断输出到 stderr | `0`、`1` 或 `2` |
 | `agent-evolution index [flags]` | — | stdout 上的统计、命中或 JSON | `0`、`1` 或 `2` |
 | `agent-evolution memory <command>` | — | stdout 上的活条目、一行 forget，或一份 compact 计划/报告 | `0`、`1` 或 `2` |
+| `agent-evolution cost [flags]` | — | stdout 上的 token/成本报告或一个 JSON 对象；读不了的日志写 stderr | `0`、`1` 或 `2` |
 | `agent-evolution goal <command>` | — | stdout 上的目标 id、状态块或 JSON | `0`、`1` 或 `2` |
 | `agent-evolution schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
 | `agent-evolution job daemon [flags]` | — | stdout 上的守护进程启动行或 JSON；请求日志输出到 stderr | `0`、`1` 或 `2` |
@@ -147,6 +148,7 @@ usage:
   agent-evolution session <command>      operate on a session log without running a turn
   agent-evolution config <command>       read or write one config key
   agent-evolution trace <sessionId>      summarize one session log for debugging
+  agent-evolution cost [flags]           aggregate tokens and optional cost across sessions
   agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
   agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)
   agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)
@@ -1923,6 +1925,10 @@ agent-evolution memory compact [--scope global|project] [--workspace <path>] [--
 `--scope` 默认 `global`。`--scope project` 没给非空 `--workspace` 是用法错误，
 一行不写。`--dry-run` 只被 `compact` 接受。
 
+条目还可以带可选的 `sourceSession` 与 `confidence`（`0`–`100` 的整数）。它们由模型侧的
+`memory` 工具和自动提取写入，由 `list --json` 返回，说明一条事实来自哪里、写入者有多确定。
+没有这两个字段的行只是来源未知；读取方从不编造来源。
+
 - **stdout**：`list` 是路径加每条一行；`forget` 是一行 `forgot <id> (#seq)`；
   `compact` 是摘要：每个退场条目一行并点名留下的 `#seq`，dry run 时最后再加
   `dry run: no rows written`。`--json` 下，`list` 返回 `MemoryList` 对象
@@ -2001,6 +2007,34 @@ stderr 追加到 `<dataDir>/daemon.log`。`status` 信 `/healthz`，不信 pid �
   `stop` 是唯一请求宿主结束的路由；`status` 只读。`session`、`config`、`trace` 等短命令
   仍直接读同一个 `<dataDir>`：它们不需要活着的宿主，也不经过 daemon 代理；只有需要
   运行中 agent 循环的命令（`chat --daemon`）才走 HTTP。
+
+### 2.22 `agent-evolution cost [flags]`
+
+读 `<dataDir>/sessions/*.jsonl` 下的每一份日志，折出 `request/header`、
+`request/context`、`assistant/message.usage`、`turn/start` 与 `turn/end`，报告 token。
+它从不为修复而打开存储，所以一行坏数据或未知事件版本会让命令失败，而不是被静默改写。
+
+```text
+agent-evolution cost [--data-dir <dir>] [--group-by session|model|provider|day]
+                      [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--json]
+```
+
+- **分组**：默认 `session`；`model` 与 `provider` 取自该回合的 request header/context，
+  `day` 是 `turn/start` 的 UTC 日期。`--since`/`--until` 是 UTC 日期，包含端点。
+- **定价**：与 OTel span 相同的三个环境变量（`AGENT_EVOLUTION_PRICE_INPUT_PER_M`、
+  `_OUTPUT_PER_M`、`_CACHED_PER_M`，美元/百万 token）。一个都没设时 `priced=false`，
+  `costUsd` 不出现。只有部分回合能定价时，`pricedTurns` 与 `unpricedTurns` 明说；
+  部分和从不被当成整张账单。价格不可用的回合和没有记录 token 拆分的回合都算
+  `unpriced`。
+- **stdout**：先总计块，有定价时多一行价格，然后每个分组一行。人读表用 tab 分隔
+  （`key`、`turns`、input/output/cache token）；`--json` 打印一个 `CostReport`，
+  含 `dataDir`、`groupBy`、可选 `since`/`until`、`sessionsRead`、`sessionsWithUsage`、
+  `priced`、`totals`（`turns`、各 token 字段、`pricedTurns`、`unpricedTurns`、可选
+  `costUsd`）与 `rows`（每项含 `key`、`sessions`、`models`、`providers`、`totals`）。
+- **退出 `0`**：报告写出，包括 sessions 目录为空或不存在。**`1`**：某份会话日志读不了、
+  格式坏了或版本未知；stderr 点名文件。**`2`**：未知 flag、缺值、`--group-by` 不合法，
+  或日期不是 `YYYY-MM-DD`。
+- **边界**：这是只读投影，不是第二份账本。它不对账 provider 发票，也不按模型猜价格。
 
 ---
 

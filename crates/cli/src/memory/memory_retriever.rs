@@ -428,6 +428,8 @@ mod tests {
             workspace: "/w".to_string(),
             text: text.to_string(),
             supersedes: None,
+            source_session: None,
+            confidence: None,
         }
     }
 

@@ -107,9 +107,30 @@ const SKIP_DIRS: [&str; 7] = [
 ];
 
 pub struct FsRead;
-pub struct FsWrite;
+pub struct FsWrite {
+    receipts: Option<Receipts>,
+}
 pub struct FsEdit {
     receipts: Option<Receipts>,
+}
+
+impl FsWrite {
+    pub fn new() -> Self {
+        Self { receipts: None }
+    }
+
+    /// Record each keyed write so a process that dies after the bytes land but
+    /// before the tool result can be replayed instead of rewriting the file.
+    pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
+        self.receipts = Some(Receipts::for_session(root, session));
+        self
+    }
+}
+
+impl Default for FsWrite {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 pub struct FsGlob;
 pub struct FsGrep;
@@ -146,6 +167,8 @@ struct ReadArgs {
 struct WriteArgs {
     path: String,
     content: String,
+    #[serde(default, rename = "idempotencyKey")]
+    idempotency_key: String,
 }
 
 #[derive(Deserialize)]
@@ -290,19 +313,36 @@ impl Tool for FsRead {
 
 impl Tool for FsWrite {
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
+        let idempotency_line = if self.receipts.is_some() {
+            "\n\nIdempotency: for a write whose crash-retry must not run twice, pass a stable \"idempotencyKey\". The first call records its result under that key; a later call with the same key, path and content returns the recorded result instead of writing again. If a previous call claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — read the file before using a new key. Do not reuse a key for different content."
+        } else {
+            ""
+        };
+        let description = format!(
+            "Create or overwrite a file with exactly this content; parents are created and identical bytes are a no-op.{idempotency_line}"
+        );
+        let mut schema = json!({
+            "type":"object",
+            "properties":{
+                "path":{"type":"string"},
+                "content":{"type":"string"},
+                "escalate":{"type":"boolean","description":"Set true only when this exact path is outside the workspace and must be written anyway. The operator is asked once; if approved, this one call may write outside. A refusal means nothing is written."}
+            },
+            "required":["path","content"],
+            "additionalProperties":false
+        });
+        if self.receipts.is_some() {
+            if let Some(properties) = schema["properties"].as_object_mut() {
+                properties.insert(
+                    "idempotencyKey".into(),
+                    json!({"type":"string","description":"Stable token for a crash-retried write. Reusing it returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
+                );
+            }
+        }
         agent_evolution_llm::ToolSpec {
             name: "fs_write".into(),
-            description: "Create or overwrite a file with exactly this content; parents are created and identical bytes are a no-op.".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "path":{"type":"string"},
-                    "content":{"type":"string"},
-                    "escalate":{"type":"boolean","description":"Set true only when this exact path is outside the workspace and must be written anyway. The operator is asked once; if approved, this one call may write outside. A refusal means nothing is written."}
-                },
-                "required":["path","content"],
-                "additionalProperties":false
-            }),
+            description,
+            schema,
         }
     }
 
@@ -311,17 +351,97 @@ impl Tool for FsWrite {
             Ok(args) => args,
             Err(result) => return result,
         };
+        let idempotency_key = args.idempotency_key.trim().to_string();
+        if idempotency_key.is_empty() {
+            return self.run(&call, args);
+        }
+        let receipts = match &self.receipts {
+            Some(receipts) => receipts,
+            None => {
+                return Result::error(
+                    receipt::CODE_UNAVAILABLE,
+                    "fs_write: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+                )
+            }
+        };
+        if !receipt::valid_key(&idempotency_key) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "fs_write: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+            );
+        }
         if args.path.is_empty() {
             return Result::error(
                 ERR_BAD_ARGS,
                 "fs_write: path is required (a path relative to the workspace root)",
             );
         }
-        let absolute = match resolve_path(&call, &args.path) {
+        let workspace = if call.workspace.is_empty() {
+            ".".to_string()
+        } else {
+            call.workspace.clone()
+        };
+        let scope = format!("fs_write:local:{}", call.approved_escalation);
+        // The content is the command: a replay under the same key but different
+        // bytes is a conflict, not the same write.
+        let command = json!({"path": &args.path, "content": &args.content}).to_string();
+        match receipts.begin(&workspace, &idempotency_key, &scope, &command) {
+            Ok(Lookup::Fresh(claim)) => {
+                let mut result = self.run(&call, args);
+                if let Err(err) = claim.finish(&result) {
+                    result.output = format!(
+                        "{}\n\n[idempotency] the write finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Read the file and use a new key only if you intend to write it again.",
+                        result.output
+                    );
+                    result.is_error = true;
+                    result.code = receipt::CODE_FAILED.to_string();
+                    result
+                        .meta
+                        .insert("idempotencyReceiptFailed".into(), json!(true));
+                } else {
+                    result.meta.insert("idempotentReplay".into(), json!(false));
+                }
+                result
+            }
+            Ok(Lookup::Finished(mut result)) => {
+                result.meta.insert("idempotentReplay".into(), json!(true));
+                result
+            }
+            Ok(Lookup::Ambiguous) => Result::error(
+                receipt::CODE_AMBIGUOUS,
+                "fs_write: this idempotencyKey was claimed but no result was recorded; the write may have happened. Read the file before doing anything else. Nothing was written now. Use a new key only if you intend to write it again.",
+            ),
+            Ok(Lookup::Conflict) => Result::error(
+                receipt::CODE_CONFLICT,
+                "fs_write: this idempotencyKey was already used for a different path or content. Nothing was written. Use a different key for this operation.",
+            ),
+            Ok(Lookup::Unreadable(reason)) => Result::error(
+                receipt::CODE_AMBIGUOUS,
+                format!(
+                    "fs_write: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing was written now. Read the file instead of guessing."
+                ),
+            ),
+            Err(err) => Result::error(
+                receipt::CODE_AMBIGUOUS,
+                format!("fs_write: could not claim idempotencyKey: {err}. Nothing was written."),
+            ),
+        }
+    }
+}
+
+impl FsWrite {
+    fn run(&self, call: &Call, args: WriteArgs) -> Result {
+        if args.path.is_empty() {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "fs_write: path is required (a path relative to the workspace root)",
+            );
+        }
+        let absolute = match resolve_path(call, &args.path) {
             Ok(path) => path,
             Err(result) => return result,
         };
-        let rel = display_path(&call, &absolute);
+        let rel = display_path(call, &absolute);
         if let Ok(meta) = fs::metadata(&absolute) {
             if meta.is_dir() {
                 return Result::error(
@@ -1260,7 +1380,8 @@ mod tests {
     #[test]
     fn the_five_path_tools_advertise_escalation() {
         let edit = FsEdit::new();
-        let tools: [&dyn Tool; 5] = [&FsRead, &FsWrite, &edit, &FsGlob, &FsGrep];
+        let write = FsWrite::new();
+        let tools: [&dyn Tool; 5] = [&FsRead, &write, &edit, &FsGlob, &FsGrep];
         for tool in tools {
             let spec = tool.spec();
             assert_eq!(
@@ -1340,7 +1461,7 @@ mod tests {
     fn fs_write_says_which_lines_it_touched() {
         let dir = scratch("write-lines");
         fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").expect("seed");
-        let result = FsWrite.call(write_call(
+        let result = FsWrite::new().call(write_call(
             &dir,
             json!({"path": "a.txt", "content": "one\nTWO\nthree\n"}),
         ));
@@ -1368,7 +1489,7 @@ mod tests {
             }),
         );
         call.approved_escalation = true;
-        let result = FsWrite.call(call);
+        let result = FsWrite::new().call(call);
         assert!(!result.is_error, "{}", result.output);
         assert_eq!(fs::read_to_string(&target).expect("written"), "approved\n");
         assert!(
@@ -1402,7 +1523,7 @@ mod tests {
             }),
         );
         call.approved_escalation = false;
-        let result = FsWrite.call(call);
+        let result = FsWrite::new().call(call);
         assert!(result.is_error, "{}", result.output);
         assert_eq!(result.code, CODE_ESCALATION);
         assert!(!outside.exists() || fs::read_dir(&outside).unwrap().count() == 0);
@@ -1416,7 +1537,7 @@ mod tests {
         // formatter lowercased the whole answer: a write to `NOTES.md` came back
         // as `notes.md` in both the text and the meta field.
         let dir = scratch("write-case");
-        let result = FsWrite.call(write_call(
+        let result = FsWrite::new().call(write_call(
             &dir,
             json!({"path": "NOTES.md", "content": "# Notes\n"}),
         ));
@@ -1429,7 +1550,7 @@ mod tests {
     #[test]
     fn fs_write_of_a_new_file_says_every_line_is_new() {
         let dir = scratch("write-new");
-        let result = FsWrite.call(write_call(
+        let result = FsWrite::new().call(write_call(
             &dir,
             json!({"path": "fresh.txt", "content": "a\nb\n"}),
         ));
@@ -1446,7 +1567,7 @@ mod tests {
         // would be a row a reader cannot use.
         let dir = scratch("write-same");
         fs::write(dir.join("a.txt"), "same\n").expect("seed");
-        let result = FsWrite.call(write_call(
+        let result = FsWrite::new().call(write_call(
             &dir,
             json!({"path": "a.txt", "content": "same\n"}),
         ));
@@ -1465,7 +1586,7 @@ mod tests {
     fn fs_write_checkpoints_before_overwriting_and_restores_exactly() {
         let dir = scratch("write-checkpoint");
         fs::write(dir.join("a.txt"), "before\n").expect("seed");
-        let result = FsWrite.call(write_call(
+        let result = FsWrite::new().call(write_call(
             &dir,
             json!({"path": "a.txt", "content": "after\n"}),
         ));
@@ -1498,7 +1619,7 @@ mod tests {
     #[test]
     fn restoring_a_checkpoint_deletes_a_file_that_did_not_exist_before() {
         let dir = scratch("write-checkpoint-new");
-        let result = FsWrite.call(write_call(
+        let result = FsWrite::new().call(write_call(
             &dir,
             json!({"path": "fresh.txt", "content": "created\n"}),
         ));
@@ -1688,6 +1809,106 @@ mod tests {
 
         let dir = scratch("edit-receipt-spec");
         let keyed = FsEdit::new().with_receipts(dir.join("receipts"), "s1");
+        assert!(keyed.spec().schema["properties"]["idempotencyKey"].is_object());
+        assert!(keyed.spec().description.contains("Idempotency:"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_keyed_write_replays_without_touching_the_file_again() {
+        let dir = scratch("write-receipt-replay");
+        let tool = FsWrite::new().with_receipts(dir.join("data").join("receipts"), "s1");
+        let call = Call {
+            id: "write-1".into(),
+            name: "fs_write".into(),
+            args: json!({
+                "path": "a.txt",
+                "content": "first\n",
+                "idempotencyKey": "write-key",
+            }),
+            workspace: dir.to_string_lossy().into_owned(),
+            approved_escalation: false,
+            deadline: None,
+        };
+        let first = tool.call(call.clone());
+        assert!(!first.is_error, "{}", first.output);
+        assert_eq!(first.meta["idempotentReplay"], false, "{:?}", first.meta);
+        assert_eq!(
+            fs::read_to_string(dir.join("a.txt")).expect("written"),
+            "first\n"
+        );
+
+        // Change the file behind the receipt. A replay must return the recorded
+        // result and must not put the first content back.
+        fs::write(dir.join("a.txt"), "changed outside\n").expect("outside change");
+        let second = tool.call(call);
+        assert!(!second.is_error, "{}", second.output);
+        assert_eq!(second.meta["idempotentReplay"], true, "{:?}", second.meta);
+        assert_eq!(
+            fs::read_to_string(dir.join("a.txt")).expect("not rewritten"),
+            "changed outside\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_keyed_write_reused_for_other_content_is_a_conflict() {
+        let dir = scratch("write-receipt-conflict");
+        let tool = FsWrite::new().with_receipts(dir.join("data").join("receipts"), "s1");
+        let call = |content: &str| Call {
+            id: "write-1".into(),
+            name: "fs_write".into(),
+            args: json!({
+                "path": "a.txt",
+                "content": content,
+                "idempotencyKey": "same-key",
+            }),
+            workspace: dir.to_string_lossy().into_owned(),
+            approved_escalation: false,
+            deadline: None,
+        };
+        let first = tool.call(call("one\n"));
+        assert!(!first.is_error, "{}", first.output);
+        let second = tool.call(call("two\n"));
+        assert!(second.is_error, "{}", second.output);
+        assert_eq!(second.code, receipt::CODE_CONFLICT);
+        assert_eq!(
+            fs::read_to_string(dir.join("a.txt")).expect("unchanged"),
+            "one\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_keyed_write_without_a_receipt_store_is_refused() {
+        let dir = scratch("write-receipt-unavailable");
+        let call = Call {
+            id: "write-1".into(),
+            name: "fs_write".into(),
+            args: json!({
+                "path": "a.txt",
+                "content": "one\n",
+                "idempotencyKey": "no-store",
+            }),
+            workspace: dir.to_string_lossy().into_owned(),
+            approved_escalation: false,
+            deadline: None,
+        };
+        let result = FsWrite::new().call(call);
+        assert!(result.is_error, "{}", result.output);
+        assert_eq!(result.code, receipt::CODE_UNAVAILABLE);
+        assert!(!dir.join("a.txt").exists(), "nothing may be written");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fs_write_advertises_the_key_only_with_receipts() {
+        let bare = FsWrite::new();
+        assert!(bare.spec().schema["properties"]["idempotencyKey"].is_null());
+        assert!(!bare.spec().description.contains("Idempotency:"));
+
+        let dir = scratch("write-receipt-spec");
+        let keyed = FsWrite::new().with_receipts(dir.join("receipts"), "s1");
         assert!(keyed.spec().schema["properties"]["idempotencyKey"].is_object());
         assert!(keyed.spec().description.contains("Idempotency:"));
         let _ = fs::remove_dir_all(&dir);

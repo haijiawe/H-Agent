@@ -1418,11 +1418,15 @@ socket 上成立、在这个 socket 上被忘掉。`agent-evolution.v1` 被提�
 没有诚实答案，而猜一个会显示别人的工作区。
 
 ```json
-{"entries": [{"v": 1, "seq": 8, "id": "…", "ts": 1794787200000, "scope": "project", "workspace": "E:/work/alpha", "text": "…"}], "path": "…/memory/memory.jsonl"}
+{"entries": [{"v": 1, "seq": 8, "id": "…", "ts": 1794787200000, "scope": "project", "workspace": "E:/work/alpha", "text": "…", "sourceSession": "20261213-090000-abcd", "confidence": 80}], "path": "…/memory/memory.jsonl"}
 ```
 
 条目按 `seq` 排序，不按 `ts`。被忘记的 id 不出现。工作区比较是归一化的（Windows 的
 扩展长度前缀与末尾分隔符指向同一个目录），所以同一个项目不会裂成两个。
+
+条目还可能带 `sourceSession`（第一次写下它所在的会话）与 `confidence`（`0`–`100` 的
+整数，写入者自己的确定程度）。两者都可选；缺失就是来源未知，绝不推断一个值。重复写入
+同一事实时保留第一个写入者的来源，不覆盖它。
 
 条目还可能带 `supersedes`：它替换掉的旧条目 id。比较键相同、或旧键包含新键的写入是一次
 upsert，不追加任何行。新文本更具体、是高重叠的近义改写、或同一句话只换了一个值时，按
@@ -1435,8 +1439,11 @@ upsert，不追加任何行。新文本更具体、是高重叠的近义改写�
 情况下**一个字节都不写**，所以被拒绝的请求不会在日志里留下证据。
 
 ```json
-{"scope": "project", "workspace": "E:/work/alpha", "text": "先读 AGENTS.md 再改文件"}
+{"scope": "project", "workspace": "E:/work/alpha", "text": "先读 AGENTS.md 再改文件", "sourceSession": "20261213-090000-abcd", "confidence": 80}
 ```
+
+`sourceSession` 与 `confidence` 可选；`confidence` 超出 `0`–`100` 是 `422`，且不写任何行。
+落盘的行原样回显调用方给出的来源字段。
 
 `201`，内容是落盘后的那一行（含分配到的 `seq`）。同一个 scope 与 workspace 里重复写入
 仍然活着的同一段文本是一次 upsert：`201` 返回已有的行，**不会追加第二行**。`forget`

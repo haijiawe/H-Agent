@@ -397,6 +397,9 @@ pub(crate) fn result(
     let mut meta = serde_json::Map::new();
     meta.insert("steps".into(), json!(out.steps));
     meta.insert("turns".into(), json!(out.turns));
+    if !out.usage.is_empty() {
+        meta.insert("usage".into(), json!(out.usage));
+    }
     if !out.id.is_empty() {
         meta.insert("sessionId".into(), json!(out.id));
     }

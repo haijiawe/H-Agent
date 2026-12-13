@@ -69,6 +69,13 @@ struct Row {
     text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supersedes: Option<String>,
+    /// Where the fact came from. Optional because every row written before this
+    /// field existed is still valid: a missing source is "unknown", not "none".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_session: Option<String>,
+    /// 0-100. Integer so the line survives a round-trip unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confidence: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     forget: Option<String>,
 }
@@ -134,6 +141,8 @@ pub fn report(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryLis
             workspace: row.workspace,
             text: row.text.unwrap_or_default(),
             supersedes: row.supersedes,
+            source_session: row.source_session,
+            confidence: row.confidence,
         })
         .collect();
     Ok(MemoryList {
@@ -174,6 +183,44 @@ fn normalized_workspace(scope: &str, workspace: &str) -> Result<String, Problem>
 ///
 /// 校验在写之前：空白正文、project 却没说 workspace，都是 422 且**一行都不写**。
 /// 一个「先写再校验」的实现，会让被拒绝的请求在日志里留下证据，之后没法解释。
+/// Optional facts about where a memory came from. Both fields are absent by
+/// default: the store never invents a session id or a confidence.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Provenance {
+    pub source_session: Option<String>,
+    pub confidence: Option<u8>,
+}
+
+impl Provenance {
+    fn checked(self) -> Result<Self, Problem> {
+        let source_session = self
+            .source_session
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if let Some(source) = source_session.as_deref() {
+            if source.chars().count() > 128 {
+                return Err(Problem::Invalid(
+                    "sourceSession must be at most 128 characters".to_string(),
+                ));
+            }
+        }
+        if let Some(confidence) = self.confidence {
+            if confidence > 100 {
+                return Err(Problem::Invalid(
+                    "confidence must be between 0 and 100".to_string(),
+                ));
+            }
+        }
+        Ok(Self {
+            source_session,
+            confidence: self.confidence,
+        })
+    }
+}
+
+/// Append a memory without provenance. This is the compatibility path for
+/// callers that have no session context; the row simply records that the source
+/// is unknown.
 pub fn remember(
     data_dir: &Path,
     scope: &str,
@@ -181,10 +228,32 @@ pub fn remember(
     text: &str,
     now_ms: i64,
 ) -> Result<MemoryEntry, Problem> {
+    remember_with_provenance(
+        data_dir,
+        scope,
+        workspace,
+        text,
+        now_ms,
+        &Provenance::default(),
+    )
+}
+
+/// Append a memory together with the session that stated it. A repeated fact
+/// returns the existing row unchanged: a later session does not overwrite the
+/// provenance of the first writer.
+pub fn remember_with_provenance(
+    data_dir: &Path,
+    scope: &str,
+    workspace: &str,
+    text: &str,
+    now_ms: i64,
+    provenance: &Provenance,
+) -> Result<MemoryEntry, Problem> {
     let scope = check_scope(scope)?;
     if text.trim().is_empty() {
         return Err(Problem::Invalid("text is required".to_string()));
     }
+    let provenance = provenance.clone().checked()?;
     // global 作用域没有工作区：强行留一个 workspace 会让折叠出两个「同一个 global」。
     let workspace = normalized_workspace(scope, workspace)?;
     let file = path(data_dir);
@@ -255,6 +324,8 @@ pub fn remember(
         workspace: workspace.clone(),
         text: Some(text.to_string()),
         supersedes: supersedes.clone(),
+        source_session: provenance.source_session,
+        confidence: provenance.confidence,
         forget: None,
     };
     append_row(&file, &row)?;
@@ -457,6 +528,8 @@ fn append_forget(
         workspace: target.workspace.clone(),
         text: None,
         supersedes: None,
+        source_session: None,
+        confidence: None,
         forget: Some(target_id.to_string()),
     };
     append_row(file, &row)
@@ -472,6 +545,8 @@ fn entry_from_row(row: &Row) -> MemoryEntry {
         workspace: row.workspace.clone(),
         text: row.text.clone().unwrap_or_default(),
         supersedes: row.supersedes.clone(),
+        source_session: row.source_session.clone(),
+        confidence: row.confidence,
     }
 }
 
@@ -638,6 +713,8 @@ pub fn forget(data_dir: &Path, id: &str, now_ms: i64) -> Result<MemoryForgetRow,
         workspace: target.workspace.clone(),
         text: None,
         supersedes: None,
+        source_session: None,
+        confidence: None,
         forget: Some(id.to_string()),
     };
     append_row(&file, &row)?;
@@ -867,6 +944,67 @@ mod tests {
         assert_eq!(listed.entries.len(), 1);
         let (rows, _) = read_rows(&path(&dir)).expect("rows");
         assert_eq!(rows.len(), 1, "the duplicate must not append a second row");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provenance_is_stored_and_a_duplicate_keeps_the_first_source() {
+        let dir = scratch("provenance");
+        let first = remember_with_provenance(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "the build uses MSVC",
+            1,
+            &Provenance {
+                source_session: Some("session-a".into()),
+                confidence: Some(90),
+            },
+        )
+        .expect("first");
+        assert_eq!(first.source_session.as_deref(), Some("session-a"));
+        assert_eq!(first.confidence, Some(90));
+
+        let duplicate = remember_with_provenance(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "  the build uses MSVC  ",
+            2,
+            &Provenance {
+                source_session: Some("session-b".into()),
+                confidence: Some(50),
+            },
+        )
+        .expect("duplicate");
+        assert_eq!(
+            duplicate.source_session.as_deref(),
+            Some("session-a"),
+            "a later writer must not rewrite the first writer's provenance"
+        );
+        assert_eq!(duplicate.confidence, Some(90));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provenance_rejects_a_confidence_outside_0_to_100() {
+        let dir = scratch("provenance-range");
+        let result = remember_with_provenance(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "the build uses MSVC",
+            1,
+            &Provenance {
+                source_session: None,
+                confidence: Some(101),
+            },
+        );
+        assert!(matches!(result, Err(Problem::Invalid(_))));
+        assert!(
+            !path(&dir).exists(),
+            "a rejected write must not create the file"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1226,6 +1364,8 @@ mod tests {
             workspace: workspace.to_string(),
             text: Some(text.to_string()),
             supersedes: None,
+            source_session: None,
+            confidence: None,
             forget: None,
         };
         append_row(&path(dir), &row).expect("seed row");

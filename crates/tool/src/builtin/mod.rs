@@ -289,13 +289,16 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             .with_remote(fs.shell())
             .with_remote_fs(fs.clone());
         let mut remote_edit = RemoteFsEdit::new(fs.clone());
+        let mut remote_write = RemoteFsWrite::new(fs.clone());
         if let Some(session) = &receipt_session {
             remote_edit = remote_edit
                 .with_receipts(options.data_dir.join("receipts").join("fs_edit"), session);
+            remote_write = remote_write
+                .with_receipts(options.data_dir.join("receipts").join("fs_write"), session);
         }
         let mut remote_tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(RemoteFsRead::new(fs.clone())),
-            Arc::new(RemoteFsWrite::new(fs.clone())),
+            Arc::new(remote_write),
             Arc::new(remote_edit),
             Arc::new(RemoteFsGlob::new(fs.clone())),
             Arc::new(RemoteFsGrep::new(fs.clone())),
@@ -324,8 +327,11 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             verify = verify.with_sandbox(Arc::clone(sandbox));
         }
         let mut edit = FsEdit::new();
+        let mut write = FsWrite::new();
         if let Some(session) = &receipt_session {
             edit = edit.with_receipts(options.data_dir.join("receipts").join("fs_edit"), session);
+            write =
+                write.with_receipts(options.data_dir.join("receipts").join("fs_write"), session);
         }
         let mut patch = FsApplyPatch::new();
         if let Some(session) = &receipt_session {
@@ -336,7 +342,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
         }
         vec![
             Arc::new(FsRead),
-            Arc::new(FsWrite),
+            Arc::new(write),
             Arc::new(edit),
             Arc::new(patch),
             Arc::new(CheckpointTool::new()),

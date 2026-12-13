@@ -886,6 +886,23 @@ pub struct MemoryEntry {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
+    /// The session that first stated this fact, when the writer knew it. Empty
+    /// for entries written before provenance was recorded; never invented at
+    /// read time.
+    #[serde(
+        default,
+        rename = "sourceSession",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_session: Option<String>,
+    /// Writer's confidence in this fact, 0-100. Integer basis points rather than
+    /// a float so the stored line and the wire answer compare exactly.
+    #[serde(
+        default,
+        rename = "confidence",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub confidence: Option<u8>,
 }
 
 /// \`POST /api/memory/forget\` 追加的那一行。
@@ -918,6 +935,16 @@ pub struct MemoryRememberRequest {
     #[serde(default)]
     pub workspace: String,
     pub text: String,
+    /// Optional provenance supplied by the UI or extractor. The server records
+    /// it verbatim; it does not guess a session or a confidence.
+    #[serde(
+        default,
+        rename = "sourceSession",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<u8>,
 }
 
 /// \`POST /api/memory/forget\` 的请求体，只有一个要忘记的 entry id。
@@ -1108,6 +1135,8 @@ mod tests {
             workspace: String::new(),
             text: "先读 AGENTS.md".into(),
             supersedes: None,
+            source_session: None,
+            confidence: None,
         };
         let value = serde_json::to_value(&entry).unwrap();
         assert_eq!(
@@ -1132,6 +1161,8 @@ mod tests {
             workspace: String::new(),
             text: "提交信息用中文".into(),
             supersedes: Some("old".into()),
+            source_session: None,
+            confidence: None,
         };
         let value = serde_json::to_value(&entry).unwrap();
         assert_eq!(value["supersedes"], serde_json::json!("old"));

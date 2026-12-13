@@ -1667,12 +1667,17 @@ meaning when `scope=project`). There is deliberately no "all" scope: a query wit
 qualifier has no honest answer, and guessing one shows another workspace's notes.
 
 ```json
-{"entries": [{"v": 1, "seq": 8, "id": "…", "ts": 1794787200000, "scope": "project", "workspace": "E:/work/alpha", "text": "…"}], "path": "…/memory/memory.jsonl"}
+{"entries": [{"v": 1, "seq": 8, "id": "…", "ts": 1794787200000, "scope": "project", "workspace": "E:/work/alpha", "text": "…", "sourceSession": "20261213-090000-abcd", "confidence": 80}], "path": "…/memory/memory.jsonl"}
 ```
 
 Entries are ordered by `seq`, not `ts`. A forgotten id does not appear. Workspace
 comparison is normalised (a Windows extended-length prefix and a trailing separator name
 the same directory) so one project does not split in two.
+
+An entry may also carry `sourceSession` (the session that first wrote it) and
+`confidence` (`0`–`100`, integer, the writer's own certainty). Both are optional; a
+missing one is unknown provenance, never an inferred value. Repeating a fact keeps the
+first writer's provenance rather than overwriting it.
 
 An entry may also carry `supersedes`: the id of the entry it replaced. A write whose
 comparison key is the same as a live entry, or is contained by it, is an upsert and appends
@@ -1688,8 +1693,11 @@ Appends one entry. `422` for blank `text`, and `422` for `scope=project` with no
 evidence in the log.
 
 ```json
-{"scope": "project", "workspace": "E:/work/alpha", "text": "先读 AGENTS.md 再改文件"}
+{"scope": "project", "workspace": "E:/work/alpha", "text": "先读 AGENTS.md 再改文件", "sourceSession": "20261213-090000-abcd", "confidence": 80}
 ```
+
+`sourceSession` and `confidence` are optional; `confidence` outside `0`–`100` is
+`422` and writes nothing. The stored row echoes whichever provenance was supplied.
 
 `201` with the stored row (including its assigned `seq`). Repeating a live text in the
 same scope and workspace is an upsert: the `201` body is the existing row and **no second

@@ -99,6 +99,7 @@ a bug, not contract. `agent-evolution` does not use exit code `1` for "unknown c
 | `agent-evolution import <old-dir> [flags]` | — | plan or result on stdout, diagnostics on stderr | `0`, `1` or `2` |
 | `agent-evolution index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
 | `agent-evolution memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
+| `agent-evolution cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
 | `agent-evolution goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
 | `agent-evolution schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
 | `agent-evolution job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
@@ -157,6 +158,7 @@ usage:
   agent-evolution session <command>      operate on a session log without running a turn
   agent-evolution config <command>       read or write one config key
   agent-evolution trace <sessionId>      summarize one session log for debugging
+  agent-evolution cost [flags]           aggregate tokens and optional cost across sessions
   agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
   agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)
   agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)
@@ -2279,6 +2281,12 @@ no near-duplicates writes nothing.
 `--workspace` is a usage error and writes nothing. `--dry-run` is only accepted
 by `compact`.
 
+Entries may also carry optional `sourceSession` and `confidence` (`0`–`100`,
+integer). They are written by the model-facing `memory` tool and by automatic
+extraction, returned by `list --json`, and describe where a fact came from and
+how sure its writer was. A row without them is simply unknown provenance; the
+reader never fabricates a source.
+
 - **stdout**: a path plus one line per entry (`list`), one `forgot <id> (#seq)`
   line (`forget`), or the compact summary: one line per retired entry naming the
   kept `#seq`, then `dry run: no rows written` when applicable. After `--json`,
@@ -2378,6 +2386,42 @@ and removes the state file; it never guesses a stale pid.
   and `trace` still read the same `<dataDir>` directly: they do not need a live
   host, and they are not proxied through the daemon. Only commands that need a
   running agent loop (`chat --daemon`) use HTTP.
+
+### 2.22 `agent-evolution cost [flags]`
+
+Reads every `<dataDir>/sessions/*.jsonl`, folds `request/header`,
+`request/context`, `assistant/message.usage`, `turn/start` and `turn/end`, and
+reports tokens. It never opens the store for repair, so a malformed line or an
+unknown event version fails the command instead of silently being rewritten.
+
+```text
+agent-evolution cost [--data-dir <dir>] [--group-by session|model|provider|day]
+                      [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--json]
+```
+
+- **Grouping**: `session` is the default; `model` and `provider` come from the
+  request header/context of the turn, `day` is the UTC date of `turn/start`.
+  `--since`/`--until` are UTC dates and inclusive.
+- **Pricing**: the same three environment variables as the OTel span
+  (`AGENT_EVOLUTION_PRICE_INPUT_PER_M`, `_OUTPUT_PER_M`, `_CACHED_PER_M`,
+  USD per million tokens). If none is set, `priced=false` and `costUsd` is
+  absent. If some turns are priced and others are not, `pricedTurns` and
+  `unpricedTurns` say so; a partial sum is never presented as the whole bill.
+  A turn with an unusable price and a turn with no recorded split are both
+  `unpriced` for this purpose.
+- **stdout**: a total block, a priced line when available, then one row per
+  group. The human table is tab-separated (`key`, `turns`, input/output/cache
+  tokens); `--json` prints one `CostReport` with `dataDir`, `groupBy`, optional
+  `since`/`until`, `sessionsRead`, `sessionsWithUsage`, `priced`, `totals`
+  (`turns`, token fields, `pricedTurns`, `unpricedTurns`, optional
+  `costUsd`) and `rows` (each with `key`, `sessions`, `models`, `providers`,
+  `totals`).
+- **Exit `0`**: report written, including an empty or missing sessions directory.
+  **`1`**: a session log is unreadable, malformed, or has an unknown version;
+  the command names the file on stderr. **`2`**: unknown flag, missing value,
+  bad `--group-by`, or a date that is not `YYYY-MM-DD`.
+- **Boundary**: this is a read-only projection, not a second ledger. It does
+  not reconcile provider invoices and does not guess prices per model.
 
 ---
 

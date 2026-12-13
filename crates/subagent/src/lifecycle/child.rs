@@ -9,10 +9,51 @@ use std::path::PathBuf;
 
 use agent_evolution_core::{new_id, Error, ErrorKind, Event, EventType, Result};
 use agent_evolution_session::Store;
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::descriptor::{Descriptor, Mode, ToolFilter};
 use crate::options::Options;
+
+/// Token usage folded from the child's own `assistant/message` records. The
+/// parent needs this to manage a long delegation budget; the numbers are read
+/// from the log after the run, never accumulated in a second ledger.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+}
+
+impl Usage {
+    pub fn add_from(&mut self, usage: &Value) {
+        self.input_tokens += usage
+            .get("inputTokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        self.output_tokens += usage
+            .get("outputTokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        self.cache_read_tokens += usage
+            .get("cacheReadTokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        self.cache_write_tokens += usage
+            .get("cacheWriteTokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.input_tokens == 0
+            && self.output_tokens == 0
+            && self.cache_read_tokens == 0
+            && self.cache_write_tokens == 0
+    }
+}
 
 /// Outcome of one child run. Text and turns come from the log, never from the
 /// aggregate provider result — the log is the only truth.
@@ -23,6 +64,8 @@ pub struct ChildRun {
     pub model: String,
     pub steps: usize,
     pub turns: usize,
+    /// Tokens spent by this child, folded from its log.
+    pub usage: Usage,
     pub text: String,
     /// The object the child submitted through `structured_output`, recovered
     /// from its own log. `None` when the child never submitted one (or when no
@@ -267,9 +310,10 @@ pub(crate) fn write_end(store: &Store, child_id: &str, reason: &str, turns: usiz
 /// Unknown event types are data and are skipped; a read failure is non-fatal
 /// here (the head/tail are already in the log and the caller still reports
 /// the run) — mirrored from Go's `readChildFacts`.
-pub(crate) fn read_child_facts(store: &Store) -> (usize, String) {
+pub(crate) fn read_child_facts(store: &Store) -> (usize, String, Usage) {
     let mut turns = 0usize;
     let mut text = String::new();
+    let mut usage = Usage::default();
     let read = store.read_from(0, |event: &Event| {
         match event.typ.as_str() {
             t if t == EventType::TURN_END.as_str() => turns += 1,
@@ -280,6 +324,9 @@ pub(crate) fn read_child_facts(store: &Store) -> (usize, String) {
                             text = t.to_string();
                         }
                     }
+                    if let Some(raw) = payload.get("usage") {
+                        usage.add_from(raw);
+                    }
                 }
             }
             _ => {}
@@ -287,9 +334,9 @@ pub(crate) fn read_child_facts(store: &Store) -> (usize, String) {
         Ok(())
     });
     if read.is_err() {
-        return (turns, text);
+        return (turns, text, usage);
     }
-    (turns, text)
+    (turns, text, usage)
 }
 
 /// True when `id` is shaped like a child id (`<stamp>-<hex>`) and is safe to
@@ -403,13 +450,14 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
         }
     }
 
-    let (turns, text) = read_child_facts(&store);
+    let (turns, text, usage) = read_child_facts(&store);
     Ok((
         ChildRun {
             id: child_id.to_string(),
             path,
             model,
             turns,
+            usage,
             text,
             mode: Mode::Continuable,
             depth,
@@ -419,4 +467,50 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
         },
         store,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_evolution_session::Options;
+
+    #[test]
+    fn child_facts_fold_usage_from_the_log() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-child-usage-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("child.jsonl");
+        let store = Store::open(&path, Options::default()).expect("store");
+        let child = "20260101-000000-abcdef";
+        store
+            .append(&Event::new(child, EventType::TURN_START, None))
+            .expect("turn");
+        store
+            .append(&Event::new(
+                child,
+                EventType::ASSISTANT_MESSAGE,
+                Some(json!({
+                    "text": "done",
+                    "usage": {"inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 2, "cacheWriteTokens": 1}
+                })),
+            ))
+            .expect("message");
+        store
+            .append(&Event::new(child, EventType::TURN_END, None))
+            .expect("end");
+        let (turns, text, usage) = read_child_facts(&store);
+        assert_eq!(turns, 1);
+        assert_eq!(text, "done");
+        assert_eq!(usage.input_tokens, 10);
+        assert_eq!(usage.output_tokens, 5);
+        assert_eq!(usage.cache_read_tokens, 2);
+        assert_eq!(usage.cache_write_tokens, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

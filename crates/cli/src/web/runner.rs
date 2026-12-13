@@ -780,10 +780,13 @@ impl WebRunner {
             .approver(approver)
             .child_approver(child_approver)
             .mcp_auth(Some(Arc::new(crate::runtime_host::HostMcpAuth)))
-            .memory(Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
-                self.env.data_dir.clone(),
-                self.env.cfg.as_ref(),
-            ))))
+            .memory(Some(Arc::new(
+                crate::memory_tool::MemoryTool::from_config(
+                    self.env.data_dir.clone(),
+                    self.env.cfg.as_ref(),
+                )
+                .with_source_session(session_id),
+            )))
             .system(self.env.system.clone())
             .parent_session(session_id.to_string())
             .workbench(Some(&pack))
@@ -935,7 +938,8 @@ impl WebRunner {
                 self.env.data_dir.clone(),
                 self.workspace.clone(),
                 self.env.cfg.as_ref(),
-            ),
+            )
+            .map(|extractor| extractor.with_source_session(session_id)),
             in_flight: AtomicUsize::new(0),
         });
         hosts.insert(session_id.to_string(), Arc::clone(&host), now);

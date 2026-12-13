@@ -1109,6 +1109,8 @@ struct ReadArgs {
 struct WriteArgs {
     path: String,
     content: String,
+    #[serde(default, rename = "idempotencyKey")]
+    idempotency_key: String,
 }
 
 #[derive(Deserialize)]
@@ -1359,27 +1361,52 @@ impl Tool for RemoteFsReadImage {
 
 pub struct RemoteFsWrite {
     fs: RemoteFs,
+    receipts: Option<Receipts>,
 }
 
 impl RemoteFsWrite {
     pub fn new(fs: RemoteFs) -> Self {
-        Self { fs }
+        Self { fs, receipts: None }
+    }
+
+    /// Record each keyed remote write so a crash after the bytes land can be
+    /// replayed instead of writing the same file a second time.
+    pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
+        self.receipts = Some(Receipts::for_session(root, session));
+        self
     }
 }
 impl Tool for RemoteFsWrite {
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
+        let idempotency_line = if self.receipts.is_some() {
+            "\n\nIdempotency: for a write whose crash-retry must not run twice, pass a stable \"idempotencyKey\". The first call records its result under that key; a later call with the same key, path and content returns the recorded result instead of writing again. If a previous call claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — read the file before using a new key. Do not reuse a key for different content."
+        } else {
+            ""
+        };
+        let description = format!(
+            "Create or overwrite a file in the REMOTE workspace with exactly the content given. Parent directories are created. Use fs_edit for a small change. Example: {{\"path\":\"notes/todo.md\",\"content\":\"# TODO\\n\"}}{idempotency_line}"
+        );
+        let mut schema = json!({
+            "type":"object",
+            "properties":{
+                "path":{"type":"string"},
+                "content":{"type":"string"}
+            },
+            "required":["path","content"],
+            "additionalProperties":false
+        });
+        if self.receipts.is_some() {
+            if let Some(properties) = schema["properties"].as_object_mut() {
+                properties.insert(
+                    "idempotencyKey".into(),
+                    json!({"type":"string","description":"Stable token for a crash-retried remote write. Reusing it returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
+                );
+            }
+        }
         agent_evolution_llm::ToolSpec {
             name: "fs_write".into(),
-            description: "Create or overwrite a file in the REMOTE workspace with exactly the content given. Parent directories are created. Use fs_edit for a small change. Example: {\"path\":\"notes/todo.md\",\"content\":\"# TODO\\n\"}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "path":{"type":"string"},
-                    "content":{"type":"string"}
-                },
-                "required":["path","content"],
-                "additionalProperties":false
-            }),
+            description,
+            schema,
         }
     }
 
@@ -1388,6 +1415,84 @@ impl Tool for RemoteFsWrite {
             Ok(args) => args,
             Err(result) => return result,
         };
+        let idempotency_key = args.idempotency_key.trim().to_string();
+        if idempotency_key.is_empty() {
+            return self.run(&call, args);
+        }
+        let receipts = match &self.receipts {
+            Some(receipts) => receipts,
+            None => {
+                return Result::error(
+                    receipt::CODE_UNAVAILABLE,
+                    "fs_write: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+                )
+            }
+        };
+        if !receipt::valid_key(&idempotency_key) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "fs_write: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+            );
+        }
+        if args.path.is_empty() {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "fs_write: path is required (a path relative to the remote workspace root)",
+            );
+        }
+        let scope = format!("fs_write:remote:{}", self.fs.target());
+        let command = json!({
+            "path": &args.path,
+            "content": &args.content,
+            "workspace": self.fs.workspace(),
+        })
+        .to_string();
+        match receipts.begin(self.fs.workspace(), &idempotency_key, &scope, &command) {
+            Ok(Lookup::Fresh(claim)) => {
+                let mut result = self.run(&call, args);
+                if let Err(err) = claim.finish(&result) {
+                    result.output = format!(
+                        "{}\n\n[idempotency] the remote write finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Read the file and use a new key only if you intend to write it again.",
+                        result.output
+                    );
+                    result.is_error = true;
+                    result.code = receipt::CODE_FAILED.to_string();
+                    result
+                        .meta
+                        .insert("idempotencyReceiptFailed".into(), json!(true));
+                } else {
+                    result.meta.insert("idempotentReplay".into(), json!(false));
+                }
+                result
+            }
+            Ok(Lookup::Finished(mut result)) => {
+                result.meta.insert("idempotentReplay".into(), json!(true));
+                result
+            }
+            Ok(Lookup::Ambiguous) => Result::error(
+                receipt::CODE_AMBIGUOUS,
+                "fs_write: this idempotencyKey was claimed but no result was recorded; the remote write may have happened. Read the file before doing anything else. Nothing was written now. Use a new key only if you intend to write it again.",
+            ),
+            Ok(Lookup::Conflict) => Result::error(
+                receipt::CODE_CONFLICT,
+                "fs_write: this idempotencyKey was already used for a different remote path or content. Nothing was written. Use a different key for this operation.",
+            ),
+            Ok(Lookup::Unreadable(reason)) => Result::error(
+                receipt::CODE_AMBIGUOUS,
+                format!(
+                    "fs_write: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing was written now. Read the file instead of guessing."
+                ),
+            ),
+            Err(err) => Result::error(
+                receipt::CODE_AMBIGUOUS,
+                format!("fs_write: could not claim idempotencyKey: {err}. Nothing was written."),
+            ),
+        }
+    }
+}
+
+impl RemoteFsWrite {
+    fn run(&self, _call: &Call, args: WriteArgs) -> Result {
         if args.path.is_empty() {
             return Result::error(
                 ERR_BAD_ARGS,
@@ -2092,6 +2197,67 @@ mod tests {
         assert!(!second.is_error, "{}", second.output);
         assert_eq!(second.meta.get("idempotentReplay"), Some(&json!(true)));
         assert_eq!(second.output, first.output);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_keyed_remote_write_replays_without_touching_the_file_again() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-remote-write-receipt-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let shell = RemoteShell::new("host", "/srv/repo").expect("shell");
+        // The first call checks the target kind and then writes. The second call
+        // must not run any script; the queue is empty, so an extra read or write
+        // would panic rather than pass quietly.
+        let runner = Arc::new(ScriptedRunner::new(vec![
+            b"file\n".to_vec(),
+            b"old\n".to_vec(),
+            Vec::new(),
+        ]));
+        let tool = RemoteFsWrite::new(RemoteFs::new(shell).with_runner(runner))
+            .with_receipts(dir.join("receipts"), "sess-1");
+        let call = Call::new(
+            "c1",
+            "fs_write",
+            json!({
+                "path": "notes/todo.md",
+                "content": "hello",
+                "idempotencyKey": "write-1"
+            }),
+            ".",
+        );
+        let first = tool.call(call.clone());
+        assert!(!first.is_error, "{}", first.output);
+        assert_eq!(first.meta.get("idempotentReplay"), Some(&json!(false)));
+        let second = tool.call(call);
+        assert!(!second.is_error, "{}", second.output);
+        assert_eq!(second.meta.get("idempotentReplay"), Some(&json!(true)));
+        assert_eq!(second.output, first.output);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_remote_write_only_advertises_idempotency_when_it_can_record_it() {
+        let shell = RemoteShell::new("host", "/srv/repo").expect("shell");
+        let without = RemoteFsWrite::new(RemoteFs::new(shell.clone())).spec();
+        assert!(
+            without.schema["properties"].get("idempotencyKey").is_none(),
+            "{}",
+            without.schema
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-remote-write-spec-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let with = RemoteFsWrite::new(RemoteFs::new(shell))
+            .with_receipts(dir.join("receipts"), "sess-1")
+            .spec();
+        assert!(with.schema["properties"]["idempotencyKey"].is_object());
+        assert!(with.description.contains("Idempotency:"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

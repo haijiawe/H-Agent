@@ -889,10 +889,10 @@ fn build_runtime(
     // prompt-mode child has no terminal, so it must keep failing closed.
     .child_approver(child_approver)
     .mcp_auth(Some(Arc::new(crate::runtime_host::HostMcpAuth)))
-    .memory(Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
-        setup.data_dir.clone(),
-        inputs.cfg,
-    ))))
+    .memory(Some(Arc::new(
+        crate::memory_tool::MemoryTool::from_config(setup.data_dir.clone(), inputs.cfg)
+            .with_source_session(inputs.session_id),
+    )))
     .system(setup.system.clone())
     .parent_session(inputs.session_id.to_string())
     .goal(inputs.goal_open)
@@ -1187,7 +1187,9 @@ fn extract_turn_memory(
         setup.data_dir.clone(),
         inputs.workspace.to_string(),
         inputs.cfg,
-    ) {
+    )
+    .map(|extractor| extractor.with_source_session(inputs.session_id))
+    {
         let assistant = result
             .final_answer
             .as_deref()

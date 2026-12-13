@@ -93,6 +93,8 @@ pub mod skillcmd;
 pub mod capabilities;
 #[path = "admin/configcmd.rs"]
 pub mod configcmd;
+#[path = "admin/costcmd.rs"]
+pub mod costcmd;
 #[path = "admin/doctor.rs"]
 pub mod doctor;
 /// The `GET /api/doctor` adapter: the same report `agent-evolution doctor --json` prints.
@@ -376,6 +378,7 @@ usage:
   agent-evolution session <command>      operate on a session log without running a turn
   agent-evolution config <command>       read or write one config key
   agent-evolution trace <sessionId>      summarize one session log for debugging
+  agent-evolution cost [flags]           aggregate tokens and optional cost across sessions
   agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
   agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)
   agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)
@@ -485,6 +488,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "import" => importcmd::run(&args[1..], stdout, stderr),
         "session" => sessioncmd::run(&args[1..], stdout, stderr),
         "trace" => tracecmd::run(&args[1..], stdout, stderr),
+        "cost" => costcmd::run(&args[1..], stdout, stderr),
         "cache" => cacheprobe::run(&args[1..], stdout, stderr),
         "auth" => oauth::run(&args[1..], stdout, stderr),
         "mcp" => {

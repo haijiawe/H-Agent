@@ -587,6 +587,10 @@ export interface MemoryEntry {
   text: string;
   /** Set when a near-duplicate write replaced this entry's predecessor. */
   supersedes?: string;
+  /** Session that first stated this fact, when the writer knew it. */
+  sourceSession?: string;
+  /** Writer's confidence, 0-100 integer. */
+  confidence?: number;
 }
 
 /** MemoryForgetRow is one appended forget row. */
@@ -641,6 +645,9 @@ export interface MemoryRememberRequest {
   scope: string;
   workspace?: string;
   text: string;
+  /** Optional provenance; the server records it but never invents it. */
+  sourceSession?: string;
+  confidence?: number;
 }
 
 /** MemoryForgetRequest is POST /api/memory/forget. */
