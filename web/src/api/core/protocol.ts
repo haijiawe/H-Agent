@@ -278,11 +278,61 @@ export interface WorkbenchInfo {
   /** A single "*" means every tool this build provides. */
   tools: string[];
   deny: string[];
+  /** MCP servers this pack may expose; empty means every configured server. */
+  mcp?: string[];
   skills: string[];
   experts: string[];
   model?: string;
   builtin: boolean;
   path: string;
+}
+
+/**
+ * WorkbenchDetail is GET /api/workbenches/{slug}: the catalog card plus the
+ * fields an editor needs, including the prompt body. Loading the catalog never
+ * ships prompts; opening one definition does.
+ */
+export interface WorkbenchDetail {
+  slug: string;
+  name: string;
+  description: string;
+  emoji: string;
+  dock: string;
+  tabs: string[];
+  tools: string[];
+  deny: string[];
+  mcp: string[];
+  search: boolean;
+  core: string[];
+  skills: string[];
+  experts: string[];
+  model: string;
+  prompt: string;
+  builtin: boolean;
+  path: string;
+}
+
+/**
+ * WorkbenchDraft is the editable half of a definition, sent to POST
+ * /api/workbenches or PUT /api/workbenches/{slug}. `path` and `builtin` are
+ * facts about the file and cannot be set by a client.
+ */
+export interface WorkbenchDraft {
+  slug: string;
+  name: string;
+  description: string;
+  emoji: string;
+  dock: string;
+  tabs: string[];
+  tools: string[];
+  deny: string[];
+  mcp: string[];
+  search: boolean;
+  core: string[];
+  skills: string[];
+  experts: string[];
+  model: string;
+  prompt: string;
 }
 
 /** WorkbenchCatalog is GET /api/workbenches. */

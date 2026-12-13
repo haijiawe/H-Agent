@@ -77,18 +77,14 @@ impl Server {
             .unwrap_or(self.shared.options.default_workbench.trim());
         if !workbench.is_empty()
             && !self
-                .shared
-                .options
-                .workbenches
+                .workbench_infos()
                 .iter()
                 .any(|pack| pack.slug == workbench)
         {
-            let known: Vec<&str> = self
-                .shared
-                .options
-                .workbenches
+            let known: Vec<String> = self
+                .workbench_infos()
                 .iter()
-                .map(|pack| pack.slug.as_str())
+                .map(|pack| pack.slug.clone())
                 .collect();
             return Err(CreateProblem::Bad(
                 "unknown workbench".into(),
@@ -878,16 +874,11 @@ impl Server {
                 "workbench is required",
             ));
         }
-        let known: Vec<&str> = self
-            .shared
-            .options
-            .workbenches
-            .iter()
-            .map(|pack| pack.slug.as_str())
-            .collect();
-        if !known.contains(&slug) {
+        let known = self.workbench_infos();
+        if !known.iter().any(|pack| pack.slug == slug) {
+            let names: Vec<String> = known.iter().map(|pack| pack.slug.clone()).collect();
             return Err(ApiFailure::bad("unknown workbench")
-                .with_details(json!({ "workbench": slug, "known": known })));
+                .with_details(json!({ "workbench": slug, "known": names })));
         }
 
         let _slot = self.session_lock(id);

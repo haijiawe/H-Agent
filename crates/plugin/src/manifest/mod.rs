@@ -81,8 +81,21 @@ pub struct Manifest {
     /// Relative to `directory`. Empty means the manifest named no entry, which
     /// [`Manifest::command_line`] refuses with `spawn_failed`.
     pub entry: String,
+    /// What the plugin is allowed to read from the host. Empty means it may
+    /// contribute tools but receives no prompt or tool payload in hooks. The
+    /// closed vocabulary is [`PERMISSIONS`].
+    pub permissions: Vec<String>,
     pub directory: PathBuf,
 }
+
+/// The only permissions a plugin may declare, in diagnostic order.
+///
+/// `read_prompt` is the turn's user text; `read_tool` is a tool call and its
+/// result. `network`, `filesystem` and `spawn` are declarations the host cannot
+/// enforce yet, but a settings panel can show them and an operator can decide
+/// whether to load the plugin at all. They are declarations, not grants: the
+/// process already runs with the operator's account.
+pub const PERMISSIONS: [&str; 5] = ["read_prompt", "read_tool", "network", "filesystem", "spawn"];
 
 /// The on-disk shape, kept separate so a missing field produces a message that
 /// names the field rather than serde's default text.
@@ -98,6 +111,8 @@ struct RawManifest {
     runtime: String,
     #[serde(default)]
     entry: String,
+    #[serde(default)]
+    permissions: Vec<String>,
 }
 
 /// Whether `name` is a legal plugin name: `^[a-z0-9][a-z0-9._-]{0,63}$`.
@@ -197,12 +212,45 @@ fn parse(raw: RawManifest, directory: &Path, path: &Path) -> Result<Manifest> {
             ),
         ));
     }
+    // Permissions are a closed vocabulary: a typo must fail at parse time, not
+    // silently become "no permission" or, worse, an unknown grant.
+    let mut permissions: Vec<String> = Vec::new();
+    for permission in &raw.permissions {
+        let permission = permission.trim();
+        if permission.is_empty() {
+            return Err(Error::new(
+                Kind::BadManifest,
+                format!(
+                    "{} ({}) lists an empty permission; accepted values are {}",
+                    path.display(),
+                    raw.name,
+                    PERMISSIONS.join(", ")
+                ),
+            ));
+        }
+        if !PERMISSIONS.contains(&permission) {
+            return Err(Error::new(
+                Kind::BadManifest,
+                format!(
+                    "{} ({}) names the permission {:?}; accepted values are {}",
+                    path.display(),
+                    raw.name,
+                    permission,
+                    PERMISSIONS.join(", ")
+                ),
+            ));
+        }
+        if !permissions.iter().any(|known| known == permission) {
+            permissions.push(permission.to_string());
+        }
+    }
     Ok(Manifest {
         name: raw.name,
         version: raw.version,
         description: raw.description,
         runtime,
         entry: raw.entry,
+        permissions,
         directory: directory.to_path_buf(),
     })
 }
@@ -246,6 +294,13 @@ fn entry_stays_inside(entry: &str) -> bool {
 }
 
 impl Manifest {
+    /// Whether this manifest declares `permission`.
+    pub fn allows(&self, permission: &str) -> bool {
+        self.permissions
+            .iter()
+            .any(|declared| declared == permission)
+    }
+
     /// The argv the host spawns, entry path resolved against the directory.
     ///
     /// A manifest with no entry is `spawn_failed` here rather than at parse:
@@ -286,6 +341,7 @@ mod tests {
             description: "does a thing".to_string(),
             runtime: runtime.to_string(),
             entry: entry.to_string(),
+            permissions: Vec::new(),
         }
     }
 
@@ -326,6 +382,45 @@ mod tests {
         assert_eq!(error.kind(), Kind::UnsupportedRuntime);
         assert!(
             error.message().contains("node, python, exec"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn permissions_are_a_closed_vocabulary_and_are_deduplicated() {
+        let mut manifest = raw("example", "node", "index.js");
+        manifest.permissions = vec![
+            "read_prompt".into(),
+            " read_tool ".into(),
+            "read_prompt".into(),
+        ];
+        let parsed = parse(manifest, Path::new("."), Path::new("plugin.json")).expect("valid");
+        assert_eq!(parsed.permissions, vec!["read_prompt", "read_tool"]);
+        assert!(parsed.allows("read_prompt"));
+        assert!(!parsed.allows("network"));
+
+        let mut unknown = raw("example", "node", "index.js");
+        unknown.permissions = vec!["read_everything".into()];
+        let error = parse(unknown, Path::new("."), Path::new("plugin.json"))
+            .expect_err("unknown permission");
+        assert_eq!(error.kind(), Kind::BadManifest);
+        assert!(
+            error.message().contains("read_prompt, read_tool"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn an_empty_permission_name_is_refused_rather_than_read_as_none() {
+        let mut manifest = raw("example", "node", "index.js");
+        manifest.permissions = vec![" ".into()];
+        let error = parse(manifest, Path::new("."), Path::new("plugin.json"))
+            .expect_err("empty permission");
+        assert_eq!(error.kind(), Kind::BadManifest);
+        assert!(
+            error.message().contains("empty permission"),
             "{}",
             error.message()
         );

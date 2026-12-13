@@ -403,6 +403,19 @@ function fakeApi(overrides: Partial<AgentEvolutionApi> = {}): AgentEvolutionApi 
       workspace: '',
       forget: 'mem-1',
     })),
+    // Agent definitions: absent from this view, present on the interface.
+    workbench: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    createWorkbench: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    updateWorkbench: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    deleteWorkbench: vi.fn(async () => {
+      throw new Error('unused');
+    }),
   };
   return { ...base, ...overrides };
 }

@@ -78,6 +78,37 @@ drop 时关闭它们。还没迁移的调用方可以继续使用
 `agent_evolution_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
 `Runtime::as_wired` / `Runtime::into_wired` 拿到低层值。
 
+如果宿主还要跑一轮对话，不要再手写“把 `runtime.runner()` 塞进
+`agent_evolution_agent::Options.tools`、再合并 `runtime.hooks()`”这段装配：
+
+```rust
+let harness = agent_evolution_runtime::Harness::new(runtime, agent_options)?;
+let (result, error) = harness.run("总结这个目录");
+```
+
+`Harness` 保留调用方自己的 hooks，再把插件 hooks 追加在后面；`harness.agent()` 和
+`harness.runtime()` 仍可拿到两侧，方便取消、快照或诊断。
+
+## 5. 给插件声明权限
+
+`plugin.json` 的 `permissions` 是闭集：`read_prompt`、`read_tool`、`network`、
+`filesystem`、`spawn`。空数组表示“只贡献工具，不读宿主数据”；写钩子却漏声明对应
+读权限时，运行时会跳过该阶段并在 notes 里说明原因，而不是先给数据再报错。
+
+```json
+{
+  "name": "redactor",
+  "version": "1.0.0",
+  "description": "redacts a secret before the model sees it",
+  "runtime": "node",
+  "entry": "index.js",
+  "permissions": ["read_prompt", "read_tool"]
+}
+```
+
+`network`、`filesystem`、`spawn` 目前是声明而不是内核授权：进程仍以操作者账户运行。
+设置面板把它们显示出来，操作者在加载前决定是否接受；远程市场与签名不在这个仓库里。
+
 ## 共同门禁
 
 ```text

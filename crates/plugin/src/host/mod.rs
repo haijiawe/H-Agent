@@ -63,6 +63,9 @@ pub struct Host {
     next_id: AtomicU64,
     loaded: Mutex<BTreeMap<String, Arc<Mutex<Connection>>>>,
     handshakes: Mutex<BTreeMap<String, Handshake>>,
+    /// The manifest a running plugin was started from, so a caller can ask
+    /// what it declared without re-reading the directory.
+    manifests: Mutex<BTreeMap<String, Manifest>>,
     logger: Arc<dyn Logger>,
 }
 
@@ -77,6 +80,7 @@ impl Host {
             next_id: AtomicU64::new(0),
             loaded: Mutex::new(BTreeMap::new()),
             handshakes: Mutex::new(BTreeMap::new()),
+            manifests: Mutex::new(BTreeMap::new()),
             logger: Arc::new(NoopLogger),
         }
     }
@@ -303,10 +307,24 @@ impl Host {
         if let Ok(mut map) = self.handshakes.lock() {
             map.insert(name.to_string(), handshake.clone());
         }
+        if let Ok(mut map) = self.manifests.lock() {
+            map.insert(name.to_string(), manifest.clone());
+        }
         Ok(Loaded {
             manifest,
             handshake,
         })
+    }
+
+    /// The permissions a loaded plugin declared, or an empty list when it is
+    /// not loaded. Empty is the safe answer: a caller enforcing permissions
+    /// must not mistake "unknown" for "allowed".
+    pub fn permissions(&self, name: &str) -> Vec<String> {
+        self.manifests
+            .lock()
+            .ok()
+            .and_then(|map| map.get(name).map(|manifest| manifest.permissions.clone()))
+            .unwrap_or_default()
     }
 
     /// Stop the plugin, wait for it, and report how it went.
@@ -328,6 +346,9 @@ impl Host {
         let stopped = guard.close();
         drop(guard);
         if let Ok(mut map) = self.handshakes.lock() {
+            map.remove(name);
+        }
+        if let Ok(mut map) = self.manifests.lock() {
             map.remove(name);
         }
         Ok(Some(stopped))

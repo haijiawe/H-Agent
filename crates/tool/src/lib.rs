@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn every_turn_gets_the_same_eighteen_tools_and_goals_add_one_more() {
+    fn every_turn_gets_the_same_nineteen_tools_and_goals_add_one_more() {
         // "A turn" means no goal, no network, no process runner. The list is
         // sorted so a reviewer can diff it against the document.
         let registry = Registry::new(all(&Options::new(DefaultLimits)));
@@ -229,6 +229,7 @@ mod tests {
             registry.names(),
             vec![
                 "checkpoint",
+                "data_inspect",
                 "environment",
                 "fs_apply_patch",
                 "fs_edit",
@@ -255,6 +256,7 @@ mod tests {
             Registry::new(all(&options)).names(),
             vec![
                 "checkpoint",
+                "data_inspect",
                 "environment",
                 "fs_apply_patch",
                 "fs_edit",
@@ -302,7 +304,7 @@ mod tests {
         });
         let configured = names(&options);
         assert!(configured.contains(&"lsp".to_string()), "{configured:?}");
-        assert_eq!(configured.len(), 19);
+        assert_eq!(configured.len(), 20);
     }
 
     #[test]
@@ -313,7 +315,7 @@ mod tests {
         let with_browser = names(&options);
         assert!(with_browser.contains(&"browser_check".to_string()));
         assert!(with_browser.contains(&"browser_session".to_string()));
-        assert_eq!(with_browser.len(), 20);
+        assert_eq!(with_browser.len(), 21);
     }
 
     #[test]
@@ -323,14 +325,14 @@ mod tests {
         options.pty = true;
         let with_pty = names(&options);
         assert!(with_pty.contains(&"pty".to_string()));
-        assert_eq!(with_pty.len(), 19);
+        assert_eq!(with_pty.len(), 20);
     }
 
     #[test]
     fn session_trace_is_absent_without_a_log_and_adds_one_with_it() {
         let options = Options::new(DefaultLimits);
         assert!(!names(&options).contains(&"session_trace".to_string()));
-        assert_eq!(names(&options).len(), 18);
+        assert_eq!(names(&options).len(), 19);
 
         let mut options = Options::new(DefaultLimits);
         options.session_log = Some(std::path::PathBuf::from("s.jsonl"));
@@ -339,7 +341,7 @@ mod tests {
             with_log.contains(&"session_trace".to_string()),
             "{with_log:?}"
         );
-        assert_eq!(with_log.len(), 19, "{with_log:?}");
+        assert_eq!(with_log.len(), 20, "{with_log:?}");
     }
 
     /// `goal_end` is the model's half of a conversation with the turn loop. With

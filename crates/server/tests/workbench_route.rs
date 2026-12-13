@@ -52,6 +52,7 @@ fn pack(slug: &str, dock: &str, deny: &[&str]) -> agent_evolution_protocol::Work
         tabs: vec!["files".to_string()],
         tools: vec!["*".to_string()],
         deny: deny.iter().map(|name| name.to_string()).collect(),
+        mcp: Vec::new(),
         skills: Vec::new(),
         experts: Vec::new(),
         model: None,
@@ -325,8 +326,25 @@ fn the_catalog_describes_packs_and_never_publishes_their_prompts() {
     assert_eq!(catalog["approvals"], json!(["never", "web", "always"]));
     assert_eq!(catalog["defaultApprove"], "web");
 
-    let (status, _) = fixture.api("POST", "/api/workbenches", Some(&json!({})), &[]);
-    assert_eq!(status, 405, "the catalog is a read");
+    let draft = json!({
+        "slug": "new-pack",
+        "name": "New pack",
+        "description": "",
+        "emoji": "🤖",
+        "dock": "none",
+        "tabs": [],
+        "tools": ["*"],
+        "deny": [],
+        "mcp": [],
+        "search": false,
+        "core": [],
+        "skills": [],
+        "experts": [],
+        "model": "",
+        "prompt": ""
+    });
+    let (status, value) = fixture.api("POST", "/api/workbenches", Some(&draft), &[]);
+    assert_eq!(status, 501, "an embedded server has no editor: {value}");
 }
 
 #[test]

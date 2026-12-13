@@ -179,6 +179,7 @@ impl Drop for Fixture {
 /// produce a 404 that has nothing to do with whether the route exists.
 fn concrete(path: &str, session: &str) -> String {
     path.replace("{id}", session)
+        .replace("{slug}", "general")
         .replace("{child}", "agent-1")
         .replace("{board}", "no-such-board")
         .replace("{name}", "no-such-name")

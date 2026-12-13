@@ -172,6 +172,8 @@ import type {
   FeedbackRequest,
   FeedbackResponse,
   WorkbenchCatalog,
+  WorkbenchDetail,
+  WorkbenchDraft,
   Activity,
   MemoryEntry,
   MemoryForgetRow,
@@ -678,6 +680,14 @@ export interface AgentEvolutionApi {
   discardCheckpoint(id: string, checkpointId: string): Promise<CheckpointReport>;
   /** The capability packs this process offers. The prompt bodies are not published. */
   workbenches(): Promise<WorkbenchCatalog>;
+  /** One agent definition, with its prompt body, for the settings editor. */
+  workbench(slug: string): Promise<WorkbenchDetail>;
+  /** Create one agent definition as WORKBENCH.md in the first configured root. */
+  createWorkbench(draft: WorkbenchDraft): Promise<WorkbenchDetail>;
+  /** Save fields and prompt of an existing definition. The slug cannot change. */
+  updateWorkbench(slug: string, draft: WorkbenchDraft): Promise<WorkbenchDetail>;
+  /** Delete a user definition. Compiled-in packs are refused. */
+  deleteWorkbench(slug: string): Promise<MutationReply>;
   /**
    * 读一边记忆。`scope` 必须明说，因为服务端缺省是 global：不传 project 的那一份
    * 永远不会出现，而空列表会被读者读成「什么都没记住」。
@@ -1733,6 +1743,39 @@ export class AgentEvolutionClient implements AgentEvolutionApi {
 
   workbenches(): Promise<WorkbenchCatalog> {
     return this.request<WorkbenchCatalog>('/api/workbenches');
+  }
+
+  workbench(slug: string): Promise<WorkbenchDetail> {
+    return this.request<WorkbenchDetail>(
+      `/api/workbenches/${encodeURIComponent(slug)}`,
+    );
+  }
+
+  createWorkbench(draft: WorkbenchDraft): Promise<WorkbenchDetail> {
+    return this.request<WorkbenchDetail>('/api/workbenches', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    });
+  }
+
+  updateWorkbench(slug: string, draft: WorkbenchDraft): Promise<WorkbenchDetail> {
+    return this.request<WorkbenchDetail>(
+      `/api/workbenches/${encodeURIComponent(slug)}`,
+      { method: 'PUT', body: JSON.stringify(draft) },
+    );
+  }
+
+  deleteWorkbench(slug: string): Promise<MutationReply> {
+    return this.request<unknown>(
+      `/api/workbenches/${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ).then((value) => {
+      const reply = parseMutation(value);
+      if (reply === null) {
+        throw new ApiError('bad_workbench_delete', '服务端没有确认智能体定义已删除', 200);
+      }
+      return reply;
+    });
   }
 
   todos(id: string): Promise<Plan> {

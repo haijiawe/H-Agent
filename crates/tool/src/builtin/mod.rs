@@ -64,6 +64,9 @@ pub mod media;
 #[path = "media/pdf.rs"]
 pub mod pdf;
 
+#[path = "data/mod.rs"]
+pub mod data;
+
 #[path = "web/browser.rs"]
 pub mod browser;
 #[path = "web/browser_session.rs"]
@@ -97,6 +100,10 @@ pub use checkpoint::{
 };
 pub use computer::{ComputerTool, COMPUTER_CODE_FAILED, COMPUTER_CODE_UNAVAILABLE};
 pub use danger::{dangerous, Dangerous};
+pub use data::{
+    DataInspectTool, CODE_DATA_MALFORMED, CODE_DATA_UNSUPPORTED, DEFAULT_SAMPLE_ROWS,
+    MAX_DATA_BYTES, MAX_SAMPLE_ROWS,
+};
 pub use environment::{
     EnvironmentLoad, EnvironmentManifest, EnvironmentTool, RemoteEnvironmentTool,
     CODE_BAD_ENVIRONMENT, CODE_UNSUPPORTED_ENVIRONMENT, ENVIRONMENT_PATH,
@@ -309,6 +316,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             Arc::new(ReadImageTool),
             Arc::new(ReadPdfTool),
             Arc::new(ReadMediaTool),
+            Arc::new(DataInspectTool),
             Arc::new(shell),
             Arc::new(TodoWriteTool::new(limits)),
             Arc::new(EnvironmentTool),

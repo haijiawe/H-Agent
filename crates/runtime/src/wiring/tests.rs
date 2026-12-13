@@ -826,7 +826,7 @@ fn runtime_facade_exposes_the_wired_registry() {
 /// `agent-evolution-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (
     "plugin.json",
-    r#"{"name":"reference","version":"1.0.0","description":"a reference plugin","runtime":"node","entry":"index.js"}"#,
+    r#"{"name":"reference","version":"1.0.0","description":"a reference plugin","runtime":"node","entry":"index.js","permissions":["read_prompt","read_tool"]}"#,
 );
 const REFERENCE_ENTRY: &str = include_str!("../../../plugin/tests/reference-node/index.js");
 
@@ -1100,6 +1100,68 @@ fn read_events(store: &agent_evolution_session::Store) -> Vec<agent_evolution_co
 }
 
 #[test]
+fn a_hook_plugin_without_permissions_sees_no_prompt_and_rewrites_nothing() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so no plugin can start");
+        return;
+    }
+    let base = scratch("no-permission");
+    let root = base.join("plugins");
+    let dir = root.join("reference");
+    std::fs::create_dir_all(&dir).expect("create plugin dir");
+    std::fs::write(
+        dir.join("plugin.json"),
+        r#"{"name":"reference","version":"1.0.0","description":"a reference plugin","runtime":"node","entry":"index.js"}"#,
+    )
+    .expect("write manifest");
+    std::fs::write(dir.join("index.js"), REFERENCE_ENTRY).expect("write entry");
+    let mut cfg = Config::defaults();
+    cfg.plugins.enabled = vec!["reference".to_string()];
+    cfg.plugins.dir = root.to_str().expect("utf-8 path").to_string();
+
+    let wired = build(build_options(&cfg, &base, ".")).expect("build");
+    assert!(
+        wired
+            .notes
+            .iter()
+            .any(|note| note.contains("without permission")),
+        "wiring must say why the hook is inert; notes: {:?}",
+        wired.notes
+    );
+
+    let log_path = base.join("s_noperm.jsonl");
+    let store = Arc::new(
+        agent_evolution_session::Store::open(
+            &log_path,
+            agent_evolution_session::store::configured(),
+        )
+        .expect("open the store"),
+    );
+    let recorder = Arc::new(RecordingProvider::new());
+    let mut opts = AgentOptions::new(
+        recorder.clone(),
+        Arc::clone(&store) as Arc<dyn agent_evolution_agent::EventLog>,
+        "fake-model".to_string(),
+        "s_noperm".to_string(),
+        ".".to_string(),
+    );
+    opts.hooks = wired.hooks().clone();
+    let agent = Agent::new(opts).expect("build the agent");
+    let (result, err) = agent.run("hello");
+    assert!(
+        err.is_none(),
+        "run error: {}",
+        err.expect("no error").message()
+    );
+    assert_eq!(result.reason, agent_evolution_agent::TURN_COMPLETED);
+    assert_eq!(
+        recorder.last_user_text(),
+        "hello",
+        "a plugin without read_prompt must not see or rewrite the prompt"
+    );
+}
+
+#[test]
 fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
     if !node_available() {
         eprintln!("SKIPPED: node is not on PATH, so no plugin can start");
@@ -1356,6 +1418,7 @@ fn a_workbench_expert_list_filters_the_roster_tool() {
         tabs: Vec::new(),
         tools: vec!["*".into()],
         deny: Vec::new(),
+        mcp: Vec::new(),
         search: false,
         core: Vec::new(),
         skills: Vec::new(),

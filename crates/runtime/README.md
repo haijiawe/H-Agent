@@ -2,7 +2,7 @@
 dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool and wiring modules
-public: [bridges, context_tools, wiring, build, BuildOptions, WiredTools, McpAuth, Runtime, RuntimeOptions]
+public: [bridges, context_tools, wiring, harness, build, BuildOptions, WiredTools, McpAuth, Runtime, RuntimeOptions, Harness]
 may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-context, agent-evolution-core, agent-evolution-exec, agent-evolution-experts, agent-evolution-llm, agent-evolution-mcp, agent-evolution-net, agent-evolution-plugin, agent-evolution-session, agent-evolution-skill, agent-evolution-subagent, agent-evolution-team, agent-evolution-tool, agent-evolution-workbench]
 must_not:
   - import agent-evolution-cli or agent-evolution-server
@@ -31,8 +31,10 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 
 ## 公开面
 
-稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`catalog`、`names`、
+稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
+如果宿主还要跑一轮对话，用 `Harness::new(runtime, agent_options)`：它把 `runtime.runner()` 填进
+`Options::tools`、把插件 hooks 追加到调用方 hooks 之后，再构造 `Agent`；`harness.run(text)` 就是一轮。
 `bridges`、`context_tools`、`wiring` 模块，以及 `build`、`BuildOptions`、`WiredTools`、`McpAuth` 仍可用。
 `McpAuth` 是宿主注入点：交互式 OAuth 留在 CLI，runtime 只要 token。
 

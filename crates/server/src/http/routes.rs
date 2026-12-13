@@ -223,7 +223,27 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/workbenches",
-        purpose: "本进程能提供哪些工作台能力包（提示词正文不在这里）",
+        purpose: "本进程能提供哪些智能体定义（工作台能力包）；提示词正文不在这里",
+    },
+    Route {
+        method: "POST",
+        path: "/api/workbenches",
+        purpose: "新建一个智能体定义，写到第一个工作台根下的 WORKBENCH.md",
+    },
+    Route {
+        method: "GET",
+        path: "/api/workbenches/{slug}",
+        purpose: "读取一个智能体定义的完整字段与提示词正文，供设置页编辑器使用",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/workbenches/{slug}",
+        purpose: "保存一个智能体定义的字段与提示词；不能改 slug，改名请新建",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/workbenches/{slug}",
+        purpose: "删除一个用户编写的智能体定义；内置包拒绝删除",
     },
     Route {
         method: "POST",

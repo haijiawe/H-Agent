@@ -722,6 +722,30 @@
   color: var(--text-muted);
 }
 
+/* Agent definitions: a list of cards with edit rows and an inline form. */
+.settings-card-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-error {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--danger, #b4483c);
+  border-radius: var(--ui-radius-md);
+  color: var(--danger, #b4483c);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .settings-badge {
   padding: 0 7px;
   border: 1px solid var(--border);

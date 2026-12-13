@@ -305,6 +305,8 @@ struct TurnSetup {
     store: Arc<Store>,
     before_seq: u64,
     slug: String,
+    /// The model this definition pins, or the process model when it pins none.
+    model: String,
     system: String,
     approver: Option<Arc<dyn Approver>>,
     asker: Option<Arc<dyn agent_evolution_tool::Asker>>,
@@ -363,6 +365,15 @@ fn prepare_turn(
     let (approver, asker) = prepare_approvers(inputs, &store);
     let (slug, system) =
         resolve_turn_system(inputs, &packs, &fallback, &data_dir, &log_path, stderr)?;
+    // A definition may pin a model. An empty field is "follow the process", and
+    // the pack is already resolved here so the turn header, the runtime and the
+    // agent loop all send the same name.
+    let model = packs
+        .set()
+        .get(&slug)
+        .and_then(|pack| pack.model.clone())
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| inputs.model.to_string());
     Ok(TurnSetup {
         packs,
         remote,
@@ -376,6 +387,7 @@ fn prepare_turn(
         store,
         before_seq,
         slug,
+        model,
         system,
         approver,
         asker,
@@ -391,13 +403,13 @@ fn prepare_packs(
     // (cli.md §2.3, exit 2). The log is folded further down, once its path is
     // known, because a pack recorded there wins over the flag.
     let packs = crate::workbenches::load(inputs.cfg);
-    for note in &packs.notes {
+    for note in packs.notes() {
         let _ = writeln!(stderr, "agent-evolution chat: {note}");
     }
     let asked = inputs.opts.workbench.trim();
-    if !asked.is_empty() && packs.set.get(asked).is_none() {
-        let known: Vec<&str> = packs
-            .set
+    let set = packs.set();
+    if !asked.is_empty() && set.get(asked).is_none() {
+        let known: Vec<&str> = set
             .workbenches()
             .iter()
             .map(|pack| pack.slug.as_str())
@@ -680,7 +692,8 @@ fn resolve_turn_system(
     // does not hand it back the shell because the operator forgot the flag.
     let slug = crate::workbenches::slug_in_force(log_path, fallback)
         .map_err(|e| runtime_error_str(stderr, &format!("workbench: {}", e.message())))?;
-    let pack = packs.set.get(&slug).ok_or_else(|| {
+    let set = packs.set();
+    let pack = set.get(&slug).ok_or_else(|| {
         runtime_error_str(
             stderr,
             &format!(
@@ -747,7 +760,8 @@ fn build_agent(
     setup: &TurnSetup,
     stderr: &mut dyn Write,
 ) -> std::result::Result<PreparedTurn, i32> {
-    let pack = setup.packs.set.get(&setup.slug).ok_or_else(|| {
+    let set = setup.packs.set();
+    let pack = set.get(&setup.slug).ok_or_else(|| {
         runtime_error_str(
             stderr,
             &format!(
@@ -855,7 +869,7 @@ fn build_runtime(
             cfg: inputs.cfg,
             log: Some(setup.log_path.clone()),
             provider: Arc::clone(&setup.provider),
-            model: inputs.model.to_string(),
+            model: setup.model.clone(),
             data_dir: setup.data_dir.clone(),
             workspace: inputs.workspace.to_string(),
             sandbox: inputs.sandbox.as_str().to_string(),
@@ -899,7 +913,7 @@ fn write_turn_header(
     let _ = writeln!(
         stderr,
         "agent-evolution chat: model={} sandbox={} tools={} approve={}",
-        inputs.model,
+        setup.model,
         inputs.sandbox.as_str(),
         tool_names.len(),
         match inputs.approve {
@@ -933,7 +947,7 @@ fn build_agent_options(
     let mut options = AgentOptions::new(
         Arc::clone(&setup.provider),
         log,
-        inputs.model.to_string(),
+        setup.model.clone(),
         inputs.session_id.to_string(),
         inputs.workspace.to_string(),
     );

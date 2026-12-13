@@ -928,6 +928,23 @@ fn run_plugin_hook(
     plugin: &str,
     call: &agent_evolution_agent::HookCall<'_>,
 ) -> agent_evolution_core::Result<agent_evolution_agent::HookOutcome> {
+    // A hook is a read of the host's data. A plugin that did not declare the
+    // read gets no payload and no effect: silently running it would make the
+    // manifest's permission list decorative.
+    let permissions = host.permissions(plugin);
+    let allows = |permission: &str| permissions.iter().any(|known| known == permission);
+    match call {
+        agent_evolution_agent::HookCall::PreStep { .. } if !allows("read_prompt") => {
+            return Ok(agent_evolution_agent::HookOutcome::Unchanged);
+        }
+        agent_evolution_agent::HookCall::PreTool { .. }
+        | agent_evolution_agent::HookCall::PostTool { .. }
+            if !allows("read_tool") =>
+        {
+            return Ok(agent_evolution_agent::HookOutcome::Unchanged);
+        }
+        _ => {}
+    }
     match call {
         agent_evolution_agent::HookCall::PreStep {
             turn,

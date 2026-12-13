@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 mod pack;
+mod store;
 mod support;
 
 pub(crate) use support::{error, frontmatter, fsio, util};
@@ -33,6 +34,7 @@ pub use pack::{
     builtin, effective_tools, missing_tools, prompt_for, scan, valid_slug, CatalogEntry, Dock, Set,
     Tab, Workbench, DOCKS, KEYS, PACK_FILE, TABS,
 };
+pub use store::{default_root, remove, save, Draft};
 pub use support::error::{Error, ErrorKind, Result};
 
 /// Every refusal code this crate can produce, in enum order.

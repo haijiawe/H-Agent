@@ -22,7 +22,7 @@
 //! must never fail in.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use agent_evolution_config::Config;
 use agent_evolution_workbench::Set;
@@ -35,14 +35,101 @@ use agent_evolution_workbench::Set;
 pub const DEFAULT_SLUG: &str = "general";
 
 /// The packs this process can offer, plus what went wrong finding them.
+///
+/// The set is behind a lock because the settings panel can write a pack while
+/// the web host is running. A new session should be able to pick it without a
+/// restart; the runner reads through [`Packs::set`] on every host build, so a
+/// reload is visible to the next turn and never mutates a set a live agent is
+/// already holding.
 pub struct Packs {
-    pub set: Arc<Set>,
-    pub notes: Vec<String>,
+    set: RwLock<Arc<Set>>,
+    notes: RwLock<Vec<String>>,
+    roots: Vec<PathBuf>,
+}
+
+impl Packs {
+    /// A set that never rescans. Tests and embedders that already own a `Set`
+    /// use this instead of inventing a filesystem; `reload` keeps the fixed
+    /// set and only reports no notes.
+    pub fn fixed(set: Set) -> Packs {
+        Packs {
+            set: RwLock::new(Arc::new(set)),
+            notes: RwLock::new(Vec::new()),
+            roots: Vec::new(),
+        }
+    }
+
+    /// The current set, cheap to clone for a caller that builds an agent.
+    pub fn set(&self) -> Arc<Set> {
+        Arc::clone(
+            &self
+                .set
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    /// Scanner notes for this process, copied so a caller can write them out
+    /// without holding the lock.
+    pub fn notes(&self) -> Vec<String> {
+        self.notes
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// The first configured root: where a new user pack is written.
+    ///
+    /// `Config::workbench_roots` always has a leading default, so this is
+    /// `None` only for a `Packs` built by a test with no roots.
+    pub fn root(&self) -> Option<PathBuf> {
+        self.roots.first().cloned()
+    }
+
+    /// Rescan the configured roots and replace the set.
+    ///
+    /// A failed scan keeps the previous set: an operator who saves one good pack
+    /// must not lose every other pack because a neighbour in the same root has a
+    /// typo. The returned notes name the failure, and the next successful scan
+    /// clears them. The caller writes them to stderr or the settings response.
+    pub fn reload(&self) -> Vec<String> {
+        if self.roots.is_empty() {
+            return Vec::new();
+        }
+        let (set, notes, failed) = scan_roots(&self.roots);
+        if !failed {
+            *self
+                .set
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(set);
+        }
+        *self
+            .notes
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = notes.clone();
+        notes
+    }
 }
 
 /// Built-ins overlaid by the first non-empty configured root.
 pub fn load(cfg: &Config) -> Packs {
+    let roots: Vec<PathBuf> = cfg
+        .workbench_roots()
+        .iter()
+        .map(|root| PathBuf::from(root.trim()))
+        .filter(|root| !root.as_os_str().is_empty())
+        .collect();
+    let (set, notes, _) = scan_roots(&roots);
+    Packs {
+        set: RwLock::new(Arc::new(set)),
+        notes: RwLock::new(notes),
+        roots,
+    }
+}
+
+fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
     let mut notes: Vec<String> = Vec::new();
+    let mut failed = false;
     let mut set = match agent_evolution_workbench::builtin() {
         Ok(set) => set,
         Err(err) => {
@@ -53,29 +140,24 @@ pub fn load(cfg: &Config) -> Packs {
                 "workbench: built-in packs refused: {}",
                 err.message()
             ));
+            failed = true;
             Set::empty()
         }
     };
-    let roots: Vec<PathBuf> = cfg
-        .workbench_roots()
-        .iter()
-        .map(|root| PathBuf::from(root.trim()))
-        .filter(|root| !root.as_os_str().is_empty())
-        .collect();
-    for root in &roots {
+    for root in roots {
         match agent_evolution_workbench::scan(root) {
             Ok(found) if !found.is_empty() => {
                 set = set.overlay(found);
                 break;
             }
             Ok(_) => {}
-            Err(err) => notes.push(format!("workbench: {}: {}", root.display(), err.message())),
+            Err(err) => {
+                failed = true;
+                notes.push(format!("workbench: {}: {}", root.display(), err.message()));
+            }
         }
     }
-    Packs {
-        set: Arc::new(set),
-        notes,
-    }
+    (set, notes, failed)
 }
 
 /// The slug in force for the session whose log is `log`.
@@ -162,6 +244,7 @@ pub fn infos(set: &Set) -> Vec<agent_evolution_protocol::WorkbenchInfo> {
             tabs: entry.tabs,
             tools: entry.tools,
             deny: entry.deny,
+            mcp: entry.mcp,
             skills: entry.skills,
             experts: entry.experts,
             model: entry.model,
@@ -169,4 +252,91 @@ pub fn infos(set: &Set) -> Vec<agent_evolution_protocol::WorkbenchInfo> {
             path: entry.path,
         })
         .collect()
+}
+
+/// One pack including the prompt body, for the settings editor.
+///
+/// The catalog deliberately omits the prompt; the detail route is the one place
+/// that hands it to a browser, and only after the editor asked for that slug.
+pub fn detail(
+    pack: &agent_evolution_workbench::Workbench,
+) -> agent_evolution_protocol::WorkbenchDetail {
+    agent_evolution_protocol::WorkbenchDetail {
+        slug: pack.slug.clone(),
+        name: pack.name.clone(),
+        description: pack.description.clone(),
+        emoji: pack.emoji.clone(),
+        dock: pack.dock.as_str().to_string(),
+        tabs: pack
+            .tabs
+            .iter()
+            .map(|tab| tab.as_str().to_string())
+            .collect(),
+        tools: pack.tools.clone(),
+        deny: pack.deny.clone(),
+        mcp: pack.mcp.clone(),
+        search: pack.search,
+        core: pack.core.clone(),
+        skills: pack.skills.clone(),
+        experts: pack.experts.clone(),
+        model: pack.model.clone().unwrap_or_default(),
+        prompt: pack.prompt.clone(),
+        builtin: pack.builtin,
+        path: pack.path.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-packs-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn packs_at(root: &Path) -> Packs {
+        let (set, notes, _) = scan_roots(&[root.to_path_buf()]);
+        Packs {
+            set: RwLock::new(Arc::new(set)),
+            notes: RwLock::new(notes),
+            roots: vec![root.to_path_buf()],
+        }
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_last_good_set_instead_of_falling_back_to_builtins() {
+        let root = scratch("reload");
+        agent_evolution_workbench::save(&root, &agent_evolution_workbench::Draft::blank("custom"))
+            .expect("save a valid pack");
+        let packs = packs_at(&root);
+        assert!(packs.set().get("custom").is_some());
+
+        // A neighbour with an unknown key makes the whole root scan fail. The
+        // valid custom pack must survive, or one typo erases every definition.
+        std::fs::create_dir_all(root.join("broken")).expect("broken dir");
+        std::fs::write(
+            root.join("broken").join("WORKBENCH.md"),
+            "---\nslug: broken\nname: Broken\ntools: []\nwat: 1\n---\n",
+        )
+        .expect("broken pack");
+        let notes = packs.reload();
+        assert!(
+            notes.iter().any(|note| note.contains("unknown key")),
+            "reload must name the refusal: {notes:?}"
+        );
+        assert!(
+            packs.set().get("custom").is_some(),
+            "a failed scan must keep the previous set"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

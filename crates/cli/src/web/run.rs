@@ -8,7 +8,7 @@ struct WebRun {
     opts: WebOptions,
     cfg: Config,
     config_path: PathBuf,
-    packs: crate::workbenches::Packs,
+    packs: Arc<crate::workbenches::Packs>,
     workbench: String,
     workspace_str: String,
     model: String,
@@ -39,7 +39,7 @@ struct WebStart {
     opts: WebOptions,
     cfg: Config,
     config_path: PathBuf,
-    packs: crate::workbenches::Packs,
+    packs: Arc<crate::workbenches::Packs>,
     workbench: String,
     workspace: PathBuf,
     workspace_str: String,
@@ -74,8 +74,8 @@ fn prepare_web_start(
     stderr: &mut dyn Write,
 ) -> std::result::Result<WebStart, i32> {
     let (opts, cfg, config_path, approve) = load_web_config(args, stderr)?;
-    let packs = crate::workbenches::load(&cfg);
-    for note in &packs.notes {
+    let packs = Arc::new(crate::workbenches::load(&cfg));
+    for note in packs.notes() {
         let _ = writeln!(stderr, "agent-evolution web: {note}");
     }
     let workbench = resolve_workbench(&opts, &packs, stderr)?;
@@ -144,9 +144,9 @@ fn resolve_workbench(
     } else {
         opts.workbench.trim().to_string()
     };
-    if packs.set.get(&workbench).is_none() {
-        let known: Vec<&str> = packs
-            .set
+    let set = packs.set();
+    if set.get(&workbench).is_none() {
+        let known: Vec<&str> = set
             .workbenches()
             .iter()
             .map(|pack| pack.slug.as_str())
@@ -596,15 +596,16 @@ fn fill_server_admins(
     // Prompting a child and dispatching a team re-enter this same binary.
     // A process that cannot find itself still serves every read route; the
     // two writes answer 501 rather than guessing another executable.
-    options.control_admin = crate::control::Control::new(data_dir.to_path_buf())
-        .ok()
-        .map(|control| {
-            std::sync::Arc::new(control) as agent_evolution_server::control_route::AdminHandle
-        });
+    options.control_admin =
+        crate::control::Control::new(data_dir.to_path_buf(), Arc::clone(&run.packs))
+            .ok()
+            .map(|control| {
+                std::sync::Arc::new(control) as agent_evolution_server::control_route::AdminHandle
+            });
     // The packs this process can run, handed over for the same reason as
     // `capabilities`. The catalog carries no prompt body: the prompt belongs
     // to the model, not to a browser that only picks.
-    options.workbenches = crate::workbenches::infos(&run.packs.set);
+    options.workbenches = crate::workbenches::infos(&run.packs.set());
     options.default_workbench = run.workbench.clone();
     options.approvals = run.approve.allowed();
     options.default_approve = run.approve.as_str().to_string();
@@ -629,7 +630,7 @@ fn install_runner_factory(
     let workspace_str = run.workspace_str.clone();
     let data_dir = run.data_dir.clone();
     let remote = run.remote.clone();
-    let workbenches = Arc::clone(&run.packs.set);
+    let workbenches = Arc::clone(&run.packs);
     let selected = run.workbench.clone();
     let runtime_model = Arc::clone(&run.runtime_model);
     let model_epoch = Arc::clone(&run.model_epoch);

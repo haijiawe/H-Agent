@@ -899,6 +899,7 @@ mod tests {
                 description: "a fixture".to_string(),
                 runtime: agent_evolution_plugin::Runtime::Node,
                 entry: "index.js".to_string(),
+                permissions: Vec::new(),
                 directory: std::path::PathBuf::from("/plugins/hello"),
             },
             handshake: agent_evolution_plugin::Handshake {

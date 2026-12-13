@@ -232,6 +232,10 @@ the Rust signatures live in the crates' README.md files.
 | 103 | `POST` | `/api/mcp/{name}/probe` | 真实连接、初始化并列工具，报告连接状态 | `200` |
 | 104 | `GET` | `/api/mcp/{name}/oauth` | 查询令牌是否存在、是否有效及其过期时间 | `200` |
 | 105 | `POST` | `/api/mcp/{name}/oauth/login` `/logout` | 后台启动浏览器授权；或删除令牌 | `202` / `200` |
+| 106 | `GET` | `/api/workbenches` | 本进程可提供的智能体定义，不含提示词正文 | `200` |
+| 107 | `POST` | `/api/workbenches` | 用校验过的草稿新建一份自定义定义 | `201` |
+| 108 | `GET` | `/api/workbenches/{slug}` | 一份定义，包含提示词正文 | `200` |
+| 109 | `PUT` | `/api/workbenches/{slug}` | 替换一份可编辑定义；`DELETE` 删除自定义包 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1261,6 +1265,18 @@ socket 上成立、在这个 socket 上被忘掉。`agent-evolution.v1` 被提�
   提示词。在 `agent-evolution web` 里，常驻 host 按会话**且按 slug** 缓存，所以一次切换会
   丢掉旧 host（连带关掉它的 MCP 与插件子进程），而不是继续端出旧工具集。
 - 包只减工具，从不授权。沙箱与审批只通过权限路由（§4.90）移动，那条路由会把两个旋钮一起写。
+
+### 4.25.1 `/api/workbenches` — 智能体定义
+
+工作台包就是一份智能体定义：提示词、工具允许/拒绝、技能、专家、MCP 范围与可选的模型覆盖。§4.24 的目录是会话选择器需要的只读视图；这四条路由是编辑器。
+
+- `GET /api/workbenches` 回答 `{"workbenches":[…]}`，不含提示词正文。
+- `GET /api/workbenches/{slug}` 回答一份 `WorkbenchDetail`，含 `prompt`。
+- `POST /api/workbenches` 写 `<root>/<slug>/WORKBENCH.md`，回答 `201` 与同一份详情。`PUT /api/workbenches/{slug}` 替换它；正文 slug 必须为空或等于 URL slug（否则 `422`）。`DELETE /api/workbenches/{slug}` 删除自定义包，回答 `200` 与 `{name, enabled:false, message}`。
+- 正文是 `WorkbenchDraft`：`slug/name/description/emoji/dock/tabs/tools/deny/mcp/search/core/skills/experts/model/prompt`。`tools` 必填且非空；`model` 为 `""` 表示跟随进程；`mcp` 为空/`["*"]` 表示全部服务器，或收窄为名字列表。
+- 保存先解析生成后的文档，通过后才把临时文件改名，所以坏草稿不会破坏旧定义。slug 不可改名；要换身份就克隆。内置包没有文件，不能删除。
+- 保存或删除成功后重扫本进程的包集合，下一次建会话即可选择，不必重启宿主。
+- 没有接编辑器的进程（库嵌入方）回答 `501`，未知自定义包 `404`，解析器拒绝的草稿 `422`。
 
 ### 4.26 `POST /api/sessions/{id}/fork`
 

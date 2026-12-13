@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use agent_evolution_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+
 /// A prompt for an existing continuable child.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -625,6 +627,38 @@ pub trait Admin: Send + Sync {
 
     /// Enabled and disabled skills under the configured roots.
     fn skills(&self) -> Result<SkillsReport, Problem>;
+
+    /// Every agent definition (workbench pack) this process can run.
+    ///
+    /// The CLI owns the scanner because the server must not depend on the
+    /// workbench crate; a server without a CLI falls back to the startup snapshot
+    /// on `GET /api/workbenches` and answers 501 for every write.
+    fn workbenches(&self) -> Result<Vec<WorkbenchInfo>, Problem> {
+        Err(Problem::Io(
+            "agent definitions are not available in this process".to_string(),
+        ))
+    }
+
+    /// One definition with its prompt body, for the settings editor.
+    fn workbench_detail(&self, _slug: &str) -> Result<WorkbenchDetail, Problem> {
+        Err(Problem::Io(
+            "agent definition editing is not available in this process".to_string(),
+        ))
+    }
+
+    /// Write one definition as `WORKBENCH.md` and return the saved pack.
+    fn save_workbench(&self, _draft: &WorkbenchDraft) -> Result<WorkbenchDetail, Problem> {
+        Err(Problem::Io(
+            "agent definition editing is not available in this process".to_string(),
+        ))
+    }
+
+    /// Delete one user definition. A compiled-in pack is refused, not shadowed.
+    fn delete_workbench(&self, _slug: &str) -> Result<MutationReply, Problem> {
+        Err(Problem::Io(
+            "agent definition editing is not available in this process".to_string(),
+        ))
+    }
 
     /// Read one skill's markdown body for the inline editor.
     fn skill_detail(&self, _name: &str) -> Result<SkillDetail, Problem> {

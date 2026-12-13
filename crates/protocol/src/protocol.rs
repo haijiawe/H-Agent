@@ -254,6 +254,9 @@ pub struct WorkbenchInfo {
     pub tabs: Vec<String>,
     pub tools: Vec<String>,
     pub deny: Vec<String>,
+    /// MCP servers this pack may expose. Empty means every configured server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -264,6 +267,76 @@ pub struct WorkbenchInfo {
     pub builtin: bool,
     /// Where the pack was read from, so "open its file" can go somewhere real.
     pub path: String,
+}
+
+/// One pack with the fields the editor needs, including the prompt body.
+///
+/// The catalog deliberately omits `prompt`; this shape is returned only by
+/// `GET /api/workbenches/{slug}` for the editor that asked for that pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchDetail {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub emoji: String,
+    pub dock: String,
+    pub tabs: Vec<String>,
+    pub tools: Vec<String>,
+    pub deny: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
+    pub search: bool,
+    pub core: Vec<String>,
+    pub skills: Vec<String>,
+    pub experts: Vec<String>,
+    pub model: String,
+    /// The system prompt, verbatim.
+    pub prompt: String,
+    pub builtin: bool,
+    pub path: String,
+}
+
+/// The editable fields of one agent definition.
+///
+/// This is the workbench pack format seen from a form: a new pack is written to
+/// the first configured root as `WORKBENCH.md`, and the same shape updates an
+/// existing one. `path` and `builtin` are facts about the file, never client
+/// input, so they are absent here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchDraft {
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub emoji: String,
+    #[serde(default = "default_dock")]
+    pub dock: String,
+    #[serde(default)]
+    pub tabs: Vec<String>,
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+    #[serde(default)]
+    pub mcp: Vec<String>,
+    #[serde(default)]
+    pub search: bool,
+    #[serde(default)]
+    pub core: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub experts: Vec<String>,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub prompt: String,
+}
+
+fn default_dock() -> String {
+    "none".to_string()
 }
 
 /// `POST /api/sessions/{id}/workbench`. Requires `Idempotency-Key`.

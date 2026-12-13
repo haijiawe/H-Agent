@@ -190,6 +190,20 @@ pub(super) fn apply_workbench(
         ));
     }
     let mut keep = agent_evolution_workbench::effective_tools(pack, &available);
+    // A pack may narrow MCP to a named set of servers. The connection phase has
+    // already registered every configured server, so the filter is applied here,
+    // before the registry is handed to team and subagent bridges. Empty means
+    // every server, which is the pre-`mcp` behavior and what built-in packs rely on.
+    if !pack.mcp.is_empty() && !pack.mcp.iter().any(|server| server == "*") {
+        keep.retain(|name| {
+            let Some(rest) = name.strip_prefix(super::MCP_NAME_PREFIX) else {
+                return true;
+            };
+            rest.split_once("__")
+                .map(|(server, _)| pack.mcp.iter().any(|allowed| allowed == server))
+                .unwrap_or(true)
+        });
+    }
     // `goal_end` is how the model tells the goal loop it is finished. A pack
     // that forgot it would leave an open goal unable to close, so in goal
     // mode it is kept even when the allow list omitted it — and said out

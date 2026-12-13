@@ -33,8 +33,11 @@ import type {
   CreateSessionResponse,
   SessionSummary,
   SwitchWorkbenchResponse,
+  WorkbenchDetail,
+  WorkbenchDraft,
   WorkbenchInfo,
 } from '../core/types';
+import type { MutationReply } from '../control/capabilityAdmin';
 
 let injected: AgentEvolutionClient | null = null;
 let fallback: AgentEvolutionClient | null = null;
@@ -92,6 +95,7 @@ export function parseInfo(value: unknown): WorkbenchInfo | null {
     tabs: strings(row.tabs),
     tools: strings(row.tools),
     deny: strings(row.deny),
+    mcp: strings(row.mcp),
     skills: strings(row.skills),
     experts: strings(row.experts),
     ...(model === '' ? {} : { model }),
@@ -173,4 +177,27 @@ export async function switchWorkbench(
     ...(from === '' ? {} : { from }),
     seq: count(body.seq),
   };
+}
+
+/** One definition, including the prompt body the catalog never ships. */
+export async function workbenchDetail(slug: string): Promise<WorkbenchDetail> {
+  return http().workbench(slug);
+}
+
+/** Create a definition; the server returns the file it actually wrote. */
+export async function createWorkbench(draft: WorkbenchDraft): Promise<WorkbenchDetail> {
+  return http().createWorkbench(draft);
+}
+
+/** Save an existing definition. The slug must match the URL. */
+export async function saveWorkbench(
+  slug: string,
+  draft: WorkbenchDraft,
+): Promise<WorkbenchDetail> {
+  return http().updateWorkbench(slug, draft);
+}
+
+/** Delete one user definition; built-in packs are refused server-side. */
+export async function removeWorkbench(slug: string): Promise<MutationReply> {
+  return http().deleteWorkbench(slug);
 }

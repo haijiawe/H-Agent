@@ -37,7 +37,7 @@ pub const DOCKS: [&str; 4] = ["none", "files", "terminal", "manuscript"];
 pub const TABS: [&str; 3] = ["files", "terminal", "manuscript"];
 
 /// Every frontmatter key this reader accepts. Closed on purpose.
-pub const KEYS: [&str; 13] = [
+pub const KEYS: [&str; 14] = [
     "slug",
     "name",
     "description",
@@ -46,6 +46,7 @@ pub const KEYS: [&str; 13] = [
     "tabs",
     "tools",
     "deny",
+    "mcp",
     "search",
     "core",
     "skills",
@@ -144,6 +145,10 @@ pub struct Workbench {
     pub tools: Vec<String>,
     /// Subtracted after the allow list. Deny wins over allow.
     pub deny: Vec<String>,
+    /// MCP server names this workbench may expose. Empty means every configured
+    /// server; a non-empty list narrows `mcp__<server>__<tool>` tools to those
+    /// servers. The wildcard `*` is explicit "all" and cannot be mixed.
+    pub mcp: Vec<String>,
     /// When true, only [`core`](Self::core) is advertised up front; the rest is
     /// loaded on demand through `tool_search`.
     pub search: bool,
@@ -184,6 +189,7 @@ pub struct CatalogEntry {
     pub tabs: Vec<String>,
     pub tools: Vec<String>,
     pub deny: Vec<String>,
+    pub mcp: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
     pub model: Option<String>,
@@ -240,6 +246,7 @@ impl Set {
                     .collect(),
                 tools: item.tools.clone(),
                 deny: item.deny.clone(),
+                mcp: item.mcp.clone(),
                 skills: item.skills.clone(),
                 experts: item.experts.clone(),
                 model: item.model.clone(),
@@ -462,6 +469,22 @@ fn valid_tool_name(name: &str) -> bool {
         })
 }
 
+/// An MCP server name is the middle segment of `mcp__<server>__<tool>`.
+///
+/// Config validation only requires it to be non-empty; the pack reader is
+/// narrower so a name cannot smuggle `__` into the prefix or a path separator
+/// into a list. Uppercase is allowed because the operator's config may use it.
+fn valid_mcp_name(name: &str) -> bool {
+    if name == "*" {
+        return true;
+    }
+    !name.is_empty()
+        && !name.contains("__")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+}
+
 fn bad_frontmatter(source: &str, detail: String) -> Error {
     Error::new(ErrorKind::BadFrontmatter, format!("{source}: {detail}"))
 }
@@ -653,6 +676,30 @@ pub(crate) fn parse_pack(
         }
     }
 
+    let mcp = optional_list(&fm, "mcp", source)?;
+    for server in &mcp {
+        if server == "*" {
+            continue;
+        }
+        if !valid_mcp_name(server) {
+            return Err(Error::new(
+                ErrorKind::BadToolList,
+                format!(
+                    "{source}: mcp contains {}, which is not a server name; use letters, digits, _ - . or the wildcard *",
+                    quote(server)
+                ),
+            ));
+        }
+    }
+    if mcp.iter().any(|server| server == "*") && mcp.len() > 1 {
+        return Err(Error::new(
+            ErrorKind::BadToolList,
+            format!(
+                "{source}: mcp mixes the wildcard * with server names; write mcp: [\"*\"] alone, or name every server"
+            ),
+        ));
+    }
+
     let search = optional_bool(&fm, "search", source)?;
     let core = optional_list(&fm, "core", source)?;
     for tool in &core {
@@ -755,6 +802,7 @@ pub(crate) fn parse_pack(
         tabs,
         tools,
         deny,
+        mcp,
         search,
         core,
         skills,

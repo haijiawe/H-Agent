@@ -27,6 +27,8 @@ export type {
   ForkSessionRequest,
   WorkbenchInfo,
   WorkbenchCatalog,
+  WorkbenchDetail,
+  WorkbenchDraft,
   SwitchWorkbenchRequest,
   SwitchWorkbenchResponse,
   SetApproveRequest,

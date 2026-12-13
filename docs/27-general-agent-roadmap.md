@@ -52,7 +52,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 层 | 现状 | 证据 |
 | --- | --- | --- |
 | Agent 循环 | 常驻 `Agent`、持久 inbox、hooks、取消原因、目标与定时任务 | `crates/agent`、`crates/goal`、`crates/schedule` |
-| 工具面 | 18 个无条件工具，另有 browser、computer、pty、lsp、job、subagent、team 等条件工具 | `crates/tool/src/builtin/`、`GET /api/control/capabilities.ts` |
+| 工具面 | 19 个无条件工具（含 `data_inspect`），另有 browser、computer、pty、lsp、job、subagent、team 等条件工具 | `crates/tool/src/builtin/`、`GET /api/control/capabilities.ts` |
 | 扩展 | 技能、专家、MCP（含 resources/prompts/OAuth）、插件、市场安装 | `crates/skill`、`crates/mcp`、`crates/plugin`、`crates/market` |
 | 记忆 | 词法检索与可选 embedding 召回、记忆工具、分层 `AGENTS.md` | `crates/cli/src/memory/`、`crates/agent` |
 | 多代理 | 子代理目录/续跑/中断/工时投影、团队任务板与 worker | `crates/subagent`、`crates/team` |

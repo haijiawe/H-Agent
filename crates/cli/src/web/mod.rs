@@ -530,9 +530,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -644,9 +644,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -722,9 +722,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -817,9 +817,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -907,9 +907,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -1000,9 +1000,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -1156,9 +1156,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -1551,9 +1551,9 @@ mod tests {
                     cfg: Arc::new(Config::default()),
                     data_dir: dir.clone(),
                     system: String::new(),
-                    workbenches: Arc::new(
+                    workbenches: Arc::new(crate::workbenches::Packs::fixed(
                         agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                    ),
+                    )),
                     selected: crate::workbenches::DEFAULT_SLUG.to_string(),
                 },
             )
@@ -1632,9 +1632,9 @@ mod tests {
                 cfg: Arc::new(cfg),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -1703,9 +1703,9 @@ mod tests {
                 cfg: Arc::new(cfg),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );
@@ -1814,9 +1814,9 @@ mod tests {
                 cfg: Arc::new(Config::default()),
                 data_dir: dir.clone(),
                 system: String::new(),
-                workbenches: Arc::new(
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
                     agent_evolution_workbench::builtin().expect("built-in packs parse"),
-                ),
+                )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
         );

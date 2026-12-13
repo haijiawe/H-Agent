@@ -298,6 +298,17 @@ impl WiredTools {
         )
     }
 
+    /// The same executor, narrowed to the agent loop's `ToolRunner` seam.
+    ///
+    /// A host that already has a turn loop should not re-implement the adapter:
+    /// `ExecutorRunner` lives here because this crate knows both sides.
+    pub fn runner(&self) -> Arc<dyn agent_evolution_agent::ToolRunner> {
+        Arc::new(ExecutorRunner {
+            executor: self.executor(),
+            auto_verify: None,
+        })
+    }
+
     /// Names in registry order, for the `tools=N` diagnostic line.
     pub fn names(&self) -> Vec<String> {
         self.registry.names()
@@ -665,6 +676,25 @@ fn register_plugins(
                         .iter()
                         .any(|phase| capabilities.runs_hook(phase))
                     {
+                        let mut missing: Vec<&str> = Vec::new();
+                        if capabilities.runs_hook("before_turn")
+                            && !loaded.manifest.allows("read_prompt")
+                        {
+                            missing.push("before_turn needs read_prompt");
+                        }
+                        if ["before_tool", "after_tool"]
+                            .iter()
+                            .any(|phase| capabilities.runs_hook(phase))
+                            && !loaded.manifest.allows("read_tool")
+                        {
+                            missing.push("before_tool/after_tool need read_tool");
+                        }
+                        if !missing.is_empty() {
+                            notes.push(format!(
+                                "plugin {name} declares hook phases without permission; {} (add \"permissions\" to plugin.json)",
+                                missing.join("; ")
+                            ));
+                        }
                         plugin_hooks.push(bridges::plugin_hook(Arc::clone(&host), name));
                     }
                 }

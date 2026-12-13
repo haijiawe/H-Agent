@@ -181,6 +181,15 @@ impl Hooks {
         self.installed.push(Arc::new(hook));
     }
 
+    /// Append another set's hooks, preserving order.
+    ///
+    /// A host that assembles hooks in two places (its own policy plus a
+    /// plugin's) needs one ordered list; cloning `Arc`s keeps both owners able
+    /// to read the same hooks without duplicating closures.
+    pub fn extend(&mut self, other: &Hooks) {
+        self.installed.extend(other.installed.iter().cloned());
+    }
+
     /// Whether any hook is installed. The loop checks this to keep the inert path
     /// allocation-free.
     pub fn is_empty(&self) -> bool {

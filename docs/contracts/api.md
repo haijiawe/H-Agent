@@ -252,6 +252,10 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 103 | `POST` | `/api/mcp/{name}/probe` | Really connect, initialise and list tools; report the state | `200` |
 | 104 | `GET` | `/api/mcp/{name}/oauth` | Whether a token exists and when it expires | `200` |
 | 105 | `POST` | `/api/mcp/{name}/oauth/login` `/logout` | Start browser authorization in the background; or delete the token | `202` / `200` |
+| 106 | `GET` | `/api/workbenches` | Agent definitions this process can offer, without prompt bodies | `200` |
+| 107 | `POST` | `/api/workbenches` | Create a user definition from a validated draft | `201` |
+| 108 | `GET` | `/api/workbenches/{slug}` | One definition, including its prompt body | `200` |
+| 109 | `PUT` | `/api/workbenches/{slug}` | Replace an editable definition; `DELETE` removes a user pack | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1485,6 +1489,30 @@ Header: `Idempotency-Key` required, same rule as §4.6.
   serving the old tool set.
 - A pack subtracts tools; it never grants permission. Sandbox and approval move
   only through the permission route (§4.90), which writes both knobs together.
+
+### 4.25.1 `/api/workbenches` — agent definitions
+
+A workbench pack is an agent definition: prompt, tool allow/deny, skills, experts,
+MCP scope and optional model override. The catalog at §4.24 is the read-only view a
+session chooser needs; these four routes are the editor.
+
+- `GET /api/workbenches` answers `{"workbenches":[…]}` without prompt bodies.
+- `GET /api/workbenches/{slug}` answers one `WorkbenchDetail`, including `prompt`.
+- `POST /api/workbenches` writes `<root>/<slug>/WORKBENCH.md` and answers `201` with
+  the same detail. `PUT /api/workbenches/{slug}` replaces it; the body slug must
+  be empty or equal the URL slug (`422` otherwise). `DELETE /api/workbenches/{slug}`
+  removes a user pack and answers `200` with `{name, enabled:false, message}`.
+- The body is `WorkbenchDraft`: `slug/name/description/emoji/dock/tabs/tools/deny/
+  mcp/search/core/skills/experts/model/prompt`. `tools` is required and non-empty;
+  `model` is `""` to follow the process. `mcp` is empty/`["*"]` for every server or
+  a narrowing list of names.
+- A save validates by parsing the generated document before it renames the temp
+  file, so a bad draft leaves the old definition intact. Slugs cannot be renamed;
+  clone to change identity. Built-in packs have no file and are not deletable.
+- A successful save/delete reloads the process's scan set, so the next session can
+  select the definition without restarting the host.
+- `501` when the process did not wire an editor (a library embedder), `404` for an
+  unknown user pack, `422` for a draft the parser refuses.
 
 ### 4.26 `POST /api/sessions/{id}/fork`
 

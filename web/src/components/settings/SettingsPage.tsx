@@ -53,6 +53,7 @@ import {
 import { CapabilityLists } from './CapabilityLists';
 import { ChoiceCard } from './ChoiceCard';
 import { FontSizeRow } from './FontSizeRow';
+import { AgentDefinitionsSection } from './AgentDefinitionsSection';
 import { PacksList } from './PacksList';
 import { ProviderSection } from './ProviderSection';
 import { SectionShell } from './SectionShell';
@@ -1028,7 +1029,7 @@ export function SettingsPage({
                   </div>
                 </div>
               ) : (
-                <PacksList packs={visiblePacks} hidden={hiddenBuiltins} source={ui('ui.67a3a784ab')} />
+                <PacksList packs={visiblePacks} source={ui('ui.67a3a784ab')} />
               )}
 
               <section
@@ -1045,6 +1046,27 @@ export function SettingsPage({
                   loading={shownPacksLoading}
                   error={shownPacksError}
                   onRetry={retryShownPacks}
+                />
+              </section>
+
+              <section
+                className="settings-general-block"
+                data-testid="settings-agent-definitions-section"
+                aria-labelledby="settings-agent-definitions-title"
+              >
+                <div className="settings-general-head">
+                  <h3 id="settings-agent-definitions-title">智能体定义</h3>
+                  <p>
+                    在这里新建、克隆、编辑或删除一个完整的 Agent：提示词、工具范围、
+                    技能、专家、MCP 与模型覆盖都写进同一份 WORKBENCH.md。
+                  </p>
+                </div>
+                <AgentDefinitionsSection
+                  packs={visiblePacks}
+                  loading={shownPacksLoading}
+                  error={shownPacksError}
+                  onRetry={retryShownPacks}
+                  onChanged={retryShownPacks}
                 />
               </section>
             </SectionShell>

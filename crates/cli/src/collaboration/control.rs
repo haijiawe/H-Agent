@@ -11,8 +11,9 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use agent_evolution_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
 use agent_evolution_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpInstallRequest, McpOAuthStatus, McpProbeReply,
@@ -29,6 +30,9 @@ use agent_evolution_server::control_route::{
 pub struct Control {
     data_dir: PathBuf,
     program: PathBuf,
+    /// The live pack set shared with the web runner. Saving a definition reloads
+    /// this set, so the next session can pick it without a process restart.
+    packs: Option<Arc<crate::workbenches::Packs>>,
     teams: Mutex<HashMap<String, Child>>,
     prompts: Mutex<Vec<Child>>,
 }
@@ -52,6 +56,15 @@ fn map_capability_error(message: String) -> Problem {
         Problem::Invalid(message)
     } else {
         Problem::Io(message)
+    }
+}
+
+fn map_workbench_error(error: agent_evolution_workbench::Error) -> Problem {
+    let message = error.message().to_string();
+    if message.contains("no user pack named") {
+        Problem::NotFound
+    } else {
+        Problem::Invalid(message)
     }
 }
 
@@ -84,10 +97,14 @@ fn credential_status(status: crate::github_credential::Status) -> GithubCredenti
 }
 
 impl Control {
-    pub fn new(data_dir: PathBuf) -> std::io::Result<Control> {
+    pub fn new(
+        data_dir: PathBuf,
+        packs: Arc<crate::workbenches::Packs>,
+    ) -> std::io::Result<Control> {
         Ok(Control {
             data_dir,
             program: std::env::current_exe()?,
+            packs: Some(packs),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         })
@@ -180,6 +197,15 @@ impl Control {
             return Err(error);
         }
         Ok(child)
+    }
+
+    fn workbench_root(&self) -> Result<PathBuf, Problem> {
+        let packs = self.packs.as_ref().ok_or_else(|| {
+            Problem::Io("agent definitions are not available in this process".to_string())
+        })?;
+        Ok(packs
+            .root()
+            .unwrap_or_else(|| agent_evolution_workbench::default_root(&self.data_dir)))
     }
 
     /// Run `agent-evolution market ... --json` in this process and decode the
@@ -404,6 +430,61 @@ impl Admin for Control {
 
     fn stop_team(&self, board: &str) -> Result<TeamStopReply, Problem> {
         self.stop_team_inner(board)
+    }
+
+    fn workbenches(&self) -> Result<Vec<WorkbenchInfo>, Problem> {
+        let packs = self.packs.as_ref().ok_or_else(|| {
+            Problem::Io("agent definitions are not available in this process".to_string())
+        })?;
+        Ok(crate::workbenches::infos(&packs.set()))
+    }
+
+    fn workbench_detail(&self, slug: &str) -> Result<WorkbenchDetail, Problem> {
+        let packs = self.packs.as_ref().ok_or_else(|| {
+            Problem::Io("agent definitions are not available in this process".to_string())
+        })?;
+        let set = packs.set();
+        let pack = set.get(slug).ok_or(Problem::NotFound)?;
+        Ok(crate::workbenches::detail(pack))
+    }
+
+    fn save_workbench(&self, draft: &WorkbenchDraft) -> Result<WorkbenchDetail, Problem> {
+        let root = self.workbench_root()?;
+        let draft = agent_evolution_workbench::Draft {
+            slug: draft.slug.trim().to_string(),
+            name: draft.name.trim().to_string(),
+            description: draft.description.trim().to_string(),
+            emoji: draft.emoji.trim().to_string(),
+            dock: draft.dock.trim().to_string(),
+            tabs: draft.tabs.iter().map(|s| s.trim().to_string()).collect(),
+            tools: draft.tools.iter().map(|s| s.trim().to_string()).collect(),
+            deny: draft.deny.iter().map(|s| s.trim().to_string()).collect(),
+            mcp: draft.mcp.iter().map(|s| s.trim().to_string()).collect(),
+            search: draft.search,
+            core: draft.core.iter().map(|s| s.trim().to_string()).collect(),
+            skills: draft.skills.iter().map(|s| s.trim().to_string()).collect(),
+            experts: draft.experts.iter().map(|s| s.trim().to_string()).collect(),
+            model: draft.model.trim().to_string(),
+            prompt: draft.prompt.clone(),
+        };
+        let saved = agent_evolution_workbench::save(&root, &draft).map_err(map_workbench_error)?;
+        if let Some(packs) = self.packs.as_ref() {
+            packs.reload();
+        }
+        Ok(crate::workbenches::detail(&saved))
+    }
+
+    fn delete_workbench(&self, slug: &str) -> Result<MutationReply, Problem> {
+        let root = self.workbench_root()?;
+        agent_evolution_workbench::remove(&root, slug).map_err(map_workbench_error)?;
+        if let Some(packs) = self.packs.as_ref() {
+            packs.reload();
+        }
+        Ok(MutationReply {
+            name: slug.to_string(),
+            enabled: false,
+            message: format!("deleted agent definition {slug:?}"),
+        })
     }
 
     fn skills(&self) -> Result<SkillsReport, Problem> {
@@ -916,6 +997,7 @@ mod tests {
         let control = Control {
             data_dir: root.clone(),
             program: PathBuf::from("agent-evolution"),
+            packs: None,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };

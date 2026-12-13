@@ -87,6 +87,12 @@ JSON-RPC 2.0，一行一个对象，UTF-8，`\n` 结尾。协议写在 `PROTOCOL
 `is_hook_phase`、`PROTOCOL_VERSION`/`DEFAULT_MAX_BYTES`/`DEFAULT_TIMEOUT_MS`/
 `HOOK_PHASES`/`CLOSE_GRACE`。
 
+`Manifest.permissions` 是一个闭集，解析时校验、运行时可查询（`Host::permissions`）：
+`read_prompt` 允许 `before_turn` 看到用户消息，`read_tool` 允许 `before_tool`/`after_tool`
+看到调用与结果；`network`/`filesystem`/`spawn` 目前是声明，供面板展示，不是内核授权。
+没有声明对应读权限的钩子阶段会被 runtime 跳过并记一条 note——先给数据再报错会把一次
+权限错误变成一次数据泄露。
+
 失败是一个封闭词表，每个码指向不同的人：`unknown_plugin`、`bad_manifest`、
 `unsupported_runtime`、`spawn_failed`、`not_initialized`、`protocol_error`、`timeout`、
 `child_exited`、`too_large`、`bad_response`，外加 `io`。加一个码是一次带测试的文档

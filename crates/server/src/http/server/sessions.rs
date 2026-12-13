@@ -278,7 +278,7 @@ impl Server {
             Some("workspaces") => self.handle_workspaces(request, segments),
             Some("schedules") => self.handle_schedules(request, segments),
             Some("permissions") if segments.len() == 1 => self.handle_permissions(request),
-            Some("workbenches") if segments.len() == 1 => self.handle_workbenches(request),
+            Some("workbenches") => self.dispatch_workbenches(request, segments),
             Some("presents") if segments.len() == 1 => self.handle_presents(request),
             Some("memory") => self.handle_memory(request, segments),
             Some("search") if segments.len() == 1 => self.handle_search(request),
@@ -563,18 +563,95 @@ impl Server {
         }
     }
 
-    fn handle_workbenches(&self, request: &Request) -> ApiResult<Response> {
-        match request.method.as_str() {
-            "GET" => Ok(Response::json(
-                200,
-                &agent_evolution_protocol::WorkbenchCatalog {
-                    workbenches: self.shared.options.workbenches.clone(),
-                    approvals: self.shared.options.approvals.clone(),
-                    default_approve: self.shared.options.default_approve.clone(),
-                },
-            )),
-            _ => Err(method_not_allowed("GET")),
+    fn dispatch_workbenches(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => self.handle_workbenches(),
+            (1, "POST") => self.handle_workbench_create(request),
+            (2, "GET") => self.handle_workbench_detail(segments[1]),
+            (2, "PUT") => self.handle_workbench_update(request, segments[1]),
+            (2, "DELETE") => self.handle_workbench_delete(request, segments[1]),
+            (1, _) => Err(method_not_allowed("GET, POST")),
+            (2, _) => Err(method_not_allowed("GET, PUT, DELETE")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
+    }
+
+    /// The live catalog. A CLI-backed server asks its scanner so a pack saved
+    /// from the settings page appears without a restart; an embedded server
+    /// keeps the startup snapshot it was given.
+    pub(super) fn workbench_infos(&self) -> Vec<agent_evolution_protocol::WorkbenchInfo> {
+        self.shared
+            .options
+            .control_admin
+            .as_ref()
+            .and_then(|admin| admin.workbenches().ok())
+            .unwrap_or_else(|| self.shared.options.workbenches.clone())
+    }
+
+    fn workbench_admin(&self) -> ApiResult<&Arc<dyn crate::control_route::Admin>> {
+        self.shared.options.control_admin.as_ref().ok_or_else(|| {
+            ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "agent definitions are not editable in this process",
+            )
+        })
+    }
+
+    fn handle_workbenches(&self) -> ApiResult<Response> {
+        Ok(Response::json(
+            200,
+            &agent_evolution_protocol::WorkbenchCatalog {
+                workbenches: self.workbench_infos(),
+                approvals: self.shared.options.approvals.clone(),
+                default_approve: self.shared.options.default_approve.clone(),
+            },
+        ))
+    }
+
+    fn handle_workbench_detail(&self, slug: &str) -> ApiResult<Response> {
+        let admin = self.workbench_admin()?;
+        let detail = admin.workbench_detail(slug).map_err(control_failure)?;
+        Ok(Response::json(200, &detail))
+    }
+
+    fn handle_workbench_create(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: agent_evolution_protocol::WorkbenchDraft =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
+        let admin = self.workbench_admin()?;
+        let detail = admin.save_workbench(&body).map_err(control_failure)?;
+        Ok(Response::json(201, &detail))
+    }
+
+    fn handle_workbench_update(&self, request: &Request, slug: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let mut body: agent_evolution_protocol::WorkbenchDraft =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
+        if body.slug.trim().is_empty() {
+            body.slug = slug.to_string();
+        }
+        if body.slug != slug {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a saved definition cannot change its slug; create a new one instead",
+            ));
+        }
+        let admin = self.workbench_admin()?;
+        let detail = admin.save_workbench(&body).map_err(control_failure)?;
+        Ok(Response::json(200, &detail))
+    }
+
+    fn handle_workbench_delete(&self, request: &Request, slug: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let admin = self.workbench_admin()?;
+        let reply = admin.delete_workbench(slug).map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
     }
 
     fn handle_presents(&self, request: &Request) -> ApiResult<Response> {

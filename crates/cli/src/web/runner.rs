@@ -11,9 +11,10 @@ pub(super) struct TurnEnv {
     pub(super) cfg: Arc<Config>,
     pub(super) data_dir: PathBuf,
     pub(super) system: String,
-    /// Every pack this process offers, resolved once at startup. Re-scanning per
-    /// turn would let an edit on disk change the tools under a running session.
-    pub(super) workbenches: Arc<agent_evolution_workbench::Set>,
+    /// Every pack this process offers. The set is reloadable: a pack saved from
+    /// settings reaches the next host build without restarting the process, while
+    /// a host already running keeps the set it was built with.
+    pub(super) workbenches: Arc<crate::workbenches::Packs>,
     /// The slug a session with nothing recorded starts in. The log wins over this
     /// whenever it says anything (events-v1 §4.0.14).
     pub(super) selected: String,
@@ -613,10 +614,13 @@ impl WebRunner {
                 )
             })?)
         };
-        let model = self.current_model();
-        let model_epoch = self.model_epoch.load(Ordering::SeqCst);
-        let capability_epoch = crate::capabilities_epoch::current();
-        let pack = self.env.workbenches.get(&slug).ok_or_else(|| {
+        let pack = self
+            .env
+            .workbenches
+            .set()
+            .get(&slug)
+            .cloned()
+            .ok_or_else(|| {
             agent_evolution_core::Error::new(
                 agent_evolution_core::ErrorKind::Invalid,
                 format!(
@@ -624,6 +628,16 @@ impl WebRunner {
                 ),
             )
         })?;
+        // A definition may pin a model. Empty follows the process; the chosen
+        // name is part of the host key so a resident host with the old model is
+        // rebuilt, not reused.
+        let model = pack
+            .model
+            .clone()
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or_else(|| self.current_model());
+        let model_epoch = self.model_epoch.load(Ordering::SeqCst);
+        let capability_epoch = crate::capabilities_epoch::current();
         let mut hosts = self.hosts.lock().expect("web: hosts lock poisoned");
         let now = Instant::now();
         let max = self.env.cfg.web.max_resident_sessions as usize;
@@ -767,7 +781,7 @@ impl WebRunner {
                 system: self.env.system.clone(),
                 parent_session: session_id.to_string(),
                 goal: false,
-                workbench: Some(pack),
+                workbench: Some(&pack),
                 asker: Some(Arc::new(WebAsker {
                     calls: crate::chat::CallLocator::new(Arc::clone(&log)),
                     log: Arc::clone(&log),
@@ -878,7 +892,7 @@ impl WebRunner {
         // the pack's body is the first one it sends. `system_for` keeps any base
         // prompt below a separator so neither half can be read as the other.
         opts.system = crate::memory_prompt::system_with_memory_query_and_tools(
-            Some(pack),
+            Some(&pack),
             &self.env.system,
             &self.env.data_dir,
             &self.workspace,

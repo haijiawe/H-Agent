@@ -11,8 +11,10 @@
 
 pub mod bridges;
 pub mod context_tools;
+pub mod harness;
 pub mod wiring;
 
+pub use harness::Harness;
 pub use wiring::{build, BuildOptions, McpAuth, WiredTools};
 
 use std::sync::Arc;
@@ -59,6 +61,12 @@ impl Runtime {
     /// The executor the loop runs tools through.
     pub fn executor(&self) -> agent_evolution_tool::Executor {
         self.inner.executor()
+    }
+
+    /// The executor as the agent loop's `ToolRunner`, for a host that wants to
+    /// hand it straight to [`agent_evolution_agent::Options::tools`].
+    pub fn runner(&self) -> Arc<dyn agent_evolution_agent::ToolRunner> {
+        self.inner.runner()
     }
 
     /// Names in registry order, for the `tools=N` diagnostic line.
