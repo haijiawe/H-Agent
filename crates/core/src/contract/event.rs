@@ -132,6 +132,15 @@ impl EventType {
     /// A summary that could not be produced (provider error, or empty output).
     /// The history stays visible: a failure to summarize must never hide events.
     pub const COMPACTION_SUMMARY_ERROR: EventType = EventType("compaction/summary-error");
+    /// The exact tool-result replacements a prune pass applied, written after a
+    /// request is prepared and before the model sees the shortened history.
+    ///
+    /// The original `tool/result` rows stay untouched; this row is the surface
+    /// operation that points at their seqs and carries the replacement text.
+    /// Without it a replay would send the model the untrimmed results the
+    /// process actually trimmed, and the log would no longer be the whole
+    /// truth of what the model saw.
+    pub const COMPACTION_PRUNE: EventType = EventType("compaction/prune");
     /// One row per request the loop built, before it is sent: `reason` says why a
     /// fresh request was made (`initial`, `series`, `change`, `resume`) and the
     /// model it was built for. Log-only; it names what was asked for without
@@ -345,6 +354,7 @@ impl EventType {
         EventType::COMPACTION_START,
         EventType::COMPACTION_END,
         EventType::COMPACTION_SUMMARY_ERROR,
+        EventType::COMPACTION_PRUNE,
         EventType::REQUEST_HEADER,
         EventType::REQUEST_CONTEXT,
         EventType::ASSISTANT_ATTEMPT,
@@ -405,6 +415,7 @@ impl EventType {
             | "compaction/start"
             | "compaction/end"
             | "compaction/summary-error"
+            | "compaction/prune"
             | "agent/inbox"
             | "file/write"
             | "file/revert"

@@ -149,7 +149,7 @@ Go 的消息是信息性的，不是规范性的：实现 MUST 把这个条件�
 
 ## 4. 事件类型
 
-v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十三种类型各有生产者：
+v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十四种类型各有生产者：
 
 | `type` | 发出时机 | 当前生产者里的载荷成员 |
 |     |     |     |
@@ -181,6 +181,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十三种
 | `compaction/start` | 一次压缩事务开启，在摘要器运行之前（§4.0.6） | `from`、`to`（该事务打算折叠的 seq 范围） |
 | `compaction/end` | 事务关闭 | `ok`（布尔），可选的 `reason`（`empty` \| `error` \| `already compacted`） |
 | `compaction/summary-error` | 摘要没能产出，所以历史仍然可见（§4.0.6） | `reason`（`empty` \| `error`）、`message`，可选的 `meta`（`{model?, usage?}`） |
+| `compaction/prune` | 循环为一次请求裁短了旧的工具结果，发生在请求准备好之后、模型看到它之前（§4.0.6） | `items`（`[{seq,callId,output,bytesBefore,bytesAfter}]`）、`bytesSaved` |
 | `request/header` | 循环为它即将发出的请求命名（§4.0.7） | `reason`（`initial` \| `series` \| `change` \| `resume`）、`model`、`messages`（数量）、`tools`（名字） |
 | `request/context` | 循环记录一个请求实际携带了什么（§4.0.9） | 可选的 `provider`、`model`、`messages`（数量）、`tools`（数量）、可选的 `temperature`、可选的 `maxTokens`、可选的 `contextWindow`、可选的 `stop`、`systemBytes`、`systemFingerprint`、可选的 `toolsFingerprint`、可选的 `pruned`、可选的 `prunedBytes`、可选的 `pruneBlocked`、可选的 `cacheMode`、可选的 `cacheScope`、可选的 `cacheRewrite` |
 | `assistant/attempt` | 一次**没有**成为可见答案的 provider 尝试（§4.0.7） | `attempt`（从 0 开始）、`outcome`（`retry` \| `error` \| `cancelled`）、`retryable`（布尔），可选的 `message`，可选的 `code`，可选的 `durationMs`，可选的 `firstTokenMs`，可选的 `usage` |
@@ -228,6 +229,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十三种
 | `compaction/start` | durable |
 | `compaction/end` | durable |
 | `compaction/summary-error` | durable |
+| `compaction/prune` | durable |
 | `agent/inbox` | durable |
 | `file/write` | durable |
 | `file/revert` | durable |
@@ -575,6 +577,13 @@ id，都会在写出第一个事件之前失败。这就是让子会话挺过重
 **孤儿是可发现的，不是无声的。** 一个后面没有 `compaction/end` 的 `compaction/start`
 是一次死在半路的压缩；`open_compaction()` 报告它的 seq。相信一个写了一半的范围的读者
 会把部分摘要当成全部故事，所以这个括号存在，恰恰就是为了让那个状态可见。
+
+**裁剪是表面操作，不是改写。** `compaction/prune{items,bytesSaved}` 记录一次 prune
+在发出请求之前实际应用的工具结果替换。每个条目指名已有 `tool/result` 的 `seq`、它
+所属的 `callId`、替换后的 `output`，以及替换前后的字节长度。原始行保留完整输出；
+投影在折叠时应用替换，所以重放会让模型看到与那次进程相同的缩短历史。条目指名的
+`seq` 不存在、指向的不是工具消息、或 `callId` 对不上，都是格式错误，折叠会失败而
+不是猜一个结果。
 
 ### 4.0.7 `request/header` 与 `assistant/attempt`
 

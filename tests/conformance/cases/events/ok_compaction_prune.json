@@ -1,0 +1,117 @@
+{
+  "name": "ok_compaction_prune",
+  "description": "A durable surface replacement for one tool result: the original tool/result keeps its bytes, and compaction/prune names the seq it replaces with a shorter marker. Additive — no envelope change, no version bump (AGENTS.md rule 2).",
+  "lines": [
+    {
+      "v": 1,
+      "seq": 1,
+      "id": "d1e2f3a4b5c60718293a4b5c6d7e8f01",
+      "ts": 1794787200100,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
+      "turn": 1,
+      "step": 1,
+      "type": "tool/call",
+      "payload": {
+        "callId": "call_1",
+        "tool": "fs/read",
+        "args": {
+          "path": "notes.txt"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "id": "d1e2f3a4b5c60718293a4b5c6d7e8f02",
+      "ts": 1794787200101,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
+      "turn": 1,
+      "step": 1,
+      "type": "tool/result",
+      "payload": {
+        "callId": "call_1",
+        "tool": "fs/read",
+        "ok": true,
+        "output": "a full result that stays on the log",
+        "truncated": false
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "id": "d1e2f3a4b5c60718293a4b5c6d7e8f03",
+      "ts": 1794787200102,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
+      "type": "compaction/prune",
+      "payload": {
+        "items": [
+          {
+            "seq": 2,
+            "callId": "call_1",
+            "output": "[pruned: 33 bytes]",
+            "bytesBefore": 35,
+            "bytesAfter": 18
+          }
+        ],
+        "bytesSaved": 17
+      }
+    }
+  ],
+  "expect": "ok",
+  "canonical": [
+    {
+      "v": 1,
+      "seq": 1,
+      "id": "d1e2f3a4b5c60718293a4b5c6d7e8f01",
+      "ts": 1794787200100,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
+      "turn": 1,
+      "step": 1,
+      "type": "tool/call",
+      "payload": {
+        "callId": "call_1",
+        "tool": "fs/read",
+        "args": {
+          "path": "notes.txt"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "id": "d1e2f3a4b5c60718293a4b5c6d7e8f02",
+      "ts": 1794787200101,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
+      "turn": 1,
+      "step": 1,
+      "type": "tool/result",
+      "payload": {
+        "callId": "call_1",
+        "tool": "fs/read",
+        "ok": true,
+        "output": "a full result that stays on the log",
+        "truncated": false
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "id": "d1e2f3a4b5c60718293a4b5c6d7e8f03",
+      "ts": 1794787200102,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
+      "type": "compaction/prune",
+      "payload": {
+        "items": [
+          {
+            "seq": 2,
+            "callId": "call_1",
+            "output": "[pruned: 33 bytes]",
+            "bytesBefore": 35,
+            "bytesAfter": 18
+          }
+        ],
+        "bytesSaved": 17
+      }
+    }
+  ]
+}

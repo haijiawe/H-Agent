@@ -409,6 +409,25 @@ struct CompactionRange {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+struct PrunePayload {
+    items: Vec<PruneItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PruneItem {
+    seq: u64,
+    #[serde(rename = "callId")]
+    call_id: String,
+    output: String,
+    #[serde(rename = "bytesBefore")]
+    bytes_before: u64,
+    #[serde(rename = "bytesAfter")]
+    bytes_after: u64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct ErrorPayload {
     message: String,
     error: String,
@@ -497,6 +516,7 @@ impl Projection {
             "tool/call" | "tool/result" => self.apply_tool_event(event),
             "approval/request" | "approval/decision" => self.apply_approval_event(event),
             "compaction/summary" => self.apply_compaction_event(event),
+            "compaction/prune" => self.apply_prune_event(event),
             "error" => self.apply_error_event(event),
             _ => {
                 // Forward compatibility includes types this build knows in the
@@ -865,6 +885,103 @@ impl Projection {
             None => {
                 self.messages.clear();
                 self.push_message(summary);
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply the surface replacements a prune pass wrote down. The original
+    /// `tool/result` rows stay where they are; only the message the model would
+    /// see is replaced, exactly like a summary replaces a range.
+    fn apply_prune_event(&mut self, event: &Event) -> Result<()> {
+        let payload: PrunePayload = decode(event)?;
+        if payload.items.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "session: project compaction/prune event (seq {}): no items",
+                    event.seq
+                ),
+            ));
+        }
+        for item in payload.items {
+            if item.seq == 0 || (event.seq != 0 && item.seq >= event.seq) {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    format!(
+                        "session: project compaction/prune event (seq {}): target seq {} is not earlier",
+                        event.seq, item.seq
+                    ),
+                ));
+            }
+            let index = self
+                .messages
+                .iter()
+                .position(|message| message.seq == item.seq)
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Invalid,
+                        format!(
+                            "session: project compaction/prune event (seq {}): no message at seq {}",
+                            event.seq, item.seq
+                        ),
+                    )
+                })?;
+            {
+                let message = &mut self.messages[index];
+                if message.kind != MESSAGE_TOOL {
+                    return Err(Error::new(
+                        ErrorKind::Invalid,
+                        format!(
+                            "session: project compaction/prune event (seq {}): message at seq {} is {}, not a tool result",
+                            event.seq, item.seq, message.kind
+                        ),
+                    ));
+                }
+                if !item.call_id.is_empty() && message.call_id != item.call_id {
+                    return Err(Error::new(
+                        ErrorKind::Invalid,
+                        format!(
+                            "session: project compaction/prune event (seq {}): call id {} does not match {} at seq {}",
+                            event.seq, item.call_id, message.call_id, item.seq
+                        ),
+                    ));
+                }
+                if item.bytes_before != 0 && message.text.len() as u64 != item.bytes_before {
+                    return Err(Error::new(
+                        ErrorKind::Invalid,
+                        format!(
+                            "session: project compaction/prune event (seq {}): bytesBefore {} does not match {} at seq {}",
+                            event.seq, item.bytes_before, message.text.len(), item.seq
+                        ),
+                    ));
+                }
+                if item.bytes_after != 0 && item.output.len() as u64 != item.bytes_after {
+                    return Err(Error::new(
+                        ErrorKind::Invalid,
+                        format!(
+                            "session: project compaction/prune event (seq {}): bytesAfter {} does not match {} at seq {}",
+                            event.seq, item.bytes_after, item.output.len(), item.seq
+                        ),
+                    ));
+                }
+                if item.output.is_empty() {
+                    return Err(Error::new(
+                        ErrorKind::Invalid,
+                        format!(
+                            "session: project compaction/prune event (seq {}): empty replacement at seq {}",
+                            event.seq, item.seq
+                        ),
+                    ));
+                }
+                message.text = item.output.clone();
+            }
+            if let Some(call) = self
+                .tool_calls
+                .iter_mut()
+                .find(|call| call.result_seq == item.seq)
+            {
+                call.output = item.output;
             }
         }
         Ok(())

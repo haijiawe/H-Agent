@@ -277,9 +277,9 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 方法：对本文声明的每一项，在 `crates/**/src` 里找出**承载它的符号**（不靠提交信息或文档自述），
 再用 `cargo test --workspace` + `check.ps1` 证明它还能跑；找不到符号的一律记为未实现。
 
-**事件类型**：`EventType::ALL` 现有 43 项，其中 `request/header`、`assistant/attempt`（G1）、
+**事件类型**：`EventType::ALL` 现有 44 项，其中 `request/header`、`assistant/attempt`（G1）、
 `agent/inbox`、`agent/status`（G3/G4）、`subagent/catalog`、`subagent/descriptor`（S1）、
-`compaction/start|end|summary-error`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）
+`compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）
 与 `session/approve`（会话内审批切换的每一行）均在册。
 
 | 本文声明 | 承载符号 | 结论 |

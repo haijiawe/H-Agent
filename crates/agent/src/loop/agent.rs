@@ -138,6 +138,18 @@ pub struct Pruned {
     pub blocked: bool,
 }
 
+/// One replacement a prune pass applied. The original `tool/result` row keeps
+/// its bytes; this is what the model saw instead, written down so a replay
+/// agrees with the process that made the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PruneRecord {
+    seq: u64,
+    call_id: String,
+    output: String,
+    bytes_before: usize,
+    bytes_after: usize,
+}
+
 /// Everything [`Agent::run`] needs. No hidden global state; callers own every
 /// collaborator and can swap a fake provider or a deterministic clock.
 pub struct Options {
@@ -837,13 +849,6 @@ impl Agent {
             Err(e) => return (RunResult::default(), Some(e)),
         };
         let mut turn = next_turn(&snap);
-        // Trimming happens on the snapshot, before any builder sees it: every
-        // wrapper above `to_llm_messages` and every hook downstream then agree
-        // on one history, and the log stays untouched — the trim is a property
-        // of this request, not a fact about the session. That is why it is not
-        // recorded as `context/compressed`; it is a wire-level view.
-        let mut pruned = self.prune_snapshot(&mut snap);
-        let mut history = self.build_history(&snap, system);
 
         // PromptRecorded: adopt the turn the HTTP layer already opened instead
         // of writing turn/start + user/message a second time.
@@ -866,6 +871,19 @@ impl Agent {
             if let Err(e) = self.emit(turn, 0, user_message(text)) {
                 return (RunResult::default(), Some(e));
             }
+        }
+
+        // Trimming happens on the snapshot, before any builder sees it: every
+        // wrapper above `to_llm_messages` and every hook downstream then agree
+        // on one history. The original tool result stays on the log; the
+        // replacement is written as `compaction/prune`, so a replay sends the
+        // model the same shortened history this request used.
+        let mut pruned = match self.prune_snapshot(&mut snap) {
+            Ok(pruned) => pruned,
+            Err(e) => return (RunResult::default(), Some(e)),
+        };
+        let mut history = self.build_history(&snap, system);
+        if !adopted {
             history.push(Message::user(text));
         }
 
@@ -993,7 +1011,7 @@ impl Agent {
         // A summary replaces the older half, so the prune pass runs again on
         // what is left: the counts reported from here on describe the history
         // this request actually carries.
-        *pruned = self.prune_snapshot(&mut fresh);
+        *pruned = self.prune_snapshot(&mut fresh)?;
         *history = self.build_history(&fresh, system);
         Ok(())
     }
@@ -1319,15 +1337,15 @@ impl Agent {
     /// provider rebuild the whole cached prefix at full price, which costs more
     /// than it saves (ADR-0009 §3). Saying "blocked" is the point — an operator
     /// who turned the knob deserves to know the line refused it.
-    fn prune_snapshot(&self, snap: &mut Snapshot) -> Pruned {
+    fn prune_snapshot(&self, snap: &mut Snapshot) -> Result<Pruned> {
         let Some(opts) = self.opt.prune else {
-            return Pruned::default();
+            return Ok(Pruned::default());
         };
         if !self.opt.cache.allows_history_rewrite {
-            return Pruned {
+            return Ok(Pruned {
                 blocked: true,
                 ..Pruned::default()
-            };
+            });
         }
         let outputs: Vec<agent_evolution_context::ToolOutput> = snap
             .messages
@@ -1359,7 +1377,7 @@ impl Agent {
             opts.max_output_bytes,
         );
         let mut bytes_saved = 0usize;
-        let mut applied = 0usize;
+        let mut records = Vec::new();
         for trim in &trims {
             if let Some(m) = snap.messages.iter_mut().find(|m| m.seq == trim.seq) {
                 // The marker itself costs bytes, so a short result can come back
@@ -1369,16 +1387,51 @@ impl Agent {
                 if saved == 0 {
                     continue;
                 }
+                let bytes_before = m.text.len();
+                let bytes_after = trim.output.len();
+                let call_id = m.call_id.clone();
                 m.text = trim.output.clone();
                 bytes_saved += saved;
-                applied += 1;
+                records.push(PruneRecord {
+                    seq: trim.seq,
+                    call_id,
+                    output: trim.output.clone(),
+                    bytes_before,
+                    bytes_after,
+                });
             }
         }
-        Pruned {
-            results: applied,
+        if records.is_empty() {
+            return Ok(Pruned::default());
+        }
+        // The replacements are a surface operation, not an edit of the tool
+        // result: append one row that points at their seqs, then the next
+        // replay sends the model the same shortened history this request used.
+        let items: Vec<Value> = records
+            .iter()
+            .map(|record| {
+                json!({
+                    "seq": record.seq,
+                    "callId": record.call_id,
+                    "output": record.output,
+                    "bytesBefore": record.bytes_before,
+                    "bytesAfter": record.bytes_after,
+                })
+            })
+            .collect();
+        self.emit(
+            0,
+            0,
+            (
+                EventType::COMPACTION_PRUNE,
+                json!({"items": items, "bytesSaved": bytes_saved}),
+            ),
+        )?;
+        Ok(Pruned {
+            results: records.len(),
             bytes_saved,
             blocked: false,
-        }
+        })
     }
 
     fn steps(

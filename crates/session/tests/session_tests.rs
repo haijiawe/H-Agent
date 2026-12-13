@@ -1677,3 +1677,101 @@ fn a_damaged_record_in_the_middle_is_refused_not_silently_truncated() {
         "a refused read must not rewrite the log"
     );
 }
+
+#[test]
+fn a_prune_event_replaces_the_tool_result_on_replay() {
+    let full = "a full result that stays on the log";
+    let marker = "[pruned: 33 bytes]";
+    let events = vec![
+        event(
+            1,
+            "session/start",
+            0,
+            0,
+            json!({"cwd": "/work", "model": "m", "profile": "default"}),
+        ),
+        event(2, "turn/start", 1, 0, json!({})),
+        event(3, "user/message", 1, 0, json!({"text": "read notes.txt"})),
+        event(
+            4,
+            "assistant/message",
+            1,
+            1,
+            json!({"text": "Reading.", "usage": {"prompt_tokens": 3, "completion_tokens": 1}}),
+        ),
+        event(
+            5,
+            "tool/call",
+            1,
+            1,
+            json!({"callId": "call_1", "tool": "fs/read", "args": {"path": "notes.txt"}}),
+        ),
+        event(
+            6,
+            "tool/result",
+            1,
+            1,
+            json!({"callId": "call_1", "tool": "fs/read", "ok": true, "output": full}),
+        ),
+        event(
+            7,
+            "compaction/prune",
+            0,
+            0,
+            json!({
+                "items": [{
+                    "seq": 6,
+                    "callId": "call_1",
+                    "output": marker,
+                    "bytesBefore": full.len(),
+                    "bytesAfter": marker.len(),
+                }],
+                "bytesSaved": full.len() - marker.len(),
+            }),
+        ),
+    ];
+    let snapshot = Projection::project(&events).expect("prune folds");
+    let message = snapshot
+        .messages
+        .iter()
+        .find(|message| message.seq == 6)
+        .expect("tool result stays present");
+    assert_eq!(message.text, marker);
+    let call = snapshot
+        .tool_calls
+        .iter()
+        .find(|call| call.call_id == "call_1")
+        .expect("tool call stays present");
+    assert_eq!(call.output, marker);
+}
+
+#[test]
+fn a_prune_event_with_a_missing_target_fails_the_fold() {
+    let events = vec![
+        event(
+            1,
+            "session/start",
+            0,
+            0,
+            json!({"cwd": "/work", "model": "m", "profile": "default"}),
+        ),
+        event(
+            2,
+            "compaction/prune",
+            0,
+            0,
+            json!({
+                "items": [{
+                    "seq": 99,
+                    "callId": "call_1",
+                    "output": "[pruned]",
+                    "bytesBefore": 9,
+                    "bytesAfter": 8,
+                }],
+                "bytesSaved": 1,
+            }),
+        ),
+    ];
+    let error = Projection::project(&events).expect_err("a missing target is malformed");
+    assert_eq!(error.kind(), ErrorKind::Invalid);
+}

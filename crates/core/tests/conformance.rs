@@ -110,11 +110,13 @@ fn every_case_file_is_present() {
     // never be replayed into the model's history. The approve case is the
     // sixteenth: a session can change its approval mode after it started, so
     // `session/approve` records the change as its own row with the mode before it.
+    // `compaction/prune` is the forty-second: a durable surface replacement for
+    // one tool result, while the original `tool/result` keeps its bytes.
     let found = cases();
     assert_eq!(
         found.len(),
-        41,
-        "expected 41 conformance cases, found {}: {:?}",
+        42,
+        "expected 42 conformance cases, found {}: {:?}",
         found.len(),
         found.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()
     );

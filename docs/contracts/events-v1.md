@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These forty-three types have producers in `agent-evolution` today:
+The v1 type catalogue is **open**. These forty-four types have producers in `agent-evolution` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -196,6 +196,7 @@ The v1 type catalogue is **open**. These forty-three types have producers in `ag
 | `compaction/start` | a compaction transaction opens, before the summarizer runs (§4.0.6) | `from`, `to` (the seq range the transaction intends to fold) |
 | `compaction/end` | the transaction closes | `ok` (bool), optional `reason` (`empty` \| `error` \| `already compacted`) |
 | `compaction/summary-error` | a summary could not be produced, so the history stays visible (§4.0.6) | `reason` (`empty` \| `error`), `message`, optional `meta` (`{model?, usage?}`) |
+| `compaction/prune` | the loop shortened old tool results for a request, after preparing it and before the model sees it (§4.0.6) | `items` (`[{seq,callId,output,bytesBefore,bytesAfter}]`), `bytesSaved` |
 | `request/header` | the loop names a request it is about to send (§4.0.7) | `reason` (`initial` \| `series` \| `change` \| `resume`), `model`, `messages` (count), `tools` (names) |
 | `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
 | `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage` |
@@ -244,6 +245,7 @@ same log, and the log remains the only truth.
 | `compaction/start` | durable |
 | `compaction/end` | durable |
 | `compaction/summary-error` | durable |
+| `compaction/prune` | durable |
 | `agent/inbox` | durable |
 | `file/write` | durable |
 | `file/revert` | durable |
@@ -612,6 +614,16 @@ would otherwise become the permanent record of what those events said.
 `compaction/end` is a compaction that died in flight; `open_compaction()` reports
 its seq. A reader that trusts a half written range would treat a partial summary
 as the whole story, so the bracket exists precisely to make that state visible.
+
+**A prune is a surface operation, not an edit.** `compaction/prune{items,
+bytesSaved}` records the exact tool-result replacements a prune pass applied
+before a request was sent. Each item names the `seq` of the existing
+`tool/result`, the `callId` it belongs to, the replacement `output`, and the
+byte lengths before and after. The original row keeps its full output; the
+projection applies the replacement while folding, so replay sends the model the
+same shortened history the process used. A prune item that names a missing
+`seq`, a non-tool message, or a `callId` that does not match is malformed and
+fails the fold rather than guessing.
 
 ### 4.0.7 `request/header` and `assistant/attempt`
 

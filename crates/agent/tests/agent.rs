@@ -2282,10 +2282,10 @@ fn prune_options() -> Option<agent_evolution_agent::PruneOptions> {
     })
 }
 
-/// The trim is a property of the request: turn 2 sends a shortened result while
-/// the log keeps the whole one, and the row says how much was cut.
+/// The trim reaches the wire and its exact replacement lands on the log as
+/// `compaction/prune`; the original `tool/result` keeps every byte.
 #[test]
-fn a_trimmed_result_reaches_the_wire_but_not_the_log() {
+fn a_trimmed_result_reaches_the_wire_and_its_prune_is_on_the_log() {
     let path = temp_log("prune-wire");
     let provider = Arc::new(ScriptedProvider::new(vec![
         Response::Deltas(tool_call_step()),
@@ -2347,8 +2347,8 @@ fn a_trimmed_result_reaches_the_wire_but_not_the_log() {
     );
     assert!(tool_message.content.contains("[pruned"));
 
-    // What the log kept: every byte of it. A trim that rewrote the record would
-    // make the next process see a session that never happened.
+    // What the log kept: every byte of the original result, plus one durable
+    // surface row naming the exact replacement the model saw.
     let events = read_all(&open_store(&path));
     let full = "y".repeat(400);
     assert!(
@@ -2357,8 +2357,53 @@ fn a_trimmed_result_reaches_the_wire_but_not_the_log() {
             .contains(&full)),
         "the log no longer holds the untrimmed result"
     );
+    let tool_result = events
+        .iter()
+        .find(|e| e.typ == "tool/result")
+        .expect("the first turn wrote a tool result");
+    let prune = events
+        .iter()
+        .find(|e| e.typ == "compaction/prune")
+        .expect("the trim is on the log");
+    let payload = prune.payload.as_ref().expect("payload");
+    let item = payload
+        .get("items")
+        .and_then(|items| items.get(0))
+        .expect("one replacement");
+    assert_eq!(
+        item.get("seq").and_then(|v| v.as_u64()),
+        Some(tool_result.seq),
+        "the prune points at the tool result it replaces"
+    );
+    assert_eq!(
+        item.get("callId").and_then(|v| v.as_str()),
+        tool_result
+            .payload
+            .as_ref()
+            .and_then(|p| p.get("callId"))
+            .and_then(|v| v.as_str()),
+    );
+    assert_eq!(item.get("bytesBefore").and_then(|v| v.as_u64()), Some(400));
+    assert!(
+        item.get("bytesAfter")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(400)
+            < 400
+    );
+    assert!(item
+        .get("output")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .contains("[pruned"));
+    assert!(
+        payload
+            .get("bytesSaved")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            > 300
+    );
 
-    // What the row says: one result, and a saving that matches the wire.
+    // What the request row says: one result, and a saving that matches the wire.
     let trimmed = events
         .iter()
         .find(|e| {
