@@ -864,42 +864,42 @@ fn build_runtime(
     } else {
         None
     };
-    let runtime =
-        agent_evolution_runtime::Runtime::build(agent_evolution_runtime::RuntimeOptions {
-            cfg: inputs.cfg,
-            log: Some(setup.log_path.clone()),
-            provider: Arc::clone(&setup.provider),
-            model: setup.model.clone(),
-            data_dir: setup.data_dir.clone(),
-            workspace: inputs.workspace.to_string(),
-            sandbox: inputs.sandbox.as_str().to_string(),
-            remote: setup.remote.clone(),
-            remote_sandbox: setup.remote_sandbox.clone(),
-            remote_fs: if inputs.opts.ssh_fs {
-                setup.remote.clone()
-            } else {
-                None
-            },
-            exec_sandbox: Some(crate::exec_sandbox::tool_sandbox_with_spec(
-                Arc::clone(&setup.enforcer),
-                setup.spec.clone(),
-            )),
-            approver: setup.approver.clone(),
-            // Only a standing, non-interactive grant travels into children. A
-            // prompt-mode child has no terminal, so it must keep failing closed.
-            child_approver,
-            mcp_auth: Some(Arc::new(crate::runtime_host::HostMcpAuth)),
-            memory: Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
-                setup.data_dir.clone(),
-                inputs.cfg,
-            ))),
-            limits: DefaultLimits,
-            system: setup.system.clone(),
-            parent_session: inputs.session_id.to_string(),
-            goal: inputs.goal_open,
-            workbench: Some(pack),
-            asker: setup.asker.clone(),
-        })
+    let runtime = agent_evolution_runtime::RuntimeOptions::builder(
+        inputs.cfg,
+        Arc::clone(&setup.provider),
+        setup.model.clone(),
+        setup.data_dir.clone(),
+        inputs.workspace.to_string(),
+        inputs.sandbox.as_str(),
+    )
+    .log(Some(setup.log_path.clone()))
+    .remote(setup.remote.clone())
+    .remote_sandbox(setup.remote_sandbox.clone())
+    .remote_fs(if inputs.opts.ssh_fs {
+        setup.remote.clone()
+    } else {
+        None
+    })
+    .exec_sandbox(Some(crate::exec_sandbox::tool_sandbox_with_spec(
+        Arc::clone(&setup.enforcer),
+        setup.spec.clone(),
+    )))
+    .approver(setup.approver.clone())
+    // Only a standing, non-interactive grant travels into children. A
+    // prompt-mode child has no terminal, so it must keep failing closed.
+    .child_approver(child_approver)
+    .mcp_auth(Some(Arc::new(crate::runtime_host::HostMcpAuth)))
+    .memory(Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
+        setup.data_dir.clone(),
+        inputs.cfg,
+    ))))
+    .system(setup.system.clone())
+    .parent_session(inputs.session_id.to_string())
+    .goal(inputs.goal_open)
+    .workbench(Some(pack))
+    .asker(setup.asker.clone())
+    .build();
+    let runtime = agent_evolution_runtime::Runtime::build(runtime)
         .map_err(|e| runtime_error_str(stderr, &format!("wiring: {}", e.message())))?;
     Ok(runtime)
 }

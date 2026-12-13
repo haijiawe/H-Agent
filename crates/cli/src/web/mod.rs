@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_evolution_agent::{Agent, EventLog, Options as AgentOptions, ProviderSummarizer};
+use agent_evolution_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
 use agent_evolution_config::Config;
 use agent_evolution_core::{event::parse_log, Event, EventType, Result};
 use agent_evolution_llm::Provider;
@@ -23,7 +23,6 @@ use agent_evolution_sandbox::{mode_from_str, Mode as SandboxMode, Spec as Sandbo
 use agent_evolution_server::{CancelToken, Options as ServerOptions, TurnContext, TurnRunner};
 use agent_evolution_session::{DecisionWatcher, Projection};
 
-use agent_evolution_tool::truncate::DefaultLimits;
 use agent_evolution_tool::{ApprovalRequest, Approver};
 use serde_json::json;
 
@@ -92,6 +91,18 @@ pub use run::run;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex as TestMutex;
+
+    /// Tests that assert exact host-build counts share a process-wide epoch.
+    /// Serialise them with the one test that bumps that epoch; otherwise a
+    /// concurrent bump turns a legitimate reuse into a rebuild.
+    static EPOCH_LOCK: TestMutex<()> = TestMutex::new(());
+
+    fn epoch_guard() -> std::sync::MutexGuard<'static, ()> {
+        EPOCH_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_string()).collect()
@@ -1119,6 +1130,7 @@ mod tests {
     /// plugins are dialled once per session instead of once per message.
     #[test]
     fn a_session_keeps_one_agent_across_turns() {
+        let _epoch = epoch_guard();
         let dir = std::env::temp_dir().join(format!(
             "agent-evolution-web-resident-{}",
             std::process::id()
@@ -1592,6 +1604,7 @@ mod tests {
     /// tool registry from the files the operator just edited.
     #[test]
     fn a_capability_epoch_change_rebuilds_the_next_host() {
+        let _epoch = epoch_guard();
         let dir = std::env::temp_dir().join(format!(
             "agent-evolution-web-capability-epoch-{}",
             std::process::id()
@@ -1663,6 +1676,7 @@ mod tests {
     /// them rather than starting a second history.
     #[test]
     fn a_capacity_limit_evicts_and_rebuilds_a_session() {
+        let _epoch = epoch_guard();
         let dir =
             std::env::temp_dir().join(format!("agent-evolution-web-evict-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

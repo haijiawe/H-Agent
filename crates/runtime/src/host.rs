@@ -51,6 +51,23 @@ impl Host {
         if options.tools.is_none() {
             options.tools = Some(runtime.runner());
         }
+        Self::assemble(runtime, options)
+    }
+
+    /// Build a host without filling an empty `options.tools`.
+    ///
+    /// `from_runtime` treats `None` as "the caller did not choose a runner" and
+    /// installs the runtime's executor. A tool-less workbench uses `None` to
+    /// mean the opposite — no tool calls at all — so it must use this method
+    /// rather than accidentally re-advertising the executor's batch wrapper.
+    pub fn from_runtime_without_default_runner(
+        runtime: Runtime,
+        options: Options,
+    ) -> Result<Self, Error> {
+        Self::assemble(runtime, options)
+    }
+
+    fn assemble(runtime: Runtime, mut options: Options) -> Result<Self, Error> {
         let mut hooks = runtime.hooks().clone();
         hooks.extend(&options.hooks);
         options.hooks = hooks;
@@ -105,7 +122,6 @@ mod tests {
     use agent_evolution_core::Result as CoreResult;
     use agent_evolution_llm::{Delta, Provider, Request, Stream};
     use agent_evolution_session::{Options as StoreOptions, Store};
-    use agent_evolution_tool::truncate::DefaultLimits;
 
     struct OneShotProvider;
 
@@ -157,29 +173,19 @@ mod tests {
             .cloned()
             .expect("the general workbench is built in");
         let provider: Arc<dyn Provider> = Arc::new(OneShotProvider);
-        let runtime = Runtime::build(RuntimeOptions {
-            cfg: &cfg,
-            log: None,
-            provider: Arc::clone(&provider),
-            model: "test-model".into(),
-            data_dir: dir.clone(),
-            workspace: dir.to_string_lossy().into_owned(),
-            sandbox: "full-access".into(),
-            remote: None,
-            remote_sandbox: None,
-            remote_fs: None,
-            exec_sandbox: None,
-            approver: None,
-            child_approver: None,
-            mcp_auth: None,
-            memory: None,
-            limits: DefaultLimits,
-            system: String::new(),
-            parent_session: "host-test".into(),
-            goal: false,
-            workbench: Some(&workbench),
-            asker: None,
-        })
+        let runtime = Runtime::build(
+            RuntimeOptions::builder(
+                &cfg,
+                Arc::clone(&provider),
+                "test-model",
+                dir.clone(),
+                dir.to_string_lossy().into_owned(),
+                "full-access",
+            )
+            .parent_session("host-test")
+            .workbench(Some(&workbench))
+            .build(),
+        )
         .expect("runtime builds");
 
         let store = Arc::new(

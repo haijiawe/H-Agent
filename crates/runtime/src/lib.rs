@@ -5,8 +5,9 @@
 //! and memory prompt wiring; those are product adapters, not runtime policy.
 //!
 //! A host that wants the stable surface should call [`Runtime::build`] with
-//! [`RuntimeOptions`]. A host that also wants to run turns should keep the
-//! runtime and agent together in [`Host`]. `wiring::BuildOptions` and
+//! [`RuntimeOptions`]. [`RuntimeOptions::builder`] supplies the defaults for
+//! everything except the six values a host must know. A host that also wants to
+//! run turns should keep the runtime and agent together in [`Host`]. `wiring::BuildOptions` and
 //! `wiring::WiredTools` remain public as the low-level implementation, so an
 //! existing caller can migrate one name at a time without changing behaviour.
 
@@ -18,7 +19,7 @@ pub mod wiring;
 
 pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};
 pub use host::Host;
-pub use wiring::{build, BuildOptions, McpAuth, WiredTools};
+pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
 
 use std::sync::Arc;
 

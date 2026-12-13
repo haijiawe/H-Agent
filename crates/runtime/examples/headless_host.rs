@@ -121,29 +121,20 @@ fn run() -> Result<(), String> {
     );
     let log: Arc<dyn EventLog> = store;
 
-    let runtime = Runtime::build(RuntimeOptions {
-        cfg: &cfg,
-        log: Some(log_path.clone()),
-        provider: Arc::clone(&provider),
-        model: model.clone(),
-        data_dir: data_dir.clone(),
-        workspace: workspace.to_string_lossy().into_owned(),
-        sandbox: Mode::ReadOnly.as_str().to_string(),
-        remote: None,
-        remote_sandbox: None,
-        remote_fs: None,
-        exec_sandbox: Some(exec_sandbox),
-        approver: None,
-        child_approver: None,
-        mcp_auth: None,
-        memory: None,
-        limits: agent_evolution_tool::truncate::DefaultLimits,
-        system: String::new(),
-        parent_session: session.clone(),
-        goal: false,
-        workbench: None,
-        asker: None,
-    })
+    let runtime = Runtime::build(
+        RuntimeOptions::builder(
+            &cfg,
+            Arc::clone(&provider),
+            model.clone(),
+            data_dir.clone(),
+            workspace.to_string_lossy().into_owned(),
+            Mode::ReadOnly.as_str(),
+        )
+        .log(Some(log_path.clone()))
+        .exec_sandbox(Some(exec_sandbox))
+        .parent_session(session.clone())
+        .build(),
+    )
     .map_err(|e| format!("runtime: {}", e.message()))?;
 
     let system = system_for_with_tools(

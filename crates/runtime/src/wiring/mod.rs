@@ -34,8 +34,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
+#[cfg(test)]
 use agent_evolution_config::Config;
-use agent_evolution_llm::{Provider, ToolSpec};
+use agent_evolution_llm::ToolSpec;
 #[cfg(test)]
 use agent_evolution_mcp::ToolDef;
 #[cfg(test)]
@@ -45,8 +46,10 @@ use agent_evolution_mcp::{Client, Server as McpServer};
 use agent_evolution_skill::Set as SkillSet;
 #[cfg(test)]
 use agent_evolution_skill::Skill;
+#[cfg(test)]
+use agent_evolution_tool::Tool;
 use agent_evolution_tool::{
-    Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, Tool, ACTION_ASK,
+    Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, ACTION_ASK,
 };
 #[cfg(test)]
 use agent_evolution_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
@@ -57,6 +60,7 @@ use crate::bridges;
 
 mod executor;
 mod mcp;
+mod options;
 mod skills;
 mod surfaces;
 
@@ -69,6 +73,7 @@ use mcp::{
 };
 #[cfg(test)]
 use mcp::{missing_required_prompt_args, render_block};
+pub use options::{BuildOptions, BuildOptionsBuilder};
 use skills::{restrict_skills, skill_tool};
 
 /// Prefix of every bridged MCP tool name.
@@ -120,71 +125,6 @@ pub trait McpAuth: Send + Sync {
         data_dir: &str,
         ca_file: Option<&str>,
     ) -> std::result::Result<String, String>;
-}
-
-/// Everything needed to build the tool set for one command.
-pub struct BuildOptions<'a> {
-    pub cfg: &'a Config,
-    /// The log this turn appends to. `Some` registers the four log tools
-    /// (`session_trace` and the three context tools); `None` leaves them out,
-    /// because a tool that cannot resolve one specific log is a trap.
-    pub log: Option<PathBuf>,
-    pub provider: Arc<dyn Provider>,
-    pub model: String,
-    pub data_dir: PathBuf,
-    pub workspace: String,
-    pub sandbox: String,
-    /// Remote shell commands, if the operator chose an SSH execution surface.
-    /// `None` keeps every command local. File tools are remote only when
-    /// `remote_fs` is also set; `remote` by itself is the remote shell surface.
-    pub remote: Option<agent_evolution_tool::RemoteShell>,
-    /// A probed remote sandbox for `remote`. `None` leaves the remote account as
-    /// the only boundary; `Some(Unavailable)` still registers `shell` but every
-    /// call refuses, which is what "fail closed" means here.
-    pub remote_sandbox: Option<agent_evolution_tool::RemoteSandbox>,
-    /// When set, the file tools run against this SSH host rather than the
-    /// local workspace. `remote` still controls `shell`; both normally carry the
-    /// same destination, but keeping them separate makes the two decisions
-    /// explicit at the call site.
-    pub remote_fs: Option<agent_evolution_tool::RemoteShell>,
-    /// The sandbox installed on every child process the tools start.
-    ///
-    /// `None` runs them with this process's own privileges, which is right for a
-    /// test harness that builds a registry and starts nothing, and wrong for a
-    /// real turn: `chat` and `web` both build an enforcer before they get here, so
-    /// a missing value would be a bug rather than a mode.
-    pub exec_sandbox: Option<Arc<dyn agent_evolution_exec::Sandbox>>,
-    /// `None` means no human is available; every `ask` is refused by the
-    /// executor, which is the intended unattended behaviour.
-    pub approver: Option<Arc<dyn agent_evolution_tool::Approver>>,
-    /// The approver a delegated child may use for its own `Decision::Ask`
-    /// calls. `None` keeps the fail-closed rule. The CLI fills this only for
-    /// `--approve=always`; the Web surface fills it with a child approver that
-    /// posts the request into the parent session log, because a child has no
-    /// approval card of its own.
-    pub child_approver: Option<Arc<dyn agent_evolution_tool::Approver>>,
-    /// Host-provided MCP OAuth. `None` means a configured OAuth server is
-    /// skipped with a note instead of starting an interactive login here.
-    pub mcp_auth: Option<Arc<dyn McpAuth>>,
-    /// An optional memory tool. The CLI passes its server-backed implementation;
-    /// a host without one simply does not register the capability.
-    pub memory: Option<Arc<dyn Tool>>,
-    pub limits: Limits,
-    pub system: String,
-    pub parent_session: String,
-    /// Whether this turn is one round of an open goal. It decides whether
-    /// `goal_end` exists at all: the tool is how the model talks to the loop,
-    /// and there is no loop to talk to in a one-shot turn.
-    pub goal: bool,
-    /// The capability pack this turn runs under, already resolved by the caller
-    /// from the session's log. `None` means no pack: every tool this build
-    /// provides stays, which is what `agent-evolution chat` did before workbenches
-    /// existed and what a caller with no pack root still gets.
-    pub workbench: Option<&'a agent_evolution_workbench::Workbench>,
-    /// Somewhere a human can answer a question about this turn. `None` means no
-    /// `ask_user` tool at all: with nobody reachable, offering the tool would
-    /// only teach the model to fail in a way that looks like a policy problem.
-    pub asker: Option<Arc<dyn agent_evolution_tool::Asker>>,
 }
 
 /// The operator's rules plus the bridge rules wiring discovered at startup.

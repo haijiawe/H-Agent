@@ -67,13 +67,24 @@ npx vitest run src/components/settings/DeveloperSection.test.tsx
 
 ```rust
 let runtime = agent_evolution_runtime::Runtime::build(
-    agent_evolution_runtime::RuntimeOptions { /* 与 BuildOptions 相同的字段 */ },
+    agent_evolution_runtime::RuntimeOptions::builder(
+        cfg,
+        provider,
+        model,
+        data_dir,
+        workspace,
+        "workspace-write",
+    )
+    .log(Some(log_path))
+    .exec_sandbox(Some(sandbox))
+    .build(),
 )?;
 let executor = runtime.executor();
 let catalog = runtime.catalog();
 ```
 
-`RuntimeOptions` 是 `BuildOptions` 的稳定别名；`Runtime` 持有 MCP 子进程与插件宿主，
+`RuntimeOptions` 是 `BuildOptions` 的稳定别名；builder 的六个必填参数是 cfg、provider、
+model、data dir、workspace 和 sandbox，其余字段用 setter 补。`Runtime` 持有 MCP 子进程与插件宿主，
 drop 时关闭它们。还没迁移的调用方可以继续使用
 `agent_evolution_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
 `Runtime::as_wired` / `Runtime::into_wired` 拿到低层值。
@@ -89,6 +100,8 @@ let (result, error) = host.run("总结这个目录");
 `Host::from_options(runtime_options, agent_options)` 是“先建 runtime 再建 host”的快捷路径；
 `host.agent()` 和 `host.runtime()` 仍可拿到两侧，方便取消、快照或诊断。插件 hooks 会安装在
 调用方 hooks 之前，所以调用方不要再把 `runtime.hooks()` 自己复制进 options。
+`Host::from_runtime` 会把空的 `tools` 填成 runtime 的执行器；如果空 `tools` 的语义是
+“这一轮不提供任何工具”（例如无工具工作台），用 `Host::from_runtime_without_default_runner`。
 
 不依赖 CLI 的可运行样例：
 

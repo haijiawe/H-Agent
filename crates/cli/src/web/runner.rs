@@ -391,7 +391,10 @@ impl<T> HostCache<T> {
 /// being answered. They read `slot` instead of capturing a context, so one agent
 /// can serve many requests without losing the one that is live.
 pub(super) struct ResidentHost {
-    pub(super) agent: Agent,
+    /// The runtime and the agent live and die together. Keeping them as
+    /// separate fields is what let the runtime be dropped while the agent still
+    /// held MCP and plugin tool handles.
+    pub(super) inner: agent_evolution_runtime::Host,
     pub(super) cancel: agent_evolution_agent::Cancel,
     pub(super) slot: Arc<Mutex<Option<TurnContext>>>,
     /// The cross-process claim on this session. Held for the host's lifetime;
@@ -430,9 +433,6 @@ pub(super) struct ResidentHost {
     /// Arc would keep the turn alive while the next turn built a second agent
     /// for the same session, which is two writers on one log.
     pub(super) in_flight: AtomicUsize,
-    /// Dropped with the host. `Runtime` owns the plugin host and the MCP
-    /// children; dropping it unloads the plugins whose tools this agent exposes.
-    pub(super) _runtime: agent_evolution_runtime::Runtime,
 }
 
 /// A borrowed resident host. Dropping the lease makes the host evictable again.
@@ -455,6 +455,12 @@ impl Drop for HostLease {
 }
 
 impl ResidentHost {
+    /// The resident loop, still owned by the `Host` so its runtime cannot be
+    /// dropped independently.
+    pub(super) fn agent(&self) -> &agent_evolution_agent::Agent {
+        self.inner.agent()
+    }
+
     pub(super) fn turn(&self, ctx: &TurnContext, data_dir: &Path, text: &str) {
         let _guard = self.lock.lock().expect("web: host lock poisoned");
         *self.slot.lock().expect("web: turn slot poisoned") = Some(ctx.clone());
@@ -469,12 +475,12 @@ impl ResidentHost {
         // and a provider prefix cache cannot hit once its first bytes moved.
         // New memories stay available through the memory tool and are picked up
         // by the next host build (a new session, or a resumed evicted host).
-        let (run, run_error) = self.agent.run(text);
+        let (run, run_error) = self.agent().run(text);
         // A session can accumulate work while this turn ran: a background
         // subagent's answer is a `next-turn` message, another process's steer is
         // a `next-step` one, and a second POST is accepted while the first turn
         // is still going. Nothing consumes those until something asks.
-        let drained = crate::resident::drain(&self.agent);
+        let drained = crate::resident::drain(self.agent());
         if let Some(err) = &drained.error {
             note_diagnostics(
                 data_dir,
@@ -757,45 +763,45 @@ impl WebRunner {
         // A no-tool workbench must not install the executor adapter: its
         // `batch` wrapper would still be advertised as a one-tool schema.
         let tool_less = pack.tools.is_empty();
-        let runtime =
-            agent_evolution_runtime::Runtime::build(agent_evolution_runtime::RuntimeOptions {
-                cfg: self.env.cfg.as_ref(),
-                log: Some(log_path.clone()),
-                provider: Arc::clone(&self.provider),
-                model: model.clone(),
-                data_dir: self.env.data_dir.clone(),
-                workspace: self.workspace.clone(),
-                sandbox: sandbox.as_str().to_string(),
-                remote: self.remote.clone(),
-                remote_sandbox: self.remote_sandbox.clone(),
-                remote_fs: self.remote_fs.clone(),
-                exec_sandbox,
-                approver,
-                child_approver,
-                mcp_auth: Some(Arc::new(crate::runtime_host::HostMcpAuth)),
-                memory: Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
-                    self.env.data_dir.clone(),
-                    self.env.cfg.as_ref(),
-                ))),
-                limits: DefaultLimits,
-                system: self.env.system.clone(),
-                parent_session: session_id.to_string(),
-                goal: false,
-                workbench: Some(&pack),
-                asker: Some(Arc::new(WebAsker {
-                    calls: crate::chat::CallLocator::new(Arc::clone(&log)),
-                    log: Arc::clone(&log),
-                    session: session_id.to_string(),
-                    path: log_path.clone(),
-                    cancel: cancel.clone(),
-                })),
-            })
-            .map_err(|e| {
-                agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Invalid,
-                    format!("web: wiring: {}", e.message()),
-                )
-            })?;
+        let runtime = agent_evolution_runtime::Runtime::build(
+            agent_evolution_runtime::RuntimeOptions::builder(
+                self.env.cfg.as_ref(),
+                Arc::clone(&self.provider),
+                model.clone(),
+                self.env.data_dir.clone(),
+                self.workspace.clone(),
+                sandbox.as_str(),
+            )
+            .log(Some(log_path.clone()))
+            .remote(self.remote.clone())
+            .remote_sandbox(self.remote_sandbox.clone())
+            .remote_fs(self.remote_fs.clone())
+            .exec_sandbox(exec_sandbox)
+            .approver(approver)
+            .child_approver(child_approver)
+            .mcp_auth(Some(Arc::new(crate::runtime_host::HostMcpAuth)))
+            .memory(Some(Arc::new(crate::memory_tool::MemoryTool::from_config(
+                self.env.data_dir.clone(),
+                self.env.cfg.as_ref(),
+            ))))
+            .system(self.env.system.clone())
+            .parent_session(session_id.to_string())
+            .workbench(Some(&pack))
+            .asker(Some(Arc::new(WebAsker {
+                calls: crate::chat::CallLocator::new(Arc::clone(&log)),
+                log: Arc::clone(&log),
+                session: session_id.to_string(),
+                path: log_path.clone(),
+                cancel: cancel.clone(),
+            })))
+            .build(),
+        )
+        .map_err(|e| {
+            agent_evolution_core::Error::new(
+                agent_evolution_core::ErrorKind::Invalid,
+                format!("web: wiring: {}", e.message()),
+            )
+        })?;
         note_diagnostics(&self.env.data_dir, runtime.notes());
         // The catalog must come from the same registry the executor will
         // advertise. A hand-written list would keep naming a tool this platform
@@ -864,7 +870,6 @@ impl WebRunner {
                 .map(agent_evolution_tool::builtin::remote_fs::RemoteFs::new),
         ));
         opts.hidden = Some(Arc::new(crate::context_tools::hidden_hook(&log_path)));
-        opts.hooks = runtime.hooks().clone();
         opts.on_delta = Some(on_delta);
         opts.on_reasoning = Some(on_reasoning);
         opts.steering = Some(steering);
@@ -901,17 +906,19 @@ impl WebRunner {
         );
         opts.workbench = slug.clone();
 
-        let agent = match Agent::new(opts) {
-            Ok(agent) => agent,
-            Err(e) => {
-                return Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Invalid,
-                    format!("web: agent: {}", e.message()),
-                ))
-            }
-        };
+        let host =
+            match agent_evolution_runtime::Host::from_runtime_without_default_runner(runtime, opts)
+            {
+                Ok(host) => host,
+                Err(e) => {
+                    return Err(agent_evolution_core::Error::new(
+                        agent_evolution_core::ErrorKind::Invalid,
+                        format!("web: host: {}", e.message()),
+                    ))
+                }
+            };
         let host = Arc::new(ResidentHost {
-            agent,
+            inner: host,
             cancel,
             slot,
             lease,
@@ -930,7 +937,6 @@ impl WebRunner {
                 self.env.cfg.as_ref(),
             ),
             in_flight: AtomicUsize::new(0),
-            _runtime: runtime,
         });
         hosts.insert(session_id.to_string(), Arc::clone(&host), now);
         host.in_flight.fetch_add(1, Ordering::SeqCst);
@@ -980,7 +986,7 @@ impl TurnRunner for WebRunner {
         // Plan mode is a property of this turn, so it is set from the context on
         // every turn rather than left on the agent: a host is resident across
         // turns, and a flag nobody clears is a session stuck unable to write.
-        host.agent.set_plan_mode(ctx.plan);
+        host.agent().set_plan_mode(ctx.plan);
         host.turn(ctx, &self.env.data_dir, text);
         Ok(())
     }

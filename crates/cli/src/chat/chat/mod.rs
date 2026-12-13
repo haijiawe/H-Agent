@@ -21,7 +21,6 @@ use agent_evolution_core::{Event, EventType, Result};
 use agent_evolution_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
 use agent_evolution_session::{Projection, Store};
 use agent_evolution_tool::executor::Executor;
-use agent_evolution_tool::truncate::DefaultLimits;
 use agent_evolution_tool::{ApprovalRequest, Approver, Call as ToolCall};
 use serde_json::{json, Value};
 
