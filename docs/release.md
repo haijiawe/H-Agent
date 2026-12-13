@@ -178,7 +178,7 @@ chmod +x ./agent-evolution-darwin-arm64
 本 workspace 采用 PolyForm Noncommercial License 1.0.0：`LICENSE` 放着许可证全文，
 `Cargo.toml` 声明 `license = "PolyForm-Noncommercial-1.0.0"`，明确禁止商业使用；个人学习、
 研究、实验、业余项目，以及慈善、教育、公共研究、公共安全/健康、环保和政府机构等非商业用途
-按许可证条款放行。商业使用需要另行取得版权持有人的书面许可。
+按许可证条款放行。商业使用需要另行取得版权持有人的书面许可，商业授权联系：1391358293@qq.com。
 
 本项目源自的 DeepSeek Harness 上游代码仍保留其 MIT 许可；`web/node_modules/`、`web/src/vendor/`
 与 `web/src/morrow/` 等目录里的第三方代码也仍属于那些项目，按各自许可证分发。PolyForm 的非商业
