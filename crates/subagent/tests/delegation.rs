@@ -7,7 +7,7 @@ mod common;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -20,7 +20,11 @@ use serde_json::{json, Value};
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
 
-fn make_runner(dir: &TempDir, provider: Arc<ScriptedProvider>) -> Arc<Runner> {
+fn make_runner_with_capacity(
+    dir: &TempDir,
+    provider: Arc<ScriptedProvider>,
+    max_active: usize,
+) -> Arc<Runner> {
     let mut opt = Options::new(
         provider,
         dir.path(),
@@ -29,7 +33,12 @@ fn make_runner(dir: &TempDir, provider: Arc<ScriptedProvider>) -> Arc<Runner> {
     );
     opt.now = Arc::new(|| FIXED_NOW_MS);
     opt.clock = Arc::new(|| FIXED_NOW_MS);
+    opt.max_active = max_active;
     Arc::new(Runner::new(opt).expect("runner"))
+}
+
+fn make_runner(dir: &TempDir, provider: Arc<ScriptedProvider>) -> Arc<Runner> {
+    make_runner_with_capacity(dir, provider, 1)
 }
 
 fn call_tool(runner: &Arc<Runner>, id: &str, args: Value) -> agent_evolution_tool::Result {
@@ -392,6 +401,82 @@ fn concurrent_calls_queue_on_one_slot_and_all_finish() {
     let ids = child_ids(dir.path());
     assert_eq!(ids.len(), 2, "{ids:?}");
     assert_eq!(provider.reached(), 2);
+}
+
+#[test]
+fn two_children_overlap_when_the_pool_capacity_is_two() {
+    let dir = TempDir::new("capacity-two");
+    let gate = Gate::default();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::BlockThen(gate.clone(), vec![text("first"), stop("stop")]),
+        text_response("second"),
+    ]));
+    let runner = make_runner_with_capacity(&dir, provider.clone(), 2);
+
+    let first = {
+        let r = Arc::clone(&runner);
+        thread::spawn(move || call_tool(&r, "call-1", json!({"prompt": "one"})))
+    };
+    wait_until(|| provider.reached() >= 1);
+
+    let second = {
+        let r = Arc::clone(&runner);
+        thread::spawn(move || call_tool(&r, "call-2", json!({"prompt": "two"})))
+    };
+    // With one slot the second provider call cannot start until the gate opens.
+    // Reaching two before that is the proof that both children are running.
+    wait_until(|| provider.reached() >= 2);
+    gate.open();
+
+    let a = first.join().expect("first thread");
+    let b = second.join().expect("second thread");
+    assert_eq!(a.output, "first");
+    assert_eq!(b.output, "second");
+    assert_eq!(child_ids(dir.path()).len(), 2);
+}
+
+#[test]
+fn a_sibling_failure_does_not_cancel_a_running_child() {
+    let dir = TempDir::new("sibling-failure");
+    let gate = Gate::default();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::BlockThen(gate.clone(), vec![text("first"), stop("stop")]),
+        Response::StartErr(provider_error("boom", "test_error", false, Duration::ZERO)),
+    ]));
+    let runner = make_runner_with_capacity(&dir, provider.clone(), 2);
+
+    let first = {
+        let r = Arc::clone(&runner);
+        thread::spawn(move || call_tool(&r, "call-1", json!({"prompt": "one"})))
+    };
+    wait_until(|| provider.reached() >= 1);
+
+    let (done, result) = mpsc::channel();
+    let second = {
+        let r = Arc::clone(&runner);
+        thread::spawn(move || {
+            let out = call_tool(&r, "call-2", json!({"prompt": "two"}));
+            let _ = done.send(out);
+        })
+    };
+    // The failure must become visible while the first child is still blocked,
+    // otherwise this would only prove two children can run one after another.
+    let failed = match result.recv_timeout(Duration::from_secs(3)) {
+        Ok(out) => out,
+        Err(err) => {
+            gate.open();
+            panic!("the failing sibling never ran concurrently: {err}");
+        }
+    };
+    assert!(failed.is_error, "{failed:?}");
+    assert_eq!(failed.code, CODE_FAILED);
+    assert!(failed.output.contains("boom"), "{}", failed.output);
+
+    gate.open();
+    let a = first.join().expect("first thread");
+    second.join().expect("second thread");
+    assert_eq!(a.output, "first");
+    assert_eq!(child_ids(dir.path()).len(), 2);
 }
 
 #[test]
