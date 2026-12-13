@@ -1,14 +1,13 @@
 //! Consumer-owned hooks the agent loop needs, kept here so `agent-evolution-agent` never
-//! depends on the tool crate (which lands in a later wave).
+//! depends on the tool crate. The boundary is this trait, not an import.
 //!
-//! The W3 tool crate implements [`ToolExecutor`]; until then a test fake or an
-//! embedding application supplies it. [`EventLog`] is the narrow slice of a
-//! session store the loop writes through — the log stays the single source of
-//! truth (invariant I1) because history is always re-projected from it.
+//! The runtime supplies [`ToolExecutor`] in production; tests use fakes. [`EventLog`] is
+//! the narrow slice of a session store the loop writes through — the log stays the single
+//! source of truth (invariant I1) because history is always re-projected from it.
 
 use std::sync::Arc;
 
-use agent_evolution_core::Event;
+use agent_evolution_core::{Error, ErrorKind, Event, Result};
 use agent_evolution_llm::{ContentPart, ToolCall, ToolSpec};
 
 /// The tools a step is allowed to show and run.
@@ -88,17 +87,93 @@ impl ToolAdmission {
     }
 
     pub fn parallel_safe(&self, name: &str) -> bool {
-        self.executor.parallel_safe(name)
+        self.knows(name) && self.executor.parallel_safe(name)
     }
 
     /// Run one call admitted by this step. A name outside the catalog is a
     /// refusal, not a dispatch: the model was not offered it, so a runner that
     /// happens to know the name must not be reachable through a stale call.
-    pub fn execute(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+    pub fn execute(&self, call: ToolCall) -> Result<ToolResult> {
         if !self.knows(&call.name) {
             return Ok(unadvertised_tool(&call.name, &self.catalog));
         }
         self.executor.execute(call)
+    }
+
+    /// Where the parallel run starting at `start` ends.
+    ///
+    /// A non-safe call is a barrier by itself; consecutive safe calls form one
+    /// group. This lives here because it is a property of the tools, not of the
+    /// transcript loop. The caller still decides which calls reach the group
+    /// (plan mode, repeat guard, hooks); this only answers the scheduling
+    /// question for calls that are already allowed to run.
+    pub fn batch_end(&self, calls: &[ToolCall], start: usize) -> usize {
+        if start >= calls.len() {
+            return start;
+        }
+        if !self.parallel_safe(&calls[start].name) {
+            return start + 1;
+        }
+        let mut end = start + 1;
+        while end < calls.len() && self.parallel_safe(&calls[end].name) {
+            end += 1;
+        }
+        end
+    }
+
+    /// Run one contiguous group and return results in call order.
+    ///
+    /// Completion order is deliberately discarded: the event log's sequence is
+    /// the contract, and a reader must not be able to tell two records were
+    /// produced by two threads. A tool that panics is reported as that call's
+    /// error, not as a dead step.
+    pub fn execute_batch(
+        &self,
+        calls: &[ToolCall],
+        max_parallel: usize,
+    ) -> Vec<Result<ToolResult>> {
+        if calls.is_empty() {
+            return Vec::new();
+        }
+        if calls.len() == 1 {
+            return vec![self.execute(calls[0].clone())];
+        }
+        let width = max_parallel.max(1);
+        let mut out = Vec::with_capacity(calls.len());
+        for chunk in calls.chunks(width) {
+            let mut slot: Vec<Option<Result<ToolResult>>> =
+                (0..chunk.len()).map(|_| None).collect();
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|call| {
+                        let call = call.clone();
+                        scope.spawn(move || self.execute(call))
+                    })
+                    .collect();
+                for (index, handle) in handles.into_iter().enumerate() {
+                    slot[index] = Some(match handle.join() {
+                        Ok(result) => result,
+                        // Unwinding out of the batch would lose the other calls'
+                        // results and leave the step half-recorded; one broken
+                        // tool is one broken call, not a dead session.
+                        Err(_) => Err(Error::new(
+                            ErrorKind::Refused,
+                            "tool panicked while running in parallel",
+                        )),
+                    });
+                }
+            });
+            out.extend(slot.into_iter().map(|result| {
+                result.unwrap_or_else(|| {
+                    Err(Error::new(
+                        ErrorKind::Refused,
+                        "parallel tool slot was never filled",
+                    ))
+                })
+            }));
+        }
+        out
     }
 }
 
@@ -319,6 +394,28 @@ mod tests {
         }
     }
 
+    struct ParallelEcho;
+
+    impl ToolExecutor for ParallelEcho {
+        fn specs(&self) -> Vec<ToolSpec> {
+            vec![spec("read"), spec("write")]
+        }
+
+        fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+            if let Some(delay) = call.args.get("delayMs").and_then(|v| v.as_u64()) {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            Ok(ToolResult {
+                output: format!("ran {}", call.id),
+                ..ToolResult::default()
+            })
+        }
+
+        fn parallel_safe(&self, name: &str) -> bool {
+            name == "read"
+        }
+    }
+
     #[test]
     fn retain_rebuilds_the_admitted_names() {
         let mut catalog = ToolCatalog::new(vec![spec("read"), spec("write")]);
@@ -357,5 +454,58 @@ mod tests {
             .expect("admission is local");
         assert!(!result.is_error);
         assert_eq!(result.output, "ran read");
+    }
+
+    #[test]
+    fn batch_end_stops_at_a_non_parallel_tool() {
+        let executor: Arc<dyn ToolExecutor> = Arc::new(ParallelEcho);
+        let admission = ToolAdmission::new(Arc::clone(&executor), executor.describe());
+        let calls = vec![
+            ToolCall {
+                id: "a".into(),
+                name: "read".into(),
+                args: json!({}),
+            },
+            ToolCall {
+                id: "b".into(),
+                name: "read".into(),
+                args: json!({}),
+            },
+            ToolCall {
+                id: "c".into(),
+                name: "write".into(),
+                args: json!({}),
+            },
+            ToolCall {
+                id: "d".into(),
+                name: "read".into(),
+                args: json!({}),
+            },
+        ];
+        assert_eq!(admission.batch_end(&calls, 0), 2);
+        assert_eq!(admission.batch_end(&calls, 2), 3);
+        assert_eq!(admission.batch_end(&calls, 3), 4);
+    }
+
+    #[test]
+    fn batch_results_keep_call_order_even_when_a_later_call_finishes_first() {
+        let executor: Arc<dyn ToolExecutor> = Arc::new(ParallelEcho);
+        let admission = ToolAdmission::new(Arc::clone(&executor), executor.describe());
+        let calls = vec![
+            ToolCall {
+                id: "slow".into(),
+                name: "read".into(),
+                args: json!({"delayMs": 60}),
+            },
+            ToolCall {
+                id: "fast".into(),
+                name: "read".into(),
+                args: json!({"delayMs": 5}),
+            },
+        ];
+        let results = admission.execute_batch(&calls, 2);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].as_ref().expect("slow").output, "ran slow");
+        assert_eq!(results[1].as_ref().expect("fast").output, "ran fast");
     }
 }

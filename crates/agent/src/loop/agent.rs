@@ -2582,15 +2582,7 @@ impl Agent {
                 next += 1;
                 continue;
             }
-            let end = if tools.parallel_safe(&calls[next].name) {
-                let mut end = next + 1;
-                while end < calls.len() && tools.parallel_safe(&calls[end].name) {
-                    end += 1;
-                }
-                end
-            } else {
-                next + 1
-            };
+            let end = tools.batch_end(calls, next);
             // Vetoes are decided before any call in the group starts, so a hook
             // cannot observe a half-run batch. A vetoed call keeps its slot and
             // gets a result; it simply never reaches the runner.
@@ -2617,10 +2609,8 @@ impl Agent {
                 allowed.iter().map(|index| calls[*index].clone()).collect();
             let group = if group_calls.is_empty() {
                 Vec::new()
-            } else if group_calls.len() == 1 {
-                vec![tools.execute(group_calls[0].clone())]
             } else {
-                self.run_group(&group_calls, tools)
+                tools.execute_batch(&group_calls, self.opt.max_parallel)
             };
             for (offset, result) in group.into_iter().enumerate() {
                 let index = allowed[offset];
@@ -2835,52 +2825,6 @@ impl Agent {
             concluded: concluded_by.is_some(),
             final_answer,
         })
-    }
-
-    /// Run one contiguous group of calls the runner declared parallel-safe.
-    ///
-    /// Results come back **in call order**, never completion order: the log's
-    /// sequence is the contract (I1), and a reader must not be able to tell that
-    /// two records were produced by two threads. A tool that panics is reported
-    /// as an error for that one call — `Executor` already turns a panic into a
-    /// result, so this only catches a runner that does not.
-    fn run_group(&self, group: &[ToolCall], tools: &ToolAdmission) -> Vec<Result<ToolResult>> {
-        let width = self.opt.max_parallel.max(1);
-        let mut out = Vec::with_capacity(group.len());
-        for chunk in group.chunks(width) {
-            let mut slot: Vec<Option<Result<ToolResult>>> =
-                (0..chunk.len()).map(|_| None).collect();
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = chunk
-                    .iter()
-                    .map(|call| {
-                        let call = call.clone();
-                        scope.spawn(move || tools.execute(call))
-                    })
-                    .collect();
-                for (i, handle) in handles.into_iter().enumerate() {
-                    slot[i] = Some(match handle.join() {
-                        Ok(result) => result,
-                        // Unwinding out of the loop would lose the turn's other
-                        // results and leave the log mid-step; one broken tool is
-                        // one broken call, not a dead session.
-                        Err(_) => Err(Error::new(
-                            ErrorKind::Refused,
-                            "tool panicked while running in parallel",
-                        )),
-                    });
-                }
-            });
-            out.extend(slot.into_iter().map(|s| {
-                s.unwrap_or_else(|| {
-                    Err(Error::new(
-                        ErrorKind::Refused,
-                        "parallel tool slot was never filled",
-                    ))
-                })
-            }));
-        }
-        out
     }
 }
 
