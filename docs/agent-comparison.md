@@ -115,7 +115,9 @@ export interface AgentEventDispatch { emit; serial; waterfall }
 
 1. **回调 hooks**：`TextHook`/`DeltaHook`/`SteeringHook`/`AttachmentHook`/`HiddenHook`/`Clock`/
    `Cancel`，全部在 `Options` 里，编译期定型；
-2. **工具注册表**：`Arc<dyn ToolRunner>` + `agent-evolution-tool` 的 `Registry`；
+2. **工具注册表**：`Arc<dyn ToolExecutor>` + `agent-evolution-tool` 的 `Registry`；每个 step 的
+   `ToolCatalog`（`describe`）决定这一请求广告什么，同一份目录装进 `ToolAdmission`，只允许执行
+   广告过的名字（历史名字 `ToolRunner` 仍作为别名保留）；
 3. **接线**：`crates/runtime/src/wiring/mod.rs` 在启动时一次性把插件/MCP/技能/团队工具接进来。
 
 **后果**：DSH 能在运行时用配置替换模型适配器、工具注册、甚至 agent loop 本身——这是它的

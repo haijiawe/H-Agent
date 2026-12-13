@@ -37,7 +37,7 @@ use crate::payload::{
 };
 use crate::repeat::Decision;
 use crate::stream::{StreamRecord, StreamRecorder};
-use crate::tool::{EventLog, ToolResult, ToolRunner};
+use crate::tool::{EventLog, ToolAdmission, ToolCatalog, ToolResult, ToolRunner};
 
 /// Callback receiving each streamed text fragment.
 pub type TextHook = Arc<dyn Fn(&str) + Send + Sync>;
@@ -1551,8 +1551,8 @@ impl Agent {
                         error: Some(refusal_error(MSG, "no_tool_calls")),
                     };
                 }
-                let tools = match &self.opt.tools {
-                    Some(t) => Arc::clone(t),
+                let tools = match out.admission {
+                    Some(t) => t,
                     None => {
                         const MSG: &str = "agent: no tools are configured for this session";
                         self.record_error(MSG, "tool_unavailable", false);
@@ -1565,30 +1565,24 @@ impl Agent {
                         };
                     }
                 };
-                let stop = match self.run_tools(
-                    turn,
-                    count as u32,
-                    &out.calls,
-                    tools.as_ref(),
-                    history,
-                    flags,
-                ) {
-                    Ok(stop) => stop,
-                    Err(e) => {
-                        let stop = if is_cancelled(&e) {
-                            STOP_CANCELLED
-                        } else {
-                            STOP_ERROR
-                        };
-                        return StepsOut {
-                            count,
-                            stop,
-                            text,
-                            final_answer: None,
-                            error: Some(e),
-                        };
-                    }
-                };
+                let stop =
+                    match self.run_tools(turn, count as u32, &out.calls, &tools, history, flags) {
+                        Ok(stop) => stop,
+                        Err(e) => {
+                            let stop = if is_cancelled(&e) {
+                                STOP_CANCELLED
+                            } else {
+                                STOP_ERROR
+                            };
+                            return StepsOut {
+                                count,
+                                stop,
+                                text,
+                                final_answer: None,
+                                error: Some(e),
+                            };
+                        }
+                    };
                 if stop.concluded {
                     // The tool said the turn is over. Asking the provider again
                     // would be the loop second-guessing the only party that knows
@@ -1670,23 +1664,23 @@ impl Agent {
         self.cur_step.store(step_no, Ordering::SeqCst);
         let _ = self.emit(turn, step_no, step_start(index, &self.opt.model));
 
-        let mut specs = self
+        let mut catalog = self
             .opt
             .tools
             .as_ref()
-            .map(|t| t.specs())
+            .map(|t| t.describe())
             .unwrap_or_default();
         // Plan mode narrows the offer as well as guarding the call: a tool the
         // model cannot call should not be advertised, or every step becomes a
         // refusal the model has to learn from instead of a plan.
         if flags.plan {
-            specs.retain(|spec| crate::plan_allows(&spec.name));
+            catalog.retain(|spec| crate::plan_allows(&spec.name));
         }
         // `batch` is an executor-level wrapper: its nested calls do not cross the
         // agent's tool hooks. With hooks installed it must not be advertised, and
         // `run_tools` refuses a stale call as a second gate.
         if !self.opt.hooks.is_empty() {
-            specs.retain(|spec| spec.name != BATCH_TOOL);
+            catalog.retain(|spec| spec.name != BATCH_TOOL);
         }
 
         // Seam 1 (`pre-step`): the message list the provider is about to receive.
@@ -1721,7 +1715,7 @@ impl Agent {
         let fill = if flags.context_warned {
             None
         } else {
-            self.context_fill(&messages, &specs)
+            self.context_fill(&messages, catalog.specs())
         };
         if let Some(fill) = fill {
             flags.context_warned = true;
@@ -1743,6 +1737,7 @@ impl Agent {
                         stop: STOP_ERROR,
                         calls: Vec::new(),
                         error: Some(e),
+                        admission: None,
                     };
                 }
             }
@@ -1751,7 +1746,7 @@ impl Agent {
         let mut req = Request {
             model: self.opt.model.clone(),
             messages,
-            tools: specs,
+            tools: catalog.specs().to_vec(),
             max_tokens: self.opt.max_tokens,
             temperature: self.opt.temperature,
             top_p: self.opt.top_p,
@@ -1776,10 +1771,16 @@ impl Agent {
                         stop: STOP_ERROR,
                         calls: Vec::new(),
                         error: Some(e),
+                        admission: None,
                     };
                 }
             }
         }
+
+        // The hook may have added or removed schemas. Rebuild the catalog from
+        // the request that is actually sent; this is the one admission the
+        // tool calls of this step will be checked against.
+        catalog = ToolCatalog::new(req.tools.clone());
 
         if let Err(e) = req.validate() {
             self.record_error(e.message(), "invalid_request", false);
@@ -1789,6 +1790,7 @@ impl Agent {
                 stop: STOP_ERROR,
                 calls: Vec::new(),
                 error: Some(e),
+                admission: None,
             };
         }
         let names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
@@ -1904,11 +1906,17 @@ impl Agent {
         }
         let _ = self.emit(turn, step_no, step_end(index, streamed.stop));
 
+        let admission = self
+            .opt
+            .tools
+            .as_ref()
+            .map(|executor| ToolAdmission::new(Arc::clone(executor), catalog));
         StepOut {
             text: streamed.text,
             stop: streamed.stop,
             calls: streamed.calls,
             error: streamed.error,
+            admission,
         }
     }
 
@@ -2508,7 +2516,7 @@ impl Agent {
         turn: u32,
         step: u32,
         calls: &[ToolCall],
-        tools: &dyn ToolRunner,
+        tools: &ToolAdmission,
         history: &mut Vec<Message>,
         flags: &mut TurnFlags,
     ) -> Result<ToolStop> {
@@ -2610,7 +2618,7 @@ impl Agent {
             let group = if group_calls.is_empty() {
                 Vec::new()
             } else if group_calls.len() == 1 {
-                vec![tools.run(group_calls[0].clone())]
+                vec![tools.execute(group_calls[0].clone())]
             } else {
                 self.run_group(&group_calls, tools)
             };
@@ -2836,7 +2844,7 @@ impl Agent {
     /// two records were produced by two threads. A tool that panics is reported
     /// as an error for that one call — `Executor` already turns a panic into a
     /// result, so this only catches a runner that does not.
-    fn run_group(&self, group: &[ToolCall], tools: &dyn ToolRunner) -> Vec<Result<ToolResult>> {
+    fn run_group(&self, group: &[ToolCall], tools: &ToolAdmission) -> Vec<Result<ToolResult>> {
         let width = self.opt.max_parallel.max(1);
         let mut out = Vec::with_capacity(group.len());
         for chunk in group.chunks(width) {
@@ -2847,7 +2855,7 @@ impl Agent {
                     .iter()
                     .map(|call| {
                         let call = call.clone();
-                        scope.spawn(move || tools.run(call))
+                        scope.spawn(move || tools.execute(call))
                     })
                     .collect();
                 for (i, handle) in handles.into_iter().enumerate() {
@@ -3004,6 +3012,9 @@ struct StepOut {
     stop: &'static str,
     calls: Vec<ToolCall>,
     error: Option<Error>,
+    /// The tools actually advertised by the request this step sent. `None`
+    /// means the step failed before a request existed.
+    admission: Option<ToolAdmission>,
 }
 
 /// What `run_tools` learned at the end of a step: whether a tool concluded the

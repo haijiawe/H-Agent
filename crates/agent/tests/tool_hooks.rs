@@ -141,6 +141,40 @@ fn a_pre_tool_veto_records_a_result_and_never_runs_the_tool() {
 }
 
 #[test]
+fn a_tool_removed_from_the_request_is_not_dispatchable() {
+    let (runner, events) = run_with_hook(
+        "tool-hook-admission",
+        Hook::new("narrow", |call| match call {
+            HookCall::Request { request, .. } => Ok(HookOutcome::Request {
+                messages: request.messages.to_vec(),
+                tools: Vec::new(),
+            }),
+            _ => Ok(HookOutcome::Unchanged),
+        }),
+    );
+
+    assert_eq!(
+        runner.call_count(),
+        0,
+        "an unadvertised tool must not reach the runner"
+    );
+    let payload = tool_result(&events).payload.as_ref().expect("payload");
+    assert_eq!(payload.get("ok").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(
+        payload.get("code").and_then(|v| v.as_str()),
+        Some("unknown_tool")
+    );
+    assert!(
+        payload
+            .get("output")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .contains("advertised only none"),
+        "the refusal says what the step actually offered"
+    );
+}
+
+#[test]
 fn a_post_tool_hook_rewrites_the_recorded_result_and_names_itself() {
     let (runner, events) = run_with_hook(
         "tool-hook-decorate",

@@ -1,13 +1,122 @@
 //! Consumer-owned hooks the agent loop needs, kept here so `agent-evolution-agent` never
 //! depends on the tool crate (which lands in a later wave).
 //!
-//! The W3 tool crate will implement [`ToolRunner`]; until then a test fake or
-//! an embedding application supplies it. [`EventLog`] is the narrow slice of a
+//! The W3 tool crate implements [`ToolExecutor`]; until then a test fake or an
+//! embedding application supplies it. [`EventLog`] is the narrow slice of a
 //! session store the loop writes through — the log stays the single source of
 //! truth (invariant I1) because history is always re-projected from it.
 
+use std::sync::Arc;
+
 use agent_evolution_core::Event;
 use agent_evolution_llm::{ContentPart, ToolCall, ToolSpec};
+
+/// The tools a step is allowed to show and run.
+///
+/// `ToolCatalog` is evidence, not a claim: every spec in it is a tool the
+/// executor can actually run in this step. A caller may narrow it (plan mode,
+/// workbench, a before-request hook); the agent loop turns the narrowed catalog
+/// into one [`ToolAdmission`] and uses that same object for dispatch, so a
+/// model cannot learn about a tool that the executor will then refuse.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ToolCatalog {
+    specs: Vec<ToolSpec>,
+    names: Vec<String>,
+}
+
+impl ToolCatalog {
+    pub fn new(specs: Vec<ToolSpec>) -> Self {
+        let names = specs.iter().map(|spec| spec.name.clone()).collect();
+        Self { specs, names }
+    }
+
+    pub fn specs(&self) -> &[ToolSpec] {
+        &self.specs
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.specs.is_empty()
+    }
+
+    pub fn knows(&self, name: &str) -> bool {
+        self.names.iter().any(|known| known == name)
+    }
+
+    /// Keep only the tools this step may advertise. The name list is rebuilt
+    /// from the survivors, because a stale name list would admit a call that
+    /// is no longer in the request.
+    pub fn retain<F>(&mut self, mut keep: F)
+    where
+        F: FnMut(&ToolSpec) -> bool,
+    {
+        self.specs.retain(|spec| keep(spec));
+        self.names = self.specs.iter().map(|spec| spec.name.clone()).collect();
+    }
+}
+
+/// One step's resolved tools: the catalog the request advertises and the
+/// executor that may run it.
+///
+/// This is the DSH `ResolvedToolSet` shape without its plugin machinery. The
+/// loop builds one per step from the final request, so a hook that adds or
+/// removes a schema changes both what the model sees and what dispatch admits.
+#[derive(Clone)]
+pub struct ToolAdmission {
+    executor: Arc<dyn ToolExecutor>,
+    catalog: ToolCatalog,
+}
+
+impl ToolAdmission {
+    pub fn new(executor: Arc<dyn ToolExecutor>, catalog: ToolCatalog) -> Self {
+        Self { executor, catalog }
+    }
+
+    pub fn catalog(&self) -> &ToolCatalog {
+        &self.catalog
+    }
+
+    pub fn executor(&self) -> &dyn ToolExecutor {
+        self.executor.as_ref()
+    }
+
+    pub fn knows(&self, name: &str) -> bool {
+        self.catalog.knows(name)
+    }
+
+    pub fn parallel_safe(&self, name: &str) -> bool {
+        self.executor.parallel_safe(name)
+    }
+
+    /// Run one call admitted by this step. A name outside the catalog is a
+    /// refusal, not a dispatch: the model was not offered it, so a runner that
+    /// happens to know the name must not be reachable through a stale call.
+    pub fn execute(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+        if !self.knows(&call.name) {
+            return Ok(unadvertised_tool(&call.name, &self.catalog));
+        }
+        self.executor.execute(call)
+    }
+}
+
+fn unadvertised_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
+    let offered = if catalog.names().is_empty() {
+        "none".to_string()
+    } else {
+        catalog.names().join(", ")
+    };
+    ToolResult {
+        output: format!("unknown tool \"{name}\": this step advertised only {offered}"),
+        is_error: true,
+        code: "unknown_tool".to_string(),
+        truncated: false,
+        meta: None,
+        parts: Vec::new(),
+    }
+}
 
 /// One tool invocation's outcome, in the loop's own vocabulary.
 #[derive(Debug, Clone, Default)]
@@ -28,11 +137,27 @@ pub struct ToolResult {
     pub parts: Vec<ContentPart>,
 }
 
-/// Runs the tools advertised by `specs`. Implemented later by the W3 tool
-/// crate; owned here so the agent crate has no upward dependency.
-pub trait ToolRunner: Send + Sync {
+/// Runs the tools advertised by [`ToolCatalog`]. Implemented by the tool crate
+/// or an embedding application; owned here so the agent crate has no upward
+/// dependency.
+///
+/// `describe` and `execute` are the boundary. `specs` and `run` stay as the
+/// low-level primitives so existing runners do not need to change; the default
+/// implementations make the two views agree.
+pub trait ToolExecutor: Send + Sync {
     fn specs(&self) -> Vec<ToolSpec>;
     fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult>;
+
+    /// What this executor is willing to advertise right now.
+    fn describe(&self) -> ToolCatalog {
+        ToolCatalog::new(self.specs())
+    }
+
+    /// Run one call. The default keeps the historical runner contract; an
+    /// executor that owns a batch pipeline may override this.
+    fn execute(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+        self.run(call)
+    }
 
     /// Run the same call against a different workspace. A runner that can
     /// retarget file tools must override this; the default keeps the historical
@@ -83,6 +208,10 @@ pub trait ToolRunner: Send + Sync {
         false
     }
 }
+
+/// The historical name for [`ToolExecutor`]. Existing runners and callers can
+/// keep implementing `ToolRunner`; new code should use the boundary name.
+pub use ToolExecutor as ToolRunner;
 
 /// The slice of a session store the agent appends events to and reads identity
 /// from. The real `agent_evolution_session::Store` satisfies it; tests use the same type
@@ -159,5 +288,74 @@ impl EventLog for agent_evolution_session::Store {
     }
     fn tail_offset(&self) -> agent_evolution_core::Result<Option<u64>> {
         agent_evolution_session::Store::tail_offset(self).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn spec(name: &str) -> ToolSpec {
+        ToolSpec {
+            name: name.to_string(),
+            description: String::new(),
+            schema: json!({"type": "object", "properties": {}}),
+        }
+    }
+
+    struct Echo;
+
+    impl ToolExecutor for Echo {
+        fn specs(&self) -> Vec<ToolSpec> {
+            vec![spec("read")]
+        }
+
+        fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+            Ok(ToolResult {
+                output: format!("ran {}", call.name),
+                ..ToolResult::default()
+            })
+        }
+    }
+
+    #[test]
+    fn retain_rebuilds_the_admitted_names() {
+        let mut catalog = ToolCatalog::new(vec![spec("read"), spec("write")]);
+        catalog.retain(|tool| tool.name == "read");
+        assert_eq!(catalog.names().len(), 1);
+        assert_eq!(catalog.names()[0].as_str(), "read");
+        assert!(catalog.knows("read"));
+        assert!(!catalog.knows("write"));
+    }
+
+    #[test]
+    fn admission_refuses_a_tool_the_step_did_not_advertise() {
+        let executor: Arc<dyn ToolExecutor> = Arc::new(Echo);
+        let admission = ToolAdmission::new(Arc::clone(&executor), executor.describe());
+        let call = ToolCall {
+            id: "call-1".into(),
+            name: "write".into(),
+            args: json!({}),
+        };
+        let result = admission.execute(call).expect("admission is local");
+        assert!(result.is_error);
+        assert_eq!(result.code, "unknown_tool");
+        assert!(result.output.contains("read"));
+    }
+
+    #[test]
+    fn admission_dispatches_an_advertised_tool() {
+        let executor: Arc<dyn ToolExecutor> = Arc::new(Echo);
+        let admission = ToolAdmission::new(Arc::clone(&executor), executor.describe());
+        let result = admission
+            .execute(ToolCall {
+                id: "call-1".into(),
+                name: "read".into(),
+                args: json!({}),
+            })
+            .expect("admission is local");
+        assert!(!result.is_error);
+        assert_eq!(result.output, "ran read");
     }
 }

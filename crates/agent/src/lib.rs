@@ -4,7 +4,7 @@
 //! truth: every turn re-projects it through `agent-evolution-session` (invariant I1), and
 //! this crate never keeps a second copy of conversation history. The tool hook
 //! is consumer-owned so no `agent-evolution-tool` dependency is needed; the W3 tool crate
-//! implements [`ToolRunner`] later.
+//! implements [`ToolExecutor`] later.
 
 #[path = "loop/agent.rs"]
 pub mod agent;
@@ -70,4 +70,4 @@ pub use summarizer::{
     clip_summary, strip_thinking, ProviderSummarizer, Summary, DEFAULT_SUMMARY_BYTES,
     ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL, ERR_SUMMARY_TRUNCATED,
 };
-pub use tool::{EventLog, ToolResult, ToolRunner};
+pub use tool::{EventLog, ToolAdmission, ToolCatalog, ToolExecutor, ToolResult, ToolRunner};
