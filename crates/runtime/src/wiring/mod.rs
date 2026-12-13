@@ -43,13 +43,9 @@ use agent_evolution_mcp::ToolDef;
 use agent_evolution_mcp::{CallResult, Content};
 use agent_evolution_mcp::{Client, Server as McpServer};
 #[cfg(test)]
-use agent_evolution_skill::Set as SkillSet;
-#[cfg(test)]
-use agent_evolution_skill::Skill;
-#[cfg(test)]
-use agent_evolution_tool::Tool;
+use agent_evolution_skill::{Set as SkillSet, Skill};
 use agent_evolution_tool::{
-    Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, ACTION_ASK,
+    Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, Tool, ACTION_ASK,
 };
 #[cfg(test)]
 use agent_evolution_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
@@ -553,6 +549,23 @@ fn platform_options(
     tool_options
 }
 
+/// Add one contribution under the name its spec declares. A name already
+/// owned by a builtin or an earlier surface is a configuration collision, not
+/// a programming error: keep the first owner, drop the loser, and say which
+/// tool disappeared. `Registry::register_arc` remains the panicking primitive
+/// for callers that construct a fixed list and should have caught it.
+fn register_tool(registry: &Arc<Registry>, tool: Arc<dyn Tool>, notes: &mut Notes) -> bool {
+    let name = tool.spec().name;
+    if registry.lookup(&name).is_some() {
+        notes.push(format!(
+            "tool {name:?} skipped; the registry already owns that name"
+        ));
+        return false;
+    }
+    registry.register_arc(tool);
+    true
+}
+
 /// Loads enabled plugins and registers their tools.
 fn register_plugins(
     options: &BuildOptions<'_>,
@@ -669,10 +682,11 @@ fn register_plugins(
                 spec,
                 options.limits,
             );
-            registry.register_arc(Arc::new(tool));
-            // Plugin tools ask every time, for the reason MCP tools do: the call
-            // leaves this process and the operator should see it first.
-            bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+            if register_tool(registry, Arc::new(tool), notes) {
+                // Plugin tools ask every time, for the reason MCP tools do: the
+                // call leaves this process and the operator should see it first.
+                bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+            }
         }
         plugin_host = Some(host);
     }
@@ -863,11 +877,12 @@ fn register_remote_tools(
             name: name.clone(),
             limits: options.limits,
         };
-        registry.register_arc(Arc::new(tool));
-        // Every remote tool asks, whatever the sandbox mode says: the call
-        // leaves this process and the operator should see it first. The
-        // rule is prepended by `merge`, so it beats the mode defaults.
-        bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+        if register_tool(registry, Arc::new(tool), notes) {
+            // Every remote tool asks, whatever the sandbox mode says: the call
+            // leaves this process and the operator should see it first. The
+            // rule is prepended by `merge`, so it beats the mode defaults.
+            bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+        }
     }
     server_tools
 }

@@ -2074,3 +2074,40 @@ fn a_lost_mcp_bridge_name_is_reported_not_silently_dropped() {
         "the loser must be named: {notes:?}"
     );
 }
+
+struct NamedTool(&'static str);
+
+impl Tool for NamedTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: self.0.into(),
+            description: "test tool".into(),
+            schema: json!({"type": "object"}),
+        }
+    }
+
+    fn call(&self, _call: Call) -> agent_evolution_tool::Result {
+        agent_evolution_tool::Result::ok("")
+    }
+}
+
+#[test]
+fn a_contributed_tool_name_collision_is_reported_and_the_first_owner_stays() {
+    let registry = Arc::new(Registry::new(vec![
+        Arc::new(NamedTool("same")) as Arc<dyn Tool>
+    ]));
+    let mut notes = Vec::new();
+
+    assert!(!register_tool(
+        &registry,
+        Arc::new(NamedTool("same")),
+        &mut notes
+    ));
+    assert_eq!(registry.names(), ["same".to_string()]);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("already owns that name")),
+        "the collision must be named: {notes:?}"
+    );
+}

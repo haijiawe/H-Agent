@@ -39,6 +39,35 @@ fn prompt(bytes: usize) -> String {
     text
 }
 
+fn marker_prompt(turn: usize) -> String {
+    let mut text = String::new();
+    while text.len() < 4_000 {
+        text.push_str(&format!("OLD-MARKER-{turn} "));
+    }
+    text
+}
+
+/// Seeds closed turns with the same shape the auto-compaction tests use, so the
+/// overflow retry has something the planner is allowed to fold.
+fn seed_turns(path: &PathBuf, turns: usize) {
+    for turn in 1..=turns {
+        let store = open_store(path);
+        let provider = Arc::new(ScriptedProvider::new(vec![final_text("seed")]));
+        let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+        opt.system = SYSTEM.into();
+        opt.compact_after_bytes = 0;
+        opt.context = ContextBudget {
+            window_tokens: 100_000,
+            compact_at_tokens: 0,
+            reserve_output_tokens: 0,
+            image_tokens: 2_048,
+        };
+        let agent = Agent::new(opt).expect("new agent");
+        let (_result, error) = agent.run(&marker_prompt(turn));
+        assert!(error.is_none(), "seed turn {turn} failed: {error:?}");
+    }
+}
+
 fn run(
     path: &PathBuf,
     window: usize,
@@ -132,4 +161,68 @@ fn a_fitting_request_records_its_budget() {
         context["estimatedTokens"].as_u64().unwrap_or(0) > 0,
         "estimate missing: {context}"
     );
+}
+
+/// An overflow after the turn started gets one compaction retry, not a hard
+/// failure. The seeded turns leave exactly one old turn the planner may fold;
+/// the retried request must lose that marker and gain the summary, while the
+/// step remains one step in the log.
+#[test]
+fn an_overflow_is_retried_after_one_compaction() {
+    let path = temp_log("context-overflow-retry");
+    seed_turns(&path, 3);
+
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        final_text("SUMMARY-OVERFLOW"),
+        final_text("done"),
+    ]));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = SYSTEM.into();
+    opt.compact_after_bytes = 0;
+    opt.context = ContextBudget {
+        window_tokens: 3_500,
+        compact_at_tokens: 0,
+        reserve_output_tokens: 0,
+        image_tokens: 2_048,
+    };
+    let agent = Agent::new(opt).expect("new agent");
+    let (result, error) = agent.run("go");
+    assert!(error.is_none(), "overflow retry failed: {error:?}");
+    assert_eq!(result.last_text, "done");
+
+    let events = read_all(&open_store(&path));
+    let starts = events
+        .iter()
+        .filter(|event| event.typ == "step/start" && event.turn == 4)
+        .count();
+    assert_eq!(starts, 1, "the retry must not open a second step");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.typ.starts_with("compaction/"))
+            .map(|event| event.typ.as_str())
+            .collect::<Vec<_>>(),
+        vec!["compaction/start", "compaction/summary", "compaction/end"],
+        "one successful compaction transaction was expected"
+    );
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2, "summary then retried step");
+    let step = requests
+        .iter()
+        .find(|request| {
+            request
+                .messages
+                .iter()
+                .any(|message| message.content == "go")
+        })
+        .expect("the retried step request");
+    let all: String = step
+        .messages
+        .iter()
+        .map(|message| message.content.clone())
+        .collect();
+    assert!(!all.contains("OLD-MARKER-1"), "{all}");
+    assert!(all.contains("SUMMARY-OVERFLOW"), "{all}");
 }

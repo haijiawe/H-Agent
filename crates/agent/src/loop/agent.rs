@@ -893,13 +893,12 @@ impl Agent {
             history.push(Message::user(text));
         }
 
-        // Auto-compaction happens at a turn boundary and never mid-step: the
-        // summary clears the projection's message list, so it is safe only while
-        // the history in hand is about to be rebuilt anyway. A turn that grows
-        // past the window through its own tool results is compacted at the start
-        // of the next turn; doing it inside the step loop would need a second
-        // history builder and could drop a tool call whose result is still in
-        // flight.
+        // Auto-compaction normally happens at a turn boundary: the summary
+        // clears the projection's message list, so it is safe only while the
+        // history in hand is about to be rebuilt anyway. A request that overflows
+        // after the turn started gets one retry inside `step`, after the previous
+        // tool round has closed and before any request is sent; no call is in
+        // flight there. The step loop never compacts while a tool call is running.
         if let Err(e) = self.compact_if_needed(&mut history, &mut pruned, system) {
             return (RunResult::default(), Some(e));
         }
@@ -917,21 +916,14 @@ impl Agent {
             plan: self.plan_mode(),
             context_warned: false,
         };
-        let first_new_message = history.len();
-        let steps = self.steps(turn, &mut history, &mut flags, pruned);
+        let steps = self.steps(turn, &mut history, &mut flags, &mut pruned, system);
         let final_answer = steps.final_answer.clone();
         // `steps.text` is the accumulated transcript of every assistant message,
         // which is the right shape for a partial reply but the wrong shape for a
-        // final answer. The evaluator needs only the last assistant text this turn.
-        let last_text = history[first_new_message..]
-            .iter()
-            .rev()
-            .find(|message| {
-                message.role == agent_evolution_llm::Role::Assistant
-                    && !message.content.trim().is_empty()
-            })
-            .map(|message| message.content.clone())
-            .unwrap_or_default();
+        // final answer. The evaluator needs only the last assistant text this turn;
+        // compaction can shorten the history below the turn's original start,
+        // so `StepsOut` tracks that text as the steps run instead of slicing here.
+        let last_text = steps.last_text.clone();
         let reason = turn_reason(steps.stop);
         // Serial listeners run at the boundary between the last step and the
         // turn's own close: this is the one place a listener may need to finish
@@ -1013,6 +1005,19 @@ impl Agent {
         if !self.compact_now()? {
             return Ok(());
         }
+        self.rebuild_history_after_compaction(history, pruned, system)
+    }
+
+    /// Rebuild the in-memory request history after `compact_now` wrote a
+    /// summary. The log is the source: the projection now starts at the
+    /// summary, so the next builder and every hook see the same shortened
+    /// history a restart would.
+    fn rebuild_history_after_compaction(
+        &self,
+        history: &mut Vec<Message>,
+        pruned: &mut Pruned,
+        system: &str,
+    ) -> Result<()> {
         let mut fresh = self.snapshot()?;
         // A summary replaces the older half, so the prune pass runs again on
         // what is left: the counts reported from here on describe the history
@@ -1445,15 +1450,18 @@ impl Agent {
         turn: u32,
         history: &mut Vec<Message>,
         flags: &mut TurnFlags,
-        pruned: Pruned,
+        pruned: &mut Pruned,
+        system: &str,
     ) -> StepsOut {
         let mut text = String::new();
+        let mut last_text = String::new();
         for index in 0..self.opt.max_steps {
             if self.opt.cancel.is_cancelled() {
                 return StepsOut {
                     count: index,
                     stop: STOP_CANCELLED,
                     text,
+                    last_text,
                     final_answer: None,
                     error: Some(cancelled_error()),
                 };
@@ -1485,6 +1493,7 @@ impl Agent {
                                     count: index,
                                     stop: STOP_ERROR,
                                     text,
+                                    last_text,
                                     final_answer: None,
                                     error: Some(e),
                                 };
@@ -1498,6 +1507,7 @@ impl Agent {
                                 count: index,
                                 stop: STOP_ERROR,
                                 text,
+                                last_text,
                                 final_answer: None,
                                 error: Some(e),
                             }
@@ -1517,7 +1527,10 @@ impl Agent {
             }
 
             let step_no = index as u32; // 0-based payload index, same as step()
-            let out = self.step(turn, step_no, history, flags, pruned);
+            let out = self.step(turn, step_no, history, flags, pruned, system);
+            if !out.text.trim().is_empty() {
+                last_text = out.text.clone();
+            }
             text.push_str(&out.text);
             if !out.text.is_empty() || !out.calls.is_empty() {
                 let mut m = Message::assistant(&out.text);
@@ -1531,6 +1544,7 @@ impl Agent {
                     count,
                     stop: STOP_CANCELLED,
                     text,
+                    last_text,
                     final_answer: None,
                     error: Some(cancelled_error()),
                 };
@@ -1540,6 +1554,7 @@ impl Agent {
                     count,
                     stop: STOP_ERROR,
                     text,
+                    last_text,
                     final_answer: None,
                     error: Some(e),
                 };
@@ -1552,6 +1567,7 @@ impl Agent {
                         count,
                         stop: STOP_ERROR,
                         text,
+                        last_text,
                         final_answer: None,
                         error: Some(refusal_error(MSG, "no_tool_calls")),
                     };
@@ -1565,6 +1581,7 @@ impl Agent {
                             count,
                             stop: STOP_ERROR,
                             text,
+                            last_text,
                             final_answer: None,
                             error: Some(refusal_error(MSG, "tool_unavailable")),
                         };
@@ -1583,6 +1600,7 @@ impl Agent {
                                 count,
                                 stop,
                                 text,
+                                last_text,
                                 final_answer: None,
                                 error: Some(e),
                             };
@@ -1597,6 +1615,7 @@ impl Agent {
                         count,
                         stop: STOP_END_TURN,
                         text,
+                        last_text,
                         final_answer: stop.final_answer,
                         error: None,
                     };
@@ -1608,6 +1627,7 @@ impl Agent {
                     count,
                     stop: STOP_MAX_TOKENS,
                     text,
+                    last_text,
                     final_answer: None,
                     error: None,
                 };
@@ -1616,6 +1636,7 @@ impl Agent {
                 count,
                 stop: STOP_END_TURN,
                 text,
+                last_text,
                 final_answer: None,
                 error: None,
             };
@@ -1626,6 +1647,7 @@ impl Agent {
             count: self.opt.max_steps,
             stop: STOP_ERROR,
             text,
+            last_text,
             final_answer: None,
             error: Some(refusal_error(msg, "max_steps")),
         }
@@ -1691,284 +1713,335 @@ impl Agent {
         &self,
         turn: u32,
         index: u32,
-        history: &[Message],
+        history: &mut Vec<Message>,
         flags: &mut TurnFlags,
-        pruned: Pruned,
+        pruned: &mut Pruned,
+        system: &str,
     ) -> StepOut {
         let step_no = index + 1; // envelope step is 1-based; payload index stays 0-based
         self.cur_turn.store(turn, Ordering::SeqCst);
         self.cur_step.store(step_no, Ordering::SeqCst);
         let _ = self.emit(turn, step_no, step_start(index, &self.opt.model));
 
-        let mut catalog = self
-            .opt
-            .tools
-            .as_ref()
-            .map(|t| t.describe())
-            .unwrap_or_default();
-        // Plan mode narrows the offer as well as guarding the call: a tool the
-        // model cannot call should not be advertised, or every step becomes a
-        // refusal the model has to learn from instead of a plan.
-        if flags.plan {
-            catalog.retain(|spec| crate::plan_allows(&spec.name));
-        }
-        // `batch` is an executor-level wrapper: its nested calls do not cross the
-        // agent's tool hooks. With hooks installed it must not be advertised, and
-        // `run_tools` refuses a stale call as a second gate.
-        if !self.opt.hooks.is_empty() {
-            catalog.retain(|spec| spec.name != BATCH_TOOL);
-        }
+        // One overflow retry per step. Compaction is done here, not before the
+        // step, because only the built request (after hooks) knows the real
+        // estimate; it is safe here because the previous tool round has closed
+        // and no call is in flight. A second overflow after compaction fails.
+        let mut overflow_compacted = false;
+        'attempt: loop {
+            let mut catalog = self
+                .opt
+                .tools
+                .as_ref()
+                .map(|t| t.describe())
+                .unwrap_or_default();
+            // Plan mode narrows the offer as well as guarding the call: a tool the
+            // model cannot call should not be advertised, or every step becomes a
+            // refusal the model has to learn from instead of a plan.
+            if flags.plan {
+                catalog.retain(|spec| crate::plan_allows(&spec.name));
+            }
+            // `batch` is an executor-level wrapper: its nested calls do not cross the
+            // agent's tool hooks. With hooks installed it must not be advertised, and
+            // `run_tools` refuses a stale call as a second gate.
+            if !self.opt.hooks.is_empty() {
+                catalog.retain(|spec| spec.name != BATCH_TOOL);
+            }
 
-        // Seam 1 (`pre-step`): the message list the provider is about to receive.
-        // The rewrite is transient — it shapes this request, it does not edit the
-        // durable history, or a redaction would compound on every later step. No
-        // hook installed => `history.to_vec()` unchanged, byte-for-byte the loop
-        // this crate shipped before.
-        let mut messages = history.to_vec();
-        if flags.plan {
-            // Transient, like every other seam rewrite: this shapes the request,
-            // it does not become a record. Recorded policy in the log would have
-            // to be folded by every reader, and the mode is a property of how the
-            // turn runs, not of what the session is.
-            messages.push(Message::system(PLAN_BRIEF));
-        } else {
-            let remaining = self.opt.max_steps.saturating_sub(index as usize + 1);
-            // `== 5` never fires when the turn's whole budget is five steps.
-            // Pick the one step that is five-from-the-end, capped to the first
-            // step for smaller budgets, so every turn gets exactly one notice.
-            let brief_at = self.opt.max_steps.saturating_sub(1).min(5);
-            if remaining == brief_at {
+            // Seam 1 (`pre-step`): the message list the provider is about to receive.
+            // The rewrite is transient — it shapes this request, it does not edit the
+            // durable history, or a redaction would compound on every later step. No
+            // hook installed => `history.to_vec()` unchanged, byte-for-byte the loop
+            // this crate shipped before.
+            let mut messages = history.to_vec();
+            if flags.plan {
+                // Transient, like every other seam rewrite: this shapes the request,
+                // it does not become a record. Recorded policy in the log would have
+                // to be folded by every reader, and the mode is a property of how the
+                // turn runs, not of what the session is.
+                messages.push(Message::system(PLAN_BRIEF));
+            } else {
+                let remaining = self.opt.max_steps.saturating_sub(index as usize + 1);
+                // `== 5` never fires when the turn's whole budget is five steps.
+                // Pick the one step that is five-from-the-end, capped to the first
+                // step for smaller budgets, so every turn gets exactly one notice.
+                let brief_at = self.opt.max_steps.saturating_sub(1).min(5);
+                if remaining == brief_at {
+                    messages.push(Message::system(format!(
+                        "{BUDGET_BRIEF} You have {remaining} steps left."
+                    )));
+                }
+            }
+            // The context notice fires once per turn, on the first request that
+            // reaches the warning line. Checking every step matters because a turn
+            // grows through its own tool results: a notice that waited for the next
+            // turn would arrive only after the summary had already taken the records
+            // away. Firing only once keeps it from spending the budget it warns about.
+            let fill = if flags.context_warned {
+                None
+            } else {
+                self.context_fill(&messages, catalog.specs())
+            };
+            if let Some(fill) = fill {
+                flags.context_warned = true;
                 messages.push(Message::system(format!(
-                    "{BUDGET_BRIEF} You have {remaining} steps left."
+                    "{CONTEXT_BRIEF} This request is at about {fill}% of that size."
                 )));
             }
-        }
-        // The context notice fires once per turn, on the first request that
-        // reaches the warning line. Checking every step matters because a turn
-        // grows through its own tool results: a notice that waited for the next
-        // turn would arrive only after the summary had already taken the records
-        // away. Firing only once keeps it from spending the budget it warns about.
-        let fill = if flags.context_warned {
-            None
-        } else {
-            self.context_fill(&messages, catalog.specs())
-        };
-        if let Some(fill) = fill {
-            flags.context_warned = true;
-            messages.push(Message::system(format!(
-                "{CONTEXT_BRIEF} This request is at about {fill}% of that size."
-            )));
-        }
-        if !self.opt.hooks.is_empty() {
-            match self.opt.hooks.run_pre_step(turn, index, messages) {
-                Ok((next, changed)) => {
-                    self.record_hook_rewrite(turn, step_no, "pre-step", &changed);
-                    messages = next;
-                }
-                Err(e) => {
-                    self.record_error(e.message(), "hook_failed", false);
-                    let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
-                    return StepOut {
-                        text: String::new(),
-                        stop: STOP_ERROR,
-                        calls: Vec::new(),
-                        error: Some(e),
-                        admission: None,
-                    };
+            if !self.opt.hooks.is_empty() {
+                match self.opt.hooks.run_pre_step(turn, index, messages) {
+                    Ok((next, changed)) => {
+                        self.record_hook_rewrite(turn, step_no, "pre-step", &changed);
+                        messages = next;
+                    }
+                    Err(e) => {
+                        self.record_error(e.message(), "hook_failed", false);
+                        let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                        return StepOut {
+                            text: String::new(),
+                            stop: STOP_ERROR,
+                            calls: Vec::new(),
+                            error: Some(e),
+                            admission: None,
+                        };
+                    }
                 }
             }
-        }
 
-        let mut req = Request {
-            model: self.opt.model.clone(),
-            messages,
-            tools: catalog.specs().to_vec(),
-            max_tokens: self.opt.max_tokens,
-            temperature: self.opt.temperature,
-            top_p: self.opt.top_p,
-            reasoning_effort: self.opt.reasoning_effort.clone(),
-            ..Request::default()
-        };
-
-        // Seam 2 (`request`): the fully built request, before it is sent. Only
-        // messages and tool descriptions may change; the model id is restored
-        // inside `run_request`, so a hook cannot pick a model.
-        if !self.opt.hooks.is_empty() {
-            match self.opt.hooks.run_request(turn, index, req) {
-                Ok((next, changed)) => {
-                    self.record_hook_rewrite(turn, step_no, "request", &changed);
-                    req = next;
-                }
-                Err(e) => {
-                    self.record_error(e.message(), "hook_failed", false);
-                    let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
-                    return StepOut {
-                        text: String::new(),
-                        stop: STOP_ERROR,
-                        calls: Vec::new(),
-                        error: Some(e),
-                        admission: None,
-                    };
-                }
-            }
-        }
-
-        // The hook may have added or removed schemas. Rebuild the catalog from
-        // the request that is actually sent; this is the one admission the
-        // tool calls of this step will be checked against.
-        catalog = ToolCatalog::new(req.tools.clone());
-
-        if let Err(e) = req.validate() {
-            self.record_error(e.message(), "invalid_request", false);
-            let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
-            return StepOut {
-                text: String::new(),
-                stop: STOP_ERROR,
-                calls: Vec::new(),
-                error: Some(e),
-                admission: None,
+            let mut req = Request {
+                model: self.opt.model.clone(),
+                messages,
+                tools: catalog.specs().to_vec(),
+                max_tokens: self.opt.max_tokens,
+                temperature: self.opt.temperature,
+                top_p: self.opt.top_p,
+                reasoning_effort: self.opt.reasoning_effort.clone(),
+                ..Request::default()
             };
-        }
 
-        // A stated window is a hard ceiling, not a suggestion. Check the built
-        // request after both hooks have had their say, because that is the only
-        // byte sequence the provider will see. The estimator is deliberately an
-        // upper bound (three ASCII bytes per token, one token per non-ASCII
-        // character), so a request it rejects may still fit a dense-English tokenizer; this is
-        // the safe side of that uncertainty, because sending a request the loop
-        // cannot bound under the window spends a round trip on a provider 400.
-        let estimated_tokens =
-            crate::budget::request_tokens(&req.messages, &req.tools, self.opt.context.image_tokens);
-        if let Some(e) = self.context_window_error(&req, estimated_tokens) {
-            self.record_error(e.message(), CODE_CONTEXT_OVERFLOW, false);
-            let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
-            return StepOut {
-                text: String::new(),
-                stop: STOP_ERROR,
-                calls: Vec::new(),
-                error: Some(e),
-                admission: None,
-            };
-        }
-        let names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
-        // One row per request built, before it goes out. The reason names why a
-        // fresh request exists at all: adopting an HTTP-recorded turn, the tool
-        // set moving, the first step, or just the next step of the same series.
-        let reason = self.request_reason(step_no, &names);
-        let _ = self.emit(
-            turn,
-            step_no,
-            request_header(&reason, &self.opt.model, req.messages.len(), &names),
-        );
-        // What the request carries, as opposed to why it exists. The system
-        // prompt is fingerprinted rather than repeated: it is already on
-        // `session/start`, and a per-step copy would be the largest row in the
-        // log for the smallest amount of new information.
-        //
-        // The digest is taken from the block the request actually leads with,
-        // not from `opt.system`: both hook seams rewrite `messages` after the
-        // history is built, so the configured prompt's digest would describe an
-        // intent. A rewrite of the system block rewrites the cached prefix, and
-        // that must be visible. `session/system` keeps reporting the configured
-        // prompt, which is the other fact.
-        let (system_bytes, system_fingerprint) = match req.messages.first() {
-            Some(message) if message.role == agent_evolution_llm::Role::System => (
-                message.content.len(),
-                agent_evolution_core::fingerprint(message.content.as_bytes()),
-            ),
-            // No system block above the prefix. Absence is one fact with one
-            // digest, not a missing measurement.
-            _ => (0, agent_evolution_core::fingerprint(b"")),
-        };
-        //
-        // The tool table gets its own digest because a name list cannot see an
-        // edited description, and that edit rewrites the cached prefix just as
-        // surely as adding a tool.
-        let tools_fingerprint = if req.tools.is_empty() {
-            String::new()
-        } else {
-            agent_evolution_llm::tools_fingerprint(&req.tools)
-        };
-        let _ = self.emit(
-            turn,
-            step_no,
-            request_context(RequestFacts {
-                request: &req,
-                provider: &self.opt.provider_name,
-                context_window: self.opt.context.window_tokens,
-                estimated_tokens,
-                compact_at_tokens: self.opt.context.compact_at_tokens,
-                system_bytes,
-                system_fingerprint: &system_fingerprint,
-                tools_fingerprint: &tools_fingerprint,
-                pruned,
-                policy: &self.opt.cache,
-            }),
-        );
-        let _ = self.emit(
-            turn,
-            step_no,
-            llm_call(&self.opt.model, req.messages.len(), &names),
-        );
-
-        let started = (self.opt.clock)();
-        // The first visible output delta is what makes a decode speed
-        // measurable. It is passed back separately instead of living on
-        // `StreamOut`, so the error paths keep returning one shape.
-        let mut first_token_ms = None;
-        let mut streamed_stream = Vec::new();
-        let streamed = self.stream(&req, &mut first_token_ms, &mut streamed_stream);
-        let duration_ms = (self.opt.clock)() - started;
-
-        let mut payload = Map::new();
-        payload.insert("text".into(), json!(streamed.text));
-        payload.insert("stopReason".into(), json!(streamed.stop));
-        payload.insert("durationMs".into(), json!(duration_ms));
-        // Zero is not a measurement here: the clock's resolution is one
-        // millisecond, so an unmeasurable first token leaves the member out.
-        if let Some(first) = first_token_ms {
-            if first > 0 && first <= duration_ms {
-                payload.insert("firstTokenMs".into(), json!(first));
+            // Seam 2 (`request`): the fully built request, before it is sent. Only
+            // messages and tool descriptions may change; the model id is restored
+            // inside `run_request`, so a hook cannot pick a model.
+            if !self.opt.hooks.is_empty() {
+                match self.opt.hooks.run_request(turn, index, req) {
+                    Ok((next, changed)) => {
+                        self.record_hook_rewrite(turn, step_no, "request", &changed);
+                        req = next;
+                    }
+                    Err(e) => {
+                        self.record_error(e.message(), "hook_failed", false);
+                        let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                        return StepOut {
+                            text: String::new(),
+                            stop: STOP_ERROR,
+                            calls: Vec::new(),
+                            error: Some(e),
+                            admission: None,
+                        };
+                    }
+                }
             }
-        }
-        if streamed.usage.total() > 0 {
-            payload.insert("usage".into(), usage_payload(&streamed.usage));
-        }
-        // Only when there was any: an absent member means the provider did
-        // not think out loud, which is the common case and needs no row weight.
-        if !streamed.reasoning.is_empty() {
-            payload.insert("reasoning".into(), json!(streamed.reasoning));
-        }
-        if streamed.stop == STOP_CANCELLED {
-            payload.insert("partial".into(), json!(true));
-        }
-        // Absent means the provider sent no timed fragment (non-streaming
-        // replay or an empty response); an empty array would be a second way
-        // to say the same thing.
-        if !streamed_stream.is_empty() {
-            payload.insert("stream".into(), json!(&streamed_stream));
-        }
-        let _ = self.emit(
-            turn,
-            step_no,
-            (EventType::ASSISTANT_MESSAGE, Value::Object(payload)),
-        );
-        if streamed.stop == STOP_TOOL_USE {
-            self.record_tool_calls(turn, step_no, &streamed.calls);
-        }
-        let _ = self.emit(turn, step_no, step_end(index, streamed.stop));
 
-        let admission = self
-            .opt
-            .tools
-            .as_ref()
-            .map(|executor| ToolAdmission::new(Arc::clone(executor), catalog));
-        StepOut {
-            text: streamed.text,
-            stop: streamed.stop,
-            calls: streamed.calls,
-            error: streamed.error,
-            admission,
+            // The hook may have added or removed schemas. Rebuild the catalog from
+            // the request that is actually sent; this is the one admission the
+            // tool calls of this step will be checked against.
+            catalog = ToolCatalog::new(req.tools.clone());
+
+            if let Err(e) = req.validate() {
+                self.record_error(e.message(), "invalid_request", false);
+                let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                return StepOut {
+                    text: String::new(),
+                    stop: STOP_ERROR,
+                    calls: Vec::new(),
+                    error: Some(e),
+                    admission: None,
+                };
+            }
+
+            // A stated window is a hard ceiling, not a suggestion. Check the built
+            // request after both hooks have had their say, because that is the only
+            // byte sequence the provider will see. The estimator is deliberately an
+            // upper bound (three ASCII bytes per token, one token per non-ASCII
+            // character), so a request it rejects may still fit a dense-English tokenizer; this is
+            // the safe side of that uncertainty, because sending a request the loop
+            // cannot bound under the window spends a round trip on a provider 400.
+            let estimated_tokens = crate::budget::request_tokens(
+                &req.messages,
+                &req.tools,
+                self.opt.context.image_tokens,
+            );
+            if let Some(e) = self.context_window_error(&req, estimated_tokens) {
+                if !overflow_compacted {
+                    overflow_compacted = true;
+                    match self.compact_now() {
+                        Ok(true) => {
+                            if let Err(rebuild) =
+                                self.rebuild_history_after_compaction(history, pruned, system)
+                            {
+                                self.record_error(rebuild.message(), "compaction_failed", false);
+                                let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                                return StepOut {
+                                    text: String::new(),
+                                    stop: STOP_ERROR,
+                                    calls: Vec::new(),
+                                    error: Some(rebuild),
+                                    admission: None,
+                                };
+                            }
+                            // The rebuilt history is shorter and may sit below the
+                            // warning line again; a later growth deserves its own
+                            // notice. Repeat annotations describe the old list.
+                            flags.repeats = crate::repeat::annotate(history);
+                            flags.context_warned = false;
+                            continue 'attempt;
+                        }
+                        // Nothing replaceable, or the summarizer failed and wrote
+                        // that to the log. Fall through to the overflow refusal.
+                        Ok(false) => {}
+                        Err(compact) => {
+                            self.record_error(compact.message(), "compaction_failed", false);
+                            let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                            return StepOut {
+                                text: String::new(),
+                                stop: STOP_ERROR,
+                                calls: Vec::new(),
+                                error: Some(compact),
+                                admission: None,
+                            };
+                        }
+                    }
+                }
+                self.record_error(e.message(), CODE_CONTEXT_OVERFLOW, false);
+                let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                return StepOut {
+                    text: String::new(),
+                    stop: STOP_ERROR,
+                    calls: Vec::new(),
+                    error: Some(e),
+                    admission: None,
+                };
+            }
+            let names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
+            // One row per request built, before it goes out. The reason names why a
+            // fresh request exists at all: adopting an HTTP-recorded turn, the tool
+            // set moving, the first step, or just the next step of the same series.
+            let reason = self.request_reason(step_no, &names);
+            let _ = self.emit(
+                turn,
+                step_no,
+                request_header(&reason, &self.opt.model, req.messages.len(), &names),
+            );
+            // What the request carries, as opposed to why it exists. The system
+            // prompt is fingerprinted rather than repeated: it is already on
+            // `session/start`, and a per-step copy would be the largest row in the
+            // log for the smallest amount of new information.
+            //
+            // The digest is taken from the block the request actually leads with,
+            // not from `opt.system`: both hook seams rewrite `messages` after the
+            // history is built, so the configured prompt's digest would describe an
+            // intent. A rewrite of the system block rewrites the cached prefix, and
+            // that must be visible. `session/system` keeps reporting the configured
+            // prompt, which is the other fact.
+            let (system_bytes, system_fingerprint) = match req.messages.first() {
+                Some(message) if message.role == agent_evolution_llm::Role::System => (
+                    message.content.len(),
+                    agent_evolution_core::fingerprint(message.content.as_bytes()),
+                ),
+                // No system block above the prefix. Absence is one fact with one
+                // digest, not a missing measurement.
+                _ => (0, agent_evolution_core::fingerprint(b"")),
+            };
+            //
+            // The tool table gets its own digest because a name list cannot see an
+            // edited description, and that edit rewrites the cached prefix just as
+            // surely as adding a tool.
+            let tools_fingerprint = if req.tools.is_empty() {
+                String::new()
+            } else {
+                agent_evolution_llm::tools_fingerprint(&req.tools)
+            };
+            let _ = self.emit(
+                turn,
+                step_no,
+                request_context(RequestFacts {
+                    request: &req,
+                    provider: &self.opt.provider_name,
+                    context_window: self.opt.context.window_tokens,
+                    estimated_tokens,
+                    compact_at_tokens: self.opt.context.compact_at_tokens,
+                    system_bytes,
+                    system_fingerprint: &system_fingerprint,
+                    tools_fingerprint: &tools_fingerprint,
+                    pruned: *pruned,
+                    policy: &self.opt.cache,
+                }),
+            );
+            let _ = self.emit(
+                turn,
+                step_no,
+                llm_call(&self.opt.model, req.messages.len(), &names),
+            );
+
+            let started = (self.opt.clock)();
+            // The first visible output delta is what makes a decode speed
+            // measurable. It is passed back separately instead of living on
+            // `StreamOut`, so the error paths keep returning one shape.
+            let mut first_token_ms = None;
+            let mut streamed_stream = Vec::new();
+            let streamed = self.stream(&req, &mut first_token_ms, &mut streamed_stream);
+            let duration_ms = (self.opt.clock)() - started;
+
+            let mut payload = Map::new();
+            payload.insert("text".into(), json!(streamed.text));
+            payload.insert("stopReason".into(), json!(streamed.stop));
+            payload.insert("durationMs".into(), json!(duration_ms));
+            // Zero is not a measurement here: the clock's resolution is one
+            // millisecond, so an unmeasurable first token leaves the member out.
+            if let Some(first) = first_token_ms {
+                if first > 0 && first <= duration_ms {
+                    payload.insert("firstTokenMs".into(), json!(first));
+                }
+            }
+            if streamed.usage.total() > 0 {
+                payload.insert("usage".into(), usage_payload(&streamed.usage));
+            }
+            // Only when there was any: an absent member means the provider did
+            // not think out loud, which is the common case and needs no row weight.
+            if !streamed.reasoning.is_empty() {
+                payload.insert("reasoning".into(), json!(streamed.reasoning));
+            }
+            if streamed.stop == STOP_CANCELLED {
+                payload.insert("partial".into(), json!(true));
+            }
+            // Absent means the provider sent no timed fragment (non-streaming
+            // replay or an empty response); an empty array would be a second way
+            // to say the same thing.
+            if !streamed_stream.is_empty() {
+                payload.insert("stream".into(), json!(&streamed_stream));
+            }
+            let _ = self.emit(
+                turn,
+                step_no,
+                (EventType::ASSISTANT_MESSAGE, Value::Object(payload)),
+            );
+            if streamed.stop == STOP_TOOL_USE {
+                self.record_tool_calls(turn, step_no, &streamed.calls);
+            }
+            let _ = self.emit(turn, step_no, step_end(index, streamed.stop));
+
+            let admission = self
+                .opt
+                .tools
+                .as_ref()
+                .map(|executor| ToolAdmission::new(Arc::clone(executor), catalog));
+            return StepOut {
+                text: streamed.text,
+                stop: streamed.stop,
+                calls: streamed.calls,
+                error: streamed.error,
+                admission,
+            };
         }
     }
 
@@ -3007,6 +3080,10 @@ struct StepsOut {
     count: usize,
     stop: &'static str,
     text: String,
+    /// The last non-empty assistant text produced by this turn, not by an
+    /// earlier one. Tracked as steps run because compaction can shorten the
+    /// history below the turn's original start index.
+    last_text: String,
     final_answer: Option<String>,
     error: Option<Error>,
 }
