@@ -177,20 +177,23 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 制造的缺失文件错误，不是回归；它证明模型看到错误后继续写入并读回。
 
 这三条现在也是 `eval --live --live-task <name>` 的一部分；任务还会把实际工具名写进
-`toolNames`，所以“通过但选错工具”可以在基线里看见，而不是只看最终文本。
+`toolNames`，所以“通过但选错工具”可以在基线里看见，而不是只看最终文本。默认 live 任务集
+是 7 条 correctness；`latency_probe` 需要显式 `--live-task latency_probe` 才运行，只作延迟
+样本，不进入 correctness 通过率，也不会因为一次慢样本把正确性回归判红。
 
 ## 下一步
 
 1. **工具轮前缀已经降到 13 个 schema / 8,058 字节系统提示（干净区）。** 仓库工作区
    约 10,871 token，多出的约 4.4k 来自 `AGENTS.md` 注入，不是工具 schema 暴涨；
    下一步按工作台测“核心工具 + `tool_search` 长尾”的预算，而不是一次性删 schema。
-2. **把 TTFT 纳入内核卡报告。** 独立 live 任务已经报 `firstTokenMs`、累计首 token、
-   未缓存 token 和 `toolNames`；`eval --kernel --live` 的 `KernelMetrics` 仍只有 `modelMs`，
-   下一步要把同一组字段接到卡片报告，否则“模型慢”在卡片里仍是混合值。
+2. **TTFT 已进入内核卡报告。** `LiveTaskReport` 与 `KernelMetrics` 现在都带
+   `cacheReadCalls`、`uncachedInputTokens`、`firstTokenMs`、`totalFirstTokenMs`、
+   `firstTokenCalls`；`--kernel --live` 的人读行与 JSON 都会给出这些值。下一步是用一次
+   真实 kernel live 运行确认卡片数据，而不是只看单测。
 3. **DSH 对照扩到多轮带工具。** 当前只有同模型单轮；多轮才能看出工具结果裁剪、压缩和
    第二轮前缀缓存是否真的对齐。
 4. **延迟结论要等网关空闲。** 这次同一提示词的 TTFT 从 2.1 s 抖到 39 s；至少 5 轮、
-   跨分钟取中位数，才配写成“变快了多少”。
+   跨分钟取中位数，才配写成“变快了多少”。`latency_probe` 是采集器，不是延迟结论。
 
 ## 复现
 

@@ -1308,9 +1308,14 @@ as `--general`, the same `--task`, `--repeat`, `--baseline`, `--history`,
 tool-call budget. A live kernel report has `mode` `kernel-live` and carries an
 optional `metrics` object with `passed`, `total`, `successRate`, `steps`,
 `modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`, `outputTokens`,
-`cacheReadTokens`, `cacheWriteTokens`, `humanInterventions`, `modelMs`,
-`toolMs`, `otherMs`, `latencyP50Ms` and `latencyP95Ms`. `humanInterventions`
-counts `approval/request` rows. `modelMs` is the sum of logged model-call
+`cacheReadTokens`, `cacheWriteTokens`, `cacheReadCalls`, `uncachedInputTokens`,
+`firstTokenMs`, `totalFirstTokenMs`, `firstTokenCalls`, `humanInterventions`,
+`modelMs`, `toolMs`, `otherMs`, `latencyP50Ms` and `latencyP95Ms`.
+`humanInterventions` counts `approval/request` rows. `cacheReadCalls` counts model
+calls whose reported prompt had a non-zero cache read; `uncachedInputTokens` is
+the prompt-side share that missed cache. `firstTokenMs` is the first model call's
+TTFT, `totalFirstTokenMs` sums TTFT over model calls, and `firstTokenCalls`
+counts calls that reported it. `modelMs` is the sum of logged model-call
 durations, `toolMs` is the sum of tool-result `meta.durationMs`, and `otherMs`
 is wall time minus both. The counts are per attempt, so `passed`/`total` in
 `metrics` count attempts, not unique cards. `--kernel` and `--general` cannot
@@ -1395,7 +1400,7 @@ agent-evolution eval [flags]
 | `--kernel` | bool | `false` | Run the loaded kernel cards (embedded K1–K8 plus extras). Same offline and live rules as `--general`; a live run also reports the kernel metrics object. Cannot be combined with `--gaia`, `--live-task` or `--general`. |
 | `--live` | bool | `false` | Use the configured real provider instead of the scripted one. |
 | `--model <id>` | string | config `model` | Model override for `--live` or `--gaia`. Requires `--live` or `--gaia`. |
-| `--live-task <n>` | string | all live tasks | Run only this live task: `read_file`, `write_file`, `answer`, `tool_call`, `tool_select_grep`, `tool_error_recovery`, or `tool_search_discovery`. Requires `--live`. |
+| `--live-task <n>` | string | all live tasks | Run only this live task: `read_file`, `write_file`, `answer`, `tool_call`, `tool_select_grep`, `tool_error_recovery`, `tool_search_discovery`, or `latency_probe`. Requires `--live`. |
 | `--gaia <file>` | string | — | Run a local GAIA-style JSON/JSONL dataset against the configured provider. |
 | `--gaia-level <n>` | string | all levels | Keep only Level `1`, `2`, `3`, or `all`. Requires `--gaia`. |
 | `--gaia-limit <n>` | integer | no limit | Run at most this many selected GAIA rows. Requires `--gaia`. |
@@ -1414,8 +1419,16 @@ exists), `tool_error_is_visible` (a missing file is a visible tool error), and
 `answer_without_tool` (a plain final answer).
 
 The live tasks are `read_file` (read a fixture through a real tool and answer
-with its word), `write_file` (write `alpha.txt` through a real file tool), and
-`answer` (a plain answer, no tool required).
+with its word), `write_file` (write `alpha.txt` through a real file tool),
+`answer` (a plain answer, no tool required), `tool_call` (a greeting plus a
+request to call one tool), `tool_select_grep` (choose content search over
+guessing), `tool_error_recovery` (one visible missing-file error, then write and
+read it back), and `tool_search_discovery` (discover a long-tail glob tool
+through `tool_search`). `latency_probe` repeats the greeting/tool-call shape as
+a timing sample; it is not part of the default `--live` set, so a normal smoke
+run spends no extra model call. It is reported when selected with
+`--live-task latency_probe`, does not enter the correctness denominator, and
+gates the exit code only when it is the only selected task.
 
 A GAIA row needs `task_id`, `Question`, `Level`, and `Final answer`; `file_name`
 and `file_path` are optional. Both the official capitalized field names and
@@ -1429,11 +1442,13 @@ combined with `--list`, `--task`, or `--live-task`.
 Without `--json`, each scripted or live task prints one line:
 
 ```text
-PASS read_one_file steps=2 tools=1 errors=0 tokens=23/10 model=0ms wall=5ms
+PASS read_one_file steps=2 tools=1 errors=0 tokens=23/10 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=23 model=0ms wall=5ms
 ```
 
 followed by an indented `- <failure>` for every failed check, and a final
-`<passed>/<total> tasks passed`. With `--keep`, a task also prints
+`<passed>/<total> tasks passed; correctness <n>/<n>, latency probes <n>/<n>`.
+A failed latency probe is marked `WARN` instead of `FAIL`; it does not fail
+the command while a correctness task also ran. With `--keep`, a task also prints
 `  kept: <path>`; without it, the temporary directory is removed on a best-effort
 basis.
 
@@ -1458,10 +1473,10 @@ temporary directory is printed as `  kept: <path>` and survives the run.
 `--general --live` prints one line per card and a summary naming the model:
 
 ```text
-PASS live G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tokens=2871/288 wall=4262ms
-PASS live G2 DOCX with a table checks=4 steps=7 tools=7 errors=0 tokens=14174/1419 wall=23049ms
+PASS live G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tokens=2871/288 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=2871 model=3100ms tools=800ms other=362ms wall=4262ms
+PASS live G2 DOCX with a table checks=4 steps=7 tools=7 errors=0 tokens=14174/1419 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=14174 model=18500ms tools=4000ms other=549ms wall=23049ms
 ...
-8/8 live tasks passed; model=auto/deepseek-v4.1-flash
+8/8 live tasks passed; correctness 8/8, latency probes 0/0; model=auto/deepseek-v4.1-flash
 ```
 
 With `--repeat 3`, each line is tagged `#<attempt>/3` after `live` and the
@@ -1482,11 +1497,14 @@ is the total across turns. A failed card prints its failures and, with
 one aggregate line:
 
 ```text
-kernel: success=6/8 (75.0%) steps=31 tools=24 errors=2 tokens=18000/900 cache=1200/300 interventions=1 p50=1200ms p95=4200ms
+kernel: success=6/8 (75.0%) steps=31 tools=24 errors=2 tokens=18000/900 cache=1200/300 hits=2 uncached=1500 ttft=900/2400 calls=5 interventions=1 model=12000ms tools=800ms other=400ms p50=1200ms p95=4200ms
 ```
 
-The counts are attempt sums; `p50`/`p95` use nearest-rank over the attempt
-elapsed times. They describe this run, not a stable latency distribution.
+The counts are attempt sums; `firstTokenMs` is the first model call per attempt,
+`totalFirstTokenMs` sums call-level TTFT, and `firstTokenCalls` counts calls that
+reported it. `uncachedInputTokens` is prompt-side input that missed cache.
+`p50`/`p95` use nearest-rank over the attempt elapsed times. They describe this
+run, not a stable latency distribution.
 
 `--trend` prints the newest ten archived runs without calling a model:
 
@@ -1511,12 +1529,15 @@ gate: FAIL
 {"tasks": [{"name": "read_one_file", "description": "..."}]}
 ```
 
-`--json` (without `--list`) is one object with `passed`, `total`, and `tasks`.
-Each task report has `task`, `passed`, `steps`, `toolCalls`, `toolErrors`,
-`requests`, `inputTokens`, `outputTokens`, `elapsedMs`, `modelMs`, `finalText`,
-`error`, `failures`, and optionally `keptDir` when `--keep` is used. `error` is a
-string or `null`; `failures` is an array (empty on success). `--task` and
-`--list` cannot be combined.
+`--json` (without `--list`) is one object with `passed`, `total`,
+`correctness` (`{passed,total}`), `latency` (`{passed,total}`), and `tasks`.
+Each task report has `task`, `kind` (`correctness` or `latency`), `passed`,
+`steps`, `toolCalls`, `toolErrors`, `toolNames`, `requests`, `inputTokens`,
+`outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `cacheReadCalls`,
+`uncachedInputTokens`, `firstTokenMs`, `totalFirstTokenMs`, `firstTokenCalls`,
+`elapsedMs`, `modelMs`, `finalText`, `error`, `failures`, and optionally
+`keptDir` when `--keep` is used. `error` is a string or `null`; `failures` is an
+array (empty on success). `--task` and `--list` cannot be combined.
 
 `--general --json` is one object with `mode` (`general-offline`), `agentRan`
 (always `false`), `passed`, `total`, and `tasks`. Each general task report has
@@ -1531,17 +1552,20 @@ shapes with modes `kernel-offline` and `kernel`.
 (`true`), `model`, `recordedAt`, `repeat`, `passed`, `total`, `tasks`, and
 optional `baseline` and `gate`. Each task report has `id`, `title`, `attempt`,
 `passed`, `checks`, `steps`, `modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`,
-`outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `humanInterventions`,
-`modelMs`, `toolMs`, `otherMs`, `elapsedMs`, `finalText`, `error`, `failures`, and
-optionally `keptDir`.
+`outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `cacheReadCalls`,
+`uncachedInputTokens`, `firstTokenMs`, `totalFirstTokenMs`, `firstTokenCalls`,
+`humanInterventions`, `modelMs`, `toolMs`, `otherMs`, `elapsedMs`, `finalText`,
+`error`, `failures`, and optionally `keptDir`.
 `attempt` is the 1-based repetition index; without `--repeat` it is `1`.
 `recordedAt` is the UTC timestamp of the report. `finalText` is the last turn's
 final answer. `error` is a setup/runtime error string or `null`; `failures` is
 an array and is empty on success. `--kernel --live --json` uses the same object
 with `mode` (`kernel-live`) and an `metrics` object carrying `passed`, `total`,
 `successRate`, `steps`, `modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`,
-`outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `humanInterventions`,
-`modelMs`, `toolMs`, `otherMs`, `latencyP50Ms`, and `latencyP95Ms`. With `--baseline`, `baseline` has `path`,
+`outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `cacheReadCalls`,
+`uncachedInputTokens`, `firstTokenMs`, `totalFirstTokenMs`, `firstTokenCalls`,
+`humanInterventions`, `modelMs`, `toolMs`, `otherMs`, `latencyP50Ms`, and
+`latencyP95Ms`. With `--baseline`, `baseline` has `path`,
 `recorded` (true when this run wrote the file), `model`, `repeat`, and `tasks`;
 each baseline task has `id`, `passed`, `total`, `currentPassed`, and
 `currentTotal`, where `passed`/`total` are the saved run and
@@ -1564,7 +1588,9 @@ the web client could not be built).
 
 - **stdout**: the human report, the task list, or one JSON document.
 - **stderr**: `agent-evolution eval: <message>`, one line, prefixed.
-- **Exit `0`**: every selected task or GAIA row passed. **`1`**: at least one
+- **Exit `0`**: every selected correctness task or GAIA row passed; a selected
+  latency probe does not change this unless no correctness task was selected.
+  **`1`**: at least one correctness task or the only selected latency probe
   failed, including a setup failure after a model is configured, a `--gate`
   regression, or a history directory with files but no readable runs. **`2`**:
   usage error (unknown flag, missing or empty `--task` value, unknown task name,

@@ -1109,9 +1109,13 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
 `--baseline`、`--history`、`--brief`、`--gate`、`--trend`、收窄后的工具面和工具调用预算。
 一次 live kernel 报告的 `mode` 是 `kernel-live`，并带一个可选的 `metrics` 对象，成员为
 `passed`、`total`、`successRate`、`steps`、`modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、
-`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、
+`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`cacheReadCalls`、`uncachedInputTokens`、
+`firstTokenMs`、`totalFirstTokenMs`、`firstTokenCalls`、`humanInterventions`、
 `modelMs`、`toolMs`、`otherMs`、`latencyP50Ms`、`latencyP95Ms`。`humanInterventions` 数的是
-`approval/request` 行。`modelMs` 是模型调用耗时之和，`toolMs` 是工具结果
+`approval/request` 行；`cacheReadCalls` 数的是报告了非零缓存读取的模型调用；`uncachedInputTokens`
+是提示侧没命中缓存的 token 数；`firstTokenMs` 是每次尝试第一次模型调用的首 token 时间，
+`totalFirstTokenMs` 是各次调用首 token 时间之和，`firstTokenCalls` 是报告了该值的调用数。
+`modelMs` 是模型调用耗时之和，`toolMs` 是工具结果
 `meta.durationMs` 之和，`otherMs` 是 wall 减去这两项。这些
 计数按尝试计，所以 `metrics` 里的 `passed`/`total` 是尝试数，不是唯一卡数。`--kernel` 与
 `--general` 不能同用。
@@ -1177,7 +1181,7 @@ agent-evolution eval [flags]
 | `--kernel` | bool | `false` | 跑已加载的内核任务卡（内嵌 K1–K8 加额外卡）。离线与 live 规则同 `--general`；live 运行额外报告内核指标对象。不能与 `--gaia`、`--live-task` 或 `--general` 同用。 |
 | `--live` | bool | `false` | 使用配置里的真实 provider，而不是脚本化 provider。 |
 | `--model <id>` | string | 配置 `model` | `--live` 或 `--gaia` 的模型覆盖。必须与 `--live` 或 `--gaia` 同用。 |
-| `--live-task <n>` | string | 全部 live 任务 | 只跑这个 live 任务：`read_file`、`write_file`、`answer`、`tool_call`、`tool_select_grep`、`tool_error_recovery` 或 `tool_search_discovery`。必须与 `--live` 同用。 |
+| `--live-task <n>` | string | 全部 live 任务 | 只跑这个 live 任务：`read_file`、`write_file`、`answer`、`tool_call`、`tool_select_grep`、`tool_error_recovery`、`tool_search_discovery` 或 `latency_probe`。必须与 `--live` 同用。 |
 | `--gaia <file>` | string | — | 用配置里的 provider 跑本地 GAIA 风格 JSON/JSONL 数据集。 |
 | `--gaia-level <n>` | string | 全部级别 | 只保留 Level `1`、`2`、`3` 或 `all`。必须与 `--gaia` 同用。 |
 | `--gaia-limit <n>` | integer | 不限 | 最多跑这么多条选中的 GAIA 行。必须与 `--gaia` 同用。 |
@@ -1195,7 +1199,12 @@ agent-evolution eval [flags]
 普通最终答复）。
 
 live 任务有：`read_file`（通过真实工具读夹具并回答里面的词）、`write_file`（通过真实文件
-工具写 `alpha.txt`）、`answer`（普通回答，不要求工具）。
+工具写 `alpha.txt`）、`answer`（普通回答，不要求工具）、`tool_call`（问候加一次工具调用）、
+`tool_select_grep`（选择内容搜索而不是猜）、`tool_error_recovery`（一次可见的缺文件错误，
+然后写入并读回）、`tool_search_discovery`（通过 `tool_search` 发现长尾 glob 工具）。
+`latency_probe` 复用问候加工具调用的形状，只作延迟样本：它不在默认 `--live` 集合里，
+所以普通冒烟不会多花一次模型调用；用 `--live-task latency_probe` 选中时才出现在报告里。
+它不进入正确性分母；只有在它是唯一被选中的任务时，才参与退出码。
 
 一条 GAIA 行需要 `task_id`、`Question`、`Level` 和 `Final answer`；`file_name` 与
 `file_path` 可选。既接受官方大写字段名，也接受
@@ -1207,11 +1216,13 @@ prompt。`--gaia` 不能与 `--list`、`--task` 或 `--live-task` 同用。
 不加 `--json` 时，每个脚本化或 live 任务打印一行：
 
 ```text
-PASS read_one_file steps=2 tools=1 errors=0 tokens=23/10 model=0ms wall=5ms
+PASS read_one_file steps=2 tools=1 errors=0 tokens=23/10 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=23 model=0ms wall=5ms
 ```
 
-每个失败的检查后面跟一条缩进的 `- <failure>`，最后一行是 `<passed>/<total> tasks passed`。
-带 `--keep` 时，每个任务还会打印 `  kept: <path>`；不带时，临时目录会被尽力删除。
+每个失败的检查后面跟一条缩进的 `- <failure>`，最后一行是
+`<passed>/<total> tasks passed; correctness <n>/<n>, latency probes <n>/<n>`。失败的延迟
+探针标成 `WARN` 而不是 `FAIL`；只要同时跑了正确性任务，它就不让命令失败。带 `--keep` 时，
+每个任务还会打印 `  kept: <path>`；不带时，临时目录会被尽力删除。
 
 GAIA 模式有自己的人读报告：每行打印任务 id、级别、步数、工具调用、工具错误、token 与
 墙钟时间，最后一行是 `<passed>/<total> correct (<accuracy>%)`。失败的行后面跟一条缩进的
@@ -1232,10 +1243,10 @@ PASS fixture G2 DOCX with a table checks=3 skipped=1 wall=6ms
 `--general --live` 每张卡打印一行，最后一行点名模型：
 
 ```text
-PASS live G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tokens=2871/288 wall=4262ms
-PASS live G2 DOCX with a table checks=4 steps=7 tools=7 errors=0 tokens=14174/1419 wall=23049ms
+PASS live G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tokens=2871/288 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=2871 model=3100ms tools=800ms other=362ms wall=4262ms
+PASS live G2 DOCX with a table checks=4 steps=7 tools=7 errors=0 tokens=14174/1419 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=14174 model=18500ms tools=4000ms other=549ms wall=23049ms
 ...
-8/8 live tasks passed; model=auto/deepseek-v4.1-flash
+8/8 live tasks passed; correctness 8/8, latency probes 0/0; model=auto/deepseek-v4.1-flash
 ```
 
 带 `--repeat 3` 时，每行在 `live` 后面标 `#<attempt>/3`，汇总统计的是尝试次数而不是
@@ -1254,10 +1265,12 @@ per card: G1 3/3, G2 3/3, G3 3/3, G4 3/3, G5 3/3, G6 3/3, G7 3/3, G8 3/3
 `--kernel --live` 沿用同样的行形状。在通过汇总后面多打印一行聚合：
 
 ```text
-kernel: success=6/8 (75.0%) steps=31 tools=24 errors=2 tokens=18000/900 cache=1200/300 interventions=1 p50=1200ms p95=4200ms
+kernel: success=6/8 (75.0%) steps=31 tools=24 errors=2 tokens=18000/900 cache=1200/300 hits=2 uncached=1500 ttft=900/2400 calls=5 interventions=1 model=12000ms tools=800ms other=400ms p50=1200ms p95=4200ms
 ```
 
-这些计数是各次尝试的和；`p50`/`p95` 对尝试的墙钟时间用 nearest-rank。它们描述这一次运行，
+这些计数是各次尝试的和；`firstTokenMs` 是每次尝试第一次模型调用的首 token 时间，
+`totalFirstTokenMs` 是各次调用首 token 时间之和，`firstTokenCalls` 是报告了该值的调用数。
+`uncachedInputTokens` 是提示侧没命中缓存的 token。`p50`/`p95` 对尝试的墙钟时间用 nearest-rank。它们描述这一次运行，
 不是稳定的延迟分布。
 
 `--trend` 不调用模型，打印最新十次归档运行：
@@ -1282,11 +1295,13 @@ gate: FAIL
 {"tasks": [{"name": "read_one_file", "description": "..."}]}
 ```
 
-`--json`（不带 `--list`）是一个对象，含 `passed`、`total`、`tasks`。每个任务报告含
-`task`、`passed`、`steps`、`toolCalls`、`toolErrors`、`requests`、`inputTokens`、
-`outputTokens`、`elapsedMs`、`modelMs`、`finalText`、`error`、`failures`，带 `--keep`
-时还可选 `keptDir`。`error` 是字符串或 `null`；`failures` 是数组（成功时为空）。
-`--task` 与 `--list` 不能同时使用。
+`--json`（不带 `--list`）是一个对象，含 `passed`、`total`、`correctness`（`{passed,total}`）、
+`latency`（`{passed,total}`）与 `tasks`。每个任务报告含 `task`、`kind`（`correctness` 或
+`latency`）、`passed`、`steps`、`toolCalls`、`toolErrors`、`toolNames`、`requests`、
+`inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`cacheReadCalls`、
+`uncachedInputTokens`、`firstTokenMs`、`totalFirstTokenMs`、`firstTokenCalls`、`elapsedMs`、
+`modelMs`、`finalText`、`error`、`failures`，带 `--keep` 时还可选 `keptDir`。`error` 是
+字符串或 `null`；`failures` 是数组（成功时为空）。`--task` 与 `--list` 不能同时使用。
 
 `--general --json` 是一个对象，含 `mode`（`general-offline`）、`agentRan`（永远是
 `false`）、`passed`、`total`、`tasks`。每个通用任务报告含 `id`、`title`、`passed`、
@@ -1300,13 +1315,15 @@ gate: FAIL
 `model`、`recordedAt`、`repeat`、`passed`、`total`、`tasks`，以及可选的 `baseline` 与
 `gate`。每个任务报告含 `id`、`title`、`attempt`、`passed`、`checks`、`steps`、
 `modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、`cacheReadTokens`、
-`cacheWriteTokens`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、`elapsedMs`、
-`finalText`、`error`、`failures`，带 `--keep` 时还可选 `keptDir`。`attempt` 是从 1 开始的重复序号；不带 `--repeat` 时是
+`cacheWriteTokens`、`cacheReadCalls`、`uncachedInputTokens`、`firstTokenMs`、
+`totalFirstTokenMs`、`firstTokenCalls`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、
+`elapsedMs`、`finalText`、`error`、`failures`，带 `--keep` 时还可选 `keptDir`。`attempt` 是从 1 开始的重复序号；不带 `--repeat` 时是
 `1`。`recordedAt` 是报告的 UTC 时间。`finalText` 是最后一轮的最终答复；`error` 是准备/
 运行错误字符串或 `null`；`failures` 是数组，成功时为空。`--kernel --live --json` 使用同
 一个对象，`mode` 是 `kernel-live`，并多一个 `metrics` 对象，含 `passed`、`total`、
 `successRate`、`steps`、`modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、
-`cacheReadTokens`、`cacheWriteTokens`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、
+`cacheReadTokens`、`cacheWriteTokens`、`cacheReadCalls`、`uncachedInputTokens`、`firstTokenMs`、
+`totalFirstTokenMs`、`firstTokenCalls`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、
 `latencyP50Ms`、`latencyP95Ms`。`modelMs` 是记录的模型调用耗时之和，`toolMs` 是工具结果
 `meta.durationMs` 之和，`otherMs` 是 wall 减去这两项。带 `--baseline` 时，`baseline` 含 `path`、`recorded`（这次运行写了文件
 时为 true）、`model`、`repeat` 与 `tasks`；每个 baseline 任务含 `id`、`passed`、`total`、
@@ -1327,7 +1344,8 @@ gate: FAIL
 
 - **stdout**：给人读的报告、任务列表，或者一个 JSON 文档。
 - **stderr**：`agent-evolution eval: <message>`，一行，带前缀。
-- **退出 `0`**：选中的每个任务或 GAIA 行都通过。**`1`**：至少一个失败、配置了模型后的
+- **退出 `0`**：选中的每个正确性任务或 GAIA 行都通过；选中的延迟探针只有在没有正确性
+  任务时才单独决定退出码。**`1`**：至少一个正确性任务或唯一的延迟探针失败、配置了模型后的
   准备阶段失败、`--gate` 发现回归，或者历史目录里有文件但没有任何可读运行。**`2`**：
   用法错误（未知旗标、`--task` 缺值或为空、未知任务名、`--model`/`--live-task` 未与
   `--live` 或 `--gaia` 同用、未知 live 任务、`--live` 或 `--general --live` 没有配置

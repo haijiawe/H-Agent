@@ -726,6 +726,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         let doc = EvalReport {
             passed,
             total,
+            correctness: EvalGroup { passed, total },
+            latency: EvalGroup {
+                passed: 0,
+                total: 0,
+            },
             tasks: &reports,
         };
         let code = crate::write_json(stdout, stderr, "eval", &doc);
@@ -764,11 +769,31 @@ fn select_tasks(task: Option<&str>, stderr: &mut dyn Write) -> Result<Vec<Task>,
     Ok(all.into_iter().filter(|task| task.name == name).collect())
 }
 
+/// A live task is either a correctness gate or a timing observation. The
+/// distinction matters because a slow provider sample says nothing about whether
+/// the agent chose the right tool; mixing the two turns a noisy latency run into
+/// a false regression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum LiveTaskKind {
+    Correctness,
+    Latency,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EvalGroup {
+    passed: usize,
+    total: usize,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct EvalReport<'a> {
     passed: usize,
     total: usize,
+    correctness: EvalGroup,
+    latency: EvalGroup,
     tasks: &'a [Report],
 }
 
@@ -787,6 +812,7 @@ struct TaskInfo {
 #[serde(rename_all = "camelCase")]
 struct Report {
     task: &'static str,
+    kind: LiveTaskKind,
     passed: bool,
     steps: usize,
     tool_calls: usize,
@@ -826,7 +852,7 @@ fn render_task_list(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn 
     if options.live {
         if options.json {
             let doc = TaskList {
-                tasks: live_tasks()
+                tasks: all_live_tasks()
                     .iter()
                     .map(|task| TaskInfo {
                         name: task.name,
@@ -836,7 +862,7 @@ fn render_task_list(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn 
             };
             return crate::write_json(stdout, stderr, "eval", &doc);
         }
-        for task in live_tasks() {
+        for task in all_live_tasks() {
             let _ = writeln!(stdout, "{:<22} {}", task.name, task.description);
         }
         return EXIT_OK;
@@ -861,10 +887,17 @@ fn render_task_list(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn 
 
 fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total: usize) {
     for report in reports {
+        let mark = if report.passed {
+            "PASS"
+        } else if report.kind == LiveTaskKind::Latency {
+            "WARN"
+        } else {
+            "FAIL"
+        };
         let _ = writeln!(
             stdout,
             "{} {} steps={} tools={} errors={} tokens={}/{} cache={}/{} hits={} ttft={}/{} calls={} uncached={} model={}ms wall={}ms",
-            if report.passed { "PASS" } else { "FAIL" },
+            mark,
             report.task,
             report.steps,
             report.tool_calls,
@@ -888,7 +921,26 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
             let _ = writeln!(stdout, "  kept: {path}");
         }
     }
-    let _ = writeln!(stdout, "{passed}/{total} tasks passed");
+    let correctness_passed = reports
+        .iter()
+        .filter(|report| report.kind == LiveTaskKind::Correctness && report.passed)
+        .count();
+    let correctness_total = reports
+        .iter()
+        .filter(|report| report.kind == LiveTaskKind::Correctness)
+        .count();
+    let latency_passed = reports
+        .iter()
+        .filter(|report| report.kind == LiveTaskKind::Latency && report.passed)
+        .count();
+    let latency_total = reports
+        .iter()
+        .filter(|report| report.kind == LiveTaskKind::Latency)
+        .count();
+    let _ = writeln!(
+        stdout,
+        "{passed}/{total} tasks passed; correctness {correctness_passed}/{correctness_total}, latency probes {latency_passed}/{latency_total}"
+    );
 }
 
 /// One real-model task. The scripted tasks above assert exact tool timing; a
@@ -896,6 +948,7 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
 /// (the file exists, the answer is right) and a tool budget, not a fixed name.
 struct LiveTask {
     name: &'static str,
+    kind: LiveTaskKind,
     description: &'static str,
     prompt: &'static str,
     final_contains: &'static str,
@@ -927,6 +980,7 @@ fn live_tasks() -> Vec<LiveTask> {
     vec![
         LiveTask {
             name: "read_file",
+            kind: LiveTaskKind::Correctness,
             description: "the model reads a fixture through a real tool and answers with its word",
             prompt: "Read notes.txt with the read tool and tell me the single word in it.",
             final_contains: "agent-evolution",
@@ -941,6 +995,7 @@ fn live_tasks() -> Vec<LiveTask> {
         },
         LiveTask {
             name: "write_file",
+            kind: LiveTaskKind::Correctness,
             description: "the model writes alpha.txt through a real file tool",
             prompt: "Write the exact text alpha followed by a newline into alpha.txt using the write tool, then say written.",
             final_contains: "",
@@ -955,6 +1010,7 @@ fn live_tasks() -> Vec<LiveTask> {
         },
         LiveTask {
             name: "answer",
+            kind: LiveTaskKind::Correctness,
             description: "a plain answer with no tool call",
             prompt: "What is 6 times 7? Answer with the number only.",
             final_contains: "42",
@@ -969,6 +1025,7 @@ fn live_tasks() -> Vec<LiveTask> {
         },
         LiveTask {
             name: "tool_call",
+            kind: LiveTaskKind::Correctness,
             description: "a greeting plus a request to call one tool is answered with one successful call",
             prompt: "你好，调用一个工具。",
             final_contains: "",
@@ -983,6 +1040,7 @@ fn live_tasks() -> Vec<LiveTask> {
         },
         LiveTask {
             name: "tool_select_grep",
+            kind: LiveTaskKind::Correctness,
             description: "the model chooses the content search tool instead of guessing",
             prompt: "Find which file in the workspace contains the exact text needle-7f3a. Use the file search tool, then answer with the file name only.",
             final_contains: "b.txt",
@@ -1000,6 +1058,7 @@ fn live_tasks() -> Vec<LiveTask> {
         },
         LiveTask {
             name: "tool_error_recovery",
+            kind: LiveTaskKind::Correctness,
             description: "a missing file produces one visible error, then the model writes and reads it back",
             prompt: "First read missing.txt. That read is expected to fail. Then write missing.txt with exactly OK and read it back. Answer OK.",
             final_contains: "OK",
@@ -1014,6 +1073,7 @@ fn live_tasks() -> Vec<LiveTask> {
         },
         LiveTask {
             name: "tool_search_discovery",
+            kind: LiveTaskKind::Correctness,
             description: "the model discovers a long-tail glob tool through tool_search",
             prompt: "Use the tool search to discover a file-globbing tool, then list every .txt file in the workspace and answer with their names.",
             final_contains: "alpha.txt",
@@ -1031,6 +1091,30 @@ fn live_tasks() -> Vec<LiveTask> {
             check: no_check,
         },
     ]
+}
+
+fn latency_tasks() -> Vec<LiveTask> {
+    vec![LiveTask {
+        name: "latency_probe",
+        kind: LiveTaskKind::Latency,
+        description: "one greeting plus one tool call; a timing sample, not a correctness gate",
+        prompt: "你好，调用一个工具。",
+        final_contains: "",
+        files: &[],
+        allowed_tools: None,
+        search_core: None,
+        min_tool_calls: 1,
+        max_tool_calls: Some(2),
+        min_tool_errors: 0,
+        max_tool_errors: 0,
+        check: no_check,
+    }]
+}
+
+fn all_live_tasks() -> Vec<LiveTask> {
+    let mut tasks = live_tasks();
+    tasks.extend(latency_tasks());
+    tasks
 }
 
 fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -1068,7 +1152,7 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
         }
     };
     let tools = ToolFactory::plain();
-    let mut selected = live_tasks();
+    let mut selected = all_live_tasks();
     if let Some(name) = options.live_task.as_deref() {
         if !selected.iter().any(|task| task.name == name) {
             let known = selected
@@ -1084,6 +1168,11 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
             return EXIT_USAGE;
         }
         selected.retain(|task| task.name == name);
+    } else {
+        // The probe spends a real model call and measures latency, not
+        // correctness; running it every time would make `eval --live` cost
+        // more without making the correctness verdict stronger.
+        selected.retain(|task| task.kind == LiveTaskKind::Correctness);
     }
     let mut reports = Vec::with_capacity(selected.len());
     for task in &selected {
@@ -1097,10 +1186,14 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
     }
     let passed = reports.iter().filter(|report| report.passed).count();
     let total = reports.len();
+    let correctness = group_for(&reports, LiveTaskKind::Correctness);
+    let latency = group_for(&reports, LiveTaskKind::Latency);
     if options.json {
         let doc = EvalReport {
             passed,
             total,
+            correctness,
+            latency,
             tasks: &reports,
         };
         let code = crate::write_json(stdout, stderr, "eval", &doc);
@@ -1110,10 +1203,27 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
     } else {
         render_human(stdout, &reports, passed, total);
     }
-    if passed == total {
+    // A latency probe is an observation, not a promise that every provider
+    // sample is fast. It only gates the command when it is the only task run.
+    let correctness_ok = if correctness.total > 0 {
+        correctness.passed == correctness.total
+    } else {
+        passed == total
+    };
+    if correctness_ok {
         EXIT_OK
     } else {
         EXIT_FAILURE
+    }
+}
+
+fn group_for(reports: &[Report], kind: LiveTaskKind) -> EvalGroup {
+    EvalGroup {
+        passed: reports
+            .iter()
+            .filter(|report| report.kind == kind && report.passed)
+            .count(),
+        total: reports.iter().filter(|report| report.kind == kind).count(),
     }
 }
 
@@ -1790,6 +1900,7 @@ fn tool_usage_failures(task: &LiveTask, calls: usize, errors: usize) -> Vec<Stri
 fn failed_live_report(task: &LiveTask, message: String) -> Report {
     Report {
         task: task.name,
+        kind: task.kind,
         passed: false,
         steps: 0,
         tool_calls: 0,
@@ -1897,6 +2008,7 @@ fn run_live_task_inner(
     ));
     Ok(Report {
         task: task.name,
+        kind: task.kind,
         passed: failures.is_empty(),
         steps,
         tool_calls: stats.tool_calls,
@@ -2456,6 +2568,7 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
 fn failed_report(task: &Task, message: String) -> Report {
     Report {
         task: task.name,
+        kind: LiveTaskKind::Correctness,
         passed: false,
         steps: 0,
         tool_calls: 0,
@@ -2587,6 +2700,7 @@ fn run_task_inner(task: &Task, base: &Path) -> Result<Report, String> {
 
     Ok(Report {
         task: task.name,
+        kind: LiveTaskKind::Correctness,
         passed: failures.is_empty(),
         steps: result.steps,
         tool_calls: stats.tool_calls,
@@ -2691,9 +2805,12 @@ mod tests {
         let value: Value = serde_json::from_str(&stdout).expect("json");
         assert_eq!(value["passed"], 1);
         assert_eq!(value["total"], 1);
+        assert_eq!(value["correctness"]["passed"], 1);
+        assert_eq!(value["latency"]["total"], 0);
         let tasks = value["tasks"].as_array().expect("tasks");
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0]["task"], "read_one_file");
+        assert_eq!(tasks[0]["kind"], "correctness");
         assert_eq!(tasks[0]["passed"], true);
         assert_eq!(tasks[0]["steps"], 2);
         assert_eq!(tasks[0]["toolCalls"], 1);
@@ -2708,6 +2825,10 @@ mod tests {
         let value: Value = serde_json::from_str(&stdout).expect("json");
         assert_eq!(value["passed"], 4);
         assert_eq!(value["total"], 4);
+        assert_eq!(value["correctness"]["passed"], 4);
+        assert_eq!(value["correctness"]["total"], 4);
+        assert_eq!(value["latency"]["passed"], 0);
+        assert_eq!(value["latency"]["total"], 0);
         assert_eq!(value["tasks"].as_array().expect("tasks").len(), 4);
     }
 
@@ -2726,9 +2847,36 @@ mod tests {
             "tool_select_grep",
             "tool_error_recovery",
             "tool_search_discovery",
+            "latency_probe",
         ] {
             assert!(stdout.contains(name), "missing {name}: {stdout}");
         }
+    }
+
+    #[test]
+    fn a_latency_probe_does_not_enter_the_correctness_denominator() {
+        let tasks = all_live_tasks();
+        let correctness = tasks
+            .iter()
+            .filter(|task| task.kind == LiveTaskKind::Correctness)
+            .count();
+        let latency = tasks
+            .iter()
+            .filter(|task| task.kind == LiveTaskKind::Latency)
+            .count();
+        assert_eq!(correctness, 7);
+        assert_eq!(latency, 1);
+
+        let default_tasks = live_tasks();
+        assert!(default_tasks
+            .iter()
+            .all(|task| task.kind == LiveTaskKind::Correctness));
+        let probe = tasks
+            .iter()
+            .find(|task| task.kind == LiveTaskKind::Latency)
+            .expect("latency probe");
+        assert_eq!(probe.name, "latency_probe");
+        assert_eq!(probe.min_tool_calls, 1);
     }
 
     #[test]

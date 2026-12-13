@@ -323,6 +323,15 @@ pub(super) struct LiveTaskReport {
     pub(super) output_tokens: i64,
     pub(super) cache_read_tokens: i64,
     pub(super) cache_write_tokens: i64,
+    /// Model calls whose reported prompt had a non-zero cache read.
+    pub(super) cache_read_calls: usize,
+    /// Prompt tokens the provider billed as not cached.
+    pub(super) uncached_input_tokens: i64,
+    /// First-token latency of the first model call in this attempt.
+    pub(super) first_token_ms: i64,
+    /// Sum of `firstTokenMs` across model calls; missing values stay zero.
+    pub(super) total_first_token_ms: i64,
+    pub(super) first_token_calls: usize,
     /// `approval/request` rows. A human was asked to decide during this attempt.
     pub(super) human_interventions: usize,
     pub(super) model_ms: i64,
@@ -361,6 +370,11 @@ pub(super) struct KernelMetrics {
     pub(super) output_tokens: i64,
     pub(super) cache_read_tokens: i64,
     pub(super) cache_write_tokens: i64,
+    pub(super) cache_read_calls: usize,
+    pub(super) uncached_input_tokens: i64,
+    pub(super) first_token_ms: i64,
+    pub(super) total_first_token_ms: i64,
+    pub(super) first_token_calls: usize,
     pub(super) human_interventions: usize,
     pub(super) model_ms: i64,
     pub(super) tool_ms: i64,

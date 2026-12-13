@@ -23,6 +23,17 @@ pub(super) fn kernel_metrics(reports: &[LiveTaskReport]) -> KernelMetrics {
         output_tokens: reports.iter().map(|report| report.output_tokens).sum(),
         cache_read_tokens: reports.iter().map(|report| report.cache_read_tokens).sum(),
         cache_write_tokens: reports.iter().map(|report| report.cache_write_tokens).sum(),
+        cache_read_calls: reports.iter().map(|report| report.cache_read_calls).sum(),
+        uncached_input_tokens: reports
+            .iter()
+            .map(|report| report.uncached_input_tokens)
+            .sum(),
+        first_token_ms: reports.iter().map(|report| report.first_token_ms).sum(),
+        total_first_token_ms: reports
+            .iter()
+            .map(|report| report.total_first_token_ms)
+            .sum(),
+        first_token_calls: reports.iter().map(|report| report.first_token_calls).sum(),
         human_interventions: reports
             .iter()
             .map(|report| report.human_interventions)
@@ -218,6 +229,17 @@ pub(super) fn write_task_brief(
     body.push_str(&format!(
         "- Tokens: {} input / {} output\n",
         task.input_tokens, task.output_tokens
+    ));
+    body.push_str(&format!(
+        "- Cache: {} read / {} write tokens; {} calls reported a hit; {} uncached input tokens\n",
+        task.cache_read_tokens,
+        task.cache_write_tokens,
+        task.cache_read_calls,
+        task.uncached_input_tokens
+    ));
+    body.push_str(&format!(
+        "- TTFT: first {} ms; {} ms across {} calls\n",
+        task.first_token_ms, task.total_first_token_ms, task.first_token_calls
     ));
     body.push_str(&format!("- Elapsed: {} ms\n", task.elapsed_ms));
     body.push_str(&format!(

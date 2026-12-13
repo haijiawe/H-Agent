@@ -72,6 +72,11 @@ fn fake_live_report(id: &str, attempt: usize, passed: bool) -> LiveTaskReport {
         output_tokens: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
+        cache_read_calls: 0,
+        uncached_input_tokens: 0,
+        first_token_ms: 0,
+        total_first_token_ms: 0,
+        first_token_calls: 0,
         human_interventions: 0,
         model_ms: 0,
         tool_ms: 0,
@@ -689,11 +694,20 @@ fn kernel_metrics_report_success_latency_and_cost() {
     slow.input_tokens = 10;
     slow.output_tokens = 2;
     slow.cache_read_tokens = 4;
+    slow.cache_write_tokens = 8;
+    slow.cache_read_calls = 1;
+    slow.uncached_input_tokens = 6;
+    slow.first_token_ms = 900;
+    slow.total_first_token_ms = 1_100;
+    slow.first_token_calls = 2;
     slow.human_interventions = 1;
     let mut fast = fake_live_report("K2", 1, true);
     fast.elapsed_ms = 20;
     fast.steps = 1;
     fast.tool_calls = 1;
+    fast.first_token_ms = 300;
+    fast.total_first_token_ms = 300;
+    fast.first_token_calls = 1;
     let mut middle = fake_live_report("K3", 1, true);
     middle.elapsed_ms = 50;
 
@@ -708,6 +722,12 @@ fn kernel_metrics_report_success_latency_and_cost() {
     assert_eq!(metrics.tool_errors, 1);
     assert_eq!(metrics.input_tokens, 10);
     assert_eq!(metrics.cache_read_tokens, 4);
+    assert_eq!(metrics.cache_write_tokens, 8);
+    assert_eq!(metrics.cache_read_calls, 1);
+    assert_eq!(metrics.uncached_input_tokens, 6);
+    assert_eq!(metrics.first_token_ms, 1_200);
+    assert_eq!(metrics.total_first_token_ms, 1_400);
+    assert_eq!(metrics.first_token_calls, 3);
     assert_eq!(metrics.human_interventions, 1);
 }
 
