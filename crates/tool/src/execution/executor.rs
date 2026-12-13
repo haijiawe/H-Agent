@@ -672,6 +672,9 @@ mod tests {
     struct BatchProbe {
         name: &'static str,
         safe: bool,
+        /// How many calls must be inside `call` before this one may finish.
+        /// Zero means no rendezvous; the serial test relies on that.
+        rendezvous: usize,
         active: Arc<AtomicUsize>,
         max_active: Arc<AtomicUsize>,
     }
@@ -688,6 +691,18 @@ mod tests {
         fn call(&self, call: Call) -> Result {
             let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_active.fetch_max(now, Ordering::SeqCst);
+            if self.rendezvous > 0 {
+                // A wall-clock delay alone is flaky when the machine is busy:
+                // the executor may start the third thread after the first has
+                // already slept. Wait until the promised calls really overlap,
+                // with a bound so a broken executor fails instead of hanging.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+                while self.active.load(Ordering::SeqCst) < self.rendezvous
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
             let delay = match call.id.as_str() {
                 "slow" => 80,
                 "fast" => 10,
@@ -710,12 +725,14 @@ mod tests {
         let read = Arc::new(BatchProbe {
             name: "read",
             safe: true,
+            rendezvous: 0,
             active: Arc::clone(&active),
             max_active: Arc::clone(&max_active),
         });
         let write = Arc::new(BatchProbe {
             name: "write",
             safe: false,
+            rendezvous: 0,
             active: Arc::clone(&active),
             max_active: Arc::clone(&max_active),
         });
@@ -750,6 +767,7 @@ mod tests {
         let probe = Arc::new(BatchProbe {
             name: "probe",
             safe: true,
+            rendezvous: 3,
             active: Arc::clone(&active),
             max_active: Arc::clone(&max_active),
         });

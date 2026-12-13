@@ -1341,3 +1341,30 @@ fn http_conformance_cases() {
         }
     }
 }
+
+#[test]
+fn a_short_body_is_refused_before_auth() {
+    let world = World::new("short-body");
+    let mut stream = TcpStream::connect(&world.addr).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    let request = format!(
+        "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{\"workspace\":",
+        world.addr
+    );
+    stream.write_all(request.as_bytes()).expect("write");
+    stream
+        .shutdown(std::net::Shutdown::Write)
+        .expect("half-close");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read response");
+    let response = parse_response(&raw).expect("parse response");
+    assert_eq!(
+        response.status,
+        400,
+        "a body shorter than Content-Length is a request error, got {}: {}",
+        response.status,
+        String::from_utf8_lossy(&response.body)
+    );
+}

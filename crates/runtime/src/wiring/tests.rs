@@ -2044,3 +2044,33 @@ fn the_desktop_tool_exists_only_on_windows_full_access() {
         "a remote file surface has no local desktop"
     );
 }
+
+#[test]
+fn a_lost_mcp_bridge_name_is_reported_not_silently_dropped() {
+    let capabilities = json!({
+        "resources": {},
+        "prompts": {},
+    });
+    let mut surfaces = McpSurfaces::of(&capabilities);
+    let mut contributed = BTreeSet::new();
+    contributed.insert(format!(
+        "{MCP_NAME_PREFIX}{}__resources",
+        escape_mcp_name("alpha")
+    ));
+    let mut notes = Vec::new();
+    let names = claim_mcp_bridge_names(
+        "alpha",
+        &capabilities,
+        &mut surfaces,
+        &mut contributed,
+        &mut notes,
+    );
+
+    assert!(!names.owns_resource);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("resources not exposed")),
+        "the loser must be named: {notes:?}"
+    );
+}

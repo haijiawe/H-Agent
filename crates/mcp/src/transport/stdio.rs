@@ -75,7 +75,7 @@ pub(crate) fn dial_stdio(
         env: server.env.clone(),
     };
     let spawned = process::spawn(&spec, server)?;
-    Ok(StdioConn::new(spawned, server.label(), logger.clone()))
+    StdioConn::new(spawned, server.label(), logger.clone()).map(|conn| conn as Arc<dyn Conn>)
 }
 
 struct StdioConn {
@@ -95,7 +95,11 @@ struct StdioConn {
 }
 
 impl StdioConn {
-    fn new(spawned: process::Spawned, name: String, logger: Arc<dyn Logger>) -> Arc<Self> {
+    fn new(
+        spawned: process::Spawned,
+        name: String,
+        logger: Arc<dyn Logger>,
+    ) -> Result<Arc<Self>, Error> {
         let process::Spawned { mut child, tree } = spawned;
         let pid = child.id();
         let stdin = child.stdin.take();
@@ -108,19 +112,43 @@ impl StdioConn {
         let (exit_signal, exit_rx) = mpsc::sync_channel::<()>(1);
 
         let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
-        std::thread::Builder::new()
+        // The reaper owns the `Child`, but a failed thread spawn must still be
+        // able to kill and reap it. The slot is how the child comes back.
+        let child_slot: Arc<Mutex<Option<std::process::Child>>> = Arc::new(Mutex::new(Some(child)));
+        let reaper_child = Arc::clone(&child_slot);
+        let reaper = std::thread::Builder::new()
             .name("mcp-reaper".to_string())
             .spawn({
                 let reason = exit_reason.clone();
                 let signal = exit_signal;
                 move || {
+                    let child = reaper_child
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
+                    let Some(mut child) = child else {
+                        return;
+                    };
                     let status = child.wait();
                     *reason.lock().unwrap_or_else(|e| e.into_inner()) = describe_exit(&status);
                     let _ = signal.try_send(());
                     let _ = done_tx.try_send(());
                 }
-            })
-            .expect("spawn mcp reaper thread");
+            });
+        let _reaper = match reaper {
+            Ok(handle) => handle,
+            Err(error) => {
+                let child = child_slot.lock().ok().and_then(|mut slot| slot.take());
+                if let Some(mut child) = child {
+                    let _ = process::terminate_tree(pid, &tree);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                } else {
+                    let _ = process::terminate_tree(pid, &tree);
+                }
+                return Err(Error::Io(error));
+            }
+        };
 
         let conn = StdioConn {
             name,
@@ -146,13 +174,18 @@ impl StdioConn {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(done_rx);
-            std::thread::Builder::new()
+            let spawned = std::thread::Builder::new()
                 .name("mcp-stdout".to_string())
                 .spawn(move || {
                     read_loop(stdout, &conn);
                     let _ = done_tx.try_send(());
-                })
-                .expect("spawn mcp stdout thread");
+                });
+            if let Err(error) = spawned {
+                // The reaper already owns the child; closing through the
+                // connection kills the tree and lets the reaper finish.
+                let _ = Conn::close(&*arc);
+                return Err(Error::Io(error));
+            }
         }
         if let Some(stderr) = stderr {
             let logger = arc.logger.clone();
@@ -162,15 +195,18 @@ impl StdioConn {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(done_rx);
-            std::thread::Builder::new()
+            let spawned = std::thread::Builder::new()
                 .name("mcp-stderr".to_string())
                 .spawn(move || {
                     stderr_loop(stderr, &name, &*logger);
                     let _ = done_tx.try_send(());
-                })
-                .expect("spawn mcp stderr thread");
+                });
+            if let Err(error) = spawned {
+                let _ = Conn::close(&*arc);
+                return Err(Error::Io(error));
+            }
         }
-        arc
+        Ok(arc)
     }
 
     fn fail(&self, reason: &str) {

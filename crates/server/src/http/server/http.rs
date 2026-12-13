@@ -183,6 +183,16 @@ pub(super) fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
         }
     }
     body.truncate(content_length.min(body.len()));
+    // A short body is not a smaller request: the client promised
+    // `content_length` bytes and closed first. Returning the prefix would let
+    // dispatch act on a request the peer never finished. Oversized bodies are
+    // left for the route, which answers 413 with a body-specific message.
+    if content_length <= MAX_BODY && body.len() < content_length {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "request body shorter than Content-Length",
+        ));
+    }
     Ok(Request {
         method,
         path,

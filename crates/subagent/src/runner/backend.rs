@@ -469,4 +469,47 @@ mod tests {
         assert!(out.ok);
         assert_eq!(out.session_id.as_deref(), Some("spawned"));
     }
+
+    #[cfg(windows)]
+    fn holding_worker() -> (&'static str, Vec<String>) {
+        (
+            "cmd",
+            vec![
+                "/C".to_string(),
+                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe \
+                 -NoProfile -Command \"Start-Sleep -Seconds 4\" & exit"
+                    .to_string(),
+            ],
+        )
+    }
+
+    #[cfg(unix)]
+    fn holding_worker() -> (&'static str, Vec<String>) {
+        ("sh", vec!["-c".to_string(), "sleep 4 & wait".to_string()])
+    }
+
+    #[test]
+    fn a_timeout_returns_even_when_a_descendant_holds_stdout() {
+        use std::time::Instant;
+
+        let (program, args) = holding_worker();
+        let backend = ProcessBackend::new(program, args).with_timeout(Duration::from_millis(100));
+        let started = Instant::now();
+        let error = backend
+            .call(&BackendRequest::run("hi", Mode::OneShot, "/w"))
+            .expect_err("a worker that never answers must time out");
+        assert!(
+            error.message().contains("did not answer"),
+            "{}",
+            error.message()
+        );
+        // The direct child is killed, but the shell's child still holds the
+        // stdout pipe. Joining the reader would wait for it; the timeout must
+        // not.
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the timeout waited {:?}",
+            started.elapsed()
+        );
+    }
 }

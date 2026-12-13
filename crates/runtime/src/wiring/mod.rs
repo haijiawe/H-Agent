@@ -832,6 +832,7 @@ fn register_remote_tools(
     handle: &Arc<Mutex<Box<dyn Client>>>,
     defs: Vec<agent_evolution_mcp::ToolDef>,
     contributed: &mut BTreeSet<String>,
+    notes: &mut Notes,
     registry: &Arc<Registry>,
     bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
 ) -> BTreeSet<String> {
@@ -844,8 +845,13 @@ fn register_remote_tools(
         }
         let name = mcp_tool_name(server_name, &remote);
         if !contributed.insert(name.clone()) {
-            // A server listing the same tool twice would give the registry
-            // two entries with one name, and registration panics on that.
+            // A server listing the same tool twice, or a remote tool whose
+            // bridge name is already a resource/prompt surface, would give the
+            // registry two entries with one name. Keep the first owner and say
+            // which tool disappeared instead of dropping it silently.
+            notes.push(format!(
+                "mcp server {server_name:?}: tool {remote:?} skipped; bridge name {name:?} is already owned"
+            ));
             continue;
         }
         server_tools.insert(name.clone());
@@ -1007,6 +1013,7 @@ fn claim_mcp_bridge_names(
     capabilities: &Value,
     surfaces: &mut McpSurfaces,
     contributed: &mut BTreeSet<String>,
+    notes: &mut Notes,
 ) -> McpBridgeNames {
     let has_resources = capabilities.get("resources").is_some();
     let has_prompts = capabilities.get("prompts").is_some();
@@ -1041,6 +1048,26 @@ fn claim_mcp_bridge_names(
     let owns_refresh = surfaces.any() && contributed.insert(refresh_name.clone());
     if surfaces.any() {
         reserved.insert(refresh_name.clone());
+    }
+    if has_resources && !owns_resource {
+        notes.push(format!(
+            "mcp server {server_name:?}: resources not exposed; bridge name {resource_name:?} is already owned"
+        ));
+    }
+    if has_prompts && !owns_prompt {
+        notes.push(format!(
+            "mcp server {server_name:?}: prompts not exposed; bridge name {prompt_name:?} is already owned"
+        ));
+    }
+    if has_changes && !owns_changes {
+        notes.push(format!(
+            "mcp server {server_name:?}: change feed not exposed; bridge name {changes_name:?} is already owned"
+        ));
+    }
+    if surfaces.any() && !owns_refresh {
+        notes.push(format!(
+            "mcp server {server_name:?}: refresh not exposed; bridge name {refresh_name:?} is already owned"
+        ));
     }
     McpBridgeNames {
         resource_name,
@@ -1167,6 +1194,7 @@ fn register_mcp_servers(
             &info.capabilities,
             &mut surfaces,
             &mut contributed,
+            notes,
         );
 
         let server_tools = register_remote_tools(
@@ -1175,6 +1203,7 @@ fn register_mcp_servers(
             &handle,
             defs,
             &mut contributed,
+            notes,
             registry,
             bridge_rules,
         );
