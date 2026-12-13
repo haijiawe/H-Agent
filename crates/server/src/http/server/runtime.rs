@@ -253,6 +253,22 @@ impl Server {
                 Err(failure) => Some(failure.into_response()),
             };
         }
+        if segments.len() == 1 && segments[0] == "shutdown" {
+            if request.method != "POST" {
+                return Some(method_not_allowed("POST").into_response());
+            }
+            if let Err(failure) = self.prepare_post(request) {
+                return Some(failure.into_response());
+            }
+            // `shutdown` waits up to five seconds for runners to append
+            // `turn/end`; answering first keeps the caller from seeing a timeout
+            // on a stop that is already in progress.
+            let server = self.clone();
+            thread::spawn(move || {
+                let _ = server.shutdown();
+            });
+            return Some(Response::json(202, &json!({ "stopping": true })));
+        }
         Some(
             self.handle_api(request, &segments)
                 .unwrap_or_else(|failure| failure.into_response()),

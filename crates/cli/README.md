@@ -1,7 +1,7 @@
 ---
 dir: crates/cli
 layer: L3
-role: the agent-evolution binary: argument parsing, chat/web/doctor/index/import/session/trace/eval/verify/pr/goal/schedule/job/plugin/expert/team/market/auth/mcp, usage, version
+role: the agent-evolution binary: argument parsing, chat/web/daemon/doctor/index/import/session/trace/eval/verify/pr/goal/schedule/job/plugin/expert/team/market/auth/mcp, usage, version
 public: [run, reorder_flags, command_after_flags, VERSION, COMMIT, USAGE, EXIT_OK, EXIT_FAILURE, EXIT_USAGE]
 may_import: [agent-evolution-core, agent-evolution-exec, agent-evolution-config, agent-evolution-context, agent-evolution-sandbox, agent-evolution-llm, agent-evolution-session, agent-evolution-agent, agent-evolution-tool, agent-evolution-server, agent-evolution-protocol, agent-evolution-store, agent-evolution-import, agent-evolution-mcp, agent-evolution-skill, agent-evolution-subagent, agent-evolution-net, agent-evolution-goal, agent-evolution-schedule, agent-evolution-market, agent-evolution-plugin, agent-evolution-experts, agent-evolution-team, agent-evolution-workbench, agent-evolution-runtime]
 must_not: []
@@ -65,7 +65,7 @@ Markdown 在 `markdown` 字段里。
 | `src/shared/` | 跨命令附件、context wire 与 flag 解析 |
 | `src/auth/` | OAuth 登录与 token 解析 |
 | `src/workspace/` | 能力包解析与 workbench 切换 |
-| `src/web/` | `agent-evolution web` 浏览器服务命令 |
+| `src/web/` | `agent-evolution web` 浏览器服务命令，以及 `daemon` 的宿主生命周期 |
 
 新增文件先选功能目录，再在 `lib.rs` 里加一条 `#[path = "<dir>/<file>.rs"]`；不要重新把 `.rs` 放回 `src/` 根。测试跟着源文件放在同一个文件里，集成测试仍在 `crates/cli/tests/`。
 

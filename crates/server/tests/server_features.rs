@@ -684,6 +684,26 @@ fn static_embedded_answers_200_even_without_a_build() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn shutdown_route_acknowledges_and_requires_post() {
+    let fixture = Fixture::default();
+
+    let (status, headers, _) = fixture.api("GET", "/api/shutdown", None, &[]);
+    assert_eq!(status, 405);
+    assert_eq!(
+        headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("Allow"))
+            .map(|(_, value)| value.as_str()),
+        Some("POST")
+    );
+
+    let (status, _, body) = fixture.api("POST", "/api/shutdown", Some(&json!({})), &[]);
+    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&body));
+    let value: Value = serde_json::from_slice(&body).expect("decode shutdown");
+    assert_eq!(value["stopping"], true);
+}
+
+#[test]
 fn cookie_auth_and_loopback_only_binding() {
     let fixture = Fixture::default();
     let cookie = format!("agent_evolution_token={}", fixture.token);

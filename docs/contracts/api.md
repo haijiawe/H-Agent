@@ -256,6 +256,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 107 | `POST` | `/api/workbenches` | Create a user definition from a validated draft | `201` |
 | 108 | `GET` | `/api/workbenches/{slug}` | One definition, including its prompt body | `200` |
 | 109 | `PUT` | `/api/workbenches/{slug}` | Replace an editable definition; `DELETE` removes a user pack | `200` |
+| 110 | `POST` | `/api/shutdown` | Ask the resident host to stop after in-flight turns end | `202` |
 
 ### 4.1 `GET /healthz`
 
@@ -3202,6 +3203,26 @@ when a file was edited.
 Deletes exactly the files recorded at install time, after comparing each digest.
 `200` with `{"name","version","message"}`. An edited file is `409`, not a
 silent delete; an unknown bundle is `404`.
+
+### 4.98 `POST /api/shutdown`
+
+No body is required. Auth, `X-Agent-Evolution-Protocol: 1` and a loopback
+`Origin` are required, exactly as every other `POST`. A successful request
+answers `202`:
+
+```json
+{"stopping":true}
+```
+
+The server cancels any in-flight turns, waits up to five seconds for their
+`turn/end` records, and then closes the listener. The response is written before
+that wait starts, so a supervisor sees the acknowledgement rather than a
+timeout. A non-`POST` is `405` with `Allow: POST`; a second request while the
+host is already stopping is also accepted. This route is how
+`agent-evolution daemon stop` ends a managed host; it is not a general restart
+or configuration-reload primitive. The route is deliberately absent from
+`GET /api/capabilities`: it is a host-control endpoint, not a capability an
+agent session should discover and call. `daemon stop` knows the path directly.
 
 ## 5. Error envelope
 

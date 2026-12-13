@@ -74,6 +74,7 @@ agent-evolution <command> [flags]
 | `agent-evolution --version` | `-v`, `version` | stdout 上一行版本信息 | `0` |
 | `agent-evolution chat [flags] [prompt]` | `agent-evolution "<prompt>"` | 答案流式输出到 stdout，诊断输出到 stderr | `0`、`1`、`2` 或 `130` |
 | `agent-evolution web [flags]` | — | stderr 上 `serving <baseURL>` 与 `session=… model=… workspace=… sandbox=… approve=…`，再加一次凭证交接：交互终端拿到 `open <url with token>`，stderr 被重定向时改成 `open-url-file <path>`（0600 文件）——以及它打开的浏览器里的界面 | `0`、`1`、`2` 或 `130` |
+| `agent-evolution daemon <command>` | — | `start`、`stop`、`status`；stdout 上一行人话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
 | `agent-evolution session list [--json]` | — | stdout 上的列（`id`、`updated`、`status`、`title`）或一个 JSON 数组 | `0`、`1` 或 `2` |
 | `agent-evolution session show <id> [--json]` | — | stdout 上的投影摘要，或一个带 `snapshot` 的 JSON 对象 | `0`、`1` 或 `2` |
 | `agent-evolution session export <id> [--out <path>]` | — | stdout 上的原始 JSONL，或写到 `--out` 文件（此时 stdout 为空） | `0`、`1` 或 `2` |
@@ -140,6 +141,7 @@ usage:
   agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout
   agent-evolution "<prompt>"             shorthand for agent-evolution chat
   agent-evolution web [flags]            serve the browser UI on loopback
+  agent-evolution daemon <command>       start, stop or inspect a resident host
   agent-evolution session <command>      operate on a session log without running a turn
   agent-evolution config <command>       read or write one config key
   agent-evolution trace <sessionId>      summarize one session log for debugging
@@ -1944,6 +1946,32 @@ agent-evolution memory compact [--scope global|project] [--workspace <path>] [--
   写入后 stdout 是一行 `<key> = <compact-json>`。key 不是运行时真正读的字段时，
   **一个字节都不写**，退出 `1`；缺 key/value 退出 `2`。`--` 之后的第一个词可以是
   以 `-` 开头的值。
+
+### 2.21 `agent-evolution daemon <command>`
+
+它只负责常驻宿主的生命周期，从不构造第二个 runtime。`start` 在后台运行同一个
+`agent-evolution web` 二进制，等 `/healthz` 应答后才写 `<dataDir>/daemon.json`，子进程的
+stderr 追加到 `<dataDir>/daemon.log`。`status` 信 `/healthz`，不信 pid 文件：崩溃留下的
+状态文件会报 `running=false`。`stop` 带数据目录里的 token `POST /api/shutdown`，等健康
+检查消失，再删状态文件；它从不去猜一个已经过期的 pid。
+
+- **`daemon start [web flags] [--json]`**：接受 §2.8 的 `web` 参数外加 `--json`。
+  `--no-browser` 强制打开。已有受管宿主、状态文件在但宿主不应答、或同一地址上已有不受管的
+  宿主，都是报错，不做静默替换。成功时 stdout 一行摘要，`--json` 是一个带 `running`、
+  `managed`、`pid`、`addr`、`workspace`、`startedAt`、`state`、`log` 的对象。
+- **`daemon stop [--json]`**：没有状态文件时退出 `0`（`not running`）。过期状态文件会被
+  删掉并按未停止报告。活着的宿主收到优雅关停请求；10 秒后还在应答就保留状态文件并退出
+  `1`。`stop` 管不到直接用 `web` 启动的宿主，那种从它的控制台停。
+- **`daemon status [--json]`**：只有 `/healthz` 应答时才退出 `0`；有受管状态文件会多给
+  `pid`、`workspace`、`startedAt`、`state`。默认地址上有宿主但没有状态文件时报告
+  `managed=false`。
+- **状态格式**：`daemon.json` 是一个 JSON 对象，含 `v`（当前为 `1`）、`pid`、`addr`、
+  `workspace`、`startedAt`（Unix 秒）、`binary`、`log`。版本不是 `1` 时拒绝，不猜。
+  文件原子重写；读不了或格式错误退出 `1`。
+- **边界**：`start` 不构造本地 runtime、不打开本地会话日志、不改 provider 配置。
+  `stop` 是唯一请求宿主结束的路由；`status` 只读。`session`、`config`、`trace` 等短命令
+  仍直接读同一个 `<dataDir>`：它们不需要活着的宿主，也不经过 daemon 代理；只有需要
+  运行中 agent 循环的命令（`chat --daemon`）才走 HTTP。
 
 ---
 

@@ -95,7 +95,7 @@ make check
 
 - **会话跨版本自动迁移。** 事件 v1 保证读取器能读旧日志；不保证未来某个版本会自动把旧日志改写成新结构。需要迁移时会有独立命令和独立文档。
 - **插件热插拔 / 运行中换工具集。** 当前一个会话在建立时装配工具，turn 中途不换。要换就开新会话，或等后续的显式重载设计。
-- **跨命令常驻守护进程的完整生命周期。** `agent-evolution web` 是唯一常驻宿主，`chat --daemon` 只连接一个已经启动的 `web`，复用它的 runtime、工具与 MCP 连接；它不负责 start/stop/status，也不把 `session`、`config` 等短命令全部改道。没有 `web` 时，一次性命令仍走本机 runtime。日志归属跟着宿主：daemon 回合的日志在宿主的数据目录，不在 CLI 进程里。
+- **崩溃后的自动拉起 / 开机自启。** `agent-evolution web` 是唯一常驻宿主；`agent-evolution daemon start/stop/status` 管它的正常生命周期（`daemon.json`、`/healthz`、`POST /api/shutdown`），但不是一个系统服务管理器：宿主崩溃后 `daemon status` 会把旧状态报成 stale，需要 `daemon stop` 清理后重新 `start`。`chat --daemon` 只连接已经启动的宿主，复用它的 runtime、工具与 MCP 连接。日志归属跟着宿主：daemon 回合的日志在宿主的数据目录，不在 CLI 进程里。`session`、`config` 等命令仍走本机数据目录：它们不需要一个活着的宿主，宿主停了也应该能读；把它们全部改道只会让只读命令多一个失败点。`session`/`config` 与宿主的共同点只是同一个数据目录，不是同一条 HTTP 连接。
 - **DSH 的 393 包插件 OS。** 这棵树不追求包数量。它追求的是“一个插件协议、一个事件格式、一条可复现的性能门禁”。
 - **异步运行时 / tokio 作为默认。** 当前 loop 是同步的；引入 async 会改变取消、审批和日志顺序的语义，必须作为独立 ADR，而不是顺手替换。
 
@@ -103,7 +103,7 @@ make check
 
 按“对生态的边际收益”排序，而不是按实现难度：
 
-1. **daemon 生命周期与全部短命令路由**：现在 `chat --daemon` 已能连上已有的 `web`；还缺 `daemon start/stop/status`、跨 profile 的显式数据目录，以及哪些只读命令值得改道的判断。
+1. **跨 profile 的显式数据目录**：`daemon start` 目前和 `web` 一样从配置解析数据目录，没有 `--data-dir`；多份配置要切换时，先改 `AGENT_EVOLUTION_HOME` 或配置。
 2. **工具密集型 loop benchmark**：现有十项测的是存储、编码和读路径；缺一项“多工具、多轮、带流式”的端到端指标，才能支撑“agent 循环性能”的主张。
 3. **会话迁移工具**：独立命令，读旧事件、写新结构、保留原始日志；先有工具再有自动迁移。
 4. **OpenTelemetry 导出**：把 turn、工具调用、审批等待变成 span；只导出元数据，不导出提示词与用户内容。

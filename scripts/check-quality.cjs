@@ -8,8 +8,12 @@ const path = require('node:path');
 const BUDGETS = {
   expects: 52,
   panics: 2,
-  allows: 50,
-  unsafeBlocks: 210,
+  // +1 allow / +1 unsafe block: `daemon start` hides the parent's standard
+  // handles for one Windows spawn so a detached web host cannot keep a pipe
+  // open after `daemon start --json | ...`; the block is reviewed and scoped
+  // to that one call site in crates/cli/src/web/daemoncmd.rs.
+  allows: 51,
+  unsafeBlocks: 211,
   eslintDisables: 10,
 };
 

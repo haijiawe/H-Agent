@@ -3,21 +3,21 @@
 use super::*;
 
 #[derive(Debug, Default)]
-pub(super) struct WebOptions {
-    pub(super) addr: String,
-    pub(super) model: String,
-    pub(super) workspace: String,
-    pub(super) no_browser: bool,
-    pub(super) sandbox: String,
-    pub(super) ssh: String,
-    pub(super) ssh_workspace: String,
-    pub(super) ssh_fs: bool,
-    pub(super) ssh_sandbox: bool,
-    pub(super) ssh_port: Option<u16>,
-    pub(super) ssh_identity: String,
-    pub(super) approve: String,
-    pub(super) workbench: String,
-    pub(super) positionals: Vec<String>,
+pub(crate) struct WebOptions {
+    pub(crate) addr: String,
+    pub(crate) model: String,
+    pub(crate) workspace: String,
+    pub(crate) no_browser: bool,
+    pub(crate) sandbox: String,
+    pub(crate) ssh: String,
+    pub(crate) ssh_workspace: String,
+    pub(crate) ssh_fs: bool,
+    pub(crate) ssh_sandbox: bool,
+    pub(crate) ssh_port: Option<u16>,
+    pub(crate) ssh_identity: String,
+    pub(crate) approve: String,
+    pub(crate) workbench: String,
+    pub(crate) positionals: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl WebApproveMode {
     }
 }
 
-pub(super) fn parse_web_flags(
+pub(crate) fn parse_web_flags(
     args: &[String],
     stderr: &mut dyn Write,
 ) -> std::result::Result<WebOptions, i32> {

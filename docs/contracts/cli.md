@@ -81,6 +81,7 @@ a bug, not contract. `agent-evolution` does not use exit code `1` for "unknown c
 | `agent-evolution --version` | `-v`, `version` | one version line on stdout | `0` |
 | `agent-evolution chat [flags] [prompt]` | `agent-evolution "<prompt>"` | streamed answer on stdout, diagnostics on stderr | `0`, `1`, `2` or `130` |
 | `agent-evolution web [flags]` | — | `serving <baseURL>` and `session=…` on stderr, plus a credential handoff: an interactive terminal gets `open <url with token>`, a redirected stderr gets `open-url-file <path>` to a 0600 file instead — and the UI in the browser it opens | `0`, `1`, `2` or `130` |
+| `agent-evolution daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
 | `agent-evolution session list [--json]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
 | `agent-evolution session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
 | `agent-evolution session export <id> [--out <path>]` | — | raw JSONL on stdout, or the `--out` file (stdout stays empty) | `0`, `1` or `2` |
@@ -150,6 +151,7 @@ usage:
   agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout
   agent-evolution "<prompt>"             shorthand for agent-evolution chat
   agent-evolution web [flags]            serve the browser UI on loopback
+  agent-evolution daemon <command>       start, stop or inspect a resident host
   agent-evolution session <command>      operate on a session log without running a turn
   agent-evolution config <command>       read or write one config key
   agent-evolution trace <sessionId>      summarize one session log for debugging
@@ -2306,6 +2308,41 @@ atomically renamed over `config.json`, leaving the old file as `config.json.bak`
   `<key> = <compact-json>` line. A key the runtime does not read writes **nothing**
   and exits `1`; a missing key/value exits `2`. After `--`, the first word may be a
   value that starts with `-`.
+
+### 2.21 `agent-evolution daemon <command>`
+
+Owns the lifecycle of the resident host, never a second runtime. `start` runs the
+same `agent-evolution web` binary in the background, writes
+`<dataDir>/daemon.json` only after `/healthz` answers, and appends the child's
+stderr to `<dataDir>/daemon.log`. `status` trusts `/healthz`, not the pid file:
+a state file left behind by a crash reports `running=false`. `stop` sends
+`POST /api/shutdown` with the data-directory token, waits for health to go away,
+and removes the state file; it never guesses a stale pid.
+
+- **`daemon start [web flags] [--json]`**: accepts the `web` flags in §2.8 plus
+  `--json`. `--no-browser` is forced. An existing managed host, a state file
+  whose host is not answering, or an unmanaged host already on the same address
+  is an error, not a silent replacement. Success prints one summary line, and
+  with `--json` one object with `running`, `managed`, `pid`, `addr`,
+  `workspace`, `startedAt`, `state`, and `log`.
+- **`daemon stop [--json]`**: a missing state file is `0` (`not running`). A
+  stale state file is removed and reported as not stopped. A live host is asked
+  to shut down gracefully; if it still answers after 10 s, the state file is
+  kept and the command exits `1`. `stop` cannot reach a host that was started
+  with `web` directly; that one is stopped from its console.
+- **`daemon status [--json]`**: exits `0` only while `/healthz` answers; a
+  managed state file adds `pid`, `workspace`, `startedAt`, and `state`. A host
+  on the default address without a state file is reported as `managed=false`.
+- **State format**: `daemon.json` is one JSON object with `v` (`1` at present),
+  `pid`, `addr`, `workspace`, `startedAt` (Unix seconds), `binary`, and `log`.
+  A different `v` is refused rather than guessed. The file is rewritten
+  atomically; an unreadable or malformed file exits `1`.
+- **Boundaries**: `start` does not create a local runtime, open a local session
+  log, or change provider configuration. `stop` is the only route that asks the
+  host to end; `status` is read-only. Short commands such as `session`, `config`
+  and `trace` still read the same `<dataDir>` directly: they do not need a live
+  host, and they are not proxied through the daemon. Only commands that need a
+  running agent loop (`chat --daemon`) use HTTP.
 
 ---
 

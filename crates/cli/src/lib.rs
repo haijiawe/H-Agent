@@ -161,6 +161,10 @@ pub mod jobcmd;
 #[path = "goal/schedulecmd.rs"]
 pub mod schedulecmd;
 
+// daemon: lifecycle of the resident web host
+#[path = "web/daemoncmd.rs"]
+pub mod daemoncmd;
+
 // shared: cross-command adapters and parsers
 #[path = "shared/attachments.rs"]
 pub mod attachments;
@@ -368,6 +372,7 @@ usage:
   agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout
   agent-evolution \"<prompt>\"             shorthand for agent-evolution chat
   agent-evolution web [flags]            serve the browser UI on loopback
+  agent-evolution daemon <command>       start, stop or inspect a resident host
   agent-evolution session <command>      operate on a session log without running a turn
   agent-evolution config <command>       read or write one config key
   agent-evolution trace <sessionId>      summarize one session log for debugging
@@ -464,6 +469,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "office" => officecmd::run(&args[1..], stdout, stderr),
         "chat" => chat::run(&args[1..], stdout, stderr),
         "web" => web::run(&args[1..], stdout, stderr),
+        "daemon" => daemoncmd::run(&args[1..], stdout, stderr),
         "index" => indexcmd::run(&args[1..], stdout, stderr),
         "memory" => memorycmd::run(&args[1..], stdout, stderr),
         "goal" => goalcmd::run(&args[1..], stdout, stderr),

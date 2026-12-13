@@ -256,7 +256,7 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 | — | I 工具执行：自动压缩 | **已交付** `Options::compact_after_bytes`（默认 512 KiB，0 关闭）+ 轮次边界的 `compact_now`：自己写 `compaction/start`/`summary`/`end` 三事件、从日志重建历史；摘要失败记 `summary-error` 并保留全部历史；4 条集成测试（真的不再发送被压掉的记录、短历史不动、0 关闭、失败不隐藏） |
 | — | I 工具执行：ask_user | **已交付** `ask_user` 工具（`crates/tool/src/builtin/session/ask.rs`）+ `Asker` trait：请求复用 `approval/request`（`kind: "question"`），答案沿 `approval/decision.note` 回来；没有 asker 时工具不存在；CLI 走 stdin（仅终端）、Web 走日志轮询（600s 超时/可取消）；空问题不送达、空答案仍是答案；前端「代理在问你」+ 空回答不许提交；4 条工具单测 + 1 条注册用例 + 2 条策略断言 + 1 条 decision note 回读 + 2 条前端用例 |
 | — | I 工具执行：spill | **已交付** 超 **32 KiB**（`DEFAULT_SPILL_BYTES`，必须低于 64 KiB 的截断线，否则内置工具先砍掉的字节永远救不回来）的原文落 `<工作区>/.agent-evolution/spill/`、transcript 留 4 KiB 预览 + 可 `fs_read` 的路径、meta 记 `spillPath`/`spillBytes`；写盘失败保留原文并记 `spillError`；5 条测试（整份逐字节可读回 / 低于阈值不写 / 写盘失败不撒谎 / 阈值必须低于截断线 / 40 KiB 输出在接线阈值下真的落盘）；真机 1.3 MB `fs_grep` 落盘 65 570 字节，transcript 只留 4 319 字节 |
-| — | A 的跨命令常驻宿主 | 已实现（H7：`agent-evolution web` 每会话持一个 `Agent`，工具/插件/MCP 只装配一次，跨轮复用到会话结束；H4 每轮后抽干 `agent/inbox`。后台 job 另有显式的 `agent-evolution job daemon` 工作区宿主；CLI 单命令本身仍不是常驻进程，跨 CLI 的 agent 轮次仍靠日志与 `agent-evolution-goal`/`agent-evolution-schedule` 另起一次 `run()`） |
+| — | A 的跨命令常驻宿主 | 已实现（H7：`agent-evolution web` 每会话持一个 `Agent`，工具/插件/MCP 只装配一次，跨轮复用到会话结束；H4 每轮后抽干 `agent/inbox`。`agent-evolution daemon start/stop/status` 管常驻宿主的生命周期：`daemon.json` 记录 pid/地址/工作区，`status` 信 `/healthz`，`stop` 走 `POST /api/shutdown` 让在飞回合落盘；`chat --daemon` 连接已有宿主。后台 job 另有显式的 `agent-evolution job daemon` 工作区宿主；CLI 单命令本身仍不是常驻进程，跨 CLI 的 agent 轮次仍靠日志与 `agent-evolution-goal`/`agent-evolution-schedule` 另起一次 `run()`） |
 
 ---
 

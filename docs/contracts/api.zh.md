@@ -236,6 +236,7 @@ the Rust signatures live in the crates' README.md files.
 | 107 | `POST` | `/api/workbenches` | 用校验过的草稿新建一份自定义定义 | `201` |
 | 108 | `GET` | `/api/workbenches/{slug}` | 一份定义，包含提示词正文 | `200` |
 | 109 | `PUT` | `/api/workbenches/{slug}` | 替换一份可编辑定义；`DELETE` 删除自定义包 | `200` |
+| 110 | `POST` | `/api/shutdown` | 请求常驻宿主在在飞回合结束后停止 | `202` |
 
 ### 4.1 `GET /healthz`
 
@@ -2735,6 +2736,22 @@ provider 客户端仍是启动时构建的那个；要换线路仍走
 只删除安装时记录的文件，并逐个比对摘要。返回 `200` 与
 `{"name","version","message"}`。被编辑过的文件返回 `409`，不会静默删除；未知
 bundle 返回 `404`。
+
+### 4.98 `POST /api/shutdown`
+
+不要求请求体。认证、`X-Agent-Evolution-Protocol: 1` 与 loopback 的 `Origin`
+都是必需的，和其他 `POST` 一样。成功回答 `202`：
+
+```json
+{"stopping":true}
+```
+
+服务器取消所有在飞回合，最多等五秒让它们的 `turn/end` 落盘，然后关闭监听。
+应答在这段等待开始前写出，所以监督进程看到的是确认，不是超时。非 `POST` 返回
+`405` 与 `Allow: POST`；宿主已经在停止时再请求一次也会被接受。这条路由是
+`agent-evolution daemon stop` 结束受管宿主的方式；它不是通用的重启或配置重载原语。
+这条路由刻意不出现在 `GET /api/capabilities` 里：它是宿主控制端点，不是 agent 会话
+应该发现并调用的能力；`daemon stop` 直接知道这个路径。
 
 ## 5. 错误信封
 

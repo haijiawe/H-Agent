@@ -53,7 +53,8 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 - **不保证并发安全。** `Host` 没有内部 turn 队列；两个线程同时 `run` 是调用方的错误，
   不是 `Host` 会替你串行化的事情。
 - **不保证跨进程复用。** 关掉进程，MCP 连接和插件宿主就结束；要跨命令复用，走
-  `agent-evolution web`，再用 `chat --daemon` 连它。`Host` 本身不负责 daemon 的生命周期。
+  `agent-evolution daemon start`，再用 `chat --daemon` 连它。`Host` 本身不负责 daemon 的
+  生命周期，`agent-evolution daemon start/stop/status` 才是那层。
 - **不替你决定权限。** `Host` 会使用传入的 `exec_sandbox` 与 approver；`None` 就是
   “没有约束/没有人”，不是“自动安全”。
 - **不把 `into_parts()` 当普通拆分。** 拆开后 runtime 先 drop 会让 agent 持有失效工具句柄；

@@ -79,6 +79,8 @@ mod options;
 mod run;
 mod runner;
 
+pub(crate) use options::{parse_web_flags, WebOptions};
+
 use approvals::*;
 use log::*;
 use options::*;

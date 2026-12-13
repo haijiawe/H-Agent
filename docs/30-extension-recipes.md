@@ -116,18 +116,24 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 
 ### 让一次性命令复用常驻宿主
 
-让一次性命令复用同一个常驻宿主，用 `chat --daemon`：
+让一次性命令复用同一个常驻宿主，用 `daemon` 起停，用 `chat --daemon` 发轮次：
 
 ```text
-agent-evolution web --addr 127.0.0.1:8420 --workspace . --approve web
+agent-evolution daemon start --addr 127.0.0.1:8420 --workspace . --approve web
+agent-evolution daemon status
 agent-evolution chat --daemon auto "总结这个目录"
+agent-evolution daemon stop
 ```
 
-`web` 是常驻宿主；`chat --daemon` 不再构造本地 runtime，而是打开它的 HTTP API，
-用 `<dataDir>/token` 鉴权，在宿主上建会话、发消息、轮询事件。日志和会话锁都归宿主，
-CLI 进程不碰本地日志。`--approve=always` 会自动放行宿主的审批请求，`prompt` 在终端逐条问，
-`never` 让宿主拒绝需要审批的工具。这个最小闭环不提供 `daemon start/stop/status`，也不把
-`session`、`config` 等只读命令改道；它们仍直接读同一个数据目录。
+`web` 是常驻宿主；`daemon start` 启动它并在 `/healthz` 应答后写 `<dataDir>/daemon.json`，
+`stop` 用 `POST /api/shutdown` 让它在在飞回合结束后退出。`chat --daemon` 不再构造本地 runtime，
+而是打开宿主的 HTTP API，用 `<dataDir>/token` 鉴权，在宿主上建会话、发消息、轮询事件。日志和
+会话锁都归宿主，CLI 进程不碰本地日志。`--approve=always` 会自动放行宿主的审批请求，`prompt`
+在终端逐条问，`never` 让宿主拒绝需要审批的工具。
+
+`session`、`config` 等不依赖活宿主的命令仍直接读同一个数据目录：宿主停了它们也应该能工作；
+把它们改道只会让只读命令多一个失败点。跨 profile 时通过 `AGENT_EVOLUTION_HOME` 选不同的配置与
+数据目录。
 
 ## 5. 给插件声明权限
 

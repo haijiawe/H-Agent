@@ -18,7 +18,7 @@ use agent_evolution_cli::{reorder_flags, run, USAGE};
 use agent_evolution_core::{Event, EventType};
 use agent_evolution_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "agent-evolution — an agent harness\n\nusage:\n  agent-evolution --version              print version (fast path, no config)\n  agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout\n  agent-evolution \"<prompt>\"             shorthand for agent-evolution chat\n  agent-evolution web [flags]            serve the browser UI on loopback\n  agent-evolution session <command>      operate on a session log without running a turn\n  agent-evolution config <command>       read or write one config key\n  agent-evolution trace <sessionId>      summarize one session log for debugging\n  agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)\n  agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  agent-evolution eval [flags]           run the deterministic agent-loop eval\n  agent-evolution verify [flags]         run the repository's declared verify commands\n  agent-evolution pr [flags]             render a PR draft from a session log\n  agent-evolution github <command>       save or remove the GitHub token for PR publish\n  agent-evolution import <old-dir>       import a session tree from the old harness\n  agent-evolution index [flags]          rebuild or query the search index\n  agent-evolution memory <command>       list, forget, or compact the memory notebook\n  agent-evolution goal <command>         record, inspect or close a goal\n  agent-evolution schedule <command>     record recurring prompts and run the ones due\n  agent-evolution job daemon [flags]     run the background-job host for a workspace\n  agent-evolution job stop [flags]       ask that host to stop and wait for it\n  agent-evolution plugin <command>       inspect the installed plugin set\n  agent-evolution expert <command>       list or show the expert roster\n  agent-evolution skill <command>        list or show the skills the model was offered\n  agent-evolution self <command>         repair an eval failure in an isolated worktree\n  agent-evolution subagent <command>     list, walk, resume, stop, or run a child\n  agent-evolution team <command>         list teams, or run one over a shared board\n  agent-evolution market <command>       install or remove plugin bundles\n  agent-evolution office <command>       read or write Office documents natively\n  agent-evolution doctor [flags]         check the environment\n  agent-evolution help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "agent-evolution — an agent harness\n\nusage:\n  agent-evolution --version              print version (fast path, no config)\n  agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout\n  agent-evolution \"<prompt>\"             shorthand for agent-evolution chat\n  agent-evolution web [flags]            serve the browser UI on loopback\n  agent-evolution daemon <command>       start, stop or inspect a resident host\n  agent-evolution session <command>      operate on a session log without running a turn\n  agent-evolution config <command>       read or write one config key\n  agent-evolution trace <sessionId>      summarize one session log for debugging\n  agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)\n  agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  agent-evolution eval [flags]           run the deterministic agent-loop eval\n  agent-evolution verify [flags]         run the repository's declared verify commands\n  agent-evolution pr [flags]             render a PR draft from a session log\n  agent-evolution github <command>       save or remove the GitHub token for PR publish\n  agent-evolution import <old-dir>       import a session tree from the old harness\n  agent-evolution index [flags]          rebuild or query the search index\n  agent-evolution memory <command>       list, forget, or compact the memory notebook\n  agent-evolution goal <command>         record, inspect or close a goal\n  agent-evolution schedule <command>     record recurring prompts and run the ones due\n  agent-evolution job daemon [flags]     run the background-job host for a workspace\n  agent-evolution job stop [flags]       ask that host to stop and wait for it\n  agent-evolution plugin <command>       inspect the installed plugin set\n  agent-evolution expert <command>       list or show the expert roster\n  agent-evolution skill <command>        list or show the skills the model was offered\n  agent-evolution self <command>         repair an eval failure in an isolated worktree\n  agent-evolution subagent <command>     list, walk, resume, stop, or run a child\n  agent-evolution team <command>         list teams, or run one over a shared board\n  agent-evolution market <command>       install or remove plugin bundles\n  agent-evolution office <command>       read or write Office documents natively\n  agent-evolution doctor [flags]         check the environment\n  agent-evolution help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -1937,6 +1937,94 @@ fn office_writes_and_reads_pptx() {
     assert_eq!(summary["format"], "pptx");
     assert_eq!(summary["slides"][0]["text"][0], "One");
     assert_eq!(summary["slides"][0]["text"][1], "a");
+}
+
+#[test]
+fn daemon_start_status_and_stop_manage_a_real_host() {
+    let home = TempDir::new("daemon-home");
+    let workspace = TempDir::new("daemon-workspace");
+    let data_dir = home.path.join("data");
+    fs::create_dir_all(&data_dir).expect("data dir");
+    let config = serde_json::json!({
+        "model": "daemon-test-model",
+        "dataDir": data_dir.to_string_lossy(),
+        "sandbox": "workspace-write",
+    });
+    home.write("config.json", &config.to_string());
+
+    let port = {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("free port");
+        listener.local_addr().expect("free address").port()
+    };
+    let addr = format!("127.0.0.1:{port}");
+    let exe = env!("CARGO_BIN_EXE_agent-evolution");
+    let output = Command::new(exe)
+        .args([
+            "daemon",
+            "start",
+            "--addr",
+            &addr,
+            "--workspace",
+            workspace.path.to_str().expect("workspace"),
+            "--json",
+        ])
+        .env("AGENT_EVOLUTION_HOME", &home.path)
+        .env("AGENT_EVOLUTION_API_KEY", "daemon-test-key")
+        .env("AGENT_EVOLUTION_BASE_URL", "http://127.0.0.1:1/v1")
+        .output()
+        .expect("run daemon start");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let started: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("daemon start json");
+    assert_eq!(started["running"], true);
+    assert_eq!(started["managed"], true);
+    assert_eq!(started["addr"], addr);
+
+    let output = Command::new(exe)
+        .args(["daemon", "status", "--json"])
+        .env("AGENT_EVOLUTION_HOME", &home.path)
+        .output()
+        .expect("run daemon status");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let status: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("daemon status json");
+    assert_eq!(status["running"], true);
+    assert_eq!(status["pid"], started["pid"]);
+
+    let output = Command::new(exe)
+        .args(["daemon", "stop", "--json"])
+        .env("AGENT_EVOLUTION_HOME", &home.path)
+        .output()
+        .expect("run daemon stop");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stopped: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("daemon stop json");
+    assert_eq!(stopped["stopped"], true);
+
+    let output = Command::new(exe)
+        .args(["daemon", "status", "--json"])
+        .env("AGENT_EVOLUTION_HOME", &home.path)
+        .output()
+        .expect("run daemon status after stop");
+    assert_eq!(output.status.code(), Some(1), "host still answers");
 }
 
 #[test]
