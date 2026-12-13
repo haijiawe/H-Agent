@@ -49,7 +49,7 @@ Flags:
   --kernel          run the K1-K8 kernel cards (offline, or live with --live)
   --live            use the configured real provider instead of the scripted one
   --model <id>      model override for --live or --gaia
-  --live-task <n>   run only this live task (read_file|write_file|answer)
+  --live-task <n>   run only this live task (read_file|write_file|answer|tool_call)
   --gaia <file>     run a local GAIA-style JSON/JSONL dataset against the live provider
   --gaia-level <n>  only level 1, 2, 3 or all; requires --gaia
   --gaia-limit <n>  run at most n selected GAIA tasks; requires --gaia
@@ -793,6 +793,12 @@ struct Report {
     requests: usize,
     input_tokens: i64,
     output_tokens: i64,
+    cache_read_tokens: i64,
+    cache_write_tokens: i64,
+    /// Model calls whose reported prompt had a non-zero cache read. A number
+    /// of zero means the provider did not expose the signal, not that a cache
+    /// was absent; the raw token counts still say what was billed.
+    cache_read_calls: usize,
     elapsed_ms: u64,
     model_ms: i64,
     final_text: String,
@@ -843,7 +849,7 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
     for report in reports {
         let _ = writeln!(
             stdout,
-            "{} {} steps={} tools={} errors={} tokens={}/{} model={}ms wall={}ms",
+            "{} {} steps={} tools={} errors={} tokens={}/{} cache={}/{} hits={} model={}ms wall={}ms",
             if report.passed { "PASS" } else { "FAIL" },
             report.task,
             report.steps,
@@ -851,6 +857,9 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
             report.tool_errors,
             report.input_tokens,
             report.output_tokens,
+            report.cache_read_tokens,
+            report.cache_write_tokens,
+            report.cache_read_calls,
             report.model_ms,
             report.elapsed_ms
         );
@@ -866,12 +875,21 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
 
 /// One real-model task. The scripted tasks above assert exact tool timing; a
 /// live model is allowed to answer differently, so these assert the outcome
-/// (the file exists, the answer is right), not a fixed call count.
+/// (the file exists, the answer is right) and a tool budget, not a fixed name.
 struct LiveTask {
     name: &'static str,
     description: &'static str,
     prompt: &'static str,
     final_contains: &'static str,
+    /// The floor a live task must clear. The answer-only task keeps zero; a
+    /// task that names a tool would otherwise pass on a confident excuse.
+    min_tool_calls: usize,
+    /// A ceiling, when the task is about choosing one tool rather than
+    /// exhausting the surface. `None` leaves the existing tasks unchanged.
+    max_tool_calls: Option<usize>,
+    /// How many failed tool results the task tolerates. Zero for the smoke
+    /// task: a refusal is a tool result, but it is not a successful call.
+    max_tool_errors: usize,
     check: fn(&Path) -> Result<(), String>,
 }
 
@@ -882,6 +900,9 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "the model reads a fixture through a real tool and answers with its word",
             prompt: "Read notes.txt with the read tool and tell me the single word in it.",
             final_contains: "agent-evolution",
+            min_tool_calls: 1,
+            max_tool_calls: None,
+            max_tool_errors: 0,
             check: no_check,
         },
         LiveTask {
@@ -889,6 +910,9 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "the model writes alpha.txt through a real file tool",
             prompt: "Write the exact text alpha followed by a newline into alpha.txt using the write tool, then say written.",
             final_contains: "",
+            min_tool_calls: 0,
+            max_tool_calls: None,
+            max_tool_errors: 0,
             check: wrote_alpha,
         },
         LiveTask {
@@ -896,6 +920,19 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "a plain answer with no tool call",
             prompt: "What is 6 times 7? Answer with the number only.",
             final_contains: "42",
+            min_tool_calls: 0,
+            max_tool_calls: None,
+            max_tool_errors: 0,
+            check: no_check,
+        },
+        LiveTask {
+            name: "tool_call",
+            description: "a greeting plus a request to call one tool is answered with one successful call",
+            prompt: "你好，调用一个工具。",
+            final_contains: "",
+            min_tool_calls: 1,
+            max_tool_calls: Some(2),
+            max_tool_errors: 0,
             check: no_check,
         },
     ]
@@ -1627,6 +1664,28 @@ fn run_live_task(
     report
 }
 
+fn tool_usage_failures(task: &LiveTask, calls: usize, errors: usize) -> Vec<String> {
+    let mut failures = Vec::new();
+    if calls < task.min_tool_calls {
+        failures.push(format!(
+            "tool calls {calls}, expected at least {}",
+            task.min_tool_calls
+        ));
+    }
+    if let Some(max) = task.max_tool_calls {
+        if calls > max {
+            failures.push(format!("tool calls {calls}, expected at most {max}"));
+        }
+    }
+    if errors > task.max_tool_errors {
+        failures.push(format!(
+            "tool errors {errors}, expected at most {}",
+            task.max_tool_errors
+        ));
+    }
+    failures
+}
+
 fn failed_live_report(task: &LiveTask, message: String) -> Report {
     Report {
         task: task.name,
@@ -1637,6 +1696,9 @@ fn failed_live_report(task: &LiveTask, message: String) -> Report {
         requests: 0,
         input_tokens: 0,
         output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cache_read_calls: 0,
         elapsed_ms: 0,
         model_ms: 0,
         final_text: String::new(),
@@ -1715,6 +1777,11 @@ fn run_live_task_inner(
     if let Err(message) = (task.check)(&workspace) {
         failures.push(message);
     }
+    failures.extend(tool_usage_failures(
+        task,
+        stats.tool_calls,
+        stats.tool_errors,
+    ));
     Ok(Report {
         task: task.name,
         passed: failures.is_empty(),
@@ -1724,6 +1791,9 @@ fn run_live_task_inner(
         requests: stats.requests,
         input_tokens: stats.input_tokens,
         output_tokens: stats.output_tokens,
+        cache_read_tokens: stats.cache_read_tokens,
+        cache_write_tokens: stats.cache_write_tokens,
+        cache_read_calls: stats.cache_read_calls,
         elapsed_ms,
         model_ms: stats.model_ms,
         final_text,
@@ -1894,6 +1964,7 @@ pub(crate) struct LogStats {
     pub(crate) output_tokens: i64,
     pub(crate) cache_read_tokens: i64,
     pub(crate) cache_write_tokens: i64,
+    pub(crate) cache_read_calls: usize,
     pub(crate) approvals: usize,
     pub(crate) model_ms: i64,
     pub(crate) tool_ms: i64,
@@ -2176,10 +2247,14 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
                             .get("outputTokens")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
-                        stats.cache_read_tokens += usage
+                        let cache_read = usage
                             .get("cacheReadTokens")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
+                        stats.cache_read_tokens += cache_read;
+                        if cache_read > 0 {
+                            stats.cache_read_calls += 1;
+                        }
                         stats.cache_write_tokens += usage
                             .get("cacheWriteTokens")
                             .and_then(Value::as_i64)
@@ -2203,6 +2278,9 @@ fn failed_report(task: &Task, message: String) -> Report {
         requests: 0,
         input_tokens: 0,
         output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cache_read_calls: 0,
         elapsed_ms: 0,
         model_ms: 0,
         final_text: String::new(),
@@ -2326,6 +2404,9 @@ fn run_task_inner(task: &Task, base: &Path) -> Result<Report, String> {
         requests: provider.request_count(),
         input_tokens: stats.input_tokens,
         output_tokens: stats.output_tokens,
+        cache_read_tokens: stats.cache_read_tokens,
+        cache_write_tokens: stats.cache_write_tokens,
+        cache_read_calls: stats.cache_read_calls,
         elapsed_ms,
         model_ms: stats.model_ms,
         final_text,
@@ -2442,9 +2523,27 @@ mod tests {
         assert!(stderr.contains("require --live"), "{stderr}");
         let (code, stdout, stderr) = run_cli(&["--list", "--live"]);
         assert_eq!(code, 0, "{stderr}");
-        for name in ["read_file", "write_file", "answer"] {
+        for name in ["read_file", "write_file", "answer", "tool_call"] {
             assert!(stdout.contains(name), "missing {name}: {stdout}");
         }
+    }
+
+    #[test]
+    fn live_tool_budget_rejects_a_refusal_or_a_flood() {
+        let task = live_tasks()
+            .into_iter()
+            .find(|task| task.name == "tool_call")
+            .expect("tool_call task");
+        assert!(tool_usage_failures(&task, 1, 0).is_empty());
+        assert!(tool_usage_failures(&task, 0, 0)
+            .iter()
+            .any(|failure| failure.contains("expected at least 1")));
+        assert!(tool_usage_failures(&task, 3, 0)
+            .iter()
+            .any(|failure| failure.contains("expected at most 2")));
+        assert!(tool_usage_failures(&task, 1, 1)
+            .iter()
+            .any(|failure| failure.contains("tool errors 1")));
     }
 
     #[test]

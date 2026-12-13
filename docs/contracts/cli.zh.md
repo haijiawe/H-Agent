@@ -1177,7 +1177,7 @@ agent-evolution eval [flags]
 | `--kernel` | bool | `false` | 跑已加载的内核任务卡（内嵌 K1–K8 加额外卡）。离线与 live 规则同 `--general`；live 运行额外报告内核指标对象。不能与 `--gaia`、`--live-task` 或 `--general` 同用。 |
 | `--live` | bool | `false` | 使用配置里的真实 provider，而不是脚本化 provider。 |
 | `--model <id>` | string | 配置 `model` | `--live` 或 `--gaia` 的模型覆盖。必须与 `--live` 或 `--gaia` 同用。 |
-| `--live-task <n>` | string | 全部 live 任务 | 只跑这个 live 任务：`read_file`、`write_file` 或 `answer`。必须与 `--live` 同用。 |
+| `--live-task <n>` | string | 全部 live 任务 | 只跑这个 live 任务：`read_file`、`write_file`、`answer` 或 `tool_call`。必须与 `--live` 同用。 |
 | `--gaia <file>` | string | — | 用配置里的 provider 跑本地 GAIA 风格 JSON/JSONL 数据集。 |
 | `--gaia-level <n>` | string | 全部级别 | 只保留 Level `1`、`2`、`3` 或 `all`。必须与 `--gaia` 同用。 |
 | `--gaia-limit <n>` | integer | 不限 | 最多跑这么多条选中的 GAIA 行。必须与 `--gaia` 同用。 |
