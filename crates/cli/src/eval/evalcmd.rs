@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use agent_evolution_agent::search::SearchingRunner;
 use agent_evolution_agent::{
     Agent, EventLog, Options as AgentOptions, ToolResult as AgentToolResult, ToolRunner,
 };
@@ -49,7 +50,7 @@ Flags:
   --kernel          run the K1-K8 kernel cards (offline, or live with --live)
   --live            use the configured real provider instead of the scripted one
   --model <id>      model override for --live or --gaia
-  --live-task <n>   run only this live task (read_file|write_file|answer|tool_call)
+  --live-task <n>   run only this live task (read_file|write_file|answer|tool_call|tool_select_grep|tool_error_recovery|tool_search_discovery)
   --gaia <file>     run a local GAIA-style JSON/JSONL dataset against the live provider
   --gaia-level <n>  only level 1, 2, 3 or all; requires --gaia
   --gaia-limit <n>  run at most n selected GAIA tasks; requires --gaia
@@ -790,6 +791,10 @@ struct Report {
     steps: usize,
     tool_calls: usize,
     tool_errors: usize,
+    /// The names the model actually asked for, in call order. A task can still
+    /// pass when its final state is right and the tool choice was merely
+    /// unusual; the names are here so a baseline can show that drift.
+    tool_names: Vec<String>,
     requests: usize,
     input_tokens: i64,
     output_tokens: i64,
@@ -799,6 +804,15 @@ struct Report {
     /// of zero means the provider did not expose the signal, not that a cache
     /// was absent; the raw token counts still say what was billed.
     cache_read_calls: usize,
+    /// Input tokens the provider billed as not cached. This is the number a
+    /// repeated prompt should drive toward zero once the prefix is warm.
+    uncached_input_tokens: i64,
+    /// First-token latency of the first model call in this turn.
+    first_token_ms: i64,
+    /// Sum of `firstTokenMs` across model calls. It answers "how much of the
+    /// turn was spent waiting for the first visible token", not wall time.
+    total_first_token_ms: i64,
+    first_token_calls: usize,
     elapsed_ms: u64,
     model_ms: i64,
     final_text: String,
@@ -849,7 +863,7 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
     for report in reports {
         let _ = writeln!(
             stdout,
-            "{} {} steps={} tools={} errors={} tokens={}/{} cache={}/{} hits={} model={}ms wall={}ms",
+            "{} {} steps={} tools={} errors={} tokens={}/{} cache={}/{} hits={} ttft={}/{} calls={} uncached={} model={}ms wall={}ms",
             if report.passed { "PASS" } else { "FAIL" },
             report.task,
             report.steps,
@@ -860,6 +874,10 @@ fn render_human(stdout: &mut dyn Write, reports: &[Report], passed: usize, total
             report.cache_read_tokens,
             report.cache_write_tokens,
             report.cache_read_calls,
+            report.first_token_ms,
+            report.total_first_token_ms,
+            report.first_token_calls,
+            report.uncached_input_tokens,
             report.model_ms,
             report.elapsed_ms
         );
@@ -881,12 +899,24 @@ struct LiveTask {
     description: &'static str,
     prompt: &'static str,
     final_contains: &'static str,
+    /// Files the task starts with, relative to its workspace. The runner
+    /// creates parent directories, so a nested fixture stays one line.
+    files: &'static [(&'static str, &'static str)],
+    /// The model sees only these tools. `None` keeps the full eval surface.
+    allowed_tools: Option<&'static [&'static str]>,
+    /// When set, wrap the filtered registry in `SearchingRunner`: the names
+    /// stay advertised every step, everything else is reachable through
+    /// `tool_search`. This is the long-tail discovery path under test.
+    search_core: Option<&'static [&'static str]>,
     /// The floor a live task must clear. The answer-only task keeps zero; a
     /// task that names a tool would otherwise pass on a confident excuse.
     min_tool_calls: usize,
     /// A ceiling, when the task is about choosing one tool rather than
     /// exhausting the surface. `None` leaves the existing tasks unchanged.
     max_tool_calls: Option<usize>,
+    /// Most tasks must not fail a tool. The recovery task expects one failed
+    /// read, so it uses the matching floor below.
+    min_tool_errors: usize,
     /// How many failed tool results the task tolerates. Zero for the smoke
     /// task: a refusal is a tool result, but it is not a successful call.
     max_tool_errors: usize,
@@ -900,8 +930,12 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "the model reads a fixture through a real tool and answers with its word",
             prompt: "Read notes.txt with the read tool and tell me the single word in it.",
             final_contains: "agent-evolution",
+            files: &[("notes.txt", "agent-evolution\n")],
+            allowed_tools: None,
+            search_core: None,
             min_tool_calls: 1,
             max_tool_calls: None,
+            min_tool_errors: 0,
             max_tool_errors: 0,
             check: no_check,
         },
@@ -910,8 +944,12 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "the model writes alpha.txt through a real file tool",
             prompt: "Write the exact text alpha followed by a newline into alpha.txt using the write tool, then say written.",
             final_contains: "",
+            files: &[],
+            allowed_tools: None,
+            search_core: None,
             min_tool_calls: 0,
             max_tool_calls: None,
+            min_tool_errors: 0,
             max_tool_errors: 0,
             check: wrote_alpha,
         },
@@ -920,8 +958,12 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "a plain answer with no tool call",
             prompt: "What is 6 times 7? Answer with the number only.",
             final_contains: "42",
+            files: &[],
+            allowed_tools: None,
+            search_core: None,
             min_tool_calls: 0,
             max_tool_calls: None,
+            min_tool_errors: 0,
             max_tool_errors: 0,
             check: no_check,
         },
@@ -930,8 +972,61 @@ fn live_tasks() -> Vec<LiveTask> {
             description: "a greeting plus a request to call one tool is answered with one successful call",
             prompt: "你好，调用一个工具。",
             final_contains: "",
+            files: &[],
+            allowed_tools: None,
+            search_core: None,
             min_tool_calls: 1,
             max_tool_calls: Some(2),
+            min_tool_errors: 0,
+            max_tool_errors: 0,
+            check: no_check,
+        },
+        LiveTask {
+            name: "tool_select_grep",
+            description: "the model chooses the content search tool instead of guessing",
+            prompt: "Find which file in the workspace contains the exact text needle-7f3a. Use the file search tool, then answer with the file name only.",
+            final_contains: "b.txt",
+            files: &[
+                ("a.txt", "nothing here\n"),
+                ("b.txt", "needle-7f3a\n"),
+            ],
+            allowed_tools: Some(&["fs_grep", "fs_read"]),
+            search_core: None,
+            min_tool_calls: 1,
+            max_tool_calls: Some(3),
+            min_tool_errors: 0,
+            max_tool_errors: 0,
+            check: no_check,
+        },
+        LiveTask {
+            name: "tool_error_recovery",
+            description: "a missing file produces one visible error, then the model writes and reads it back",
+            prompt: "First read missing.txt. That read is expected to fail. Then write missing.txt with exactly OK and read it back. Answer OK.",
+            final_contains: "OK",
+            files: &[],
+            allowed_tools: Some(&["fs_read", "fs_write"]),
+            search_core: None,
+            min_tool_calls: 3,
+            max_tool_calls: Some(5),
+            min_tool_errors: 1,
+            max_tool_errors: 1,
+            check: wrote_ok,
+        },
+        LiveTask {
+            name: "tool_search_discovery",
+            description: "the model discovers a long-tail glob tool through tool_search",
+            prompt: "Use the tool search to discover a file-globbing tool, then list every .txt file in the workspace and answer with their names.",
+            final_contains: "alpha.txt",
+            files: &[
+                ("alpha.txt", "alpha\n"),
+                ("beta.txt", "beta\n"),
+                ("notes.md", "markdown\n"),
+            ],
+            allowed_tools: Some(&["fs_read", "fs_write", "fs_glob", "fs_grep", "environment"]),
+            search_core: Some(&["fs_read", "fs_write", "environment"]),
+            min_tool_calls: 2,
+            max_tool_calls: Some(4),
+            min_tool_errors: 0,
             max_tool_errors: 0,
             check: no_check,
         },
@@ -1677,6 +1772,12 @@ fn tool_usage_failures(task: &LiveTask, calls: usize, errors: usize) -> Vec<Stri
             failures.push(format!("tool calls {calls}, expected at most {max}"));
         }
     }
+    if errors < task.min_tool_errors {
+        failures.push(format!(
+            "tool errors {errors}, expected at least {}",
+            task.min_tool_errors
+        ));
+    }
     if errors > task.max_tool_errors {
         failures.push(format!(
             "tool errors {errors}, expected at most {}",
@@ -1693,12 +1794,17 @@ fn failed_live_report(task: &LiveTask, message: String) -> Report {
         steps: 0,
         tool_calls: 0,
         tool_errors: 0,
+        tool_names: Vec::new(),
         requests: 0,
         input_tokens: 0,
         output_tokens: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
         cache_read_calls: 0,
+        uncached_input_tokens: 0,
+        first_token_ms: 0,
+        total_first_token_ms: 0,
+        first_token_calls: 0,
         elapsed_ms: 0,
         model_ms: 0,
         final_text: String::new(),
@@ -1719,8 +1825,14 @@ fn run_live_task_inner(
     let data_dir = base.join("data");
     fs::create_dir_all(&workspace).map_err(|err| format!("create live workspace: {err}"))?;
     fs::create_dir_all(&data_dir).map_err(|err| format!("create live data dir: {err}"))?;
-    fs::write(workspace.join("notes.txt"), "agent-evolution\n")
-        .map_err(|err| format!("write live fixture: {err}"))?;
+    for (name, contents) in task.files {
+        let path = workspace.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("create fixture dir for {name}: {err}"))?;
+        }
+        fs::write(&path, contents).map_err(|err| format!("write live fixture {name}: {err}"))?;
+    }
 
     let log_path = data_dir.join("sessions").join("s_live_eval.jsonl");
     if let Some(sessions) = log_path.parent() {
@@ -1745,7 +1857,8 @@ fn run_live_task_inner(
     );
     options.system =
         "You are running a small live eval task. Use a tool when the task names one.".to_string();
-    options.tools = Some(tools.build(&workspace, &data_dir));
+    options.tools =
+        Some(tools.build_filtered(&workspace, &data_dir, task.allowed_tools, task.search_core));
     options.max_steps = 10;
     options.dispatch = crate::telemetry::dispatch("s_live_eval", model, "live-eval");
     let agent =
@@ -1788,12 +1901,17 @@ fn run_live_task_inner(
         steps,
         tool_calls: stats.tool_calls,
         tool_errors: stats.tool_errors,
+        tool_names: stats.tool_names,
         requests: stats.requests,
         input_tokens: stats.input_tokens,
         output_tokens: stats.output_tokens,
         cache_read_tokens: stats.cache_read_tokens,
         cache_write_tokens: stats.cache_write_tokens,
         cache_read_calls: stats.cache_read_calls,
+        uncached_input_tokens: stats.uncached_input_tokens,
+        first_token_ms: stats.first_token_ms,
+        total_first_token_ms: stats.total_first_token_ms,
+        first_token_calls: stats.first_token_calls,
         elapsed_ms,
         model_ms: stats.model_ms,
         final_text,
@@ -1959,12 +2077,17 @@ pub(crate) struct LogStats {
     pub(crate) events: usize,
     pub(crate) tool_calls: usize,
     pub(crate) tool_errors: usize,
+    pub(crate) tool_names: Vec<String>,
     pub(crate) requests: usize,
     pub(crate) input_tokens: i64,
     pub(crate) output_tokens: i64,
     pub(crate) cache_read_tokens: i64,
     pub(crate) cache_write_tokens: i64,
     pub(crate) cache_read_calls: usize,
+    pub(crate) uncached_input_tokens: i64,
+    pub(crate) first_token_ms: i64,
+    pub(crate) total_first_token_ms: i64,
+    pub(crate) first_token_calls: usize,
     pub(crate) approvals: usize,
     pub(crate) model_ms: i64,
     pub(crate) tool_ms: i64,
@@ -1988,6 +2111,15 @@ fn wrote_alpha(workspace: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("alpha.txt contains {:?}", text))
+    }
+}
+
+fn wrote_ok(workspace: &Path) -> Result<(), String> {
+    let text = fs::read_to_string(workspace.join("missing.txt")).map_err(|e| e.to_string())?;
+    if text.trim() == "OK" {
+        Ok(())
+    } else {
+        Err(format!("missing.txt contains {:?}", text))
     }
 }
 
@@ -2153,6 +2285,20 @@ impl ToolFactory {
     }
 
     pub(crate) fn build(&self, workspace: &Path, data_dir: &Path) -> Arc<dyn ToolRunner> {
+        self.build_filtered(workspace, data_dir, None, None)
+    }
+
+    /// `allowed` is a hard surface cut: a model cannot call a name outside it.
+    /// `search_core` keeps that small set advertised and wraps the rest in
+    /// `tool_search`, which is how a workbench keeps its prefix short without
+    /// hiding the long tail.
+    pub(crate) fn build_filtered(
+        &self,
+        workspace: &Path,
+        data_dir: &Path,
+        allowed: Option<&[&str]>,
+        search_core: Option<&[&str]>,
+    ) -> Arc<dyn ToolRunner> {
         let mut options = agent_evolution_tool::Options::new(DefaultLimits);
         options.data_dir = data_dir.to_path_buf();
         // The eval harness is the only surface that reads `meta.finalAnswer`.
@@ -2160,7 +2306,15 @@ impl ToolFactory {
         options.final_answer = true;
         options.net = self.net.clone();
         options.search = self.search.clone();
-        let registry = Registry::new(agent_evolution_tool::all(&options));
+        let all = agent_evolution_tool::all(&options);
+        let selected = match allowed {
+            None => all,
+            Some(allowed) => all
+                .into_iter()
+                .filter(|tool| allowed.contains(&tool.spec().name.as_str()))
+                .collect(),
+        };
+        let registry = Registry::new(selected);
         let executor = Executor::new(
             Arc::new(registry),
             ExecutorOptions {
@@ -2169,7 +2323,14 @@ impl ToolFactory {
                 ..ExecutorOptions::default()
             },
         );
-        Arc::new(Runner { executor })
+        let runner: Arc<dyn ToolRunner> = Arc::new(Runner { executor });
+        match search_core {
+            Some(core) => Arc::new(SearchingRunner::new(
+                runner,
+                core.iter().map(|name| name.to_string()).collect(),
+            )),
+            None => runner,
+        }
     }
 }
 
@@ -2209,6 +2370,14 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
             stats.events += 1;
             if event.typ == EventType::TOOL_CALL.0 {
                 stats.tool_calls += 1;
+                if let Some(name) = event
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("tool"))
+                    .and_then(Value::as_str)
+                {
+                    stats.tool_names.push(name.to_string());
+                }
             }
             if event.typ == EventType::APPROVAL_REQUEST.0 {
                 stats.approvals += 1;
@@ -2238,11 +2407,23 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
                         .get("durationMs")
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
+                    let first_token = payload
+                        .get("firstTokenMs")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    if first_token > 0 {
+                        if stats.first_token_ms == 0 {
+                            stats.first_token_ms = first_token;
+                        }
+                        stats.total_first_token_ms += first_token;
+                        stats.first_token_calls += 1;
+                    }
                     if let Some(usage) = payload.get("usage") {
-                        stats.input_tokens += usage
+                        let input = usage
                             .get("inputTokens")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
+                        stats.input_tokens += input;
                         stats.output_tokens += usage
                             .get("outputTokens")
                             .and_then(Value::as_i64)
@@ -2259,6 +2440,10 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
                             .get("cacheWriteTokens")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
+                        stats.uncached_input_tokens += usage
+                            .get("uncachedInputTokens")
+                            .and_then(Value::as_i64)
+                            .unwrap_or((input - cache_read).max(0));
                     }
                 }
             }
@@ -2275,12 +2460,17 @@ fn failed_report(task: &Task, message: String) -> Report {
         steps: 0,
         tool_calls: 0,
         tool_errors: 0,
+        tool_names: Vec::new(),
         requests: 0,
         input_tokens: 0,
         output_tokens: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
         cache_read_calls: 0,
+        uncached_input_tokens: 0,
+        first_token_ms: 0,
+        total_first_token_ms: 0,
+        first_token_calls: 0,
         elapsed_ms: 0,
         model_ms: 0,
         final_text: String::new(),
@@ -2401,12 +2591,17 @@ fn run_task_inner(task: &Task, base: &Path) -> Result<Report, String> {
         steps: result.steps,
         tool_calls: stats.tool_calls,
         tool_errors: stats.tool_errors,
+        tool_names: stats.tool_names,
         requests: provider.request_count(),
         input_tokens: stats.input_tokens,
         output_tokens: stats.output_tokens,
         cache_read_tokens: stats.cache_read_tokens,
         cache_write_tokens: stats.cache_write_tokens,
         cache_read_calls: stats.cache_read_calls,
+        uncached_input_tokens: stats.uncached_input_tokens,
+        first_token_ms: stats.first_token_ms,
+        total_first_token_ms: stats.total_first_token_ms,
+        first_token_calls: stats.first_token_calls,
         elapsed_ms,
         model_ms: stats.model_ms,
         final_text,
@@ -2523,7 +2718,15 @@ mod tests {
         assert!(stderr.contains("require --live"), "{stderr}");
         let (code, stdout, stderr) = run_cli(&["--list", "--live"]);
         assert_eq!(code, 0, "{stderr}");
-        for name in ["read_file", "write_file", "answer", "tool_call"] {
+        for name in [
+            "read_file",
+            "write_file",
+            "answer",
+            "tool_call",
+            "tool_select_grep",
+            "tool_error_recovery",
+            "tool_search_discovery",
+        ] {
             assert!(stdout.contains(name), "missing {name}: {stdout}");
         }
     }
@@ -2544,6 +2747,76 @@ mod tests {
         assert!(tool_usage_failures(&task, 1, 1)
             .iter()
             .any(|failure| failure.contains("tool errors 1")));
+    }
+
+    #[test]
+    fn live_error_floor_makes_recovery_observable() {
+        let task = live_tasks()
+            .into_iter()
+            .find(|task| task.name == "tool_error_recovery")
+            .expect("recovery task");
+        assert!(tool_usage_failures(&task, 3, 1).is_empty());
+        assert!(tool_usage_failures(&task, 3, 0)
+            .iter()
+            .any(|failure| failure.contains("expected at least 1")));
+        assert!(tool_usage_failures(&task, 3, 2)
+            .iter()
+            .any(|failure| failure.contains("expected at most 1")));
+    }
+
+    #[test]
+    fn a_task_filter_is_a_hard_tool_surface_cut() {
+        let base = unique_base();
+        let workspace = base.join("workspace");
+        let data = base.join("data");
+        fs::create_dir_all(&workspace).expect("workspace");
+        fs::create_dir_all(&data).expect("data");
+        let runner = ToolFactory::plain().build_filtered(
+            &workspace,
+            &data,
+            Some(&["fs_read", "fs_write"]),
+            None,
+        );
+        let names = runner
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["fs_read", "fs_write"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn searching_surface_keeps_only_the_core_then_tool_search() {
+        let base = unique_base();
+        let workspace = base.join("workspace");
+        let data = base.join("data");
+        fs::create_dir_all(&workspace).expect("workspace");
+        fs::create_dir_all(&data).expect("data");
+        let runner = ToolFactory::plain().build_filtered(
+            &workspace,
+            &data,
+            Some(&["fs_read", "fs_write", "fs_grep", "environment"]),
+            Some(&["fs_read", "environment"]),
+        );
+        let names = runner
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"fs_read".to_string()), "{names:?}");
+        assert!(names.contains(&"environment".to_string()), "{names:?}");
+        assert!(names.contains(&"tool_search".to_string()), "{names:?}");
+        assert!(!names.contains(&"fs_grep".to_string()), "{names:?}");
+        assert!(!names.contains(&"fs_write".to_string()), "{names:?}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_report_names_the_tool_it_actually_ran() {
+        let report = run_task(&tasks()[0], false);
+        assert_eq!(report.tool_calls, 1);
+        assert_eq!(report.tool_names, vec!["fs_read".to_string()]);
     }
 
     #[test]

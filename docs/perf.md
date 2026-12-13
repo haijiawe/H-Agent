@@ -162,12 +162,31 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 说明缓存已热；`cacheWriteTokens` 三次都是 0，提供方没有报告写入量，不能据此说
 「没有写缓存」。这不是延迟基准：样本只有三次，而且第一、二次的输出长度不同。
 
+## 工具 ACI（同日）
+
+三条 live ACI 任务各跑一次，全部通过：
+
+| 任务 | 步骤 | 工具调用 | 工具错误 | 实际工具 | firstToken | 累计首 token | 未缓存 | wall |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| `tool_select_grep` | 2 | 1 | 0 | `fs_grep` | 5,178 ms | 24,898 ms | 74 | 25,236 ms |
+| `tool_error_recovery` | 4 | 3 | 1 | `fs_read` → `fs_write` → `fs_read` | 1,652 ms | 4,991 ms | 148 | 6,211 ms |
+| `tool_search_discovery` | 4 | 3 | 0 | `tool_search` → `fs_glob` → `fs_glob` | 1,223 ms | 5,038 ms | 1,976 | 5,690 ms |
+
+`tool_select_grep` 的 25 秒不是工具慢，是第一次模型请求的首 token 等了 5.2 秒、后续
+解码/网关拖长；工具本身只有毫秒级。`tool_error_recovery` 的 `toolErrors=1` 是任务故意
+制造的缺失文件错误，不是回归；它证明模型看到错误后继续写入并读回。
+
+这三条现在也是 `eval --live --live-task <name>` 的一部分；任务还会把实际工具名写进
+`toolNames`，所以“通过但选错工具”可以在基线里看见，而不是只看最终文本。
+
 ## 下一步
 
-1. **工具轮还剩 18 个 schema 与 23,992 字节系统提示。** 下一步按工作台测“核心工具 +
-   `tool_search` 长尾”能省多少；不要一次性删 schema，模型需要参数契约才能调用。
-2. **把 TTFT 纳入 live eval 报告。** 会话日志已经有 `firstTokenMs`；`eval --kernel --live`
-   目前只报 `modelMs`，下一步应同时报首 token 与 decode，否则“模型慢”仍然是一个混合值。
+1. **工具轮前缀已经降到 13 个 schema / 8,058 字节系统提示（干净区）。** 仓库工作区
+   约 10,871 token，多出的约 4.4k 来自 `AGENTS.md` 注入，不是工具 schema 暴涨；
+   下一步按工作台测“核心工具 + `tool_search` 长尾”的预算，而不是一次性删 schema。
+2. **把 TTFT 纳入内核卡报告。** 独立 live 任务已经报 `firstTokenMs`、累计首 token、
+   未缓存 token 和 `toolNames`；`eval --kernel --live` 的 `KernelMetrics` 仍只有 `modelMs`，
+   下一步要把同一组字段接到卡片报告，否则“模型慢”在卡片里仍是混合值。
 3. **DSH 对照扩到多轮带工具。** 当前只有同模型单轮；多轮才能看出工具结果裁剪、压缩和
    第二轮前缀缓存是否真的对齐。
 4. **延迟结论要等网关空闲。** 这次同一提示词的 TTFT 从 2.1 s 抖到 39 s；至少 5 轮、

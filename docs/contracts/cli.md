@@ -1395,7 +1395,7 @@ agent-evolution eval [flags]
 | `--kernel` | bool | `false` | Run the loaded kernel cards (embedded K1–K8 plus extras). Same offline and live rules as `--general`; a live run also reports the kernel metrics object. Cannot be combined with `--gaia`, `--live-task` or `--general`. |
 | `--live` | bool | `false` | Use the configured real provider instead of the scripted one. |
 | `--model <id>` | string | config `model` | Model override for `--live` or `--gaia`. Requires `--live` or `--gaia`. |
-| `--live-task <n>` | string | all live tasks | Run only this live task: `read_file`, `write_file`, `answer`, or `tool_call`. Requires `--live`. |
+| `--live-task <n>` | string | all live tasks | Run only this live task: `read_file`, `write_file`, `answer`, `tool_call`, `tool_select_grep`, `tool_error_recovery`, or `tool_search_discovery`. Requires `--live`. |
 | `--gaia <file>` | string | — | Run a local GAIA-style JSON/JSONL dataset against the configured provider. |
 | `--gaia-level <n>` | string | all levels | Keep only Level `1`, `2`, `3`, or `all`. Requires `--gaia`. |
 | `--gaia-limit <n>` | integer | no limit | Run at most this many selected GAIA rows. Requires `--gaia`. |

@@ -368,6 +368,15 @@ impl FakeLlm {
             .len()
     }
 
+    fn last_request(&self) -> String {
+        self.requests
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .last()
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Make the next request answer with a tool call instead of text.
     fn script_tool_call(&self, name: &str, args: &str) {
         self.script
@@ -434,6 +443,17 @@ fn spawn_web(
     stderr_path: &Path,
     extra_env: &[(&str, &str)],
 ) -> std::process::Child {
+    spawn_web_with_args(home, workspace, base_url, stderr_path, extra_env, &[])
+}
+
+fn spawn_web_with_args(
+    home: &Path,
+    workspace: &str,
+    base_url: &str,
+    stderr_path: &Path,
+    extra_env: &[(&str, &str)],
+    extra_args: &[&str],
+) -> std::process::Child {
     let stderr = fs::File::create(stderr_path).expect("create web stderr log");
     let mut command = Command::new(env!("CARGO_BIN_EXE_agent-evolution"));
     command
@@ -449,6 +469,7 @@ fn spawn_web(
             "--approve",
             "never",
         ])
+        .args(extra_args)
         .env("AGENT_EVOLUTION_HOME", home)
         .env("AGENT_EVOLUTION_BASE_URL", base_url)
         .env("AGENT_EVOLUTION_API_KEY", "test-key")
@@ -2857,6 +2878,180 @@ fn web_turns_apply_the_declared_cache_policy() {
     assert!(
         text.contains("\"cacheMode\":\"automatic\"") && text.contains("\"cacheScope\":\"shared\""),
         "{text}"
+    );
+}
+
+#[test]
+fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupted() {
+    let _web = web_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let home = TempDir::new("web-crash-home");
+    let ws = TempDir::new("web-crash-ws");
+    home.write(
+        "config.json",
+        "{\"model\":\"fake\",\"memory\":{\"autoExtract\":false}}",
+    );
+    let fake = FakeLlm::start();
+    let hold = if cfg!(windows) {
+        "ping -n 10 127.0.0.1 > NUL"
+    } else {
+        "sleep 10"
+    };
+    fake.script_tool_call(
+        "shell",
+        &serde_json::json!({"command": hold, "description": "recovery hold"}).to_string(),
+    );
+
+    let workspace = ws.path.to_str().expect("utf8 workspace").to_string();
+    let stderr1 = home.path.join("web-crash-1.log");
+    let stderr2 = home.path.join("web-crash-2.log");
+    let child = spawn_web_with_args(
+        &home.path,
+        &workspace,
+        fake.base_url(),
+        &stderr1,
+        &[],
+        &["--sandbox", "full-access", "--approve", "always"],
+    );
+    let port = wait_for_web_port(&stderr1);
+    let mut first = WebChild(child);
+
+    let token_path = home.path.join("token");
+    let mut token = String::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if token.is_empty() {
+            token = fs::read_to_string(&token_path)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+        }
+        if !token.is_empty() {
+            let (status, _) = web_request(port, "GET", "/api/capabilities", &token, "", "");
+            if status == 200 {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "web did not become ready; stderr: {}",
+            fs::read_to_string(&stderr1).unwrap_or_default()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        "/api/sessions",
+        &token,
+        "",
+        &format!("{{\"workspace\":{workspace:?},\"model\":\"fake\"}}"),
+    );
+    assert_eq!(status, 201, "{body}");
+    let created: serde_json::Value = serde_json::from_str(&body).expect("create-session json");
+    let session = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let log = home.path.join("sessions").join(format!("{session}.jsonl"));
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        &format!("/api/sessions/{session}/messages"),
+        &token,
+        "Idempotency-Key: crash-before-tool\r\n",
+        "{\"text\":\"hold the shell open\"}",
+    );
+    assert_eq!(status, 202, "{body}");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("\"type\":\"tool/call\"") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tool call never landed in {log:?}: {text}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let _ = first.0.kill();
+    let _ = first.0.wait();
+    drop(first);
+    thread::sleep(Duration::from_millis(300));
+
+    let child = spawn_web_with_args(
+        &home.path,
+        &workspace,
+        fake.base_url(),
+        &stderr2,
+        &[],
+        &["--sandbox", "full-access", "--approve", "always"],
+    );
+    let port = wait_for_web_port(&stderr2);
+    let _second = WebChild(child);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("\"reason\":\"interrupted\"") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recovery did not close the crashed turn; stderr: {}",
+            fs::read_to_string(&stderr2).unwrap_or_default()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        &format!("/api/sessions/{session}/messages"),
+        &token,
+        "Idempotency-Key: crash-after-tool\r\n",
+        "{\"text\":\"tell me what happened\"}",
+    );
+    assert_eq!(status, 202, "{body}");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        if text.lines().any(|line| {
+            line.contains("\"type\":\"assistant/message\"")
+                && line.contains("\"turn\":2")
+                && line.contains("\"text\":")
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the second turn never finished: {text}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let text = fs::read_to_string(&log).expect("read crashed session log");
+    assert_eq!(
+        text.matches("\"type\":\"tool/call\"").count(),
+        1,
+        "the killed call must not be replayed: {text}"
+    );
+    let ends: Vec<serde_json::Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["type"] == "turn/end" && event["turn"] == 1)
+        .collect();
+    assert_eq!(ends.len(), 1, "one interrupted turn/end: {text}");
+    assert_eq!(ends[0]["payload"]["reason"], "interrupted", "{text}");
+    assert!(
+        fake.last_request().contains("interrupted"),
+        "the next model request must carry the synthetic interrupted result: {}",
+        fake.last_request()
     );
 }
 
