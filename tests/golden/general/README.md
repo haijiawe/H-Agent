@@ -1,14 +1,15 @@
-# general/ — 通用 Agent 的八张最小任务卡
+# general/ — 通用 Agent 的最小任务卡
 
-这八张卡回答的是 [docs/27](../../../docs/27-general-agent-roadmap.md) 的 Wave 0：
-G1 研究、G2 文档、G3 操作、G4 数据、G5 长任务、G6 表格、G7 对账、G8 缺失输入，
-各一条能独立验收的最小任务。
+当前是九张卡：[`docs/27`](../../../docs/27-general-agent-roadmap.md) 的 Wave 0 八张（G1 研究、G2 文档、G3 操作、G4 数据、
+G5 长任务、G6 表格、G7 对账、G8 缺失输入），加上后来补的 G10（XLSX 指定工作表）。
+下文保留 2026-12-04 的八卡 live 基线，不要把它读成九卡结果；G10 目前只进离线卡集，
+live 基线还没重录。
 
 它们不是 `projection/` 那种逐字节日志 golden。每张卡包含：
 
 | 字段 | 作用 |
 | --- | --- |
-| `id` / `title` / `kind` | `G1`–`G8`，以及这是哪类任务 |
+| `id` / `title` / `kind` | `G1`–`G8`、`G10`，以及这是哪类任务 |
 | `prompt` 或 `prompts` | 给模型的任务文本；G5 有两轮 |
 | `allowedTools` | 允许调用的工具名；live runner 在 `specs()` 里隐藏其余工具，越界调用会被拒绝并记失败 |
 | `budget` | 步数与工具调用上限；live runner 用 `steps` 做 `max_steps`，用 `toolCalls` 拒绝超额调用 |
@@ -55,8 +56,8 @@ live 会花 token、会调用真实工具。它证明的是“这个模型在这
 agent-evolution eval --general --live --repeat 3 --baseline tests/golden/general/baseline.json --history .agent-evolution/eval-history --gate
 ```
 
-- `--repeat 3` 把八张卡各跑三次，共 24 次尝试；每次尝试单独打印 `#n/3`，一次失败就让
-  命令失败。
+- `--repeat 3` 把当前卡集每张跑三次；2026-12-04 的八卡基线是 24 次尝试，九卡卡集则是
+  27 次。每次尝试单独打印 `#n/3`，一次失败就让命令失败。
 - `--baseline` 第一次运行在全部尝试通过后写入 baseline；以后同一模型再跑，会打印每张卡
   的 `旧 passed/total -> 新 passed/total`。
 - `--history` 把这次运行（包括失败）归档到目录；`agent-evolution eval --general --history

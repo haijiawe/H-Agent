@@ -6,8 +6,9 @@
 `agent-evolution self repair` 的隔离工作树修复循环、`agent-evolution self cycle` 的评测到修复编排、
 `agent-evolution self evolve` 的全量卡集回归门禁与修复编排、`agent-evolution doctor` 的通用能力段都已
 落地。8 卡单轮是 8/8，`--repeat 3` 是 23/24（G6 抖动），所以卡与 runner 算落地，稳定性
-还不算通过。Wave 2 的 Office 原生 CLI 已落地 DOCX/XLSX 读写与 PPTX 标题/要点读写，其余
-未开工。**
+还不算通过。2026-12-13 卡集增加了 G10（XLSX 指定工作表），当前是 G1–G8 + G10 共九张；
+下文 8 卡数字保留为 2026-12-04 的基线，不是九卡结果。Wave 2 的 Office 原生 CLI 已落地
+DOCX/XLSX 读写与 PPTX 标题/要点读写，其余未开工。**
 **基线：`b4a8f1c`（Wave 0 之前的仓库基线）。**
 
 这份文档回答一个问题：`agent-evolution` 已经是一个能写代码的本地 Agent 宿主，离“通用

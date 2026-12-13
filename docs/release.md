@@ -136,7 +136,9 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 
 ## 6. 安装与升级
 
-没有安装器，也没有 `self-update` 命令。下载你平台的产物、校验它（§5）、放进 `PATH`，然后（在 Unix 上）给它可执行权限：
+仓库里有 `scripts/install.ps1` 和 `scripts/install.sh`，只负责把一个已经构建好的二进制复制到
+PATH（不会下载）；没有打包好的图形安装器、签名安装包，也没有 `self-update` 命令。下载你平台的产物、
+校验它（§5）、放进 `PATH`，然后（在 Unix 上）给它可执行权限：
 
 ```sh
 chmod +x agent-evolution-linux-amd64     # 或者 agent-evolution-darwin-arm64

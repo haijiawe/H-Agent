@@ -126,8 +126,9 @@ cargo tree --offline -p agent-evolution-cli --edges normal --depth 1
 这几个内部 crate；第二条会显示 `agent-evolution-cli` 直接依赖几乎所有产品 crate。**这意味着“搬 loop”很容易，
 “搬完整产品”不是目录复制，而是要用 `crates/runtime/src/wiring/mod.rs` 的装配层，而不是把 CLI 整个拖走。**
 
-`crates/runtime` 已经是独立的 L3 装配层；下一步是把它稳定成 `RuntimeOptions`/`Runtime` 门面。
-在门面稳定前，外部宿主可以先依赖这个 crate，但不要依赖 `agent-evolution-cli`：那会把 server、UI 相关
+`crates/runtime` 是独立的 L3 装配层，`Runtime::build`/`RuntimeOptions` 已经是稳定门面。
+门面负责工具装配；会话、循环和 provider 仍要按上表组合 crate，目前没有单独的 umbrella SDK。
+外部宿主可以依赖 `agent-evolution-runtime`，但不要依赖 `agent-evolution-cli`：那会把 server、UI 相关
 依赖一起拖进去。`protocol` 与 `web/src/api/core/protocol.ts` 是手工镜像，没有生成器；搬 UI 或改
 wire 类型时两边必须一起动。冻结契约 `docs/contracts/` 和语言中立的 `tests/` 应当随
 agent 一起带走，它们是兼容性的判据。

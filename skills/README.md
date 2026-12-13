@@ -7,7 +7,7 @@
 
 | 目录 | 是什么 |
 | --- | --- |
-| [`office/`](office/SKILL.md) | 生成与检查 docx / xlsx / pptx / PDF。驱动外部程序，不自己实现 Office 格式 |
+| [`office/`](office/SKILL.md) | 用原生 `agent-evolution office` 读写 docx / xlsx / pptx 的常用子集；只有格式转换才探测 LibreOffice |
 
 ## 一个技能长什么样
 
