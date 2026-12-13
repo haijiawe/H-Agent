@@ -25,6 +25,8 @@ pub mod facts;
 pub mod history;
 #[path = "context/payload.rs"]
 pub mod payload;
+#[path = "context/stream.rs"]
+pub mod stream;
 #[path = "context/summarizer.rs"]
 pub mod summarizer;
 #[path = "context/untrusted.rs"]

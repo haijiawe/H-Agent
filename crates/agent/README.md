@@ -30,7 +30,7 @@ gate: cargo run -q -p archcheck --offline
 
 ## 依赖与边界
 
-只依赖 agent-evolution-core（事件与错误）、agent-evolution-llm（冻结的 provider 契约）、agent-evolution-session（store 与投影）、agent-evolution-context（工具结果修剪的纯函数）和 serde_json。绝不导入 agent-evolution-tool 或任何更高层；工具由 `ToolRunner` 提供。历史永远从日志重建——本 crate 不保存会话真相的第二份副本。没有 async 运行时，没有新依赖，没有 unsafe。
+只依赖 agent-evolution-core（事件与错误）、agent-evolution-llm（冻结的 provider 契约）、agent-evolution-session（store 与投影）、agent-evolution-context（工具结果修剪的纯函数）、serde（把带时刻的流记录序列化为 wire JSON）和 serde_json。绝不导入 agent-evolution-tool 或任何更高层；工具由 `ToolRunner` 提供。历史永远从日志重建——本 crate 不保存会话真相的第二份副本。没有 async 运行时，没有 unsafe；serde 只服务于 events-v1 的 wire 形状，不引入第二套序列化模型。
 
 ## 不要做
 
@@ -43,4 +43,4 @@ gate: cargo run -q -p archcheck --offline
 - 不要退回到编造的摘要文本。
 - 不要允许观察者反驳改写者：listener 绝不能改变循环发出的内容——那是 `Hooks` 的事，而且它有记录。
 - 不要加 `agent-evolution-tool` 依赖，也（不经 `may_import` 声明）不要改 `Cargo.toml` / `architecture.yaml`。
-- 不要把修剪写进日志：Options::prune 只缩短**这次请求**携带的工具结果（在快照上就地改），日志与 	ool/result 记录一个字节都不动；持久压缩是 context/compressed，语义不同。Options::cache.allows_history_rewrite 为假时必须拒绝修剪并在 equest/context.pruneBlocked 上说出来。
+- 不要让修剪只活在内存里：`Options::prune` 必须把这次替换写成可重放的 `compaction/prune`（目标 seq、callId、前后字节），折叠时按 seq 替换消息文本；原始 `tool/result` 一个字节都不改。目标不存在、不是工具消息或字节数不匹配时让折叠失败，不能静默假装修剪过。`Options::cache.allows_history_rewrite` 为假时必须拒绝修剪，并在 `request/context.pruneBlocked` 上说出来。

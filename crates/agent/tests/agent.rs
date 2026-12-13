@@ -1366,6 +1366,11 @@ fn a_failed_attempt_records_the_usage_it_consumed() {
     assert_eq!(payload["usage"]["inputTokens"], json!(9));
     assert_eq!(payload["usage"]["outputTokens"], json!(2));
     assert_eq!(payload["outcome"], json!("retry"));
+    assert_eq!(
+        payload["stream"][0]["type"], "usage",
+        "a failed attempt must keep the fragments it received: {payload}"
+    );
+    assert_eq!(payload["stream"][0]["usage"]["inputTokens"], json!(9));
 }
 
 /// G1: the header says why a request exists. The first one of a turn is
@@ -2600,6 +2605,24 @@ fn first_token_ms_records_the_decode_window() {
         first <= duration,
         "the first token cannot be after the completed message: {payload}"
     );
+
+    // The stream keeps every fragment boundary, not just the concatenated
+    // answer: a replay can tell when each piece arrived, which a single
+    // `durationMs` cannot.
+    let stream = payload
+        .get("stream")
+        .and_then(|value| value.as_array())
+        .expect("stream");
+    assert_eq!(stream[0]["type"], "text-chunks");
+    assert_eq!(stream[0]["texts"], json!(["po", "ng"]));
+    assert!(stream[0]["time0"].as_i64().expect("time0") > 0);
+    assert_eq!(
+        stream[0]["dt"].as_array().expect("dt").len(),
+        stream[0]["texts"].as_array().expect("texts").len() - 1,
+        "a run with n fragments must carry n-1 gaps: {payload}"
+    );
+    let last = stream.last().expect("finish");
+    assert_eq!(last["type"], "finish");
 }
 
 /// A runner whose result asks the loop to write a progress row. The payload is

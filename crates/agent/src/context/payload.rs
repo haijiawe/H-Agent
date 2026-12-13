@@ -8,6 +8,8 @@ use agent_evolution_core::EventType;
 use agent_evolution_llm::Usage;
 use serde_json::{json, Map, Value};
 
+use crate::stream::StreamRecord;
+
 pub const STOP_END_TURN: &str = "end_turn";
 pub const STOP_TOOL_USE: &str = "tool_use";
 pub const STOP_CANCELLED: &str = "cancelled";
@@ -317,6 +319,7 @@ pub fn assistant_attempt(
     code: &str,
     retryable: bool,
     accounting: &AttemptAccounting,
+    stream: &[StreamRecord],
 ) -> (EventType, Value) {
     let mut m = Map::new();
     m.insert("attempt".into(), json!(attempt));
@@ -342,6 +345,12 @@ pub fn assistant_attempt(
     // by a reader that does not know this rule.
     if accounting.usage.total() > 0 {
         m.insert("usage".into(), usage_payload(&accounting.usage));
+    }
+    // A failed attempt keeps the fragments it managed to receive. Absent
+    // means it never opened or sent no fragment; an empty array would be a
+    // second way to say the same thing and is deliberately not written.
+    if !stream.is_empty() {
+        m.insert("stream".into(), json!(stream));
     }
     (EventType::ASSISTANT_ATTEMPT, Value::Object(m))
 }
@@ -454,7 +463,7 @@ mod tests {
             duration_ms: 84,
             first_token_ms: Some(13),
         };
-        let (typ, value) = assistant_attempt(1, "retry", "reset", "io", true, &accounting);
+        let (typ, value) = assistant_attempt(1, "retry", "reset", "io", true, &accounting, &[]);
         assert_eq!(typ, EventType::ASSISTANT_ATTEMPT);
         assert_eq!(value["attempt"], json!(1));
         assert_eq!(value["usage"]["inputTokens"], json!(21));
@@ -465,8 +474,15 @@ mod tests {
 
     #[test]
     fn an_attempt_without_usage_or_timing_keeps_those_members_absent() {
-        let (_, value) =
-            assistant_attempt(0, "error", "boom", "", false, &AttemptAccounting::default());
+        let (_, value) = assistant_attempt(
+            0,
+            "error",
+            "boom",
+            "",
+            false,
+            &AttemptAccounting::default(),
+            &[],
+        );
         assert!(value.get("usage").is_none());
         assert!(value.get("durationMs").is_none());
         assert!(value.get("firstTokenMs").is_none());

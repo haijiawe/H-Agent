@@ -11,4 +11,5 @@ agent-evolution-core = { path = "../core" }
 agent-evolution-session = { path = "../session" }
 agent-evolution-llm = { path = "../llm" }
 agent-evolution-context = { path = "../context" }
+serde.workspace = true
 serde_json.workspace = true

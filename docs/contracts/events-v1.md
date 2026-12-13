@@ -179,7 +179,7 @@ The v1 type catalogue is **open**. These forty-four types have producers in `age
 | `step/end` | one model call finished | `index`, `reason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`) |
 | `llm/call` | a request is about to be sent | `model`, `messages` (count), `tools` (names), optional `temperature`, `maxTokens` |
 | `user/message` | user input is accepted (at turn start, or mid turn by a surface that supports steering — the surface writes this row when it takes the input in, and the loop only puts the text in front of the model at the next step boundary, never a second row) | `text`, `attachments` (array), optional `steering` (`true` for a mid-turn row), optional `idempotencyKey` (the HTTP key that accepted this prompt), optional `plan` (`true`; a retry reads it and stays read-only) |
-| `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `reasoning` (§4.0.15), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
+| `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
 | `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object) |
 | `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2) |
 | `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs`, optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`) |
@@ -199,7 +199,7 @@ The v1 type catalogue is **open**. These forty-four types have producers in `age
 | `compaction/prune` | the loop shortened old tool results for a request, after preparing it and before the model sees it (§4.0.6) | `items` (`[{seq,callId,output,bytesBefore,bytesAfter}]`), `bytesSaved` |
 | `request/header` | the loop names a request it is about to send (§4.0.7) | `reason` (`initial` \| `series` \| `change` \| `resume`), `model`, `messages` (count), `tools` (names) |
 | `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
-| `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage` |
+| `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage`, optional `stream` (§4.0.25) |
 | `agent/inbox` | one change to the durable input queues (§4.0.8) | `target` (`next turn` \| `next step`), `start`, `removed`, `inserted` (`[{id,text}]`) |
 | `agent/status` | a resident loop entered or left a phase (§4.0.8) | `phase` (`running` \| `maintenance` \| `idle`) |
 | `file/write` | a person saved a buffer through the editor (§4.0.10) | `path` (workspace relative), `bytes`, `sha256` |
@@ -638,13 +638,16 @@ Two additive rows record them.
   later step of the same run. The message bodies are deliberately absent: they are
   already on earlier rows, and copying them would make this row as large as the
   request itself.
-  `assistant/attempt{attempt,outcome,retryable,message?,code?,durationMs?,firstTokenMs?,usage?}`
+  `assistant/attempt{attempt,outcome,retryable,message?,code?,durationMs?,firstTokenMs?,usage?,stream?}`
   is written for every provider attempt that did **not** become the visible answer.
   `outcome` is `retry` (the loop will try again), `error` (it will not), or
   `cancelled`. `attempt` is 0 based within the step. `durationMs` is this attempt's
   own wall time; `firstTokenMs` is measured from this attempt's start, not from the
   turn's first byte, so a retry's wait does not inflate the successful attempt's
   decode latency. `usage` is this attempt's own consumption, not a running total.
+  `stream` is this attempt's timed fragments, including those received before the
+  failure (§4.0.25); a reader can replay how far the attempt got, not only where
+  it stopped.
   `assistant/message.usage` remains the step total and therefore includes the
   failed attempts that preceded the visible one; subtract the attempt rows to
   recover the visible attempt's share, and do not add them on top of the message.
@@ -1243,6 +1246,41 @@ starts, and the agent loop never reads the row.
    a rebuild of the next prompt must not include it.
 3. **A replay appends once.** The same `idempotencyKey` returns the first row's
    seq and writes nothing; reusing the key for another act is refused.
+
+### 4.0.25 `assistant/message` and `assistant/attempt`: timed stream records
+
+`stream` is an optional array on both rows. It is the provider stream as it
+arrived, compressed into runs: every fragment's arrival time, not only the
+concatenated answer. The successful attempt writes it on `assistant/message`; a
+failed attempt writes what it managed to receive on `assistant/attempt`. An
+absent member means the writer received no timed fragment; an empty array says
+the same thing and is never written.
+
+| record type | members | meaning |
+|     |     |     |
+| `text-chunks` | `time0`, `index`, `dt`, `texts` | consecutive visible-text deltas |
+| `reasoning-chunks` | `time0`, `index`, `dt`, `texts` | consecutive reasoning deltas |
+| `tool-call-chunks` | `time0`, `index`, `dt`, `id`, `name`, `args` | consecutive argument fragments of one tool call |
+| `tool-call-delta` | `time`, `index`, `id`, `name`, `argumentsDelta` | a tool-call fragment that could not form a run (empty id or name) |
+| `usage` | `time`, `usage` | provider usage as it arrived (§3) |
+| `finish` | `time`, `stopReason` | the provider's stop reason as it arrived |
+
+1. **A run reconstructs every boundary.** For a `text-chunks` or
+   `reasoning-chunks` run, `texts.len() == dt.len() + 1`; fragment `i` arrived at
+   `time0 + sum(dt[0..i])`. `tool-call-chunks` has the same shape over `args`.
+   A reader MUST NOT use the concatenation alone when the timing is what it
+   needs.
+2. **A run only continues while the kind continues.** A reasoning delta breaks a
+   text run, and a different tool call id, index or name starts a new run. Raw
+   records cover usage, the finish reason, and fragments that have no run form.
+3. **The member is evidence, not history.** A rebuild of the next prompt uses
+   `text`, `reasoning` and the tool calls, exactly as before this member existed.
+   A reader that does not know a record type MUST leave it unrendered; it never
+   rejects the row because the stream grew a variant.
+4. **The timing is the writer's clock, not wall time.** `time0` and `dt` are
+   milliseconds on the same clock that produced `durationMs` and `firstTokenMs`.
+   They order fragments within one attempt; they do not order events across
+   attempts or sessions.
 
 ## 5. Append only, never rewrite
 

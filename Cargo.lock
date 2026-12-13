@@ -16,6 +16,7 @@ dependencies = [
  "agent-evolution-core",
  "agent-evolution-llm",
  "agent-evolution-session",
+ "serde",
  "serde_json",
 ]
 

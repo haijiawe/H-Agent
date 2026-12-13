@@ -91,13 +91,14 @@ agent-evolution 没有这一层，把"注入当前步"交给 `SteeringHook` 读�
 
 | 能力 | DSH 在哪 | agent-evolution 现状 | 状态 |
 |---|---|---|---|
-| attempt 级事务 `AssistantStreamAttempt`（attemptId） | `core/agent-loop/src/assistant-stream.ts` | 每次**未成为可见答案**的尝试落一条 `assistant/attempt`（`attempt`/`outcome`/`retryable`/`message`/`code`/`durationMs`/`firstTokenMs`/`usage`），成功那次仍只落一条 `assistant/message`（G1 `09c255e`，用量与耗时本轮补齐）；没有 DSH 的 attemptId 对象，日志里用 `(turn,step,attempt)` 定位 | 已实现（G1 + 本轮） |
+| attempt 级事务 `AssistantStreamAttempt`（attemptId） | `core/agent-loop/src/assistant-stream.ts` | 每次**未成为可见答案**的尝试落一条 `assistant/attempt`（`attempt`/`outcome`/`retryable`/`message`/`code`/`durationMs`/`firstTokenMs`/`usage`/`stream`），成功那次仍只落一条 `assistant/message`（G1 `09c255e`，用量与耗时本轮补齐）；没有 DSH 的 attemptId 对象，日志里用 `(turn,step,attempt)` 定位 | 已实现（G1 + 本轮） |
+| 逐 chunk 计时流 `AssistantStreamRecord[]` | `assistant-stream.ts` 的 `AssistantStreamAccumulator` / `expandAssistantStream` | `crates/agent/src/context/stream.rs` 把 text/reasoning/tool-call 增量压成 `time0`+`dt` 的 run，usage/finish 与无法成段的碎片落 raw；成功的流写在 `assistant/message.stream`，失败尝试已收到的部分写在 `assistant/attempt.stream`（§4.0.25）。不逐字复制 DSH 类型，语义相同 | 已实现（本轮） |
 | `request/header`（reason: initial/resume/change/series） | `agent.ts` `buildRequest()` | `crates/agent/src/context/payload.rs` 的 `request_header(reason, model, messages, tools)`，`Agent::request_reason()` 给出四值之一（工具集合变化→`change`，`prompt_recorded`→`resume`）（G1） | 已实现（G1） |
 | `request/context`（provider/model/contextWindow） | `packages/core/agent-loop/src/agent.ts` 的 `buildRequest` | `crates/agent/src/context/payload.rs` 的 `request_context`：`provider`/`model`/`messages`/`tools`/`temperature`/`maxTokens`/`stop`/`systemBytes`/`systemFingerprint`；H1 `request/context` 事件一行一请求 | 已实现（H1，比 DSH 多记采样参数与系统提示指纹） |
 | 失败/取消/流错误落 `assistant/attempt`（**不进模型历史**） | `assistant-stream.ts` `settle()` | `Agent::record_attempt()` 在 `stream()` 的七个失败/取消分支写 `assistant/attempt`（`assistant/attempt` 不在 `to_llm_messages` 的可见类型里，因此永不喂回 provider）（G1） | 已实现（G1） |
 | header 冻结防插件篡改（`deepFreeze`+`WeakSet`） | `agent.ts` `buildRequest()` | Rust 的所有权已经排除了「共享可变请求」这个前提：`Request` 按值传给 provider，hook 只拿到 `&[Message]` 且必须自己 clone 才能改。证据测试代替运行时冻结：`crates/agent/tests/agent.rs` 的 `a_transient_rewrite_does_not_reach_the_next_step`（改写只影响发出的请求，日志仍是操作者的原话）与 `an_earlier_request_is_a_snapshot_not_a_window_into_later_history`（前一个请求不会随后续步骤增长） | 已实现（H6，用测试而非 `Object.freeze`） |
 
-**已补齐（本轮）**：失败尝试自己的 `usage`、`durationMs`、`firstTokenMs` 现在就在 `assistant/attempt` 行里；`usage` 是这一次尝试的消耗，不是累计总额，重试的等待也不会抬高成功尝试的 `firstTokenMs`。事件顺序、失败原因、是否可重试仍原样保留。
+**已补齐（本轮）**：失败尝试自己的 `usage`、`durationMs`、`firstTokenMs` 现在就在 `assistant/attempt` 行里；`usage` 是这一次尝试的消耗，不是累计总额，重试的等待也不会抬高成功尝试的 `firstTokenMs`。成功与失败尝试现在都带 `stream`：每个 text/reasoning/tool-call 片段的到达时刻都能还原，失败尝试保留失败前收到的部分。事件顺序、失败原因、是否可重试仍原样保留。
 
 ---
 

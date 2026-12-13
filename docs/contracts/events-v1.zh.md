@@ -164,7 +164,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十四种
 | `step/end` | 一次模型调用结束时 | `index`、`reason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`） |
 | `llm/call` | 一个请求即将发出时 | `model`、`messages`（数量）、`tools`（名字），可选的 `temperature`、`maxTokens` |
 | `user/message` | 用户输入被接受时（在轮次开始时，或在支持转向的界面上于轮次中途——该界面在收下输入时写这一行，而循环只会在下一个步边界把文本放到模型面前，绝不会写第二行） | `text`、`attachments`（数组），可选的 `steering`（轮次中途的行为 `true`）、可选的 `idempotencyKey`（接受这条提示词的 HTTP 键）、可选的 `plan`（`true`；重试读到它并保持只读） |
-| `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `reasoning`（§4.0.15）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
+| `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
 | `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象） |
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2） |
 | `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`，可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
@@ -184,7 +184,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十四种
 | `compaction/prune` | 循环为一次请求裁短了旧的工具结果，发生在请求准备好之后、模型看到它之前（§4.0.6） | `items`（`[{seq,callId,output,bytesBefore,bytesAfter}]`）、`bytesSaved` |
 | `request/header` | 循环为它即将发出的请求命名（§4.0.7） | `reason`（`initial` \| `series` \| `change` \| `resume`）、`model`、`messages`（数量）、`tools`（名字） |
 | `request/context` | 循环记录一个请求实际携带了什么（§4.0.9） | 可选的 `provider`、`model`、`messages`（数量）、`tools`（数量）、可选的 `temperature`、可选的 `maxTokens`、可选的 `contextWindow`、可选的 `stop`、`systemBytes`、`systemFingerprint`、可选的 `toolsFingerprint`、可选的 `pruned`、可选的 `prunedBytes`、可选的 `pruneBlocked`、可选的 `cacheMode`、可选的 `cacheScope`、可选的 `cacheRewrite` |
-| `assistant/attempt` | 一次**没有**成为可见答案的 provider 尝试（§4.0.7） | `attempt`（从 0 开始）、`outcome`（`retry` \| `error` \| `cancelled`）、`retryable`（布尔），可选的 `message`，可选的 `code`，可选的 `durationMs`，可选的 `firstTokenMs`，可选的 `usage` |
+| `assistant/attempt` | 一次**没有**成为可见答案的 provider 尝试（§4.0.7） | `attempt`（从 0 开始）、`outcome`（`retry` \| `error` \| `cancelled`）、`retryable`（布尔），可选的 `message`，可选的 `code`，可选的 `durationMs`，可选的 `firstTokenMs`，可选的 `usage`，可选的 `stream`（§4.0.25） |
 | `agent/inbox` | 对持久输入队列的一次改动（§4.0.8） | `target`（`next turn` \| `next step`）、`start`、`removed`、`inserted`（`[{id,text}]`） |
 | `agent/status` | 一个常驻循环进入或离开某个阶段（§4.0.8） | `phase`（`running` \| `maintenance` \| `idle`） |
 | `file/write` | 一个人通过编辑器保存了缓冲区（§4.0.10） | `path`（工作区相对路径）、`bytes`、`sha256` |
@@ -595,14 +595,15 @@ id，都会在写出第一个事件之前失败。这就是让子会话挺过重
   HTTP 层已经记录过的轮次时是 `resume`，当工具集与上一个请求不同时是 `change`，
   对同一次运行之后每一步是 `series`。消息正文刻意缺席：它们已经在更早的行上了，
   复制它们会让这一行和请求本身一样大。
-  `assistant/attempt{attempt,outcome,retryable,message?,code?,durationMs?,firstTokenMs?,usage?}`
+  `assistant/attempt{attempt,outcome,retryable,message?,code?,durationMs?,firstTokenMs?,usage?,stream?}`
   对每一次**没有**成为可见答案的 provider 尝试写一次。`outcome` 是 `retry`（循环会再试）、
   `error`（不会）或 `cancelled`。`attempt` 在步内从 0 开始。`durationMs` 是这一次尝试
   自己的墙钟时间；`firstTokenMs` 从这一次尝试开始计时，而不是从轮次的第一个字节开始，
   所以重试的等待不会抬高成功那一次的解码延迟。`usage` 是这一次尝试自己的消耗，不是累计
-  总额。`assistant/message.usage` 仍然是这一步的总量，因此包含可见尝试之前的失败尝试；
-  要看可见尝试自己的份额，应当从总量里减去 attempt 行，而不是把 attempt 行再加到
-  message 上。
+  总额。`stream` 是这一次尝试的带时刻片段，包含失败前已经收到的部分（§4.0.25）；读者
+  能重放这次尝试走到了多远，而不只是停在哪里。`assistant/message.usage` 仍然是这一步的
+  总量，因此包含可见尝试之前的失败尝试；要看可见尝试自己的份额，应当从总量里减去
+  attempt 行，而不是把 attempt 行再加到 message 上。
 
 **成功的尝试不写 `assistant/attempt` 行。** 它就是该步已经记录的那唯一一条
 `assistant/message`，所以只折叠 `assistant/message` 的读者看到的，正是这些行出现之前
@@ -1085,6 +1086,34 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 2. **这一行不是模型输入。** 它给操作者和后续分析读；重建下一次提示时不得把它装进去。
 3. **重放只追加一次。** 同一个 `idempotencyKey` 返回第一行的 seq 且不再写入；把该键
    挪作他用会被拒绝。
+
+### 4.0.25 `assistant/message` 与 `assistant/attempt`：带时刻的流记录
+
+`stream` 是这两行上的可选数组。它是 provider 流到达时的样子，压成若干段：每个
+片段的到达时刻，而不只是拼接后的答案。成功的尝试把它写在 `assistant/message` 上；
+失败的尝试把已经收到的部分写在 `assistant/attempt` 上。成员缺席表示写者没有收到
+任何带时刻的片段；空数组表达同一件事，永不写入。
+
+| 记录类型 | 成员 | 含义 |
+|     |     |     |
+| `text-chunks` | `time0`、`index`、`dt`、`texts` | 连续的可见文本增量 |
+| `reasoning-chunks` | `time0`、`index`、`dt`、`texts` | 连续的思考文本增量 |
+| `tool-call-chunks` | `time0`、`index`、`dt`、`id`、`name`、`args` | 同一次工具调用的连续参数片段 |
+| `tool-call-delta` | `time`、`index`、`id`、`name`、`argumentsDelta` | 无法成段的工具调用片段（id 或 name 为空） |
+| `usage` | `time`、`usage` | provider 到达时的用量（§3） |
+| `finish` | `time`、`stopReason` | provider 到达时的停止原因 |
+
+1. **一段记录能还原每个边界。** 对 `text-chunks` 或 `reasoning-chunks` 段，
+   `texts.len() == dt.len() + 1`；第 `i` 个片段到达于 `time0 + sum(dt[0..i])`。
+   `tool-call-chunks` 对 `args` 有同样的形状。需要时刻的读者 MUST NOT 只看拼接结果。
+2. **只有同类连续才留在一段里。** 一个思考增量会打断文本段；不同的工具调用 id、
+   index 或 name 会开启新段。`usage`、停止原因以及无法成段的片段用原始记录承载。
+3. **这个成员是证据，不是历史。** 重建下一次提示仍然使用 `text`、`reasoning` 和
+   工具调用，与这个成员出现之前完全一样。不认识某种记录类型的读者 MUST 不渲染它；
+   它永不因为流里多了一种变体而拒绝整行。
+4. **时刻是写者的时钟，不是墙钟。** `time0` 与 `dt` 是同一个产生 `durationMs` 和
+   `firstTokenMs` 的时钟上的毫秒。它们给同一次尝试内的片段排序；它们不给跨尝试或
+   跨会话的事件排序。
 
 ## 5. 只追加，永不重写
 

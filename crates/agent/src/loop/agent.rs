@@ -36,6 +36,7 @@ use crate::payload::{
     STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE,
 };
 use crate::repeat::Decision;
+use crate::stream::{StreamRecord, StreamRecorder};
 use crate::tool::{EventLog, ToolResult, ToolRunner};
 
 /// Callback receiving each streamed text fragment.
@@ -1861,7 +1862,8 @@ impl Agent {
         // measurable. It is passed back separately instead of living on
         // `StreamOut`, so the error paths keep returning one shape.
         let mut first_token_ms = None;
-        let streamed = self.stream(&req, &mut first_token_ms);
+        let mut streamed_stream = Vec::new();
+        let streamed = self.stream(&req, &mut first_token_ms, &mut streamed_stream);
         let duration_ms = (self.opt.clock)() - started;
 
         let mut payload = Map::new();
@@ -1885,6 +1887,12 @@ impl Agent {
         }
         if streamed.stop == STOP_CANCELLED {
             payload.insert("partial".into(), json!(true));
+        }
+        // Absent means the provider sent no timed fragment (non-streaming
+        // replay or an empty response); an empty array would be a second way
+        // to say the same thing.
+        if !streamed_stream.is_empty() {
+            payload.insert("stream".into(), json!(&streamed_stream));
         }
         let _ = self.emit(
             turn,
@@ -1930,7 +1938,12 @@ impl Agent {
         reason.to_string()
     }
 
-    fn stream(&self, req: &Request, first_token_ms: &mut Option<i64>) -> StreamOut {
+    fn stream(
+        &self,
+        req: &Request,
+        first_token_ms: &mut Option<i64>,
+        out_stream: &mut Vec<StreamRecord>,
+    ) -> StreamOut {
         let mut text = String::new();
         // Reasoning is collected separately from text: it is recorded on the
         // message, never mixed into the answer the user sees.
@@ -1951,9 +1964,12 @@ impl Agent {
                             attempt,
                             "cancelled",
                             &e,
-                            &attempt_usage,
-                            (self.opt.clock)() - attempt_started,
-                            *first_token_ms,
+                            AttemptAccounting {
+                                usage: attempt_usage,
+                                duration_ms: (self.opt.clock)() - attempt_started,
+                                first_token_ms: *first_token_ms,
+                            },
+                            &[],
                         );
                         return StreamOut {
                             text,
@@ -1974,9 +1990,12 @@ impl Agent {
                             attempt,
                             "retry",
                             &e,
-                            &attempt_usage,
-                            (self.opt.clock)() - attempt_started,
-                            *first_token_ms,
+                            AttemptAccounting {
+                                usage: attempt_usage,
+                                duration_ms: (self.opt.clock)() - attempt_started,
+                                first_token_ms: *first_token_ms,
+                            },
+                            &[],
                         );
                         self.wait_retry(&e);
                         continue;
@@ -1989,9 +2008,12 @@ impl Agent {
                                 attempt,
                                 "retry",
                                 &e,
-                                &attempt_usage,
-                                (self.opt.clock)() - attempt_started,
-                                *first_token_ms,
+                                AttemptAccounting {
+                                    usage: attempt_usage,
+                                    duration_ms: (self.opt.clock)() - attempt_started,
+                                    first_token_ms: *first_token_ms,
+                                },
+                                &[],
                             );
                             self.wait_retry(&e);
                             continue;
@@ -2002,9 +2024,12 @@ impl Agent {
                                 attempt,
                                 "error",
                                 &e,
-                                &attempt_usage,
-                                (self.opt.clock)() - attempt_started,
-                                *first_token_ms,
+                                AttemptAccounting {
+                                    usage: attempt_usage,
+                                    duration_ms: (self.opt.clock)() - attempt_started,
+                                    first_token_ms: *first_token_ms,
+                                },
+                                &[],
                             );
                             self.record_error_from(&hook_err);
                             return StreamOut {
@@ -2021,9 +2046,12 @@ impl Agent {
                         attempt,
                         "error",
                         &e,
-                        &attempt_usage,
-                        (self.opt.clock)() - attempt_started,
-                        *first_token_ms,
+                        AttemptAccounting {
+                            usage: attempt_usage,
+                            duration_ms: (self.opt.clock)() - attempt_started,
+                            first_token_ms: *first_token_ms,
+                        },
+                        &[],
                     );
                     self.record_error_from(&e);
                     return StreamOut {
@@ -2056,10 +2084,14 @@ impl Agent {
                     attempt,
                     "cancelled",
                     &err,
-                    &attempt_usage,
-                    (self.opt.clock)() - attempt_started,
-                    *first_token_ms,
+                    AttemptAccounting {
+                        usage: attempt_usage,
+                        duration_ms: (self.opt.clock)() - attempt_started,
+                        first_token_ms: *first_token_ms,
+                    },
+                    &consumed.stream,
                 );
+                *out_stream = consumed.stream;
                 return StreamOut {
                     text,
                     reasoning,
@@ -2081,9 +2113,12 @@ impl Agent {
                         attempt,
                         "retry",
                         &e,
-                        &attempt_usage,
-                        (self.opt.clock)() - attempt_started,
-                        *first_token_ms,
+                        AttemptAccounting {
+                            usage: attempt_usage,
+                            duration_ms: (self.opt.clock)() - attempt_started,
+                            first_token_ms: *first_token_ms,
+                        },
+                        &consumed.stream,
                     );
                     self.wait_retry(&e);
                     continue;
@@ -2097,9 +2132,12 @@ impl Agent {
                                 attempt,
                                 "retry",
                                 &e,
-                                &attempt_usage,
-                                (self.opt.clock)() - attempt_started,
-                                *first_token_ms,
+                                AttemptAccounting {
+                                    usage: attempt_usage,
+                                    duration_ms: (self.opt.clock)() - attempt_started,
+                                    first_token_ms: *first_token_ms,
+                                },
+                                &consumed.stream,
                             );
                             self.wait_retry(&e);
                             continue;
@@ -2110,11 +2148,15 @@ impl Agent {
                                 attempt,
                                 "error",
                                 &e,
-                                &attempt_usage,
-                                (self.opt.clock)() - attempt_started,
-                                *first_token_ms,
+                                AttemptAccounting {
+                                    usage: attempt_usage,
+                                    duration_ms: (self.opt.clock)() - attempt_started,
+                                    first_token_ms: *first_token_ms,
+                                },
+                                &consumed.stream,
                             );
                             self.record_error_from(&hook_err);
+                            *out_stream = consumed.stream;
                             return StreamOut {
                                 text,
                                 reasoning,
@@ -2130,11 +2172,15 @@ impl Agent {
                     attempt,
                     "error",
                     &e,
-                    &attempt_usage,
-                    (self.opt.clock)() - attempt_started,
-                    *first_token_ms,
+                    AttemptAccounting {
+                        usage: attempt_usage,
+                        duration_ms: (self.opt.clock)() - attempt_started,
+                        first_token_ms: *first_token_ms,
+                    },
+                    &consumed.stream,
                 );
                 self.record_error_from(&e);
+                *out_stream = consumed.stream;
                 return StreamOut {
                     text,
                     reasoning,
@@ -2151,11 +2197,15 @@ impl Agent {
                         attempt,
                         "error",
                         &e,
-                        &attempt_usage,
-                        (self.opt.clock)() - attempt_started,
-                        *first_token_ms,
+                        AttemptAccounting {
+                            usage: attempt_usage,
+                            duration_ms: (self.opt.clock)() - attempt_started,
+                            first_token_ms: *first_token_ms,
+                        },
+                        &consumed.stream,
                     );
                     self.record_error_from(&e);
+                    *out_stream = consumed.stream;
                     return StreamOut {
                         text,
                         reasoning,
@@ -2168,6 +2218,7 @@ impl Agent {
             };
             let stop =
                 stop_with_calls(normalize_stop(consumed.stop_reason.as_deref()), calls.len());
+            *out_stream = consumed.stream;
             return StreamOut {
                 text,
                 reasoning,
@@ -2200,9 +2251,8 @@ impl Agent {
         attempt: usize,
         outcome: &str,
         err: &Error,
-        usage: &Usage,
-        duration_ms: i64,
-        first_token_ms: Option<i64>,
+        accounting: AttemptAccounting,
+        stream: &[StreamRecord],
     ) {
         let _ = self.emit(
             self.cur_turn.load(Ordering::SeqCst),
@@ -2213,11 +2263,8 @@ impl Agent {
                 err.message(),
                 code_of(err),
                 retryable_of(err),
-                &AttemptAccounting {
-                    usage: *usage,
-                    duration_ms,
-                    first_token_ms,
-                },
+                &accounting,
+                stream,
             ),
         );
     }
@@ -2257,6 +2304,7 @@ impl Agent {
         let mut text = String::new();
         let mut reasoning = String::new();
         let mut stop_reason: Option<String> = None;
+        let mut recorder = StreamRecorder::default();
         loop {
             if self.opt.cancel.is_cancelled() {
                 return Consumed {
@@ -2265,25 +2313,28 @@ impl Agent {
                     stop_reason,
                     cancelled: true,
                     error: None,
+                    stream: recorder.into_records(),
                 };
             }
             match closer.stream.recv() {
                 Ok(Some(delta)) => {
-                    // Any first output delta counts: visible text, reasoning,
-                    // or a tool-call fragment. A usage-only or stop-only delta
-                    // is bookkeeping, not generation.
+                    // One clock read per fragment: the same timestamp orders
+                    // the compact stream, measures the first token, and is not
+                    // re-derived after the callbacks run.
+                    let time = (self.opt.clock)();
                     if first_token_ms.is_none()
                         && (!delta.text.is_empty()
                             || !delta.reasoning.is_empty()
                             || delta.tool_call.is_some())
                     {
-                        let elapsed = (self.opt.clock)() - started;
+                        let elapsed = time - started;
                         if elapsed > 0 {
                             *first_token_ms = Some(elapsed);
                         }
                     }
                     if !delta.text.is_empty() {
                         text.push_str(&delta.text);
+                        recorder.text(time, &delta.text);
                         if let Some(cb) = &self.opt.on_text {
                             cb(&delta.text);
                         }
@@ -2297,6 +2348,7 @@ impl Agent {
                     }
                     if !delta.reasoning.is_empty() {
                         reasoning.push_str(&delta.reasoning);
+                        recorder.reasoning(time, &delta.reasoning);
                         if let Some(cb) = &self.opt.on_reasoning {
                             cb(
                                 self.cur_turn.load(Ordering::SeqCst),
@@ -2305,14 +2357,17 @@ impl Agent {
                             );
                         }
                     }
-                    if let Some(tc) = delta.tool_call {
+                    if let Some(tc) = delta.tool_call.clone() {
+                        recorder.tool_call(time, &tc);
                         agg.add(tc);
                     }
                     if let Some(u) = delta.usage {
+                        recorder.usage(time, u);
                         usage.add(u);
                     }
-                    if delta.stop_reason.is_some() {
-                        stop_reason = delta.stop_reason;
+                    if let Some(reason) = delta.stop_reason {
+                        recorder.finish(time, &reason);
+                        stop_reason = Some(reason);
                     }
                 }
                 Ok(None) => break,
@@ -2323,6 +2378,7 @@ impl Agent {
                         stop_reason,
                         cancelled: is_cancelled(&e),
                         error: Some(e),
+                        stream: recorder.into_records(),
                     };
                 }
             }
@@ -2333,6 +2389,7 @@ impl Agent {
             stop_reason,
             cancelled: false,
             error: None,
+            stream: recorder.into_records(),
         }
     }
 
@@ -2971,6 +3028,7 @@ struct Consumed {
     stop_reason: Option<String>,
     cancelled: bool,
     error: Option<Error>,
+    stream: Vec<StreamRecord>,
 }
 
 /// Guarantees `Stream::close` is called exactly once on every return path.
