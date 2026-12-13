@@ -195,6 +195,15 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
                 ))
             }
         }
+        Check::LinesEq { lines, .. } => {
+            let body = read_text(&path)?;
+            let actual = body.lines().count();
+            if actual == *lines {
+                Ok(())
+            } else {
+                Err(format!("the file has {actual} lines, expected {lines}"))
+            }
+        }
         Check::NotContains { text, .. } => {
             let body = read_text(&path)?;
             if body.contains(text) {

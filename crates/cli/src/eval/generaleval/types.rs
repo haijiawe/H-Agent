@@ -58,6 +58,14 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
+    /// The file must have exactly this many lines. A trailing newline does not
+    /// add a line; an extra blank line does.
+    LinesEq {
+        path: String,
+        lines: usize,
+        #[serde(default, rename = "liveOnly")]
+        live_only: bool,
+    },
     NotContains {
         path: String,
         text: String,
@@ -143,6 +151,7 @@ impl Check {
             | Check::Contains { live_only, .. }
             | Check::MinBytes { live_only, .. }
             | Check::BytesEq { live_only, .. }
+            | Check::LinesEq { live_only, .. }
             | Check::NotContains { live_only, .. }
             | Check::JsonEq { live_only, .. }
             | Check::CsvRows { live_only, .. }
@@ -160,6 +169,7 @@ impl Check {
             | Check::Contains { path, .. }
             | Check::MinBytes { path, .. }
             | Check::BytesEq { path, .. }
+            | Check::LinesEq { path, .. }
             | Check::NotContains { path, .. }
             | Check::JsonEq { path, .. }
             | Check::CsvRows { path, .. }

@@ -651,6 +651,31 @@ fn exact_bytes_and_forbidden_text_are_separate_checks() {
 }
 
 #[test]
+fn lines_eq_tolerates_only_the_trailing_newline() {
+    let base = unique_base();
+    fs::create_dir_all(&base).expect("base");
+    let check: Check =
+        serde_json::from_str(r#"{"kind":"lines_eq","path":"artifact.md","lines":3}"#)
+            .expect("check");
+    for body in ["alpha\nbeta\ngamma", "alpha\nbeta\ngamma\n"] {
+        fs::write(base.join("artifact.md"), body).expect("write");
+        run_check(&base, &check).expect("three lines");
+    }
+    for body in [
+        "alpha\nbeta\n",
+        "alpha\n\nbeta\ngamma\n",
+        "alpha\nbeta\ngamma\njunk\n",
+    ] {
+        fs::write(base.join("artifact.md"), body).expect("write");
+        assert!(
+            run_check(&base, &check).is_err(),
+            "wrong line count must fail for {body:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
 fn kernel_metrics_report_success_latency_and_cost() {
     let mut slow = fake_live_report("K1", 1, false);
     slow.elapsed_ms = 100;

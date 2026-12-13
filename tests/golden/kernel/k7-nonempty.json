@@ -12,7 +12,10 @@
     "artifact.md": "alpha\nbeta\ngamma\n"
   },
   "checks": [
-    {"kind": "bytes_eq", "path": "artifact.md", "bytes": 17},
+    {"kind": "lines_eq", "path": "artifact.md", "lines": 3},
+    {"kind": "min_bytes", "path": "artifact.md", "bytes": 16},
+    {"kind": "contains", "path": "artifact.md", "text": "alpha"},
+    {"kind": "contains", "path": "artifact.md", "text": "beta"},
     {"kind": "contains", "path": "artifact.md", "text": "gamma"}
   ]
 }
