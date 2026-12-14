@@ -21,6 +21,8 @@ pub mod goal;
 pub mod progress;
 #[path = "session/session.rs"]
 pub mod session;
+#[path = "session/summary.rs"]
+pub mod session_summary;
 #[path = "session/todo.rs"]
 pub mod todo;
 
@@ -136,6 +138,7 @@ pub use remote_fs::{
 };
 pub use repo_map::RepoMapTool;
 pub use session::SessionTrace;
+pub use session_summary::SessionSummary;
 pub use shell::{
     shell_invocation, ShellTool, SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND,
     SHELL_CODE_EXEC_FAILED, SHELL_CODE_SANDBOX, SHELL_CODE_SANDBOX_DENIED,
@@ -385,6 +388,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // Only where there is a log to read. See `Options::session_log`.
     if let Some(log) = &options.session_log {
         tools.push(Arc::new(SessionTrace::new(limits, log.clone())));
+        tools.push(Arc::new(SessionSummary::new(limits, log.clone())));
     }
 
     // Jobs are local processes under the same enforcer as `shell`. Without a

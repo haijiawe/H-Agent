@@ -338,6 +338,7 @@ mod tests {
     fn session_trace_is_absent_without_a_log_and_adds_one_with_it() {
         let options = Options::new(DefaultLimits);
         assert!(!names(&options).contains(&"session_trace".to_string()));
+        assert!(!names(&options).contains(&"session_summary".to_string()));
         assert_eq!(names(&options).len(), 19);
 
         let mut options = Options::new(DefaultLimits);
@@ -347,7 +348,13 @@ mod tests {
             with_log.contains(&"session_trace".to_string()),
             "{with_log:?}"
         );
-        assert_eq!(with_log.len(), 20, "{with_log:?}");
+        // The row reader and the counter arrive together: both are read-only
+        // folds of the same log, and there is no state in which one is true.
+        assert!(
+            with_log.contains(&"session_summary".to_string()),
+            "{with_log:?}"
+        );
+        assert_eq!(with_log.len(), 21, "{with_log:?}");
     }
 
     /// `goal_end` is the model's half of a conversation with the turn loop. With

@@ -34,6 +34,7 @@ pub fn is_untrusted(tool: &str) -> bool {
                 | "subagent"
                 | "job"
                 | "session_trace"
+                | "session_summary"
                 | "remote_read"
                 | "pdf"
         )
