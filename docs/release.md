@@ -12,7 +12,7 @@
 | `agent-evolution-linux-amd64` | `ubuntu-latest`（`x86_64-unknown-linux-gnu`） | 是 | 是，按字节标记校验过 |
 | `agent-evolution-darwin-arm64` | `macos-latest`（`aarch64-apple-darwin`） | 是 | 是，按字节标记校验过 |
 
-`SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 也会随同一份 release 发布，以满足 PolyForm 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布）。
+`SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 也会随同一份 release 发布，以满足 MIT 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布）。
 
 ## 2. 主张与不主张
 
@@ -21,7 +21,7 @@
 - 上面三个二进制在各自的 runner 上能编译、链接、**运行**（`--version`），并在输出里报出正确的操作系统与架构。
 - `web/dist/` 是在 `cargo build` **之前**用 `npm ci && npm run build` 从 `web/` 构建出来的，所以 `crates/server/build.rs` 内嵌的是真 UI，而不是它自带的占位页面。`web/dist/index.html` 非空，`web/dist/assets/` 至少含一个 JS bundle，且链出的二进制里含 `assets/index-` 标记（Vite 带哈希的入口 bundle）。
 - `SHA256SUMS` 与上传的文件一致；在发布任何东西之前，校验那一步会用 `sha256sum --check` 再验一遍。
-- release 里带着 `LICENSE` 全文，下载者能读到 PolyForm 的条款与 `Required Notice`。
+- release 里带着 `LICENSE` 全文，下载者能读到 MIT 的条款与版权声明。
 - 发布只用内置的 `GITHUB_TOKEN`，并以 `v*` 标签为门槛。
 
 **不主张**（别从产物里读出比这更多的东西）：
@@ -175,14 +175,12 @@ chmod +x ./agent-evolution-darwin-arm64
 
 ## 8. 许可证
 
-本 workspace 采用 PolyForm Noncommercial License 1.0.0：`LICENSE` 放着许可证全文，
-`Cargo.toml` 声明 `license = "PolyForm-Noncommercial-1.0.0"`，明确禁止商业使用；个人学习、
-研究、实验、业余项目，以及慈善、教育、公共研究、公共安全/健康、环保和政府机构等非商业用途
-按许可证条款放行。商业使用需要另行取得版权持有人的书面许可，商业授权联系：1391358293@qq.com。
+本 workspace 采用 MIT 许可证：`LICENSE` 放着许可证全文，`Cargo.toml` 声明 `license = "MIT"`。
+使用、复制、修改、合并、发布、再授权与销售都允许，唯一条件是保留版权声明与本许可声明；
+软件按原样提供，不附带任何担保。
 
 本项目源自的 DeepSeek Harness 上游代码仍保留其 MIT 许可；`web/node_modules/`、`web/src/vendor/`
-与 `web/src/morrow/` 等目录里的第三方代码也仍属于那些项目，按各自许可证分发。PolyForm 的非商业
-限制只覆盖本项目自己的代码，不能改变第三方已经获得的 MIT 授权。
+与 `web/src/morrow/` 等目录里的第三方代码也仍属于那些项目，按各自许可证分发。
 
 ## 9. CI 验过什么，以及本地从没验过什么
 

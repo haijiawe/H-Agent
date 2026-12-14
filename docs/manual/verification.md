@@ -97,9 +97,8 @@
   平稳 **60 fps** 滚动，加载约 650 ms，堆约 18 MB。数字、方法与这次测量暴露的三个只属于浏览器的缺陷
   在 `docs/web-ui.md`。那是 Windows/amd64 上的一个无头 Edge；别的浏览器或 GPU 没有量过。
 
-- `LICENSE` 是 PolyForm Noncommercial 1.0.0，明确禁止商业使用。`Cargo.toml` 在它是私有移植期间
-  带的 `UNLICENSED` 已经没有了；这棵树可以按 `LICENSE` 的条款再分发，但商业使用需要另行取得
-  版权持有人的书面许可。
+- `LICENSE` 是 MIT，允许商用与再分发，唯一条件是保留版权与许可声明。`Cargo.toml` 在它是私有移植期间
+  带的 `UNLICENSED` 已经没有了；这棵树可以按 `LICENSE` 的条款再分发。
 
 ## 真正的限制
 

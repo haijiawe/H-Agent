@@ -26,7 +26,7 @@
 | 二进制 | `bin/agent-evolution.exe`，14,598,656 B，SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，`agent-evolution 0.0.0-dev (unknown) windows/amd64 rustc 1.96.0` |
 | 门禁 | `check.ps1` → `check: ok`（fmt、clippy `-D warnings`、archcheck、workspace 测试） |
 | CI | 六个 job；这个提交上的最近一次运行全绿（ubuntu、windows、lint、what-changed；web 与 macos 按设计跳过） |
-| 许可证 | PolyForm Noncommercial 1.0.0（`LICENSE`、`Cargo.toml`），明确禁止商业使用；第三方 MIT 组件保留原许可证 |
+| 许可证 | MIT（`LICENSE`、`Cargo.toml`），允许商用，只需保留版权与许可声明；第三方组件保留各自的许可证 |
 
 `bin/agent-evolution.exe` **不在 git 里**：`.gitignore` 忽略 `/bin/*`（只留 `bin/README.md`）与 `*.exe`，所以一份新克隆根本没有这个文件，得按下面"重建二进制"自己造一份。它也不是 cargo 产物——它内嵌了构建好的 web bundle，跳过 `vite build` 得到的是上一版 UI。
 

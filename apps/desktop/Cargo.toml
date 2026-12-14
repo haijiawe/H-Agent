@@ -3,7 +3,7 @@ name = "agent-evolution-desktop"
 version = "0.2.1"
 edition = "2021"
 rust-version = "1.100.1"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "MIT"
 description = "The agent-evolution desktop shell: a window around the local server."
 
 # Deliberately its own workspace. This crate is not part of the layer map in
