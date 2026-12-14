@@ -252,6 +252,16 @@ pub fn model_selection(model: &str, from: &str) -> (EventType, Value) {
     (EventType::MODEL_SELECTION, Value::Object(payload))
 }
 
+/// The planning switch, written when it moves. `from` is null rather than absent
+/// when the log recorded no earlier value: a reader must be able to tell "never
+/// was in plan mode" from "turned it off", and an absent member cannot say that.
+pub fn plan_mode(active: bool, from: Option<bool>) -> (EventType, Value) {
+    (
+        EventType::PLAN_MODE,
+        json!({"active": active, "from": from}),
+    )
+}
+
 /// The facts a `request/context` row describes, bundled so the one call site
 /// cannot swap two same-shaped numbers by accident.
 pub(crate) struct RequestFacts<'a> {

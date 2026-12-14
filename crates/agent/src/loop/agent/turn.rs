@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::history::{next_turn, open_turn};
 use crate::payload::{clip_system, MAX_SYSTEM_BYTES};
 use crate::payload::{
-    model_selection, system_message, turn_end, turn_reason, turn_start_attempt,
+    model_selection, plan_mode, system_message, turn_end, turn_reason, turn_start_attempt,
     user_message_with_quote,
 };
 
@@ -68,6 +68,18 @@ impl Agent {
         // so a second turn on the same model writes nothing.
         if !self.opt.model.is_empty() && snap.model != self.opt.model {
             if let Err(e) = self.emit(0, 0, model_selection(&self.opt.model, &snap.model)) {
+                return (RunResult::default(), Some(e));
+            }
+        }
+        // Plan mode is read once, at this same boundary, so the row and the
+        // behaviour it explains are the same decision. Written only when it
+        // moves: `Some(false)` over `None` is not a change a reader needs (a log
+        // that never mentions plan mode means it was never on), but turning it
+        // off after a recorded `true` must be written or the log keeps claiming
+        // a read-only session.
+        let plan = self.plan_mode();
+        if snap.plan != Some(plan) && (snap.plan.is_some() || plan) {
+            if let Err(e) = self.emit(0, 0, plan_mode(plan, snap.plan)) {
                 return (RunResult::default(), Some(e));
             }
         }

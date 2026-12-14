@@ -1,10 +1,11 @@
 //! What the log says a run ran under.
 //!
-//! Three things reach the model without being written down by the rows that
-//! describe a request: a per-run system body, the tool set moving, and a host
-//! rebuilt against another model. Each is recorded here, once per distinct
-//! fact, so a reader can answer "what did this run actually see" from the log
-//! alone instead of inferring it from a fingerprint or a diff of two rows.
+//! Four things steer a turn without being written down by the rows that describe
+//! its requests: a per-run system body, the tool set moving, a host rebuilt
+//! against another model, and plan mode narrowing what may be offered. Each is
+//! recorded here, once per distinct fact, so a reader can answer "what did this
+//! run actually see" from the log alone instead of inferring it from a
+//! fingerprint or a diff of two rows.
 
 mod common;
 
@@ -191,6 +192,53 @@ fn a_tool_set_change_says_which_tools_moved() {
     assert_eq!(payload["added"], json!([]));
     assert_eq!(rows[0].turn, 1);
     assert_eq!(rows[0].step, 2);
+}
+
+/// Plan mode is a session fact, not a turn fact, and it moves rarely: on, then
+/// off, with nothing in between and nothing while it stays put.
+#[test]
+fn plan_mode_is_recorded_when_it_moves_and_only_then() {
+    let path = temp_log("plan-mode");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text("one"),
+        text("two"),
+        text("three"),
+        text("four"),
+    ]));
+    let opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    let agent = Agent::new(opt).expect("agent");
+
+    let (_, error) = agent.run("planning off");
+    assert!(error.is_none(), "turn 1 failed");
+    agent.set_plan_mode(true);
+    let (_, error) = agent.run("read only");
+    assert!(error.is_none(), "turn 2 failed");
+    let (_, error) = agent.run("still read only");
+    assert!(error.is_none(), "turn 3 failed");
+    agent.set_plan_mode(false);
+    let (_, error) = agent.run("write again");
+    assert!(error.is_none(), "turn 4 failed");
+
+    let events = read_all(&open_store(&path));
+    let rows = of_type(&events, EventType::PLAN_MODE);
+    assert_eq!(
+        rows.len(),
+        2,
+        "two moves over four turns; the steady turn writes nothing"
+    );
+    let on = rows[0].payload.as_ref().expect("payload");
+    assert_eq!(on["active"], json!(true));
+    assert_eq!(
+        on["from"],
+        json!(null),
+        "never recorded before this, which is not the same as false"
+    );
+    assert_eq!(rows[0].turn, 0, "a session boundary, not a turn");
+    let off = rows[1].payload.as_ref().expect("payload");
+    assert_eq!(off["active"], json!(false));
+    assert_eq!(off["from"], json!(true));
+    assert!(rows[0].seq < rows[1].seq, "the two rows keep their order");
 }
 
 /// A resident host rebuilt against another model is a boundary, not a turn

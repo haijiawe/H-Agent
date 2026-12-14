@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These fifty-two types have producers in `agent-evolution` today:
+The v1 type catalogue is **open**. These fifty-three types have producers in `agent-evolution` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -220,6 +220,7 @@ The v1 type catalogue is **open**. These fifty-two types have producers in `agen
 | `system/message` | a run used a system body other than the configured prompt (§4.0.33) | `message` (the body, clipped to 128 KiB), `bytes` (its length before clipping), `truncated` (bool) |
 | `developer/message` | the tool set moved between two requests (§4.0.34) | `added` (names that entered, in request order), `removed` (names that left, in the previous order) |
 | `model/selection` | the session now runs a different model (§4.0.35) | `model`, optional `from` (the model it left) |
+| `plan/mode` | the session switched between planning and doing (§4.0.36) | `active` (bool), `from` (the value it left; null when none was recorded) |
 
 ### 4.0 Event classes
 
@@ -272,6 +273,7 @@ same log, and the log remains the only truth.
 | `system/message` | durable |
 | `developer/message` | durable |
 | `model/selection` | durable |
+| `plan/mode` | durable |
 | `step/start` | live |
 | `step/end` | live |
 | `llm/call` | live |
@@ -1564,6 +1566,29 @@ this row is that moment, written once rather than once per turn.
 3. **`session/start` is not amended.** The birth model and the current model are
    two facts; folding this row forward is what makes a snapshot answer "what runs
    now" without erasing "what it ran first".
+
+### 4.0.36 `plan/mode`: planning instead of doing
+
+Plan mode narrows what the model is offered (the writing tools are withheld) and
+refuses a call it makes anyway. It was held in memory only, so a replay could not
+tell a read-only turn from one that was allowed to write.
+
+| member | type | when |
+|     |     |     |
+| `active` | bool | always — whether planning is in force |
+| `from` | bool \| null | always — the value being left; null when none was recorded |
+
+1. **Session-scoped: `turn` and `step` are absent.** The mode is read once at a
+   turn boundary and outlives the turn, exactly like `session/approve` and
+   `sandbox/mode`. The row is written *before* that turn's `turn/start`, so
+   ordering — not a member — is what ties the mode to the turn it governed.
+2. **Written on a move, and on the way out.** A session that never entered plan
+   mode writes nothing (`None` is not `Some(false)`); turning it off after a
+   recorded `true` must be written, or the log goes on claiming a read-only
+   session.
+3. **`null` is a fact, not a hole.** `from: null` says "the log had no earlier
+   value", which is why the member is present rather than omitted: a reader can
+   distinguish a first switch from a switch back.
 
 ## 5. Append only, never rewrite
 

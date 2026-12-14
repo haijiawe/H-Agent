@@ -410,6 +410,17 @@ impl EventType {
     /// See `docs/contracts/events-v1.md` §4.0.35.
     pub const MODEL_SELECTION: EventType = EventType("model/selection");
 
+    /// The session switched between planning and doing.
+    ///
+    /// Plan mode narrows what the model is *offered* and refuses a write it asks
+    /// for anyway, but it lived in memory only: a replay could not tell a
+    /// read-only turn from a turn that was allowed to write. Session-scoped like
+    /// `session/approve`, because the mode outlives a turn and is read once at
+    /// its boundary. Payload: `{active, from}` — `from` is the value being left,
+    /// null when the log recorded none, so "never in plan mode" and "turned it
+    /// off" stay distinguishable. See `docs/contracts/events-v1.md` §4.0.36.
+    pub const PLAN_MODE: EventType = EventType("plan/mode");
+
     /// Every type this build knows. A test asserts it matches the contract
     /// document, and the reader uses it to decide what it can fold.
     pub const ALL: &'static [EventType] = &[
@@ -465,6 +476,7 @@ impl EventType {
         EventType::SYSTEM_MESSAGE,
         EventType::DEVELOPER_MESSAGE,
         EventType::MODEL_SELECTION,
+        EventType::PLAN_MODE,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -528,7 +540,8 @@ impl EventType {
             | "workflow/run"
             | "system/message"
             | "developer/message"
-            | "model/selection" => EventClass::Durable,
+            | "model/selection"
+            | "plan/mode" => EventClass::Durable,
             "step/start" | "step/end" | "llm/call" | "request/header" | "request/context"
             | "assistant/attempt" | "agent/status" | "progress/update" => EventClass::Live,
             "hook/rewrite" => EventClass::Capability,

@@ -376,7 +376,7 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 方法：对本文声明的每一项，在 `crates/**/src` 里找出**承载它的符号**（不靠提交信息或文档自述），
 再用 `cargo test --workspace` + `check.ps1` 证明它还能跑；找不到符号的一律记为未实现。
 
-**事件类型**：`EventType::ALL` 现有 52 项，其中 `request/header`、`assistant/attempt`（G1）、
+**事件类型**：`EventType::ALL` 现有 53 项，其中 `request/header`、`assistant/attempt`（G1）、
 `agent/inbox`、`agent/status`（G3/G4）、`subagent/catalog`、`subagent/descriptor`（S1）、
 `compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）、
 `session/titled`、`turn/outline`（模型提出的标题与回合大纲）、`session/approve`
@@ -389,6 +389,26 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 都按"一次事实一行"写：同一份 system 正文每进程只写一次、工具变化只在 `reason: change` 那步
 写、模型只在投影发现不同时写一次并折回快照。`developer/message` 只记录不注入：本 build 的
 请求角色没有 developer，模型本来就每次收到新的 `tools` 数组，这一行是给读日志的人的解释。
+
+同批还补了 `plan/mode`：规划模式收窄工具集并拒绝写调用，但开关只在内存里（`AtomicBool`，每回合
+边界读一次），重放时看不出某回合是只读的。现在它与 `session/approve`、`sandbox/mode` 同形（会话级、
+`{active, from}`），只在状态移动时写——`None`（从未记录）不等于 `Some(false)`，而记录过 `true` 之后
+关掉必须写，否则日志一直声称只读。投影把它折进 `Snapshot.plan`。
+
+**与 DSH 的事件差额，去重之后只剩三条真缺口，其余九条是重复的**（2026-12-15 逐条核对，每条给出
+本树已有的承载行；原则是同一事实不写两遍，且不让日志与另一个真相源互相矛盾）：
+
+| DSH 事件 | 本树已有的承载 | 判断 |
+|---|---|---|
+| `job/registered` / `job/settled` | `tool/call`（`job` 的 start/output/kill）+ `tool/result` + 磁盘 manifest | **不补**：`job.rs` 模块注释写的就是这个设计（"the event log records the tool calls that started and observed it"）；作业会活过记录它的那次调用，日志里补 lifecycle 行就成了能与 manifest 分歧的第二真相（重启后作业是 orphaned，日志却说 running） |
+| `workspace/changes` | `file/write`（`{path, bytes, sha256}`）+ `file/revert` + `fs_*` 的 `tool/call` 参数 | **不补**：DSH 需要一个指针行，是因为它的日志没有逐文件行、diff 由 Host 按 seq 现算；本树的逐文件事实已在日志里，再加一行摘要就是同一事实的第二个写者 |
+| `working-directory/change` | `session/start.{workspace,cwd}` + `terminal/run.cwd` | **不补**：本树没有"会话中途换 cwd"的生产者（cwd 在会话创建时定，命令的 cwd 逐条记在 `terminal/run`），补一个没有生产者的类型是死码 |
+| `todo/write` | `todo` 工具的 `tool/call` 参数 | **不补**：`todo.rs` 模块注释原文是 "A stateless plan renderer. The session log, not this tool, owns the plan." |
+| `deliverables/presented` | `present` 的 `tool/call` + `tool/result`（含路径） | **不补**：事实已在调用行里，另立一行只是换个类型名说同一句话 |
+| `permission/preset` | `session/approve` + `sandbox/mode` | **不补**：预设只是同时改这两项，落两行已够；再来一行"预设名"会与那两行可能不一致 |
+| `command/done` | `command/run`（`{command, name, outcome, idempotencyKey}`） | **不补**：本树这条在写的时候就带 `outcome: "handled"`，不是"开始"行，没有第二个时刻需要补 |
+| `action-cards/decision` | `ask_user` 的 `tool/result` | **不补**：答案就在结果行里 |
+| `agent-preset/selected` | `workbench/switch` + `model/selection` + `session/start.profile` | **不补**：预设选的是包、模型、profile，这三件已各有自己的行 |
 
 **脚本内启子代理（对 DSH workflow 编排的一处取舍）**：DSH 用四条 `tool-workflow/*` 事件
 描述脚本编排（开始/结束各一对）。本树写两条——`workflow/agent`（每个 agent 一行）与

@@ -233,6 +233,15 @@ pub struct Snapshot {
     /// golden snapshot taken before this member existed keeps its bytes.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sandbox: String,
+    /// Whether plan mode was in force, folded from every `plan/mode` in order.
+    ///
+    /// `None` means *never recorded*, which is not the same as `Some(false)`: a
+    /// log written before this row existed cannot be said to have turned plan
+    /// mode off, and the process that starts the next turn decides. Skipped when
+    /// absent so every golden snapshot taken before this member existed keeps
+    /// its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<bool>,
     /// The title the operator gave this session, from the **last**
     /// `session/renamed` row (events-v1 §4.0.18).
     ///
@@ -348,6 +357,14 @@ struct SessionStartPayload {
     workbench: String,
     approve: String,
     sandbox: String,
+}
+
+/// `plan/mode` (events-v1 §4.0.36). `from` is the transition; `active` is the
+/// state, and it is the only member folded.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PlanModePayload {
+    active: bool,
 }
 
 /// `model/selection` (events-v1 §4.0.35). `from` is the transition and is not
@@ -573,6 +590,7 @@ pub struct Projection {
     workbench: String,
     approve: String,
     sandbox: String,
+    plan: Option<bool>,
     renamed_to: String,
     titled: String,
     outlines: Vec<TurnOutline>,
@@ -643,9 +661,8 @@ impl Projection {
         }
         match event.typ.as_str() {
             "session/start" | "session/renamed" | "session/titled" | "session/end"
-            | "workbench/switch" | "session/approve" | "sandbox/mode" | "model/selection" => {
-                self.apply_session_event(event)
-            }
+            | "workbench/switch" | "session/approve" | "sandbox/mode" | "model/selection"
+            | "plan/mode" => self.apply_session_event(event),
             // Rows this projection understands and deliberately folds into
             // nothing. `system/message` describes one run's prompt body and
             // `developer/message` explains a tool-set change the header row and
@@ -708,6 +725,12 @@ impl Projection {
                 if !payload.model.is_empty() {
                     self.model = payload.model;
                 }
+            }
+            // `plan/mode` (events-v1 §4.0.36). The flag itself is what a replay
+            // needs; `from` is the transition and is dropped like the others.
+            "plan/mode" => {
+                let payload: PlanModePayload = decode(event)?;
+                self.plan = Some(payload.active);
             }
             "session/renamed" => {
                 let payload: SessionRenamedPayload = decode(event)?;
@@ -1223,6 +1246,7 @@ impl Projection {
             workbench: self.workbench.clone(),
             approve: self.approve.clone(),
             sandbox: self.sandbox.clone(),
+            plan: self.plan,
             renamed_to: self.renamed_to.clone(),
             titled: self.titled.clone(),
             outlines: self.outlines.clone(),
@@ -1253,6 +1277,7 @@ impl Projection {
             workbench: self.workbench,
             approve: self.approve,
             sandbox: self.sandbox,
+            plan: self.plan,
             renamed_to: self.renamed_to,
             titled: self.titled,
             outlines: self.outlines,
