@@ -30,6 +30,14 @@
 //! discarded. `request.model` is not sent: v1 has no request for it, so the child
 //! picks its own model. That is a documented limit, not a silent substitution.
 //!
+//! **What it will do for the child, and what it will not.** It answers
+//! `session/request_permission` (refusing by default) and serves
+//! `fs/read_text_file`, confined to the directory the child was given. It does
+//! **not** write files and does not run a terminal for the child: a write or a
+//! shell command would act with this process's identity and leave no row in the
+//! log, which is the one thing this tree does not allow. Those requests are
+//! answered with a refusal that says so, not with a generic "unknown method".
+//!
 //! **Permissions are not this tree's to grant.** When the child asks
 //! `session/request_permission`, the answer is `cancelled` by default: approving a
 //! tool call on the user's behalf is exactly the decision this project does not
@@ -141,10 +149,14 @@ impl AcpBackend {
             json!({
                 "protocolVersion": ACP_PROTOCOL_VERSION,
                 // `loadSession` is a promise that we can take a replayed history
-                // and not confuse it with this turn's answer, which we keep. No
-                // fs, no terminal: the child serves itself, and a capability we
-                // do not implement must not be advertised.
-                "clientCapabilities": {"loadSession": true},
+                // and not confuse it with this turn's answer, which we keep.
+                // `fs.readTextFile` is the one file capability this client
+                // grants, confined to the child's own workspace; writes and a
+                // terminal are not advertised because they are not served.
+                "clientCapabilities": {
+                    "loadSession": true,
+                    "fs": {"readTextFile": true, "writeTextFile": false},
+                },
             }),
         )?;
         if let Some(version) = init.get("protocolVersion").and_then(Value::as_u64) {
@@ -262,7 +274,13 @@ impl Backend for AcpBackend {
                      none to send",
                 )),
             };
-        let mut conn = Conn::spawn(&self.program, &self.args, self.timeout, self.permission)?;
+        let mut conn = Conn::spawn(
+            &self.program,
+            &self.args,
+            self.timeout,
+            self.permission,
+            Path::new(&cwd),
+        )?;
         let outcome = self.drive(&mut conn, request, &cwd);
         if outcome.is_ok() {
             conn.shutdown();
@@ -289,6 +307,9 @@ struct Conn {
     allowed: usize,
     denied: usize,
     permission: Permission,
+    /// The directory the child was given. Every `fs/read_text_file` it asks for
+    /// has to resolve inside it.
+    cwd: PathBuf,
 }
 
 impl Conn {
@@ -297,6 +318,7 @@ impl Conn {
         args: &[String],
         timeout: Duration,
         permission: Permission,
+        cwd: &Path,
     ) -> Result<Conn> {
         let mut child = Command::new(program)
             .args(args)
@@ -365,6 +387,7 @@ impl Conn {
             allowed: 0,
             denied: 0,
             permission,
+            cwd: cwd.to_path_buf(),
         })
     }
 
@@ -482,6 +505,14 @@ impl Conn {
         let _ = self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
+    fn reply_error(&mut self, id: &Value, code: i64, message: &str) {
+        let _ = self.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": code, "message": message},
+        }));
+    }
+
     fn answer(&mut self, method: &str, id: &Value, params: Option<&Value>) -> Result<()> {
         match method {
             "session/request_permission" => {
@@ -514,6 +545,37 @@ impl Conn {
                         self.reply(id, json!({"outcome": {"outcome": "cancelled"}}));
                     }
                 }
+                Ok(())
+            }
+            "fs/read_text_file" => {
+                match serve_read(&self.cwd, params) {
+                    Ok(result) => self.reply(id, result),
+                    // -32602 is "invalid params", and that is what a path outside
+                    // the workspace is: a request this client cannot honour. The
+                    // message says which rule it broke, so the child can adapt
+                    // instead of retrying blindly.
+                    Err(message) => self.reply_error(id, -32602, &message),
+                }
+                Ok(())
+            }
+            "fs/write_text_file" => {
+                self.reply_error(
+                    id,
+                    -32601,
+                    "this client grants no `fs/write_text_file`: a write belongs in the child's \
+                     own tools, where this tree's policy and its log can see it",
+                );
+                Ok(())
+            }
+            terminal if terminal.starts_with("terminal/") => {
+                self.reply_error(
+                    id,
+                    -32601,
+                    &format!(
+                        "this client grants no `{terminal}`: a terminal would let the child act \
+                         with this process's identity, and nothing here would record it"
+                    ),
+                );
                 Ok(())
             }
             other => {
@@ -624,6 +686,93 @@ fn push_content(text: &mut String, content: &Value) {
     }
 }
 
+/// The largest file this client will read for a child. Above it the answer is a
+/// refusal that names the cap, not a silently truncated file: a partial file read
+/// as complete is the kind of wrong that looks right.
+const MAX_READ_BYTES: u64 = 8 << 20;
+
+/// Serve one `fs/read_text_file`.
+///
+/// The child may read inside the directory it was given, and nowhere else. Both
+/// sides are canonicalised before the comparison, because `..`, a symlink and a
+/// drive-relative path are the three ordinary ways a path leaves a directory
+/// while still looking like it is in one.
+///
+/// `line` is a 1-based first line and `limit` a maximum line count; without them
+/// the whole file is returned. A window that is still too big is refused rather
+/// than cut, and the message says to narrow the window.
+fn serve_read(root: &Path, params: Option<&Value>) -> std::result::Result<Value, String> {
+    let params = params.ok_or_else(|| "fs/read_text_file needs params".to_string())?;
+    let raw = params
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| "fs/read_text_file needs a `path`".to_string())?;
+
+    let asked = Path::new(raw);
+    let joined = if asked.is_absolute() {
+        asked.to_path_buf()
+    } else {
+        root.join(asked)
+    };
+    let root = root.canonicalize().map_err(|error| {
+        format!(
+            "the workspace {} cannot be resolved, so no read can be confined to it: {error}",
+            root.display()
+        )
+    })?;
+    let target = joined
+        .canonicalize()
+        .map_err(|error| format!("{raw} cannot be opened: {error}"))?;
+    if !target.starts_with(&root) {
+        return Err(format!(
+            "{raw} resolves outside the workspace {}; this client reads only inside it",
+            root.display()
+        ));
+    }
+
+    let size = std::fs::metadata(&target)
+        .map_err(|error| format!("{raw} cannot be inspected: {error}"))?
+        .len();
+    if size > MAX_READ_BYTES {
+        return Err(format!(
+            "{raw} is {size} bytes, above the {MAX_READ_BYTES}-byte window this client reads"
+        ));
+    }
+    let bytes = std::fs::read(&target).map_err(|error| format!("{raw} cannot be read: {error}"))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("{raw} is not UTF-8 text; this client serves text only"))?;
+
+    let first = params.get("line").and_then(Value::as_u64).unwrap_or(1);
+    let first = usize::try_from(first.max(1)).unwrap_or(1);
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX))
+        .unwrap_or(usize::MAX);
+
+    let mut window = String::new();
+    let mut lines = text.split_inclusive('\n');
+    // `line` is 1-based; skip the lines before it without materialising them.
+    for _ in 1..first {
+        if lines.next().is_none() {
+            return Ok(json!({"content": ""}));
+        }
+    }
+    for piece in lines.take(limit) {
+        window.push_str(piece);
+    }
+    if window.len() > MAX_TEXT_BYTES {
+        return Err(format!(
+            "{raw} yields {} bytes at line {first}; above the {MAX_TEXT_BYTES}-byte answer, so \
+             ask for a smaller `limit`",
+            window.len()
+        ));
+    }
+    Ok(json!({"content": window}))
+}
+
 fn describe_error(error: &Value) -> String {
     let message = error
         .get("message")
@@ -640,6 +789,78 @@ mod tests {
     use super::*;
     use crate::descriptor::Mode;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A fresh directory to serve reads out of.
+    fn workspace() -> PathBuf {
+        let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-acp-ws-{}-{tag}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_read_inside_the_workspace_returns_the_text() {
+        let root = workspace();
+        std::fs::write(root.join("a.txt"), "alpha\nbeta\n").unwrap();
+        let out = serve_read(&root, Some(&json!({"path": "a.txt"}))).unwrap();
+        assert_eq!(out["content"], "alpha\nbeta\n");
+    }
+
+    #[test]
+    fn a_read_that_leaves_the_workspace_is_refused_both_ways() {
+        let root = workspace();
+        let name = format!(
+            "{}-secret.txt",
+            root.file_name().expect("dir name").to_string_lossy()
+        );
+        let outside = root.parent().expect("parent").join(&name);
+        std::fs::write(&outside, "secret").unwrap();
+
+        let relative = serve_read(&root, Some(&json!({"path": format!("../{name}")})))
+            .expect_err("a climb out of the workspace must be refused");
+        assert!(relative.contains("outside the workspace"), "{relative}");
+
+        let absolute_path = outside.display().to_string();
+        let absolute = serve_read(&root, Some(&json!({"path": absolute_path})))
+            .expect_err("an absolute path outside the workspace must be refused");
+        assert!(absolute.contains("outside the workspace"), "{absolute}");
+
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn a_line_window_returns_only_that_window() {
+        let root = workspace();
+        std::fs::write(root.join("b.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let out = serve_read(
+            &root,
+            Some(&json!({"path": "b.txt", "line": 2, "limit": 2})),
+        )
+        .unwrap();
+        assert_eq!(out["content"], "two\nthree\n");
+
+        // A window past the end is empty, not an error: the child asked and the
+        // answer is "nothing there".
+        let past = serve_read(&root, Some(&json!({"path": "b.txt", "line": 9}))).unwrap();
+        assert_eq!(past["content"], "");
+    }
+
+    #[test]
+    fn a_read_names_what_was_wrong_with_the_request() {
+        let root = workspace();
+        let missing = serve_read(&root, Some(&json!({}))).unwrap_err();
+        assert!(missing.contains("needs a `path`"), "{missing}");
+
+        std::fs::write(root.join("bin.dat"), [0xff, 0xfe, 0x00]).unwrap();
+        let binary = serve_read(&root, Some(&json!({"path": "bin.dat"}))).unwrap_err();
+        assert!(binary.contains("not UTF-8"), "{binary}");
+
+        let gone = serve_read(&root, Some(&json!({"path": "nope.txt"}))).unwrap_err();
+        assert!(gone.contains("cannot be opened"), "{gone}");
+    }
 
     #[test]
     fn a_content_block_and_a_list_of_them_both_contribute_text() {
@@ -661,6 +882,68 @@ mod tests {
     }
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    /// A peer that asks *us* for a file and answers with what it was given. The
+    /// only way to prove a read is served over the wire rather than merely
+    /// unit-tested is to have the child quote the bytes back.
+    #[cfg(windows)]
+    fn reading_peer() -> Peer {
+        const SCRIPT: &str = r#"
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $id = ''
+  if ($line -match '"id":([0-9]+)') { $id = $Matches[1] }
+  if ($line -like '*"method":"initialize"*') {
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":{"protocolVersion":1}}')
+  } elseif ($line -like '*"method":"session/new"*') {
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":{"sessionId":"s"}}')
+  } elseif ($line -like '*"method":"session/prompt"*') {
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":900,"method":"fs/read_text_file","params":{"path":"a.txt"}}')
+    $reply = [Console]::In.ReadLine()
+    $text = ($reply | ConvertFrom-Json).result.content
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"' + $text + '"}}}}')
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":{"stopReason":"end_turn"}}')
+  }
+  [Console]::Out.Flush()
+}
+"#;
+        let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir();
+        let script = dir.join(format!(
+            "agent-evolution-acp-reading-{}-{tag}.ps1",
+            std::process::id()
+        ));
+        std::fs::write(&script, SCRIPT).unwrap();
+        Peer {
+            program: powershell().to_string(),
+            args: vec![
+                "-NoProfile".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-File".to_string(),
+                script.display().to_string(),
+            ],
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_child_reads_a_file_inside_its_workspace_over_the_wire() {
+        let root = workspace();
+        std::fs::write(root.join("a.txt"), "alpha and beta").unwrap();
+        let out = backend(&reading_peer())
+            .call(&BackendRequest::run(
+                "read a.txt and tell me",
+                Mode::OneShot,
+                root.display().to_string(),
+            ))
+            .expect("the child answers");
+        assert!(out.ok);
+        assert_eq!(
+            out.text.as_deref(),
+            Some("alpha and beta"),
+            "the child must receive the bytes this client served"
+        );
+    }
 
     #[cfg(windows)]
     fn powershell() -> &'static str {
