@@ -1,10 +1,18 @@
-//! Opt-in telemetry: one OpenTelemetry-shaped span per turn, as JSON Lines.
+//! Opt-in telemetry: one OpenTelemetry-shaped span per turn.
 //!
-//! This is intentionally a file sink, not an OTLP client. A collector's
-//! `filelog` receiver can read it, and a local operator can read it with
-//! `jq`; neither requires this harness to grow an async runtime or a second
-//! network stack. Set `AGENT_EVOLUTION_OTEL_FILE` to enable it. With no path, the
-//! listener is not installed and the loop pays nothing.
+//! Two sinks, both off until an environment variable names one:
+//!
+//! - `AGENT_EVOLUTION_OTEL_FILE` writes JSON Lines to a file. A collector's
+//!   `filelog` receiver can read it, and a local operator can read it with `jq`.
+//! - `AGENT_EVOLUTION_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
+//!   `http://127.0.0.1:4318/v1/traces`. This one used to be refused on the
+//!   grounds that it would grow a second network stack; that reason expired when
+//!   `agent-evolution-net` arrived for the market client, so the sink now reuses
+//!   it and there is still exactly one HTTP client in the tree.
+//!
+//! Both may be set at once. A failed export never fails a turn: it is reported
+//! on stderr once and then dropped, because a collector being down is not a
+//! reason to lose the answer the user already paid for.
 //!
 //! Prices are opt-in too: `AGENT_EVOLUTION_PRICE_INPUT_PER_M`,
 //! `AGENT_EVOLUTION_PRICE_OUTPUT_PER_M` and `AGENT_EVOLUTION_PRICE_CACHED_PER_M` are USD per
@@ -14,10 +22,15 @@
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_evolution_agent::{Dispatch, EventView};
 use serde_json::{json, Value};
+
+/// The `service.name` every span carries.
+const SERVICE_NAME: &str = "agent-evolution";
 
 #[derive(Default, Clone, Copy)]
 struct Usage {
@@ -34,16 +47,36 @@ struct Usage {
 }
 
 pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
-    let Ok(path) = std::env::var("AGENT_EVOLUTION_OTEL_FILE") else {
-        return Dispatch::default();
+    let file = std::env::var("AGENT_EVOLUTION_OTEL_FILE")
+        .ok()
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let otlp = match std::env::var("AGENT_EVOLUTION_OTLP_ENDPOINT") {
+        Ok(endpoint) if !endpoint.trim().is_empty() => {
+            let endpoint = endpoint.trim().to_string();
+            if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+                Some(endpoint)
+            } else {
+                // Refused out loud, before the first turn: an endpoint that is
+                // neither http nor https would fail on every export later, and a
+                // warning nobody sees until then is not a warning.
+                eprintln!(
+                    "agent-evolution otel: AGENT_EVOLUTION_OTLP_ENDPOINT={endpoint:?} is not an \
+                     http(s) URL; OTLP export is off"
+                );
+                None
+            }
+        }
+        _ => None,
     };
-    if path.trim().is_empty() {
+    if file.is_none() && otlp.is_none() {
         return Dispatch::default();
     }
-    let path = std::path::PathBuf::from(path);
     let session = session.to_string();
     let model = model.to_string();
     let provider = provider.to_string();
+    let warned = Arc::new(AtomicBool::new(false));
     let turns: Arc<Mutex<BTreeMap<u32, Usage>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let state = Arc::clone(&turns);
     Dispatch::default().on_emit(Arc::new(move |event: &EventView<'_>| {
@@ -132,8 +165,19 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                         "agent-evolution.cost.priced": priced_any,
                     }
                 });
-                if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-                    let _ = writeln!(file, "{span}");
+                if let Some(path) = &file {
+                    match OpenOptions::new().create(true).append(true).open(path) {
+                        Ok(mut handle) => {
+                            let _ = writeln!(handle, "{span}");
+                        }
+                        Err(error) => warn_once(
+                            &warned,
+                            format!("cannot append to {}: {error}", path.display()),
+                        ),
+                    }
+                }
+                if let Some(endpoint) = &otlp {
+                    export(endpoint, &span, &warned);
                 }
             }
             _ => {}
@@ -143,6 +187,106 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
 
 fn int(usage: &Value, key: &str) -> i64 {
     usage.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// Post one span as an OTLP/JSON batch.
+///
+/// The span we already build is the flat, file-shaped one; OTLP wants the same
+/// facts inside `resourceSpans → scopeSpans → spans` with typed attribute
+/// values. Converting here, rather than building two shapes, keeps a single
+/// definition of what a turn's span says.
+fn export(endpoint: &str, span: &Value, warned: &AtomicBool) {
+    let payload = otlp_payload(span);
+    let body = payload.to_string();
+    let client =
+        match agent_evolution_net::Client::new(agent_evolution_net::ClientOptions::default()) {
+            Ok(client) => client,
+            Err(error) => {
+                warn_once(
+                    warned,
+                    format!("cannot build the HTTP client: {}", error.message()),
+                );
+                return;
+            }
+        };
+    match client.post_json(endpoint, body.as_bytes()) {
+        Ok(response) if response.is_success() => {}
+        Ok(response) => warn_once(
+            warned,
+            format!(
+                "{endpoint} answered {}: {}",
+                response.status,
+                response.error_summary()
+            ),
+        ),
+        Err(error) => warn_once(
+            warned,
+            format!("POST {endpoint} failed: {}", error.message()),
+        ),
+    }
+}
+
+/// The OTLP/JSON envelope for one span.
+///
+/// Timestamps are the moment of export: the log records when a turn ended, but
+/// this sink is fed at the end of the loop and carries no start time of its
+/// own, so the span is exported with zero duration rather than a fabricated
+/// one.
+fn otlp_payload(span: &Value) -> Value {
+    let mut attributes = Vec::new();
+    if let Some(object) = span.get("attributes").and_then(Value::as_object) {
+        for (key, value) in object {
+            let typed = match value {
+                Value::String(text) => json!({ "stringValue": text }),
+                Value::Bool(flag) => json!({ "boolValue": flag }),
+                Value::Number(number) if number.is_f64() => json!({ "doubleValue": number }),
+                Value::Number(number) => json!({ "intValue": number.to_string() }),
+                // `null` is what an absent reason looks like; OTLP has no null
+                // scalar, and inventing a zero would be a lie about the turn.
+                _ => continue,
+            };
+            attributes.push(json!({ "key": key, "value": typed }));
+        }
+    }
+    let now = now_nanos().to_string();
+    json!({
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [
+                    { "key": "service.name", "value": { "stringValue": SERVICE_NAME } },
+                    { "key": "service.version", "value": { "stringValue": env!("CARGO_PKG_VERSION") } }
+                ]
+            },
+            "scopeSpans": [{
+                "scope": { "name": SERVICE_NAME, "version": env!("CARGO_PKG_VERSION") },
+                "spans": [{
+                    "traceId": span.get("traceId").cloned().unwrap_or(Value::Null),
+                    "spanId": span.get("spanId").cloned().unwrap_or(Value::Null),
+                    "name": span.get("name").cloned().unwrap_or(Value::Null),
+                    // 1 = SPAN_KIND_INTERNAL: a turn is work inside this process.
+                    "kind": 1,
+                    "startTimeUnixNano": now,
+                    "endTimeUnixNano": now,
+                    "attributes": attributes
+                }]
+            }]
+        }]
+    })
+}
+
+fn now_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Say it once. A collector that is down would otherwise print a line per turn
+/// until the operator stops reading stderr altogether.
+fn warn_once(flag: &AtomicBool, message: String) {
+    if !flag.swap(true, Ordering::Relaxed) {
+        eprintln!("agent-evolution otel: {message}");
+    }
 }
 
 fn trace_id(session: &str) -> String {
@@ -182,8 +326,139 @@ mod tests {
     use super::*;
     use agent_evolution_core::EventType;
 
+    /// These tests read and write process-wide environment variables, and
+    /// `cargo test` runs them on parallel threads. Serialising them is the only
+    /// way one test's sink does not become another test's missing file.
+    fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    #[test]
+    fn an_otlp_payload_wraps_the_span_with_typed_attributes() {
+        let span = json!({
+            "traceId": "0123456789abcdef0123456789abcdef",
+            "spanId": "0123456789abcdef",
+            "name": "agent-evolution.turn",
+            "attributes": {
+                "gen_ai.usage.input_tokens": 12,
+                "agent-evolution.cost.usd": 0.5,
+                "agent-evolution.cost.priced": true,
+                "gen_ai.system": "openai",
+                "agent-evolution.turn.reason": Value::Null,
+            }
+        });
+        let payload = otlp_payload(&span);
+        let resource = &payload["resourceSpans"][0]["resource"]["attributes"];
+        assert_eq!(resource[0]["key"], "service.name");
+        assert_eq!(resource[0]["value"]["stringValue"], SERVICE_NAME);
+
+        let exported = &payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(exported["name"], "agent-evolution.turn");
+        assert_eq!(exported["traceId"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(exported["kind"], 1);
+        let attributes = exported["attributes"].as_array().expect("attributes");
+        // The null reason is dropped rather than exported as zero.
+        assert_eq!(attributes.len(), 4);
+        let by_key = |wanted: &str| -> Option<&Value> {
+            attributes
+                .iter()
+                .find(|entry| entry["key"] == wanted)
+                .map(|entry| &entry["value"])
+        };
+        assert_eq!(
+            by_key("gen_ai.usage.input_tokens").unwrap()["intValue"],
+            "12"
+        );
+        assert_eq!(
+            by_key("agent-evolution.cost.usd").unwrap()["doubleValue"],
+            0.5
+        );
+        assert_eq!(
+            by_key("agent-evolution.cost.priced").unwrap()["boolValue"],
+            true
+        );
+        assert_eq!(by_key("gen_ai.system").unwrap()["stringValue"], "openai");
+    }
+
+    /// One request, read off a socket the test opened: the real client, the real
+    /// body, on loopback (which the proxy logic already exempts).
+    #[test]
+    fn an_otlp_endpoint_receives_one_post_per_turn() {
+        let _env = env_guard();
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let collector = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            // Read headers, then exactly Content-Length bytes of body.
+            loop {
+                if let Some(start) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&request[..start]).to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    while request.len() < start + 4 + length {
+                        let read = stream.read(&mut chunk).expect("read body");
+                        if read == 0 {
+                            break;
+                        }
+                        request.extend_from_slice(&chunk[..read]);
+                    }
+                    break;
+                }
+                let read = stream.read(&mut chunk).expect("read head");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+            request
+        });
+
+        let endpoint = format!("http://{addr}/v1/traces");
+        std::env::set_var("AGENT_EVOLUTION_OTLP_ENDPOINT", &endpoint);
+        let dispatch = dispatch("s_otlp", "fake-model", "openai");
+        assert_eq!(dispatch.len(), 1);
+        dispatch.emit(&EventView::new(
+            &EventType::ASSISTANT_MESSAGE,
+            1,
+            0,
+            Some(&json!({"usage": {"inputTokens": 7, "outputTokens": 3}})),
+        ));
+        dispatch.emit(&EventView::new(
+            &EventType::TURN_END,
+            1,
+            1,
+            Some(&json!({"reason": "completed", "steps": 1})),
+        ));
+        std::env::remove_var("AGENT_EVOLUTION_OTLP_ENDPOINT");
+
+        let request = collector.join().expect("collector");
+        let text = String::from_utf8_lossy(&request);
+        assert!(
+            text.starts_with("POST /v1/traces HTTP/1.1"),
+            "request line: {}",
+            text.lines().next().unwrap_or_default()
+        );
+        assert!(text.contains("\"resourceSpans\""), "body: {text}");
+        assert!(text.contains("\"agent-evolution.turn\""), "body: {text}");
+        assert!(
+            text.contains("\"gen_ai.usage.input_tokens\""),
+            "body: {text}"
+        );
+    }
+
     #[test]
     fn price_is_per_million_and_never_negative() {
+        let _env = env_guard();
         std::env::set_var("AGENT_EVOLUTION_TEST_PRICE", "10");
         assert!((price("AGENT_EVOLUTION_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
         assert_eq!(price("AGENT_EVOLUTION_TEST_PRICE", 0), 0.0);
@@ -192,6 +467,7 @@ mod tests {
 
     #[test]
     fn a_turn_writes_one_span_with_usage_and_cost() {
+        let _env = env_guard();
         let path = std::env::temp_dir().join(format!(
             "agent-evolution-telemetry-{}-{}.jsonl",
             std::process::id(),

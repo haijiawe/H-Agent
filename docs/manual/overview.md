@@ -144,7 +144,9 @@ agent-evolution web --workspace D:\proj --model <name> --sandbox workspace-write
   的 token。`provider_name` 仍只标 primary，不把实际切换过的线路说成 primary。
 - 可观测性默认关闭。设 `AGENT_EVOLUTION_OTEL_FILE=<path>` 后，每个回合结束追加一行
   OpenTelemetry 形状的 JSON（`agent-evolution.turn`，含 `gen_ai.*` token 与 `agent-evolution.turn.*`）；
-  collector 的 filelog receiver 或 `jq` 都能读。要成本数字再设
+  collector 的 filelog receiver 或 `jq` 都能读。也可以直接设
+  `AGENT_EVOLUTION_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces`，同一个 span 会以 OTLP/JSON
+  POST 给 collector（两个 sink 可同时开；导出失败只报一次、不影响回合）。要成本数字再设
   `AGENT_EVOLUTION_PRICE_INPUT_PER_M`、`AGENT_EVOLUTION_PRICE_OUTPUT_PER_M`、`AGENT_EVOLUTION_PRICE_CACHED_PER_M`
   （USD/百万 token）；没设价格时 span 写 `agent-evolution.cost.priced=false`，不编一个 0 美元。
 - 订阅线路由 `crates/config/src/subscription.rs` 的目录驱动：`provider` 或
