@@ -649,7 +649,10 @@ impl Runner {
         // the worker's.
         if let Some(backend) = self.resolve_backend()? {
             return backend
-                .call(&crate::backend::BackendRequest::resume(child_id, prompt))?
+                .call(
+                    &crate::backend::BackendRequest::resume(child_id, prompt)
+                        .with_workspace(self.options.workspace.clone()),
+                )?
                 .into_result();
         }
         // Door two: resume. The log is reopened first only because that is where

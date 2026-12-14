@@ -469,3 +469,64 @@ fn a_background_delegation_answers_later_through_the_queue() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
+/// A backend that records what it was asked. The seam worth checking is what the
+/// runner *sends* to an out-of-process child, not whether a process answered.
+struct Recorder {
+    seen: std::sync::Mutex<Vec<agent_evolution_subagent::BackendRequest>>,
+}
+
+impl agent_evolution_subagent::Backend for Recorder {
+    fn name(&self) -> &str {
+        "recorder"
+    }
+
+    fn call(
+        &self,
+        request: &agent_evolution_subagent::BackendRequest,
+    ) -> agent_evolution_core::Result<agent_evolution_subagent::BackendOutcome> {
+        self.seen.lock().expect("recorder").push(request.clone());
+        Ok(agent_evolution_subagent::BackendOutcome::success(
+            "sess-7",
+            "the child ran",
+            1,
+            1,
+        ))
+    }
+}
+
+#[test]
+fn a_resume_reaches_the_backend_with_the_child_id_and_the_workspace() {
+    let dir = TempDir::new("resume-backend");
+    let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
+    let recorder = Arc::new(Recorder {
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let mut opt = Options::new(
+        Arc::new(ScriptedProvider::new(vec![])),
+        dir.path(),
+        workspace.clone(),
+        "test-model",
+    );
+    opt.now = Arc::new(|| FIXED_NOW_MS);
+    opt.clock = Arc::new(|| FIXED_NOW_MS);
+    let backend: Arc<dyn agent_evolution_subagent::Backend> = recorder.clone();
+    opt.providers.register(backend).expect("register recorder");
+    opt.backend_name = Some("recorder".to_string());
+    let runner = Arc::new(Runner::new(opt).expect("runner"));
+
+    let run = runner
+        .resume("sess-7", "again", "", "")
+        .expect("the backend answers");
+    assert_eq!(run.id, "sess-7");
+
+    let seen = recorder.seen.lock().expect("recorder");
+    assert_eq!(seen.len(), 1, "one resume is one backend call");
+    assert_eq!(seen[0].op, "resume");
+    assert_eq!(seen[0].child.as_deref(), Some("sess-7"));
+    assert_eq!(
+        seen[0].workspace.as_deref(),
+        Some(workspace.as_str()),
+        "a backend that must name the child's directory cannot guess it"
+    );
+}

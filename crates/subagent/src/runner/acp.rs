@@ -5,16 +5,22 @@
 //! someone else's agent. This module speaks ACP: JSON-RPC 2.0 over
 //! newline-delimited JSON on the child's stdin/stdout, the protocol external
 //! coding agents expose. One call is one process and one session:
-//! `initialize`, `session/new`, `session/prompt`, collect text, stop. Nothing is
-//! reused between calls, so there is no warm connection to babysit and no way for
-//! one child's state to leak into the next.
+//! `initialize`, then `session/new` (a fresh child) or `session/load` (a resumed
+//! one), then `session/prompt`, collect text, stop. Nothing is reused between
+//! calls, so there is no warm connection to babysit and no way for one child's
+//! state to leak into the next; continuation is explicit, through the session id
+//! the child published.
+//!
+//! **A resumed session replays its history.** `session/load` sends the earlier
+//! conversation back as `session/update` notifications before it answers. Those
+//! chunks are history and are dropped: the text returned is what arrived after
+//! this turn's prompt, or nothing.
 //!
 //! **What this backend refuses, out loud.** A request it cannot honour is an
 //! error naming the field, never a quietly different run:
 //!
-//! - `resume` — ACP resume needs `session/load`; this backend does not implement
-//!   it, and pretending a fresh session is a continuation would hand the child a
-//!   stranger's transcript.
+//! - `resume` without the child's session id — there is nothing to load, and
+//!   starting a fresh session in its place would hand back a stranger's answer.
 //! - a result `schema` — ACP has no structured-output channel, so a schema can
 //!   only be dropped or faked. Neither is acceptable.
 //! - a protocol version it does not speak — refused, not coerced.
@@ -96,14 +102,20 @@ impl AcpBackend {
 
     /// Refuse the requests this dialect cannot serve, before a process exists.
     fn check(&self, request: &BackendRequest) -> Result<()> {
-        if request.op != "run" {
+        if request.op != "run" && request.op != "resume" {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 format!(
-                    "subagent acp: this backend starts one fresh ACP session per call and cannot \
-                     `{}`; ACP resume needs session/load, which this backend does not implement",
+                    "subagent acp: this backend starts or loads one ACP session per call and \
+                     cannot `{}`",
                     request.op
                 ),
+            ));
+        }
+        if request.op == "resume" && request.child.as_deref().unwrap_or("").trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "subagent acp: resume needs the child's ACP session id and none was given",
             ));
         }
         if request.schema.is_some() {
@@ -128,10 +140,11 @@ impl AcpBackend {
             "initialize",
             json!({
                 "protocolVersion": ACP_PROTOCOL_VERSION,
-                // Advertise nothing optional: no fs, no terminal. The child
-                // serves itself, and a capability we do not implement must not
-                // be promised on the wire.
-                "clientCapabilities": {},
+                // `loadSession` is a promise that we can take a replayed history
+                // and not confuse it with this turn's answer, which we keep. No
+                // fs, no terminal: the child serves itself, and a capability we
+                // do not implement must not be advertised.
+                "clientCapabilities": {"loadSession": true},
             }),
         )?;
         if let Some(version) = init.get("protocolVersion").and_then(Value::as_u64) {
@@ -146,21 +159,50 @@ impl AcpBackend {
             }
         }
 
-        conn.stage = "session/new";
-        let session = conn.request("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
-        let session_id = session
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Refused,
-                    "subagent acp: `session/new` returned no sessionId, so the prompt has nowhere \
-                     to go",
-                )
-            })?
-            .to_string();
+        let session_id = if request.op == "resume" {
+            let child = request
+                .child
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Invalid,
+                        "subagent acp: resume needs the child's ACP session id and none was given",
+                    )
+                })?;
+            conn.stage = "session/load";
+            // `session/load` replays the conversation as `session/update`
+            // notifications. Those chunks are history, not an answer; collecting
+            // them would return the entire transcript as this turn's text.
+            conn.collect = false;
+            conn.request(
+                "session/load",
+                json!({"sessionId": child, "cwd": cwd, "mcpServers": []}),
+            )?;
+            conn.collect = true;
+            child.to_string()
+        } else {
+            conn.stage = "session/new";
+            let session = conn.request("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
+            session
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Refused,
+                        "subagent acp: `session/new` returned no sessionId, so the prompt has \
+                         nowhere to go",
+                    )
+                })?
+                .to_string()
+        };
+        // Whatever path got us here, the answer is the text that arrives after the
+        // prompt, and only that.
+        conn.text.clear();
+        conn.truncated = false;
 
         let mut blocks: Vec<Value> = Vec::new();
         if let Some(system) = request.system.as_deref().map(str::trim) {
@@ -211,14 +253,15 @@ impl Backend for AcpBackend {
 
     fn call(&self, request: &BackendRequest) -> Result<BackendOutcome> {
         self.check(request)?;
-        let cwd = match request.workspace.as_deref().map(str::trim) {
-            Some(workspace) if !workspace.is_empty() => workspace.to_string(),
-            _ => return Err(Error::new(
-                ErrorKind::Invalid,
-                "subagent acp: a run needs a workspace; `session/new` requires a cwd and there \
-                     is none to send",
-            )),
-        };
+        let cwd =
+            match request.workspace.as_deref().map(str::trim) {
+                Some(workspace) if !workspace.is_empty() => workspace.to_string(),
+                _ => return Err(Error::new(
+                    ErrorKind::Invalid,
+                    "subagent acp: a run needs a workspace; the child requires a cwd and there is \
+                     none to send",
+                )),
+            };
         let mut conn = Conn::spawn(&self.program, &self.args, self.timeout, self.permission)?;
         let outcome = self.drive(&mut conn, request, &cwd);
         if outcome.is_ok() {
@@ -240,6 +283,9 @@ struct Conn {
     next_id: u64,
     text: String,
     truncated: bool,
+    /// Whether streamed text belongs to this turn. False while a replayed
+    /// history is arriving.
+    collect: bool,
     allowed: usize,
     denied: usize,
     permission: Permission,
@@ -315,6 +361,7 @@ impl Conn {
             next_id: 0,
             text: String::new(),
             truncated: false,
+            collect: true,
             allowed: 0,
             denied: 0,
             permission,
@@ -499,6 +546,9 @@ impl Conn {
             // the assistant text only.
             return;
         }
+        if !self.collect {
+            return;
+        }
         if let Some(content) = update.get("content") {
             push_content(&mut self.text, content);
         }
@@ -666,6 +716,109 @@ mod tests {
         AcpBackend::new(&peer.program, peer.args.clone()).with_timeout(Duration::from_secs(30))
     }
 
+    /// A peer that reads each request and answers by method, recording every line
+    /// it was sent. A canned script cannot prove what *we* sent; this can.
+    #[cfg(windows)]
+    fn scripted_peer() -> (Peer, PathBuf) {
+        const SCRIPT: &str = r#"
+$log = $args[0]
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  [IO.File]::AppendAllText($log, $line + "`n")
+  $id = ''
+  if ($line -match '"id":([0-9]+)') { $id = $Matches[1] }
+  if ($line -like '*"method":"initialize"*') {
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":{"protocolVersion":1}}')
+  } elseif ($line -like '*"method":"session/load"*') {
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"REPLAYED history "}}}}')
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":{}}')
+  } elseif ($line -like '*"method":"session/prompt"*') {
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"second answer"}}}}')
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":{"stopReason":"end_turn"}}')
+  }
+  [Console]::Out.Flush()
+}
+"#;
+        let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir();
+        let stem = format!("agent-evolution-acp-dispatch-{}-{tag}", std::process::id());
+        let script = dir.join(format!("{stem}.ps1"));
+        let log = dir.join(format!("{stem}.log"));
+        std::fs::write(&script, SCRIPT).unwrap();
+        (
+            Peer {
+                program: powershell().to_string(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script.display().to_string(),
+                    log.display().to_string(),
+                ],
+            },
+            log,
+        )
+    }
+
+    #[cfg(unix)]
+    fn scripted_peer() -> (Peer, PathBuf) {
+        const SCRIPT: &str = r#"
+log="$1"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$log"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+    *'"method":"session/load"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"REPLAYED history "}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"second answer"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+  esac
+done
+"#;
+        let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir();
+        let stem = format!("agent-evolution-acp-dispatch-{}-{tag}", std::process::id());
+        let script = dir.join(format!("{stem}.sh"));
+        let log = dir.join(format!("{stem}.log"));
+        std::fs::write(&script, SCRIPT).unwrap();
+        (
+            Peer {
+                program: "sh".to_string(),
+                args: vec![script.display().to_string(), log.display().to_string()],
+            },
+            log,
+        )
+    }
+
+    #[test]
+    fn a_resume_loads_the_session_and_returns_only_this_turn() {
+        let (peer, log) = scripted_peer();
+        let out = backend(&peer)
+            .call(&BackendRequest::resume("sess-7", "again").with_workspace("/w"))
+            .unwrap();
+        assert!(out.ok);
+        assert_eq!(out.session_id.as_deref(), Some("sess-7"));
+        assert_eq!(
+            out.text.as_deref(),
+            Some("second answer"),
+            "the replayed history must not come back as this turn's answer"
+        );
+
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.contains("session/load"), "{sent}");
+        assert!(
+            sent.contains("\"loadSession\":true"),
+            "a client that loads sessions must say so: {sent}"
+        );
+        assert!(
+            !sent.contains("session/new"),
+            "a resume must not also open a second session: {sent}"
+        );
+    }
+
     fn chunk(text: &str) -> String {
         json!({
             "jsonrpc": "2.0",
@@ -804,13 +957,13 @@ mod tests {
     }
 
     #[test]
-    fn a_resume_or_a_schema_is_refused_before_a_process_exists() {
+    fn a_resume_without_an_id_or_a_schema_is_refused_before_a_process_exists() {
         let backend = AcpBackend::new("a-program-that-does-not-exist-anywhere", Vec::new());
         let resume = backend
-            .call(&BackendRequest::resume("child-1", "more"))
-            .expect_err("resume must be refused");
+            .call(&BackendRequest::resume("", "more"))
+            .expect_err("a resume with no session id must be refused");
         assert!(
-            resume.message().contains("fresh ACP session"),
+            resume.message().contains("session id"),
             "{}",
             resume.message()
         );

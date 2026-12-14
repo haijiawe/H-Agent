@@ -96,6 +96,15 @@ impl BackendRequest {
         self
     }
 
+    /// Say where the child works. `run` sets it from its argument; `resume` does
+    /// not, because the id used to be enough — but a backend that has to name the
+    /// directory the child ran in (ACP's `session/load` does) needs it, and
+    /// guessing the caller's current directory would be a different child's cwd.
+    pub fn with_workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = Some(workspace.into());
+        self
+    }
+
     pub fn with_schema(mut self, schema: Value) -> Self {
         self.schema = Some(schema);
         self

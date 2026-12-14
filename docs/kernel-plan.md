@@ -277,8 +277,10 @@ that names no step, a ring) while a script's failures all happen after it has
 begun. `market` verifies Ed25519 signatures against `trusted-keys.json` before it
 reads a tarball, because authenticity is a question about the index and asking it
 after unpacking is too late. `subagent` speaks ACP to a foreign agent as a second
-`Backend`, one process and one session per call, refusing `resume`, a result
-schema, and a protocol version it does not know rather than papering over them.
+`Backend`, one process and one session per call — `session/new` for a fresh
+child, `session/load` for a resumed one, with the replayed history separated from
+this turn's answer — and it refuses a resume with no session id, a result schema,
+and a protocol version it does not know rather than papering over them.
 
 Three query shapes over the same log now exist and each answers a different
 question: `session_trace` (rows), `session_summary` (counts), `session_find`
@@ -291,7 +293,7 @@ allowed in every mode, `not_found` rather than an empty answer.
 |---|---|---|
 | Job log as a ring (keep newest, drop oldest) | done | — (offsets kept their meaning by staying logical; see Phase 4) |
 | Workflow DSL | done as a document, not a script | richer needs: gates, per-step `maxParallel`, nested workflows. Today it is `steps` + `needs` + `worker`, refused before it runs |
-| Foreign subagent backends (ACP, Codex, DSH SDK) | done for ACP | verified against canned peers only — no real ACP agent has been driven. `resume`, structured output and model pinning are refused out loud; `subagent.providers[].protocol` picks the dialect |
+| Foreign subagent backends (ACP, Codex, DSH SDK) | done for ACP | verified against canned peers only — no real ACP agent has been driven. A resumed child goes through `session/load` (and the replayed history is dropped, not returned as the answer); structured output and model pinning are refused out loud; `subagent.providers[].protocol` picks the dialect |
 | Market package versions and signatures | done | version resolution is exact-or-`*` (`*` only when one version exists), and a signature is checked against `<root>/trusted-keys.json` or `--trusted-keys`; a keyring that lists an unknown key id is refused, not skipped |
 | Compaction beyond bands | not planned | nothing has asked for it; the map is enough to read a fold |
-| ACP `session/load`, client-side fs/terminal capabilities | not planned | a child that needs them; advertising a capability we do not implement is the failure mode we refuse |
+| ACP client-side fs/terminal capabilities | not planned | a child that needs them; advertising a capability we do not implement is the failure mode we refuse |
