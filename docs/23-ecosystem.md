@@ -54,6 +54,7 @@ agent-evolution market remove <name>
 ### 技能与工作台
 
 - 技能：`<dataDir>/skills/<name>/SKILL.md`，frontmatter 描述名称、触发与工具需求。技能是给模型读的指令，不是可执行代码。
+- 技能的扫描根来自配置 `skills.roots`，按顺序拼接（`~` 展开，不落盘改写）。另有 `skills.workspaceRoots`（默认 `false`）：打开后，工作区自己的 `.agents/skills` 与 `.skills` 会追加在配置根**之后**，且只有目录真实存在时才加——一个克隆下来的仓库不能只靠放一个目录就给这次会话塞进指令。打开时启动诊断会逐条列出加了哪个工作区根。随树发布的 `skills/office` 不自动发现：装在哪台机器、哪个前缀下都是猜测，需要时把它写进 `skills.roots`。
 - 工作台：`<dataDir>/workbenches/<slug>/workbench.json` 加一个提示词正文。工作台收窄一个会话可见的工具集合；会话跑在哪个包里由日志里的 `workbench` 事件决定，不是由当前进程的默认值决定。
 - 内置的 `general` / `coding` 等工作台始终可达；扫描根里的同名包是**覆盖**，不是替换整个集合。
 

@@ -1183,3 +1183,61 @@ fn an_out_of_range_model_default_is_refused() {
     let error = load(&path).validate().expect_err("duplicates are invalid");
     assert!(error.message().contains("twice"), "{}", error.message());
 }
+
+#[test]
+fn workspace_skill_roots_are_off_by_default_and_only_name_directories_that_exist() {
+    let dir = TempDir::new("skill-roots");
+    let home = dir.path.join("home");
+    fs::create_dir_all(home.join("skills")).expect("home skills");
+    let configured = home.join("skills").to_string_lossy().into_owned();
+
+    // Off by default: a repository cannot add instructions just by containing a
+    // directory, so the workspace's own roots are not scanned at all.
+    let path = dir.file(
+        "config.json",
+        &format!(
+            r#"{{"dataDir":"{}","skills":{{"roots":["{}"]}}}}"#,
+            dir.path
+                .join("data")
+                .to_string_lossy()
+                .replace('\\', "\\\\"),
+            configured.replace('\\', "\\\\")
+        ),
+    );
+    let config = load(&path);
+    assert!(!config.skills.workspace_roots);
+    let workspace = dir.path.join("repo");
+    fs::create_dir_all(workspace.join(".agents").join("skills")).expect("agents skills");
+    fs::create_dir_all(workspace.join(".skills")).expect("skills");
+    assert_eq!(
+        config.skill_roots_for(&workspace),
+        vec![configured.clone()],
+        "off means the configured roots only"
+    );
+
+    // On: the workspace roots are appended after the configured ones, so the
+    // operator's set keeps its precedence.
+    let path = dir.file(
+        "on.json",
+        &format!(
+            r#"{{"dataDir":"{}","skills":{{"roots":["{}"],"workspaceRoots":true}}}}"#,
+            dir.path
+                .join("data")
+                .to_string_lossy()
+                .replace('\\', "\\\\"),
+            configured.replace('\\', "\\\\")
+        ),
+    );
+    let config = load(&path);
+    let roots = config.skill_roots_for(&workspace);
+    assert_eq!(roots.len(), 3, "{roots:?}");
+    assert_eq!(roots[0], configured);
+    assert!(roots[1].ends_with(".agents\\skills") || roots[1].ends_with(".agents/skills"));
+    assert!(roots[2].ends_with(".skills"));
+
+    // A workspace without those directories gains nothing: the scanner would
+    // otherwise note a missing root on every turn.
+    let bare = dir.path.join("bare");
+    fs::create_dir_all(&bare).expect("bare");
+    assert_eq!(config.skill_roots_for(&bare), vec![configured]);
+}

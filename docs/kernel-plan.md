@@ -189,9 +189,34 @@ are refused by name.
 
 ## Phase 5 — polish where the reference is simply further along
 
-Compaction's region model (our summariser replaces; theirs names regions),
-`session/query` tools beyond `session_trace`, and skill discovery for
-office/workspace-dependency roots.
+Compaction's region model, `session/query` beyond `session_trace`, and skill
+discovery for workspace-dependent roots — all three are in, each in this tree's
+own shape rather than the reference's:
+
+- **Regions.** `crates/session/src/history/regions.rs` partitions a folded range
+  into at most twelve **bands** (consecutive turns merged, so the size is a
+  constant, not a function of how long the session ran), and
+  `compaction/summary` now carries them as an optional `regions` array: `from`,
+  `to`, `turns: [first, last]`, `events`, `tools`, and two facts the log can
+  prove — `failed` (an `error` event, or a `turn/end` with `reason` error /
+  cancelled / interrupted) and `open` (no `turn/end` at all). A reader a day
+  later can tell that turn 3 was the failed build instead of only that seq 12..40
+  is gone. Descriptive only: a reader that ignores it loses the map, never the
+  summary.
+- **`session_summary`.** One fold of the same fixed log, answering the questions
+  that used to cost a page per call: events by type, tool calls by name with
+  failures, codes and output bytes, turns, steps, and the usage the assistant
+  messages reported. It refuses an unsupported event version before counting and
+  counts an unknown type under its own name rather than dropping it — an
+  aggregate that quietly discarded rows would be a confident wrong answer.
+  `session_trace` stays the row reader; this is the counter.
+- **Workspace skill roots.** `skills.workspaceRoots` (default `false`) appends
+  `<workspace>/.agents/skills` and `<workspace>/.skills` after the configured
+  roots, and only when the directory exists. Off by default because a skill is
+  instructions: a cloned repository must not be able to add one by containing a
+  directory. On, the build notes name every root it added. The tree's own
+  `skills/office` stays undiscovered by design — where the install lives is a
+  guess, so the operator points `skills.roots` at it.
 
 ## Acceptance, per phase
 

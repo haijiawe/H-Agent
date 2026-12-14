@@ -245,7 +245,24 @@ pub struct SkillsConfig {
     /// inspectable.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<String>,
+
+    /// Also scan the workspace's own skill directories
+    /// ([`WORKSPACE_SKILL_ROOTS`]), after the configured roots.
+    ///
+    /// Off by default, and that is the point: a skill is instructions, so a
+    /// repository must not be able to add one just by containing a directory.
+    /// Turning this on is the operator saying "the repositories I open here are
+    /// mine to trust", and the startup notes say which roots were added.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_roots: bool,
 }
+
+/// The directories inside a workspace that a skill root may be, relative to it.
+///
+/// `.agents/skills` is the name this project's workflows already use, and
+/// `.skills` is what people write by hand. Both are scanned one level deep, like
+/// every other root: `root/*/SKILL.md`.
+pub const WORKSPACE_SKILL_ROOTS: [&str; 2] = [".agents/skills", ".skills"];
 
 /// One named subagent backend: a program that speaks the child protocol on
 /// stdin/stdout (one request line in, one response line out).
@@ -1322,6 +1339,7 @@ impl Config {
             mcp: MCPConfig::default(),
             skills: SkillsConfig {
                 roots: vec![skills_root],
+                workspace_roots: false,
             },
             lsp: LspConfig::default(),
             subagent: SubagentConfig::default(),
@@ -1534,6 +1552,9 @@ impl Config {
         if let Some(v) = skills {
             if let Some(roots) = v.roots {
                 self.skills.roots = roots;
+            }
+            if let Some(on) = v.workspace_roots {
+                self.skills.workspace_roots = on;
             }
         }
         if let Some(v) = lsp {
@@ -2453,6 +2474,29 @@ impl Config {
             .collect()
     }
 
+    /// The skill roots for one turn: the configured ones, then — only when
+    /// [`SkillsConfig::workspace_roots`] is on — the workspace's own directories
+    /// that actually exist.
+    ///
+    /// Workspace roots come last because the configured ones are the operator's
+    /// explicit set; a repository cannot shadow a skill it does not own just by
+    /// being opened. A directory that is not there is not returned at all: the
+    /// scanner would report it as "does not exist (yet)", which is a note nobody
+    /// needs twice per turn for a repository that simply has no skills.
+    pub fn skill_roots_for(&self, workspace: &std::path::Path) -> Vec<String> {
+        let mut roots = self.skill_roots();
+        if !self.skills.workspace_roots || workspace.as_os_str().is_empty() {
+            return roots;
+        }
+        for name in WORKSPACE_SKILL_ROOTS {
+            let candidate = workspace.join(name);
+            if candidate.is_dir() {
+                roots.push(candidate.to_string_lossy().into_owned());
+            }
+        }
+        roots
+    }
+
     /// Where plugins live: `plugins.dir` when set, else `<dataDir>/plugins`.
     ///
     /// A relative `dir` is resolved against nothing — it is returned as written,
@@ -2979,6 +3023,7 @@ struct RawMCPConfig {
 #[serde(default, rename_all = "camelCase")]
 struct RawSkillsConfig {
     roots: Option<Vec<String>>,
+    workspace_roots: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -98,13 +98,25 @@ pub(super) fn add_skills(
     bridge_rules: &mut Vec<Rule>,
     notes: &mut Notes,
 ) {
+    let workspace = PathBuf::from(options.workspace.trim());
     let roots: Vec<PathBuf> = options
         .cfg
-        .skill_roots()
+        .skill_roots_for(&workspace)
         .iter()
         .map(|root| PathBuf::from(root.as_str().trim()))
         .filter(|root| !root.as_os_str().is_empty())
         .collect();
+    if options.cfg.skills.workspace_roots {
+        // Said out loud, once per build: with this on, opening a repository can
+        // add instructions to the tool set. The note names what was added, so a
+        // surprising `skill` tool has a visible cause.
+        for root in roots.iter().filter(|root| root.starts_with(&workspace)) {
+            notes.push(format!(
+                "skill: workspace root {} (skills.workspaceRoots)",
+                root.display()
+            ));
+        }
+    }
     if roots.is_empty() {
         return;
     }
