@@ -26,6 +26,7 @@ Commands:
   remove   delete a task
   next     print the occurrences a rule produces
   run      open the turns that are due now
+    history  print one row per fire, oldest first
 
 Flags:
   --rule <rrule>       FREQ, INTERVAL, BYDAY, BYHOUR, BYMINUTE, COUNT, UNTIL
@@ -51,6 +52,11 @@ const USAGE_NEXT: &str =
 ";
 const USAGE_RUN: &str = "usage: agent-evolution schedule run [--limit <n>] [--dry-run] [--json]
 ";
+const USAGE_HISTORY: &str =
+    "usage: agent-evolution schedule history [--id <task>] [--limit <n>] [--json]
+
+One row per fire, oldest first. `--limit` 0 (the default) prints every row the
+file still keeps; the file is capped, so the oldest rows fall off first.";
 
 #[derive(Debug, Default)]
 struct Flags {
@@ -229,6 +235,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "remove" => remove(rest, stdout, stderr),
         "next" => next(rest, stdout, stderr),
         "run" => run_due(rest, stdout, stderr),
+        "history" => history(rest, stdout, stderr),
         other => {
             let _ = writeln!(
                 stderr,
@@ -721,6 +728,25 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 one_line(err.message())
             );
         }
+        // And the fire itself goes into the delivery history: `runs` and
+        // `lastRunMs` say how many and how recently, never *which* occurrences
+        // fired. One row per fire, named by the session it opened.
+        let delivery = agent_evolution_schedule::Delivery {
+            task_id: due.task.id.clone(),
+            at_ms: due.at_ms,
+            fired_ms: now_ms(),
+            session: session.clone(),
+            ok: !blocked,
+            code,
+        };
+        if let Err(err) = agent_evolution_schedule::deliveries::record(registry.root(), &delivery) {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution schedule run: could not write the delivery row for {}: {}",
+                due.task.id,
+                one_line(err.message())
+            );
+        }
         ran.push(serde_json::json!({
             "id": due.task.id,
             "at": iso(due.at_ms),
@@ -742,6 +768,78 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if failed {
         return EXIT_FAILURE;
     }
+    EXIT_OK
+}
+
+fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    if crate::wants_help(args) {
+        let _ = stdout.write_all(USAGE_HISTORY.as_bytes());
+        return EXIT_OK;
+    }
+    let flags = match parse(args, USAGE_HISTORY, stderr) {
+        Ok(flags) => flags,
+        Err(code) => return code,
+    };
+    let limit = match flags.limit.trim().parse::<usize>() {
+        Ok(limit) => limit,
+        Err(_) if flags.limit.trim().is_empty() => 0,
+        Err(_) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution schedule history: --limit {:?} is not a number",
+                flags.limit
+            );
+            return EXIT_USAGE;
+        }
+    };
+    let dir = match data_dir(stderr, "history") {
+        Ok(dir) => dir,
+        Err(code) => return code,
+    };
+    let root = registry(&dir);
+    let task = flags.id.trim();
+    let rows = if task.is_empty() {
+        agent_evolution_schedule::deliveries::history(root.root(), limit)
+    } else {
+        agent_evolution_schedule::deliveries::for_task(root.root(), task)
+    };
+    let rows = match rows {
+        Ok(rows) => rows,
+        // An unreadable delivery file is reported, not treated as "nothing ran":
+        // the two answers differ exactly when it matters.
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution schedule history: {}",
+                one_line(err.message())
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    if flags.json {
+        return write_json(
+            stdout,
+            stderr,
+            "schedule history",
+            &serde_json::json!({"deliveries": rows}),
+        );
+    }
+    for row in &rows {
+        let _ = writeln!(
+            stdout,
+            "{} fired {} {:<24} {} {}",
+            iso(row.at_ms),
+            iso(row.fired_ms),
+            row.task_id,
+            row.session,
+            if row.ok {
+                "ok".to_string()
+            } else {
+                format!("exit {}", row.code)
+            }
+        );
+    }
+    let _ = writeln!(stdout, "{} delivery row(s)", rows.len());
     EXIT_OK
 }
 
@@ -795,7 +893,7 @@ mod tests {
 
     #[test]
     fn the_usage_lists_every_command() {
-        for command in ["add", "list", "remove", "next", "run"] {
+        for command in ["add", "list", "remove", "next", "run", "history"] {
             assert!(USAGE.contains(command), "{command} missing from usage");
         }
     }

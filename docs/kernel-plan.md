@@ -167,8 +167,17 @@ are refused by name.
   an offset stops meaning "position in the file", which is a contract change
   across `job output`, its `next` cursor and every reader of a job log — not a
   patch. Until that is decided, a true count of what was lost is the honest half.
-- **Schedule**: `delivery-history` is the piece worth taking — one row per fire in
-  the log, so "did it run" is a fold, not a guess.
+- **Schedule**: `delivery-history` is done, as an append-only `deliveries.jsonl`
+  beside `tasks.json` — one row per fire (`taskId`, the occurrence `atMs`, the
+  firing `firedMs`, the `session` the turn opened, `ok`, `code`), capped at 200
+  rows with the oldest dropped. `tasks.json` keeps its format: `runs` and
+  `lastRunMs` say *how many* and *how recently*, never *which occurrences fired*,
+  and rewriting that file to hold history would be a migration for a fact that
+  belongs in a side file. `schedule history [--id] [--limit] [--json]` reads it;
+  a row that cannot be written is printed to stderr and the exit code keeps its
+  meaning (the tick reports, it does not swallow). Nothing joins these rows to
+  the log by itself: `session` is the join key, and the log is still the truth
+  about what the turn did.
 - **Workflow**: nothing until two concrete cases exist. Recorded here so the gap
   is a decision, not an oversight.
 

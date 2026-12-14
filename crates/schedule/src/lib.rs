@@ -50,6 +50,7 @@ pub(crate) use registry::task;
 pub(crate) use rule::civil;
 
 pub use civil::from_civil;
+pub use registry::deliveries::{self, Delivery};
 pub use registry::Registry;
 pub use rule::{parse_rule, Freq, Rule, Weekday};
 pub use task::{Due, Task, DEFAULT_SANDBOX};

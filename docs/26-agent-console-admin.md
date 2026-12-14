@@ -63,6 +63,11 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 ### 2.2 定时任务
 
 定时任务注册表是 `<dataDir>/schedule/tasks.json`，CLI 与 HTTP 读写同一份文件。
+触发记录是旁边的 `<dataDir>/schedule/deliveries.jsonl`，一行一次触发
+（`{taskId, atMs, firedMs, session, ok, code}`，`session` 是会话日志的 join key），
+上限 200 行、超限丢最旧；`agent-evolution schedule history [--id] [--limit] [--json]` 读它。
+`tasks.json` 的格式不变：`runs` 与 `lastRunMs` 只回答“跑过几次、上次何时”，
+回答不了“昨天 09:00 这一次到底跑没跑”，那份历史才放在旁挂文件里。
 本批新增：
 
 | 方法 | 路径 | 请求 | 成功 | 失败 |
