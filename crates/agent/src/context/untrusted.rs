@@ -35,6 +35,7 @@ pub fn is_untrusted(tool: &str) -> bool {
                 | "job"
                 | "session_trace"
                 | "session_summary"
+                | "session_find"
                 | "remote_read"
                 | "pdf"
         )

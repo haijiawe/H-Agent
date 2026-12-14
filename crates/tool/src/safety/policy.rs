@@ -346,6 +346,7 @@ pub fn default_rules(mode: &str) -> Rules {
                 // neither write nor compact it, so no mode needs a prompt.
                 Rule::new("session_trace", "", ACTION_ALLOW),
                 Rule::new("session_summary", "", ACTION_ALLOW),
+                Rule::new("session_find", "", ACTION_ALLOW),
                 // Asking a question changes nothing on disk. It is not a
                 // permission either — the approval prompt owns that — so no
                 // mode has a reason to gate it. The tool only exists where a
@@ -417,6 +418,7 @@ pub fn default_rules(mode: &str) -> Rules {
                 Rule::new("verify", "", ACTION_ALLOW),
                 Rule::new("session_trace", "", ACTION_ALLOW),
                 Rule::new("session_summary", "", ACTION_ALLOW),
+                Rule::new("session_find", "", ACTION_ALLOW),
                 Rule::new("present", "", ACTION_ALLOW),
                 Rule::new("ask_user_question", "", ACTION_ALLOW),
                 // Ending a goal cannot touch anything outside the log.
@@ -943,7 +945,7 @@ mod tests {
     fn session_trace_is_read_only_and_allowed_in_every_mode() {
         // `session_summary` folds the same log the same way: both only read what
         // the turn already owns, so neither may be gated by a mode.
-        for name in ["session_trace", "session_summary"] {
+        for name in ["session_trace", "session_summary", "session_find"] {
             let call = Call::new("c", name, serde_json::json!({}), "/ws");
             for mode in ["read-only", "workspace-write", "full-access"] {
                 assert_eq!(

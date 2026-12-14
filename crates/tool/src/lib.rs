@@ -339,6 +339,7 @@ mod tests {
         let options = Options::new(DefaultLimits);
         assert!(!names(&options).contains(&"session_trace".to_string()));
         assert!(!names(&options).contains(&"session_summary".to_string()));
+        assert!(!names(&options).contains(&"session_find".to_string()));
         assert_eq!(names(&options).len(), 19);
 
         let mut options = Options::new(DefaultLimits);
@@ -354,7 +355,7 @@ mod tests {
             with_log.contains(&"session_summary".to_string()),
             "{with_log:?}"
         );
-        assert_eq!(with_log.len(), 21, "{with_log:?}");
+        assert_eq!(with_log.len(), 22, "{with_log:?}");
     }
 
     /// `goal_end` is the model's half of a conversation with the turn loop. With

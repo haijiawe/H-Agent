@@ -5,11 +5,18 @@ harness. It is a plan about *how we build*, not about what somebody else built:
 the reference's file names appear below only where we are deliberately going a
 different way.
 
-Measured against the reference's kernel (940 source files, 173 361 lines), this
-tree covers 62 of 103 mechanisms by symbol, 16 partially, and 25 not at all. The
-number is a starting point, not a scoreboard: several of the 25 are things we
-should never build, and a few of the 16 are places where our version is smaller
-because it is doing something else.
+Measured against the reference's kernel (940 source files, 173 361 lines), an
+early pass counted 103 mechanisms and read 58 present / 16 partial / 29 absent by
+symbol. **That ratio is withdrawn.** The 103-row enumeration was never written
+down, so "62 of 103" cannot be reproduced from this tree by anyone — including
+us — and a number nobody can re-derive is worse than no number. What replaces it:
+
+- [`agent-gaps.md`](agent-gaps.md) is the ledger. It is itemised, each row names
+  what is missing and what it costs, and it is the thing to update.
+- This file is the plan: each phase below says what landed, and each "not
+  building" row says why. Phases 0–5 are delivered; what remains is either a
+  decision someone has to make (the job ring) or a thing we have decided against
+  (a workflow DSL, type generation, foreign subagent backends).
 
 ## Three properties decide every design here
 
@@ -203,7 +210,12 @@ own shape rather than the reference's:
   later can tell that turn 3 was the failed build instead of only that seq 12..40
   is gone. Descriptive only: a reader that ignores it loses the map, never the
   summary.
-- **`session_summary`.** One fold of the same fixed log, answering the questions
+- **`session_find`.** The text half of the same log: a substring search over the
+  payloads the record actually holds (not over a rendering), returning the field
+  it was found in and a window around the match, so "where did this error come
+  from" costs one call instead of a page hunt. Case-insensitive by default;
+  `type`, `turn` and `from` narrow it; the answer says when the limit stopped it.
+  It stays a pure reader: same fixed log, same version refusal, same policy.
   that used to cost a page per call: events by type, tool calls by name with
   failures, codes and output bytes, turns, steps, and the usage the assistant
   messages reported. It refuses an unsupported event version before counting and
@@ -227,14 +239,34 @@ own shape rather than the reference's:
   and the prerequisites are missing.
 - Anything refused is visible: a code, a size, or a next action.
 
-## Where this leaves the coverage number
+## What is actually done, phase by phase
 
-Phase 0 moved nothing in the 58/103 count (it closed a "no" that was not on the
-list: no prompt-side context at all). Phase 1's two provider-side items do move
-it: `session-reference` and `latest-reminder` are now ours, so the tally reads
-60 present / 16 partial / 27 absent, with the caveat that `session-reference`
-here is the reference and the fold, not the reference's spill and pagination.
-Phase 2 adds two of the 27 — subagent listing and waiting — so the tally reads
-62 present / 16 partial / 25 absent. Phase 3 adds roughly four mechanisms; 4
-about eight; the rest are "won't do" and should be deleted from the count rather
-than chased.
+- **Phase 0** — prompt-side context: `@path` reads, a clock source, and a refusal
+  row for every way a read can fail.
+- **Phase 1** — `session://` references folded from the log, and
+  `latest-reminder`; both recorded as `contextParts` / `contextRefused` so the
+  request is replayable.
+- **Phase 2** — `list_agents` and `wait_agent`, as folds of child logs.
+- **Phase 3** — schema-derived `tools.<name>(args)` with host-side validation that
+  enforces enums, names the argument, shows a call that would work and spells out
+  defaults; the per-script ledger (`scriptCallCount` / `scriptBytes` /
+  `scriptWallMs`, and a `bytes` per row).
+- **Phase 4** — `logDropped` for job logs, `deliveries.jsonl` plus
+  `schedule history` for schedules.
+- **Phase 5** — compaction `regions` (bounded bands), `session_summary` and
+  `session_find`, and opt-in workspace skill roots.
+
+Three query shapes over the same log now exist and each answers a different
+question: `session_trace` (rows), `session_summary` (counts), `session_find`
+(text). They share one reader, one refusal set, and one policy: read-only,
+allowed in every mode, `not_found` rather than an empty answer.
+
+## What is not done, and what each one is waiting for
+
+| Item | State | Waiting for |
+|---|---|---|
+| Job log as a ring (keep newest, drop oldest) | not done | a decision: it changes what `output(from, next)`'s offset means |
+| Workflow DSL | not started | two concrete cases `team` + `goal` cannot express |
+| Foreign subagent backends (ACP, Codex, DSH SDK) | not started | a real user who needs one, behind the existing `Backend` trait |
+| Market package versions and signatures | refused, deliberately | a protocol; inventing one would make the "installed" bit unverifiable |
+| Compaction beyond bands | not planned | nothing has asked for it; the map is enough to read a fold |

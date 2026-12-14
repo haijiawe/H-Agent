@@ -21,6 +21,8 @@ pub mod goal;
 pub mod progress;
 #[path = "session/session.rs"]
 pub mod session;
+#[path = "session/find.rs"]
+pub mod session_find;
 #[path = "session/summary.rs"]
 pub mod session_summary;
 #[path = "session/todo.rs"]
@@ -138,6 +140,7 @@ pub use remote_fs::{
 };
 pub use repo_map::RepoMapTool;
 pub use session::SessionTrace;
+pub use session_find::SessionFind;
 pub use session_summary::SessionSummary;
 pub use shell::{
     shell_invocation, ShellTool, SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND,
@@ -389,6 +392,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     if let Some(log) = &options.session_log {
         tools.push(Arc::new(SessionTrace::new(limits, log.clone())));
         tools.push(Arc::new(SessionSummary::new(limits, log.clone())));
+        tools.push(Arc::new(SessionFind::new(limits, log.clone())));
     }
 
     // Jobs are local processes under the same enforcer as `shell`. Without a
