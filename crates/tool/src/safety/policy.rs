@@ -363,6 +363,12 @@ pub fn default_rules(mode: &str) -> Rules {
                 // The subagent's structured result is a terminal answer, not a
                 // file or network action; it belongs to the child log only.
                 Rule::new("structured_output", "", ACTION_ALLOW),
+                // A script has no permission of its own: every call it makes
+                // comes back through this table with that tool's own name and
+                // path. Allowing the tool decides only that the model may write
+                // a script here; a script that asks to write in read-only mode
+                // is refused inside, by the rule that refuses `fs_write`.
+                Rule::new(crate::ptc::SCRIPT_TOOL, "", ACTION_ALLOW),
                 // The network tools run inside the harness, not inside the
                 // sandbox, so a confined mode cannot contain them by itself:
                 // the approval prompt is the only gate there is.
@@ -418,6 +424,10 @@ pub fn default_rules(mode: &str) -> Rules {
                 // The subagent's structured result is a terminal answer, not a
                 // file or network action; it belongs to the child log only.
                 Rule::new("structured_output", "", ACTION_ALLOW),
+                // Same reason as read-only: the script is not a capability, it
+                // is a second way to reach the capabilities already listed
+                // above. Each inner call is decided by its own name and path.
+                Rule::new(crate::ptc::SCRIPT_TOOL, "", ACTION_ALLOW),
                 Rule::new("fs_write", PATH_ANY, ACTION_ALLOW),
                 Rule::new("fs_edit", PATH_ANY, ACTION_ALLOW),
                 // A patch names several paths, so it has no single `path`

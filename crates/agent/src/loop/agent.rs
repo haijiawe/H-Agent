@@ -85,6 +85,14 @@ pub const SUBAGENT_CATALOG_META: &str = "subagentCatalog";
 /// user data. Unlike a tool result, the row never enters model history: the
 /// model already has the result that confirms the update.
 pub const PROGRESS_META: &str = "progress";
+/// The member of a tool result's `meta` that asks the loop to write one
+/// `tool/call` + `tool/result` pair for each call a `run_script` script made.
+///
+/// Same reason as [`CONTEXT_BLOCK_META`]: the script tool ran the inner calls,
+/// but only the loop may write this log. Each row names its parent, so a reader
+/// can rebuild the script that made them after a restart — an inner call that
+/// left no row did not happen, whatever the script returned.
+pub const SCRIPT_CALLS_META: &str = "scriptCalls";
 /// Bytes one `progress/update` row may carry, as §4.0.19 states.
 pub const MAX_PROGRESS_BYTES: usize = 512;
 /// Deterministic clock returning epoch milliseconds (injectable for goldens).
@@ -2694,12 +2702,13 @@ impl Agent {
     /// A tool may set them; a decorator may not, or a plugin could append
     /// `context/compressed` or `subagent/catalog` records and end a turn without
     /// the tool that owns those facts ever having run.
-    const CONTROL_META_KEYS: [&'static str; 5] = [
+    const CONTROL_META_KEYS: [&'static str; 6] = [
         CONCLUDE_META,
         FINAL_ANSWER_META,
         CONTEXT_BLOCK_META,
         SUBAGENT_CATALOG_META,
         PROGRESS_META,
+        SCRIPT_CALLS_META,
     ];
 
     fn control_meta(result: &ToolResult) -> Map<String, Value> {
@@ -2992,6 +3001,16 @@ impl Agent {
                     meta.insert("untrusted".into(), Value::Bool(true));
                 }
             }
+            // A script's inner calls get their own pairs, and they are written
+            // before the result that carries them: the calls happened first, and
+            // a reader that follows `parent` reaches the script's own row last.
+            // The tool ran them; only the loop may write them down.
+            if let Some(meta) = &res.meta {
+                for (called, done) in script_rows(meta.get(SCRIPT_CALLS_META)) {
+                    self.emit(turn, step, (EventType::TOOL_CALL, called))?;
+                    self.emit(turn, step, (EventType::TOOL_RESULT, done))?;
+                }
+            }
             self.emit(turn, step, (EventType::TOOL_RESULT, Value::Object(m)))?;
             // A tool may ask the loop to write a record it is not allowed to
             // write itself. `compress` is the only such tool today: it knows the
@@ -3128,6 +3147,64 @@ fn progress_rows(value: &Value) -> Vec<Value> {
         Value::Array(rows) => rows.iter().filter_map(progress_row).collect(),
         _ => progress_row(value).into_iter().collect(),
     }
+}
+
+/// Turn `meta.scriptCalls` into the pairs the log needs, one per inner call.
+///
+/// The rows are the tool's facts; the shape below is this log's. A row without a
+/// `callId` cannot be paired with anything and is dropped, and the members kept
+/// are the ones `tool/call` and `tool/result` already carry plus `parent`, so a
+/// script cannot grow the payload behind the contract's back by inventing keys.
+fn script_rows(value: Option<&Value>) -> Vec<(Value, Value)> {
+    let Some(Value::Array(rows)) = value else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            continue;
+        };
+        let Some(call_id) = object.get("callId").and_then(Value::as_str) else {
+            continue;
+        };
+        let tool = object
+            .get("tool")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let parent = object.get("parent").and_then(Value::as_str);
+        let mut called = Map::new();
+        called.insert("callId".into(), json!(call_id));
+        called.insert("tool".into(), json!(tool));
+        if let Some(args) = object.get("args") {
+            called.insert("args".into(), args.clone());
+        }
+        if let Some(parent) = parent {
+            called.insert("parent".into(), json!(parent));
+        }
+        let mut done = Map::new();
+        done.insert("callId".into(), json!(call_id));
+        done.insert("tool".into(), json!(tool));
+        done.insert(
+            "ok".into(),
+            json!(object.get("ok").and_then(Value::as_bool).unwrap_or(false)),
+        );
+        if let Some(output) = object.get("output").and_then(Value::as_str) {
+            done.insert("output".into(), json!(output));
+        }
+        if let Some(code) = object.get("code").and_then(Value::as_str) {
+            if !code.is_empty() {
+                done.insert("code".into(), json!(code));
+            }
+        }
+        if object.get("truncated").and_then(Value::as_bool) == Some(true) {
+            done.insert("truncated".into(), json!(true));
+        }
+        if let Some(parent) = parent {
+            done.insert("parent".into(), json!(parent));
+        }
+        pairs.push((Value::Object(called), Value::Object(done)));
+    }
+    pairs
 }
 
 /// The result the loop writes for a call plan mode refused to run.

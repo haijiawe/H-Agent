@@ -822,6 +822,37 @@ fn runtime_facade_exposes_the_wired_registry() {
     assert!(!runtime.catalog().is_empty(), "built-ins must be visible");
 }
 
+/// `ptc.enabled` is the only switch: the tool exists when it is on, and the
+/// executor built afterwards is the one its inner calls run on. A script with
+/// no tool call in it still proves the seam, because reaching the result means
+/// the slot was filled before the call.
+#[test]
+fn run_script_exists_only_when_ptc_is_on_and_reaches_the_executor() {
+    let base = scratch("ptc-wiring");
+    let workspace = base.to_string_lossy().to_string();
+
+    let off = Config::defaults();
+    let runtime = crate::Runtime::build(build_options(&off, &base, &workspace)).expect("wire");
+    assert!(
+        !runtime.names().iter().any(|name| name == "run_script"),
+        "off by default: a script engine nobody asked for must not be running"
+    );
+
+    let mut cfg = Config::defaults();
+    cfg.ptc.enabled = true;
+    let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
+    assert!(runtime.names().iter().any(|name| name == "run_script"));
+
+    let result = runtime.executor().run(agent_evolution_tool::Call::new(
+        "c1",
+        "run_script",
+        serde_json::json!({"script": "'ok'"}),
+        workspace.clone(),
+    ));
+    assert!(!result.is_error, "{}", result.output);
+    assert_eq!(result.output, "ok");
+}
+
 /// Copy the plugin crate's reference plugin into a scratch root, because
 /// `agent-evolution-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (

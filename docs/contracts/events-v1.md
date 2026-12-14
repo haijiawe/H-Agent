@@ -180,8 +180,8 @@ The v1 type catalogue is **open**. These forty-five types have producers in `age
 | `llm/call` | a request is about to be sent | `model`, `messages` (count), `tools` (names), optional `temperature`, `maxTokens` |
 | `user/message` | user input is accepted (at turn start, or mid turn by a surface that supports steering — the surface writes this row when it takes the input in, and the loop only puts the text in front of the model at the next step boundary, never a second row) | `text`, `attachments` (array), optional `steering` (`true` for a mid-turn row), optional `idempotencyKey` (the HTTP key that accepted this prompt), optional `plan` (`true`; a retry reads it and stays read-only) |
 | `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
-| `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object) |
-| `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2) |
+| `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object), optional `parent` (the `run_script` call whose script made this one — §4.0.27) |
+| `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2), optional `parent` (§4.0.27) |
 | `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs`, optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`) |
 | `approval/decision` | the user answered | `approvalId`, `callId`, `decision` (`allow` \| `deny`), `decidedBy`, optional `note` |
 | `compaction/summary` | history is compacted | `summary`, `replaces` (`{from,to}` seq range), optional `meta` (`{model?, usage?}`) |
@@ -1321,6 +1321,32 @@ model did **not** see that part, not a deletion.
 4. **The source stays addressable.** Because the original record is untouched,
    a reader can still find the image and a tool can still read it from its blob
    or path. Offloading changes one request, not the log.
+
+### 4.0.27 `run_script`: the calls a script made
+
+A `run_script` call runs a JavaScript program whose statements are tool calls.
+Every one of those calls is a real tool call: it goes through the same policy,
+approval and bounding as a handwritten one, and it is written down as its own
+`tool/call` + `tool/result` pair. An inner call with no row did not happen, and a
+restart that lost those rows would report a script that did work as one that did
+nothing.
+
+| member | type | when |
+|     |     |     |
+| `parent` | string | on both rows of an inner call: the `callId` of the `run_script` call whose script made it |
+
+1. **The pair is complete and adjacent.** The loop writes the child's `tool/call`
+   immediately followed by its `tool/result`, then the next child, and only then
+   the script's own `tool/result`. A reader never sees a child call without its
+   result waiting somewhere later in the log.
+2. **The tool does not write these rows.** The tool returns them in
+   `script result.meta.scriptCalls`; the loop is still the only writer (§5). A
+   hook cannot forge or erase the key — it is control state, like `meta.conclude`.
+3. **A child is not a model message.** The child rows carry a `callId` no
+   assistant message declared, so history projection drops them: the model sees
+   the script's result, not a second conversation it never had.
+4. **`parent` is additive.** A row without it is an ordinary top-level call;
+   readers that do not know the member read the log exactly as before.
 
 ## 5. Append only, never rewrite
 

@@ -52,6 +52,7 @@ gate: cargo run -q -p archcheck --offline
 | `src/boundary/` | `Tool`/`Call`/`Result`/`Meta` 的冻结契约和参数解码 |
 | `src/execution/` | 审批、asker、batch、executor、registry、远端 shell、输出截断，以及 `ExecutionWorld`（文件面/进程面在哪台机器上的唯一描述） |
 | `src/safety/` | 工作区路径解析、策略规则和幂等 receipt |
+| `src/ptc/` | 语句级工具绑定的脚本引擎（`mod.rs`，`rquickjs` + `Bridge`）与 `run_script` 适配器（`tool.rs`） |
 | `src/lsp/` | LSP 帧协议、客户端和 server 管理 |
 
 内建工具另有独立分层：

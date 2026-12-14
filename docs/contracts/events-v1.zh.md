@@ -165,8 +165,8 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十五种
 | `llm/call` | 一个请求即将发出时 | `model`、`messages`（数量）、`tools`（名字），可选的 `temperature`、`maxTokens` |
 | `user/message` | 用户输入被接受时（在轮次开始时，或在支持转向的界面上于轮次中途——该界面在收下输入时写这一行，而循环只会在下一个步边界把文本放到模型面前，绝不会写第二行） | `text`、`attachments`（数组），可选的 `steering`（轮次中途的行为 `true`）、可选的 `idempotencyKey`（接受这条提示词的 HTTP 键）、可选的 `plan`（`true`；重试读到它并保持只读） |
 | `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
-| `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象） |
-| `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2） |
+| `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象），可选的 `parent`（发起它的那次 `run_script` 调用的 `callId`——§4.0.27） |
+| `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2），可选的 `parent`（§4.0.27） |
 | `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`，可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
 | `approval/decision` | 用户答复了 | `approvalId`、`callId`、`decision`（`allow` \| `deny`）、`decidedBy`，可选的 `note` |
 | `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围），可选的 `meta`（`{model?, usage?}`） |
@@ -1145,6 +1145,27 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
    `(seq, part)` 追加第二行，也永不把图再发一次。
 4. **来源仍然可寻址。** 因为原记录没被动过，读者仍能找到那张图，工具也仍能从它的
    blob 或路径读回。卸载改变的是一次请求，不是日志。
+
+### 4.0.27 `run_script`：脚本发起的那些调用
+
+一次 `run_script` 调用的是一段 JavaScript，程序里的语句就是工具调用。其中每一次都是
+真的工具调用：它和手写的一次调用走同一道 policy、审批与预算，并落成自己的一对
+`tool/call` + `tool/result`。没有行的内部调用等于没发生；重启后丢掉这些行，就等于把
+做过事的脚本报成什么都没做。
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `parent` | string | 内部调用的两行都带：发起它的那次 `run_script` 的 `callId` |
+
+1. **成对且相邻。** 循环先写子调用的 `tool/call`，紧接着写它的 `tool/result`，然后才是
+   下一个子调用，最后才是脚本自己的 `tool/result`。读者不会看到一条子调用在等一个
+   写在别处的结果。
+2. **这些行不是工具写的。** 工具把它们放进脚本结果的 `meta.scriptCalls` 交回来，写者
+   仍然只有循环（§5）。钩子无法伪造或抹掉这个键——它是控制状态，和 `meta.conclude` 一样。
+3. **子调用不是一条模型消息。** 子行的 `callId` 没有任何 assistant 消息声明过，所以历史
+   投影会丢掉它们：模型看到的是脚本的结果，而不是一段它没参与过的对话。
+4. **`parent` 是增量。** 没有它的行就是普通顶层调用；不认识这个成员的读者读到的日志
+   与以前完全一样。
 
 ## 5. 只追加，永不重写
 

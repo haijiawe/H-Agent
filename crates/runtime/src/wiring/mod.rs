@@ -214,6 +214,11 @@ pub struct WiredTools {
     /// plugin claims any hook phase, and empty is inert: the loop then never
     /// consults a hook and writes no `hook/rewrite`.
     hooks: agent_evolution_agent::Hooks,
+    /// The seam `run_script` needs: a tool cannot hold the executor that runs
+    /// it, because the executor holds the registry that holds the tool. Wiring
+    /// builds both in this order, so the tool gets a slot and every executor
+    /// built here installs itself into it. `None` when `ptc.enabled` is off.
+    script_slot: Option<agent_evolution_tool::ptc::Slot>,
 }
 
 impl WiredTools {
@@ -221,7 +226,7 @@ impl WiredTools {
     /// the policy that includes every MCP `ask` rule, and the approver the caller
     /// supplied (a human, or nobody).
     pub fn executor(&self) -> Executor {
-        Executor::new(
+        let executor = Executor::new(
             Arc::clone(&self.registry),
             ExecutorOptions {
                 policy: Some(Arc::clone(&self.policy)),
@@ -231,7 +236,21 @@ impl WiredTools {
                 spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
                 batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
             },
-        )
+        );
+        self.install_script(&executor);
+        executor
+    }
+
+    /// Point `run_script` at the executor its inner calls will run on.
+    ///
+    /// Installing per build rather than once is deliberate: the executor
+    /// carries this turn's workspace, and a script from a later turn must not
+    /// run in an earlier turn's directory. Nothing happens when `ptc` is off,
+    /// and the tool was never registered to notice.
+    fn install_script(&self, executor: &Executor) {
+        if let Some(slot) = &self.script_slot {
+            agent_evolution_tool::ptc::install(slot, Arc::new(executor.clone()));
+        }
     }
 
     /// The same executor, narrowed to the agent loop's `ToolRunner` seam.
@@ -1520,6 +1539,22 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     // --- Context (addressable compression) ---------------------------------
     register_context_tools(&options, &registry, &mut bridge_rules);
 
+    // --- Statement-level tool binding --------------------------------------
+    // Opt-in (`ptc.enabled`). The tool is registered here but its executor is
+    // installed by `WiredTools::executor`, because the executor is built from
+    // this registry: the tool cannot hold the thing that holds it.
+    let script_slot = if options.cfg.ptc.enabled {
+        let tool = agent_evolution_tool::ptc::RunScriptTool::new(
+            options.cfg.ptc.memory_bytes(),
+            options.cfg.ptc.wall(),
+        );
+        let slot = tool.slot();
+        registry.register_arc(Arc::new(tool));
+        Some(slot)
+    } else {
+        None
+    };
+
     let mut contributed = register_mcp_servers(
         &options,
         &mut notes,
@@ -1633,6 +1668,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         clients,
         plugins: plugin_host,
         hooks: plugin_hooks,
+        script_slot,
     })
 }
 

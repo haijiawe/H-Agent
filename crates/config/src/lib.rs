@@ -718,6 +718,64 @@ pub struct Config {
     /// Ordered backup routes. Empty keeps the single primary provider.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fallback: Vec<FallbackRouteConfig>,
+    /// Statement-level tool binding: the `run_script` tool.
+    pub ptc: PtcConfig,
+}
+
+/// One model call that runs a JavaScript program whose statements are tool
+/// calls.
+///
+/// Off by default. A script is a second way to reach every tool, and an
+/// operator who has not asked for a script engine should not be running one.
+/// Enabling it decides only that the tool exists: each inner call still goes
+/// through the same policy, approval and event log as a handwritten call, and
+/// a script may not call `run_script` from inside itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PtcConfig {
+    /// Whether `run_script` is registered at all.
+    pub enabled: bool,
+    /// Heap ceiling for one script, in mebibytes. Zero means the default.
+    pub memory_mb: u64,
+    /// Wall clock for one script, in milliseconds. Zero means the default. The
+    /// parent call gets the same deadline, so a script cannot outlive it.
+    pub wall_ms: u64,
+}
+
+impl Default for PtcConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            memory_mb: 64,
+            wall_ms: 20_000,
+        }
+    }
+}
+
+impl PtcConfig {
+    /// The heap ceiling in bytes, with the default standing in for a zero the
+    /// operator probably did not mean.
+    pub fn memory_bytes(&self) -> usize {
+        let mib = if self.memory_mb == 0 {
+            64
+        } else {
+            self.memory_mb
+        };
+        usize::try_from(mib)
+            .ok()
+            .and_then(|mib| mib.checked_mul(1024 * 1024))
+            .unwrap_or(64 * 1024 * 1024)
+    }
+
+    /// The wall clock, with the default standing in for zero.
+    pub fn wall(&self) -> std::time::Duration {
+        let millis = if self.wall_ms == 0 {
+            20_000
+        } else {
+            self.wall_ms
+        };
+        std::time::Duration::from_millis(millis)
+    }
 }
 
 /// Automatic verification after a successful `fs_write`, `fs_edit` or
@@ -1251,6 +1309,7 @@ impl Config {
             model_defaults: Vec::new(),
             oauth: OAuthConfig::default(),
             fallback: Vec::new(),
+            ptc: PtcConfig::default(),
         }
     }
 
