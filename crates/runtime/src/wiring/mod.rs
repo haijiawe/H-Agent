@@ -1426,10 +1426,36 @@ fn configure_subagent_providers(
                 }
                 Arc::new(acp)
             }
+            // A vendor CLI is driven through its own one-shot mode, so its
+            // `permission` setting means nothing here: it would grant or deny
+            // inside somebody else's sandbox, not ours. Saying so beats
+            // accepting the key and ignoring it.
+            "claude-code" | "claude" | "codex" => {
+                if !entry.permission.trim().is_empty() && entry.permission.trim() != "reject" {
+                    notes.push(format!(
+                        "subagent provider {:?}: `permission` does not apply to a vendor CLI \
+                         and was ignored; the vendor owns its own approvals",
+                        entry.name
+                    ));
+                }
+                let vendor = match agent_evolution_subagent::Vendor::parse(entry.protocol.trim()) {
+                    Some(vendor) => vendor,
+                    None => continue, // unreachable: the match arm already named it.
+                };
+                let mut backend = agent_evolution_subagent::VendorBackend::new(
+                    vendor,
+                    &entry.program,
+                    entry.args.clone(),
+                );
+                if let Some(timeout) = timeout {
+                    backend = backend.with_timeout(timeout);
+                }
+                Arc::new(backend)
+            }
             other => {
                 notes.push(format!(
                     "subagent provider {:?} skipped: unknown protocol {other:?} (expected \
-                     \"jsonl\" or \"acp\")",
+                     \"jsonl\", \"acp\", \"claude-code\" or \"codex\")",
                     entry.name
                 ));
                 continue;

@@ -46,6 +46,8 @@ pub mod providers;
 pub mod runner;
 #[path = "runner/timing.rs"]
 pub mod timing;
+#[path = "runner/vendor.rs"]
+pub mod vendor;
 #[path = "runner/worktree.rs"]
 pub mod worktree;
 
@@ -89,4 +91,8 @@ pub use structured::{spec as structured_spec, CODE_TERMINATED, STRUCTURED_OUTPUT
 pub use timing::{of_child, of_log, Timing};
 pub use tool::{
     spec, tool_schema, DelegateArgs, CODE_BAD_OUTPUT, CODE_DEPTH_EXCEEDED, CODE_FAILED, TOOL_NAME,
+};
+pub use vendor::{
+    interpret as interpret_vendor, plan as plan_vendor, Invocation, Vendor, VendorBackend,
+    MAX_PROMPT_CHARS,
 };
