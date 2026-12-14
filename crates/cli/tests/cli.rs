@@ -3086,10 +3086,16 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
         })
         .expect("an abandoned result");
     assert_eq!(abandoned["payload"]["ok"], serde_json::json!(false));
+    // The next request has to say the outcome is unknown, not "it failed": a
+    // model told only that the call broke will re-run a write to "finish" it.
+    let request = fake.last_request();
     assert!(
-        fake.last_request().contains("interrupted"),
-        "the next model request must carry the synthetic interrupted result: {}",
-        fake.last_request()
+        request.contains("outcome is unknown"),
+        "the next model request must carry the synthetic interrupted result: {request}"
+    );
+    assert!(
+        request.contains("Do not retry blindly"),
+        "the repair must tell the model how to decide about a retry: {request}"
     );
 }
 

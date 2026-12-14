@@ -619,8 +619,14 @@ impl HttpConn {
 
     fn status_error(&self, response: &mut HttpResponse, method: &str) -> Result<(), Error> {
         if response.status == 404 || response.status == 410 {
+            // The server no longer knows this session, so it cannot tell whether
+            // the request ran before the state was dropped. Say that, and say a
+            // fresh call may work: a model told only "404" either retries a
+            // side effect or gives up on a server that is still healthy.
             let reason = format!(
-                "server {:?}: {method}: session ended (HTTP {})",
+                "server {:?}: {method}: session ended (HTTP {}); this call returned no result and may \
+                 not have run. A new call can succeed after the client reconnects, but state the \
+                 server kept for the old session is gone.",
                 self.name, response.status
             );
             self.mark_gone(&reason);

@@ -322,7 +322,7 @@ away" has lost the only thing it was for.
 
 **`session/end` belongs to terminal sessions only.** A resumable session file is **resumable**: `agent-evolution chat   session X` appends turn 2 to the same log, and a later process may append turn 3. So "the session ended" is not a fact the harness can observe for those — the process exiting is an operator event, not a domain event. Writing `session/end` when a process detaches would be a lie the next process has to contradict. Readers must therefore treat absence of `session/end` as normal, and must not use it to decide whether a resumable session is complete.
 
-A process that dies **inside** a turn leaves a `turn/start` with no `turn/end`. That is not corruption: it is the honest record of a turn that never finished, and the reader's own projection sees a `running` turn. The next process to resume the log closes it by **appending** repair records (§5 forbids the rewrite that would otherwise be tempting): a `tool/result` for every call with no result (`ok=false`, `code="abandoned"`), a `step/end` for every step with no end, and a `turn/end` with `reason="interrupted"`. Each repair row carries `"synthetic": true`, so a reader can tell a recovery fact from something a model or tool actually produced. `interrupted` says the host disappeared; nobody cancelled the work. A fork cut inside a turn closes the copied tail the same way; its rows also say `synthetic: true`, and no parent byte changes. `POST /api/sessions/{id}/retry` does the same for a turn whose runner is gone; when the runner is still alive it refuses with `409` instead of closing a live turn. Older logs may have recorded the same situation as `reason="cancelled"` with `cancelledBy="cli:recovery"`; both spellings mean "the process died with this turn open", and a reader MUST accept either. No model output is invented: an assistant message that was never written stays absent, and a `tool/result` repair explicitly reports that the real outcome is unknown rather than claiming the call succeeded.
+A process that dies **inside** a turn leaves a `turn/start` with no `turn/end`. That is not corruption: it is the honest record of a turn that never finished, and the reader's own projection sees a `running` turn. The next process to resume the log closes it by **appending** repair records (§5 forbids the rewrite that would otherwise be tempting): a `tool/result` for every call with no result (`ok=false`, `code="abandoned"`), a `step/end` for every step with no end, and a `turn/end` with `reason="interrupted"`. Each repair row carries `"synthetic": true`, so a reader can tell a recovery fact from something a model or tool actually produced. `interrupted` says the host disappeared; nobody cancelled the work. A fork cut inside a turn closes the copied tail the same way; its rows also say `synthetic: true`, and no parent byte changes. `POST /api/sessions/{id}/retry` does the same for a turn whose runner is gone; when the runner is still alive it refuses with `409` instead of closing a live turn. Older logs may have recorded the same situation as `reason="cancelled"` with `cancelledBy="cli:recovery"`; both spellings mean "the process died with this turn open", and a reader MUST accept either. No model output is invented: an assistant message that was never written stays absent, and a `tool/result` repair states that the real outcome is unknown rather than claiming the call succeeded. That text also tells the model how to decide: repeat a read-only or idempotent call, and verify external state or ask the operator before repeating one with side effects.
 
 The one producer is a **child session created by the `subagent` tool**: nobody can resume it (its id is returned in a tool result, not chosen by a user), so it is terminal by construction, and it writes `session/end` once with `reason` `completed` or `aborted` and the turn count it ran. A reader that wants "is this subtree finished" can rely on that; a reader that wants "is this conversation finished" still cannot.
 
@@ -1304,9 +1304,14 @@ model did **not** see that part, not a deletion.
 | `reason` | string | `image_budget`; no other word is written today |
 
 1. **Newest images win.** A request over budget drops the oldest image first,
-   then the next oldest, until both the image count and byte caps fit. An image
-   that alone exceeds the byte cap is dropped too; no provider is sent bytes it
-   already said it cannot take.
+   then the next oldest, until both the image count and byte caps fit. The byte
+   cap is measured in **what the request carries**, which is base64: every
+   dialect this tree speaks inlines images as base64 text, so the same image
+   costs `ceil(bytes / 3) * 4` on the wire. A cap expressed in decoded bytes
+   would let a request grow a third past the route limit it was chosen to fit.
+   An image that alone exceeds the byte cap is dropped too; no provider is sent
+   bytes it already said it cannot take. `bytes` in this row stays the decoded
+   length, because that is the fact about the source record.
 2. **The model is told, not lied to.** Each dropped part is replaced by a text
    marker naming its `seq`, `part`, media type and byte count. The model can ask
    to re-read the source instead of assuming the image was empty.

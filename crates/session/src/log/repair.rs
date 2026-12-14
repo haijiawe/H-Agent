@@ -14,6 +14,16 @@ use serde_json::Value;
 
 use crate::log::store::Store;
 
+/// What the model reads in place of a result that was never written. It says
+/// the outcome is unknown rather than "it failed", because the call may have
+/// run to completion after the log's last record — and it says what to do about
+/// that, because a model that assumes failure will happily re-run a write.
+pub const ABANDONED_OUTPUT: &str =
+    "The tool call was recorded but no result was durably recorded. \
+     Its outcome is unknown. Decide whether to retry from the tool's semantics: retry only if the \
+     operation is read-only or idempotent; if it may have side effects, verify external state or \
+     ask the operator first. Do not retry blindly.";
+
 /// The last turn seen in a prefix, and what it left unfinished.
 #[derive(Debug, Default)]
 pub struct OpenTail {
@@ -121,7 +131,7 @@ pub fn close_open_tail(session: &str, now: i64, tail: &OpenTail) -> Result<Vec<E
             Some(serde_json::json!({
                 "callId": call.call_id,
                 "ok": false,
-                "output": "tool call was interrupted before it produced a result",
+                "output": ABANDONED_OUTPUT,
                 "code": "abandoned",
                 "synthetic": true,
             })),

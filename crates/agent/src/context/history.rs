@@ -15,6 +15,11 @@ use serde_json::Value;
 
 /// Caps on the images one request may carry. Zero on either member means that
 /// dimension is unbounded; both zero disables offloading entirely.
+///
+/// `max_image_bytes` counts what the request actually carries, which is base64:
+/// every provider dialect inlines images as base64 text, so raw bytes would
+/// under-report the payload by a third and a cap chosen to fit a route limit
+/// would not fit it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ImageBudget {
     pub max_images: usize,
@@ -98,6 +103,14 @@ struct ImageCandidate {
     seq: u64,
     media_type: String,
     bytes: usize,
+    /// Length of the base64 text this image becomes on the wire.
+    wire_bytes: usize,
+}
+
+/// Base64 length of `bytes` bytes, including padding. This is the value a route
+/// limit sees, and the one the budget is expressed in.
+pub fn base64_wire_bytes(bytes: usize) -> usize {
+    bytes.div_ceil(3).saturating_mul(4)
 }
 
 fn apply_image_budget(
@@ -114,12 +127,12 @@ fn apply_image_budget(
     for (index, image) in images.iter().enumerate().rev() {
         let count_full = budget.max_images > 0 && kept >= budget.max_images;
         let bytes_full = budget.max_image_bytes > 0
-            && bytes.saturating_add(image.bytes) > budget.max_image_bytes;
+            && bytes.saturating_add(image.wire_bytes) > budget.max_image_bytes;
         if count_full || bytes_full {
             drop[index] = true;
         } else {
             kept += 1;
-            bytes = bytes.saturating_add(image.bytes);
+            bytes = bytes.saturating_add(image.wire_bytes);
         }
     }
     let mut offloaded = Vec::new();
@@ -375,6 +388,7 @@ fn parts_with_gate(
                     seq: m.seq,
                     media_type: media_type.clone(),
                     bytes,
+                    wire_bytes: base64_wire_bytes(bytes),
                 });
                 out.push(ContentPart::Image { media_type, data });
             }
@@ -513,6 +527,7 @@ mod tests {
             seq,
             media_type: "image/png".to_owned(),
             bytes,
+            wire_bytes: base64_wire_bytes(bytes),
         }
     }
 
@@ -539,7 +554,8 @@ mod tests {
     }
 
     #[test]
-    fn a_bytes_cap_keeps_the_newest_image_that_fits() {
+    fn a_bytes_cap_counts_base64_not_raw_bytes() {
+        // Two 3-byte images: 4 base64 bytes each, so a 4-byte cap keeps one.
         let mut messages = vec![image_message(3), image_message(3)];
         let images = vec![candidate(0, 10, 3), candidate(1, 11, 3)];
         let dropped = apply_image_budget(
@@ -552,7 +568,24 @@ mod tests {
         );
         assert_eq!(dropped.len(), 1);
         assert_eq!(dropped[0].seq, 10);
+        assert_eq!(dropped[0].bytes, 3);
         assert!(matches!(messages[1].parts[0], ContentPart::Image { .. }));
+
+        // A raw-bytes cap of 3 would have kept an image that costs 4 on the
+        // wire; the budget must refuse it instead of letting the request grow
+        // by a third past what was configured.
+        let mut messages = vec![image_message(3)];
+        let images = vec![candidate(0, 10, 3)];
+        let dropped = apply_image_budget(
+            &mut messages,
+            &images,
+            ImageBudget {
+                max_images: 0,
+                max_image_bytes: 3,
+            },
+        );
+        assert_eq!(dropped.len(), 1);
+        assert!(matches!(messages[0].parts[0], ContentPart::Text(_)));
     }
 
     #[test]
