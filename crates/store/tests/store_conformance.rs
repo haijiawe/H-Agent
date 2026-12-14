@@ -72,6 +72,7 @@ fn session(id: &str, updated_at: i64, status: &str, workspace: &str) -> Session 
         updated_at,
         turns: 1,
         last_seq: 8,
+        archived: false,
     }
 }
 
@@ -294,7 +295,7 @@ fn unknown_schema_version_drops_and_rebuilds() {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version")
     };
-    assert_eq!(version, 1);
+    assert_eq!(version, 2, "the schema this build stamps");
     store
         .put(&session("y", 100, "idle", "w"))
         .expect("put after reset");

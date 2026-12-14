@@ -75,7 +75,7 @@ agent-evolution <command> [flags]
 | `agent-evolution chat [flags] [prompt]` | `agent-evolution "<prompt>"` | 答案流式输出到 stdout，诊断输出到 stderr | `0`、`1`、`2` 或 `130` |
 | `agent-evolution web [flags]` | — | stderr 上 `serving <baseURL>` 与 `session=… model=… workspace=… sandbox=… approve=…`，再加一次凭证交接：交互终端拿到 `open <url with token>`，stderr 被重定向时改成 `open-url-file <path>`（0600 文件）——以及它打开的浏览器里的界面 | `0`、`1`、`2` 或 `130` |
 | `agent-evolution daemon <command>` | — | `start`、`stop`、`status`；stdout 上一行人话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent-evolution session list [--json]` | — | stdout 上的列（`id`、`updated`、`status`、`title`）或一个 JSON 数组 | `0`、`1` 或 `2` |
+| `agent-evolution session list [--json] [--no-index]` | — | stdout 上的列（`id`、`updated`、`status`、`title`）或一个 JSON 数组 | `0`、`1` 或 `2` |
 | `agent-evolution session show <id> [--json]` | — | stdout 上的投影摘要，或一个带 `snapshot` 的 JSON 对象 | `0`、`1` 或 `2` |
 | `agent-evolution session format <id> [--json]` | — | stdout 上的日志版本、事件数与各类别计数，或一个 JSON 对象；只读 | `0`、`1` 或 `2` |
 | `agent-evolution session migrate <old-dir> [flags]` | — | `import` 的别名：一个新的会话 id 与路径，或一个 JSON 对象 | `0`、`1` 或 `2` |
@@ -1969,13 +1969,15 @@ agent-evolution memory compact [--scope global|project] [--workspace <path>] [--
 `updatedAt` 从新到旧；`show` 和 `export` 只认一个 id。id 必须是 `SessionId` 的形状
 （字母或数字开头，只含字母、数字、`.`、`_`、`-`，最多 128 字节），否则退出 `2`。
 
-- **`session list [--json]`**：没有 `sessions/` 目录时不是错误：人读模式不打印任何行，
+- **`session list [--json] [--no-index]`**：没有 `sessions/` 目录时不是错误：人读模式不打印任何行，
   `--json` 打印 `[]`，退出 `0`。存在日志时，人读模式先打印表头
   `id\tupdated\tstatus\ttitle`，每行一条；`updated` 是 UTC 的
   `YYYY-MM-DD HH:MM:SS`。`--json` 打印一个 `SessionView` 数组，字段是
   `id`、`title`、`createdAt`、`updatedAt`、`status`、`lastSeq`、`turns`、`workspace`、
   `model`、`archived`。某条日志读不出来时，该行不进结果，stderr 点名文件，整体退出 `1`；
-  其余行仍然打印。
+  其余行仍然打印。行可以来自 SQLite 索引（`<dataDir>/index.db`，见 §2.38）而不是逐个折日志：
+  只有索引是当前的才用它，不当前就按日志重建，`--no-index` 强制走日志。两条路径给出同样的行；
+  索引用不了时在 stderr 说明并退回读日志，绝不退回一个空列表。
 - **`session show <id> [--json]`**：人读模式打印 `id:`、`title:`、状态与回合数、
   `created:`/`updated:`，以及非空的 `model:`/`workspace:`；有归档标记时多一行
   `archived: true`。消息每行是 `  #<seq> <kind> <text>`，文本折叠空白后最多 160 字符。

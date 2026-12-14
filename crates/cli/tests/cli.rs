@@ -2036,6 +2036,76 @@ fn office_writes_and_reads_pptx() {
     assert_eq!(summary["slides"][0]["text"][1], "a");
 }
 
+/// `session list` answers from the SQLite index when it is current, rebuilds it
+/// when the logs moved on, and lands on the same rows as the log-only path.
+#[test]
+fn session_list_reads_the_index_and_refreshes_it_when_a_log_appears() {
+    let home = TempDir::new("list-index");
+    let data_dir = home.path.join("data");
+    fs::create_dir_all(data_dir.join("sessions")).expect("sessions dir");
+    let data_dir_json = data_dir.to_string_lossy().replace('\\', "\\\\");
+    home.write(
+        "config.json",
+        &format!("{{\"model\":\"list-index-test\",\"dataDir\":\"{data_dir_json}\"}}"),
+    );
+    let log = |id: &str, text: &str| {
+        format!(
+            "{{\"v\":1,\"seq\":1,\"id\":\"{id}-e1\",\"ts\":1700000000000,\"session\":\"{id}\",\
+             \"type\":\"session/start\",\"payload\":{{}}}}\n\
+             {{\"v\":1,\"seq\":2,\"id\":\"{id}-e2\",\"ts\":1700000000001,\"session\":\"{id}\",\
+             \"type\":\"user/message\",\"payload\":{{\"text\":\"{text}\"}}}}\n"
+        )
+    };
+    fs::write(
+        data_dir.join("sessions").join("s1.jsonl"),
+        log("s1", "first"),
+    )
+    .expect("log s1");
+
+    let exe = env!("CARGO_BIN_EXE_agent-evolution");
+    let list = |extra: &[&str]| -> Vec<String> {
+        let output = Command::new(exe)
+            .args(["session", "list", "--json"])
+            .args(extra)
+            .env("AGENT_EVOLUTION_HOME", &home.path)
+            .output()
+            .expect("run session list");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&output.stdout).expect("list json");
+        rows.into_iter()
+            .map(|row| row["id"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+
+    assert_eq!(list(&[]), vec!["s1".to_string()]);
+    assert!(
+        data_dir.join("index.db").exists(),
+        "the first list builds the index it is about to read"
+    );
+
+    fs::write(
+        data_dir.join("sessions").join("s2.jsonl"),
+        log("s2", "second"),
+    )
+    .expect("log s2");
+    assert_eq!(
+        list(&[]),
+        vec!["s2".to_string(), "s1".to_string()],
+        "a new log makes the index stale, and the read refreshes it"
+    );
+    assert_eq!(
+        list(&["--no-index"]),
+        vec!["s2".to_string(), "s1".to_string()],
+        "the log path and the index path must agree"
+    );
+}
+
 #[test]
 fn daemon_start_status_and_stop_manage_a_real_host() {
     let home = TempDir::new("daemon-home");

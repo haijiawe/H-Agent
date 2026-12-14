@@ -20,7 +20,8 @@ pub const USAGE: &str = "usage: agent-evolution session <command> [flags]
 Try 'agent-evolution session <command> --help' for one command.
 
 Commands:
-  list [--json]        list sessions in the data directory, newest first
+  list [--json] [--no-index]
+                       list sessions in the data directory, newest first
   show <id> [--json]   print one session's projection
   format <id> [--json] report the log's format version and event classes
   migrate <old-dir> [flags]  one-way import of a retired v0..v4 tree as a v1 log
@@ -36,6 +37,8 @@ and writes one new v1 log; it never rewrites the source in place.
 
 Flags for list:
   --json            print one JSON array instead of columns
+  --no-index        read the logs directly (the index is a cache; this is the
+                    path it is checked against)
 
 Flags for show:
   --json            print one JSON object with the view and the snapshot
@@ -95,18 +98,25 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     }
 }
 
-/// Lists the logs in `<dataDir>/sessions`, newest first. It reads each log through
-/// the same projection the server uses, so a row here cannot disagree with the
-/// session detail the UI shows.
+/// Lists the logs in `<dataDir>/sessions`, newest first.
+///
+/// The SQLite index answers this when it is current, because folding every log
+/// to print a list of twenty gets slower with every session ever created. The
+/// index is a cache, not a truth: a missing, stale or unusable one is rebuilt
+/// from the logs (or skipped, with `--no-index`), and the answer is then the
+/// same rows the projection would have produced — `SessionView` is built once in
+/// `agent_evolution_session`, and both paths go through it.
 fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if crate::wants_help(args) {
         let _ = stdout.write_all(USAGE.as_bytes());
         return EXIT_OK;
     }
     let mut json = false;
+    let mut use_index = true;
     for arg in args {
         match arg.as_str() {
             "--json" => json = true,
+            "--no-index" => use_index = false,
             other => {
                 let _ = writeln!(
                     stderr,
@@ -135,45 +145,29 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         return EXIT_OK;
     }
 
-    let mut paths: Vec<PathBuf> = match fs::read_dir(&sessions) {
-        Ok(entries) => entries
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-            .collect(),
-        Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution session list: read {}: {err}",
-                sessions.display()
-            );
-            return EXIT_FAILURE;
-        }
-    };
-    paths.sort();
-
-    let mut rows = Vec::new();
-    let mut broken = false;
-    for path in paths {
-        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        if SessionId::parse(id).is_err() {
-            continue;
-        }
-        match read_session(&data_dir, id) {
-            Ok((view, _)) => rows.push(view),
-            Err(message) => {
+    let mut indexed: Option<Vec<SessionView>> = None;
+    if use_index {
+        match list_from_index(&data_dir) {
+            Ok(rows) => indexed = Some(rows),
+            Err(reason) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session list: {}: {}",
-                    path.display(),
-                    one_line(&message)
+                    "agent-evolution session list: {reason}; reading the logs instead"
                 );
-                broken = true;
             }
         }
     }
+    let mut broken = false;
+    let mut rows = match indexed {
+        Some(rows) => rows,
+        None => match list_from_logs(&data_dir, &sessions, stderr) {
+            Ok((rows, any_broken)) => {
+                broken = any_broken;
+                rows
+            }
+            Err(code) => return code,
+        },
+    };
     rows.sort_by(|a, b| {
         b.updated_at
             .cmp(&a.updated_at)
@@ -231,6 +225,153 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     } else {
         EXIT_OK
     }
+}
+
+/// The rows the index already knows, rebuilding it first when it is behind.
+///
+/// `Err` means "do not answer from the index" and carries the reason to print:
+/// no index file, a file that is not an index, a rebuild that failed, or an
+/// index that covers fewer sessions than the directory holds (rebuild skips a
+/// log it cannot read, and a list that silently hid that log would be lying by
+/// omission). Every one of those falls back to reading the logs, which is the
+/// truth, so nothing is lost but speed.
+fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
+    use agent_evolution_store::Store;
+
+    let db = data_dir.join("index.db");
+    if !db.exists() {
+        // Build it once, here, rather than making the operator remember a second
+        // command before the first one gets fast.
+        let store = Store::open(agent_evolution_store::Options {
+            path: db.clone(),
+            now: None,
+        })
+        .map_err(|err| format!("cannot open {}: {err}", db.display()))?;
+        store
+            .rebuild(data_dir)
+            .map_err(|err| format!("cannot build {}: {err}", db.display()))?;
+        return page_through(&store);
+    }
+
+    let store = Store::open(agent_evolution_store::Options {
+        path: db.clone(),
+        now: None,
+    })
+    .map_err(|err| format!("{} is not a usable index ({err})", db.display()))?;
+    if store
+        .is_stale(data_dir)
+        .map_err(|err| format!("cannot compare {} with the logs: {err}", db.display()))?
+    {
+        store
+            .rebuild(data_dir)
+            .map_err(|err| format!("cannot refresh {}: {err}", db.display()))?;
+    }
+    let rows = page_through(&store)?;
+    // A rebuild skips a log it cannot read instead of failing the whole index.
+    // The fingerprint still counted that log, so "rows < logs" is exactly the
+    // signal that this index is hiding a session — and a list is the wrong place
+    // to be quiet about one.
+    let expected = store
+        .recorded()
+        .map_err(|err| format!("cannot read what {} was built from: {err}", db.display()))?
+        .map(|fingerprint| fingerprint.count)
+        .unwrap_or(0);
+    let indexed = store
+        .stats()
+        .map(|stats| stats.sessions)
+        .unwrap_or_else(|_| i64::try_from(rows.len()).unwrap_or(i64::MAX));
+    if indexed < expected {
+        return Err(format!(
+            "the index holds {indexed} of {expected} session logs"
+        ));
+    }
+    Ok(rows)
+}
+
+/// Every row in the index, following the keyset cursor to the end.
+fn page_through(store: &agent_evolution_store::Store) -> Result<Vec<SessionView>, String> {
+    use agent_evolution_store::Query;
+
+    let mut rows = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let (page, next) = store
+            .list(Query {
+                limit: 200,
+                cursor,
+                status: String::new(),
+                workspace: String::new(),
+            })
+            .map_err(|err| format!("cannot read the index: {err}"))?;
+        for row in page {
+            rows.push(SessionView {
+                id: row.id,
+                title: row.title,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                status: row.status,
+                last_seq: row.last_seq,
+                turns: u32::try_from(row.turns).unwrap_or(u32::MAX),
+                workspace: row.workspace,
+                model: row.model,
+                archived: row.archived,
+            });
+        }
+        if next.is_empty() {
+            return Ok(rows);
+        }
+        cursor = next;
+    }
+}
+
+/// The pre-index path: fold every log through the projection. It is the
+/// authority the index is checked against, and still the answer when the index
+/// cannot be used.
+fn list_from_logs(
+    data_dir: &Path,
+    sessions: &Path,
+    stderr: &mut dyn Write,
+) -> Result<(Vec<SessionView>, bool), i32> {
+    let mut paths: Vec<PathBuf> = match fs::read_dir(sessions) {
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .collect(),
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution session list: read {}: {err}",
+                sessions.display()
+            );
+            return Err(EXIT_FAILURE);
+        }
+    };
+    paths.sort();
+
+    let mut rows = Vec::new();
+    let mut broken = false;
+    for path in paths {
+        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if SessionId::parse(id).is_err() {
+            continue;
+        }
+        match read_session(data_dir, id) {
+            Ok((view, _)) => rows.push(view),
+            Err(message) => {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution session list: {}: {}",
+                    path.display(),
+                    one_line(&message)
+                );
+                broken = true;
+            }
+        }
+    }
+    Ok((rows, broken))
 }
 
 /// Prints one session's view and projection. `--json` is the full snapshot so a

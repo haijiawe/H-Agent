@@ -82,7 +82,7 @@ a bug, not contract. `agent-evolution` does not use exit code `1` for "unknown c
 | `agent-evolution chat [flags] [prompt]` | `agent-evolution "<prompt>"` | streamed answer on stdout, diagnostics on stderr | `0`, `1`, `2` or `130` |
 | `agent-evolution web [flags]` | — | `serving <baseURL>` and `session=…` on stderr, plus a credential handoff: an interactive terminal gets `open <url with token>`, a redirected stderr gets `open-url-file <path>` to a 0600 file instead — and the UI in the browser it opens | `0`, `1`, `2` or `130` |
 | `agent-evolution daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `agent-evolution session list [--json]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
+| `agent-evolution session list [--json] [--no-index]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
 | `agent-evolution session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
 | `agent-evolution session format <id> [--json]` | — | the log's version, event count and per-class counts, or one JSON object, on stdout; read-only | `0`, `1` or `2` |
 | `agent-evolution session migrate <old-dir> [flags]` | — | alias for `import`: one new session id and path, or one JSON object | `0`, `1` or `2` |
@@ -2344,13 +2344,18 @@ All three read `<dataDir>/sessions/<id>.jsonl`; none runs a model or writes a lo
 must have the `SessionId` shape (starts with a letter or digit, then only letters,
 digits, `.`, `_`, `-`; at most 128 bytes), otherwise exit `2`.
 
-- **`session list [--json]`**: a missing `sessions/` directory is not an error:
+- **`session list [--json] [--no-index]`**: a missing `sessions/` directory is not an error:
   human mode prints nothing, `--json` prints `[]`, exit `0`. With logs, human mode
   prints the header `id\tupdated\tstatus\ttitle` and one row per session; `updated`
   is UTC `YYYY-MM-DD HH:MM:SS`. `--json` prints an array of `SessionView` with
   `id`, `title`, `createdAt`, `updatedAt`, `status`, `lastSeq`, `turns`,
   `workspace`, `model`, `archived`. A log that cannot be read is omitted, the file
   is named on stderr, and the command exits `1` after printing the readable rows.
+  The rows may come from the SQLite index (`<dataDir>/index.db`, §2.38) instead of
+  a fold of every log: the index is used only when it is current, it is rebuilt
+  from the logs when it is not, and `--no-index` forces the log path. The two
+  paths return the same rows; a failure to use the index is reported on stderr
+  and falls back to reading the logs, never to an empty list.
 - **`session show <id> [--json]`**: human mode prints `id:`, `title:`, status and
   turn count, `created:`/`updated:`, plus non-empty `model:`/`workspace:` and
   `archived: true` when archived. Each message is

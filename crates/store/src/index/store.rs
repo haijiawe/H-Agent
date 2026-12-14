@@ -17,7 +17,8 @@ use rusqlite::{params, params_from_iter, Connection};
 
 use crate::cursor::{decode_cursor, encode_cursor};
 use crate::schema::{
-    configure_reader, configure_writer, ensure_schema, META_BYTES_KEY, READER_CONNS,
+    configure_reader, configure_writer, ensure_schema, META_BYTES_KEY, META_DIR_BYTES_KEY,
+    META_DIR_COUNT_KEY, META_DIR_HASH_KEY, META_DIR_MTIME_KEY, READER_CONNS,
 };
 
 const DEFAULT_LIMIT: i32 = 50;
@@ -56,6 +57,25 @@ pub struct Session {
     pub updated_at: i64,
     pub turns: i64,
     pub last_seq: u64,
+    /// The log carries a `session/archived` row. Archived sessions still list;
+    /// the flag says "starts no new work", not "unreadable".
+    pub archived: bool,
+}
+
+/// What a rebuild was derived from: the set of logs under one directory.
+///
+/// Two fingerprints are equal only when the directory hash, the number of
+/// logs, the newest modification time and the total size all match. That is
+/// enough to notice a new session, an appended turn, a deleted log and a
+/// directory that moved — without reading any log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fingerprint {
+    /// FNV-1a over the canonical directory path, so an index rebuilt for one
+    /// data directory is not mistaken for another's.
+    pub dir_hash: i64,
+    pub count: i64,
+    pub max_mtime_ms: i64,
+    pub bytes: i64,
 }
 
 /// One FTS hit. `snippet` is at most 200 bytes, cut on a UTF-8 boundary.
@@ -272,12 +292,14 @@ impl Store {
         let last_seq = i64::try_from(value.last_seq).unwrap_or(i64::MAX);
         conn.execute(
             "INSERT INTO sessions
-                (id, workspace, model, title, status, created_at, updated_at, turns, last_seq)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                (id, workspace, model, title, status, created_at, updated_at, turns, last_seq,
+                 archived)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                 workspace=excluded.workspace, model=excluded.model, title=excluded.title,
                 status=excluded.status, created_at=excluded.created_at,
-                updated_at=excluded.updated_at, turns=excluded.turns, last_seq=excluded.last_seq
+                updated_at=excluded.updated_at, turns=excluded.turns, last_seq=excluded.last_seq,
+                archived=excluded.archived
              WHERE excluded.updated_at >= sessions.updated_at",
             params![
                 value.id,
@@ -289,6 +311,7 @@ impl Store {
                 value.updated_at,
                 value.turns,
                 last_seq,
+                value.archived,
             ],
         )
         .map_err(|e| store_err("put", e))?;
@@ -332,7 +355,8 @@ impl Store {
         };
 
         let mut sql = String::from(
-            "SELECT id, workspace, model, title, status, created_at, updated_at, turns, last_seq \
+            "SELECT id, workspace, model, title, status, created_at, updated_at, turns, last_seq, \
+             archived \
              FROM sessions",
         );
         let mut conditions: Vec<&str> = Vec::new();
@@ -378,6 +402,7 @@ impl Store {
                     // Negative values from a hand-edited index are impossible
                     // from our writer, but clamp anyway: the Go oracle does.
                     last_seq: u64::try_from(last_seq).unwrap_or(0),
+                    archived: row.get::<_, i64>(9)? != 0,
                 })
             })
             .map_err(|e| store_err("list", e))?;
@@ -417,6 +442,108 @@ impl Store {
             },
         )
         .map_err(|e| store_err("stats", e))
+    }
+
+    /// What this index says it was built from, if it says anything.
+    pub fn recorded(&self) -> Result<Option<Fingerprint>> {
+        let _gate = self.read_gate()?;
+        self.ensure_open()?;
+        let guard = self.read_conn()?;
+        let conn = guard.as_ref().ok_or_else(err_closed)?;
+        let read = |key: &str| -> Result<Option<i64>> {
+            conn.query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(store_err("recorded", other)),
+            })
+        };
+        let Some(dir_hash) = read(META_DIR_HASH_KEY)? else {
+            return Ok(None);
+        };
+        let Some(count) = read(META_DIR_COUNT_KEY)? else {
+            return Ok(None);
+        };
+        let Some(max_mtime_ms) = read(META_DIR_MTIME_KEY)? else {
+            return Ok(None);
+        };
+        let Some(bytes) = read(META_DIR_BYTES_KEY)? else {
+            return Ok(None);
+        };
+        Ok(Some(Fingerprint {
+            dir_hash,
+            count,
+            max_mtime_ms,
+            bytes,
+        }))
+    }
+
+    /// True when the logs have moved on since this index was built, or when it
+    /// was built by a version that recorded no fingerprint.
+    ///
+    /// This reads directory metadata only — never a log — so asking is cheap
+    /// enough to do on every `session list`.
+    pub fn is_stale(&self, data_dir: impl AsRef<Path>) -> Result<bool> {
+        let current = Fingerprint::of(data_dir.as_ref())?;
+        Ok(self.recorded()?.as_ref() != Some(&current))
+    }
+}
+
+/// FNV-1a, 64-bit, folded to a non-negative i64 so it fits the `meta` table.
+fn hash_path(path: &Path) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in path.to_string_lossy().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    i64::try_from(hash & 0x7fff_ffff_ffff_ffff).unwrap_or(0)
+}
+
+impl Fingerprint {
+    /// Measure `<data_dir>/sessions`. A missing directory is an empty one: the
+    /// index for "no sessions yet" is not stale just because nothing exists.
+    pub fn of(data_dir: &Path) -> Result<Fingerprint> {
+        let canonical = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        let mut fingerprint = Fingerprint {
+            dir_hash: hash_path(&canonical),
+            ..Fingerprint::default()
+        };
+        let sessions = data_dir.join("sessions");
+        let entries = match fs::read_dir(&sessions) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(fingerprint),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if !path.extension().is_some_and(|ext| ext == "jsonl") {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            fingerprint.count += 1;
+            fingerprint.bytes = fingerprint
+                .bytes
+                .saturating_add(i64::try_from(metadata.len()).unwrap_or(i64::MAX));
+            if let Ok(modified) = metadata.modified() {
+                if let Ok(since) = modified.duration_since(UNIX_EPOCH) {
+                    let millis = i64::try_from(since.as_millis()).unwrap_or(i64::MAX);
+                    if millis > fingerprint.max_mtime_ms {
+                        fingerprint.max_mtime_ms = millis;
+                    }
+                }
+            }
+        }
+        Ok(fingerprint)
     }
 }
 

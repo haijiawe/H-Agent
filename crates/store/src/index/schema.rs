@@ -10,10 +10,20 @@ use rusqlite::Connection;
 
 use crate::store::store_err;
 
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 pub(crate) const BUSY_TIMEOUT_MS: i64 = 5_000;
 pub(crate) const READER_CONNS: usize = 4;
 pub(crate) const META_BYTES_KEY: &str = "bytes";
+/// What the index was built from, so a reader can ask "are you current?".
+///
+/// A directory fingerprint, not a timestamp of our own: four integers that
+/// change when the set of logs or any log changes. A reader that finds them
+/// stale rebuilds; a reader that finds them missing (an index written by a
+/// build before this key existed) rebuilds once and stops asking.
+pub(crate) const META_DIR_HASH_KEY: &str = "dir.hash";
+pub(crate) const META_DIR_COUNT_KEY: &str = "dir.count";
+pub(crate) const META_DIR_MTIME_KEY: &str = "dir.mtime";
+pub(crate) const META_DIR_BYTES_KEY: &str = "dir.bytes";
 
 const CREATE_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS sessions (
@@ -25,7 +35,8 @@ const CREATE_STATEMENTS: &[&str] = &[
         created_at   INTEGER NOT NULL DEFAULT 0,
         updated_at   INTEGER NOT NULL DEFAULT 0,
         turns        INTEGER NOT NULL DEFAULT 0,
-        last_seq     INTEGER NOT NULL DEFAULT 0
+        last_seq     INTEGER NOT NULL DEFAULT 0,
+        archived     INTEGER NOT NULL DEFAULT 0
     )",
     "CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(updated_at DESC, id ASC)",
     "CREATE INDEX IF NOT EXISTS sessions_status ON sessions(status, updated_at DESC, id ASC)",

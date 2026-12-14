@@ -17,7 +17,9 @@ mod search;
 pub(crate) use index::{schema, store};
 pub(crate) use search::cursor;
 
-pub use store::{is_bad_cursor, is_closed, Hit, Options, Query, Session, Stats, Store};
+pub use store::{
+    is_bad_cursor, is_closed, Fingerprint, Hit, Options, Query, Session, Stats, Store,
+};
 
 /// The result type used by every fallible operation in this crate.
 pub type Result<T> = std::result::Result<T, agent_evolution_core::Error>;

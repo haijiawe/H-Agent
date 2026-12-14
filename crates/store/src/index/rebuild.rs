@@ -19,8 +19,11 @@ use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Transaction};
 use serde_json::Value as JsonValue;
 
-use crate::schema::{trigger_statements, META_BYTES_KEY};
-use crate::store::{err_closed, store_err, Session, Store};
+use crate::schema::{
+    trigger_statements, META_BYTES_KEY, META_DIR_BYTES_KEY, META_DIR_COUNT_KEY, META_DIR_HASH_KEY,
+    META_DIR_MTIME_KEY,
+};
+use crate::store::{err_closed, store_err, Fingerprint, Session, Store};
 
 const MAX_SCAN_WORKERS: usize = 8;
 const MESSAGE_BATCH_ROWS: usize = 200;
@@ -90,6 +93,8 @@ struct FoldState {
     last_seq_seen: u64,
     messages: Vec<MessageRow>,
     saw_event: bool,
+    /// `session/archived` is a fact, not a filter: the row still lists.
+    archived: bool,
 }
 
 impl FoldState {
@@ -114,6 +119,7 @@ impl FoldState {
             "user/message" | "assistant/message" => {
                 self.add_message(event, message_text(payload));
             }
+            "session/archived" => self.archived = true,
             _ => {}
         }
     }
@@ -239,7 +245,7 @@ fn scan_session_log(id: &str, path: &Path) -> std::result::Result<Option<Scanned
     } else {
         state.updated_at
     };
-    let view = SessionView::from_snapshot(&snapshot, created_at, updated_at, false);
+    let view = SessionView::from_snapshot(&snapshot, created_at, updated_at, state.archived);
     let mut session = Session {
         id: id.to_owned(),
         workspace: view.workspace,
@@ -250,6 +256,7 @@ fn scan_session_log(id: &str, path: &Path) -> std::result::Result<Option<Scanned
         updated_at,
         turns: i64::from(view.turns),
         last_seq: state.last_seq_seen.max(view.last_seq),
+        archived: view.archived,
     };
     // Put's normalization rules also apply to Rebuild, so rows are identical
     // whichever path produced them.
@@ -306,6 +313,10 @@ impl Store {
             ));
         }
         let sessions_dir = data_dir.join("sessions");
+        // Measured *before* the scan: if a log is appended while we are folding,
+        // the stored fingerprint is already behind and the next reader rebuilds
+        // rather than trusting a row set that missed the tail.
+        let fingerprint = Fingerprint::of(data_dir)?;
         let mut jobs = Vec::new();
         match fs::read_dir(&sessions_dir) {
             Ok(entries) => {
@@ -385,8 +396,9 @@ impl Store {
         let mut insert_session = tx
             .prepare(
                 "INSERT INTO sessions
-                    (id, workspace, model, title, status, created_at, updated_at, turns, last_seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    (id, workspace, model, title, status, created_at, updated_at, turns, last_seq,
+                     archived)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )
             .map_err(|e| store_err("rebuild: prepare session", e))?;
         let mut indexed = 0usize;
@@ -420,6 +432,7 @@ impl Store {
                     session.updated_at,
                     session.turns,
                     last_seq,
+                    session.archived,
                 ])
                 .map_err(|e| store_err("rebuild: insert session", e))?;
             batch.extend(scanned.messages);
@@ -446,6 +459,21 @@ impl Store {
             params![META_BYTES_KEY, total_bytes],
         )
         .map_err(|e| store_err("rebuild: record size", e))?;
+        // What this index was built from. Written last, in the same transaction
+        // as the rows: a reader that sees a fingerprint sees a complete index.
+        for (key, value) in [
+            (META_DIR_HASH_KEY, fingerprint.dir_hash),
+            (META_DIR_COUNT_KEY, fingerprint.count),
+            (META_DIR_MTIME_KEY, fingerprint.max_mtime_ms),
+            (META_DIR_BYTES_KEY, fingerprint.bytes),
+        ] {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(|e| store_err("rebuild: record fingerprint", e))?;
+        }
         tx.commit().map_err(|e| store_err("rebuild: commit", e))?;
         Ok(indexed)
     }
@@ -510,5 +538,92 @@ mod tests {
             serde_json::from_str("{\"approvalId\":\"camel\",\"id\":\"snake\"}").expect("json");
         assert_eq!(field_string(Some(&payload), &["approvalId"]), "camel");
         assert_eq!(field_string(Some(&payload), &["id"]), "snake");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-rebuild-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sessions")).expect("temp dir");
+        dir
+    }
+
+    fn write_log(dir: &Path, id: &str, rows: &[String]) {
+        let mut text = String::new();
+        for row in rows {
+            text.push_str(row);
+            text.push('\n');
+        }
+        fs::write(dir.join("sessions").join(format!("{id}.jsonl")), text).expect("write log");
+    }
+
+    fn open(dir: &Path) -> Store {
+        Store::open(crate::Options {
+            path: dir.join("index.db"),
+            now: None,
+        })
+        .expect("open index")
+    }
+
+    #[test]
+    fn a_rebuild_records_what_it_was_built_from_and_notices_an_append() {
+        let dir = scratch("fingerprint");
+        write_log(&dir, "s1", &[line(1, "session/start")]);
+        let store = open(&dir);
+        store.rebuild(&dir).expect("rebuild");
+
+        let recorded = store.recorded().expect("recorded").expect("a fingerprint");
+        assert_eq!(recorded.count, 1);
+        assert!(recorded.max_mtime_ms > 0);
+        assert!(!store.is_stale(&dir).expect("stale?"));
+
+        // A second log is a different directory.
+        write_log(&dir, "s2", &[line(1, "session/start")]);
+        assert!(store.is_stale(&dir).expect("stale after a new log"));
+
+        store.rebuild(&dir).expect("rebuild again");
+        assert!(!store.is_stale(&dir).expect("stale?"));
+        assert_eq!(store.recorded().expect("recorded").unwrap().count, 2);
+
+        // Appending to an existing log changes its size and mtime, so the
+        // fingerprint moves even though the file count does not.
+        let path = dir.join("sessions").join("s1.jsonl");
+        let mut text = fs::read_to_string(&path).expect("read log");
+        text.push_str(&line(2, "turn/start"));
+        text.push('\n');
+        fs::write(&path, text).expect("append");
+        assert!(store.is_stale(&dir).expect("stale after an append"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_archived_is_a_column_not_a_deletion() {
+        let dir = scratch("archived");
+        write_log(
+            &dir,
+            "s1",
+            &[line(1, "session/start"), line(2, "session/archived")],
+        );
+        write_log(&dir, "s2", &[line(1, "session/start")]);
+        let store = open(&dir);
+        store.rebuild(&dir).expect("rebuild");
+
+        let (rows, cursor) = store
+            .list(crate::Query {
+                limit: 10,
+                ..crate::Query::default()
+            })
+            .expect("list");
+        assert!(cursor.is_empty());
+        assert_eq!(rows.len(), 2, "an archived session still lists");
+        let archived: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.archived)
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(archived, vec!["s1"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

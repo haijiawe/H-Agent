@@ -50,6 +50,16 @@ type Session struct {
 	UpdatedAt int64
 	Turns     int
 	LastSeq   uint64
+	Archived  bool // 日志里有 session/archived；归档不是删除，行照样列出（Rust 树补充，见 §2 末尾）
+}
+
+// Fingerprint 是一次重建所依据的目录状态：日志条数、最新修改时间、总字节数，
+// 外加目录路径的哈希。四项全等才算「当前」，否则读取方重建。
+type Fingerprint struct {
+	DirHash    int64
+	Count      int64
+	MaxMtimeMs int64
+	Bytes      int64
 }
 
 // Hit 是一次全文命中的定位，不含正文全文。
@@ -100,7 +110,17 @@ func (s *Store) Stats(ctx context.Context) (Stats, error)
 
 // Rebuild 扫 <dataDir>/sessions/*.jsonl 重建索引，返回会话数。
 // 这是索引唯一的权威构建方式：它不信任增量 Put 的完整性。
+// 重建开头测量目录指纹（见 Fingerprint），与行一起提交：读到指纹就读到完整索引。
 func (s *Store) Rebuild(ctx context.Context, dataDir string) (int, error)
+
+// Recorded 返回这次重建所依据的目录指纹；没有（旧版本写的索引）返回 false。
+func (s *Store) Recorded(ctx context.Context) (Fingerprint, bool, error)
+
+// IsStale 只读目录元数据（不读日志），回答「索引是否落后」。
+func (s *Store) IsStale(ctx context.Context, dataDir string) (bool, error)
+
+// FingerprintOf 测量一个数据目录；目录不存在等于空目录。
+func FingerprintOf(dataDir string) (Fingerprint, error)
 ```
 
 约束：
@@ -111,6 +131,9 @@ func (s *Store) Rebuild(ctx context.Context, dataDir string) (int, error)
 
 命令行（装配由集成者做，单元提供函数）：
 `agent-evolution index [--rebuild] [--stats] [--search TEXT] [--json]`。
+
+`agent-evolution session list` 读这个索引：当前就直接答，落后就先重建，`--no-index` 走日志；
+索引用不了时退回读日志并在 stderr 说明。索引仍是缓存，日志仍是唯一事实。
 
 ## 3. U2：`internal/import`（旧 agent-evolution 会话只读导入）
 
