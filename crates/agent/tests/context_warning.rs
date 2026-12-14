@@ -155,6 +155,8 @@ fn the_token_budget_is_what_the_notice_is_measured_against() {
         compact_at_tokens: 1_550,
         reserve_output_tokens: 0,
         image_tokens: 2_048,
+        max_images: 0,
+        max_image_bytes: 0,
     };
     let agent = Agent::new(opt).expect("new agent");
     let (_result, error) = agent.run(&prompt());

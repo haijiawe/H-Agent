@@ -13,6 +13,142 @@ use agent_evolution_session::projection::{
 use agent_evolution_session::Snapshot;
 use serde_json::Value;
 
+/// Caps on the images one request may carry. Zero on either member means that
+/// dimension is unbounded; both zero disables offloading entirely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImageBudget {
+    pub max_images: usize,
+    pub max_image_bytes: usize,
+}
+
+impl ImageBudget {
+    pub fn unlimited() -> Self {
+        Self::default()
+    }
+
+    pub fn is_unlimited(self) -> bool {
+        self.max_images == 0 && self.max_image_bytes == 0
+    }
+}
+
+/// One image the request builder withheld. The projected record keeps its
+/// bytes; this is the fact the loop writes as `image/offload`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffloadedImage {
+    /// Seq of the user message or tool result that owns the image.
+    pub seq: u64,
+    /// Index of the image part inside that message's parts list.
+    pub part: usize,
+    pub media_type: String,
+    pub bytes: usize,
+    /// Why it was withheld; `image_budget` is the only producer today.
+    pub reason: &'static str,
+}
+
+/// The history with an image budget applied.
+///
+/// `already_offloaded` names parts a previous request already withheld, so a
+/// second turn does not send them again or write a second row for them. Images
+/// are kept newest-first: a request over budget sacrifices the oldest image
+/// before the one the operator just attached. Each dropped part is replaced by
+/// a text marker, never silently deleted, so the model knows it is missing
+/// something and the log still holds the bytes.
+pub fn to_llm_messages_with_image_budget(
+    snap: &Snapshot,
+    system: &str,
+    parts_for: &dyn Fn(&ProjectedMessage) -> Vec<ContentPart>,
+    hidden: &dyn Fn(u64) -> bool,
+    already_offloaded: &dyn Fn(u64, usize) -> bool,
+    budget: ImageBudget,
+) -> (Vec<Message>, Vec<OffloadedImage>) {
+    let skip = closed_hidden_set(snap, hidden);
+    let mut out = Vec::with_capacity(snap.messages.len() + 1);
+    if !system.is_empty() {
+        out.push(Message::system(system));
+    }
+    let mut images = Vec::new();
+    for m in &snap.messages {
+        if skip.contains(&m.seq) {
+            continue;
+        }
+        push_message(&mut out, m, parts_for, already_offloaded, &mut images);
+    }
+    // The budget runs before the wire repair: repair may insert or drop
+    // messages, and the candidate indexes were captured against this exact
+    // list. Replacing a part after a shift could hide the wrong message.
+    let offloaded = apply_image_budget(&mut out, &images, budget);
+    repair_tool_pairs(&mut out);
+    (out, offloaded)
+}
+
+/// The marker that stands in for an image the request did not carry. It names
+/// enough to find the original row, and says explicitly that the log still has
+/// it: a model that needs the image again should re-read rather than assume the
+/// image was empty or the tool failed.
+fn offload_marker(seq: u64, part: usize, media_type: &str, bytes: usize) -> String {
+    format!(
+        "[image offloaded: seq {seq} part {part} ({media_type}, {bytes} bytes); \
+         the session log keeps the original]"
+    )
+}
+
+struct ImageCandidate {
+    message: usize,
+    part: usize,
+    seq: u64,
+    media_type: String,
+    bytes: usize,
+}
+
+fn apply_image_budget(
+    out: &mut [Message],
+    images: &[ImageCandidate],
+    budget: ImageBudget,
+) -> Vec<OffloadedImage> {
+    if budget.is_unlimited() || images.is_empty() {
+        return Vec::new();
+    }
+    let mut drop = vec![false; images.len()];
+    let mut kept = 0usize;
+    let mut bytes = 0usize;
+    for (index, image) in images.iter().enumerate().rev() {
+        let count_full = budget.max_images > 0 && kept >= budget.max_images;
+        let bytes_full = budget.max_image_bytes > 0
+            && bytes.saturating_add(image.bytes) > budget.max_image_bytes;
+        if count_full || bytes_full {
+            drop[index] = true;
+        } else {
+            kept += 1;
+            bytes = bytes.saturating_add(image.bytes);
+        }
+    }
+    let mut offloaded = Vec::new();
+    for (index, image) in images.iter().enumerate() {
+        if !drop[index] {
+            continue;
+        }
+        if let Some(part) = out
+            .get_mut(image.message)
+            .and_then(|message| message.parts.get_mut(image.part))
+        {
+            *part = ContentPart::text(offload_marker(
+                image.seq,
+                image.part,
+                &image.media_type,
+                image.bytes,
+            ));
+        }
+        offloaded.push(OffloadedImage {
+            seq: image.seq,
+            part: image.part,
+            media_type: image.media_type.clone(),
+            bytes: image.bytes,
+            reason: "image_budget",
+        });
+    }
+    offloaded
+}
+
 /// Turn the projected snapshot into the model message list, with the (possibly
 /// truncated) system prompt leading. Tool calls attached to an assistant
 /// message by the projection are carried through verbatim.
@@ -130,7 +266,7 @@ pub fn to_llm_messages_with_mode(
         if skip.contains(&m.seq) {
             continue;
         }
-        push_message(&mut out, m, parts_for);
+        push_message(&mut out, m, parts_for, &|_, _| false, &mut Vec::new());
     }
     if let Some(text) = summary_message {
         if insert_at == Some(snap.messages.len()) {
@@ -209,15 +345,57 @@ fn insertion_index(snap: &Snapshot, skip: &BTreeSet<u64>) -> usize {
 }
 
 /// Renders one projected message into the model list.
+/// The parts of one message, with images a previous request already offloaded
+/// replaced by their marker. Images still in play are recorded as candidates so
+/// the budget pass can drop them after the whole request is assembled.
+fn parts_with_gate(
+    m: &ProjectedMessage,
+    parts_for: &dyn Fn(&ProjectedMessage) -> Vec<ContentPart>,
+    already_offloaded: &dyn Fn(u64, usize) -> bool,
+    images: &mut Vec<ImageCandidate>,
+    message: usize,
+) -> Vec<ContentPart> {
+    let mut out = Vec::new();
+    for (part_index, part) in parts_for(m).into_iter().enumerate() {
+        match part {
+            ContentPart::Image { media_type, data } => {
+                let bytes = data.len();
+                if already_offloaded(m.seq, part_index) {
+                    out.push(ContentPart::text(offload_marker(
+                        m.seq,
+                        part_index,
+                        &media_type,
+                        bytes,
+                    )));
+                    continue;
+                }
+                images.push(ImageCandidate {
+                    message,
+                    part: part_index,
+                    seq: m.seq,
+                    media_type: media_type.clone(),
+                    bytes,
+                });
+                out.push(ContentPart::Image { media_type, data });
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn push_message(
     out: &mut Vec<Message>,
     m: &ProjectedMessage,
     parts_for: &dyn Fn(&ProjectedMessage) -> Vec<ContentPart>,
+    already_offloaded: &dyn Fn(u64, usize) -> bool,
+    images: &mut Vec<ImageCandidate>,
 ) {
     match m.kind.as_str() {
         MESSAGE_USER => {
             let mut msg = Message::user(&m.text);
-            let parts = parts_for(m);
+            let message_index = out.len();
+            let parts = parts_with_gate(m, parts_for, already_offloaded, images, message_index);
             if !parts.is_empty() {
                 msg = msg.with_parts(parts);
             }
@@ -256,7 +434,8 @@ fn push_message(
             // A tool that fetched bytes had to leave them out of its text
             // (a tool message is text-only), so its parts come back the
             // same way a user message's do: through the caller's store.
-            let parts = parts_for(m);
+            let message_index = out.len();
+            let parts = parts_with_gate(m, parts_for, already_offloaded, images, message_index);
             if !parts.is_empty() {
                 msg = msg.with_parts(parts);
             }
@@ -316,5 +495,72 @@ pub fn open_turn(snap: &Snapshot) -> u32 {
     match snap.turns.last() {
         Some(t) if t.end_seq == 0 => t.number,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image_message(bytes: usize) -> Message {
+        Message::user("see").with_parts(vec![ContentPart::image("image/png", vec![0u8; bytes])])
+    }
+
+    fn candidate(message: usize, seq: u64, bytes: usize) -> ImageCandidate {
+        ImageCandidate {
+            message,
+            part: 0,
+            seq,
+            media_type: "image/png".to_owned(),
+            bytes,
+        }
+    }
+
+    #[test]
+    fn an_old_image_is_replaced_by_a_marker_when_the_count_is_full() {
+        let mut messages = vec![image_message(4), image_message(4)];
+        let images = vec![candidate(0, 10, 4), candidate(1, 11, 4)];
+        let dropped = apply_image_budget(
+            &mut messages,
+            &images,
+            ImageBudget {
+                max_images: 1,
+                max_image_bytes: 0,
+            },
+        );
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].seq, 10);
+        assert!(matches!(messages[0].parts[0], ContentPart::Text(_)));
+        assert!(matches!(messages[1].parts[0], ContentPart::Image { .. }));
+        let ContentPart::Text(marker) = &messages[0].parts[0] else {
+            panic!("no marker");
+        };
+        assert!(marker.contains("seq 10"));
+    }
+
+    #[test]
+    fn a_bytes_cap_keeps_the_newest_image_that_fits() {
+        let mut messages = vec![image_message(3), image_message(3)];
+        let images = vec![candidate(0, 10, 3), candidate(1, 11, 3)];
+        let dropped = apply_image_budget(
+            &mut messages,
+            &images,
+            ImageBudget {
+                max_images: 0,
+                max_image_bytes: 4,
+            },
+        );
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].seq, 10);
+        assert!(matches!(messages[1].parts[0], ContentPart::Image { .. }));
+    }
+
+    #[test]
+    fn an_unlimited_budget_touches_nothing() {
+        let mut messages = vec![image_message(3)];
+        let images = vec![candidate(0, 10, 3)];
+        let dropped = apply_image_budget(&mut messages, &images, ImageBudget::unlimited());
+        assert!(dropped.is_empty());
+        assert!(matches!(messages[0].parts[0], ContentPart::Image { .. }));
     }
 }

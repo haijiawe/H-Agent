@@ -23,9 +23,11 @@ use serde_json::{json, Map, Value};
 
 use crate::cancel::Cancel;
 use crate::err::{
-    cancelled_error, code_of, is_cancelled, refusal_error, retry_after_of, retryable_of,
+    cancelled_error, code_of, is_cancelled, refusal_error, retry_delay, retryable_of,
 };
-use crate::history::{next_turn, open_turn, to_llm_messages_hiding};
+use crate::history::{
+    next_turn, open_turn, to_llm_messages_with_image_budget, ImageBudget, OffloadedImage,
+};
 use crate::hooks::CODE_HOOK_FAILED;
 use crate::inbox::{Inbox, Msg, Target};
 use crate::payload::{
@@ -119,6 +121,10 @@ pub struct ContextBudget {
     pub reserve_output_tokens: usize,
     /// Tokens charged per image part. Zero is treated as one by the estimator.
     pub image_tokens: usize,
+    /// Most images one request may carry. Zero means unbounded.
+    pub max_images: usize,
+    /// Bytes of image data one request may carry. Zero means unbounded.
+    pub max_image_bytes: usize,
 }
 
 impl Default for ContextBudget {
@@ -128,6 +134,8 @@ impl Default for ContextBudget {
             compact_at_tokens: 0,
             reserve_output_tokens: 0,
             image_tokens: crate::budget::DEFAULT_IMAGE_TOKENS,
+            max_images: 20,
+            max_image_bytes: 20 * 1024 * 1024,
         }
     }
 }
@@ -513,6 +521,10 @@ pub struct Agent {
     /// `session/system` on the first turn. The flag keeps that lookup off every
     /// later turn while still re-checking after a restart.
     system_checked: AtomicBool,
+    /// Image parts earlier requests withheld, as `(seq, part)`. Lazy: the first
+    /// turn scans the log once, then this is only appended to, so a resident
+    /// agent does not re-read every offload row on every request.
+    image_offloads: Mutex<Option<BTreeSet<(u64, usize)>>>,
 }
 
 /// A resident fold cursor over `agent/inbox` rows.
@@ -631,6 +643,7 @@ impl Agent {
             inbox: Mutex::new(InboxCursor::new()),
             system_fingerprint,
             system_checked: AtomicBool::new(false),
+            image_offloads: Mutex::new(None),
         })
     }
 
@@ -888,7 +901,10 @@ impl Agent {
             Ok(pruned) => pruned,
             Err(e) => return (RunResult::default(), Some(e)),
         };
-        let mut history = self.build_history(&snap, system);
+        let mut history = match self.build_history(&snap, system, turn, true) {
+            Ok(history) => history,
+            Err(e) => return (RunResult::default(), Some(e)),
+        };
         if !adopted {
             history.push(Message::user(text));
         }
@@ -962,16 +978,106 @@ impl Agent {
         )
     }
 
-    fn build_history(&self, snapshot: &Snapshot, system: &str) -> Vec<Message> {
+    fn build_history(
+        &self,
+        snapshot: &Snapshot,
+        system: &str,
+        turn: u32,
+        record_offloads: bool,
+    ) -> Result<Vec<Message>> {
         // Attachments arrive as bodies in the caller's blob store, so the loop
         // only asks for the parts it was told it can supply. With no hook this
         // is byte for byte the text-only history it has always built.
         let hidden = self.opt.hidden.clone();
         let hide = move |seq: u64| hidden.as_ref().map(|hook| hook(seq)).unwrap_or(false);
-        match &self.opt.attachments {
-            Some(hook) => to_llm_messages_hiding(snapshot, system, hook.as_ref(), &hide),
-            None => to_llm_messages_hiding(snapshot, system, &|_| Vec::new(), &hide),
+        let already = self.image_offload_set()?;
+        let budget = ImageBudget {
+            max_images: self.opt.context.max_images,
+            max_image_bytes: self.opt.context.max_image_bytes,
+        };
+        let gate = |seq: u64, part: usize| already.contains(&(seq, part));
+        let (history, dropped) = match &self.opt.attachments {
+            Some(hook) => to_llm_messages_with_image_budget(
+                snapshot,
+                system,
+                hook.as_ref(),
+                &hide,
+                &gate,
+                budget,
+            ),
+            None => to_llm_messages_with_image_budget(
+                snapshot,
+                system,
+                &|_| Vec::new(),
+                &hide,
+                &gate,
+                budget,
+            ),
+        };
+        if record_offloads {
+            self.record_image_offloads(turn, &dropped)?;
         }
+        Ok(history)
+    }
+
+    /// Read the offload rows once, then remember them. A restart has to see
+    /// rows written by an earlier process, or it would send an image the previous
+    /// request already decided not to carry.
+    fn image_offload_set(&self) -> Result<BTreeSet<(u64, usize)>> {
+        let mut guard = self
+            .image_offloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            let mut set = BTreeSet::new();
+            for event in self.opt.log.read_all()? {
+                if event.typ != EventType::IMAGE_OFFLOAD.as_str() {
+                    continue;
+                }
+                let Some(payload) = event.payload.as_ref().and_then(Value::as_object) else {
+                    continue;
+                };
+                let Some(seq) = payload.get("seq").and_then(Value::as_u64) else {
+                    continue;
+                };
+                let Some(part) = payload.get("part").and_then(Value::as_u64) else {
+                    continue;
+                };
+                set.insert((seq, part as usize));
+            }
+            *guard = Some(set);
+        }
+        Ok(guard.clone().unwrap_or_default())
+    }
+
+    fn record_image_offloads(&self, turn: u32, dropped: &[OffloadedImage]) -> Result<()> {
+        if dropped.is_empty() {
+            return Ok(());
+        }
+        let mut guard = self
+            .image_offloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for image in dropped {
+            self.emit(
+                turn,
+                0,
+                (
+                    EventType::IMAGE_OFFLOAD,
+                    json!({
+                        "seq": image.seq,
+                        "part": image.part,
+                        "mediaType": image.media_type,
+                        "bytes": image.bytes,
+                        "reason": image.reason,
+                    }),
+                ),
+            )?;
+            if let Some(set) = guard.as_mut() {
+                set.insert((image.seq, image.part));
+            }
+        }
+        Ok(())
     }
 
     fn compact_if_needed(
@@ -1023,7 +1129,8 @@ impl Agent {
         // what is left: the counts reported from here on describe the history
         // this request actually carries.
         *pruned = self.prune_snapshot(&mut fresh)?;
-        *history = self.build_history(&fresh, system);
+        *history =
+            self.build_history(&fresh, system, self.cur_turn.load(Ordering::Relaxed), false)?;
         Ok(())
     }
 
@@ -2010,7 +2117,12 @@ impl Agent {
             if !streamed.reasoning.is_empty() {
                 payload.insert("reasoning".into(), json!(streamed.reasoning));
             }
-            if streamed.stop == STOP_CANCELLED {
+            // `cancelled` always leaves partial output if any arrived; a provider
+            // error does the same. Both must say so, or a replay reads the half
+            // answer as a completed message.
+            if streamed.stop == STOP_CANCELLED
+                || (streamed.stop == STOP_ERROR && !streamed.text.is_empty())
+            {
                 payload.insert("partial".into(), json!(true));
             }
             // Absent means the provider sent no timed fragment (non-streaming
@@ -2129,7 +2241,7 @@ impl Agent {
                             },
                             &[],
                         );
-                        self.wait_retry(&e);
+                        self.wait_retry(&e, attempt);
                         continue;
                     }
                     // Opt-in override: a `request-error` hook may know a failure is
@@ -2147,7 +2259,7 @@ impl Agent {
                                 },
                                 &[],
                             );
-                            self.wait_retry(&e);
+                            self.wait_retry(&e, attempt);
                             continue;
                         }
                         Ok(false) => {}
@@ -2252,7 +2364,7 @@ impl Agent {
                         },
                         &consumed.stream,
                     );
-                    self.wait_retry(&e);
+                    self.wait_retry(&e, attempt);
                     continue;
                 }
                 // A retry after text would duplicate it, so the hook is consulted
@@ -2271,7 +2383,7 @@ impl Agent {
                                 },
                                 &consumed.stream,
                             );
-                            self.wait_retry(&e);
+                            self.wait_retry(&e, attempt);
                             continue;
                         }
                         Ok(false) => {}
@@ -2525,8 +2637,9 @@ impl Agent {
         }
     }
 
-    fn wait_retry(&self, err: &Error) {
-        let mut remaining = retry_after_of(err);
+    fn wait_retry(&self, err: &Error, attempt: usize) {
+        let attempt = attempt.min(u32::MAX as usize) as u32;
+        let mut remaining = retry_delay(err, attempt, (self.opt.clock)() as u64);
         let slice = Duration::from_millis(10);
         while !remaining.is_zero() && !self.opt.cancel.is_cancelled() {
             let d = remaining.min(slice);

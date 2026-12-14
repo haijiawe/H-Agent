@@ -323,6 +323,12 @@ impl EventType {
     /// copy of its own sentence. See `docs/contracts/events-v1.md` §4.0.19.
     pub const PROGRESS_UPDATE: EventType = EventType("progress/update");
 
+    /// One image the loop withheld from a request because the request's image
+    /// budget was exhausted. The original record keeps its bytes; this row says
+    /// which part the model did not see, so a replay can reconstruct the same
+    /// request without guessing. See `docs/contracts/events-v1.md` §4.0.26.
+    pub const IMAGE_OFFLOAD: EventType = EventType("image/offload");
+
     /// Every type this build knows. A test asserts it matches the contract
     /// document, and the reader uses it to decide what it can fold.
     pub const ALL: &'static [EventType] = &[
@@ -370,6 +376,7 @@ impl EventType {
         EventType::COMMAND_RUN,
         EventType::FEEDBACK,
         EventType::PROGRESS_UPDATE,
+        EventType::IMAGE_OFFLOAD,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -425,7 +432,8 @@ impl EventType {
             | "session/approve"
             | "sandbox/mode"
             | "command/run"
-            | "feedback/record" => EventClass::Durable,
+            | "feedback/record"
+            | "image/offload" => EventClass::Durable,
             "step/start" | "step/end" | "llm/call" | "request/header" | "request/context"
             | "assistant/attempt" | "agent/status" | "progress/update" => EventClass::Live,
             "hook/rewrite" => EventClass::Capability,

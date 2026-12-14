@@ -23,6 +23,7 @@ enum Mode {
     Malformed,
     IdMismatch,
     TransportGone,
+    GoneOnce,
     Timeout,
     ToolError,
     GetStream,
@@ -35,6 +36,7 @@ struct Captured {
     sessions: Mutex<Vec<String>>,
     headers: Mutex<Vec<String>>,
     count: AtomicUsize,
+    gone_once: AtomicBool,
 }
 
 struct FakeHttp {
@@ -196,6 +198,12 @@ fn handle(mut stream: TcpStream, mode: Mode, state: &Captured) {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
 
     if mode == Mode::TransportGone && method == "tools/call" {
+        return;
+    }
+    if mode == Mode::GoneOnce
+        && method == "tools/call"
+        && !state.gone_once.swap(true, Ordering::AcqRel)
+    {
         return;
     }
     if mode == Mode::Gone && method == "tools/call" {
@@ -447,6 +455,26 @@ fn stream_ending_before_reply_is_server_gone() {
     client.initialize().expect("initialize");
     let error = client.call("echo", json!({})).expect_err("no reply");
     assert!(error.is_server_gone(), "unexpected error: {error}");
+    let _ = client.close();
+    drop(fake);
+}
+
+#[test]
+fn a_transport_loss_reconnects_before_the_next_call() {
+    let (fake, mut client) = connect(Mode::GoneOnce, 1_000);
+    client.initialize().expect("initialize");
+    let lost = client
+        .call("echo", json!({}))
+        .expect_err("first call is lost");
+    assert!(lost.is_server_gone(), "unexpected error: {lost}");
+    let recovered = client
+        .call("echo", json!({}))
+        .expect("the next call uses a fresh connection");
+    assert!(!recovered.content.is_empty(), "{recovered:?}");
+    assert!(
+        fake.state.sessions.lock().expect("sessions").len() >= 2,
+        "the reconnect must complete a second MCP session"
+    );
     let _ = client.close();
     drop(fake);
 }

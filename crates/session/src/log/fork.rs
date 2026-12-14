@@ -6,10 +6,13 @@
 //! parent. The only relationship left is provenance recorded in the child's
 //! `session/start` payload.
 //!
-//! The cut must land between turns. A fork in the middle of a turn would leave
-//! the child with a `turn/start` and a dangling tool call that no completed
-//! assistant step produced; the projection would have to invent state. Refusing
-//! the request is honest, and `ErrForkPointMidTurn` tells the caller why.
+//! A cut may land inside a turn. The child then inherits an open step or an
+//! unanswered tool call. Rather than refusing a useful branch point, the child
+//! closes that tail with explicit repair records: every abandoned call gets a
+//! `tool/result` with `ok=false, code="abandoned"`, every open step gets a
+//! `step/end`, and the open turn gets a `turn/end` with `reason="interrupted"`.
+//! Each carries `synthetic:true`, so a reader can tell a repair from something
+//! a model or tool actually produced. The parent is never touched.
 
 use agent_evolution_core::{new_id, now_millis, Error, ErrorKind, Event, EventType, Result};
 use serde_json::{Map, Value};
@@ -18,6 +21,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use crate::log::repair::{close_open_tail, OpenTail};
 use crate::projection::Projection;
 
 /// Exact refusal texts. They are public so a caller can distinguish the
@@ -27,7 +31,6 @@ pub const ERR_FORK_PARENT_MISSING: &str = "session: fork parent log does not exi
 pub const ERR_FORK_TARGET_EXISTS: &str = "session: fork target already exists";
 pub const ERR_FORK_NO_POINT: &str = "session: fork needs a completed turn to cut at";
 pub const ERR_FORK_POINT_MISSING: &str = "session: fork point is not a seq in the parent log";
-pub const ERR_FORK_POINT_MID_TURN: &str = "session: fork point falls inside a turn";
 pub const ERR_FORK_PARENT_INVALID: &str = "session: fork parent log is not a copyable v1 log";
 pub const ERR_FORK_INVALID_REQUEST: &str = "session: invalid fork request";
 
@@ -82,12 +85,6 @@ where
     let parent = scan_fork_parent(&options.parent_path, options.at)?;
     let parent_id = parent.parent_id.clone();
     let snapshot = fork_projection(&options.parent_path, parent.cut)?;
-
-    // Fold the prefix before writing anything: a fork that cannot be projected
-    // (mid-turn point, malformed history) must not leave a target file behind.
-    if snapshot.turns.iter().any(|turn| turn.end_seq == 0) {
-        return Err(Error::new(ErrorKind::Invalid, ERR_FORK_POINT_MID_TURN));
-    }
 
     let at_seq = parent.at_seq;
     let now = now_millis();
@@ -147,6 +144,8 @@ where
         copy_from,
         parent.cut,
         &options.target_id,
+        &parent.open_tail,
+        now,
     )?;
     Ok(ForkResult {
         session_id: options.target_id.clone(),
@@ -164,6 +163,7 @@ struct ForkParent {
     parent_id: String,
     cut: usize,
     at_seq: u64,
+    open_tail: OpenTail,
 }
 
 /// Scan a parent log without keeping it. Density, duplicate ids and the format
@@ -177,6 +177,7 @@ fn scan_fork_parent(path: &Path, at: u64) -> Result<ForkParent> {
     let mut first: Option<Event> = None;
     let mut cut: Option<(usize, u64)> = None;
     let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut open_tail = OpenTail::default();
 
     while let Some(event) = next_fork_event(&mut reader, &mut line)? {
         let want = events as u64 + 1;
@@ -199,9 +200,13 @@ fn scan_fork_parent(path: &Path, at: u64) -> Result<ForkParent> {
             first = Some(event.clone());
         }
         events += 1;
+        if cut.is_none() {
+            open_tail.observe(&event);
+        }
         if at == 0 {
             if event.typ == EventType::TURN_END.as_str() {
                 cut = Some((events, event.seq));
+                open_tail = OpenTail::default();
             }
         } else if event.seq == at {
             cut = Some((events, event.seq));
@@ -221,6 +226,7 @@ fn scan_fork_parent(path: &Path, at: u64) -> Result<ForkParent> {
         first,
         cut,
         at_seq,
+        open_tail,
     })
 }
 
@@ -318,6 +324,7 @@ fn fork_head_payload(
     Ok(Value::Object(map))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_fork_log(
     path: &Path,
     head: &Event,
@@ -325,6 +332,8 @@ fn write_fork_log(
     copy_from: usize,
     cut: usize,
     target_id: &str,
+    open_tail: &OpenTail,
+    now: i64,
 ) -> Result<(u64, usize)> {
     let file = match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(file) => file,
@@ -333,7 +342,16 @@ fn write_fork_log(
         }
         Err(e) => return Err(e.into()),
     };
-    let result = write_fork_stream(file, head, parent_path, copy_from, cut, target_id);
+    let result = write_fork_stream(
+        file,
+        head,
+        parent_path,
+        copy_from,
+        cut,
+        target_id,
+        open_tail,
+        now,
+    );
     if result.is_err() {
         // A half-written child would be indistinguishable from a torn log that
         // was once valid. Remove it so the caller can retry cleanly.
@@ -342,6 +360,7 @@ fn write_fork_log(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_fork_stream(
     file: File,
     head: &Event,
@@ -349,6 +368,8 @@ fn write_fork_stream(
     copy_from: usize,
     cut: usize,
     target_id: &str,
+    open_tail: &OpenTail,
+    now: i64,
 ) -> Result<(u64, usize)> {
     let mut writer = BufWriter::new(file);
     let mut bytes = 0u64;
@@ -377,6 +398,12 @@ fn write_fork_stream(
             write_fork_event(&mut writer, &event, &mut bytes)?;
             events += 1;
         }
+    }
+
+    for mut event in close_open_tail(target_id, now, open_tail)? {
+        event.seq = events as u64 + 1;
+        write_fork_event(&mut writer, &event, &mut bytes)?;
+        events += 1;
     }
 
     writer.flush()?;

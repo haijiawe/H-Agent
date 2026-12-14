@@ -287,10 +287,13 @@ agent-evolution web --workspace D:\proj --model <name> --sandbox workspace-write
   拒绝执行，并在 `request/context.pruneBlocked` 上写明；`agent-evolution trace` 会出一条
   `prune blocked on N requests (policy forbids history rewrite)`。
 - `context`：`{"contextWindowTokens":0,"compactAtTokens":0,"reserveOutputTokens":4096,
-  "maxOutputTokens":0,"imageTokens":2048}`。`0` 表示未知/不启用。窗口已知且没有显式
+  "maxOutputTokens":0,"imageTokens":2048,"maxImages":20,"maxImageBytes":20971520}`。
+  `0` 表示未知/不启用。窗口已知且没有显式
   `compactAtTokens` 时按 `(窗口 - reserve) * 80%` 得到压缩点；`maxOutputTokens > 0`
   会随每次请求发给 provider。预算估算按 ASCII 3 字节/token、非 ASCII 1 字符/token、
   图片 2048 token、工具 schema 与 tool call 参数都计入；它是保守上界，不是账单。
+  一次请求的图片另受 `maxImages` / `maxImageBytes` 限制：超限时从最旧的图开始卸载，
+  模型收到一段文本标记，原记录不动，卸载事实记为 `image/offload`。
   窗口未知时仍退回字节阈值 `compact_after_bytes`（默认 512 KiB）。
 - 数据目录默认就是 home，典型内容：
 

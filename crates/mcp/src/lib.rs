@@ -471,7 +471,10 @@ pub fn dial(srv: &Server, logger: Arc<dyn Logger>) -> Result<Box<dyn Client>, Er
     Ok(Box::new(ClientImpl {
         name: srv.label(),
         timeout: Duration::from_millis(timeout_ms),
-        conn,
+        server: srv.clone(),
+        logger,
+        conn: Arc::new(Mutex::new(conn)),
+        reconnect_lock: Arc::new(Mutex::new(())),
         next_id: Arc::new(AtomicU64::new(0)),
         state: Arc::new(Mutex::new(ClientState::default())),
         closed_result: Arc::new(Mutex::new(false)),
@@ -495,7 +498,10 @@ struct ClientState {
 struct ClientImpl {
     name: String,
     timeout: Duration,
-    conn: Arc<dyn Conn>,
+    server: Server,
+    logger: Arc<dyn Logger>,
+    conn: Arc<Mutex<Arc<dyn Conn>>>,
+    reconnect_lock: Arc<Mutex<()>>,
     next_id: Arc<AtomicU64>,
     state: Arc<Mutex<ClientState>>,
     closed_result: Arc<Mutex<bool>>,
@@ -558,16 +564,25 @@ impl ClientImpl {
         Ok(())
     }
 
-    fn exchange<T: serde::de::DeserializeOwned>(
+    fn conn(&self) -> Result<Arc<dyn Conn>, Error> {
+        self.conn
+            .lock()
+            .map(|guard| Arc::clone(&guard))
+            .map_err(|_| Error::gone("connection lock poisoned"))
+    }
+
+    /// One request on a specific connection. Reconnection swaps the shared
+    /// slot, so a call must keep using the connection it started on.
+    fn exchange_on<T: serde::de::DeserializeOwned>(
         &self,
+        conn: &dyn Conn,
         method: &str,
         params: Option<Value>,
     ) -> Result<T, Error> {
-        self.alive()?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let payload = jsonrpc::encode_request(id, method, params)?;
         let deadline = std::time::Instant::now() + self.timeout;
-        let message = self.conn.round_trip(deadline, method, &payload, id)?;
+        let message = conn.round_trip(deadline, method, &payload, id)?;
         if let Some(failure) = message.error {
             return Err(Error::protocol(format!(
                 "server {:?}: {method}: JSON-RPC error {}: {}",
@@ -581,6 +596,181 @@ impl ClientImpl {
                 self.name
             ))
         })
+    }
+
+    /// Run one request, reconnecting once when the transport is gone.
+    ///
+    /// A read-only method is retried on the fresh connection; `tools/call` is
+    /// not. The server may have executed the call before the pipe broke, so
+    /// replaying it could duplicate a side effect. The connection is repaired
+    /// for the next call, and the caller gets the original error.
+    fn exchange<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<T, Error> {
+        self.alive()?;
+        let conn = self.conn()?;
+        match self.exchange_on(conn.as_ref(), method, params.clone()) {
+            Err(error) if error.is_server_gone() => {
+                // A stdio server that exited is not a broken pipe: dialing it
+                // again would start a different process with different state,
+                // so the gone answer stays sticky for that connection.
+                if self.server.transport == Transport::Stdio {
+                    return Err(error);
+                }
+                let fresh = match self.reconnect(&conn) {
+                    Ok(fresh) => fresh,
+                    Err(reconnect_error) => {
+                        self.logger.warn(&format!(
+                            "server {:?}: reconnect after {method} failed: {reconnect_error}",
+                            self.name
+                        ));
+                        return Err(error);
+                    }
+                };
+                if method == "tools/call" {
+                    return Err(error);
+                }
+                self.exchange_on(fresh.as_ref(), method, params)
+            }
+            other => other,
+        }
+    }
+
+    /// Replace one dead connection with a fresh one and re-run the handshake.
+    ///
+    /// `failed` is the connection the caller was using. If another thread has
+    /// already swapped it, this returns the current connection without dialing
+    /// twice. The old connection is closed only after the new one has
+    /// initialized, so a failed reconnect does not destroy a still-usable
+    /// transport.
+    fn reconnect(&self, failed: &Arc<dyn Conn>) -> Result<Arc<dyn Conn>, Error> {
+        let _single = self
+            .reconnect_lock
+            .lock()
+            .map_err(|_| Error::gone("reconnect lock poisoned"))?;
+        self.alive()?;
+        let current = self.conn()?;
+        if !Arc::ptr_eq(&current, failed) {
+            return Ok(current);
+        }
+
+        let fresh: Arc<dyn Conn> = match self.server.transport {
+            Transport::Stdio => stdio::dial_stdio(&self.server, &self.logger)?,
+            Transport::Http => http::dial_http(&self.server, &self.logger)?,
+        };
+        let info = match self.handshake_on(fresh.as_ref()) {
+            Ok(info) => info,
+            Err(error) => {
+                let _ = fresh.close();
+                return Err(error);
+            }
+        };
+        if self
+            .state
+            .lock()
+            .map_err(|_| Error::gone("state lock poisoned"))?
+            .closed
+        {
+            let _ = fresh.close();
+            return Err(Error::gone(format!(
+                "server {:?}: client was closed during reconnect",
+                self.name
+            )));
+        }
+
+        let old = {
+            let mut slot = self
+                .conn
+                .lock()
+                .map_err(|_| Error::gone("connection lock poisoned"))?;
+            if !Arc::ptr_eq(&slot, failed) {
+                // Another thread replaced it between the lookup and this lock.
+                let current = Arc::clone(&slot);
+                drop(slot);
+                let _ = fresh.close();
+                return Ok(current);
+            }
+            std::mem::replace(&mut *slot, Arc::clone(&fresh))
+        };
+        if let Err(error) = old.close() {
+            self.logger.debug(&format!(
+                "server {:?}: closing replaced connection: {error}",
+                self.name
+            ));
+        }
+        {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| Error::gone("state lock poisoned"))?;
+            state.initialized = true;
+            state.info = Some(info);
+        }
+        self.logger.warn(&format!(
+            "server {:?}: reconnected after transport loss",
+            self.name
+        ));
+        Ok(fresh)
+    }
+
+    /// The handshake on a specific connection, used by both `initialize` and
+    /// reconnect. It deliberately does not touch `state`: the caller decides
+    /// whether this connection becomes the live one.
+    fn handshake_on(&self, conn: &dyn Conn) -> Result<ServerInfo, Error> {
+        #[derive(Serialize)]
+        struct InitializeParams {
+            #[serde(rename = "protocolVersion")]
+            protocol_version: String,
+            capabilities: Value,
+            #[serde(rename = "clientInfo")]
+            client_info: ClientInfo,
+        }
+        #[derive(Serialize)]
+        struct ClientInfo {
+            name: String,
+            version: String,
+        }
+        #[derive(Deserialize)]
+        struct InitializeResult {
+            #[serde(rename = "protocolVersion")]
+            protocol_version: String,
+            #[serde(rename = "serverInfo")]
+            server_info: ServerInfo,
+            #[serde(default)]
+            capabilities: Value,
+        }
+
+        let params = InitializeParams {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            capabilities: serde_json::json!({}),
+            client_info: ClientInfo {
+                name: CLIENT_NAME.to_string(),
+                version: CLIENT_VERSION.to_string(),
+            },
+        };
+        let result: InitializeResult = self.exchange_on(
+            conn,
+            "initialize",
+            Some(serde_json::to_value(params).map_err(Error::from)?),
+        )?;
+        if result.protocol_version != PROTOCOL_VERSION {
+            return Err(Error::ProtocolVersion {
+                expected: PROTOCOL_VERSION.to_string(),
+                actual: result.protocol_version,
+            });
+        }
+        conn.set_protocol(PROTOCOL_VERSION);
+        let mut server_info = result.server_info;
+        server_info.capabilities = result.capabilities;
+        let notification = jsonrpc::encode_notification("notifications/initialized", None)?;
+        let deadline = std::time::Instant::now() + self.timeout;
+        conn.notify(deadline, "notifications/initialized", &notification)?;
+        if change_surface(&server_info.capabilities) {
+            conn.start_notifications();
+        }
+        Ok(server_info)
     }
 }
 
@@ -619,73 +809,9 @@ impl Client for ClientImpl {
             result
         };
 
-        #[derive(Serialize)]
-        struct InitializeParams {
-            #[serde(rename = "protocolVersion")]
-            protocol_version: String,
-            capabilities: Value,
-            #[serde(rename = "clientInfo")]
-            client_info: ClientInfo,
-        }
-        #[derive(Serialize)]
-        struct ClientInfo {
-            name: String,
-            version: String,
-        }
-        #[derive(Deserialize)]
-        struct InitializeResult {
-            #[serde(rename = "protocolVersion")]
-            protocol_version: String,
-            #[serde(rename = "serverInfo")]
-            server_info: ServerInfo,
-            #[serde(default)]
-            capabilities: Value,
-        }
-
-        let params = InitializeParams {
-            protocol_version: PROTOCOL_VERSION.to_string(),
-            capabilities: serde_json::json!({}),
-            client_info: ClientInfo {
-                name: CLIENT_NAME.to_string(),
-                version: CLIENT_VERSION.to_string(),
-            },
-        };
-        let res: Result<InitializeResult, Error> = self.exchange(
-            "initialize",
-            Some(serde_json::to_value(params).map_err(Error::from)?),
-        );
-        let res = match res {
-            Ok(res) => res,
-            Err(e) => return finish(Err(e)),
-        };
-        if res.protocol_version != PROTOCOL_VERSION {
-            return finish(Err(Error::ProtocolVersion {
-                expected: PROTOCOL_VERSION.to_string(),
-                actual: res.protocol_version,
-            }));
-        }
-        self.conn.set_protocol(PROTOCOL_VERSION);
-        let mut server_info = res.server_info;
-        server_info.capabilities = res.capabilities;
-        let notification = match jsonrpc::encode_notification("notifications/initialized", None) {
-            Ok(n) => n,
-            Err(e) => return finish(Err(e)),
-        };
-        let deadline = std::time::Instant::now() + self.timeout;
-        if let Err(e) = self
-            .conn
-            .notify(deadline, "notifications/initialized", &notification)
-        {
-            return finish(Err(e));
-        }
-        let info = finish(Ok(server_info))?;
-        // HTTP has no reader thread until a GET stream exists. Start one only
-        // when the server declared a change surface; a server without one would
-        // pay an extra request and then reject it for nothing.
-        if change_surface(&info.capabilities) {
-            self.conn.start_notifications();
-        }
-        Ok(info)
+        let conn = self.conn()?;
+        let result = self.handshake_on(conn.as_ref());
+        finish(result)
     }
 
     fn tools(&mut self) -> Result<Vec<ToolDef>, Error> {
@@ -811,7 +937,9 @@ impl Client for ClientImpl {
     }
 
     fn notifications(&mut self) -> Vec<Notification> {
-        self.conn.take_notifications()
+        self.conn()
+            .map(|conn| conn.take_notifications())
+            .unwrap_or_default()
     }
 
     fn prompts(&mut self) -> Result<Vec<PromptDef>, Error> {
@@ -879,7 +1007,11 @@ impl Client for ClientImpl {
             state.closed = true;
             state.initializing = false;
         }
-        let result = self.conn.close();
+        let conn = self.conn();
+        let result = match conn {
+            Ok(conn) => conn.close(),
+            Err(error) => Err(error),
+        };
         *guard = true;
         result
     }
@@ -888,7 +1020,10 @@ impl Client for ClientImpl {
         Box::new(ClientImpl {
             name: self.name.clone(),
             timeout: self.timeout,
-            conn: self.conn.clone(),
+            server: self.server.clone(),
+            logger: Arc::clone(&self.logger),
+            conn: Arc::clone(&self.conn),
+            reconnect_lock: Arc::clone(&self.reconnect_lock),
             next_id: self.next_id.clone(),
             state: self.state.clone(),
             closed_result: self.closed_result.clone(),

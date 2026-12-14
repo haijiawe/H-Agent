@@ -993,6 +993,22 @@ impl Server {
         self.append(session_id, event)
     }
 
+    /// Append a group of records under one session lock.
+    ///
+    /// Recovery writes several rows that only make sense together: tool
+    /// results, step ends, then the turn end. Taking and releasing the lock
+    /// between them would let a reader see a step end before its turn did. The
+    /// records are still individual rows; this is ordering, not a transaction.
+    pub fn append_events(&self, session_id: &str, events: &[Event]) -> Result<u64> {
+        let _slot = self.session_lock(session_id);
+        let _guard = lock_slot(&_slot);
+        let mut last = 0;
+        for event in events {
+            last = self.append_locked(session_id, event)?;
+        }
+        Ok(last)
+    }
+
     /// Append one compaction summary only when its range is still uncovered.
     ///
     /// Planning reads the log before the summary exists, so two turns can plan

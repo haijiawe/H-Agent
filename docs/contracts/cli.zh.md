@@ -59,7 +59,7 @@ agent-evolution <command> [flags]
 | --- | --- | --- |
 | `0` | 成功 | 命令完成。包括 `--version`、`help`、没有任何检查状态为 `fail` 的 `doctor`，以及以 `completed` 结束的一轮 `chat`。 |
 | `1` | 失败 | `doctor` 跑完了，但至少一项检查报告 `fail`；配置路径无法确定时也用它。对 `chat` 而言：这一轮跑不起来或以 `error` 结束（§2.3），再加上 `--resume`/`--fork` 可能被拒绝的三种情形——会话 id 不存在、日志里有一轮在等待审批、或者另一个进程正持有这个会话（§2.3“恢复与 fork”）。它不是崩溃。 |
-| `2` | 用法错误 | 未知命令、未知 flag、flag 解析失败、非法的 `--session`、`--resume` 或 `--fork`、`--resume` 与 `--fork` 同时给出、`--resume` 与 `--session` 同时给出、空的 prompt、未知的 `--approve` 值、`--no-tools` 与非默认的 `--approve` 同时给出、`--approve=prompt` 配一个不是终端的 stdin、未知的 `--sandbox` 值、未知的 `--workbench` 值、`--ssh` 缺少 `--ssh-workspace`（或反过来）、`--ssh` 搭配 `full-access` 以外的 `--sandbox`、非法的 SSH 目标或远端工作区、`--ssh-port` 不在 `1..65535` 或缺少 `--ssh`、`--ssh-identity` 缺少 `--ssh`、`--ssh-fs` 缺少 `--ssh`/`--ssh-workspace`、`--ssh-sandbox` 缺少 `--ssh`/`--ssh-workspace`、一个不在记录边界上或落在打开轮次内部的 fork 切点，以及 `agent-evolution web --approve=prompt`（web 的审批者是 `web`，不是终端）。总会伴随一条打到 stderr 的消息。 |
+| `2` | 用法错误 | 未知命令、未知 flag、flag 解析失败、非法的 `--session`、`--resume` 或 `--fork`、`--resume` 与 `--fork` 同时给出、`--resume` 与 `--session` 同时给出、空的 prompt、未知的 `--approve` 值、`--no-tools` 与非默认的 `--approve` 同时给出、`--approve=prompt` 配一个不是终端的 stdin、未知的 `--sandbox` 值、未知的 `--workbench` 值、`--ssh` 缺少 `--ssh-workspace`（或反过来）、`--ssh` 搭配 `full-access` 以外的 `--sandbox`、非法的 SSH 目标或远端工作区、`--ssh-port` 不在 `1..65535` 或缺少 `--ssh`、`--ssh-identity` 缺少 `--ssh`、`--ssh-fs` 缺少 `--ssh`/`--ssh-workspace`、`--ssh-sandbox` 缺少 `--ssh`/`--ssh-workspace`，以及 `agent-evolution web --approve=prompt`（web 的审批者是 `web`，不是终端）。总会伴随一条打到 stderr 的消息。 |
 | `130` | 已取消 | `agent-evolution chat` 被 Ctrl+C 中断。在进程退出之前，日志里这一轮以原因 `cancelled` 关闭（§2.3）。 |
 
 本表之外的任何退出码（包括运行时因 Go panic 产生的 `2`）都是 bug，不是契约。`agent-evolution` 不会
@@ -261,7 +261,7 @@ stdout/stderr 的分工是契约：
 | `--retry-last` | bool | `false` | 当最后一轮以 `error` 结束、为 `cancelled`、为 `interrupted`、或仍开放时重跑它；需要 `--resume` 或 `--continue`，不接受提示词，并与 `--goal`、`--fork`、`--session` 互斥。提示词取该轮的最后一条用户消息。新轮次保留自己的编号，并记录 `attempt`（被重试轮次加一）与 `retryOf`；失败轮次永不改写。仍开放的轮次先按 `--resume` 相同的规则收尾为 `interrupted`，再重试。已完成的轮次、或没有用户消息的轮次会在任何模型调用前以退出 `1` 拒绝。 |
 | `--cache-friendly` | bool | `false` | 缓存卫生预设：像 `--no-compact` 一样跳过压缩；第一次请求前把当前 `systemFingerprint` / `toolsFingerprint` 与该会话最新一条 `request/context` 比较，打印 `agent-evolution chat: cache: prefix unchanged (…)` 或 `agent-evolution chat: cache: prefix drift: …`。它不选会话、不续会话，要复用同一会话就与 `--continue` 或 `--resume` 连用；也不改线路声明的缓存模式、不额外发请求。 |
 | `--daemon <url\|auto>` | 字符串 | — | 把这一轮交给已在运行的 `agent-evolution web` 宿主，而不是在本机构造 runtime。`auto` 表示 `http://127.0.0.1:8420`；只接受命名 `127.0.0.1` 或 `localhost` 的 `http://` URL。token 从 `<dataDir>/token` 读取，因此宿主或 token 不存在时退出 `1`。会话和日志都在宿主上，这个进程不打开本地日志，也不拿本地会话锁。`--model` 只在宿主新建会话时选模型；已有会话保留自己的模型，`--model` 与 `--resume`、`--session` 或 `--continue` 连用是用法错误。`--session` 必须是宿主上已经存在的会话，因为新会话的 id 由宿主分配。`--approve`、`--workbench` 与 `--json` 也受支持。`--approve=never` 把会话设为 `never`；`prompt` 与 `always` 使用宿主的 `web` 模式——`prompt` 在 stderr 上询问且需要终端，`always` 不问直接放行。`Ctrl+C` 会向宿主发送取消请求并以 `130` 退出。`--goal`、`--fork`、`--retry-last`、`--system`、`--no-tools`、`--sandbox`、所有 `--ssh*`、`--max-steps`、`--max-rounds`、`--no-compact` 和 `--cache-friendly` 都是用法错误：这些语义在宿主启动时就固定了。 |
-| `--fork <id>` | string | — | 把会话 `<id>` 复制到它最后一个 `turn/end` 为止，形成一个新会话，并在那里跑这一轮；父日志永远不会被修改。`--session` 给这份拷贝命名（默认：生成的 id）。与 `--resume` 互斥。 |
+| `--fork <id>` | string | — | 把会话 `<id>` 复制到它最后一个 `turn/end` 为止（也可以显式切在轮次内部，子会话会用合成修复记录闭合继承的尾部），形成一个新会话，并在那里跑这一轮；父日志永远不会被修改。`--session` 给这份拷贝命名（默认：生成的 id）。与 `--resume` 互斥。 |
 | `--sandbox` | string 枚举 | 配置里的 `sandbox` | 本进程的限定模式：`read-only`、`workspace-write` 或 `full-access`。任何其他值都是用法错误：退出 `2`，`agent-evolution chat: invalid --sandbox "…": use read-only, workspace-write or full-access`，这个判定发生在任何文件访问之前。本机无法强制执行的模式会在这一轮开始前退出 `1`，并给出 `sandbox: mode "…" cannot be enforced on this host: …`。只被部分强制执行的模式会打印一行警告（§2.8）。 |
 | `--ssh <target>` | string | — | 把 `shell` 命令发给一个 OpenSSH 目标（`user@host` 或 `~/.ssh/config` 里的别名），而不是在本机启动。必须同时给 `--ssh-workspace` 且 `--sandbox full-access`：远端进程不在 Agent Evolution 的本地沙箱里，受限模式会夸大实际强制的东西（退出 `2`）。OpenSSH 以 `BatchMode=yes` 和 `StrictHostKeyChecking=yes` 运行；缺 host key 或密钥是报错，绝不变成提示。默认情况下 `fs_*`、`read_image`、`read_media` 与 `read_pdf` 仍使用本地工作区。第一轮开始前，会在 `.agent-evolution` 下双向写一个标记并检查对端可见；不一致时退出 `1`，不会假装两边是同一棵树。两边都必须可写：只读远端树会以 `remote workspace is not writable` 退出 `1`，不被支持。带 `--ssh-fs` 时五个 `fs_*` 工具改操作远端主机；见该行。 |
 | `--ssh-workspace <dir>` | string | — | SSH 主机上运行每条命令的绝对 POSIX 目录（`cd <dir> && /bin/sh -lc <command>`）。必须与 `--ssh` 同时给出；没有 `--ssh-fs` 时，远端树必须通过共享挂载或操作者管理的双向同步与本地工作区是同一棵活的可写树。一次性克隆或单向同步不够。 |
@@ -294,13 +294,14 @@ stdout/stderr 的分工是契约：
 - 末尾被撕裂的记录——`write` 中途崩溃——会被丢弃：文件被截回它最后一条完整记录，stderr 上说
   `agent-evolution chat: recovered session <id>: dropped <n> bytes of a torn final record`。那一点
   之前的每一个字节都不动。
-- 没有 `turn/end` 的 `turn/start`（进程在轮次中途死了）通过追加一个带
-  `reason="interrupted"` 的 `turn/end` 来关闭——这是修正性事件，永远不是重写。于是下一
-  轮就是它之后的那一轮。旧日志可能把同一种情况记成 `reason="cancelled"` 加
-  `cancelledBy="cli:recovery"`；两者都表示宿主死时这个轮次还开着。stderr 上说
+- 没有 `turn/end` 的 `turn/start`（进程在轮次中途死了）通过追加修复记录来关闭：为每个
+  没有结果的调用写失败的 `tool/result`（`ok=false`、`code="abandoned"`），为每个开着的
+  步写 `step/end`，最后写 `reason="interrupted"` 的 `turn/end`。每一条都带
+  `"synthetic": true`——这是修正性事件，永远不是重写。于是下一轮就是它之后的那一轮。
+  旧日志可能把同一种情况记成 `reason="cancelled"` 加 `cancelledBy="cli:recovery"`；两者
+  都表示宿主死时这个轮次还开着。stderr 上说
   `agent-evolution chat: recovered session <id>: closed turn <n>, which a dead process left open`。
-  别的东西一概不发明：一个没被回答的 `step/start` 就保持没被回答，它的助手文本（如果有）已经
-  在日志里了。
+  这里不发明模型输出：从未写下的助手消息保持缺席，合成的结果明确说明真实工具结果未知。
 
 #### 压缩
 
@@ -848,7 +849,7 @@ agent-evolution session fork <parentId> [--at <seq>] [--id <newId>] [--json]
 
 | flag | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `--at <seq>` | uint | 父会话最后一个 `turn/end` | 要复制的最后一条记录，含本身。必须指向一条已存在的记录，且父会话在那个位置不能有打开的轮次（`0` 被拒绝：seq 从 `1` 起是稠密的）。 |
+| `--at <seq>` | uint | 父会话最后一个 `turn/end` | 要复制的最后一条记录，含本身。必须指向一条已存在的记录；落在轮次内部也允许，子会话会用合成修复记录闭合继承的尾部（`0` 被拒绝：seq 从 `1` 起是稠密的）。 |
 | `--id <newId>` | string | 生成的 | 这份拷贝的 id。若 `<newId>.jsonl` 已存在则拒绝。 |
 | `--json` | bool | `false` | 打印一个 JSON 对象而不是裸 id。 |
 | `-h`, `--help` | flag | — | 把用法打到 stdout，退出 `0`。 |
@@ -861,7 +862,7 @@ agent-evolution session fork <parentId> [--at <seq>] [--id <newId>] [--json]
   或者一行诊断，总以 `agent-evolution session fork: ` 开头。
 - **退出 `0`**：新日志已写出并同步。**`1`**：父会话不存在、目标 id 被占用、或者写失败——每种
   情形下目标日志都不会被留下。**`2`**：用法错误——没有父会话或多于一个、未知 flag、非法 id、
-  `--at` 落在日志之外、`--at` 落在一个打开的轮次内部。
+  `--at` 落在日志之外。
 
 父会话只被读取。它不被加锁、不被截断、也不被重写：同一个父会话的两次 fork，或者在另一个进程的
 轮次期间做 fork，看到的都是同样的字节。这份拷贝遵循 [`events-v1`](events-v1.md) §4.1：记录

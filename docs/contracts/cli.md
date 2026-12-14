@@ -66,7 +66,7 @@ agent-evolution <command> [flags]
 | --- | --- | --- |
 | `0` | success | Command completed. Includes `--version`, `help`, `doctor` where no check has status `fail`, and a `chat` turn that ended `completed`. |
 | `1` | failure | `doctor` completed but at least one check reported `fail`; also used when the config path cannot be determined. For `chat`: the turn could not run or ended in `error` (§2.3), plus the three ways a `--resume`/`--fork` can be refused — the session id does not exist, the log has a turn waiting for an approval, or another process holds the session (§2.3 "Resume and fork"). Not a crash. |
-| `2` | usage error | Unknown command, unknown flag, flag parse failure, invalid `--session`, `--resume` or `--fork`, `--resume` together with `--fork`, `--resume` together with `--session`, empty prompt, unknown `--approve` value, `--no-tools` together with a non-default `--approve`, `--approve=prompt` with a stdin that is not a terminal, an unknown `--sandbox` value, an unknown `--workbench` value, `--ssh` without `--ssh-workspace` (or the reverse), `--ssh` with a `--sandbox` other than `full-access`, an invalid SSH target or remote workspace, `--ssh-port` outside `1..65535` or without `--ssh`, `--ssh-identity` without `--ssh`, `--ssh-fs` without `--ssh`/`--ssh-workspace`, `--ssh-sandbox` without `--ssh`/`--ssh-workspace`, a fork cut that is not on a record boundary or lands inside an open turn, and `agent-evolution web --approve=prompt` (the web approver is `web`, not a terminal). Always accompanied by a message on stderr. |
+| `2` | usage error | Unknown command, unknown flag, flag parse failure, invalid `--session`, `--resume` or `--fork`, `--resume` together with `--fork`, `--resume` together with `--session`, empty prompt, unknown `--approve` value, `--no-tools` together with a non-default `--approve`, `--approve=prompt` with a stdin that is not a terminal, an unknown `--sandbox` value, an unknown `--workbench` value, `--ssh` without `--ssh-workspace` (or the reverse), `--ssh` with a `--sandbox` other than `full-access`, an invalid SSH target or remote workspace, `--ssh-port` outside `1..65535` or without `--ssh`, `--ssh-identity` without `--ssh`, `--ssh-fs` without `--ssh`/`--ssh-workspace`, `--ssh-sandbox` without `--ssh`/`--ssh-workspace`, and `agent-evolution web --approve=prompt` (the web approver is `web`, not a terminal). Always accompanied by a message on stderr. |
 | `130` | cancelled | `agent-evolution chat` interrupted by Ctrl+C. The turn is closed in the log with reason `cancelled` before the process exits (§2.3). |
 
 Any exit code outside this table (including a Go panic's `2` from the runtime) is
@@ -322,13 +322,15 @@ the normal reason to resume:
   `agent-evolution chat: recovered session <id>: dropped <n> bytes of a torn final record`.
   Every byte before that point is untouched.
 - A `turn/start` with no `turn/end` (the process died mid-turn) is closed by
-  appending a `turn/end` with `reason="interrupted"` — a corrective event, never
-  a rewrite. The next turn is then the one after it. Older logs may carry
-  `reason="cancelled"` and `cancelledBy="cli:recovery"` for the same situation;
-  both mean the host died with the turn open. stderr says
-  `agent-evolution chat: recovered session <id>: closed turn <n>, which a dead process left open`.
-  Nothing else is invented: an unanswered `step/start` stays unanswered, and its
-  assistant text, if any, is already in the log.
+  appending repair records: a failed `tool/result` for every unanswered call
+  (`ok=false`, `code="abandoned"`), a `step/end` for every open step, and a
+  `turn/end` with `reason="interrupted"`. Each carries `"synthetic": true`; this
+  is a corrective event, never a rewrite. The next turn is then the one after
+  it. Older logs may carry `reason="cancelled"` and `cancelledBy="cli:recovery"`
+  for the same situation; both mean the host died with the turn open. stderr
+  says `agent-evolution chat: recovered session <id>: closed turn <n>, which a dead process left open`.
+  No model output is invented: an assistant message that was never written stays
+  absent, and the synthetic result says the real tool outcome is unknown.
 
 #### Compaction
 
@@ -362,12 +364,14 @@ directory is touched, and the lock is not part of the log.
 
 `--fork <id>` writes a **new** session whose log is a verbatim copy of the
 parent's events up to a cut, then runs the turn there. The cut defaults to the
-parent's last `turn/end`, so a fork never starts mid-turn and never inherits an
-open turn. Copied records keep their envelope and payloads; only the `session`
-field is rewritten to the new id, `seq` is renumbered from `1`, and the head
-record gains `forkedFrom`, `forkedAtSeq` and `forkedAt` ([`events-v1`](events-v1.md)
-§4.1). The parent log is read-only for the whole operation: its bytes are
-identical afterwards, and a fork never truncates the parent's torn tail.
+parent's last `turn/end`; when a caller cuts inside a turn, the child closes the
+inherited tail with the same synthetic repair records described above before it
+runs the turn. Copied records keep their envelope and payloads; only the
+`session` field is rewritten to the new id, `seq` is renumbered from `1`, and
+the head record gains `forkedFrom`, `forkedAtSeq` and `forkedAt`
+([`events-v1`](events-v1.md) §4.1). The parent log is read-only for the whole
+operation: its bytes are identical afterwards, and a fork never truncates the
+parent's torn tail.
 
 `--fork` refuses (exit `1`, nothing created) a parent that does not exist or a
 `--session` id whose log already exists — a copy never overwrites a log, so pick
@@ -1003,7 +1007,7 @@ agent-evolution session fork <parentId> [--at <seq>] [--id <newId>] [--json]
 - **Exit `0`**: the new log was written and synced. **`1`**: the parent does not
   exist, the target id is taken, or the write failed — in every case the target
   log is not left behind. **`2`**: usage error — no parent or more than one,
-  unknown flag, invalid id, `--at` outside the log, `--at` inside an open turn.
+  unknown flag, invalid id, `--at` outside the log.
 
 The parent is only read. It is not locked, not truncated and not rewritten: two
 forks of one parent, or a fork during another process's turn, all see the same

@@ -67,6 +67,8 @@ fn run_turn_tokens(
         compact_at_tokens,
         reserve_output_tokens: 0,
         image_tokens: 2048,
+        max_images: 0,
+        max_image_bytes: 0,
     };
     let agent = Agent::new(opt).expect("new agent");
     let (_result, error) = agent.run(prompt);

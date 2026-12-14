@@ -12,8 +12,8 @@ use agent_evolution_agent::{
     Agent, EventLog, Hook, HookCall, HookOutcome, InboxCursor, Options, Target, ToolResult,
     ToolRunner, TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR,
 };
-use agent_evolution_core::{Event, Result as CoreResult};
-use agent_evolution_llm::{Delta, Message, ToolCall, ToolCallDelta, ToolSpec, Usage};
+use agent_evolution_core::{Event, EventType, Result as CoreResult};
+use agent_evolution_llm::{ContentPart, Delta, Message, ToolCall, ToolCallDelta, ToolSpec, Usage};
 use serde_json::json;
 
 use common::{
@@ -802,27 +802,49 @@ fn a_request_error_hook_can_override_a_non_retryable_failure() {
 fn no_retry_after_text() {
     let path = temp_log("no-retry-after");
     let store = open_store(&path);
-    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(vec![Delta {
-        text: "par".into(),
-        ..Default::default()
-    }])]));
-    // The stream ends cleanly after "par" with no stop reason, which maps to
-    // end_turn; a separate provider that errors mid-stream is needed for the
-    // full path, but the key invariant (one request, one reply) holds here.
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::DeltasThenErr(
+        vec![Delta {
+            text: "par".into(),
+            ..Default::default()
+        }],
+        retryable_error("reset after text", "io"),
+    )]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
     opt.clock = fixed_clock();
+    opt.max_retries = 2;
     let agent = Agent::new(opt).expect("new agent");
 
     let (result, error) = agent.run("do not duplicate");
-    assert!(error.is_none());
-    assert_eq!(result.text, "par");
+    assert!(error.is_some(), "mid-stream error must fail the turn");
+    assert_eq!(result.reason, TURN_ERROR);
     assert_eq!(provider.requests().len(), 1, "text must not be retried");
     let events = read_all(&open_store(&path));
-    let replies = events
+    let replies: Vec<_> = events
         .iter()
         .filter(|e| e.typ == agent_evolution_core::EventType::ASSISTANT_MESSAGE.as_str())
-        .count();
-    assert_eq!(replies, 1, "text duplicated in the log");
+        .collect();
+    assert_eq!(replies.len(), 1, "text duplicated in the log");
+    let payload = replies[0].payload.as_ref().expect("assistant payload");
+    assert_eq!(payload["text"], json!("par"));
+    assert_eq!(payload["stopReason"], json!("error"));
+    assert_eq!(
+        payload["partial"],
+        json!(true),
+        "a failed stream that emitted text must say it is partial"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.typ == agent_evolution_core::EventType::ERROR.as_str()),
+        "the failure must leave an error event"
+    );
+    assert!(
+        events.iter().any(
+            |e| e.typ == agent_evolution_core::EventType::TURN_END.as_str()
+                && e.payload.as_ref().and_then(|p| p.get("reason")) == Some(&json!(TURN_ERROR))
+        ),
+        "the turn must end as error"
+    );
 }
 
 /// No tools configured: a tool call from the model is refused with an error
@@ -2830,5 +2852,59 @@ fn max_tokens_reaches_the_provider_only_when_configured() {
         provider.requests()[0].max_tokens,
         None,
         "the default must stay the provider's default"
+    );
+}
+
+#[test]
+fn the_oldest_image_is_offloaded_and_recorded_once() {
+    let path = temp_log("image-offload");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(final_step("one")),
+        Response::Deltas(final_step("two")),
+        Response::Deltas(final_step("three")),
+    ]));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = SYSTEM.into();
+    opt.clock = fixed_clock();
+    opt.attachments = Some(Arc::new(|_| {
+        vec![ContentPart::image("image/png", vec![9u8; 4])]
+    }));
+    opt.context.max_images = 1;
+    opt.context.max_image_bytes = 0;
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (first, error) = agent.run("first image");
+    assert!(error.is_none(), "first turn failed: {error:?}");
+    assert_eq!(first.text, "one");
+    let (second, error) = agent.run("second image");
+    assert!(error.is_none(), "second turn failed: {error:?}");
+    assert_eq!(second.text, "two");
+    let (third, error) = agent.run("third image");
+    assert!(error.is_none(), "third turn failed: {error:?}");
+    assert_eq!(third.text, "three");
+
+    let events = read_all(&open_store(&path));
+    let offloads: Vec<&Event> = events
+        .iter()
+        .filter(|event| event.typ == EventType::IMAGE_OFFLOAD.as_str())
+        .collect();
+    assert_eq!(offloads.len(), 1, "one image was over the budget");
+    let payload = offloads[0].payload.as_ref().expect("payload");
+    let first_user = events
+        .iter()
+        .find(|event| event.typ == EventType::USER_MESSAGE.as_str())
+        .expect("first user message");
+    assert_eq!(
+        payload.get("seq").and_then(|value| value.as_u64()),
+        Some(first_user.seq)
+    );
+    assert_eq!(
+        payload.get("part").and_then(|value| value.as_u64()),
+        Some(0)
+    );
+    assert_eq!(
+        payload.get("reason").and_then(|value| value.as_str()),
+        Some("image_budget")
     );
 }

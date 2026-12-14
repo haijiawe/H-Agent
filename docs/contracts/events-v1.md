@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These forty-four types have producers in `agent-evolution` today:
+The v1 type catalogue is **open**. These forty-five types have producers in `agent-evolution` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -212,6 +212,7 @@ The v1 type catalogue is **open**. These forty-four types have producers in `age
 | `command/run` | a slash command of the surface was accepted and recorded (§4.0.16) | `command` (canonical text), `name` (bare command name), `outcome` (`handled`) |
 | `feedback/record` | an operator rated one assistant message (§4.0.24) | `targetSeq` (seq of the assistant row), `rating` (`like`/`dislike`), optional `note`, `idempotencyKey` |
 | `progress/update` | the model reported how far a long task has got (§4.0.19) | `text` (one line, at most 512 bytes), optional `percent` (0–100) |
+| `image/offload` | the loop withheld one image from a request because the image budget was exhausted (§4.0.26) | `seq` (source record), `part` (index inside its parts list), `mediaType`, `bytes`, `reason` (`image_budget`) |
 
 ### 4.0 Event classes
 
@@ -256,6 +257,7 @@ same log, and the log remains the only truth.
 | `sandbox/mode` | durable |
 | `command/run` | durable |
 | `feedback/record` | durable |
+| `image/offload` | durable |
 | `step/start` | live |
 | `step/end` | live |
 | `llm/call` | live |
@@ -320,7 +322,7 @@ away" has lost the only thing it was for.
 
 **`session/end` belongs to terminal sessions only.** A resumable session file is **resumable**: `agent-evolution chat   session X` appends turn 2 to the same log, and a later process may append turn 3. So "the session ended" is not a fact the harness can observe for those — the process exiting is an operator event, not a domain event. Writing `session/end` when a process detaches would be a lie the next process has to contradict. Readers must therefore treat absence of `session/end` as normal, and must not use it to decide whether a resumable session is complete.
 
-A process that dies **inside** a turn leaves a `turn/start` with no `turn/end`. That is not corruption: it is the honest record of a turn that never finished, and the reader's own projection sees a `running` turn. The next process to resume the log closes it by **appending** a `turn/end` with `reason="interrupted"` (§5 forbids the rewrite that would otherwise be tempting), and then continues with the following turn number. `interrupted` says the host disappeared; nobody cancelled the work. `POST /api/sessions/{id}/retry` does the same for a turn whose runner is gone; when the runner is still alive it refuses with `409` instead of closing a live turn. Older logs may have recorded the same situation as `reason="cancelled"` with `cancelledBy="cli:recovery"`; both spellings mean "the process died with this turn open", and a reader MUST accept either. Nothing is invented to fill the gap: an unanswered `step/start` stays unanswered, because "this step was abandoned" is already what an open step means. The same holds for a `tool/call` without a `tool/result`. A later **model request** may carry a wire-only tool message for that call saying its side effect is unknown, because providers reject an unanswered call; that message is not an event and never changes the log.
+A process that dies **inside** a turn leaves a `turn/start` with no `turn/end`. That is not corruption: it is the honest record of a turn that never finished, and the reader's own projection sees a `running` turn. The next process to resume the log closes it by **appending** repair records (§5 forbids the rewrite that would otherwise be tempting): a `tool/result` for every call with no result (`ok=false`, `code="abandoned"`), a `step/end` for every step with no end, and a `turn/end` with `reason="interrupted"`. Each repair row carries `"synthetic": true`, so a reader can tell a recovery fact from something a model or tool actually produced. `interrupted` says the host disappeared; nobody cancelled the work. A fork cut inside a turn closes the copied tail the same way; its rows also say `synthetic: true`, and no parent byte changes. `POST /api/sessions/{id}/retry` does the same for a turn whose runner is gone; when the runner is still alive it refuses with `409` instead of closing a live turn. Older logs may have recorded the same situation as `reason="cancelled"` with `cancelledBy="cli:recovery"`; both spellings mean "the process died with this turn open", and a reader MUST accept either. No model output is invented: an assistant message that was never written stays absent, and a `tool/result` repair explicitly reports that the real outcome is unknown rather than claiming the call succeeded.
 
 The one producer is a **child session created by the `subagent` tool**: nobody can resume it (its id is returned in a tool result, not chosen by a user), so it is terminal by construction, and it writes `session/end` once with `reason` `completed` or `aborted` and the turn count it ran. A reader that wants "is this subtree finished" can rely on that; a reader that wants "is this conversation finished" still cannot.
 
@@ -365,13 +367,15 @@ A turn and a step answer different questions, so they do not share a word list:
   `cancelled` \| `error` \| `interrupted`. A step that ran out of tokens
   (`max_tokens`) or ended because the model asked for tools (`tool_use`) is part
   of a turn that **completed**: the model did what it could and the turn was not
-  a failure. `interrupted` is written only when a later writer closes a turn a
-  dead host left open; the loop never writes it. A writer MUST NOT copy a step
-  level reason into `turn/end`.
+  a failure. `interrupted` is written only by a recovery or fork that closes a
+  turn a dead host (or a mid-turn cut) left open; the loop never writes it. A
+  writer MUST NOT copy a step level reason into `turn/end`.
   **`step/end.reason` — why one model call stopped:** `end_turn` \| `tool_use` \|
-  `cancelled` \| `max_tokens` \| `error`. `assistant/message.stopReason` uses the
-  same step level list plus `error`, because a stream that fails after emitting
-  text legitimately leaves partial output behind (see `partial`).
+  `cancelled` \| `max_tokens` \| `error` \| `interrupted`. The last value is
+  written only by a synthetic repair closing a step whose host disappeared;
+  `assistant/message.stopReason` uses the same list minus `interrupted`, because
+  a stream that fails after emitting text legitimately leaves partial output
+  behind (see `partial`).
 
 A reader branching on `turn/end.reason == "completed"` therefore counts a turn
 whose last step ended `end_turn`, `tool_use` or `max_tokens` as successful; it
@@ -747,11 +751,12 @@ prefix so the child does not claim to have been created in an unknown directory.
 It never invents facts the parent did not have: a member that cannot be folded is
 left out.
 
-The **cut** is the last `turn/end` in the parent by default, so a fork never
-starts mid turn and never inherits a turn nothing will close. An explicit cut must
-name an existing parent record and must not fall inside an open turn. The parent
-log is opened read only for the whole operation: its bytes do not change, and a
-torn tail in the parent is neither read as an event nor truncated.
+The **cut** is the last `turn/end` in the parent by default. A caller may cut
+inside a turn; the child closes the inherited tail with the synthetic repairs
+described in §4.0.7 before it starts its own turn. An explicit cut must name an
+existing parent record. The parent log is opened read only for the whole
+operation: its bytes do not change, and a torn tail in the parent is neither
+read as an event nor truncated.
 
    
 
@@ -1283,6 +1288,34 @@ the same thing and is never written.
    milliseconds on the same clock that produced `durationMs` and `firstTokenMs`.
    They order fragments within one attempt; they do not order events across
    attempts or sessions.
+
+### 4.0.26 `image/offload`
+
+One image the loop withheld from a request because the request's image budget
+was exhausted. The source record keeps its bytes: this row is the fact that the
+model did **not** see that part, not a deletion.
+
+| member | type | when |
+|     |     |     |
+| `seq` | number | seq of the `user/message` or `tool/result` row that owns the image |
+| `part` | number | zero-based index of the image inside that record's parts list |
+| `mediaType` | string | the image's media type, copied from the part |
+| `bytes` | number | decoded byte length of the image part |
+| `reason` | string | `image_budget`; no other word is written today |
+
+1. **Newest images win.** A request over budget drops the oldest image first,
+   then the next oldest, until both the image count and byte caps fit. An image
+   that alone exceeds the byte cap is dropped too; no provider is sent bytes it
+   already said it cannot take.
+2. **The model is told, not lied to.** Each dropped part is replaced by a text
+   marker naming its `seq`, `part`, media type and byte count. The model can ask
+   to re-read the source instead of assuming the image was empty.
+3. **A row is written once per part.** A replay reads the existing rows and
+   renders the same markers; it never appends a second row for the same
+   `(seq, part)` and never sends the image again.
+4. **The source stays addressable.** Because the original record is untouched,
+   a reader can still find the image and a tool can still read it from its blob
+   or path. Offloading changes one request, not the log.
 
 ## 5. Append only, never rewrite
 

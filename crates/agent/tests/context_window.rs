@@ -61,6 +61,8 @@ fn seed_turns(path: &PathBuf, turns: usize) {
             compact_at_tokens: 0,
             reserve_output_tokens: 0,
             image_tokens: 2_048,
+            max_images: 0,
+            max_image_bytes: 0,
         };
         let agent = Agent::new(opt).expect("new agent");
         let (_result, error) = agent.run(&marker_prompt(turn));
@@ -90,6 +92,8 @@ fn run(
         compact_at_tokens: compact_at,
         reserve_output_tokens: 0,
         image_tokens: 2_048,
+        max_images: 0,
+        max_image_bytes: 0,
     };
     let agent = Agent::new(opt).expect("new agent");
     let (_result, error) = agent.run(text);
@@ -185,6 +189,8 @@ fn an_overflow_is_retried_after_one_compaction() {
         compact_at_tokens: 0,
         reserve_output_tokens: 0,
         image_tokens: 2_048,
+        max_images: 0,
+        max_image_bytes: 0,
     };
     let agent = Agent::new(opt).expect("new agent");
     let (result, error) = agent.run("go");

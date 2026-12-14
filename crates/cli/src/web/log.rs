@@ -68,8 +68,9 @@ pub(super) fn newest_open_turn(
 /// The lease is what makes this safe. A live host holds the OS lock, so this
 /// returns `Err(Conflict)`; the workspace-conflict path reports that as a
 /// start-up failure, while the all-session sweep skips it. A dead host's lock
-/// is gone, so the recovery can append. The appended row says
-/// `reason="interrupted"`: nobody cancelled this turn, the host died. It is a
+/// is gone, so the recovery can append. Every appended repair row is marked
+/// `synthetic:true`: abandoned calls get a failed `tool/result`, open steps get
+/// `step/end`, and the turn gets `turn/end` with `reason="interrupted"`. It is a
 /// different word from `cancelled`, because a reader that offers "retry the last
 /// failed turn" needs to know a person is not the one who stopped it.
 pub(super) fn recover_open_turn(
@@ -89,6 +90,23 @@ pub(super) fn recover_open_turn(
     if turn != expected {
         drop(lease);
         return Ok(None);
+    }
+
+    let path = server.path(session_id);
+    let store =
+        agent_evolution_session::Store::open(&path, agent_evolution_session::store::configured())?;
+    let tail = agent_evolution_session::log::repair::read_open_tail(&store)?;
+    drop(store);
+
+    if !tail.is_empty() && tail.turn() == turn {
+        let repairs = agent_evolution_session::log::repair::close_open_tail(
+            session_id,
+            agent_evolution_core::now_millis(),
+            &tail,
+        )?;
+        server.append_events(session_id, &repairs)?;
+        drop(lease);
+        return Ok(Some((turn, steps)));
     }
 
     let mut end = Event::new(

@@ -493,6 +493,11 @@ pub struct ContextConfig {
     pub max_output_tokens: i64,
     /// Tokens charged per image when estimating. Default 2048.
     pub image_tokens: u64,
+    /// Most images one request may carry. Zero means unbounded. Default 20.
+    pub max_images: u64,
+    /// Bytes of image data one request may carry. Zero means unbounded.
+    /// Default 20 MiB.
+    pub max_image_bytes: u64,
 }
 
 impl Default for ContextConfig {
@@ -503,6 +508,8 @@ impl Default for ContextConfig {
             reserve_output_tokens: 4096,
             max_output_tokens: 0,
             image_tokens: 2048,
+            max_images: 20,
+            max_image_bytes: 20 * 1024 * 1024,
         }
     }
 }

@@ -596,19 +596,41 @@ fn resume_before_turn(
         }
         if let Some(last) = snapshot.turns.last() {
             if last.end_seq == 0 {
-                let event = step_event(
-                    inputs.session_id,
-                    last.number,
-                    0,
-                    EventType::TURN_END,
-                    json!({
-                        "reason": agent_evolution_agent::TURN_INTERRUPTED,
-                        "steps": last.steps,
-                    }),
-                );
-                store.append(&event).map_err(|e| {
-                    runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
-                })?;
+                let tail = agent_evolution_session::log::repair::read_open_tail(store.as_ref())
+                    .map_err(|e| {
+                        runtime_error_str(stderr, &format!("read open turn: {}", e.message()))
+                    })?;
+                if !tail.is_empty() && tail.turn() == last.number {
+                    let repairs = agent_evolution_session::log::repair::close_open_tail(
+                        inputs.session_id,
+                        agent_evolution_core::now_millis(),
+                        &tail,
+                    )
+                    .map_err(|e| {
+                        runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
+                    })?;
+                    for event in &repairs {
+                        store.append(event).map_err(|e| {
+                            runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
+                        })?;
+                    }
+                } else {
+                    // A turn with a `turn/start` but no step has no tail to
+                    // close; the turn row itself is still open.
+                    let event = step_event(
+                        inputs.session_id,
+                        last.number,
+                        0,
+                        EventType::TURN_END,
+                        json!({
+                            "reason": agent_evolution_agent::TURN_INTERRUPTED,
+                            "steps": last.steps,
+                        }),
+                    );
+                    store.append(&event).map_err(|e| {
+                        runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
+                    })?;
+                }
                 let _ = writeln!(
                     stderr,
                     "agent-evolution chat: recovered session {}: closed turn {}, which a dead process left open",

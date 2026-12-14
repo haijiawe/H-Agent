@@ -374,13 +374,67 @@ fn detect_errors() {
 // ---- mapping --------------------------------------------------------------
 
 #[test]
+fn old_contract_events_map_to_their_v1_types() {
+    let dir = synthetic_log(
+        4,
+        &[
+            r#"{"type":"sandbox/mode","data":{"mode":"workspace-write"}}"#,
+            r#"{"type":"subagent/catalog","data":{"childId":"child-1","mode":"continuable","name":"scout"}}"#,
+            r#"{"type":"subagent/descriptor","data":{"mode":"one-shot","provider":"fake","label":"scout","agentModel":"m"}}"#,
+            r#"{"type":"compaction/start","data":{"turn":2}}"#,
+            r#"{"type":"compaction/end","data":{"turn":2,"ok":true}}"#,
+        ],
+    );
+    let events = compile_via_write(dir.path(), "mapped-events");
+    let sandbox = payload_of(event_of_type(&events, EventType::SANDBOX_MODE));
+    assert_eq!(
+        sandbox.get("sandbox").and_then(|v| v.as_str()),
+        Some("workspace-write")
+    );
+
+    let catalog = payload_of(event_of_type(&events, EventType::SUBAGENT_CATALOG));
+    assert_eq!(
+        catalog.get("childId").and_then(|v| v.as_str()),
+        Some("child-1")
+    );
+    assert_eq!(
+        catalog.get("mode").and_then(|v| v.as_str()),
+        Some("continuable")
+    );
+
+    let descriptor = payload_of(event_of_type(&events, EventType::SUBAGENT_DESCRIPTOR));
+    assert_eq!(
+        descriptor.get("provider").and_then(|v| v.as_str()),
+        Some("fake")
+    );
+    assert_eq!(
+        descriptor.get("mode").and_then(|v| v.as_str()),
+        Some("one shot")
+    );
+    assert_eq!(
+        descriptor.get("agentModel").and_then(|v| v.as_str()),
+        Some("m")
+    );
+
+    let start = payload_of(event_of_type(&events, EventType::COMPACTION_START));
+    let from = start
+        .get("from")
+        .and_then(|v| v.as_u64())
+        .expect("from seq");
+    let to = start.get("to").and_then(|v| v.as_u64()).expect("to seq");
+    assert_eq!(from, to, "an imported bracket starts as an empty range");
+    let end = payload_of(event_of_type(&events, EventType::COMPACTION_END));
+    assert_eq!(end.get("ok").and_then(|v| v.as_bool()), Some(true));
+}
+
+#[test]
 fn make_plan_counts_what_an_import_would_write() {
     let cases = [
-        ("v0-text", 9),
-        ("v0-tool", 14),
-        ("v4-tool", 14),
-        ("v4-approval", 16),
-        ("v4-compaction", 18),
+        ("v0-text", 10),
+        ("v0-tool", 15),
+        ("v4-tool", 15),
+        ("v4-approval", 17),
+        ("v4-compaction", 21),
     ];
     for (name, count) in cases {
         let src = detect(&fixture(name)).expect("detect");

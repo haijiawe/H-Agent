@@ -17,7 +17,7 @@ use agent_evolution_core::ErrorKind;
 use serde_json::{json, Value};
 
 use agent_evolution_session::decision::DecisionWatcher;
-use agent_evolution_session::fork::{fork, ForkOptions, ERR_FORK_POINT_MID_TURN};
+use agent_evolution_session::fork::{fork, ForkOptions};
 use agent_evolution_session::projection::{Projection, TURN_ABORTED};
 use agent_evolution_session::store::{
     read_values_after, read_values_before, visit_values, Options, Store, Tail,
@@ -417,7 +417,13 @@ fn value_readers_take_only_the_window_they_need() {
     .unwrap();
     for i in 1..=5 {
         store
-            .append(&event(0, "user/message", 1, 0, json!({ "text": i })))
+            .append(&event(
+                0,
+                "user/message",
+                1,
+                0,
+                json!({ "text": i.to_string() }),
+            ))
             .unwrap();
     }
     store.close().unwrap();
@@ -1186,22 +1192,116 @@ fn fork_refuses_a_version_it_cannot_read_after_the_cut() {
 }
 
 #[test]
-fn fork_inside_a_turn_is_refused_and_leaves_no_target() {
+fn fork_inside_a_turn_closes_the_tail_with_synthetic_records() {
     let dir = TempDir::new("fork-mid");
     let parent_path = dir.join("parent.jsonl");
     write_parent_log(&parent_path, 1);
     let target_path = dir.join("child.jsonl");
 
-    let error = fork(&ForkOptions {
+    let result = fork(&ForkOptions {
+        parent_path: parent_path.clone(),
+        target_path: target_path.clone(),
+        target_id: "child".to_string(),
+        at: 2, // turn/start: prefix ends before any step
+    })
+    .expect("mid-turn fork is allowed");
+    assert!(result.events >= 3);
+
+    let store = Store::open(&target_path, Options::default()).expect("open child");
+    let mut projection = Projection::new();
+    let mut saw_synthetic_end = false;
+    store
+        .read_from(0, |event| {
+            if event.typ == EventType::TURN_END.as_str() {
+                assert_eq!(
+                    event.payload.as_ref().and_then(|p| p.get("synthetic")),
+                    Some(&json!(true)),
+                    "a fork's closing turn/end must say it is synthetic"
+                );
+                saw_synthetic_end = true;
+            }
+            projection.apply(event)
+        })
+        .expect("read child");
+    let snapshot = projection.snapshot();
+    assert_eq!(
+        snapshot.turns.last().map(|turn| turn.end_seq != 0),
+        Some(true),
+        "the child must close the inherited turn"
+    );
+    assert_eq!(
+        snapshot.turns.last().map(|turn| turn.end_reason.as_str()),
+        Some("interrupted")
+    );
+    assert!(saw_synthetic_end);
+    drop(store);
+}
+
+#[test]
+fn fork_closes_an_unanswered_tool_call_before_the_step() {
+    let dir = TempDir::new("fork-open-tool");
+    let parent_path = dir.join("parent.jsonl");
+    let store = Store::open(
+        &parent_path,
+        Options {
+            sync_every: 0,
+            no_fsync: true,
+        },
+    )
+    .unwrap();
+    let mut events = vec![
+        event(
+            1,
+            "session/start",
+            0,
+            0,
+            json!({"workspace": "D:/w", "model": "m"}),
+        ),
+        event(2, "turn/start", 1, 0, json!({"number": 1})),
+        event(3, "step/start", 1, 1, json!({"index": 1})),
+        event(
+            4,
+            "tool/call",
+            1,
+            1,
+            json!({"callId": "c1", "name": "read", "args": {}}),
+        ),
+    ];
+    for item in &mut events {
+        item.session = "parent".to_string();
+        store.append(item).expect("append parent");
+    }
+    store.close().unwrap();
+
+    let target_path = dir.join("child.jsonl");
+    let result = fork(&ForkOptions {
         parent_path,
         target_path: target_path.clone(),
         target_id: "child".to_string(),
-        at: 2, // turn/start: prefix ends mid-turn
+        at: 4,
     })
-    .expect_err("mid-turn fork must be refused");
-    assert_eq!(error.kind(), ErrorKind::Invalid);
-    assert_eq!(error.message(), ERR_FORK_POINT_MID_TURN);
-    assert!(!target_path.exists());
+    .expect("fork at the unanswered call");
+    assert_eq!(result.events, 7, "four copied rows plus three repairs");
+
+    let child = Store::open(&target_path, Options::default()).expect("open child");
+    let mut projection = Projection::new();
+    let mut repairs = Vec::new();
+    child
+        .read_from(0, |event| {
+            if event.payload.as_ref().and_then(|p| p.get("synthetic")) == Some(&json!(true)) {
+                repairs.push(event.typ.clone());
+            }
+            projection.apply(event)
+        })
+        .expect("read child");
+    assert_eq!(repairs, vec!["tool/result", "step/end", "turn/end"]);
+
+    let calls = &projection.snapshot().tool_calls;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].status, "error");
+    assert_eq!(calls[0].error_code, "abandoned");
+    assert!(calls[0].result_seq > 0, "the call must be answered");
+    drop(child);
 }
 
 #[test]

@@ -45,6 +45,14 @@ impl ToolCatalog {
         self.names.iter().any(|known| known == name)
     }
 
+    /// The exact definition advertised for `name`, if this step advertised it.
+    /// A caller that needs to detect a replaced schema compares the whole
+    /// definition, not just the name: a tool can keep its name and change
+    /// arguments, and that is still a different promise to the model.
+    pub fn spec(&self, name: &str) -> Option<&ToolSpec> {
+        self.specs.iter().find(|spec| spec.name == name)
+    }
+
     /// Keep only the tools this step may advertise. The name list is rebuilt
     /// from the survivors, because a stale name list would admit a call that
     /// is no longer in the request.
@@ -86,8 +94,25 @@ impl ToolAdmission {
         self.catalog.knows(name)
     }
 
+    /// Has the executor replaced this tool's definition since the step froze
+    /// it? A vanished tool counts as changed: the model was promised a tool
+    /// that can no longer be run under the same contract.
+    fn spec_changed(&self, name: &str) -> bool {
+        match self.catalog.spec(name) {
+            Some(frozen) => match self.executor.spec(name) {
+                Some(current) => current != *frozen,
+                None => true,
+            },
+            None => false,
+        }
+    }
+
+    fn admits(&self, name: &str) -> bool {
+        self.knows(name) && !self.spec_changed(name)
+    }
+
     pub fn parallel_safe(&self, name: &str) -> bool {
-        self.knows(name) && self.executor.parallel_safe(name)
+        self.admits(name) && self.executor.parallel_safe(name)
     }
 
     /// Run one call admitted by this step. A name outside the catalog is a
@@ -96,6 +121,9 @@ impl ToolAdmission {
     pub fn execute(&self, call: ToolCall) -> Result<ToolResult> {
         if !self.knows(&call.name) {
             return Ok(unadvertised_tool(&call.name, &self.catalog));
+        }
+        if self.spec_changed(&call.name) {
+            return Ok(changed_tool(&call.name, &self.catalog));
         }
         self.executor.execute(call)
     }
@@ -142,13 +170,19 @@ impl ToolAdmission {
                 continue;
             }
             let mut end = start + 1;
-            while end < calls.len() && self.knows(&calls[end].name) {
+            while end < calls.len() && self.admits(&calls[end].name) {
                 end += 1;
             }
-            results.extend(
-                self.executor
-                    .execute_batch(&calls[start..end], max_parallel),
-            );
+            let group = &calls[start..end];
+            if group.iter().any(|call| self.spec_changed(&call.name)) {
+                // A definition changed between the grouping check and the
+                // dispatch. Running the batch would execute a call under a
+                // contract the model never saw; take the per-call path so
+                // each changed name is refused instead.
+                results.extend(group.iter().cloned().map(|call| self.execute(call)));
+            } else {
+                results.extend(self.executor.execute_batch(group, max_parallel));
+            }
             start = end;
         }
         results
@@ -163,6 +197,24 @@ fn unadvertised_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
     };
     ToolResult {
         output: format!("unknown tool \"{name}\": this step advertised only {offered}"),
+        is_error: true,
+        code: "unknown_tool".to_string(),
+        truncated: false,
+        meta: None,
+        parts: Vec::new(),
+    }
+}
+
+fn changed_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
+    let offered = if catalog.names().is_empty() {
+        "none".to_string()
+    } else {
+        catalog.names().join(", ")
+    };
+    ToolResult {
+        output: format!(
+            "unknown tool \"{name}\": its definition changed after this step started (the step advertised {offered})"
+        ),
         is_error: true,
         code: "unknown_tool".to_string(),
         truncated: false,
@@ -204,6 +256,14 @@ pub trait ToolExecutor: Send + Sync {
     /// What this executor is willing to advertise right now.
     fn describe(&self) -> ToolCatalog {
         ToolCatalog::new(self.specs())
+    }
+
+    /// The current definition for one name. The default folds
+    /// [`ToolExecutor::describe`]; a runner with a cheap per-name lookup should
+    /// override it. The admission compares this with the definition it froze
+    /// when the step started.
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        self.describe().spec(name).cloned()
     }
 
     /// Run one call. The default keeps the historical runner contract; an
@@ -527,6 +587,59 @@ mod tests {
             .expect("admission is local");
         assert!(!result.is_error);
         assert_eq!(result.output, "ran read");
+    }
+
+    struct Changing {
+        changed: std::sync::atomic::AtomicBool,
+    }
+
+    impl ToolExecutor for Changing {
+        fn specs(&self) -> Vec<ToolSpec> {
+            let description = if self.changed.load(std::sync::atomic::Ordering::SeqCst) {
+                "new"
+            } else {
+                "old"
+            };
+            vec![ToolSpec {
+                name: "read".into(),
+                description: description.into(),
+                schema: json!({"type": "object"}),
+            }]
+        }
+
+        fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+            Ok(ToolResult {
+                output: format!("ran {}", call.name),
+                ..ToolResult::default()
+            })
+        }
+    }
+
+    #[test]
+    fn admission_refuses_a_tool_whose_definition_changed_after_the_step_froze_it() {
+        let changing = Arc::new(Changing {
+            changed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let executor: Arc<dyn ToolExecutor> = changing.clone();
+        let admission = ToolAdmission::new(Arc::clone(&executor), executor.describe());
+        changing
+            .changed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let result = admission
+            .execute(ToolCall {
+                id: "call-1".into(),
+                name: "read".into(),
+                args: json!({}),
+            })
+            .expect("admission is local");
+        assert!(result.is_error);
+        assert_eq!(result.code, "unknown_tool");
+        assert!(
+            result.output.contains("changed after this step"),
+            "{}",
+            result.output
+        );
     }
 
     #[test]

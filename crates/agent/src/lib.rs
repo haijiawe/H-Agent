@@ -53,7 +53,10 @@ pub use err::{
     retryable_of, ProviderFailure,
 };
 pub use facts::{merge_usage, turn_facts, TurnApproval, TurnError, TurnFacts, TurnNoApprover};
-pub use history::{next_turn, open_turn, to_llm_messages, to_llm_messages_with_parts};
+pub use history::{
+    next_turn, open_turn, to_llm_messages, to_llm_messages_with_image_budget,
+    to_llm_messages_with_parts, ImageBudget, OffloadedImage,
+};
 pub use hooks::{
     is_hook_phase, Hook, HookCall, HookOutcome, Hooks, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
     HOOK_PHASES,

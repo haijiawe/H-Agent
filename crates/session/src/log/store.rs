@@ -403,6 +403,7 @@ impl Store {
         } else {
             std::borrow::Cow::Borrowed(event.id.as_str())
         };
+        crate::log::validate::event(event)?;
         let record = agent_evolution_core::event::RecordRef {
             v: FORMAT_VERSION,
             seq: assigned_seq,
@@ -1241,6 +1242,48 @@ mod tests {
         assert!(shipped.sync_every > 1, "the default must group");
         assert!(!shipped.no_fsync);
         assert_eq!(Options::every_append().sync_every, 1);
+    }
+
+    #[test]
+    fn a_malformed_payload_is_refused_before_it_reaches_the_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-evolution-store-shape-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        let writer = Store::open(&path, Options::default()).expect("open writer");
+
+        let bad = Event::new(
+            "s1",
+            agent_evolution_core::EventType::ASSISTANT_MESSAGE,
+            Some(serde_json::json!({"text": 7, "stopReason": "end_turn"})),
+        );
+        let error = writer
+            .append(&bad)
+            .expect_err("bad payload must be refused");
+        assert!(error.to_string().contains("assistant/message"), "{error}");
+
+        writer
+            .append(&Event::new(
+                "s1",
+                agent_evolution_core::EventType::ASSISTANT_MESSAGE,
+                Some(serde_json::json!({"text": "ok", "stopReason": "end_turn"})),
+            ))
+            .expect("valid append");
+        drop(writer);
+
+        let lines: Vec<String> = std::fs::read_to_string(&path)
+            .expect("read log")
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(lines.len(), 1, "a refused record must not leave a row");
+        let row: serde_json::Value = serde_json::from_str(&lines[0]).expect("json row");
+        assert_eq!(row["seq"], 1, "a refused record must not consume a seq");
+        assert_eq!(row["payload"]["text"], "ok");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

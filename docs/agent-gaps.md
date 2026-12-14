@@ -278,7 +278,7 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 方法：对本文声明的每一项，在 `crates/**/src` 里找出**承载它的符号**（不靠提交信息或文档自述），
 再用 `cargo test --workspace` + `check.ps1` 证明它还能跑；找不到符号的一律记为未实现。
 
-**事件类型**：`EventType::ALL` 现有 44 项，其中 `request/header`、`assistant/attempt`（G1）、
+**事件类型**：`EventType::ALL` 现有 45 项，其中 `request/header`、`assistant/attempt`（G1）、
 `agent/inbox`、`agent/status`（G3/G4）、`subagent/catalog`、`subagent/descriptor`（S1）、
 `compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）
 与 `session/approve`（会话内审批切换的每一行）均在册。
@@ -355,7 +355,7 @@ token、`approval/request` 计数、P50/P95 延迟（nearest-rank）。它是这
 
 **边界**：K1–K8 只覆盖八类内核行为，不覆盖 UI、provider 路由、MCP、沙箱实现或产品工作流；
 离线 fixture 通过不代表模型通过，live 通过只代表这一轮、这个模型、这个工具面。没有新增事件
-类型，事件契约仍是 44 项。
+类型，事件契约仍是 45 项。
 
 ## 2026-12-13 内核硬化：六项能力
 
@@ -372,5 +372,5 @@ token、`approval/request` 计数、P50/P95 延迟（nearest-rank）。它是这
 | 持续进化：失败到修复的闭环 | `cli/src/selfcmd/{cycle,repair,evolve,grow,review}.rs`、`cli/src/habit` | 已存在并复核：`self cycle` 把 live 卡失败写成 brief，`self repair` 在隔离 worktree 打补丁并跑门禁，`self evolve` 要求全量集不回归，`self grow` 先证明新卡失败再修复，`habit` 从真实会话找摩擦。边界：没有自动合并；`--apply` 前仍是 proposal，门禁没真跑过就不能声称通过 |
 
 **边界**：六项都不改变「事件日志是唯一真相」。成本账本与子代理 usage 是读取投影，不是第二份
-持久账；记忆来源写在既有 memory 行上，不新增事件类型。事件契约仍是 44 项。
+持久账；记忆来源写在既有 memory 行上，不新增事件类型。事件契约仍是 45 项。
 

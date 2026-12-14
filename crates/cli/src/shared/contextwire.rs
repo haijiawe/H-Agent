@@ -25,6 +25,8 @@ pub fn budget(cfg: &Config) -> ContextBudget {
         compact_at_tokens: compact,
         reserve_output_tokens: cfg.context.reserve_output_tokens as usize,
         image_tokens: cfg.context.image_tokens as usize,
+        max_images: cfg.context.max_images as usize,
+        max_image_bytes: cfg.context.max_image_bytes as usize,
     }
 }
 
@@ -63,6 +65,8 @@ mod tests {
         assert_eq!(budget.window_tokens, 0);
         assert_eq!(budget.compact_at_tokens, 0);
         assert_eq!(budget.image_tokens, 2048);
+        assert_eq!(budget.max_images, 20);
+        assert_eq!(budget.max_image_bytes, 20 * 1024 * 1024);
     }
 
     #[test]

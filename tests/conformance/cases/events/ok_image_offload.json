@@ -1,0 +1,95 @@
+{
+  "name": "ok_image_offload",
+  "description": "image/offload is additive and names the source record rather than erasing it: a request that dropped one image appends one row with `seq`, `part`, `mediaType`, `bytes` and `reason`, and the original user/message keeps its bytes. A reader that does not know the type must still accept the log (law 2).",
+  "lines": [
+    {
+      "v": 1,
+      "seq": 1,
+      "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "ts": 1794787200000,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
+      "type": "session/start",
+      "payload": {
+        "workspace": "D:/agent-evolution",
+        "cwd": "D:/agent-evolution",
+        "model": "demo-model",
+        "profile": "default",
+        "startedBy": "api"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "id": "b2c3d4e5f60718293a4b5c6d7e8f9012",
+      "ts": 1794787201000,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
+      "turn": 1,
+      "type": "user/message",
+      "payload": {
+        "text": "what is in this screenshot?"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "id": "c3d4e5f60718293a4b5c6d7e8f901234",
+      "ts": 1794787202000,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
+      "turn": 1,
+      "type": "image/offload",
+      "payload": {
+        "seq": 2,
+        "part": 0,
+        "mediaType": "image/png",
+        "bytes": 4096,
+        "reason": "image_budget"
+      }
+    }
+  ],
+  "expect": "ok",
+  "canonical": [
+    {
+      "v": 1,
+      "seq": 1,
+      "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "ts": 1794787200000,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
+      "type": "session/start",
+      "payload": {
+        "workspace": "D:/agent-evolution",
+        "cwd": "D:/agent-evolution",
+        "model": "demo-model",
+        "profile": "default",
+        "startedBy": "api"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "id": "b2c3d4e5f60718293a4b5c6d7e8f9012",
+      "ts": 1794787201000,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
+      "turn": 1,
+      "type": "user/message",
+      "payload": {
+        "text": "what is in this screenshot?"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "id": "c3d4e5f60718293a4b5c6d7e8f901234",
+      "ts": 1794787202000,
+      "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
+      "turn": 1,
+      "type": "image/offload",
+      "payload": {
+        "seq": 2,
+        "part": 0,
+        "mediaType": "image/png",
+        "bytes": 4096,
+        "reason": "image_budget"
+      }
+    }
+  ]
+}

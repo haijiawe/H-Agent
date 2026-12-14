@@ -256,6 +256,11 @@ impl Compiler {
             "approval/asked" => self.map_approval_asked(idx, record, obj),
             "approval/decided" => self.map_approval_decided(idx, record, obj),
             "compaction/summary" => self.map_compaction_summary(idx, record, obj),
+            "compaction/start" => self.map_compaction_start(idx, record, obj),
+            "compaction/end" => self.map_compaction_end(idx, record, obj),
+            "sandbox/mode" => self.map_sandbox_mode(idx, record, obj),
+            "subagent/catalog" => self.map_subagent_catalog(idx, record, obj),
+            "subagent/descriptor" => self.map_subagent_descriptor(idx, record, obj),
             "request/header" => self.map_request_header(idx, record, obj),
             _ => {
                 self.drop(record, unmapped_reason(&record.typ));
@@ -647,6 +652,155 @@ impl Compiler {
         )
     }
 
+    fn map_compaction_start(
+        &mut self,
+        idx: usize,
+        record: &OldRecord,
+        obj: &Payload,
+    ) -> Result<()> {
+        // The old bracket either carried no fold range or carried seq numbers
+        // from the source log. Neither addresses the imported log, so the
+        // bracket is anchored as an empty range at its new position; the
+        // summary it produced is imported separately.
+        let position = self.evs.len() as u64 + 1;
+        self.note(
+            record,
+            "old fold range does not address the imported log; imported as an empty range at the current position",
+        );
+        let mut payload = Payload::new();
+        payload.insert("from".into(), json!(position));
+        payload.insert("to".into(), json!(position));
+        let (turn, step) = self.scope(obj);
+        self.emit(
+            idx,
+            record,
+            EventType::COMPACTION_START,
+            turn,
+            step,
+            payload,
+        )
+    }
+
+    fn map_compaction_end(&mut self, idx: usize, record: &OldRecord, obj: &Payload) -> Result<()> {
+        let ok = raw_bool(obj, "ok").unwrap_or(true);
+        let mut payload = Payload::new();
+        payload.insert("ok".into(), json!(ok));
+        if let Some(reason) = first_string(obj, &["reason", "error"]) {
+            let reason = if matches!(reason.as_str(), "empty" | "already compacted") {
+                reason
+            } else if ok {
+                String::new()
+            } else {
+                "error".to_owned()
+            };
+            if !reason.is_empty() {
+                payload.insert("reason".into(), json!(reason));
+            }
+        }
+        let (turn, step) = self.scope(obj);
+        self.emit(idx, record, EventType::COMPACTION_END, turn, step, payload)
+    }
+
+    fn map_sandbox_mode(&mut self, idx: usize, record: &OldRecord, obj: &Payload) -> Result<()> {
+        let Some(sandbox) = first_string(obj, &["sandbox", "mode"]) else {
+            self.drop(record, "no sandbox mode");
+            return Ok(());
+        };
+        let mut payload = Payload::new();
+        payload.insert("sandbox".into(), json!(sandbox));
+        if let Some(from) = first_string(obj, &["from", "previous"]) {
+            payload.insert("from".into(), json!(from));
+        }
+        if let Some(preset) = first_string(obj, &["preset"]) {
+            payload.insert("preset".into(), json!(preset));
+        }
+        if let Some(confirm) = obj.get("confirm") {
+            if confirm.is_boolean() || confirm.is_string() {
+                payload.insert("confirm".into(), confirm.clone());
+            }
+        }
+        let (turn, step) = self.scope(obj);
+        self.emit(idx, record, EventType::SANDBOX_MODE, turn, step, payload)
+    }
+
+    fn map_subagent_catalog(
+        &mut self,
+        idx: usize,
+        record: &OldRecord,
+        obj: &Payload,
+    ) -> Result<()> {
+        let Some(child_id) = first_string(obj, &["childId", "child_id", "id"]) else {
+            self.drop(record, "no child id on subagent/catalog");
+            return Ok(());
+        };
+        let mut payload = Payload::new();
+        payload.insert(
+            "version".into(),
+            json!(raw_i64(obj, "version").unwrap_or(3)),
+        );
+        payload.insert("childId".into(), json!(child_id));
+        payload.insert("mode".into(), json!(subagent_mode(obj)));
+        if let Some(label) = first_string(obj, &["label"]) {
+            payload.insert("label".into(), json!(label));
+        }
+        if let Some(name) = first_string(obj, &["name"]) {
+            payload.insert("name".into(), json!(name));
+        }
+        let (turn, step) = self.scope(obj);
+        self.emit(
+            idx,
+            record,
+            EventType::SUBAGENT_CATALOG,
+            turn,
+            step,
+            payload,
+        )
+    }
+
+    fn map_subagent_descriptor(
+        &mut self,
+        idx: usize,
+        record: &OldRecord,
+        obj: &Payload,
+    ) -> Result<()> {
+        let Some(provider) = first_string(obj, &["provider"]) else {
+            self.drop(record, "no provider on subagent/descriptor");
+            return Ok(());
+        };
+        let mut payload = Payload::new();
+        payload.insert(
+            "version".into(),
+            json!(raw_i64(obj, "version").unwrap_or(3)),
+        );
+        payload.insert("mode".into(), json!(subagent_mode(obj)));
+        payload.insert("provider".into(), json!(provider));
+        for key in [
+            "label",
+            "agentProvider",
+            "agentModel",
+            "agentReasoningEffort",
+            "persona",
+        ] {
+            if let Some(value) = first_string(obj, &[key]) {
+                payload.insert(key.to_owned(), json!(value));
+            }
+        }
+        if let Some(filter) = obj.get("toolFilter") {
+            if !filter.is_null() {
+                payload.insert("toolFilter".into(), filter.clone());
+            }
+        }
+        let (turn, step) = self.scope(obj);
+        self.emit(
+            idx,
+            record,
+            EventType::SUBAGENT_DESCRIPTOR,
+            turn,
+            step,
+            payload,
+        )
+    }
+
     fn map_request_header(&mut self, idx: usize, record: &OldRecord, obj: &Payload) -> Result<()> {
         let Some(header) = nested(obj, "header") else {
             self.drop(record, "no header object");
@@ -810,6 +964,13 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+fn subagent_mode(obj: &Payload) -> &'static str {
+    match first_string(obj, &["mode", "kind"]).as_deref() {
+        Some(value) if value.contains("continu") => "continuable",
+        _ => "one shot",
+    }
+}
+
 fn call_id_of(obj: &Payload) -> Option<String> {
     first_string(obj, &["callId", "call_id", "id"])
 }
@@ -880,10 +1041,6 @@ fn unmapped_reason(typ: &str) -> &'static str {
             "session policy state; v1 records policy on the tool call",
         ),
         (
-            "sandbox/mode",
-            "session policy state; v1 records policy on the tool call",
-        ),
-        (
             "approval/policy",
             "session policy state; v1 records policy on the tool call",
         ),
@@ -913,16 +1070,8 @@ fn unmapped_reason(typ: &str) -> &'static str {
         ("plan/mode", "planning mode; v1 has no plan events"),
         ("goal/change", "session goal; v1 has no goal events"),
         (
-            "compaction/start",
-            "compaction bracket; only compaction/summary is a v1 event",
-        ),
-        (
-            "compaction/end",
-            "compaction bracket; only compaction/summary is a v1 event",
-        ),
-        (
             "compaction/prune",
-            "compaction bookkeeping; only compaction/summary is a v1 event",
+            "old item seq numbers do not address the imported log; v1 prune needs seq-addressed items",
         ),
         (
             "deliverables/presented",
@@ -964,16 +1113,8 @@ fn unmapped_reason(typ: &str) -> &'static str {
         ("team/mode", "team bookkeeping; v1 has no team events"),
         ("team/task", "team bookkeeping; v1 has no team events"),
         (
-            "subagent/catalog",
-            "subagent bookkeeping; v1 has no subagent events",
-        ),
-        (
-            "subagent/descriptor",
-            "subagent bookkeeping; v1 has no subagent events",
-        ),
-        (
             "subagent/model-selection-policy",
-            "subagent bookkeeping; v1 has no subagent events",
+            "v1 has no subagent model-selection-policy event",
         ),
         ("tool/ptc-dispatch", "PTC bookkeeping; v1 has no PTC events"),
         (
@@ -998,19 +1139,19 @@ fn unmapped_reason(typ: &str) -> &'static str {
         ),
         (
             "image/offload",
-            "image offload bookkeeping; v1 has no image events",
+            "old seq addresses do not address the imported log; replaying the row would hide the wrong image",
         ),
         (
             "feedback/record",
-            "human feedback; v1 has no feedback events",
+            "targetSeq addresses an old seq that does not address the imported log",
         ),
         (
             "feedback/message-put",
-            "human feedback; v1 has no feedback events",
+            "v1 records ratings, not feedback message edits",
         ),
         (
             "feedback/message-delete",
-            "human feedback; v1 has no feedback events",
+            "v1 records ratings, not feedback message edits",
         ),
         (
             "schedule/change",

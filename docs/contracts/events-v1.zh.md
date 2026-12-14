@@ -149,7 +149,7 @@ Go 的消息是信息性的，不是规范性的：实现 MUST 把这个条件�
 
 ## 4. 事件类型
 
-v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十四种类型各有生产者：
+v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十五种类型各有生产者：
 
 | `type` | 发出时机 | 当前生产者里的载荷成员 |
 |     |     |     |
@@ -197,6 +197,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十四种
 | `command/run` | 界面接受并记录了一条斜杠命令（§4.0.16） | `command`（规范文本）、`name`（不带斜杠的命令名）、`outcome`（`handled`） |
 | `feedback/record` | 操作者给一条 assistant 消息点了赞或踩（§4.0.24） | `targetSeq`（assistant 行的 seq）、`rating`（`like`/`dislike`）、可选 `note`、`idempotencyKey` |
 | `progress/update` | 模型报告了一件长任务干到哪了（§4.0.19） | `text`（一行，至多 512 字节）、可选 `percent`（0–100） |
+| `image/offload` | 循环因为图片预算用尽，从一次请求里扣下了一张图（§4.0.26） | `seq`（来源记录）、`part`（其 parts 列表内的下标）、`mediaType`、`bytes`、`reason`（`image_budget`） |
 
 ### 4.0 事件类别
 
@@ -240,6 +241,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十四种
 | `sandbox/mode` | durable |
 | `command/run` | durable |
 | `feedback/record` | durable |
+| `image/offload` | durable |
 | `step/start` | live |
 | `step/end` | live |
 | `llm/call` | live |
@@ -319,16 +321,16 @@ agent 循环写，API 轮次由 HTTP 层写（它必须在请 runner 运行之�
 
 在轮次**内部**死掉的进程会留下一个有 `turn/start` 而没有 `turn/end` 的轮次。那不是
 损坏：那是一个从未结束的轮次的诚实记录，读者自己的投影看到的是一个 `running` 轮次。
-下一个恢复这条日志的进程通过**追加**一条 `reason="interrupted"` 的 `turn/end` 来关闭它
-（§5 禁止那种本来很诱人的重写），然后以接下来的轮次号继续。`interrupted` 说的是宿主
-消失了，没有谁取消这次工作。`POST /api/sessions/{id}/retry` 对一个 runner 已经不在的
-轮次做同样的事；runner 还活着时它用 `409` 拒绝，而不是关闭一个活轮次。旧日志可能把
-同一种情况记成 `reason="cancelled"` 加 `cancelledBy="cli:recovery"`；两种写法都表示
-「进程死时这个轮次还开着」，读者 MUST 接受任一种。缺口里不发明任何东西：一个没人答复
-的 `step/start` 保持没人答复，因为「这一步被放弃了」本来就是「一个开着的步」的含义。
-没有 `tool/result` 的 `tool/call` 也一样。之后的一次**模型请求**可以为它带一条只存在于
-请求里的工具消息，说明副作用未知，因为提供方拒绝没有答复的调用；那条消息不是事件，
-永远不改日志。
+下一个恢复这条日志的进程通过**追加**修复记录来关闭它（§5 禁止那种本来很诱人的重写）：
+为每个没有结果的调用写 `tool/result`（`ok=false`、`code="abandoned"`），为每个没有结束的
+步写 `step/end`，最后写 `reason="interrupted"` 的 `turn/end`。每一条修复记录都带
+`"synthetic": true`，读者因此能把它和模型或工具真正产生的东西分开。`interrupted` 说的是
+宿主消失了，没有谁取消这次工作。fork 在轮次中途切开的尾部也用同样方式闭合，其中的记录
+同样带 `synthetic: true`，父日志一个字节都不变。`POST /api/sessions/{id}/retry` 对一个
+runner 已经不在的轮次做同样的事；runner 还活着时它用 `409` 拒绝，而不是关闭一个活轮次。
+旧日志可能把同一种情况记成 `reason="cancelled"` 加 `cancelledBy="cli:recovery"`；两种写法
+都表示「进程死时这个轮次还开着」，读者 MUST 接受任一种。这里不发明模型输出：从未写下的
+助手消息保持缺席，而合成的 `tool/result` 明确说明真实结果未知，不声称调用成功。
 
 唯一的生产者是**由 `subagent` 工具创建的子会话**：没有人能恢复它（它的 id 在工具结果里
 返回，而不是由用户选择），所以它按构造就是终结性的，它写一次 `session/end`，`reason`
@@ -369,12 +371,12 @@ agent 循环写，API 轮次由 HTTP 层写（它必须在请 runner 运行之�
   **`turn/end.reason`——整个轮次怎么样了：** `completed` |
   `cancelled` | `error` | `interrupted`。一个用光了 token（`max_tokens`）或因为
   模型索要工具（`tool_use`）而结束的步，属于一个**完成了**的轮次：模型做了它能做的，
-  这个轮次不算失败。`interrupted` 只由后来的写者关闭一个死宿主留下的开放轮次时写下；
-  循环从不写它。写者 MUST NOT 把步级别的 reason 抄进 `turn/end`。
+  这个轮次不算失败。`interrupted` 只由恢复或 fork 关闭一个死宿主（或被中途切开的轮次）
+  留下的开放轮次时写下；循环从不写它。写者 MUST NOT 把步级别的 reason 抄进 `turn/end`。
   **`step/end.reason`——一次模型调用为什么停下：** `end_turn` | `tool_use` |
-  `cancelled` | `max_tokens` | `error`。`assistant/message.stopReason` 使用
-  同一套步级别的列表外加 `error`，因为一个在吐出文本之后失败的流确实会
-  合法地留下部分输出（见 `partial`）。
+  `cancelled` | `max_tokens` | `error` | `interrupted`。最后一个值只由合成修复写入，
+  用于关闭一个宿主已经消失的步；`assistant/message.stopReason` 使用同一份列表去掉
+  `interrupted`，因为一个在吐出文本之后失败的流确实会合法地留下部分输出（见 `partial`）。
 
 因此，按 `turn/end.reason == "completed"` 分支的读者，会把最后一步以 `end_turn`、
 `tool_use` 或 `max_tokens` 结束的轮次算作成功；它不得在 `turn/end` 里寻找 `end_turn`。
@@ -685,8 +687,8 @@ id，都会在写出第一个事件之前失败。这就是让子会话挺过重
 前缀里折叠出来的 `workspace`、`model` 与 `profile`，这样子会话就不会声称自己是在一个
 未知目录里被创建的。它绝不发明父会话没有的事实：折叠不出来的成员就留空。
 
-**切点**默认是父会话里最后一个 `turn/end`，所以分叉永不从轮次中途开始，也永不继承一个
-没人会关闭的轮次。显式的切点必须指名一条存在的父记录，并且不得落在一个开着的轮次内部。
+**切点**默认是父会话里最后一个 `turn/end`；调用方若在轮次中途切开，子会话在运行这一轮
+之前用上面同样的合成修复记录闭合继承来的尾部。显式的切点必须指名一条存在的父记录。
 整个操作期间父日志以只读方式打开：它的字节不变，父日志里的撕裂尾既不被读作事件，也不
 被截断。
 
@@ -1116,6 +1118,29 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 4. **时刻是写者的时钟，不是墙钟。** `time0` 与 `dt` 是同一个产生 `durationMs` 和
    `firstTokenMs` 的时钟上的毫秒。它们给同一次尝试内的片段排序；它们不给跨尝试或
    跨会话的事件排序。
+
+### 4.0.26 `image/offload`
+
+循环因为一次请求的图片预算用尽，从这次请求里扣下的一张图。来源记录保留自己的
+字节：这一行是“模型没有看到那个部分”的事实，不是删除。
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `seq` | number | 拥有这张图的 `user/message` 或 `tool/result` 行的 seq |
+| `part` | number | 图片在该记录 parts 列表内的零基下标 |
+| `mediaType` | string | 图片的媒体类型，从该部分复制 |
+| `bytes` | number | 图片部分解码后的字节数 |
+| `reason` | string | `image_budget`；目前不写其他词 |
+
+1. **新图优先。** 超出预算的请求先丢最旧的图，再丢次旧的，直到图片数量和字节上限
+   都满足。单张图本身就超过字节上限时也会被丢；provider 已经说过收不下的字节不会
+   再发给它。
+2. **告诉模型，而不是骗它。** 每个被扣下的部分都替换为一段文本标记，写明它的
+   `seq`、`part`、媒体类型和字节数。模型可以要求重读来源，而不是以为图是空的。
+3. **每个部分只写一行。** 重放读取已有的行并渲染同样的标记；它永不为同一个
+   `(seq, part)` 追加第二行，也永不把图再发一次。
+4. **来源仍然可寻址。** 因为原记录没被动过，读者仍能找到那张图，工具也仍能从它的
+   blob 或路径读回。卸载改变的是一次请求，不是日志。
 
 ## 5. 只追加，永不重写
 

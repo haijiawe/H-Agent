@@ -2997,7 +2997,12 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
-        if text.contains("\"reason\":\"interrupted\"") {
+        let closed = text.lines().any(|line| {
+            line.contains("\"type\":\"turn/end\"")
+                && line.contains("\"turn\":1")
+                && line.contains("\"reason\":\"interrupted\"")
+        });
+        if closed {
             break;
         }
         assert!(
@@ -3048,6 +3053,39 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
         .collect();
     assert_eq!(ends.len(), 1, "one interrupted turn/end: {text}");
     assert_eq!(ends[0]["payload"]["reason"], "interrupted", "{text}");
+    assert_eq!(
+        ends[0]["payload"]["synthetic"],
+        serde_json::json!(true),
+        "a crash repair must be marked synthetic: {text}"
+    );
+    let repairs: Vec<String> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| {
+            event["turn"] == 1 && event["payload"]["synthetic"] == serde_json::json!(true)
+        })
+        .filter_map(|event| event["type"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(
+        repairs.first().map(String::as_str),
+        Some("tool/result"),
+        "the abandoned call is answered first: {text}"
+    );
+    assert_eq!(
+        repairs.last().map(String::as_str),
+        Some("turn/end"),
+        "the turn is ended last: {text}"
+    );
+    let abandoned = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| {
+            event["type"] == "tool/result"
+                && event["payload"]["code"] == "abandoned"
+                && event["turn"] == 1
+        })
+        .expect("an abandoned result");
+    assert_eq!(abandoned["payload"]["ok"], serde_json::json!(false));
     assert!(
         fake.last_request().contains("interrupted"),
         "the next model request must carry the synthetic interrupted result: {}",

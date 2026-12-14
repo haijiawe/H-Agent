@@ -112,11 +112,13 @@ fn every_case_file_is_present() {
     // `session/approve` records the change as its own row with the mode before it.
     // `compaction/prune` is the forty-second: a durable surface replacement for
     // one tool result, while the original `tool/result` keeps its bytes.
+    // `image/offload` is the forty-third: a durable statement that one image was
+    // withheld from a request, naming its source row instead of deleting it.
     let found = cases();
     assert_eq!(
         found.len(),
-        42,
-        "expected 42 conformance cases, found {}: {:?}",
+        43,
+        "expected 43 conformance cases, found {}: {:?}",
         found.len(),
         found.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()
     );
