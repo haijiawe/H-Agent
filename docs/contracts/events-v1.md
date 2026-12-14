@@ -184,7 +184,7 @@ The v1 type catalogue is **open**. These forty-five types have producers in `age
 | `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2), optional `parent` (§4.0.27) |
 | `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs`, optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`) |
 | `approval/decision` | the user answered | `approvalId`, `callId`, `decision` (`allow` \| `deny`), `decidedBy`, optional `note` |
-| `compaction/summary` | history is compacted | `summary`, `replaces` (`{from,to}` seq range), optional `meta` (`{model?, usage?}`) |
+| `compaction/summary` | history is compacted | `summary`, `replaces` (`{from,to}` seq range), optional `regions` (bounded map of the folded range — §5.1), optional `meta` (`{model?, usage?}`) |
 | `error` | the harness failed a step | `message`, optional `code`, `retryable`, `category` (`retryable` \| `configuration` \| `terminal`), `nextAction` |
 | `goal/created` | a goal begins: keep working until it is done or blocked | `goalId`, `text`, `maxRounds`, optional `revision` (u64) |
 | `goal/continued` | a continuation round is opened by the harness, not by a person | `goalId`, `round`, optional `revision` (u64) |
@@ -1373,7 +1373,7 @@ Compaction shortens what a reader renders without touching what the log holds. I
 appends **one** event and nothing else:
 
 ```json
-{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13},"meta":{"model":"m","usage":{"inputTokens":120,"outputTokens":18}}}
+{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13},"regions":[{"from":2,"to":7,"turns":[1,1],"events":6,"tools":2,"failed":false,"open":false}],"meta":{"model":"m","usage":{"inputTokens":120,"outputTokens":18}}}
 ```
 
   `summary` is non-empty text. The old range now reads as what it was said to be.
@@ -1386,6 +1386,16 @@ appends **one** event and nothing else:
   already defined in §3. An absent `usage` means the provider did not report it,
   never zero. `meta` is an object when present and is never mixed into `summary`;
   readers that do not know it keep the row as an opaque, still-readable summary.
+
+  `regions` is optional and is a bounded map of what the range held: `from`/`to`
+  are inclusive `seq` values inside `replaces`, `turns` is the `[first, last]` turn
+  the band covers (`0` for events recorded before any turn opened), `events` and
+  `tools` count the events and `tool/call` events in the band, `failed` is true
+  when the band holds an `error` event or a `turn/end` whose `reason` is `error`,
+  `cancelled` or `interrupted`, and `open` is true when the band has no `turn/end`
+  at all. Consecutive turns are merged into at most twelve bands, so the member's
+  size is a constant, not a function of the session's length. It is descriptive
+  only: a reader that ignores it loses the map, never the summary.
 
 **What may be replaced.** A writer choosing a range must satisfy all of the following:
 

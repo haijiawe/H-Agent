@@ -169,7 +169,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十五种
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2），可选的 `parent`（§4.0.27） |
 | `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`，可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
 | `approval/decision` | 用户答复了 | `approvalId`、`callId`、`decision`（`allow` \| `deny`）、`decidedBy`，可选的 `note` |
-| `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围），可选的 `meta`（`{model?, usage?}`） |
+| `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围），可选的 `regions`（被折叠范围的有限地图 — §5.1），可选的 `meta`（`{model?, usage?}`） |
 | `error` | 框架让某一步失败了 | `message`，可选的 `code`、`retryable`、`category`（`retryable` \| `configuration` \| `terminal`）、`nextAction` |
 | `goal/created` | 目标开始：一直干到完成或被阻塞 | `goalId`、`text`、`maxRounds`，可选的 `revision`（u64） |
 | `goal/continued` | 一个续作轮由框架开启，而不是由人开启 | `goalId`、`round`，可选的 `revision`（u64） |
@@ -1189,7 +1189,7 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 压缩缩短读者渲染的内容，而不触碰日志所持有的东西。它追加**一个**事件，别的不追加：
 
 ```json
-{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13},"meta":{"model":"m","usage":{"inputTokens":120,"outputTokens":18}}}
+{"summary":"turns 1 2: the agent read a.txt and answered.","replaces":{"from":2,"to":13},"regions":[{"from":2,"to":7,"turns":[1,1],"events":6,"tools":2,"failed":false,"open":false}],"meta":{"model":"m","usage":{"inputTokens":120,"outputTokens":18}}}
 ```
 
   `summary` 是非空文本。老范围现在被说成曾经是什么，就是它。
@@ -1200,6 +1200,14 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
   是 §3 已定义的、provider 报告的用量对象。`usage` 缺席表示 provider 没有报告它，
   永远不是零。`meta` 存在时必须是对象，且永不混进 `summary`；不认识它的读者仍然把
   这一行当作可读的摘要保留下来。
+
+  `regions` 是可选的、对被折叠范围的一张有限地图：`from`/`to` 是落在 `replaces`
+  内的含端点 `seq` 值，`turns` 是该带覆盖的 `[首, 末]` 轮次（在任何轮次开启之前
+  记录的 `session/start` 等事件记作 `0`），`events` 与 `tools` 数该带的事件数与
+  `tool/call` 事件数，`failed` 在该带含 `error` 事件、或含 `reason` 为 `error`、
+  `cancelled`、`interrupted` 的 `turn/end` 时为真，`open` 在该带完全没有
+  `turn/end` 时为真。相邻轮次会被合并到最多十二个带，所以这个成员的体积是一个
+  常数，不随会话变长。它只是描述：忽略它的读者失去的是地图，绝不是摘要。
 
 **什么可以被替换。** 选择范围的写者必须满足以下全部条件：
 

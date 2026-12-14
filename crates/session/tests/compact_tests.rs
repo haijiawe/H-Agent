@@ -329,6 +329,47 @@ fn plan_rejects_a_log_whose_seqs_do_not_ascend() {
 }
 
 #[test]
+fn the_summary_names_the_regions_it_replaced() {
+    let dir = TempDir::new("compact-regions");
+    let store = seeded(&dir, 5);
+    let plan = plan_compaction(&read_all(&store), 0).expect("plan");
+
+    compact(&store, &plan, "the story so far", None).expect("compact");
+
+    let after = read_all(&store);
+    let last = after.last().expect("appended record");
+    let payload = last.payload.as_ref().expect("payload");
+    let regions = payload["regions"].as_array().expect("a region map");
+    assert!(!regions.is_empty(), "the folded range has regions");
+    // Every band sits inside the range the summary stands in for, and together
+    // they cover the range's ends: a map that named a seq outside `replaces`
+    // would describe something this row did not replace.
+    for region in regions {
+        let from = region["from"].as_u64().expect("from");
+        let to = region["to"].as_u64().expect("to");
+        assert!(from >= plan.from && to <= plan.to, "{region}");
+        assert!(from <= to, "{region}");
+        assert!(region["turns"].as_array().expect("turns").len() == 2);
+        assert!(region["events"].as_u64().unwrap_or(0) > 0, "{region}");
+    }
+    assert_eq!(
+        regions.first().expect("first")["from"],
+        json!(plan.from),
+        "the map starts where the summary starts"
+    );
+    assert_eq!(
+        regions.last().expect("last")["to"],
+        json!(plan.to),
+        "and ends where it ends"
+    );
+    // The seeded log is five closed turns, so no band is left open.
+    assert!(
+        regions.iter().all(|region| region["open"] == json!(false)),
+        "{regions:?}"
+    );
+}
+
+#[test]
 fn compact_appends_exactly_one_event_naming_the_range() {
     let dir = TempDir::new("compact-append");
     let store = seeded(&dir, 5);

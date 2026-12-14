@@ -16,13 +16,14 @@ pub mod log;
 
 // Flat aliases keep the old `agent_evolution_session::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
-pub use history::{decision, projection, view};
+pub use history::{decision, projection, regions, view};
 pub use log::{blobs, compact, fork, store};
 
 pub use history::decision::{Decision, DecisionWatcher};
 pub use history::projection::{
     Approval, AssistantCall, Counters, Message, Projection, Snapshot, ToolCall, Turn,
 };
+pub use history::regions::{partition as partition_regions, Region, MAX_BANDS};
 pub use history::view::{status, title_from_text, SessionView, TITLE_CHARS};
 pub use log::blobs::{is_valid_name, Blobs};
 pub use log::compact::{

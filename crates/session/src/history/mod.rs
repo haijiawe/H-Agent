@@ -2,4 +2,5 @@
 
 pub mod decision;
 pub mod projection;
+pub mod regions;
 pub mod view;

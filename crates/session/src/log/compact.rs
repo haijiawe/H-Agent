@@ -554,12 +554,14 @@ pub fn compact_with_meta(
         ));
     }
 
-    // One pass over the log yields the three facts the write depends on: the
-    // session id the event must carry, the last seq the plan may name, and the
-    // ranges already replaced.
+    // One pass over the log yields the facts the write depends on: the session
+    // id the event must carry, the last seq the plan may name, the ranges
+    // already replaced, and the events inside the plan — the last of which is
+    // what the region map is made of.
     let mut replaced: Vec<SeqSpan> = Vec::new();
     let mut last_seq = 0u64;
     let mut session_id = String::new();
+    let mut folded: Vec<Event> = Vec::new();
     store.read_from(1, |event| {
         if session_id.is_empty() {
             session_id = event.session.clone();
@@ -569,6 +571,9 @@ pub fn compact_with_meta(
         }
         if event.typ == EventType::COMPACTION_SUMMARY.as_str() {
             replaced.push(replaced_span(event).0);
+        }
+        if event.seq >= plan.from && event.seq <= plan.to {
+            folded.push(event.clone());
         }
         Ok(())
     })?;
@@ -607,6 +612,14 @@ pub fn compact_with_meta(
     let mut payload = serde_json::Map::new();
     payload.insert("summary".into(), json!(summary));
     payload.insert("replaces".into(), json!({"from": plan.from, "to": plan.to}));
+    // A map of what the range held, so a reader a day later knows turn 3 was the
+    // failed build and turn 4 the fix instead of only "seq 12..40 is gone". The
+    // bands are bounded by `MAX_BANDS`, so this row cannot grow with the session.
+    if let Some(regions) =
+        crate::history::regions::to_payload(&folded, crate::history::regions::MAX_BANDS)
+    {
+        payload.insert("regions".into(), regions);
+    }
     if let Some(meta) = meta {
         payload.insert("meta".into(), meta.clone());
     }
