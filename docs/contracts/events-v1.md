@@ -198,7 +198,7 @@ The v1 type catalogue is **open**. These forty-five types have producers in `age
 | `compaction/summary-error` | a summary could not be produced, so the history stays visible (§4.0.6) | `reason` (`empty` \| `error`), `message`, optional `meta` (`{model?, usage?}`) |
 | `compaction/prune` | the loop shortened old tool results for a request, after preparing it and before the model sees it (§4.0.6) | `items` (`[{seq,callId,output,bytesBefore,bytesAfter}]`), `bytesSaved` |
 | `request/header` | the loop names a request it is about to send (§4.0.7) | `reason` (`initial` \| `series` \| `change` \| `resume`), `model`, `messages` (count), `tools` (names) |
-| `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `estimatedTokens`, optional `compactAtTokens`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
+| `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `estimatedTokens`, optional `compactAtTokens`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `contextParts`, optional `contextRefused`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
 | `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage`, optional `stream` (§4.0.25) |
 | `agent/inbox` | one change to the durable input queues (§4.0.8) | `target` (`next turn` \| `next step`), `start`, `removed`, `inserted` (`[{id,text}]`) |
 | `agent/status` | a resident loop entered or left a phase (§4.0.8) | `phase` (`running` \| `maintenance` \| `idle`) |
@@ -673,7 +673,7 @@ recoverable from the log.
 it carried*, which is the question you ask when two runs over the same log
 disagree about an answer.
 
-  `request/context{provider?,model,messages,tools,temperature?,maxTokens?,contextWindow?,estimatedTokens?,compactAtTokens?,stop?,systemBytes,systemFingerprint,toolsFingerprint?,pruned?,prunedBytes?,pruneBlocked?,cacheMode?,cacheScope?,cacheRewrite?}`
+  `request/context{provider?,model,messages,tools,temperature?,maxTokens?,contextWindow?,estimatedTokens?,compactAtTokens?,stop?,systemBytes,systemFingerprint,toolsFingerprint?,pruned?,prunedBytes?,pruneBlocked?,contextParts?,contextRefused?,cacheMode?,cacheScope?,cacheRewrite?}`
   is written once per request, immediately after `request/header` and again
   before `llm/call`.
 
@@ -695,6 +695,8 @@ Every member is a scalar or a digest:
 | `pruned` | How many tool results this request shortened. Absent means none were: the history went out as the log folded it. The number describes the wire — no `tool/result` record changes, and the log keeps every byte. |
 | `prunedBytes` | Bytes those results would have carried untrimmed, minus what they did carry. At least 1 whenever `pruned` is present, because a trim that would not save bytes is not applied. |
 | `pruneBlocked` | `true` when a trim was configured but the line's cache policy forbids rewriting history, so the history went out whole. A refusal is reported here rather than looking like a trim that found nothing. |
+| `contextParts` | The prompt-side context block this request carried, one object per segment: `id` (`time`, or `file:<path as written>`), `bytes`, and `digest` (12 lowercase hex characters of the segment's SHA-256). Absent when the turn contributed none. The bodies stay out of the log: a copied file body would be a second truth, and the digest is what tells "the same block" from "a block with the same shape". |
+| `contextRefused` | How many references the block refused (missing, outside the workspace, a symlink, a directory, over a cap). Absent when none were refused. The block itself names each one with its reason and size; this member is the count a reader can sort by without parsing prose. |
 | `cacheMode`, `cacheScope`, `cacheRewrite` | The policy this request was actually built under: `automatic`/`explicit`/`unknown`, `shared`/`account`/`unknown`, and whether a history rewrite was allowed. Absent from rows written before these members existed, where a reader falls back to its own table for `provider`. They exist because an operator's declaration lives in `config.json`, and a log must keep its meaning on a machine that never saw that file. |
 
 **The system prompt itself is never repeated here.** It is already on

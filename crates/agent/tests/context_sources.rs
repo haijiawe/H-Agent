@@ -16,7 +16,7 @@ use agent_evolution_agent::{Agent, Options};
 use agent_evolution_context::sources::Limits;
 use agent_evolution_llm::{Delta, Request};
 
-use common::{open_store, temp_log, Response, ScriptedProvider};
+use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
 const MODEL: &str = "fake-model";
 const SESSION: &str = "s_sources";
@@ -45,8 +45,12 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Runs one turn and returns the request the model received.
-fn run(context: Option<Limits>, workspace: &str, prompt: &str) -> Request {
+/// Runs one turn and returns the request the model received, plus the log.
+fn run_with_log(
+    context: Option<Limits>,
+    workspace: &str,
+    prompt: &str,
+) -> (Request, Vec<agent_evolution_core::Event>) {
     let path = temp_log("sources-turn");
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
@@ -61,7 +65,21 @@ fn run(context: Option<Limits>, workspace: &str, prompt: &str) -> Request {
     assert!(error.is_none(), "turn failed: {error:?}");
     let requests = provider.requests();
     assert_eq!(requests.len(), 1, "one step was expected: {requests:?}");
-    requests[0].clone()
+    (requests[0].clone(), read_all(&open_store(&path)))
+}
+
+/// Runs one turn and returns the request the model received.
+fn run(context: Option<Limits>, workspace: &str, prompt: &str) -> Request {
+    run_with_log(context, workspace, prompt).0
+}
+
+/// The `request/context` rows of a log, oldest first.
+fn context_rows(events: &[agent_evolution_core::Event]) -> Vec<serde_json::Value> {
+    events
+        .iter()
+        .filter(|event| event.typ == "request/context")
+        .filter_map(|event| event.payload.clone())
+        .collect()
 }
 
 fn carried(request: &Request, needle: &str) -> bool {
@@ -120,5 +138,128 @@ fn a_turn_without_the_switch_carries_nothing_extra() {
     assert!(!carried(&request, "<context-file"), "{request:?}");
     // The user's own message is still there: nothing was dropped, either.
     assert!(carried(&request, "please use @a.txt"), "{request:?}");
+    std::fs::remove_dir_all(&workspace).expect("cleanup");
+}
+
+/// The block is not only sent, it is named. Without this row a replay on a
+/// machine with a different clock cannot tell the block it would render from the
+/// block the model saw.
+#[test]
+fn the_request_context_row_names_each_segment_and_its_digest() {
+    let workspace = scratch("rows");
+    std::fs::write(workspace.join("a.txt"), "the answer is 42\n").expect("write");
+    let (_request, events) = run_with_log(
+        Some(Limits {
+            time: true,
+            utc_offset_minutes: 480,
+            references: true,
+            ..Limits::default()
+        }),
+        &workspace.to_string_lossy(),
+        "please use @a.txt",
+    );
+    let rows = context_rows(&events);
+    assert_eq!(rows.len(), 1, "one request, one row: {rows:?}");
+    let parts = rows[0]["contextParts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("contextParts must be an array: {}", rows[0]));
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    let ids: Vec<&str> = parts
+        .iter()
+        .filter_map(|part| part["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"time"), "{ids:?}");
+    assert!(ids.contains(&"file:a.txt"), "{ids:?}");
+    for part in parts {
+        let digest = part["digest"].as_str().unwrap_or_default();
+        assert_eq!(digest.len(), 12, "{part}");
+        assert!(
+            digest.chars().all(|ch| ch.is_ascii_hexdigit()),
+            "a digest is hex: {part}"
+        );
+        assert!(part["bytes"].as_u64().unwrap_or(0) > 0, "{part}");
+    }
+    // Nothing was refused, so the member stays out rather than being written 0.
+    assert!(rows[0].get("contextRefused").is_none(), "{}", rows[0]);
+    std::fs::remove_dir_all(&workspace).expect("cleanup");
+}
+
+#[test]
+fn a_refused_reference_is_counted_on_the_row() {
+    let workspace = scratch("rows-missing");
+    let (_request, events) = run_with_log(
+        Some(Limits {
+            references: true,
+            ..Limits::default()
+        }),
+        &workspace.to_string_lossy(),
+        "please use @not-here.txt",
+    );
+    let rows = context_rows(&events);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0]["contextRefused"],
+        serde_json::json!(1),
+        "{}",
+        rows[0]
+    );
+    assert!(rows[0].get("contextParts").is_none(), "{}", rows[0]);
+    std::fs::remove_dir_all(&workspace).expect("cleanup");
+}
+
+/// The digest on the row is the digest of the bytes that were sent, and it is
+/// the only thing that can tell two runs apart once the clock has moved: the
+/// file segment re-renders to the same value, the time segment does not.
+#[test]
+fn the_logged_digest_matches_a_re_render_and_the_time_segment_moves() {
+    use agent_evolution_context::sources::{render, Need};
+
+    let workspace = scratch("digest");
+    std::fs::write(workspace.join("a.txt"), "the answer is 42\n").expect("write");
+    let limits = Limits {
+        time: true,
+        utc_offset_minutes: 480,
+        references: true,
+        ..Limits::default()
+    };
+    let prompt = "please use @a.txt";
+    let (_request, events) = run_with_log(Some(limits), &workspace.to_string_lossy(), prompt);
+    let rows = context_rows(&events);
+    let parts = rows[0]["contextParts"].as_array().expect("parts");
+
+    let now = 1_797_206_400_000i64;
+    let workspace_text = workspace.to_string_lossy().to_string();
+    let need = |now_ms: i64| Need {
+        workspace: &workspace_text,
+        prompt,
+        now_ms,
+    };
+    let same = render(&need(now), &limits);
+    let later = render(&need(now + 1000), &limits);
+
+    let logged = |id: &str| {
+        parts
+            .iter()
+            .find(|part| part["id"] == serde_json::json!(id))
+            .map(|part| part["digest"].as_str().unwrap_or_default().to_string())
+            .unwrap_or_default()
+    };
+    let rendered = |rendered: &agent_evolution_context::sources::Rendered, id: &str| {
+        rendered
+            .segments
+            .iter()
+            .find(|segment| segment.id == id)
+            .map(|segment| segment.digest.clone())
+            .unwrap_or_default()
+    };
+
+    assert_eq!(logged("file:a.txt"), rendered(&same, "file:a.txt"));
+    assert!(!logged("file:a.txt").is_empty());
+    assert_eq!(logged("time"), rendered(&same, "time"));
+    assert_ne!(
+        logged("time"),
+        rendered(&later, "time"),
+        "a second later is a different block, and the digest has to say so"
+    );
     std::fs::remove_dir_all(&workspace).expect("cleanup");
 }

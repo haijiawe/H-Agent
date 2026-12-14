@@ -77,17 +77,23 @@ time formatting, inert default) and three at the loop seam
 (`crates/agent/tests/context_sources.rs`): a real file reaches the request, a
 missing one is reported, and the switch being off changes nothing.
 
-**Known boundary.** The block is not yet a log record, so a replay with a
-different clock renders a different time line. Phase 1 fixes that; until then the
-time source is a convenience, not evidence.
+**Known boundary, and where it went.** The first cut of this phase sent the
+block without recording it, so a replay on a machine with a different clock
+would render a different time line and nothing could tell the two apart.
+`request/context` now carries `contextParts` (`[{id, bytes, digest}]`) and
+`contextRefused`, so the block is named on the row that describes the request:
+the file segment re-renders to the same digest, the time segment does not, and
+that difference is the record. Bodies stay out of the log — a copied file body
+would be a second truth.
 
 ## Phase 1 — make context replayable, then finish the missing providers
 
-1. **Record the block.** One `request/context` member: `contextParts`
-   (`[{id, bytes, digest}]`), written when the block is non-empty. Payload member
-   additions are normative, so this lands with `events-v1.md` and its `.zh.md` in
-   the same commit. The bodies stay out of the log: they are derivable from the
-   digests and the files, and a copied file body is a second truth.
+1. **Record the block.** *Done.* One `request/context` member: `contextParts`
+   (`[{id, bytes, digest}]`) plus `contextRefused` (count), written when the
+   block is non-empty. The payload member addition landed with `events-v1.md`
+   and its `.zh.md` in the same commit, because those tables are the contract.
+   The bodies stay out of the log: they are derivable from the digests and the
+   files, and a copied file body would be a second truth.
 2. **`session://` reference.** A reference names a seq range in a session log;
    the reader folds it through `crates/session` and renders the messages. This is
    the one place where our architecture is strictly better than a file copy: the

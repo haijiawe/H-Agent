@@ -509,7 +509,11 @@ struct TurnFlags {
     /// Held so every later step of the same turn sends the same bytes: a block
     /// that re-rendered per step (a clock that moved, a file that changed) would
     /// rewrite the cached prefix on every request and cost more than it carries.
-    sources: Option<String>,
+    ///
+    /// The whole rendering is kept, not just the text, because `request/context`
+    /// names each segment and its digest — the row is what makes the block
+    /// checkable after the clock has moved.
+    sources: Option<agent_evolution_context::sources::Rendered>,
 }
 
 /// Phase values for [`Agent::phase`]. Kept as `u8` in an atomic because the
@@ -1949,12 +1953,11 @@ impl Agent {
                         prompt: &prompt,
                         now_ms: (self.opt.clock)(),
                     };
-                    flags.sources =
-                        Some(agent_evolution_context::sources::render(&need, limits).text);
+                    flags.sources = Some(agent_evolution_context::sources::render(&need, limits));
                 }
-                if let Some(block) = flags.sources.as_ref() {
-                    if !block.is_empty() {
-                        messages.push(Message::system(block.clone()));
+                if let Some(rendered) = flags.sources.as_ref() {
+                    if !rendered.text.is_empty() {
+                        messages.push(Message::system(rendered.text.clone()));
                     }
                 }
             }
@@ -2145,6 +2148,16 @@ impl Agent {
                     tools_fingerprint: &tools_fingerprint,
                     pruned: *pruned,
                     policy: &self.opt.cache,
+                    context_parts: flags
+                        .sources
+                        .as_ref()
+                        .map(|rendered| rendered.segments.as_slice())
+                        .unwrap_or(&[]),
+                    context_refused: flags
+                        .sources
+                        .as_ref()
+                        .map(|rendered| rendered.refusals.len())
+                        .unwrap_or(0),
                 }),
             );
             let _ = self.emit(

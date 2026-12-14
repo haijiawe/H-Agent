@@ -216,6 +216,11 @@ pub(crate) struct RequestFacts<'a> {
     pub tools_fingerprint: &'a str,
     pub pruned: crate::agent::Pruned,
     pub policy: &'a CachePolicy,
+    /// The prompt-side context block this request carried, as one row per
+    /// segment. Empty when the turn had no block.
+    pub context_parts: &'a [agent_evolution_context::sources::Segment],
+    /// How many references the block refused. Zero omits the member.
+    pub context_refused: usize,
 }
 
 /// One row per request, saying what the request actually carried.
@@ -301,6 +306,25 @@ pub(crate) fn request_context(facts: RequestFacts<'_>) -> (EventType, Value) {
     }
     if facts.pruned.blocked {
         m.insert("pruneBlocked".into(), json!(true));
+    }
+    // The prompt-side context block: one row per segment, with the digest of the
+    // bytes the model was handed. This is what makes a replay checkable — the
+    // time line is not derivable from the log (the clock moved), so without a
+    // digest a later reader cannot tell "the same block" from "a block with the
+    // same shape". Bodies stay out: a copied file body would be a second truth.
+    if !facts.context_parts.is_empty() {
+        let parts: Vec<Value> = facts
+            .context_parts
+            .iter()
+            .map(|part| json!({"id": part.id, "bytes": part.bytes, "digest": part.digest}))
+            .collect();
+        m.insert("contextParts".into(), json!(parts));
+    }
+    // A refused reference is still something the model was told. Counting them
+    // here keeps the number out of the block's own bytes, which a reader is
+    // comparing by digest.
+    if facts.context_refused > 0 {
+        m.insert("contextRefused".into(), json!(facts.context_refused));
     }
     (EventType::REQUEST_CONTEXT, Value::Object(m))
 }
