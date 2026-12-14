@@ -163,6 +163,10 @@ pub(super) fn apply_workbench(
     }
     if options.cfg.subagent.max_depth > 0 {
         available.push(agent_evolution_subagent::TOOL_NAME.to_string());
+        // Registered alongside it, from the same runner, whenever the parent is
+        // known: a pack that names `wait_agent` must not be told it is missing.
+        available.push(agent_evolution_subagent::LIST_NAME.to_string());
+        available.push(agent_evolution_subagent::WAIT_NAME.to_string());
     }
     available.sort();
     available.dedup();

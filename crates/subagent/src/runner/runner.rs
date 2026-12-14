@@ -155,6 +155,13 @@ impl Runner {
         self.max_depth
     }
 
+    /// The read-only tools over this runner's children: `list_agents` and
+    /// `wait_agent`. Empty when the parent session is unknown — a listing that
+    /// cannot say whose children it lists would be guessing.
+    pub fn control_tools(self: &Arc<Self>) -> Vec<Arc<dyn Tool>> {
+        crate::control::control_tools(self)
+    }
+
     /// The options this runner was built with.
     pub fn options(&self) -> &Options {
         &self.options

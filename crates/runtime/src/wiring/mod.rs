@@ -1447,6 +1447,15 @@ fn register_subagent(
             Ok(runner) => {
                 let runner = Arc::new(runner);
                 let tool = runner.tool();
+                // The two read-only tools over children. They fold logs, so they
+                // cost nothing to keep registered, but an operator's allow-list
+                // still decides: a name outside it must not appear.
+                for extra in runner.control_tools() {
+                    let name = extra.spec().name;
+                    if allowed.as_ref().is_none_or(|set| set.contains(&name)) {
+                        registry.register_arc(extra);
+                    }
+                }
                 match expert_set {
                     Some(set) => registry.register_arc(Arc::new(
                         bridges::ExpertAwareSubagent::new(tool, set.clone()),
@@ -1464,6 +1473,22 @@ fn register_subagent(
                         agent_evolution_tool::ACTION_ASK,
                     ),
                 );
+                // Reading the children this process already started is not a new
+                // authority: both tools only fold logs under the data directory,
+                // and a child exists because a delegation was already approved.
+                for name in [
+                    agent_evolution_subagent::LIST_NAME,
+                    agent_evolution_subagent::WAIT_NAME,
+                ] {
+                    push_bridge_rule(
+                        shared_bridge_rules,
+                        agent_evolution_tool::Rule::new(
+                            name,
+                            "",
+                            agent_evolution_tool::ACTION_ALLOW,
+                        ),
+                    );
+                }
             }
             Err(err) => notes.push(format!("subagent tool skipped: {}", err.message())),
         }

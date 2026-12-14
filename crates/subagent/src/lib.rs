@@ -47,6 +47,8 @@ pub mod timing;
 #[path = "runner/worktree.rs"]
 pub mod worktree;
 
+#[path = "tool/control.rs"]
+pub mod control;
 #[path = "tool/error_code.rs"]
 pub mod error_code;
 #[path = "tool/structured.rs"]
@@ -65,6 +67,7 @@ pub use child::{child_log_path, format_stamp, is_child_id, new_child_id, ChildRu
 pub use continuation::{
     agent_message, settlement_notice, settlement_summary, with_result_guidance, RESULT_GUIDANCE,
 };
+pub use control::{control_tools, CODE_NO_CHILD, CODE_WAIT_TIMEOUT, LIST_NAME, WAIT_NAME};
 pub use descriptor::{Descriptor, Mode, ToolFilter, SUBAGENT_DESCRIPTOR_VERSION};
 pub use error_code::{from_error, from_kind, Code, ALL as ERROR_CODES};
 pub use list::{descendants, render_tree, resolve_name, Diagnostic, Node};

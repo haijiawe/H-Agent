@@ -6,8 +6,8 @@ the reference's file names appear below only where we are deliberately going a
 different way.
 
 Measured against the reference's kernel (940 source files, 173 361 lines), this
-tree covers 60 of 103 mechanisms by symbol, 16 partially, and 27 not at all. The
-number is a starting point, not a scoreboard: several of the 27 are things we
+tree covers 62 of 103 mechanisms by symbol, 16 partially, and 25 not at all. The
+number is a starting point, not a scoreboard: several of the 25 are things we
 should never build, and a few of the 16 are places where our version is smaller
 because it is doing something else.
 
@@ -117,17 +117,30 @@ would be a second truth.
 
 ## Phase 2 — subagent control, as log commands
 
-`wait_agent` and `list_agents` are the two tools the reference has and we do not.
-Our shape: both read the child log and the lease file that already exists
-(`crates/subagent/src/lifecycle/lock.rs`), so neither needs a control plane:
+*Done.* `wait_agent` and `list_agents` were the two tools the reference has and
+we did not. Neither needs a control plane, because a child is a log and the log
+already carries everything: `session/start` names its `parent` and `depth`,
+`turn/end` means it settled, `session/end` means it is done. So:
 
-- `list_agents` renders one row per child from `subagent/*` events plus the lease.
-- `wait_agent` waits on the child log's tail with the parent's deadline, and
-  returns the child's `turn/end` rather than a summary we invented.
+- `list_agents` scans `<data_dir>/sessions` for logs whose head names this session
+  as parent, reads each one's tail window, and renders `id | status | turns |
+  last`. A stranger's child is never listed as ours. Newest first, capped at 20
+  rows with the cap stated when it bites. No registry, so nothing goes stale and
+  nothing has to be rebuilt after a restart.
+- `wait_agent` polls one child's tail and returns the child's own terminal record
+  (`turn/end` or `session/end`) plus its last assistant text — never a summary we
+  invented. A child that already settled returns at once.
+- The budget is the caller's: `Call::deadline` when the executor set one, the
+  call's `timeoutMs` otherwise (default 120 s, capped at 900 s). Running out is
+  `wait_timeout` with the last status it saw and how long it waited.
+- Both are read-only (`parallel_safe`), gated by the same allow-list as
+  `subagent`, and registered from the same runner: no parent session, no tools.
 
-Acceptance: a test that starts a child, waits on it, and proves the parent's
-deadline (not a fixed timeout) ends the wait; a test that a waited-on child that
-already finished returns immediately.
+Acceptance, realised as four tests in `crates/subagent/src/tool/control.rs`: a
+finished child is waited on and returns at once; a child that never settles is
+ended by the call's 300 ms deadline, not by its requested 60 s; the listing shows
+this session's child and hides another session's; a parent id and a missing child
+are refused by name.
 
 ## Phase 3 — PTC depth without a second runtime
 
@@ -172,5 +185,7 @@ list: no prompt-side context at all). Phase 1's two provider-side items do move
 it: `session-reference` and `latest-reminder` are now ours, so the tally reads
 60 present / 16 partial / 27 absent, with the caveat that `session-reference`
 here is the reference and the fold, not the reference's spill and pagination.
-Phases 2–3 add roughly six mechanisms; 4 about eight; the rest are "won't do" and
-should be deleted from the count rather than chased.
+Phase 2 adds two of the 27 — subagent listing and waiting — so the tally reads
+62 present / 16 partial / 25 absent. Phase 3 adds roughly four mechanisms; 4
+about eight; the rest are "won't do" and should be deleted from the count rather
+than chased.
