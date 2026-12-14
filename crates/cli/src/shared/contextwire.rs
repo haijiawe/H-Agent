@@ -30,6 +30,25 @@ pub fn budget(cfg: &Config) -> ContextBudget {
     }
 }
 
+/// The prompt-side context for one turn, or `None` when both switches are off.
+///
+/// `None` is not the same as an empty block: it keeps the loop from walking the
+/// message list at all, so an operator who has not opted in runs the loop this
+/// crate shipped before the seam existed.
+pub fn prompt_sources(cfg: &Config) -> Option<agent_evolution_context::sources::Limits> {
+    if !cfg.context.prompt_time && !cfg.context.prompt_references {
+        return None;
+    }
+    Some(agent_evolution_context::sources::Limits {
+        time: cfg.context.prompt_time,
+        utc_offset_minutes: cfg.context.utc_offset_minutes,
+        references: cfg.context.prompt_references,
+        max_file_bytes: usize::try_from(cfg.context.reference_max_bytes).unwrap_or(usize::MAX),
+        total_bytes: usize::try_from(cfg.context.reference_total_bytes).unwrap_or(usize::MAX),
+        max_count: agent_evolution_context::sources::DEFAULT_MAX_COUNT,
+    })
+}
+
 /// Fill the context budget, the output cap and the saved per-model generation
 /// defaults on options that are about to run.
 ///
@@ -37,6 +56,7 @@ pub fn budget(cfg: &Config) -> ContextBudget {
 /// prefix or by the provider: `gpt-4o` must not inherit `gpt-4`'s temperature.
 pub fn apply(opts: &mut AgentOptions, cfg: &Config) {
     opts.context = budget(cfg);
+    opts.sources = prompt_sources(cfg);
     // Token mode is not an extra gate beside bytes: it replaces the byte
     // threshold, or a 512 KiB default would compact a 32k-token model far too
     // late and a 1M-token model far too early.
@@ -57,6 +77,45 @@ pub fn apply(opts: &mut AgentOptions, cfg: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_context_section_is_inert_until_a_switch_is_flipped() {
+        let cfg = Config::defaults();
+        assert!(prompt_sources(&cfg).is_none());
+        let mut cfg = Config::defaults();
+        cfg.context.prompt_time = true;
+        cfg.context.utc_offset_minutes = 480;
+        let limits = prompt_sources(&cfg).expect("sources");
+        assert!(limits.time);
+        assert!(!limits.references);
+        assert_eq!(limits.utc_offset_minutes, 480);
+        let mut opts = AgentOptions::new(
+            std::sync::Arc::new(FakeProvider),
+            std::sync::Arc::new(FakeLog),
+            "model",
+            "s",
+            "/work",
+        );
+        apply(&mut opts, &cfg);
+        assert!(opts.sources.is_some(), "apply must carry the switch");
+    }
+
+    #[test]
+    fn a_reference_cap_of_zero_means_the_default_not_unlimited() {
+        let mut cfg = Config::defaults();
+        cfg.context.prompt_references = true;
+        cfg.context.reference_max_bytes = 0;
+        cfg.context.reference_total_bytes = 0;
+        let limits = prompt_sources(&cfg).expect("sources");
+        assert_eq!(
+            limits.file_bytes(),
+            agent_evolution_context::sources::DEFAULT_MAX_FILE_BYTES
+        );
+        assert_eq!(
+            limits.total(),
+            agent_evolution_context::sources::DEFAULT_TOTAL_BYTES
+        );
+    }
 
     #[test]
     fn an_unstated_window_keeps_the_byte_fallback() {

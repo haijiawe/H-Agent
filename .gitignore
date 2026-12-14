@@ -23,6 +23,11 @@
 
 # Reference checkout used for structure only; never part of Agent Evolution.
 /Morrow-master/
+# Same rule for the second reference checkout, which is unzipped into the tree
+# root by whoever is comparing the two harnesses. Its markdown links point at
+# files that exist only in its own release, so the links gate would report
+# thousands of them as broken if git could see them.
+/deepseek-harness-master/
 
 # Scratch space for probes and local experiments.
 /.cache

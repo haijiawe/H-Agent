@@ -498,6 +498,22 @@ pub struct ContextConfig {
     /// Bytes of image data one request may carry. Zero means unbounded.
     /// Default 20 MiB.
     pub max_image_bytes: u64,
+    /// Add a `Current time:` line to the prompt. Off by default: a clock in the
+    /// system prompt is a fact about the turn, and a turn that does not need it
+    /// should not pay for it (or cache-bust on it).
+    pub prompt_time: bool,
+    /// Minutes east of UTC for that line. Zero renders `Z`; this crate has no
+    /// timezone database and will not guess one.
+    pub utc_offset_minutes: i32,
+    /// Expand `@path` references found in the user's message into the request.
+    /// Off by default. A reference is read from the workspace only; anything
+    /// that escapes it is refused by name rather than silently dropped.
+    pub prompt_references: bool,
+    /// Bytes one referenced file may contribute. Zero means the default 32 KiB.
+    pub reference_max_bytes: u64,
+    /// Bytes all referenced files together may contribute. Zero means the
+    /// default 64 KiB.
+    pub reference_total_bytes: u64,
 }
 
 impl Default for ContextConfig {
@@ -510,6 +526,11 @@ impl Default for ContextConfig {
             image_tokens: 2048,
             max_images: 20,
             max_image_bytes: 20 * 1024 * 1024,
+            prompt_time: false,
+            utc_offset_minutes: 0,
+            prompt_references: false,
+            reference_max_bytes: 32 << 10,
+            reference_total_bytes: 64 << 10,
         }
     }
 }

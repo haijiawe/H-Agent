@@ -8,7 +8,7 @@
 
 2026-12-06：历史审计归档已随旧名清理移除；执行记录里不再保留它的路径，只说明当时的证据已移除。
 
-`ls docs` 会显示 37 个 Markdown 文件名，看不出它们的区别；下面的分节就是目录列表无法充当的那份索引。依次是：手册（怎么用）、规划（还没发生的）、决策（为什么长这样）、生态（对树外的人承诺什么）、执行记录（造了什么、证据是什么）、对比（本树与参考实现的关系）、运维（怎么构建、怎么发布、怎么测）、以及冻结的契约。
+`ls docs` 会显示 38 个 Markdown 文件名，看不出它们的区别；下面的分节就是目录列表无法充当的那份索引。依次是：手册（怎么用）、规划（还没发生的）、决策（为什么长这样）、生态（对树外的人承诺什么）、执行记录（造了什么、证据是什么）、对比（本树与参考实现的关系）、运维（怎么构建、怎么发布、怎么测）、以及冻结的契约。
 
 ## 从这里开始
 
@@ -21,6 +21,7 @@
 | 知道什么被冻结、不许动 | [contracts/README.md](contracts/README.md) |
 | 理解 agent 执行层 | [agent-comparison.md](agent-comparison.md)，然后 [agent-gaps.md](agent-gaps.md) |
 | 规划下一块工作 | [agent-gaps.md](agent-gaps.md)（缺什么的账本） |
+| 改内核时按什么顺序、哪些明确不做 | [kernel-plan.md](kernel-plan.md) |
 | 搭 SSH 远端工作区 | [19-adr-remote-workspace.md](19-adr-remote-workspace.md)（共享树怎么接、只读树为什么被拒）；远端文件工具与 `web --ssh-fs` 的文件面/终端见 [20-adr-remote-filesystem.md](20-adr-remote-filesystem.md) |
 | 判断某个文件/功能是被删了，还是从没存在过 | [removals.md](removals.md)（删除与改名台账） |
 | 在这棵树里加一个工具、插件或设置页面 | [30-extension-recipes.md](30-extension-recipes.md)（三个可运行的最小样例与门禁） |

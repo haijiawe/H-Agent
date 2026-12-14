@@ -265,6 +265,16 @@ pub struct Options {
     /// Trim old tool results for the wire only. `None` means the history goes
     /// out exactly as the log folded it.
     pub prune: Option<PruneOptions>,
+    /// Prompt-side context for this turn: a time line, and the workspace files
+    /// the user named with `@path` in their message. `None` is inert — the loop
+    /// is byte-for-byte what it was before this seam existed.
+    ///
+    /// The block is rendered once per turn and carried as a `system` message,
+    /// the same way `PLAN_BRIEF` and `CONTEXT_BRIEF` are: transient, visible
+    /// to the request that carried it, never folded into history. It is not part
+    /// of `Options::system` because the message it derives from does not exist
+    /// when that string is built.
+    pub sources: Option<agent_evolution_context::sources::Limits>,
 }
 
 impl Options {
@@ -318,6 +328,7 @@ impl Options {
             provider_name: String::new(),
             cache: UNKNOWN,
             prune: None,
+            sources: None,
         }
     }
 }
@@ -349,6 +360,22 @@ pub struct RunResult {
     /// One of `TURN_COMPLETED`, `TURN_CANCELLED`, `TURN_ERROR`. Recovery writes
     /// `TURN_INTERRUPTED` directly; the loop never returns it.
     pub reason: &'static str,
+}
+
+/// The text of the last message the user sent, or empty when the turn carries
+/// none (a resumed or kick-driven turn may only have tool results in flight).
+///
+/// `@path` references are read out of this string by
+/// [`agent_evolution_context::sources`]. Looking at the folded request instead of a
+/// stored copy is what keeps the block reproducible: whichever message the
+/// request carries is the message that was scanned.
+fn last_user_text(messages: &[Message]) -> String {
+    messages
+        .iter()
+        .rev()
+        .find(|message| matches!(message.role, agent_evolution_llm::Role::User))
+        .map(|message| message.content.clone())
+        .unwrap_or_default()
 }
 
 /// The history's size, as the request will carry it: text bytes, tool-call
@@ -478,6 +505,11 @@ struct TurnFlags {
     /// mean the model is told only after the summary took the records away.
     /// Repeating it every step would spend the budget it warns about.
     context_warned: bool,
+    /// The prompt-side context block, rendered on the first step of the turn.
+    /// Held so every later step of the same turn sends the same bytes: a block
+    /// that re-rendered per step (a clock that moved, a file that changed) would
+    /// rewrite the cached prefix on every request and cost more than it carries.
+    sources: Option<String>,
 }
 
 /// Phase values for [`Agent::phase`]. Kept as `u8` in an atomic because the
@@ -939,6 +971,7 @@ impl Agent {
             repeats: crate::repeat::annotate(&mut history),
             plan: self.plan_mode(),
             context_warned: false,
+            sources: None,
         };
         let steps = self.steps(turn, &mut history, &mut flags, &mut pruned, system);
         let final_answer = steps.final_answer.clone();
@@ -1901,6 +1934,29 @@ impl Agent {
                 messages.push(Message::system(format!(
                     "{CONTEXT_BRIEF} This request is at about {fill}% of that size."
                 )));
+            }
+            // Prompt-side context: the clock, and the files the user named with
+            // `@path`. Rendered on the first step and reused for the rest of the
+            // turn, so the cached prefix does not move between steps. A reference
+            // that could not be read is part of the block, not an omission: the
+            // model acts on what it was told, and "the file you named is 9 MB"
+            // is something it can act on.
+            if let Some(limits) = self.opt.sources.as_ref() {
+                if flags.sources.is_none() {
+                    let prompt = last_user_text(&messages);
+                    let need = agent_evolution_context::sources::Need {
+                        workspace: &self.opt.workspace,
+                        prompt: &prompt,
+                        now_ms: (self.opt.clock)(),
+                    };
+                    flags.sources =
+                        Some(agent_evolution_context::sources::render(&need, limits).text);
+                }
+                if let Some(block) = flags.sources.as_ref() {
+                    if !block.is_empty() {
+                        messages.push(Message::system(block.clone()));
+                    }
+                }
             }
             if !self.opt.hooks.is_empty() {
                 match self.opt.hooks.run_pre_step(turn, index, messages) {

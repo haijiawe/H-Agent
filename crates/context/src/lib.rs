@@ -29,6 +29,7 @@
 pub mod compression;
 pub mod ledger;
 pub mod prune;
+pub mod sources;
 
 // Flat aliases keep the old `agent_evolution_context::<module>` paths working.
 pub use compression::{block, wire};
