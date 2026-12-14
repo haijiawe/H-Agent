@@ -171,15 +171,20 @@ are refused by name.
 
 ## Phase 4 — jobs, schedule, workflow
 
-- **Jobs**: *the count is done; the ring is not, and that is a decision.* A job's
-  log is capped at 8 MiB and now reports `logDropped` — how many bytes the cap
-  refused — in `output`'s meta, in `status`'s meta, and in both texts, instead of
-  only a `logTruncated` flag. What is **not** done is the ring policy itself:
-  today the log keeps its head and drops the tail, and `output(from, next)` hands
-  out monotone byte offsets into one file. Keeping the newest bytes instead means
-  an offset stops meaning "position in the file", which is a contract change
-  across `job output`, its `next` cursor and every reader of a job log — not a
-  patch. Until that is decided, a true count of what was lost is the honest half.
+- **Jobs**: *done — the log is a ring now.* A job's log keeps the **newest**
+  bytes: it grows to twice the 8 MiB cap, then the file is rotated in place down
+  to the cap, and `logDropped` counts exactly what fell off the front (in
+  `output`'s meta, in `status`'s meta, and in both texts — never a bare
+  `logTruncated` flag). Offsets stay monotone and stay *logical*: `output(from,
+  next)` addresses the log's whole life, so a cursor taken before a rotation
+  still points at the same bytes, and a request below the front is clamped and
+  says so (`the first N byte(s) fell off the front; this window starts at M`)
+  instead of silently handing back different bytes. `meta.bytes` is the end of
+  that logical space, `meta.kept` the bytes still on disk. A log left by an older
+  writer that kept the head is rotated once on recovery, so the invariant holds
+  for every record this process reports. Two caps in the code: `MAX_LOG_BYTES`
+  (what a reader can reach back) and `LOG_ROTATE_AT` (2×, so the rewrite is
+  amortised to one copy per cap-worth of output).
 - **Schedule**: `delivery-history` is done, as an append-only `deliveries.jsonl`
   beside `tasks.json` — one row per fire (`taskId`, the occurrence `atMs`, the
   firing `firedMs`, the `session` the turn opened, `ok`, `code`), capped at 200
@@ -251,8 +256,9 @@ own shape rather than the reference's:
   enforces enums, names the argument, shows a call that would work and spells out
   defaults; the per-script ledger (`scriptCallCount` / `scriptBytes` /
   `scriptWallMs`, and a `bytes` per row).
-- **Phase 4** — `logDropped` for job logs, `deliveries.jsonl` plus
-  `schedule history` for schedules.
+- **Phase 4** — the job log as a ring (`logDropped`, logical offsets, in-place
+  rotation at 2× the cap), `deliveries.jsonl` plus `schedule history` for
+  schedules.
 - **Phase 5** — compaction `regions` (bounded bands), `session_summary` and
   `session_find`, and opt-in workspace skill roots.
 
@@ -265,7 +271,7 @@ allowed in every mode, `not_found` rather than an empty answer.
 
 | Item | State | Waiting for |
 |---|---|---|
-| Job log as a ring (keep newest, drop oldest) | not done | a decision: it changes what `output(from, next)`'s offset means |
+| Job log as a ring (keep newest, drop oldest) | done | — (offsets kept their meaning by staying logical; see Phase 4) |
 | Workflow DSL | not started | two concrete cases `team` + `goal` cannot express |
 | Foreign subagent backends (ACP, Codex, DSH SDK) | not started | a real user who needs one, behind the existing `Backend` trait |
 | Market package versions and signatures | refused, deliberately | a protocol; inventing one would make the "installed" bit unverifiable |

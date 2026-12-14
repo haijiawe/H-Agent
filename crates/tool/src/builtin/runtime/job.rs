@@ -29,6 +29,10 @@ use crate::truncate::{effective_limits, Limits};
 use crate::Tool;
 
 const MAX_LOG_BYTES: usize = 8 << 20;
+/// The log is allowed to grow to twice its cap before it is rotated down to the
+/// cap, so the rewrite is amortised: one copy per cap-worth of new output instead
+/// of one per chunk.
+const LOG_ROTATE_AT: usize = MAX_LOG_BYTES * 2;
 const DEFAULT_OUTPUT_BYTES: usize = 64 << 10;
 const MAX_OUTPUT_BYTES: usize = 512 << 10;
 const MAX_JOBS: usize = 64;
@@ -286,6 +290,30 @@ struct JobArgs {
     idempotency_key: String,
 }
 
+/// Keep the last `keep` bytes of an open log and drop the front, in place.
+///
+/// In place because the file is already open for writing by the job's observer and
+/// a rename would swap the handle every reader is holding. The tail is read
+/// first, then written back at offset zero and the file is cut: a crash between
+/// the write and the cut leaves a longer file with the newest bytes at the front
+/// duplicated, which the reader survives, while the reverse order would leave a
+/// torn log.
+fn rotate_log(file: &mut std::fs::File, keep: usize) -> std::io::Result<usize> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = file.metadata()?.len() as usize;
+    if len <= keep {
+        return Ok(len);
+    }
+    let mut tail = vec![0u8; keep];
+    file.seek(SeekFrom::Start((len - keep) as u64))?;
+    file.read_exact(&mut tail)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&tail)?;
+    file.set_len(keep as u64)?;
+    file.seek(SeekFrom::End(0))?;
+    Ok(keep)
+}
+
 impl JobManager {
     fn new(sandbox: Option<Arc<dyn agent_evolution_exec::Sandbox>>) -> Self {
         Self {
@@ -453,7 +481,24 @@ impl JobManager {
         };
         for manifest in found {
             let log = dir.join(format!("{}.log", manifest.id));
-            let bytes = fs::metadata(&log).map(|m| m.len() as usize).unwrap_or(0);
+            // A log left by this writer holds at most the cap, and the cap keeps the
+            // newest bytes. A larger file comes from an older writer that kept the
+            // head; rotate it once so the ring invariant — "the file is the tail of
+            // the stream" — is true for everything this process reports. What falls
+            // off is counted, never silently dropped.
+            let mut bytes = fs::metadata(&log).map(|m| m.len() as usize).unwrap_or(0);
+            let mut dropped = 0usize;
+            if bytes > MAX_LOG_BYTES {
+                let rotated = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&log)
+                    .and_then(|mut file| rotate_log(&mut file, MAX_LOG_BYTES));
+                if let Ok(kept) = rotated {
+                    dropped = bytes.saturating_sub(kept);
+                    bytes = kept;
+                }
+            }
             let status = JobStatus::from_manifest(&manifest.status, daemon_owned);
             if let Some(existing) = jobs.get_mut(&manifest.id) {
                 if existing.owned {
@@ -475,15 +520,15 @@ impl JobManager {
                         None
                     }
                 });
-                existing
-                    .log_bytes
-                    .store(bytes.min(MAX_LOG_BYTES), Ordering::Relaxed);
-                existing
-                    .log_truncated
-                    .store(bytes > MAX_LOG_BYTES, Ordering::Relaxed);
-                // A recovered log knows how much it holds, not how much the
-                // writer dropped before this process started: the manifest does
-                // not carry that count, so it stays at whatever it was.
+                existing.log_bytes.store(bytes, Ordering::Relaxed);
+                // `discover` runs on every call, and once the file has been rotated it
+                // is back under the cap — so a recomputed count would read zero and
+                // quietly un-report bytes that are gone for good. What fell off stays
+                // counted; only a rotation seen here can raise it.
+                if dropped > 0 {
+                    existing.log_truncated.store(true, Ordering::Relaxed);
+                    existing.log_dropped.store(dropped, Ordering::Relaxed);
+                }
                 continue;
             }
             jobs.insert(
@@ -507,9 +552,9 @@ impl JobManager {
                         }
                     }),
                     log,
-                    log_bytes: Arc::new(AtomicUsize::new(bytes.min(MAX_LOG_BYTES))),
-                    log_truncated: Arc::new(AtomicBool::new(bytes > MAX_LOG_BYTES)),
-                    log_dropped: Arc::new(AtomicUsize::new(bytes.saturating_sub(MAX_LOG_BYTES))),
+                    log_bytes: Arc::new(AtomicUsize::new(bytes)),
+                    log_truncated: Arc::new(AtomicBool::new(dropped > 0)),
+                    log_dropped: Arc::new(AtomicUsize::new(dropped)),
                     cancelled: Arc::new(AtomicBool::new(false)),
                     timeout_ms: manifest.timeout_ms,
                     owned: false,
@@ -605,6 +650,9 @@ impl JobManager {
         }
         let log = dir.join(format!("{id}.log"));
         let file = match OpenOptions::new()
+            // Read as well as write: the log is a ring, and rotating it down to the
+            // cap means reading the tail back before the file is cut.
+            .read(true)
             .write(true)
             .create(true)
             .truncate(true)
@@ -647,31 +695,41 @@ impl JobManager {
         let observer_dropped = Arc::clone(&log_dropped);
         let observer: agent_evolution_exec::Observer = Arc::new(move |stream, bytes| {
             // There is no second capture: the log *is* the job's output. A
-            // command that writes forever must not grow the log forever.
+            // command that writes forever must not grow the log forever, and what
+            // a reader of a long job wants is the *newest* output — the part that
+            // says why it is still running — not the first megabyte.
             let _ = stream;
             if bytes.is_empty() {
                 return;
             }
-            // Two pipe pumps can call this at once. Reserving the range before
-            // writing keeps both of them inside one cap instead of each seeing
-            // the same remaining room and doubling it.
-            let reserved = observer_bytes.fetch_add(bytes.len(), Ordering::AcqRel);
-            if reserved >= MAX_LOG_BYTES {
-                observer_bytes.fetch_sub(bytes.len(), Ordering::AcqRel);
+            let Ok(mut file) = observer_log.lock() else {
+                return;
+            };
+            if file.write_all(bytes).is_err() {
+                // The job's own output is not a reason to fail the job; the reader
+                // learns the log is short from `logTruncated` and the byte counts.
                 observer_truncated.store(true, Ordering::Relaxed);
-                observer_dropped.fetch_add(bytes.len(), Ordering::AcqRel);
                 return;
             }
-            let take = bytes.len().min(MAX_LOG_BYTES - reserved);
-            if take < bytes.len() {
-                observer_truncated.store(true, Ordering::Relaxed);
-                observer_dropped.fetch_add(bytes.len() - take, Ordering::AcqRel);
+            let len = file.metadata().map(|meta| meta.len() as usize).unwrap_or(0);
+            if len <= LOG_ROTATE_AT {
+                observer_bytes.store(len, Ordering::Release);
+                return;
             }
-            if let Ok(mut file) = observer_log.lock() {
-                let _ = file.write_all(&bytes[..take]);
-            }
-            if take < bytes.len() {
-                observer_bytes.fetch_sub(bytes.len() - take, Ordering::AcqRel);
+            match rotate_log(&mut file, MAX_LOG_BYTES) {
+                Ok(kept) => {
+                    // What fell off the front is counted, not guessed: the reader
+                    // needs to know how far back the log no longer reaches.
+                    observer_dropped.fetch_add(len.saturating_sub(kept), Ordering::AcqRel);
+                    observer_truncated.store(true, Ordering::Relaxed);
+                    observer_bytes.store(kept, Ordering::Release);
+                }
+                Err(_) => {
+                    // Rotation failed, so the file keeps what it has. It is over the
+                    // cap; say that rather than claiming the cap held.
+                    observer_truncated.store(true, Ordering::Relaxed);
+                    observer_bytes.store(len, Ordering::Release);
+                }
             }
         });
         exec = exec.observe(observer);
@@ -838,8 +896,8 @@ impl JobManager {
             job.log_bytes.load(Ordering::Relaxed),
             if job.log_truncated.load(Ordering::Relaxed) {
                 // The count, not a flag: "capped" alone does not tell a reader
-                // whether 3 bytes or 3 GB were lost.
-                format!(" ({dropped} bytes dropped past the cap)")
+                // whether 3 bytes or 3 GB are out of reach.
+                format!(" ({dropped} byte(s) fell off the front; the log keeps the newest output)")
             } else {
                 String::new()
             }
@@ -886,7 +944,16 @@ impl JobManager {
                 );
             }
         };
-        let from = from.min(bytes.len() as u64) as usize;
+        let file_len = bytes.len() as u64;
+        // The log is a ring: the file holds the newest bytes, and `dropped` is how
+        // many of the oldest are gone. Offsets a caller already has from `next` are
+        // in that same space — they never shift when the log rotates — so a reader
+        // that kept a cursor is not silently given different bytes later.
+        let dropped = dropped_log as u64;
+        let end = dropped.saturating_add(file_len);
+        let asked = from;
+        let from = from.max(dropped).min(end);
+        let start = (from - dropped) as usize;
         let mut cap = if max_bytes == 0 {
             DEFAULT_OUTPUT_BYTES
         } else {
@@ -896,34 +963,43 @@ impl JobManager {
         if limits.max_bytes > 0 {
             cap = cap.min(limits.max_bytes as usize);
         }
-        let window_end = bytes.len().min(from.saturating_add(cap));
-        let raw = &bytes[from..window_end];
+        let window_end = bytes.len().min(start.saturating_add(cap));
+        let raw = &bytes[start..window_end];
         let (text, used, line_cut) = window_head_bytes(raw, limits.max_lines);
-        let more = from + used < bytes.len();
+        let more = start + used < bytes.len();
         let cut = line_cut || more;
-        let next = (from + used) as u64;
+        let next = from + used as u64;
         let mut output = format!(
-            "job {id}: {status}; log bytes {}..{} of {}; next offset {next}{}\n{JOB_SCOPE_NOTE}\n",
-            from,
-            from + used,
-            bytes.len(),
-            if truncated_log {
-                format!(" ({dropped_log} bytes past the cap were dropped)")
-            } else {
+            "job {id}: {status}; log bytes {from}..{} of {end}; next offset {next}{}\n{JOB_SCOPE_NOTE}\n",
+            from + used as u64,
+            if dropped == 0 {
                 String::new()
+            } else {
+                // Never silent: a window that starts after the beginning says why.
+                format!(" (the first {dropped} byte(s) fell off the front; this window starts at {from})")
             }
         );
+        if asked < dropped {
+            output.push_str(&format!(
+                "[note] you asked for offset {asked}; the oldest {dropped} byte(s) are gone. Ask again with from={from} or later.\n"
+            ));
+        }
         output.push_str(&text);
         if cut {
             output.push_str("\n[output truncated by the tool limit; ask again with from=next]\n");
         }
         let mut meta = Meta::new();
         meta.insert("id".into(), json!(id));
-        meta.insert("from".into(), json!(from as u64));
+        meta.insert("from".into(), json!(from));
         meta.insert("next".into(), json!(next));
-        meta.insert("bytes".into(), json!(bytes.len()));
+        // `bytes` is the end of the readable window, not the size of a file: an
+        // offset from `next` is only meaningful in the same space, and that space
+        // is the log's whole life, not the part still on disk.
+        meta.insert("bytes".into(), json!(end));
+        meta.insert("kept".into(), json!(file_len));
+        meta.insert("dropped".into(), json!(dropped));
         meta.insert("status".into(), json!(status));
-        meta.insert("logTruncated".into(), json!(truncated_log));
+        meta.insert("logTruncated".into(), json!(truncated_log || dropped > 0));
         meta.insert("logDropped".into(), json!(dropped_log));
         meta.insert("running".into(), json!(running));
         ToolResult {
@@ -1897,12 +1973,17 @@ mod tests {
     }
 
     #[test]
-    fn a_log_past_the_cap_reports_how_many_bytes_it_dropped() {
+    fn a_log_past_the_cap_keeps_the_newest_bytes_and_counts_the_rest() {
         let dir = scratch("dropped");
         let jobs = dir.join(".agent-evolution").join("jobs");
         fs::create_dir_all(&jobs).expect("jobs dir");
         let extra = 4321usize;
-        fs::write(jobs.join("jbig.log"), vec![b'x'; MAX_LOG_BYTES + extra]).expect("log");
+        // The head and the tail are distinguishable, so "kept the newest" is a
+        // claim the test can check instead of a comment.
+        let mut body = vec![b'h'; MAX_LOG_BYTES];
+        body.extend(vec![b't'; extra]);
+        let log = jobs.join("jbig.log");
+        fs::write(&log, &body).expect("log");
         fs::write(
             jobs.join("jbig.json"),
             serde_json::to_vec(&json!({
@@ -1924,9 +2005,33 @@ mod tests {
         assert!(
             shown
                 .output
-                .contains("4321 bytes past the cap were dropped"),
-            "a flag is not a count: {}",
+                .contains("the first 4321 byte(s) fell off the front"),
+            "a window that starts late has to say why: {}",
             shown.output
+        );
+        // An offset below the front is clamped, and the caller is told so rather
+        // than being handed a silently different window.
+        assert_eq!(
+            shown.meta.get("from").and_then(Value::as_u64),
+            Some(extra as u64)
+        );
+        assert_eq!(
+            shown.meta.get("dropped").and_then(Value::as_u64),
+            Some(extra as u64)
+        );
+        assert_eq!(
+            shown.meta.get("kept").and_then(Value::as_u64),
+            Some(MAX_LOG_BYTES as u64)
+        );
+        let kept = fs::read(&log).expect("rotated log");
+        assert_eq!(
+            kept.len(),
+            MAX_LOG_BYTES,
+            "the file is the tail, not the head"
+        );
+        assert!(
+            kept[kept.len() - extra..].iter().all(|byte| *byte == b't'),
+            "the newest bytes are the ones that survive"
         );
         assert_eq!(
             shown.meta.get("logDropped").and_then(Value::as_u64),
@@ -1935,10 +2040,24 @@ mod tests {
         let status = tool.call(call(&dir, json!({"action":"status","id":"jbig"})));
         assert!(!status.is_error, "{}", status.output);
         assert!(
-            status.output.contains("4321 bytes dropped"),
+            status.output.contains("4321 byte(s) fell off the front"),
             "{}",
             status.output
         );
+    }
+
+    #[test]
+    fn rotating_a_log_under_the_cap_changes_nothing() {
+        let dir = scratch("rotate");
+        let path = dir.join("small.log");
+        fs::write(&path, b"hello").expect("log");
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open");
+        assert_eq!(rotate_log(&mut file, 8).expect("rotate"), 5);
+        assert_eq!(fs::read(&path).expect("read"), b"hello");
     }
 
     #[test]
