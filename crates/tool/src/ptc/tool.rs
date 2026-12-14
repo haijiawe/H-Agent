@@ -20,6 +20,7 @@
 //!   `meta.scriptCalls`. The tool cannot append events (the loop is the only
 //!   writer), so it hands the rows over and the loop writes the pairs.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -186,6 +187,10 @@ impl Tool for RunScriptTool {
         let deadline = started + wall;
         let specs = executor.specs();
         let rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        // Bytes the script pulled out of tools, counted as they arrive. A cost
+        // reader that wants "what did this script read" would otherwise have to
+        // sum rows it truncated, and a row is capped at `LOG_ROW_BYTES`.
+        let read_bytes = Arc::new(AtomicUsize::new(0));
         let script = format!("{}\n{}", tools_prelude(&specs), args.script);
         let bridge = Script {
             executor: Arc::clone(&executor),
@@ -193,6 +198,7 @@ impl Tool for RunScriptTool {
             parent: call.id.clone(),
             workspace: call.workspace.clone(),
             rows: Arc::clone(&rows),
+            read_bytes: Arc::clone(&read_bytes),
             calls: 0,
             throw_on_error: args.throw_on_error,
             deadline,
@@ -237,6 +243,10 @@ impl Tool for RunScriptTool {
             .meta
             .insert("scriptCallCount".to_string(), json!(recorded.len()));
         result.meta.insert(
+            "scriptBytes".to_string(),
+            json!(read_bytes.load(Ordering::Acquire)),
+        );
+        result.meta.insert(
             "scriptWallMs".to_string(),
             json!(started.elapsed().as_millis() as i64),
         );
@@ -258,6 +268,7 @@ struct Script {
     parent: String,
     workspace: String,
     rows: Arc<Mutex<Vec<Value>>>,
+    read_bytes: Arc<AtomicUsize>,
     calls: usize,
     throw_on_error: bool,
     deadline: Instant,
@@ -297,6 +308,10 @@ impl Bridge for Script {
         self.calls += 1;
 
         let (output, cut) = head_at(&result.output, LOG_ROW_BYTES);
+        // The row carries the full size even when its text is cut, so the sum of
+        // `bytes` over the rows is the script's `scriptBytes`.
+        self.read_bytes
+            .fetch_add(result.output.len(), Ordering::AcqRel);
         let row = json!({
             "callId": call_id,
             "tool": tool,
@@ -304,6 +319,7 @@ impl Bridge for Script {
             "args": value,
             "ok": !result.is_error,
             "code": result.code,
+            "bytes": result.output.len(),
             "output": output,
             "truncated": result.truncated || cut,
         });
@@ -633,6 +649,44 @@ mod tests {
             assert_eq!(row.get("ok"), Some(&json!(true)));
         }
         assert_eq!(rows[1].get("tool"), Some(&json!("beta")));
+    }
+
+    #[test]
+    fn the_script_meta_carries_totals_a_cost_reader_does_not_have_to_sum() {
+        let (executor, _slot) = executor_with(vec![probe("alpha"), probe("beta")], "/ws");
+        let result = run_script(
+            &executor,
+            "c9",
+            json!({"script": "tools.alpha({text: 'one'}); tools.beta({text: 'two'}); 'done'"}),
+        );
+        assert!(!result.is_error, "{}", result.output);
+        let rows = result
+            .meta
+            .get(SCRIPT_CALLS_META)
+            .and_then(Value::as_array)
+            .expect("two rows");
+        let summed: u64 = rows
+            .iter()
+            .map(|row| row.get("bytes").and_then(Value::as_u64).unwrap_or(0))
+            .sum();
+        assert_eq!(
+            result.meta.get("scriptBytes").and_then(Value::as_u64),
+            Some(summed),
+            "the total is the sum of the rows: {rows:?}"
+        );
+        assert_eq!(summed, ("alpha:one".len() + "beta:two".len()) as u64);
+        assert_eq!(
+            result.meta.get("scriptCallCount").and_then(Value::as_u64),
+            Some(2)
+        );
+        assert!(
+            result
+                .meta
+                .get("scriptWallMs")
+                .and_then(Value::as_i64)
+                .is_some_and(|ms| ms >= 0),
+            "a script that ran has a wall time, even if it is zero milliseconds"
+        );
     }
 
     #[test]

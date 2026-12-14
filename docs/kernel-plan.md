@@ -147,17 +147,26 @@ are refused by name.
 1. **Typed helpers from schema.** Already there (`tools.read_file({path})` with
    host-side validation). Next: name the argument in the error and list the
    expected shape — done; what remains is defaults and enums in the description.
-2. **Output ledger.** `scriptCalls` already records one pair per inner call. Add
-   per-script totals (`scriptWallMs`, `bytes`) to the same meta, so a cost reader
-   does not have to sum rows.
+2. **Output ledger.** *Done.* `scriptCalls` records one row per inner call, and
+   the same meta now carries the totals a cost reader would otherwise recompute:
+   `scriptCallCount`, `scriptBytes` (sum of the inner calls' output bytes, counted
+   before each row's 1 KiB log cut, and each row carries its own `bytes`), and
+   `scriptWallMs`. The three always agree with the rows: a test sums the rows and
+   compares.
 3. **Long scripts.** Do not add a worker. A script that needs more than the wall
    clock should use the `job` tool; that is what it is for.
 
 ## Phase 4 — jobs, schedule, workflow
 
-- **Jobs**: a ring buffer over the existing `JobManager` (bounded output per job,
-  oldest dropped, with a `dropped` count in the result). The reference's pump is
-  the same idea in another process; ours is already a thread.
+- **Jobs**: *the count is done; the ring is not, and that is a decision.* A job's
+  log is capped at 8 MiB and now reports `logDropped` — how many bytes the cap
+  refused — in `output`'s meta, in `status`'s meta, and in both texts, instead of
+  only a `logTruncated` flag. What is **not** done is the ring policy itself:
+  today the log keeps its head and drops the tail, and `output(from, next)` hands
+  out monotone byte offsets into one file. Keeping the newest bytes instead means
+  an offset stops meaning "position in the file", which is a contract change
+  across `job output`, its `next` cursor and every reader of a job log — not a
+  patch. Until that is decided, a true count of what was lost is the honest half.
 - **Schedule**: `delivery-history` is the piece worth taking — one row per fire in
   the log, so "did it run" is a fold, not a guess.
 - **Workflow**: nothing until two concrete cases exist. Recorded here so the gap

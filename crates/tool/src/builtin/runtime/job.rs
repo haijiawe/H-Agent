@@ -64,6 +64,10 @@ struct JobRecord {
     log: PathBuf,
     log_bytes: Arc<AtomicUsize>,
     log_truncated: Arc<AtomicBool>,
+    /// Bytes the cap refused. `log_truncated` says "something was dropped"; this
+    /// says how much, which is what a reader deciding whether to widen the cap
+    /// (or start the job again with a filter) actually needs.
+    log_dropped: Arc<AtomicUsize>,
     cancelled: Arc<AtomicBool>,
     timeout_ms: u64,
     /// This process holds the runner thread. A recovered manifest does not.
@@ -477,6 +481,9 @@ impl JobManager {
                 existing
                     .log_truncated
                     .store(bytes > MAX_LOG_BYTES, Ordering::Relaxed);
+                // A recovered log knows how much it holds, not how much the
+                // writer dropped before this process started: the manifest does
+                // not carry that count, so it stays at whatever it was.
                 continue;
             }
             jobs.insert(
@@ -502,6 +509,7 @@ impl JobManager {
                     log,
                     log_bytes: Arc::new(AtomicUsize::new(bytes.min(MAX_LOG_BYTES))),
                     log_truncated: Arc::new(AtomicBool::new(bytes > MAX_LOG_BYTES)),
+                    log_dropped: Arc::new(AtomicUsize::new(bytes.saturating_sub(MAX_LOG_BYTES))),
                     cancelled: Arc::new(AtomicBool::new(false)),
                     timeout_ms: manifest.timeout_ms,
                     owned: false,
@@ -631,10 +639,12 @@ impl JobManager {
 
         let log_bytes = Arc::new(AtomicUsize::new(0));
         let log_truncated = Arc::new(AtomicBool::new(false));
+        let log_dropped = Arc::new(AtomicUsize::new(0));
         let log_file = Arc::new(Mutex::new(file));
         let observer_log = Arc::clone(&log_file);
         let observer_bytes = Arc::clone(&log_bytes);
         let observer_truncated = Arc::clone(&log_truncated);
+        let observer_dropped = Arc::clone(&log_dropped);
         let observer: agent_evolution_exec::Observer = Arc::new(move |stream, bytes| {
             // There is no second capture: the log *is* the job's output. A
             // command that writes forever must not grow the log forever.
@@ -649,11 +659,13 @@ impl JobManager {
             if reserved >= MAX_LOG_BYTES {
                 observer_bytes.fetch_sub(bytes.len(), Ordering::AcqRel);
                 observer_truncated.store(true, Ordering::Relaxed);
+                observer_dropped.fetch_add(bytes.len(), Ordering::AcqRel);
                 return;
             }
             let take = bytes.len().min(MAX_LOG_BYTES - reserved);
             if take < bytes.len() {
                 observer_truncated.store(true, Ordering::Relaxed);
+                observer_dropped.fetch_add(bytes.len() - take, Ordering::AcqRel);
             }
             if let Ok(mut file) = observer_log.lock() {
                 let _ = file.write_all(&bytes[..take]);
@@ -677,6 +689,7 @@ impl JobManager {
             log: log.clone(),
             log_bytes: Arc::clone(&log_bytes),
             log_truncated: Arc::clone(&log_truncated),
+            log_dropped: Arc::clone(&log_dropped),
             cancelled: Arc::clone(&cancelled),
             timeout_ms,
             owned: true,
@@ -814,6 +827,7 @@ impl JobManager {
             );
         };
         let row = job_row(job, workspace);
+        let dropped = job.log_dropped.load(Ordering::Relaxed);
         ToolResult::ok(format!(
             "job {id}: {} (exit {})\ncommand: {}\nlog bytes: {}{}\n{JOB_SCOPE_NOTE}\n",
             job.status.as_str(),
@@ -823,9 +837,11 @@ impl JobManager {
             job.command,
             job.log_bytes.load(Ordering::Relaxed),
             if job.log_truncated.load(Ordering::Relaxed) {
-                " (log capped)"
+                // The count, not a flag: "capped" alone does not tell a reader
+                // whether 3 bytes or 3 GB were lost.
+                format!(" ({dropped} bytes dropped past the cap)")
             } else {
-                ""
+                String::new()
             }
         ))
         .with_meta("job", json!(row))
@@ -858,6 +874,7 @@ impl JobManager {
         let status = job.status.as_str().to_string();
         let running = job.status == JobStatus::Running;
         let truncated_log = job.log_truncated.load(Ordering::Relaxed);
+        let dropped_log = job.log_dropped.load(Ordering::Relaxed);
         drop(jobs);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -891,9 +908,9 @@ impl JobManager {
             from + used,
             bytes.len(),
             if truncated_log {
-                " (log capped at the harness limit)"
+                format!(" ({dropped_log} bytes past the cap were dropped)")
             } else {
-                ""
+                String::new()
             }
         );
         output.push_str(&text);
@@ -907,6 +924,7 @@ impl JobManager {
         meta.insert("bytes".into(), json!(bytes.len()));
         meta.insert("status".into(), json!(status));
         meta.insert("logTruncated".into(), json!(truncated_log));
+        meta.insert("logDropped".into(), json!(dropped_log));
         meta.insert("running".into(), json!(running));
         ToolResult {
             output,
@@ -1027,6 +1045,7 @@ fn job_row(job: &JobRecord, _workspace: &Path) -> Value {
         "log": format!(".agent-evolution/jobs/{}.log", job.id),
         "logBytes": job.log_bytes.load(Ordering::Relaxed),
         "logTruncated": job.log_truncated.load(Ordering::Relaxed),
+        "logDropped": job.log_dropped.load(Ordering::Relaxed),
         "timeoutMs": job.timeout_ms,
         "durationMs": job
             .finished_unix_ms
@@ -1875,6 +1894,51 @@ mod tests {
         let started = tool.call(call(&dir, json!({"action":"start","command":"   "})));
         assert!(started.is_error);
         assert_eq!(started.code, ERR_BAD_ARGS);
+    }
+
+    #[test]
+    fn a_log_past_the_cap_reports_how_many_bytes_it_dropped() {
+        let dir = scratch("dropped");
+        let jobs = dir.join(".agent-evolution").join("jobs");
+        fs::create_dir_all(&jobs).expect("jobs dir");
+        let extra = 4321usize;
+        fs::write(jobs.join("jbig.log"), vec![b'x'; MAX_LOG_BYTES + extra]).expect("log");
+        fs::write(
+            jobs.join("jbig.json"),
+            serde_json::to_vec(&json!({
+                "version": 1,
+                "id": "jbig",
+                "command": "yes",
+                "description": "writes forever",
+                "startedUnixMs": 1,
+                "status": "exited",
+                "timeoutMs": 0
+            }))
+            .expect("manifest json"),
+        )
+        .expect("manifest");
+
+        let tool = JobTool::new(Limits::default(), None);
+        let shown = tool.call(call(&dir, json!({"action":"output","id":"jbig"})));
+        assert!(!shown.is_error, "{}", shown.output);
+        assert!(
+            shown
+                .output
+                .contains("4321 bytes past the cap were dropped"),
+            "a flag is not a count: {}",
+            shown.output
+        );
+        assert_eq!(
+            shown.meta.get("logDropped").and_then(Value::as_u64),
+            Some(extra as u64)
+        );
+        let status = tool.call(call(&dir, json!({"action":"status","id":"jbig"})));
+        assert!(!status.is_error, "{}", status.output);
+        assert!(
+            status.output.contains("4321 bytes dropped"),
+            "{}",
+            status.output
+        );
     }
 
     #[test]
