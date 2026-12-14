@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These forty-seven types have producers in `agent-evolution` today:
+The v1 type catalogue is **open**. These forty-nine types have producers in `agent-evolution` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -215,6 +215,8 @@ The v1 type catalogue is **open**. These forty-seven types have producers in `ag
 | `feedback/record` | an operator rated one assistant message (§4.0.24) | `targetSeq` (seq of the assistant row), `rating` (`like`/`dislike`), optional `note`, `idempotencyKey` |
 | `progress/update` | the model reported how far a long task has got (§4.0.19) | `text` (one line, at most 512 bytes), optional `percent` (0–100) |
 | `image/offload` | the loop withheld one image from a request because the image budget was exhausted (§4.0.26) | `seq` (source record), `part` (index inside its parts list), `mediaType`, `bytes`, `reason` (`image_budget`) |
+| `workflow/agent` | one agent a `run_script` script started finished (§4.0.31) | `parent` (the `run_script` call), `index` (its position in the batch, 0 based), `name`, `ok` (bool), optional `ms`, optional `bytes`, optional `note` |
+| `workflow/run` | a `run_script` script that started at least one agent closed (§4.0.32) | `parent` (the `run_script` call), `agents` (how many it started), `failed` (how many came back not ok), `ok` (bool), optional `ms` |
 
 ### 4.0 Event classes
 
@@ -262,6 +264,8 @@ same log, and the log remains the only truth.
 | `command/run` | durable |
 | `feedback/record` | durable |
 | `image/offload` | durable |
+| `workflow/agent` | durable |
+| `workflow/run` | durable |
 | `step/start` | live |
 | `step/end` | live |
 | `llm/call` | live |
@@ -1430,6 +1434,61 @@ tell them apart by the event type.
 4. **An unknown seq is refused by whoever asked for it.** The CLI fails before
    the turn starts when `--quote` names no row with text, rather than sending an
    empty quotation the model cannot tell from a missing one.
+
+### 4.0.31 `workflow/agent`: an agent a script started
+
+| member | type | when |
+|     |     |     |
+| `parent` | string | always — the `run_script` call whose script started it |
+| `index` | number | always — its position in the batch, 0 based |
+| `name` | string | always — the label the script gave it |
+| `ok` | bool | always — whether the agent finished its work |
+| `ms` | number | when the runner timed it |
+| `bytes` | number | when the runner knows how large the answer was |
+| `note` | string | when the agent failed, or when the runner had something to say |
+
+1. **One row per agent, not one per script.** A script that starts four agents
+   writes four rows, so a reader can tell four children from one child with four
+   times the work. `index` is what lets it pair a row with the spec the script
+   wrote, in the order it wrote them.
+2. **`parent` comes from the call, not the row.** The loop fills it from the
+   `run_script` call it is recording, so a tool cannot claim a parent that is not
+   the call it ran inside.
+3. **`ok` is about the agent's work, not about the start.** An agent that ran and
+   answered badly is `ok: false` with a `note`; an agent that never started is not
+   a row at all — the tool refuses the call, and the script sees a JavaScript
+   exception it may catch. That distinction is the whole reason the row exists.
+4. **The row is written before the script's own `tool/result`**, because the
+   agents ran first: a reader that follows `parent` from a child row reaches the
+   call that started it last.
+5. **No background.** An agent started here lives exactly as long as the tool
+   call that started it. A script cannot ask for `background`, because nothing
+   would be left to record it: the call would end and the child would keep
+   running with no row in this log to say so. The alternative is `agents([...])`
+   (a batch, synchronous join) or the `subagent` tool's own `background: true`,
+   whose result returns as a next-turn message.
+
+### 4.0.32 `workflow/run`: the script that started them
+
+| member | type | when |
+|     |     |     |
+| `parent` | string | always — the `run_script` call |
+| `agents` | number | always — how many agents it started |
+| `failed` | number | always — how many came back not `ok` |
+| `ok` | bool | always — whether all of them were `ok` |
+| `ms` | number | when the tool timed the batch |
+
+1. **One closing row, only when agents ran.** A script that started none writes
+   neither this row nor a `workflow/agent`, so "no row" means "no orchestration"
+   rather than "zero agents". A reader that wants a count takes `agents`.
+2. **It is a summary and cannot disagree.** `failed` and `ok` are what the rows
+   before it say; a reader that doubts them can fold the `workflow/agent` rows
+   itself and get the same answer. The row exists so a client that only wants
+   "did this script fan out" does not have to walk the children.
+3. **Two rows, not four.** A script runs inside one tool call, so "the batch
+   started" and "the batch ended" would land at the same instant with the same
+   facts; this contract writes only what it can tell apart — each agent's row, and
+   one row for the batch.
 
 ## 5. Append only, never rewrite
 

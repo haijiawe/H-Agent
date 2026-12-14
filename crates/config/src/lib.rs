@@ -807,6 +807,14 @@ pub struct PtcConfig {
     /// Wall clock for one script, in milliseconds. Zero means the default. The
     /// parent call gets the same deadline, so a script cannot outlive it.
     pub wall_ms: u64,
+    /// Whether a script may start agents with `agent()`.
+    ///
+    /// Off by default, and off even when `enabled` is on: starting a child is a
+    /// second decision an operator makes on purpose, and a script engine that
+    /// silently gained the ability to fan out work would be the kind of quiet
+    /// widening this tree refuses. On, a script-started agent is a worker on the
+    /// same path `team` uses — same tool gate, same limits, same event log.
+    pub agents: bool,
 }
 
 impl Default for PtcConfig {
@@ -815,6 +823,7 @@ impl Default for PtcConfig {
             enabled: false,
             memory_mb: 64,
             wall_ms: 20_000,
+            agents: false,
         }
     }
 }

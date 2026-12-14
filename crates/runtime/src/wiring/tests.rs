@@ -748,12 +748,21 @@ fn skill_file_read_refuses_to_escape_the_skill_directory() {
 /// team runner needs one, and nothing here runs a turn with it.
 struct SilentProvider;
 
-struct SilentStream;
+struct SilentStream {
+    /// A stream ends by answering `None`, exactly like a real one. Answering the
+    /// stop reason forever is not a provider, it is a hang: the loop keeps
+    /// reading until the stream says it is over.
+    done: bool,
+}
 
 impl agent_evolution_llm::Stream for SilentStream {
     fn recv(
         &mut self,
     ) -> std::result::Result<Option<agent_evolution_llm::Delta>, agent_evolution_core::Error> {
+        if self.done {
+            return Ok(None);
+        }
+        self.done = true;
         Ok(Some(agent_evolution_llm::Delta {
             stop_reason: Some("stop".to_string()),
             ..Default::default()
@@ -768,7 +777,7 @@ impl agent_evolution_llm::Provider for SilentProvider {
         _request: &agent_evolution_llm::Request,
     ) -> std::result::Result<Box<dyn agent_evolution_llm::Stream>, agent_evolution_core::Error>
     {
-        Ok(Box::new(SilentStream))
+        Ok(Box::new(SilentStream { done: false }))
     }
 }
 
@@ -851,6 +860,58 @@ fn run_script_exists_only_when_ptc_is_on_and_reaches_the_executor() {
     ));
     assert!(!result.is_error, "{}", result.output);
     assert_eq!(result.output, "ok");
+}
+
+/// `agent()` inside a script is its own switch.
+///
+/// `ptc.enabled` alone must not hand a script the ability to start children, and
+/// the refusal must name the knob instead of failing somewhere later: a script
+/// author who turned on a script engine did not thereby ask for fan-out. With
+/// `ptc.agents` on, the same call reaches the worker runner `team` uses, which is
+/// the point of the wiring — one child path, not a second weaker one.
+#[test]
+fn a_script_may_start_an_agent_only_when_agents_are_on() {
+    let base = scratch("ptc-agents");
+    let workspace = base.to_string_lossy().to_string();
+
+    let mut cfg = Config::defaults();
+    cfg.ptc.enabled = true;
+    let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
+    let refused = runtime.executor().run(agent_evolution_tool::Call::new(
+        "c1",
+        "run_script",
+        serde_json::json!({
+            "script": "agent({prompt: 'say hi'})",
+            "throwOnError": true
+        }),
+        workspace.clone(),
+    ));
+    assert!(refused.is_error, "{}", refused.output);
+    assert!(
+        refused.output.contains("ptc.agents"),
+        "the refusal must name the switch that would allow this: {}",
+        refused.output
+    );
+
+    cfg.ptc.agents = true;
+    let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
+    let answered = runtime.executor().run(agent_evolution_tool::Call::new(
+        "c1",
+        "run_script",
+        serde_json::json!({
+            "script": "agent({prompt: 'say hi'})",
+            "throwOnError": true
+        }),
+        workspace.clone(),
+    ));
+    assert!(!answered.is_error, "{}", answered.output);
+    let envelope: serde_json::Value =
+        serde_json::from_str(&answered.output).expect("one agent's envelope");
+    assert_eq!(
+        envelope.get("ok"),
+        Some(&serde_json::json!(true)),
+        "{envelope}"
+    );
 }
 
 /// Copy the plugin crate's reference plugin into a scratch root, because

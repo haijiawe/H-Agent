@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 
 use crate::contract::{Call, Result, Tool, ERR_BAD_ARGS};
 use crate::executor::Executor;
+use crate::ptc::agents::{installed_agents, AgentRun, AgentSlot, AgentSpec, ScriptAgents};
 use crate::ptc::{self, Bridge, Budget};
 
 /// The name the model calls.
@@ -38,11 +39,37 @@ pub const SCRIPT_TOOL: &str = "run_script";
 pub const CODE_NOT_ENABLED: &str = "script_not_enabled";
 /// The script itself failed: a syntax error, a thrown exception, a runaway loop.
 pub const CODE_SCRIPT_FAILED: &str = "script_failed";
+/// The script asked for an agent and this session has no runner for one.
+pub const CODE_AGENTS_REFUSED: &str = "script_agents_refused";
 
 /// The member of a tool result's `meta` that carries the inner calls. The loop
 /// reads it and writes one `tool/call` + `tool/result` pair per row; the name is
 /// spelled here because the tool crate cannot depend on the agent crate.
 pub const SCRIPT_CALLS_META: &str = "scriptCalls";
+
+/// The member of a tool result's `meta` that carries one row per agent a script
+/// started. The loop writes one `workflow/agent` per row, then one
+/// `workflow/run` closing the orchestration.
+pub const SCRIPT_AGENTS_META: &str = "scriptAgents";
+
+/// The member that closes the orchestration: how many agents ran, whether all
+/// of them succeeded, and how long the whole thing took.
+pub const SCRIPT_RUN_META: &str = "scriptRun";
+
+/// The most agents one `agents([...])` call may fan out to. A script that asks
+/// for more is refused by name: the pool behind the runner is the real ceiling,
+/// and a number here keeps a typo (`agents(Array(500).fill(...))`) from filling
+/// the queue before anything runs.
+pub const MAX_PARALLEL_AGENTS: usize = 4;
+
+/// The longest prompt one agent may be given, in bytes. A prompt this large is
+/// usually a file pasted instead of named, and the child would spend its window
+/// reading what the parent already had.
+pub const MAX_AGENT_PROMPT_BYTES: usize = 8 * 1024;
+
+/// The most of an agent's answer copied into its log row. The full text goes
+/// back to the script; the row is the audit trail.
+pub const AGENT_ROW_BYTES: usize = 2048;
 
 /// The most a script may return. Above this the model would be paying context
 /// for bytes it cannot act on; the note says how to ask for less.
@@ -84,6 +111,7 @@ fn installed(slot: &Slot) -> Option<Arc<Executor>> {
 
 pub struct RunScriptTool {
     slot: Slot,
+    agents: AgentSlot,
     limits: ptc::Limits,
 }
 
@@ -91,6 +119,7 @@ impl RunScriptTool {
     pub fn new(memory_bytes: usize, wall: Duration) -> Self {
         Self {
             slot: Arc::new(Mutex::new(None)),
+            agents: Arc::new(Mutex::new(None)),
             limits: ptc::Limits { memory_bytes, wall },
         }
     }
@@ -98,6 +127,13 @@ impl RunScriptTool {
     /// The slot the wiring fills after the executor exists.
     pub fn slot(&self) -> Slot {
         Arc::clone(&self.slot)
+    }
+
+    /// The slot the wiring fills with an agent runner, and leaves empty when the
+    /// operator did not turn agents on. Empty is a refusal the script can catch,
+    /// never an empty success.
+    pub fn agents_slot(&self) -> AgentSlot {
+        Arc::clone(&self.agents)
     }
 }
 
@@ -121,8 +157,12 @@ impl Tool for RunScriptTool {
                 "parent field naming this call. Call a tool as tools.fs_read({path: \"a.txt\"}) ",
                 "and read the envelope {ok, output, code}; a call that ran and failed is an ",
                 "envelope with ok:false unless throwOnError is true, which throws instead. ",
-                "remaining() reports {remainingMs, calls}. The value of the last expression is ",
-                "the tool result; past 64 KiB it is cut. A script may not call run_script."
+                "remaining() reports {remainingMs, calls}. When the session has an agent ",
+                "runner, agent({prompt, name}) starts one child agent and answers ",
+                "{ok, name, text, note}, and agents([...]) runs up to 4 at once and answers ",
+                "one result per spec; a script may not start a background agent, because it ",
+                "may not outlive this call. The value of the last expression is the tool ",
+                "result; past 64 KiB it is cut. A script may not call run_script."
             )
             .to_string(),
             schema: json!({
@@ -191,6 +231,7 @@ impl Tool for RunScriptTool {
         // reader that wants "what did this script read" would otherwise have to
         // sum rows it truncated, and a row is capped at `LOG_ROW_BYTES`.
         let read_bytes = Arc::new(AtomicUsize::new(0));
+        let agent_rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
         let script = format!("{}\n{}", tools_prelude(&specs), args.script);
         let bridge = Script {
             executor: Arc::clone(&executor),
@@ -202,6 +243,10 @@ impl Tool for RunScriptTool {
             calls: 0,
             throw_on_error: args.throw_on_error,
             deadline,
+            agents: installed_agents(&self.agents),
+            agent_rows: Arc::clone(&agent_rows),
+            agents_started: 0,
+            agents_failed: 0,
         };
         let outcome = ptc::run(
             &script,
@@ -212,6 +257,10 @@ impl Tool for RunScriptTool {
             },
         );
         let recorded = match rows.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        let recorded_agents = match agent_rows.lock() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
@@ -250,6 +299,30 @@ impl Tool for RunScriptTool {
             "scriptWallMs".to_string(),
             json!(started.elapsed().as_millis() as i64),
         );
+        // The agents a script started are facts about this call, and the loop is
+        // still the only writer: the rows go back with the result and the loop
+        // turns each into a `workflow/agent`, then closes the run.
+        if !recorded_agents.is_empty() {
+            let failed = recorded_agents
+                .iter()
+                .filter(|row| row.get("ok").and_then(Value::as_bool) != Some(true))
+                .count();
+            let agents = recorded_agents.len();
+            result.meta.insert(
+                SCRIPT_AGENTS_META.to_string(),
+                Value::Array(recorded_agents),
+            );
+            result.meta.insert(
+                SCRIPT_RUN_META.to_string(),
+                json!({
+                    "parent": call.id,
+                    "agents": agents,
+                    "failed": failed,
+                    "ok": failed == 0,
+                    "ms": started.elapsed().as_millis() as i64,
+                }),
+            );
+        }
         result
     }
 
@@ -272,6 +345,99 @@ struct Script {
     calls: usize,
     throw_on_error: bool,
     deadline: Instant,
+    /// The runner `agent()` uses, or `None` when the operator did not enable
+    /// agents. `None` is a refusal with a reason, never an empty answer.
+    agents: Option<Arc<dyn ScriptAgents>>,
+    agent_rows: Arc<Mutex<Vec<Value>>>,
+    /// How many agents this script has started, which is also the index the next
+    /// row gets.
+    agents_started: usize,
+    agents_failed: usize,
+}
+
+/// One agent as a script wrote it.
+///
+/// `deny_unknown_fields` is the whole point: a script that spells an option
+/// `bg` or `model` gets a refusal naming the argument instead of an agent that
+/// quietly ignored what it asked for.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentArgs {
+    #[serde(default)]
+    name: String,
+    prompt: String,
+    #[serde(default)]
+    tools: Option<Vec<String>>,
+    #[serde(default)]
+    persona: String,
+    #[serde(default)]
+    isolate: bool,
+    /// Accepted only so it can be refused by name: a script's lifetime is its
+    /// call, and an agent that outlived it would have no row to land in.
+    #[serde(default)]
+    background: bool,
+}
+
+impl AgentArgs {
+    /// Decode one spec, or explain what a spec looks like.
+    ///
+    /// The message names the members rather than echoing the JSON parser: a
+    /// script author has the schema in the tool description and needs to know
+    /// which word was wrong.
+    fn decode(spec: &str) -> std::result::Result<Self, String> {
+        let value: Value = if spec.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(spec).map_err(|err| {
+                format!(
+                    "agent(): the spec is not valid JSON ({err}); expected {{\"prompt\": \"<what to do>\", \"name\": \"<short label>\"}}"
+                )
+            })?
+        };
+        serde_json::from_value(value).map_err(|err| {
+            format!(
+                "agent(): {err}; expected {{\"prompt\": \"<what to do>\", \"name\": \"<short label>\"}} with only name, prompt, tools, persona, isolate"
+            )
+        })
+    }
+
+    /// The spec as the runner sees it, after the checks the host owns.
+    fn checked(self, position: usize) -> std::result::Result<AgentSpec, String> {
+        if self.background {
+            return Err(
+                "agent(): background is not available inside a script. A script's lifetime is this \
+                 tool call, so an agent started here would outlive the call that has to record it. \
+                 Use agents([...]) to run several at once and wait, or call the subagent tool with \
+                 background: true for a child that reports back in a later turn."
+                    .to_string(),
+            );
+        }
+        let prompt = self.prompt.trim();
+        if prompt.is_empty() {
+            return Err(format!(
+                "agent(): prompt is empty; agent #{} needs the task it should do",
+                position + 1
+            ));
+        }
+        if prompt.len() > MAX_AGENT_PROMPT_BYTES {
+            return Err(format!(
+                "agent(): prompt is {} bytes and the limit is {MAX_AGENT_PROMPT_BYTES}; name the file it should read instead of pasting it",
+                prompt.len()
+            ));
+        }
+        let name = if self.name.trim().is_empty() {
+            format!("agent-{}", position + 1)
+        } else {
+            self.name.trim().to_string()
+        };
+        Ok(AgentSpec {
+            name,
+            prompt: prompt.to_string(),
+            tools: self.tools,
+            persona: self.persona,
+            isolate: self.isolate,
+        })
+    }
 }
 
 impl Bridge for Script {
@@ -349,6 +515,166 @@ impl Bridge for Script {
             calls: self.calls,
         }
     }
+
+    /// One agent, waited for.
+    fn agent(&mut self, spec: &str) -> std::result::Result<String, String> {
+        let runner = self.runner()?;
+        let spec = AgentArgs::decode(spec)?.checked(self.agents_started)?;
+        let index = self.agents_started;
+        self.agents_started += 1;
+        // A runner that cannot start an agent at all is a refusal the script can
+        // catch; nothing ran, so no row is written.
+        let (run, ms) = run_agent(runner.as_ref(), &spec)?;
+        let (envelope, row) = self.record(index, &spec, run, ms);
+        self.push_row(row);
+        Ok(envelope.to_string())
+    }
+
+    /// Several agents at once, all waited for.
+    ///
+    /// The default in [`Bridge`] runs them one after another; this one runs them
+    /// in parallel because a fan-out that is secretly serial spends the wall
+    /// clock of every agent in turn. The bound is stated rather than guessed: a
+    /// script that asks for more than [`MAX_PARALLEL_AGENTS`] is refused before
+    /// anything starts, so a typo cannot fill the runner's queue behind the
+    /// caller's back.
+    fn agents(&mut self, spec: &str) -> std::result::Result<String, String> {
+        let runner = self.runner()?;
+        let value: Value = serde_json::from_str(spec).map_err(|err| {
+            format!("agents(): the argument is not a JSON array ({err}); expected [{{\"prompt\": \"...\"}}]")
+        })?;
+        let Value::Array(items) = value else {
+            return Err(
+                "agents(): expected an array of specs, for example [{prompt: 'review a'}, {prompt: 'review b'}]"
+                    .to_string(),
+            );
+        };
+        if items.is_empty() {
+            return Err(
+                "agents(): the array is empty; pass at least one spec, or call nothing at all"
+                    .to_string(),
+            );
+        }
+        if items.len() > MAX_PARALLEL_AGENTS {
+            return Err(format!(
+                "agents(): {} specs at once, and the limit is {MAX_PARALLEL_AGENTS}; call agents() again with the next batch",
+                items.len()
+            ));
+        }
+        // Every spec is checked before any of them starts: a batch that is
+        // wrong at position 3 must not spend three agents finding that out.
+        let mut specs = Vec::with_capacity(items.len());
+        for (offset, item) in items.into_iter().enumerate() {
+            let position = self.agents_started + offset;
+            let decoded: AgentArgs = serde_json::from_value(item).map_err(|err| {
+                format!(
+                    "agents(): spec #{}: {err}; expected {{\"prompt\": \"...\"}} with only name, prompt, tools, persona, isolate",
+                    position + 1
+                )
+            })?;
+            specs.push(decoded.checked(position)?);
+        }
+
+        let first = self.agents_started;
+        self.agents_started += specs.len();
+        let runs: Vec<std::result::Result<(AgentRun, i64), String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = specs
+                .iter()
+                .map(|spec| {
+                    let runner = Arc::clone(&runner);
+                    scope.spawn(move || run_agent(runner.as_ref(), spec))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| Err("agents(): an agent thread panicked".to_string()))
+                })
+                .collect()
+        });
+
+        let mut out = Vec::with_capacity(specs.len());
+        let mut failure: Option<String> = None;
+        for (offset, (spec, run)) in specs.iter().zip(runs).enumerate() {
+            match run {
+                Ok((run, ms)) => {
+                    let (envelope, row) = self.record(first + offset, spec, run, ms);
+                    self.push_row(row);
+                    out.push(envelope);
+                }
+                // One agent that could not start does not discard the ones that
+                // did: their rows are already facts. The batch reports the first
+                // refusal as an exception, and the script decides what next.
+                Err(why) => {
+                    if failure.is_none() {
+                        failure = Some(format!("agents(): spec #{}: {why}", first + offset + 1));
+                    }
+                }
+            }
+        }
+        match failure {
+            Some(why) => Err(why),
+            None => Ok(Value::Array(out).to_string()),
+        }
+    }
+}
+
+impl Script {
+    fn runner(&self) -> std::result::Result<Arc<dyn ScriptAgents>, String> {
+        self.agents.clone().ok_or_else(|| {
+            "agent(): this session has no agent runner wired, so nothing was started. Agents inside a \
+             script are opt-in (`ptc.agents`); until the operator turns them on, do the work with \
+             tools, or call the subagent tool directly."
+                .to_string()
+        })
+    }
+
+    /// The envelope the script sees and the row the log gets, from one run.
+    fn record(&mut self, index: usize, spec: &AgentSpec, run: AgentRun, ms: i64) -> (Value, Value) {
+        if !run.ok {
+            self.agents_failed += 1;
+        }
+        let (note, cut) = head_at(&run.note, AGENT_ROW_BYTES);
+        let row = json!({
+            "index": index,
+            "name": spec.name,
+            "ok": run.ok,
+            "bytes": run.text.len(),
+            "ms": ms,
+            "note": note,
+            "truncated": cut,
+        });
+        let envelope = json!({
+            "ok": run.ok,
+            "name": spec.name,
+            "text": run.text,
+            "note": run.note,
+        });
+        (envelope, row)
+    }
+
+    fn push_row(&self, row: Value) {
+        match self.agent_rows.lock() {
+            Ok(mut rows) => rows.push(row),
+            Err(poisoned) => poisoned.into_inner().push(row),
+        }
+    }
+}
+
+/// Run one agent and time it.
+///
+/// The timing is measured here rather than asked of the runner: a runner that
+/// forgot to report it would make every row look instant, and the number a
+/// reader compares is "how long did this agent take".
+fn run_agent(
+    runner: &dyn ScriptAgents,
+    spec: &AgentSpec,
+) -> std::result::Result<(AgentRun, i64), String> {
+    let started = Instant::now();
+    let run = runner.run(spec)?;
+    Ok((run, started.elapsed().as_millis() as i64))
 }
 
 /// The `tools.<name>(args)` functions, generated from the schemas this session
@@ -571,6 +897,54 @@ mod tests {
     use crate::{FsRead, Registry};
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize as TestCounter;
+
+    /// A runner that answers with the prompt it was given, so a test can tell
+    /// which agent produced which text without a real model.
+    struct EchoAgents {
+        seen: Mutex<Vec<AgentSpec>>,
+        running: TestCounter,
+        peak: TestCounter,
+        delay: Duration,
+    }
+
+    impl EchoAgents {
+        fn new(delay: Duration) -> Self {
+            Self {
+                seen: Mutex::new(Vec::new()),
+                running: TestCounter::new(0),
+                peak: TestCounter::new(0),
+                delay,
+            }
+        }
+
+        fn seen(&self) -> Vec<AgentSpec> {
+            match self.seen.lock() {
+                Ok(guard) => guard.clone(),
+                Err(poisoned) => poisoned.into_inner().clone(),
+            }
+        }
+    }
+
+    impl ScriptAgents for EchoAgents {
+        fn run(&self, spec: &AgentSpec) -> std::result::Result<AgentRun, String> {
+            match self.seen.lock() {
+                Ok(mut seen) => seen.push(spec.clone()),
+                Err(poisoned) => poisoned.into_inner().push(spec.clone()),
+            }
+            // Peak overlap is measured, not inferred from elapsed time: this is
+            // what makes "agents() really overlapped" an assertion.
+            let now = self.running.fetch_add(1, Ordering::AcqRel) + 1;
+            self.peak.fetch_max(now, Ordering::AcqRel);
+            std::thread::sleep(self.delay);
+            self.running.fetch_sub(1, Ordering::AcqRel);
+            Ok(AgentRun {
+                ok: !spec.prompt.contains("fail"),
+                note: format!("{} ran", spec.name),
+                text: format!("{}:{}", spec.name, spec.prompt),
+            })
+        }
+    }
 
     /// A tool that answers with its own name and the `text` argument, so the
     /// assertions can tell which call produced which output.
@@ -904,5 +1278,213 @@ mod tests {
         );
         assert!(!result.is_error, "{}", result.output);
         assert_eq!(result.output, "0:1:true");
+    }
+
+    /// The same executor, plus an agent runner behind its slot.
+    fn executor_with_agents(
+        tools: Vec<Arc<dyn Tool>>,
+        workspace: &str,
+        agents: Arc<dyn ScriptAgents>,
+    ) -> Arc<Executor> {
+        let mut all = tools;
+        let script = RunScriptTool::new(8 * 1024 * 1024, Duration::from_secs(20));
+        let slot = script.slot();
+        let agent_slot = script.agents_slot();
+        all.push(Arc::new(script));
+        let executor = Arc::new(Executor::from_registry(
+            Registry::new(all),
+            ExecutorOptions {
+                workspace: workspace.to_string(),
+                ..ExecutorOptions::default()
+            },
+        ));
+        install(&slot, Arc::clone(&executor));
+        crate::ptc::install_agents(&agent_slot, agents);
+        executor
+    }
+
+    fn agent_rows(result: &Result) -> Vec<Value> {
+        result
+            .meta
+            .get(SCRIPT_AGENTS_META)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_script_starts_an_agent_and_reads_its_answer() {
+        let echo = Arc::new(EchoAgents::new(Duration::ZERO));
+        let executor = executor_with_agents(vec![], "/ws", echo.clone());
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": "const r = agent({name: 'scout', prompt: 'read a'}); r.ok + '|' + r.text"}),
+        );
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.output, "true|scout:read a");
+
+        // The runner saw exactly what the script asked for.
+        let seen = echo.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].name, "scout");
+        assert_eq!(seen[0].prompt, "read a");
+
+        // And the call says so in its meta, which is what the loop writes down.
+        let rows = agent_rows(&result);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].get("index"), Some(&json!(0)));
+        assert_eq!(rows[0].get("name"), Some(&json!("scout")));
+        assert_eq!(rows[0].get("ok"), Some(&json!(true)));
+        let run = result
+            .meta
+            .get(SCRIPT_RUN_META)
+            .and_then(Value::as_object)
+            .expect("the run is closed");
+        assert_eq!(run.get("agents"), Some(&json!(1)));
+        assert_eq!(run.get("ok"), Some(&json!(true)));
+        assert_eq!(run.get("parent"), Some(&json!("c1")));
+    }
+
+    #[test]
+    fn an_unwired_runner_refuses_and_names_the_knob() {
+        // No agents slot filled: the same tool, nothing behind it.
+        let (executor, _slot) = executor_with(vec![probe("alpha")], "/ws");
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": "agent({prompt: 'never runs'})"}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert!(
+            result.output.contains("no agent runner wired"),
+            "the refusal has to say nothing ran: {}",
+            result.output
+        );
+        assert!(
+            result.output.contains("ptc.agents"),
+            "and name the switch that would fix it: {}",
+            result.output
+        );
+        // Nothing ran, so nothing is recorded as having run.
+        assert!(agent_rows(&result).is_empty());
+    }
+
+    #[test]
+    fn agents_overlap_and_every_row_keeps_its_index() {
+        let echo = Arc::new(EchoAgents::new(Duration::from_millis(60)));
+        let executor = executor_with_agents(vec![], "/ws", echo.clone());
+        let result = run_script(
+            &executor,
+            "c9",
+            json!({"script": "agents([{name: 'a', prompt: 'one'}, {name: 'b', prompt: 'two'}, {name: 'c', prompt: 'fail'}]).map(r => r.name + ':' + r.ok).join(',')"}),
+        );
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.output, "a:true,b:true,c:false");
+        assert!(
+            echo.peak.load(Ordering::Acquire) >= 2,
+            "three agents were asked for and only {} ran at once",
+            echo.peak.load(Ordering::Acquire)
+        );
+
+        let rows = agent_rows(&result);
+        let indices: Vec<u64> = rows
+            .iter()
+            .filter_map(|row| row.get("index").and_then(Value::as_u64))
+            .collect();
+        assert_eq!(indices, vec![0, 1, 2], "results keep the order asked for");
+        let run = result.meta.get(SCRIPT_RUN_META).expect("the run closes");
+        assert_eq!(run.get("agents"), Some(&json!(3)));
+        assert_eq!(
+            run.get("failed"),
+            Some(&json!(1)),
+            "a failed agent is counted, not hidden"
+        );
+        assert_eq!(run.get("ok"), Some(&json!(false)));
+    }
+
+    #[test]
+    fn a_batch_over_the_limit_is_refused_before_anything_starts() {
+        let echo = Arc::new(EchoAgents::new(Duration::ZERO));
+        let executor = executor_with_agents(vec![], "/ws", echo.clone());
+        let too_many = (0..=MAX_PARALLEL_AGENTS)
+            .map(|n| format!("{{prompt: 'p{n}'}}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": format!("agents([{too_many}])")}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert!(
+            result
+                .output
+                .contains(&format!("the limit is {MAX_PARALLEL_AGENTS}")),
+            "{}",
+            result.output
+        );
+        assert!(echo.seen().is_empty(), "nothing started, so nothing ran");
+    }
+
+    #[test]
+    fn a_background_agent_is_refused_with_the_alternative() {
+        let echo = Arc::new(EchoAgents::new(Duration::ZERO));
+        let executor = executor_with_agents(vec![], "/ws", echo);
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": "agent({prompt: 'x', background: true})"}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert!(
+            result
+                .output
+                .contains("background is not available inside a script"),
+            "{}",
+            result.output
+        );
+        assert!(
+            result.output.contains("agents([...])"),
+            "the refusal names what to do instead: {}",
+            result.output
+        );
+    }
+
+    #[test]
+    fn an_unknown_agent_option_is_refused_by_name() {
+        let echo = Arc::new(EchoAgents::new(Duration::ZERO));
+        let executor = executor_with_agents(vec![], "/ws", echo.clone());
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": "agent({prompt: 'x', model: 'sonnet'})"}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert!(result.output.contains("model"), "{}", result.output);
+        assert!(
+            result.output.contains("expected {"),
+            "the refusal shows the shape: {}",
+            result.output
+        );
+        assert!(echo.seen().is_empty());
+    }
+
+    #[test]
+    fn an_agent_prompt_that_is_a_pasted_file_is_refused() {
+        let echo = Arc::new(EchoAgents::new(Duration::ZERO));
+        let executor = executor_with_agents(vec![], "/ws", echo);
+        let long = "x".repeat(MAX_AGENT_PROMPT_BYTES + 1);
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": format!("agent({{prompt: '{long}'}})")}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert!(
+            result.output.contains("name the file it should read"),
+            "{}",
+            result.output
+        );
     }
 }

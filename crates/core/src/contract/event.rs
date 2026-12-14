@@ -354,6 +354,26 @@ impl EventType {
     /// See `docs/contracts/events-v1.md` §4.0.29.
     pub const TURN_OUTLINE: EventType = EventType("turn/outline");
 
+    /// One child agent a `run_script` script started, and what it answered.
+    ///
+    /// Written by the loop from the rows the tool hands back, because the tool
+    /// ran the agent but may not append events. `parent` names the `run_script`
+    /// call exactly as `tool/call` does for an inner call, so a reader can
+    /// rebuild the orchestration from the log alone. Payload:
+    /// `{parent, index, name, ok, ms, bytes}` plus `note` when the runner said
+    /// something about how it went. See `docs/contracts/events-v1.md` §4.0.31.
+    pub const WORKFLOW_AGENT: EventType = EventType("workflow/agent");
+
+    /// The orchestration one `run_script` call performed is closed.
+    ///
+    /// The closing fact: how many agents ran, how many failed, whether the run
+    /// as a whole succeeded, and the wall clock. It is written even when the run
+    /// failed, because "three agents started, two failed" is a fact a reader
+    /// needs; only a call that started none writes no run row. Payload:
+    /// `{parent, agents, failed, ok, ms}`. See `docs/contracts/events-v1.md`
+    /// §4.0.32.
+    pub const WORKFLOW_RUN: EventType = EventType("workflow/run");
+
     /// Every type this build knows. A test asserts it matches the contract
     /// document, and the reader uses it to decide what it can fold.
     pub const ALL: &'static [EventType] = &[
@@ -404,6 +424,8 @@ impl EventType {
         EventType::IMAGE_OFFLOAD,
         EventType::SESSION_TITLED,
         EventType::TURN_OUTLINE,
+        EventType::WORKFLOW_AGENT,
+        EventType::WORKFLOW_RUN,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -462,7 +484,9 @@ impl EventType {
             | "feedback/record"
             | "image/offload"
             | "session/titled"
-            | "turn/outline" => EventClass::Durable,
+            | "turn/outline"
+            | "workflow/agent"
+            | "workflow/run" => EventClass::Durable,
             "step/start" | "step/end" | "llm/call" | "request/header" | "request/context"
             | "assistant/attempt" | "agent/status" | "progress/update" => EventClass::Live,
             "hook/rewrite" => EventClass::Capability,

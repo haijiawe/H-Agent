@@ -251,6 +251,9 @@ impl WiredTools {
         if let Some(slot) = &self.script_slot {
             agent_evolution_tool::ptc::install(slot, Arc::new(executor.clone()));
         }
+        // `agent()` is not filled here: it starts a child through the same worker
+        // path `team` uses, so it does not depend on which executor is running
+        // this turn's script, and `wiring` fills it once.
     }
 
     /// The same executor, narrowed to the agent loop's `ToolRunner` seam.
@@ -1298,66 +1301,90 @@ fn register_team(
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
     team_wanted: bool,
+    agents_slot: Option<&agent_evolution_tool::ptc::AgentSlot>,
     expert_set: Option<&agent_evolution_experts::Set>,
     allowed: Option<&BTreeSet<String>>,
     logger: &NoteLogger,
     notes: &mut Notes,
 ) {
-    // --- Team tool (registered now that the policy exists) -------------------
-    if team_wanted
-        && allowed
-            .as_ref()
-            .is_none_or(|set| set.contains(bridges::TEAM_TOOL_NAME))
-    {
-        match build_worker_runner(
-            options,
-            Arc::clone(registry),
-            Arc::clone(policy),
-            logger.clone(),
-        ) {
-            Ok(runner) => {
-                let workers = Arc::new(bridges::SubagentWorkers::new(
-                    Arc::clone(&runner),
-                    options.workspace.clone(),
-                ));
-                // Both bridges take the same runner behind the same trait
-                // object; the concrete runner is dropped here so the two tools
-                // cannot drift to different ones.
-                let shared: Arc<dyn agent_evolution_team::WorkerRunner> = workers.clone();
-                let tool = bridges::TeamTool::new(
-                    Arc::clone(&shared),
-                    bridges::team_root(&options.data_dir),
-                    options.cfg.team.max_parallel as usize,
-                    options.limits,
-                );
-                // A member's `expert` is expanded only when a roster exists;
-                // without one the plain tool stays, exactly like `subagent`,
-                // and the schema does not advertise a field it would ignore.
-                match expert_set {
-                    Some(set) => registry.register_arc(Arc::new(bridges::ExpertAwareTeam::new(
-                        Arc::new(tool.with_expert_field()),
-                        set.clone(),
-                    ))),
-                    None => registry.register_arc(Arc::new(tool)),
-                }
-                // The workflow tool shares the same worker runner: a workflow is
-                // the same dispatcher with the order declared in advance, so a
-                // second runner would be a second set of options to keep equal.
-                if allowed
-                    .as_ref()
-                    .is_none_or(|set| set.contains(bridges::WORKFLOW_TOOL_NAME))
-                {
-                    registry.register_arc(Arc::new(bridges::WorkflowTool::new(
-                        shared,
-                        bridges::team_root(&options.data_dir).join("workflows"),
-                        options.workspace.clone(),
-                        options.cfg.team.max_parallel as usize,
-                        options.limits,
-                    )));
-                }
-            }
-            Err(err) => notes.push(format!("team tool skipped: {}", err.message())),
+    // Two callers want a worker runner and they must get the same one: `team`
+    // and `workflow` dispatch workers, and a script's `agent()` starts the same
+    // kind of child. Building it here once is what keeps them from drifting.
+    if !team_wanted && agents_slot.is_none() {
+        return;
+    }
+    let runner = match build_worker_runner(
+        options,
+        Arc::clone(registry),
+        Arc::clone(policy),
+        logger.clone(),
+    ) {
+        Ok(runner) => runner,
+        Err(err) => {
+            notes.push(format!("team tool skipped: {}", err.message()));
+            return;
         }
+    };
+    let workers = Arc::new(bridges::SubagentWorkers::new(
+        Arc::clone(&runner),
+        options.workspace.clone(),
+    ));
+    // Both bridges take the same runner behind the same trait object; the
+    // concrete runner is dropped here so the two tools cannot drift to
+    // different ones.
+    let shared: Arc<dyn agent_evolution_team::WorkerRunner> = workers.clone();
+
+    if let Some(slot) = agents_slot {
+        // `agent()` inside a script is a worker, not a fourth kind of child:
+        // same runner, same tool gate, same limits. A refusal here (a runner
+        // that would not start) leaves the slot empty, which a script sees as
+        // "no runner wired" rather than a silent no-op.
+        agent_evolution_tool::ptc::install_agents(
+            slot,
+            Arc::new(bridges::WorkerAgents::new(
+                Arc::clone(&shared),
+                bridges::team_root(&options.data_dir),
+            )),
+        );
+    }
+
+    if !team_wanted
+        || allowed
+            .as_ref()
+            .is_some_and(|set| !set.contains(bridges::TEAM_TOOL_NAME))
+    {
+        return;
+    }
+    let tool = bridges::TeamTool::new(
+        Arc::clone(&shared),
+        bridges::team_root(&options.data_dir),
+        options.cfg.team.max_parallel as usize,
+        options.limits,
+    );
+    // A member's `expert` is expanded only when a roster exists; without one the
+    // plain tool stays, exactly like `subagent`, and the schema does not
+    // advertise a field it would ignore.
+    match expert_set {
+        Some(set) => registry.register_arc(Arc::new(bridges::ExpertAwareTeam::new(
+            Arc::new(tool.with_expert_field()),
+            set.clone(),
+        ))),
+        None => registry.register_arc(Arc::new(tool)),
+    }
+    // The workflow tool shares the same worker runner: a workflow is the same
+    // dispatcher with the order declared in advance, so a second runner would be
+    // a second set of options to keep equal.
+    if allowed
+        .as_ref()
+        .is_none_or(|set| set.contains(bridges::WORKFLOW_TOOL_NAME))
+    {
+        registry.register_arc(Arc::new(bridges::WorkflowTool::new(
+            shared,
+            bridges::team_root(&options.data_dir).join("workflows"),
+            options.workspace.clone(),
+            options.cfg.team.max_parallel as usize,
+            options.limits,
+        )));
     }
 }
 
@@ -1653,12 +1680,18 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     // Opt-in (`ptc.enabled`). The tool is registered here but its executor is
     // installed by `WiredTools::executor`, because the executor is built from
     // this registry: the tool cannot hold the thing that holds it.
+    let mut agents_slot: Option<agent_evolution_tool::ptc::AgentSlot> = None;
     let script_slot = if options.cfg.ptc.enabled {
         let tool = agent_evolution_tool::ptc::RunScriptTool::new(
             options.cfg.ptc.memory_bytes(),
             options.cfg.ptc.wall(),
         );
         let slot = tool.slot();
+        agents_slot = if options.cfg.ptc.agents {
+            Some(tool.agents_slot())
+        } else {
+            None
+        };
         registry.register_arc(Arc::new(tool));
         Some(slot)
     } else {
@@ -1731,6 +1764,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         &registry,
         &policy,
         team_wanted,
+        agents_slot.as_ref(),
         expert_set.as_ref(),
         allowed.as_ref(),
         &logger,

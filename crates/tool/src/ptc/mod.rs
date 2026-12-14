@@ -17,18 +17,21 @@
 //! This module is deliberately free of `agent-evolution-tool` types: the
 //! bridge is a trait, and the registry wiring is what adapts it.
 
+pub mod agents;
 pub mod tool;
 
+pub use agents::{install_agents, installed_agents, AgentRun, AgentSlot, AgentSpec, ScriptAgents};
 pub use tool::{
-    install, RunScriptTool, Slot, CODE_NOT_ENABLED, CODE_SCRIPT_FAILED, DEFAULT_MEMORY_BYTES,
-    DEFAULT_WALL, LOG_ROW_BYTES, MAX_RESULT_BYTES, SCRIPT_CALLS_META, SCRIPT_TOOL,
+    install, RunScriptTool, Slot, CODE_AGENTS_REFUSED, CODE_NOT_ENABLED, CODE_SCRIPT_FAILED,
+    DEFAULT_MEMORY_BYTES, DEFAULT_WALL, LOG_ROW_BYTES, MAX_RESULT_BYTES, SCRIPT_AGENTS_META,
+    SCRIPT_CALLS_META, SCRIPT_RUN_META, SCRIPT_TOOL,
 };
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rquickjs::{CaughtError, Context, Ctx as Ctxt, Function, Runtime};
+use rquickjs::{CaughtError, Context, Ctx as Ctxt, Function, Runtime, Value};
 
 /// The only door a script has to the outside world.
 ///
@@ -47,6 +50,33 @@ pub trait Bridge {
     /// script that asks stop early instead of assuming it has room.
     fn budget(&self) -> Budget {
         Budget::default()
+    }
+
+    /// Start one child agent. `Err` becomes a JavaScript exception, exactly like
+    /// a refused tool call, so a script cannot mistake "never started" for "ran
+    /// and said nothing".
+    ///
+    /// The default refuses: a host that has not wired an agent runner has no
+    /// agents, and an empty success here would be the script equivalent of a
+    /// delegate that quietly did nothing.
+    fn agent(&mut self, spec: &str) -> Result<String, String> {
+        Err(format!(
+            "agent(): this session has no agent runner wired, so the agent for {spec} never started"
+        ))
+    }
+
+    /// Start several agents, as a JSON array of specs, and answer one JSON array
+    /// of results in the same order.
+    ///
+    /// The default refuses rather than looping over [`Bridge::agent`]: a host
+    /// that did not implement a batch did not decide whether overlap is safe,
+    /// and a serial batch pretending to be one would just be slower with no way
+    /// for the script to tell.
+    fn agents(&mut self, specs: &str) -> Result<String, String> {
+        Err(format!(
+            "agents(): this host runs one agent at a time, so {} never started",
+            clip_for_message(specs)
+        ))
     }
 }
 
@@ -83,8 +113,20 @@ impl Default for Limits {
 /// for an error.
 const HOST_ERROR: &str = "\u{1}host-error\u{1}";
 
-/// Installs `callTool` and `remaining`. A host failure becomes a JavaScript
-/// `Error`, so a script can catch it and decide what to do next.
+/// How much of a spec an error message may quote, in characters. A refusal that
+/// pastes a whole batch back is a refusal nobody reads.
+const MESSAGE_CHARS: usize = 120;
+
+fn clip_for_message(text: &str) -> String {
+    if text.chars().count() <= MESSAGE_CHARS {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(MESSAGE_CHARS - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// Installs `callTool`, `agent` and `remaining`. A host failure becomes a
+/// JavaScript `Error`, so a script can catch it and decide what to do next.
 const PRELUDE: &str = r#"
 globalThis.callTool = (function (raw, marker) {
   return function (name, args) {
@@ -93,6 +135,26 @@ globalThis.callTool = (function (raw, marker) {
     return text;
   };
 })(globalThis.__callToolRaw, "\u0001host-error\u0001");
+// An agent is not a tool call: it answers with a result rather than an
+// envelope, because an agent that ran and did badly is a fact about the work,
+// not a refused request. A host that cannot start one throws instead.
+globalThis.agent = (function (raw, marker) {
+  return function (spec) {
+    const text = raw(JSON.stringify(spec === undefined ? {} : spec));
+    if (text.startsWith(marker)) throw new Error(text.slice(marker.length));
+    return JSON.parse(text);
+  };
+})(globalThis.__agentRaw, "\u0001host-error\u0001");
+// A batch is one decision with several answers, so it is one host call: the
+// host knows how many may overlap, and the script gets the results in order.
+globalThis.agents = (function (raw, marker) {
+  return function (specs) {
+    if (!Array.isArray(specs)) throw new Error("agents(): expected an array of specs");
+    const text = raw(JSON.stringify(specs));
+    if (text.startsWith(marker)) throw new Error(text.slice(marker.length));
+    return JSON.parse(text);
+  };
+})(globalThis.__agentsRaw, "\u0001host-error\u0001");
 // The engine cannot answer this alone: only the caller knows how much of the
 // enclosing tool call's budget is left.
 globalThis.remaining = function () {
@@ -137,12 +199,36 @@ pub fn run(script: &str, bridge: Box<dyn Bridge>, limits: Limits) -> Result<Stri
         ctx.globals()
             .set("__budgetRaw", budget)
             .map_err(|error| format!("globals: {error}"))?;
+        let agents = Rc::clone(&bridge);
+        let spawn = Function::new(ctx.clone(), move |spec: String| -> String {
+            match agents.borrow_mut().agent(&spec) {
+                Ok(text) => text,
+                Err(message) => format!("{HOST_ERROR}{message}"),
+            }
+        })
+        .map_err(|error| format!("host function: {error}"))?;
+        ctx.globals()
+            .set("__agentRaw", spawn)
+            .map_err(|error| format!("globals: {error}"))?;
+        let batch = Rc::clone(&bridge);
+        let many = Function::new(ctx.clone(), move |specs: String| -> String {
+            match batch.borrow_mut().agents(&specs) {
+                Ok(text) => text,
+                Err(message) => format!("{HOST_ERROR}{message}"),
+            }
+        })
+        .map_err(|error| format!("host function: {error}"))?;
+        ctx.globals()
+            .set("__agentsRaw", many)
+            .map_err(|error| format!("globals: {error}"))?;
         // The throw lives in JavaScript so a script can catch one failed read
         // and keep going.
         ctx.eval::<(), _>(PRELUDE)
             .map_err(|error| format!("prelude: {error}"))?;
-        ctx.eval::<String, _>(script)
-            .map_err(|error| format!("script: {}", describe(&ctx, error)))
+        let value = ctx
+            .eval::<Value, _>(script)
+            .map_err(|error| format!("script: {}", describe(&ctx, error)))?;
+        answer(&ctx, value)
     });
     // QuickJS asserts on drop when its heap still holds objects, and a failed
     // script leaves an exception behind. Emptying the heap here keeps a bad
@@ -151,6 +237,34 @@ pub fn run(script: &str, bridge: Box<dyn Bridge>, limits: Limits) -> Result<Stri
     runtime.run_gc();
     drop(runtime);
     ran
+}
+
+/// The text one script hands back.
+///
+/// The last expression is the answer, and it is not always a string: a script
+/// that ends with `agent({prompt: …})` or `tools.read_file({path: …})` ends with
+/// an object, because that is the shape those calls answer with. Refusing to
+/// convert one would make the natural ending a mistake and teach the model to
+/// wrap every script in `JSON.stringify(…)` for no reason, so an object is
+/// rendered as JSON — the same text the model would have written by hand.
+/// `undefined` and `null` answer with nothing: a script that ends in a statement
+/// has said what it had to say through the calls it made.
+fn answer<'js>(ctx: &Ctxt<'js>, value: Value<'js>) -> Result<String, String> {
+    if value.is_string() {
+        return value
+            .get::<std::string::String>()
+            .map_err(|error| format!("script: {error}"));
+    }
+    if value.is_undefined() || value.is_null() {
+        return Ok(std::string::String::new());
+    }
+    match ctx.json_stringify(value) {
+        Ok(Some(text)) => text.to_string().map_err(|error| format!("script: {error}")),
+        // A function or a symbol has no JSON form, and there is nothing useful
+        // to say about one; an empty answer is honest about that.
+        Ok(None) => Ok(std::string::String::new()),
+        Err(error) => Err(format!("script: {error}")),
+    }
 }
 
 /// The message a failed script actually threw.
@@ -266,5 +380,36 @@ mod tests {
         let _ = &calls;
         let error = run("throw new Error('boom')", Box::new(bridge), limits()).unwrap_err();
         assert!(error.starts_with("script:"), "{error}");
+    }
+
+    /// The last expression is the answer, whatever shape the call it ends on
+    /// returns. A script that ends on a tool's envelope is the natural ending,
+    /// and refusing it would only teach the model to stringify by hand.
+    #[test]
+    fn an_answer_that_is_an_object_comes_back_as_json() {
+        let (bridge, calls) = echo();
+        let _ = &calls;
+        let out = run(
+            "JSON.parse('{\"ok\":true,\"text\":\"hi\"}')",
+            Box::new(bridge),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(out, "{\"ok\":true,\"text\":\"hi\"}");
+    }
+
+    /// A script that ends on a statement has said what it had to say through the
+    /// calls it made; an empty answer is the whole truth about that.
+    #[test]
+    fn a_script_that_ends_on_a_statement_answers_nothing() {
+        let (bridge, calls) = echo();
+        let _ = &calls;
+        let out = run(
+            "const x = callTool('read', '{\"path\":\"a\"}');",
+            Box::new(bridge),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(out, "");
     }
 }

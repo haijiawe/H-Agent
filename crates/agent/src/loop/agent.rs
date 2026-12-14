@@ -77,6 +77,16 @@ pub const PROGRESS_META: &str = "progress";
 /// can rebuild the script that made them after a restart — an inner call that
 /// left no row did not happen, whatever the script returned.
 pub const SCRIPT_CALLS_META: &str = "scriptCalls";
+/// The member of a tool result's `meta` that carries one row per agent a script
+/// started. The loop writes one `workflow/agent` for each, then the run row.
+pub const SCRIPT_AGENTS_META: &str = "scriptAgents";
+/// The member of a tool result's `meta` that closes a script's orchestration:
+/// how many agents ran, how many failed, and how long it took.
+pub const SCRIPT_RUN_META: &str = "scriptRun";
+/// The most of an agent's note one `workflow/agent` row carries, in bytes. The
+/// tool clipped its own copy; this is the log's bound, so a plugin cannot write
+/// a longer note than a builtin can by handing back its own `meta`.
+pub const MAX_AGENT_NOTE_BYTES: usize = 512;
 /// Bytes one `progress/update` row may carry, as §4.0.19 states.
 pub const MAX_PROGRESS_BYTES: usize = 512;
 /// Deterministic clock returning epoch milliseconds (injectable for goldens).
@@ -798,6 +808,85 @@ fn script_rows(value: Option<&Value>) -> Vec<(Value, Value)> {
         pairs.push((Value::Object(called), Value::Object(done)));
     }
     pairs
+}
+
+/// Turn `meta.scriptAgents` into the rows §4.0.31 describes, one per agent.
+///
+/// The parent is taken from the call, not from the row: a tool that named a
+/// different parent would be writing about an orchestration that is not this
+/// one. A row without a name or an index is dropped, because a row nobody can
+/// place in the run is not a fact about it.
+fn agent_rows(value: Option<&Value>, parent: &str) -> Vec<Value> {
+    let Some(Value::Array(rows)) = value else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            continue;
+        };
+        let Some(index) = object.get("index").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(name) = object.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let mut kept = Map::new();
+        kept.insert("parent".into(), json!(parent));
+        kept.insert("index".into(), json!(index));
+        kept.insert("name".into(), json!(name));
+        kept.insert(
+            "ok".into(),
+            json!(object.get("ok").and_then(Value::as_bool).unwrap_or(false)),
+        );
+        if let Some(ms) = object.get("ms").and_then(Value::as_i64) {
+            kept.insert("ms".into(), json!(ms.max(0)));
+        }
+        if let Some(bytes) = object.get("bytes").and_then(Value::as_u64) {
+            kept.insert("bytes".into(), json!(bytes));
+        }
+        if let Some(note) = object.get("note").and_then(Value::as_str) {
+            let note = note.trim();
+            if !note.is_empty() {
+                let note = if note.len() > MAX_AGENT_NOTE_BYTES {
+                    format!(
+                        "{}…",
+                        truncate_utf8(note, MAX_AGENT_NOTE_BYTES - '…'.len_utf8())
+                    )
+                } else {
+                    note.to_string()
+                };
+                kept.insert("note".into(), json!(note));
+            }
+        }
+        out.push(Value::Object(kept));
+    }
+    out
+}
+
+/// The row that closes one script's orchestration (§4.0.32), or `None`.
+///
+/// It is written only when the tool says agents ran: a call that started none
+/// leaves no run row, so "no row" means "no orchestration" rather than "zero
+/// agents", which is the same distinction the run row itself makes with `ok`.
+fn run_row(value: Option<&Value>, parent: &str) -> Option<Value> {
+    let object = value?.as_object()?;
+    let agents = object.get("agents").and_then(Value::as_u64)?;
+    let mut kept = Map::new();
+    kept.insert("parent".into(), json!(parent));
+    kept.insert("agents".into(), json!(agents));
+    kept.insert(
+        "failed".into(),
+        json!(object.get("failed").and_then(Value::as_u64).unwrap_or(0)),
+    );
+    kept.insert(
+        "ok".into(),
+        json!(object.get("ok").and_then(Value::as_bool).unwrap_or(false)),
+    );
+    if let Some(ms) = object.get("ms").and_then(Value::as_i64) {
+        kept.insert("ms".into(), json!(ms.max(0)));
+    }
+    Some(Value::Object(kept))
 }
 
 /// The result the loop writes for a call plan mode refused to run.

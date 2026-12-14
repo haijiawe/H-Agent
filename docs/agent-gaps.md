@@ -230,6 +230,23 @@ policy、审批、预算与 spill；脚本内不允许再调 `run_script`；`too
 schema 校验，错误写明缺哪个参数、期望什么类型；失败默认回 `{ok:false}`，`throwOnError: true` 才抛；
 返回值封顶 64 KiB 并提示用 slice 或改查询。
 
+**脚本里启子代理（本轮，对齐 DSH 的 workflow 编排）。** 脚本可以 `agent({prompt, name?})` 起一个
+子代理，或 `agents([...])` 同步扇出（一次最多 4 个，真并行）：结果封在
+`{ok, name, text, note}` 里，单条答案 2 KiB 封顶，单条 prompt 8 KiB 封顶（超了提示"把该读的文件
+名给它"）。三处刻意的取舍：
+
+- **同一个 runner。** 脚本启的 agent 是 `team`/`workflow` 那个 runner 上的一名 worker，不是第四种孩子
+  路径——同一套工具门、同一套限制。第二条 runner 就是第二份要对齐的配置，第一次漂移就会有脚本
+  悄悄拿到更弱的孩子。
+- **两条事件，不是四条。** 见下节复核段：`workflow/agent`（每个 agent 一行，`parent` 由循环从调用本身
+  填）+ `workflow/run`（启过 agent 才写的一行收尾）。
+- **`background` 拒绝并给替代。** 脚本的生命周期就是这次工具调用；后台子代理会活过能记录它的那次
+  调用。替代是 `agents([...])`，或 `subagent` 工具自带的 `background: true`。
+- **开关是 `ptc.agents`，默认关**，且与 `ptc.enabled` 分开：脚本引擎是第二个入口，扇出是第二个决定。
+  没开时 `agent()` 抛错并点名 `ptc.agents`，不假装成功；脚本可以 catch 它。
+- **返回值不是字符串也照样交回。** 脚本最后一个表达式是对象（`agent(...)`、`tools.read_file(...)`）
+  时按 JSON 交回：拒绝转换只会逼模型给每段脚本套一层 `JSON.stringify`。
+
 **已对齐：四件外围能力（本轮）。** 差距表上剩下的四条都不是执行机制，是"日志里缺一种事实"
 或"某个能力只有命令行入口"，因此都按本树的规矩落成事件与显式开关，而不是去模仿 0.3.0 的形态：
 
@@ -278,7 +295,7 @@ schema 校验，错误写明缺哪个参数、期望什么类型；失败默认�
 | 每工具协作式超时 | `guard/timeout-policy` | `Tool::timeout() -> Option<Duration>`（默认 `None`）+ `Call.deadline`：执行器在调用前用工具声明的预算盖一个截止时刻（`serde(skip)`，不进日志也不进重放），工具在能停的地方停。`fs_grep` 声明 30s 并在每个文件之间检查，超预算时把已找到的匹配一并交回并说明可能不完整；`fs_glob` 声明 20s 同理；`shell` 自己不声明预算（长命令是它的用途），但若外层给了截止时刻就把命令超时夹到剩余时间里，`timeoutMs` 记生效值、`timeoutBudgetMs` 记是预算把它压下来的。**没有强制看门狗**：`&dyn Tool` 没有 `static` 生命周期，`thread::scope` 会在作用域结束 join（等于没超时），detach 会让写工具在后台继续写盘——一个工具若不能自己停，执行器就不假装能替它停，所以写工具一律 `None` | 已实现 |
 | 批次结算（一个工具宣告整轮结束、同批剩余标 `skip`；取消不留孤儿 `tool/call`） | `core/tools/src/batch.ts` 的 `BatchSettlement.concluded` | `crates/agent/src/context/payload.rs` 的两个名字：`CONCLUDE_META = "conclude"`（`meta.conclude == true` 的工具结果宣告本轮结束）与 `CODE_SKIPPED = "skipped"`。`run_tools` 每跑完一段就查这一段里有没有 `conclude`，命中就把后面的调用逐条写成 `tool/result`：`is_error: true`、`code: "skipped"`、`output: "skipped: an earlier tool in this step concluded the turn (call id …)"`——没跑不是失败，两者靠 code 区分。取消同理写 `CODE_CANCELLED` 而不是提前 return：以前那条路径会把后面的结果丢在日志外，留下一对没有结果的 `tool/call`。结果槽位是 `Vec<Option<Result>>`，收尾时仍为空就返回 `Refused`（`no result was recorded for tool call …`）：按构造不可达，但拒绝比编造结果好 | 已实现 |
 | 模型一段程序批量调工具（PTC 子集） | `tool-executor-ptc` | `batch` 工具在**执行器里**展开（`crates/tool/src/execution/batch.rs` + `Executor::expand_batch`），不是注册表里的普通工具：注册表里的工具拿不到执行器，要拿就形成 `Registry → Tool → Registry` 的环；让执行器自己展开，环不存在，而且「每条子调用走同一道门」是结构上成立的（策略、审批、预算、spill 全都照常生效）。参数是 `{"calls":[{"tool":…,"args":{…}}]}`，上限 `BATCH_MAX_CALLS = 20`（`ExecutorOptions::batch_max`，0 表示不提供该工具），嵌套 `batch` 直接拒（`batch_nested`，「要嵌套就把那些调用写在这里」），子调用串行（子调用会触发审批，一个人只能按顺序回答），每条结果带 `calls[i]: <tool> (ok=…[, code=…])` 的行头，整份结果 meta 记 `batchCalls` | 已实现（是 Rust 原生实现，不是「模型生成 SDK 的程序」；没有嵌套上限、没有 SDK 生成、没有独立进程） |
-| PTC 语句级工具绑定（脚本里的语句就是工具调用） | `dsh-ptc-runtime` / `dsh-tool-registry-ptc` / `dsh-workflow-ptc` | `crates/tool/src/ptc/mod.rs` 是引擎（`rquickjs` 0.14；`Limits{memory_bytes, wall}`；`Bridge` trait 是唯一出口；宿主错误带 `HOST_ERROR` 前缀转成可捕获异常；`remaining()` 由宿主截止时刻折算）。`crates/tool/src/ptc/tool.rs` 是 `run_script`：按注册表 schema 生成 `tools.<name>({...})`，参数在宿主侧校验（缺参数/类型错/多余字段各自说明期望什么），失败默认回 `{ok:false}`、`throwOnError:true` 才抛，返回值封顶 64 KiB，脚本内再调 `run_script` 直接拒。接缝是一次性槽 `Arc<Mutex<Option<Arc<Executor>>>>`（工具拿不到执行器，`crates/runtime/src/wiring/mod.rs` 装配后填），空槽回 `script_not_enabled`。事件：每内层调用一对 `tool/call` + `tool/result` 且带 `parent`，由工具放进 `meta.scriptCalls`、循环在父结果前写入（唯一写者仍是循环）。开关 `ptc.enabled` 默认关，开启只决定工具**存在**，每条子调用照旧过 policy/审批/spill | 已实现（语句级，不是 0.3.0 的字符串版；`tests/conformance` 未动） |
+| PTC 语句级工具绑定（脚本里的语句就是工具调用） | `dsh-ptc-runtime` / `dsh-tool-registry-ptc` / `dsh-workflow-ptc` | `crates/tool/src/ptc/mod.rs` 是引擎（`rquickjs` 0.14；`Limits{memory_bytes, wall}`；`Bridge` trait 是唯一出口；宿主错误带 `HOST_ERROR` 前缀转成可捕获异常；`remaining()` 由宿主截止时刻折算）。`crates/tool/src/ptc/tool.rs` 是 `run_script`：按注册表 schema 生成 `tools.<name>({...})`，参数在宿主侧校验（缺参数/类型错/多余字段各自说明期望什么），失败默认回 `{ok:false}`、`throwOnError:true` 才抛，返回值封顶 64 KiB，脚本内再调 `run_script` 直接拒。接缝是一次性槽 `Arc<Mutex<Option<Arc<Executor>>>>`（工具拿不到执行器，`crates/runtime/src/wiring/mod.rs` 装配后填），空槽回 `script_not_enabled`。事件：每内层调用一对 `tool/call` + `tool/result` 且带 `parent`，由工具放进 `meta.scriptCalls`、循环在父结果前写入（唯一写者仍是循环）；脚本里 `agent({prompt})`/`agents([...])` 走 `team` 同一个 worker runner，写 `workflow/agent`（每 agent 一行）+ `workflow/run`（启过才写），`background` 拒绝并给替代。开关 `ptc.enabled`（工具是否存在）与 `ptc.agents`（能否扇出）都默认关，开启只决定工具**存在**，每条子调用照旧过 policy/审批/spill | 已实现（语句级，不是 0.3.0 的字符串版；`tests/conformance` 未动） |
 | 计划模式（只读调研，先出方案再动手） | 类似 `packages/plan`（DSH 侧实现细节未在本树核对） | `crates/agent/src/loop/agent.rs`：`PLAN_TOOLS = ["fs_read","fs_glob","fs_grep","read_image","web_fetch","web_search"]`、`plan_allows(name)`、`CODE_PLAN_READ_ONLY`、`PLAN_BRIEF`。开关是 `Options::plan_mode: Arc<AtomicBool>`（`set_plan_mode`），**故意不落日志**：重启回到普通模式，丢一把没执行的锁比显示一把没人执行的锁诚实。开启后的一个回合里：`step` 只广告白名单里的工具（打不了的工具不该被广告）并临时追加一条 `PLAN_BRIEF` system 消息（不落盘）；`run_tools` 对白名单外的调用不执行，直接写一条 `plan_read_only` 的 `tool/result`（被拒也要配对，否则是孤儿，且它不是屏障，周围的读仍可重叠）。白名单用**名字**而不是能力查询，没列上的一律拒，失败方向是「不写」；`batch` 故意不在里面，因为它能藏嵌套写。开关随消息走：`PostMessageRequest.plan` → `TurnContext.plan` → 宿主 `set_plan_mode`，所以「只看不改」不会莫名其妙地延续到下一条消息 | 已实现 |
 | 大输出落盘再引用（spill） | `packages/spill` | `crates/tool/src/execution/executor.rs` 的 `spill`：非错误输出超过 `ExecutorOptions::spill_bytes`（接线处 `DEFAULT_SPILL_BYTES = 32 KiB`；必须低于 `truncate::DEFAULT_MAX_BYTES = 64 KiB`，因为内置工具会先把自己的输出砍到 64 KiB，阈值高于它就永远不触发——真机实测 128 KiB 在 1.3 MB 的 `fs_grep` 上确实一次都没触发）时，**整份原文**先写进 `<工作区>/.agent-evolution/spill/<callId>-<毫秒>.txt`，再走原来的截断。transcript 里留前 4 KiB 预览加一句「完整内容在 `…`，用 fs_read 分页读」，meta 里记 `spillPath`/`spillBytes`。落盘目录必须在工作区内，因为 `fs_read` 对工作区外默认 `outside_workspace` 拒绝（显式升级并获批是例外）——给一个读不到的路径等于没给。写盘失败时保留完整输出并记 `spillError`，不假装文件在。错误输出不落盘 | 已实现 |
 | 上下文超限自动压缩 | 超过窗口时自动摘要 | `Options::compact_after_bytes`（默认 `DEFAULT_COMPACT_AFTER_BYTES = 512 KiB`，0 关闭）与 `Options::context: ContextBudget`（`contextWindowTokens` / `compactAtTokens` / `imageTokens`）：每轮开始、构造请求之前按历史字节数**或**保守 token 估算判断，任一超限就走一遍手动路径同一套事务——`compaction/start` → 摘要 → `compaction/summary{replaces}` → `compaction/end{ok:true}`，然后**从日志重建**历史（`Projection` 在摘要处清空消息，模型看到的就只有摘要与最近的轮次）。窗口已知时字节阈值自动禁用；未知时保留 512 KiB 兜底。摘要失败或为空时记 `compaction/summary-error` + `end{ok:false}`，历史保持原样、这一轮照常跑：压缩是尽力而为，不该因为一次 housekeeping 失败挡住对话。轮次边界照旧；此外，若构造出的请求超过声明的窗口，会在步内、上一轮工具结果已经落盘且没有调用在飞时，压缩一次并重建请求重试，重试仍超限才以 `context_overflow` 结束——不会在工具调用还在飞的时候重建 | 已实现（token 预算与字节阈值双条件；溢出重试由单测覆盖） |
@@ -359,11 +376,19 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 方法：对本文声明的每一项，在 `crates/**/src` 里找出**承载它的符号**（不靠提交信息或文档自述），
 再用 `cargo test --workspace` + `check.ps1` 证明它还能跑；找不到符号的一律记为未实现。
 
-**事件类型**：`EventType::ALL` 现有 47 项，其中 `request/header`、`assistant/attempt`（G1）、
+**事件类型**：`EventType::ALL` 现有 49 项，其中 `request/header`、`assistant/attempt`（G1）、
 `agent/inbox`、`agent/status`（G3/G4）、`subagent/catalog`、`subagent/descriptor`（S1）、
 `compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）、
-`session/titled`、`turn/outline`（本轮：模型提出的标题与回合大纲）与 `session/approve`
-（会话内审批切换的每一行）均在册。
+`session/titled`、`turn/outline`（模型提出的标题与回合大纲）、`session/approve`
+（会话内审批切换的每一行）以及 `workflow/agent`、`workflow/run`（脚本启的子代理，见下）均在册。
+
+**脚本内启子代理（对 DSH workflow 编排的一处取舍）**：DSH 用四条 `tool-workflow/*` 事件
+描述脚本编排（开始/结束各一对）。本树写两条——`workflow/agent`（每个 agent 一行）与
+`workflow/run`（启过 agent 的脚本收尾一行）：脚本跑在一次同步工具调用里，"开始"和"结束"
+必然同刻落下、事实完全相同，写成四条只是把一条事实说两遍。`background` 明确拒绝并给替代
+（`agents([...])` 同步扇出，或 `subagent` 的 `background: true`）：后台子代理会活过能记录它的
+那次调用，日志里就没有一行能说明它存在过。开关是 `ptc.agents`，默认关；打开后走
+`team`/`workflow` 同一个 worker runner，不另造一条更弱的孩子路径。
 
 | 本文声明 | 承载符号 | 结论 |
 |---|---|---|

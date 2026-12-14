@@ -878,6 +878,98 @@ pub fn team_root(data_dir: &Path) -> PathBuf {
     data_dir.join("teams")
 }
 
+/// Agents inside a `run_script` script, run by the same worker runner `team` and
+/// `workflow` use.
+///
+/// One runner for all three is the point: a script-started agent is a worker,
+/// not a fourth kind of child, so it inherits the same child path, the same tool
+/// gate and the same limits. A second runner would be a second set of options to
+/// keep equal, and the first time they drifted a script would quietly get a
+/// weaker child than a delegation.
+pub struct WorkerAgents {
+    runner: Arc<dyn agent_evolution_team::WorkerRunner>,
+    root: PathBuf,
+}
+
+impl WorkerAgents {
+    pub fn new(runner: Arc<dyn agent_evolution_team::WorkerRunner>, root: PathBuf) -> Self {
+        Self { runner, root }
+    }
+}
+
+impl agent_evolution_tool::ptc::ScriptAgents for WorkerAgents {
+    fn run(
+        &self,
+        spec: &agent_evolution_tool::ptc::AgentSpec,
+    ) -> std::result::Result<agent_evolution_tool::ptc::AgentRun, String> {
+        let mut worker =
+            agent_evolution_team::WorkerSpec::new(worker_name(&spec.name), spec.prompt.clone());
+        worker.tools = spec.tools.clone();
+        worker.persona = Some(spec.persona.clone()).filter(|slug| !slug.trim().is_empty());
+        worker.isolate = spec.isolate;
+        if let Err(err) = worker.validate() {
+            return Err(format!(
+                "agent(): {:?} cannot be started: {}",
+                spec.name,
+                err.message()
+            ));
+        }
+        // A script-started agent has no board task: it was asked for by a script,
+        // not claimed off the board, so `task` is `None` and the prompt is the
+        // whole brief. It keeps the worker's transcript path so a runner that
+        // writes one writes it where `team` writes its own.
+        let transcript = self
+            .root
+            .join("workers")
+            .join(format!("{}.jsonl", worker.name));
+        let call = agent_evolution_team::Call {
+            spec: &worker,
+            task: None,
+            root: self.root.as_path(),
+            transcript: transcript.as_path(),
+            mail: Vec::new(),
+        };
+        // A runner that cannot start anything at all is a refusal, not a failed
+        // agent: the script may catch it and do something else, and no row is
+        // written claiming an agent ran.
+        let result = self
+            .runner
+            .run(&call)
+            .map_err(|err| format!("agent(): {}", err.message()))?;
+        Ok(agent_evolution_tool::ptc::AgentRun {
+            ok: result.ok,
+            note: result.note,
+            text: result.text,
+        })
+    }
+}
+
+/// A worker name derived from the script's label.
+///
+/// The worker layer accepts `[A-Za-z0-9._-]` only, and a script author writes
+/// labels for humans ("review the diff"). Replacing the parts that are not
+/// usable keeps the label recognisable instead of refusing a name the author
+/// never knew was restricted.
+fn worker_name(label: &str) -> String {
+    let mut name: String = label
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    name.truncate(60);
+    let trimmed = name.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "script-agent".to_string()
+    } else {
+        trimmed
+    }
+}
+
 /// Slug sorted expert names, for the CLI listing and the tests. Not a tool
 /// concern, but it keeps the sort rule in one place.
 pub fn expert_slugs(set: &agent_evolution_experts::Set) -> Vec<String> {

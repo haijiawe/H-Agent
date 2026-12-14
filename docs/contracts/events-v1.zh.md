@@ -149,7 +149,7 @@ Go 的消息是信息性的，不是规范性的：实现 MUST 把这个条件�
 
 ## 4. 事件类型
 
-v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十七种类型各有生产者：
+v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十九种类型各有生产者：
 
 | `type` | 发出时机 | 当前生产者里的载荷成员 |
 |     |     |     |
@@ -200,6 +200,8 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十七种
 | `feedback/record` | 操作者给一条 assistant 消息点了赞或踩（§4.0.24） | `targetSeq`（assistant 行的 seq）、`rating`（`like`/`dislike`）、可选 `note`、`idempotencyKey` |
 | `progress/update` | 模型报告了一件长任务干到哪了（§4.0.19） | `text`（一行，至多 512 字节）、可选 `percent`（0–100） |
 | `image/offload` | 循环因为图片预算用尽，从一次请求里扣下了一张图（§4.0.26） | `seq`（来源记录）、`part`（其 parts 列表内的下标）、`mediaType`、`bytes`、`reason`（`image_budget`） |
+| `workflow/agent` | `run_script` 脚本启的一个 agent 跑完了（§4.0.31） | `parent`（那次 `run_script` 调用）、`index`（它在批次里的位置，从 0 起）、`name`、`ok`（布尔）、可选的 `ms`、可选的 `bytes`、可选的 `note` |
+| `workflow/run` | 一个启过至少一个 agent 的 `run_script` 脚本收尾了（§4.0.32） | `parent`（那次 `run_script` 调用）、`agents`（启了几个）、`failed`（几个没 `ok`）、`ok`（布尔）、可选的 `ms` |
 
 ### 4.0 事件类别
 
@@ -246,6 +248,8 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十七种
 | `command/run` | durable |
 | `feedback/record` | durable |
 | `image/offload` | durable |
+| `workflow/agent` | durable |
+| `workflow/run` | durable |
 | `step/start` | live |
 | `step/end` | live |
 | `llm/call` | live |
@@ -1233,6 +1237,51 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 3. **由读者解析。** 渲染这条消息的人去查那个 seq 并打出引用；写者只记引用，别的都不记。
 4. **未知 seq 由提出者拒绝。** `--quote` 指不到任何有文本的行时，CLI 在回合开始前就失败，
    而不是发一段模型分不清"是空的"还是"没给"的空引用。
+
+### 4.0.31 `workflow/agent`：脚本启的一个 agent
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `parent` | string | 总是——启动它的那次 `run_script` 调用 |
+| `index` | number | 总是——它在批次里的位置，从 0 起 |
+| `name` | string | 总是——脚本给它的标签 |
+| `ok` | bool | 总是——这个 agent 是否把活干完了 |
+| `ms` | number | 运行器计了时的时候 |
+| `bytes` | number | 运行器知道答案有多大时 |
+| `note` | string | agent 失败时，或运行器有话要说时 |
+
+1. **一个 agent 一行，不是一个脚本一行。** 一个脚本启了四个 agent 就写四行，读者才能
+   分清"四个孩子"和"一个孩子干了四倍的活"。`index` 让它能和脚本写下的 spec 按原顺序对上。
+2. **`parent` 来自调用，不来自行。** 循环从它正在记录的那次 `run_script` 调用填入，所以
+   工具没法声称一个不是它实际运行所在的父。
+3. **`ok` 说的是活干得怎么样，不是说有没有启起来。** 跑了但答得不好的 agent 是
+   `ok: false` 加一条 `note`；根本没启起来的 agent 不会有一行——工具直接拒绝这次调用，
+   脚本收到一个它可以接住的 JavaScript 异常。这个区分正是这一行存在的理由。
+4. **这一行写在脚本自己的 `tool/result` 之前**，因为这些 agent 先跑：读者沿 `parent` 从
+   子行往回走，最后才到启动它的那次调用。
+5. **没有后台。** 这里启的 agent 活得和启动它的那次工具调用一样久。脚本不能要
+   `background`，因为没有东西留下来记录它：调用会结束，孩子会继续跑，而这条日志里没有
+   任何一行能说明这件事。替代方案是 `agents([...])`（一批，同步汇合），或者 `subagent`
+   工具自带的 `background: true`，它的结果会作为下一回合的消息回来。
+
+### 4.0.32 `workflow/run`：启动它们的那个脚本
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `parent` | string | 总是——那次 `run_script` 调用 |
+| `agents` | number | 总是——它启了几个 agent |
+| `failed` | number | 总是——几个回来时不是 `ok` |
+| `ok` | bool | 总是——是否全部 `ok` |
+| `ms` | number | 工具给这批计了时的时候 |
+
+1. **只在一行收尾，且只在启过 agent 时写。** 一个 agent 都没启的脚本既不写这一行，也不写
+   `workflow/agent`，所以"没有行"表示"没有编排"，而不是"零个 agent"。想要数量的读者取
+   `agents`。
+2. **它是摘要，且无法与前面矛盾。** `failed` 和 `ok` 就是前面那些行说的话；怀疑它们的
+   读者可以自己折叠 `workflow/agent` 行得到同一个答案。这一行存在，是为了让只想知道
+   "这个脚本有没有扇出"的客户端不必走一遍孩子。
+3. **两行，不是四行。** 脚本跑在一次工具调用里，"这批开始了"和"这批结束了"会落在同一
+   瞬间、带同样的事实；本契约只写它能分辨的东西——每个 agent 一行，以及这批一行。
 
 ## 5. 只追加，永不重写
 

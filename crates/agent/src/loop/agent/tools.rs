@@ -57,13 +57,15 @@ impl Agent {
     /// A tool may set them; a decorator may not, or a plugin could append
     /// `context/compressed` or `subagent/catalog` records and end a turn without
     /// the tool that owns those facts ever having run.
-    const CONTROL_META_KEYS: [&'static str; 6] = [
+    const CONTROL_META_KEYS: [&'static str; 8] = [
         CONCLUDE_META,
         FINAL_ANSWER_META,
         CONTEXT_BLOCK_META,
         SUBAGENT_CATALOG_META,
         PROGRESS_META,
         SCRIPT_CALLS_META,
+        SCRIPT_AGENTS_META,
+        SCRIPT_RUN_META,
     ];
 
     pub(super) fn control_meta(result: &ToolResult) -> Map<String, Value> {
@@ -364,6 +366,15 @@ impl Agent {
                 for (called, done) in script_rows(meta.get(SCRIPT_CALLS_META)) {
                     self.emit(turn, step, (EventType::TOOL_CALL, called))?;
                     self.emit(turn, step, (EventType::TOOL_RESULT, done))?;
+                }
+                // The agents a script started are written before the script's own
+                // result, for the same reason: they happened first, and a reader
+                // following `parent` reaches the call that started them last.
+                for row in agent_rows(meta.get(SCRIPT_AGENTS_META), &call.id) {
+                    self.emit(turn, step, (EventType::WORKFLOW_AGENT, row))?;
+                }
+                if let Some(row) = run_row(meta.get(SCRIPT_RUN_META), &call.id) {
+                    self.emit(turn, step, (EventType::WORKFLOW_RUN, row))?;
                 }
             }
             self.emit(turn, step, (EventType::TOOL_RESULT, Value::Object(m)))?;
