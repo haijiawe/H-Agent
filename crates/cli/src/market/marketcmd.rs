@@ -40,6 +40,8 @@ flags:
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              uninstall before installing (refuses edits either way)
+  --require-signature  refuse a bundle whose index entry carries no signature
+  --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
   --os <os>            `pack`: target os for a native build (windows/linux/darwin)
@@ -54,7 +56,16 @@ did not.
 exit codes: 0 ok, 1 failure, 2 usage
 ";
 
-const VALUE_FLAGS: &[&str] = &["data-dir", "root", "index", "out", "base-url", "os", "arch"];
+const VALUE_FLAGS: &[&str] = &[
+    "data-dir",
+    "root",
+    "index",
+    "out",
+    "base-url",
+    "os",
+    "arch",
+    "trusted-keys",
+];
 
 #[derive(Debug, Default)]
 struct Options {
@@ -67,6 +78,8 @@ struct Options {
     base_url: String,
     os: String,
     arch: String,
+    require_signature: bool,
+    trusted_keys: String,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -120,6 +133,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "base-url" => opt.base_url = parser.value(&flag)?,
             "os" => opt.os = parser.value(&flag)?,
             "arch" => opt.arch = parser.value(&flag)?,
+            "require-signature" if flag.inline.is_none() => opt.require_signature = true,
+            "trusted-keys" => opt.trusted_keys = parser.value(&flag)?,
             "" => {}
             other => {
                 parser.unknown(other);
@@ -140,6 +155,31 @@ fn store_of(opt: &Options) -> agent_evolution_core::Result<Store> {
         PathBuf::from(opt.data_dir.trim())
     };
     Ok(Store::new(data_dir.join("market")))
+}
+
+/// The keyring this install checks against.
+///
+/// `--trusted-keys` names a file explicitly; otherwise the market root's own
+/// `trusted-keys.json` is read, and its absence is not an error — an operator who
+/// has configured no trust installs unsigned bundles and is refused signed ones.
+fn trusted_keys(
+    store: &Store,
+    opt: &Options,
+) -> agent_evolution_core::Result<Option<agent_evolution_market::TrustedKeys>> {
+    if opt.trusted_keys.trim().is_empty() {
+        return agent_evolution_market::TrustedKeys::load(store);
+    }
+    let path = PathBuf::from(opt.trusted_keys.trim());
+    let bytes = std::fs::read(&path).map_err(|error| {
+        agent_evolution_core::Error::new(
+            agent_evolution_core::ErrorKind::NotFound,
+            format!(
+                "market: cannot read trusted keys {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    agent_evolution_market::TrustedKeys::parse(&bytes).map(Some)
 }
 
 fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
@@ -199,6 +239,7 @@ fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn W
                     "version": record.version,
                     "sha256": record.sha256,
                     "installedAt": record.installed_at,
+                    "signedBy": record.signed_by,
                     "files": record.files.len(),
                     "path": store.bundle_dir(&record.name).display().to_string(),
                 })
@@ -377,6 +418,17 @@ fn install(
         Ok(client) => client,
         Err(err) => return fail(stderr, "agent-evolution market", &err),
     };
+    // Trust before downloading: a bundle signed by a key this root does not know
+    // is a refusal about the index, and answering it after the transfer would
+    // make an untrusted publisher cost bandwidth.
+    let keys = match trusted_keys(store, opt) {
+        Ok(keys) => keys,
+        Err(err) => return fail(stderr, "agent-evolution market", &err),
+    };
+    let policy = agent_evolution_market::SignaturePolicy {
+        keys: keys.as_ref(),
+        require: opt.require_signature,
+    };
     let downloads = store.root().join("downloads");
     if let Err(err) = std::fs::create_dir_all(&downloads) {
         let _ = writeln!(
@@ -390,7 +442,7 @@ fn install(
         Ok(path) => path,
         Err(err) => return fail(stderr, "agent-evolution market", &err),
     };
-    let installed = match agent_evolution_market::install(store, &bundle, &tarball) {
+    let installed = match agent_evolution_market::install_with(store, &bundle, &tarball, &policy) {
         Ok(installed) => installed,
         Err(err) => return fail(stderr, "agent-evolution market", &err),
     };
@@ -406,6 +458,7 @@ fn install(
                 "name": installed.name,
                 "version": installed.version,
                 "path": installed.path.display().to_string(),
+                "signedBy": installed.signed_by,
                 "files": installed.files,
             }),
         );
@@ -632,6 +685,9 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
             engines: None,
             os: platform.as_ref().map(|(os, _)| os.clone()),
             arch: platform.as_ref().map(|(_, arch)| arch.clone()),
+            // `pack` produces bytes, it does not claim authorship: whoever signs
+            // the release adds `signature` to the entry by hand.
+            signature: None,
         };
         match merge_index_entry(&out, bundle) {
             Ok(path) => Some(path),

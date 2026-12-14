@@ -59,6 +59,8 @@ pub mod task_graph;
 pub mod view;
 #[path = "execution/worker.rs"]
 pub mod worker;
+#[path = "execution/workflow.rs"]
+pub mod workflow;
 
 pub use board::{
     Board, NewTask, Problem, ProblemKind, ScopeWarning, Status, Task, TaskPatch, BOARD_FILE,
@@ -72,6 +74,9 @@ pub use task_graph::{
 };
 pub use view::{project, Counts, TaskView, View};
 pub use worker::{Call, CommandRunner, RecordingRunner, WorkerResult, WorkerRunner, WorkerSpec};
+pub use workflow::{
+    run_workflow, Skipped, Step, StepReport, Workflow, WorkflowReport, MAX_STEPS, WORKFLOW_VERSION,
+};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};

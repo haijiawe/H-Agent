@@ -102,6 +102,20 @@ pub const ERR_PACK_PATH: &str = "market: pack entry path cannot be stored safely
 pub const ERR_PACK_SYMLINK: &str = "market: pack refuses to follow a symbolic link";
 pub const ERR_PACK_SIZE: &str = "market: pack entry is too large for a ustar header";
 
+// ---- signatures ---------------------------------------------------------
+
+/// A bundle with no signature, where the caller demanded one.
+pub const ERR_SIGNATURE_MISSING: &str = "market: the bundle carries no signature";
+/// The index names a key the operator does not trust.
+pub const ERR_SIGNATURE_UNKNOWN_KEY: &str =
+    "market: the index is signed by a key this root does not trust";
+/// The signature is not a signature (wrong length, not base64).
+pub const ERR_SIGNATURE_SHAPE: &str = "market: the signature is not a 64-byte Ed25519 signature";
+/// The signature is well-formed and does not verify.
+pub const ERR_SIGNATURE_INVALID: &str = "market: the signature does not verify";
+/// The keyring is unreadable, of another generation, or malformed.
+pub const ERR_TRUSTED_KEYS: &str = "market: trusted-keys.json is not usable";
+
 /// The body of a refusal, with the concrete value appended.
 pub(crate) fn refuse_with(reason: &str, detail: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Refused, format!("{reason}: {detail}"))

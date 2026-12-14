@@ -26,6 +26,7 @@ commands:
   list                 every team in the roster, with its members
   run <slug>           dispatch the named team over a fresh board
   view <board>         describe an existing board directory and its journal
+  workflow <file>      run a saved workflow document over its own board
 
 flags:
   --json               machine-readable output
@@ -42,6 +43,13 @@ flags:
   -h, --help           this message
 
 stdout: the listing or the report. Diagnostics go to stderr.
+
+`workflow <file>` reads a JSON document with v, name and steps (each step has an
+id, a prompt and an optional needs list). It refuses an unknown field, a
+dependency on a step that does not exist, or a ring of steps, then runs one level
+at a time. A step whose board task is already completed is not re-run, so a second
+run retries only what failed. Its board is <dataDir>/teams/<workflow name> unless
+--board names it.
 
 exit codes: 0 ok, 1 failure, 2 usage
 ";
@@ -86,6 +94,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     // operator from looking at a board.
     if command == "view" {
         return view(&opt, &reordered, stdout, stderr);
+    }
+    // A workflow file is its own roster, so it is not scanned for experts either:
+    // a broken expert directory must not stop a saved plan from running.
+    if command == "workflow" {
+        return workflow_run(&opt, &reordered, stdout, stderr);
     }
 
     let roots = resolve_roots(&opt);
@@ -614,6 +627,186 @@ fn run_team(
             worker.name,
             if worker.ok { "ok" } else { "failed" },
             one_line(&worker.note)
+        );
+    }
+    if !report.problems.is_empty() {
+        let _ = writeln!(stdout, "problems:");
+        for problem in &report.problems {
+            let _ = writeln!(stdout, "  - {problem}");
+        }
+    }
+    let _ = writeln!(stdout, "board: {}", board_root.display());
+    if report.ok() {
+        EXIT_OK
+    } else {
+        EXIT_FAILURE
+    }
+}
+
+/// `team workflow <file>`: a saved plan, run over a board named after it.
+///
+/// The board is the resume key, which is why its name is the workflow's name and
+/// the stamp a `run` uses is absent: the second invocation must find the first
+/// invocation's completed rows, and a new directory per run would lose them.
+fn workflow_run(
+    opt: &Options,
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let positionals = positional(args, "workflow");
+    let Some(path) = positionals.first().copied() else {
+        return usage(stderr, "workflow needs a file");
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = writeln!(stderr, "agent-evolution team: cannot read {path}: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    let workflow = match agent_evolution_team::Workflow::parse(&bytes) {
+        Ok(workflow) => workflow,
+        Err(error) => {
+            let _ = writeln!(stderr, "agent-evolution team: {path}: {}", error.message());
+            return EXIT_FAILURE;
+        }
+    };
+
+    let name = if opt.board.trim().is_empty() {
+        workflow.name.clone()
+    } else {
+        opt.board.trim().to_string()
+    };
+    if !agent_evolution_team::valid_name(&name) {
+        return usage(
+            stderr,
+            &format!("--board {name:?} is not a usable directory name"),
+        );
+    }
+    let board_root = crate::bridges::team_root(&data_dir(opt)).join(&name);
+    let board = match agent_evolution_team::Board::open(&board_root) {
+        Ok(board) => board,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution team: open board {}: {err}",
+                board_root.display()
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    if board_root.join(agent_evolution_team::BOARD_FILE).exists() {
+        // Not an error and not silent: the point of a saved plan is that a second
+        // run continues the first one, so say that is what is happening.
+        let _ = writeln!(
+            stderr,
+            "agent-evolution team: continuing on the existing board {}; completed steps are not re-run",
+            board_root.display()
+        );
+    }
+
+    let cfg = config_for(opt);
+    let (provider, _label) = match crate::build_provider(&cfg) {
+        Ok(provider) => provider,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution team: no LLM provider: {}",
+                err.message()
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    let workspace = workspace_dir();
+    let model = if opt.model.trim().is_empty() {
+        cfg.model.clone()
+    } else {
+        opt.model.trim().to_string()
+    };
+    if model.trim().is_empty() {
+        let _ = writeln!(
+            stderr,
+            "agent-evolution team: no model configured: pass --model <name> or set \"model\" in config.json"
+        );
+        return EXIT_FAILURE;
+    }
+    let mut sub = agent_evolution_subagent::Options::new(
+        Arc::clone(&provider),
+        data_dir(opt),
+        workspace.clone(),
+        model,
+    );
+    sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
+    let runner = match agent_evolution_subagent::Runner::new(sub) {
+        Ok(runner) => Arc::new(runner),
+        Err(err) => {
+            let _ = writeln!(stderr, "agent-evolution team: subagent: {}", err.message());
+            return EXIT_FAILURE;
+        }
+    };
+    let workers = crate::bridges::SubagentWorkers::new(Arc::clone(&runner), workspace);
+
+    let parallel = if opt.max_parallel > 0 {
+        opt.max_parallel
+    } else if cfg.team.max_parallel > 0 {
+        cfg.team.max_parallel as usize
+    } else {
+        agent_evolution_team::DEFAULT_MAX_PARALLEL
+    };
+
+    let report = match agent_evolution_team::run_workflow(
+        &workflow,
+        &board,
+        &board_root,
+        &workers,
+        parallel,
+    ) {
+        Ok(report) => report,
+        Err(err) => {
+            let _ = writeln!(stderr, "agent-evolution team: {}", err.message());
+            return EXIT_FAILURE;
+        }
+    };
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "team workflow",
+            &serde_json::json!({
+                "workflow": workflow.name,
+                "file": path,
+                "board": board_root.to_string_lossy(),
+                "parallel": parallel,
+                "report": report,
+            }),
+        );
+    }
+    let done = report.steps.iter().filter(|step| step.ok).count();
+    let _ = writeln!(
+        stdout,
+        "{}: {} level(s), {} of {} step(s) done, {} not started",
+        report.name,
+        report.levels,
+        done,
+        report.steps.len() + report.skipped.len(),
+        report.skipped.len()
+    );
+    for step in &report.steps {
+        let _ = writeln!(
+            stdout,
+            "  - {:<20} {:<6} {}{}",
+            step.id,
+            if step.ok { "ok" } else { "failed" },
+            if step.resumed { "resumed: " } else { "" },
+            one_line(&step.note)
+        );
+    }
+    for skipped in &report.skipped {
+        let _ = writeln!(
+            stdout,
+            "  - {:<20} {:<6} {}",
+            skipped.id, "skipped", skipped.why
         );
     }
     if !report.problems.is_empty() {

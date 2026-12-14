@@ -252,6 +252,7 @@ mod tests {
             engines: None,
             os: None,
             arch: None,
+            signature: None,
         }
     }
 

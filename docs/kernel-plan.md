@@ -196,8 +196,16 @@ are refused by name.
   meaning (the tick reports, it does not swallow). Nothing joins these rows to
   the log by itself: `session` is the join key, and the log is still the truth
   about what the turn did.
-- **Workflow**: nothing until two concrete cases exist. Recorded here so the gap
-  is a decision, not an oversight.
+- **Workflow**: *done as a document, not a script.* `team workflow <file>` reads a
+  `v: 1` document of `steps` (`id`, `prompt`, optional `needs`, optional
+  `worker`), validates it whole — version, unique ids, non-empty prompts, every
+  `needs` naming a step that exists, no step needing itself, no ring, no two steps
+  in the same layer sharing a worker name — and only then dispatches level by
+  level. The reason it is a document: every one of those refusals happens *before*
+  a worker runs, which is not true of a script, where the same mistakes surface
+  after work has started. Re-running over an existing board resumes: a step the
+  board already holds as `Completed` is not re-dispatched and its report says so.
+  A failed level skips the rest with the level that failed named in `why`.
 
 ## Phase 5 — polish where the reference is simply further along
 
@@ -262,6 +270,16 @@ own shape rather than the reference's:
 - **Phase 5** — compaction `regions` (bounded bands), `session_summary` and
   `session_find`, and opt-in workspace skill roots.
 
+**Phase 6 — the three long-running refusals, each answered in its own dialect.**
+`team workflow <file>` runs a saved *document* of steps rather than a script,
+because a document can be refused before work starts (unknown field, a `needs`
+that names no step, a ring) while a script's failures all happen after it has
+begun. `market` verifies Ed25519 signatures against `trusted-keys.json` before it
+reads a tarball, because authenticity is a question about the index and asking it
+after unpacking is too late. `subagent` speaks ACP to a foreign agent as a second
+`Backend`, one process and one session per call, refusing `resume`, a result
+schema, and a protocol version it does not know rather than papering over them.
+
 Three query shapes over the same log now exist and each answers a different
 question: `session_trace` (rows), `session_summary` (counts), `session_find`
 (text). They share one reader, one refusal set, and one policy: read-only,
@@ -272,7 +290,8 @@ allowed in every mode, `not_found` rather than an empty answer.
 | Item | State | Waiting for |
 |---|---|---|
 | Job log as a ring (keep newest, drop oldest) | done | — (offsets kept their meaning by staying logical; see Phase 4) |
-| Workflow DSL | not started | two concrete cases `team` + `goal` cannot express |
-| Foreign subagent backends (ACP, Codex, DSH SDK) | not started | a real user who needs one, behind the existing `Backend` trait |
-| Market package versions and signatures | refused, deliberately | a protocol; inventing one would make the "installed" bit unverifiable |
+| Workflow DSL | done as a document, not a script | richer needs: gates, per-step `maxParallel`, nested workflows. Today it is `steps` + `needs` + `worker`, refused before it runs |
+| Foreign subagent backends (ACP, Codex, DSH SDK) | done for ACP | verified against canned peers only — no real ACP agent has been driven. `resume`, structured output and model pinning are refused out loud; `subagent.providers[].protocol` picks the dialect |
+| Market package versions and signatures | done | version resolution is exact-or-`*` (`*` only when one version exists), and a signature is checked against `<root>/trusted-keys.json` or `--trusted-keys`; a keyring that lists an unknown key id is refused, not skipped |
 | Compaction beyond bands | not planned | nothing has asked for it; the map is enough to read a fold |
+| ACP `session/load`, client-side fs/terminal capabilities | not planned | a child that needs them; advertising a capability we do not implement is the failure mode we refuse |

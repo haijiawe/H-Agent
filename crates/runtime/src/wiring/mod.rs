@@ -1386,16 +1386,56 @@ fn configure_subagent_providers(
     notes: &mut Notes,
 ) {
     for entry in &options.cfg.subagent.providers {
-        let mut backend =
-            agent_evolution_subagent::ProcessBackend::new(&entry.program, entry.args.clone());
-        if entry.timeout_secs > 0 {
-            backend =
-                backend.with_timeout(std::time::Duration::from_secs(entry.timeout_secs as u64));
-        }
-        match sub
-            .providers
-            .register_named(entry.name.trim(), Arc::new(backend))
-        {
+        let timeout = if entry.timeout_secs > 0 {
+            Some(std::time::Duration::from_secs(entry.timeout_secs as u64))
+        } else {
+            None
+        };
+        // Two dialects, two backends. An unknown spelling is refused here rather
+        // than falling back to the other wire: a mismatched protocol would show up
+        // as a mysterious timeout instead of a configuration error.
+        let backend: Arc<dyn agent_evolution_subagent::Backend> = match entry.protocol.trim() {
+            "" | "jsonl" => {
+                let mut process = agent_evolution_subagent::ProcessBackend::new(
+                    &entry.program,
+                    entry.args.clone(),
+                );
+                if let Some(timeout) = timeout {
+                    process = process.with_timeout(timeout);
+                }
+                Arc::new(process)
+            }
+            "acp" => {
+                let permission = match entry.permission.trim() {
+                    "" | "reject" => agent_evolution_subagent::Permission::Reject,
+                    "allow" => agent_evolution_subagent::Permission::AllowOnce,
+                    other => {
+                        notes.push(format!(
+                            "subagent provider {:?} skipped: unknown permission {other:?} \
+                             (expected \"reject\" or \"allow\")",
+                            entry.name
+                        ));
+                        continue;
+                    }
+                };
+                let mut acp =
+                    agent_evolution_subagent::AcpBackend::new(&entry.program, entry.args.clone())
+                        .with_permission(permission);
+                if let Some(timeout) = timeout {
+                    acp = acp.with_timeout(timeout);
+                }
+                Arc::new(acp)
+            }
+            other => {
+                notes.push(format!(
+                    "subagent provider {:?} skipped: unknown protocol {other:?} (expected \
+                     \"jsonl\" or \"acp\")",
+                    entry.name
+                ));
+                continue;
+            }
+        };
+        match sub.providers.register_named(entry.name.trim(), backend) {
             Ok(()) => notes.push(format!("subagent provider {:?} registered", entry.name)),
             Err(err) => notes.push(format!(
                 "subagent provider {:?} skipped: {}",

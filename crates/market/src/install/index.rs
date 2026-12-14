@@ -120,6 +120,13 @@ pub struct Bundle {
     /// The architecture these bytes were built for, from [`KNOWN_ARCH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<String>,
+    /// The publisher's signature over this bundle's name, version and digest.
+    ///
+    /// Optional in the document, never optional in meaning: a bundle that carries
+    /// one is verified or refused, and `--require-signature` refuses a bundle
+    /// without one. See [`crate::signature`] for the signed text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<crate::signature::Signature>,
 }
 
 impl Bundle {
@@ -586,6 +593,7 @@ mod tests {
             engines: None,
             os: None,
             arch: None,
+            signature: None,
         }
     }
 

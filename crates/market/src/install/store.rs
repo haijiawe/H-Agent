@@ -58,6 +58,13 @@ pub struct InstalledRecord {
     pub sha256: String,
     /// When it was installed, RFC 3339 in UTC.
     pub installed_at: String,
+    /// The trusted key that signed the index entry, when one did.
+    ///
+    /// Recorded so "was this verified as the publisher's?" survives the install:
+    /// `market list` can answer it without the index, and a reader of
+    /// `installed.json` can tell a signed bundle from an unsigned one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_by: Option<String>,
     pub files: Vec<InstalledFile>,
 }
 
@@ -434,6 +441,7 @@ mod tests {
             version: "1.0.0".to_string(),
             sha256: sha256_hex(b"tarball"),
             installed_at: "2026-11-17T00:00:00Z".to_string(),
+            signed_by: None,
             files: files
                 .iter()
                 .map(|(path, bytes)| InstalledFile {

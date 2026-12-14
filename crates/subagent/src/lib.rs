@@ -36,6 +36,8 @@ pub mod lock;
 #[path = "lifecycle/options.rs"]
 pub mod options;
 
+#[path = "runner/acp.rs"]
+pub mod acp;
 #[path = "runner/backend.rs"]
 pub mod backend;
 #[path = "runner/providers.rs"]
@@ -56,6 +58,7 @@ pub mod structured;
 #[path = "tool/tool.rs"]
 pub mod tool;
 
+pub use acp::{AcpBackend, Permission, ACP_PROTOCOL_VERSION};
 pub use archive::{admit, is_archived};
 pub use authority::{ancestry, check, describe_ancestry, Caller, Verdict};
 pub use backend::{

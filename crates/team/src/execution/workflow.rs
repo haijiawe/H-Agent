@@ -1,0 +1,442 @@
+//! Saved plans: a workflow is a document, not a script.
+//!
+//! A `team run` is one dispatch that exists for as long as the command does. A
+//! workflow is the same fan-out written down: steps, what each one is for, and
+//! which steps have to finish before it may start. The file is the plan; a run
+//! is a dispatch of it, and the board on disk is what lets a second run pick up
+//! where the first one stopped.
+//!
+//! Why a document and not an orchestration script (the shape the reference
+//! implementation uses): a script is a second language with its own failures, and
+//! every one of them arrives at run time, after the work has started. A document
+//! is refused before anything runs — an unknown field, a dependency that names
+//! nothing, a ring of steps that can never start — with the offending ids in the
+//! message. What a document cannot express is a step that decides what to do next
+//! from what an earlier step returned; that is what `team run` plus a model
+//! reading the board is for, and pretending otherwise would be a script again.
+//!
+//! Three rules this module keeps:
+//!
+//! * **Levels, not a scheduler.** Steps are grouped into levels by their
+//!   dependencies, and each level is one ordinary [`run`] dispatch. A level's
+//!   members never depend on each other, which is exactly why the existing
+//!   bounded-concurrency dispatcher is the right thing to run it with.
+//! * **A finished step is not re-run.** A step whose board task is `completed`
+//!   is reported as already done and is not dispatched again, so re-running a
+//!   workflow after a failure retries the failure instead of redoing the work —
+//!   and costs nothing on the steps that already succeeded.
+//! * **A failed level stops the run and names the steps it never started.** A
+//!   later level whose dependencies did not complete is not "skipped silently": it
+//!   is in [`WorkflowReport::skipped`] with the reason.
+
+use crate::board::{Board, NewTask, Status};
+use crate::run::{run, Plan, Report, TaskCounts};
+use crate::worker::{WorkerRunner, WorkerSpec};
+use crate::{valid_name, MAX_NAME_LEN};
+use agent_evolution_core::{Error, ErrorKind, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The only workflow generation this build reads.
+///
+/// A document that says `2` is refused by number: the field it adds is exactly
+/// the one that would change what a step means.
+pub const WORKFLOW_VERSION: u32 = 1;
+
+/// How many steps one workflow may have.
+///
+/// A bound rather than a taste: every level is a dispatch with one thread per
+/// worker, and a document with a thousand steps would start a thousand children
+/// from a typo. A workflow that needs more is several workflows.
+pub const MAX_STEPS: usize = 64;
+
+/// A saved plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Workflow {
+    /// Declared, not defaulted: `0` means "the field was missing" and is refused
+    /// with the reason, because a document without a generation is a document
+    /// whose shape this build is guessing at.
+    #[serde(default)]
+    pub v: u32,
+    /// The workflow's name. It becomes a board directory name, so it is held to
+    /// the same rule as a worker name.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub steps: Vec<Step>,
+}
+
+/// One step: a prompt, an id, and what must finish first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Step {
+    /// The board task id, and what `needs` refers to.
+    pub id: String,
+    /// What the worker is asked to do.
+    pub prompt: String,
+    /// Ids that must be `completed` before this step starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// The worker's name, for a transcript path and a report row. Empty means the
+    /// step id, which is the common case: one step, one worker.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub worker: String,
+}
+
+impl Step {
+    /// The name this step's worker is dispatched under.
+    pub fn worker_name(&self) -> &str {
+        if self.worker.trim().is_empty() {
+            &self.id
+        } else {
+            &self.worker
+        }
+    }
+}
+
+impl Workflow {
+    /// Parse and check a document. Every refusal names what is wrong with which
+    /// step; nothing here starts work.
+    pub fn parse(bytes: &[u8]) -> Result<Workflow> {
+        let workflow: Workflow = serde_json::from_slice(bytes).map_err(|error| {
+            Error::new(
+                ErrorKind::Json,
+                format!(
+                    "workflow: not a workflow document: {error}; the shape is \
+                     {{\"v\":1,\"name\":\"...\",\"steps\":[{{\"id\":\"...\",\"prompt\":\"...\",\"needs\":[\"...\"]}}]}}"
+                ),
+            )
+        })?;
+        workflow.check()?;
+        Ok(workflow)
+    }
+
+    /// The checks that do not need the file system, run again by [`run_workflow`]
+    /// so a struct built in code cannot skip them.
+    pub fn check(&self) -> Result<()> {
+        if self.v != WORKFLOW_VERSION {
+            return Err(Error::new(
+                ErrorKind::UnsupportedVersion,
+                if self.v == 0 {
+                    format!(
+                        "workflow: \"v\" is missing; this build reads workflow documents of version {WORKFLOW_VERSION}"
+                    )
+                } else {
+                    format!(
+                        "workflow: this document is version {} but this build reads {WORKFLOW_VERSION}",
+                        self.v
+                    )
+                },
+            ));
+        }
+        if !valid_name(&self.name) {
+            return Err(invalid(format!(
+                "workflow: name {:?} is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-], not a Windows device name)",
+                self.name
+            )));
+        }
+        if self.steps.is_empty() {
+            return Err(invalid(format!(
+                "workflow {:?}: has no steps; a workflow with nothing to do is refused rather than reported as a success",
+                self.name
+            )));
+        }
+        if self.steps.len() > MAX_STEPS {
+            return Err(invalid(format!(
+                "workflow {:?}: has {} steps; this build runs at most {MAX_STEPS}",
+                self.name,
+                self.steps.len()
+            )));
+        }
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for step in &self.steps {
+            if !valid_name(&step.id) {
+                return Err(invalid(format!(
+                    "workflow {:?}: step id {:?} is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
+                    self.name, step.id
+                )));
+            }
+            if !seen.insert(step.id.as_str()) {
+                return Err(invalid(format!(
+                    "workflow {:?}: step {:?} appears twice; two steps with one id would share a board task",
+                    self.name, step.id
+                )));
+            }
+            if step.prompt.trim().is_empty() {
+                return Err(invalid(format!(
+                    "workflow {:?}: step {:?} has an empty prompt; a worker with nothing to do is refused",
+                    self.name, step.id
+                )));
+            }
+            if !step.worker.trim().is_empty() && !valid_name(step.worker.trim()) {
+                return Err(invalid(format!(
+                    "workflow {:?}: step {:?} names worker {:?}, which is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
+                    self.name, step.id, step.worker
+                )));
+            }
+            for need in &step.needs {
+                if need == &step.id {
+                    return Err(invalid(format!(
+                        "workflow {:?}: step {:?} needs itself; it would never start",
+                        self.name, step.id
+                    )));
+                }
+                if !seen.contains(need.as_str())
+                    && !self.steps.iter().any(|other| &other.id == need)
+                {
+                    return Err(invalid(format!(
+                        "workflow {:?}: step {:?} needs {need:?}, which is not a step in this document; \
+                         a dependency nothing can satisfy is refused, not reported later",
+                        self.name, step.id
+                    )));
+                }
+            }
+        }
+        // Levels are computed here so a ring is refused before the first child
+        // starts rather than discovered as "three steps that never became ready".
+        let levels = self.levels()?;
+        for (index, level) in levels.iter().enumerate() {
+            let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+            for step in level {
+                if let Some(other) = names.insert(step.worker_name(), &step.id) {
+                    return Err(invalid(format!(
+                        "workflow {:?}: steps {other:?} and {:?} both run as worker {:?} in level {}; \
+                         one level is one dispatch, and two workers with one name would share a transcript",
+                        self.name,
+                        step.id,
+                        step.worker_name(),
+                        index + 1
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The steps, grouped so every step's dependencies are in an earlier group.
+    ///
+    /// Members of one level are independent by construction; each level is sorted
+    /// by id so two runs of one document dispatch in the same order. A ring of
+    /// steps is refused here, naming every member of it.
+    pub fn levels(&self) -> Result<Vec<Vec<&Step>>> {
+        let mut remaining: BTreeMap<&str, &Step> = self
+            .steps
+            .iter()
+            .map(|step| (step.id.as_str(), step))
+            .collect();
+        let mut done: BTreeSet<&str> = BTreeSet::new();
+        let mut levels: Vec<Vec<&Step>> = Vec::new();
+        while !remaining.is_empty() {
+            let mut level: Vec<&Step> = remaining
+                .values()
+                .filter(|step| step.needs.iter().all(|need| done.contains(need.as_str())))
+                .copied()
+                .collect();
+            if level.is_empty() {
+                // Everything left waits on something left: one ring, or a ring per
+                // component. Naming the whole remainder is honest — every one of
+                // them is unstartable, and narrowing it would mean guessing which
+                // member the reader meant to fix.
+                let mut stuck: Vec<&str> = remaining.keys().copied().collect();
+                stuck.sort_unstable();
+                return Err(invalid(format!(
+                    "workflow {:?}: steps {} depend on each other in a ring and none can start",
+                    self.name,
+                    stuck
+                        .iter()
+                        .map(|id| format!("{id:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            level.sort_by(|a, b| a.id.cmp(&b.id));
+            for step in &level {
+                done.insert(step.id.as_str());
+            }
+            for step in &level {
+                remaining.remove(step.id.as_str());
+            }
+            levels.push(level);
+        }
+        Ok(levels)
+    }
+}
+
+/// One step's outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StepReport {
+    pub id: String,
+    pub worker: String,
+    pub ok: bool,
+    /// The dispatcher's note, or why this step was not dispatched.
+    pub note: String,
+    /// True when the board already had this step completed and it was not re-run.
+    pub resumed: bool,
+}
+
+/// A step that never ran, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Skipped {
+    pub id: String,
+    pub why: String,
+}
+
+/// What one workflow run produced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowReport {
+    pub name: String,
+    /// How many levels the document has, whether or not they all ran.
+    pub levels: usize,
+    pub steps: Vec<StepReport>,
+    pub skipped: Vec<Skipped>,
+    pub tasks: TaskCounts,
+    pub problems: Vec<String>,
+}
+
+impl WorkflowReport {
+    /// Did every step either finish or already have been finished?
+    ///
+    /// A run that started nothing is not a success: an empty report with no
+    /// skipped steps would otherwise read as "everything was fine".
+    pub fn ok(&self) -> bool {
+        !self.steps.is_empty() && self.skipped.is_empty() && self.steps.iter().all(|step| step.ok)
+    }
+}
+
+/// Run a workflow against a board, one level at a time.
+///
+/// Errors are the caller's own doing — a board that cannot be written. A step
+/// that fails is data, in [`WorkflowReport::steps`], exactly like a worker in
+/// [`Report`]: a workflow that returned `Err` after two of five steps ran would
+/// leave the caller with nothing to report and the board half-updated.
+pub fn run_workflow(
+    workflow: &Workflow,
+    board: &Board,
+    root: &Path,
+    runner: &dyn WorkerRunner,
+    max_parallel: usize,
+) -> Result<WorkflowReport> {
+    workflow.check()?;
+    let levels = workflow.levels()?;
+    let mut report = WorkflowReport {
+        name: workflow.name.clone(),
+        levels: levels.len(),
+        steps: Vec::new(),
+        skipped: Vec::new(),
+        tasks: TaskCounts::default(),
+        problems: Vec::new(),
+    };
+    let mut stop: Option<String> = None;
+
+    for level in &levels {
+        if let Some(why) = &stop {
+            for step in level {
+                report.skipped.push(Skipped {
+                    id: step.id.clone(),
+                    why: why.clone(),
+                });
+            }
+            continue;
+        }
+
+        // A step already completed by an earlier run is not dispatched again. The
+        // check is on the board, not on a file this module owns: the board is the
+        // record of what was done, and a second record would be a second truth.
+        let mut pending: Vec<&Step> = Vec::new();
+        for step in level {
+            match board.task(&step.id).map(|task| task.status) {
+                Some(Status::Completed) => report.steps.push(StepReport {
+                    id: step.id.clone(),
+                    worker: step.worker_name().to_string(),
+                    ok: true,
+                    note: "already completed on the board; not re-run".to_string(),
+                    resumed: true,
+                }),
+                _ => pending.push(step),
+            }
+        }
+        if pending.is_empty() {
+            continue;
+        }
+
+        let mut plan = Plan::new(root).max_parallel(max_parallel);
+        for step in &pending {
+            // The task carries the prompt, so a reader of the board sees what each
+            // step was asked to do without the workflow file next to it.
+            if board.task(&step.id).is_none() {
+                board.add_task(
+                    NewTask::new(format!("workflow {:?}: {}", workflow.name, step.id))
+                        .id(&step.id)
+                        .describe(&step.prompt)
+                        .blocked_by(step.needs.clone()),
+                )?;
+            }
+            plan = plan.worker(
+                WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone()),
+            );
+        }
+
+        let dispatched: Report = run(&plan, board, runner);
+        report.tasks.claimed += dispatched.tasks.claimed;
+        report.tasks.completed += dispatched.tasks.completed;
+        report.tasks.failed += dispatched.tasks.failed;
+        report.problems.extend(dispatched.problems.clone());
+
+        let mut failed: Vec<String> = Vec::new();
+        for step in &pending {
+            let outcome = dispatched.worker(step.worker_name());
+            let row = match outcome {
+                Some(worker) => {
+                    if !worker.ok {
+                        failed.push(step.id.clone());
+                    }
+                    StepReport {
+                        id: step.id.clone(),
+                        worker: step.worker_name().to_string(),
+                        ok: worker.ok,
+                        note: worker.note.clone(),
+                        resumed: false,
+                    }
+                }
+                None => {
+                    // The dispatcher dropped this worker (a refused claim, a bad
+                    // name) and said why in `problems`. Reporting it as a success
+                    // would be the one thing this report must never do.
+                    failed.push(step.id.clone());
+                    StepReport {
+                        id: step.id.clone(),
+                        worker: step.worker_name().to_string(),
+                        ok: false,
+                        note: "the dispatcher did not report this worker; see problems".to_string(),
+                        resumed: false,
+                    }
+                }
+            };
+            report.steps.push(row);
+        }
+
+        if !failed.is_empty() {
+            failed.sort();
+            stop = Some(format!(
+                "an earlier level failed at {}; this step was never started",
+                failed
+                    .iter()
+                    .map(|id| format!("{id:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+
+    report.steps.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(report)
+}
+
+fn invalid(message: String) -> Error {
+    Error::new(ErrorKind::Invalid, message)
+}

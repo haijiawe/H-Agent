@@ -68,6 +68,8 @@ pub mod index;
 pub mod install;
 #[path = "install/pack.rs"]
 pub mod pack;
+#[path = "install/signature.rs"]
+pub mod signature;
 #[path = "install/store.rs"]
 pub mod store;
 
@@ -80,9 +82,14 @@ pub use index::{
 };
 pub use inflate::inflate;
 pub use install::{
-    extract_to, install, install_bytes, list, modified_files, uninstall, Installed, Removed,
+    extract_to, install, install_bytes, install_with, list, modified_files, uninstall, Installed,
+    Removed,
 };
 pub use pack::{pack_dir, Packed};
+pub use signature::{
+    encode_keys, encode_signature, enforce, signed_message, verify, Signature, SignaturePolicy,
+    TrustedKey, TrustedKeys, SIGNED_PREFIX, TRUSTED_KEYS_NAME, TRUSTED_KEYS_VERSION,
+};
 pub use store::{
     InstalledFile, InstalledRecord, InstalledSet, Store, BUNDLES_DIR, RECORD_NAME, RECORD_VERSION,
 };

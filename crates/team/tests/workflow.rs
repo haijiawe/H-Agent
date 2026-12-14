@@ -1,0 +1,238 @@
+//! The workflow document's acceptance tests: what a saved plan promises before it
+//! starts, and what a second run does with the first run's results.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use agent_evolution_team::{
+    run_workflow, Board, RecordingRunner, Step, Workflow, MAX_NAME_LEN, WORKFLOW_VERSION,
+};
+
+fn temp_dir(label: &str) -> std::path::PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "agent-evolution-team-workflow-{}-{}-{}-{}",
+        std::process::id(),
+        stamp,
+        NEXT.fetch_add(1, Ordering::SeqCst),
+        label
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn step(id: &str, prompt: &str, needs: &[&str]) -> Step {
+    Step {
+        id: id.to_string(),
+        prompt: prompt.to_string(),
+        needs: needs.iter().map(|need| need.to_string()).collect(),
+        worker: String::new(),
+    }
+}
+
+fn workflow(steps: Vec<Step>) -> Workflow {
+    Workflow {
+        v: WORKFLOW_VERSION,
+        name: "audit".to_string(),
+        description: String::new(),
+        steps,
+    }
+}
+
+fn doc(json: &str) -> Workflow {
+    Workflow::parse(json.as_bytes()).expect("a valid document")
+}
+
+#[test]
+fn a_document_is_read_and_its_dependencies_form_levels() {
+    let parsed = doc(r#"{
+            "v": 1,
+            "name": "audit",
+            "steps": [
+                {"id": "fix", "prompt": "fix what was found", "needs": ["read-a", "read-b"]},
+                {"id": "read-a", "prompt": "read a"},
+                {"id": "read-b", "prompt": "read b"},
+                {"id": "report", "prompt": "summarise", "needs": ["fix"]}
+            ]
+        }"#);
+    let levels = parsed.levels().expect("levels");
+    let shape: Vec<Vec<&str>> = levels
+        .iter()
+        .map(|level| level.iter().map(|step| step.id.as_str()).collect())
+        .collect();
+    // Level order is the dependency order; inside a level ids are sorted, so two
+    // runs of one document dispatch identically.
+    assert_eq!(
+        shape,
+        vec![vec!["read-a", "read-b"], vec!["fix"], vec!["report"]]
+    );
+}
+
+#[test]
+fn a_ring_of_steps_is_refused_before_anything_starts() {
+    let bytes = br#"{
+        "v": 1,
+        "name": "ring",
+        "steps": [
+            {"id": "a", "prompt": "a", "needs": ["b"]},
+            {"id": "b", "prompt": "b", "needs": ["a"]}
+        ]
+    }"#;
+    let error = Workflow::parse(bytes).expect_err("a ring is refused");
+    assert_eq!(error.kind(), agent_evolution_core::ErrorKind::Invalid);
+    let message = error.message();
+    assert!(message.contains("\"a\""), "{message}");
+    assert!(message.contains("\"b\""), "{message}");
+    assert!(message.contains("ring"), "{message}");
+}
+
+#[test]
+fn a_dependency_that_names_no_step_is_refused() {
+    let error = Workflow::parse(
+        br#"{"v":1,"name":"x","steps":[{"id":"a","prompt":"a","needs":["ghost"]}]}"#,
+    )
+    .expect_err("a dangling dependency is refused");
+    assert!(error.message().contains("ghost"), "{}", error.message());
+}
+
+#[test]
+fn a_missing_generation_and_an_unknown_field_are_both_refused() {
+    let missing = Workflow::parse(br#"{"name":"x","steps":[{"id":"a","prompt":"a"}]}"#)
+        .expect_err("no v is refused");
+    assert!(
+        missing.message().contains("\"v\" is missing"),
+        "{}",
+        missing.message()
+    );
+    let future = Workflow::parse(br#"{"v":2,"name":"x","steps":[{"id":"a","prompt":"a"}]}"#)
+        .expect_err("a later generation is refused");
+    assert!(
+        future.message().contains("version 2"),
+        "{}",
+        future.message()
+    );
+    let extra =
+        Workflow::parse(br#"{"v":1,"name":"x","steps":[{"id":"a","prompt":"a","retries":2}]}"#)
+            .expect_err("an unknown step field is refused");
+    assert!(extra.message().contains("retries"), "{}", extra.message());
+}
+
+#[test]
+fn two_steps_in_one_level_may_not_share_a_worker_name() {
+    let mut first = step("a", "a", &[]);
+    first.worker = "w".to_string();
+    let mut second = step("b", "b", &[]);
+    second.worker = "w".to_string();
+    let error = workflow(vec![first, second])
+        .check()
+        .expect_err("two workers with one name in one level");
+    assert!(error.message().contains("\"w\""), "{}", error.message());
+    assert!(
+        error.message().contains(&MAX_NAME_LEN.to_string()) || error.message().contains("level"),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
+fn a_run_dispatches_level_by_level_and_reports_each_step() {
+    let dir = temp_dir("levels");
+    let board = Board::open(&dir).expect("board");
+    let runner = RecordingRunner::succeeding();
+    let plan = workflow(vec![
+        step("read", "read the tree", &[]),
+        step("fix", "fix what was found", &["read"]),
+    ]);
+
+    let report = run_workflow(&plan, &board, &dir, &runner, 2).expect("run");
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.levels, 2);
+    assert_eq!(report.steps.len(), 2);
+    assert_eq!(report.skipped.len(), 0);
+    // Two levels, two workers, two calls: the dependency was honoured by ordering,
+    // not by a retry.
+    assert_eq!(runner.calls(), 2);
+    let seen: Vec<String> = runner.seen().iter().map(|call| call.name.clone()).collect();
+    assert_eq!(seen, vec!["read".to_string(), "fix".to_string()]);
+    // The board now says both steps completed, which is what a resume reads.
+    assert_eq!(
+        board.task("read").map(|task| task.status),
+        Some(agent_evolution_team::Status::Completed)
+    );
+    assert_eq!(
+        board.task("fix").map(|task| task.status),
+        Some(agent_evolution_team::Status::Completed)
+    );
+}
+
+#[test]
+fn a_failed_level_stops_the_run_and_names_what_it_did_not_start() {
+    let dir = temp_dir("failed");
+    let board = Board::open(&dir).expect("board");
+    let runner = RecordingRunner::failing("the child refused the brief");
+    let plan = workflow(vec![
+        step("read", "read", &[]),
+        step("fix", "fix", &["read"]),
+        step("report", "report", &["fix"]),
+    ]);
+
+    let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
+    assert!(!report.ok());
+    assert_eq!(runner.calls(), 1, "nothing past the failure is dispatched");
+    let skipped: Vec<&str> = report.skipped.iter().map(|row| row.id.as_str()).collect();
+    // Skipped in level order, not sorted: "fix" is the next thing that would have
+    // run, and that is the order a reader wants.
+    assert_eq!(skipped, vec!["fix", "report"]);
+    assert!(report
+        .skipped
+        .iter()
+        .all(|row| row.why.contains("failed at")));
+    let read = report
+        .steps
+        .iter()
+        .find(|row| row.id == "read")
+        .expect("the failing step is in the report");
+    assert!(!read.ok);
+    assert!(read.note.contains("refused the brief"), "{}", read.note);
+}
+
+#[test]
+fn a_second_run_retries_only_what_is_not_completed() {
+    let dir = temp_dir("resume");
+    let board = Board::open(&dir).expect("board");
+    let plan = workflow(vec![
+        step("read", "read", &[]),
+        step("fix", "fix", &["read"]),
+    ]);
+
+    // First run: the read succeeds, the fix fails. The board keeps the read.
+    let half =
+        agent_evolution_team::RecordingRunner::from_fn(|call: &agent_evolution_team::Call| {
+            if call.name() == "fix" {
+                Ok(agent_evolution_team::WorkerResult::failed("no"))
+            } else {
+                Ok(agent_evolution_team::WorkerResult::ok("done"))
+            }
+        });
+    let first = run_workflow(&plan, &board, &dir, &half, 1).expect("first run");
+    assert!(!first.ok());
+    assert_eq!(half.calls(), 2);
+
+    // Second run: the read is completed and is not dispatched again; only the fix
+    // is, and this time it succeeds.
+    let second_runner = RecordingRunner::succeeding();
+    let second = run_workflow(&plan, &board, &dir, &second_runner, 1).expect("second run");
+    assert!(second.ok(), "{second:?}");
+    assert_eq!(second_runner.calls(), 1, "the completed step is not re-run");
+    let read = second
+        .steps
+        .iter()
+        .find(|row| row.id == "read")
+        .expect("the resumed step is reported");
+    assert!(read.resumed);
+    assert!(read.ok);
+}

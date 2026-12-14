@@ -9,6 +9,10 @@ license.workspace = true
 [dependencies]
 agent-evolution-core = { path = "../core" }
 agent-evolution-net = { path = "../net" }
+# Ed25519 verification of a publisher's signature. ring is already in the binary
+# (core uses it for SHA-256, net for TLS), so this is a manifest line, not a new
+# crate: no second implementation of anything enters the build.
+ring.workspace = true
 # SHA-256 of a downloaded tarball, and of every extracted file. Already in the
 # budget because rustls needs a digest; `sha2` would be a second implementation
 # of the same function in the same binary.

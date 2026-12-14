@@ -154,6 +154,7 @@ version = "0.2.1"
 dependencies = [
  "agent-evolution-core",
  "agent-evolution-net",
+ "ring",
  "serde",
  "serde_json",
 ]

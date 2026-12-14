@@ -41,6 +41,7 @@ use crate::error::{
 use crate::gzip::{gunzip, is_gzip};
 use crate::hash::sha256_hex;
 use crate::index::{is_safe_name, is_safe_version, Bundle};
+use crate::signature::SignaturePolicy;
 use crate::store::{digest_of_file, now_rfc3339, InstalledFile, InstalledRecord, Store};
 use crate::tar::parse_tar;
 use crate::unpack::{unpack, Unpacked};
@@ -52,6 +53,9 @@ pub struct Installed {
     pub version: String,
     /// The directory the files landed in, `<root>/bundles/<name>`.
     pub path: PathBuf,
+    /// The trusted key that signed this bundle, when one did. `None` means the
+    /// index carried no signature and the caller did not demand one.
+    pub signed_by: Option<String>,
     /// The relative paths written, in archive order.
     pub files: Vec<String>,
 }
@@ -73,7 +77,22 @@ pub struct Removed {
 /// `tarball` must already be on disk: the digest is checked against the bytes in
 /// the file, which are the bytes that get unpacked. Downloads should go through
 /// [`crate::download::download`], which writes and verifies in the same way.
+///
+/// This is [`install_with`] under the default signature policy, which verifies a
+/// signature when the index carries one and does not insist on one. The CLI's
+/// `--require-signature` is the stricter policy, and it is a parameter rather
+/// than a flag inside this crate so a test can prove both.
 pub fn install(store: &Store, bundle: &Bundle, tarball: &Path) -> Result<Installed> {
+    install_with(store, bundle, tarball, &SignaturePolicy::default())
+}
+
+/// [`install`] with an explicit signature policy.
+pub fn install_with(
+    store: &Store,
+    bundle: &Bundle,
+    tarball: &Path,
+    policy: &SignaturePolicy<'_>,
+) -> Result<Installed> {
     // The index validated these, but a `Bundle` can also be built by hand (the
     // CLI, a mirror, a test). A name becomes a directory and a version becomes a
     // corner of the record, so both are re-checked where they are used.
@@ -92,6 +111,11 @@ pub fn install(store: &Store, bundle: &Bundle, tarball: &Path) -> Result<Install
 
     store.ensure_absent(&bundle.name)?;
     store.ensure_no_stray_directory(&bundle.name)?;
+
+    // 0. Who says these bytes are the publisher's? Before the download is even
+    // read: authenticity is a question about the index, and answering it after
+    // unpacking would mean answering it too late.
+    let signed_by = crate::signature::enforce(bundle, policy)?;
 
     // 1. The bytes, before anything is extracted.
     crate::download::verify_file(tarball, bundle)?;
@@ -144,6 +168,7 @@ pub fn install(store: &Store, bundle: &Bundle, tarball: &Path) -> Result<Install
         version: bundle.version.clone(),
         sha256: bundle.sha256.clone(),
         installed_at: now_rfc3339(),
+        signed_by: signed_by.clone(),
         files: unpacked
             .iter()
             .map(|file| InstalledFile {
@@ -163,6 +188,7 @@ pub fn install(store: &Store, bundle: &Bundle, tarball: &Path) -> Result<Install
         name: bundle.name.clone(),
         version: bundle.version.clone(),
         path: target,
+        signed_by,
         files: unpacked.into_iter().map(|file| file.path).collect(),
     })
 }
@@ -525,6 +551,7 @@ mod tests {
             engines: None,
             os: None,
             arch: None,
+            signature: None,
         }
     }
 

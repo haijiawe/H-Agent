@@ -169,6 +169,9 @@ fn bundle_for(base: &str, name: &str, version: &str, bytes: &[u8]) -> Bundle {
         // The fixture is a source plugin: one tarball, every platform.
         os: None,
         arch: None,
+        // Unsigned: these tests are about the digest, and the signature tests
+        // build their own bundle with one.
+        signature: None,
     }
 }
 
