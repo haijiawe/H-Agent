@@ -9,11 +9,15 @@
 > 现在到哪一步、缺的代价是什么。
 >
 > **谱系（先读这段，否则会误读全文）**：
-> 对标对象是 DSH（TypeScript）。**2026-12-14 起对照版本为 0.3.0-rc.1**：那一版把崩溃修复抽成
-> `dsh-session/src/repair.ts`、把工具定义按步冻结在 `dsh-tools/src/step.ts`、把 MCP 连接做成
-> `generation.ts` 的代际、把图片预算下沉到 `dsh-llm/src/request-images.ts`。本树是一个独立的 Rust
-> 实现，不是任何外部实现的逐行移植；两者在 agent 层各有取舍，所以下面逐项比较的是设计差异，
-> 不是移植 bug，是一份待补齐的账。
+> 对标对象是 DSH（TypeScript）。**2026-12-14 起对照版本为 0.3.0-rc.1**，此前用的是 0.2.2-rc.5。
+> 两版差在结构，不在凭空长功能：0.3.0 把 `dsh-session/src/index.ts`（1465 行）拆成
+> `session.ts`(211) + `store.ts`(81) + `validation.ts`(523) + `surface.ts`(349)，首次有了写入校验；
+> `dsh-tools` 用 `registry.ts`/`entries.ts`/`step.ts`/`agent-tools.ts` 换掉了 `executor.ts`
+> （`pipeline.ts` 742→861）；`dsh-llm` 新增 `request-images.ts`(105)；`dsh-mcp-client` 从 13 个文件
+> 19 个，长出 OAuth 与工具装载。崩溃修复 `repair.ts` 与 `generation.ts` **在 0.2.2 就有**，
+> 0.3.0 只是沿用（前者 195 行逐字节不变），不要把它们记成新版新增。
+> 本树是一个独立的 Rust 实现，不是任何外部实现的逐行移植；两者在 agent 层各有取舍，
+> 所以下面逐项比较的设计差异是待补齐的账，不是移植 bug。
 >
 > **状态四态**：已实现 / 部分实现 / 未实现 / 刻意不做（最后一态列出代价，但不当缺陷算）。
 > 每条都指到 DSH 的源文件符号与 agent-evolution 的 crate·文件；从 README/注释推断而未逐行验证的，标注「据注释，未逐行验证」。
