@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These forty-five types have producers in `agent-evolution` today:
+The v1 type catalogue is **open**. These forty-seven types have producers in `agent-evolution` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -173,12 +173,14 @@ The v1 type catalogue is **open**. These forty-five types have producers in `age
 | `session/end` | a **terminal** session finishes (a child session has one; a resumable one does not — see below) | `reason` (`completed` \| `aborted`), `turns` |
 | `session/archived` | the operator declared that this session starts no new work | optional `reason` |
 | `session/renamed` | the operator renamed the session | `title` (§4.0.18) |
+| `session/titled` | the model proposed a title for the session, after a completed turn | `title`, optional `model`, optional `usage` (§4.0.28) |
 | `turn/start` | a user turn begins | `number` (the 1 based turn number; absent in older logs, where a reader falls back to arrival order), optional `attempt` (1 based; absent means the first attempt), optional `retryOf` (the earlier turn this one repeats) |
 | `turn/end` | a turn finishes | `reason` (`completed` \| `cancelled` \| `error` \| `interrupted`), `steps`, optional `cancelledBy` (free form; the loop writes a cause word, imported logs carry the old implementation's words) |
+| `turn/outline` | the model said what a finished turn amounted to | `turn`, `points` (one to three strings), optional `model`, optional `usage` (§4.0.29) |
 | `step/start` | one model call begins inside a turn | `index` (0 based within the turn), `model` |
 | `step/end` | one model call finished | `index`, `reason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`) |
 | `llm/call` | a request is about to be sent | `model`, `messages` (count), `tools` (names), optional `temperature`, `maxTokens` |
-| `user/message` | user input is accepted (at turn start, or mid turn by a surface that supports steering — the surface writes this row when it takes the input in, and the loop only puts the text in front of the model at the next step boundary, never a second row) | `text`, `attachments` (array), optional `steering` (`true` for a mid-turn row), optional `idempotencyKey` (the HTTP key that accepted this prompt), optional `plan` (`true`; a retry reads it and stays read-only) |
+| `user/message` | user input is accepted (at turn start, or mid turn by a surface that supports steering — the surface writes this row when it takes the input in, and the loop only puts the text in front of the model at the next step boundary, never a second row) | `text`, `attachments` (array), optional `steering` (`true` for a mid-turn row), optional `idempotencyKey` (the HTTP key that accepted this prompt), optional `plan` (`true`; a retry reads it and stays read-only), optional `quoteSeq` (the seq this message answers, §4.0.30) |
 | `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
 | `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object), optional `parent` (the `run_script` call whose script made this one — §4.0.27) |
 | `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2), optional `parent` (§4.0.27) |
@@ -227,8 +229,10 @@ same log, and the log remains the only truth.
 | `session/end` | durable |
 | `session/archived` | durable |
 | `session/renamed` | durable |
+| `session/titled` | durable |
 | `turn/start` | durable |
 | `turn/end` | durable |
+| `turn/outline` | durable |
 | `user/message` | durable |
 | `assistant/message` | durable |
 | `tool/call` | durable |
@@ -1349,6 +1353,71 @@ nothing.
    the script's result, not a second conversation it never had.
 4. **`parent` is additive.** A row without it is an ordinary top-level call;
    readers that do not know the member read the log exactly as before.
+
+### 4.0.28 `session/titled`: a title the model proposed
+
+A label the model offered for the whole session, asked for once after a
+completed turn. It is a **guess**, and the contract keeps it apart from
+`session/renamed` (§4.0.18), which is someone deciding.
+
+| member | type | when |
+|     |     |     |
+| `title` | string | always; non-empty, at most 60 Unicode characters |
+| `model` | string | when the writer knows which model was asked |
+| `usage` | object | when the provider reported usage for the call (§3) |
+
+1. **A rename outranks a title.** Resolution order is: the last `session/renamed`,
+   then the last `session/titled`, then the first non-empty `user/message` text.
+   Readers resolve it in one place; a projection that folded a title into
+   `renamed_to` would erase who decided.
+2. **One call, no tools, no retries.** A second call for a label costs the same
+   and can disagree with the first. A refusal writes no row at all: a session
+   with no title is honest, a session with an empty one is not.
+3. **The last row wins.** A later title replaces an earlier one, exactly like a
+   rename; an empty `title` is refused by the writer, so it cannot erase a name.
+4. **Off by default.** A turn that spends a second request on a label is the
+   operator's decision (`session.titles`), not the loop's.
+
+### 4.0.29 `turn/outline`: what the turn amounted to
+
+Up to three lines the model wrote about one finished turn. It is **not** a
+projection: `trace` already derives what happened from the rows, and this is the
+model's own sentence about it. The two are allowed to disagree, and a reader can
+tell them apart by the event type.
+
+| member | type | when |
+|     |     |     |
+| `turn` | number | always; zero means "the row's own turn" |
+| `points` | array of string | always; one to three non-empty lines |
+| `model` | string | when the writer knows which model was asked |
+| `usage` | object | when the provider reported usage for the call (§3) |
+
+1. **A claim, labelled as one.** Nothing downstream may treat an outline as
+   evidence: it describes a turn, it does not record it.
+2. **The newest row for a turn is the one in force.** A second outline for the
+   same turn replaces the first instead of appending a second opinion.
+3. **A row with no points says nothing** and is refused by the writer; a reader
+   counts such a row as skipped rather than storing an empty claim.
+4. **Off by default**, together with `session/titled`: one extra model call per
+   turn is a cost the operator opts into (`session.outlines`).
+
+### 4.0.30 `user/message`: `quoteSeq`
+
+| member | type | when |
+|     |     |     |
+| `quoteSeq` | number | when this message answers an earlier row |
+
+1. **A reference, not a copy.** The member holds the `seq` of the row being
+   answered. Pasting the quoted text into the payload would create a second,
+   editable copy that could silently disagree with the row it names.
+2. **Absent means "not a reply".** A message without `quoteSeq` is exactly the
+   message this contract described before the member existed, so old logs and
+   old readers are unaffected.
+3. **The reader resolves it.** Whoever renders the message looks the seq up and
+   prints the quotation; a writer records the reference and nothing else.
+4. **An unknown seq is refused by whoever asked for it.** The CLI fails before
+   the turn starts when `--quote` names no row with text, rather than sending an
+   empty quotation the model cannot tell from a missing one.
 
 ## 5. Append only, never rewrite
 

@@ -48,6 +48,7 @@ pub use agent::{
     InboxCursor, Options, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook,
     CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY, PLAN_TOOLS,
 };
+pub use agent::{DistillError, DistillReport, Distiller, Wanted};
 pub use cancel::{Cancel, Cause};
 pub use dispatch::{Dispatch, EventView, Listener, Problem};
 pub use err::{

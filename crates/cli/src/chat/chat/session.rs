@@ -85,6 +85,54 @@ pub(super) fn retry_last_turn(
     Ok((text, attempt, last.number))
 }
 
+/// Resolve `--quote` into the prompt the model reads.
+///
+/// The log stays the only copy of the quoted text: this reads the row the seq
+/// names and puts it in front of the prompt as a `> ` block, so the model sees
+/// what it is answering without the log recording a second, editable copy. A
+/// seq that names no row — or a row with no text, such as a `turn/start` — is
+/// refused here rather than sent as an empty quotation.
+pub(super) fn quote_prompt(
+    cfg: &Config,
+    session_id: &str,
+    seq: u64,
+    prompt: &str,
+    stderr: &mut dyn Write,
+) -> std::result::Result<String, i32> {
+    let path = session_log_path(cfg, session_id);
+    if !path.exists() {
+        return Err(runtime_error_str(
+            stderr,
+            &format!("--quote: no session log at {}", path.display()),
+        ));
+    }
+    let store = Store::open(&path, agent_evolution_session::store::configured())
+        .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
+    let snapshot = Projection::from_store(&store)
+        .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
+    let quoted = snapshot
+        .messages
+        .iter()
+        .find(|message| message.seq == seq)
+        .map(|message| message.text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| {
+            runtime_error_str(
+                stderr,
+                &format!("--quote {seq}: this session has no message with text at seq {seq}"),
+            )
+        })?;
+    let mut block = String::new();
+    for line in quoted.lines() {
+        block.push_str("> ");
+        block.push_str(line);
+        block.push('\n');
+    }
+    block.push('\n');
+    block.push_str(prompt);
+    Ok(block)
+}
+
 /// The newest session whose `session/start` names `workspace`.
 ///
 /// `--continue` is a lookup, not a new source of truth: it reads the same

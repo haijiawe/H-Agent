@@ -68,6 +68,12 @@ pub struct Message {
     /// them here would make every log read pay for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// The event seq this message answers, when the writer recorded one
+    /// (`quoteSeq`, events-v1 §4.0.30). `None` means the message stands alone;
+    /// the projection does not resolve the seq to a text, because the reader
+    /// that wants the quotation already has the whole log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_seq: Option<u64>,
     /// Structured details the writer recorded for this message. Only
     /// `tool/result` currently carries any: the loop needs `meta.imagePath` on
     /// the next turn to re-read an image a tool already fetched.
@@ -225,6 +231,27 @@ pub struct Snapshot {
     /// existed keeps its bytes.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub renamed_to: String,
+    /// The title the model proposed, from the **last** `session/titled` row
+    /// (events-v1 §4.0.28). Kept apart from [`Snapshot::renamed_to`] because
+    /// a guess and a human decision are different facts; readers resolve the
+    /// precedence (rename wins) in one place, `history::view`.
+    ///
+    /// Skipped when empty so every golden snapshot taken before this member
+    /// existed keeps its bytes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub titled: String,
+    /// What the model said each turn amounted to, one entry per turn, folded
+    /// from `turn/outline` rows (events-v1 §4.0.29).
+    ///
+    /// This is deliberately not a re-derivation of the transcript: `trace`
+    /// already projects what happened, and this is the model's sentence about
+    /// it. Keeping both, labelled by event type, is what lets a reader tell a
+    /// claim from a record.
+    ///
+    /// Skipped when empty so every golden snapshot taken before this member
+    /// existed keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outlines: Vec<TurnOutline>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cwd: String,
     pub ended: bool,
@@ -236,6 +263,15 @@ pub struct Snapshot {
     pub tool_calls: Vec<ToolCall>,
     pub pending_approvals: Vec<Approval>,
     pub counters: Counters,
+}
+
+/// One turn's model-written summary. `turn` is the number the writer put in the
+/// payload, or the row's own turn when the payload left it zero.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TurnOutline {
+    pub turn: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -281,6 +317,21 @@ struct SessionRenamedPayload {
     title: String,
 }
 
+/// `session/titled` (events-v1 §4.0.28). `model` and `usage` are accounting,
+/// not part of the fold: the row says who guessed, not what the guess is worth.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct SessionTitledPayload {
+    title: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TurnOutlinePayload {
+    turn: u32,
+    points: Vec<String>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct MessagePayload {
@@ -291,6 +342,10 @@ struct MessagePayload {
     /// The references the writer put in the payload. A log written before
     /// attachments existed has none, which is why this is `default`.
     attachments: Vec<Attachment>,
+    /// The event this message answers. A log written before quoting existed
+    /// has none, which is why this is `default`.
+    #[serde(rename = "quoteSeq")]
+    quote_seq: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -447,6 +502,8 @@ pub struct Projection {
     approve: String,
     sandbox: String,
     renamed_to: String,
+    titled: String,
+    outlines: Vec<TurnOutline>,
     cwd: String,
     ended: bool,
     end_reason: String,
@@ -509,9 +566,11 @@ impl Projection {
             self.last_seq = event.seq;
         }
         match event.typ.as_str() {
-            "session/start" | "session/renamed" | "session/end" | "workbench/switch"
-            | "session/approve" | "sandbox/mode" => self.apply_session_event(event),
-            "turn/start" | "turn/end" => self.apply_turn_event(event),
+            "session/start" | "session/renamed" | "session/titled" | "session/end"
+            | "workbench/switch" | "session/approve" | "sandbox/mode" => {
+                self.apply_session_event(event)
+            }
+            "turn/start" | "turn/end" | "turn/outline" => self.apply_turn_event(event),
             "user/message" | "assistant/message" => self.apply_message_event(event),
             "tool/call" | "tool/result" => self.apply_tool_event(event),
             "approval/request" | "approval/decision" => self.apply_approval_event(event),
@@ -568,6 +627,15 @@ impl Projection {
                     self.renamed_to = payload.title;
                 }
             }
+            "session/titled" => {
+                let payload: SessionTitledPayload = decode(event)?;
+                // Last one wins, same rule as a rename: the newest statement
+                // about the name is the one in force. An empty title is refused
+                // by the writer, so it cannot erase a name here either.
+                if !payload.title.is_empty() {
+                    self.titled = payload.title;
+                }
+            }
             "workbench/switch" => {
                 let payload: WorkbenchSwitchPayload = decode(event)?;
                 // The last row wins. An empty slug is not a slug (the contract
@@ -618,6 +686,32 @@ impl Projection {
                 let payload: TurnEndPayload = decode(event)?;
                 self.end_turn(event, &payload.reason);
             }
+            "turn/outline" => {
+                let payload: TurnOutlinePayload = decode(event)?;
+                // A row with no points says nothing, so it is counted as
+                // skipped rather than stored as an empty claim.
+                if payload.points.is_empty() {
+                    self.skipped += 1;
+                    return Ok(());
+                }
+                let turn = if payload.turn == 0 {
+                    event.turn
+                } else {
+                    payload.turn
+                };
+                // The newest statement about a turn is the one in force, the
+                // same rule a rename and a title follow. Re-writing a turn
+                // replaces its entry instead of appending a second opinion.
+                let outline = TurnOutline {
+                    turn,
+                    points: payload.points,
+                };
+                match self.outlines.iter_mut().find(|o| o.turn == turn) {
+                    Some(slot) => *slot = outline,
+                    None => self.outlines.push(outline),
+                }
+                self.outlines.sort_by_key(|o| o.turn);
+            }
             _ => {}
         }
         Ok(())
@@ -635,6 +729,7 @@ impl Projection {
                     ts: event.ts,
                     text: take_first_non_empty([payload.text, payload.content]),
                     attachments: payload.attachments,
+                    quote_seq: payload.quote_seq,
                     ..Message::default()
                 });
             }
@@ -1019,6 +1114,8 @@ impl Projection {
             approve: self.approve.clone(),
             sandbox: self.sandbox.clone(),
             renamed_to: self.renamed_to.clone(),
+            titled: self.titled.clone(),
+            outlines: self.outlines.clone(),
             cwd: self.cwd.clone(),
             ended: self.ended,
             end_reason: self.end_reason.clone(),
@@ -1047,6 +1144,8 @@ impl Projection {
             approve: self.approve,
             sandbox: self.sandbox,
             renamed_to: self.renamed_to,
+            titled: self.titled,
+            outlines: self.outlines,
             cwd: self.cwd,
             ended: self.ended,
             end_reason: self.end_reason,

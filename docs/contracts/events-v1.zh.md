@@ -149,7 +149,7 @@ Go 的消息是信息性的，不是规范性的：实现 MUST 把这个条件�
 
 ## 4. 事件类型
 
-v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十五种类型各有生产者：
+v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十七种类型各有生产者：
 
 | `type` | 发出时机 | 当前生产者里的载荷成员 |
 |     |     |     |
@@ -158,12 +158,14 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十五种
 | `session/end` | 一个**终结性**会话结束时（子会话有；可续的会话没有——见下文） | `reason`（`completed` \| `aborted`）、`turns` |
 | `session/archived` | 操作者声明该会话不再开始新工作 | 可选的 `reason` |
 | `session/renamed` | 操作者给会话改了名 | `title`（§4.0.18） |
+| `session/titled` | 模型在一个已完成的回合之后为会话提出了标题 | `title`，可选 `model`，可选 `usage`（§4.0.28） |
 | `turn/start` | 用户轮次开始时 | `number`（从 1 开始的轮次号；旧日志里没有，此时读者回退到到达顺序）、可选 `attempt`（从 1 开始；缺失表示第一次尝试）、可选 `retryOf`（本次重试的较早轮次号） |
 | `turn/end` | 轮次结束时 | `reason`（`completed` \| `cancelled` \| `error` \| `interrupted`）、`steps`，可选的 `cancelledBy`（自由形式；循环写一个原因词，导入的日志带旧实现的词） |
+| `turn/outline` | 模型说出了这个已结束的回合做出了什么 | `turn`、`points`（一到三条字符串），可选 `model`，可选 `usage`（§4.0.29） |
 | `step/start` | 轮次内一次模型调用开始时 | `index`（轮次内从 0 开始）、`model` |
 | `step/end` | 一次模型调用结束时 | `index`、`reason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`） |
 | `llm/call` | 一个请求即将发出时 | `model`、`messages`（数量）、`tools`（名字），可选的 `temperature`、`maxTokens` |
-| `user/message` | 用户输入被接受时（在轮次开始时，或在支持转向的界面上于轮次中途——该界面在收下输入时写这一行，而循环只会在下一个步边界把文本放到模型面前，绝不会写第二行） | `text`、`attachments`（数组），可选的 `steering`（轮次中途的行为 `true`）、可选的 `idempotencyKey`（接受这条提示词的 HTTP 键）、可选的 `plan`（`true`；重试读到它并保持只读） |
+| `user/message` | 用户输入被接受时（在轮次开始时，或在支持转向的界面上于轮次中途——该界面在收下输入时写这一行，而循环只会在下一个步边界把文本放到模型面前，绝不会写第二行） | `text`、`attachments`（数组），可选的 `steering`（轮次中途的行为 `true`）、可选的 `idempotencyKey`（接受这条提示词的 HTTP 键）、可选的 `plan`（`true`；重试读到它并保持只读）、可选的 `quoteSeq`（这条消息回应的 seq，§4.0.30） |
 | `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
 | `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象），可选的 `parent`（发起它的那次 `run_script` 调用的 `callId`——§4.0.27） |
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2），可选的 `parent`（§4.0.27） |
@@ -211,8 +213,10 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十五种
 | `session/end` | durable |
 | `session/archived` | durable |
 | `session/renamed` | durable |
+| `session/titled` | durable |
 | `turn/start` | durable |
 | `turn/end` | durable |
+| `turn/outline` | durable |
 | `user/message` | durable |
 | `assistant/message` | durable |
 | `tool/call` | durable |
@@ -1168,6 +1172,58 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
    投影会丢掉它们：模型看到的是脚本的结果，而不是一段它没参与过的对话。
 4. **`parent` 是增量。** 没有它的行就是普通顶层调用；不认识这个成员的读者读到的日志
    与以前完全一样。
+
+### 4.0.28 `session/titled`：模型提出的标题
+
+模型为整个会话给的一个标签，在一次完成的回合之后问一次。它是**猜测**，契约把它与
+`session/renamed`（§4.0.18）分开——后者是某个人做出的决定。
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `title` | string | 总是；非空，最多 60 个 Unicode 字符 |
+| `model` | string | 写者知道问的是哪个模型时 |
+| `usage` | object | provider 为这次调用报了用量时（§3） |
+
+1. **改名压过标题。** 解析顺序是：最后一条 `session/renamed`，然后最后一条
+   `session/titled`，然后第一条非空 `user/message` 文本。读者只在一处解析；把标题折进
+   `renamed_to` 的投影会抹掉"这是谁决定的"。
+2. **一次调用，不带工具，不重试。** 为标签再调一次成本相同，还可能和第一次说法不一。
+   被拒绝时一行都不写：没有标题的会话是诚实的，空标题的会话不是。
+3. **最后一行说了算。** 后一条标题替换前一条，与改名同规则；空 `title` 由写者拒绝，
+   所以它抹不掉已有的名字。
+4. **默认关闭。** 为一个标签多花一次请求是操作者的决定（`session.titles`），不是循环的。
+
+### 4.0.29 `turn/outline`：这一回合做出了什么
+
+模型为一个已结束的回合写的最多三行。它**不是**投影：`trace` 已经从各行推导发生过
+什么，而这是模型自己的一句话。两者允许不一致，读者靠事件类型就能分清。
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `turn` | number | 总是；零表示"取行自己的回合号" |
+| `points` | array of string | 总是；一到三行非空文本 |
+| `model` | string | 写者知道问的是哪个模型时 |
+| `usage` | object | provider 为这次调用报了用量时（§3） |
+
+1. **一条声明，并按声明标注。** 下游不得把大纲当作证据：它描述一个回合，它不记录它。
+2. **同一回合最新的一行说了算。** 同一回合的第二条大纲替换第一条，而不是追加第二种说法。
+3. **没有点的行什么也没说**，由写者拒绝；读者把这样的行计为跳过，而不是存下一条空声明。
+4. **默认关闭**，与 `session/titled` 一起：每回合多一次模型调用是操作者主动选择
+   （`session.outlines`）。
+
+### 4.0.30 `user/message`：`quoteSeq`
+
+| 成员 | 类型 | 何时出现 |
+|     |     |     |
+| `quoteSeq` | number | 这条消息在回应更早的某一行时 |
+
+1. **是引用，不是拷贝。** 该成员存的是被回应那一行的 `seq`。把被引文本粘进 payload 会
+   造出第二份可编辑的副本，它会悄悄地和它指向的那一行不一致。
+2. **缺失表示"不是回复"。** 没有 `quoteSeq` 的消息就是本契约在该成员出现之前描述的那条
+   消息，所以旧日志与旧读者都不受影响。
+3. **由读者解析。** 渲染这条消息的人去查那个 seq 并打出引用；写者只记引用，别的都不记。
+4. **未知 seq 由提出者拒绝。** `--quote` 指不到任何有文本的行时，CLI 在回合开始前就失败，
+   而不是发一段模型分不清"是空的"还是"没给"的空引用。
 
 ## 5. 只追加，永不重写
 

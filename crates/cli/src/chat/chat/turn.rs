@@ -758,6 +758,7 @@ fn run_prepared_turn(
     let prepared = build_agent(inputs, setup, stderr)?;
     let (result, run_err) = prepared.host.run(inputs.prompt);
     prepared.watch.finish();
+    distill_turn(inputs, &prepared.host, &result, run_err.is_none(), stderr);
     let facts = agent_evolution_agent::turn_facts(
         setup.store.as_ref(),
         result.turn,
@@ -993,6 +994,9 @@ fn build_agent_options(
     options.tools = tools;
     options.turn_attempt = inputs.turn_attempt;
     options.retry_of = inputs.retry_of;
+    // The seq a `user/message` answers, so a reader can show the question this
+    // one was written in reply to instead of a pasted copy of it.
+    options.quote = inputs.opts.quote_seq;
     // Zero is the operator's explicit "no step cap" spelling. The loop still
     // needs a finite loop bound and a checkpoint offset, so widen it to the
     // largest representable count instead of introducing a second Option in
@@ -1202,6 +1206,64 @@ fn emit_turn_diagnostics(
             error.retryable,
             error.next_action
         );
+    }
+}
+
+/// Label the turn that just ended, when the operator asked for labels.
+///
+/// Two switches, both off by default (`config.json` → `session.titles`,
+/// `session.outlines`): a title is asked for until one exists, an outline every
+/// turn. Each is one tool-free model call; a refusal is a note on stderr, never
+/// a failed turn, because the turn already succeeded and a label is not part of
+/// its answer.
+fn distill_turn(
+    inputs: &TurnInputs<'_>,
+    host: &agent_evolution_runtime::Host,
+    result: &agent_evolution_agent::RunResult,
+    ok: bool,
+    stderr: &mut dyn Write,
+) {
+    let wanted = agent_evolution_agent::Wanted {
+        title: inputs.cfg.session.titles,
+        outline: inputs.cfg.session.outlines,
+    };
+    if !ok || !wanted.title && !wanted.outline {
+        return;
+    }
+    if result.reason != agent_evolution_agent::TURN_COMPLETED {
+        return;
+    }
+    let answer = result
+        .final_answer
+        .as_deref()
+        .unwrap_or(result.last_text.as_str());
+    match host
+        .agent()
+        .distill(result.turn, inputs.prompt, answer, wanted)
+    {
+        Ok(report) => {
+            if let Some(seq) = report.titled {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution chat: session title {:?} recorded at seq {seq}",
+                    report.title.unwrap_or_default()
+                );
+            }
+            if let Some(seq) = report.outlined {
+                let _ = writeln!(
+                    stderr,
+                    "agent-evolution chat: turn outline ({} point(s)) recorded at seq {seq}",
+                    report.points
+                );
+            }
+        }
+        Err(error) => {
+            let _ = writeln!(
+                stderr,
+                "agent-evolution chat: title/outline skipped: {}",
+                error.message()
+            );
+        }
     }
 }
 

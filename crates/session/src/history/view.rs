@@ -99,15 +99,20 @@ impl SessionView {
         updated_at: i64,
         archived: bool,
     ) -> SessionView {
-        let title = if snapshot.renamed_to.trim().is_empty() {
+        // Precedence, in one place: a human rename, then the title the model
+        // proposed, then the first thing the user actually said. A title is a
+        // label, and a label someone typed outranks one that was guessed.
+        let title = if !snapshot.renamed_to.trim().is_empty() {
+            title_from_text(&snapshot.renamed_to).unwrap_or_default()
+        } else if !snapshot.titled.trim().is_empty() {
+            title_from_text(&snapshot.titled).unwrap_or_default()
+        } else {
             snapshot
                 .messages
                 .iter()
                 .filter(|message| message.kind == "user")
                 .find_map(|message| title_from_text(&message.text))
                 .unwrap_or_default()
-        } else {
-            title_from_text(&snapshot.renamed_to).unwrap_or_default()
         };
         let turns = if snapshot.counters.turns == 0 {
             u32::try_from(snapshot.turns.len()).unwrap_or(u32::MAX)

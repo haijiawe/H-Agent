@@ -141,6 +141,23 @@ pub fn user_message(text: &str) -> (EventType, Value) {
     )
 }
 
+/// The same row, saying which earlier event it answers.
+///
+/// A quotation is a reference, not a copy: the payload holds a seq into the
+/// same log, so a reader resolves it against the row it names and an edited
+/// earlier row would show as edited rather than silently disagreeing with a
+/// pasted copy. `None` writes exactly what [`user_message`] writes, so a
+/// session that never quotes keeps its golden bytes.
+pub fn user_message_with_quote(text: &str, quote: Option<u64>) -> (EventType, Value) {
+    match quote {
+        None => user_message(text),
+        Some(seq) => (
+            EventType::USER_MESSAGE,
+            json!({"text": text, "attachments": [], "quoteSeq": seq}),
+        ),
+    }
+}
+
 /// Why a turn stopped, and how many steps it took.
 ///
 /// `cancelledBy` is written only when a turn was cancelled **and** the token knew

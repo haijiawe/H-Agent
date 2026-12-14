@@ -19,6 +19,7 @@ Run one agent turn and stream the answer to stdout. With no prompt argument the 
   --resume <id>      resume an existing session, adopting its open turn\n\
   --continue         resume the newest session that ran in this workspace\n\
   --retry-last       re-run the last turn if it ended in error or was cancelled; requires --resume or --continue and takes no prompt\n\
+  --quote <seq>      answer an earlier event by its seq; its text is quoted into the prompt and recorded as quoteSeq\n\
   --fork <id>        fork a session at its last completed turn\n\
   --system <text>    override the system prompt\n\
   --workbench <slug> capability pack to run under (default general; the session log wins once it records one)\n\
@@ -62,6 +63,7 @@ pub(super) const CHAT_VALUE_FLAGS: &[&str] = &[
     "max-rounds",
     "max-steps",
     "daemon",
+    "quote",
 ];
 
 /// Whether bare `agent-evolution` arguments are a prompt (contract §2.5).
@@ -120,6 +122,12 @@ pub(super) struct ChatOptions {
     /// cancelled. The new turn gets a later attempt number and names the turn
     /// it retries; a completed turn is refused rather than duplicated.
     pub(super) retry_last: bool,
+    /// `--quote`: the seq of an earlier row this prompt answers. The raw text is
+    /// parsed once in `run_inner`, so a typo is a usage error before any work.
+    pub(super) quote: String,
+    /// The parsed `--quote`, kept so the agent options and the prompt quoting
+    /// read one number instead of parsing twice.
+    pub(super) quote_seq: Option<u64>,
     /// `--cache-friendly`: the cache-preserving bundle — skip the compaction
     /// pass that rewrites history, and print prefix drift instead of leaving it
     /// to the trace. It does not choose a session; pair it with `--continue` or
@@ -129,6 +137,22 @@ pub(super) struct ChatOptions {
     /// building a local host. `auto` means the default loopback address.
     pub(super) daemon: String,
     pub(super) positionals: Vec<String>,
+}
+
+/// `--quote` as a seq. Absent is `None`; anything that is not a positive number
+/// is a usage error, because a seq that cannot name a row cannot be a reference.
+pub(super) fn parse_quote(raw: &str) -> std::result::Result<Option<u64>, i32> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    match text.parse::<u64>() {
+        Ok(0) => Err(usage_error_msg("--quote needs a seq of 1 or more")),
+        Ok(seq) => Ok(Some(seq)),
+        Err(_) => Err(usage_error_msg(
+            "--quote takes the seq number of an event, for example --quote 42",
+        )),
+    }
 }
 
 pub(super) fn usage_error(stderr: &mut dyn Write, message: &str) -> i32 {
@@ -182,7 +206,7 @@ pub(super) fn parse_chat_flags(
         match name {
             "model" | "session" | "resume" | "fork" | "system" | "workbench" | "approve"
             | "sandbox" | "ssh" | "ssh-workspace" | "ssh-port" | "ssh-identity" | "goal"
-            | "max-rounds" | "max-steps" | "daemon" => {
+            | "max-rounds" | "max-steps" | "daemon" | "quote" => {
                 let val = value.ok_or_else(|| {
                     usage_error(
                         stderr,
@@ -210,6 +234,7 @@ pub(super) fn parse_chat_flags(
                     "max-rounds" => opts.max_rounds = val,
                     "max-steps" => opts.max_steps = val,
                     "daemon" => opts.daemon = val,
+                    "quote" => opts.quote = val,
                     _ => unreachable!(),
                 }
             }

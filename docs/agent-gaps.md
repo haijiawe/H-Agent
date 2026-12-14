@@ -230,6 +230,26 @@ policy、审批、预算与 spill；脚本内不允许再调 `run_script`；`too
 schema 校验，错误写明缺哪个参数、期望什么类型；失败默认回 `{ok:false}`，`throwOnError: true` 才抛；
 返回值封顶 64 KiB 并提示用 slice 或改查询。
 
+**已对齐：四件外围能力（本轮）。** 差距表上剩下的四条都不是执行机制，是"日志里缺一种事实"
+或"某个能力只有命令行入口"，因此都按本树的规矩落成事件与显式开关，而不是去模仿 0.3.0 的形态：
+
+- **会话标题**：`session/titled`（§4.0.28）+ `crates/agent/src/loop/agent/distill.rs`。一次无工具、
+  无重试的调用，答案必须是 `{"title": "...", "points": [...]}` 这一个对象，散文按形状拒绝而不是
+  从里面抠一个像标题的句子。`session/renamed` 永远压过它——人做的决定与机器猜的名字是两种事实，
+  优先级只在 `history::view` 一处解决。
+- **回合大纲**：`turn/outline`（§4.0.29）。它与投影刻意分开：`trace` 已经从各行推导发生了什么，
+  大纲是模型自己的一句话，两者允许不一致，读者靠事件类型分清"声明"与"记录"。同一回合后写覆盖先写。
+- **消息引用**：`user/message.quoteSeq`（§4.0.30）+ `Options.quote` + `chat --quote <seq>`。引用是
+  seq 而不是拷贝：被引文本仍只有日志那一份，粘一份进 payload 会造出会悄悄失同步的第二份。
+  `--quote` 指不到有文本的行时在回合开始前就失败，不发一段模型分不清"空"与"没给"的引用。
+- **workflow 工具化**：`crates/runtime/src/bridges/mod.rs` 的 `WorkflowTool`。它不是第二个引擎，
+  是把已有 `team workflow <file>` 同一条 `run_workflow` 接到模型手上：文档路径相对工作区（绝对路径
+  与 `..` 按形状拒绝并说明期望什么），每个 call 一个自己的 board，失败步骤让它需要的步骤跳过，
+  报告逐条说明。与 `team` 共用同一个 worker runner，差别只是"顺序在跑之前就声明好了"。
+
+标题与大纲共用 `session` 配置段（`session.titles` / `session.outlines`），都默认关闭：每回合多一次
+模型调用是操作者要主动选的成本，不是循环替操作者做的决定。
+
 ---
 
 ## I. 工具执行
@@ -324,10 +344,11 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 方法：对本文声明的每一项，在 `crates/**/src` 里找出**承载它的符号**（不靠提交信息或文档自述），
 再用 `cargo test --workspace` + `check.ps1` 证明它还能跑；找不到符号的一律记为未实现。
 
-**事件类型**：`EventType::ALL` 现有 45 项，其中 `request/header`、`assistant/attempt`（G1）、
+**事件类型**：`EventType::ALL` 现有 47 项，其中 `request/header`、`assistant/attempt`（G1）、
 `agent/inbox`、`agent/status`（G3/G4）、`subagent/catalog`、`subagent/descriptor`（S1）、
-`compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）
-与 `session/approve`（会话内审批切换的每一行）均在册。
+`compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）、
+`session/titled`、`turn/outline`（本轮：模型提出的标题与回合大纲）与 `session/approve`
+（会话内审批切换的每一行）均在册。
 
 | 本文声明 | 承载符号 | 结论 |
 |---|---|---|

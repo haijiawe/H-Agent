@@ -329,6 +329,31 @@ impl EventType {
     /// request without guessing. See `docs/contracts/events-v1.md` §4.0.26.
     pub const IMAGE_OFFLOAD: EventType = EventType("image/offload");
 
+    /// A session title the model proposed, as opposed to one the operator chose.
+    ///
+    /// Two rows, one meaning: `session/renamed` is a human decision and always
+    /// wins, `session/titled` is a guess the loop made from the first turn. They
+    /// are separate types because they are separate facts — a reader that shows
+    /// "renamed by you" must not show it for a title the model invented. The
+    /// folded title is the last `session/renamed`, else the last
+    /// `session/titled`, else the first non-empty `user/message`; a title never
+    /// erases the message that named the session in the first place.
+    ///
+    /// Payload: `{title, model?}` plus `usage` when the provider reported it.
+    /// The clipping rule belongs to the readers, exactly as it does for
+    /// `session/renamed`. See `docs/contracts/events-v1.md` §4.0.28.
+    pub const SESSION_TITLED: EventType = EventType("session/titled");
+
+    /// What one finished turn amounted to, in at most a few lines.
+    ///
+    /// Written after the turn, from the same call that may have proposed a
+    /// title. It is a summary the model offered, not a projection of the events:
+    /// nothing folds it into history, and a reader that wants the authoritative
+    /// account still reads `turn/start`..`turn/end`. Payload:
+    /// `{turn, points: [string], model?}` plus `usage` when reported.
+    /// See `docs/contracts/events-v1.md` §4.0.29.
+    pub const TURN_OUTLINE: EventType = EventType("turn/outline");
+
     /// Every type this build knows. A test asserts it matches the contract
     /// document, and the reader uses it to decide what it can fold.
     pub const ALL: &'static [EventType] = &[
@@ -377,6 +402,8 @@ impl EventType {
         EventType::FEEDBACK,
         EventType::PROGRESS_UPDATE,
         EventType::IMAGE_OFFLOAD,
+        EventType::SESSION_TITLED,
+        EventType::TURN_OUTLINE,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -433,7 +460,9 @@ impl EventType {
             | "sandbox/mode"
             | "command/run"
             | "feedback/record"
-            | "image/offload" => EventClass::Durable,
+            | "image/offload"
+            | "session/titled"
+            | "turn/outline" => EventClass::Durable,
             "step/start" | "step/end" | "llm/call" | "request/header" | "request/context"
             | "assistant/attempt" | "agent/status" | "progress/update" => EventClass::Live,
             "hook/rewrite" => EventClass::Capability,

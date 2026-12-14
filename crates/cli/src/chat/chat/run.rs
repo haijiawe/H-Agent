@@ -80,6 +80,7 @@ pub(super) fn run_inner(
         return Err(runtime_error_str(stderr, "--approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run agent-evolution chat in a terminal"));
     }
     opts.max_steps_cap = parse_max_steps(&opts.max_steps)?;
+    opts.quote_seq = parse_quote(&opts.quote)?;
 
     let cfg = load_config()?;
     let prompt = if opts.retry_last {
@@ -186,6 +187,19 @@ pub(super) fn run_inner(
         retry_last_turn(&cfg, &session_id, stderr)?
     } else {
         (prompt, 0, 0)
+    };
+    // Quoting happens after the question is known and after the session is
+    // resolved: the seq names a row in this session's own log, and a retry
+    // repeats a question rather than answering one.
+    let prompt = match opts.quote_seq {
+        None => prompt,
+        Some(_) if opts.retry_last => {
+            return Err(runtime_error_str(
+                stderr,
+                "--retry-last repeats the last question: drop --quote",
+            ))
+        }
+        Some(seq) => quote_prompt(&cfg, &session_id, seq, &prompt, stderr)?,
     };
 
     if opts.max_rounds.trim().is_empty() {

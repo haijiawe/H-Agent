@@ -754,6 +754,10 @@ pub struct Config {
     /// Cross-session memory recall. Empty embedding endpoint keeps the
     /// historical lexical ranking; setting it opts into an embedding round trip.
     pub memory: MemoryConfig,
+    /// Labels written after a turn: a title for the session and an outline for
+    /// the turn. Off by default because each is one extra model call; a surface
+    /// that wants them says so.
+    pub session: SessionConfig,
     /// Plugins this session may start.
     pub plugins: PluginsConfig,
     /// Expert roster roots.
@@ -988,6 +992,22 @@ impl Default for Config {
     fn default() -> Self {
         Config::defaults()
     }
+}
+
+/// What a finished turn is allowed to write about itself.
+///
+/// Two independent switches rather than one, because they answer different
+/// questions: a title is a property of the whole session and is asked for once,
+/// an outline is a property of one turn. Both default to off — a turn that costs
+/// two requests is a decision the operator makes, not one the loop makes for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionConfig {
+    /// Ask the model for a session title after a completed turn, until one
+    /// exists. An operator rename always wins over it.
+    pub titles: bool,
+    /// Ask the model for up to three lines describing what the turn did.
+    pub outlines: bool,
 }
 
 /// OAuth 2.0 client settings for a provider that accepts a bearer access token.
@@ -1359,6 +1379,7 @@ impl Config {
             sandbox_access: SandboxAccessConfig::default(),
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
+            session: SessionConfig::default(),
             plugins: PluginsConfig::default(),
             experts: ExpertsConfig::default(),
             workbench: WorkbenchConfig {

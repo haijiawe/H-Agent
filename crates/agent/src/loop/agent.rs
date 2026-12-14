@@ -205,6 +205,12 @@ pub struct Options {
     pub plan_mode: Arc<AtomicBool>,
     /// The HTTP layer already wrote `turn/start` and `user/message`.
     pub prompt_recorded: bool,
+    /// The event this turn's `user/message` answers, written as `quoteSeq`.
+    ///
+    /// A seq, not a copy of the text: the quotation is resolved by whoever
+    /// reads the log, so it cannot drift from the row it names. `None` writes
+    /// the message exactly as before.
+    pub quote: Option<u64>,
     /// The attempt number this turn records in `turn/start`. Zero means "not a
     /// retry" and keeps the field out of the log; a retry writes 2, 3, ...
     pub turn_attempt: u32,
@@ -305,6 +311,7 @@ impl Options {
             reasoning_effort: None,
             plan_mode: Arc::new(AtomicBool::new(false)),
             prompt_recorded: false,
+            quote: None,
             turn_attempt: 0,
             retry_of: 0,
             steering: None,
@@ -659,6 +666,10 @@ pub fn pending_from_log(log: &dyn EventLog) -> Result<Inbox> {
 // Visibility stays `pub(super)`: the split is a layout choice, not a wider
 // surface. Paths are explicit because lib.rs declares every module with
 // `#[path]`, so a child directory is not inferred from this file.
+#[path = "agent/distill.rs"]
+mod distill;
+
+pub use distill::{DistillError, DistillReport, Distiller, Wanted};
 #[path = "agent/history.rs"]
 mod history;
 #[path = "agent/lifecycle.rs"]

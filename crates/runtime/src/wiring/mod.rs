@@ -1320,8 +1320,12 @@ fn register_team(
                     Arc::clone(&runner),
                     options.workspace.clone(),
                 ));
+                // Both bridges take the same runner behind the same trait
+                // object; the concrete runner is dropped here so the two tools
+                // cannot drift to different ones.
+                let shared: Arc<dyn agent_evolution_team::WorkerRunner> = workers.clone();
                 let tool = bridges::TeamTool::new(
-                    workers,
+                    Arc::clone(&shared),
                     bridges::team_root(&options.data_dir),
                     options.cfg.team.max_parallel as usize,
                     options.limits,
@@ -1335,6 +1339,21 @@ fn register_team(
                         set.clone(),
                     ))),
                     None => registry.register_arc(Arc::new(tool)),
+                }
+                // The workflow tool shares the same worker runner: a workflow is
+                // the same dispatcher with the order declared in advance, so a
+                // second runner would be a second set of options to keep equal.
+                if allowed
+                    .as_ref()
+                    .is_none_or(|set| set.contains(bridges::WORKFLOW_TOOL_NAME))
+                {
+                    registry.register_arc(Arc::new(bridges::WorkflowTool::new(
+                        shared,
+                        bridges::team_root(&options.data_dir).join("workflows"),
+                        options.workspace.clone(),
+                        options.cfg.team.max_parallel as usize,
+                        options.limits,
+                    )));
                 }
             }
             Err(err) => notes.push(format!("team tool skipped: {}", err.message())),

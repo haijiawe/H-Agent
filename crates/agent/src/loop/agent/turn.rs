@@ -7,7 +7,7 @@ use agent_evolution_llm::Message;
 use serde_json::json;
 
 use crate::history::{next_turn, open_turn};
-use crate::payload::{turn_end, turn_reason, turn_start_attempt, user_message};
+use crate::payload::{turn_end, turn_reason, turn_start_attempt, user_message_with_quote};
 
 use super::*;
 
@@ -76,7 +76,7 @@ impl Agent {
             ) {
                 return (RunResult::default(), Some(e));
             }
-            if let Err(e) = self.emit(turn, 0, user_message(text)) {
+            if let Err(e) = self.emit(turn, 0, user_message_with_quote(text, self.opt.quote)) {
                 return (RunResult::default(), Some(e));
             }
         }

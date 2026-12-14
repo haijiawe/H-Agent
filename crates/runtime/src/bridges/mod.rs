@@ -34,11 +34,15 @@ pub const PLUGIN_NAME_SEPARATOR: char = '.';
 pub const EXPERT_TOOL_NAME: &str = "expert";
 /// Tool that runs a team of workers over a shared board.
 pub const TEAM_TOOL_NAME: &str = "team";
+/// Tool that runs a workflow document over a board of its own.
+pub const WORKFLOW_TOOL_NAME: &str = "workflow";
 /// The plugin host refused the call itself (spawn, timeout, protocol) rather than
 /// the plugin's tool reporting a failure.
 pub const CODE_PLUGIN_CALL_FAILED: &str = "plugin_call_failed";
 /// The dispatch finished but something in it did not.
 pub const CODE_TEAM_INCOMPLETE: &str = "team_incomplete";
+/// The workflow ran but a step failed or was skipped.
+pub const CODE_WORKFLOW_INCOMPLETE: &str = "workflow_incomplete";
 
 /// How many slugs a description lists. The description is sent on every request,
 /// so a 300-expert roster must not cost 300 lines of prompt.
@@ -1129,6 +1133,248 @@ fn same_tool_result(
         && a.meta == b.meta
 }
 
+// ---------------------------------------------------------------------------
+// Workflows
+// ---------------------------------------------------------------------------
+
+/// One tool that runs a workflow document the model wrote or found in the
+/// workspace.
+///
+/// A workflow is the same dispatcher the `team` tool uses, with the order of
+/// its steps declared in advance instead of decided per request. That is the
+/// only difference, and it is why this is a thin wrapper rather than a second
+/// engine: the board, the levels, the resumption and the report all come from
+/// `agent_evolution_team::run_workflow`.
+///
+/// Paths, not inline documents. A workflow is a file a person can review,
+/// commit and re-run (`agent-evolution team workflow <file>`); accepting a blob in
+/// the arguments would let the model run a plan that exists only inside one
+/// tool call and that no operator ever saw.
+pub struct WorkflowTool {
+    runner: Arc<dyn agent_evolution_team::WorkerRunner>,
+    /// `<dataDir>/workflows`: one board per call, named after the call id.
+    root: PathBuf,
+    /// The directory a relative `path` is resolved against, and the fence a
+    /// resolved path must stay inside.
+    workspace: PathBuf,
+    parallel: usize,
+    limits: Limits,
+}
+
+#[derive(Deserialize)]
+struct WorkflowArgs {
+    #[serde(default)]
+    path: String,
+}
+
+impl WorkflowTool {
+    pub fn new(
+        runner: Arc<dyn agent_evolution_team::WorkerRunner>,
+        root: impl Into<PathBuf>,
+        workspace: impl Into<PathBuf>,
+        max_parallel: usize,
+        limits: Limits,
+    ) -> Self {
+        Self {
+            runner,
+            root: root.into(),
+            workspace: workspace.into(),
+            parallel: max_parallel.max(1),
+            limits,
+        }
+    }
+
+    /// Resolve `path` against the workspace, refusing anything that leaves it.
+    ///
+    /// The refusal is by shape, not by canonicalised location: a `..` component
+    /// or an absolute path is answered with what was expected, because a model
+    /// that reached outside the workspace should be told the rule rather than
+    /// handed a filesystem error it will try again.
+    fn resolve(&self, path: &str) -> std::result::Result<PathBuf, String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(
+                "expected \"path\", for example {\"path\": \"workflows/review.json\"}".into(),
+            );
+        }
+        let candidate = Path::new(trimmed);
+        if candidate.is_absolute() {
+            return Err(format!(
+                "\"path\" must be relative to the workspace, got the absolute path {trimmed:?}"
+            ));
+        }
+        if candidate
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Err(format!("\"path\" must not contain \"..\", got {trimmed:?}"));
+        }
+        Ok(self.workspace.join(candidate))
+    }
+}
+
+impl Tool for WorkflowTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: WORKFLOW_TOOL_NAME.to_string(),
+            description: format!(
+                "Run a workflow document: a JSON file naming steps, each with a prompt and the \
+                 steps it depends on. Steps at the same level run in parallel (at most {} at \
+                 once); a failed step skips everything that needed it. The report lists every \
+                 step and why it did or did not run. Use this when the plan is known before the \
+                 work starts; use `team` when the split is decided per call.",
+                self.parallel
+            ),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Workflow document, relative to the workspace (for example \"workflows/review.json\"). Absolute paths and \"..\" are refused."
+                    }
+                },
+                "required": ["path"]
+            }),
+        }
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let args: WorkflowArgs = match decode_args(&call) {
+            Ok(args) => args,
+            Err(fail) => return fail,
+        };
+        let path = match self.resolve(&args.path) {
+            Ok(path) => path,
+            Err(why) => {
+                return ToolResult::error(ERR_BAD_ARGS, format!("{WORKFLOW_TOOL_NAME}: {why}"))
+            }
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return ToolResult::error(
+                    CODE_NOT_FOUND,
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: no workflow document at {}",
+                        path.display()
+                    ),
+                )
+            }
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: read {}: {err}", path.display()),
+                )
+            }
+        };
+        let workflow = match agent_evolution_team::Workflow::parse(&bytes) {
+            Ok(workflow) => workflow,
+            Err(err) => {
+                // A document that does not parse is the caller's own doing, and
+                // the message names the member and the rule it broke.
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: {}: {}",
+                        path.display(),
+                        err.message()
+                    ),
+                );
+            }
+        };
+
+        let board_root = self.root.join(sanitise(&call.id));
+        let board = match agent_evolution_team::Board::open(&board_root) {
+            Ok(board) => board,
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: open board {}: {err}",
+                        board_root.display()
+                    ),
+                )
+            }
+        };
+
+        let report = match agent_evolution_team::run_workflow(
+            &workflow,
+            &board,
+            &board_root,
+            self.runner.as_ref(),
+            self.parallel,
+        ) {
+            Ok(report) => report,
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: run {}: {}",
+                        workflow.name,
+                        err.message()
+                    ),
+                )
+            }
+        };
+
+        let (text, cut) = truncate(&render_workflow(&report), effective_limits(self.limits));
+        let mut out = ToolResult::ok(text);
+        out.truncated = cut;
+        out.meta.insert("steps".into(), json!(report.steps.len()));
+        out.meta.insert("levels".into(), json!(report.levels));
+        out.meta.insert(
+            "failed".into(),
+            json!(report.steps.iter().filter(|step| !step.ok).count()),
+        );
+        out.meta
+            .insert("skipped".into(), json!(report.skipped.len()));
+        if !report.problems.is_empty() {
+            out.meta.insert("problems".into(), json!(report.problems));
+        }
+        if !report.ok() {
+            // A run where a step failed is still an answer: the report says
+            // which step, and the caller can fix the prompt rather than guess.
+            out.is_error = true;
+            out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
+        }
+        out
+    }
+}
+
+/// The report as the model should read it: one line per step, then the steps
+/// that never ran and the board's own complaints.
+fn render_workflow(report: &agent_evolution_team::WorkflowReport) -> String {
+    let ok = report.steps.iter().filter(|step| step.ok).count();
+    let mut out = format!(
+        "workflow {}: {} step(s) over {} level(s), {ok} ok, {} failed, {} skipped\n",
+        report.name,
+        report.steps.len(),
+        report.levels,
+        report.steps.len() - ok,
+        report.skipped.len()
+    );
+    for step in &report.steps {
+        let state = if !step.ok {
+            "failed"
+        } else if step.resumed {
+            "reused"
+        } else {
+            "ok"
+        };
+        out.push_str(&format!("- {} ({}): {}\n", step.id, state, step.note));
+    }
+    for skip in &report.skipped {
+        out.push_str(&format!("- {} skipped: {}\n", skip.id, skip.why));
+    }
+    if !report.problems.is_empty() {
+        out.push_str("problems:\n");
+        for problem in &report.problems {
+            out.push_str(&format!("- {problem}\n"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1253,6 +1499,83 @@ mod tests {
         );
         assert!(members[1].get("tools").is_none(), "{}", members[1]);
         assert!(members[1].get("persona").is_none(), "{}", members[1]);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "agent-evolution-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("scratch dir");
+        base
+    }
+
+    fn workflow_call(args: Value) -> Call {
+        Call {
+            id: "wf-1".into(),
+            name: WORKFLOW_TOOL_NAME.into(),
+            args,
+            workspace: ".".into(),
+            approved_escalation: false,
+            deadline: None,
+        }
+    }
+
+    #[test]
+    fn a_workflow_document_runs_every_step_and_reports_it() {
+        let base = scratch("workflow-ok");
+        std::fs::create_dir_all(base.join("flows")).expect("dir");
+        let doc = json!({
+            "v": 1,
+            "name": "review",
+            "steps": [
+                {"id": "read", "prompt": "read the diff"},
+                {"id": "test", "prompt": "run the tests", "needs": ["read"]}
+            ]
+        });
+        std::fs::write(base.join("flows/review.json"), doc.to_string()).expect("write");
+
+        let tool = WorkflowTool::new(
+            Arc::new(agent_evolution_team::RecordingRunner::succeeding()),
+            base.join("boards"),
+            base.clone(),
+            2,
+            Limits::default(),
+        );
+        let out = tool.call(workflow_call(json!({"path": "flows/review.json"})));
+        assert!(!out.is_error, "{}", out.output);
+        assert_eq!(out.meta.get("steps"), Some(&json!(2)));
+        assert_eq!(out.meta.get("levels"), Some(&json!(2)));
+        assert!(out.output.contains("read (ok)"), "{}", out.output);
+        assert!(out.output.contains("test (ok)"), "{}", out.output);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_workflow_path_outside_the_workspace_is_refused_by_shape() {
+        let base = scratch("workflow-escape");
+        let tool = WorkflowTool::new(
+            Arc::new(agent_evolution_team::RecordingRunner::succeeding()),
+            base.join("boards"),
+            base.clone(),
+            2,
+            Limits::default(),
+        );
+        let up = tool.call(workflow_call(json!({"path": "../secret.json"})));
+        assert!(up.is_error);
+        assert_eq!(up.code, ERR_BAD_ARGS);
+        assert!(up.output.contains("\"..\""), "{}", up.output);
+
+        let absolute = tool.call(workflow_call(json!({"path": "C:\\\\flows\\\\x.json"})));
+        assert!(absolute.is_error);
+        assert_eq!(absolute.code, ERR_BAD_ARGS);
+        assert!(absolute.output.contains("relative"), "{}", absolute.output);
+
+        let missing = tool.call(workflow_call(json!({"path": "flows/none.json"})));
+        assert_eq!(missing.code, CODE_NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
