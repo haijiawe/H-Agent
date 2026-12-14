@@ -38,7 +38,6 @@
 | L2 | `crates/protocol` | 与界面共享的 wire 类型 |
 | L2 | `crates/agent` | 轮次循环、历史、钩子、收件箱 |
 | L2 | `crates/store` | SQLite 索引与它的检索 |
-| L2 | `crates/import` | 导入外来的会话日志 |
 | L2 | `crates/subagent` | 目录、描述符、后端、归档、权限 |
 | L2 | `crates/goal` | 目标的领域模型、事件、折叠、运行时认领 |
 | L2 | `crates/schedule` | rrule 子集与时刻表 |

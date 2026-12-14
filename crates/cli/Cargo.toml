@@ -23,7 +23,6 @@ agent-evolution-net = { path = "../net" }
 agent-evolution-server = { path = "../server" }
 agent-evolution-protocol = { path = "../protocol" }
 agent-evolution-store = { path = "../store" }
-agent-evolution-import = { path = "../import" }
 agent-evolution-mcp = { path = "../mcp" }
 agent-evolution-skill = { path = "../skill" }
 agent-evolution-subagent = { path = "../subagent" }

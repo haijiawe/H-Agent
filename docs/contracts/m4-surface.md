@@ -28,7 +28,7 @@ the Rust signatures live in the crates' README.md files.
 | 单元 | 拥有的文件 | 禁止写入 |
 | --- | --- | --- |
 | U1 索引 `internal/store` | `internal/store/**` | 其它一切 |
-| U2 旧会话导入 `internal/import` | `internal/import/**` | 其它一切 |
+| U2 旧会话导入 `internal/import`（已撤回） | `internal/import/**` | 其它一切 |
 | U3 真实摘要器 | `internal/agent/summarizer.go`、`internal/agent/summarizer_test.go` | `internal/agent/agent.go` 等既有文件 |
 | — 集成者（lead） | `cmd/forge/main.go`、`cmd/forge/*.go` 的命令装配、所有 `README.md` frontmatter、`architecture.yaml`、已退役的 Go 树里的 `docs/deps.md` | 单元内部实现 |
 
@@ -137,6 +137,10 @@ func FingerprintOf(dataDir string) (Fingerprint, error)
 
 ## 3. U2：`internal/import`（旧 agent-evolution 会话只读导入）
 
+**已撤回。** 这一节保留为记录：当时的交付物是 `crates/import` 加 `agent-evolution import` 命令，
+后来被删掉了——树里没有 v0..v4 的日志，读不回来的东西不需要常驻，v1 的读路径本身仍是契约。
+下面两段是当时要求的接口面，不再是当前形状。
+
 D3 已定：只读导入，不做双向兼容。
 
 ```go
@@ -206,4 +210,4 @@ type ProviderSummarizer struct {
 - 各目录 `README.md` 的 `may_import`（archcheck R3 会逼你加）。
 - `architecture.yaml`：新增 `internal/store`、`internal/import` 的层。
 - 已退役的 Go 树里的 `docs/deps.md`：`modernc.org/sqlite` 一行（版本、理由、替代方案、实测构建时间）。
-- `docs/contracts/cli.md`：`agent-evolution index`、`agent-evolution import` 两节。
+- `docs/contracts/cli.md`：`agent-evolution index` 一节。

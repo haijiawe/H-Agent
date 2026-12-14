@@ -1,9 +1,9 @@
 ---
 dir: crates/cli
 layer: L3
-role: the agent-evolution binary: argument parsing, chat/web/daemon/doctor/index/import/session/trace/eval/verify/pr/goal/schedule/job/plugin/expert/team/market/auth/mcp, usage, version
+role: the agent-evolution binary: argument parsing, chat/web/daemon/doctor/index/session/trace/eval/verify/pr/goal/schedule/job/plugin/expert/team/market/auth/mcp, usage, version
 public: [run, reorder_flags, command_after_flags, VERSION, COMMIT, USAGE, EXIT_OK, EXIT_FAILURE, EXIT_USAGE]
-may_import: [agent-evolution-core, agent-evolution-exec, agent-evolution-config, agent-evolution-context, agent-evolution-sandbox, agent-evolution-llm, agent-evolution-session, agent-evolution-agent, agent-evolution-tool, agent-evolution-server, agent-evolution-protocol, agent-evolution-store, agent-evolution-import, agent-evolution-mcp, agent-evolution-skill, agent-evolution-subagent, agent-evolution-net, agent-evolution-goal, agent-evolution-schedule, agent-evolution-market, agent-evolution-plugin, agent-evolution-experts, agent-evolution-team, agent-evolution-workbench, agent-evolution-runtime]
+may_import: [agent-evolution-core, agent-evolution-exec, agent-evolution-config, agent-evolution-context, agent-evolution-sandbox, agent-evolution-llm, agent-evolution-session, agent-evolution-agent, agent-evolution-tool, agent-evolution-server, agent-evolution-protocol, agent-evolution-store, agent-evolution-mcp, agent-evolution-skill, agent-evolution-subagent, agent-evolution-net, agent-evolution-goal, agent-evolution-schedule, agent-evolution-market, agent-evolution-plugin, agent-evolution-experts, agent-evolution-team, agent-evolution-workbench, agent-evolution-runtime]
 must_not: []
 gate: make arch
 ---
@@ -13,13 +13,12 @@ gate: make arch
 ## 做什么
 
 `agent-evolution-cli` 提供 `agent-evolution` 可执行文件。它把参数解析、帮助文本、版本快路径、`chat`/`web`/`doctor`/
-`index`/`import`/`session`/`trace`/`eval`/`verify`/`pr` 集中在一个可测试的 `run(args, stdout, stderr)` 入口里，`main.rs` 只负责
+`index`/`session`/`trace`/`eval`/`verify`/`pr` 集中在一个可测试的 `run(args, stdout, stderr)` 入口里，`main.rs` 只负责
 取进程参数和设置退出码。`--version` 不读取配置：配置文件损坏时版本仍必须可用。`chat` 在 stdout 只
 输出回答，诊断走 stderr；流式输出在步号变化时插入换行（Go D2 修复）。`web` 在 loopback 起本地
 HTTP/WS 服务并把带 token 的 URL 打到 stderr；所有日志追加由 server 拥有，runner 只跑模型循环并通过
 轮询日志回答审批。`doctor` 按固定顺序执行十项只读检查，无法执行的检查报告 `SKIP`，从不伪装成 `OK`。
-`index` 只读地查询 SQLite 索引（缺索引时报错并指向 `--rebuild`，绝不静默建空索引）；`import` 把
-旧格式会话只读地映射成 v1 日志（绝不写入源目录）；`session fork` 在指定 seq 处开一条新会话。
+`index` 只读地查询 SQLite 索引（缺索引时报错并指向 `--rebuild`，绝不静默建空索引）；`session fork` 在指定 seq 处开一条新会话。
 `verify` 会按仓库清单主动启动进程：它读 `verify.test|lint|build`，逐条走 `shell` 的
 危险检查与沙箱，不审批也不升级；清单缺失或某段为空都退 `1`，因为"没得跑"不是"已验证"。
 `chat`/`web`/`verify` 的 `--ssh <target> --ssh-workspace <dir>` 只把 `shell` 命令交给
@@ -73,7 +72,7 @@ Markdown 在 `markdown` 字段里。
 
 - `run(&[String], &mut dyn Write, &mut dyn Write) -> i32`：完整 CLI 分派；返回 0/1/2 退出码。
 - `reorder_flags(&[String], &[&str]) -> Vec<String>`：把 flag 移到位置参数之前，供
-  `chat`/`import`/`index`/`session` 共用；`--` 之后的词保持位置参数顺序。
+  `chat`/`index`/`session` 共用；`--` 之后的词保持位置参数顺序。
 - `VERSION`, `COMMIT`, `USAGE`：版本串与冻结契约文本。
 - `write_json`, `one_line`, `wants_help`, `default_data_dir`, `new_session_id`, `civil_from_epoch`,
   `epoch_stamp`：子命令共用的输出、时间与会话 id 助手（三处命令各写一份就会漂移）。
@@ -104,7 +103,7 @@ Markdown 在 `markdown` 字段里。
   模式都 `allow`；`subagent` 与 `team` 一样，每次调用都要 `ask`，因为 child 是另一次模型调用。
   `BuildOptions.remote_fs` 为 `Some` 时 registry 里是远端五个 `fs_*`；`agent-evolution web` 也把同一个
   值交给 `ServerOptions.workspace_backend`，所以文件面板与模型工具不会各看一棵树。
-- `indexcmd`/`importcmd`/`sessioncmd`/`tracecmd`/`evalcmd`/`verifycmd`/`prcmd`：子命令的 `run` 与它们的 `USAGE`；
+- `indexcmd`/`sessioncmd`/`tracecmd`/`evalcmd`/`verifycmd`/`prcmd`：子命令的 `run` 与它们的 `USAGE`；
   `evalcmd` 的脚本化 provider 驱动真实 agent/session/tool 路径，不调模型也不访问网络；
   `verifycmd` 读仓库清单并把每条命令交给同一个 `ShellTool`，因此沙箱与危险检查不会被绕过；
   `prcmd` 用 `tracecmd` 的只读日志读取器，git 查询带 `--no-optional-locks`，`--verify` 直接调用
@@ -165,7 +164,7 @@ Markdown 在 `markdown` 字段里。
 
 可依赖所有更低层 crate：`agent-evolution-core`、`agent-evolution-config`、`agent-evolution-sandbox`、`agent-evolution-llm`、
 `agent-evolution-session`、`agent-evolution-agent`、`agent-evolution-tool`、`agent-evolution-server`、`agent-evolution-protocol`，以及能力层的
-`agent-evolution-store`、`agent-evolution-import`、`agent-evolution-mcp`、`agent-evolution-skill`、`agent-evolution-subagent`、`agent-evolution-net`、
+`agent-evolution-store`、`agent-evolution-mcp`、`agent-evolution-skill`、`agent-evolution-subagent`、`agent-evolution-net`、
 `agent-evolution-goal`、`agent-evolution-schedule`、`agent-evolution-market`、`agent-evolution-plugin`、`agent-evolution-experts`、`agent-evolution-team`。
 `ctrlc = "3.4"`
 用于 `agent-evolution web` 的优雅关停与第二次 Ctrl+C 退出 130（离线缓存已有，避免手写平台信号代码）。

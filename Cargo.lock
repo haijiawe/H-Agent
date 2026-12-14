@@ -42,7 +42,6 @@ dependencies = [
  "agent-evolution-exec",
  "agent-evolution-experts",
  "agent-evolution-goal",
- "agent-evolution-import",
  "agent-evolution-llm",
  "agent-evolution-market",
  "agent-evolution-mcp",
@@ -123,16 +122,6 @@ name = "agent-evolution-goal"
 version = "0.2.1"
 dependencies = [
  "agent-evolution-core",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-import"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "agent-evolution-session",
- "ring",
  "serde_json",
 ]
 

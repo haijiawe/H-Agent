@@ -18,7 +18,6 @@
 | `agent-evolution eval [flags]` | 跑脚本化的确定性 agent 循环评测（`--json` / `--list` / `--task` / `--keep`）；`--live [--model <id>] [--live-task <n>]` 改用配置里的真实 provider 冒烟；`--gaia <file> [--gaia-level <n>] [--gaia-limit <n>]` 用本地 GAIA 风格数据集跑真实 provider，评分是归一化精确匹配 |
 | `agent-evolution verify [flags]` | 按 `.agent-evolution/environment.json` 的 `verify.test|lint|build` 逐条跑验证命令，走沙箱；`--dry-run` 只列计划，`--json` 给稳定报告，`--remote-check` 只跑 SSH 共享树探测 |
 | `agent-evolution pr [flags]` | 从会话日志 + git status/stat 生成 PR 草稿；默认只读，`--verify` 跑验证，`--publish` 在干净工作树上推分支并创建 GitHub PR |
-| `agent-evolution import <old-dir>` | 只读导入上一代会话树（`--dry-run` 先出计划） |
 | `agent-evolution index` | 读或重建 SQLite 索引（`--rebuild` / `--stats` / `--search`） |
 | `agent-evolution goal start|status|end` | 记录、查看、结束目标 |
 | `agent-evolution schedule add|list|remove|next|run` | 定时任务 |

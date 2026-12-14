@@ -12,7 +12,7 @@ version: 1
 layers:
   L0: [agent-evolution-core, agent-evolution-config]
   L1: [agent-evolution-exec, agent-evolution-sandbox, agent-evolution-mcp, agent-evolution-skill, agent-evolution-net, agent-evolution-experts, agent-evolution-workbench]
-  L2: [agent-evolution-session, agent-evolution-llm, agent-evolution-tool, agent-evolution-protocol, agent-evolution-agent, agent-evolution-store, agent-evolution-import, agent-evolution-subagent, agent-evolution-goal, agent-evolution-schedule, agent-evolution-market, agent-evolution-plugin, agent-evolution-team, agent-evolution-context]
+  L2: [agent-evolution-session, agent-evolution-llm, agent-evolution-tool, agent-evolution-protocol, agent-evolution-agent, agent-evolution-store, agent-evolution-subagent, agent-evolution-goal, agent-evolution-schedule, agent-evolution-market, agent-evolution-plugin, agent-evolution-team, agent-evolution-context]
   L3: [agent-evolution-server, agent-evolution-runtime, agent-evolution-cli]
 
 # Same-layer edges the layer rule cannot judge but §2 forbids outright.

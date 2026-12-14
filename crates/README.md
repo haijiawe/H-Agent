@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config` |
 | **L1** | 与外界打交道的**机制**：起进程、关进程、连网络、说 MCP、读技能、读名册、读工作台 | 可以依赖 L0 | `exec`、`sandbox`、`mcp`、`skill`、`net`、`experts`、`workbench` |
-| **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`import`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`context` |
+| **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`context` |
 | **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `agent-evolution` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`cli` |
 
 分层图写在根目录 `architecture.yaml` 里，不是在某个人的脑子里；`crate.undeclared`（用了没声明的 crate）、
@@ -42,7 +42,6 @@
 | [`protocol/`](protocol/README.md) | L2 | 服务端与界面共享的 wire 类型 |
 | [`agent/`](agent/README.md) | L2 | 一轮对话的循环、事件顺序、摘要、两个改写缝 |
 | [`store/`](store/README.md) | L2 | 可重建索引：SQLite 行、FTS5 全文 |
-| [`import/`](import/README.md) | L2 | 只读导入旧会话树 |
 | [`subagent/`](subagent/README.md) | L2 | 有界池委派，子会话各有自己的日志 |
 | [`goal/`](goal/README.md) | L2 | 从日志折出目标状态，决定要不要续跑 |
 | [`schedule/`](schedule/README.md) | L2 | 重复规则、任务登记、下次何时到点 |
@@ -84,9 +83,8 @@
 | `schedule/src` | `rule/`、`registry/` |
 | `store/src` | `index/`、`search/` |
 | `runtime/src` | `bridges/`、`context_tools/`、`wiring/` |
-| `import/src` | `detect/`、`mapping/`、`write/`、`support/` |
 
-原来那句“小 crate 不强行再拆”已经不适用于这 14 个 crate：`core`、`session`、`mcp`、`net`、`experts`、`skill`、`workbench` 有第二层职责，`context`、`goal`、`plugin`、`schedule`、`store`、`runtime`、`import` 也已按功能域拆开。仍保持根级平铺的只剩真正单域的 crate 或文件（例如 `protocol` 的 wire 契约），它们要么一个文件就是一层，要么根下不超过 8 个 `.rs`。
+原来那句“小 crate 不强行再拆”已经不适用于这 13 个 crate：`core`、`session`、`mcp`、`net`、`experts`、`skill`、`workbench` 有第二层职责，`context`、`goal`、`plugin`、`schedule`、`store`、`runtime` 也已按功能域拆开。仍保持根级平铺的只剩真正单域的 crate 或文件（例如 `protocol` 的 wire 契约），它们要么一个文件就是一层，要么根下不超过 8 个 `.rs`。
 
 `archcheck` 的 `layout.*` 规则会拦住三类回退：`src/` 根下超过 8 个 `.rs`（`layout.root_files`）、空域目录（`layout.empty_dir`）、有 2 个以上源码域却缺 `AGENTS.md` 或 README `## 目录`（`layout.agents` / `layout.readme_dir`）。
 
@@ -113,7 +111,7 @@
 | --- | --- | --- | --- |
 | 只要 agent loop | `core`、`llm`、`session`、`context`、`agent` | 宿主自己实现 `ToolRunner`，并提供日志事件源；需要配置和数据目录时再加 `config` | 低 |
 | 要能跑工具 | 上面的，再加 `tool`、`exec`、`net` | `tool` 带注册表、策略与审批；需要沙箱时再加 `sandbox`，需要 HTTP/WS 或索引时再加 `protocol`、`store` | 中 |
-| 要完整产品 | 其余全部产品 crate（`sandbox`、`config`、`protocol`、`store`、`mcp`、`skill`、`experts`、`workbench`、`plugin`、`subagent`、`team`、`goal`、`schedule`、`market`、`import`、`server`、`cli`） | `runtime/src/wiring.rs` 是实际装配根；`web` 与 `apps/desktop` 是另外两个前端入口 | 高 |
+| 要完整产品 | 其余全部产品 crate（`sandbox`、`config`、`protocol`、`store`、`mcp`、`skill`、`experts`、`workbench`、`plugin`、`subagent`、`team`、`goal`、`schedule`、`market`、`server`、`cli`） | `runtime/src/wiring.rs` 是实际装配根；`web` 与 `apps/desktop` 是另外两个前端入口 | 高 |
 
 先量依赖闭包：
 

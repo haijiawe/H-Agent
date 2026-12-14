@@ -24,11 +24,9 @@ use std::path::PathBuf;
 // CLI surface, examples and tests already name them. `#[path]` only decides
 // which feature folder owns the file; moving a file means updating one path.
 //
-// chat: one turn, session log, trace, resident drain, prompt instructions, import
+// chat: one turn, session log, trace, resident drain, prompt instructions
 #[path = "chat/chat/mod.rs"]
 pub mod chat;
-#[path = "chat/importcmd.rs"]
-pub mod importcmd;
 #[path = "chat/instructions.rs"]
 pub mod instructions;
 #[path = "chat/resident.rs"]
@@ -388,7 +386,6 @@ usage:
   agent-evolution verify [flags]         run the repository's declared verify commands
   agent-evolution pr [flags]             render a PR draft from a session log
   agent-evolution github <command>       save or remove the GitHub token for PR publish
-  agent-evolution import <old-dir>       import a session tree from the old harness
   agent-evolution index [flags]          rebuild or query the search index
   agent-evolution memory <command>       list, forget, or compact the memory notebook
   agent-evolution goal <command>         record, inspect or close a goal
@@ -487,7 +484,6 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "subagent" => subagentcmd::run(&args[1..], stdout, stderr),
         "team" => teamcmd::run(&args[1..], stdout, stderr),
         "market" => marketcmd::run(&args[1..], stdout, stderr),
-        "import" => importcmd::run(&args[1..], stdout, stderr),
         "session" => sessioncmd::run(&args[1..], stdout, stderr),
         "trace" => tracecmd::run(&args[1..], stdout, stderr),
         "cost" => costcmd::run(&args[1..], stdout, stderr),

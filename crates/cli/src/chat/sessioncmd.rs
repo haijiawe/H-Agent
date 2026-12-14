@@ -24,16 +24,13 @@ Commands:
                        list sessions in the data directory, newest first
   show <id> [--json]   print one session's projection
   format <id> [--json] report the log's format version and event classes
-  migrate <old-dir> [flags]  one-way import of a retired v0..v4 tree as a v1 log
   export <id> [--out <path>]  copy the raw JSONL log to stdout or a file
   fork <parentId>      copy a session up to one of its seqs into a new session
   archive <sessionId>  record that the session starts no new work
 
 `format` is read-only: it opens the log and reports the version every row
 claims, the number of rows, and how many rows are durable, live or capability.
-A foreign format is reported as an error, not guessed at. `migrate` is a thin
-alias for `agent-evolution import <old-dir>`: it reads one retired v0..v4 tree
-and writes one new v1 log; it never rewrites the source in place.
+A foreign format is reported as an error, not guessed at.
 
 Flags for list:
   --json            print one JSON array instead of columns
@@ -81,7 +78,6 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "list" => run_list(&args[1..], stdout, stderr),
         "show" => run_show(&args[1..], stdout, stderr),
         "format" => run_format(&args[1..], stdout, stderr),
-        "migrate" => crate::importcmd::run(&args[1..], stdout, stderr),
         "export" => run_export(&args[1..], stdout, stderr),
         "fork" => run_fork(&args[1..], stdout, stderr),
         "archive" => run_archive(&args[1..], stdout, stderr),
@@ -1405,18 +1401,6 @@ mod tests {
         let mut err = Vec::new();
         assert_eq!(run(&args(&["--help"]), &mut out, &mut err), EXIT_OK);
         assert!(String::from_utf8_lossy(&out).contains("agent-evolution session <command>"));
-        assert!(err.is_empty());
-    }
-
-    #[test]
-    fn migrate_is_the_import_verb() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        assert_eq!(
-            run(&args(&["migrate", "--help"]), &mut out, &mut err),
-            EXIT_OK
-        );
-        assert!(String::from_utf8_lossy(&out).contains("agent-evolution import"));
         assert!(err.is_empty());
     }
 

@@ -44,7 +44,6 @@ crate 是 Cargo 在编译期唯一强制的依赖边，所以这张层图用 cra
 | `agent-evolution-protocol` | L2 | 服务端与 UI 共用的 wire 类型 | 依赖服务端 |
 | `agent-evolution-net` | L1 | 阻塞式 HTTP(S) 客户端、HTML 转文本、重定向 | 知道工具或模型 |
 | `agent-evolution-store` | L2 | SQLite 索引、FTS 搜索、重建 | 拥有事件日志 |
-| `agent-evolution-import` | L2 | 只读导入旧会话树 | 覆盖一个已存在的会话 |
 | `agent-evolution-subagent` | L2 | 跑在自己日志上的嵌套 agent | 无深度限制地跑 |
 | `agent-evolution-mcp` | L1 | MCP stdio/HTTP 客户端 | 知道会话或工具 |
 | `agent-evolution-skill` | L1 | 技能 frontmatter 扫描 | import 任何 agent-evolution crate |
@@ -173,7 +172,7 @@ Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来�
 - `cargo build --release --offline`：退出 0，原生二进制 **4,368,896 B**。Go 的 release 二进制是 13.1 MB；差距主要是 Go 的运行时加两套 HTTP/TLS 栈，不是缺功能。
 - `agent-evolution --version` 在 bench 测试台里 **5 ms** 返回；Go 树记录的数字是 7.21 ms。`agent-evolution doctor` 在热态个位数毫秒内打印十项检查；沙箱那项是一个 WARN，精确点名这台主机遏制了什么、没遏制什么。
 - 未改动的 React 树构建出的 Web 资源干净（`index-3Y85-UxI.js` 265.72 kB / gzip 81.64 kB），`crates/server/build.rs` 在下一次服务端重建时内嵌 `web/dist`。34 个 HTTP conformance 用例对着真实的 Rust loopback 服务器跑；另有六个服务端测试覆盖 WebSocket 帧、升级前策略、静态缓存头、内嵌 UI、cookie 认证，以及取消/转向。
-- `agent-evolution-store` 在反复运行中最好成绩是 **335 ms** 重建 1,000 个会话 / 100,000 个事件（预算 10 s）。`agent-evolution-import` 逐字移植全部六个 fixture 家族，并用 `agent_evolution_core::parse_log` 重新解析每一份输出；37 个测试。`agent-evolution-mcp` 有 43 个测试覆盖 stdio 与 HTTP/SSE，`agent-evolution-skill` 21 个覆盖 fixture 与一次 golden 扫描，`agent-evolution-subagent` 22 个含嵌套委派。
+- `agent-evolution-store` 在反复运行中最好成绩是 **335 ms** 重建 1,000 个会话 / 100,000 个事件（预算 10 s）。`agent-evolution-mcp` 有 43 个测试覆盖 stdio 与 HTTP/SSE，`agent-evolution-skill` 21 个覆盖 fixture 与一次 golden 扫描，`agent-evolution-subagent` 22 个含嵌套委派。
 - `agent-evolution chat`/`agent-evolution web` 接进了 `crates/cli`，带上 Go 的开关、退出码、golden 事件顺序、`RecordingApprover` 和每 turn 的适配器。浏览器的答复由 HTTP 层写入，带 `decidedBy:"user"`；被取消/超时的询问由适配器写入，带 `decidedBy:"cancelled"|"timeout"|"error"`，与冻结契约一致。
 - `tools/bench` 在一棵稳定的树上把 **windows/amd64、rustc 1.96.0** 记进
   `scripts/bench/baseline.json`：version start 5.14 ms、append fsync 4,501/s、append batch 76,942/s、replay 10k 159,766/s、projection 10k 92,313/s、event roundtrip 2,843 ns/op。之后一次 `-strict` 运行六项指标全过（fsync 摆动了 18%，在它刻意设的 35% 存储容差之内）。debug 测试台的数字被丢弃了：它们量的是测试台，不是 release 构建。
@@ -205,7 +204,7 @@ Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来�
 | 陷阱 | 发生了什么 | 它破了哪条规则 |
 | --- | --- | --- |
 | 在契约要复制 id 的地方重新铸造 id | `fork` 给每条被复制的记录一个新的 `id`，还配了一句听起来合理的注释（"两份日志不能共用一个 id"）。events-v1 §4.1 只允许每条被复制记录有**两处**信封改动——`session` 和 `seq`——而 §9 把唯一性定为**每日志**的不变量，所以共用一个 id 不是撞车，而是读取器赖以关联的句柄。已在 `crates/session/src/log/fork.rs` 修好，并由一条对父记录的逐记录 id/ts/turn/step/payload 比较钉住。 | events-v1 §4.1、§9 |
-| 把"唯一性"当成全局的 | 同样的混淆会让 `import` 拒绝一份 id 来自其他工具的旧日志，或者让 W5 的索引键在 `(session, id)` 而不是 `(session, seq)` 上。 | events-v1 §9 |
+| 把"唯一性"当成全局的 | 同样的混淆会让 `session export` 拒绝一份 id 来自其他工具的日志，或者让 W5 的索引键在 `(session, id)` 而不是 `(session, seq)` 上。 | events-v1 §9 |
 | 一个"看起来已完成"的占位 | `crates/{llm,protocol,server,tool}` 里只有一句点名自己属于哪一波的文档注释。它们的 README 写着 `public: []` 并说明**计划**做什么，因为半成品比空的更难被发现。 | AGENTS.md 法则 3 |
 | 一个投影出空的 fixture | `web_compaction_folds_closed_turns_into_one_summary` 的第一版给每条记录都塞了 `{"turn": n}`。摘要器投影的是 `text`，所以历史出来是空的，`summarize_messages` 走了它那条"一条消息（系统提示词）"的分支，**返回了空字符串且没有报错**——测试败在载荷上，不是败在压缩上。塞产品真正会写的东西，否则 fixture 什么都没量。 | m4 表面（`text` 才是被投影的字段） |
 | 两个写者，一道守卫 | `agent_evolution_session::compact` 拒绝空摘要（`ERR_EMPTY_SUMMARY`），而 `agent-evolution chat` 通过 `compact_log` 继承了这道守卫。`agent-evolution web` 自己手工拼摘要事件并直接调摘要器，所以它没有守卫：一份记录投影不出任何消息的日志，会把几百条记录换成一个空摘要。现在守卫也在 `crates/cli/src/web/runner.rs` 里，由

@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 | 谁在读 |
 | --- | --- | --- |
-| [`events/v1/happy-path.jsonl`](events/v1/happy-path.jsonl) | 一轮正常对话的完整日志（用户提问 → 工具调用 → 回答） | [`crates/session/tests/session_tests.rs`](../../crates/session/tests/session_tests.rs)、[`crates/import`](../../crates/import/README.md) |
+| [`events/v1/happy-path.jsonl`](events/v1/happy-path.jsonl) | 一轮正常对话的完整日志（用户提问 → 工具调用 → 回答） | [`crates/session/tests/session_tests.rs`](../../crates/session/tests/session_tests.rs) |
 | [`events/v1/approval-flow.jsonl`](events/v1/approval-flow.jsonl) | 需要审批的一轮：请求 → 批准 → 执行 | 同上 |
 | [`events/v1/aborted-turn.jsonl`](events/v1/aborted-turn.jsonl) | 用户中途取消的一轮 | 同上 |
 | [`events/v1/torn-final-line.jsonl`](events/v1/torn-final-line.jsonl) | 写到一半被断电的日志——最后一行不完整 | 存储层必须能读它、且**不能**把它当成完整事件 |

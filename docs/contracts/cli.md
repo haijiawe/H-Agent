@@ -96,7 +96,6 @@ a bug, not contract. `agent-evolution` does not use exit code `1` for "unknown c
 | `agent-evolution verify [flags]` | — | one line per command, or one JSON object, on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `agent-evolution pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
 | `agent-evolution github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
-| `agent-evolution import <old-dir> [flags]` | — | plan or result on stdout, diagnostics on stderr | `0`, `1` or `2` |
 | `agent-evolution index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
 | `agent-evolution memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
 | `agent-evolution cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
@@ -166,7 +165,6 @@ usage:
   agent-evolution verify [flags]         run the repository's declared verify commands
   agent-evolution pr [flags]             render a PR draft from a session log
   agent-evolution github <command>       save or remove the GitHub token for PR publish
-  agent-evolution import <old-dir>       import a session tree from the old harness
   agent-evolution index [flags]          rebuild or query the search index
   agent-evolution memory <command>       list, forget, or compact the memory notebook
   agent-evolution goal <command>         record, inspect or close a goal
@@ -2504,91 +2502,7 @@ Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
 
 ---
 
-## 5. `agent-evolution import <old-dir>`
-
-Imports one previous-generation session into this build's data directory as a
-new v1 event log. The source is **read-only**: nothing under `<old-dir>` is
-created, modified or deleted. The new log becomes the session's only truth
-(law 1); the old files stay behind as evidence, not as a second source.
-
-`<old-dir>` may be a single old session directory (`session.jsonl` or
-`session.v<N>.jsonl`, N = 1..4) or a whole old data root, in which case the
-newest committed generation is imported and the others are reported as a
-warning. A compressed old log (`.jsonl.zstd`) is refused, not silently skipped.
-
-### Usage
-
-```text
-agent-evolution import <old-dir> [flags]
-```
-
-| Flag | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `--dry-run` | bool | `false` | Print the plan and write nothing — not the log, not the data directory. |
-| `--session <id>` | string | a fresh timestamped id | Id of the imported session; must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, the same rule `agent-evolution chat --resume` uses. |
-| `--data-dir <dir>` | string | the agent-evolution home's configured `dataDir` | Data directory to write into; the log lands at `<dir>/sessions/<id>.jsonl`. |
-| `--json` | bool | `false` | Print one JSON document on stdout instead of the human report. |
-| `-h`, `--help` | flag | — | Print usage on stdout, exit 0. |
-
-Flags may appear before or after `<old-dir>`.
-
-### stdout / stderr
-
-- **stdout, success**: the new session id on line 1, the written log path on
-  line 2, nothing else. That two-line answer is the machine-readable contract;
-  a script takes line 1 as the id.
-- **stdout, `--dry-run`**: the plan — one `label  value` row per line
-  (`source`, `format`, `session`, `events`, `log`, `dropped`, `warnings`), then
-  every dropped record and every warning as a two-space-indented `- ` item.
-- **stderr**: every diagnostic, prefixed `agent-evolution import: `, one line each. On
-  success it still reports the event count, the dropped records and the
-  warnings, so a lossy import never looks complete. Empty stderr is not
-  promised on success; empty stdout is.
-- **`--json`**: stdout becomes one 2-space-indented document — dry run:
-  `source`, `format`, `sessionId`, `events`, `log`, `dropped`, `warnings`;
-  import: `sessionId`, `log`, `events`, `dropped`, `warnings`. Empty lists are
-  `[]`, never `null`, and the dropped/warnings diagnostics still go to stderr.
-
-Dry run (the last line is stderr):
-
-```text
-$ agent-evolution import D:\old\.agent-evolution\sessions\20260101-120000 --dry-run
-source    D:\old\.agent-evolution\sessions\20260101-120000
-format    agent-evolution-session-v4
-session   20260101-120000-a1b2c3
-events    5
-log       C:\Users\Administrator\.agent-evolution\sessions\20260101-120000-a1b2c3.jsonl
-dropped   1
-warnings  1
-  - legacy/thing: no v1 event type for this old record
-  - session D:\old\.agent-evolution\sessions\20260101-120000 holds 2 committed generations (v0,v4); importing the newest, v4
-agent-evolution import: dry run, nothing was written (drop --dry-run to import)
-```
-
-### Exit codes
-
-| Code | When |
-| --- | --- |
-| `0` | The plan was printed (`--dry-run`) or the log was written. |
-| `1` | `<old-dir>` is missing or is not an old session directory; the destination id already exists (**nothing is written** — a log is append-only history, so an import does not overwrite or rename); no data directory could be resolved; the write failed. |
-| `2` | Usage error: unknown flag, no positional argument or more than one, invalid `--session`. Usage goes to stderr. |
-
-### Example
-
-```text
-$ agent-evolution import D:\old\.agent-evolution\sessions\20260101-120000 --session old-1
-old-1
-C:\Users\Administrator\.agent-evolution\sessions\old-1.jsonl
-agent-evolution import: imported 5 events from D:\old\.agent-evolution\sessions\20260101-120000 into session old-1
-agent-evolution import: dropped: legacy/thing: no v1 event type for this old record
-```
-
-The old format is wider than v1. What cannot be mapped is reported on stderr,
-never invented into the log and never silently discarded.
-
----
-
-## 6. `agent-evolution index [flags]`
+## 5. `agent-evolution index [flags]`
 
 Builds, refreshes or reads the SQLite session index under the agent-evolution home. The
 index is derived data: `--rebuild` drops it and re-derives every session from
@@ -2687,7 +2601,7 @@ $ agent-evolution index --search hello --json
 A search that matches nothing prints nothing (text) or `[]` (JSON) and still
 exits `0`: an empty result is an answer, not a failure.
 
-## 7. `agent-evolution plugin <command>`
+## 6. `agent-evolution plugin <command>`
 
 ### Usage
 
@@ -2844,7 +2758,7 @@ $ agent-evolution plugin call greeter hello --args '{"name":"world"}'
 hello, world
 ```
 
-## 8. `agent-evolution market <command>`
+## 7. `agent-evolution market <command>`
 
 ### Usage
 
@@ -2949,7 +2863,7 @@ deletes only the files the install record lists, and refuses if any was edited.
 | `1` | A digest mismatch, a truncated/oversized body, no build for this platform, an ambiguous resolution, an edited file blocking remove, a failed download, or a `pack` whose source is missing/empty/unreadable. |
 | `2` | Usage error: unknown command or flag, a missing name, `search`/`install` without `--index`, `pack` without a directory, `--os` without `--arch` (or vice versa), or an os/arch outside the accepted sets. |
 
-## 9. `agent-evolution skill <command>`
+## 8. `agent-evolution skill <command>`
 
 The roster the scanner already reads, made visible. `agent_evolution_skill::scan` is the
 source of truth for the `skill` tool, so this command runs the same scan and
@@ -3058,7 +2972,7 @@ $ echo $?
 1
 ```
 
-## 10. `agent-evolution subagent <command>`
+## 9. `agent-evolution subagent <command>`
 
 ```text
 usage: agent-evolution subagent <command> [flags]
@@ -3238,7 +3152,7 @@ $ echo $?
 ```
 
 
-## 11. `agent-evolution self <command>`
+## 10. `agent-evolution self <command>`
 
 `agent-evolution self repair` turns one evaluation-failure brief into an isolated proposal.
 It exists because `agent-evolution eval --brief` writes down what failed but deliberately

@@ -89,7 +89,6 @@ agent-evolution <command> [flags]
 | `agent-evolution verify [flags]` | — | stdout 上的每条命令一行结果，或一个 JSON 对象；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `agent-evolution pr [flags]` | — | stdout 上一份 Markdown PR 草稿，或一个 JSON 对象；诊断输出到 stderr；`--publish` 还会推送分支并创建 GitHub PR | `0`、`1` 或 `2` |
 | `agent-evolution github <command>` | — | stdout 上的凭据状态，或保存/删除确认；令牌本身永远不打印 | `0`、`1` 或 `2` |
-| `agent-evolution import <old-dir> [flags]` | — | stdout 上的计划或结果，诊断输出到 stderr | `0`、`1` 或 `2` |
 | `agent-evolution index [flags]` | — | stdout 上的统计、命中或 JSON | `0`、`1` 或 `2` |
 | `agent-evolution memory <command>` | — | stdout 上的活条目、一行 forget，或一份 compact 计划/报告 | `0`、`1` 或 `2` |
 | `agent-evolution cost [flags]` | — | stdout 上的 token/成本报告或一个 JSON 对象；读不了的日志写 stderr | `0`、`1` 或 `2` |
@@ -156,7 +155,6 @@ usage:
   agent-evolution verify [flags]         run the repository's declared verify commands
   agent-evolution pr [flags]             render a PR draft from a session log
   agent-evolution github <command>       save or remove the GitHub token for PR publish
-  agent-evolution import <old-dir>       import a session tree from the old harness
   agent-evolution index [flags]          rebuild or query the search index
   agent-evolution memory <command>       list, forget, or compact the memory notebook
   agent-evolution goal <command>         record, inspect or close a goal
@@ -2096,85 +2094,7 @@ agent-evolution cost [--data-dir <dir>] [--group-by session|model|provider|day]
 
 ---
 
-## 5. `agent-evolution import <old-dir>`
-
-把一份上一代的会话导入这个构建的数据目录，作为一份新的 v1 事件日志。源是**只读的**：
-`<old-dir>` 之下的任何东西都不被创建、修改或删除。新日志成为这个会话唯一的真相（法则 1）；
-旧文件留在那里作为证据，而不是第二个来源。
-
-`<old-dir>` 可以是一个旧的会话目录（`session.jsonl` 或 `session.v<N>.jsonl`，N = 1..4），
-也可以是一个完整的旧数据根，后者情形下导入最新的已提交世代，其他世代作为一条警告报告。一份
-压缩过的旧日志（`.jsonl.zstd`）被拒绝，而不是被静默跳过。
-
-### 用法
-
-```text
-agent-evolution import <old-dir> [flags]
-```
-
-| flag | 类型 | 默认值 | 含义 |
-| --- | --- | --- | --- |
-| `--dry-run` | bool | `false` | 打印计划，什么都不写——不写日志，不写数据目录。 |
-| `--session <id>` | string | 一个带新时间戳的 id | 被导入会话的 id；必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`，与 `agent-evolution chat --resume` 用的是同一条规则。 |
-| `--data-dir <dir>` | string | agent-evolution home 里配置的 `dataDir` | 要写进去的数据目录；日志落在 `<dir>/sessions/<id>.jsonl`。 |
-| `--json` | bool | `false` | 在 stdout 上打印一个 JSON 文档，而不是给人看的报告。 |
-| `-h`, `--help` | flag | — | 把用法打到 stdout，退出 0。 |
-
-flag 可以出现在 `<old-dir>` 之前或之后。
-
-### stdout / stderr
-
-- **stdout，成功时**：第 1 行是新会话 id，第 2 行是写出的日志路径，别的什么都不写。这个两行
-  的答案是机器可读的契约；脚本把第 1 行当作 id。
-- **stdout，`--dry-run`**：计划——每行一个 `label  value`（`source`、`format`、`session`、
-  `events`、`log`、`dropped`、`warnings`），然后每一条被丢弃的记录和每一条警告都作为缩进两个
-  空格的 `- ` 条目。
-- **stderr**：每一条诊断，以 `agent-evolution import: ` 开头，一行一条。成功时它仍然报告事件数、被
-  丢弃的记录和那些警告，所以一次有损的导入永远不会看起来完整。成功时不承诺 stderr 为空；
-  承诺的是 stdout。
-- **`--json`**：stdout 变成一个 2 空格缩进的文档——dry run：`source`、`format`、`sessionId`、
-  `events`、`log`、`dropped`、`warnings`；import：`sessionId`、`log`、`events`、`dropped`、
-  `warnings`。空列表是 `[]`，从不是 `null`，而 dropped/warnings 的诊断仍然去 stderr。
-
-Dry run（最后一行是 stderr）：
-
-```text
-$ agent-evolution import D:\old\.agent-evolution\sessions\20260101-120000 --dry-run
-source    D:\old\.agent-evolution\sessions\20260101-120000
-format    agent-evolution-session-v4
-session   20260101-120000-a1b2c3
-events    5
-log       C:\Users\Administrator\.agent-evolution\sessions\20260101-120000-a1b2c3.jsonl
-dropped   1
-warnings  1
-  - legacy/thing: no v1 event type for this old record
-  - session D:\old\.agent-evolution\sessions\20260101-120000 holds 2 committed generations (v0,v4); importing the newest, v4
-agent-evolution import: dry run, nothing was written (drop --dry-run to import)
-```
-
-### 退出码
-
-| 码 | 何时 |
-| --- | --- |
-| `0` | 计划被打印了（`--dry-run`），或者日志被写出了。 |
-| `1` | `<old-dir>` 不存在，或者不是一个旧会话目录；目标 id 已存在（**什么都不写**——日志是只追加的历史，所以导入既不覆盖也不改名）；解析不出数据目录；写失败。 |
-| `2` | 用法错误：未知 flag、没有位置参数或多于一个、非法的 `--session`。用法去 stderr。 |
-
-### 示例
-
-```text
-$ agent-evolution import D:\old\.agent-evolution\sessions\20260101-120000 --session old-1
-old-1
-C:\Users\Administrator\.agent-evolution\sessions\old-1.jsonl
-agent-evolution import: imported 5 events from D:\old\.agent-evolution\sessions\20260101-120000 into session old-1
-agent-evolution import: dropped: legacy/thing: no v1 event type for this old record
-```
-
-旧格式比 v1 更宽。映射不了的东西被报告到 stderr，永远不会被发明进日志，也永远不会被静默丢弃。
-
----
-
-## 6. `agent-evolution index [flags]`
+## 5. `agent-evolution index [flags]`
 
 构建、刷新或读取 agent-evolution home 下的 SQLite 会话索引。索引是派生数据：`--rebuild` 把它丢掉，并从
 `<dataDir>/sessions/*.jsonl` 重新派生每一个会话。它随时可以被删除并重建——日志仍然是唯一的
@@ -2269,7 +2189,7 @@ $ agent-evolution index --search hello --json
 一次什么都没匹配到的搜索什么都不打印（文本），或者打印 `[]`（JSON），并且仍然退出 `0`：一个
 空结果是一个答案，不是失败。
 
-## 7. `agent-evolution plugin <command>`
+## 6. `agent-evolution plugin <command>`
 
 ### 用法
 
@@ -2409,7 +2329,7 @@ $ agent-evolution plugin call greeter hello --args '{"name":"world"}'
 hello, world
 ```
 
-## 8. `agent-evolution market <command>`
+## 7. `agent-evolution market <command>`
 
 ### 用法
 
@@ -2504,7 +2424,7 @@ tarball 在它的运行时存在的地方都能装）；两者都在意味着一
 | `1` | 摘要不一致、被截断或过大的主体、没有针对本平台的构建、歧义的解析、被编辑的文件挡住了 remove、下载失败，或者一个源缺失/为空/不可读的 `pack`。 |
 | `2` | 用法错误：未知命令或 flag、缺名字、`search`/`install` 没有 `--index`、`pack` 没有目录、`--os` 没有 `--arch`（或反过来），或者 os/arch 在被接受的集合之外。 |
 
-## 9. `agent-evolution skill <command>`
+## 8. `agent-evolution skill <command>`
 
 让扫描器本来就在读的那份名册变成可见的。`agent_evolution_skill::scan` 是 `skill` 工具的真相来源，所以
 这条命令跑的也是同一次扫描，并打印它找到的东西：一份 frontmatter 坏掉的 `SKILL.md` 会在
@@ -2605,7 +2525,7 @@ $ echo $?
 1
 ```
 
-## 10. `agent-evolution subagent <command>`
+## 9. `agent-evolution subagent <command>`
 
 ```text
 usage: agent-evolution subagent <command> [flags]
@@ -2761,7 +2681,7 @@ $ echo $?
 ```
 
 
-## 11. `agent-evolution self <command>`
+## 10. `agent-evolution self <command>`
 
 `agent-evolution self repair` 把一份评测失败简报变成一个隔离的提案。它存在的理由是：
 `agent-evolution eval --brief` 只写下失败，刻意不改动当前 checkout；修复是单独一步，有自己的
