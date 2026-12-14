@@ -374,6 +374,42 @@ impl EventType {
     /// §4.0.32.
     pub const WORKFLOW_RUN: EventType = EventType("workflow/run");
 
+    /// The system body one run actually used, when it was not the configured
+    /// prompt.
+    ///
+    /// `session/system` records the prompt the session was created with. A
+    /// caller may hand a different body to one run (`Agent::run_with_system`,
+    /// which is what a host rebuilt against another workbench passes), and
+    /// until this row existed that text reached the model while the log went on
+    /// claiming the old body. The row is per run, not a rewrite: the session's
+    /// prompt is still whatever `session/system` says, and the next run without
+    /// an override uses it again. Payload: `{message, bytes, truncated}`; the
+    /// envelope's `turn` says which run it applied to.
+    /// See `docs/contracts/events-v1.md` §4.0.33.
+    pub const SYSTEM_MESSAGE: EventType = EventType("system/message");
+
+    /// The tool set moved, and this row says which tools came and went.
+    ///
+    /// `request/header` already answers *that* the set changed (`reason:
+    /// "change"`); this one answers *how*, so a reader does not have to diff
+    /// two header rows to learn that `present` appeared mid-turn. It is a
+    /// record, not an injected message: this build's request shape has no
+    /// developer role, and the model is told by the `tools` array it receives
+    /// on every request. Payload: `{added: [string], removed: [string]}`.
+    /// See `docs/contracts/events-v1.md` §4.0.34.
+    pub const DEVELOPER_MESSAGE: EventType = EventType("developer/message");
+
+    /// The session now runs a different model than the one it was born with.
+    ///
+    /// A resident host can be rebuilt against another model between turns (the
+    /// web admin switch). `session/start` keeps naming the model the session
+    /// started with and `request/header` names one per request; this row is the
+    /// boundary itself, written once per distinct change rather than once per
+    /// turn. Payload: `{model, from?}` — `from` is the model being left, absent
+    /// when the session never recorded one.
+    /// See `docs/contracts/events-v1.md` §4.0.35.
+    pub const MODEL_SELECTION: EventType = EventType("model/selection");
+
     /// Every type this build knows. A test asserts it matches the contract
     /// document, and the reader uses it to decide what it can fold.
     pub const ALL: &'static [EventType] = &[
@@ -426,6 +462,9 @@ impl EventType {
         EventType::TURN_OUTLINE,
         EventType::WORKFLOW_AGENT,
         EventType::WORKFLOW_RUN,
+        EventType::SYSTEM_MESSAGE,
+        EventType::DEVELOPER_MESSAGE,
+        EventType::MODEL_SELECTION,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -486,7 +525,10 @@ impl EventType {
             | "session/titled"
             | "turn/outline"
             | "workflow/agent"
-            | "workflow/run" => EventClass::Durable,
+            | "workflow/run"
+            | "system/message"
+            | "developer/message"
+            | "model/selection" => EventClass::Durable,
             "step/start" | "step/end" | "llm/call" | "request/header" | "request/context"
             | "assistant/attempt" | "agent/status" | "progress/update" => EventClass::Live,
             "hook/rewrite" => EventClass::Capability,

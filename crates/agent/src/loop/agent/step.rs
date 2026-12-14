@@ -10,9 +10,9 @@ use serde_json::{json, Map, Value};
 use crate::err::{cancelled_error, is_cancelled, refusal_error};
 use crate::inbox::Target;
 use crate::payload::{
-    llm_call, request_context, request_header, step_end, step_start, usage_payload, RequestFacts,
-    CODE_CONTEXT_OVERFLOW, STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS,
-    STOP_TOOL_USE,
+    developer_message, llm_call, request_context, request_header, step_end, step_start,
+    usage_payload, RequestFacts, CODE_CONTEXT_OVERFLOW, STOP_CANCELLED, STOP_END_TURN, STOP_ERROR,
+    STOP_MAX_TOKENS, STOP_TOOL_USE,
 };
 use crate::tool::{ToolAdmission, ToolCatalog};
 
@@ -542,12 +542,19 @@ impl Agent {
             // One row per request built, before it goes out. The reason names why a
             // fresh request exists at all: adopting an HTTP-recorded turn, the tool
             // set moving, the first step, or just the next step of the same series.
-            let reason = self.request_reason(step_no, &names);
+            let (reason, added, removed) = self.request_reason(step_no, &names);
             let _ = self.emit(
                 turn,
                 step_no,
                 request_header(&reason, &self.opt.model, req.messages.len(), &names),
             );
+            // What moved, next to the header that says something did. Two rows
+            // rather than one: the header is written for every request, this one
+            // only for a change, and a reader that cares about tool churn should
+            // not have to decode a union payload to find it.
+            if !(added.is_empty() && removed.is_empty()) {
+                let _ = self.emit(turn, step_no, developer_message(&added, &removed));
+            }
             // What the request carries, as opposed to why it exists. The system
             // prompt is fingerprinted rather than repeated: it is already on
             // `session/start`, and a per-step copy would be the largest row in the
@@ -683,7 +690,16 @@ impl Agent {
     /// previous request, `initial` for the first step of a turn, `series` for
     /// every step after that. The answer is a pure function of what this agent
     /// has already sent, so replaying a log gives the same words.
-    pub(super) fn request_reason(&self, step_no: u32, names: &[String]) -> String {
+    ///
+    /// The same comparison yields the two halves of a tool-set change, because
+    /// it is the only place the previous set still exists: `previous` is
+    /// overwritten on the next line. Both lists are empty unless the reason is
+    /// `change`, so a caller can emit them without re-testing the reason.
+    pub(super) fn request_reason(
+        &self,
+        step_no: u32,
+        names: &[String],
+    ) -> (String, Vec<String>, Vec<String>) {
         let mut last = match self.last_tools.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
@@ -698,7 +714,24 @@ impl Agent {
         } else {
             "series"
         };
+        // A `resume` on a fresh process has no previous set either; the diff is
+        // only meaningful where the reason says the set moved.
+        let (added, removed) = if reason == "change" {
+            let added = names
+                .iter()
+                .filter(|name| !last.contains(name))
+                .cloned()
+                .collect();
+            let removed = last
+                .iter()
+                .filter(|name| !names.contains(name))
+                .cloned()
+                .collect();
+            (added, removed)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         *last = names.to_vec();
-        reason.to_string()
+        (reason.to_string(), added, removed)
     }
 }

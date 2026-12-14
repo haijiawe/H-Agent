@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These forty-nine types have producers in `agent-evolution` today:
+The v1 type catalogue is **open**. These fifty-two types have producers in `agent-evolution` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -217,6 +217,9 @@ The v1 type catalogue is **open**. These forty-nine types have producers in `age
 | `image/offload` | the loop withheld one image from a request because the image budget was exhausted (§4.0.26) | `seq` (source record), `part` (index inside its parts list), `mediaType`, `bytes`, `reason` (`image_budget`) |
 | `workflow/agent` | one agent a `run_script` script started finished (§4.0.31) | `parent` (the `run_script` call), `index` (its position in the batch, 0 based), `name`, `ok` (bool), optional `ms`, optional `bytes`, optional `note` |
 | `workflow/run` | a `run_script` script that started at least one agent closed (§4.0.32) | `parent` (the `run_script` call), `agents` (how many it started), `failed` (how many came back not ok), `ok` (bool), optional `ms` |
+| `system/message` | a run used a system body other than the configured prompt (§4.0.33) | `message` (the body, clipped to 128 KiB), `bytes` (its length before clipping), `truncated` (bool) |
+| `developer/message` | the tool set moved between two requests (§4.0.34) | `added` (names that entered, in request order), `removed` (names that left, in the previous order) |
+| `model/selection` | the session now runs a different model (§4.0.35) | `model`, optional `from` (the model it left) |
 
 ### 4.0 Event classes
 
@@ -266,6 +269,9 @@ same log, and the log remains the only truth.
 | `image/offload` | durable |
 | `workflow/agent` | durable |
 | `workflow/run` | durable |
+| `system/message` | durable |
+| `developer/message` | durable |
+| `model/selection` | durable |
 | `step/start` | live |
 | `step/end` | live |
 | `llm/call` | live |
@@ -1489,6 +1495,75 @@ tell them apart by the event type.
    started" and "the batch ended" would land at the same instant with the same
    facts; this contract writes only what it can tell apart — each agent's row, and
    one row for the batch.
+
+### 4.0.33 `system/message`: the prompt a run actually used
+
+`session/system` names the prompt the session was created with, and it stays
+true. This row is the exception: a run that was handed a different body
+(`Agent::run_with_system`, which is how a host rebuilt against another workbench
+passes its prompt) records that body here, once, with the `turn` that used it.
+
+| member | type | when |
+|     |     |     |
+| `message` | string | always — the body, clipped to 128 KiB |
+| `bytes` | number | always — the body's length before clipping |
+| `truncated` | bool | always — whether the clip dropped anything |
+
+1. **Per run, not a rewrite.** The session's prompt is whatever `session/system`
+   says; this row describes one run. A later run without an override uses the
+   configured body again, and no row is written for it.
+2. **Once per distinct body, per process.** A host that passes the same body
+   every turn would otherwise write a row per turn saying nothing changed. After
+   a restart the first run with an override writes one row that repeats a body
+   the log already holds — a true statement about that run, not a correction.
+3. **Clipped like `session/system`, and it says so.** The cap is the same 128 KiB
+   and the same reason: one accidental megabyte must not become one event.
+
+### 4.0.34 `developer/message`: the tools that came and went
+
+`request/header` already answers *that* the tool set moved (`reason: "change"`).
+This row answers *how*, so a reader does not have to diff two header rows.
+
+| member | type | when |
+|     |     |     |
+| `added` | array of string | always — names that entered, in request order |
+| `removed` | array of string | always — names that left, in the previous set's order |
+
+1. **Only on a change.** Written in the same step as the `request/header` whose
+   reason is `change`, and only when at least one list is non-empty. `initial`
+   and `resume` are not changes: the first request of a turn introduced the whole
+   set, and nothing left.
+2. **It is a record, not an injected message.** This build's request shape has
+   four roles (system, user, assistant, tool) and no developer role, so nothing
+   here is sent to the model. The model is told by the `tools` array it receives
+   on every request; the row exists so a person reading the log can say which
+   tool appeared without comparing two JSON arrays by eye.
+3. **Both lists are the difference, not the state.** They are empty when the set
+   is the same. A reader that wants the set in force takes it from the header row
+   of the same step, which lists every name it sent.
+
+### 4.0.35 `model/selection`: the session now runs another model
+
+`session/start` names the model the session was born with, and
+`request/header` names one per request. Neither is the boundary. A resident host
+can be rebuilt against another model between turns (the web admin switch), and
+this row is that moment, written once rather than once per turn.
+
+| member | type | when |
+|     |     |     |
+| `model` | string | always — the model now in force |
+| `from` | string | when the session recorded a model to leave |
+
+1. **Session-scoped: `turn` and `step` are absent.** Which model a session runs
+   is not a property of a turn, so the row carries no turn number, exactly like
+   `session/approve` and `sandbox/mode`.
+2. **Once per distinct change.** The row is written by the first turn that finds
+   the model different from the one the projection holds, and the projection
+   folds this row back into the snapshot, so the rest of that model's turns write
+   nothing.
+3. **`session/start` is not amended.** The birth model and the current model are
+   two facts; folding this row forward is what makes a snapshot answer "what runs
+   now" without erasing "what it ran first".
 
 ## 5. Append only, never rewrite
 

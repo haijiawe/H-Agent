@@ -7,7 +7,11 @@ use agent_evolution_llm::Message;
 use serde_json::json;
 
 use crate::history::{next_turn, open_turn};
-use crate::payload::{turn_end, turn_reason, turn_start_attempt, user_message_with_quote};
+use crate::payload::{clip_system, MAX_SYSTEM_BYTES};
+use crate::payload::{
+    model_selection, system_message, turn_end, turn_reason, turn_start_attempt,
+    user_message_with_quote,
+};
 
 use super::*;
 
@@ -56,6 +60,17 @@ impl Agent {
             Ok(s) => s,
             Err(e) => return (RunResult::default(), Some(e)),
         };
+        // The model boundary, written before anything this turn appends. A
+        // session-scoped fact (turn 0): which model was in force is not a
+        // property of a turn, and a host rebuilt against another model must be
+        // visible as such — `session/start` keeps naming the model the session
+        // was born with. The projection folds this row back into the snapshot,
+        // so a second turn on the same model writes nothing.
+        if !self.opt.model.is_empty() && snap.model != self.opt.model {
+            if let Err(e) = self.emit(0, 0, model_selection(&self.opt.model, &snap.model)) {
+                return (RunResult::default(), Some(e));
+            }
+        }
         let mut turn = next_turn(&snap);
 
         // PromptRecorded: adopt the turn the HTTP layer already opened instead
@@ -78,6 +93,32 @@ impl Agent {
             }
             if let Err(e) = self.emit(turn, 0, user_message_with_quote(text, self.opt.quote)) {
                 return (RunResult::default(), Some(e));
+            }
+        }
+
+        // The prompt this run actually leads with, when the caller passed one
+        // that differs from the configured body. `session/system` stays the
+        // configured prompt; this row is the exception, and it is written before
+        // the first request so the order of the log matches the order of events.
+        // Identical bodies are recorded once per process: quoting the same text
+        // every turn would bury the rows that did change.
+        if let Some(body) =
+            system_override.filter(|body| !body.is_empty() && *body != self.opt.system)
+        {
+            let changed = match self.last_system.lock() {
+                Ok(guard) => guard.as_str() != body,
+                Err(poisoned) => poisoned.into_inner().as_str() != body,
+            };
+            if changed {
+                let (kept, truncated) = clip_system(body, MAX_SYSTEM_BYTES);
+                if let Err(e) = self.emit(turn, 0, system_message(&kept, body.len(), truncated)) {
+                    return (RunResult::default(), Some(e));
+                }
+                let mut slot = match self.last_system.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                *slot = body.to_string();
             }
         }
 

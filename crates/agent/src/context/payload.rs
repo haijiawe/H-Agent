@@ -220,6 +220,38 @@ pub fn request_header(
     )
 }
 
+/// The body a run passed as its own system prompt, when it differs from the
+/// configured one. `bytes` is the length before clipping, so a reader can tell
+/// a short prompt from a long one that this row only quotes in part.
+pub fn system_message(message: &str, bytes: usize, truncated: bool) -> (EventType, Value) {
+    (
+        EventType::SYSTEM_MESSAGE,
+        json!({"message": message, "bytes": bytes, "truncated": truncated}),
+    )
+}
+
+/// The tools that entered and left the set between two requests. Both lists
+/// keep the order they had in the request (added) or in the previous set
+/// (removed), so a reader shows the change the way the model received it.
+pub fn developer_message(added: &[String], removed: &[String]) -> (EventType, Value) {
+    (
+        EventType::DEVELOPER_MESSAGE,
+        json!({"added": added, "removed": removed}),
+    )
+}
+
+/// The model the session now runs. `from` is omitted when there is nothing to
+/// leave behind: a session whose `session/start` never named a model has a
+/// first selection rather than a switch.
+pub fn model_selection(model: &str, from: &str) -> (EventType, Value) {
+    let mut payload = Map::new();
+    payload.insert("model".into(), json!(model));
+    if !from.is_empty() {
+        payload.insert("from".into(), json!(from));
+    }
+    (EventType::MODEL_SELECTION, Value::Object(payload))
+}
+
 /// The facts a `request/context` row describes, bundled so the one call site
 /// cannot swap two same-shaped numbers by accident.
 pub(crate) struct RequestFacts<'a> {

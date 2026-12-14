@@ -42,6 +42,7 @@ impl Agent {
             system_fingerprint,
             system_checked: AtomicBool::new(false),
             image_offloads: Mutex::new(None),
+            last_system: Mutex::new(String::new()),
         })
     }
 

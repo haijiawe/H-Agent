@@ -376,11 +376,19 @@ environment + sandbox + verify + PR/artifact。DSH 没有这些对应物，所�
 方法：对本文声明的每一项，在 `crates/**/src` 里找出**承载它的符号**（不靠提交信息或文档自述），
 再用 `cargo test --workspace` + `check.ps1` 证明它还能跑；找不到符号的一律记为未实现。
 
-**事件类型**：`EventType::ALL` 现有 49 项，其中 `request/header`、`assistant/attempt`（G1）、
+**事件类型**：`EventType::ALL` 现有 52 项，其中 `request/header`、`assistant/attempt`（G1）、
 `agent/inbox`、`agent/status`（G3/G4）、`subagent/catalog`、`subagent/descriptor`（S1）、
 `compaction/start|end|summary-error|prune`（C 波）、`hook/rewrite`（W5）、`context/compressed`（W4）、
 `session/titled`、`turn/outline`（模型提出的标题与回合大纲）、`session/approve`
 （会话内审批切换的每一行）以及 `workflow/agent`、`workflow/run`（脚本启的子代理，见下）均在册。
+
+**三处"日志没说全"的补齐（2026-12-15）**：这三条不是新功能，是把已经到达模型、但日志没记
+的事实写下来——`system/message`（某次运行用了配置以外的 system 正文，`run_with_system` 一路
+原来完全不落日志）、`developer/message`（工具集进出，`request/header` 只说"变了"不说"怎么变"）、
+`model/selection`（换过模型的宿主重建，`session/start` 一直说着出生模型）。三者都是 durable，
+都按"一次事实一行"写：同一份 system 正文每进程只写一次、工具变化只在 `reason: change` 那步
+写、模型只在投影发现不同时写一次并折回快照。`developer/message` 只记录不注入：本 build 的
+请求角色没有 developer，模型本来就每次收到新的 `tools` 数组，这一行是给读日志的人的解释。
 
 **脚本内启子代理（对 DSH workflow 编排的一处取舍）**：DSH 用四条 `tool-workflow/*` 事件
 描述脚本编排（开始/结束各一对）。本树写两条——`workflow/agent`（每个 agent 一行）与

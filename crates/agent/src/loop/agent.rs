@@ -580,6 +580,13 @@ pub struct Agent {
     /// turn scans the log once, then this is only appended to, so a resident
     /// agent does not re-read every offload row on every request.
     image_offloads: Mutex<Option<BTreeSet<(u64, usize)>>>,
+    /// The one-run system body this process last recorded in `system/message`.
+    /// A host that passes the same body every turn would otherwise write a row
+    /// per turn saying nothing changed. Memory, not log: after a restart the
+    /// first run with an override writes one row that repeats a body the log
+    /// already holds, which is a true statement about that run rather than a
+    /// claim the log got wrong.
+    last_system: Mutex<String>,
 }
 
 /// A resident fold cursor over `agent/inbox` rows.

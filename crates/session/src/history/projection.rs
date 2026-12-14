@@ -350,6 +350,14 @@ struct SessionStartPayload {
     sandbox: String,
 }
 
+/// `model/selection` (events-v1 §4.0.35). `from` is the transition and is not
+/// kept, for the same reason the switches above drop theirs.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ModelSelectionPayload {
+    model: String,
+}
+
 /// `workbench/switch` (events-v1 §4.0.14). Only `workbench` is folded: `from`
 /// is there for a reader that wants to show the transition, and a projection
 /// that stored it would have to decide which of two rows' `from` to keep.
@@ -635,9 +643,16 @@ impl Projection {
         }
         match event.typ.as_str() {
             "session/start" | "session/renamed" | "session/titled" | "session/end"
-            | "workbench/switch" | "session/approve" | "sandbox/mode" => {
+            | "workbench/switch" | "session/approve" | "sandbox/mode" | "model/selection" => {
                 self.apply_session_event(event)
             }
+            // Rows this projection understands and deliberately folds into
+            // nothing. `system/message` describes one run's prompt body and
+            // `developer/message` explains a tool-set change the header row and
+            // the call rows already carry; keeping either in the snapshot would
+            // mean inventing a place for a per-run echo. They are not counted as
+            // skipped: skipped means "a type this build cannot interpret".
+            "system/message" | "developer/message" => Ok(()),
             "turn/start" | "turn/end" | "turn/outline" => self.apply_turn_event(event),
             "user/message" | "assistant/message" => self.apply_message_event(event),
             "tool/call" | "tool/result" => self.apply_tool_event(event),
@@ -683,6 +698,15 @@ impl Projection {
                 }
                 if !payload.sandbox.is_empty() {
                     self.sandbox = payload.sandbox;
+                }
+            }
+            // `model/selection` (events-v1 §4.0.35). Only the model now in
+            // force is folded; `from` belongs to the transition, exactly as the
+            // pack and approve switches treat theirs.
+            "model/selection" => {
+                let payload: ModelSelectionPayload = decode(event)?;
+                if !payload.model.is_empty() {
+                    self.model = payload.model;
                 }
             }
             "session/renamed" => {
