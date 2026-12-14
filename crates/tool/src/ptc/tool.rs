@@ -427,7 +427,7 @@ fn check_args(spec: &ToolSpec, args: &Value) -> std::result::Result<(), String> 
                 return Err(format!(
                     "{}: unexpected argument {key:?}; this tool accepts {}",
                     spec.name,
-                    properties.keys().cloned().collect::<Vec<_>>().join(", ")
+                    accepted(schema)
                 ));
             }
             continue;
@@ -441,8 +441,56 @@ fn check_args(spec: &ToolSpec, args: &Value) -> std::result::Result<(), String> 
                 ));
             }
         }
+        // An enum is part of the shape: a value outside it is refused here,
+        // where the message can list what was allowed, rather than one layer
+        // down where the tool only knows it does not understand the value.
+        if let Some(allowed) = prop.get("enum").and_then(Value::as_array) {
+            if !allowed.iter().any(|option| option == value) {
+                let options: Vec<String> = allowed.iter().map(quote).collect();
+                return Err(format!(
+                    "{}: argument {key:?} must be one of {}, got {}",
+                    spec.name,
+                    options.join(", "),
+                    quote(value)
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+/// What a tool accepts, in the form of its own schema: required members plain,
+/// optional ones marked, and a default spelled out instead of implied.
+fn accepted(schema: &Map<String, Value>) -> String {
+    let properties = match schema.get("properties").and_then(Value::as_object) {
+        Some(properties) => properties,
+        None => return "no arguments".to_string(),
+    };
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut parts = Vec::new();
+    for (name, prop) in properties {
+        let mut part = name.clone();
+        if !required.contains(&name.as_str()) {
+            match prop.get("default") {
+                Some(default) => part.push_str(&format!(" = {}", quote(default))),
+                None => part.push('?'),
+            }
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return "no arguments".to_string();
+    }
+    parts.join(", ")
+}
+
+/// A value as JSON source, which is also how a script would write it.
+fn quote(value: &Value) -> String {
+    value.to_string()
 }
 
 fn has_type(kind: &str, value: &Value) -> bool {
@@ -782,6 +830,67 @@ mod tests {
             result.output.contains("{\"text\":\"<text>\"}"),
             "the error shows a call that would work: {}",
             result.output
+        );
+    }
+
+    #[test]
+    fn an_enum_is_part_of_the_shape_and_a_default_is_spelled_out() {
+        // A tool with a closed set of values and a default: the two things a
+        // schema knows that an error message used to leave out.
+        struct Modey;
+        impl Tool for Modey {
+            fn spec(&self) -> ToolSpec {
+                ToolSpec {
+                    name: "modey".to_string(),
+                    description: "probe with an enum and a default".into(),
+                    schema: json!({
+                        "type": "object",
+                        "properties": {
+                            "mode": {"type": "string", "enum": ["allow", "ask", "never"]},
+                            "limit": {"type": "integer", "default": 2000}
+                        },
+                        "additionalProperties": false
+                    }),
+                }
+            }
+
+            fn call(&self, _call: Call) -> Result {
+                Result::ok("modey".to_string())
+            }
+        }
+        let (executor, _slot) = executor_with(vec![Arc::new(Modey)], "/ws");
+        let bad = run_script(
+            &executor,
+            "c1",
+            json!({"script": "tools.modey({mode: 'always'})"}),
+        );
+        assert!(bad.is_error, "{}", bad.output);
+        assert!(
+            bad.output
+                .contains("\"mode\" must be one of \"allow\", \"ask\", \"never\""),
+            "the refusal lists what was allowed: {}",
+            bad.output
+        );
+        assert!(bad.output.contains("\"always\""), "{}", bad.output);
+
+        let good = run_script(
+            &executor,
+            "c2",
+            json!({"script": "JSON.stringify(tools.modey({mode: 'ask'}))"}),
+        );
+        assert!(!good.is_error, "{}", good.output);
+
+        let extra = run_script(&executor, "c3", json!({"script": "tools.modey({nope: 1})"}));
+        assert!(extra.is_error, "{}", extra.output);
+        assert!(
+            extra.output.contains("limit = 2000"),
+            "the listing says which argument has a default: {}",
+            extra.output
+        );
+        assert!(
+            extra.output.contains("mode?"),
+            "and which one is merely optional: {}",
+            extra.output
         );
     }
 

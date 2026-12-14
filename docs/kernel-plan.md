@@ -144,9 +144,15 @@ are refused by name.
 
 ## Phase 3 — PTC depth without a second runtime
 
-1. **Typed helpers from schema.** Already there (`tools.read_file({path})` with
-   host-side validation). Next: name the argument in the error and list the
-   expected shape — done; what remains is defaults and enums in the description.
+1. **Typed helpers from schema.** *Done.* `tools.read_file({path})` with
+   host-side validation; the error names the argument and shows a call that
+   would work. Two things the schema knows and the message used to leave out are
+   now part of the check: an `enum` is enforced (the refusal lists the allowed
+   values, and a value outside them is refused here rather than one layer down),
+   and the "this tool accepts" listing spells out defaults — `limit = 2000` — so
+   optional is not confusable with unset. What is *not* done is deriving the
+   function signature itself from the schema: a generated JavaScript signature
+   would be a second, weaker copy of the check the host already runs.
 2. **Output ledger.** *Done.* `scriptCalls` records one row per inner call, and
    the same meta now carries the totals a cost reader would otherwise recompute:
    `scriptCallCount`, `scriptBytes` (sum of the inner calls' output bytes, counted
