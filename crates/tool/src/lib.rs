@@ -22,6 +22,9 @@ pub mod lsp;
 pub mod path;
 #[path = "safety/policy.rs"]
 pub mod policy;
+/// Statement-level tool binding: a script's `callTool` becomes a real call.
+#[path = "ptc/mod.rs"]
+pub mod ptc;
 #[path = "safety/receipt.rs"]
 mod receipt;
 #[path = "execution/registry.rs"]
