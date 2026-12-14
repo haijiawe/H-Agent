@@ -250,6 +250,21 @@ schema 校验，错误写明缺哪个参数、期望什么类型；失败默认�
 标题与大纲共用 `session` 配置段（`session.titles` / `session.outlines`），都默认关闭：每回合多一次
 模型调用是操作者要主动选的成本，不是循环替操作者做的决定。
 
+**已对齐：三处行为细节（本轮）。** 上一轮把上面四件做成了"能力存在"，对照源码后发现还有三处
+语义没对上，都不是新能力，而是同一件事怎么写才可核：
+
+- **标题的来源**：`session/titled.from` 记下这个标题据以写出的 seq（该回合第一条 `user/message`
+  与最后一条 `assistant/message`）。标题是模型对一段对话的判断，记下来源，后人才可以拿输入核对
+  它，而不是只能相信它。没有可读的行就不写 `from`，绝不写 seq 0 冒充"读过东西"。
+- **标签请求自己也留痕**：发请求**之前**写一行 `llm/call`，`purpose` 为 `turn-labels`、不带工具。
+  事件日志是唯一真相，所以"花了一次请求却没拿到有用回答"必须留下 `llm/call` 而没有
+  `session/titled`，而不是什么都不写、让人以为没问过。没有新增事件类型。
+- **回合预览**：`Turn.prompt` / `Turn.response`（`PROMPT_PREVIEW_CHARS = 50`、
+  `RESPONSE_PREVIEW_CHARS = 120`）。它是一行侧栏预览，不是消息的第二份：文本仍只有
+  `user/message` / `assistant/message` 那一份，预览按字符预算裁剪并折叠空白。回答在
+  `turn/end` 才提交，所以运行中的回合不会先亮出一句还在变的答案；同一回合后续的 steering
+  消息不改第一次记下的 prompt。
+
 ---
 
 ## I. 工具执行

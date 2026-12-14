@@ -164,7 +164,7 @@ v1 的类型目录是**开放的**。今天 `agent-evolution` 里这四十七种
 | `turn/outline` | 模型说出了这个已结束的回合做出了什么 | `turn`、`points`（一到三条字符串），可选 `model`，可选 `usage`（§4.0.29） |
 | `step/start` | 轮次内一次模型调用开始时 | `index`（轮次内从 0 开始）、`model` |
 | `step/end` | 一次模型调用结束时 | `index`、`reason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`） |
-| `llm/call` | 一个请求即将发出时 | `model`、`messages`（数量）、`tools`（名字），可选的 `temperature`、`maxTokens` |
+| `llm/call` | 一个请求即将发出时 | `model`、`messages`（数量）、`tools`（名字），可选的 `temperature`、`maxTokens`，可选的 `purpose`（请求是标签调用时为 `turn-labels`，§4.0.28） |
 | `user/message` | 用户输入被接受时（在轮次开始时，或在支持转向的界面上于轮次中途——该界面在收下输入时写这一行，而循环只会在下一个步边界把文本放到模型面前，绝不会写第二行） | `text`、`attachments`（数组），可选的 `steering`（轮次中途的行为 `true`）、可选的 `idempotencyKey`（接受这条提示词的 HTTP 键）、可选的 `plan`（`true`；重试读到它并保持只读）、可选的 `quoteSeq`（这条消息回应的 seq，§4.0.30） |
 | `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
 | `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象），可选的 `parent`（发起它的那次 `run_script` 调用的 `callId`——§4.0.27） |
@@ -1183,6 +1183,7 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 | `title` | string | 总是；非空，最多 60 个 Unicode 字符 |
 | `model` | string | 写者知道问的是哪个模型时 |
 | `usage` | object | provider 为这次调用报了用量时（§3） |
+| `from` | u64 数组 | 该回合有行可读时；它据以写出的 seq，按顺序 |
 
 1. **改名压过标题。** 解析顺序是：最后一条 `session/renamed`，然后最后一条
    `session/titled`，然后第一条非空 `user/message` 文本。读者只在一处解析；把标题折进
@@ -1192,6 +1193,14 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 3. **最后一行说了算。** 后一条标题替换前一条，与改名同规则；空 `title` 由写者拒绝，
    所以它抹不掉已有的名字。
 4. **默认关闭。** 为一个标签多花一次请求是操作者的决定（`session.titles`），不是循环的。
+5. **它说出自己读了什么。** `from` 给出这个标题据以写出的 seq：该回合第一条
+   `user/message`，然后是同一回合最后一条 `assistant/message`，按此顺序；缺席的一方直接
+   不写（被取消、从未回答的回合，就是只读 prompt 写的标题）。读者可以拿输入核对这个
+   猜测，而不必相信它；没有 `from` 的导入日志也不会被当成"读了 seq 0"。
+6. **请求同样留痕。** 标签和其他请求一样，所以在发出**之前**写一行 `llm/call`，
+   `purpose` 为 `"turn-labels"`、`messages` 为 2、不带工具。一个花了一次请求却没拿到
+   有用回答的会话，留下的就是这一行而没有 `session/titled`——这正是"问了、没答出有用
+   东西"的诚实形状。
 
 ### 4.0.29 `turn/outline`：这一回合做出了什么
 

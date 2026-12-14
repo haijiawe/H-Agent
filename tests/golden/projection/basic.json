@@ -13,7 +13,9 @@
       "steps": 1,
       "start_seq": 2,
       "end_seq": 11,
-      "end_reason": "complete"
+      "end_reason": "complete",
+      "prompt": "read notes.txt",
+      "response": "Reading notes.txt."
     },
     {
       "number": 2,
@@ -21,7 +23,8 @@
       "steps": 0,
       "start_seq": 12,
       "end_seq": 16,
-      "end_reason": "cancelled"
+      "end_reason": "cancelled",
+      "prompt": "try again"
     },
     {
       "number": 3,

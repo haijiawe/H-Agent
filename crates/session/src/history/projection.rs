@@ -131,6 +131,22 @@ pub struct Turn {
     /// this turn is not a retry.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub retry_of: u32,
+    /// The first thing the person asked in this turn, folded to one line.
+    ///
+    /// A preview, not the message: it exists so a rail can list turns without
+    /// loading every event, and it is bounded by [`PROMPT_PREVIEW_CHARS`]. The
+    /// message itself stays the only copy of the text. Empty means the turn has
+    /// no human prompt yet, or its prompt was blank; skipped when empty so a
+    /// log folded before previews existed keeps its bytes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prompt: String,
+    /// What the turn answered, folded to a few lines.
+    ///
+    /// Committed at `turn/end` from the newest text-bearing `assistant/message`,
+    /// so a turn that is still running advertises no answer. Bounded by
+    /// [`RESPONSE_PREVIEW_CHARS`] for the same reason as [`Turn::prompt`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub response: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -272,6 +288,54 @@ pub struct TurnOutline {
     pub turn: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<String>,
+}
+
+/// Characters a turn's prompt preview may spend. One rail line at the sizes the
+/// client uses; the ASCII worst case is included.
+pub const PROMPT_PREVIEW_CHARS: usize = 50;
+
+/// Characters a turn's response preview may spend: three rail lines.
+pub const RESPONSE_PREVIEW_CHARS: usize = 120;
+
+/// One line of preview: text blocks space-joined, runs of whitespace collapsed,
+/// clipped on a character boundary with `…` when it did not fit.
+///
+/// A fold runs on every message, so a multi-megabyte block must not be copied
+/// whole for a 50-character result: the take is bounded before any allocation.
+fn preview(text: &str, limit: usize) -> String {
+    if limit == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut truncated = false;
+    for word in text.split_whitespace() {
+        let used = out.chars().count();
+        let gap = usize::from(!out.is_empty());
+        if used + gap >= limit {
+            truncated = true;
+            break;
+        }
+        let room = limit - used - gap;
+        if gap == 1 {
+            out.push(' ');
+        }
+        let mut chars = word.chars();
+        for ch in chars.by_ref().take(room) {
+            out.push(ch);
+        }
+        if chars.next().is_some() {
+            truncated = true;
+            break;
+        }
+    }
+    if truncated {
+        // Spend the last character on the ellipsis, so the result still fits
+        // the budget the caller sized for. Trailing space before `…` reads as a
+        // typo, so it is trimmed.
+        let keep: String = out.chars().take(limit.saturating_sub(1)).collect();
+        return format!("{}…", keep.trim_end());
+    }
+    out
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -504,6 +568,10 @@ pub struct Projection {
     renamed_to: String,
     titled: String,
     outlines: Vec<TurnOutline>,
+    /// The newest text-bearing assistant message of the open turn. Held here,
+    /// not on the turn, until `turn/end`: a running turn advertising an answer
+    /// it may still revise would make a rail flicker.
+    draft: String,
     cwd: String,
     ended: bool,
     end_reason: String,
@@ -721,13 +789,25 @@ impl Projection {
         match event.typ.as_str() {
             "user/message" => {
                 let payload: MessagePayload = decode(event)?;
+                let text = take_first_non_empty([payload.text, payload.content]);
+                // The first non-blank human message names the turn. A steering
+                // message later in the same turn does not overwrite it: the rail
+                // lists what the turn was opened to do.
+                if let Some(&index) = self.turn_index.get(&event.turn) {
+                    if self.turns[index].prompt.is_empty() {
+                        let line = preview(&text, PROMPT_PREVIEW_CHARS);
+                        if !line.is_empty() {
+                            self.turns[index].prompt = line;
+                        }
+                    }
+                }
                 self.push_message(Message {
                     kind: MESSAGE_USER.to_string(),
                     turn: event.turn,
                     step: event.step,
                     seq: event.seq,
                     ts: event.ts,
-                    text: take_first_non_empty([payload.text, payload.content]),
+                    text,
                     attachments: payload.attachments,
                     quote_seq: payload.quote_seq,
                     ..Message::default()
@@ -754,13 +834,19 @@ impl Projection {
                 if !payload.model.is_empty() {
                     self.model = payload.model;
                 }
+                let text = take_first_non_empty([payload.text, payload.content]);
+                // The newest text-bearing message wins; `turn/end` commits it.
+                let line = preview(&text, RESPONSE_PREVIEW_CHARS);
+                if !line.is_empty() {
+                    self.draft = line;
+                }
                 self.push_message(Message {
                     kind: MESSAGE_ASSISTANT.to_string(),
                     turn: event.turn,
                     step: event.step,
                     seq: event.seq,
                     ts: event.ts,
-                    text: take_first_non_empty([payload.text, payload.content]),
+                    text,
                     ..Message::default()
                 });
             }
@@ -1210,6 +1296,8 @@ impl Projection {
             return;
         }
         let index = self.turns.len();
+        // A new turn starts with no answer in hand.
+        self.draft.clear();
         self.turns.push(Turn {
             number,
             status: TURN_RUNNING.to_string(),
@@ -1247,6 +1335,12 @@ impl Projection {
         turn.status = status.to_string();
         turn.end_seq = event.seq;
         turn.end_reason = reason.to_string();
+        // The draft is only now an answer. A turn that ended with no assistant
+        // text keeps an empty response rather than the previous turn's words.
+        if !self.draft.is_empty() && turn.response.is_empty() {
+            turn.response = std::mem::take(&mut self.draft);
+        }
+        self.draft.clear();
     }
 
     fn attach_call(
@@ -1359,4 +1453,80 @@ pub fn is_abort_reason(reason: &str) -> bool {
             | "interrupt"
             | "interrupted"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_evolution_core::EventType;
+    use serde_json::json;
+
+    fn event(seq: u64, turn: u32, typ: EventType, payload: Value) -> Event {
+        let mut event = Event::new("s1", typ, Some(payload));
+        event.seq = seq;
+        event.turn = turn;
+        event
+    }
+
+    #[test]
+    fn a_preview_collapses_whitespace_and_clips_on_a_character_boundary() {
+        assert_eq!(preview("  a \n\t b  ", 50), "a b");
+        assert_eq!(preview("", 50), "");
+        assert_eq!(preview("界".repeat(60).as_str(), 50).chars().count(), 50);
+        assert!(preview("界".repeat(60).as_str(), 50).ends_with('…'));
+        // Exactly the budget is not a clip: no ellipsis, nothing lost.
+        let exact = "x".repeat(50);
+        assert_eq!(preview(&exact, 50), exact);
+    }
+
+    #[test]
+    fn a_turn_previews_its_first_prompt_and_commits_its_answer_at_the_end() {
+        let mut projection = Projection::new();
+        projection
+            .apply(&event(1, 1, EventType::TURN_START, json!({"number": 1})))
+            .expect("turn/start");
+        projection
+            .apply(&event(
+                2,
+                1,
+                EventType::USER_MESSAGE,
+                json!({"text": "read notes.txt"}),
+            ))
+            .expect("user/message");
+        // A steering message in the same turn does not rename the turn.
+        projection
+            .apply(&event(
+                3,
+                1,
+                EventType::USER_MESSAGE,
+                json!({"text": "and also the log"}),
+            ))
+            .expect("steering");
+        projection
+            .apply(&event(
+                4,
+                1,
+                EventType::ASSISTANT_MESSAGE,
+                json!({"text": "the file says hi"}),
+            ))
+            .expect("assistant/message");
+
+        let running = projection.snapshot();
+        assert_eq!(running.turns[0].prompt, "read notes.txt");
+        assert_eq!(
+            running.turns[0].response, "",
+            "an answer is committed at turn/end, not while the turn runs"
+        );
+
+        projection
+            .apply(&event(
+                5,
+                1,
+                EventType::TURN_END,
+                json!({"reason": "completed"}),
+            ))
+            .expect("turn/end");
+        let done = projection.snapshot();
+        assert_eq!(done.turns[0].response, "the file says hi");
+    }
 }

@@ -44,6 +44,14 @@ pub const DISTILL_INPUT_CHARS: usize = 4_000;
 /// stopped and its partial answer is refused rather than half-parsed.
 pub const DISTILL_MAX_TOKENS: i64 = 400;
 
+/// The `purpose` written on the `llm/call` row this module appends before it
+/// asks (events-v1 §4.0.28).
+///
+/// One call may produce both a title and an outline, so the value names the
+/// job, not the row it ends up in: a reader filtering on `purpose` sees every
+/// request made on the session's behalf rather than the user's.
+pub const PURPOSE: &str = "turn-labels";
+
 /// What the model is asked, verbatim, so a change here is a visible change.
 const DISTILL_SYSTEM: &str = r#"You label one finished turn of a coding session. Answer with one JSON object and nothing else: no prose, no code fence, no explanation.
 
@@ -336,6 +344,39 @@ pub struct DistillReport {
     pub points: usize,
 }
 
+/// The seqs a title was written from: the turn's first request and the last
+/// thing the turn answered with.
+///
+/// Empty members are dropped rather than written as zero. A turn that was
+/// cancelled before it answered has a prompt and no answer, and a title over
+/// the prompt alone is still a reading of something the log holds; claiming
+/// seq 0 was involved would be a reading of nothing.
+fn source_seqs(messages: &[agent_evolution_session::Message], turn: u32) -> Vec<u64> {
+    let mut from = Vec::new();
+    if let Some(first) = messages
+        .iter()
+        .find(|m| m.turn == turn && m.kind == agent_evolution_session::projection::MESSAGE_USER)
+    {
+        from.push(first.seq);
+    }
+    if let Some(last) = messages.iter().rev().find(|m| {
+        m.turn == turn && m.kind == agent_evolution_session::projection::MESSAGE_ASSISTANT
+    }) {
+        from.push(last.seq);
+    }
+    from
+}
+
+/// `session/titled`'s payload: what was said, by whom, and what it read.
+fn titled_payload(title: &str, meta: &Map<String, Value>, from: &[u64]) -> Value {
+    let mut payload = meta.clone();
+    payload.insert("title".into(), Value::String(title.to_string()));
+    if !from.is_empty() {
+        payload.insert("from".into(), json!(from));
+    }
+    Value::Object(payload)
+}
+
 impl Agent {
     /// Ask the model about the turn that just ended, and append what it said.
     ///
@@ -371,7 +412,33 @@ impl Agent {
         let distiller =
             Distiller::new(Some(Arc::clone(&self.opt.provider)), self.opt.model.clone())
                 .with_cancel(self.opt.cancel.clone());
+        // The request is a fact and it is written before it is sent, exactly
+        // like every other request this log holds. Without it a session that
+        // spent tokens on a label would show the label and no reason for it,
+        // and `purpose` is what tells a reader this row is not the user's turn.
+        let mut asked = Map::new();
+        asked.insert("model".into(), Value::String(self.opt.model.clone()));
+        asked.insert("messages".into(), json!(2));
+        asked.insert("tools".into(), json!(Vec::<String>::new()));
+        asked.insert("maxTokens".into(), json!(DISTILL_MAX_TOKENS));
+        asked.insert("purpose".into(), json!(PURPOSE));
+        self.emit(
+            turn,
+            0,
+            (
+                agent_evolution_core::EventType::LLM_CALL,
+                Value::Object(asked),
+            ),
+        )
+        .map_err(DistillError::Provider)?;
+
         let distilled = distiller.ask(question, answer, wanted)?;
+
+        // Which rows the title is a reading of. A title is a sentence about a
+        // conversation, and the conversation is the prompt plus what the turn
+        // answered; recording the seqs is what lets a later reader check the
+        // guess against its input instead of trusting it.
+        let from = source_seqs(&snapshot.messages, turn);
 
         let mut meta = Map::new();
         if !self.opt.model.is_empty() {
@@ -384,16 +451,12 @@ impl Agent {
             );
         }
         if let Some(title) = &distilled.title {
-            let mut payload = meta.clone();
-            payload.insert("title".into(), Value::String(title.clone()));
+            let payload = titled_payload(title, &meta, &from);
             let seq = self
                 .emit(
                     turn,
                     0,
-                    (
-                        agent_evolution_core::EventType::SESSION_TITLED,
-                        Value::Object(payload),
-                    ),
+                    (agent_evolution_core::EventType::SESSION_TITLED, payload),
                 )
                 .map_err(DistillError::Provider)?;
             report.titled = Some(seq);
@@ -471,5 +534,41 @@ mod tests {
             },
         );
         assert!(only_title.contains("\"points\": []"));
+    }
+
+    fn message(value: Value) -> agent_evolution_session::Message {
+        serde_json::from_value(value).expect("message")
+    }
+
+    #[test]
+    fn the_title_names_the_seqs_it_read() {
+        let messages = vec![
+            message(json!({"kind": "user", "turn": 2, "seq": 3, "ts": 0})),
+            message(json!({"kind": "assistant", "turn": 2, "seq": 4, "ts": 0})),
+            message(json!({"kind": "user", "turn": 2, "seq": 5, "ts": 0})),
+            message(json!({"kind": "assistant", "turn": 2, "seq": 6, "ts": 0})),
+        ];
+        // The first request and the last answer, not the first of each.
+        assert_eq!(source_seqs(&messages, 2), vec![3, 6]);
+        assert_eq!(source_seqs(&messages, 9), Vec::<u64>::new());
+
+        // A turn that never answered is a reading of its prompt alone.
+        let prompt_only = vec![message(
+            json!({"kind": "user", "turn": 3, "seq": 7, "ts": 0}),
+        )];
+        assert_eq!(source_seqs(&prompt_only, 3), vec![7]);
+    }
+
+    #[test]
+    fn a_title_without_sources_does_not_claim_seq_zero() {
+        let payload = titled_payload("gate is green", &Map::new(), &[]);
+        assert_eq!(payload["title"], json!("gate is green"));
+        assert!(payload.get("from").is_none(), "{payload}");
+
+        let mut meta = Map::new();
+        meta.insert("model".into(), json!("m"));
+        let payload = titled_payload("gate is green", &meta, &[2, 9]);
+        assert_eq!(payload["from"], json!([2, 9]));
+        assert_eq!(payload["model"], json!("m"));
     }
 }

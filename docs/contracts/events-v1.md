@@ -179,7 +179,7 @@ The v1 type catalogue is **open**. These forty-seven types have producers in `ag
 | `turn/outline` | the model said what a finished turn amounted to | `turn`, `points` (one to three strings), optional `model`, optional `usage` (§4.0.29) |
 | `step/start` | one model call begins inside a turn | `index` (0 based within the turn), `model` |
 | `step/end` | one model call finished | `index`, `reason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`) |
-| `llm/call` | a request is about to be sent | `model`, `messages` (count), `tools` (names), optional `temperature`, `maxTokens` |
+| `llm/call` | a request is about to be sent | `model`, `messages` (count), `tools` (names), optional `temperature`, `maxTokens`, optional `purpose` (`turn-labels` when the request is the label call, §4.0.28) |
 | `user/message` | user input is accepted (at turn start, or mid turn by a surface that supports steering — the surface writes this row when it takes the input in, and the loop only puts the text in front of the model at the next step boundary, never a second row) | `text`, `attachments` (array), optional `steering` (`true` for a mid-turn row), optional `idempotencyKey` (the HTTP key that accepted this prompt), optional `plan` (`true`; a retry reads it and stays read-only), optional `quoteSeq` (the seq this message answers, §4.0.30) |
 | `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
 | `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object), optional `parent` (the `run_script` call whose script made this one — §4.0.27) |
@@ -1365,6 +1365,7 @@ completed turn. It is a **guess**, and the contract keeps it apart from
 | `title` | string | always; non-empty, at most 60 Unicode characters |
 | `model` | string | when the writer knows which model was asked |
 | `usage` | object | when the provider reported usage for the call (§3) |
+| `from` | array of u64 | when the turn has rows to read; the seqs it was written from, in order |
 
 1. **A rename outranks a title.** Resolution order is: the last `session/renamed`,
    then the last `session/titled`, then the first non-empty `user/message` text.
@@ -1377,6 +1378,17 @@ completed turn. It is a **guess**, and the contract keeps it apart from
    rename; an empty `title` is refused by the writer, so it cannot erase a name.
 4. **Off by default.** A turn that spends a second request on a label is the
    operator's decision (`session.titles`), not the loop's.
+5. **It says what it read.** `from` names the seqs the title is a reading of:
+   the turn's first `user/message` and the last `assistant/message` of that turn,
+   in that order, with an absent member simply left out (a cancelled turn that
+   never answered is a title over its prompt alone). A reader can then check the
+   guess against its input instead of trusting it, and an imported log that
+   carries no `from` is not reported as having read seq 0.
+6. **The request is on the record too.** The label is a request like any other,
+   so one `llm/call` row is written **before** it is sent, with
+   `purpose: "turn-labels"`, `messages: 2`, and no tools. A session that spent a
+   request on a label and got nothing back holds that row and no `session/titled`,
+   which is the honest shape of "asked, answered nothing useful".
 
 ### 4.0.29 `turn/outline`: what the turn amounted to
 
