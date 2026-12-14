@@ -174,6 +174,8 @@ pub mod attachments;
 pub mod contextwire;
 #[path = "shared/flags.rs"]
 mod flags;
+#[path = "shared/sessionrefs.rs"]
+pub mod sessionrefs;
 
 // auth: OAuth provider login and token resolution
 #[path = "auth/mod.rs"]

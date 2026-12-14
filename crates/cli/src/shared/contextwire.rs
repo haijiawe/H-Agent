@@ -36,7 +36,8 @@ pub fn budget(cfg: &Config) -> ContextBudget {
 /// message list at all, so an operator who has not opted in runs the loop this
 /// crate shipped before the seam existed.
 pub fn prompt_sources(cfg: &Config) -> Option<agent_evolution_context::sources::Limits> {
-    if !cfg.context.prompt_time && !cfg.context.prompt_references {
+    if !cfg.context.prompt_time && !cfg.context.prompt_references && !cfg.context.session_references
+    {
         return None;
     }
     Some(agent_evolution_context::sources::Limits {
@@ -46,7 +47,26 @@ pub fn prompt_sources(cfg: &Config) -> Option<agent_evolution_context::sources::
         max_file_bytes: usize::try_from(cfg.context.reference_max_bytes).unwrap_or(usize::MAX),
         total_bytes: usize::try_from(cfg.context.reference_total_bytes).unwrap_or(usize::MAX),
         max_count: agent_evolution_context::sources::DEFAULT_MAX_COUNT,
+        session_refs: cfg.context.session_references,
+        session_max_bytes: usize::try_from(cfg.context.session_max_bytes).unwrap_or(usize::MAX),
     })
+}
+
+/// Attach the two seams that need more than a number: how a `session://`
+/// reference is read, and when a long turn restates its standing instruction.
+///
+/// Separate from [`apply`] because both need the data directory, and a caller
+/// without one should get the refusal path rather than a guessed reader. A
+/// `session://` reference with no reader attached is refused by name in the
+/// block; that is the honest outcome, and the loop says so.
+pub fn attach(opts: &mut AgentOptions, cfg: &Config, data_dir: &std::path::Path) {
+    opts.session_reader = if cfg.context.session_references {
+        Some(crate::sessionrefs::reader(data_dir))
+    } else {
+        None
+    };
+    opts.remind_latest_after =
+        (cfg.context.remind_latest_after > 0).then_some(cfg.context.remind_latest_after);
 }
 
 /// Fill the context budget, the output cap and the saved per-model generation

@@ -275,6 +275,14 @@ pub struct Options {
     /// of `Options::system` because the message it derives from does not exist
     /// when that string is built.
     pub sources: Option<agent_evolution_context::sources::Limits>,
+    /// How a `session://` reference becomes text. Supplied by whoever holds the
+    /// store; the loop never learns a path format. `None` means every session
+    /// reference in the prompt is refused with `session_unavailable` — an honest
+    /// gap in the block, never a pretend read.
+    pub session_reader: Option<crate::sources_turn::SessionReader>,
+    /// After how many steps the turn's standing instruction is restated at the
+    /// end of the request. `None` is off; the loop is byte-for-byte unchanged.
+    pub remind_latest_after: Option<u32>,
 }
 
 impl Options {
@@ -329,6 +337,8 @@ impl Options {
             cache: UNKNOWN,
             prune: None,
             sources: None,
+            session_reader: None,
+            remind_latest_after: None,
         }
     }
 }
@@ -1953,12 +1963,29 @@ impl Agent {
                         prompt: &prompt,
                         now_ms: (self.opt.clock)(),
                     };
-                    flags.sources = Some(agent_evolution_context::sources::render(&need, limits));
+                    flags.sources = Some(crate::sources_turn::render_turn(
+                        &need,
+                        limits,
+                        self.opt.session_reader.as_ref(),
+                    ));
                 }
                 if let Some(rendered) = flags.sources.as_ref() {
                     if !rendered.text.is_empty() {
                         messages.push(Message::system(rendered.text.clone()));
                     }
+                }
+            }
+            // The standing instruction, restated once the turn has enough of the
+            // model's own output in front of it to drift from the sentence that
+            // started it. Derived from history we already hold, so it costs a
+            // clone and no authority.
+            if let Some(after) = self.opt.remind_latest_after {
+                if let Some(line) = crate::sources_turn::standing_reminder(
+                    &last_user_text(&messages),
+                    step_no,
+                    after,
+                ) {
+                    messages.push(Message::system(line));
                 }
             }
             if !self.opt.hooks.is_empty() {

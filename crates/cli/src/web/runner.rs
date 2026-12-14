@@ -997,6 +997,7 @@ impl WebRunner {
         // policy cannot describe different hosts.
         crate::cachewire::apply(&mut opts, self.env.cfg.as_ref(), &self.provider_name);
         crate::contextwire::apply(&mut opts, self.env.cfg.as_ref());
+        crate::contextwire::attach(&mut opts, self.env.cfg.as_ref(), &self.env.data_dir);
         // A level picked in the composer wins over the startup snapshot of
         // `config.json`. The chip writes both, but only this copy is live: the
         // file is not re-read until the next restart.

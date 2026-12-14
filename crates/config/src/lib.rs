@@ -514,6 +514,15 @@ pub struct ContextConfig {
     /// Bytes all referenced files together may contribute. Zero means the
     /// default 64 KiB.
     pub reference_total_bytes: u64,
+    /// Expand `session://<id>` references into the request. Off by default, and
+    /// it only does anything when the host also attaches a session reader: a
+    /// reference nobody can resolve is a refusal on every turn.
+    pub session_references: bool,
+    /// Bytes one session reference may contribute. Zero means the default 32 KiB.
+    pub session_max_bytes: u64,
+    /// Restate the turn's standing instruction once this many steps have run.
+    /// Zero means never; the loop then sends exactly what it sent before.
+    pub remind_latest_after: u32,
 }
 
 impl Default for ContextConfig {
@@ -531,6 +540,9 @@ impl Default for ContextConfig {
             prompt_references: false,
             reference_max_bytes: 32 << 10,
             reference_total_bytes: 64 << 10,
+            session_references: false,
+            session_max_bytes: 32 << 10,
+            remind_latest_after: 0,
         }
     }
 }

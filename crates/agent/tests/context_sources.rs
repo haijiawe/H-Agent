@@ -12,6 +12,7 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use agent_evolution_agent::sources_turn::SessionReader;
 use agent_evolution_agent::{Agent, Options};
 use agent_evolution_context::sources::Limits;
 use agent_evolution_llm::{Delta, Request};
@@ -51,12 +52,23 @@ fn run_with_log(
     workspace: &str,
     prompt: &str,
 ) -> (Request, Vec<agent_evolution_core::Event>) {
+    run_with_reader(context, workspace, prompt, None)
+}
+
+/// The same turn, with a `session://` reader attached (or not).
+fn run_with_reader(
+    context: Option<Limits>,
+    workspace: &str,
+    prompt: &str,
+    reader: Option<SessionReader>,
+) -> (Request, Vec<agent_evolution_core::Event>) {
     let path = temp_log("sources-turn");
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, workspace);
     opt.system = SYSTEM.into();
     opt.sources = context;
+    opt.session_reader = reader;
     // A fixed clock, so the time line is a fact of this test rather than the day
     // the suite happens to run.
     opt.clock = Arc::new(|| 1_797_206_400_000);
@@ -260,6 +272,118 @@ fn the_logged_digest_matches_a_re_render_and_the_time_segment_moves() {
         logged("time"),
         rendered(&later, "time"),
         "a second later is a different block, and the digest has to say so"
+    );
+    std::fs::remove_dir_all(&workspace).expect("cleanup");
+}
+
+/// A session reference is resolved by the reader the host attached, and the text
+/// it returns is what the model reads — under a `context-session` element, next
+/// to the files, in the one block.
+#[test]
+fn a_session_reference_is_read_by_the_attached_reader() {
+    let workspace = scratch("session-read");
+    // One string per call: `id|from|to|cap`. The reader is a closure, so what it
+    // was asked for is the only evidence the call happened with real arguments.
+    let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let reader: SessionReader = Arc::new(move |id, from, to, cap| {
+        log.lock()
+            .expect("seen")
+            .push(format!("{id}|{from:?}|{to:?}|{cap}"));
+        Ok(format!("[7 user] earlier we said: ship it ({id})"))
+    });
+    let (_request, events) = run_with_reader(
+        Some(Limits {
+            session_refs: true,
+            ..Limits::default()
+        }),
+        &workspace.to_string_lossy(),
+        "carry on from session://s_prev#6-9",
+        Some(reader),
+    );
+    let rows = context_rows(&events);
+    let parts = rows[0]["contextParts"].as_array().expect("parts");
+    assert_eq!(
+        parts[0]["id"],
+        serde_json::json!("session://s_prev#6-9"),
+        "{parts:?}"
+    );
+    let called = seen.lock().expect("seen").clone();
+    assert_eq!(called.len(), 1, "{called:?}");
+    let cap = agent_evolution_context::sources::DEFAULT_SESSION_BYTES;
+    assert_eq!(
+        called[0],
+        format!("s_prev|Some(6)|Some(9)|{cap}"),
+        "the reader is told the id, the range and the cap; it guesses none of them"
+    );
+    std::fs::remove_dir_all(&workspace).expect("cleanup");
+}
+
+/// No reader, no read. The block says so in the model's own words, and the
+/// refusal is counted on the row: a reference that silently vanished would look
+/// like the session said nothing.
+#[test]
+fn a_session_reference_without_a_reader_is_refused_by_name() {
+    let workspace = scratch("session-none");
+    let (request, events) = run_with_reader(
+        Some(Limits {
+            session_refs: true,
+            ..Limits::default()
+        }),
+        &workspace.to_string_lossy(),
+        "carry on from session://s_prev",
+        None,
+    );
+    assert!(carried(&request, "session_unavailable"), "{request:?}");
+    assert!(carried(&request, "session://s_prev"), "{request:?}");
+    assert!(!carried(&request, "<context-session"), "{request:?}");
+    let rows = context_rows(&events);
+    assert_eq!(
+        rows[0]["contextRefused"],
+        serde_json::json!(1),
+        "{}",
+        rows[0]
+    );
+    std::fs::remove_dir_all(&workspace).expect("cleanup");
+}
+
+/// A range that does not parse is refused before the reader is asked, and a
+/// reader that fails is reported with its own sentence — not with a code the
+/// loop invented.
+#[test]
+fn a_bad_range_and_a_failing_reader_both_say_what_happened() {
+    let workspace = scratch("session-bad");
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let reader: SessionReader = Arc::new(move |_id, _from, _to, _cap| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err("that session is 3 GB and was not read".to_string())
+    });
+    let (request, events) = run_with_reader(
+        Some(Limits {
+            session_refs: true,
+            ..Limits::default()
+        }),
+        &workspace.to_string_lossy(),
+        "compare session://s_prev#9-2 and session://s_big",
+        Some(reader),
+    );
+    assert!(carried(&request, "session_range"), "{request:?}");
+    assert!(
+        carried(&request, "that session is 3 GB and was not read"),
+        "{request:?}"
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a malformed range never reaches the reader"
+    );
+    let rows = context_rows(&events);
+    assert_eq!(
+        rows[0]["contextRefused"],
+        serde_json::json!(2),
+        "{}",
+        rows[0]
     );
     std::fs::remove_dir_all(&workspace).expect("cleanup");
 }

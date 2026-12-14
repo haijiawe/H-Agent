@@ -6,8 +6,8 @@ the reference's file names appear below only where we are deliberately going a
 different way.
 
 Measured against the reference's kernel (940 source files, 173 361 lines), this
-tree covers 58 of 103 mechanisms by symbol, 16 partially, and 29 not at all. The
-number is a starting point, not a scoreboard: several of the 29 are things we
+tree covers 60 of 103 mechanisms by symbol, 16 partially, and 27 not at all. The
+number is a starting point, not a scoreboard: several of the 27 are things we
 should never build, and a few of the 16 are places where our version is smaller
 because it is doing something else.
 
@@ -69,8 +69,9 @@ in the block with the reason and the size. File contents are escaped and wrapped
 in `<context-file>`; a file cannot close the element early.
 
 **Switches.** `[context] promptTime`, `utcOffsetMinutes`, `promptReferences`,
-`referenceMaxBytes`, `referenceTotalBytes`. All off by default; with them off
-`Options::sources` is `None` and the loop does not walk the message list.
+`referenceMaxBytes`, `referenceTotalBytes`, `sessionReferences`, `sessionMaxBytes`,
+`remindLatestAfter`. All off by default; with them off `Options::sources` is `None`
+and the loop does not walk the message list.
 
 **Tests.** Nine in the module (grammar, containment, caps, dedupe, escaping,
 time formatting, inert default) and three at the loop seam
@@ -94,13 +95,23 @@ would be a second truth.
    and its `.zh.md` in the same commit, because those tables are the contract.
    The bodies stay out of the log: they are derivable from the digests and the
    files, and a copied file body would be a second truth.
-2. **`session://` reference.** A reference names a seq range in a session log;
-   the reader folds it through `crates/session` and renders the messages. This is
-   the one place where our architecture is strictly better than a file copy: the
-   fold is exact, and a fork is a different range over the same records.
-3. **`latest-reminder`.** Not a provider: a derived note from the last
-   `user/message` and the last `turn/end`, injected by the same seam and labelled
-   the same way.
+2. **`session://` reference.** *Done.* `session://<id>` and
+   `session://<id>#<from>-<to>` in a user message become one more segment in the
+   same block. Parsing lives in `crates/context` (`session_refs`), because it is
+   grammar; reading lives behind a closure the host hands the loop
+   (`Options::session_reader`), because the loop must not learn that a session is
+   `data_dir/sessions/<id>.jsonl`. The CLI reader folds the log — `user/message`
+   and `assistant/message` rows in seq order, nothing else — so a range of a
+   session is exact by construction and a fork is a different range over the same
+   records. A reference with no reader attached, a malformed range, a missing
+   log, and an empty range are four different refusals, each named in the block.
+   The text rides in `<context-session>`, escaped the same way files are.
+3. **`latest-reminder`.** *Done, in our shape.* Not a provider and not a second
+   message: `Options::remind_latest_after` restates the turn's last
+   `user/message`, shortened to 400 characters with a `…`, once the step count
+   reaches the threshold. Derived from history we already hold, so it costs a
+   clone and no new authority. `[context] remindLatestAfter` is the switch; zero
+   is off and the loop sends exactly what it sent before.
 4. **Time zones.** `utcOffsetMinutes` stays the only way to state one. A
    timezone database is a dependency we have not asked for.
 
@@ -156,7 +167,10 @@ office/workspace-dependency roots.
 
 ## Where this leaves the coverage number
 
-Phase 0 moves nothing in the 58/103 count (it closes a "no" that was not on the
-list: no prompt-side context at all). Phases 1–2 add roughly six mechanisms; 3–4
-about eight; the rest are "won't do" and should be deleted from the count rather
-than chased.
+Phase 0 moved nothing in the 58/103 count (it closed a "no" that was not on the
+list: no prompt-side context at all). Phase 1's two provider-side items do move
+it: `session-reference` and `latest-reminder` are now ours, so the tally reads
+60 present / 16 partial / 27 absent, with the caveat that `session-reference`
+here is the reference and the fold, not the reference's spill and pagination.
+Phases 2–3 add roughly six mechanisms; 4 about eight; the rest are "won't do" and
+should be deleted from the count rather than chased.
