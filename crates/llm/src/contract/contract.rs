@@ -129,6 +129,36 @@ impl ContentPart {
     }
 }
 
+/// What the inline images of one request will cost on the wire.
+///
+/// Every provider in this tree sends image bytes as base64 text, so a limit
+/// expressed in decoded bytes is off by a third. This is the measurement the
+/// request will actually produce, taken from the same encoder that fills the
+/// body; a caller that enforces a limit must use these numbers, not
+/// `data.len()`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImagePressure {
+    pub images: usize,
+    pub wire_bytes: usize,
+}
+
+/// Measure a whole request. Message parts are the only place images live
+/// (`Message` serializes without them), so this is exhaustive.
+pub fn image_pressure(messages: &[Message]) -> ImagePressure {
+    let mut pressure = ImagePressure::default();
+    for message in messages {
+        for part in &message.parts {
+            if let ContentPart::Image { data, .. } = part {
+                pressure.images += 1;
+                pressure.wire_bytes = pressure
+                    .wire_bytes
+                    .saturating_add(agent_evolution_core::codec::base64_encoded_len(data.len()));
+            }
+        }
+    }
+    pressure
+}
+
 /// One entry of the conversation.
 ///
 /// `tool_call_id` is set on a `Tool` message; `tool_calls` on an `Assistant`
@@ -584,5 +614,28 @@ mod aggregator_tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].name, "fs_read");
         assert_eq!(calls[1].name, "fs_glob");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pressure_is_the_wire_length_not_the_byte_count() {
+        let five =
+            Message::user("look").with_parts(vec![ContentPart::image("image/png", vec![0u8; 5])]);
+        let three =
+            Message::user("and").with_parts(vec![ContentPart::image("image/jpeg", vec![0u8; 3])]);
+        let pressure = image_pressure(&[five, Message::assistant("ok"), three]);
+        assert_eq!(pressure.images, 2);
+        // 5 bytes -> 8 characters, 3 bytes -> 4; decoded bytes would say 8.
+        assert_eq!(pressure.wire_bytes, 12);
+    }
+
+    #[test]
+    fn a_request_without_images_is_free() {
+        let pressure = image_pressure(&[Message::user("no pictures here")]);
+        assert_eq!(pressure, ImagePressure::default());
     }
 }

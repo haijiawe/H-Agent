@@ -177,6 +177,53 @@ pub struct Server {
     /// Per-call timeout in milliseconds; 0 selects 60000.
     #[serde(default)]
     pub timeout_ms: u64,
+    /// Retry policy after a transport loss. Only HTTP clients supervise; for
+    /// stdio a redial would start a different process with different state.
+    #[serde(default)]
+    pub reconnect: Reconnect,
+}
+
+/// Backoff for a lost HTTP session.
+///
+/// The inline path already retries once at the moment of failure, because that
+/// attempt is usually the one that succeeds. This policy covers what happens
+/// when *that* attempt fails too: a background thread wakes after
+/// `initial_delay_ms`, doubles the wait on every failure up to `max_delay_ms`,
+/// and stops after `max_attempts`. Without it a client whose first reconnect
+/// failed stays dead until the caller happens to call again — and a caller that
+/// calls in a loop would hammer a server that is still coming back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reconnect {
+    pub enabled: bool,
+    pub initial_delay_ms: u64,
+    pub max_delay_ms: u64,
+    pub max_attempts: u32,
+}
+
+impl Default for Reconnect {
+    fn default() -> Self {
+        Reconnect {
+            enabled: true,
+            initial_delay_ms: 500,
+            max_delay_ms: 30_000,
+            max_attempts: 10,
+        }
+    }
+}
+
+impl Reconnect {
+    /// The wait before attempt `attempt` (0-based). Saturating: a huge attempt
+    /// number yields `max_delay_ms`, never an overflow.
+    pub fn delay(&self, attempt: u32) -> Duration {
+        let shift = attempt.min(32);
+        let scaled = self.initial_delay_ms.saturating_mul(1u64 << shift.min(20));
+        let cap = if self.max_delay_ms == 0 {
+            self.initial_delay_ms
+        } else {
+            self.max_delay_ms
+        };
+        Duration::from_millis(scaled.min(cap))
+    }
 }
 
 impl Server {
@@ -468,7 +515,7 @@ pub fn dial(srv: &Server, logger: Arc<dyn Logger>) -> Result<Box<dyn Client>, Er
         Transport::Stdio => stdio::dial_stdio(srv, &logger)?,
         Transport::Http => http::dial_http(srv, &logger)?,
     };
-    Ok(Box::new(ClientImpl {
+    let shared = Arc::new(Shared {
         name: srv.label(),
         timeout: Duration::from_millis(timeout_ms),
         server: srv.clone(),
@@ -478,7 +525,48 @@ pub fn dial(srv: &Server, logger: Arc<dyn Logger>) -> Result<Box<dyn Client>, Er
         next_id: Arc::new(AtomicU64::new(0)),
         state: Arc::new(Mutex::new(ClientState::default())),
         closed_result: Arc::new(Mutex::new(false)),
-    }))
+        retry: Arc::new(Retry::default()),
+    });
+    // A stdio client is never supervised: redialling a child process that
+    // exited would hand the caller a different process with different state,
+    // which is a new server, not a repaired one.
+    if shared.server.transport == Transport::Http && shared.server.reconnect.enabled {
+        spawn_retry(&shared);
+    }
+    Ok(Box::new(ClientImpl { shared }))
+}
+
+/// Start the background repair thread for one HTTP client. A spawn failure is
+/// a warning, not a dial failure: without the thread the client behaves the way
+/// it did before — the next call retries inline.
+fn spawn_retry(shared: &Arc<Shared>) {
+    let weak = Arc::downgrade(shared);
+    let retry = Arc::clone(&shared.retry);
+    let stopper = Arc::clone(&shared.retry);
+    let cfg = shared.server.reconnect;
+    let name = shared.name.clone();
+    let logger = Arc::clone(&shared.logger);
+    let thread_logger = Arc::clone(&shared.logger);
+    let thread_name = format!("mcp-retry-{name}");
+    let spawned = std::thread::Builder::new()
+        .name(thread_name)
+        .spawn(move || {
+            retry_loop(retry, cfg, name, thread_logger, || match weak.upgrade() {
+                Some(shared) => shared.reconnect_current(),
+                None => {
+                    // The client was dropped without `close`; nothing left to
+                    // repair, and the weak upgrade will never succeed again.
+                    stopper.shutdown();
+                    Err(Error::gone("client dropped"))
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        logger.warn(&format!(
+            "server {:?}: retry thread not started: {error}",
+            shared.name
+        ));
+    }
 }
 
 /// Non-snake-case spelling of [`dial`], matching the Go entry point.
@@ -495,7 +583,66 @@ struct ClientState {
     info: Option<ServerInfo>,
 }
 
-struct ClientImpl {
+/// What the retry thread is allowed to do next. `degraded` is set by a caller
+/// that saw the transport die and failed to repair it inline; the thread clears
+/// it only when a reconnect succeeds.
+#[derive(Default)]
+struct RetryState {
+    degraded: bool,
+    attempts: u32,
+    gave_up: bool,
+    shutdown: bool,
+}
+
+/// The handshake between callers and the retry thread. A condvar, not a sleep
+/// loop: `close` must be able to stop the thread without waiting out a 30 s
+/// backoff.
+#[derive(Default)]
+struct Retry {
+    state: Mutex<RetryState>,
+    wake: std::sync::Condvar,
+}
+
+impl Retry {
+    fn degrade(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            if state.shutdown {
+                return;
+            }
+            // A loss after a give-up is a new episode: the server may have
+            // come back, so the budget starts over.
+            if state.gave_up {
+                state.attempts = 0;
+                state.gave_up = false;
+            }
+            state.degraded = true;
+            self.wake.notify_all();
+        }
+    }
+
+    fn shutdown(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.shutdown = true;
+            state.degraded = false;
+            self.wake.notify_all();
+        }
+    }
+
+    /// Attempts made since the last success, whether the thread gave up, and
+    /// whether it is still waiting for work. Tests read this; production code
+    /// asks the client, not its retry bookkeeping.
+    #[cfg(test)]
+    fn snapshot(&self) -> (u32, bool, bool) {
+        self.state
+            .lock()
+            .map(|state| (state.attempts, state.gave_up, state.degraded))
+            .unwrap_or((0, false, false))
+    }
+}
+
+/// Everything a client and its retry thread share. The retry thread holds a
+/// `Weak` to this, so a dropped client also stops the thread.
+struct Shared {
     name: String,
     timeout: Duration,
     server: Server,
@@ -505,9 +652,24 @@ struct ClientImpl {
     next_id: Arc<AtomicU64>,
     state: Arc<Mutex<ClientState>>,
     closed_result: Arc<Mutex<bool>>,
+    retry: Arc<Retry>,
 }
 
-impl ClientImpl {
+/// A handle onto one shared connection. Clones share the connection, the
+/// closed flag and the retry thread.
+struct ClientImpl {
+    shared: Arc<Shared>,
+}
+
+impl std::ops::Deref for ClientImpl {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        &self.shared
+    }
+}
+
+impl Shared {
     fn alive(&self) -> Result<(), Error> {
         if self
             .state
@@ -622,6 +784,10 @@ impl ClientImpl {
                 let fresh = match self.reconnect(&conn) {
                     Ok(fresh) => fresh,
                     Err(reconnect_error) => {
+                        // The inline attempt is the cheap one and it failed:
+                        // hand the repair to the retry thread so the next
+                        // window does not depend on this caller coming back.
+                        self.retry.degrade();
                         self.logger.warn(&format!(
                             "server {:?}: reconnect after {method} failed: {reconnect_error}",
                             self.name
@@ -715,6 +881,15 @@ impl ClientImpl {
         Ok(fresh)
     }
 
+    /// Retry the current connection from outside a call. Used by the retry
+    /// thread: it has no failed connection to compare against, so it takes
+    /// whatever is in the slot. `reconnect` still refuses to dial twice when
+    /// another thread has already swapped it.
+    fn reconnect_current(&self) -> Result<(), Error> {
+        let current = self.conn()?;
+        self.reconnect(&current).map(|_| ())
+    }
+
     /// The handshake on a specific connection, used by both `initialize` and
     /// reconnect. It deliberately does not touch `state`: the caller decides
     /// whether this connection becomes the live one.
@@ -771,6 +946,89 @@ impl ClientImpl {
             conn.start_notifications();
         }
         Ok(server_info)
+    }
+}
+
+/// The retry loop, split from the thread spawn so a test can drive it with a
+/// fake reconnect. It waits on the condvar instead of sleeping, so `close`
+/// stops it without waiting out a 30 s backoff.
+fn retry_loop(
+    retry: Arc<Retry>,
+    cfg: Reconnect,
+    name: String,
+    logger: Arc<dyn Logger>,
+    mut attempt: impl FnMut() -> Result<(), Error>,
+) {
+    let mut state = match retry.state.lock() {
+        Ok(state) => state,
+        Err(_) => return,
+    };
+    loop {
+        while !state.degraded && !state.shutdown {
+            state = match retry.wake.wait(state) {
+                Ok(state) => state,
+                Err(_) => return,
+            };
+        }
+        if state.shutdown {
+            return;
+        }
+        if state.attempts >= cfg.max_attempts {
+            state.gave_up = true;
+            state.degraded = false;
+            logger.warn(&format!(
+                "server {name:?}: background reconnect gave up after {} attempts; \
+                 the next call still tries once",
+                state.attempts
+            ));
+            continue;
+        }
+        let delay = cfg.delay(state.attempts);
+        drop(state);
+        let deadline = std::time::Instant::now() + delay;
+        state = match retry.state.lock() {
+            Ok(state) => state,
+            Err(_) => return,
+        };
+        loop {
+            if state.shutdown {
+                return;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            state = match retry.wake.wait_timeout(state, deadline - now) {
+                Ok((state, _)) => state,
+                Err(_) => return,
+            };
+        }
+        drop(state);
+        let outcome = attempt();
+        state = match retry.state.lock() {
+            Ok(state) => state,
+            Err(_) => return,
+        };
+        match outcome {
+            Ok(()) => {
+                if state.attempts > 0 {
+                    logger.warn(&format!(
+                        "server {name:?}: reconnected in the background after {} attempts",
+                        state.attempts
+                    ));
+                }
+                state.attempts = 0;
+                state.gave_up = false;
+                state.degraded = false;
+            }
+            Err(error) => {
+                state.attempts += 1;
+                logger.debug(&format!(
+                    "server {name:?}: background reconnect attempt {} failed: {error}",
+                    state.attempts
+                ));
+            }
+        }
     }
 }
 
@@ -1003,6 +1261,9 @@ impl Client for ClientImpl {
         if *guard {
             return Ok(());
         }
+        // Stop the retry thread first: it must not dial again after the
+        // operator asked for the client to go away.
+        self.retry.shutdown();
         if let Ok(mut state) = self.state.lock() {
             state.closed = true;
             state.initializing = false;
@@ -1018,15 +1279,146 @@ impl Client for ClientImpl {
 
     fn clone_handle(&self) -> Box<dyn Client> {
         Box::new(ClientImpl {
-            name: self.name.clone(),
-            timeout: self.timeout,
-            server: self.server.clone(),
-            logger: Arc::clone(&self.logger),
-            conn: Arc::clone(&self.conn),
-            reconnect_lock: Arc::clone(&self.reconnect_lock),
-            next_id: self.next_id.clone(),
-            state: self.state.clone(),
-            closed_result: self.closed_result.clone(),
+            shared: Arc::clone(&self.shared),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn policy(initial: u64, attempts: u32) -> Reconnect {
+        Reconnect {
+            enabled: true,
+            initial_delay_ms: initial,
+            max_delay_ms: 50,
+            max_attempts: attempts,
+        }
+    }
+
+    fn wait_until(mut settled: impl FnMut() -> bool) -> bool {
+        for _ in 0..400 {
+            if settled() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        settled()
+    }
+
+    #[test]
+    fn backoff_doubles_and_stops_at_the_cap() {
+        let policy = Reconnect {
+            enabled: true,
+            initial_delay_ms: 500,
+            max_delay_ms: 30_000,
+            max_attempts: 10,
+        };
+        let waits: Vec<u128> = (0..8).map(|i| policy.delay(i).as_millis()).collect();
+        assert_eq!(
+            waits,
+            vec![500, 1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]
+        );
+        // An absurd attempt number saturates instead of shifting over the top.
+        assert_eq!(policy.delay(u32::MAX).as_millis(), 30_000);
+    }
+
+    #[test]
+    fn the_loop_keeps_trying_until_an_attempt_succeeds() {
+        let retry = Arc::new(Retry::default());
+        let calls = Arc::new(AtomicU32::new(0));
+        let loop_retry = Arc::clone(&retry);
+        let loop_calls = Arc::clone(&calls);
+        std::thread::spawn(move || {
+            let attempts = Arc::clone(&loop_calls);
+            retry_loop(
+                loop_retry,
+                policy(1, 5),
+                "t".to_string(),
+                Arc::new(NoopLogger),
+                move || {
+                    let seen = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+                    if seen < 3 {
+                        Err(Error::gone("still down"))
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+        });
+
+        retry.degrade();
+        assert!(wait_until(|| {
+            let (remaining, gave_up, degraded) = retry.snapshot();
+            remaining == 0 && !gave_up && !degraded
+        }));
+        retry.shutdown();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn the_loop_gives_up_after_its_budget_and_says_so() {
+        let retry = Arc::new(Retry::default());
+        let calls = Arc::new(AtomicU32::new(0));
+        let loop_retry = Arc::clone(&retry);
+        let loop_calls = Arc::clone(&calls);
+        std::thread::spawn(move || {
+            let attempts = Arc::clone(&loop_calls);
+            retry_loop(
+                loop_retry,
+                policy(1, 2),
+                "t".to_string(),
+                Arc::new(NoopLogger),
+                move || {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Err(Error::gone("still down"))
+                },
+            );
+        });
+
+        retry.degrade();
+        assert!(wait_until(|| retry.snapshot().1));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        retry.shutdown();
+    }
+
+    #[test]
+    fn a_shutdown_stops_the_loop_mid_episode() {
+        let retry = Arc::new(Retry::default());
+        let calls = Arc::new(AtomicU32::new(0));
+        let loop_retry = Arc::clone(&retry);
+        let loop_calls = Arc::clone(&calls);
+        std::thread::spawn(move || {
+            let attempts = Arc::clone(&loop_calls);
+            retry_loop(
+                loop_retry,
+                policy(5, 100),
+                "t".to_string(),
+                Arc::new(NoopLogger),
+                move || {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Err(Error::gone("still down"))
+                },
+            );
+        });
+
+        retry.degrade();
+        assert!(wait_until(|| calls.load(Ordering::SeqCst) >= 1));
+        retry.shutdown();
+        let after_shutdown = calls.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(calls.load(Ordering::SeqCst), after_shutdown);
+    }
+
+    #[test]
+    fn a_new_loss_after_a_give_up_starts_a_new_episode() {
+        let retry = Retry::default();
+        retry.state.lock().unwrap().attempts = 4;
+        retry.state.lock().unwrap().gave_up = true;
+        retry.degrade();
+        let (attempts, gave_up, degraded) = retry.snapshot();
+        assert_eq!((attempts, gave_up, degraded), (0, false, true));
     }
 }

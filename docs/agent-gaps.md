@@ -29,9 +29,15 @@
 > **2026-12-14 补记（对照 0.3.0-rc.1）**：把 0.3.0 的内核机制逐项落到本树，八个真实缺口已实现——
 > 流中断后的 `partial` 语义；崩溃与中途 fork 的开放尾部用 `synthetic` 修复记录闭合（不再拒绝 mid-turn
 > 切点）；`store` 落盘前的 payload 形状校验；LLM 重试的指数退避与抖动；按 step 冻结工具定义；图片预算与
-> 持久 `image/offload`；MCP 连接代际与单飞重连；导入器的陈旧映射。刻意没照搬的三处写在 §H 与文末：
-> 图片预算仍由本树在历史构建时执行（DSH 在请求层以 `IMAGE_OFFLOAD_REQUIRED` 拒绝）、MCP 重连是
-> 按需单飞而非计时器退避、没有 DSH 的 PTC 语句级工具绑定。
+> 持久 `image/offload`；MCP 连接代际与单飞重连；导入器的陈旧映射。
+>
+> **2026-12-14 第二批（补齐上一批的三处“机制不同”）**：MCP 的按需单飞换成**后台退避监督**——
+> `crates/mcp/src/lib.rs` 的 `Reconnect`（500 ms 起翻倍、30 s 封顶、10 次）与 `retry_loop`：内联重连失败后
+> 由一条守着条件变量的线程按预算重试，`close` 立刻叫停，stdio 不参与（重拉是一个状态不同的新进程）。
+> 图片预算的**计量口径**移到编码方：`crates/core/src/encoding/codec.rs` 的 `base64_encoded_len` 与
+> `crates/llm/src/contract/contract.rs` 的 `image_pressure`，限流和编码不会再各算一套；判定仍在历史构建时
+> 做，因为只有那里能把“第几张图”落回具体 `seq`（DSH 在请求层拒绝、上层重试，本树少了那次注定失败的往返）。
+> 仍未对齐的一项：**PTC 语句级工具绑定**，见 §H 末尾的说明——它需要一个脚本引擎和一个新的事件粒度。
 >
 > **H 波（2026-11-20，参照 DSH 但按「比他好」重做）**：H1 `request/context` 记实际生效的采样参数与系统提示指纹（DSH 只记 provider/model）`5cc02ed`；H2 `turn/end.cancelledBy` 把停止原因**写进日志**（DSH 只在内存）`226921d`；H3 `agent-evolution-goal` 拆 `domain`/`fold`/`runtime` 且轮次决策变**纯函数** `next(snapshot)`（DSH 是异步有状态 driver），`Superseded` 与 `Ended` 分开 `45bfa5c`；H4 `agent-evolution web` 每轮后抽干队列 `b4be25d`；H5 `session/archived` + `agent-evolution session archive` + 归档祖先拒跑（把 `archive-admission` 做出来）`f74ecbf`；H6 用**证据测试**替代 `deepFreeze` `474677b`；H7 每会话一个常驻 `Agent` 跨轮复用（`host_builds` 计数证明只装配一次）。
 >
@@ -199,7 +205,14 @@ interrupt、能冷恢复的子系统；agent-evolution 是一个刻意最小的�
 C 波补齐了三事件事务、孤儿检测与失败不隐藏，本轮补了摘要的 model/usage 元数据；仍差的是通用的 `compaction/summary-error`
 waterfall 插件式恢复（agent-evolution 是内建策略，不是可插拔监听器，但观察面 `Dispatch` 已提供）。
 图片卸载两边位置不同：0.3.0 在请求层按线路表示精确计算，超了就用 `IMAGE_OFFLOAD_REQUIRED` 让上层重试；
-本树在历史构建时一次算完并写 `image/offload`，省一次重试，代价是预算值必须先于线路编码定下来。
+本树的**计量**来自同一处编码器（`base64_encoded_len` / `image_pressure`），**判定**仍在历史构建时一次算完
+并写 `image/offload`，省一次注定失败的往返，代价是预算值必须先于线路编码定下来。
+
+**未对齐：PTC 语句级工具绑定。** 0.3.0 有 `dsh-ptc-runtime`、`dsh-tool-registry-ptc`、`dsh-workflow-ptc`
+三个包：模型写一段脚本，脚本里的语句直接调用工具。本树没有脚本引擎，也没有“代码里的一次调用算哪条事件”
+的粒度设计——加它要先回答两件事：引擎（离线缓存里有 `rquickjs` 0.14，意味着要引入一棵 C 依赖）和
+事件（每次脚本内调用仍须落成一对 `tool/call` + `tool/result`，否则重启后这次调用不存在）。两件事都没定，
+所以这一项是**缺的**，不是“等价缩小”。
 
 ---
 

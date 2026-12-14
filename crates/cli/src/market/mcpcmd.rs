@@ -341,6 +341,7 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         } else {
             0
         },
+        reconnect: Default::default(),
     };
     let mut client =
         match agent_evolution_mcp::dial(&spec, Arc::new(agent_evolution_mcp::NoopLogger)) {

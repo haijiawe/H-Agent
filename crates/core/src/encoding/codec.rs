@@ -14,6 +14,16 @@ pub fn base64_encode_padded(data: &[u8]) -> String {
     STANDARD.encode(data)
 }
 
+/// How long [`base64_encode_padded`] will be for `bytes` bytes.
+///
+/// A caller that enforces a payload limit needs this *before* encoding: the
+/// number a route limit sees is four characters per three bytes, not the byte
+/// count, and the difference is a third. Kept here so the limit and the encoder
+/// cannot drift apart.
+pub fn base64_encoded_len(bytes: usize) -> usize {
+    bytes.div_ceil(3).saturating_mul(4)
+}
+
 /// Strict standard base64, for an attachment body a client sent.
 ///
 /// `None` for anything that is not exactly base64: a wrong character, a bad
@@ -62,5 +72,18 @@ mod tests {
             Some(&b"hi"[..]),
             "url-safe decoder accepts unpadded input"
         );
+    }
+
+    #[test]
+    fn the_predicted_length_is_the_encoded_length() {
+        for bytes in 0..64usize {
+            let data = vec![0xA5u8; bytes];
+            assert_eq!(
+                base64_encoded_len(bytes),
+                base64_encode_padded(&data).len(),
+                "{bytes} bytes"
+            );
+        }
+        assert_eq!(base64_encoded_len(usize::MAX), usize::MAX);
     }
 }

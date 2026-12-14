@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use agent_evolution_core::codec::base64_encoded_len;
 use agent_evolution_llm::{ContentPart, Message, Role, ToolCall};
 use agent_evolution_session::projection::{
     Message as ProjectedMessage, MESSAGE_ASSISTANT, MESSAGE_SUMMARY, MESSAGE_TOOL, MESSAGE_USER,
@@ -108,9 +109,11 @@ struct ImageCandidate {
 }
 
 /// Base64 length of `bytes` bytes, including padding. This is the value a route
-/// limit sees, and the one the budget is expressed in.
+/// limit sees, and the one the budget is expressed in. The arithmetic lives
+/// with the encoder in `agent_evolution_core::codec` so a limit and the bytes it
+/// limits cannot drift.
 pub fn base64_wire_bytes(bytes: usize) -> usize {
-    bytes.div_ceil(3).saturating_mul(4)
+    base64_encoded_len(bytes)
 }
 
 fn apply_image_budget(

@@ -770,6 +770,9 @@ fn connect_mcp_server(
         } else {
             0
         },
+        // The MCP package default: HTTP clients repair themselves in the
+        // background, stdio clients never do.
+        reconnect: Default::default(),
     };
     if spec.name.trim().is_empty() {
         spec.name = server.name.clone();
