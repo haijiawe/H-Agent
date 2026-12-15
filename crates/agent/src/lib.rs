@@ -46,7 +46,7 @@ pub mod inbox;
 pub use agent::{
     pending_from_log, plan_allows, Agent, AttachmentHook, Clock, ContextBudget, DeltaHook,
     InboxCursor, Options, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook,
-    CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY, PLAN_TOOLS,
+    CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY, CODE_SCRIPT_WITH_HOOKS, PLAN_TOOLS,
 };
 pub use agent::{DistillError, DistillReport, Distiller, Wanted};
 pub use cancel::{Cancel, Cause};

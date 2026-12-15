@@ -11,14 +11,20 @@ pub(super) struct WebApprover {
 
 impl Approver for WebApprover {
     fn approve(&self, req: ApprovalRequest) -> std::result::Result<bool, String> {
+        if req.approval_id.is_empty() {
+            return Err(
+                "error: web approval has no approval id; the request row was not recorded"
+                    .to_string(),
+            );
+        }
         let mut watcher = DecisionWatcher::new(&self.path);
         let deadline = Instant::now() + APPROVAL_TIMEOUT;
         loop {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: web approval interrupted".to_string());
             }
-            match watcher.poll(&req.call.id) {
-                Ok(Some(decision)) => return Ok(decision == decision::ALLOW),
+            match watcher.poll_approval(&req.approval_id) {
+                Ok(Some(decision)) => return Ok(decision.decision == decision::ALLOW),
                 Ok(None) => {}
                 Err(e) => return Err(format!("error: {e}")),
             }
@@ -90,8 +96,8 @@ impl Approver for WebChildApprover {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: web approval interrupted".to_string());
             }
-            match watcher.poll(&req.call.id) {
-                Ok(Some(decision)) => return Ok(decision == decision::ALLOW),
+            match watcher.poll_approval(&id) {
+                Ok(Some(decision)) => return Ok(decision.decision == decision::ALLOW),
                 Ok(None) => {}
                 Err(e) => return Err(format!("error: {e}")),
             }
@@ -183,7 +189,7 @@ impl haijiawe_tool::Asker for WebAsker {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: the question was not answered".to_string());
             }
-            match watcher.poll_full(&request.call.id) {
+            match watcher.poll_approval(&id) {
                 Ok(Some(decision)) => {
                     if decision.decision == decision::ALLOW {
                         return Ok(decision.note.unwrap_or_default());

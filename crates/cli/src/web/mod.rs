@@ -230,6 +230,7 @@ mod tests {
                 "/ws",
             ),
             reason: "network access".to_string(),
+            approval_id: String::new(),
         });
         assert_eq!(answer, Ok(true), "the click is the answer");
         clicker.join().expect("clicker");

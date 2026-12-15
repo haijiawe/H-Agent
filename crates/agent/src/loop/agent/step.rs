@@ -322,7 +322,7 @@ impl Agent {
             // agent's tool hooks. With hooks installed it must not be advertised, and
             // `run_tools` refuses a stale call as a second gate.
             if !self.opt.hooks.is_empty() {
-                catalog.retain(|spec| spec.name != BATCH_TOOL);
+                catalog.retain(|spec| spec.name != BATCH_TOOL && spec.name != SCRIPT_TOOL);
             }
 
             // Seam 1 (`pre-step`): the message list the provider is about to receive.

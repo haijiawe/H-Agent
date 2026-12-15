@@ -525,6 +525,7 @@ impl Executor {
                 let request = ApprovalRequest {
                     call: call.clone(),
                     reason: policy_reason.clone(),
+                    approval_id: String::new(),
                 };
                 match approver.approve(request) {
                     Ok(true) => escalation_approved = call.requests_sandbox_relief(),

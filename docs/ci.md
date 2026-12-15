@@ -1,6 +1,6 @@
 # CI：跑什么、抓到过什么、还有什么没演练
 
-仓库是 `github.com/haijiawe/h`（2026-11-21 起公开），代码树采用 MIT 许可证。这里的每个工作流现在都在托管 runner 上执行过，包括 `release.yml`（通过它的 `workflow_dispatch` 干跑模式）和手动的 `bench.yml`。
+仓库是 `github.com/haijiawe/agent-evolution`（2026-11-21 起公开），代码采用 PolyForm Noncommercial 1.0.0 许可（商业用途需另行取得作者授权）。这里的每个工作流现在都在托管 runner 上执行过，包括 `release.yml`（通过它的 `workflow_dispatch` 干跑模式）和手动的 `bench.yml`。
 
 诚实的头条：**早期的 CI 运行不是走形式。** 头二十四次里有十一次抓到了 Windows 开发机看不见的缺陷，其中好几次是测试本身的缺陷——那种在单台机器上会无限期隐藏下去的缺陷。
 
@@ -76,7 +76,7 @@
 那十一个缺陷，按出现的顺序：
 
 1. **钉死的 target 目录不可移植。** `.cargo/config.toml` 里带着
-   `target-dir = "D:/haijiawe-target/h"`——那是源码路径含非 ASCII 字符时 MSVC 报
+   `target-dir = "D:/haijiawe-target/haijiawe"`——那是源码路径含非 ASCII 字符时 MSVC 报
    `D8050` 的绕法。在 Linux 上那是一段含冒号的路径，于是 ubuntu 作业死在
    `failed to join paths from $LD_LIBRARY_PATH together`。现在配置里完全不钉 target 目录；`check.ps1` 只在 checkout 路径需要时才推一个 ASCII 的出来，而工作流自己设 `CARGO_TARGET_DIR`。
 2. **两个比开发工具链更新的 clippy lint**：`crates/session/src/log/fork.rs` 里的 `needless_late_init`，以及 `crates/server/src/http/server.rs` 里的 `chunks_exact_to_as_chunks`。两处都改写成 lint 偏好的形式。
@@ -122,7 +122,7 @@ cargo run --release -q -p haijiawe-bench -- -out "baseline-<os>.json" -baseline 
 ## 演练过的，以及它仍然不能证明什么
 
 - **`release.yml` 现在已经真的跑过。** 一次 `workflow_dispatch` 干跑
-  （[44588872748](https://github.com/haijiawe/h/actions/runs/44588872748)）
+  （[44588872748](https://github.com/haijiawe/agent-evolution/actions/runs/44588872748)）
   构建、校验并上传了全部三个原生产物——
   `haijiawe-windows-amd64.exe` 4,183,350 B、`haijiawe-linux-amd64` 4,584,901 B、
   `haijiawe-darwin-arm64` 3,985,780 B——并生成了过 `sha256sum --check` 的 `SHA256SUMS`。`Publish GitHub release` 那一步被跳过，因为 ref 不是标签。这证明了构建路径；它不证明 `gh release create` 本身，那需要真实的 `v*` 标签，而且撤不回来。

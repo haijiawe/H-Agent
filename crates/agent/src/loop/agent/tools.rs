@@ -171,10 +171,17 @@ impl Agent {
             // batch would carry calls past the tool hooks. Refuse the wrapper rather
             // than let a plugin's veto/redactor be bypassed; a stale request can
             // still name it even when it is no longer advertised.
-            if !self.opt.hooks.is_empty() && calls[next].name == BATCH_TOOL {
-                outcomes[next] = Some(Ok(batch_refusal()));
-                next += 1;
-                continue;
+            if !self.opt.hooks.is_empty() {
+                if calls[next].name == BATCH_TOOL {
+                    outcomes[next] = Some(Ok(batch_refusal()));
+                    next += 1;
+                    continue;
+                }
+                if calls[next].name == SCRIPT_TOOL {
+                    outcomes[next] = Some(Ok(script_refusal()));
+                    next += 1;
+                    continue;
+                }
             }
             // The repeat guard's refusal comes after the two mode/policy
             // refusals: those say *why this turn* cannot run the call, which is

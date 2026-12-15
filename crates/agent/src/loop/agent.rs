@@ -470,9 +470,19 @@ pub const CODE_REPEAT_REFUSED: &str = "repeat_refused";
 /// have.
 pub const CODE_BATCH_WITH_HOOKS: &str = "hook_batch_unavailable";
 
+/// The result code for a `run_script` call refused because tool hooks are
+/// installed. Scripts execute nested calls inside the executor, below the
+/// agent-layer `pre-tool` / `post-tool` seams, so allowing the wrapper would let
+/// a plugin's veto or redactor be bypassed. Refuse it for the same reason as
+/// `batch`.
+pub const CODE_SCRIPT_WITH_HOOKS: &str = "hook_script_unavailable";
+
 /// The executor's batch tool name. The agent does not import `haijiawe-tool`; this
 /// is the one name both layers have to agree on.
 const BATCH_TOOL: &str = "batch";
+
+/// The PTC script tool name, kept in sync with `haijiawe_tool::ptc::SCRIPT_TOOL`.
+const SCRIPT_TOOL: &str = "run_script";
 
 /// What the model is told while plan mode is on. A mode that changes which
 /// tools exist must say so in words too: a model that only discovers the wall
@@ -944,6 +954,23 @@ fn batch_refusal() -> ToolResult {
         ),
         is_error: true,
         code: CODE_BATCH_WITH_HOOKS.to_string(),
+        truncated: false,
+        meta: None,
+        parts: Vec::new(),
+    }
+}
+
+/// The result the loop writes when a `run_script` call arrives while tool hooks
+/// are installed. Like `batch`, its inner calls run inside the executor and
+/// never cross the agent's tool hooks, so the wrapper is refused rather than
+/// allowed to carry calls past a veto or redactor.
+fn script_refusal() -> ToolResult {
+    ToolResult {
+        output: format!(
+            "{SCRIPT_TOOL} is unavailable while tool hooks are installed: its inner calls run inside the executor, so before_tool/after_tool would not see them. Call the tools one at a time."
+        ),
+        is_error: true,
+        code: CODE_SCRIPT_WITH_HOOKS.to_string(),
         truncated: false,
         meta: None,
         parts: Vec::new(),

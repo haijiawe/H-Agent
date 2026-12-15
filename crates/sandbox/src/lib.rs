@@ -65,6 +65,21 @@ pub const ERR_CLOSED: &str = "sandbox: enforcer is closed";
 /// neither may depend on the other); `crates/cli` has a test that they agree.
 pub const RAW_CMDLINE_ENV: &str = "HAIJIWE_EXEC_RAW_CMDLINE";
 
+/// Name of the variable that tells a wrapper the original command asked for
+/// an empty environment plus only the entries it names.
+///
+/// `std::process::Command` exposes `env_clear` by clearing inherited state but
+/// offers no way to read that flag back; `get_envs` only lists explicit entries.
+/// The exec runner therefore sets this marker after its env policy is applied,
+/// and `wrap_command` consumes it and calls `env_clear` on the wrapper. Direct
+/// `Command` callers that never clear their environment do not set it, so
+/// `wrap_command` preserves their normal inheritance instead of dropping
+/// `SystemRoot` and failing every spawn.
+///
+/// The literal is declared a second time in `haijiawe-exec`, and a test in
+/// `crates/runtime` checks both spellings agree.
+pub const ENV_ISOLATED_ENV: &str = "HAIJIWE_EXEC_ENV_ISOLATED";
+
 /// The three policy names from the config file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -512,8 +527,10 @@ pub fn windows_acl_available() -> bool {
     windows_acl::available()
 }
 
-/// Legacy AppContainer probe. The runtime no longer uses AppContainer; this stays
-/// for the cleanup command that removes profiles left by older builds.
+/// Whether this host can create an AppContainer profile. The Windows enforcer
+/// prefers AppContainer when this returns true and the policy has no host
+/// allowlist; the cleanup command also uses it to remove profiles left by
+/// older builds.
 #[cfg(target_os = "windows")]
 pub fn appcontainer_available() -> bool {
     appcontainer::available()
@@ -573,10 +590,14 @@ pub(crate) fn wrap_command(
     let original_args: Vec<std::ffi::OsString> =
         command.get_args().map(|arg| arg.to_os_string()).collect();
     let dir = command.get_current_dir().map(Path::to_path_buf);
-    let envs: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = command
+    let mut envs: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = command
         .get_envs()
         .map(|(key, value)| (key.to_os_string(), value.map(|v| v.to_os_string())))
         .collect();
+    let isolated = envs.iter().any(|(key, value)| {
+        key.as_os_str() == std::ffi::OsStr::new(ENV_ISOLATED_ENV) && value.is_some()
+    });
+    envs.retain(|(key, _)| key.as_os_str() != std::ffi::OsStr::new(ENV_ISOLATED_ENV));
 
     let mut wrapped = std::process::Command::new(program);
     wrapped.args(prefix.iter().map(std::ffi::OsString::from));
@@ -585,12 +606,17 @@ pub(crate) fn wrap_command(
     if let Some(dir) = dir {
         wrapped.current_dir(dir);
     }
-    // Inherit the environment and apply only what the original command said
-    // explicitly. This used to start with `env_clear()`, which handed the wrapper an
-    // environment that was exactly the two variables the enforcer set — and a
-    // `CreateProcessW` in that wrapper then failed with `ERROR_ENVVAR_NOT_FOUND`
-    // because `SystemRoot` was not among them. The wrapper is a re-exec of the same
-    // process, not a different context.
+    // Only clear when the original command had been isolated. Without the
+    // marker the caller expects normal inheritance, and clearing would drop
+    // SystemRoot on Windows and break CreateProcess. When isolated, clear first
+    // and replay exactly what the original command carried: the exec runner
+    // already added the platform loader variables it needs (see
+    // `exec::process::env`), so the wrapper starts with the same environment as
+    // the child it is about to launch — not the harness's full environment,
+    // which can hold API keys. Inheriting here silently bypassed that policy.
+    if isolated {
+        wrapped.env_clear();
+    }
     for (key, value) in envs {
         match value {
             Some(value) => {
@@ -695,6 +721,58 @@ mod tests {
         assert_eq!(mode_from_str("full-access"), Some(Mode::FullAccess));
         assert_eq!(mode_from_str("readonly"), None);
         assert_eq!(mode_from_str(""), None);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn wrap_command_does_not_inherit_harness_environment() {
+        let secret = "HAIJIWE_WRAP_LEAK_SENTINEL";
+        let allowed = "HAIJIWE_WRAP_ALLOWED_TEST";
+        std::env::set_var(secret, "must-not-leak");
+
+        let mut command = std::process::Command::new("unused");
+        command.env_clear();
+        command.env(ENV_ISOLATED_ENV, "1");
+        command.env(allowed, "yes");
+        #[cfg(windows)]
+        for name in ["SystemRoot", "SystemDrive", "windir", "COMSPEC", "PATHEXT"] {
+            if let Ok(value) = std::env::var(name) {
+                command.env(name, value);
+            }
+        }
+
+        #[cfg(unix)]
+        let (program, prefix): (std::path::PathBuf, Vec<&str>) =
+            ("/bin/sh".into(), vec!["-c", "env; true"]);
+        #[cfg(windows)]
+        let (program, prefix): (std::path::PathBuf, Vec<&str>) = (
+            std::env::var("COMSPEC")
+                .unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string())
+                .into(),
+            vec!["/S", "/C", "set & rem"],
+        );
+
+        wrap_command(&mut command, &program, &prefix).expect("wrap command");
+        let output = command.output().expect("spawn wrapped command");
+        let text = String::from_utf8_lossy(&output.stdout);
+        std::env::remove_var(secret);
+
+        assert!(
+            text.contains(allowed),
+            "the explicitly allowed variable must reach the child: {text}"
+        );
+        assert!(
+            !text
+                .to_ascii_lowercase()
+                .contains(&ENV_ISOLATED_ENV.to_ascii_lowercase()),
+            "the isolation marker reached the child: {text}"
+        );
+        assert!(
+            !text
+                .to_ascii_lowercase()
+                .contains(&secret.to_ascii_lowercase()),
+            "the wrapper inherited the harness environment: {text}"
+        );
     }
 
     #[test]

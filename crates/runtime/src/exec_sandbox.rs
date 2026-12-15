@@ -200,4 +200,12 @@ mod tests {
             haijiawe_sandbox::RAW_CMDLINE_ENV
         );
     }
+
+    #[test]
+    fn the_isolated_environment_marker_is_spelled_the_same_on_both_sides() {
+        assert_eq!(
+            haijiawe_exec::ENV_ISOLATED_ENV,
+            haijiawe_sandbox::ENV_ISOLATED_ENV
+        );
+    }
 }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use haijiawe_agent::{
     Agent, Hook, HookCall, HookOutcome, Options, ToolResult, CODE_BATCH_WITH_HOOKS,
+    CODE_SCRIPT_WITH_HOOKS,
 };
 use haijiawe_core::{Event, EventType};
 use haijiawe_llm::{Delta, ToolCallDelta};
@@ -61,6 +62,36 @@ fn one_batch_call() -> Vec<Response> {
                     id: "c_batch".into(),
                     name: "batch".into(),
                     args_fragment: r#"{"calls":[{"tool":"echo","args":{}}]}"#.into(),
+                }),
+                ..Default::default()
+            },
+            Delta {
+                stop_reason: Some("tool_calls".into()),
+                ..Default::default()
+            },
+        ]),
+        Response::Deltas(vec![
+            Delta {
+                text: "done".into(),
+                ..Default::default()
+            },
+            Delta {
+                stop_reason: Some("stop".into()),
+                ..Default::default()
+            },
+        ]),
+    ]
+}
+
+fn one_script_call() -> Vec<Response> {
+    vec![
+        Response::Deltas(vec![
+            Delta {
+                tool_call: Some(ToolCallDelta {
+                    index: 0,
+                    id: "c_script".into(),
+                    name: "run_script".into(),
+                    args_fragment: r#"{"script":"tools.echo({})"}"#.into(),
                 }),
                 ..Default::default()
             },
@@ -398,6 +429,42 @@ fn batch_is_refused_while_tool_hooks_are_installed() {
     assert_eq!(
         payload.get("code").and_then(|v| v.as_str()),
         Some(CODE_BATCH_WITH_HOOKS)
+    );
+    assert!(
+        payload
+            .get("output")
+            .and_then(|v| v.as_str())
+            .is_some_and(|text| text.contains("one at a time")),
+        "the model must be told how to proceed: {payload}"
+    );
+}
+
+#[test]
+fn run_script_is_refused_while_tool_hooks_are_installed() {
+    let path = temp_log("tool-hook-script");
+    let store = open_store(&path);
+    let provider: Arc<ScriptedProvider> = Arc::new(ScriptedProvider::new(one_script_call()));
+    let runner = Arc::new(EchoTool::new());
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.tools = Some(runner.clone());
+    opt.hooks
+        .push(Hook::new("noop", |_| Ok(HookOutcome::Unchanged)));
+
+    let agent = Agent::new(opt).expect("new agent");
+    let (_result, error) = agent.run("go");
+    assert!(error.is_none(), "turn failed: {:?}", error);
+    assert_eq!(
+        runner.call_count(),
+        0,
+        "the script wrapper must not reach the runner while hooks are installed"
+    );
+
+    let events = read_all(&open_store(&path));
+    let payload = tool_result(&events).payload.as_ref().expect("payload");
+    assert_eq!(payload.get("ok").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(
+        payload.get("code").and_then(|v| v.as_str()),
+        Some(CODE_SCRIPT_WITH_HOOKS)
     );
     assert!(
         payload

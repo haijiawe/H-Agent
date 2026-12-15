@@ -47,7 +47,7 @@ function Get-HaijiaweVersion {
     }
     $line = ($output | Select-Object -First 1).ToString()
     if (-not $line.StartsWith("haijiawe ")) {
-        throw "$binary does not look like h: '$line'"
+        throw "$binary does not look like haijiawe: '$line'"
     }
     return $line
 }
@@ -58,7 +58,7 @@ Write-Host "source:  $sourceFull"
 Write-Host "version: $sourceVersion"
 
 if (-not $Prefix) {
-    $Prefix = Join-Path $env:LOCALAPPDATA "h\bin"
+    $Prefix = Join-Path $env:LOCALAPPDATA "haijiawe\bin"
 }
 $prefixFull = [System.IO.Path]::GetFullPath($Prefix)
 if (-not (Test-Path -LiteralPath $prefixFull -PathType Container)) {
@@ -73,7 +73,7 @@ if ((Test-Path -LiteralPath $target) -and -not $Force) {
         $stream = [System.IO.File]::Open($target, "Open", "ReadWrite", "None")
         $stream.Dispose()
     } catch {
-        throw "$target is in use (a running h?). Close it or pass -Force after stopping it."
+        throw "$target is in use (a running haijiawe?). Close it or pass -Force after stopping it."
     }
 }
 

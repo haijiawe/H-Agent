@@ -6,14 +6,14 @@
 
 本地优先 · 单二进制 · 只追加事件日志 · 有边界的自我进化
 
-[![ci](https://github.com/haijiawe/h/actions/workflows/ci.yml/badge.svg)](https://github.com/haijiawe/h/actions/workflows/ci.yml)
+[![ci](https://github.com/haijiawe/agent-evolution/actions/workflows/ci.yml/badge.svg)](https://github.com/haijiawe/agent-evolution/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-0.2.1-0a4a57.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/rust-2021%20%7C%20MSRV%201.100.1-orange.svg)](Cargo.toml)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](AGENTS.md)
 
-[快速开始](#快速开始) · [核心能力](#核心能力) · [为什么是-h](#为什么是-h) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
+[快速开始](#快速开始) · [核心能力](#核心能力) · [为什么是 HAIJIWE](#为什么是-haijiawe) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
 
 </div>
 
@@ -77,8 +77,8 @@
 构建路径必须是 ASCII，且必须使用 MSVC 与 `--offline`。如果 checkout 路径含中文，先把 `CARGO_TARGET_DIR` 指到一个 ASCII 目录。
 
 ```powershell
-git clone https://github.com/haijiawe/h.git
-cd h
+git clone https://github.com/haijiawe/agent-evolution.git
+cd agent-evolution
 
 # 路径含非 ASCII 时执行；纯 ASCII 路径可以跳过
 $env:CARGO_TARGET_DIR = "C:\haijiawe-build"

@@ -1020,6 +1020,76 @@ fn decision_watcher_skips_other_calls_and_missing_file() {
     assert_eq!(watcher.poll("c1").unwrap().unwrap(), "allow");
 }
 
+#[test]
+fn approval_watcher_ignores_old_decisions_for_a_reused_call_id() {
+    let dir = TempDir::new("decision-approval-id");
+    let path = dir.join("log.jsonl");
+    let old_request = event(
+        1,
+        "approval/request",
+        1,
+        0,
+        json!({"approvalId": "a_old", "callId": "call_0"}),
+    );
+    let old_decision = event(
+        2,
+        "approval/decision",
+        1,
+        0,
+        json!({"approvalId": "a_old", "callId": "call_0", "decision": "allow"}),
+    );
+    fs::write(
+        &path,
+        format!(
+            "{}\n{}\n",
+            old_request.canonical().unwrap(),
+            old_decision.canonical().unwrap()
+        ),
+    )
+    .unwrap();
+
+    let mut watcher = DecisionWatcher::new(&path);
+    assert_eq!(
+        watcher.poll_approval("a_new").unwrap(),
+        None,
+        "an old allow for the same callId must not answer the new approval"
+    );
+
+    let new_request = event(
+        3,
+        "approval/request",
+        2,
+        0,
+        json!({"approvalId": "a_new", "callId": "call_0"}),
+    );
+    let new_decision = event(
+        4,
+        "approval/decision",
+        2,
+        0,
+        json!({"approvalId": "a_new", "callId": "call_0", "decision": "deny"}),
+    );
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    use std::io::Write;
+    file.write_all(
+        format!(
+            "{}\n{}\n",
+            new_request.canonical().unwrap(),
+            new_decision.canonical().unwrap()
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    drop(file);
+
+    let found = watcher
+        .poll_approval("a_new")
+        .unwrap()
+        .expect("the new decision");
+    assert_eq!(found.decision, "deny");
+    assert_eq!(found.approval_id, "a_new");
+}
+
 fn write_parent_log(path: &Path, turns: usize) {
     let store = Store::open(
         path,

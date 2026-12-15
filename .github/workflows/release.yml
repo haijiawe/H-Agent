@@ -142,7 +142,7 @@ jobs:
       - name: Stage artifact under its release name
         run: |
           set -euo pipefail
-          src="target/release/h"
+          src="target/release/haijiawe"
           if [ "${{ matrix.os }}" = "windows" ]; then src="target/release/haijiawe.exe"; fi
           test -f "${src}" || { echo "::error::${src} was not produced"; exit 1; }
           cp "${src}" "target/release/${{ matrix.artifact }}"
@@ -277,7 +277,7 @@ jobs:
           cd dist
           gh release create "${version}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "H ${version}" \
+            --title "HAIJIWE ${version}" \
             --generate-notes \
             --verify-tag \
             haijiawe-* LICENSE NOTICE SHA256SUMS

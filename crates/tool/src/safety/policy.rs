@@ -877,6 +877,7 @@ pub fn approval_request(call: Call, reason: impl Into<String>) -> ApprovalReques
     ApprovalRequest {
         call,
         reason: reason.into(),
+        approval_id: String::new(),
     }
 }
 

@@ -86,6 +86,7 @@ fn approval_answers_are_explicit_and_session_consent_is_narrow() {
     let request = ApprovalRequest {
         call: ToolCall::new("c1", "fs_edit", json!({"path": "src/main.rs"}), "C:/ws"),
         reason: "path is outside the workspace".to_string(),
+        approval_id: String::new(),
     };
     let approver = PromptApprover::new();
     let key = PromptApprover::key(&request);
@@ -686,6 +687,7 @@ fn cancelled_ask_records_decided_by_cancelled() {
     let request = ApprovalRequest {
         call: ToolCall::new("call-1", "fs_read", json!({}), "D:/workspace"),
         reason: "need to read".to_string(),
+        approval_id: String::new(),
     };
     // The wrapper records the audit lines and propagates the inner error.
     let answer = approver.approve(request);

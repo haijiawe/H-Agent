@@ -32,9 +32,18 @@ const BASELINE: &[&str] = &[
 
 /// Variables Windows itself needs to load an executable. These are added even
 /// when the caller passes an explicit environment, because without them
-/// CreateProcess can fail before the child's own code runs.
+/// CreateProcess can fail before the child's own code runs. `LOCALAPPDATA` is
+/// part of this set because AppContainer creation looks it up and fails with
+/// `ERROR_ENVVAR_NOT_FOUND` (203) when the block omits it.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-const WINDOWS_LOADER: &[&str] = &["SystemRoot", "SystemDrive", "windir", "COMSPEC", "PATHEXT"];
+const WINDOWS_LOADER: &[&str] = &[
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "COMSPEC",
+    "PATHEXT",
+    "LOCALAPPDATA",
+];
 
 pub(crate) fn apply(command: &mut Command, explicit: Option<&[String]>) {
     let entries = build(explicit);

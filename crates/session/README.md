@@ -50,8 +50,10 @@ gate: make arch
   `counters.skipped`，重复序号计入 `counters.duplicates`，已知类型的坏 payload 返回
   `Invalid`。`Snapshot` 可直接序列化为契约 JSON。
 - `DecisionWatcher`：`new(path)`, `poll(call_id) -> Result<Option<String>>`,
-  `poll_full(call_id) -> Result<Option<Decision>>`, `close()`。
-  只读取上一次完整行之后的新字节；半行留到下次重读。
+  `poll_full(call_id) -> Result<Option<Decision>>`,
+  `poll_approval(approval_id) -> Result<Option<Decision>>`, `close()`。
+  只读取上一次完整行之后的新字节；半行留到下次重读。Web 审批用
+  `poll_approval` 按随机 approvalId 匹配，避免复用的 callId 命中旧决定。
 - `ForkOptions` / `ForkResult` / `fork(&ForkOptions)`：默认切在最后一个 `turn/end`，
   也可指定 `at` 序号；子日志序号从 1 紧密排列、事件 ID 原样复制（§4.1 允许
   `session` 与 `seq` 两处包络变化）、payload 原样保留。

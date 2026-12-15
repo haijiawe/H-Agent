@@ -88,13 +88,13 @@ cargo build --release --offline
 ```sh
 cd web && npm ci && npm run build && cd ..
 CARGO_TARGET_DIR=/tmp/haijiawe-target cargo build --release --offline
-# ./target/release/h
+# ./target/release/haijiawe
 ```
 
 想手动在构建好的二进制上复现标记检查：
 
 ```sh
-grep -aq 'assets/index-' target/release/h   # 退出 0 == 真 UI 已内嵌
+grep -aq 'assets/index-' target/release/haijiawe   # 退出 0 == 真 UI 已内嵌
 ```
 
 ## 5. 校验下载（SHA256SUMS）
@@ -144,7 +144,7 @@ PATH（不会下载）；没有打包好的图形安装器、签名安装包，�
 ```sh
 chmod +x haijiawe-linux-amd64     # 或者 haijiawe-darwin-arm64
 mv haijiawe-linux-amd64 haijiawe
-./h --version
+./haijiawe --version
 ```
 
 几条上手好用的命令：
@@ -185,7 +185,7 @@ chmod +x ./haijiawe-darwin-arm64
 ## 9. CI 验过什么，以及本地从没验过什么
 
 **2026-11-20 端到端演练过**，用的是一次 `workflow_dispatch` 运行
-（[44588872748](https://github.com/haijiawe/h/actions/runs/44588872748)），
+（[44588872748](https://github.com/haijiawe/agent-evolution/actions/runs/44588872748)），
 那正是工作流文档里写的干跑模式：它构建、校验、上传，但因为 ref 不是标签而跳过 `gh release create`。三个原生作业全部成功；二进制内部命令是 `haijiawe`。
 
 | 产物 | 字节数 | sha256（前 16 位） |

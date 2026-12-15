@@ -53,6 +53,11 @@ pub trait Policy: Send + Sync {
 pub struct ApprovalRequest {
     pub call: Call,
     pub reason: String,
+    /// Set by a recorder that wrote an `approval/request` row, so a browser
+    /// approver can wait for the decision naming this exact approval rather
+    /// than any older decision that happens to reuse the provider's call id.
+    #[serde(default)]
+    pub approval_id: String,
 }
 
 /// The one argument a person needs to see before consenting: the file, the

@@ -81,6 +81,16 @@ pub const ERR_SANDBOX: &str = "exec: sandbox refused the process";
 /// so `crates/cli` holds a test that the two agree.
 pub const RAW_CMDLINE_ENV: &str = "HAIJIWE_EXEC_RAW_CMDLINE";
 
+/// Name of the variable that tells a wrapper the env policy was applied with
+/// `env_clear` and only explicit entries should survive.
+///
+/// `Command` cannot report whether `env_clear` was called, so `wrap_command`
+/// cannot tell an isolated runner command from a normal one that inherits the
+/// host environment. The runner sets this marker before `apply`; a wrapper
+/// consumes and removes it. `haijiawe-sandbox` declares the same literal and a
+/// test in `crates/runtime` checks they agree.
+pub const ENV_ISOLATED_ENV: &str = "HAIJIWE_EXEC_ENV_ISOLATED";
+
 /// How long we keep draining a pipe after the child was reaped.
 ///
 /// A grandchild can inherit the pipe handle and keep it open after the direct
@@ -445,6 +455,7 @@ fn run_command(
         process.current_dir(dir);
     }
     env::apply(&mut process, command.env.as_deref());
+    process.env(ENV_ISOLATED_ENV, "1");
     if let Some(line) = &command.cmd_line {
         process.env(RAW_CMDLINE_ENV, line);
     }
@@ -467,6 +478,9 @@ fn run_command(
             ));
         }
     }
+    // A wrapper enforcer consumed the isolation marker while rebuilding the
+    // command; a no-op enforcer leaves it here, and the child must never see it.
+    process.env_remove(ENV_ISOLATED_ENV);
 
     if let Some(line) = &command.cmd_line {
         // An enforcer that inserts a wrapper rebuilt the command just above from

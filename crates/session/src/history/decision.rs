@@ -25,6 +25,10 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decision {
     pub call_id: String,
+    /// The approval request this decision answers. Empty on legacy decisions
+    /// written before approval ids were carried; callers that need exact
+    /// identity (web approvals) use [`DecisionWatcher::poll_approval`].
+    pub approval_id: String,
     pub decision: String,
     /// The free text the answerer typed. An approval may carry a note, and an
     /// answer to a question is carried the same way: the decision says yes or
@@ -37,6 +41,8 @@ pub struct Decision {
 struct DecisionPayload {
     #[serde(rename = "callId")]
     call_id_camel: String,
+    #[serde(alias = "approvalId", default)]
+    approval_id: String,
     id: String,
     decision: String,
     #[serde(default)]
@@ -93,7 +99,28 @@ impl DecisionWatcher {
     /// decision named. `poll` is the common case; this exists for callers that
     /// need to log which alias the writer used.
     pub fn poll_full(&mut self, call_id: impl AsRef<str>) -> Result<Option<Decision>> {
-        let call_id = call_id.as_ref();
+        let call_id = call_id.as_ref().to_string();
+        self.poll_matching(|decision| decision.call_id == call_id)
+    }
+
+    /// Wait for the decision answering one exact approval request.
+    ///
+    /// Provider call ids can repeat across turns; matching only by call id can
+    /// return an old `allow` for a new request. Web approvals use this entry
+    /// point with the random `approvalId` recorded on the request row.
+    pub fn poll_approval(&mut self, approval_id: impl AsRef<str>) -> Result<Option<Decision>> {
+        let approval_id = approval_id.as_ref();
+        if approval_id.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "session: decision watcher needs a non-empty approval id",
+            ));
+        }
+        let approval_id = approval_id.to_string();
+        self.poll_matching(|decision| decision.approval_id == approval_id)
+    }
+
+    fn poll_matching(&mut self, matches: impl Fn(&Decision) -> bool) -> Result<Option<Decision>> {
         if self.closed {
             return Err(Error::new(
                 ErrorKind::Conflict,
@@ -158,13 +185,14 @@ impl DecisionWatcher {
             };
             let decision = Decision {
                 call_id: payload.call_id(),
+                approval_id: payload.approval_id,
                 decision: payload.decision,
                 note: payload.note,
             };
             // An empty decision word is not an answer; keep scanning. The
             // vocabulary belongs to the contract, but an absent word does not
             // mean "allow".
-            if decision.call_id == call_id && !decision.decision.is_empty() {
+            if !decision.decision.is_empty() && matches(&decision) {
                 found = Some(decision);
                 break;
             }

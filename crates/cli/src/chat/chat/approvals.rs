@@ -212,7 +212,9 @@ impl Approver for RecordingApprover {
             .append(&request)
             .map_err(|e| e.message().to_string())?;
 
-        let answer = self.inner.approve(req.clone());
+        let mut inner_request = req.clone();
+        inner_request.approval_id = id.clone();
+        let answer = self.inner.approve(inner_request);
         // A self-recording inner approver writes its own decision on a real
         // answer; only its failure path needs the wrapper's audit line.
         if self.inner_records_decision && answer.is_ok() {
