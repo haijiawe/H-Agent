@@ -8,7 +8,7 @@ use agent_evolution_config::Config;
 use agent_evolution_exec::Sandbox;
 use agent_evolution_llm::Provider;
 use agent_evolution_tool::truncate::DefaultLimits;
-use agent_evolution_tool::{Approver, Asker, Limits, Tool};
+use agent_evolution_tool::{Approver, Asker, Class, Limits, Tool};
 use agent_evolution_workbench::Workbench;
 
 use super::McpAuth;
@@ -76,6 +76,20 @@ pub struct BuildOptions<'a> {
     /// `ask_user` tool at all: with nobody reachable, offering the tool would
     /// only teach the model to fail in a way that looks like a policy problem.
     pub asker: Option<Arc<dyn Asker>>,
+    /// Tools this host adds to the built set, each with the class that decides
+    /// how every sandbox mode treats it.
+    ///
+    /// A fork that adds a tool hands it over here instead of editing `build()`
+    /// in `mod.rs`: it is registered like a builtin, gets its rule from the same
+    /// class table (`agent_evolution_tool::action_for`), and is filtered by the
+    /// workbench like everything else.
+    ///
+    /// The class is not optional on purpose. A tool registered without one
+    /// would appear in the catalog and then be denied by every confined mode —
+    /// present but unrunnable, which is the failure mode hardest to diagnose
+    /// from the model's side. Naming the class makes the host say what the tool
+    /// does, and the policy derives the rest.
+    pub extra: Vec<(Arc<dyn Tool>, Class)>,
 }
 
 impl<'a> BuildOptions<'a> {
@@ -113,6 +127,7 @@ impl<'a> BuildOptions<'a> {
                 goal: false,
                 workbench: None,
                 asker: None,
+                extra: Vec::new(),
             },
         }
     }
@@ -203,6 +218,13 @@ impl<'a> BuildOptionsBuilder<'a> {
 
     pub fn asker(mut self, asker: Option<Arc<dyn Asker>>) -> Self {
         self.options.asker = asker;
+        self
+    }
+
+    /// Add one tool this host supplies. Call it once per tool; order is the
+    /// order they are registered in, which only matters for error messages.
+    pub fn tool(mut self, tool: Arc<dyn Tool>, class: Class) -> Self {
+        self.options.extra.push((tool, class));
         self
     }
 

@@ -40,6 +40,20 @@ cargo run -p agent-evolution-tool --example echo_tool
 没被点名的工具会被兜底策略拒绝。写文件、起进程或问人的工具必须
 `parallel_safe() == false`；只读工具才可以并行。
 
+**不想住进本仓的 builtin 清单？** 那是 fork 的常态，所以装配处有一个口子：
+
+```rust
+let options = RuntimeOptions::builder(cfg, provider, model, data_dir, workspace, "workspace-write")
+    .tool(Arc::new(MyTool::new()), agent_evolution_tool::Class::Read)
+    .build();
+```
+
+`Class` 不是可选的：工具的分类决定每个 sandbox 模式怎么对待它，规则由同一张
+`agent_evolution_tool::action_for` 表算出——和 builtin 用的是同一份，所以扩展不可能比同类
+builtin 更松。级别写宽了也没用：read-only 模式对 `Write` 类根本不出规则，兜底拒绝，工具照旧
+进目录但每次调用被拒（`code: "denied"`）。两条都在 `crates/runtime/src/wiring/tests.rs`
+里（`a_host_can_add_a_tool_without_editing_build`、`an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule`）。
+
 ## 3. 加一个设置页面
 
 样例：[`web/src/components/settings/DeveloperSection.tsx`](../web/src/components/settings/DeveloperSection.tsx)。

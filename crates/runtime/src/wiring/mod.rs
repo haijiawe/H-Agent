@@ -1652,6 +1652,24 @@ fn register_memory_tool(
     }
 }
 
+fn register_extra_tools(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+) {
+    for (tool, class) in &options.extra {
+        let name = tool.spec().name;
+        registry.register_arc(Arc::clone(tool));
+        // `None` means this mode offers that class no rule at all, and the
+        // mode's fallback decides — which is deny in every confined mode. An
+        // extra therefore cannot turn a read-only session into a writer by
+        // declaring itself something the mode would not hand a builtin.
+        if let Some(action) = agent_evolution_tool::action_for(&options.sandbox, *class) {
+            bridge_rules.push(agent_evolution_tool::Rule::new(name, "", action));
+        }
+    }
+}
+
 pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredTools> {
     let mut notes: Notes = Vec::new();
     let logger = NoteLogger::default();
@@ -1667,6 +1685,13 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     // normal tool, so it gets an allow rule in every sandbox mode.
     let mut bridge_rules: Vec<agent_evolution_tool::Rule> = Vec::new();
     register_memory_tool(&options, &registry, &mut bridge_rules);
+
+    // --- Host-contributed tools --------------------------------------------
+    // Registered before the workbench filter and the policy, so an extra is
+    // treated exactly like a builtin: a pack that does not name it removes it,
+    // and its rule comes from the same class table. This is the seam that lets
+    // a fork add a tool without editing this function.
+    register_extra_tools(&options, &registry, &mut bridge_rules);
     let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
     // The live half of the policy. MCP refresh tools append a rule here when a
     // server reveals a tool after startup; the overlay reads it on every call.

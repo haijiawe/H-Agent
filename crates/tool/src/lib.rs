@@ -71,7 +71,8 @@ pub use executor::{
 pub use lsp::{LspOptions, LspServer};
 pub use path::{is_outside, rel, resolve, PathError};
 pub use policy::{
-    approval_request, default_rules, merge, Rule, Rules, ACTION_ALLOW, ACTION_ASK, ACTION_DENY,
+    action_for, approval_request, default_rules, merge, Class, Rule, Rules, ACTION_ALLOW,
+    ACTION_ASK, ACTION_DENY,
 };
 pub use registry::Registry;
 pub use remote::{RemoteSandbox, RemoteShell, ERR_REMOTE_ESCALATION, ERR_REMOTE_INVALID};

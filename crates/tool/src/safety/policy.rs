@@ -425,6 +425,28 @@ fn rule_for(read_only: bool, class: Class) -> Option<&'static str> {
     }
 }
 
+/// What one mode does about one tool class, as the action string a [`Rule`]
+/// carries — or `None` when that mode offers the class no rule at all, in which
+/// case the mode's fallback decides (deny, in every confined mode).
+///
+/// This is the table [`default_rules`] fills itself from, exposed so a host that
+/// adds a tool can ask it instead of writing its own allow rule. An extension
+/// that goes through here cannot end up looser than a builtin doing the same
+/// kind of work, and it cannot quietly get a rule in a mode that would not give
+/// a builtin one.
+pub fn action_for(mode: &str, class: Class) -> Option<&'static str> {
+    match mode {
+        // Full access has no gate: every call is allowed by the fallback, so a
+        // per-tool allow rule says the same thing the mode already means.
+        "full-access" => Some(ACTION_ALLOW),
+        "read-only" => rule_for(true, class),
+        "workspace-write" => rule_for(false, class),
+        // Everywhere else an unknown mode is treated as read-only, and this
+        // function answers the same way rather than inventing a third rule.
+        _ => rule_for(true, class),
+    }
+}
+
 pub fn default_rules(mode: &str) -> Rules {
     let mut rules = match mode {
         "read-only" | "workspace-write" => {

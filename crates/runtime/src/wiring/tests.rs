@@ -815,6 +815,9 @@ fn build_options<'a>(cfg: &'a Config, data_dir: &Path, workspace: &str) -> Build
         // No person is reachable from a unit test, so the question tool
         // stays out of the set — the same rule the real hosts follow.
         asker: None,
+        // These tests describe the built-in set; a test that wants an extra
+        // pushes it here and says so.
+        extra: Vec::new(),
     }
 }
 
@@ -2312,4 +2315,95 @@ fn a_contributed_tool_name_collision_is_reported_and_the_first_owner_stays() {
             .any(|note| note.contains("already owns that name")),
         "the collision must be named: {notes:?}"
     );
+}
+
+/// A tool this host supplies, standing in for whatever a fork adds.
+struct HostTool {
+    marker: &'static str,
+}
+
+impl agent_evolution_tool::Tool for HostTool {
+    fn spec(&self) -> agent_evolution_llm::ToolSpec {
+        agent_evolution_llm::ToolSpec {
+            name: "host_tool".to_string(),
+            description: "a tool the host added through BuildOptions::extra".to_string(),
+            schema: json!({ "type": "object" }),
+        }
+    }
+
+    fn call(&self, _call: agent_evolution_tool::Call) -> agent_evolution_tool::Result {
+        agent_evolution_tool::Result::ok(self.marker)
+    }
+}
+
+fn host_call() -> agent_evolution_llm::ToolCall {
+    agent_evolution_llm::ToolCall {
+        id: "call-host".to_string(),
+        name: "host_tool".to_string(),
+        args: json!({}),
+    }
+}
+
+#[test]
+fn a_host_can_add_a_tool_without_editing_build() {
+    let cfg = Config::defaults();
+    let base = scratch("extra-tool");
+    let workspace = base.to_string_lossy().to_string();
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.extra.push((
+        Arc::new(HostTool {
+            marker: "the host tool ran",
+        }),
+        agent_evolution_tool::Class::Read,
+    ));
+    let wired = build(options).expect("the extra tool must not break the build");
+
+    let names = wired.names();
+    assert!(
+        names.iter().any(|name| name == "host_tool"),
+        "the extra tool is not in the catalog: {names:?}"
+    );
+
+    // Registered is not the same as runnable: a tool with no rule is denied by
+    // every confined mode, and this asserts the rule was derived from the class.
+    let outcome = wired
+        .runner()
+        .run(host_call())
+        .expect("the runner answers, deny included");
+    assert!(
+        !outcome.is_error,
+        "the extra tool was refused: {}",
+        outcome.output
+    );
+    assert!(outcome.output.contains("the host tool ran"));
+}
+
+#[test]
+fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
+    // Read-only mode hands a `Write` class no rule at all. The extra is still
+    // registered (the catalog is a build-time fact) but every call is denied by
+    // the fallback — the extension seam is not a way around the mode.
+    let cfg = Config::defaults();
+    let base = scratch("extra-tool-read-only");
+    let workspace = base.to_string_lossy().to_string();
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.sandbox = "read-only".to_string();
+    options.extra.push((
+        Arc::new(HostTool {
+            marker: "must not run",
+        }),
+        agent_evolution_tool::Class::Write,
+    ));
+    let wired = build(options).expect("the extra tool must not break the build");
+
+    let outcome = wired
+        .runner()
+        .run(host_call())
+        .expect("the runner answers, deny included");
+    assert!(
+        outcome.is_error,
+        "a write-class extra ran under read-only: {}",
+        outcome.output
+    );
+    assert_eq!(outcome.code, "denied");
 }
