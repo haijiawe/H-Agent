@@ -9,7 +9,7 @@
 [![ci](https://github.com/haijiawe/h/actions/workflows/ci.yml/badge.svg)](https://github.com/haijiawe/h/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-0.2.1-0a4a57.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/rust-2021%20%7C%20MSRV%201.100.1-orange.svg)](Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](AGENTS.md)
 
@@ -212,8 +212,11 @@ pwsh -File check.ps1
 
 ## License
 
-本项目采用 **MIT 许可证**（SPDX：`MIT`），允许使用、复制、修改、合并、发布、再授权与销售，
-唯一条件是保留版权声明与本许可声明；软件按原样提供，不附带任何担保。完整条款见 [LICENSE](LICENSE)。
+本项目采用 **PolyForm Noncommercial License 1.0.0**（SPDX：`PolyForm-Noncommercial-1.0.0`）：
+允许个人学习、研究、实验、业余项目以及慈善、教育、公共研究、公共安全/卫生、环保、政府机构等**非商业用途**，
+可修改与分发；**任何商业用途必须另行取得作者授权**，商业授权联系：https://github.com/haijiawe 。
+分发时必须附带许可条款与 `Required Notice` 声明（见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）；软件按原样提供，不附带任何担保。
+这是源码公开的非商业许可，不是 OSI 认可的开源许可。
 
 第三方组件仍按它们原来的许可证分发：`web/src/vendor/` 与 `web/src/morrow/` 等目录里的 MIT
 代码保留原版权与许可声明，不因本项目换证而改变；使用这些第三方部分时以各目录的

@@ -481,8 +481,8 @@ experts 77、team 48），而 `haijiawe plugin|expert|team|market` 是 CLI 命�
   [apps/desktop/README.md](../apps/desktop/README.md)——因为套在既有 UI 外面的一个 Tauri 窗口只需要 workspace 外一个 crate，而
   harness 里什么都不改。那个窗口里的编辑器曾经是只读的，现在能保存：一次保存走 `PUT /api/sessions/{id}/file`，带
   `expectedSha256`，追加一条 `file/write` 事件；会话只读、路径逃逸和摘要过期都在写之前拒绝。它刻意不是 `tool/call`——模型没有参与，策略和审批约束的是模型在无人看管时能做什么——而 `file/write` 这条记录正是让它可复核的东西。
-- **一份许可证。** 已定：`Cargo.toml` 写着 `license = "MIT"`，`LICENSE` 放着 MIT 文本；
-  允许商用与再分发，只需保留版权与许可声明。`web/src/vendor/` 与
+- **一份许可证。** 已定：`Cargo.toml` 写着 `license = "PolyForm-Noncommercial-1.0.0"`，`LICENSE` 放着 PolyForm Noncommercial 1.0.0 文本，`NOTICE` 带 `Required Notice`；
+  允许非商业使用、修改与再分发，商业用途必须另行取得作者授权（https://github.com/haijiawe ）。`web/src/vendor/` 与
   `web/src/morrow/` 里的第三方代码仍按各自 `LICENSE` 分发，不因本项目换证而改变。
 
 ## 7. 风险

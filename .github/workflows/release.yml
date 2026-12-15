@@ -231,7 +231,9 @@ jobs:
           merge-multiple: true
 
       - name: Stage license
-        run: cp LICENSE dist/LICENSE
+        run: |
+          cp LICENSE dist/LICENSE
+          cp NOTICE dist/NOTICE
 
       - name: Generate and verify SHA256SUMS
         working-directory: dist
@@ -250,6 +252,7 @@ jobs:
           path: |
             dist/haijiawe-*
             dist/LICENSE
+            dist/NOTICE
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
@@ -277,4 +280,4 @@ jobs:
             --title "H ${version}" \
             --generate-notes \
             --verify-tag \
-            haijiawe-* LICENSE SHA256SUMS
+            haijiawe-* LICENSE NOTICE SHA256SUMS

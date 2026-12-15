@@ -175,9 +175,9 @@ chmod +x ./haijiawe-darwin-arm64
 
 ## 8. 许可证
 
-本 workspace 采用 MIT 许可证：`LICENSE` 放着许可证全文，`Cargo.toml` 声明 `license = "MIT"`。
-使用、复制、修改、合并、发布、再授权与销售都允许，唯一条件是保留版权声明与本许可声明；
-软件按原样提供，不附带任何担保。
+本 workspace 采用 PolyForm Noncommercial License 1.0.0：`LICENSE` 放着许可证全文，`Cargo.toml` 声明 `license = "PolyForm-Noncommercial-1.0.0"`。
+个人学习、研究、实验及非商业组织等非商业用途允许使用、修改与分发；任何商业用途必须另行取得作者授权
+（联系 https://github.com/haijiawe ）。分发时必须保留许可条款与 `NOTICE` 中的 `Required Notice`；软件按原样提供，不附带任何担保。
 
 本项目源自的 DeepSeek Harness 上游代码仍保留其 MIT 许可；`web/node_modules/`、`web/src/vendor/`
 与 `web/src/morrow/` 等目录里的第三方代码也仍属于那些项目，按各自许可证分发。

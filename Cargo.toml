@@ -11,7 +11,7 @@ members = ["crates/*", "tools/archcheck", "tools/bench", "tests/e2e", "tests/ws"
 version = "0.2.1"
 edition = "2021"
 rust-version = "1.100.1"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 
 # The dependency budget. Every entry answers "why not the standard library".
 # Adding a line here is a decision; see docs/08-rust-port.md §3.
