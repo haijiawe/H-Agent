@@ -2,7 +2,7 @@
 dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
-public: [Agent, AgentOptions, Config, Error, ErrorKind, Event, EventType, Provider, ToolSpec, Host, Runtime, RuntimeOptions, Store, StoreOptions, Call, Executor, Registry, Rule, Rules, Tool]
+public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, Request, Stream, Delta, ToolCallDelta, Host, Runtime, RuntimeOptions, Store, StoreOptions, Call, Executor, Registry, Rule, Rules, Tool]
 may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-core, agent-evolution-llm, agent-evolution-runtime, agent-evolution-session, agent-evolution-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
@@ -20,17 +20,28 @@ gate: cargo run -q -p archcheck --offline
 ```rust
 use agent_evolution_kernel::*;
 
-let store = Store::new(StoreOptions::new(path))?;
-let agent = Agent::new(AgentOptions::new(provider, store, model, session, workspace))?;
+let log = Store::open(path, StoreOptions { sync_every: 1, no_fsync: true })?;
+let mut options = AgentOptions::new(provider, Arc::new(log), model, session, workspace);
+options.system = "you are a test".to_owned();
+let agent = Agent::new(options)?;
+let (result, error) = agent.run("ping");
 ```
+
+这段不是示意：`crates/kernel/tests/minimal_agent.rs` 就是它，`cargo test -p agent-evolution-kernel` 会编译并跑
+起来——一个自带流式 provider、写真实事件日志、跑完一个回合的最小装配。写在这里的代码过期了，测试先红。
 
 它回答的是「我要嵌入这个内核，第一行 `use` 写什么」，而不是「这个仓库一共有什么」。
 
 ## 公开面
 
-`Agent`、`AgentOptions`、`ToolRunner`、`ToolResult`；`Store`、`StoreOptions`；`Provider`、`ToolSpec`；
-`Runtime`、`RuntimeOptions`、`Host`；`Call`、`Executor`、`Registry`、`Tool`、`Rule`、`Rules`；
-`Config`；`Event`、`EventType`、`Error`、`ErrorKind`。
+`Agent`、`AgentOptions`、`EventLog`、`ToolRunner`、`ToolResult`；`Store`、`StoreOptions`；`Provider`、`ToolSpec`，
+以及写一个 provider 要用到的 `Request`、`Stream`、`Delta`、`ToolCallDelta`；`Runtime`、`RuntimeOptions`、`Host`；
+`Call`、`Executor`、`Registry`、`Tool`、`Rule`、`Rules`；`Config`；`Event`、`EventType`、`Error`、`ErrorKind`、
+`Result`。
+
+`Provider` 不在这个列表里实现不了任何东西——它的入参和出参（`Request`、`Stream`、`Delta`）必须一起导出，
+否则二改只能反过来依赖 `llm` 包，“一个箱子”就是空话。工具那一侧同理：`ToolRunner` 的 `specs`/`run` 用
+`ToolSpec`、`Call`、`ToolResult`。
 
 出现在这里的名字是承诺：minor 版本内不改含义。不在这里的不是承诺——嵌套模块、只给 CLI 用的 helper、
 `docs/30-extension-recipes.md` 里让你去**改**而不是 import 的东西。

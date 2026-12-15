@@ -63,6 +63,14 @@ npx vitest run src/components/settings/DeveloperSection.test.tsx
 
 ## 4. 库级复用 runtime
 
+要嵌入而又不想学二十几个 crate 的名字，只依赖 `agent-evolution-kernel`：它是纯 `pub use` 的门面，
+`Provider`、`Request`、`Stream`、`Delta`、`Agent`、`AgentOptions`、`EventLog`、`Store`、`ToolRunner` 都在里面。
+最小的“自带 provider 跑一个回合”不是示意代码，是 `crates/kernel/tests/minimal_agent.rs`——它编译、也跑：
+
+```text
+cargo test --offline -p agent-evolution-kernel
+```
+
 要在另一个宿主里复用工具装配，用稳定门面：
 
 ```rust
