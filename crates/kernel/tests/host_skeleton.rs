@@ -17,9 +17,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use agent_evolution_kernel::{
-    build, Agent, AgentOptions, BuildOptions, Call, CallResult, Class, Config, Delta, Event,
-    EventLog, EventType, Host, Provider, Request, Result, Runtime, RuntimeOptions, Store,
-    StoreOptions, Stream, Tool, ToolCallDelta, ToolRunner, ToolSpec, WiredTools,
+    build, Agent, AgentOptions, BuildOptions, Call, CallResult, Class, Config, Delta, Dispatch,
+    Event, EventLog, EventType, EventView, Hook, HookCall, HookOutcome, Hooks, Host, Message,
+    Provider, Request, Result, Runtime, RuntimeOptions, Store, StoreOptions, Stream, Tool,
+    ToolCallDelta, ToolRunner, ToolSpec, WiredTools,
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -560,5 +561,214 @@ fn a_tool_less_host_refuses_instead_of_quietly_getting_the_runner() {
             .iter()
             .any(|(kind, payload)| kind == "tool/result" && payload.contains("should not be read")),
         "the tool-less host ran the tool anyway"
+    );
+}
+
+/// A provider that records the text of every message it is asked to send.
+struct Recording {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Provider for Recording {
+    fn stream(&self, request: &Request) -> Result<Box<dyn Stream>> {
+        self.seen
+            .lock()
+            .expect("the recorder's lock")
+            .extend(request.messages.iter().map(|m| m.content.clone()));
+        Ok(Box::new(Canned {
+            deltas: answer().into_iter(),
+        }))
+    }
+}
+
+#[test]
+fn a_host_can_watch_a_turn_it_does_not_control() {
+    // The other half of "a host owns the turn": it can see it happen. Every
+    // appended event is offered to the listeners, so a UI can draw a spinner
+    // without parsing the log or re-implementing the loop.
+    let (root, data, cfg) = sandbox("watch");
+    std::fs::write(root.join("a.txt"), "watched").expect("write the fixture");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+    let workspace = root.path.to_string_lossy().to_string();
+
+    let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    let dispatch = Dispatch::none()
+        // Registration order matters: the panicking listener is first, so a loop
+        // that let one listener end the chain would never reach the recorder.
+        .on_emit(Arc::new(|_: &EventView<'_>| panic!("observer blew up")))
+        .on_emit(Arc::new(move |view: &EventView<'_>| {
+            sink.lock()
+                .expect("the tap's lock")
+                .push(view.typ.to_owned());
+        }));
+
+    let runtime = Runtime::build(
+        RuntimeOptions::builder(
+            &cfg,
+            Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+            "fake-model",
+            &data.path,
+            workspace.clone(),
+            "read-only",
+        )
+        .build(),
+    )
+    .expect("build the runtime");
+
+    let mut options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        log,
+        "fake-model",
+        session,
+        workspace,
+    );
+    options.system = "you are a test".to_owned();
+    options.dispatch = dispatch.clone();
+    let host = Host::from_runtime(runtime, options).expect("build the host");
+    let (_result, error) = host.run("read a.txt");
+    assert!(error.is_none(), "the turn failed: {error:?}");
+
+    let observed = seen.lock().expect("the tap's lock").clone();
+    // Order is the point: a host drawing a spinner needs "the tool started"
+    // before "the tool answered", and both inside the turn.
+    let at = |kind: &str| {
+        observed
+            .iter()
+            .position(|seen| seen == kind)
+            .unwrap_or_else(|| panic!("the tap never saw {kind:?}: {observed:?}"))
+    };
+    assert!(
+        at("turn/start") < at("tool/call"),
+        "the tool call came before the turn: {observed:?}"
+    );
+    assert!(
+        at("tool/call") < at("tool/result"),
+        "the result came before the call: {observed:?}"
+    );
+    assert!(
+        at("tool/result") < at("turn/end"),
+        "the turn ended before the tool answered: {observed:?}"
+    );
+    // One listener panicked on every event; the rest still ran, and the record
+    // of what went wrong is readable instead of being swallowed.
+    let problems = dispatch.problems();
+    assert!(
+        !problems.is_empty() && problems.iter().all(|p| p.index == 0),
+        "the panicking listener was not recorded: {problems:?}"
+    );
+    assert!(
+        host.runtime().names().iter().any(|name| name == "fs_read"),
+        "the host no longer holds the tools it ran"
+    );
+}
+
+#[test]
+fn a_host_can_veto_a_tool_call_before_the_runner_sees_it() {
+    // `pre-tool` runs after `tool/call` is durable and before the runner starts.
+    // A hook can refuse; it cannot rewrite arguments the model already sent.
+    let (root, data, cfg) = sandbox("veto");
+    std::fs::write(root.join("a.txt"), "secret material").expect("write the fixture");
+    let wired = wired(
+        &cfg,
+        Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}"),
+        &data.path,
+        &root.path,
+        "read-only",
+    );
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+
+    let mut hooks = Hooks::none();
+    hooks.push(Hook::new("host-veto", |call: &HookCall<'_>| {
+        if let HookCall::PreTool { call, .. } = call {
+            if call.name == "fs_read" {
+                return Ok(HookOutcome::DenyTool {
+                    code: "host_veto".to_owned(),
+                    message: "this host does not let the model read that file".to_owned(),
+                });
+            }
+        }
+        Ok(HookOutcome::Unchanged)
+    }));
+
+    let mut options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        log,
+        "fake-model",
+        session,
+        root.path.to_string_lossy().to_string(),
+    );
+    options.system = "you are a test".to_owned();
+    options.tools = Some(runner_of(&wired));
+    options.hooks = hooks;
+    let agent = Agent::new(options).expect("build the agent");
+
+    let (_result, error) = agent.run("read a.txt");
+    assert!(
+        error.is_none(),
+        "a vetoed call is a tool result, not a failed turn: {error:?}"
+    );
+
+    let events = payloads(&store);
+    let refused = events
+        .iter()
+        .find(|(kind, _)| kind == "tool/result")
+        .map(|(_, payload)| payload.clone())
+        .expect("a vetoed call still records a result");
+    assert!(
+        refused.contains("host_veto") && refused.contains("does not let the model read"),
+        "the veto's own code and message are what the model reads: {refused}"
+    );
+    assert!(
+        !refused.contains("secret material"),
+        "the runner ran the call anyway: {refused}"
+    );
+}
+
+#[test]
+fn a_host_can_rewrite_what_the_model_is_asked() {
+    // `pre-step` is the rewriting counterpart: the host sees the message list
+    // and can replace it. Here it injects one line of its own policy — the
+    // smallest real use, and enough to prove the seam reaches the request.
+    let (root, data, _cfg) = sandbox("rewrite");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+
+    let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let provider = Arc::new(Recording {
+        seen: Arc::clone(&seen),
+    });
+
+    let mut hooks = Hooks::none();
+    hooks.push(Hook::new("host-policy", |call: &HookCall<'_>| {
+        if let HookCall::PreStep { messages, .. } = call {
+            let mut rewritten = vec![Message::user("the operator requires terse answers")];
+            rewritten.extend(messages.iter().cloned());
+            return Ok(HookOutcome::Messages(rewritten));
+        }
+        Ok(HookOutcome::Unchanged)
+    }));
+
+    let mut options = AgentOptions::new(
+        provider,
+        log,
+        "fake-model",
+        session,
+        root.path.to_string_lossy().to_string(),
+    );
+    options.system = "you are a test".to_owned();
+    options.hooks = hooks;
+    let agent = Agent::new(options).expect("build the agent");
+
+    let (_result, error) = agent.run("hello");
+    assert!(error.is_none(), "the turn failed: {error:?}");
+
+    let seen = seen.lock().expect("the recorder's lock");
+    assert!(
+        seen.iter()
+            .any(|text| text.contains("the operator requires terse")),
+        "the request never carried the hook's line: {seen:?}"
     );
 }

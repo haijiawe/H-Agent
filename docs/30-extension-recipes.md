@@ -109,6 +109,10 @@ cargo test --offline -p agent-evolution-kernel
 - `ToolCall` 是 `ToolRunner::run` 的入参，必须能从门面拿到（`agent_evolution_kernel::ToolCall`），否则
   二改者写不出一个工具。这类“入参出参要一起导出”的规则在 `crates/kernel/README.md` 有写。
 
+想看着回合跑、或者改一次请求/拒一次调用，也在门面上：`Dispatch`（观察，不能否决）与 `Hooks`
+（改写，每次改都落 `hook/rewrite`）。`AgentOptions::dispatch` / `AgentOptions::hooks` 直接赋值即可，
+`crates/kernel/tests/host_skeleton.rs` 里有三条可抄的用法。
+
 要在另一个宿主里复用工具装配，用稳定门面：
 
 ```rust

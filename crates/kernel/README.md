@@ -2,7 +2,7 @@
 dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
-public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, Store, StoreOptions, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool]
+public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, Store, StoreOptions, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
 may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-core, agent-evolution-llm, agent-evolution-runtime, agent-evolution-session, agent-evolution-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
@@ -42,8 +42,8 @@ let (result, error) = agent.run("ping");
 装配也是承诺的一部分。只导出 `Tool` 而不导出 `build`，宿主就只能自己复制一遍 wiring——那正是这个 crate
 要消灭的事。所以装配门也在这里：`BuildOptions::builder(cfg, provider, model, data_dir, workspace, mode)`
 进，`WiredTools` 出（registry、policy、executor、runner）。`crates/kernel/tests/host_skeleton.rs` 就是照这条
-路走完的四件事：装配、跑一个真 read-only 回合、确认 `fs_write` 被拒且没落盘、用 `.tool(tool, Class::Read)`
-自带工具。
+路走完的事：装配、跑一个真 read-only 回合、确认 `fs_write` 被拒且没落盘、用 `.tool(tool, Class::Read)`
+自带工具、用门面自己的 `Runtime` 建 `Host`、无工具宿主拒绝整轮。
 
 两个名字是为了“能写出 impl”才导出的，不是顺手带的：
 
@@ -55,6 +55,19 @@ let (result, error) = agent.run("ping");
 `Provider` 不在这个列表里实现不了任何东西——它的入参和出参（`Request`、`Stream`、`Delta`）必须一起导出，
 否则二改只能反过来依赖 `llm` 包，“一个箱子”就是空话。工具那一侧同理：`ToolRunner` 的 `specs`/`run` 用
 `ToolSpec`、`Call`、`ToolResult`。
+
+两个接缝也在门面上，因为「跑一轮、读结果」只是宿主最低限度的需求：
+
+- **观察**：`Dispatch`、`EventView`、`Listener`、`Problem`。日志每追加一行就通知一次，监听器拿到的是一份
+  借来的视图——不能写日志、不能否决，抛异常会被记进 `problems` 且后面的人照跑。画 spinner、算 token
+  用量、把回合过程镜像到别处，都用它。
+- **改写**：`Hook`、`HookCall`、`HookOutcome`、`Hooks`，外加它们要用的 `Message`、`Role`。`pre-step`
+  换消息表、`request` 换请求、`pre-tool` 拒一次调用、`post-tool` 换结果。`HookOutcome::Messages` 拿不到
+  `Message` 这个名字就构造不出来，所以两个类型一起导出。
+
+`crates/kernel/tests/host_skeleton.rs` 三条测试分别钉住：宿主看着回合跑完整（顺序是 turn/start →
+tool/call → tool/result → turn/end，且一个会 panic 的监听器拖不住别人）、`pre-tool` 能拒掉一次读且模型
+读到的是钩子自己的 code 与 message、`pre-step` 注入的那行字确实进了 provider 的请求。
 
 出现在这里的名字是承诺：minor 版本内不改含义。不在这里的不是承诺——嵌套模块、只给 CLI 用的 helper、
 `docs/30-extension-recipes.md` 里让你去**改**而不是 import 的东西。

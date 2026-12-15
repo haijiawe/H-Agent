@@ -18,10 +18,25 @@
 //! `architecture.yaml` says which way dependencies are allowed to point.
 
 pub use agent_evolution_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
+// The two seams a host uses to take part in a turn it does not own.
+//
+// `Dispatch`/`EventView`/`Listener` observe: every appended event is offered to
+// them by value, they cannot write the log and cannot veto anything. `Hook`/
+// `HookCall`/`HookOutcome`/`Hooks` rewrite: `pre-step`, `request`,
+// `request-error`, `pre-tool` (veto), `post-tool` (replace the result). Without
+// these names on the façade a fork can start a turn and read its result, but
+// cannot show a spinner, redact a result, or refuse a call — which is most of
+// what a second-party UI does all day.
+pub use agent_evolution_agent::{
+    Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem,
+};
 pub use agent_evolution_config::Config;
 pub use agent_evolution_core::{Error, ErrorKind, Event, EventType, Result};
+// `Message` and `Role` are here because a `pre-step` hook receives a
+// `&[Message]` and returns a replacement `Vec<Message>`: a seam whose subject
+// cannot be named from the façade is a seam a fork cannot use.
 pub use agent_evolution_llm::{
-    Delta, Provider, Request, Stream, ToolCall, ToolCallDelta, ToolSpec,
+    Delta, Message, Provider, Request, Role, Stream, ToolCall, ToolCallDelta, ToolSpec,
 };
 // The assembly door, not just the pieces. `build` is where a sandbox mode
 // becomes a tool set and a policy, and `WiredTools` is what comes out: a

@@ -67,6 +67,22 @@ config，两种行为，差别只在宿主那一侧出现。现在 CLI 也改成
 `crates/runtime/src/wiring/tests.rs` 用测试钉住三件事（改文件后 `[auto verify]`、无清单时如实报没跑、
 `core + tool_search` 形状）。
 
+### 看见一轮，和改一轮
+
+`Host::run` 返回的是结果，不是过程。宿主需要过程（画 spinner、算用量、把回合镜像到别处）时用
+`Dispatch`：日志每追加一行就通知一次，监听器拿到借来的 `EventView`，不能写日志也不能否决；一个
+监听器 panic 只把自己记进 `problems`，后面的照跑。这是**观察**。
+
+要真改动就走 `Hooks`：`pre-step` 换消息表，`request` 换请求，`request-error` 要一次重试，
+`pre-tool` 拒一次调用（`HookOutcome::DenyTool`，模型读到的是钩子自己的 code 与 message），
+`post-tool` 换结果。这是**改写**，每一次改写都落一行 `hook/rewrite`，所以“谁动了这个请求”是
+可查的，而不是靠猜。`pre-tool` 不能改写参数：模型发出去的参数已经进日志了。
+
+两套类型都在门面上（`Dispatch`/`EventView`/`Listener`/`Problem`、`Hook`/`HookCall`/`HookOutcome`/
+`Hooks`，以及构造替换消息用的 `Message`/`Role`），`crates/kernel/tests/host_skeleton.rs` 三条测试分别
+钉住：宿主看着回合跑完（顺序 turn/start → tool/call → tool/result → turn/end，且一个 panic 的监听器
+拖不住别人）、`pre-tool` 拒掉一次读且模型读到钩子的原话、`pre-step` 注入的字确实进了 provider 的请求。
+
 ## 3. 不承诺的部分
 
 - **不保证并发安全。** `Host` 没有内部 turn 队列；两个线程同时 `run` 是调用方的错误，
