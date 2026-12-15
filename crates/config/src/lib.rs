@@ -2964,11 +2964,11 @@ pub fn load(path: &Path) -> Result<Config> {
 /// compatibility layer. Existing local sessions are test data, not a migration
 /// obligation.
 pub fn home_dir() -> Result<PathBuf> {
-    if let Some(value) = nonempty_var(haijiawe_core::identity::HOME_ENV) {
+    if let Some(value) = nonempty_var("HAIJIWE_HOME") {
         return Ok(PathBuf::from(value));
     }
     match user_home_dir() {
-        Some(home) => Ok(home.join(haijiawe_core::identity::HOME_DIR)),
+        Some(home) => Ok(home.join(".haijiawe")),
         None => Err(Error::new(
             ErrorKind::NotFound,
             "config: locate home directory: no home directory in the environment",

@@ -13,7 +13,6 @@ public:
   - Error
   - ErrorKind
   - Result
-  - identity
 may_import: []
 must_not:
   - import any other haijiawe crate
@@ -35,8 +34,6 @@ gate: cargo test -p haijiawe-core --offline
 | `primitives/` | SHA-256（`digest`）、错误词汇（`error`）、UTF-8/时钟（`text`） |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
-
-`src/identity.rs` 放固定底层名字：大写 `BRAND = "HAIJIWE"`（展示与环境变量前缀）、小写 `NAME = "haijiawe"`（包前缀、二进制、状态目录、WS 子协议、协议头），以及由它们派生的运行时锚点常量。底层名字不可改：二进制被改成别的名字时直接拒绝启动（exit 2）；包名、二进制或常量漂移时 `tests/identity.rs` 会失败并指出漂移位置。二改可换上层展示文案，但必须保留这套底层锚点。
 
 ## 公开面
 

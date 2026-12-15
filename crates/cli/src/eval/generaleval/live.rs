@@ -389,7 +389,7 @@ pub(super) fn run_live_card_inner(
 pub(super) fn live_system(suite: &Suite, card: &TaskCard, workspace: &Path) -> String {
     let exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| haijiawe_core::identity::NAME.to_string());
+        .unwrap_or_else(|_| "haijiawe".to_string());
     format!(
         "You are running the {} acceptance card {} ({}). Work only inside the \
          workspace {}. Use the tools you are offered. This card allows at most {} steps \
@@ -433,10 +433,7 @@ pub(super) fn install_haijiawe_shim(workspace: &Path) -> Result<(), String> {
     #[cfg(windows)]
     let (name, body) = ("haijiawe.cmd", format!("@echo off\r\n\"{exe}\" %*\r\n"));
     #[cfg(not(windows))]
-    let (name, body) = (
-        haijiawe_core::identity::NAME,
-        format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"),
-    );
+    let (name, body) = ("haijiawe", format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"));
     let path = workspace.join(name);
     fs::write(&path, body).map_err(|err| format!("write {}: {err}", path.display()))?;
     #[cfg(not(windows))]

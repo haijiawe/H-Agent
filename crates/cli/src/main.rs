@@ -12,15 +12,6 @@ fn main() {
     // indistinguishable from the real command; on Windows/macOS it is a no-op.
     haijiawe_sandbox::maybe_exec_helper();
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(stem) = exe.file_stem().and_then(|value| value.to_str()) {
-            if let Some(error) = haijiawe_core::identity::binary_mismatch_error(stem) {
-                eprintln!("{error}");
-                std::process::exit(2);
-            }
-        }
-    }
-
     let args: Vec<String> = std::env::args().skip(1).collect();
     let stdout = io::stdout();
     let stderr = io::stderr();

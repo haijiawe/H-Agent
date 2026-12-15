@@ -30,7 +30,7 @@ use haijiawe_agent::{Dispatch, EventView};
 use serde_json::{json, Value};
 
 /// The `service.name` every span carries.
-const SERVICE_NAME: &str = haijiawe_core::identity::NAME;
+const SERVICE_NAME: &str = "haijiawe";
 
 #[derive(Default, Clone, Copy)]
 struct Usage {

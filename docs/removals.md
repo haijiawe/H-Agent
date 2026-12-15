@@ -45,7 +45,16 @@
 | 同期 | 旧名 `docs/dsh-vs-forge.md`（已改名为右列） | [dsh-vs-haijiawe.md](dsh-vs-haijiawe.md) | 4 处引用 |
 | 2026-12-15 | `h` | `jw` | 26 个 crate 名（`jw-core`…`jw-kernel`）、`jw_*` 模块路径、60 个 `JW_*` 环境变量、`~/.jw`、WS 子协议 `jw.v1`、协议头 `X-JW-Protocol`、`bin/` 下的 `jw.exe`、AppContainer profile 前缀 `jw.sandbox.*`、`localStorage` 的 `jw.*` 键、OpenTelemetry 的 `jw.turn`/`jw.cost.*` 属性名 |
 | 2026-12-16 | `jw` | `wen` | 26 个 crate 名（`wen-core`…`wen-kernel`）、`wen_*` 模块路径、60 个 `WEN_*` 环境变量、`~/.wen`、WS 子协议 `wen.v1`、协议头 `X-WEN-Protocol`、`bin/` 下的 `wen.exe`、AppContainer profile 前缀 `wen.sandbox.*`、`localStorage` 的 `wen.*` 键、OpenTelemetry 的 `wen.turn`/`wen.cost.*` 属性名、`web/package-lock.json` 的 `h-web` 一并归位为 `wen-web` |
-| 2026-12-16（同日） | `wen` | `haijiawe`（大写 `HAIJIWE`） | 26 个 crate 名（`haijiawe-core`…`haijiawe-kernel`）、`haijiawe_*` 模块路径、`HAIJIWE_*` 环境变量、`~/.haijiawe`、WS 子协议 `haijiawe.v1`、协议头 `X-HAIJIWE-Protocol`、`bin/` 下的 `haijiawe.exe`、AppContainer profile 前缀 `haijiawe.sandbox.*`、`localStorage` 的 `haijiawe.*` 键、OpenTelemetry 的 `haijiawe.turn`/`haijiawe.cost.*` 属性名、`web/package-lock.json` 的 `haijiawe-web`；底层名字同时固定为不可改（`crates/core/src/identity.rs`） |
+| 2026-12-16（同日） | `wen` | `haijiawe`（大写 `HAIJIWE`） | 26 个 crate 名（`haijiawe-core`…`haijiawe-kernel`）、`haijiawe_*` 模块路径、`HAIJIWE_*` 环境变量、`~/.haijiawe`、WS 子协议 `haijiawe.v1`、协议头 `X-HAIJIWE-Protocol`、`bin/` 下的 `haijiawe.exe`、AppContainer profile 前缀 `haijiawe.sandbox.*`、`localStorage` 的 `haijiawe.*` 键、OpenTelemetry 的 `haijiawe.turn`/`haijiawe.cost.*` 属性名、`web/package-lock.json` 的 `haijiawe-web`（当时一并加入的底层名字锁定已在下一条移除） |
+
+## 2026-12-16：移除底层名字锁定
+
+| 项 | 内容 |
+| --- | --- |
+| 删了什么 | 已删除 core/src 与 core/tests 下的 `identity.rs`（约 45 行与 197 行），以及 `main.rs` 里的二进制名拒绝启动检查 |
+| 为什么 | 用户决定不再锁底层名字，允许自由改名与二改；名字保护交给许可证与协议约定 |
+| 替代 | `HOME_ENV` / `HOME_DIR` / `WS_SUBPROTOCOL` 与 `NAME` 的用点各自回到本地字面量；二进制改回什么名字都能启动 |
+| 原始记录 | 本表上一条（`wen` → `haijiawe`）与提交 `eb8a5ba`、`d4c2e64` |
 
 改名时**刻意保留**了四处旧名，因为改掉会让它们指向不存在的东西：
 

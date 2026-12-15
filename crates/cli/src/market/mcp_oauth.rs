@@ -629,7 +629,7 @@ fn register_client(
         "token_endpoint_auth_method": "none",
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "client_name": haijiawe_core::identity::NAME,
+        "client_name": "haijiawe",
         "scope": scope,
     });
     let response = post_json(client, endpoint, &body)?;
