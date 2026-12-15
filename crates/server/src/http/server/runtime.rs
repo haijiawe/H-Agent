@@ -230,6 +230,18 @@ impl Server {
     }
 
     pub(super) fn dispatch(&self, request: &Request, stream: &mut TcpStream) -> Option<Response> {
+        self.route(request, Some(stream))
+    }
+
+    /// The whole routing table, with the connection optional.
+    ///
+    /// `None` is the in-process transport ([`Server::call`]): every route that
+    /// only reads and writes values answers exactly as it does on a socket, and
+    /// the two that hand the connection to a protocol (`stream`, `terminal`) say
+    /// so instead of pretending. One table, so a second transport cannot drift
+    /// from the socket's behaviour — and cannot skip `authorize` or the protocol
+    /// check by taking this path.
+    fn route(&self, request: &Request, stream: Option<&mut TcpStream>) -> Option<Response> {
         if request.path == "/healthz" {
             return Some(
                 self.handle_health(request)
@@ -248,18 +260,31 @@ impl Server {
         }
         let rest = request.path.trim_start_matches("/api/");
         let segments: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
-        if segments.len() == 3 && segments[2] == "stream" && request.method == "GET" {
-            return match self.handle_stream(request, stream, segments[1]) {
-                Ok(None) => None, // upgraded: handle_stream owns the connection now
-                Ok(Some(response)) => Some(response),
-                Err(failure) => Some(failure.into_response()),
+        if segments.len() == 3
+            && request.method == "GET"
+            && (segments[2] == "stream" || segments[2] == "terminal")
+        {
+            let Some(stream) = stream else {
+                return Some(error_response(
+                    501,
+                    code::NOT_IMPLEMENTED,
+                    "this route hands the connection to a protocol; answer it on a socket",
+                    None,
+                    None,
+                ));
             };
-        }
-        if segments.len() == 3 && segments[2] == "terminal" && request.method == "GET" {
-            return match self.handle_terminal(request, stream, segments[1]) {
-                Ok(None) => None, // upgraded: handle_terminal owns the connection now
-                Ok(Some(response)) => Some(response),
-                Err(failure) => Some(failure.into_response()),
+            return if segments[2] == "stream" {
+                match self.handle_stream(request, stream, segments[1]) {
+                    Ok(None) => None, // upgraded: handle_stream owns the connection now
+                    Ok(Some(response)) => Some(response),
+                    Err(failure) => Some(failure.into_response()),
+                }
+            } else {
+                match self.handle_terminal(request, stream, segments[1]) {
+                    Ok(None) => None, // upgraded: handle_terminal owns the connection now
+                    Ok(Some(response)) => Some(response),
+                    Err(failure) => Some(failure.into_response()),
+                }
             };
         }
         if segments.len() == 1 && segments[0] == "shutdown" {
@@ -282,6 +307,50 @@ impl Server {
             self.handle_api(request, &segments)
                 .unwrap_or_else(|failure| failure.into_response()),
         )
+    }
+
+    /// Answer one request without a socket.
+    ///
+    /// This is the transport seam, not a second way into the server: `call`
+    /// goes through the same table, the same `authorize`, the same protocol
+    /// check and the same handlers the socket runs, so a new transport cannot
+    /// skip a check by taking this door. What it cannot do is keep a connection
+    /// open: `stream` and `terminal` answer `501 not_implemented` here, by name,
+    /// instead of hanging or pretending the turn started.
+    ///
+    /// ```no_run
+    /// # use agent_evolution_server::{api::{Call, Options}, Server};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let options = Options::default();
+    /// let server = Server::new(options)?;
+    /// let reply = server.call(Call::get("/healthz"));
+    /// assert_eq!(reply.status, 200);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn call(&self, call: crate::api::Call) -> crate::api::Reply {
+        let request = Request {
+            method: call.method,
+            path: call.path,
+            query: call.query.into_iter().collect(),
+            headers: call.headers,
+            body: call.body,
+        };
+        match self.route(&request, None) {
+            Some(response) => crate::api::Reply {
+                status: response.status,
+                headers: response.headers,
+                body: response.body,
+            },
+            // A route that took the connection has already answered 501 when the
+            // connection was absent; this arm only guards a future one that
+            // upgrades without saying so, so the caller still gets a status.
+            None => crate::api::Reply {
+                status: 501,
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        }
     }
 
     pub(super) fn handle_health(&self, request: &Request) -> ApiResult<Response> {

@@ -71,6 +71,15 @@ npx vitest run src/components/settings/DeveloperSection.test.tsx
 cargo test --offline -p agent-evolution-kernel
 ```
 
+同一道门面也能跑“模型真的调了一次工具”的回合，见 `crates/kernel/tests/tool_turn.rs`：它自己实现
+`ToolRunner`、给出一个 `ToolSpec`、让假 provider 发一次 `tool_call`，然后断言 `tool/call` 与
+`tool/result` 两行都落进日志。两个细节是为了“不引进新依赖”才存在的，二改时值得知道：
+
+- 零参数工具用 `ToolSpec::of(name, description)`，不要去手写 `schema`。手写要一个 `serde_json::Value`，
+  等于为了一个结构体把 `serde_json` 拖进每个宿主；构造器把这份依赖留在 `llm` 里。
+- `ToolCall` 是 `ToolRunner::run` 的入参，必须能从门面拿到（`agent_evolution_kernel::ToolCall`），否则
+  二改者写不出一个工具。这类“入参出参要一起导出”的规则在 `crates/kernel/README.md` 有写。
+
 要在另一个宿主里复用工具装配，用稳定门面：
 
 ```rust
@@ -320,6 +329,39 @@ let store: Box<dyn Index> = Box::new(Store::open(options)?);
 （`dyn Index` 能过）、一个不碰 SQLite 的实现能过、以及关闭后的错误仍走 `is_closed` 那个哨兵。改契约时先红的是它。
 
 索引可以整个删掉重建（`Index::rebuild`），所以换后端不需要数据迁移：旧库丢掉，新实现从日志重扫一遍。
+
+## 10. 换一个传输（不开 socket 也能回答）
+
+HTTP 这一侧原本只有一个入口：`accept` 拿到 `TcpStream`，解析、分派、写回都在 socket 上。现在多了一个
+数据边界，语义只有一句话：**同一张路由表、同一道 `authorize`、同一次协议检查，连接是可选的。**
+
+```rust
+use agent_evolution_server::{api::{Call, Options}, Server};
+
+let server = Server::new(Options::default())?;
+let reply = server.call(
+    Call::get("/api/sessions")
+        .bearer(token)                                   // authorize 用的就是它
+        .header("X-Agent-Evolution-Protocol", "1"),
+);
+assert_eq!(reply.status, 200);
+```
+
+`Call` 是 `method/path/query/headers/body` 五个字段加几个构造器，`Reply` 是 `status/headers/body`
+三个字段加 `header()`/`json()`。两者都是纯数据：新传输（内嵌宿主、另一个 listener、测试）自己把字节解析成
+`Call`，拿到 `Reply` 再自己写出去，不需要碰 `TcpStream`，也不重新编码。
+
+要换传输，只改一处：`crates/server/src/http/server/runtime.rs` 里的 `route(&self, request, Option<&mut TcpStream>)`。
+`dispatch` 现在只是 `self.route(request, Some(stream))`，`Server::call` 是 `self.route(request, None)`。
+
+一个必须接受的限制，也是它诚实的地方：`stream` 与 `terminal` 两条路由要把连接交给协议（WebSocket、
+终端），没有连接就**没有**正确行为。它们在有 socket 时照旧接管连接，在 `call` 里返回
+`501 not_implemented`，消息里写明“这条路由要把连接交给协议，请在 socket 上回答”。不要把它改成 200
+或者空 body——那会让调用方以为回合开始了。
+
+`crates/server/tests/transport_seam.rs` 是这道缝的模板，四个用例钉住两件事：走这扇门拿到的是真答案
+（`/healthz` 200、`/api/sessions` 200 且是 JSON），以及这扇门不跳过检查（没凭证 401、凭证错 401、
+少协议头 400 `protocol_required`、两条 socket 路由 501 `not_implemented`）。
 
 ## 共同门禁
 

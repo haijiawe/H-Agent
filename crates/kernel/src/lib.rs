@@ -20,7 +20,9 @@
 pub use agent_evolution_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
 pub use agent_evolution_config::Config;
 pub use agent_evolution_core::{Error, ErrorKind, Event, EventType, Result};
-pub use agent_evolution_llm::{Delta, Provider, Request, Stream, ToolCallDelta, ToolSpec};
+pub use agent_evolution_llm::{
+    Delta, Provider, Request, Stream, ToolCall, ToolCallDelta, ToolSpec,
+};
 pub use agent_evolution_runtime::{Host, Runtime, RuntimeOptions};
 pub use agent_evolution_session::{Options as StoreOptions, Store};
 pub use agent_evolution_tool::{Call, Executor, Registry, Rule, Rules, Tool};

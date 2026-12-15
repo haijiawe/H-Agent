@@ -2,7 +2,7 @@
 dir: crates/server
 layer: L3
 role: HTTP/1.1 and WebSocket over the session log
-public: [Server, OpenTurn, Report, Entry]
+public: [Server, OpenTurn, Call, Reply, Report, Entry]
 may_import: [agent-evolution-core, agent-evolution-session, agent-evolution-protocol, agent-evolution-agent, agent-evolution-goal, agent-evolution-subagent, agent-evolution-schedule]
 must_not:
   - import a crate from a higher layer

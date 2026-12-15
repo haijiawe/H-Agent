@@ -2,7 +2,7 @@
 dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
-public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, Request, Stream, Delta, ToolCallDelta, Host, Runtime, RuntimeOptions, Store, StoreOptions, Call, Executor, Registry, Rule, Rules, Tool]
+public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Host, Runtime, RuntimeOptions, Store, StoreOptions, Call, Executor, Registry, Rule, Rules, Tool]
 may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-core, agent-evolution-llm, agent-evolution-runtime, agent-evolution-session, agent-evolution-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
@@ -34,7 +34,7 @@ let (result, error) = agent.run("ping");
 
 ## 公开面
 
-`Agent`、`AgentOptions`、`EventLog`、`ToolRunner`、`ToolResult`；`Store`、`StoreOptions`；`Provider`、`ToolSpec`，
+`Agent`、`AgentOptions`、`EventLog`、`ToolRunner`、`ToolResult`；`Store`、`StoreOptions`；`Provider`、`ToolSpec`、`ToolCall`，
 以及写一个 provider 要用到的 `Request`、`Stream`、`Delta`、`ToolCallDelta`；`Runtime`、`RuntimeOptions`、`Host`；
 `Call`、`Executor`、`Registry`、`Tool`、`Rule`、`Rules`；`Config`；`Event`、`EventType`、`Error`、`ErrorKind`、
 `Result`。

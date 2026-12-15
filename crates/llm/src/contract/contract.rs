@@ -243,6 +243,23 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+impl ToolSpec {
+    /// A tool that takes no arguments.
+    ///
+    /// Writing the struct by hand needs a `Value` for `schema`, which drags
+    /// `serde_json` into every host that only wants to advertise a tool. This
+    /// constructor keeps that dependency on this side of the boundary: the
+    /// schema is an empty object, meaning "no constraints", which is the same
+    /// shape a provider sends for a zero-argument tool.
+    pub fn of(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            schema: empty_object(),
+        }
+    }
+}
+
 /// One model call. `None`/empty means "provider default".
 #[derive(Debug, Clone, Default)]
 pub struct Request {

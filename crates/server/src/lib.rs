@@ -121,8 +121,8 @@ pub mod workspace_route;
 mod ws;
 
 pub use api::{
-    CancelToken, DeltaSink, EventWriter, Options, StaticSource, SteeringSource, TurnContext,
-    TurnRunner,
+    Call, CancelToken, DeltaSink, EventWriter, Options, Reply, StaticSource, SteeringSource,
+    TurnContext, TurnRunner,
 };
 pub use capabilities::{Entry, Report};
 pub use providers_route::{
