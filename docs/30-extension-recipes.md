@@ -1,7 +1,7 @@
 # 30 二次开发的最小样例
 
-> 面向要在这棵树里加东西的人。下面按改动成本列插件、内置工具、设置页三条路径，
-> 每条都给出一个可运行的文件。
+> 面向要在这棵树里加东西的人。八条路径按改动成本排列：插件、内置工具、设置页、库级复用
+> runtime、插件权限、事件类型、能力包、工具改名。每条都给出一个可运行的文件或一份必改清单。
 
 ## 1. 加一个插件
 
@@ -155,11 +155,98 @@ agent-evolution daemon stop
 `network`、`filesystem`、`spawn` 目前是声明而不是内核授权：进程仍以操作者账户运行。
 设置面板把它们显示出来，操作者在加载前决定是否接受；远程市场与签名不在这个仓库里。
 
+## 6. 加一条事件类型
+
+事件是契约，不是日志格式的自由发挥。`AGENTS.md` 的「我要加东西，该放哪」已经列了那张必改表；
+这里补的是它没写到的四处和一条顺序。
+
+1. `crates/core/src/contract/event.rs`：加 `pub const X: EventType = EventType("x/y");`，doc 注释写清
+   payload 成员与契约小节号；再加进 `ALL`，并在 `class_for` 里归到 `Durable`（会话事实）、`Live`
+   （过程噪声）或 `Capability`。
+2. 写者放进循环（`self.emit(turn, step, payload)`）。工具不能 append：它拿不到日志，只能把事实放进
+   `tool/result` 的 `meta`，由循环写——`workflow/agent` 就是这么做的。会话级的行用 `turn 0`，回合级
+   的行写清 `turn`/`step`。
+3. `docs/contracts/events-v1.md` **和** `events-v1.zh.md`：catalogue 表一行、class 表一行、`## 5` 之前
+   一个 `### 4.0.NN` 小节，两份文档的类型总数一起改（`fifty-three` / `五十三`）。只改英文那份会被
+   `check-translations` 拦下。
+4. `docs/agent-gaps.md` 里“事件类型”的计数，以及 `docs/README.md` 的语料计数（与前一条同理，两边数字
+   必须同时动）。
+5. 想让快照回答这件事，就在 `crates/session/src/history/projection.rs` 的 `apply` /
+   `apply_session_event` 加折叠规则；新的快照成员必须带 `#[serde(default, skip_serializing_if = ...)]`，
+   否则所有旧 golden 的字节都会变。没有折叠规则的类型会被计成 `skipped`——那是“这个 build 不理解”，
+   不是“已经折过了”。
+
+现成的 conformance 用例只读：新类型不需要动 `tests/conformance/cases/`，也不要为了让改动通过去改用例。
+要加一条新用例是**新文件**，那就要同步 `crates/core/tests/conformance.rs` 的用例计数和 `docs/README.md`
+的语料计数——两处数字一起动。
+
+验证：
+
+```text
+node scripts/check-translations.cjs
+node scripts/check-doc-counts.cjs
+cargo test --offline -p agent-evolution-core --test contract
+```
+
+`contract` 测试拿 `EventType::ALL` 与文档的 catalogue、class 表逐行比对，并检查那个计数词：
+“代码加了、文档忘了”是红灯，不靠人记得。
+
+## 7. 加或改一个能力包
+
+包的形状在 `crates/workbench/src/pack.rs`，装配在 `crates/runtime/src/wiring/mod.rs`。
+
+两条硬规则：
+
+- **`tools:` 必填。** 漏了这一行原本会等于“这个 build 的所有工具”，一个只读评审包会悄悄变成能跑
+  命令的人格，所以缺 `tools` 是解析错误。要“全部”就显式写 `["*"]`。
+- **装配是纯函数。** `missing_tools` 报出包里点了、构建里却没有的名字；`effective_tools` 算出真正
+  广播的集合。两者都不读环境，所以失败发生在装配前，不在模型面前。
+
+最小步骤：
+
+1. 写包声明：`name`、`body`（提示词）、`tools`（白名单），按需 `search: true` + `core: [...]`（核心
+   直出、长尾走 `tool_search` 按需加载），按需 `mcp` 白名单；
+2. 让 `missing_tools` 报一次错——拼错的名字会被指出来，而不是安静地少给一个工具；
+3. 工具仍要被 `crates/tool/src/safety/policy.rs` 的默认规则点名，否则兜底策略拒绝它。**包决定
+   “看得见”，策略决定“跑得动”**，这两层是故意分开的。
+
+形状的权威描述是 [`15 能力包`](15-workbenches.md)。
+
+## 8. 改名或裁剪工具集
+
+工具名是公开契约：模型读它、策略匹配它、计划模式白名单它、前端按它分组。改名要同时动下面这些地方，
+漏任何一处都不是编译错误，而是**安全默认值无声变化**：
+
+| 位置 | 漏了会怎样 |
+|---|---|
+| `crates/tool/src/builtin/**` 里的 `name:` 字面量 | 名字的源头，其余全部派生自它 |
+| `crates/tool/src/builtin/mod.rs` 的注册与 `names(options)` | 测试和文档用的排序名单会对不上 |
+| `crates/tool/src/safety/policy.rs`：`default_rules` 的 `Rule::new("fs_write", …)` 与 `"fs_write" \| "fs_edit" => "write"` 这类 kind 映射 | 从“询问/拒绝”掉进兜底，或前端把写的风险画成读 |
+| `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（八个只读名） | 计划模式当场变成“什么都不给” |
+| `crates/agent/src/context/untrusted.rs` 的 `is_untrusted` | 该裹 untrusted 标记的输出不裹了，提示注入面变大 |
+| `crates/agent/src/loop/search.rs` 的标签表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出 |
+| `web/src/**/approvalRisk.ts` 的 `READ_TOOLS`、`ApprovalDialog.tsx` 的工具分组 | 前端把读当写、把写当读 |
+
+不用改的：`tests/conformance/**` 里的 `"fs_read"` 是历史日志数据，只是字符串，不是登记表——那是
+只读目录，改它等于改历史。
+
+验证：
+
+```text
+cargo test --offline -p agent-evolution-tool
+pwsh -File check.ps1
+```
+
+策略单测按名字断言，所以漏改会在这里先亮，而不是等到线上某次写入没被问。
+
 ## 共同门禁
 
 ```text
 pwsh -File check.ps1
 ```
+
+结尾必须是 `check: ok`。二改用的是同一道门禁：不要为了让改动通过去放宽它（改上限、删用例、跳过一步），
+那样下一次就没人能替你验证“契约没被破坏”。
 
 协议改动还要过 `node scripts/check-protocol.cjs`。它检查结构体成员、`Option` 的可选性、
 基础类型族，以及 `code`/`status`/`decision`/`kind`/`attachment_kind` 的全部字符串常量。
