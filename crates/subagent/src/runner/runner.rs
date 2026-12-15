@@ -1389,6 +1389,7 @@ impl ChildToolRunner {
                 workspace: self.workspace.clone(),
                 spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
                 batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                middleware: None,
             },
         )
     }

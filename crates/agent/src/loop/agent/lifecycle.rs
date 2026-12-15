@@ -6,8 +6,9 @@ use std::sync::Mutex;
 use haijiawe_core::{Error, ErrorKind, EventType, Result};
 use serde_json::json;
 
-use crate::cancel::Cancel;
+use crate::cancel::{Cancel, Cause};
 use crate::inbox::{Inbox, Msg, Target};
+use crate::payload::model_selection;
 
 use super::*;
 
@@ -31,10 +32,19 @@ impl Agent {
             ));
         }
         let system_fingerprint = haijiawe_core::fingerprint(opt.system.as_bytes());
+        let selection = ModelSelection {
+            model: opt.model.clone(),
+            reasoning_effort: opt.reasoning_effort.clone(),
+            max_tokens: opt.max_tokens,
+        };
         Ok(Self {
             opt,
             cur_turn: AtomicU32::new(0),
             cur_step: AtomicU32::new(0),
+            selection: Mutex::new(selection),
+            prompt_sections: Mutex::new(PromptSections::new()),
+            idle_lock: Mutex::new(()),
+            idle_cv: std::sync::Condvar::new(),
             last_tools: Mutex::new(Vec::new()),
             phase: AtomicU8::new(PHASE_IDLE),
             folded: Mutex::new(None),
@@ -92,6 +102,7 @@ impl Agent {
     pub(super) fn set_phase(&self, next: u8, record: bool) -> Result<()> {
         let prev = self.phase.swap(next, Ordering::SeqCst);
         if prev == next || !record {
+            self.notify_phase(next);
             return Ok(());
         }
         let name = match next {
@@ -99,8 +110,94 @@ impl Agent {
             PHASE_MAINTENANCE => "maintenance",
             _ => "idle",
         };
-        self.emit(0, 0, (EventType::AGENT_STATUS, json!({"phase": name})))
-            .map(|_| ())
+        let out = self
+            .emit(0, 0, (EventType::AGENT_STATUS, json!({"phase": name})))
+            .map(|_| ());
+        self.notify_phase(next);
+        out
+    }
+
+    /// Restore the phase without writing a row; wake idle waiters when passive.
+    pub(super) fn restore_phase(&self, previous: u8) {
+        self.phase.store(previous, Ordering::SeqCst);
+        self.notify_phase(previous);
+    }
+
+    pub(super) fn notify_phase(&self, next: u8) {
+        if next == PHASE_IDLE {
+            let _guard = self.idle_lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.idle_cv.notify_all();
+        }
+    }
+
+    /// The shared prompt-section map. A runtime scope can keep a handle and
+    /// mutate it while this Agent is resident.
+    pub fn prompt_sections(&self) -> PromptSections {
+        self.prompt_sections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Attach a different shared section map (for example a session scope's).
+    pub fn attach_prompt_sections(&self, sections: PromptSections) {
+        *self
+            .prompt_sections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = sections;
+    }
+
+    /// The base prompt plus any runtime sections currently installed.
+    pub fn system_prompt(&self) -> String {
+        let extra = self.prompt_sections().render();
+        if extra.is_empty() {
+            return self.opt.system.clone();
+        }
+        if self.opt.system.trim().is_empty() {
+            extra
+        } else {
+            format!("{}\n\n{extra}", self.opt.system)
+        }
+    }
+
+    /// The current model selection, effective from the next unprepared step.
+    pub fn selection(&self) -> ModelSelection {
+        self.selection
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Change the model-facing selection for the next unprepared step. A step
+    /// already streaming keeps the selection it started with. Changing the model
+    /// appends a session-scoped `model/selection` row; reasoning/max-tokens
+    /// changes are visible in the next `request/context`.
+    pub fn select_model(
+        &self,
+        model: impl Into<String>,
+        reasoning_effort: Option<String>,
+        max_tokens: Option<i64>,
+    ) -> Result<ModelSelection> {
+        let model = model.into();
+        if model.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "agent: Model is required when selecting a model",
+            ));
+        }
+        let previous = {
+            let mut guard = self.selection.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = guard.clone();
+            guard.model = model.clone();
+            guard.reasoning_effort = reasoning_effort;
+            guard.max_tokens = max_tokens;
+            previous
+        };
+        if previous.model != model {
+            self.ensure_session()?;
+            self.emit(0, 0, model_selection(&model, &previous.model))?;
+        }
+        Ok(self.selection())
     }
 
     /// The pending queues, folded out of the log.
@@ -177,6 +274,13 @@ impl Agent {
             let target = match self.claim(Target::NextStep) {
                 Ok(Some(msg)) => {
                     let (result, err) = self.run(&msg.text);
+                    let rejected = result.steps == 0 && err.is_some();
+                    if rejected {
+                        if let Err(requeue) = self.requeue_front(Target::NextStep, &msg) {
+                            out.push(result);
+                            return (out, Some(requeue));
+                        }
+                    }
                     out.push(result);
                     if let Some(e) = err {
                         return (out, Some(e));
@@ -189,6 +293,13 @@ impl Agent {
             match self.claim(target) {
                 Ok(Some(msg)) => {
                     let (result, err) = self.run(&msg.text);
+                    let rejected = result.steps == 0 && err.is_some();
+                    if rejected {
+                        if let Err(requeue) = self.requeue_front(target, &msg) {
+                            out.push(result);
+                            return (out, Some(requeue));
+                        }
+                    }
                     out.push(result);
                     if let Some(e) = err {
                         return (out, Some(e));
@@ -219,10 +330,57 @@ impl Agent {
         out
     }
 
-    /// True when nothing is running. A caller that needs "wait until the loop
-    /// stops" gets the same answer, because `kick` cannot return while a turn is
-    /// in flight.
+    /// Reinsert a claimed message at the head of its queue. Used when a step
+    /// never opened because `pre-step` rejected the turn.
+    pub(super) fn requeue_front(&self, target: Target, msg: &Msg) -> Result<()> {
+        self.ensure_session()?;
+        let _pending = self.pending()?;
+        let ev = crate::inbox::splice(
+            &self.opt.session_id,
+            target,
+            0,
+            0,
+            std::slice::from_ref(msg),
+        );
+        self.opt.log.append(&ev)?;
+        Ok(())
+    }
+
+    /// Remove every pending message from both queues by appending one clear
+    /// splice per non-empty queue. Pausing is not disturbed.
+    pub fn clear_inbox(&self) -> Result<usize> {
+        self.ensure_session()?;
+        let pending = self.pending()?;
+        let total = pending.next_turn.len() + pending.next_step.len();
+        for ev in crate::inbox::clear(&self.opt.session_id, &pending) {
+            self.opt.log.append(&ev)?;
+        }
+        Ok(total)
+    }
+
+    /// Stop the in-flight turn. By default this also clears the pending inbox,
+    /// matching DSH's `cancel(cause, { keepInbox: false })`; pass
+    /// `keep_inbox = true` to preserve queued work.
+    pub fn cancel(&self, cause: Cause, keep_inbox: bool) -> Result<usize> {
+        self.opt.cancel.cancel_with(cause);
+        if keep_inbox {
+            Ok(0)
+        } else {
+            self.clear_inbox()
+        }
+    }
+
+    /// True when nothing is running.
     pub fn when_idle(&self) -> bool {
         self.phase() == "idle"
+    }
+
+    /// Block until the resident loop is idle. A turn already running on another
+    /// thread wakes this one when it restores the idle phase.
+    pub fn wait_idle(&self) {
+        let mut guard = self.idle_lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !self.when_idle() {
+            guard = self.idle_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
     }
 }

@@ -246,6 +246,7 @@ impl WiredTools {
                 workspace: self.workspace.clone(),
                 spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
                 batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                middleware: None,
             },
         );
         self.install_script(&executor);
@@ -1463,6 +1464,7 @@ fn subagent_options(
                 workspace: options.workspace.clone(),
                 spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
                 batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                middleware: None,
             },
         ),
         auto_verify,
@@ -1950,6 +1952,7 @@ fn build_worker_runner(
                 workspace: options.workspace.clone(),
                 spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
                 batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                middleware: None,
             },
         ),
         auto_verify,

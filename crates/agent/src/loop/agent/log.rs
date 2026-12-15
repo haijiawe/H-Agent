@@ -17,16 +17,17 @@ impl Agent {
         if self.opt.log.last_seq() > 0 {
             return self.ensure_system_logged();
         }
+        let system_body = self.system_prompt();
         let mut m = Map::new();
         m.insert("workspace".into(), json!(self.opt.workspace));
         m.insert("model".into(), json!(self.opt.model));
         m.insert("startedBy".into(), json!("cli"));
-        if !self.opt.system.is_empty() {
-            let (kept, truncated) = clip_system(&self.opt.system, MAX_SYSTEM_BYTES);
+        if !system_body.is_empty() {
+            let (kept, truncated) = clip_system(&system_body, MAX_SYSTEM_BYTES);
             m.insert("system".into(), json!(kept));
             if truncated {
                 m.insert("systemTruncated".into(), json!(true));
-                m.insert("systemBytes".into(), json!(self.opt.system.len()));
+                m.insert("systemBytes".into(), json!(system_body.len()));
             }
         }
         if !self.opt.workbench.is_empty() {
@@ -43,7 +44,8 @@ impl Agent {
     /// `request/context`, so a restart can show the body the model actually got.
     /// CLI sessions already carry it in `session/start` and skip this row.
     pub(super) fn ensure_system_logged(&self) -> Result<()> {
-        if self.opt.system.is_empty() || self.system_checked.load(Ordering::SeqCst) {
+        let system_body = self.system_prompt();
+        if system_body.is_empty() || self.system_checked.load(Ordering::SeqCst) {
             return Ok(());
         }
         let mut already = false;
@@ -65,10 +67,10 @@ impl Agent {
             Ok(())
         })?;
         if !already {
-            let (kept, truncated) = clip_system(&self.opt.system, MAX_SYSTEM_BYTES);
+            let (kept, truncated) = clip_system(&system_body, MAX_SYSTEM_BYTES);
             let mut payload = Map::new();
             payload.insert("system".into(), json!(kept));
-            payload.insert("systemBytes".into(), json!(self.opt.system.len()));
+            payload.insert("systemBytes".into(), json!(system_body.len()));
             payload.insert(
                 "systemFingerprint".into(),
                 json!(self.system_fingerprint.clone()),

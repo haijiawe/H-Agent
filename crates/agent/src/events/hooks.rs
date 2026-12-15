@@ -117,6 +117,13 @@ pub enum HookOutcome {
     /// `request-error`: ask the loop to retry the failed request. Only meaningful
     /// in that phase; the rewrite phases reject it as a wrong-phase answer.
     Retry,
+    /// `pre-step`: refuse to open this step. The turn closes with zero steps and
+    /// no `step/start` or `step/end` row; the claimed input is returned to the
+    /// queue by the resident loop.
+    Reject {
+        code: Option<String>,
+        message: String,
+    },
     /// `pre-tool`: refuse this call. The loop records a tool result with
     /// [`CODE_HOOK_DENIED`] and never calls the runner. A hook cannot return
     /// `allow`: the policy and approval layers own permission, and a plugin hook
@@ -230,6 +237,12 @@ impl Hooks {
                     changed.push(hook.name.clone());
                     current = next;
                 }
+                HookOutcome::Reject { code, message } => {
+                    return Err(crate::err::refusal_error(
+                        message,
+                        code.unwrap_or_else(|| CODE_HOOK_DENIED.to_string()),
+                    ));
+                }
                 HookOutcome::Request { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "pre-step", "request"));
                 }
@@ -290,6 +303,9 @@ impl Hooks {
                 HookOutcome::Messages(_) => {
                     return Err(hook_wrong_phase(&hook.name, "request", "pre-step"));
                 }
+                HookOutcome::Reject { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "request", "pre-step reject"));
+                }
                 HookOutcome::DenyTool { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "request", "pre-tool deny"));
                 }
@@ -335,6 +351,13 @@ impl Hooks {
                 HookOutcome::Retry => return Ok(true),
                 HookOutcome::Messages(_) => {
                     return Err(hook_wrong_phase(&hook.name, "request-error", "pre-step"));
+                }
+                HookOutcome::Reject { .. } => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "request-error",
+                        "pre-step reject",
+                    ));
                 }
                 HookOutcome::Request { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "request-error", "request"));
@@ -408,6 +431,9 @@ impl Hooks {
                         "pre-step messages",
                     ));
                 }
+                HookOutcome::Reject { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "pre-tool", "pre-step reject"));
+                }
                 HookOutcome::Request { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "pre-tool", "request"));
                 }
@@ -467,6 +493,9 @@ impl Hooks {
                         "post-tool",
                         "pre-step messages",
                     ));
+                }
+                HookOutcome::Reject { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "post-tool", "pre-step reject"));
                 }
                 HookOutcome::Request { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "post-tool", "request"));

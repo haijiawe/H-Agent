@@ -1,18 +1,107 @@
 //! Tool admission, the hook seams around it, and the shape of what comes back.
 
-use haijiawe_core::{Error, ErrorKind, EventType, Result};
+use haijiawe_core::{Error, ErrorKind, Event, EventType, Result};
 use haijiawe_llm::{ContentPart, Message, ToolCall};
 use serde_json::{json, Map, Value};
 
+use crate::dispatch::Dispatch;
 use crate::err::cancelled_error;
-use crate::hooks::CODE_HOOK_FAILED;
+use crate::hooks::{Hooks, CODE_HOOK_FAILED};
 use crate::payload::{CODE_CANCELLED, CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META};
 use crate::repeat::Decision;
-use crate::tool::{ToolAdmission, ToolResult};
+use crate::tool::{EventLog, ToolAdmission, ToolInterceptor, ToolResult};
 
 use super::*;
 
+/// Adapter between the agent's pre-tool/post-tool hooks and the executor's
+/// per-call middleware. It carries only the facts a hook needs (turn/step and
+/// the log handle), so it can be moved into the executor and still record
+/// `hook/rewrite` rows for calls nested inside `batch` and `run_script`.
+pub(super) struct HookBridge {
+    hooks: Hooks,
+    log: Arc<dyn EventLog>,
+    dispatch: Dispatch,
+    session_id: String,
+    turn: u32,
+    step: u32,
+}
+
+impl HookBridge {
+    fn record_rewrite(&self, call_id: &str, changed: &[String]) {
+        if changed.is_empty() {
+            return;
+        }
+        let mut ev = Event::new(
+            self.session_id.clone(),
+            EventType::HOOK_REWRITE,
+            Some(json!({
+                "phase": "post-tool",
+                "hook": changed.join(","),
+                "changed": changed.len(),
+                "callId": call_id,
+            })),
+        );
+        ev.turn = self.turn;
+        ev.step = self.step;
+        if self.log.append(&ev).is_ok() && !self.dispatch.is_empty() {
+            let view = crate::dispatch::EventView::new(
+                &EventType::HOOK_REWRITE,
+                self.turn,
+                self.step,
+                ev.payload.as_ref(),
+            );
+            self.dispatch.emit(&view);
+        }
+    }
+}
+
+impl ToolInterceptor for HookBridge {
+    fn before(&self, call: &ToolCall) -> Option<ToolResult> {
+        match self.hooks.run_pre_tool(self.turn, self.step, call) {
+            Ok(None) => None,
+            Ok(Some(result)) => Some(result),
+            Err(err) => Some(Agent::tool_hook_failure("pre-tool", &err)),
+        }
+    }
+
+    fn after(&self, call: &ToolCall, result: ToolResult) -> ToolResult {
+        let control = Agent::control_meta(&result);
+        let original_code = result.code.clone();
+        match self.hooks.run_post_tool(self.turn, self.step, call, result) {
+            Ok((mut next, changed)) => {
+                Agent::restore_control_meta(&mut next, &control, &original_code);
+                self.record_rewrite(&call.id, &changed);
+                Agent::mark_hook_rewrites(&mut next, &changed);
+                next
+            }
+            Err(err) => Agent::tool_hook_failure("post-tool", &err),
+        }
+    }
+}
+
 impl Agent {
+    /// True when the runner can run the hooks inside each call, including calls
+    /// nested in `batch` and `run_script`. When false, aggregation tools stay
+    /// refused while hooks are installed so a veto/redactor cannot be bypassed.
+    pub(super) fn nested_hooks_covered(&self) -> bool {
+        !self.opt.hooks.is_empty()
+            && self
+                .opt
+                .tools
+                .as_ref()
+                .is_some_and(|runner| runner.supports_tool_interceptor())
+    }
+
+    pub(super) fn tool_interceptor(&self, turn: u32, step: u32) -> Arc<dyn ToolInterceptor> {
+        Arc::new(HookBridge {
+            hooks: self.opt.hooks.clone(),
+            log: Arc::clone(&self.opt.log),
+            dispatch: self.opt.dispatch.clone(),
+            session_id: self.opt.session_id.clone(),
+            turn,
+            step,
+        })
+    }
     /// A tool hook that crashed still owes the call a `tool/result`. `pre-tool`
     /// means the runner was never reached; `post-tool` means it ran but the
     /// decorator that may have been about to redact the output did not finish.
@@ -133,6 +222,7 @@ impl Agent {
         // cancelled) still has a place to record "this one never ran". A call
         // without a `tool/result` is an orphan in the log, and the pairing is a
         // contract readers rely on.
+        let hooks_in_executor = tools.hooks_in_executor();
         let mut outcomes: Vec<Option<Result<ToolResult>>> =
             (0..calls.len()).map(|_| None).collect();
         // Which call ended the turn, if any. Kept as an index so the leftover
@@ -171,7 +261,7 @@ impl Agent {
             // batch would carry calls past the tool hooks. Refuse the wrapper rather
             // than let a plugin's veto/redactor be bypassed; a stale request can
             // still name it even when it is no longer advertised.
-            if !self.opt.hooks.is_empty() {
+            if !self.opt.hooks.is_empty() && !hooks_in_executor {
                 if calls[next].name == BATCH_TOOL {
                     outcomes[next] = Some(Ok(batch_refusal()));
                     next += 1;
@@ -211,7 +301,7 @@ impl Agent {
                 if refused[index].is_some() {
                     continue;
                 }
-                if self.opt.hooks.is_empty() {
+                if self.opt.hooks.is_empty() || hooks_in_executor {
                     allowed.push(index);
                     continue;
                 }
@@ -234,7 +324,7 @@ impl Agent {
                 let index = allowed[offset];
                 let outcome = match result {
                     Ok(result) => {
-                        if self.opt.hooks.is_empty() {
+                        if self.opt.hooks.is_empty() || hooks_in_executor {
                             Ok(result)
                         } else {
                             let control = Self::control_meta(&result);

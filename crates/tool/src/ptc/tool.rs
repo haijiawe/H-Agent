@@ -212,7 +212,7 @@ impl Tool for RunScriptTool {
                 ),
             );
         }
-        let Some(executor) = installed(&self.slot) else {
+        let Some(installed) = installed(&self.slot) else {
             return Result::error(
                 CODE_NOT_ENABLED,
                 format!(
@@ -220,6 +220,9 @@ impl Tool for RunScriptTool {
                 ),
             );
         };
+        let executor = crate::executor::active_executor()
+            .map(Arc::new)
+            .unwrap_or(installed);
 
         // The parent call's budget is the ceiling; the engine's own wall clock
         // is the other one. Whichever ends first stops the script, and

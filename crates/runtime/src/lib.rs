@@ -15,10 +15,12 @@ pub mod bridges;
 pub mod context_tools;
 pub mod exec_sandbox;
 pub mod host;
+pub mod scope;
 pub mod wiring;
 
 pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};
 pub use host::Host;
+pub use scope::{AgentScope, ScopeRegistry, ScopedTool};
 pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
 
 use std::sync::Arc;

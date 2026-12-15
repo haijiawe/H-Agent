@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use haijiawe_llm::{ToolCall, ToolSpec};
 use serde_json::{json, Value};
 
-use crate::tool::{ToolResult, ToolRunner};
+use crate::tool::{ToolInterceptor, ToolResult, ToolRunner};
 
 /// The one meta tool this adapter adds.
 pub const SEARCH_TOOL: &str = "tool_search";
@@ -71,7 +71,7 @@ pub struct SearchingRunner {
     inner: Arc<dyn ToolRunner>,
     core: Vec<String>,
     catalog: Vec<ToolSpec>,
-    loaded: Mutex<Vec<String>>,
+    loaded: Arc<Mutex<Vec<String>>>,
 }
 
 impl SearchingRunner {
@@ -96,7 +96,7 @@ impl SearchingRunner {
             inner,
             core,
             catalog,
-            loaded: Mutex::new(Vec::new()),
+            loaded: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -269,6 +269,23 @@ impl SearchingRunner {
 }
 
 impl ToolRunner for SearchingRunner {
+    fn supports_tool_interceptor(&self) -> bool {
+        self.inner.supports_tool_interceptor()
+    }
+
+    fn with_tool_interceptor(
+        &self,
+        interceptor: Arc<dyn ToolInterceptor>,
+    ) -> Option<Arc<dyn ToolRunner>> {
+        let inner = self.inner.with_tool_interceptor(interceptor)?;
+        Some(Arc::new(SearchingRunner {
+            inner,
+            core: self.core.clone(),
+            catalog: self.catalog.clone(),
+            loaded: Arc::clone(&self.loaded),
+        }))
+    }
+
     fn specs(&self) -> Vec<ToolSpec> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();

@@ -41,7 +41,7 @@ impl Agent {
         // because there the phase is the whole point.
         let previous = self.phase.swap(PHASE_RUNNING, Ordering::SeqCst);
         let out = self.run_adopted(text, system_override);
-        self.phase.store(previous, Ordering::SeqCst);
+        self.restore_phase(previous);
         out
     }
 
@@ -52,7 +52,8 @@ impl Agent {
         text: &str,
         system_override: Option<&str>,
     ) -> (RunResult, Option<Error>) {
-        let system = system_override.unwrap_or(&self.opt.system);
+        let composed = self.system_prompt();
+        let system = system_override.unwrap_or(&composed);
         if let Err(e) = self.ensure_session() {
             return (RunResult::default(), Some(e));
         }
@@ -66,8 +67,9 @@ impl Agent {
         // visible as such — `session/start` keeps naming the model the session
         // was born with. The projection folds this row back into the snapshot,
         // so a second turn on the same model writes nothing.
-        if !self.opt.model.is_empty() && snap.model != self.opt.model {
-            if let Err(e) = self.emit(0, 0, model_selection(&self.opt.model, &snap.model)) {
+        let selected = self.selection().model;
+        if !selected.is_empty() && snap.model != selected {
+            if let Err(e) = self.emit(0, 0, model_selection(&selected, &snap.model)) {
                 return (RunResult::default(), Some(e));
             }
         }
@@ -114,23 +116,21 @@ impl Agent {
         // the first request so the order of the log matches the order of events.
         // Identical bodies are recorded once per process: quoting the same text
         // every turn would bury the rows that did change.
-        if let Some(body) =
-            system_override.filter(|body| !body.is_empty() && *body != self.opt.system)
-        {
+        if !system.is_empty() && system != self.opt.system {
             let changed = match self.last_system.lock() {
-                Ok(guard) => guard.as_str() != body,
-                Err(poisoned) => poisoned.into_inner().as_str() != body,
+                Ok(guard) => guard.as_str() != system,
+                Err(poisoned) => poisoned.into_inner().as_str() != system,
             };
             if changed {
-                let (kept, truncated) = clip_system(body, MAX_SYSTEM_BYTES);
-                if let Err(e) = self.emit(turn, 0, system_message(&kept, body.len(), truncated)) {
+                let (kept, truncated) = clip_system(system, MAX_SYSTEM_BYTES);
+                if let Err(e) = self.emit(turn, 0, system_message(&kept, system.len(), truncated)) {
                     return (RunResult::default(), Some(e));
                 }
                 let mut slot = match self.last_system.lock() {
                     Ok(guard) => guard,
                     Err(poisoned) => poisoned.into_inner(),
                 };
-                *slot = body.to_string();
+                *slot = system.to_string();
             }
         }
 

@@ -12,6 +12,8 @@ pub mod agent;
 pub mod budget;
 #[path = "loop/cancel.rs"]
 pub mod cancel;
+#[path = "registry.rs"]
+pub mod registry;
 #[path = "loop/repeat.rs"]
 pub mod repeat;
 #[path = "loop/search.rs"]
@@ -45,8 +47,9 @@ pub mod inbox;
 
 pub use agent::{
     pending_from_log, plan_allows, Agent, AttachmentHook, Clock, ContextBudget, DeltaHook,
-    InboxCursor, Options, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook,
-    CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY, CODE_SCRIPT_WITH_HOOKS, PLAN_TOOLS,
+    InboxCursor, ModelSelection, Options, PromptSections, PruneOptions, Pruned, ReasoningHook,
+    RunResult, SteeringHook, TextHook, CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY,
+    CODE_SCRIPT_WITH_HOOKS, PLAN_TOOLS,
 };
 pub use agent::{DistillError, DistillReport, Distiller, Wanted};
 pub use cancel::{Cancel, Cause};
@@ -72,8 +75,11 @@ pub use payload::{
     STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE, TURN_CANCELLED,
     TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
 };
+pub use registry::AgentRegistry;
 pub use summarizer::{
     clip_summary, strip_thinking, ProviderSummarizer, Summary, DEFAULT_SUMMARY_BYTES,
     ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL, ERR_SUMMARY_TRUNCATED,
 };
-pub use tool::{EventLog, ToolAdmission, ToolCatalog, ToolExecutor, ToolResult, ToolRunner};
+pub use tool::{
+    EventLog, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult, ToolRunner,
+};

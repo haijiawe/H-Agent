@@ -6,9 +6,10 @@
 
 use std::sync::{Arc, Mutex};
 
+use haijiawe_agent::{ToolInterceptor, ToolResult as AgentToolResult};
 use haijiawe_config::Config;
-use haijiawe_llm::ToolSpec;
-use haijiawe_tool::{is_edit_tool, Call, Executor, Registry};
+use haijiawe_llm::{ToolCall, ToolSpec};
+use haijiawe_tool::{is_edit_tool, Call, Executor, Registry, ToolMiddleware};
 use serde_json::Value;
 
 use super::Notes;
@@ -83,6 +84,23 @@ impl haijiawe_agent::ToolRunner for ExecutorRunner {
 
     fn auto_verify(&self) -> Option<String> {
         self.auto_verify.clone()
+    }
+
+    fn supports_tool_interceptor(&self) -> bool {
+        true
+    }
+
+    fn with_tool_interceptor(
+        &self,
+        interceptor: Arc<dyn ToolInterceptor>,
+    ) -> Option<Arc<dyn haijiawe_agent::ToolExecutor>> {
+        let wrapped = self
+            .executor
+            .with_middleware(Arc::new(AgentMiddleware { inner: interceptor }));
+        Some(Arc::new(ExecutorRunner {
+            executor: wrapped,
+            auto_verify: self.auto_verify.clone(),
+        }))
     }
 
     fn run(
@@ -186,6 +204,53 @@ pub(super) fn auto_verify_group(registry: &Registry, cfg: &Config) -> Option<Str
         .iter()
         .any(|spec| spec.name == "verify")
         .then(|| cfg.verify.only.clone())
+}
+
+/// Adapts the agent's per-call hook seam to the executor middleware seam. The
+/// conversion is deliberately lossless for the fields a hook can inspect or
+/// rewrite: id, name, args on the way in; output/error/code/truncated/meta/parts
+/// on the way out.
+struct AgentMiddleware {
+    inner: Arc<dyn ToolInterceptor>,
+}
+
+fn middleware_call(call: &Call) -> ToolCall {
+    ToolCall {
+        id: call.id.clone(),
+        name: call.name.clone(),
+        args: call.args.clone(),
+    }
+}
+
+fn tool_to_agent(out: haijiawe_tool::Result) -> AgentToolResult {
+    agent_result(out)
+}
+
+fn agent_to_tool(result: AgentToolResult) -> haijiawe_tool::Result {
+    let mut meta = serde_json::Map::new();
+    if let Some(Value::Object(map)) = result.meta {
+        meta = map;
+    }
+    haijiawe_tool::Result {
+        output: result.output,
+        is_error: result.is_error,
+        code: result.code,
+        truncated: result.truncated,
+        meta,
+        parts: result.parts,
+    }
+}
+
+impl ToolMiddleware for AgentMiddleware {
+    fn before(&self, call: &Call) -> Option<haijiawe_tool::Result> {
+        let tc = middleware_call(call);
+        self.inner.before(&tc).map(agent_to_tool)
+    }
+
+    fn after(&self, call: &Call, result: haijiawe_tool::Result) -> haijiawe_tool::Result {
+        let tc = middleware_call(call);
+        agent_to_tool(self.inner.after(&tc, tool_to_agent(result)))
+    }
 }
 
 pub(super) fn agent_result(out: haijiawe_tool::Result) -> haijiawe_agent::ToolResult {

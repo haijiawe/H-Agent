@@ -422,6 +422,7 @@ name = "haijiawe-session"
 version = "0.2.1"
 dependencies = [
  "haijiawe-core",
+ "rusqlite",
  "serde",
  "serde_json",
 ]

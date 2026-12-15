@@ -65,8 +65,8 @@ pub use contract::{
     CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS,
 };
 pub use executor::{
-    Executor, ExecutorOptions, CODE_APPROVAL_FAILED, CODE_DENIED_REFUSED, CODE_NO_APPROVER,
-    CODE_PANIC, CODE_UNKNOWN_TOOL,
+    Executor, ExecutorOptions, ToolMiddleware, CODE_APPROVAL_FAILED, CODE_DENIED_REFUSED,
+    CODE_NO_APPROVER, CODE_PANIC, CODE_UNKNOWN_TOOL,
 };
 pub use lsp::{LspOptions, LspServer};
 pub use path::{is_outside, rel, resolve, PathError};

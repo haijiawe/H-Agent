@@ -350,6 +350,71 @@ fn wall_clock_ms() -> i64 {
     }
 }
 
+/// The model-facing part of an Agent's selection. Provider wiring is fixed by
+/// `Options`; this is what a resident host may move between steps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSelection {
+    pub model: String,
+    pub reasoning_effort: Option<String>,
+    pub max_tokens: Option<i64>,
+}
+
+/// Runtime-composable prompt sections, keyed by stable id. The map is shared so
+/// a host or runtime scope can add/remove a section while an Agent is resident;
+/// the next turn sees the new composition and records a `system/message` row
+/// when the body changed.
+#[derive(Clone, Default)]
+pub struct PromptSections(
+    std::sync::Arc<std::sync::RwLock<std::collections::BTreeMap<String, String>>>,
+);
+
+impl PromptSections {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&self, id: impl Into<String>, text: impl Into<String>) {
+        let id = id.into();
+        let text = text.into();
+        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
+        if text.is_empty() {
+            map.remove(&id);
+        } else {
+            map.insert(id, text);
+        }
+    }
+
+    pub fn remove(&self, id: &str) -> bool {
+        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
+        map.remove(id).is_some()
+    }
+
+    pub fn get(&self, id: &str) -> Option<String> {
+        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
+        map.get(id).cloned()
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
+        map.keys().cloned().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
+        map.is_empty()
+    }
+
+    /// Sections in id order, separated by a blank line.
+    pub fn render(&self) -> String {
+        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .map(String::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
 /// Outcome of one turn. Kept even when `error` is set so callers can render the
 /// partial reply, exactly like the Go `(Result, error)` pair.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -559,6 +624,16 @@ pub struct Agent {
     opt: Options,
     cur_turn: AtomicU32,
     cur_step: AtomicU32,
+    /// The model selection in force for the next unprepared step. `Options`
+    /// seeds it at construction; [`Agent::select_model`] moves it without
+    /// rebuilding the loop, and every step reads the current value before it
+    /// builds its request.
+    selection: Mutex<ModelSelection>,
+    prompt_sections: Mutex<PromptSections>,
+    /// The phase and a condition variable so a caller can wait for idle instead
+    /// of polling. The phase stays the truth; the condvar is only a wake-up.
+    idle_lock: Mutex<()>,
+    idle_cv: std::sync::Condvar,
     /// Tool names of the previous request in this run, so `request/header` can
     /// say `change` when the set moved instead of always claiming `series`.
     last_tools: Mutex<Vec<String>>,
@@ -999,6 +1074,9 @@ struct StepOut {
     /// The tools actually advertised by the request this step sent. `None`
     /// means the step failed before a request existed.
     admission: Option<ToolAdmission>,
+    /// False when the step failed before `step/start` was emitted (a pre-step
+    /// hook rejection). Such a step does not count against `max_steps`.
+    opened_step: bool,
 }
 
 /// What `run_tools` learned at the end of a step: whether a tool concluded the

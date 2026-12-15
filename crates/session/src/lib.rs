@@ -34,6 +34,10 @@ pub use log::compact::{
     ERR_EMPTY_SUMMARY, ERR_INVALID_LOG, ERR_INVALID_PLAN,
 };
 pub use log::fork::{fork, ForkOptions, ForkResult};
+pub use log::migrate::{
+    migrate_file, migrate_value, open_migrated, Migration, MigrationReport, MIGRATIONS,
+};
+pub use log::sqlite::SqliteLog;
 pub use log::store::{
     configured, policy_for_fsync, read_values_after, read_values_before, set_policy, visit_values,
     Options, Store, StoreLock, Tail, DEFAULT_SYNC_EVERY, SYNC_INTERVAL_MS,

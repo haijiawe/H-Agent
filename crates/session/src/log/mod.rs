@@ -3,6 +3,8 @@
 pub mod blobs;
 pub mod compact;
 pub mod fork;
+pub mod migrate;
 pub mod repair;
+pub mod sqlite;
 pub mod store;
 pub mod validate;

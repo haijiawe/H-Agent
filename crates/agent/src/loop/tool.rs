@@ -75,11 +75,16 @@ impl ToolCatalog {
 pub struct ToolAdmission {
     executor: Arc<dyn ToolExecutor>,
     catalog: ToolCatalog,
+    hooks_in_executor: bool,
 }
 
 impl ToolAdmission {
     pub fn new(executor: Arc<dyn ToolExecutor>, catalog: ToolCatalog) -> Self {
-        Self { executor, catalog }
+        Self {
+            executor,
+            catalog,
+            hooks_in_executor: false,
+        }
     }
 
     pub fn catalog(&self) -> &ToolCatalog {
@@ -88,6 +93,24 @@ impl ToolAdmission {
 
     pub fn executor(&self) -> &dyn ToolExecutor {
         self.executor.as_ref()
+    }
+
+    /// Whether pre-tool/post-tool hooks run inside the executor (covering nested
+    /// `batch` and `run_script` calls) rather than in the loop around the top
+    /// level call only. Runners that cannot wrap nested calls return `false`.
+    pub fn hooks_in_executor(&self) -> bool {
+        self.hooks_in_executor
+    }
+
+    /// Ask the runner to wrap every individual call with `interceptor`. A runner
+    /// that cannot wrap nested calls returns `false` and the loop keeps its
+    /// top-level fallback (and refuses aggregation tools while hooks exist).
+    pub fn with_interceptor(mut self, interceptor: Arc<dyn ToolInterceptor>) -> Self {
+        if let Some(executor) = self.executor.with_tool_interceptor(interceptor) {
+            self.executor = executor;
+            self.hooks_in_executor = true;
+        }
+        self
     }
 
     pub fn knows(&self, name: &str) -> bool {
@@ -242,6 +265,22 @@ pub struct ToolResult {
     pub parts: Vec<ContentPart>,
 }
 
+/// Per-call hooks adapted by the runtime to the tool crate's middleware seam.
+/// Implemented in the agent crate so the loop owns hook semantics and logging;
+/// the runtime only converts between the two result vocabularies.
+pub trait ToolInterceptor: Send + Sync {
+    /// Return `Some(result)` to finish the call without running it.
+    fn before(&self, _call: &ToolCall) -> Option<ToolResult> {
+        None
+    }
+
+    /// Transform the result after the tool ran. Returning the input unchanged
+    /// is the common case.
+    fn after(&self, _call: &ToolCall, result: ToolResult) -> ToolResult {
+        result
+    }
+}
+
 /// Runs the tools advertised by [`ToolCatalog`]. Implemented by the tool crate
 /// or an embedding application; owned here so the agent crate has no upward
 /// dependency.
@@ -252,6 +291,20 @@ pub struct ToolResult {
 pub trait ToolExecutor: Send + Sync {
     fn specs(&self) -> Vec<ToolSpec>;
     fn run(&self, call: ToolCall) -> haijiawe_core::Result<ToolResult>;
+
+    /// Wrap every individual call (including calls nested in `batch` or
+    /// `run_script`) with `interceptor`. `None` means this runner cannot cover
+    /// nested calls and the loop must keep its top-level hook path.
+    fn supports_tool_interceptor(&self) -> bool {
+        false
+    }
+
+    fn with_tool_interceptor(
+        &self,
+        _interceptor: Arc<dyn ToolInterceptor>,
+    ) -> Option<Arc<dyn ToolExecutor>> {
+        None
+    }
 
     /// What this executor is willing to advertise right now.
     fn describe(&self) -> ToolCatalog {
@@ -429,6 +482,31 @@ pub trait EventLog: Send + Sync {
     /// report byte positions says `None`, and callers fall back to a full fold.
     fn tail_offset(&self) -> haijiawe_core::Result<Option<u64>> {
         Ok(None)
+    }
+}
+
+impl EventLog for haijiawe_session::SqliteLog {
+    fn append(&self, event: &Event) -> haijiawe_core::Result<u64> {
+        haijiawe_session::SqliteLog::append(self, event)
+    }
+    fn last_seq(&self) -> u64 {
+        haijiawe_session::SqliteLog::last_seq(self)
+    }
+    fn sync(&self) -> haijiawe_core::Result<()> {
+        haijiawe_session::SqliteLog::sync(self)
+    }
+    fn read_all(&self) -> haijiawe_core::Result<Vec<Event>> {
+        haijiawe_session::SqliteLog::read_all(self)
+    }
+    fn read_after(
+        &self,
+        offset: u64,
+        f: &mut dyn FnMut(&Event) -> haijiawe_core::Result<()>,
+    ) -> haijiawe_core::Result<Option<u64>> {
+        haijiawe_session::SqliteLog::read_after(self, offset, f)
+    }
+    fn tail_offset(&self) -> haijiawe_core::Result<Option<u64>> {
+        haijiawe_session::SqliteLog::tail_offset(self)
     }
 }
 

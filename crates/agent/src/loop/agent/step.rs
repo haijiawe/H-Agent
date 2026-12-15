@@ -7,7 +7,8 @@ use haijiawe_core::{Error, EventType};
 use haijiawe_llm::{Message, Request};
 use serde_json::{json, Map, Value};
 
-use crate::err::{cancelled_error, is_cancelled, refusal_error};
+use crate::err::{cancelled_error, code_of, is_cancelled, refusal_error};
+use crate::hooks::CODE_HOOK_DENIED;
 use crate::inbox::Target;
 use crate::payload::{
     developer_message, llm_call, request_context, request_header, step_end, step_start,
@@ -29,6 +30,8 @@ impl Agent {
     ) -> StepsOut {
         let mut text = String::new();
         let mut last_text = String::new();
+        // A pre-step reject before `step/start` does not consume a step, so the
+        // loop reports the same count and lets the resident caller requeue.
         for index in 0..self.opt.max_steps {
             if self.opt.cancel.is_cancelled() {
                 return StepsOut {
@@ -102,6 +105,16 @@ impl Agent {
 
             let step_no = index as u32; // 0-based payload index, same as step()
             let out = self.step(turn, step_no, history, flags, pruned, system);
+            if !out.opened_step {
+                return StepsOut {
+                    count: index,
+                    stop: STOP_ERROR,
+                    text,
+                    last_text,
+                    final_answer: None,
+                    error: out.error,
+                };
+            }
             if !out.text.trim().is_empty() {
                 last_text = out.text.clone();
             }
@@ -299,7 +312,8 @@ impl Agent {
         let step_no = index + 1; // envelope step is 1-based; payload index stays 0-based
         self.cur_turn.store(turn, Ordering::SeqCst);
         self.cur_step.store(step_no, Ordering::SeqCst);
-        let _ = self.emit(turn, step_no, step_start(index, &self.opt.model));
+        let selection = self.selection();
+        let mut step_started = false;
 
         // One overflow retry per step. Only the built request, after both hooks,
         // knows the real estimate; the previous tool round has closed, so no call
@@ -321,7 +335,7 @@ impl Agent {
             // `batch` is an executor-level wrapper: its nested calls do not cross the
             // agent's tool hooks. With hooks installed it must not be advertised, and
             // `run_tools` refuses a stale call as a second gate.
-            if !self.opt.hooks.is_empty() {
+            if !self.opt.hooks.is_empty() && !self.nested_hooks_covered() {
                 catalog.retain(|spec| spec.name != BATCH_TOOL && spec.name != SCRIPT_TOOL);
             }
 
@@ -407,31 +421,58 @@ impl Agent {
             if !self.opt.hooks.is_empty() {
                 match self.opt.hooks.run_pre_step(turn, index, messages) {
                     Ok((next, changed)) => {
-                        self.record_hook_rewrite(turn, step_no, "pre-step", &changed);
                         messages = next;
+                        if !step_started {
+                            let _ = self.emit(turn, step_no, step_start(index, &selection.model));
+                            step_started = true;
+                        }
+                        self.record_hook_rewrite(turn, step_no, "pre-step", &changed);
                     }
                     Err(e) => {
+                        if code_of(&e) == CODE_HOOK_DENIED
+                            || matches!(e.kind(), haijiawe_core::ErrorKind::Refused)
+                        {
+                            self.record_error(e.message(), code_of(&e), false);
+                            if step_started {
+                                let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                            }
+                            return StepOut {
+                                text: String::new(),
+                                stop: STOP_ERROR,
+                                calls: Vec::new(),
+                                error: Some(e),
+                                admission: None,
+                                opened_step: step_started,
+                            };
+                        }
                         self.record_error(e.message(), "hook_failed", false);
-                        let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                        if step_started {
+                            let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                        }
                         return StepOut {
                             text: String::new(),
                             stop: STOP_ERROR,
                             calls: Vec::new(),
                             error: Some(e),
                             admission: None,
+                            opened_step: step_started,
                         };
                     }
                 }
             }
+            if !step_started {
+                let _ = self.emit(turn, step_no, step_start(index, &selection.model));
+                step_started = true;
+            }
 
             let mut req = Request {
-                model: self.opt.model.clone(),
+                model: selection.model.clone(),
                 messages,
                 tools: catalog.specs().to_vec(),
-                max_tokens: self.opt.max_tokens,
+                max_tokens: selection.max_tokens,
                 temperature: self.opt.temperature,
                 top_p: self.opt.top_p,
-                reasoning_effort: self.opt.reasoning_effort.clone(),
+                reasoning_effort: selection.reasoning_effort.clone(),
                 ..Request::default()
             };
 
@@ -453,6 +494,7 @@ impl Agent {
                             calls: Vec::new(),
                             error: Some(e),
                             admission: None,
+                            opened_step: step_started,
                         };
                     }
                 }
@@ -472,6 +514,7 @@ impl Agent {
                     calls: Vec::new(),
                     error: Some(e),
                     admission: None,
+                    opened_step: step_started,
                 };
             }
 
@@ -503,6 +546,7 @@ impl Agent {
                                     calls: Vec::new(),
                                     error: Some(rebuild),
                                     admission: None,
+                                    opened_step: step_started,
                                 };
                             }
                             // The rebuilt history is shorter and may sit below the
@@ -524,6 +568,7 @@ impl Agent {
                                 calls: Vec::new(),
                                 error: Some(compact),
                                 admission: None,
+                                opened_step: step_started,
                             };
                         }
                     }
@@ -536,6 +581,7 @@ impl Agent {
                     calls: Vec::new(),
                     error: Some(e),
                     admission: None,
+                    opened_step: step_started,
                 };
             }
             let names: Vec<String> = req.tools.iter().map(|t| t.name.clone()).collect();
@@ -546,7 +592,7 @@ impl Agent {
             let _ = self.emit(
                 turn,
                 step_no,
-                request_header(&reason, &self.opt.model, req.messages.len(), &names),
+                request_header(&reason, &selection.model, req.messages.len(), &names),
             );
             // What moved, next to the header that says something did. Two rows
             // rather than one: the header is written for every request, this one
@@ -613,7 +659,7 @@ impl Agent {
             let _ = self.emit(
                 turn,
                 step_no,
-                llm_call(&self.opt.model, req.messages.len(), &names),
+                llm_call(&selection.model, req.messages.len(), &names),
             );
 
             let started = (self.opt.clock)();
@@ -668,17 +714,22 @@ impl Agent {
             }
             let _ = self.emit(turn, step_no, step_end(index, streamed.stop));
 
-            let admission = self
-                .opt
-                .tools
-                .as_ref()
-                .map(|executor| ToolAdmission::new(Arc::clone(executor), catalog));
+            let hooks_covered = self.nested_hooks_covered();
+            let admission = self.opt.tools.as_ref().map(|executor| {
+                let admission = ToolAdmission::new(Arc::clone(executor), catalog);
+                if hooks_covered {
+                    admission.with_interceptor(self.tool_interceptor(turn, step_no))
+                } else {
+                    admission
+                }
+            });
             return StepOut {
                 text: streamed.text,
                 stop: streamed.stop,
                 calls: streamed.calls,
                 error: streamed.error,
                 admission,
+                opened_step: true,
             };
         }
     }

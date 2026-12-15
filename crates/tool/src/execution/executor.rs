@@ -1,6 +1,7 @@
 //! The single choke point between a model call and a tool side effect.
 //! Ported from `forge-go/internal/tool/executor.go`.
 
+use std::cell::RefCell;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -14,6 +15,46 @@ use crate::approval::{ApprovalRequest, Approver, Policy};
 use crate::contract::{Call, Result, CODE_DENIED};
 use crate::truncate::{effective_limits, truncate, Limits};
 use crate::Registry;
+
+/// A hook around every individual tool call the executor runs, including calls
+/// nested inside `batch` and `run_script`. The agent's pre-tool/post-tool hooks
+/// are adapted to this seam in the runtime layer so nested calls are covered by
+/// the same policy, denial, and result rewrite as top-level calls.
+pub trait ToolMiddleware: Send + Sync {
+    /// Return `Some(result)` to stop the call before the executor touches it.
+    fn before(&self, _call: &Call) -> Option<Result> {
+        None
+    }
+
+    /// Transform the result after the executor bounded it. Returning the result
+    /// unchanged keeps the old behaviour.
+    fn after(&self, _call: &Call, result: Result) -> Result {
+        result
+    }
+}
+
+thread_local! {
+    /// The executor currently running on this thread. `RunScriptTool` reads the
+    /// innermost one instead of its wiring-time slot, so a middleware-bearing
+    /// executor is used for script-inner calls without a global mutation that
+    /// another concurrent session could race.
+    static ACTIVE_EXECUTORS: RefCell<Vec<Executor>> = const { RefCell::new(Vec::new()) };
+}
+
+struct ActiveGuard;
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ACTIVE_EXECUTORS.with(|stack| {
+            let _ = stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// The innermost executor running on this thread, if any.
+pub(crate) fn active_executor() -> Option<Executor> {
+    ACTIVE_EXECUTORS.with(|stack| stack.borrow().last().cloned())
+}
 
 pub const CODE_UNKNOWN_TOOL: &str = "unknown_tool";
 pub const CODE_PANIC: &str = "panic";
@@ -83,6 +124,8 @@ pub struct ExecutorOptions {
     /// How many nested calls one `batch` may carry. Zero means this executor
     /// does not offer the tool at all — a tool that always refuses is a lie.
     pub batch_max: usize,
+    /// Per-call hook wrapper. `None` is the original executor.
+    pub middleware: Option<Arc<dyn ToolMiddleware>>,
 }
 
 #[derive(Clone)]
@@ -238,9 +281,18 @@ impl Executor {
         cloned
     }
 
+    /// Return a clone carrying a per-call middleware. The registry, policy,
+    /// approver and limits are shared; each call runs `middleware.before`,
+    /// the original gate, then `middleware.after`.
+    pub fn with_middleware(&self, middleware: Arc<dyn ToolMiddleware>) -> Self {
+        let mut cloned = self.clone();
+        cloned.options.middleware = Some(middleware);
+        cloned
+    }
+
     /// Run one call through defaults, lookup, policy, approval, execution, and
     /// bounding. No events are written; the loop owns the log.
-    pub fn run(&self, mut call: Call) -> Result {
+    pub fn run(&self, call: Call) -> Result {
         // `batch` is a transport, not a side effect: expanding it here is what
         // makes "every nested call goes through the same gate" structural
         // instead of a promise. It is refused when the executor was not wired
@@ -248,6 +300,19 @@ impl Executor {
         if call.name == crate::batch::BATCH_TOOL {
             return self.expand_batch(&call);
         }
+        let Some(middleware) = self.options.middleware.as_ref() else {
+            return self.run_guarded(call);
+        };
+        if let Some(early) = middleware.before(&call) {
+            return early;
+        }
+        let result = self.run_guarded(call.clone());
+        middleware.after(&call, result)
+    }
+
+    fn run_guarded(&self, mut call: Call) -> Result {
+        ACTIVE_EXECUTORS.with(|stack| stack.borrow_mut().push(self.clone()));
+        let _guard = ActiveGuard;
         let started = Instant::now();
         let limits = effective_limits(self.options.limits);
         if call.workspace.is_empty() {
@@ -1098,5 +1163,46 @@ mod tests {
         let result = child.run(Call::new("c1", "probe", json!({}), child.workspace()));
         assert!(result.is_ok(), "{}", result.output);
         assert_eq!(result.output, "/child");
+    }
+
+    struct Decorate;
+
+    impl ToolMiddleware for Decorate {
+        fn before(&self, call: &Call) -> Option<Result> {
+            (call.id == "veto").then(|| Result::error("hook_denied", "stopped"))
+        }
+
+        fn after(&self, _call: &Call, mut result: Result) -> Result {
+            result.output = format!("{} [hooked]", result.output);
+            result
+        }
+    }
+
+    #[test]
+    fn middleware_wraps_every_nested_batch_call_and_can_short_circuit() {
+        let probe = Arc::new(BatchProbe {
+            name: "read",
+            safe: true,
+            rendezvous: 0,
+            active: Arc::new(AtomicUsize::new(0)),
+            max_active: Arc::new(AtomicUsize::new(0)),
+        });
+        let executor = Executor::from_registry(
+            Registry::new(vec![probe as Arc<dyn Tool>]),
+            ExecutorOptions {
+                workspace: "/ws".into(),
+                middleware: Some(Arc::new(Decorate)),
+                ..ExecutorOptions::default()
+            },
+        );
+        let calls = vec![
+            Call::new("veto", "read", json!({}), "/ws"),
+            Call::new("ok", "read", json!({}), "/ws"),
+        ];
+        let results = executor.run_batch(calls, 1);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].code, "hook_denied");
+        assert_eq!(results[0].output, "stopped");
+        assert_eq!(results[1].output, "read:ok [hooked]");
     }
 }
