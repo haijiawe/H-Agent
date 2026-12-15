@@ -12,7 +12,7 @@
 //! Exactly this text, UTF-8, `\n`-separated, no trailing newline:
 //!
 //! ```text
-//! h bundle v1
+//! wen bundle v1
 //! name: <name>
 //! version: <version>
 //! sha256: <64 lowercase hex>
@@ -63,7 +63,7 @@ pub const TRUSTED_KEYS_VERSION: u32 = 1;
 pub const TRUSTED_KEYS_NAME: &str = "trusted-keys.json";
 /// The prefix of the message that is signed. Bumping it is how a future format
 /// stops being verifiable by this build instead of silently cross-verifying.
-pub const SIGNED_PREFIX: &str = "h bundle v1";
+pub const SIGNED_PREFIX: &str = "wen bundle v1";
 
 /// One signature as the index carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

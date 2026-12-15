@@ -46,7 +46,7 @@ function Get-WenVersion {
         throw "$binary --version exited $LASTEXITCODE"
     }
     $line = ($output | Select-Object -First 1).ToString()
-    if (-not $line.StartsWith("h ")) {
+    if (-not $line.StartsWith("wen ")) {
         throw "$binary does not look like h: '$line'"
     }
     return $line

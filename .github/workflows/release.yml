@@ -169,7 +169,7 @@ jobs:
           got="$("${bin}" --version)"
           echo "${got}"
           case "${got}" in
-            "h ${pkg_version} (${commit}) ${{ matrix.os }}/${{ matrix.arch }} rustc "*) ;;
+            "wen ${pkg_version} (${commit}) ${{ matrix.os }}/${{ matrix.arch }} rustc "*) ;;
             *) echo "::error::unexpected --version output: ${got}"; exit 1 ;;
           esac
           if ! grep -aq 'assets/index-' "${bin}"; then
@@ -188,7 +188,7 @@ jobs:
           $bin = "target/release/${{ matrix.artifact }}"
           $got = & $bin --version
           Write-Output $got
-          $expected = "h $version ($commit) ${{ matrix.os }}/${{ matrix.arch }} rustc "
+          $expected = "wen $version ($commit) ${{ matrix.os }}/${{ matrix.arch }} rustc "
           if (-not $got.StartsWith($expected)) {
             Write-Error "unexpected --version output: $got"
             exit 1

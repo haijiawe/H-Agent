@@ -109,7 +109,7 @@ pub fn find_wen_binary(root: &Path) -> Result<PathBuf, String> {
     Err("bench: cargo build did not report a h executable".to_string())
 }
 
-/// 20 cold `h --version` launches, one per phase. One unrecorded launch
+/// 20 cold `wen --version` launches, one per phase. One unrecorded launch
 /// first lets Windows Defender scan a freshly built binary; without it the
 /// first run after every rebuild reported 9–10 ms and failed a 6.4 ms baseline.
 /// Unit: ms (lower better).

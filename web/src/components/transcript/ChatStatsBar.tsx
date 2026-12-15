@@ -61,7 +61,7 @@ function policyLabel(facts: CacheFacts): string {
 /**
  * 统计条右侧那枚只读的缓存账。文字只放最常看的两个事实（策略、裁了几条），
  * 悬停再给全：线路、改历史许可、字节、被拒次数、以及旧日志的次数。
- * 这里不画「前缀断裂」——那是 `h trace` 的判断，前端再算一份只会得到第二个答案。
+ * 这里不画「前缀断裂」——那是 `wen trace` 的判断，前端再算一份只会得到第二个答案。
  */
 function cacheBadge(facts: CacheFacts): { text: string; title: string } {
   const policy = policyLabel(facts);

@@ -218,7 +218,7 @@ pub fn write_json<T: serde::Serialize>(
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "h {command}: write json: {}",
+                "wen {command}: write json: {}",
                 one_line(&err.to_string())
             );
             1
@@ -361,31 +361,31 @@ pub const COMMIT: &str = match option_env!("WEN_BUILD_COMMIT") {
 };
 
 /// The frozen `wen help` text from `docs/contracts/cli.md` §2.2.
-pub const USAGE: &str = "h — an agent harness
+pub const USAGE: &str = "wen — an agent harness
 
 usage:
-  h --version              print version (fast path, no config)
+  wen --version              print version (fast path, no config)
   wen chat [flags] [prompt]  run one turn and stream the answer to stdout
-  h \"<prompt>\"             shorthand for wen chat
+  wen \"<prompt>\"             shorthand for wen chat
   wen web [flags]            serve the browser UI on loopback
   wen daemon <command>       start, stop or inspect a resident host
   wen session <command>      operate on a session log without running a turn
   wen config <command>       read or write one config key
-  h trace <sessionId>      summarize one session log for debugging
-  h cost [flags]           aggregate tokens and optional cost across sessions
-  h cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  h auth <command>         log in to an OAuth provider (login|status|logout)
+  wen trace <sessionId>      summarize one session log for debugging
+  wen cost [flags]           aggregate tokens and optional cost across sessions
+  wen cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
+  wen auth <command>         log in to an OAuth provider (login|status|logout)
   wen mcp <command>          log in to an HTTP MCP server (login|status|logout)
   wen eval [flags]           run the deterministic agent-loop eval
-  h verify [flags]         run the repository's declared verify commands
-  h pr [flags]             render a PR draft from a session log
-  h github <command>       save or remove the GitHub token for PR publish
+  wen verify [flags]         run the repository's declared verify commands
+  wen pr [flags]             render a PR draft from a session log
+  wen github <command>       save or remove the GitHub token for PR publish
   wen index [flags]          rebuild or query the search index
   wen memory <command>       list, forget, or compact the memory notebook
   wen goal <command>         record, inspect or close a goal
   wen schedule <command>     record recurring prompts and run the ones due
-  h job daemon [flags]     run the background-job host for a workspace
-  h job stop [flags]       ask that host to stop and wait for it
+  wen job daemon [flags]     run the background-job host for a workspace
+  wen job stop [flags]       ask that host to stop and wait for it
   wen plugin <command>       inspect the installed plugin set
   wen expert <command>       list or show the expert roster
   wen skill <command>        list or show the skills the model was offered
@@ -393,7 +393,7 @@ usage:
   wen subagent <command>     list, walk, resume, stop, or run a child
   wen team <command>         list teams, or run one over a shared board
   wen market <command>       install or remove plugin bundles
-  h office <command>       read or write Office documents natively
+  wen office <command>       read or write Office documents natively
   wen doctor [flags]         check the environment
   wen help                   this message
 
@@ -426,7 +426,7 @@ pub fn arch_name() -> &'static str {
 /// The one-line version string printed by `--version`, `-v`, and `version`.
 pub fn version_line() -> String {
     format!(
-        "h {} ({}) {}/{} {}",
+        "wen {} ({}) {}/{} {}",
         VERSION,
         COMMIT,
         os_name(),
@@ -452,7 +452,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
     match first {
         // Fast path: must not read the config file, because a broken config
-        // must not make `h --version` fail.
+        // must not make `wen --version` fail.
         "--version" | "-v" | "version" => {
             let _ = writeln!(stdout, "{}", version_line());
             0
@@ -506,14 +506,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "github" => githubcmd::run(&args[1..], stdout, stderr),
         "config" => configcmd::run(&args[1..], stdout, stderr),
         other => {
-            // Bare `h "问题"` is shorthand for `wen chat`. A lone ASCII
+            // Bare `wen "问题"` is shorthand for `wen chat`. A lone ASCII
             // word stays an unknown command so a typo fails fast instead of
             // spending a model call (contract §2.5, main.go isPromptInvocation).
             if chat::is_prompt_invocation(args) {
                 return chat::run(args, stdout, stderr);
             }
             // `%q` in the Go build: a quoted, escaped command name.
-            let _ = writeln!(stderr, "h: unknown command {other:?}\n");
+            let _ = writeln!(stderr, "wen: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
             2
         }

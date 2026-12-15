@@ -1,4 +1,4 @@
-//! `h job daemon` — run the workspace-scoped background-job host.
+//! `wen job daemon` — run the workspace-scoped background-job host.
 //!
 //! A job tool call is otherwise owned by the harness process that made it. This
 //! daemon is the one long-lived owner that lets a later harness process read the
@@ -16,8 +16,8 @@ use wen_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
 
 use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: h job daemon [flags]
-       h job stop [--workspace <dir>] [--json]
+pub const USAGE: &str = "usage: wen job daemon [flags]
+       wen job stop [--workspace <dir>] [--json]
 
 Run or stop the background-job host for one workspace. While it is alive, the
 `job` tool submits starts and kills to it instead of owning the child in the
@@ -63,19 +63,19 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         match arg.as_str() {
             "daemon" => {
                 if command.replace(Command::Daemon).is_some() {
-                    let _ = writeln!(stderr, "h job: only one subcommand is allowed\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen job: only one subcommand is allowed\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
             }
             "stop" => {
                 if command.replace(Command::Stop).is_some() {
-                    let _ = writeln!(stderr, "h job: only one subcommand is allowed\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen job: only one subcommand is allowed\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
             }
             "--workspace" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h job: --workspace needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen job: --workspace needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 workspace = Some(PathBuf::from(value));
@@ -83,7 +83,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             }
             "--sandbox" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h job: --sandbox needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen job: --sandbox needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 sandbox = Some(value.clone());
@@ -96,19 +96,19 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(stderr, "h job: unexpected argument {other:?}\n\n{USAGE}");
+                let _ = writeln!(stderr, "wen job: unexpected argument {other:?}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
         }
     }
     let Some(command) = command else {
-        let _ = writeln!(stderr, "h job: expected `daemon` or `stop`\n\n{USAGE}");
+        let _ = writeln!(stderr, "wen job: expected `daemon` or `stop`\n\n{USAGE}");
         return Err(EXIT_USAGE);
     };
     if command == Command::Stop && (sandbox.is_some() || detach) {
         let _ = writeln!(
             stderr,
-            "h job: `stop` takes only --workspace and --json; the daemon's sandbox was fixed when it started\n\n{USAGE}"
+            "wen job: `stop` takes only --workspace and --json; the daemon's sandbox was fixed when it started\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -140,14 +140,18 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let path = match wen_config::default_path() {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "h job: config path: {}", one_line(&err.to_string()));
+            let _ = writeln!(
+                stderr,
+                "wen job: config path: {}",
+                one_line(&err.to_string())
+            );
             return EXIT_FAILURE;
         }
     };
     let cfg = match wen_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "h job: config: {}", one_line(&err.to_string()));
+            let _ = writeln!(stderr, "wen job: config: {}", one_line(&err.to_string()));
             return EXIT_FAILURE;
         }
     };
@@ -156,7 +160,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(code) => {
             let _ = writeln!(
                 stderr,
-                "h job: unknown sandbox {:?}; use read-only, workspace-write or full-access\n\n{USAGE}",
+                "wen job: unknown sandbox {:?}; use read-only, workspace-write or full-access\n\n{USAGE}",
                 options.sandbox.as_deref().unwrap_or(cfg.sandbox.as_str())
             );
             return code;
@@ -180,7 +184,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let enforcer: Arc<dyn wen_sandbox::Enforcer> = match wen_sandbox::new(spec.clone(), None) {
         Ok(enforcer) => Arc::from(enforcer),
         Err(err) => {
-            let _ = writeln!(stderr, "h job: sandbox: {}", one_line(err.message()));
+            let _ = writeln!(stderr, "wen job: sandbox: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -189,7 +193,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     match wen_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr) {
         Ok(()) => EXIT_OK,
         Err(err) => {
-            let _ = writeln!(stderr, "h job: {}", one_line(&err));
+            let _ = writeln!(stderr, "wen job: {}", one_line(&err));
             EXIT_FAILURE
         }
     }
@@ -215,12 +219,16 @@ fn stop(
                     serde_json::to_string_pretty(&body).unwrap_or_default()
                 );
             } else {
-                let _ = writeln!(stdout, "h job daemon: stopped for {}", workspace.display());
+                let _ = writeln!(
+                    stdout,
+                    "wen job daemon: stopped for {}",
+                    workspace.display()
+                );
             }
             EXIT_OK
         }
         Err(err) => {
-            let _ = writeln!(stderr, "h job: {}", one_line(&err));
+            let _ = writeln!(stderr, "wen job: {}", one_line(&err));
             EXIT_FAILURE
         }
     }
@@ -241,7 +249,7 @@ fn detach(
         let _ = (workspace, mode, json, stdout);
         let _ = writeln!(
             stderr,
-            "h job: --detach is implemented only on Windows; run `h job daemon` in a terminal"
+            "wen job: --detach is implemented only on Windows; run `wen job daemon` in a terminal"
         );
         EXIT_FAILURE
     }
@@ -255,7 +263,7 @@ fn detach(
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
             Err(err) => {
-                let _ = writeln!(stderr, "h job: current exe: {err}");
+                let _ = writeln!(stderr, "wen job: current exe: {err}");
                 return EXIT_FAILURE;
             }
         };
@@ -280,7 +288,7 @@ fn detach(
         let child = match command.spawn() {
             Ok(child) => child,
             Err(err) => {
-                let _ = writeln!(stderr, "h job: could not start the daemon: {err}");
+                let _ = writeln!(stderr, "wen job: could not start the daemon: {err}");
                 return EXIT_FAILURE;
             }
         };
@@ -305,7 +313,7 @@ fn detach(
                         } else {
                             let _ = writeln!(
                                 stdout,
-                                "h job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
+                                "wen job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
                                 workspace.display()
                             );
                         }
@@ -316,7 +324,7 @@ fn detach(
             if std::time::Instant::now() >= deadline {
                 let _ = writeln!(
                     stderr,
-                    "h job: started pid {} but no live daemon manifest appeared at {}; \
+                    "wen job: started pid {} but no live daemon manifest appeared at {}; \
                      check whether another daemon owns this workspace",
                     child.id(),
                     manifest.display()

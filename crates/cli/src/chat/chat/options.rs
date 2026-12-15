@@ -305,7 +305,7 @@ pub(super) fn load_config() -> std::result::Result<Config, i32> {
         if !err.message().contains("mcp") {
             return Err(runtime_error_msg(&format!("config: {err}")));
         }
-        eprintln!("h: {err} (continuing without those servers)");
+        eprintln!("wen: {err} (continuing without those servers)");
     }
     crate::adopt_store_policy(&cfg);
     Ok(cfg)

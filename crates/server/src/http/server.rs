@@ -74,7 +74,7 @@ const TOKEN_COOKIE: &str = "wen_token";
 /// a page can set on a handshake: no `Authorization`, no `X-WEN-Protocol`.
 /// A real browser proved it — the UI's stream answered `401` forever, and would
 /// have answered `400 protocol_required` even with a cookie.
-pub const WS_SUBPROTOCOL: &str = "wen.v1";
+pub const WS_SUBPROTOCOL: &str = wen_core::identity::WS_SUBPROTOCOL;
 const TOKEN_FILE: &str = "token";
 const SESSIONS_DIR: &str = "sessions";
 /// Attachment bodies, beside the log rather than inside it.

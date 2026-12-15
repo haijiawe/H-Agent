@@ -65,7 +65,7 @@ pub const CACHE_SCOPE_UNKNOWN: &str = "unknown";
 /// The distinction is load-bearing: `wen doctor` must fail on a typo in an
 /// MCP server so the operator sees it, while the runtime starts anyway and
 /// drops exactly those servers. A caller that cannot tell this error apart
-/// would turn one typo into "h does not start".
+/// would turn one typo into "wen does not start".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MCPConfigError {
     /// One operator-facing line per bad entry, in declaration order.
@@ -1034,7 +1034,7 @@ pub struct SessionConfig {
 pub struct OAuthConfig {
     /// Built-in subscription preset from [`subscription::LINES`]. OAuth lines
     /// fill their public endpoints; API-key lines only record the line and let
-    /// `h auth login` store `WEN_API_KEY`. Empty means a custom
+    /// `wen auth login` store `WEN_API_KEY`. Empty means a custom
     /// registration.
     pub preset: String,
     /// Account name inside a built-in line. Empty is the historical default
@@ -1326,7 +1326,7 @@ impl OAuthConfig {
             }
             "relayone" => {
                 // An API-key line. Selecting the preset only gives the token
-                // store a name; `h auth login` reads WEN_API_KEY once
+                // store a name; `wen auth login` reads WEN_API_KEY once
                 // and keeps it beside the OAuth tokens.
                 out.preset = "relayone".to_string();
             }
@@ -2964,11 +2964,11 @@ pub fn load(path: &Path) -> Result<Config> {
 /// compatibility layer. Existing local sessions are test data, not a migration
 /// obligation.
 pub fn home_dir() -> Result<PathBuf> {
-    if let Some(value) = nonempty_var("WEN_HOME") {
+    if let Some(value) = nonempty_var(wen_core::identity::HOME_ENV) {
         return Ok(PathBuf::from(value));
     }
     match user_home_dir() {
-        Some(home) => Ok(home.join(".wen")),
+        Some(home) => Ok(home.join(wen_core::identity::HOME_DIR)),
         None => Err(Error::new(
             ErrorKind::NotFound,
             "config: locate home directory: no home directory in the environment",

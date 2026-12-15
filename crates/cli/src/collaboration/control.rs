@@ -771,7 +771,7 @@ impl Admin for Control {
                 Some(token) => token,
                 None => {
                     return Err(Problem::Conflict(
-                        "no GitHub token is saved; save one with `h github save --token-stdin` or send token"
+                        "no GitHub token is saved; save one with `wen github save --token-stdin` or send token"
                             .into(),
                     ))
                 }

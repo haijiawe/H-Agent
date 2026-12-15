@@ -1679,7 +1679,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     let spec: WrapperSpec = match serde_json::from_str(&raw) {
         Ok(spec) => spec,
         Err(error) => {
-            eprintln!("h: sandbox wrapper: bad spec: {error}");
+            eprintln!("wen: sandbox wrapper: bad spec: {error}");
             return Some(1);
         }
     };
@@ -1687,7 +1687,7 @@ pub(crate) fn helper_code() -> Option<i32> {
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {
-        eprintln!("h: sandbox wrapper: no program to run");
+        eprintln!("wen: sandbox wrapper: no program to run");
         return Some(1);
     };
     let args: Vec<String> = arguments
@@ -1696,7 +1696,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     match run_in_restricted(&spec, &program, &args, spec.raw_cmd_line.as_deref()) {
         Ok(code) => Some(code as i32),
         Err(error) => {
-            eprintln!("h: sandbox: {}", error.message());
+            eprintln!("wen: sandbox: {}", error.message());
             Some(1)
         }
     }

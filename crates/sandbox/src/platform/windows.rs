@@ -430,7 +430,7 @@ impl Enforcer for JobEnforcer {
     fn runner_failure_signatures(&self) -> &'static [&'static str] {
         // The restricted-token wrapper prints this before it fails to start
         // the child; the command never ran when this line is present.
-        &["h: sandbox:", "h: sandbox wrapper:"]
+        &["wen: sandbox:", "wen: sandbox wrapper:"]
     }
 
     fn runner_failure_exit_codes(&self) -> &'static [i32] {

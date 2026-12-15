@@ -345,7 +345,7 @@ pub(crate) fn request_context(facts: RequestFacts<'_>) -> (EventType, Value) {
     if !facts.tools_fingerprint.is_empty() {
         m.insert("toolsFingerprint".into(), json!(facts.tools_fingerprint));
     }
-    // The policy this request was actually built under. `h trace` prefers
+    // The policy this request was actually built under. `wen trace` prefers
     // these three members over its own built-in table, because a log has to be
     // readable on a machine that never saw the operator's `[cache]` section:
     // re-deriving the policy there would make the same bytes mean two things.

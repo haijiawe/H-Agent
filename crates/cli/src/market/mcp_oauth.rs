@@ -10,7 +10,7 @@
 //!   login (`wen mcp login`);
 //! * a token file that is refreshed before it expires. Tokens are encrypted
 //!   with DPAPI on Windows and mode 0600 elsewhere, the same policy as
-//!   `h auth`.
+//!   `wen auth`.
 //!
 //! The access token is injected into the MCP request as an `Authorization`
 //! header by the runtime wiring. It never enters `config.json` and is never printed by
@@ -629,7 +629,7 @@ fn register_client(
         "token_endpoint_auth_method": "none",
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "client_name": "h",
+        "client_name": wen_core::identity::NAME,
         "scope": scope,
     });
     let response = post_json(client, endpoint, &body)?;

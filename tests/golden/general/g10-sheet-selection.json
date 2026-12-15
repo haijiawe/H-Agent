@@ -3,7 +3,7 @@
   "title": "XLSX sheet selection through the native reader",
   "kind": "spreadsheet",
   "summary": "write a real XLSX and read exactly one named sheet through the native CLI, not by fabricating a JSON report",
-  "prompt": "Create budget.xlsx with the native `h office` command. Write spec.json with exactly {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Budget\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120],[\"Domain\",15],[\"Total\",\"=SUM(B2:B3)\"]]},{\"name\":\"Notes\",\"rows\":[[\"Owner\",\"Ada\"]]}]}. Run `h office write budget.xlsx --spec spec.json`. Then run `h office read budget.xlsx --sheet Budget --json` and write selected.json with exactly {\"sheet\":\"Budget\",\"rows\":4,\"total\":135}. Do not use python, openpyxl or LibreOffice.",
+  "prompt": "Create budget.xlsx with the native `wen office` command. Write spec.json with exactly {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Budget\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120],[\"Domain\",15],[\"Total\",\"=SUM(B2:B3)\"]]},{\"name\":\"Notes\",\"rows\":[[\"Owner\",\"Ada\"]]}]}. Run `wen office write budget.xlsx --spec spec.json`. Then run `wen office read budget.xlsx --sheet Budget --json` and write selected.json with exactly {\"sheet\":\"Budget\",\"rows\":4,\"total\":135}. Do not use python, openpyxl or LibreOffice.",
   "allowedTools": ["fs_read", "fs_write", "shell"],
   "budget": {"steps": 20, "toolCalls": 18},
   "requires": ["office.xlsx", "fs_read", "fs_write", "shell"],

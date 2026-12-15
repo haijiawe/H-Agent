@@ -85,7 +85,7 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
-    /// Read a DOCX through the same reader `h office read` uses, instead
+    /// Read a DOCX through the same reader `wen office read` uses, instead
     /// of trusting the model's own JSON report or a file-exists check.
     Docx {
         path: String,
@@ -100,7 +100,7 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
-    /// Read an XLSX through the same reader `h office read` uses.
+    /// Read an XLSX through the same reader `wen office read` uses.
     Xlsx {
         path: String,
         #[serde(default)]

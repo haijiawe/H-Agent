@@ -1,4 +1,4 @@
-//! `h auth login`: the provider flows and their CLI dispatch.
+//! `wen auth login`: the provider flows and their CLI dispatch.
 
 use super::*;
 
@@ -78,22 +78,22 @@ pub(super) fn copilot_base_from_token(proxy_ep: &str) -> String {
     format!("https://api.{value}")
 }
 
-/// `h auth <login|status|logout>`.
+/// `wen auth <login|status|logout>`.
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(command) = args.first().map(String::as_str) else {
         let _ = stderr.write_all(
-            b"h auth: want login, status or logout\n\
-              usage: h auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
-              \x20      h auth status [--account <name>]\n\
-              \x20      h auth logout [--account <name>]\n\
-              For API-key lines set WEN_API_KEY before login (run `h auth status` to see the line).\n",
+            b"wen auth: want login, status or logout\n\
+              usage: wen auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
+              \x20      wen auth status [--account <name>]\n\
+              \x20      wen auth logout [--account <name>]\n\
+              For API-key lines set WEN_API_KEY before login (run `wen auth status` to see the line).\n",
         );
         return EXIT_USAGE;
     };
     let mut cfg = match load_config() {
         Ok(cfg) => cfg,
         Err(message) => {
-            let _ = writeln!(stderr, "h auth: {message}");
+            let _ = writeln!(stderr, "wen auth: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -102,13 +102,13 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             Ok(Some(account)) => {
                 cfg.oauth.account = account;
                 if let Err(err) = cfg.validate() {
-                    let _ = writeln!(stderr, "h auth: {err}");
+                    let _ = writeln!(stderr, "wen auth: {err}");
                     return EXIT_FAILURE;
                 }
             }
             Ok(None) => {}
             Err(message) => {
-                let _ = writeln!(stderr, "h auth: {message}");
+                let _ = writeln!(stderr, "wen auth: {message}");
                 return EXIT_USAGE;
             }
         }
@@ -116,7 +116,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let Some(runtime) = Runtime::from_config(&cfg) else {
         let _ = writeln!(
             stderr,
-            "h auth: oauth is not configured; set oauth.preset to a customProviders id or fill oauth.clientId/oauth.tokenUrl/oauth.authorizeUrl in config.json"
+            "wen auth: oauth is not configured; set oauth.preset to a customProviders id or fill oauth.clientId/oauth.tokenUrl/oauth.authorizeUrl in config.json"
         );
         return EXIT_FAILURE;
     };
@@ -126,14 +126,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "logout" => logout(&runtime, stdout, stderr),
         "-h" | "--help" | "help" => {
             let _ = stdout.write_all(
-                b"usage: h auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
-                  \x20      h auth status [--account <name>]\n\
-                  \x20      h auth logout [--account <name>]\n",
+                b"usage: wen auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
+                  \x20      wen auth status [--account <name>]\n\
+                  \x20      wen auth logout [--account <name>]\n",
             );
             EXIT_OK
         }
         other => {
-            let _ = writeln!(stderr, "h auth: unknown command {other:?}");
+            let _ = writeln!(stderr, "wen auth: unknown command {other:?}");
             EXIT_USAGE
         }
     }
@@ -174,7 +174,7 @@ pub(super) fn login(
 ) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         let _ = stdout.write_all(
-            b"usage: h auth login [--device|--code] [--no-browser] [--manual-code]\n\
+            b"usage: wen auth login [--device|--code] [--no-browser] [--manual-code]\n\
               \n\
               --device       use RFC 8628 device authorization\n\
               --code         use loopback authorization code + PKCE\n\
@@ -197,7 +197,7 @@ pub(super) fn login(
     {
         let _ = writeln!(
             stderr,
-            "h auth: this subscription uses its own browser flow; --device, --code and --manual-code do not apply"
+            "wen auth: this subscription uses its own browser flow; --device, --code and --manual-code do not apply"
         );
         return EXIT_USAGE;
     }
@@ -208,19 +208,19 @@ pub(super) fn login(
         return match login_api_key(runtime, stdout) {
             Ok(token) => save_login(runtime, token, stdout, stderr),
             Err(message) => {
-                let _ = writeln!(stderr, "h auth: {message}");
+                let _ = writeln!(stderr, "wen auth: {message}");
                 EXIT_FAILURE
             }
         };
     }
     if force_device && force_code {
-        let _ = writeln!(stderr, "h auth: choose --device or --code, not both");
+        let _ = writeln!(stderr, "wen auth: choose --device or --code, not both");
         return EXIT_USAGE;
     }
     if manual_code && force_device {
         let _ = writeln!(
             stderr,
-            "h auth: --manual-code is an authorization-code flow; it cannot be combined with --device"
+            "wen auth: --manual-code is an authorization-code flow; it cannot be combined with --device"
         );
         return EXIT_USAGE;
     }
@@ -228,20 +228,20 @@ pub(super) fn login(
     if runtime.preset() == "github-copilot" && (force_code || manual_code) {
         let _ = writeln!(
             stderr,
-            "h auth: github-copilot uses GitHub device authorization; use --device"
+            "wen auth: github-copilot uses GitHub device authorization; use --device"
         );
         return EXIT_USAGE;
     }
     match login_flow(runtime, force_device, force_code, manual_code, open, stdout) {
         Ok(token) => save_login(runtime, token, stdout, stderr),
         Err(message) => {
-            let _ = writeln!(stderr, "h auth: {message}");
+            let _ = writeln!(stderr, "wen auth: {message}");
             EXIT_FAILURE
         }
     }
 }
 
-/// Run the interactive half of `h auth login` for a web-created runtime.
+/// Run the interactive half of `wen auth login` for a web-created runtime.
 /// The caller watches the lines this writes for `open:` and `code:`; the token
 /// is returned but not stored, so a failed config write can be reported before
 /// the old token is replaced.
@@ -462,7 +462,7 @@ pub(super) fn save_login(
     stderr: &mut dyn Write,
 ) -> i32 {
     if let Err(err) = runtime.save_token(&token) {
-        let _ = writeln!(stderr, "h auth: save token: {err}");
+        let _ = writeln!(stderr, "wen auth: save token: {err}");
         return EXIT_FAILURE;
     }
     let _ = writeln!(
@@ -488,7 +488,7 @@ pub(super) fn login_api_key_value(
 ) -> std::result::Result<StoredToken, String> {
     if key.is_empty() {
         return Err(
-            "API-key line: set WEN_API_KEY to the provider key, then rerun `h auth login`"
+            "API-key line: set WEN_API_KEY to the provider key, then rerun `wen auth login`"
                 .to_string(),
         );
     }

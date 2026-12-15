@@ -38,7 +38,7 @@ impl From<wen_agent::TurnApproval> for ChatApproval {
 /// kills a write is worse than a turn that runs long.
 pub(super) const TURN_HEARTBEAT_MS: u64 = 15_000;
 pub(super) const TURN_CHECKPOINT_MS: u64 = 60_000;
-/// The same two minutes `h habit` counts as a long turn. The checkpoint
+/// The same two minutes `wen habit` counts as a long turn. The checkpoint
 /// asks for a decision; this one says the review will see the turn as long, so
 /// the operator hears the threshold during the turn instead of in the next
 /// habit brief.

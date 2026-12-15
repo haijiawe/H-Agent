@@ -336,7 +336,7 @@ fn env_inherit_is_the_only_opt_in() {
         "explicit override missing:\n{output}"
     );
     assert!(
-        !output.contains("h:inherit"),
+        !output.contains("wen:inherit"),
         "the EnvInherit marker leaked into the child:\n{output}"
     );
 }

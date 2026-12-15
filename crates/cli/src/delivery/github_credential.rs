@@ -16,7 +16,7 @@ use serde::Serialize;
 
 /// The credential target shown in Windows Credential Manager. Stable: changing
 /// it would orphan the token an earlier build saved.
-pub const TARGET: &str = "h:github:token";
+pub const TARGET: &str = "wen:github:token";
 
 /// What a caller may know about the stored token without receiving it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn save_status_load_and_remove_before_after() {
         let target = format!(
-            "h:github:token:test:{}:{}",
+            "wen:github:token:test:{}:{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

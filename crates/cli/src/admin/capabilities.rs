@@ -75,7 +75,7 @@ fn describe_tool(name: &str) -> &'static str {
         "session_trace" => "按序号、类型或轮次读取当前会话的事件日志（只读）",
         "checkpoint" => "在 .wen/checkpoints/ 里建、列、恢复或丢弃工作区快照；写盘前自动快照",
         "repo_map" => "只读地把工作区的定义与文件排成一张有预算的结构图",
-        "job" => "启动、观察或停止后台命令；有 `h job daemon` 时跨 harness 存活，否则随进程结束而失效",
+        "job" => "启动、观察或停止后台命令；有 `wen job daemon` 时跨 harness 存活，否则随进程结束而失效",
         "browser_check" => {
             "用本机无头 Edge/Chrome 打开并核对一个本机页面，可截图、点按、读控制台错误"
         }

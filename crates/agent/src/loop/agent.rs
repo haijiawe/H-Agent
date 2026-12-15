@@ -140,7 +140,7 @@ impl Default for ContextBudget {
     }
 }
 
-/// What one turn's prune pass did, for `request/context` and for `h trace`.
+/// What one turn's prune pass did, for `request/context` and for `wen trace`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pruned {
     /// Results shortened in the request history.

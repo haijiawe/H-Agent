@@ -1,4 +1,4 @@
-//! `h cost` — aggregate token usage and optional cost across every
+//! `wen cost` — aggregate token usage and optional cost across every
 //! completed or in-flight session log.
 //!
 //! The event log is the only source of truth. This command does not keep a
@@ -24,7 +24,7 @@ use wen_session::{Options, Store};
 
 use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: h cost [flags]
+pub const USAGE: &str = "usage: wen cost [flags]
 
 Aggregate token usage from every session log under <dataDir>/sessions. Read-only.
 
@@ -98,20 +98,20 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             "--json" => json = true,
             "--data-dir" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "h cost: --data-dir needs a value");
+                    return usage_error(stderr, "wen cost: --data-dir needs a value");
                 };
                 data_dir = Some(PathBuf::from(value));
                 index += 1;
             }
             "--group-by" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "h cost: --group-by needs a value");
+                    return usage_error(stderr, "wen cost: --group-by needs a value");
                 };
                 let Some(kind) = GroupBy::parse(value) else {
                     return usage_error(
                         stderr,
                         &format!(
-                            "h cost: unknown group {value:?}; use session, model, provider or day"
+                            "wen cost: unknown group {value:?}; use session, model, provider or day"
                         ),
                     );
                 };
@@ -120,12 +120,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             }
             "--since" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "h cost: --since needs a date");
+                    return usage_error(stderr, "wen cost: --since needs a date");
                 };
                 if !valid_date(value) {
                     return usage_error(
                         stderr,
-                        &format!("h cost: --since must be YYYY-MM-DD, got {value:?}"),
+                        &format!("wen cost: --since must be YYYY-MM-DD, got {value:?}"),
                     );
                 }
                 since = Some(value.clone());
@@ -133,28 +133,28 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             }
             "--until" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "h cost: --until needs a date");
+                    return usage_error(stderr, "wen cost: --until needs a date");
                 };
                 if !valid_date(value) {
                     return usage_error(
                         stderr,
-                        &format!("h cost: --until must be YYYY-MM-DD, got {value:?}"),
+                        &format!("wen cost: --until must be YYYY-MM-DD, got {value:?}"),
                     );
                 }
                 until = Some(value.clone());
                 index += 1;
             }
             other if other.starts_with('-') => {
-                return usage_error(stderr, &format!("h cost: unknown flag {other:?}"));
+                return usage_error(stderr, &format!("wen cost: unknown flag {other:?}"));
             }
             other => {
-                return usage_error(stderr, &format!("h cost: unexpected argument {other:?}"));
+                return usage_error(stderr, &format!("wen cost: unexpected argument {other:?}"));
             }
         }
     }
     if let (Some(since), Some(until)) = (&since, &until) {
         if since > until {
-            return usage_error(stderr, "h cost: --since is after --until");
+            return usage_error(stderr, "wen cost: --since is after --until");
         }
     }
     Ok(Options2 {
@@ -202,7 +202,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         None => match default_data_dir() {
             Ok(dir) => dir,
             Err(error) => {
-                let _ = writeln!(stderr, "h cost: read config: {}", one_line(error.message()));
+                let _ = writeln!(
+                    stderr,
+                    "wen cost: read config: {}",
+                    one_line(error.message())
+                );
                 return EXIT_FAILURE;
             }
         },
@@ -215,12 +219,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     ) {
         Ok(report) => report,
         Err(message) => {
-            let _ = writeln!(stderr, "h cost: {message}");
+            let _ = writeln!(stderr, "wen cost: {message}");
             return EXIT_FAILURE;
         }
     };
     if options.json {
-        return crate::write_json(stdout, stderr, "h cost", &report);
+        return crate::write_json(stdout, stderr, "wen cost", &report);
     }
     render_human(stdout, &report);
     EXIT_OK

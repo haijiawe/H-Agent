@@ -585,9 +585,9 @@ async function startServer(binary, temp, timeoutMs, provider) {
 
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    let match = stderr.match(/h web: open (http:\/\/[^\s]+)/);
+    let match = stderr.match(/wen web: open (http:\/\/[^\s]+)/);
     if (!match) {
-      const file = stderr.match(/h web: open-url-file ([^\r\n]+)/);
+      const file = stderr.match(/wen web: open-url-file ([^\r\n]+)/);
       if (file) {
         try {
           const url = fs.readFileSync(file[1].trim(), 'utf8').trim();
@@ -1595,8 +1595,8 @@ async function assertDeliveryAndTeams(cdp, timeoutMs) {
   for (const expected of [
     'verify 仍由命令行运行',
     '创建 PR',
-    'h verify --session',
-    'h pr --session',
+    'wen verify --session',
+    'wen pr --session',
     'GitHub 系统凭据',
   ]) {
     if (!deliveryText.includes(expected)) {

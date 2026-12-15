@@ -1,4 +1,4 @@
-//! `h trace` — a read-only summary and timeline of one session log.
+//! `wen trace` — a read-only summary and timeline of one session log.
 //!
 //! The event log is already the trace; this command makes it legible without
 //! pretending to be a second source of truth. It reads the records in order,
@@ -18,7 +18,7 @@ use wen_core::Event;
 
 use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: h trace <sessionId> [flags]
+pub const USAGE: &str = "usage: wen trace <sessionId> [flags]
 
 Print a summary and timeline of one session log. Read-only: the command never
 appends a record.
@@ -52,21 +52,21 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "--summary" => summary_only = true,
             "--data-dir" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h trace: --data-dir needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen trace: --data-dir needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 data_dir = Some(PathBuf::from(value));
                 index += 1;
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(stderr, "h trace: unknown flag {other:?}\n\n{USAGE}");
+                let _ = writeln!(stderr, "wen trace: unknown flag {other:?}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 if session.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "h trace: expected exactly one session id\n\n{USAGE}"
+                        "wen trace: expected exactly one session id\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -75,11 +75,14 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         }
     }
     let Some(session) = session else {
-        let _ = writeln!(stderr, "h trace: a session id is required\n\n{USAGE}");
+        let _ = writeln!(stderr, "wen trace: a session id is required\n\n{USAGE}");
         return Err(EXIT_USAGE);
     };
     if session.is_empty() || session == ".." || session.contains('/') || session.contains('\\') {
-        let _ = writeln!(stderr, "h trace: invalid session id {session:?}\n\n{USAGE}");
+        let _ = writeln!(
+            stderr,
+            "wen trace: invalid session id {session:?}\n\n{USAGE}"
+        );
         return Err(EXIT_USAGE);
     }
     Ok(Options {
@@ -104,7 +107,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         None => match default_data_dir() {
             Ok(dir) => dir,
             Err(err) => {
-                let _ = writeln!(stderr, "h trace: read config: {}", one_line(err.message()));
+                let _ = writeln!(
+                    stderr,
+                    "wen trace: read config: {}",
+                    one_line(err.message())
+                );
                 return EXIT_FAILURE;
             }
         },
@@ -113,7 +120,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         .join("sessions")
         .join(format!("{}.jsonl", options.session));
     if !path.is_file() {
-        let _ = writeln!(stderr, "h trace: no such session log: {}", path.display());
+        let _ = writeln!(stderr, "wen trace: no such session log: {}", path.display());
         return EXIT_FAILURE;
     }
     let collect_timeline = !options.summary_only;
@@ -121,7 +128,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let data = match read_trace(&path, &options.session, collect_timeline, collect_events) {
         Ok(data) => data,
         Err(message) => {
-            let _ = writeln!(stderr, "h trace: {message}");
+            let _ = writeln!(stderr, "wen trace: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -133,7 +140,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             timeline: collect_timeline.then_some(data.timeline),
             events: collect_events.then_some(data.events),
         };
-        return crate::write_json(stdout, stderr, "h trace", &doc);
+        return crate::write_json(stdout, stderr, "wen trace", &doc);
     }
     render_human(stdout, &data, &path, options.summary_only);
     EXIT_OK
@@ -307,7 +314,7 @@ fn read_trace(
     Ok(data)
 }
 
-/// A log read one record at a time. Shared by `h trace` and `h pr`:
+/// A log read one record at a time. Shared by `wen trace` and `wen pr`:
 /// both need the same strict version/session check, both must treat an
 /// incomplete final line as data to report rather than bytes to repair, and
 /// neither should have to hold the whole file before folding it.

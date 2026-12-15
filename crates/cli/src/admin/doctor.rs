@@ -95,7 +95,7 @@ impl Report {
     fn print(&self, out: &mut dyn Write) -> std::io::Result<()> {
         writeln!(
             out,
-            "h {}  {}/{}  {}",
+            "wen {}  {}/{}  {}",
             self.version, self.os, self.arch, self.rust_version
         )?;
         writeln!(out, "config     {}", self.config_path)?;

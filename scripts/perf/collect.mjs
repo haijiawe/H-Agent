@@ -16,7 +16,7 @@ import {
   renderMarkdown,
 } from "./lib.mjs";
 
-const USAGE = `h perf collector
+const USAGE = `wen perf collector
 
 Usage:
   node scripts/perf/collect.mjs <command> [flags]
@@ -183,7 +183,7 @@ function warn(report, message) {
 function startupEntries(options) {
   return [
     {
-      label: "h --help",
+      label: "wen --help",
       command: options.agentBin,
       args: ["--help"],
     },

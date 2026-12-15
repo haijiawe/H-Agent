@@ -1,6 +1,6 @@
 //! `GET /api/sessions/{id}/delivery` against a real loopback listener.
 //!
-//! The fixture writes the same wrapper `h verify --session` and `h pr`
+//! The fixture writes the same wrapper `wen verify --session` and `wen pr`
 //! write under `<dataDir>/reports/sessions/<id>/`. No command is started and no
 //! session log is changed by the route; the session is created only so the
 //! route has something to ask about.

@@ -102,7 +102,7 @@ pub fn effective(cfg: &Config) -> Grants {
                 let cheap = default_read_is_cheap(Path::new(path), MAX_DEFAULT_READ_ENTRIES);
                 if !cheap {
                     eprintln!(
-                        "h: sandbox: skipping default read grant {path}: more than \
+                        "wen: sandbox: skipping default read grant {path}: more than \
                          {MAX_DEFAULT_READ_ENTRIES} entries; add it to sandboxAccess.read to \
                          grant it explicitly"
                     );

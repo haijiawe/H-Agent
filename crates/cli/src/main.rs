@@ -12,6 +12,14 @@ fn main() {
     // indistinguishable from the real command; on Windows/macOS it is a no-op.
     wen_sandbox::maybe_exec_helper();
 
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(stem) = exe.file_stem().and_then(|value| value.to_str()) {
+            if let Some(note) = wen_core::identity::binary_mismatch_note(stem) {
+                eprintln!("{note}");
+            }
+        }
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let stdout = io::stdout();
     let stderr = io::stderr();

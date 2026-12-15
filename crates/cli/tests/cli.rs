@@ -18,7 +18,7 @@ use wen_cli::{reorder_flags, run, USAGE};
 use wen_core::{Event, EventType};
 use wen_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "h — an agent harness\n\nusage:\n  h --version              print version (fast path, no config)\n  wen chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h \"<prompt>\"             shorthand for wen chat\n  wen web [flags]            serve the browser UI on loopback\n  wen daemon <command>       start, stop or inspect a resident host\n  wen session <command>      operate on a session log without running a turn\n  wen config <command>       read or write one config key\n  h trace <sessionId>      summarize one session log for debugging\n  h cost [flags]           aggregate tokens and optional cost across sessions\n  h cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h auth <command>         log in to an OAuth provider (login|status|logout)\n  wen mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  wen eval [flags]           run the deterministic agent-loop eval\n  h verify [flags]         run the repository's declared verify commands\n  h pr [flags]             render a PR draft from a session log\n  h github <command>       save or remove the GitHub token for PR publish\n  wen index [flags]          rebuild or query the search index\n  wen memory <command>       list, forget, or compact the memory notebook\n  wen goal <command>         record, inspect or close a goal\n  wen schedule <command>     record recurring prompts and run the ones due\n  h job daemon [flags]     run the background-job host for a workspace\n  h job stop [flags]       ask that host to stop and wait for it\n  wen plugin <command>       inspect the installed plugin set\n  wen expert <command>       list or show the expert roster\n  wen skill <command>        list or show the skills the model was offered\n  wen self <command>         repair an eval failure in an isolated worktree\n  wen subagent <command>     list, walk, resume, stop, or run a child\n  wen team <command>         list teams, or run one over a shared board\n  wen market <command>       install or remove plugin bundles\n  h office <command>       read or write Office documents natively\n  wen doctor [flags]         check the environment\n  wen help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "wen — an agent harness\n\nusage:\n  wen --version              print version (fast path, no config)\n  wen chat [flags] [prompt]  run one turn and stream the answer to stdout\n  wen \"<prompt>\"             shorthand for wen chat\n  wen web [flags]            serve the browser UI on loopback\n  wen daemon <command>       start, stop or inspect a resident host\n  wen session <command>      operate on a session log without running a turn\n  wen config <command>       read or write one config key\n  wen trace <sessionId>      summarize one session log for debugging\n  wen cost [flags]           aggregate tokens and optional cost across sessions\n  wen cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  wen auth <command>         log in to an OAuth provider (login|status|logout)\n  wen mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  wen eval [flags]           run the deterministic agent-loop eval\n  wen verify [flags]         run the repository's declared verify commands\n  wen pr [flags]             render a PR draft from a session log\n  wen github <command>       save or remove the GitHub token for PR publish\n  wen index [flags]          rebuild or query the search index\n  wen memory <command>       list, forget, or compact the memory notebook\n  wen goal <command>         record, inspect or close a goal\n  wen schedule <command>     record recurring prompts and run the ones due\n  wen job daemon [flags]     run the background-job host for a workspace\n  wen job stop [flags]       ask that host to stop and wait for it\n  wen plugin <command>       inspect the installed plugin set\n  wen expert <command>       list or show the expert roster\n  wen skill <command>        list or show the skills the model was offered\n  wen self <command>         repair an eval failure in an isolated worktree\n  wen subagent <command>     list, walk, resume, stop, or run a child\n  wen team <command>         list teams, or run one over a shared board\n  wen market <command>       install or remove plugin bundles\n  wen office <command>       read or write Office documents natively\n  wen doctor [flags]         check the environment\n  wen help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -1499,7 +1499,7 @@ fn pr_help_prints_its_usage() {
     let (code, stdout, stderr) = run_cli(&["pr", "--help"]);
     assert_eq!(code, 0);
     assert!(
-        stdout.contains("usage: h pr --session <id> [flags]"),
+        stdout.contains("usage: wen pr --session <id> [flags]"),
         "{stdout}"
     );
     assert!(stdout.contains("--publish"), "{stdout}");
@@ -1557,7 +1557,7 @@ fn pr_publish_pushes_and_creates_a_pull_request() {
     assert!(value["markdown"]
         .as_str()
         .expect("markdown")
-        .contains("h pr --publish"));
+        .contains("wen pr --publish"));
 
     let request = api.request();
     assert!(
@@ -1848,7 +1848,7 @@ fn version_is_a_fast_path_that_does_not_read_a_broken_config() {
         let (code, stdout, stderr) = run_cli(&[flag]);
         assert_eq!(code, 0, "{flag}");
         assert!(stderr.is_empty(), "{flag} wrote stderr: {stderr}");
-        let expected = format!("h {} (unknown) ", env!("CARGO_PKG_VERSION"));
+        let expected = format!("wen {} (unknown) ", env!("CARGO_PKG_VERSION"));
         assert!(stdout.starts_with(&expected), "{flag}: {stdout}");
         assert!(stdout.ends_with('\n'));
         assert_eq!(stdout.lines().count(), 1);
@@ -1902,14 +1902,14 @@ fn mcp_update_can_move_an_entry_key_without_dropping_state() {
 fn github_help_and_usage_errors() {
     let (code, stdout, stderr) = run_cli(&["github", "--help"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("h github <command>"), "{stdout}");
+    assert!(stdout.contains("wen github <command>"), "{stdout}");
     assert!(stdout.contains("save --token-stdin"), "{stdout}");
     assert!(stderr.is_empty(), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["github"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("h github <command>"), "{stderr}");
+    assert!(stderr.contains("wen github <command>"), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["github", "save"]);
     assert_eq!(code, 2);
@@ -1935,7 +1935,7 @@ fn office_help_and_usage_errors() {
     let (code, stdout, stderr) = run_cli(&["office"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("h office <command>"), "{stderr}");
+    assert!(stderr.contains("wen office <command>"), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["office", "read"]);
     assert_eq!(code, 2);
@@ -2199,7 +2199,7 @@ fn unknown_command_is_exit_two_with_usage_on_stderr() {
     let (code, stdout, stderr) = run_cli(&["nope"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty());
-    assert!(stderr.starts_with("h: unknown command \"nope\"\n\n"));
+    assert!(stderr.starts_with("wen: unknown command \"nope\"\n\n"));
     assert!(stderr.ends_with(EXPECTED_USAGE));
 }
 

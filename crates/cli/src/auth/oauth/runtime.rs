@@ -173,7 +173,7 @@ impl Runtime {
         let now = unix_now();
         if token.access_token.is_empty() {
             return Err(format!(
-                "not logged in; run `h auth login` (token file {})",
+                "not logged in; run `wen auth login` (token file {})",
                 self.token_file().display()
             ));
         }
@@ -195,7 +195,7 @@ impl Runtime {
         if token.expires_at > 0 && token.expires_at <= now + 60 {
             if token.refresh_token.is_empty() {
                 return Err(
-                    "access token expired and no refresh token was stored; run `h auth login`"
+                    "access token expired and no refresh token was stored; run `wen auth login`"
                         .to_string(),
                 );
             }
@@ -458,7 +458,7 @@ impl Runtime {
         old: &StoredToken,
     ) -> std::result::Result<StoredToken, String> {
         if old.refresh_token.trim().is_empty() {
-            return Err("workbuddy refresh token is empty; run `h auth login`".to_string());
+            return Err("workbuddy refresh token is empty; run `wen auth login`".to_string());
         }
         let (backend, domain) = workbuddy_backend_and_domain(old);
         let url = format!("{backend}/v2/plugin/auth/token/refresh");

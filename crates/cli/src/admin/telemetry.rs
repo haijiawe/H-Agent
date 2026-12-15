@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use wen_agent::{Dispatch, EventView};
 
 /// The `service.name` every span carries.
-const SERVICE_NAME: &str = "h";
+const SERVICE_NAME: &str = wen_core::identity::NAME;
 
 #[derive(Default, Clone, Copy)]
 struct Usage {
@@ -62,7 +62,7 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 // neither http nor https would fail on every export later, and a
                 // warning nobody sees until then is not a warning.
                 eprintln!(
-                    "h otel: WEN_OTLP_ENDPOINT={endpoint:?} is not an \
+                    "wen otel: WEN_OTLP_ENDPOINT={endpoint:?} is not an \
                      http(s) URL; OTLP export is off"
                 );
                 None
@@ -284,7 +284,7 @@ fn now_nanos() -> u128 {
 /// until the operator stops reading stderr altogether.
 fn warn_once(flag: &AtomicBool, message: String) {
     if !flag.swap(true, Ordering::Relaxed) {
-        eprintln!("h otel: {message}");
+        eprintln!("wen otel: {message}");
     }
 }
 

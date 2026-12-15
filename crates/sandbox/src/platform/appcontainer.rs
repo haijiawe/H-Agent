@@ -588,7 +588,7 @@ fn sid_for(profile: &str) -> CoreResult<Sid> {
             return Ok(derived);
         }
     }
-    let display = wide(OsStr::new("h sandbox"));
+    let display = wide(OsStr::new("wen sandbox"));
     let description = wide(OsStr::new(
         "Filesystem and network containment for wen tool processes",
     ));
@@ -749,7 +749,7 @@ fn grant_path(
         // pause is instead of looking hung.
         if elapsed.as_millis() > 2000 {
             eprintln!(
-                "h: sandbox: granting read access to {} for the first time ({} ms)",
+                "wen: sandbox: granting read access to {} for the first time ({} ms)",
                 directory.display(),
                 elapsed.as_millis()
             );
@@ -1448,7 +1448,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     let spec: WrapperSpec = match serde_json::from_str(&raw) {
         Ok(spec) => spec,
         Err(error) => {
-            eprintln!("h: sandbox wrapper: bad spec: {error}");
+            eprintln!("wen: sandbox wrapper: bad spec: {error}");
             debug_log(&format!("bad spec: {error}"));
             return Some(1);
         }
@@ -1459,7 +1459,7 @@ pub(crate) fn helper_code() -> Option<i32> {
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {
-        eprintln!("h: sandbox wrapper: no program to run");
+        eprintln!("wen: sandbox wrapper: no program to run");
         debug_log("no program to run");
         return Some(1);
     };
@@ -1488,7 +1488,7 @@ pub(crate) fn helper_code() -> Option<i32> {
         }
         Err(error) => {
             // Fail closed: the caller's contract is "either confined or refused".
-            eprintln!("h: sandbox: {}", error.message());
+            eprintln!("wen: sandbox: {}", error.message());
             debug_log(&format!("refused: {}", error.message()));
             Some(1)
         }
@@ -1505,7 +1505,7 @@ fn debug_log(line: &str) {
     if std::env::var_os("WEN_SANDBOX_DEBUG").is_none() {
         return;
     }
-    eprintln!("h: sandbox debug: {line}");
+    eprintln!("wen: sandbox debug: {line}");
     let path = std::env::temp_dir().join("wen-sandbox-wrapper.log");
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)

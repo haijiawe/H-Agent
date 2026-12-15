@@ -1,9 +1,10 @@
 //! The frozen vocabulary every other crate shares.
 //!
-//! Six things live here, and nothing else may: the [`contract::event`] envelope,
+//! Seven things live here, and nothing else may: the [`contract::event`] envelope,
 //! the [`contract::ids`] that name things, [`encoding::json`]'s canonical
 //! encoding, [`primitives::digest`]'s SHA-256, [`encoding::codec`]'s base64
-//! shapes, and [`primitives::text`]'s UTF-8 truncation/clock. They are here
+//! shapes, [`primitives::text`]'s UTF-8 truncation/clock, and the [`identity`]
+//! constants that anchor the low-level name across crates. They are here
 //! because a second definition of any of them is a second truth, and the whole
 //! design of this harness rests on there being exactly one.
 //!
@@ -21,6 +22,7 @@
 
 pub mod contract;
 pub mod encoding;
+pub mod identity;
 pub mod primitives;
 
 // Flat aliases keep the old `wen_core::<module>` paths working;

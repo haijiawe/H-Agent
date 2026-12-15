@@ -60,7 +60,7 @@ impl Fixture {
         fs::create_dir_all(&src).expect("create cli src");
         fs::write(
             src.join("lib.rs"),
-            format!("pub const USAGE: &str = \"h — an agent harness\n\n{docs_line}\";\n"),
+            format!("pub const USAGE: &str = \"wen — an agent harness\n\n{docs_line}\";\n"),
         )
         .expect("write cli lib.rs");
     }

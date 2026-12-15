@@ -27,7 +27,7 @@ pub mod capabilities;
 /// process-spawning half and hands it to [`api::Options`].
 #[path = "collaboration/control_route.rs"]
 pub mod control_route;
-/// The last `h verify` and `h pr` reports recorded for one session.
+/// The last `wen verify` and `wen pr` reports recorded for one session.
 /// Private: a wire shape for one route, not part of this crate's boundary.
 #[path = "delivery/delivery_route.rs"]
 mod delivery_route;

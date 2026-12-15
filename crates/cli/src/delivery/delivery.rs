@@ -1,6 +1,6 @@
 //! Recording the last verify and pull-request report for the browser.
 //!
-//! `h verify --session` and `h pr` call this after they have built a
+//! `wen verify --session` and `wen pr` call this after they have built a
 //! report. The file is a cache, not a second truth: the command's stdout and
 //! exit code remain authoritative, and a failed cache write is a warning rather
 //! than a changed verdict.

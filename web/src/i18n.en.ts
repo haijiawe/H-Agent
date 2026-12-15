@@ -632,7 +632,7 @@ const EN_BY_ZH: Record<string, string> = {
   "线路与凭据是启动时的快照；只改模型会即时更新这里显示的模型。": "The line and credentials are a startup snapshot; applying a model updates the model shown here immediately.",
   "这个服务进程没有提供写入口：它没有内嵌 provider 管理能力。": "This process exposes no write endpoint: it was embedded without provider administration.",
   "切换": "Switch",
-  "这一页只读：切换线路、登录或写 key 仍走 config.json 与 `h auth`；改完重启 `wen web`。不要把令牌贴进浏览器。": "This process exposes no write endpoint: it was embedded without provider administration.",
+  "这一页只读：切换线路、登录或写 key 仍走 config.json 与 `wen auth`；改完重启 `wen web`。不要把令牌贴进浏览器。": "This process exposes no write endpoint: it was embedded without provider administration.",
   "只允许切到已有凭据的线路；模型留空保留当前值。写入 config.json，重启后生效。": "Only lines that already have a credential can be selected; an empty model keeps the current one. This writes config.json and takes effect after a restart.",
   "切到已有凭据的线路仍需重启；只改当前线路的模型可直接应用，下一条消息生效。": "Switching to another line still needs a restart; applying a model on the current line takes effect on the next message.",
   "应用模型": "Apply model",

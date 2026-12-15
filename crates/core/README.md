@@ -13,6 +13,7 @@ public:
   - Error
   - ErrorKind
   - Result
+  - identity
 may_import: []
 must_not:
   - import any other wen crate
@@ -34,6 +35,8 @@ gate: cargo test -p wen-core --offline
 | `primitives/` | SHA-256（`digest`）、错误词汇（`error`）、UTF-8/时钟（`text`） |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
+
+`src/identity.rs` 放底层名字 `NAME = "wen"` 与由它派生的环境变量前缀、状态目录、WS 子协议、协议头常量。二改时展示文案可以换；包前缀、二进制名与这些运行时锚点要改就同步改这一个文件，否则 `tests/identity.rs` 会失败并指出漂移的那一处（日志里叫“底层名字”）。二进制被改名时只在 stderr 打一行提示，不影响运行。
 
 ## 公开面
 

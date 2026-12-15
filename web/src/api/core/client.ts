@@ -595,7 +595,7 @@ export interface WenApi {
 
   /**
    * The last CLI-recorded verify and pull-request reports for one session.
-   * Read-only: this never starts `h verify` or `h pr`.
+   * Read-only: this never starts `wen verify` or `wen pr`.
    */
   delivery(id: string): Promise<DeliveryReport>;
   publishPr(id: string, request: PublishRequest): Promise<PublishAccepted>;

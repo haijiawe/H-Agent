@@ -63,11 +63,11 @@ fn wen_bin() -> PathBuf {
     } else {
         "release"
     };
-    let exe = if cfg!(windows) { "wen.exe" } else { "h" };
+    let exe = if cfg!(windows) { "wen.exe" } else { "wen" };
     let path = target_root().join(profile).join(exe);
     assert!(
         path.is_file(),
-        "h binary not found at {}; build it first with `cargo build -p wen-cli`",
+        "wen binary not found at {}; build it first with `cargo build -p wen-cli`",
         path.display()
     );
     path

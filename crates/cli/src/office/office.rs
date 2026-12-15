@@ -1,6 +1,6 @@
 //! What this machine can do with documents.
 //!
-//! DOCX, XLSX and PPTX writing and reading are compiled into `h office`
+//! DOCX, XLSX and PPTX writing and reading are compiled into `wen office`
 //! as native OOXML code; PPTX writing covers title-and-bullet decks, and PPTX
 //! reading returns every text run on every slide. The only external document
 //! program left is LibreOffice, and it is a converter, not a generator. The

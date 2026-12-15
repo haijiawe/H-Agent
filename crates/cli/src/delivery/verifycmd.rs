@@ -1,4 +1,4 @@
-//! `h verify` — run the commands a repository declares.
+//! `wen verify` — run the commands a repository declares.
 //!
 //! This is the executing counterpart of the `environment` tool. The tool
 //! reports `.wen/environment.json` as data and never starts a process; this
@@ -6,7 +6,7 @@
 //! `verify.lint` and `verify.build` sections, in that order.
 //!
 //! The distinction is the whole safety story: a manifest is not executable
-//! configuration until a person types `h verify`. The command still
+//! configuration until a person types `wen verify`. The command still
 //! submits every process to the same sandbox and danger check as `shell`; it
 //! adds no approval prompt and no escalation, because there is no model asking.
 
@@ -25,7 +25,7 @@ use wen_tool::{
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: h verify [flags]
+pub const USAGE: &str = "usage: wen verify [flags]
 
 Reads .wen/environment.json in the workspace and runs its verify.test,
 verify.lint and verify.build commands in order, inside the sandbox. A missing
@@ -169,12 +169,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         index += 1;
         let Some(raw) = arg.strip_prefix("--") else {
             if arg == "-h" || arg == "-help" || arg == "-?" {
-                let _ = writeln!(stderr, "h verify: use -h or --help\n\n{USAGE}");
+                let _ = writeln!(stderr, "wen verify: use -h or --help\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             let _ = writeln!(
                 stderr,
-                "h verify: unexpected argument {:?}\n\n{USAGE}",
+                "wen verify: unexpected argument {:?}\n\n{USAGE}",
                 one_line(arg)
             );
             return Err(EXIT_USAGE);
@@ -187,7 +187,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         match name {
             "json" | "dry-run" | "remote-check" => {
                 if inline.is_some() {
-                    let _ = writeln!(stderr, "h verify: --{name} takes no value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen verify: --{name} takes no value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 match name {
@@ -219,7 +219,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "ssh-port" => {
                 let raw = value(name, inline, args, &mut index, stderr)?;
                 ssh_port = Some(crate::remote::parse_port(&raw).map_err(|err| {
-                    let _ = writeln!(stderr, "h verify: {err}\n\n{USAGE}");
+                    let _ = writeln!(stderr, "wen verify: {err}\n\n{USAGE}");
                     EXIT_USAGE
                 })?);
             }
@@ -228,14 +228,17 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             }
             "only" => {
                 if only.is_some() {
-                    let _ = writeln!(stderr, "h verify: only one --only may be given\n\n{USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "wen verify: only one --only may be given\n\n{USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 }
                 let raw = value(name, inline, args, &mut index, stderr)?;
                 only = Some(Section::parse(&raw).ok_or_else(|| {
                     let _ = writeln!(
                         stderr,
-                        "h verify: --only must be test, lint or build, not {:?}\n\n{USAGE}",
+                        "wen verify: --only must be test, lint or build, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     EXIT_USAGE
@@ -246,7 +249,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 let parsed: i64 = raw.parse().map_err(|_| {
                     let _ = writeln!(
                         stderr,
-                        "h verify: --timeout-ms must be an integer, not {:?}\n\n{USAGE}",
+                        "wen verify: --timeout-ms must be an integer, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     EXIT_USAGE
@@ -254,18 +257,18 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if !(1..=600_000).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "h verify: --timeout-ms must be 1..600000, not {parsed}\n\n{USAGE}"
+                        "wen verify: --timeout-ms must be 1..600000, not {parsed}\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
                 timeout_ms = Some(parsed);
             }
             "help" => {
-                let _ = writeln!(stderr, "h verify: use --help for usage");
+                let _ = writeln!(stderr, "wen verify: use --help for usage");
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(stderr, "h verify: unknown flag --{other}\n\n{USAGE}");
+                let _ = writeln!(stderr, "wen verify: unknown flag --{other}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -274,7 +277,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     if remote_check && dry_run {
         let _ = writeln!(
             stderr,
-            "h verify: --remote-check and --dry-run cannot be combined\n\n{USAGE}"
+            "wen verify: --remote-check and --dry-run cannot be combined\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -308,7 +311,7 @@ fn value(
         if value.is_empty() {
             let _ = writeln!(
                 stderr,
-                "h verify: --{name} needs a non-empty value\n\n{USAGE}"
+                "wen verify: --{name} needs a non-empty value\n\n{USAGE}"
             );
             return Err(EXIT_USAGE);
         }
@@ -322,12 +325,12 @@ fn value(
         Some(_) => {
             let _ = writeln!(
                 stderr,
-                "h verify: --{name} needs a non-empty value\n\n{USAGE}"
+                "wen verify: --{name} needs a non-empty value\n\n{USAGE}"
             );
             Err(EXIT_USAGE)
         }
         None => {
-            let _ = writeln!(stderr, "h verify: --{name} needs a value\n\n{USAGE}");
+            let _ = writeln!(stderr, "wen verify: --{name} needs a value\n\n{USAGE}");
             Err(EXIT_USAGE)
         }
     }
@@ -335,11 +338,11 @@ fn value(
 
 fn load_config(stderr: &mut dyn Write) -> Result<Config, i32> {
     let path = wen_config::default_path().map_err(|err| {
-        let _ = writeln!(stderr, "h verify: config: {err}");
+        let _ = writeln!(stderr, "wen verify: config: {err}");
         EXIT_FAILURE
     })?;
     let cfg = Config::load(&path).map_err(|err| {
-        let _ = writeln!(stderr, "h verify: config: {err}");
+        let _ = writeln!(stderr, "wen verify: config: {err}");
         EXIT_FAILURE
     })?;
     if let Err(err) = cfg.validate() {
@@ -347,7 +350,7 @@ fn load_config(stderr: &mut dyn Write) -> Result<Config, i32> {
         // tolerates so an old config cannot make every command unusable. The
         // same tolerance here keeps `verify` from becoming the exception.
         if !err.message().contains("mcp") {
-            let _ = writeln!(stderr, "h verify: config: {err}");
+            let _ = writeln!(stderr, "wen verify: config: {err}");
             return Err(EXIT_FAILURE);
         }
     }
@@ -526,7 +529,7 @@ fn finish_remote_check(
     }
 
     if let Some(error) = &report.error {
-        let _ = writeln!(stderr, "h verify: {error}");
+        let _ = writeln!(stderr, "wen verify: {error}");
         return EXIT_FAILURE;
     }
     match remote {
@@ -559,7 +562,7 @@ fn finish(
     if !options.session.is_empty() {
         if let Some(dir) = &options.data_dir {
             if let Err(error) = crate::delivery::record(dir, &options.session, "verify", &report) {
-                let _ = writeln!(stderr, "h verify: report not recorded: {error}");
+                let _ = writeln!(stderr, "wen verify: report not recorded: {error}");
             }
         }
     }
@@ -568,7 +571,7 @@ fn finish(
         return if write == EXIT_OK { code } else { write };
     }
     if let Some(error) = &report.error {
-        let _ = writeln!(stderr, "h verify: {error}");
+        let _ = writeln!(stderr, "wen verify: {error}");
         return code;
     }
 
@@ -657,7 +660,7 @@ fn execute(
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "h verify: cannot resolve the data directory: {error}"
+                    "wen verify: cannot resolve the data directory: {error}"
                 );
                 return EXIT_FAILURE;
             }
@@ -666,14 +669,14 @@ fn execute(
     let mode = match resolve_sandbox(&options.sandbox, cfg) {
         Ok(mode) => mode,
         Err(error) => {
-            let _ = writeln!(stderr, "h verify: {error}\n\n{USAGE}");
+            let _ = writeln!(stderr, "wen verify: {error}\n\n{USAGE}");
             return EXIT_USAGE;
         }
     };
     let workspace = match resolve_workspace(&options.workspace) {
         Ok(workspace) => workspace,
         Err(error) => {
-            let _ = writeln!(stderr, "h verify: {error}");
+            let _ = writeln!(stderr, "wen verify: {error}");
             return EXIT_FAILURE;
         }
     };
@@ -688,7 +691,7 @@ fn execute(
     ) {
         Ok(remote) => remote,
         Err(error) => {
-            let _ = writeln!(stderr, "h verify: {error}\n\n{USAGE}");
+            let _ = writeln!(stderr, "wen verify: {error}\n\n{USAGE}");
             return EXIT_USAGE;
         }
     };
@@ -696,7 +699,7 @@ fn execute(
         let Some(remote) = remote.as_ref() else {
             let _ = writeln!(
                 stderr,
-                "h verify: --remote-check needs --ssh and --ssh-workspace\n\n{USAGE}"
+                "wen verify: --remote-check needs --ssh and --ssh-workspace\n\n{USAGE}"
             );
             return EXIT_USAGE;
         };
@@ -715,7 +718,7 @@ fn execute(
     if let Some(remote) = &remote {
         let _ = writeln!(
             stderr,
-            "h verify: remote shell on {} at {}; the local workspace is only where the manifest was read",
+            "wen verify: remote shell on {} at {}; the local workspace is only where the manifest was read",
             remote.target(),
             remote.workspace()
         );
@@ -807,7 +810,7 @@ fn execute(
     let tool = match build_shell(cfg, &workspace, mode, remote.as_ref()) {
         Ok(tool) => tool,
         Err(error) => {
-            let _ = writeln!(stderr, "h verify: {error}");
+            let _ = writeln!(stderr, "wen verify: {error}");
             return EXIT_FAILURE;
         }
     };

@@ -94,7 +94,7 @@ mod tests {
         fs::create_dir_all(&cli).expect("create fixture");
         fs::write(
             cli.join("lib.rs"),
-            format!("pub const USAGE: &str = \"h — an agent harness\n\n{usage}\";\n"),
+            format!("pub const USAGE: &str = \"wen — an agent harness\n\n{usage}\";\n"),
         )
         .expect("write lib.rs");
         root

@@ -142,7 +142,7 @@ impl Problem {
     }
 }
 
-/// `POST /api/sessions/{id}/pr/publish`: start `h pr --publish` in the
+/// `POST /api/sessions/{id}/pr/publish`: start `wen pr --publish` in the
 /// background. An empty `token` means "use the one saved in the system
 /// credential store"; a non-empty token is request-only and travels over the
 /// child's stdin. Neither form is written to config, argv, the log or the
@@ -598,7 +598,7 @@ pub trait Admin: Send + Sync {
     /// file instead of a guessed pid; `stopped:false,requested:true` says so.
     fn stop_team(&self, board: &str) -> Result<TeamStopReply, Problem>;
 
-    /// Start `h pr --publish` for one session. An empty request token uses
+    /// Start `wen pr --publish` for one session. An empty request token uses
     /// the saved system credential; either token is passed on the child's stdin,
     /// and the implementation must not put it in argv or the log.
     fn publish_pr(

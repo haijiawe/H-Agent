@@ -2,7 +2,7 @@
 //!
 //! A job is a process, not a second session. Without a daemon it is
 //! process-local: the event log records the tool calls that started and observed
-//! it, but a harness restart drops the job table. With `h job daemon`
+//! it, but a harness restart drops the job table. With `wen job daemon`
 //! running for the same workspace and sandbox, a start is submitted to that
 //! long-lived process instead, and a later harness process can still read the
 //! log and ask the daemon to kill it. Every answer says which of the two owns the
@@ -41,7 +41,7 @@ const DAEMON_STALE: Duration = Duration::from_secs(5);
 const DAEMON_ACK: Duration = Duration::from_secs(5);
 const DAEMON_POLL: Duration = Duration::from_millis(100);
 const JOB_SCOPE_NOTE: &str =
-    "jobs without a daemon are process-local: a harness restart cannot resume a live handle. A manifest and its log survive on disk, so a recovered job is reported as orphaned, never as running or exited. With `h job daemon` running for this workspace and sandbox, a later process can read the same manifest and ask that daemon to kill the job.";
+    "jobs without a daemon are process-local: a harness restart cannot resume a live handle. A manifest and its log survive on disk, so a recovered job is reported as orphaned, never as running or exited. With `wen job daemon` running for this workspace and sandbox, a later process can read the same manifest and ask that daemon to kill the job.";
 static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -107,7 +107,7 @@ fn manifest_version() -> u32 {
     1
 }
 
-/// One request file consumed by `h job daemon`. The tool writes it
+/// One request file consumed by `wen job daemon`. The tool writes it
 /// atomically; the daemon deletes it after acting. An unreadable or unknown
 /// request is deleted and logged, never guessed at.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1217,7 +1217,7 @@ impl Tool for JobTool {
         }
         wen_llm::ToolSpec {
             name: "job".into(),
-            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .wen/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `h job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
+            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .wen/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `wen job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
             schema,
         }
     }
@@ -1386,7 +1386,7 @@ pub fn serve_daemon(
     let manager = Arc::new(JobManager::new(sandbox));
     let _ = writeln!(
         log,
-        "h job daemon: workspace {} sandbox {} pid {}",
+        "wen job daemon: workspace {} sandbox {} pid {}",
         workspace.display(),
         name,
         std::process::id()
@@ -1400,7 +1400,7 @@ pub fn serve_daemon(
         if last_beat.elapsed() >= DAEMON_HEARTBEAT {
             if let Err(err) = write_daemon_manifest(&workspace, std::process::id(), &name, started)
             {
-                let _ = writeln!(log, "h job daemon: heartbeat failed: {err}");
+                let _ = writeln!(log, "wen job daemon: heartbeat failed: {err}");
             }
             last_beat = Instant::now();
         }
@@ -1424,7 +1424,7 @@ pub fn serve_daemon(
         thread::sleep(Duration::from_millis(100));
     }
     let _ = fs::remove_file(daemon_manifest_path(&workspace));
-    let _ = writeln!(log, "h job daemon: stopped");
+    let _ = writeln!(log, "wen job daemon: stopped");
     let _ = log.flush();
     Ok(())
 }
@@ -1490,7 +1490,7 @@ fn process_daemon_requests(
         Err(err) => {
             let _ = writeln!(
                 log,
-                "h job daemon: could not read requests in {}: {err}",
+                "wen job daemon: could not read requests in {}: {err}",
                 requests_dir(workspace).display()
             );
             return false;
@@ -1508,7 +1508,7 @@ fn process_daemon_requests(
             Err(err) => {
                 let _ = writeln!(
                     log,
-                    "h job daemon: could not read {}: {err}",
+                    "wen job daemon: could not read {}: {err}",
                     path.display()
                 );
                 continue;
@@ -1519,7 +1519,7 @@ fn process_daemon_requests(
             Err(err) => {
                 let _ = writeln!(
                     log,
-                    "h job daemon: discarding unreadable request {}: {err}",
+                    "wen job daemon: discarding unreadable request {}: {err}",
                     path.display()
                 );
                 let _ = fs::remove_file(&path);
@@ -1527,7 +1527,7 @@ fn process_daemon_requests(
             }
         };
         if request.action == "stop" {
-            let _ = writeln!(log, "h job daemon: stop requested");
+            let _ = writeln!(log, "wen job daemon: stop requested");
             let _ = fs::remove_file(&path);
             return true;
         }
@@ -1535,7 +1535,7 @@ fn process_daemon_requests(
         if let Err(err) = fs::remove_file(&path) {
             let _ = writeln!(
                 log,
-                "h job daemon: could not delete handled request {}: {err}",
+                "wen job daemon: could not delete handled request {}: {err}",
                 path.display()
             );
         }
@@ -1552,7 +1552,7 @@ fn handle_daemon_request(
     let result = match request.action.as_str() {
         "start" => {
             if request.id.trim().is_empty() {
-                let _ = writeln!(log, "h job daemon: start request without an id");
+                let _ = writeln!(log, "wen job daemon: start request without an id");
                 return;
             }
             manager.start_with_id(
@@ -1565,11 +1565,11 @@ fn handle_daemon_request(
         }
         "kill" => manager.kill(&request.id, workspace),
         other => {
-            let _ = writeln!(log, "h job daemon: unknown action {other:?}");
+            let _ = writeln!(log, "wen job daemon: unknown action {other:?}");
             return;
         }
     };
-    let _ = writeln!(log, "h job daemon: {} {}", request.action, request.id);
+    let _ = writeln!(log, "wen job daemon: {} {}", request.action, request.id);
     if !result.output.is_empty() {
         let _ = writeln!(log, "{}", result.output.trim_end());
     }
@@ -1780,7 +1780,7 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         let text = String::from_utf8_lossy(&log);
         assert!(text.contains("stop requested"), "{text}");
-        assert!(text.contains("h job daemon: stopped"), "{text}");
+        assert!(text.contains("wen job daemon: stopped"), "{text}");
     }
 
     #[test]
@@ -1852,7 +1852,7 @@ mod tests {
         let (result, log) = daemon.join().expect("daemon thread");
         assert!(result.is_ok(), "{result:?}");
         assert!(
-            String::from_utf8_lossy(&log).contains("h job daemon: stopped"),
+            String::from_utf8_lossy(&log).contains("wen job daemon: stopped"),
             "{}",
             String::from_utf8_lossy(&log)
         );

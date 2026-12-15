@@ -1,4 +1,4 @@
-//! Native OOXML read/write for the `h office` command.
+//! Native OOXML read/write for the `wen office` command.
 //!
 //! This is the Python-free path: DOCX and XLSX can be created and read back;
 //! PPTX can be read and written as title-and-bullet text slides. The package

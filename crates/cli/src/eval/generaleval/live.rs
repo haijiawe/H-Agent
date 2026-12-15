@@ -275,7 +275,7 @@ pub(super) fn run_live_card_inner(
         write_relative(&workspace, path, text)?;
     }
     if card.allowed_tools.iter().any(|tool| tool == "shell") {
-        install_h_shim(&workspace)?;
+        install_wen_shim(&workspace)?;
     }
 
     let inner = crate::evalcmd::ToolFactory::plain().build(&workspace, &data_dir);
@@ -389,13 +389,13 @@ pub(super) fn run_live_card_inner(
 pub(super) fn live_system(suite: &Suite, card: &TaskCard, workspace: &Path) -> String {
     let exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "h".to_string());
+        .unwrap_or_else(|_| wen_core::identity::NAME.to_string());
     format!(
         "You are running the {} acceptance card {} ({}). Work only inside the \
          workspace {}. Use the tools you are offered. This card allows at most {} steps \
          and {} tool calls; a call outside `allowedTools` or beyond the budget is refused \
          and fails the card. Do not claim work you did not do: the files are the evidence. \
-         The h executable is at {}.",
+         The wen executable is at {}.",
         suite.name,
         card.id,
         card.title,
@@ -426,14 +426,17 @@ pub(super) fn verify_allowed_tools(
     ))
 }
 
-pub(super) fn install_h_shim(workspace: &Path) -> Result<(), String> {
+pub(super) fn install_wen_shim(workspace: &Path) -> Result<(), String> {
     let exe = std::env::current_exe()
-        .map_err(|err| format!("resolve current executable for the h shim: {err}"))?;
+        .map_err(|err| format!("resolve current executable for the wen shim: {err}"))?;
     let exe = exe.to_string_lossy();
     #[cfg(windows)]
     let (name, body) = ("wen.cmd", format!("@echo off\r\n\"{exe}\" %*\r\n"));
     #[cfg(not(windows))]
-    let (name, body) = ("h", format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"));
+    let (name, body) = (
+        wen_core::identity::NAME,
+        format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"),
+    );
     let path = workspace.join(name);
     fs::write(&path, body).map_err(|err| format!("write {}: {err}", path.display()))?;
     #[cfg(not(windows))]
