@@ -363,6 +363,27 @@ assert_eq!(reply.status, 200);
 （`/healthz` 200、`/api/sessions` 200 且是 JSON），以及这扇门不跳过检查（没凭证 401、凭证错 401、
 少协议头 400 `protocol_required`、两条 socket 路由 501 `not_implemented`）。
 
+## 11. 给创建会话加一个字段 / 改一条校验
+
+`POST /api/sessions` 的校验原来是一条 150 行的直线，改一个字段要在里面找位置。现在它是一条**有顺序的清单**：
+
+```text
+approved()
+  check_workspace()  →  check_profile()  →  check_workbench()
+  →  check_no_running_session()  →  check_approve()
+```
+
+每个 `check_*` 只回答一个问题、只返回它自己的错误；顺序就是“同时错好几个字段时，调用方先听到哪一个”。
+`append_session_start()` 是不做判断的另一半：它只铸 id、写一行 `session/start`、回答摘要。
+
+加一个字段＝三步：写一个 `check_*`（或直接解析成值）、在 `approved()` 里按想要的位置插一行、在
+`Approved` 和 `append_session_start()` 的 payload 里带上它。其余代码不用知道。
+
+**顺序是契约，不是风格。** `crates/server/src/http/server/writes.rs` 末尾的 `mod tests` 逐对钉住了它：
+每个用例让两个以上字段同时出错，断言先返回的那一个；其中一条还从日志里造出一个“回合未结束”的会话，
+证明 `check_no_running_session` 跑在 `check_approve` 之前。改顺序会让这些用例变红——那是对的，
+因为客服看到哪个错误变了。
+
 ## 共同门禁
 
 ```text

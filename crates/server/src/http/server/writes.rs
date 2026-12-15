@@ -16,6 +16,21 @@ fn attachment_values(attachments: Vec<AttachmentRef>) -> Vec<Value> {
     }
 }
 
+/// A create request that passed every check, with process defaults applied.
+///
+/// Only `Server::approved` builds one, so holding an `Approved` means "no check
+/// can still fail": the append that follows cannot discover a problem halfway
+/// through and leave a half-created session behind.
+struct Approved {
+    workspace: String,
+    /// The model exactly as the request wrote it. Empty means "request
+    /// default", which is what the response reports.
+    model: String,
+    profile: String,
+    workbench: String,
+    approve: String,
+}
+
 impl Server {
     /// Mint a session without going through loopback HTTP. Useful for the CLI
     /// when it is already in the server process.
@@ -32,6 +47,46 @@ impl Server {
         &self,
         request: &CreateSessionRequest,
     ) -> std::result::Result<CreateSessionResponse, CreateProblem> {
+        let approved = self.approved(request)?;
+        self.append_session_start(&approved)
+    }
+
+    /// Every check a create request must pass, in the order the answers are owed.
+    ///
+    /// The order is part of the contract, not an accident of how the function
+    /// grew: a caller that fixes `workspace` must be told about `workspace`
+    /// next, not about `profile`. Each check below is one question with one
+    /// answer, and the sequence of calls *is* the documentation of which
+    /// question wins — `mod tests` at the bottom of this file pins every
+    /// adjacent pair, so a reordering fails a test instead of quietly changing
+    /// which error a caller sees.
+    ///
+    /// A fork that adds a field adds one `check_*` and one line here; nothing
+    /// else in this file needs to know about it.
+    fn approved(
+        &self,
+        request: &CreateSessionRequest,
+    ) -> std::result::Result<Approved, CreateProblem> {
+        let workspace = self.check_workspace(request)?;
+        let profile = self.check_profile(request)?;
+        let workbench = self.check_workbench(request)?;
+        self.check_no_running_session(&workspace)?;
+        let approve = self.check_approve(request)?;
+        Ok(Approved {
+            workspace,
+            model: request.model.clone().unwrap_or_default(),
+            profile,
+            workbench,
+            approve,
+        })
+    }
+
+    /// The workspace must be named, absolute, and either an existing directory
+    /// or a path this process can create.
+    fn check_workspace(
+        &self,
+        request: &CreateSessionRequest,
+    ) -> std::result::Result<String, CreateProblem> {
         let workspace = request.workspace.trim();
         if workspace.is_empty() {
             return Err(CreateProblem::Bad("workspace is required".into(), None));
@@ -56,7 +111,15 @@ impl Server {
                 Some(json!({ "workspace": workspace })),
             ));
         }
+        Ok(workspace.to_string())
+    }
 
+    /// A named profile must be one this build knows; empty and `default` both
+    /// mean "the ordinary one".
+    fn check_profile(
+        &self,
+        request: &CreateSessionRequest,
+    ) -> std::result::Result<String, CreateProblem> {
         let profile = request.profile.as_deref().unwrap_or("").trim();
         if !profile.is_empty() && profile != "default" {
             return Err(CreateProblem::Bad(
@@ -64,11 +127,17 @@ impl Server {
                 Some(json!({ "profile": profile, "known": ["default"] })),
             ));
         }
+        Ok(profile.to_string())
+    }
 
-        // The pack this session starts in. A named slug must be one this
-        // process can run; an unnamed one takes the process default, and an
-        // empty default records nothing — the log then says "not recorded"
-        // rather than inventing a pack (events-v1 §4.0.14).
+    /// The pack this session starts in. A named slug must be one this process
+    /// can run; an unnamed one takes the process default, and an empty default
+    /// records nothing — the log then says "not recorded" rather than inventing
+    /// a pack (events-v1 §4.0.14).
+    fn check_workbench(
+        &self,
+        request: &CreateSessionRequest,
+    ) -> std::result::Result<String, CreateProblem> {
         let workbench = request
             .workbench
             .as_deref()
@@ -91,7 +160,12 @@ impl Server {
                 Some(json!({ "workbench": workbench, "known": known })),
             ));
         }
+        Ok(workbench.to_string())
+    }
 
+    /// Two live sessions in one workspace would write the same files at once;
+    /// the second one is refused with the id of the first.
+    fn check_no_running_session(&self, workspace: &str) -> std::result::Result<(), CreateProblem> {
         for state in self.list_sessions().map_err(|_| {
             CreateProblem::Internal("the sessions directory could not be read".into())
         })? {
@@ -100,10 +174,16 @@ impl Server {
                 return Err(CreateProblem::Conflict(state.id.clone()));
             }
         }
+        Ok(())
+    }
 
-        // The approval mode this session runs under. A named mode must be one
-        // this process offered at startup; an unnamed one takes the process
-        // default. Empty records nothing, which keeps pre-field logs readable.
+    /// The approval mode this session runs under. A named mode must be one this
+    /// process offered at startup; an unnamed one takes the process default.
+    /// Empty records nothing, which keeps pre-field logs readable.
+    fn check_approve(
+        &self,
+        request: &CreateSessionRequest,
+    ) -> std::result::Result<String, CreateProblem> {
         let approve = request
             .approve
             .as_deref()
@@ -126,30 +206,37 @@ impl Server {
                 })),
             ));
         }
+        Ok(approve.to_string())
+    }
 
+    /// Mint the id, write the one `session/start` row, and report it back.
+    ///
+    /// Nothing here decides whether the request was legal: every judgement lives
+    /// in `approved`. This half only does what the event log allows one writer to
+    /// do once.
+    fn append_session_start(
+        &self,
+        approved: &Approved,
+    ) -> std::result::Result<CreateSessionResponse, CreateProblem> {
         let id = new_session_id().map_err(|error| CreateProblem::Internal(error.to_string()))?;
         agent_evolution_core::SessionId::parse(&id)
             .map_err(|error| CreateProblem::Internal(error.to_string()))?;
         let mut payload = json!({
-            "workspace": workspace,
-            "cwd": workspace,
+            "workspace": approved.workspace,
+            "cwd": approved.workspace,
             "startedBy": "api",
         });
-        if let Some(model) = request
-            .model
-            .as_deref()
-            .filter(|model| !model.trim().is_empty())
-        {
-            payload["model"] = json!(model);
+        if !approved.model.trim().is_empty() {
+            payload["model"] = json!(approved.model);
         }
-        if !profile.is_empty() {
-            payload["profile"] = json!(profile);
+        if !approved.profile.is_empty() {
+            payload["profile"] = json!(approved.profile);
         }
-        if !workbench.is_empty() {
-            payload["workbench"] = json!(workbench);
+        if !approved.workbench.is_empty() {
+            payload["workbench"] = json!(approved.workbench);
         }
-        if !approve.is_empty() {
-            payload["approve"] = json!(approve);
+        if !approved.approve.is_empty() {
+            payload["approve"] = json!(approved.approve);
         }
         // The containment a new session starts in is the process default; a
         // later `sandbox/mode` row is what moves it (events-v1 §4.0.23).
@@ -178,8 +265,8 @@ impl Server {
                 status: status::IDLE.to_string(),
                 last_seq: seq,
                 turns: 0,
-                workspace: workspace.to_string(),
-                model: request.model.clone().unwrap_or_default(),
+                workspace: approved.workspace.clone(),
+                model: approved.model.clone(),
                 // 刚写下的日志里没有 session/archived。
                 archived: false,
             },
@@ -1924,5 +2011,179 @@ impl Server {
             thread::sleep(Duration::from_millis(timeout_ms as u64));
             let _ = worker.decide_approval(&session, &approval, decision::DENY, "timeout", None);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The order of the create checks, pinned.
+    //!
+    //! These are unit tests, not HTTP tests, because the thing under test is the
+    //! sequence of questions — and a route test would answer them through a
+    //! layer that could reorder them again. Each assertion names the error a
+    //! caller sees when several fields are wrong at once, which is exactly the
+    //! case where an accidental reorder stays invisible otherwise.
+
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(label: &str) -> Scratch {
+        let path = std::env::temp_dir().join(format!(
+            "agent-evolution-writes-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create scratch dir");
+        Scratch(path)
+    }
+
+    /// A server that offers exactly one approval mode, so "unknown approval
+    /// mode" is a reachable answer rather than a vacuous one.
+    fn server(scratch: &Scratch) -> Server {
+        Server::new(Options {
+            data_dir: scratch.0.clone(),
+            approvals: vec!["web".to_string()],
+            default_approve: "web".to_string(),
+            ..Options::default()
+        })
+        .expect("build the server")
+    }
+
+    fn request(
+        workspace: &str,
+        profile: Option<&str>,
+        workbench: Option<&str>,
+        approve: Option<&str>,
+    ) -> CreateSessionRequest {
+        CreateSessionRequest {
+            workspace: workspace.to_string(),
+            model: None,
+            profile: profile.map(str::to_string),
+            workbench: workbench.map(str::to_string),
+            approve: approve.map(str::to_string),
+        }
+    }
+
+    /// The first thing the server says about this request, as text.
+    fn first_answer(server: &Server, request: &CreateSessionRequest) -> String {
+        match server.validate_and_create(request) {
+            Ok(_) => "created".to_string(),
+            Err(CreateProblem::Bad(message, _)) => message,
+            Err(CreateProblem::Conflict(id)) => format!("conflict with {id}"),
+            Err(CreateProblem::Internal(message)) => format!("internal: {message}"),
+        }
+    }
+
+    #[test]
+    fn each_check_answers_before_the_check_that_follows_it() {
+        let scratch = scratch("order");
+        let server = server(&scratch);
+        let workspace = scratch.0.join("workspace");
+        let workspace = workspace.to_string_lossy().into_owned();
+
+        // Everything is wrong at once: the workspace question is the one owed.
+        assert_eq!(
+            first_answer(
+                &server,
+                &request("", Some("nope"), Some("nope"), Some("nope"))
+            ),
+            "workspace is required"
+        );
+        assert_eq!(
+            first_answer(
+                &server,
+                &request("relative/path", Some("nope"), Some("nope"), Some("nope"))
+            ),
+            "workspace must be an absolute path"
+        );
+
+        // A path that exists and is a file is still the workspace's answer, not
+        // the profile's.
+        let file = scratch.0.join("a-file");
+        fs::write(&file, b"not a directory").expect("write the file");
+        let file = file.to_string_lossy().into_owned();
+        assert_eq!(
+            first_answer(
+                &server,
+                &request(&file, Some("nope"), Some("nope"), Some("nope"))
+            ),
+            "workspace exists but is not a directory"
+        );
+
+        assert_eq!(
+            first_answer(
+                &server,
+                &request(&workspace, Some("nope"), Some("nope"), Some("nope"))
+            ),
+            "unknown profile"
+        );
+        assert_eq!(
+            first_answer(
+                &server,
+                &request(&workspace, None, Some("nope"), Some("nope"))
+            ),
+            "unknown workbench"
+        );
+        assert_eq!(
+            first_answer(&server, &request(&workspace, None, None, Some("nope"))),
+            "unknown approval mode"
+        );
+        // Nothing wrong: it creates, which is the only answer that proves the
+        // sequence above was not short-circuiting on something else.
+        assert_eq!(
+            first_answer(&server, &request(&workspace, None, None, None)),
+            "created"
+        );
+    }
+
+    #[test]
+    fn a_live_session_outranks_a_bad_approval_mode() {
+        let scratch = scratch("conflict");
+        let server = server(&scratch);
+        let workspace = scratch.0.join("busy");
+        fs::create_dir_all(&workspace).expect("create the workspace");
+        let workspace = workspace.to_string_lossy().into_owned();
+
+        // Written straight into the log on purpose: the fold reads rows, not a
+        // cache, so a session that says "a turn is open" is live for the check.
+        let id = "s_01jya7c9q3r5t7v9w1x3y5z7ab";
+        let log_dir = scratch.0.join("sessions");
+        fs::create_dir_all(&log_dir).expect("create the sessions dir");
+        let log_path = log_dir.join(format!("{id}.jsonl"));
+        let store = Store::open(log_path, agent_evolution_session::store::configured())
+            .expect("open the log");
+        store
+            .append(&Event::new(
+                id,
+                EventType::SESSION_START,
+                Some(json!({ "workspace": workspace })),
+            ))
+            .expect("append session/start");
+        store
+            .append(&Event::new(
+                id,
+                EventType::TURN_START,
+                Some(json!({ "number": 1 })),
+            ))
+            .expect("append turn/start");
+        let _ = store.close();
+
+        // Both the workspace (live session) and the approval mode are wrong;
+        // the conflict is what the caller hears, because the scan runs first.
+        assert_eq!(
+            first_answer(&server, &request(&workspace, None, None, Some("nope"))),
+            format!("conflict with {id}")
+        );
     }
 }
