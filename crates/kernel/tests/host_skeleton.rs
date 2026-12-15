@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use agent_evolution_kernel::{
     build, Agent, AgentOptions, BuildOptions, Call, CallResult, Class, Config, Delta, Event,
-    EventLog, EventType, Provider, Request, Result, Store, StoreOptions, Stream, Tool,
-    ToolCallDelta, ToolRunner, ToolSpec, WiredTools,
+    EventLog, EventType, Host, Provider, Request, Result, Runtime, RuntimeOptions, Store,
+    StoreOptions, Stream, Tool, ToolCallDelta, ToolRunner, ToolSpec, WiredTools,
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -417,5 +417,148 @@ fn a_host_adds_its_own_tool_with_a_class_and_the_policy_gates_it() {
             .iter()
             .any(|(kind, payload)| kind == "tool/result" && payload.contains("denied")),
         "a Write-class host tool was allowed in read-only: {recorded:?}"
+    );
+}
+
+#[test]
+fn the_facade_runner_repeats_the_configs_auto_verify_instead_of_dropping_it() {
+    // Same config expression the CLI uses, read back through the runner a
+    // façade host actually gets. Before this, `runner()` answered `None` here
+    // while the subagent paths answered `Some` — a host and the CLI diverged on
+    // the same config file, and only hosts felt it.
+    let (root, data, mut cfg) = sandbox("verify-on");
+    cfg.verify.after_edit = true;
+    cfg.verify.only = "lint".to_owned();
+    let on = wired(
+        &cfg,
+        Scripted::one_call("fs_read", "{}"),
+        &data.path,
+        &root.path,
+        "read-only",
+    );
+    assert_eq!(on.auto_verify(), Some("lint"));
+    assert_eq!(
+        on.runner().auto_verify().as_deref(),
+        Some("lint"),
+        "the runner the loop gets dropped the config's auto verify"
+    );
+
+    let (root, data, mut cfg) = sandbox("verify-off");
+    cfg.verify.after_edit = false;
+    let off = wired(
+        &cfg,
+        Scripted::one_call("fs_read", "{}"),
+        &data.path,
+        &root.path,
+        "read-only",
+    );
+    assert_eq!(off.auto_verify(), None);
+    assert_eq!(off.runner().auto_verify(), None);
+}
+
+#[test]
+fn a_host_built_from_the_facade_runs_a_turn_with_its_own_runtime() {
+    let (root, data, cfg) = sandbox("host");
+    std::fs::write(root.join("a.txt"), "skeleton host").expect("write the fixture");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+    let workspace = root.path.to_string_lossy().to_string();
+
+    let runtime_options = RuntimeOptions::builder(
+        &cfg,
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        "fake-model",
+        &data.path,
+        workspace.clone(),
+        "read-only",
+    )
+    .build();
+    let mut agent_options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        log,
+        "fake-model",
+        session,
+        workspace,
+    );
+    agent_options.system = "you are a test".to_owned();
+
+    // `Host::from_options` is the documented one-liner: it builds the runtime,
+    // fills an empty `tools` with that runtime's runner, and keeps both alive
+    // together so the MCP clients outlive the first tool call.
+    let host = Host::from_options(runtime_options, agent_options).expect("build the host");
+    let (result, error) = host.run("read a.txt");
+    assert!(error.is_none(), "the turn failed: {error:?}");
+    assert_eq!(result.text, "done");
+
+    let names = host.runtime().names();
+    assert!(
+        names.iter().any(|name| name == "fs_read"),
+        "the host's runtime has no fs_read: {names:?}"
+    );
+    assert!(
+        payloads(&store)
+            .iter()
+            .any(|(kind, payload)| kind == "tool/result" && payload.contains("skeleton host")),
+        "the host's turn did not read the file through its own runtime"
+    );
+}
+
+#[test]
+fn a_tool_less_host_refuses_instead_of_quietly_getting_the_runner() {
+    // `from_runtime_without_default_runner` exists for the workbench that offers
+    // no tools. The point is that it stays that way: if it quietly installed the
+    // runner, "no tools" would mean "all nineteen tools", which is the opposite
+    // of what a tool-less pack asked for.
+    let (root, data, cfg) = sandbox("tool-less");
+    std::fs::write(root.join("a.txt"), "should not be read").expect("write the fixture");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+    let workspace = root.path.to_string_lossy().to_string();
+
+    let runtime = Runtime::build(
+        RuntimeOptions::builder(
+            &cfg,
+            Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+            "fake-model",
+            &data.path,
+            workspace.clone(),
+            "read-only",
+        )
+        .build(),
+    )
+    .expect("build the runtime");
+
+    let mut agent_options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        log,
+        "fake-model",
+        session,
+        workspace,
+    );
+    agent_options.system = "you are a test".to_owned();
+    // Deliberately left empty: this is the "no tools" case.
+    let host = Host::from_runtime_without_default_runner(runtime, agent_options)
+        .expect("build the tool-less host");
+
+    let (_result, error) = host.run("read a.txt");
+    // The loop refuses the turn rather than pretending to have run something:
+    // `step.rs` answers "no tools are configured for this session" with
+    // `ErrorKind::Refused`. A tool result would have been the other, quieter
+    // failure — a call that looks answered and never ran.
+    let error = error.expect("a tool call with no tools must refuse the turn, not answer it");
+    assert!(
+        matches!(error.kind(), agent_evolution_kernel::ErrorKind::Refused),
+        "the tool-less turn failed for another reason: {error:?}"
+    );
+    assert!(
+        error.message().contains("no tools"),
+        "the refusal does not say what was missing: {}",
+        error.message()
+    );
+    assert!(
+        !payloads(&store)
+            .iter()
+            .any(|(kind, payload)| kind == "tool/result" && payload.contains("should not be read")),
+        "the tool-less host ran the tool anyway"
     );
 }

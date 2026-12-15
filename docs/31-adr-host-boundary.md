@@ -48,6 +48,15 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 `runtime.catalog()`，再把 runtime 交给 `Host::from_runtime`。需要自定义 runner 的宿主
 保留自己的 `options.tools`，不要用 `from_runtime` 的空值填充。
 
+`from_runtime` 填进去的那个 runner 带着本轮的 `auto_verify`：`cfg.verify.after_edit` 为真、
+registry 里又有 `verify` 时，它就是 `cfg.verify.only`（`all`/`test`/`lint`/`build`），否则为空。
+判据和 CLI 用的是同一个（`auto_verify_group`），所以同一份 config 在两种宿主里给同一个答案——
+这里曾经不是：`WiredTools::runner()` 固定写 `None`，只有子代理那两条路算过，于是“改了
+`verify.after_edit` 却只有 CLI 生效”，而宿主那一侧没有任何报错。
+
+它**不**替你包 `SearchingRunner`。那是 `pack.search` 工作台和它自己的 `<catalog>` 的事，
+要就自己在这一层包；`runner()` 的 doc 写了这句。
+
 ## 3. 不承诺的部分
 
 - **不保证并发安全。** `Host` 没有内部 turn 队列；两个线程同时 `run` 是调用方的错误，
@@ -59,6 +68,10 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
   “没有约束/没有人”，不是“自动安全”。
 - **不把 `into_parts()` 当普通拆分。** 拆开后 runtime 先 drop 会让 agent 持有失效工具句柄；
   这是调用方重新承担的契约，不是 `Host` 的推荐用法。
+- **不给工具就是没有工具。** 用 `from_runtime_without_default_runner` 且 `tools` 为空时，
+  模型若仍发出 `tool_call`，这一轮以 `ErrorKind::Refused`（`tool_unavailable`，
+  “no tools are configured for this session”）结束，不写 `tool/result`。拒绝，而不是一条
+  看起来答过、其实没跑的结果——两条都在 `crates/kernel/tests/host_skeleton.rs` 里钉着。
 
 ## 4. 协议壳：为什么没有 ACP
 

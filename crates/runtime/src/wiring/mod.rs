@@ -219,6 +219,10 @@ pub struct WiredTools {
     /// builds both in this order, so the tool gets a slot and every executor
     /// built here installs itself into it. `None` when `ptc.enabled` is off.
     script_slot: Option<agent_evolution_tool::ptc::Slot>,
+    /// `Some(only)` when the config asked for a verify after every file edit and
+    /// this registry actually carries `verify`. Computed once at build so the
+    /// loop-facing runner and the subagent adapters cannot disagree.
+    auto_verify: Option<String>,
 }
 
 impl WiredTools {
@@ -260,11 +264,30 @@ impl WiredTools {
     ///
     /// A host that already has a turn loop should not re-implement the adapter:
     /// `ExecutorRunner` lives here because this crate knows both sides.
+    ///
+    /// It carries the turn's `auto_verify` (see [`Self::auto_verify`]) so a host
+    /// gets the behaviour the CLI gets from the same config. It does *not* wrap
+    /// itself in `SearchingRunner`: that needs a `pack.search` workbench and the
+    /// pack's catalog, which belong to the caller. A host that runs a searching
+    /// pack wraps this runner itself.
     pub fn runner(&self) -> Arc<dyn agent_evolution_agent::ToolRunner> {
         Arc::new(ExecutorRunner {
             executor: self.executor(),
-            auto_verify: None,
+            auto_verify: self.auto_verify.clone(),
         })
+    }
+
+    /// Whether this turn asked for a `verify` run after every file edit, and
+    /// with which filter (`all` / `test` / `lint` / `build`).
+    ///
+    /// One value, computed once, read by every runner this wiring builds. It used
+    /// to be two: the subagent and worker paths called `auto_verify_group`, while
+    /// [`Self::runner`] — the only runner a façade host ever gets — answered
+    /// `None` unconditionally. Same config, two behaviours, and the difference
+    /// surfaced only in hosts, never in the CLI, because the CLI builds its own
+    /// adapter with the same expression.
+    pub fn auto_verify(&self) -> Option<&str> {
+        self.auto_verify.as_deref()
     }
 
     /// Names in registry order, for the `tools=N` diagnostic line.
@@ -1827,6 +1850,8 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     // skill that was skipped) are the operator's business.
     notes.extend(logger.take());
 
+    let auto_verify = auto_verify_group(&registry, options.cfg);
+
     Ok(WiredTools {
         registry,
         policy,
@@ -1838,6 +1863,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         plugins: plugin_host,
         hooks: plugin_hooks,
         script_slot,
+        auto_verify,
     })
 }
 
