@@ -1,6 +1,6 @@
 # scripts/ — 装东西、发东西、量东西、查东西
 
-五个脚本加一份基线。都不是构建的一部分：`cargo build` 不读这里，`check.ps1` 与 CI 读其中三个。
+六个脚本加一份基线。都不是构建的一部分：`cargo build` 不读这里，`check.ps1` 与 CI 读其中三个。
 
 ## 里面有什么
 
@@ -9,6 +9,7 @@
 | [`install.ps1`](install.ps1) | Windows 安装：把 `bin/haijiawe.exe` 装到前缀目录并加进 `PATH` | 想在一台新机器上用它的人 |
 | [`install.sh`](install.sh) | 同上，POSIX。**本机没有 bash，从未执行过**，标注在文件头 | Linux/macOS |
 | [`sync.cjs`](sync.cjs) | 提交 → 走 API 推送 → 把远端新建的提交在本地重建并核对 SHA | 维护者 |
+| [`rename.cjs`](rename.cjs) | 一键改名：扫包名、路径、帮助文本、契约与 `web/package-lock.json`，默认只统计 | 二改/换品牌的人 |
 | [`check-links.cjs`](check-links.cjs) | 两条：markdown 的相对链接能解析；反引号里写的仓库路径真实存在 | `check.ps1` 与 CI |
 | [`check-translations.cjs`](check-translations.cjs) | `X.zh.md` 与 `X.md` 没有走散（代码块、标题层级、表格行数、互相指名） | `check.ps1` 与 CI |
 | [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`haijiawe-bench -strict` 的比对对象 | `haijiawe-bench` |
@@ -29,6 +30,33 @@
 
 两个脚本都零依赖、只用 Node 内置模块，`node scripts/<名字>.cjs` 直接跑，不需要 `npm ci`。
 `check-links.cjs` 支持传一个仓库根做参数，`check-translations.cjs` 同样。
+
+## rename.cjs 与改名清单
+
+项目不锁定底层名字，可以自由改名。别手工全局替换——漏掉契约文本或路径时编译器不会吭声，
+要到帮助测试、协议头或文档链接才炸。`rename.cjs` 把一次改名拆成「大写展示名 + 小写机器名」
+一对，按同一套规则扫全树：
+
+```powershell
+# 先看会改哪些文件、多少处（不写盘）
+node scripts/rename.cjs --from haijiawe --from-brand HAIJIWE --to newname --to-brand NEWBRAND
+
+# 确认后真改（要求工作树干净；加 --allow-dirty 可跳过检查）
+node scripts/rename.cjs --from haijiawe --from-brand HAIJIWE --to newname --to-brand NEWBRAND --apply
+```
+
+自动处理的范围与排除项都写在脚本头注释里，记住这几条：
+
+- 改：所有 tracked 文本（包名、crate/二进制/helper 名、`HAIJIWE_*` 环境变量、`.haijiawe` 目录、
+  `X-HAIJIWE-Protocol` 与 `haijiawe.v1`、README/契约/测试夹具/帮助文本）、文件名与目录名、
+  `web/package-lock.json` 顶层的 `-web` 包名。
+- 不改（故意留给人）：`LICENSE`、`NOTICE`、`docs/removals.md`、`scripts/rename.cjs` 本身，
+  以及 `web/src/vendor/` 等第三方代码、构建产物与本地状态目录。
+- 改完手动做：更新 `LICENSE`/`NOTICE` 的归属与联系地址；在 `docs/removals.md` 追加一行旧名→新名
+  （写历史旧路径时注意 `check-links.cjs` 的反引号路径检查，或在同一行写明它是已删除的旧路径）；
+  跑 `cargo fmt --all`，再跑 `check-links.cjs`、`check-translations.cjs` 和完整门禁。
+- 文件名与目录名改不了时（Windows 上偶尔 EPERM），脚本会对目录退回到逐文件搬运并报错退出；
+  遇到失败先看是哪条路径，不要把半改状态提交。
 
 ## sync.cjs 为什么存在
 
