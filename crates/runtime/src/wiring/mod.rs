@@ -223,6 +223,16 @@ pub struct WiredTools {
     /// this registry actually carries `verify`. Computed once at build so the
     /// loop-facing runner and the subagent adapters cannot disagree.
     auto_verify: Option<String>,
+    /// `Some(core)` when the turn runs under a `search: true` pack. The runner
+    /// then advertises `core` plus `tool_search` instead of every schema, which
+    /// is what the pack was written for: the parts that stay visible, and the
+    /// long tail behind a search.
+    search_core: Option<Vec<String>>,
+    /// The pack's half of the system prompt, already composed: header, prompt,
+    /// and — for a `search: true` pack — the long-tail catalog. Built here
+    /// because the pack and the final registry are both in scope, and a host
+    /// should not have to name the `Workbench` type to get its own prompt.
+    workbench_prompt: Option<String>,
 }
 
 impl WiredTools {
@@ -265,16 +275,62 @@ impl WiredTools {
     /// A host that already has a turn loop should not re-implement the adapter:
     /// `ExecutorRunner` lives here because this crate knows both sides.
     ///
-    /// It carries the turn's `auto_verify` (see [`Self::auto_verify`]) so a host
-    /// gets the behaviour the CLI gets from the same config. It does *not* wrap
-    /// itself in `SearchingRunner`: that needs a `pack.search` workbench and the
-    /// pack's catalog, which belong to the caller. A host that runs a searching
-    /// pack wraps this runner itself.
+    /// The runner a host gets here is the runner the CLI builds for itself:
+    ///
+    /// - it carries the turn's `auto_verify` (see [`Self::auto_verify`]);
+    /// - under a `search: true` pack it advertises `core` plus `tool_search`
+    ///   instead of every schema (see [`Self::search_core`]).
+    ///
+    /// Those two used to live only in `cli/chat/chat/turn.rs`, which built its own
+    /// adapter with the same expressions. A host therefore ran with auto verify
+    /// off and every long-tail schema on every request — the same config, two
+    /// behaviours, and the difference was invisible because the CLI never calls
+    /// this function.
     pub fn runner(&self) -> Arc<dyn agent_evolution_agent::ToolRunner> {
-        Arc::new(ExecutorRunner {
+        let base: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ExecutorRunner {
             executor: self.executor(),
             auto_verify: self.auto_verify.clone(),
-        })
+        });
+        match &self.search_core {
+            Some(core) => Arc::new(agent_evolution_agent::search::SearchingRunner::new(
+                base,
+                core.clone(),
+            )),
+            None => base,
+        }
+    }
+
+    /// The `core` list of the `search: true` pack this turn runs under, or `None`.
+    ///
+    /// Public because a host that renders its own system prompt wants to know
+    /// which names the runner is keeping out of the array.
+    pub fn search_core(&self) -> Option<&[String]> {
+        self.search_core.as_deref()
+    }
+
+    /// The system prompt for this turn: the pack's half, then `base`.
+    ///
+    /// A `search: true` pack tells the model to read a native-tool catalog, and
+    /// that catalog is part of this string — which is why a host should use this
+    /// method rather than pasting `pack.prompt` into its own system prompt. The
+    /// pasted version promises a catalog that is not there, and the model then
+    /// looks for tools it has no way to find.
+    ///
+    /// `system_for_with_tools` is the same composition, for a caller that already
+    /// names the `Workbench`; this one needs nothing but the built wiring.
+    pub fn system(&self, base: &str) -> String {
+        let Some(prefix) = &self.workbench_prompt else {
+            return base.to_owned();
+        };
+        if prefix.trim().is_empty() {
+            return base.to_owned();
+        }
+        let mut out = prefix.clone();
+        if !base.trim().is_empty() {
+            out.push_str("\n\n---\n\n");
+            out.push_str(base);
+        }
+        out
     }
 
     /// Whether this turn asked for a `verify` run after every file edit, and
@@ -1851,6 +1907,17 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     notes.extend(logger.take());
 
     let auto_verify = auto_verify_group(&registry, options.cfg);
+    // A search: true pack keeps the tools array small on purpose. Without this
+    // the runner would hand every schema back and undo the pack at the last step.
+    let search_core = options
+        .workbench
+        .filter(|pack| pack.search)
+        .map(|pack| pack.core.clone());
+    // Same reason on the prompt side: the catalog names the tools the runner is
+    // keeping out of the array, so the two halves are computed from one registry.
+    let workbench_prompt = options
+        .workbench
+        .map(|pack| system_for_with_tools(Some(pack), "", &registry.specs()));
 
     Ok(WiredTools {
         registry,
@@ -1864,6 +1931,8 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         hooks: plugin_hooks,
         script_slot,
         auto_verify,
+        search_core,
+        workbench_prompt,
     })
 }
 

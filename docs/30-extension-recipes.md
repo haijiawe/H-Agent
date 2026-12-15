@@ -161,9 +161,11 @@ let (result, error) = host.run("总结这个目录");
 `Host::from_runtime` 会把空的 `tools` 填成 runtime 的执行器；如果空 `tools` 的语义是
 “这一轮不提供任何工具”（例如无工具工作台），用 `Host::from_runtime_without_default_runner`。
 
-填进去的 runner 带着本轮的 `auto_verify`（`verify.after_edit` + registry 里有 `verify` 才有），
-和 CLI 用同一个判据；但它不替你包 `pack.search` 的 `SearchingRunner`，要就自己包一层。
-`Host::from_options` / `Runtime::build` 这条路现在有门面级测试：`crates/kernel/tests/host_skeleton.rs`
+填进去的 runner 就是 CLI 用的那个：`verify.after_edit`（改完文件跑 `verify`，`[auto verify]` +
+`meta.autoVerify`）、`search: true` 包的 `core + tool_search` 形状，都在里面；提示词的半边在
+`runtime.as_wired().system(base)`（包正文 + 原生工具目录）。别再自己拼这两样——
+`crates/cli/src/chat/chat/turn.rs` 与 `crates/cli/src/web/runner.rs` 现在都只调 `runtime.runner()`。
+`Host::from_options` / `Runtime::build` 这条路有门面级测试：`crates/kernel/tests/host_skeleton.rs`
 （装配、读一轮、写被拒、自带工具、`auto_verify` 透传、无工具宿主拒绝本轮）。
 
 不依赖 CLI 的可运行样例：

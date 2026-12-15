@@ -1,4 +1,5 @@
 use super::*;
+use agent_evolution_tool::Call as ToolCall;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn temp_store() -> (Arc<Store>, PathBuf) {
@@ -752,100 +753,4 @@ fn bare_prompt_detection() {
     assert!(is_prompt_invocation(&["你好".into()]));
     assert!(is_prompt_invocation(&["--model".into(), "x".into()]));
     assert!(!is_prompt_invocation(&[]));
-}
-
-#[test]
-fn an_edit_runs_the_configured_verify_group_and_says_so() {
-    use agent_evolution_tool::builtin::verify::VerifyTool;
-    use agent_evolution_tool::{Call, Executor, ExecutorOptions, Limits, Registry, Result, Tool};
-    use serde_json::json;
-
-    struct FakeWrite;
-    impl Tool for FakeWrite {
-        fn spec(&self) -> agent_evolution_llm::ToolSpec {
-            agent_evolution_llm::ToolSpec {
-                name: "fs_write".to_string(),
-                description: "test double".to_string(),
-                schema: json!({"type": "object"}),
-            }
-        }
-        fn call(&self, _call: Call) -> Result {
-            Result::ok("written")
-        }
-    }
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "agent-evolution-auto-verify-{nanos}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(root.join(".agent-evolution")).unwrap();
-    std::fs::write(
-        root.join(".agent-evolution/environment.json"),
-        r#"{"version":1,"verify":{"test":["echo auto-verify-ran"]}}"#,
-    )
-    .unwrap();
-    let workspace = root.display().to_string();
-    let registry = Arc::new(Registry::new(vec![
-        Arc::new(FakeWrite) as Arc<dyn Tool>,
-        Arc::new(VerifyTool::new(Limits::default())) as Arc<dyn Tool>,
-    ]));
-    let adapter = ToolRunnerAdapter {
-        executor: Executor::new(
-            registry,
-            ExecutorOptions {
-                workspace: workspace.clone(),
-                ..ExecutorOptions::default()
-            },
-        ),
-        auto_verify: Some("test".to_string()),
-    };
-    let result = agent_evolution_agent::ToolRunner::run(
-        &adapter,
-        agent_evolution_llm::ToolCall {
-            id: "call-1".to_string(),
-            name: "fs_write".to_string(),
-            args: json!({}),
-        },
-    )
-    .unwrap();
-    assert!(!result.is_error, "{}", result.output);
-    assert!(result.output.contains("[auto verify]"), "{}", result.output);
-    assert!(
-        result.output.contains("auto-verify-ran"),
-        "{}",
-        result.output
-    );
-    assert_eq!(
-        result
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.get("autoVerify"))
-            .and_then(|meta| meta.get("ran")),
-        Some(&json!(true))
-    );
-
-    std::fs::remove_file(root.join(".agent-evolution/environment.json")).unwrap();
-    let without_manifest = agent_evolution_agent::ToolRunner::run(
-        &adapter,
-        agent_evolution_llm::ToolCall {
-            id: "call-2".to_string(),
-            name: "fs_write".to_string(),
-            args: json!({}),
-        },
-    )
-    .unwrap();
-    assert!(!without_manifest.is_error, "{}", without_manifest.output);
-    assert_eq!(
-        without_manifest
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.get("autoVerify"))
-            .and_then(|meta| meta.get("reason"))
-            .and_then(|reason| reason.as_str()),
-        Some("no environment manifest")
-    );
 }

@@ -924,24 +924,12 @@ impl WebRunner {
         // advertise. A hand-written list would keep naming a tool this platform
         // dropped, and the model would search for something that cannot exist.
         let tool_catalog = runtime.catalog();
-        let executor = runtime.executor();
-        let auto_verify = (self.env.cfg.verify.after_edit
-            && executor.specs().iter().any(|spec| spec.name == "verify"))
-        .then(|| self.env.cfg.verify.only.clone());
         let tools: Option<Arc<dyn agent_evolution_agent::ToolRunner>> = if tool_less {
             None
         } else {
-            let base: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ToolRunnerAdapter {
-                executor,
-                auto_verify,
-            });
-            if pack.search {
-                Some(Arc::new(
-                    agent_evolution_agent::search::SearchingRunner::new(base, pack.core.clone()),
-                ))
-            } else {
-                Some(base)
-            }
+            // Same runner the CLI builds and the façade hands out: the pack's
+            // `search`/`core` and `verify.after_edit` are already in it.
+            Some(runtime.runner())
         };
 
         let slot: Arc<Mutex<Option<TurnContext>>> = Arc::new(Mutex::new(None));

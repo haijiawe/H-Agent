@@ -13,15 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_evolution_agent::{
-    EventLog, Options as AgentOptions, ProviderSummarizer, ToolResult as AgentToolResult,
-};
+use agent_evolution_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
 use agent_evolution_config::Config;
 use agent_evolution_core::{Event, EventType, Result};
 use agent_evolution_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
 use agent_evolution_session::{Projection, Store};
-use agent_evolution_tool::executor::Executor;
-use agent_evolution_tool::{ApprovalRequest, Approver, Call as ToolCall};
+use agent_evolution_tool::{ApprovalRequest, Approver};
 use serde_json::{json, Value};
 
 use crate::reorder_flags;
@@ -44,7 +41,7 @@ use session::*;
 use turn::*;
 
 pub(crate) use approvals::{
-    approval_id, step_event, AlwaysApprover, CallLocator, RecordingApprover, ToolRunnerAdapter,
+    approval_id, step_event, AlwaysApprover, CallLocator, RecordingApprover,
 };
 pub use options::is_prompt_invocation;
 pub use run::run;

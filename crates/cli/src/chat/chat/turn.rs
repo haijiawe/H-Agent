@@ -820,27 +820,13 @@ fn build_agent(
         &catalog,
         !tool_less,
     );
-    let auto_verify = (inputs.cfg.verify.after_edit
-        && runtime
-            .executor()
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "verify"))
-    .then(|| inputs.cfg.verify.only.clone());
     let tools: Option<Arc<dyn agent_evolution_agent::ToolRunner>> = if tool_less {
         None
     } else {
-        let base: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ToolRunnerAdapter {
-            executor: runtime.executor(),
-            auto_verify,
-        });
-        if pack.search {
-            Some(Arc::new(
-                agent_evolution_agent::search::SearchingRunner::new(base, pack.core.clone()),
-            ))
-        } else {
-            Some(base)
-        }
+        // One runner, built by the layer that knows the pack and the config: it
+        // already carries `verify.after_edit` and the `search: true` core set, so
+        // this surface and any other host cannot drift apart again.
+        Some(runtime.runner())
     };
     let tool_names: Vec<String> = tools
         .as_ref()

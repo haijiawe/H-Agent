@@ -26,7 +26,7 @@ use agent_evolution_session::{DecisionWatcher, Projection};
 use agent_evolution_tool::{ApprovalRequest, Approver};
 use serde_json::json;
 
-use crate::chat::{AlwaysApprover, RecordingApprover, ToolRunnerAdapter};
+use crate::chat::{AlwaysApprover, RecordingApprover};
 use crate::reorder_flags;
 use crate::resident::SessionLease;
 use crate::VERSION;

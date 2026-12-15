@@ -48,14 +48,21 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 `runtime.catalog()`，再把 runtime 交给 `Host::from_runtime`。需要自定义 runner 的宿主
 保留自己的 `options.tools`，不要用 `from_runtime` 的空值填充。
 
-`from_runtime` 填进去的那个 runner 带着本轮的 `auto_verify`：`cfg.verify.after_edit` 为真、
-registry 里又有 `verify` 时，它就是 `cfg.verify.only`（`all`/`test`/`lint`/`build`），否则为空。
-判据和 CLI 用的是同一个（`auto_verify_group`），所以同一份 config 在两种宿主里给同一个答案——
-这里曾经不是：`WiredTools::runner()` 固定写 `None`，只有子代理那两条路算过，于是“改了
-`verify.after_edit` 却只有 CLI 生效”，而宿主那一侧没有任何报错。
+`from_runtime` 填进去的那个 runner 就是 CLI 用的那个，三件事都在里面：
 
-它**不**替你包 `SearchingRunner`。那是 `pack.search` 工作台和它自己的 `<catalog>` 的事，
-要就自己在这一层包；`runner()` 的 doc 写了这句。
+- `auto_verify`：`cfg.verify.after_edit` 为真、registry 里又有 `verify` 时，改完文件会跑一次
+  `verify`。结果挂在 `[auto verify]` 下、`meta.autoVerify` 记 `ran/isError/code`；工作区没有
+  `.agent-evolution/environment.json` 时报 `ran:false, reason:"no environment manifest"`，不会把
+  “没跑”写成“跑过”。判据和 CLI 是同一个（`auto_verify_group`），实现也是同一处（`ExecutorRunner`）。
+- `search: true` 工作台的形状：只广告 `core` + `tool_search`，长尾按需加载。
+- 配套的提示词半边：`runtime.as_wired().system(base)` 给出“包正文 + 原生工具目录 + 你的 base”。
+  包正文里写着“目录会附上”，所以这两个半边要一起用，否则提示词在指一个不存在的东西。
+
+这套东西原先只在 `cli/chat/chat/turn.rs` 里，用一个只有 CLI 见过的 `ToolRunnerAdapter` 实现。
+宿主走门面拿到的 runner 因此既没有 `auto_verify`，也没有 search 形状，而 CLI 一切正常——同一份
+config，两种行为，差别只在宿主那一侧出现。现在 CLI 也改成 `runtime.runner()`，适配器已删除，
+`crates/runtime/src/wiring/tests.rs` 用测试钉住三件事（改文件后 `[auto verify]`、无清单时如实报没跑、
+`core + tool_search` 形状）。
 
 ## 3. 不承诺的部分
 

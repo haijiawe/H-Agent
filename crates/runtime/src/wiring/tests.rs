@@ -2407,3 +2407,335 @@ fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
     );
     assert_eq!(outcome.code, "denied");
 }
+
+fn search_fixture() -> agent_evolution_workbench::Set {
+    agent_evolution_workbench::builtin().expect("builtin workbenches")
+}
+
+#[test]
+fn a_search_pack_keeps_the_long_tail_behind_tool_search() {
+    // The pack's whole point is that the tools array stays small: `core` plus
+    // `tool_search`, everything else on demand. Wiring builds the registry, but
+    // until now the runner handed every schema back, so a host undid the pack at
+    // the last step — with no error and no visible symptom except a bill.
+    let cfg = Config::defaults();
+    let base = scratch("search-pack");
+    let workspace = base.to_string_lossy().to_string();
+    let set = search_fixture();
+    let pack = set.get("coding").expect("the coding pack ships builtin");
+    assert!(pack.search, "the coding pack is the search:true fixture");
+
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(pack);
+    let wired = build(options).expect("the search pack must assemble");
+    assert_eq!(wired.search_core(), Some(pack.core.as_slice()));
+
+    // `subagent` is in the pack's core list but this build has no subagent bridge,
+    // so it stays named and disappears from `specs`: the pack must survive a
+    // build that lacks one of its tools.
+    let registry = wired.names();
+    let mut expected: Vec<String> = pack
+        .core
+        .iter()
+        .filter(|name| registry.contains(name))
+        .cloned()
+        .collect();
+    expected.push("tool_search".to_owned());
+    expected.sort();
+
+    let mut advertised: Vec<String> = wired
+        .runner()
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    advertised.sort();
+
+    assert_eq!(
+        advertised, expected,
+        "the runner does not match the pack's core set plus tool_search"
+    );
+    assert!(
+        advertised.len() < registry.len(),
+        "the pack did not shrink the tools array: {} of {}",
+        advertised.len(),
+        registry.len()
+    );
+}
+
+#[test]
+fn a_search_loads_a_long_tail_tool_into_the_next_step() {
+    let cfg = Config::defaults();
+    let base = scratch("search-load");
+    let workspace = base.to_string_lossy().to_string();
+    let set = search_fixture();
+    let pack = set.get("coding").expect("the coding pack ships builtin");
+
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(pack);
+    let wired = build(options).expect("the search pack must assemble");
+
+    // One runner, two steps: the search state lives in the adapter, so a second
+    // `runner()` would hand back a fresh, unloaded one.
+    let runner = wired.runner();
+    assert!(
+        !runner.specs().iter().any(|spec| spec.name == "repo_map"),
+        "repo_map is core in this build; pick another long-tail fixture"
+    );
+
+    let answer = runner
+        .run(agent_evolution_llm::ToolCall {
+            id: "search-1".to_owned(),
+            name: "tool_search".to_owned(),
+            args: json!({"query": "代码地图"}),
+        })
+        .expect("tool_search answers");
+    assert!(
+        !answer.is_error,
+        "tool_search refused the query: {}",
+        answer.output
+    );
+
+    let loaded: Vec<String> = runner.specs().into_iter().map(|spec| spec.name).collect();
+    assert!(
+        loaded.iter().any(|name| name == "repo_map"),
+        "the search did not load repo_map into the next step: {loaded:?}"
+    );
+}
+
+#[test]
+fn a_turn_without_a_pack_advertises_every_schema() {
+    // The mirror image, so the search shape cannot leak into the default turn.
+    let cfg = Config::defaults();
+    let base = scratch("no-pack");
+    let workspace = base.to_string_lossy().to_string();
+    let wired = build(build_options(&cfg, &base, &workspace)).expect("a plain turn assembles");
+
+    assert_eq!(wired.search_core(), None);
+    let advertised: Vec<String> = wired
+        .runner()
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    // `specs` is the registry plus the adapter's own `batch` meta tool, so it is
+    // a superset rather than an equality. What matters here is that no registry
+    // name is hidden behind a search on a turn that has no pack.
+    for name in wired.names() {
+        assert!(
+            advertised.contains(&name),
+            "{name} is in the registry but not advertised: {advertised:?}"
+        );
+    }
+    assert!(
+        !advertised.iter().any(|name| name == "tool_search"),
+        "a pack-less turn grew a search adapter: {advertised:?}"
+    );
+}
+
+#[test]
+fn a_search_pack_ships_its_catalog_in_the_prompt_the_wiring_hands_over() {
+    // The runner hides the long tail, so something has to name it. The pack's own
+    // prompt says "系统提示里会附一份目录" — if a host composed the prompt itself
+    // without this half, that sentence would be a lie and the model would look for
+    // tools it cannot see. One string, built where the registry is final.
+    let cfg = Config::defaults();
+    let base = scratch("search-prompt");
+    let workspace = base.to_string_lossy().to_string();
+    let set = search_fixture();
+    let pack = set.get("coding").expect("the coding pack ships builtin");
+
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(pack);
+    let wired = build(options).expect("the search pack must assemble");
+
+    let prompt = wired.system("BASE");
+    assert!(
+        prompt.starts_with("<!-- workbench:coding -->"),
+        "the pack header is missing: {prompt}"
+    );
+    assert!(
+        prompt.contains("原生工具目录"),
+        "the long-tail catalog is missing from the prompt"
+    );
+    assert!(
+        prompt.contains("repo_map"),
+        "the catalog does not name a long-tail tool the runner hides"
+    );
+    assert!(
+        prompt.ends_with("BASE"),
+        "the caller's own prompt did not land last"
+    );
+    assert!(
+        !prompt.contains("fs_read,") && !prompt.contains("[fs_read"),
+        "the catalog repeated a core tool, which the tools array already carries"
+    );
+}
+
+#[test]
+fn a_turn_without_a_pack_hands_back_the_callers_prompt_untouched() {
+    let cfg = Config::defaults();
+    let base = scratch("no-pack-prompt");
+    let workspace = base.to_string_lossy().to_string();
+    let wired = build(build_options(&cfg, &base, &workspace)).expect("a plain turn assembles");
+    assert_eq!(wired.system("BASE"), "BASE");
+}
+
+#[test]
+fn the_runner_runs_verify_after_an_edit_and_says_when_it_did_not() {
+    // The behaviour `chat` used to own. A host that takes `runner()` must get it
+    // from the same place, or `verify.after_edit` means "run a check" in one
+    // surface and "don't" in another.
+    let mut cfg = Config::defaults();
+    cfg.verify.after_edit = true;
+    cfg.verify.only = "lint".to_owned();
+    let base = scratch("auto-verify");
+    let workspace = base.to_string_lossy().to_string();
+    let wired = build(build_options(&cfg, &base, &workspace)).expect("assembles");
+    let runner = wired.runner();
+
+    let answer = runner
+        .run(agent_evolution_llm::ToolCall {
+            id: "edit-1".to_owned(),
+            name: "fs_write".to_owned(),
+            args: json!({"path": "a.txt", "content": "x"}),
+        })
+        .expect("the edit answers");
+    assert!(!answer.is_error, "the edit failed: {}", answer.output);
+
+    let meta = answer.meta.expect("the edit carries autoVerify meta");
+    let auto = meta.get("autoVerify").expect("autoVerify key");
+    assert_eq!(auto.get("ran"), Some(&json!(false)), "{auto}");
+    assert_eq!(
+        auto.get("reason").and_then(Value::as_str),
+        Some("no environment manifest"),
+        "{auto}"
+    );
+    assert!(
+        !answer.output.contains("[auto verify]"),
+        "a verify that did not run pasted output into the result: {}",
+        answer.output
+    );
+
+    // A read is not an edit: nothing to verify, and no meta to explain.
+    let read = runner
+        .run(agent_evolution_llm::ToolCall {
+            id: "read-1".to_owned(),
+            name: "fs_read".to_owned(),
+            args: json!({"path": "a.txt"}),
+        })
+        .expect("the read answers");
+    assert!(!read.is_error);
+    assert!(
+        read.meta
+            .as_ref()
+            .map(|meta| !meta.to_string().contains("autoVerify"))
+            .unwrap_or(true),
+        "a read grew autoVerify meta"
+    );
+}
+
+#[test]
+fn a_turn_that_did_not_opt_in_does_not_verify_after_an_edit() {
+    let mut cfg = Config::defaults();
+    cfg.verify.after_edit = false;
+    let base = scratch("no-auto-verify");
+    let workspace = base.to_string_lossy().to_string();
+    let wired = build(build_options(&cfg, &base, &workspace)).expect("assembles");
+
+    let answer = wired
+        .runner()
+        .run(agent_evolution_llm::ToolCall {
+            id: "edit-2".to_owned(),
+            name: "fs_write".to_owned(),
+            args: json!({"path": "b.txt", "content": "y"}),
+        })
+        .expect("the edit answers");
+    assert!(!answer.is_error, "the edit failed: {}", answer.output);
+    assert!(
+        answer
+            .meta
+            .as_ref()
+            .map(|meta| !meta.to_string().contains("autoVerify"))
+            .unwrap_or(true),
+        "an edit from a turn that did not opt in still ran a verify"
+    );
+}
+
+#[test]
+fn an_edit_with_a_manifest_pastes_the_verify_output() {
+    // The other half of auto verify: a workspace that *does* declare a check.
+    // Moved here from `cli/chat/chat/tests.rs` along with the behaviour itself,
+    // so the test and the code it covers live in the same crate.
+    use agent_evolution_tool::builtin::verify::VerifyTool;
+    use agent_evolution_tool::{
+        Call, Executor, ExecutorOptions, Limits, Registry, Result as ToolOutcome, Tool,
+    };
+
+    struct FakeWrite;
+    impl Tool for FakeWrite {
+        fn spec(&self) -> agent_evolution_llm::ToolSpec {
+            agent_evolution_llm::ToolSpec {
+                name: "fs_write".to_owned(),
+                description: "test double".to_owned(),
+                schema: json!({"type": "object"}),
+            }
+        }
+        fn call(&self, _call: Call) -> ToolOutcome {
+            ToolOutcome::ok("written")
+        }
+    }
+
+    let base = scratch("auto-verify-manifest");
+    std::fs::create_dir_all(base.join(".agent-evolution")).expect("create manifest dir");
+    std::fs::write(
+        base.join(".agent-evolution/environment.json"),
+        r#"{"version":1,"verify":{"test":["echo auto-verify-ran"]}}"#,
+    )
+    .expect("write the manifest");
+    let workspace = base.to_string_lossy().to_string();
+
+    let registry = Arc::new(Registry::new(vec![
+        Arc::new(FakeWrite) as Arc<dyn Tool>,
+        Arc::new(VerifyTool::new(Limits::default())) as Arc<dyn Tool>,
+    ]));
+    let runner = super::executor::ExecutorRunner {
+        executor: Executor::new(
+            registry,
+            ExecutorOptions {
+                workspace: workspace.clone(),
+                ..ExecutorOptions::default()
+            },
+        ),
+        auto_verify: Some("test".to_owned()),
+    };
+
+    let result = agent_evolution_agent::ToolRunner::run(
+        &runner,
+        agent_evolution_llm::ToolCall {
+            id: "call-1".to_owned(),
+            name: "fs_write".to_owned(),
+            args: json!({}),
+        },
+    )
+    .expect("the edit answers");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result.output.contains("[auto verify]"),
+        "the verify output is not marked: {}",
+        result.output
+    );
+    assert!(
+        result.output.contains("auto-verify-ran"),
+        "the verify output did not land: {}",
+        result.output
+    );
+    assert_eq!(
+        result
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("autoVerify"))
+            .and_then(|meta| meta.get("ran")),
+        Some(&json!(true))
+    );
+}

@@ -46,6 +46,12 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 cargo run -p agent-evolution-runtime --example headless_host -- --check
 ```
 
+**`runner()` 就是 CLI 用的那个 runner。** 三件事都在它里面，不再是宿主自己拼：`verify.after_edit`
+（改完文件跑 `verify`，把输出挂在 `[auto verify]` 下、`meta.autoVerify` 记结果，没有清单就如实报
+“没跑”）、`search: true` 工作台的 `core + tool_search` 形状，以及与之配套的提示词半边
+（`WiredTools::system(base)`，目录从同一份 registry 生成）。绕开它就是绕开这三件事——
+`crates/cli/src/chat/chat/turn.rs` 与 `crates/cli/src/web/runner.rs` 现在都只调 `runtime.runner()`。
+
 `RuntimeOptions::builder(cfg, provider, model, data_dir, workspace, sandbox)` 把必填字段
 收成六个，其余用 setter 补；`BuildOptions` 仍可直接构造，给还没迁移的低层调用方。
 `Host::from_runtime_without_default_runner` 用于“空 `tools` 就是真的没有工具”的宿主，

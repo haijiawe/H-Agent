@@ -72,6 +72,14 @@ pub(super) struct ExecutorRunner {
     pub(super) auto_verify: Option<String>,
 }
 
+/// The tools whose success triggers `auto_verify`.
+///
+/// Edits only: a read has nothing to verify, and `verify` itself must not
+/// recurse into another verify.
+fn is_edit_tool(name: &str) -> bool {
+    matches!(name, "fs_write" | "fs_edit" | "fs_apply_patch")
+}
+
 impl agent_evolution_agent::ToolRunner for ExecutorRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         self.executor.specs()
@@ -90,7 +98,9 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
         call: agent_evolution_llm::ToolCall,
     ) -> agent_evolution_core::Result<agent_evolution_agent::ToolResult> {
         let input = Call::from_tool_call(&call, self.executor.workspace());
-        Ok(agent_result(self.executor.run(input)))
+        let mut out = self.executor.run(input);
+        self.verify_after_edit(&call, &mut out);
+        Ok(agent_result(out))
     }
 
     fn execute_batch(
@@ -98,6 +108,12 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
         calls: &[agent_evolution_llm::ToolCall],
         max_parallel: usize,
     ) -> Vec<agent_evolution_core::Result<agent_evolution_agent::ToolResult>> {
+        // A batch group is read-only by construction, but this adapter owns the
+        // auto-verify behaviour, so a single call or a group containing an edit
+        // goes through `run` and cannot skip it.
+        if calls.len() <= 1 || calls.iter().any(|call| is_edit_tool(&call.name)) {
+            return calls.iter().cloned().map(|call| self.run(call)).collect();
+        }
         let inputs = calls
             .iter()
             .map(|call| Call::from_tool_call(call, self.executor.workspace()))
@@ -136,6 +152,59 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
             executor.with_preapproved_asks()
         };
         Ok(agent_result(executor.run(input)))
+    }
+}
+
+impl ExecutorRunner {
+    /// Run `verify` after a successful edit and fold the answer into the result.
+    ///
+    /// This is the behaviour `chat` has always had, moved here so a façade host
+    /// gets it from `Runtime::runner()` instead of from an adapter it would have
+    /// to write. The contract:
+    ///
+    /// - a `verify` with no environment manifest answers `present: false`, which
+    ///   is recorded as "did not run" — never pasted as if it had passed;
+    /// - otherwise its output is appended under `[auto verify]`, and the
+    ///   machine-readable half goes into `meta.autoVerify`.
+    fn verify_after_edit(
+        &self,
+        call: &agent_evolution_llm::ToolCall,
+        result: &mut agent_evolution_tool::Result,
+    ) {
+        let Some(only) = &self.auto_verify else {
+            return;
+        };
+        if result.is_error || !is_edit_tool(&call.name) {
+            return;
+        }
+        let verify = self.executor.run(Call::new(
+            format!("{}#verify", call.id),
+            "verify",
+            serde_json::json!({ "only": only }),
+            self.executor.workspace(),
+        ));
+        if verify.meta.get("present").and_then(Value::as_bool) == Some(false) {
+            result.meta.insert(
+                "autoVerify".to_owned(),
+                serde_json::json!({ "ran": false, "reason": "no environment manifest" }),
+            );
+            return;
+        }
+        if !verify.output.trim().is_empty() {
+            result.output.push_str("\n\n[auto verify]\n");
+            result.output.push_str(&verify.output);
+            if !result.output.ends_with('\n') {
+                result.output.push('\n');
+            }
+        }
+        result.meta.insert(
+            "autoVerify".to_owned(),
+            serde_json::json!({
+                "ran": true,
+                "isError": verify.is_error,
+                "code": verify.code,
+            }),
+        );
     }
 }
 
