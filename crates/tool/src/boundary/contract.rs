@@ -202,6 +202,61 @@ impl Result {
     }
 }
 
+impl Result {
+    /// Fold an already-run `verify` result into the edit that triggered it.
+    ///
+    /// The post-edit check is configured in one place (`verify.after_edit`) and
+    /// applied by three runners — the wiring's, a subagent's, the team worker's.
+    /// This method is that shared application, so the three cannot disagree
+    /// about what "ran" means: a `verify` that found no environment manifest
+    /// answers `present: false` and is recorded as *not run*, never pasted as if
+    /// it had passed. The edit itself stays successful when the check fails; the
+    /// model needs both facts, not a rewritten history.
+    pub fn with_auto_verify(mut self, verify: Result) -> Result {
+        if verify.meta.get("present").and_then(Value::as_bool) == Some(false) {
+            self.meta.insert(
+                "autoVerify".into(),
+                Value::Object(
+                    [
+                        ("ran".to_owned(), Value::Bool(false)),
+                        (
+                            "reason".to_owned(),
+                            Value::String("no environment manifest".to_owned()),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            );
+            return self;
+        }
+        if !verify.output.trim().is_empty() {
+            self.output.push_str("\n\n[auto verify]\n");
+            self.output.push_str(&verify.output);
+            if !self.output.ends_with('\n') {
+                self.output.push('\n');
+            }
+        }
+        self.truncated |= verify.truncated;
+        let mut auto = Meta::new();
+        auto.insert("ran".into(), Value::Bool(true));
+        auto.insert("isError".into(), Value::Bool(verify.is_error));
+        auto.insert("code".into(), Value::String(verify.code));
+        self.meta.insert("autoVerify".into(), Value::Object(auto));
+        self
+    }
+}
+
+/// Whether a successful call of this tool is an edit, which is what triggers
+/// `verify.after_edit`.
+///
+/// The list lives here because three runners need it and a predicate copied
+/// three times is a predicate that drifts: add a fourth edit tool and only two
+/// of the three verify it.
+pub fn is_edit_tool(name: &str) -> bool {
+    matches!(name, "fs_write" | "fs_edit" | "fs_apply_patch")
+}
+
 impl fmt::Display for Result {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.output)

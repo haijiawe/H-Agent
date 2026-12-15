@@ -1293,48 +1293,6 @@ struct AdaptedTool {
     verify_allowed: bool,
 }
 
-fn is_edit_tool(name: &str) -> bool {
-    matches!(name, "fs_write" | "fs_edit" | "fs_apply_patch")
-}
-
-/// Append one already-run verify result to the edit that triggered it. The edit
-/// stays successful even when verify fails: the model needs both facts, not a
-/// rewritten history.
-fn with_auto_verify(
-    mut result: agent_evolution_tool::Result,
-    verify: agent_evolution_tool::Result,
-) -> agent_evolution_tool::Result {
-    if verify
-        .meta
-        .get("present")
-        .and_then(serde_json::Value::as_bool)
-        == Some(false)
-    {
-        result.meta.insert(
-            "autoVerify".into(),
-            serde_json::json!({"ran": false, "reason": "no environment manifest"}),
-        );
-        return result;
-    }
-    if !verify.output.trim().is_empty() {
-        result.output.push_str("\n\n[auto verify]\n");
-        result.output.push_str(&verify.output);
-        if !result.output.ends_with('\n') {
-            result.output.push('\n');
-        }
-    }
-    result.truncated |= verify.truncated;
-    result.meta.insert(
-        "autoVerify".into(),
-        serde_json::json!({
-            "ran": true,
-            "isError": verify.is_error,
-            "code": verify.code,
-        }),
-    );
-    result
-}
-
 impl Tool for AdaptedTool {
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
@@ -1375,7 +1333,8 @@ impl Tool for AdaptedTool {
                     agent_evolution_tool::Result::error(code, e.message())
                 }
             };
-        if !result.is_error && self.verify_allowed && is_edit_tool(&tool_name) {
+        if !result.is_error && self.verify_allowed && agent_evolution_tool::is_edit_tool(&tool_name)
+        {
             if let Some(only) = self.runner.auto_verify() {
                 let verify = ToolCall {
                     id: format!("{call_id}#verify"),
@@ -1400,7 +1359,7 @@ impl Tool for AdaptedTool {
                                 .unwrap_or_default(),
                             parts: v.parts,
                         };
-                        result = with_auto_verify(result, verify);
+                        result = result.with_auto_verify(verify);
                     }
                     Err(e) => {
                         result.meta.insert(

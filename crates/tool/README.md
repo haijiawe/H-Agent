@@ -75,6 +75,10 @@ gate: cargo run -q -p archcheck --offline
 
 `Tool`、`Call`、`Result`、`Limits`、`DefaultLimits`、`Registry`、`Executor`、`ExecutorOptions`、`Policy`、`PolicyFunc`、`Rule`、`Rules`、`Decision`、`Approver`、`ApprovalRequest`、`AllowAll`、`RemoteShell`、`RemoteSandbox`、路径助手、截断助手、`Dangerous`，以及 `builtin` 模块的 `all(&Options)`、`names(&Options)`、`Options`、`FsApplyPatch`、`SessionTrace`、`BrowserCheck`/`RemoteBrowserCheck` 等平台工具和 `SearchConfig`。
 
+两样东西故意住在这里而不是各层各写一份：`is_edit_tool(name)`（哪些工具算“编辑”）与
+`Result::with_auto_verify(verify)`（怎么把一次 `verify` 折叠进编辑结果）。宿主、子代理、
+team worker 三个 runner 都要用，拷贝已经漂过一次——一份传 `truncated`，一份不传。
+
 `Registry` 的常规入口仍是 `register_arc`（重名 panic）。为“服务器在会话中途换了工具表”这类原地刷新，另有 `upsert_arc` 与 `remove`：前者替换同名项并返回旧值，后者按名字移除并返回它。调用方必须拥有那个名字；用它们覆盖内置工具是调用方的错误，不是 registry 的便利。
 
 ## 依赖与边界

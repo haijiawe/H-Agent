@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use agent_evolution_config::Config;
 use agent_evolution_llm::ToolSpec;
-use agent_evolution_tool::{Call, Executor, Registry};
+use agent_evolution_tool::{is_edit_tool, Call, Executor, Registry};
 use serde_json::Value;
 
 use super::Notes;
@@ -70,14 +70,6 @@ pub(super) struct ExecutorRunner {
     /// `ToolRunner::auto_verify` and runs it only when the child's filtered tool
     /// list also advertises `verify`.
     pub(super) auto_verify: Option<String>,
-}
-
-/// The tools whose success triggers `auto_verify`.
-///
-/// Edits only: a read has nothing to verify, and `verify` itself must not
-/// recurse into another verify.
-fn is_edit_tool(name: &str) -> bool {
-    matches!(name, "fs_write" | "fs_edit" | "fs_apply_patch")
 }
 
 impl agent_evolution_agent::ToolRunner for ExecutorRunner {
@@ -160,12 +152,10 @@ impl ExecutorRunner {
     ///
     /// This is the behaviour `chat` has always had, moved here so a façade host
     /// gets it from `Runtime::runner()` instead of from an adapter it would have
-    /// to write. The contract:
-    ///
-    /// - a `verify` with no environment manifest answers `present: false`, which
-    ///   is recorded as "did not run" — never pasted as if it had passed;
-    /// - otherwise its output is appended under `[auto verify]`, and the
-    ///   machine-readable half goes into `meta.autoVerify`.
+    /// to write. *When* to run — the turn opted in, the call was an edit, the
+    /// edit succeeded — is decided here; *how* the answer folds into the result
+    /// is `agent_evolution_tool::Result::with_auto_verify`, because the subagent
+    /// and team runners apply the same contract and it must not drift.
     fn verify_after_edit(
         &self,
         call: &agent_evolution_llm::ToolCall,
@@ -183,28 +173,8 @@ impl ExecutorRunner {
             serde_json::json!({ "only": only }),
             self.executor.workspace(),
         ));
-        if verify.meta.get("present").and_then(Value::as_bool) == Some(false) {
-            result.meta.insert(
-                "autoVerify".to_owned(),
-                serde_json::json!({ "ran": false, "reason": "no environment manifest" }),
-            );
-            return;
-        }
-        if !verify.output.trim().is_empty() {
-            result.output.push_str("\n\n[auto verify]\n");
-            result.output.push_str(&verify.output);
-            if !result.output.ends_with('\n') {
-                result.output.push('\n');
-            }
-        }
-        result.meta.insert(
-            "autoVerify".to_owned(),
-            serde_json::json!({
-                "ran": true,
-                "isError": verify.is_error,
-                "code": verify.code,
-            }),
-        );
+        let previous = std::mem::take(result);
+        *result = previous.with_auto_verify(verify);
     }
 }
 

@@ -53,7 +53,10 @@ cargo run -p agent-evolution-runtime --example headless_host -- "回答这个问
 - `auto_verify`：`cfg.verify.after_edit` 为真、registry 里又有 `verify` 时，改完文件会跑一次
   `verify`。结果挂在 `[auto verify]` 下、`meta.autoVerify` 记 `ran/isError/code`；工作区没有
   `.agent-evolution/environment.json` 时报 `ran:false, reason:"no environment manifest"`，不会把
-  “没跑”写成“跑过”。判据和 CLI 是同一个（`auto_verify_group`），实现也是同一处（`ExecutorRunner`）。
+  “没跑”写成“跑过”。什么时候跑（这轮开了、调用是编辑、编辑没失败）由 `ExecutorRunner` 决定；
+  折叠本身是 `agent_evolution_tool::Result::with_auto_verify`，因为门面、子代理、team worker
+  三个 runner 都要用同一份——它们此前各有一份拷贝，已经漂了（一份把 verify 的 `truncated`
+  传上去，一份没传）。
 - `search: true` 工作台的形状：只广告 `core` + `tool_search`，长尾按需加载。
 - 配套的提示词半边：`runtime.as_wired().system(base)` 给出“包正文 + 原生工具目录 + 你的 base”。
   包正文里写着“目录会附上”，所以这两个半边要一起用，否则提示词在指一个不存在的东西。

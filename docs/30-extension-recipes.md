@@ -41,6 +41,13 @@ cargo run -p agent-evolution-tool --example echo_tool
 没被点名的工具会被兜底策略拒绝。写文件、起进程或问人的工具必须
 `parallel_safe() == false`；只读工具才可以并行。
 
+**如果你的工具会改文件**，还有第四步：在 `crates/tool/src/boundary/contract.rs` 的
+`is_edit_tool` 里写上它。那一处决定 `verify.after_edit` 会不会在它成功后跑一次 `verify`；
+清单只此一份，门面 runner、子代理、team worker 都读它。（此前是两份，已经漂过：一份把
+verify 的 `truncated` 传上去，另一份没传。）折叠结果的规则在
+`agent_evolution_tool::Result::with_auto_verify`，`crates/tool/tests/auto_verify.rs` 钉住了它：
+缺清单记 `ran:false`、有输出才贴 `[auto verify]`、验证失败不改写编辑成功。
+
 **第 2 步漏了会怎样**：这份代码里真出过一次。`data_inspect` 在默认 19 个工具里，也在
 能力包和 CLI 清单里，唯独不在 `DECLARED` 表上——于是 read-only 和 workspace-write 两种
 模式下它没有规则、每次调用被兜底 deny：模型看得见、点了永远失败，而没有任何测试报错。
