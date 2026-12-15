@@ -19,7 +19,7 @@
 // 「只认日志里写下的东西」的规矩），文件改动也直接读它的 turnChangesFrom，不另造一份。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, JwClient } from '../../api/core/client';
+import { captureToken, WenClient } from '../../api/core/client';
 import { decodeEvent, eventAs, payloadOf } from '../../api/core/events';
 import type { Event, TurnEndPayload, TurnStartPayload } from '../../api/core/events';
 import { turnChangesFrom, type TurnChangeFile } from '../../state/transcript/turnChanges';
@@ -154,7 +154,7 @@ export function turnLabel(turn: number): string {
 /**
  * 面板用到的那两个调用。
  *
- * 不收整张 JwApi：它要求二十多个方法，而这里只碰两个。收窄之后 MorrowShell 继续
+ * 不收整张 WenApi：它要求二十多个方法，而这里只碰两个。收窄之后 MorrowShell 继续
  * 按 <MorrowCheckpoints model={model} onClose={...} /> 调用（数据源缺省由面板自己拿
  * 页面的 token 现建），测试也不用为了两个方法伪造整张接口。
  */
@@ -173,9 +173,9 @@ export interface CheckpointApi {
 }
 
 /** 缺省数据源：和 MorrowGit / MorrowGoal 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: JwClient | null = null;
-function http(): JwClient {
-  sharedClient ??= new JwClient({ token: captureToken() });
+let sharedClient: WenClient | null = null;
+function http(): WenClient {
+  sharedClient ??= new WenClient({ token: captureToken() });
   return sharedClient;
 }
 

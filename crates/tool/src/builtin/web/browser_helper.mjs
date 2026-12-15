@@ -65,7 +65,7 @@ function parseRequest() {
 function browserCandidates(explicit) {
   const candidates = [];
   if (explicit) candidates.push(explicit);
-  if (process.env.JW_BROWSER) candidates.push(process.env.JW_BROWSER);
+  if (process.env.WEN_BROWSER) candidates.push(process.env.WEN_BROWSER);
   if (IS_WINDOWS) {
     for (const root of [
       'C:\\Program Files (x86)',
@@ -109,7 +109,7 @@ function findBrowser(explicit) {
   if (!found) {
     fail(
       'browser_not_found',
-      'no Chromium browser found; install Edge/Chrome/Chromium or set JW_BROWSER',
+      'no Chromium browser found; install Edge/Chrome/Chromium or set WEN_BROWSER',
     );
   }
   return found;
@@ -546,7 +546,7 @@ async function capture(cdp, file) {
 async function openSession(spec) {
   workspaceRoot = typeof spec.workspace === 'string' ? spec.workspace : '';
   const timeoutMs = Number.isInteger(spec.timeoutMs) ? spec.timeoutMs : DEFAULT_TIMEOUT_MS;
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'jw-browser-session-'));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wen-browser-session-'));
   try {
     const browser = findBrowser(spec.browser);
     const started = await startBrowser(browser, temp, timeoutMs);
@@ -795,7 +795,7 @@ try {
     fail('browser_bad_args', 'timeoutMs must be between 1000 and 60000');
   }
 
-  temp = fs.mkdtempSync(path.join(os.tmpdir(), 'jw-browser-tool-'));
+  temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wen-browser-tool-'));
   const browser = findBrowser(spec.browser);
   report.browser = browser;
   started = await startBrowser(browser, temp, timeoutMs);

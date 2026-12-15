@@ -2,7 +2,7 @@
 
 状态：已交付，2026-11-29；2026-12-07 复核，基线仍是写作时的公开树 `c2bbe74`，复核时仓库 HEAD 为 `5a7ac14`（HEAD 以 `git log -1` 为准）；文中的命令与文件可以在这棵树上复核。
 
-这篇文档回答一个比“怎么加插件”更大的问题：**当一个人不读 Rust 源码，只依赖 `jw` 的文档、事件、命令和协议来写东西时，哪些部分不会在下一次提交里悄悄改变？** 这棵树的目标是性能、开源生态和完整的 agent 能力，但生态不是把 API 数量堆上去；生态是让别人敢在你的接口上投入时间。所以这里先划稳定面，再说扩展点，最后说不承诺的部分。
+这篇文档回答一个比“怎么加插件”更大的问题：**当一个人不读 Rust 源码，只依赖 `wen` 的文档、事件、命令和协议来写东西时，哪些部分不会在下一次提交里悄悄改变？** 这棵树的目标是性能、开源生态和完整的 agent 能力，但生态不是把 API 数量堆上去；生态是让别人敢在你的接口上投入时间。所以这里先划稳定面，再说扩展点，最后说不承诺的部分。
 
 ## 1. 稳定契约：会先改文档，再改代码
 
@@ -14,8 +14,8 @@
 | CLI 文本与退出码 | [contracts/cli.md](contracts/cli.md) | 命令名、帮助文本的可解析部分、`0/1/2/130` 的含义 |
 | HTTP / WebSocket | [contracts/api.md](contracts/api.md) | 路径、状态码、帧形状；前端和外部客户端按它写 |
 | 插件协议 | `crates/plugin/src/protocol/mod.rs` 的 `PROTOCOL_VERSION` | 当前为 `1`；握手、请求/响应、错误码和工具描述都在这个版本内 |
-| 技能与工作台 | `jw-skill`、`jw-workbench` | `SKILL.md` 的 frontmatter、目录发现顺序、工作台 `workbench.json` 的字段 |
-| 市场包 | `jw-market` 的 bundle 格式 | `jw market pack` 产出的目录/清单可被 `install` 读取；安装只落文件，不执行代码 |
+| 技能与工作台 | `wen-skill`、`wen-workbench` | `SKILL.md` 的 frontmatter、目录发现顺序、工作台 `workbench.json` 的字段 |
+| 市场包 | `wen-market` 的 bundle 格式 | `wen market pack` 产出的目录/清单可被 `install` 读取；安装只落文件，不执行代码 |
 
 三条兼容规则比表格本身更重要：
 
@@ -28,25 +28,25 @@
 ### 插件
 
 ```bash
-jw plugin new hello                 # 生成一个能握手、能调用一个工具的插件
-jw plugin list                      # 看已安装的插件、运行时和状态
-jw plugin start hello               # 启动并打印握手
-jw plugin call hello hello --args '{"name":"world"}'
-jw plugin stop hello
-jw plugin doctor                    # 插件根目录，以及机器上有哪些运行时
+wen plugin new hello                 # 生成一个能握手、能调用一个工具的插件
+wen plugin list                      # 看已安装的插件、运行时和状态
+wen plugin start hello               # 启动并打印握手
+wen plugin call hello hello --args '{"name":"world"}'
+wen plugin stop hello
+wen plugin doctor                    # 插件根目录，以及机器上有哪些运行时
 ```
 
-`new` 默认写 Node 插件，`--runtime python` 和 `--runtime exec` 分别写 Python 与原生可执行插件。生成的插件不是空壳：它回答握手并暴露一个工具，所以上面这条 `call` 在生成后就能跑通。`jw plugin doctor` 只探测机器上真实存在的运行时，不猜。
+`new` 默认写 Node 插件，`--runtime python` 和 `--runtime exec` 分别写 Python 与原生可执行插件。生成的插件不是空壳：它回答握手并暴露一个工具，所以上面这条 `call` 在生成后就能跑通。`wen plugin doctor` 只探测机器上真实存在的运行时，不猜。
 
 插件是**独立进程**，通过 stdio 上的 JSON 协议与主机通信。主机的工具注册表在会话建立时装配；一个会话的插件集合不会在 turn 中途变化。这是有意的：运行中的 agent 不应因为磁盘上多了一个目录就换掉工具。
 
 ### 市场包
 
 ```bash
-jw market search <keyword>
-jw market install <name>
-jw market verify <name>
-jw market remove <name>
+wen market search <keyword>
+wen market install <name>
+wen market verify <name>
+wen market remove <name>
 ```
 
 `install` 解包到 `<dataDir>/market`，并把包里的插件目录接到插件根。它不运行安装脚本，也不改用户的 `PATH`。一个包能做什么，在 `pack` 的清单里已经写死；装完之后能调用什么，由插件协议决定。
@@ -66,7 +66,7 @@ jw market remove <name>
 make bench-run          # 跑十项指标，和 scripts/bench/baseline.json 对比
 make bench-record       # 记录当前平台的一条基线
 make bench-check        # 门禁：回归超过容差就非零退出
-cargo run --release -q -p jw-bench -- -append-profile
+cargo run --release -q -p wen-bench -- -append-profile
 ```
 
 最后一条是诊断，不是门禁：它把 `session_append_batch` 拆成 no-fsync、每 100 条一次 fsync、每条一次 fsync 三段。若 no-fsync 与 batched 接近，瓶颈在编码/分配；若 per-event fsync 塌陷而 batched 仍高，瓶颈在设备刷盘延迟。**这解释了为什么同一个指标会在不同机器/不同负载下出现数量级差异，也防止把一个环境噪声当成代码回退去“修”。**
@@ -96,7 +96,7 @@ make check
 
 - **会话跨版本自动迁移。** 事件 v1 保证读取器能读旧日志；不保证未来某个版本会自动把旧日志改写成新结构。需要迁移时会有独立命令和独立文档。
 - **插件热插拔 / 运行中换工具集。** 当前一个会话在建立时装配工具，turn 中途不换。要换就开新会话，或等后续的显式重载设计。
-- **崩溃后的自动拉起 / 开机自启。** `jw web` 是唯一常驻宿主；`jw daemon start/stop/status` 管它的正常生命周期（`daemon.json`、`/healthz`、`POST /api/shutdown`），但不是一个系统服务管理器：宿主崩溃后 `daemon status` 会把旧状态报成 stale，需要 `daemon stop` 清理后重新 `start`。`chat --daemon` 只连接已经启动的宿主，复用它的 runtime、工具与 MCP 连接。日志归属跟着宿主：daemon 回合的日志在宿主的数据目录，不在 CLI 进程里。`session`、`config` 等命令仍走本机数据目录：它们不需要一个活着的宿主，宿主停了也应该能读；把它们全部改道只会让只读命令多一个失败点。`session`/`config` 与宿主的共同点只是同一个数据目录，不是同一条 HTTP 连接。
+- **崩溃后的自动拉起 / 开机自启。** `wen web` 是唯一常驻宿主；`wen daemon start/stop/status` 管它的正常生命周期（`daemon.json`、`/healthz`、`POST /api/shutdown`），但不是一个系统服务管理器：宿主崩溃后 `daemon status` 会把旧状态报成 stale，需要 `daemon stop` 清理后重新 `start`。`chat --daemon` 只连接已经启动的宿主，复用它的 runtime、工具与 MCP 连接。日志归属跟着宿主：daemon 回合的日志在宿主的数据目录，不在 CLI 进程里。`session`、`config` 等命令仍走本机数据目录：它们不需要一个活着的宿主，宿主停了也应该能读；把它们全部改道只会让只读命令多一个失败点。`session`/`config` 与宿主的共同点只是同一个数据目录，不是同一条 HTTP 连接。
 - **DSH 的 393 包插件 OS。** 这棵树不追求包数量。它追求的是“一个插件协议、一个事件格式、一条可复现的性能门禁”。
 - **异步运行时 / tokio 作为默认。** 当前 loop 是同步的；引入 async 会改变取消、审批和日志顺序的语义，必须作为独立 ADR，而不是顺手替换。
 
@@ -104,7 +104,7 @@ make check
 
 按“对生态的边际收益”排序，而不是按实现难度：
 
-1. **跨 profile 的显式数据目录**：`daemon start` 目前和 `web` 一样从配置解析数据目录，没有 `--data-dir`；多份配置要切换时，先改 `JW_HOME` 或配置。
+1. **跨 profile 的显式数据目录**：`daemon start` 目前和 `web` 一样从配置解析数据目录，没有 `--data-dir`；多份配置要切换时，先改 `WEN_HOME` 或配置。
 2. **工具密集型 loop benchmark**：现有十项测的是存储、编码和读路径；缺一项“多工具、多轮、带流式”的端到端指标，才能支撑“agent 循环性能”的主张。
 3. **会话迁移工具**：独立命令，读旧事件、写新结构、保留原始日志；先有工具再有自动迁移。
 4. **OpenTelemetry 导出**：把 turn、工具调用、审批等待变成 span；只导出元数据，不导出提示词与用户内容。

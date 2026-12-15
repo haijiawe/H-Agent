@@ -9,8 +9,8 @@
 //! does **not** carry depth or the output schema — depth is the envelope's job
 //! and a schema belongs to the run that required it, not to the identity.
 
-use jw_core::event::{Event, EventType};
 use serde_json::{json, Value};
+use wen_core::event::{Event, EventType};
 
 /// The descriptor schema version this build writes. A record at another version
 /// is not read (returned as `None`), matching DSH, which returns `undefined`.

@@ -125,7 +125,7 @@ fn an_improvement_brief_keeps_the_failure_answer_and_repro() {
     assert!(task.contains("I wrote 41 instead of 42"), "{task}");
     assert!(task.contains("C:/tmp/kept-g6"), "{task}");
     assert!(
-        task.contains("jw eval --general --live --task G6 --model auto/test --keep"),
+        task.contains("wen eval --general --live --task G6 --model auto/test --keep"),
         "{task}"
     );
     assert!(task.contains("Never edit an expected value"), "{task}");
@@ -529,7 +529,7 @@ impl ToolRunner for FakeRunner {
         self.specs.clone()
     }
 
-    fn run(&self, _call: LlmCall) -> jw_core::Result<ToolResult> {
+    fn run(&self, _call: LlmCall) -> wen_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "ok".to_string(),
             ..ToolResult::default()

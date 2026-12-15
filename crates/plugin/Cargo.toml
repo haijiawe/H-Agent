@@ -1,5 +1,5 @@
 [package]
-name = "jw-plugin"
+name = "wen-plugin"
 description = "plugin host: out-of-process plugins over newline-delimited JSON-RPC 2.0 on stdio"
 version.workspace = true
 edition.workspace = true
@@ -11,6 +11,6 @@ license.workspace = true
 # framing, and this crate sits one layer above it. It is imported for `Logger`
 # and `NoopLogger` — the log sink a host has to accept from its caller — not for
 # a transport this crate would have to reshape into a non-MCP protocol.
-jw-mcp = { path = "../mcp" }
+wen-mcp = { path = "../mcp" }
 serde.workspace = true
 serde_json.workspace = true

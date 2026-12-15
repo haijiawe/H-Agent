@@ -24,8 +24,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use jw_llm::ToolSpec;
 use serde_json::{json, Map, Value};
+use wen_llm::ToolSpec;
 
 use crate::contract::{Call, Result, Tool, ERR_BAD_ARGS};
 use crate::executor::Executor;

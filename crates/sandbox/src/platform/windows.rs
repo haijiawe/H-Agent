@@ -22,7 +22,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use jw_core::{Error, ErrorKind, Result as CoreResult};
+use wen_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::appcontainer;
 use crate::job_windows::{

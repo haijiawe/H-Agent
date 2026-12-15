@@ -116,7 +116,7 @@ mod tests {
             // not unique enough and a shared directory made one Drop delete the
             // other test's live directory on Windows.
             let path = std::env::temp_dir().join(format!(
-                "jw-delivery-write-{}-{}",
+                "wen-delivery-write-{}-{}",
                 std::process::id(),
                 NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
             ));

@@ -4,11 +4,11 @@
 
 use std::sync::Mutex;
 
-use jw_core::{Error, ErrorKind, Result as CoreResult};
+use wen_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::{Enforcement, Enforcer, Support, ERR_CLOSED};
 
-/// The sentence `jw doctor` prints for full-access.
+/// The sentence `wen doctor` prints for full-access.
 pub(crate) const FULL_ACCESS_DETAIL: &str = "no restrictions installed (full-access): the child runs with the harness's own privileges and may read, write and connect anywhere the harness can";
 
 pub(crate) struct NoopEnforcer {

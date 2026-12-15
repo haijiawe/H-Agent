@@ -1,8 +1,8 @@
 //! Tool admission, the hook seams around it, and the shape of what comes back.
 
-use jw_core::{Error, ErrorKind, EventType, Result};
-use jw_llm::{ContentPart, Message, ToolCall};
 use serde_json::{json, Map, Value};
+use wen_core::{Error, ErrorKind, EventType, Result};
+use wen_llm::{ContentPart, Message, ToolCall};
 
 use crate::err::cancelled_error;
 use crate::hooks::CODE_HOOK_FAILED;

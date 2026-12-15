@@ -5,7 +5,7 @@
 //! answered by `GET /api/permissions`; which one is in force belongs to the
 //! session and is folded from `sandbox/mode` + `session/approve` rows.
 
-use jw_protocol::{PermissionCatalog, PermissionPreset};
+use wen_protocol::{PermissionCatalog, PermissionPreset};
 
 /// One preset in the shipped table. `value` is what the wire carries; the
 /// sandbox/approve members are what the switch writes.

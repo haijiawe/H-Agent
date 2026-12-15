@@ -16,8 +16,8 @@
 
 use std::collections::HashMap;
 
-use jw_llm::{Message, Role};
 use serde_json::Value;
+use wen_llm::{Message, Role};
 
 /// The occurrences that get an advisory. Equality, not `>=`: the 4th call is
 /// not reminded again, so a long poll does not carry a reminder in every
@@ -153,7 +153,7 @@ mod tests {
 
     fn call(id: &str, name: &str, args: Value) -> Message {
         let mut m = Message::assistant("");
-        m.tool_calls = vec![jw_llm::ToolCall {
+        m.tool_calls = vec![wen_llm::ToolCall {
             id: id.to_string(),
             name: name.to_string(),
             args,

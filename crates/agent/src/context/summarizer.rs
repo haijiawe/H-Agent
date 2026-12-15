@@ -8,10 +8,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use jw_core::{Error, ErrorKind, Event, Result};
-use jw_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
-use jw_session::{Projection, Snapshot};
 use serde_json::{Map, Value};
+use wen_core::{Error, ErrorKind, Event, Result};
+use wen_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
+use wen_session::{Projection, Snapshot};
 
 use crate::cancel::Cancel;
 use crate::err::is_cancelled;
@@ -434,11 +434,11 @@ impl Drop for SummarizerClose {
     }
 }
 
-/// `jw-session` owns the compaction writer and declares `Summarizer` in the
+/// `wen-session` owns the compaction writer and declares `Summarizer` in the
 /// consumer, exactly as Go's `session.Summarizer` interface does. This impl is
 /// the bridge: the provider-backed summary is one implementation of that trait,
 /// not a dependency of the session crate (which must not know a model exists).
-impl jw_session::Summarizer for ProviderSummarizer {
+impl wen_session::Summarizer for ProviderSummarizer {
     fn summarize(&self, events: &[Event]) -> Result<String> {
         ProviderSummarizer::summarize(self, events)
     }

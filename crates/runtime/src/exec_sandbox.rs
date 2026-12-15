@@ -1,8 +1,8 @@
-//! Bridges the sandbox crate's `Enforcer` onto `jw-exec`'s `Sandbox` trait.
+//! Bridges the sandbox crate's `Enforcer` onto `wen-exec`'s `Sandbox` trait.
 //!
 //! Layer L3. The two traits have the same shape but live in crates that must not
-//! know about each other: `jw-exec` is L1 and deliberately has no sandbox
-//! dependency, and `jw-tool` names only `jw_exec::Sandbox`. This module
+//! know about each other: `wen-exec` is L1 and deliberately has no sandbox
+//! dependency, and `wen-tool` names only `wen_exec::Sandbox`. This module
 //! is the one place that knows both, so a command started by the `shell` tool or
 //! typed into the terminal is confined by the enforcer the host built.
 //!
@@ -10,23 +10,23 @@
 //! `--sandbox` reached the policy layer (which decides whether to ask) and the
 //! terminal, but every command the `shell` tool started ran with this process's
 //! own privileges: the flag named a guarantee the kernel was never given, which
-//! is the one thing `jw-sandbox` exists to prevent.
+//! is the one thing `wen-sandbox` exists to prevent.
 
 use std::sync::Arc;
 
-use jw_core::Result;
+use wen_core::Result;
 
-/// One enforcer, seen through `jw-exec`'s trait.
+/// One enforcer, seen through `wen-exec`'s trait.
 pub struct ExecSandbox {
-    enforcer: Arc<dyn jw_sandbox::Enforcer>,
+    enforcer: Arc<dyn wen_sandbox::Enforcer>,
     /// The policy the enforcer was built from, retained so the tool layer can
     /// derive a one-call policy (an approved `extra_write`) without rebuilding
     /// the base enforcer. `None` for legacy constructors and tests.
-    spec: Option<jw_sandbox::Spec>,
+    spec: Option<wen_sandbox::Spec>,
 }
 
 impl ExecSandbox {
-    pub fn new(enforcer: Arc<dyn jw_sandbox::Enforcer>) -> Self {
+    pub fn new(enforcer: Arc<dyn wen_sandbox::Enforcer>) -> Self {
         Self {
             enforcer,
             spec: None,
@@ -35,7 +35,7 @@ impl ExecSandbox {
 
     /// Attach the policy source. `enforcer` must have been built from the same
     /// `spec`; this is an assertion of provenance, not a second install.
-    pub fn with_spec(enforcer: Arc<dyn jw_sandbox::Enforcer>, spec: jw_sandbox::Spec) -> Self {
+    pub fn with_spec(enforcer: Arc<dyn wen_sandbox::Enforcer>, spec: wen_sandbox::Spec) -> Self {
         Self {
             enforcer,
             spec: Some(spec),
@@ -43,33 +43,33 @@ impl ExecSandbox {
     }
 }
 
-impl jw_exec::Sandbox for ExecSandbox {
+impl wen_exec::Sandbox for ExecSandbox {
     fn name(&self) -> &str {
         self.enforcer.name()
     }
 
-    fn policy(&self) -> jw_exec::SandboxPolicy {
+    fn policy(&self) -> wen_exec::SandboxPolicy {
         match &self.spec {
-            Some(spec) => jw_exec::SandboxPolicy {
+            Some(spec) => wen_exec::SandboxPolicy {
                 mode: spec.mode.as_str().to_string(),
                 workspace: spec.workspace.clone(),
                 extra_write: spec.extra_write.clone(),
                 allow_net: spec.allow_net,
             },
-            None => jw_exec::SandboxPolicy::default(),
+            None => wen_exec::SandboxPolicy::default(),
         }
     }
 
     fn for_policy(
         &self,
-        policy: &jw_exec::SandboxPolicy,
-    ) -> jw_core::Result<Option<Arc<dyn jw_exec::Sandbox>>> {
+        policy: &wen_exec::SandboxPolicy,
+    ) -> wen_core::Result<Option<Arc<dyn wen_exec::Sandbox>>> {
         let Some(base) = &self.spec else {
             return Ok(None);
         };
-        let mode = jw_sandbox::mode_from_str(&policy.mode).ok_or_else(|| {
-            jw_core::Error::new(
-                jw_core::ErrorKind::Invalid,
+        let mode = wen_sandbox::mode_from_str(&policy.mode).ok_or_else(|| {
+            wen_core::Error::new(
+                wen_core::ErrorKind::Invalid,
                 format!(
                     "sandbox: invalid per-call mode {:?}: use read-only, workspace-write or full-access",
                     policy.mode
@@ -83,15 +83,15 @@ impl jw_exec::Sandbox for ExecSandbox {
         }
         spec.allow_net = policy.allow_net;
         spec.extra_write = policy.extra_write.clone();
-        let enforcer = jw_sandbox::new(spec, None)?;
+        let enforcer = wen_sandbox::new(spec, None)?;
         Ok(Some(Arc::new(ExecSandbox::new(Arc::from(enforcer)))))
     }
 
-    fn enforcement(&self) -> jw_exec::Enforcement {
+    fn enforcement(&self) -> wen_exec::Enforcement {
         match self.enforcer.enforcement() {
-            jw_sandbox::Enforcement::Full => jw_exec::Enforcement::Full,
-            jw_sandbox::Enforcement::Partial => jw_exec::Enforcement::Partial,
-            jw_sandbox::Enforcement::None => jw_exec::Enforcement::None,
+            wen_sandbox::Enforcement::Full => wen_exec::Enforcement::Full,
+            wen_sandbox::Enforcement::Partial => wen_exec::Enforcement::Partial,
+            wen_sandbox::Enforcement::None => wen_exec::Enforcement::None,
         }
     }
 
@@ -125,17 +125,17 @@ impl jw_exec::Sandbox for ExecSandbox {
 }
 
 /// The same enforcer, as the handle the tool layer holds.
-pub fn tool_sandbox(enforcer: Arc<dyn jw_sandbox::Enforcer>) -> Arc<dyn jw_exec::Sandbox> {
+pub fn tool_sandbox(enforcer: Arc<dyn wen_sandbox::Enforcer>) -> Arc<dyn wen_exec::Sandbox> {
     Arc::new(ExecSandbox::new(enforcer))
 }
 
 /// Like [`tool_sandbox`], but remembers the installed policy so a tool can ask
 /// for a one-call override (an approved additional writable root) through
-/// [`jw_exec::Sandbox::for_policy`].
+/// [`wen_exec::Sandbox::for_policy`].
 pub fn tool_sandbox_with_spec(
-    enforcer: Arc<dyn jw_sandbox::Enforcer>,
-    spec: jw_sandbox::Spec,
-) -> Arc<dyn jw_exec::Sandbox> {
+    enforcer: Arc<dyn wen_sandbox::Enforcer>,
+    spec: wen_sandbox::Spec,
+) -> Arc<dyn wen_exec::Sandbox> {
     Arc::new(ExecSandbox::with_spec(enforcer, spec))
 }
 
@@ -151,14 +151,14 @@ mod tests {
         applies: AtomicUsize,
     }
 
-    impl jw_sandbox::Enforcer for Fake {
+    impl wen_sandbox::Enforcer for Fake {
         fn name(&self) -> &str {
             "fake-enforcer"
         }
-        fn support(&self) -> jw_sandbox::Support {
-            jw_sandbox::Support {
+        fn support(&self) -> wen_sandbox::Support {
+            wen_sandbox::Support {
                 detail: "a test enforcer".to_string(),
-                ..jw_sandbox::Support::default()
+                ..wen_sandbox::Support::default()
             }
         }
         fn apply(&self, _command: &mut std::process::Command) -> Result<()> {
@@ -175,7 +175,7 @@ mod tests {
         let fake = Arc::new(Fake {
             applies: AtomicUsize::new(0),
         });
-        let enforcer: Arc<dyn jw_sandbox::Enforcer> = Arc::clone(&fake) as Arc<_>;
+        let enforcer: Arc<dyn wen_sandbox::Enforcer> = Arc::clone(&fake) as Arc<_>;
         let bridge = tool_sandbox(enforcer);
         assert_eq!(bridge.name(), "fake-enforcer");
         let mut command = std::process::Command::new("no-such-program");
@@ -190,6 +190,6 @@ mod tests {
     /// sees both, so it is where the two spellings are held together.
     #[test]
     fn the_raw_command_line_variable_is_spelled_the_same_on_both_sides() {
-        assert_eq!(jw_exec::RAW_CMDLINE_ENV, jw_sandbox::RAW_CMDLINE_ENV);
+        assert_eq!(wen_exec::RAW_CMDLINE_ENV, wen_sandbox::RAW_CMDLINE_ENV);
     }
 }

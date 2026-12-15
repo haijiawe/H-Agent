@@ -23,9 +23,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use jw_core::new_id;
-use jw_protocol::{memory_scope, MemoryEntry, MemoryForgetRow, MemoryList};
 use serde::{Deserialize, Serialize};
+use wen_core::new_id;
+use wen_protocol::{memory_scope, MemoryEntry, MemoryForgetRow, MemoryList};
 
 /// 这份文件的版本。法则 2：未知的**版本**是错误，未知的**成员**是数据。
 const VERSION: u8 = 1;
@@ -152,13 +152,13 @@ pub fn report(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryLis
 }
 
 /// 一条被整理掉的旧记忆，以及它让位给谁。给预览和 CLI 用，不是存储行。
-pub use jw_protocol::ForgottenMemory;
+pub use wen_protocol::ForgottenMemory;
 
 /// `compact` 的结果。`dryRun` 为真时 `forgotten` 只是将要忘记的东西，
 /// 文件一行都没有动；为假时那些 forget 行已经落盘。
 ///
-/// 形状由 `jw-protocol` 持有，HTTP 与 CLI 才不会对同一个答案有两种拼法。
-pub use jw_protocol::MemoryCompactReport as CompactReport;
+/// 形状由 `wen-protocol` 持有，HTTP 与 CLI 才不会对同一个答案有两种拼法。
+pub use wen_protocol::MemoryCompactReport as CompactReport;
 
 /// global 没有工作区；project 必须有，且存比较键。`remember` 与 `compact`
 /// 共用这一个入口，两个写路径才不会对「同一个项目」有两种理解。
@@ -887,7 +887,7 @@ mod tests {
     #[test]
     fn concurrent_remember_allocates_dense_sequences() {
         let dir = std::env::temp_dir().join(format!(
-            "jw-memory-lock-{}-{}",
+            "wen-memory-lock-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -925,7 +925,7 @@ mod tests {
     #[test]
     fn remembering_the_same_text_twice_returns_the_first_entry() {
         let dir = std::env::temp_dir().join(format!(
-            "jw-memory-duplicate-{}-{}",
+            "wen-memory-duplicate-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1011,7 +1011,7 @@ mod tests {
     #[test]
     fn the_same_text_in_a_different_scope_is_a_different_entry() {
         let dir = std::env::temp_dir().join(format!(
-            "jw-memory-scope-{}-{}",
+            "wen-memory-scope-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn a_forgotten_fact_can_be_remembered_again() {
         let dir = std::env::temp_dir().join(format!(
-            "jw-memory-readd-{}-{}",
+            "wen-memory-readd-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1148,7 +1148,7 @@ mod tests {
             &dir,
             memory_scope::GLOBAL,
             "",
-            "测试日志写到 E:\\jw-target。",
+            "测试日志写到 E:\\wen-target。",
             1,
         )
         .expect("first");
@@ -1373,7 +1373,7 @@ mod tests {
 
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "jw-memory-{tag}-{}-{}",
+            "wen-memory-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

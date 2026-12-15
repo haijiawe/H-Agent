@@ -88,8 +88,8 @@ impl Tool for DataInspectTool {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "data_inspect".into(),
             description: "Describe a CSV, TSV, JSON or Markdown table before querying it: \
                 row count, column names, inferred types, null counts and a bounded sample. \
@@ -568,7 +568,7 @@ mod tests {
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "jw-data-{name}-{}-{}",
+            "wen-data-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

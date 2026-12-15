@@ -5,20 +5,20 @@
 ## 试一下
 
 ```text
-jw plugin call hello greet --args '{"name":"world"}'
+wen plugin call hello greet --args '{"name":"world"}'
 # hello, world
 ```
 
 想让它出现在 `plugin list` 里，把目录放到 `<dataDir>/plugins/` 下：
 
 ```text
-jw plugin doctor                    # 打印 root: <dataDir>/plugins
+wen plugin doctor                    # 打印 root: <dataDir>/plugins
 ```
 
-或者从市场安装，`jw market pack` 产出的就是这个形状：
+或者从市场安装，`wen market pack` 产出的就是这个形状：
 
 ```text
-jw market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
+wen market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 # packed hello 1.0.0 (2 file(s)) + dist/index.json
 ```
 

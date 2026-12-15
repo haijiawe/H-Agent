@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use jw_core::{Error, ErrorKind, Result};
+use wen_core::{Error, ErrorKind, Result};
 
 use crate::backend::Backend;
 

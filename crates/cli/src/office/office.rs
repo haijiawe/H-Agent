@@ -9,7 +9,7 @@
 //! absent: `soffice`.
 //!
 //! The rule this module exists to keep: **a probe that cannot answer says
-//! `unknown`, never `missing`, and never blocks.** `jw doctor` is what an
+//! `unknown`, never `missing`, and never blocks.** `wen doctor` is what an
 //! operator runs when the machine is already misbehaving, so a probe that waits
 //! forever would turn one diagnosis into a second outage.
 
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn a_program_that_is_not_installed_is_missing_not_unknown() {
         let run = run_capped(
-            Command::new("jw-office-program-that-does-not-exist"),
+            Command::new("wen-office-program-that-does-not-exist"),
             Duration::from_secs(1),
         );
         assert!(matches!(run, Run::Failed(_)));

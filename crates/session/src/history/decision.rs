@@ -15,9 +15,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use jw_core::{Error, ErrorKind, Result};
 use serde::Deserialize;
 use serde_json::Value;
+use wen_core::{Error, ErrorKind, Result};
 
 /// The part of an `approval/decision` this watcher exposes. The decision is
 /// left as the writer's word ("allow", "deny", ...): the watcher's contract is

@@ -5,8 +5,8 @@
 //! safe response to an unknown layout because the log, not the index, is the
 //! truth.
 
-use jw_core::{Error, ErrorKind, Result};
 use rusqlite::Connection;
+use wen_core::{Error, ErrorKind, Result};
 
 use crate::store::store_err;
 

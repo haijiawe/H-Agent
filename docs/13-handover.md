@@ -10,7 +10,7 @@
 
 ## 这是什么
 
-`jw` 是一个本地优先的编码 agent harness：一个 Rust 二进制，在一条只追加的事件日志上驱动模型，外加由同一个二进制提供的本地 Web UI。关于一个会话的每一个事实都是 `<dataDir>/sessions/<id>.jsonl` 里的一行，按顺序，永不重写——见 [../AGENTS.md](../AGENTS.md) 里的三条法则。
+`wen` 是一个本地优先的编码 agent harness：一个 Rust 二进制，在一条只追加的事件日志上驱动模型，外加由同一个二进制提供的本地 Web UI。关于一个会话的每一个事实都是 `<dataDir>/sessions/<id>.jsonl` 里的一行，按顺序，永不重写——见 [../AGENTS.md](../AGENTS.md) 里的三条法则。
 
 交接时二十四个 crate（当前二十六个，见顶部横幅）分四层，由 [../architecture.yaml](../architecture.yaml) 与 [../tools/archcheck](../tools/archcheck) 强制。冻结的接口面是 [contracts/](contracts/README.md)；[../tests](../tests) 下的语料则是证明各读取器守得住它们的东西。
 
@@ -23,12 +23,12 @@
 | crate 数 | 25 个（交接快照，含 `workbench`；正文另一处写 24，都是历史；当前 26，见顶部横幅），外加 `tools/archcheck` 与 `tools/bench` |
 | Rust | 279 个被跟踪的 `.rs`，含测试约 109k 行 |
 | 测试 | 整个 workspace 1633 通过、0 失败、118 套（`cargo test --workspace --offline`） |
-| 二进制 | `bin/jw.exe`，14,598,656 B，SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，`jw 0.0.0-dev (unknown) windows/amd64 rustc 1.96.0` |
+| 二进制 | `bin/wen.exe`，14,598,656 B，SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，`wen 0.0.0-dev (unknown) windows/amd64 rustc 1.96.0` |
 | 门禁 | `check.ps1` → `check: ok`（fmt、clippy `-D warnings`、archcheck、workspace 测试） |
 | CI | 六个 job；这个提交上的最近一次运行全绿（ubuntu、windows、lint、what-changed；web 与 macos 按设计跳过） |
 | 许可证 | MIT（`LICENSE`、`Cargo.toml`），允许商用，只需保留版权与许可声明；第三方组件保留各自的许可证 |
 
-`bin/jw.exe` **不在 git 里**：`.gitignore` 忽略 `/bin/*`（只留 `bin/README.md`）与 `*.exe`，所以一份新克隆根本没有这个文件，得按下面"重建二进制"自己造一份。它也不是 cargo 产物——它内嵌了构建好的 web bundle，跳过 `vite build` 得到的是上一版 UI。
+`bin/wen.exe` **不在 git 里**：`.gitignore` 忽略 `/bin/*`（只留 `bin/README.md`）与 `*.exe`，所以一份新克隆根本没有这个文件，得按下面"重建二进制"自己造一份。它也不是 cargo 产物——它内嵌了构建好的 web bundle，跳过 `vite build` 得到的是上一版 UI。
 
 ## 东西都在哪
 
@@ -38,7 +38,7 @@ D:\reference         只读资料：DSH rc.5 源码、品牌素材、工具
 D:\_agent-scratch    更早会话归档的日志（可以安全删掉）
 ```
 
-`D:\reference\deepseek-harness-master` 是 DSH 0.2.2-rc.5 的源码。它是 [dsh-vs-jw.md](dsh-vs-jw.md) 与 [agent-comparison.md](agent-comparison.md) 的参照；本树里没有任何东西 import 它。
+`D:\reference\deepseek-harness-master` 是 DSH 0.2.2-rc.5 的源码。它是 [dsh-vs-wen.md](dsh-vs-wen.md) 与 [agent-comparison.md](agent-comparison.md) 的参照；本树里没有任何东西 import 它。
 
 ## 构建与验证
 
@@ -57,11 +57,11 @@ pwsh -NoProfile -File .\check.ps1      # 全部门禁，按 CI 顺序；热态�
 
 ```powershell
 cd web; npx vite build; cd ..
-cargo build --release -p jw-cli
-Copy-Item .\target\release\jw.exe .\bin\jw.exe -Force
+cargo build --release -p wen-cli
+Copy-Item .\target\release\wen.exe .\bin\wen.exe -Force
 ```
 
-第一步不是可选的：`jw-cli` 内嵌 `web/dist`，所以没有它构建出来的二进制提供的是上一版 UI。`npx tsc --noEmit` 与 `npx vitest run` 住在 `web/` 里，必须在其中运行——从仓库根跑，`npx` 会找到错的 `tsc`。
+第一步不是可选的：`wen-cli` 内嵌 `web/dist`，所以没有它构建出来的二进制提供的是上一版 UI。`npx tsc --noEmit` 与 `npx vitest run` 住在 `web/` 里，必须在其中运行——从仓库根跑，`npx` 会找到错的 `tsc`。
 
 ## 发布
 
@@ -73,7 +73,7 @@ node scripts/sync.cjs --no-commit        # 推送并对齐当前 HEAD
 node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东西
 ```
 
-第三步是大家会忘的那一步。通过 API 创建的提交是一个新对象，所以即使树逐字节相同，它的 SHA 也和本地不同；`sync.cjs` 在本地重建那个对象（API 会把时间戳归一到 `Z` 并丢掉消息末尾的换行，所以它两个维度都试），并且**拒绝移动分支**，除非重建对象哈希到 GitHub 报出的那个 SHA。它从 `$GITHUB_PAT`，或 `$JW_CREDENTIALS` 指向的 YAML 里的 `GITHUB_PAT:` 读 token，且从不打印它；没有默认凭证路径，两个都没设时直接报错。
+第三步是大家会忘的那一步。通过 API 创建的提交是一个新对象，所以即使树逐字节相同，它的 SHA 也和本地不同；`sync.cjs` 在本地重建那个对象（API 会把时间戳归一到 `Z` 并丢掉消息末尾的换行，所以它两个维度都试），并且**拒绝移动分支**，除非重建对象哈希到 GitHub 报出的那个 SHA。它从 `$GITHUB_PAT`，或 `$WEN_CREDENTIALS` 指向的 YAML 里的 `GITHUB_PAT:` 读 token，且从不打印它；没有默认凭证路径，两个都没设时直接报错。
 
 `git push` 现在可用，日常提交直接用它；`sync.cjs` 保留为 API 流程的备用路径，不再承担唯一的推送通道。
 
@@ -84,7 +84,7 @@ node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东�
 | 波次 | 加了什么 | 记录 |
 | --- | --- | --- |
 | M0–M7 | 移植本身：信封、日志、投影、工具、沙箱、服务端、CLI、发布流水线 | [08-rust-port.md](08-rust-port.md) |
-| P1–P4 | `jw-net`、`web_fetch`/`web_search`/`worktree`/`present`/`read_image`、把附件移出日志、capabilities 端点、插件、市场、专家名册、团队 | [09-platform-tier.md](09-platform-tier.md) |
+| P1–P4 | `wen-net`、`web_fetch`/`web_search`/`worktree`/`present`/`read_image`、把附件移出日志、capabilities 端点、插件、市场、专家名册、团队 | [09-platform-tier.md](09-platform-tier.md) |
 | W1–W6 | 结构化子代理输出、goal 修订/CAS、压缩 `surfaceOp` + 剪枝器、两个重写缝、团队任务图 | [10-agent-parity.md](10-agent-parity.md) |
 | A–E | header 级委派深度、每步 goal 栅栏、压缩事务、`request-error` 缝、跨进程 `interrupt` | [10-agent-parity.md](10-agent-parity.md) |
 | S1–S5 | 子代理标识（`catalog`/`descriptor`）、有界池、冷恢复、settled 通知、进程外 worker 后端 | [12-subagent-port.md](12-subagent-port.md) |
@@ -113,17 +113,17 @@ node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东�
 - **差异列表里 `+++`/`---` 的判据带上了尾随空格**（`web/src/components/ide/DiffList.tsx` 的 `lineClass`）。原来 `line.startsWith('+++')` 会把一行内容 `+++bar` 当成文件头染成 meta 色——真的删掉一行以 `++` 开头的内容就会撞上。判据改成 `line.startsWith('+++ ')`，出处是 deer-flow 的 `frontend/src/core/workspace-changes/summary.ts:30`，它的注释明说了这个坑。
 - **并排差异不再把右列推到屏幕外**：`.wb-side` 曾经写着 `min-width: max-content`，真机上量到表格 1861px 铺在两列上（各 912px），而这段 diff 最长的一行只有 38 个字符。根因不是长行，是表里有一行 `colSpan={4}` 的整宽行，Chrome 把跨列的 max-content 摊到每一列，约 2.35 倍。删掉那条声明、保留 `width: 100%` 之后，同一条 diff 在 1600 宽的窗口里是 892px 两张 446px 的列，长行依旧由外层 `.wb-diff` 的 `overflow-x` 接管，没有丢失横向滚动。没有跟进 VS Code 那个 900px 以下自动切成单列的 `renderSideBySideInlineBreakpoint`：我们的切换是用户按的，按了就说明他要看两列。
 - **工具调用从三块折叠卡片压成一行**（`web/src/components/transcript/ToolCard.tsx`）：头就是一行——▾、工具名、参数里第一个字符串压成的提示（`argHint`，60 字符后加省略号，全文留在 `title` 里）、调用 id、状态、错误码——点这一行才展开参数/输出/元信息。判定 `const open = chosen ?? failed;`：失败的调用自己展开（不然人要为一个「失败了」多按一下），但读者一旦按过就以读者为准。截断提示「已在 64 KiB 处截断」也移进了头部，因为收起状态下那恰恰是最该看见的一句。改前右栏一屏只放得下两个调用，改后十来个。
-- **终端是一条行式命令通路**，走 `GET /api/sessions/{id}/terminal`：WebSocket 升级、子协议 `jw.v1`，与事件流共用 `ws_upgrade` 这一个握手函数。一个人敲一行，服务端先写 `terminal/run`（写不进日志就不跑），起进程，stdout 与 stderr 按 UTF-8 字符边界实时回传（子进程按控制台代码页写的字节，例如中文 Windows 的 GBK，先在 runner 里解码，所以 `output` 与两条尾巴都是 UTF-8），结束时写 `terminal/end`——退出码、耗时、`cancelled`，以及两条流各自的末 4 KiB（`TAIL_BYTES = 4 << 10`；实时流另按每流 1 MiB 截断并留一条说明）。可取消：`cancel` 走 `crates/exec` 已有的杀进程树，取消不写第三条事件，`cancelled: true` 就是记录；socket 关掉时正在跑的那条同样被取消，不留看不见的进程。read-only 会话根本不提供它（`new_terminal` 为 `None`，升级前就 403）。它比 `shell` 工具多一层：沙箱 enforcer 逐条装在子进程上，而 `--sandbox` 过去只影响策略层提供哪些工具、不约束子进程。它**不是** PTY：不是持久 shell，跑不了全屏 TUI，没有交互 stdin（子进程 stdin 是 EOF），也没有超时——只有 `cancel` 或关掉 socket 能让一条 build 提前结束。理由与取舍见 [14-adr-terminal.md](14-adr-terminal.md)。agent 侧另有 `pty` 工具（Windows ConPTY、仅 `full-access`），它是独立会话，不复用这条面板终端通路；见 [22-adr-agent-pty.md](22-adr-agent-pty.md)。
+- **终端是一条行式命令通路**，走 `GET /api/sessions/{id}/terminal`：WebSocket 升级、子协议 `wen.v1`，与事件流共用 `ws_upgrade` 这一个握手函数。一个人敲一行，服务端先写 `terminal/run`（写不进日志就不跑），起进程，stdout 与 stderr 按 UTF-8 字符边界实时回传（子进程按控制台代码页写的字节，例如中文 Windows 的 GBK，先在 runner 里解码，所以 `output` 与两条尾巴都是 UTF-8），结束时写 `terminal/end`——退出码、耗时、`cancelled`，以及两条流各自的末 4 KiB（`TAIL_BYTES = 4 << 10`；实时流另按每流 1 MiB 截断并留一条说明）。可取消：`cancel` 走 `crates/exec` 已有的杀进程树，取消不写第三条事件，`cancelled: true` 就是记录；socket 关掉时正在跑的那条同样被取消，不留看不见的进程。read-only 会话根本不提供它（`new_terminal` 为 `None`，升级前就 403）。它比 `shell` 工具多一层：沙箱 enforcer 逐条装在子进程上，而 `--sandbox` 过去只影响策略层提供哪些工具、不约束子进程。它**不是** PTY：不是持久 shell，跑不了全屏 TUI，没有交互 stdin（子进程 stdin 是 EOF），也没有超时——只有 `cancel` 或关掉 socket 能让一条 build 提前结束。理由与取舍见 [14-adr-terminal.md](14-adr-terminal.md)。agent 侧另有 `pty` 工具（Windows ConPTY、仅 `full-access`），它是独立会话，不复用这条面板终端通路；见 [22-adr-agent-pty.md](22-adr-agent-pty.md)。
 
 - **`shell` 工具起的每个子进程现在都装进同一个 enforcer**，与终端那条通路共用一个桥（`crates/cli/src/remote/exec_sandbox.rs`）。这不是新承诺，是补上一个一直没接的线：`--sandbox workspace-write` 以前只决定「哪个调用要被问」，`ShellTool` 从头到尾没拿到 sandbox，所以修前用真二进制做过对照——`workspace-write` 下的 `echo escaped > D:\tmp-shots\escaped-proof.txt` 成功写到了工作区外；修后同一条命令以 `Access is denied.` 失败（`meta.sandbox = windows-job-object+appcontainer`），而工作区内的写照常（`exitCode = 0`）。`full-access` 仍然拿到那个什么都不做的 enforcer，行为不变。
 
-  同一处还修掉一个从终端第一天就存在的输出缺陷：`echo abc` 会打成 `abc"`，`ver` 直接变成 `'ver"' 不是内部或外部命令`。原因是 `jw-exec` 先把 raw 命令行交给 `Command::raw_arg`，然后才让 enforcer 包一层，而 Windows 的包装器要按 program + args 重建命令行——`raw_arg` 的文本不在 `get_args` 里，于是整行被当成一个参数重新加引号。修法不是把顺序调过来（那会让包装器先分词再逐参数加引号，`echo "a&b|c"` 会静默塌成一条带管道的命令），而是让原始行走 `JW_EXEC_RAW_CMDLINE`：runner 在 apply 前写入，包装型 enforcer 把它取进 payload 并删掉变量，包装器逐字追加到子进程命令行尾部；没有包装的 enforcer 不动它，runner 自己追加并清理。变量名在 `jw-exec` 与 `jw-sandbox` 各声明一次（两个 crate 互不依赖），由 `crates/cli` 的一条测试钉住两边拼写一致。真机对照：终端 `echo abc` 输出 `abc`，`echo "a&b|c"` 输出 `"a&b|c"` 只一条命令，`shell` 工具 `echo abc` 的 `stdoutBytes` 是 5，越界写仍然 `Access is denied.`。
+  同一处还修掉一个从终端第一天就存在的输出缺陷：`echo abc` 会打成 `abc"`，`ver` 直接变成 `'ver"' 不是内部或外部命令`。原因是 `wen-exec` 先把 raw 命令行交给 `Command::raw_arg`，然后才让 enforcer 包一层，而 Windows 的包装器要按 program + args 重建命令行——`raw_arg` 的文本不在 `get_args` 里，于是整行被当成一个参数重新加引号。修法不是把顺序调过来（那会让包装器先分词再逐参数加引号，`echo "a&b|c"` 会静默塌成一条带管道的命令），而是让原始行走 `WEN_EXEC_RAW_CMDLINE`：runner 在 apply 前写入，包装型 enforcer 把它取进 payload 并删掉变量，包装器逐字追加到子进程命令行尾部；没有包装的 enforcer 不动它，runner 自己追加并清理。变量名在 `wen-exec` 与 `wen-sandbox` 各声明一次（两个 crate 互不依赖），由 `crates/cli` 的一条测试钉住两边拼写一致。真机对照：终端 `echo abc` 输出 `abc`，`echo "a&b|c"` 输出 `"a&b|c"` 只一条命令，`shell` 工具 `echo abc` 的 `stdoutBytes` 是 5，越界写仍然 `Access is denied.`。
 
-  代价要说清：**第一次**在机器上跑受约束的子进程，AppContainer 要重写祖先目录的 DACL，本机实测 60–90 秒（`jw: sandbox: granting read access to C:\Users\…\AppData\Local for the first time (11685 ms)` 这样几行），之后同一条命令暖跑 200 毫秒级。这笔钱原本按**工作区**付：祖先的 traverse ACE 授给每工作区自己的 package SID（profile 名按工作区路径哈希，`jw.sandbox.{hash:016x}`），所以每个新工作区的第一条命令都要再等一次，e2e 用例就是被这一分钟拖到 120 秒超时上炸的。现在祖先的 traverse ACE 改授给一个本项目所有容器共享的 capability SID（`S-1-15-3-2048-40`），工作区本身仍只授给那个工作区自己的 package SID——**数据隔离没变，只有「穿过祖先目录」从每工作区一次变成每机器一次**（验收测试量到第一块新工作区 61 秒、第二块 5 秒内，改前同样的第二块要再付一遍）。这个 capability 不单独给予任何访问权：它只出现在 traverse ACE 上，而 traverse 只让人走到路径、不能列目录或读文件。剩下的账是每台机器第一次的那一分钟，它发生在子进程里，所以会算进那条命令的耗时（`shell` 工具默认 120 秒超时仍然够，但一台更慢的机器上这笔账要和命令本身抢同一份预算）。
+  代价要说清：**第一次**在机器上跑受约束的子进程，AppContainer 要重写祖先目录的 DACL，本机实测 60–90 秒（`wen: sandbox: granting read access to C:\Users\…\AppData\Local for the first time (11685 ms)` 这样几行），之后同一条命令暖跑 200 毫秒级。这笔钱原本按**工作区**付：祖先的 traverse ACE 授给每工作区自己的 package SID（profile 名按工作区路径哈希，`wen.sandbox.{hash:016x}`），所以每个新工作区的第一条命令都要再等一次，e2e 用例就是被这一分钟拖到 120 秒超时上炸的。现在祖先的 traverse ACE 改授给一个本项目所有容器共享的 capability SID（`S-1-15-3-2048-40`），工作区本身仍只授给那个工作区自己的 package SID——**数据隔离没变，只有「穿过祖先目录」从每工作区一次变成每机器一次**（验收测试量到第一块新工作区 61 秒、第二块 5 秒内，改前同样的第二块要再付一遍）。这个 capability 不单独给予任何访问权：它只出现在 traverse ACE 上，而 traverse 只让人走到路径、不能列目录或读文件。剩下的账是每台机器第一次的那一分钟，它发生在子进程里，所以会算进那条命令的耗时（`shell` 工具默认 120 秒超时仍然够，但一台更慢的机器上这笔账要和命令本身抢同一份预算）。
 
   读路径集合也走同一类共享，但共享的不是 traverse，而是**读本身**（2026-12-07）：`sandboxAccess.read` 里的整组绝对路径先规范化（`/` 统一成 `\`、ASCII 小写、去尾部分隔符）、排序、去重，再用 FNV-1a 生成一个 `S-1-15-3-4096-<十进制32位值>` capability。整组路径的读 ACE 只授给这个 capability，token 只在读集合非空时携带它；工作区写授权和 `sandboxAccess.write` 仍按工作区 package SID，不会因为共享读集合而互相可写。Windows 只接受命名空间后的一个 capability 值，所以这里是 32 位，不能像旧草案那样再挂一个 64 位尾巴——`ConvertStringSidToSidW` 对四个 subauthority 会回 `安全 ID 结构无效`，且 subauthority 必须写十进制，十六进制里的字母同样会被拒。效果是同一组读路径在第一个工作区付一次 DACL 重写，后续工作区复用；换一组路径就是新的 capability，第一次仍要付一次。旧版本留下的 per-workspace 读 ACE 不会自动删除，也不会继续增长；代价是升级后第一个新工作区可能还要为旧路径重写一次。验收：`a_read_set_has_one_stable_capability_whatever_its_order`（顺序/大小写/斜杠/重复同 SID，不同集合不同 SID，十进制结构）、`a_read_set_grant_is_recognized_on_the_second_visit`（ACL 上的 trustee 是读集合 capability，不是 package SID）、`windows_reads_are_granted_only_where_asked` 与 `a_fresh_workspace_does_not_pay_the_ancestors_again` 在真机通过。
 
-  `%TEMP%` 的写授权是第二个按工作区付费的地方，修法不是共享 capability。旧行为把 `%TEMP%` 授给每工作区自己的 package SID、带 `SUB_CONTAINERS_AND_OBJECTS_INHERIT`：每来一个新工作区，Windows 就重写整个临时目录子树的继承，并永久多一条该工作区的 ACE。本机 `Get-Acl %TEMP%` 量到 **282 条 ACE，其中 278 条是 `S-1-15-2-*` package SID**，单次授权 **80–100 秒**，两条并行 shell e2e 因此卡在 120 秒线上。先试过把 `%TEMP%` 授给一个所有容器共享的 capability：`windows_reads_are_granted_only_where_asked` 立刻抓到它让容器读到了本该被拒的临时文件，于是放弃。现在的做法是**每工作区私有 scratch**：`run_in_container` 看到 `extra_write` 里的 `%TEMP%` 时，改用 `%TEMP%\jw-scratch\<profile-hash>`，只把这个小目录按工作区 SID 授权，并通过显式 Unicode 环境块把子进程的 `TEMP`/`TMP` 指过去。`%TEMP%` 根的 DACL 不再被改，新工作区不再产生新 ACE；本机遗留的 282 条 ACE 不会自动清理，但不再增长。验收：12 条 e2e **2.95 秒**，scratch 写测试 **0.14 秒**，而旧路径单次授权 80–100 秒；未授权 `%TEMP%` 文件的拒绝测试也恢复通过。
+  `%TEMP%` 的写授权是第二个按工作区付费的地方，修法不是共享 capability。旧行为把 `%TEMP%` 授给每工作区自己的 package SID、带 `SUB_CONTAINERS_AND_OBJECTS_INHERIT`：每来一个新工作区，Windows 就重写整个临时目录子树的继承，并永久多一条该工作区的 ACE。本机 `Get-Acl %TEMP%` 量到 **282 条 ACE，其中 278 条是 `S-1-15-2-*` package SID**，单次授权 **80–100 秒**，两条并行 shell e2e 因此卡在 120 秒线上。先试过把 `%TEMP%` 授给一个所有容器共享的 capability：`windows_reads_are_granted_only_where_asked` 立刻抓到它让容器读到了本该被拒的临时文件，于是放弃。现在的做法是**每工作区私有 scratch**：`run_in_container` 看到 `extra_write` 里的 `%TEMP%` 时，改用 `%TEMP%\wen-scratch\<profile-hash>`，只把这个小目录按工作区 SID 授权，并通过显式 Unicode 环境块把子进程的 `TEMP`/`TMP` 指过去。`%TEMP%` 根的 DACL 不再被改，新工作区不再产生新 ACE；本机遗留的 282 条 ACE 不会自动清理，但不再增长。验收：12 条 e2e **2.95 秒**，scratch 写测试 **0.14 秒**，而旧路径单次授权 80–100 秒；未授权 `%TEMP%` 文件的拒绝测试也恢复通过。
 
 ### 工作台（能力包）
 
@@ -131,7 +131,7 @@ node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东�
 
 - **包是 Markdown**：`workbenches/<slug>/WORKBENCH.md`，frontmatter 声明 slug/name/description/emoji/dock/tabs/tools/deny/skills/experts/model，正文就是系统提示词，字节原样（保 CRLF）。新 crate `crates/workbench` 在 L1、只用标准库，解析是拒绝式的：读不懂就报错并指名文件与修法，因为一个漏写的 `tools:` 会让只读评审者变成能跑命令的角色。四个内置包 general/chat/coding/writing 由 `include_str!` 编进二进制，扫描根按 slug **覆盖**而不是替换——否则用户写一个自己的 coding 就丢了 general。
 - **工具装配先白名单再减 deny，deny 赢 allow**，而且过滤发生在 team/subagent 两个桥注册**之前**：那两个桥把同一个注册表交给子代理执行器，晚一步过滤，被收走的工具就会经子代理原样回来。包点名了本构建没有的工具时立刻失败并指名是哪个包要哪个工具，而不是安静地少一个能力。
-- **两个入口都接了**：`jw chat --workbench <slug>` 与 `jw web --workbench <slug>`，默认 general。每一轮都从日志重新折叠当前 slug，所以重启之后切换仍然成立；日志记着的包赢过命令行。未知 slug 是退出码 2 **且不留任何会话文件**——这条是 e2e 抓出来的，校验原本排在创建日志目录之后。
+- **两个入口都接了**：`wen chat --workbench <slug>` 与 `wen web --workbench <slug>`，默认 general。每一轮都从日志重新折叠当前 slug，所以重启之后切换仍然成立；日志记着的包赢过命令行。未知 slug 是退出码 2 **且不留任何会话文件**——这条是 e2e 抓出来的，校验原本排在创建日志目录之后。
 - **服务端三条改动**：`GET /api/workspace/workbenches.ts` 交目录（**不含提示词正文**，那是作者写给模型的话，不是给浏览器的）、`POST /api/sessions` 接受可选 workbench、`POST /api/sessions/{id}/workbench` 换包（要幂等键；有一轮在跑时 409，因为那一轮已经拿着旧工具集与旧提示词；重放读回那一行记录的 body，而不是按今天的状态重算）。契约见 [api.md](contracts/api.md) §4.24/§4.25，双语。
 - **一个行为变化要说清**：默认包接上之后，每轮第一条模型消息是 system。旧的 cli 契约写着 `--system` 不记进日志，那与实现不符，两处都已改正；两条 e2e 断言因此加强成核对角色序列与包标记，而不是数消息个数。
 - **前端阶段一已进**：界面换成 DSH 式三列外壳（左栏导航 / 中列对话 / 右栏停靠），左栏取代了原来的会话列表页，新增新建会话页（按能力包建会话）、会话头部的工作台切换器（日志没记录时显示「未记录」，不猜成 general）、外观设置页（亮/暗/跟随系统）。原来的 IDE 三列壳加了 `dock` 模式变成右栏的文件页，由 portal 常驻挂载，所以关闭右栏不丢标签与草稿。判据：web 63 文件 / 702 测试通过、tsc 与 bundle budget 干净；真机探针（Edge headless + CDP）外壳 58 条、停靠与手稿 31 条、设置页与过程三档 22 条，全过，第一轮抓出四个真缺陷（侧栏没有可见开关、窄屏抽屉关不掉还压住中列、抽屉模式中列被隐式轨道挤歪、导航列写死 232px 露出 48px 底色并画双边框），都已修并补了会在旧代码上失败的单测。复跑又判明两个瞬时失败，顺带修掉一个真缺口：工作台 store 的六条读路径原本一次都不重试（服务器每个响应都 `Connection: close`，浏览器挑到已关的 socket 就留下一块死面板），现在接上与会话 store 同形的重试阶梯；头部在详情读回来之前写「读取中…」，而不是过早断言「未记录」。**停靠 chrome 已接**：右栏 tab 条、全屏、每会话状态都由包声明的 `dock` 与 `tabs` 驱动（none 不开、files、terminal、manuscript），手动开合/切页/全屏不会被包改回去；文件、终端、手稿三页已接，DSH 的浏览器页没有搬。停靠状态只在内存里，刷新即重置（与 DSH 一致）。设置页六节（外观、过程、工作台、能力、沙箱、关于）已接，字号真的改像素（覆盖正文、代码、终端与工具输出，侧栏等次要标签仍固定），过程可见性三档默认「标准」，沙箱节**没有任何可用控件**——界面上能放宽沙箱的开关就是后门。当时仍然只解析不强制的是包里的 `skills` 与 `experts`（后来已生效，见 [15-workbenches.md](15-workbenches.md) §8）；界面文字也还没有 i18n（仍是写死的中文）。用户指着截图说「UI 做的不对」之后又修了六处（左栏会话标题、空态分成三句事实、composer 上下两段、工具面板与右栏空态折叠、中列 748px 去分隔线按 4/12/16 分级行距），并把 WS 快照的 session 冻成八键 `StreamSession`——title 只进 HTTP 面，冻结语料零改动，客户端合并快照而非替换；真机探针 19 条全过。之后又把 DSH 的聊天呈现组件真搬了一个切片进来（`web/src/vendor/chat/`，MIT 随目录）：AssistantMarkdown/ReasoningRow/UserContent 逐字搬、框架缝重写成本地 shim、容器层与虚拟化不搬，代码块工具条（复制/换行）真机验过剪贴板内容；reasoning 与附件卡因日志投影暂无挂点只单测覆盖。第二批（消息动作条、压缩标记、运行时钟与蓝鲸尾）照同样办法搬了，运行时钟真机验过位置/时长/断开暂停；压缩标记与「从这里分支」暂无真机挂点，清单与限制见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.6/§4.7/§6.2/§6.3。第三批把聊天列的结构也搬了（按轮分组、过程折叠、回合尾用量，`web/src/state/transcript/chatEntries.ts` 与 `web/src/components/transcript/ChatFlow.tsx`），真机 23 条断言抓出三处真缺陷并修掉（直播中的会话一行不画、过程头露出 `fs_write`、空正文的工具步骤被算成一条回复），清单、A/B 读数与未搬部分见同文档 §4.8/§6.4 与 §7。第四批把过程组换成 DSH 原件——用户问「你是直接把组件搬过来的还是自己重构写的？搬过来呀」，于是从 `app.asar` 解出 `dsh-client-ui-chat` 的 TypeScript 源，`ChatGroupSeat`/`ChatNodeSeat` 与 `use-disclosure`/`use-process-scroll`/`step-process`/`render-entry`/`chat-nodes`/`group-tree`/`turn-process`/`store` 逐字搬进 `web/src/vendor/chat/`，只改 import；设计系统（`dsh-client-ui-primitives` 不在 asar 里）仍是本地 shim，适配层 `web/src/components/transcript/ChatProcessGroup.tsx` 只做三件事：把行包成过程组、喂四个钩子替身、叶子回落到本树的 `TranscriptRow`。收起状态用一条 CSS `:has()` 替 `flow-motion` 的高度动画（代价：收起的 body 仍在 DOM 里，所以测试判可见性要顺 `aria-expanded`），详细档改成 DSH 的 flat、不折，整回合折叠刻意不接。过程头措辞换成 DSH 的 `processTitle`，只报活动不报次数。真机 23 条断言全过；未搬的（`MessageItem`、回合尾 `TurnTailNodeView`、`TurnUsagePanel`、DSH 的工具卡、`use-chat-viewport` 等）见同文档 §7。取舍与判据见 [15-workbenches.md](15-workbenches.md)，搬了什么与 MIT 归属见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.5/§6.1 与 API 侧 §4.24/§4.25。
@@ -146,24 +146,24 @@ node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东�
 
   `StatsPills` 随后**接上了**：新增 `web/src/state/transcript/sessionStats.ts` 把行投影折成原件认的两种节点，新增 `web/src/components/transcript/ChatStatsBar.tsx` 把它挂在 composer 上方（DSH 的 dock 位置），只接活动条——轮数取 `turn/start`、步数取已落定的 `assistant/message`、模型用时取它的 `durationMs`、工具用时取 `tool/result.meta.durationMs`；首 token 时刻当时本树没记（2026-11-30 已补：`assistant/message.firstTokenMs`，契约 §4.0.20；旧日志仍留空），`firstTokenTime` 一律 `null`，于是 TTFT 与解码速度留空而不是算错。**用量条没接**：契约里 `usage.inputTokens` 没写是否已含缓存读取，两种读法差一个 `cacheReadTokens` 的量级，接上去就是猜。真机读数「2 轮 · 17 步 / 模型用时 35.2 秒 / 工具用时 25.1 秒」，与脚本直接读 jsonl 重算的 `turns=2, steps=17, llmMs=35193, toolMs=25063` 逐项一致。web 65 文件 / 711 测试、`check.ps1` 绿（Rust 1627），细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.16/§6.11。
 
-  **用量条与思考随后都接上了（同一天，2026-11-23）**：两件「搬了没数据」的件不是靠猜填平的，是先补数据面再接线。思考走 `assistant/message.reasoning`（`crates/llm/src/providers/sse.rs` 早就在解析 `reasoning_content`，但 `crates/agent` 从来没落盘；现在 `consume`/`StreamOut` 累加，payload 可选写入，**永不并进 `text`**，且「正文或思考任一流出就不重试」——否则一次重试会把同一段思考写两遍）。用量走 `Usage.uncachedInputTokens`：SSE 侧 `prompt_tokens - cache_read`（只在 `prompt_tokens > 0` 时做），缺省含义写死为「没报」而不是零，`usage_payload` 对 `Some(0)` 也照写（全都命中是事实，不是缺失），CLI 的 `--json` 只在每一步都报了它时才给（否则那个和是看起来精确的下界）。前端会话级 `tokenUsageOf` 与回合级 `TurnTail` 用同一条规则：**任一条拆不开就一个桶都不给**，宁可这条用量条不画。真机（假 provider 发 `prompt_tokens=100` + `cached_tokens=40`，即含命中口径）14 条断言全 PASS：思考披露默认收起、点开有全文；用量条 `120 tokens · 缓存命中 40%`，对话框四行 `输入（未命中缓存）60 / 缓存读取 40 / 输出 20`；回合尾写 `120 tokens` 而不是 `140`。web 65 文件 / **727** 测试、`check.ps1` 绿（Rust **1633** / 118 套），`bin/jw.exe` SHA-256 `41E8B1CD…`，细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.17/§6.12。
+  **用量条与思考随后都接上了（同一天，2026-11-23）**：两件「搬了没数据」的件不是靠猜填平的，是先补数据面再接线。思考走 `assistant/message.reasoning`（`crates/llm/src/providers/sse.rs` 早就在解析 `reasoning_content`，但 `crates/agent` 从来没落盘；现在 `consume`/`StreamOut` 累加，payload 可选写入，**永不并进 `text`**，且「正文或思考任一流出就不重试」——否则一次重试会把同一段思考写两遍）。用量走 `Usage.uncachedInputTokens`：SSE 侧 `prompt_tokens - cache_read`（只在 `prompt_tokens > 0` 时做），缺省含义写死为「没报」而不是零，`usage_payload` 对 `Some(0)` 也照写（全都命中是事实，不是缺失），CLI 的 `--json` 只在每一步都报了它时才给（否则那个和是看起来精确的下界）。前端会话级 `tokenUsageOf` 与回合级 `TurnTail` 用同一条规则：**任一条拆不开就一个桶都不给**，宁可这条用量条不画。真机（假 provider 发 `prompt_tokens=100` + `cached_tokens=40`，即含命中口径）14 条断言全 PASS：思考披露默认收起、点开有全文；用量条 `120 tokens · 缓存命中 40%`，对话框四行 `输入（未命中缓存）60 / 缓存读取 40 / 输出 20`；回合尾写 `120 tokens` 而不是 `140`。web 65 文件 / **727** 测试、`check.ps1` 绿（Rust **1633** / 118 套），`bin/wen.exe` SHA-256 `41E8B1CD…`，细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.17/§6.12。
 
-  **聊天容器换成了 DSH 的（同一天，2026-11-23）**：用户拍板「直接搬 dsh 的，后续再改 UI」，于是 `ChatView.tsx` 与五个滚动/划词控制器（`use-chat-viewport`/`use-chat-scroll`/`use-chat-navigation`/`use-chat-reading`/`text-interaction`/`text-selection`）逐字进树，契约与 primitive 替身补到能编译，再由我们自己的两个文件把它接上：`web/src/state/transcript/chatSnapshot.ts`（条目 → 节点 + 广播源）与 `web/src/components/transcript/ChatViewHost.tsx`（23 个 props 与两级插槽）。**默认路径已经是新容器**，老的虚拟化 `Transcript` 留在 `localStorage['jw.chatView']='off'`。如实回答「没有」的：`hasMore=false`、无 older 分页、`useChatNodeProcess` 返回 undefined（不做 DSH 的整回合折叠）。代价是 ChatView 不分页也不虚拟化，长会话整列渲染——所以留了那个一键退回的开关。滚动位置与 `openFile` 随后也接上了（见下一段）。细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.18 与 §6.13；真机 15 PASS、探针读数（列宽 748、跟随尾部、回到最新、回合轨）都在 §6.13。
+  **聊天容器换成了 DSH 的（同一天，2026-11-23）**：用户拍板「直接搬 dsh 的，后续再改 UI」，于是 `ChatView.tsx` 与五个滚动/划词控制器（`use-chat-viewport`/`use-chat-scroll`/`use-chat-navigation`/`use-chat-reading`/`text-interaction`/`text-selection`）逐字进树，契约与 primitive 替身补到能编译，再由我们自己的两个文件把它接上：`web/src/state/transcript/chatSnapshot.ts`（条目 → 节点 + 广播源）与 `web/src/components/transcript/ChatViewHost.tsx`（23 个 props 与两级插槽）。**默认路径已经是新容器**，老的虚拟化 `Transcript` 留在 `localStorage['wen.chatView']='off'`。如实回答「没有」的：`hasMore=false`、无 older 分页、`useChatNodeProcess` 返回 undefined（不做 DSH 的整回合折叠）。代价是 ChatView 不分页也不虚拟化，长会话整列渲染——所以留了那个一键退回的开关。滚动位置与 `openFile` 随后也接上了（见下一段）。细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.18 与 §6.13；真机 15 PASS、探针读数（列宽 748、跟随尾部、回到最新、回合轨）都在 §6.13。
 
-   **随后补上两处真空（同一天）**：①助手正文里像路径的片段现在可点，点了开右栏文件面板并跳到那一行——这一条原本是「潜伏」的（`openFile` 在 ChatView 里只有两个调用方，而助手行的 `fileMentions` 是 undefined，所以没有可见入口）。落点：`web/src/state/workspace/openInWorkbench.ts`（会话内广播，没人订阅就返回 false，调用方必须据此拒绝）、`ide/Workbench.tsx` 的订阅、`Markdown.tsx` 的 `setFileLinkOpener`/`looksLikeFilePath`。**踩到的坑**：`BlockView` 是 memo，opener 挂载后才注册，只在渲染时读模块变量会让首屏段落永远停在纯文本，必须 `useSyncExternalStore`。②阅读位置改成按会话存浏览器本地存储（`web/src/state/transcript/chatScroll.ts`，键 `jw.chatScroll.<sessionId>`）。**这里有一个真缺陷**：宿主原来只在 `useLayoutEffect` 里广播快照，而子组件的 layout effect 先跑 ⇒ ChatView 首帧读到空快照 ⇒ `restore()` 的兜底把 raw `scrollTop` 写回、被 clamp 到地板 ⇒ `nearBottom` 恒真 ⇒ `commit` 执行 `store.save(null)`，把读者存的位置当成「按了回到底部」抹掉。修法三处：`source.update` 移到渲染期、新增 `announce()` 在 `useLayoutEffect` 里只广播、`use-chat-reading.restore()` 里兜底落点一律不算贴底。还有一件只有真机才会看见的事：右栏收起时是 **0px 宽的轨道**，文件面板 portal 在里面、标签真的开了，人看到的是「点了没反应」——所以 `SessionView` 在宽窗口订阅同一条广播，右栏没开就先展开它；窄窗口不订阅，请求如实失败并说明原因。web 69 文件 / **751** 测试；真机 `verify-link6` 8 PASS、`verify-link7` 6 PASS。细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.18 第 5 条与 §6.14。
+   **随后补上两处真空（同一天）**：①助手正文里像路径的片段现在可点，点了开右栏文件面板并跳到那一行——这一条原本是「潜伏」的（`openFile` 在 ChatView 里只有两个调用方，而助手行的 `fileMentions` 是 undefined，所以没有可见入口）。落点：`web/src/state/workspace/openInWorkbench.ts`（会话内广播，没人订阅就返回 false，调用方必须据此拒绝）、`ide/Workbench.tsx` 的订阅、`Markdown.tsx` 的 `setFileLinkOpener`/`looksLikeFilePath`。**踩到的坑**：`BlockView` 是 memo，opener 挂载后才注册，只在渲染时读模块变量会让首屏段落永远停在纯文本，必须 `useSyncExternalStore`。②阅读位置改成按会话存浏览器本地存储（`web/src/state/transcript/chatScroll.ts`，键 `wen.chatScroll.<sessionId>`）。**这里有一个真缺陷**：宿主原来只在 `useLayoutEffect` 里广播快照，而子组件的 layout effect 先跑 ⇒ ChatView 首帧读到空快照 ⇒ `restore()` 的兜底把 raw `scrollTop` 写回、被 clamp 到地板 ⇒ `nearBottom` 恒真 ⇒ `commit` 执行 `store.save(null)`，把读者存的位置当成「按了回到底部」抹掉。修法三处：`source.update` 移到渲染期、新增 `announce()` 在 `useLayoutEffect` 里只广播、`use-chat-reading.restore()` 里兜底落点一律不算贴底。还有一件只有真机才会看见的事：右栏收起时是 **0px 宽的轨道**，文件面板 portal 在里面、标签真的开了，人看到的是「点了没反应」——所以 `SessionView` 在宽窗口订阅同一条广播，右栏没开就先展开它；窄窗口不订阅，请求如实失败并说明原因。web 69 文件 / **751** 测试；真机 `verify-link6` 8 PASS、`verify-link7` 6 PASS。细节见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.18 第 5 条与 §6.14。
 
-   **随后把外壳的配色与左栏形状对到 DSH 的实测值（同一天）**：用户说「UI 好像跟 dsh 的界面 UI 不一样」，于是用 `PrintWindow` 抓了 DSH 真窗口（它没开 remote debugging）、按像素取样，再用 Edge headless 量我们自己。四个值是实测差：侧栏 `rgb(27,27,28)`（我们原来 35）、对话列卡片 `rgb(21,21,23)` 圆角 8px 浮在上面（原来与窗口同底）、顶部条与左栏同色（原来 44）、composer 盒 `rgb(44,44,46)` 圆角（原来 35 无圆角）。根因是色板里根本没有 27 这一档，侧栏借用了 875 —— 所以补 `--static-neutral-bluish-900` 与语义别名 `--alias-bg-nav`，三层主题各一份，而不是改 875 的值。左栏另有三处形状差异：分组标题改 `workspaceName`（路径最后一段，完整路径进 title），文件夹图标用纯 CSS 线框（emoji 在深色底上是彩色的），分组标题不再挂计数。web 69 文件 / **752** 测试；`check.ps1` exit 0 `check: ok`；`bin/jw.exe` SHA-256 `456B775A9443CC6EC458A45164C335F51D03432F94AE442F4DDA212B700FE37D`。细节与两侧读数见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.19 与 §6.15。
+   **随后把外壳的配色与左栏形状对到 DSH 的实测值（同一天）**：用户说「UI 好像跟 dsh 的界面 UI 不一样」，于是用 `PrintWindow` 抓了 DSH 真窗口（它没开 remote debugging）、按像素取样，再用 Edge headless 量我们自己。四个值是实测差：侧栏 `rgb(27,27,28)`（我们原来 35）、对话列卡片 `rgb(21,21,23)` 圆角 8px 浮在上面（原来与窗口同底）、顶部条与左栏同色（原来 44）、composer 盒 `rgb(44,44,46)` 圆角（原来 35 无圆角）。根因是色板里根本没有 27 这一档，侧栏借用了 875 —— 所以补 `--static-neutral-bluish-900` 与语义别名 `--alias-bg-nav`，三层主题各一份，而不是改 875 的值。左栏另有三处形状差异：分组标题改 `workspaceName`（路径最后一段，完整路径进 title），文件夹图标用纯 CSS 线框（emoji 在深色底上是彩色的），分组标题不再挂计数。web 69 文件 / **752** 测试；`check.ps1` exit 0 `check: ok`；`bin/wen.exe` SHA-256 `456B775A9443CC6EC458A45164C335F51D03432F94AE442F4DDA212B700FE37D`。细节与两侧读数见 [16-chat-ui-port.md](16-chat-ui-port.md) §4.19 与 §6.15。
 
 ### agent 能力补齐：并行工具调用（2026-11-23）
 
-参考实现（DSH）的 `executeToolBatch` 会按每个工具的执行模式分组、默认 10 路并发；jw 原本 `run_tools` 严格一条一条跑。补的方式不是把并发当成默认，而是让**工具自己声明**能不能重叠：
+参考实现（DSH）的 `executeToolBatch` 会按每个工具的执行模式分组、默认 10 路并发；wen 原本 `run_tools` 严格一条一条跑。补的方式不是把并发当成默认，而是让**工具自己声明**能不能重叠：
 
 - **声明面**：`crates/tool/src/boundary/contract.rs` 的 `Tool::parallel_safe()` 默认 `false`，`crates/agent/src/loop/tool.rs` 的 `ToolExecutor::parallel_safe(name)`（历史别名 `ToolRunner`）也默认 `false`——未声明即不许重叠，这是唯一诚实的默认。`Registry::parallel_safe` 对未知名返回 `false`（fail closed），`Executor::parallel_safe` 转发给三个真实适配器（`crates/runtime/src/wiring/mod.rs` 的 `ExecutorRunner`，CLI 与宿主共用它、`crates/cli/src/web/runner.rs` 的 Web 适配器、`crates/subagent/src/runner/runner.rs` 的 `ChildToolRunner`）。只有七个纯观察工具答 `true`：`fs_read`/`fs_glob`/`fs_grep`/`read_image`/`read_pdf`/`web_fetch`/`web_search`；写工具（`fs_write`/`fs_edit`/`shell`/`todo_write`/`present`/`worktree`）全部保持 `false`。
 - **调度**：`crates/agent/src/loop/tool.rs` 的 `ToolAdmission::batch_end` 把**连续**的 safe 调用切段；`ToolExecutor::execute_batch` 是批次执行边界，默认实现按 `Options::max_parallel`（新常量 `DEFAULT_MAX_PARALLEL = 10`）`chunks` 分块并用 `std::thread::scope` 起线程。运行时 `ExecutorRunner` 覆盖它，把每组交给 `Executor::run_batch`（`crates/tool/src/execution/executor.rs`）：线程范围落在工具闸门旁边，每个调用仍走 policy/审批/spill，结果按句柄顺序 `join`；`run_tools` 只负责计划、重复、钩子与落盘，不再自己起线程。运行时 `ExecutorRunner`（CLI 与宿主共用）与子代理的 `ChildToolRunner` 也覆盖了 `execute_batch`：前者只在多调用且不含编辑工具时走原生批次（单条或编辑仍走 `run`，`auto_verify` 不会被批次绕过），后者把整个组交给子代理 worktree 上的同一个 `Executor`。`ToolAdmission::execute_batch` 对未广告调用就地拒为 `unknown_tool`，它两侧已广告的调用仍走批次，不会因为一个陌生名字把整组串行化。不安全的调用是屏障：它两侧的调用不会重叠，所以「写之后读」的顺序一定成立。
 - **顺序是契约不是副产品**：结果按**调用顺序**落日志，而不是完成顺序。有一条测试专门钉这件事（慢 200ms / 中 40ms / 快 1ms 三个读，完成顺序是倒的，日志里的 `callId` 仍是 `slow,fast,fastest`）。
 - **任一条返回错误时**：同组里已经发出的调用不撤回（只有只读工具会被标成 safe，所以代价是「多发了几次读」）；工具 panic 只让那一条变成 `Refused`，不带走整轮。审批仍是串行的——`Approver` 在调用线程上问人，并行组里混进需要审批的调用时它自己排队。
 - **测试**：`crates/agent/tests/parallel_tools.rs` 六条（三条读真的重叠、结果按调用序、不安全调用永不重叠、宽度上限生效、宽度为 1 就是老的串行循环、并行组内的重复拒跑仍写一条 `repeat_refused` 结果而不是留下孤儿槽位）；`crates/tool/src/execution/executor.rs` 两条（原生 `Executor::run_batch` 真的并发、结果仍按调用序；不安全调用是屏障，读不会与写重叠）；`crates/tool/src/execution/registry.rs` 两条（声明来自工具本身且未知名是 false；内置工具的声明与副作用一致）；`crates/agent/src/loop/tool.rs` 一条单元测试（未广告调用在组中间时被就地拒绝，前后两段仍分别进批次）。整个 workspace 的通过数与套数见本轮 `check.ps1` 日志。
-- **还差的**：参考实现能在批次里记录「跳过」（中止后未执行的调用各留一行）与「提前结束」（某一工具宣告整轮收工），jw 这两件都没有——中止时未开始的调用直接不跑、不留行。这一条写进了 `docs/agent-gaps.md` 的 I 节，与 `ask_user`、重复调用提醒、每工具超时、spill、自动压缩并列。
+- **还差的**：参考实现能在批次里记录「跳过」（中止后未执行的调用各留一行）与「提前结束」（某一工具宣告整轮收工），wen 这两件都没有——中止时未开始的调用直接不跑、不留行。这一条写进了 `docs/agent-gaps.md` 的 I 节，与 `ask_user`、重复调用提醒、每工具超时、spill、自动压缩并列。
 ### agent 能力补齐：重复调用提醒（2026-11-23）
 
 > 2026-11-29 补记：本节记录的是当时只有 advisory 的形状；`RepeatGuard::note` 后来改成
@@ -185,16 +185,16 @@ node scripts/sync.cjs --dry "message"    # 只说会做什么，不写任何东�
 - **为什么不写看门狗**：`Tool` 是 `&dyn Tool`，没有 `static` 生命周期，`std::thread::scope` 会在作用域结束时 join 掉那个线程——等于没超时；换成 detach，写工具就会在后台继续写盘，而日志里已经记了一条超时，那是对读者的谎。所以这里只做**协作式**：工具声明预算，执行器盖截止时刻，工具在能停的地方看它。不能自己停的工具（写盘、起进程）一律不声明，`None` 是唯一诚实的答案。
 - **形状**：`crates/tool/src/boundary/contract.rs` 的 `Tool::timeout() -> Option<Duration>` 默认 `None`；`Call` 多一个 `#[serde(skip)] deadline: Option<Instant>` 与 `remaining()`。`skip` 是关键：截止时刻是这一次运行的调度事实，不该进日志、也不该进重放——测试逐字断言序列化出来的 JSON 里没有 `deadline`。
 - **谁在用**：`fs_grep` 声明 30s，在每个文件之间检查；跑完预算就把**已经找到的匹配**一起交回，并说明「可能不完整」——悄悄返回半份结果比报错更坏。`fs_glob` 声明 20s，逐文件检查，报出已收集的条数。`shell` 不声明预算（长命令就是它的用途），但外层若给了截止时刻，它把命令超时夹到剩余时间里，`timeoutMs` 记生效值，`timeoutBudgetMs` 记是预算把它压下来的。
-- **测试**：`crates/tool/src/lib.rs` 3 条（声明预算的工具真的读到截止时刻、不声明就永远没有、序列化里没有 `deadline`），`registry.rs` 1 条（只有 fs_grep/fs_glob 声明，fs_read/fs_write/fs_edit/shell/todo_write/present 都不声明），`fs.rs` 2 条（零预算的搜索与遍历各自报自己的预算秒数），`shell.rs` 2 条（外层截止压过模型请求的 60s、没有截止时不改模型请求）。`cargo test -p jw-tool --lib` 102 passed。
+- **测试**：`crates/tool/src/lib.rs` 3 条（声明预算的工具真的读到截止时刻、不声明就永远没有、序列化里没有 `deadline`），`registry.rs` 1 条（只有 fs_grep/fs_glob 声明，fs_read/fs_write/fs_edit/shell/todo_write/present 都不声明），`fs.rs` 2 条（零预算的搜索与遍历各自报自己的预算秒数），`shell.rs` 2 条（外层截止压过模型请求的 60s、没有截止时不改模型请求）。`cargo test -p wen-tool --lib` 102 passed。
 ### agent 能力补齐：spill（2026-11-23）
 
 原来只有截断：超限就丢中间，模型再也拿不回被丢掉的部分。现在大输出会整份落到磁盘上，transcript 里留开头和一句指路。
 
-- **落点**：`crates/tool/src/execution/executor.rs` 的 `spill`，在 `Executor::run` 里**截断之前**调用——截断之后就没有原文可写了。文件是 `<工作区>/.jw/spill/<callId>-<毫秒>.txt`，transcript 里是前 4 KiB 加一句「完整内容在 `…`，用 fs_read 分页读」，meta 记 `spillPath` 与 `spillBytes`。
+- **落点**：`crates/tool/src/execution/executor.rs` 的 `spill`，在 `Executor::run` 里**截断之前**调用——截断之后就没有原文可写了。文件是 `<工作区>/.wen/spill/<callId>-<毫秒>.txt`，transcript 里是前 4 KiB 加一句「完整内容在 `…`，用 fs_read 分页读」，meta 记 `spillPath` 与 `spillBytes`。
 - **为什么必须在工作区内**：`fs_read` 对工作区外的路径一律以 `outside_workspace` 拒绝（`crates/tool/src/builtin/files/fs.rs` 的 `resolve_path`）。把原文写进数据目录更干净，但模型读不到——给一个读不到的引用等于没给。
 - **写盘失败不撒谎**：保留完整输出，meta 记 `spillError`，不写 `spillPath`。错误输出根本不落盘：错误本来就短，搬进文件只会让失败更难读。
 - **教训（这里已经踩过一次）**：`spill` 的预览按**字符边界**切（`head()`），不能按字节切——半个中文字符不是文本。
-- **测试**：`crates/tool/src/lib.rs` 3 条 —— 5 KB 输出落盘且文件逐字节相同、引用路径能在工作区里读回；500 字节输出低于阈值时连 `.jw/spill` 目录都不建；工作区被占成一个普通文件时保留 5 KB 原文并记 `spillError`。`cargo test -p jw-tool --lib` 105 passed。
+- **测试**：`crates/tool/src/lib.rs` 3 条 —— 5 KB 输出落盘且文件逐字节相同、引用路径能在工作区里读回；500 字节输出低于阈值时连 `.wen/spill` 目录都不建；工作区被占成一个普通文件时保留 5 KB 原文并记 `spillError`。`cargo test -p wen-tool --lib` 105 passed。
 
 ### agent 能力补齐：自动压缩（2026-11-23）
 
@@ -223,10 +223,10 @@ ask_user 是唯一能从界面看到的，其余五项的行为都发生在循�
 
 - **并行（①）**：假 provider 一次回三个同参 `web_fetch`（都指向本地一个睡 2 秒的端点）。日志里三条 `tool/call` 落在 14 ms 内（ts 391605/391614/391619），三条 `tool/result` 也在 16 ms 内返回（493633/493641/493649），每条 `meta.durationMs` 都是 2005。串行执行会是约 6 秒、结果彼此相隔 2 秒——这里整体只花了 2 秒。
 - **重复提醒（②）**：同一个断言场景里第三次同参调用的工具消息末尾出现了 `[reminder] this is identical call #3 to \`web_fetch\` since the last user message…`（在 provider 收到的第 6 个请求体里逐字读到）。会话日志里 `[reminder]` 出现 0 次——提醒是模型侧推导，不进持久记录。
-- **spill（④）**：让模型 `fs_grep` 一个 1.3 MB 的文件。日志里 `tool/result` 的 `output` 只有 4 319 字节，带 `[spilled] this tool returned 65570 bytes…` 与 `.jw/spill/call_grep_1-1795391493755.txt`；磁盘上那个文件 65 570 字节。**这一步抓到一个真缺陷**：阈值原本是 128 KiB，而内置工具自己就先把输出砍到 64 KiB（`truncate::DEFAULT_MAX_BYTES`），所以第一次跑（阈值 128 KiB）时 1.3 MB 的输出一次都没落盘，被截断丢掉了。修法是把 `DEFAULT_SPILL_BYTES` 降到 32 KiB，并加一条防回归测试断言「阈值必须低于截断线」——高过它的阈值是死代码，因为要救的字节早就被工具自己扔了。
+- **spill（④）**：让模型 `fs_grep` 一个 1.3 MB 的文件。日志里 `tool/result` 的 `output` 只有 4 319 字节，带 `[spilled] this tool returned 65570 bytes…` 与 `.wen/spill/call_grep_1-1795391493755.txt`；磁盘上那个文件 65 570 字节。**这一步抓到一个真缺陷**：阈值原本是 128 KiB，而内置工具自己就先把输出砍到 64 KiB（`truncate::DEFAULT_MAX_BYTES`），所以第一次跑（阈值 128 KiB）时 1.3 MB 的输出一次都没落盘，被截断丢掉了。修法是把 `DEFAULT_SPILL_BYTES` 降到 32 KiB，并加一条防回归测试断言「阈值必须低于截断线」——高过它的阈值是死代码，因为要救的字节早就被工具自己扔了。
 - **自动压缩（⑤）**：假 provider 每轮回 180 KB 正文（带 `MARK-<n>` 前缀），用 `POST /api/sessions/{id}/messages` 连发 6 轮。第 4 轮开始时日志出现 `compaction/start{from:1,to:19}` → `compaction/summary{summary:"SUMMARY-MARK: earlier turns collapsed into one record."}` → `compaction/end{ok:true}`；provider 收到的请求体从第 3 轮的 378 596 字节（含 `MARK-1`）降到第 5 轮的 18 473 字节，且不再含 `MARK-1`/`MARK-2`、只含摘要文字。摘要请求确实带 `Summarize the transcript below` 那句固定指令。
-- **每工具预算（③）**：没有真机。`fs_grep` 的 30 秒、`fs_glob` 的 20 秒预算要在真机上耗尽，需要一个几十万文件的目录，代价与收益不成比例；这一项的证据是 8 条单测（含「声明预算的工具真的读到截止时刻」「shell 的外层预算压过 timeout_ms 并写进 meta」）与 `cargo test -p jw-tool` 112 passed，如实标注为「仅单测」。
-- **环境注记**：`POST /messages` 需要三样东西才通——`Authorization: Bearer <token>`、`X-JW-Protocol: 1`、以及同源的 `Origin`（缺 protocol 报 `protocol_required`，缺 Origin 报 `forbidden: missing or foreign Origin header`）；另外 `Invoke-WebRequest` 走系统代理会连不上 localhost，要用 node 的 `fetch` 或 `-Proxy $null`。
+- **每工具预算（③）**：没有真机。`fs_grep` 的 30 秒、`fs_glob` 的 20 秒预算要在真机上耗尽，需要一个几十万文件的目录，代价与收益不成比例；这一项的证据是 8 条单测（含「声明预算的工具真的读到截止时刻」「shell 的外层预算压过 timeout_ms 并写进 meta」）与 `cargo test -p wen-tool` 112 passed，如实标注为「仅单测」。
+- **环境注记**：`POST /messages` 需要三样东西才通——`Authorization: Bearer <token>`、`X-WEN-Protocol: 1`、以及同源的 `Origin`（缺 protocol 报 `protocol_required`，缺 Origin 报 `forbidden: missing or foreign Origin header`）；另外 `Invoke-WebRequest` 走系统代理会连不上 localhost，要用 node 的 `fetch` 或 `-Proxy $null`。
 
 ### agent 能力补齐：批次结算、batch 与计划模式（2026-11-23）
 
@@ -254,7 +254,7 @@ ask_user 是唯一能从界面看到的，其余五项的行为都发生在循�
 
 界面的门禁只能证明「不崩」，证不了「能干活」。所以拿真模型跑了两轮真任务：树外一个独立小 crate（`duration_probe`），任务是修一个故意写坏的 `parse_duration`——`s` 当成毫秒、不认 `ms`、`m` 只乘 60，集成测试文件 `duration.rs` 里四条测试红着。
 
-| | 第一轮（照着红测试修） | 第二轮（加 `jw` 单位 + 自己写测试） |
+| | 第一轮（照着红测试修） | 第二轮（加 `wen` 单位 + 自己写测试） |
 | --- | --- | --- |
 | 模型调用 / 工具调用 | 11 / 12 | 6 / 5 |
 | 输入 token | 4442 → 7554 | 7861 → 9317 |
@@ -262,18 +262,18 @@ ask_user 是唯一能从界面看到的，其余五项的行为都发生在循�
 | 结果 | 改 9 行，5 passed | 改 27 行，7 passed（新增 2 条） |
 
 - **接入点**：本机 magpie 网关（OpenAI 兼容，`/v1/models` 与 `/v1/chat/completions`），模型 `auto/deepseek-v4.1-flash`。这次官方端点用不上：凭据文件里 `DEEPSEEK_API_KEY` 与 dashscope 的 `QWEN_API_KEY` 实测都 401。
-- **怎么发**：`POST /api/sessions/{id}/messages`，四个头缺一不可——`Authorization: Bearer <token>`、`X-JW-Protocol: 1`、`Origin`（必须与 `--addr` 一致）、`Idempotency-Key`（唯一值）。缺了分别回 400 `protocol_required`、403、428 `precondition_required`；成功是 202 加一个 `seq`。命令行里带中文 body 要用 `curl.exe --data-binary @file.json`，`Invoke-WebRequest` 那条路这次只回空 status（没查到底，绕过去了）。
+- **怎么发**：`POST /api/sessions/{id}/messages`，四个头缺一不可——`Authorization: Bearer <token>`、`X-WEN-Protocol: 1`、`Origin`（必须与 `--addr` 一致）、`Idempotency-Key`（唯一值）。缺了分别回 400 `protocol_required`、403、428 `precondition_required`；成功是 202 加一个 `seq`。命令行里带中文 body 要用 `curl.exe --data-binary @file.json`，`Invoke-WebRequest` 那条路这次只回空 status（没查到底，绕过去了）。
 - **第一轮它做对的细节**：`strip_suffix` 先剥 `ms` 再 `s` 再 `m`——顺序错了会把 `500ms` 读成 500 秒；换算是 `checked_mul`。
 - **第二轮它做对的细节**：`overflow_is_none` 写得有分寸——`u64::MAX` 毫秒本身合法要 `Some`，换更大单位才 `None`，还补了「数字大到连 parse 都失败」。而且它主动说明「溢出路径上一轮就已经是 `checked_mul`，这条需求其实是补测试锁住已有行为」；源码我核过，说得对。
 - **它做对的一件小事**：这台机器 `rustup` 没有默认 toolchain，裸 `cargo test` 报 `could not choose a version of cargo to run, because one was not specified explicitly, and no default is configured.`。它改用 `cargo +stable` 跑通，并且**拒绝**替我们执行 `rustup default stable`（理由是那会改用户级配置）。发现环境问题、绕过去、说清楚、不擅自动用户配置——这四件事一起做对，比修好那个函数更值钱。
-- **复核**：两轮的 `cargo test` 我自己在探针仓库里重跑过（5 passed / 7 passed）；`git diff --stat` 只有 `src/lib.rs` 与集成测试文件 `duration.rs` 两个文件，没有顺手改别的。会话日志与探针仓库都留在树外（`jw-agent-home` 与探针目录），没进这棵树。
+- **复核**：两轮的 `cargo test` 我自己在探针仓库里重跑过（5 passed / 7 passed）；`git diff --stat` 只有 `src/lib.rs` 与集成测试文件 `duration.rs` 两个文件，没有顺手改别的。会话日志与探针仓库都留在树外（`wen-agent-home` 与探针目录），没进这棵树。
 
 这件事改变了两处旧说法：`README.md` 的「真正的限制」与下面「真实限制」里那条「移植期间没有对示例端点发过真实请求」。现在补了例外，但**没有**变成「端到端验过 HTTPS」——两轮走的都是本机 `http://127.0.0.1`，TLS 与根证书那条路径仍然只对着脚本化服务器验证过。
 ## 刻意没造的东西
 
 这些是决策，不是待办。关掉其中一条会改变这个产物声称什么，所以每条都需要自己的 ADR，而不是一个安静的提交。
 
-- **Office 的渲染**（打开、排版、打印）。原生 `jw office` 已做 DOCX/XLSX 读写与 PPTX 标题/要点读写；渲染和格式转换仍不是它的事，转换依赖 LibreOffice。
+- **Office 的渲染**（打开、排版、打印）。原生 `wen office` 已做 DOCX/XLSX 读写与 PPTX 标题/要点读写；渲染和格式转换仍不是它的事，转换依赖 LibreOffice。
 - **[09-platform-tier.md](09-platform-tier.md) §6 里的非目标**：浏览器内终端复用器、ACP agent 协议、Office 的*渲染*、图像生成模型，以及任何 DSH/DS 服务器依赖。这里的"终端复用器"指的是全屏 xterm 那种东西，它仍然没有；有的是一条行式命令通路（上一节最后一条），两者不是同一件东西。这棵树按设计是进程内 Rust。桌面壳曾在这张清单上，后来按需造了出来；它打开的编辑器现在也能保存，因为一次保存走的是 `PUT /api/sessions/{id}/file`——带 `expectedSha256`、落一条 `file/write` 事件并按只读会话、路径逃逸、过期摘要拒写——这是"一个人按键"的动作，不是模型的动作，所以它既不绕过策略也不绕过审批提示，而 `file/write` 事件正是让它可复核的东西。
 - **DSH 实现方式的 `archive-admission`** 被替换成一条真正的 `session/archived` 事件，加上在新工作进来的两道门口做的检查（[agent-gaps.md](agent-gaps.md) 解释了为什么这里没有否决面）。
 
@@ -292,11 +292,11 @@ ask_user 是唯一能从界面看到的，其余五项的行为都发生在循�
 
 1. **永远不要用 PowerShell 字符串插值去构造 Rust 或 Markdown 字符串。** 那里反引号和反斜杠是转义符，而且损伤是静默的：一个孤立的 CR、BEL（`0x07`）或 FF（`0x0C`）曾经落进 `agent.rs` 和 `cli/lib.rs` 的注释里，还活过了 fmt、clippy 和 review，因为 `clippy` 不检查那些字节。用编辑器工具或脚本文件。怀疑就查：`Select-String -Pattern '[\x00-\x08\x0b\x0c\x0e-\x1f]' -Path crates -Recurse`。
 2. **Linux 上的 `ETXTBSY`。** 只要有*任何*进程以写方式打开着文件，`exec` 就会被拒，而兄弟线程的 `fork` 会在 `exec` 之前的那一瞬继承写者的描述符。`crates/plugin/src/host/connection.rs` 里的 `spawn_retrying_busy` 会重试一秒。同样的形状会出现在任何"刚写完二进制就立刻运行"的地方。
-3. **不是 bug 的并行测试抖动。** `jw-mcp --test http` 与 `jw-ws --lib` 在 `check.ps1` 里可能失败（端口竞争），单独跑就过。在"修"它们之前先重跑。靠放松断言来修抖动，就是真实回归混进来的方式。
+3. **不是 bug 的并行测试抖动。** `wen-mcp --test http` 与 `wen-ws --lib` 在 `check.ps1` 里可能失败（端口竞争），单独跑就过。在"修"它们之前先重跑。靠放松断言来修抖动，就是真实回归混进来的方式。
 4. **`Event::new` 会把 `seq = 0` 留下来。** 你手写的日志必须自己给密集的 `seq`、32 位十六进制的 `id` 和毫秒级 `ts`，否则读取器会报 `not dense`，测试看起来像"记录从来没被写下来"。
 5. **`Config::load` 不调用 `validate`。** 负值与自相矛盾的测试必须显式调 `cfg.validate()`。
 6. **挪动这棵树可能毁掉 `.git`。** 当 shell 的 cwd 在源目录里面时，`Move-Item` 会退化成半途而废的复制；删掉那份副本把 `.git` 一起带走了，83 个本地提交只好从远端重建。先把 cwd 挪出去，再比较文件数和抽样哈希，并单独检查 `.git`。
-7. **改名让文档一致了，文件有时没有。** 当 `forge` 变成 `jw` 时，正文里的引用被重写了，但某个文件名没有，于是索引指向 `dsh-vs-jw.md` 而文件还叫 `dsh-vs-forge.md`。如果你要改名，改完之后把两种拼写都 grep 一遍。
+7. **改名让文档一致了，文件有时没有。** 当 `forge` 变成 `wen` 时，正文里的引用被重写了，但某个文件名没有，于是索引指向 `dsh-vs-wen.md` 而文件还叫 `dsh-vs-forge.md`。如果你要改名，改完之后把两种拼写都 grep 一遍。
 8. **`cargo fmt` 会重排你正要改的那个测试。** 格式化之后把文件读回来，再拿某一行精确文本去锚定编辑。
 9. **一条 CSS 规则和一个 `className` 对不上时，失败是静默的。** 工具卡片的头是 `className="tool-head"`，而样式表定义的是 `.tool-card-head`；`.tool-callid` 对的是 JSX 里的 `tool-call-id`。没有任何报错，`gap` 就是不生效，渲染出来是 `fs_writecall_smoke_1`。不抛异常的布局 bug 靠看截图找，不是靠读那两个文件。
 10. **flex item 不会缩到比它最长的单词更窄。** `.session-head` 在一个 flex 行里，默认 `min-width: auto`，于是一条长错误消息把整个文档撑得比窗口还宽，把 agent 面板挤出了屏幕。修法是在会变大的那个 item 上加 `min-width: 0` 加 `overflow: hidden`；CSS 审查找不到这个，按真实窗口尺寸截一张图才找得到。
@@ -307,7 +307,7 @@ ask_user 是唯一能从界面看到的，其余五项的行为都发生在循�
 ## 先做的三件事
 
 1. `pwsh -NoProfile -File .\check.ps1` —— 如果它不是 `check: ok`，停下来先把环境修好，再读任何代码。
-2. `.\bin\jw.exe doctor` 与 `.\bin\jw.exe web --addr 127.0.0.1:8811` —— UI 是看日志、投影和工具是否一致的最快办法。token 打印在 **stderr** 上。
+2. `.\bin\wen.exe doctor` 与 `.\bin\wen.exe web --addr 127.0.0.1:8811` —— UI 是看日志、投影和工具是否一致的最快办法。token 打印在 **stderr** 上。
 3. 规划任何东西之前先读 [agent-gaps.md](agent-gaps.md)。它是"DSH 有而本树没有"的账本，每项旁边带着代价，而且是那份对比唯一的书面出处。
 
 ## 交回去

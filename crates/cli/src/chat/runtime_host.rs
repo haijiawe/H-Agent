@@ -4,10 +4,10 @@
 //! opens a browser, or prints diagnostics. This module is where those product
 //! decisions stay.
 
-use jw_config::MCPOAuthConfig;
-use jw_runtime::McpAuth;
+use wen_config::MCPOAuthConfig;
+use wen_runtime::McpAuth;
 
-/// `jw-cli`'s MCP OAuth implementation, injected into the runtime.
+/// `wen-cli`'s MCP OAuth implementation, injected into the runtime.
 pub struct HostMcpAuth;
 
 impl McpAuth for HostMcpAuth {

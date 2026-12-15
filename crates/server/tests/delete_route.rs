@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 #[test]
 fn deleting_removes_the_log_and_takes_the_session_off_the_list() {
-    let fixture = Fixture::start("jw-delete-route", "ok", "delete-route-test");
+    let fixture = Fixture::start("wen-delete-route", "ok", "delete-route-test");
     let id = fixture.create();
     let log = fixture
         .data_dir
@@ -41,7 +41,7 @@ fn deleting_removes_the_log_and_takes_the_session_off_the_list() {
 #[test]
 fn deleting_an_id_that_never_existed_is_not_found() {
     // A 200 here would teach a client its typo worked.
-    let fixture = Fixture::start("jw-delete-route", "missing", "delete-route-test");
+    let fixture = Fixture::start("wen-delete-route", "missing", "delete-route-test");
     let (status, body) = fixture.call(
         "POST",
         "/api/sessions/s_does_not_exist/delete",
@@ -53,7 +53,7 @@ fn deleting_an_id_that_never_existed_is_not_found() {
 
 #[test]
 fn deleting_twice_answers_not_found_the_second_time() {
-    let fixture = Fixture::start("jw-delete-route", "twice", "delete-route-test");
+    let fixture = Fixture::start("wen-delete-route", "twice", "delete-route-test");
     let id = fixture.create();
     let path = format!("/api/sessions/{id}/delete");
     let (first, _) = fixture.call("POST", &path, Some(&json!({})));

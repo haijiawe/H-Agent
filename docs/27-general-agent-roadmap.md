@@ -1,17 +1,17 @@
 # 27 通用 Agent 完善路线
 
-**状态：Wave 0 已落地（2026-12-04）：离线 G1–G8 fixture 卡、`jw eval --general`
+**状态：Wave 0 已落地（2026-12-04）：离线 G1–G8 fixture 卡、`wen eval --general`
 离线自检、`--general --live` 真实模型运行、`--repeat`/`--baseline` 稳定性与基线比较、
 `--history`/`--trend` 归档与趋势、`--gate` 回归门禁、`--brief` 失败改进简报、
-`jw self repair` 的隔离工作树修复循环、`jw self cycle` 的评测到修复编排、
-`jw self evolve` 的全量卡集回归门禁与修复编排、`jw doctor` 的通用能力段都已
+`wen self repair` 的隔离工作树修复循环、`wen self cycle` 的评测到修复编排、
+`wen self evolve` 的全量卡集回归门禁与修复编排、`wen doctor` 的通用能力段都已
 落地。8 卡单轮是 8/8，`--repeat 3` 是 23/24（G6 抖动），所以卡与 runner 算落地，稳定性
 还不算通过。2026-12-13 卡集增加了 G10（XLSX 指定工作表），当前是 G1–G8 + G10 共九张；
 下文 8 卡数字保留为 2026-12-04 的基线，不是九卡结果。Wave 2 的 Office 原生 CLI 已落地
 DOCX/XLSX 读写与 PPTX 标题/要点读写，其余未开工。**
 **基线：`b4a8f1c`（Wave 0 之前的仓库基线）。**
 
-这份文档回答一个问题：`jw` 已经是一个能干活、也能写代码的本地 Agent 宿主，离“通用
+这份文档回答一个问题：`wen` 已经是一个能干活、也能写代码的本地 Agent 宿主，离“通用
 Agent 工作台”还差什么，按什么顺序补，怎样才算补完。
 
 它不重复 [26 号文档](26-agent-console-admin.md) 的七类管理面缺口，也不重复
@@ -64,9 +64,9 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 
 | 能力 | 现在到哪 | 缺口 |
 | --- | --- | --- |
-| 持久执行 | `jw web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
+| 持久执行 | `wen web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测；每条内置线路的每个账号有独立令牌文件 | 逐线路模型目录、成本/上下文视图仍未做 |
-| Office | 原生 `jw office` 已能读写 DOCX/XLSX、写 PPTX 标题/要点并读回文本；`doctor` 报 native | 缺模板/样式/图片/页眉/批注、原地编辑、批量转换与内置工具契约 |
+| Office | 原生 `wen office` 已能读写 DOCX/XLSX、写 PPTX 标题/要点并读回文本；`doctor` 报 native | 缺模板/样式/图片/页眉/批注、原地编辑、批量转换与内置工具契约 |
 | 数据 | 可写脚本 + shell；没有第一等数据工具 | 缺 CSV/JSON/SQLite 的稳定读取、查询、图表与可复算产物 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
@@ -76,13 +76,13 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | PR/CI | CLI 能 verify、生成/发布 PR；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`，会话页有只读面板 | 浏览器没有 PR 状态、CI 结果、review 队列；发布仍由 CLI 执行 |
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
 | 多模态 | 能读图、PDF 文本、媒体元数据/抽帧/ASR 接线 | 没有 OCR、内置 ASR、图像生成、视频理解的一等工具 |
-| 评测/观测 | `jw eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
+| 评测/观测 | `wen eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
 | 安装/更新 | `doctor`、单二进制 | 缺首次运行向导、自动更新、跨平台安装包 |
 
 ### 1.3 改造前的 Office 技能是什么（2026-12-02 之前）
 
 `skills/office/SKILL.md` 当时不是运行时库，也不是内置解析器。它是一份按需加载的提示词：
-告诉模型先跑 `jw doctor` 看 `python-docx`/`openpyxl`/`python-pptx` 是否可用，再写
+告诉模型先跑 `wen doctor` 看 `python-docx`/`openpyxl`/`python-pptx` 是否可用，再写
 一个 `.py` 脚本、用 shell 跑它、最后读回输出并报告计数。它解决的是“宿主没有 Office
 工具时，模型怎么不手写 OOXML”的问题。
 
@@ -92,12 +92,12 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 
 **`SKILL.md` 本身不能生成文件。** 它只能告诉模型“下一步运行什么”。改造前它运行的是
 Python 脚本；把 Python 删掉，这份 md 就没有可执行的落点。所以“只写 md”只够做说明书，
-不够做能力。正确的分工是：md 保留为操作说明，底层执行器换成 Rust 的 `jw office`
+不够做能力。正确的分工是：md 保留为操作说明，底层执行器换成 Rust 的 `wen office`
 命令；md 负责调用，Rust 负责生成、读取和报错。
 
 ### 1.4 原生 Office 切片（2026-12-02，已落地）
 
-`jw office` 已经接进 CLI，底层是 `crates/cli/src/office/officefmt.rs`：用 `zip` 读写
+`wen office` 已经接进 CLI，底层是 `crates/cli/src/office/officefmt.rs`：用 `zip` 读写
 OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Office。
 
 - **DOCX**：写段落、标题和表格；读段落和表格。
@@ -105,7 +105,7 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
   inlineStr、sharedStrings、数字、布尔和公式。
 - **PPTX**：读每页文本；写 `slides` spec 的标题与要点，16:9 空白版式、纯文本框。
   不写图片、表格、备注或主题；空 `slides` 返回 `office_format`，不生成文件。
-- **`skills/office/SKILL.md`**：已从 Python 脚本改成调用 `jw office`，并把
+- **`skills/office/SKILL.md`**：已从 Python 脚本改成调用 `wen office`，并把
   “PPTX 标题/要点可写”“转换仍走 LibreOffice”写清楚。
 - **测试**：DOCX 段落/表格往返、XLSX 值/公式/布尔往返、XLSX sharedStrings
   与真实表名、PPTX 文本读取与 presentation 顺序、PPTX 标题/要点往返、PPTX 空
@@ -147,7 +147,7 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
 
 - 在 `tests/golden/general/` 下建了 G1–G8 任务卡：每张带 prompt（G5 是两轮 `prompts`）、
   `seeds`、`fixture`、`allowedTools`、预算、`requires` 与 `checks`。
-- 扩了 `jw eval`：`--general --list`、`--general --task <id>`、默认跑全部卡。
+- 扩了 `wen eval`：`--general --list`、`--general --task <id>`、默认跑全部卡。
   不带 `--live` 时只把卡里的 `fixture` 写进临时工作区并执行检查，**不调用模型**；报告固定
   写 `agent=not-run`，JSON 固定 `agentRan: false`。标了 `liveOnly` 的检查被跳过并计数。
 - `--general --live` 用配置里的真实 provider 跑同一批卡：临时工作区里只写 `seeds`，不写
@@ -164,35 +164,35 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
   和“不许改期望值”的约束），一次运行一个目录；没有失败也写索引，空结果同样留痕。
   `check.ps1 -EvalGate` 与 `make eval-gate` 是 opt-in 入口，不在默认门禁里，因为要真实
   模型和 token。
-- `jw self repair <brief>` 接上简报的下一半：从 `HEAD` 开临时 git 工作树，让一个
-  `jw chat` 回合只改工作树，写 `repair.patch`、跑 `--verify`、按 `--task` 复测卡，
+- `wen self repair <brief>` 接上简报的下一半：从 `HEAD` 开临时 git 工作树，让一个
+  `wen chat` 回合只改工作树，写 `repair.patch`、跑 `--verify`、按 `--task` 复测卡，
   全部通过且显式 `--apply` 才 fast-forward。失败保留工作树；没有检查跑过的修复不能被
   `--apply`。它不替人决定“要不要合”，只把“改了什么、凭什么说改对了”摆出来。
-- `jw self cycle --task <id>` 把评测、失败简报和修复串成一轮：先跑 live 卡，失败时
+- `wen self cycle --task <id>` 把评测、失败简报和修复串成一轮：先跑 live 卡，失败时
   读取该轮最新的 `index.md` 交给 `self repair`，默认留下验证过的提案，显式 `--apply`
   才合并并按 `--rounds` 继续复测；没有简报就停，已经通过就不再启动修复回合。它仍然是“人选卡、
   选模型、决定合并”的编排，不是无人值守的自主进化。
-- `jw self evolve [--baseline <file>]` 把单卡循环扩到全量：跑完整 general-live 卡集，
+- `wen self evolve [--baseline <file>]` 把单卡循环扩到全量：跑完整 general-live 卡集，
   取第一张失败卡 repair，再在修复工作树重跑全部卡。只有卡总数不变、通过数严格增加、且
   baseline gate 通过才允许 `--apply`；默认 proposal。省略 `--baseline` 时用
   `<data-dir>/evolve/baselines/<repo>-<hash8>.json`，不存在就先跑一次全量记录，失败运行
   不会被当成 baseline。每次运行追加到 `<data-dir>/evolve/ledger.jsonl`，同一仓库上一次
   已合并的最高分成为下一次的下限；`--restore` 允许从低谷爬回最佳分，但修复后仍须高于
-  修复前。成功合并打本地标签 `evolve/gen-NNNN`，`jw self history` 列出每代分数与
+  修复前。成功合并打本地标签 `evolve/gen-NNNN`，`wen self history` 列出每代分数与
   标签，两代之间可直接 `git diff`。
-- `jw self grow --from <card> [--card <file>]` 把“下一张卡”也交给机器：模型只能在隔离
+- `wen self grow --from <card> [--card <file>]` 把“下一张卡”也交给机器：模型只能在隔离
   工作树新增一张更难的卡，先证明它在当前 checkout 上失败，再走 `self repair`；修复前后都
   要求旧卡集完整通过，最终 `旧卡 + 新卡` 全绿才允许 `--apply`。新卡直接通过会报
   `already-capable` 且不合并，所以“模型写了一张卡”本身不算提升。`--card` 直接回放调用方
   提供的 JSON 卡，跳过出卡回合但仍走全部失败/修复/全量门禁，用来把“手工造一张真正绕不过
-  的卡”变成可重复实验。卡里的 `command` 检查在卡工作区里启动当前 JW 二进制，检查退出
+  的卡”变成可重复实验。卡里的 `command` 检查在卡工作区里启动当前 WEN 二进制，检查退出
   码和 stdout/stderr，能挡住“模型提前拼好产物文件”的绕过。
-- `jw self skill --from <card> --name <slug>` 把已验证的卡固化成可复用技能：只允许
+- `wen self skill --from <card> --name <slug>` 把已验证的卡固化成可复用技能：只允许
   写 `skills/<name>/SKILL.md`，要求四段正文和合法 frontmatter，先装到临时 root，再跑
-  仓库门禁；`--smoke-card` 会在临时 `JW_HOME` 下复测该卡。`--apply` 提交技能、打
+  仓库门禁；`--smoke-card` 会在临时 `WEN_HOME` 下复测该卡。`--apply` 提交技能、打
   `evolve/gen-NNNN` 标签并写 `codified` 账本。这样每一代不仅有代码 diff，还有可安装的
   流程资产。
-- `jw doctor` 增加了六行通用能力：`general.office`、`general.browser`、
+- `wen doctor` 增加了六行通用能力：`general.office`、`general.browser`、
   `general.search`、`general.asr`、`general.ocr`、`general.data`。缺失一律 `SKIP` 并写清
   缺什么；它们都不影响退出码，因为“这台机器没配搜索”不是 harness 故障。
 - 本机基线（Windows，2026-12-04）分两半。离线检查的是卡、fixture 与检查器是否一致；
@@ -211,24 +211,24 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
 
 离线最后一行是 `8/8 fixtures passed; agent=not-run; live-only checks skipped=2`；live
 最后一行是 `8/8 live tasks passed; model=auto/deepseek-v4.1-flash`。live 那一轮的
-`tools` 是工具调用数（G5 跨两轮共 8 次），不是模型步数。同一次 `jw doctor` 的通用段：
+`tools` 是工具调用数（G5 跨两轮共 8 次），不是模型步数。同一次 `wen doctor` 的通用段：
 `general.office=OK`（原生 DOCX/XLSX/PPTX，`convert=missing`）、`general.browser=OK`
 （找到 Edge/Chrome）、`general.search=SKIP`（没有 `search.provider`/`search.endpoint`）、
-`general.asr=SKIP`（没有 `JW_ASR_CMD`）、`general.ocr=SKIP`（PATH 上没有
+`general.asr=SKIP`（没有 `WEN_ASR_CMD`）、`general.ocr=SKIP`（PATH 上没有
 `tesseract`）、`general.data=SKIP`（PATH 上没有 `sqlite3`；CSV/JSON 仍可经
 `fs_read` + shell 读取）。
 
 **首轮 live 暴露并修掉的问题**：G2 的首版 prompt 用 `read --json` 的输出形状
-（`paragraphs`/`tables`）当写 spec，而 `jw office write` 当时会忽略未知顶层字段，
+（`paragraphs`/`tables`）当写 spec，而 `wen office write` 当时会忽略未知顶层字段，
 写出一个 0 段的 DOCX 并返回成功。把 live 检查从“文件存在”改成真正读回 DOCX 之后，这个
 静默空文件立刻暴露。修法是双向的：`office write` 现在拒绝未知顶层字段和空 `blocks`
 （`office_spec`，不创建文件），G2 的 spec 改成 `format` + `blocks`；G2 的 live 检查用
-`jw office read` 的同一套 reader 断言 3 个正文段落、1 张表、3 行、以及关键文本确实
+`wen office read` 的同一套 reader 断言 3 个正文段落、1 张表、3 行、以及关键文本确实
 在文件里，不采信模型自报的 `document.json`。G3 原来允许 `fs_write`，模型可以绕开 shell
 完成任务；现在 `allowedTools` 只有 `shell`，任务真正测的是有序 shell 操作。G5 的
 `checkpoint` 不是工具名，已从 `allowedTools` 移除（checkpoint 是文件工具内部的恢复机制）。
 
-**验收**：`jw eval --general --list` 能列出任务；离线与 live 都给出 0/1 退出码；
+**验收**：`wen eval --general --list` 能列出任务；离线与 live 都给出 0/1 退出码；
 文档记录本机真实结果。以上已满足。**限制**：live 结果只说明这个模型在这台机器上
 这一轮的表现；它不是统计基准，也不能外推到别的 provider 或别的模型。
 
@@ -251,10 +251,10 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
      第二个宿主得到 `Conflict`，不构建 agent；宿主被淘汰或进程死亡后锁由内核释放，
      下一个宿主接管并递增 epoch。每轮开始前 `ensure_current` 重读 epoch，旧宿主
      拒绝继续写。测试覆盖独占、释放后接管、epoch 递增、未知租约文件 fail closed，
-     以及两个 `WebRunner` 争同一会话。`jw chat` 也在整个命令生命周期里认领
+     以及两个 `WebRunner` 争同一会话。`wen chat` 也在整个命令生命周期里认领
      同一份租约，覆盖 `--resume`、`--continue` 和 goal 的每一轮，所以 chat 与 web
      不能同时推进同一个会话。
-   - **已落地启动全量恢复**：`jw web` 在创建新会话之前折叠所有日志，把每个
+   - **已落地启动全量恢复**：`wen web` 在创建新会话之前折叠所有日志，把每个
      缺少 `turn/end` 的最新轮次都关掉，而不只处理让 `POST /sessions` 返回 `409`
      的那个工作区。对每个候选先取该会话租约，再在租约下重读日志（两次查看之间
      结束的轮次不能再得到第二个结尾），追加
@@ -274,12 +274,12 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
      追加 `turn/end`、离开 runner 集合。测试用一个协作式 runner 验证了关停会取消
      在飞轮次并写下 `turn/end`，而不是把开放轮次留给下一次启动。
    - **已落地重试身份第一层**：`turn/start` 可选记录 `attempt` 与 `retryOf`；
-     `jw chat --retry-last` 只在最后一轮以 `error`、`cancelled` 或
+     `wen chat --retry-last` 只在最后一轮以 `error`、`cancelled` 或
      `interrupted` 结束时重跑同一问题，新轮次保留自己的编号并递增 `attempt`，
      失败的轮次永不改写。投影把两个字段暴露为 `Turn.attempt` /
      `Turn.retry_of`，缺失按第一次尝试读。
    - **已落地 `turn/end.interrupted` 词表**：死宿主留下的开放轮次不再伪装成
-     `cancelled + cancelledBy`；`jw chat --resume` 与 `jw web` 启动恢复都写
+     `cancelled + cancelledBy`；`wen chat --resume` 与 `wen web` 启动恢复都写
      `reason="interrupted"`，不带 `cancelledBy`。CLI、HTTP retry 和会话页都把
      `interrupted` 与 `error` / `cancelled` 一样视为可重试；旧日志里的
      `cancelled + cli:recovery` 仍被接受。只剩“继续/标记失败”的显式状态机。
@@ -341,14 +341,14 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
      `cancelled` / `interrupted` 且空闲时，会话页同时给出“继续这一轮”“重试上一轮”
      “放弃这一轮”。继续发送一条明确的新用户消息，让模型从当前进度往下做；重试沿用
      服务端日志里的原提示词；放弃只把这一轮写进本机浏览器的
-     `jw.dismissed-turn.<session>`，不改日志、不伪造事件，刷新后仍不再提示。
+     `wen.dismissed-turn.<session>`，不改日志、不伪造事件，刷新后仍不再提示。
 2. **Provider/模型**
    - 已落地 `GET /api/providers/providers.ts`：线路名、provider、模型、协议、端点、上下
      文窗口、凭据来源与备用线路；绝不返回密钥。设置页有“模型与线路”一节。
    - 已落地 `POST /api/providers/select`、`POST /api/providers/key`、
      `POST /api/providers/oauth` 与 `GET /api/providers/oauth/{id}`：切换已有
      凭据的线路、写 API key、在浏览器内启动 OAuth 登录。`Admin` trait 在
-     `jw-server`，读写 `config.json` 与令牌文件的实现只在 `jw-cli`。
+     `wen-server`，读写 `config.json` 与令牌文件的实现只在 `wen-cli`。
    - 切换前核对 token 的 `preset`，请求时 `Runtime::access_token` 再核对一次；
      不匹配就拒绝发送，不把上一条线路的 bearer 发给下一条。配置写入保留未知
      成员、清理旧 preset 字段、备份并原子替换；成功响应明确要求重启。
@@ -378,7 +378,7 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
    - 尚未落地：跨队列搬迁。那会改变模型何时看到消息，和排序、暂停都是两回事。
 
 **验收**：在一个回合中途 kill 宿主，重启后会话能显示“未收尾”并安全恢复；不会
-重复写同一个文件；Provider 写入后重启 `jw web`，日志记录新线路名但不记录密钥；
+重复写同一个文件；Provider 写入后重启 `wen web`，日志记录新线路名但不记录密钥；
 token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer 发到新 host。
 
 ### Wave 2：通用生产力工具（4 周）
@@ -386,10 +386,10 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 把“能写代码”扩成“能交付通用工作产物”。
 
 1. **Office 执行器（原生 Rust，CLI 先行）**（DOCX/XLSX 读写与 PPTX 标题/要点读写已落地，见 §1.4）
-   - 先新增 `jw office` CLI，底层是 Rust OOXML 库：`read`、`write`、`edit`、
+   - 先新增 `wen office` CLI，底层是 Rust OOXML 库：`read`、`write`、`edit`、
      `convert`，支持 `.docx`/`.xlsx`/`.pptx`/PDF 导出；参数是文档结构，不是一段
      Python 代码。
-   - `skills/office/SKILL.md` 继续作为操作说明，但改成调用 `jw office`；等 CLI
+   - `skills/office/SKILL.md` 继续作为操作说明，但改成调用 `wen office`；等 CLI
      稳定后，再把同一库包成内置 `office` 工具（可选），不先维护两套接口。
    - 容器层用 Rust 实现 ZIP/OOXML 读写，落在 `zip` crate 的 `deflate-flate2`
      feature 上；XML 直接生成与解析，没有引入 `quick-xml`、Office 引擎或 GUI 依赖。
@@ -401,7 +401,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
    - 转换仍可调用 LibreOffice（PDF/ODT/旧格式）；它是外部渲染器，不是生成器。
      缺失时拒绝并说明，不写 0 字节文件。
    - 原生 CLI 与 `skills/office` 的过渡已经结束：技能只作为操作说明，执行走
-     `jw office`；Python 执行路径与旧脚本示例已移除，历史验证只留在
+     `wen office`；Python 执行路径与旧脚本示例已移除，历史验证只留在
      `docs/office-run.md`，并明确标成已被取代。
 2. **数据工具**
    - 新增 `data` 工具：`read`（CSV/JSON/JSONL/SQLite）、`query`（只读 SQL）、
@@ -421,7 +421,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
    - 不在第一版内置 OAuth 客户端；复用 Provider/MCP 的 token 存储与回调。
 5. **多模态**
    - OCR：接本地或外部命令，输出文本 + 坐标 + 置信度；缺引擎时明确不可用。
-   - ASR：把 `JW_ASR_CMD` 升级为一等 `transcribe` 工具；长音频分段、带时间戳。
+   - ASR：把 `WEN_ASR_CMD` 升级为一等 `transcribe` 工具；长音频分段、带时间戳。
    - 图像生成/编辑：先做可选 provider 适配器，不把生成模型塞进核心二进制。
 
 **验收**：G1–G4 各一条 golden 任务产出可打开的文件；研究报告的每个事实句有来源；
@@ -440,7 +440,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
   `supersedes` 的新条目，再追加 forget 旧 id。短文本不会覆盖更详细的旧条目；
   没有共享词的事实仍然分开。比较是词法的，不调用 embedding。面板会标出“已合并
   旧记忆”。
-- **已落地显式整理**：`jw memory compact --dry-run` 预览历史近义重复，
+- **已落地显式整理**：`wen memory compact --dry-run` 预览历史近义重复，
   去掉 `--dry-run` 后只追加 forget 行；`POST /api/memory/compact` 与 Web 记忆面板的
   “整理重复”走同一份计划——先 dry-run 列出“旧 #seq → 保留 #seq”，确认后才落盘。
   `list` / `forget` 也走同一条只追加的存储。整理默认留最新条目，但新条目只是旧条目的
@@ -468,7 +468,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 - Team：创建任务板、派工、启动/停止的写路由与名册/日志已落地；停止先写 runner
   取消文件，未开始的 worker 退回 `pending`。依赖、重试与运行中队列仍未做。
 - 子代理：面板已支持对已有 `continuable` 追加一轮与中断；派发新子代理、工时视图
-  仍未做，权限与深度限制仍由 `jw subagent` 决定。
+  仍未做，权限与深度限制仍由 `wen subagent` 决定。
 - Worktree：新增列出/创建/合并/回收路由；合并前要求父/子树 clean；冲突如实返回。
 - Checkpoint：新增列出/恢复/丢弃路由；恢复前 dry-run，显示将改哪些文件；恢复是
   破坏性动作，必须二次确认并写日志。
@@ -483,7 +483,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 - Skills/MCP：浏览器安装/启停/卸载，显示来源、版本、校验和、权限；安装前预览
   它会看到的文件和会注入的提示词。
 - 市场：本地 CLI 已有摘要校验、篡改检测、安装/卸载与 `pack`；设置页插件节已接同一套 `/api/market` 列表、搜索、安装与卸载；下一步是浏览器里的来源/签名展示与失败回滚。
-- PR/CI/review：只读面板先接 `jw pr` 的草稿、verify 结果、CI 状态；写操作
+- PR/CI/review：只读面板先接 `wen pr` 的草稿、verify 结果、CI 状态；写操作
   （发布 PR、重跑 CI）必须显式确认。
 - 成本/观测：按会话/线路/工具聚合 token 与费用；trace 面板能跳到原始事件。
 - 首次运行向导：选 provider、测模型、选工作区、跑一条 smoke task；失败时给出
@@ -519,7 +519,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 
 | 天 | 做什么 | 产出 |
 | --- | --- | --- |
-| 1–2 | 写 G1–G8 任务卡与基线矩阵；扩 `jw eval --general` 的只读列表、`--repeat` 与 `--baseline` | `tests/golden/` 下的任务卡、基线记录 |
+| 1–2 | 写 G1–G8 任务卡与基线矩阵；扩 `wen eval --general` 的只读列表、`--repeat` 与 `--baseline` | `tests/golden/` 下的任务卡、基线记录 |
 | 3–5 | 持久执行 spike：lease/epoch、`turn/end interrupted`、重启恢复测试 | 设计笔记 + 失败测试 |
 | 6–7 | Provider 读写已落地：`GET /api/providers/providers.ts`、`select`、`key`、`oauth` 与轮询；切换前核对 token `preset` | 路由、契约、服务端测试 |
 | 8–9 | 设置页“模型与线路”已落地：切换已有线路、写 key、启动 OAuth 登录；错误句子原样显示 | 前端组件与测试 |

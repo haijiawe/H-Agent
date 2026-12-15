@@ -8,8 +8,8 @@
 //! Files live in `tests/conformance/cases/events/`, copied verbatim from
 //! `forge-go/tests/conformance/cases/events/`. See docs/08-rust-port.md §5.
 
-use jw_core::{event::parse_log, json::encode, ErrorKind};
 use serde::Deserialize;
+use wen_core::{event::parse_log, json::encode, ErrorKind};
 
 #[derive(Debug, Deserialize)]
 struct Case {
@@ -207,7 +207,7 @@ trait UnwrapErrOrElse<E> {
     fn unwrap_err_or_else(self, case: &Case) -> E;
 }
 
-impl<E> UnwrapErrOrElse<E> for Result<Vec<jw_core::Event>, E> {
+impl<E> UnwrapErrOrElse<E> for Result<Vec<wen_core::Event>, E> {
     fn unwrap_err_or_else(self, case: &Case) -> E {
         match self {
             Ok(events) => panic!(

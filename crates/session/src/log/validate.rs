@@ -13,8 +13,8 @@
 //! new one. A member that is present must have the right type and, for a closed
 //! set, a value the readers know.
 
-use jw_core::{Error, ErrorKind, Event, Result};
 use serde_json::Map;
+use wen_core::{Error, ErrorKind, Event, Result};
 
 // `stop` is what OpenAI-shaped providers call a natural finish and what older
 // rows wrote. The loop maps its own `end_turn` onto that word at the boundary,
@@ -241,8 +241,8 @@ fn optional_stop_reason(object: &Map<String, serde_json::Value>, typ: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::event;
-    use jw_core::{Event, EventType};
     use serde_json::json;
+    use wen_core::{Event, EventType};
 
     fn make_event(typ: EventType, payload: serde_json::Value) -> Event {
         Event::new("s1", typ, Some(payload))

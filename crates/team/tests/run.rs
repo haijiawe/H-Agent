@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use jw_core::ErrorKind;
-use jw_team::run::run;
-use jw_team::{
+use wen_core::ErrorKind;
+use wen_team::run::run;
+use wen_team::{
     Board, Call, Mailbox, NewTask, Plan, RecordingRunner, TaskCounts, WorkerResult, WorkerRunner,
     WorkerSpec, DEFAULT_MAX_PARALLEL, WORKERS_DIR,
 };
@@ -27,7 +27,7 @@ fn temp_dir(label: &str) -> std::path::PathBuf {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "jw-team-run-{}-{}-{}-{}",
+        "wen-team-run-{}-{}-{}-{}",
         std::process::id(),
         stamp,
         NEXT.fetch_add(1, Ordering::SeqCst),
@@ -111,7 +111,7 @@ fn a_cancelled_plan_starts_nothing_and_reopens_its_claimed_task() {
     );
     assert_eq!(
         board.task("t-board").expect("task").status,
-        jw_team::Status::Pending,
+        wen_team::Status::Pending,
         "a cancelled worker's task must go back to pending, not stay in progress"
     );
     let text = transcript(&dir, "alpha");
@@ -158,7 +158,7 @@ fn two_workers_with_disjoint_scopes_both_complete_and_the_board_moves_by_transit
     for id in ["t-board", "t-mail"] {
         assert_eq!(
             board.task(id).expect("task on board").status,
-            jw_team::Status::Completed,
+            wen_team::Status::Completed,
             "task {id}"
         );
     }
@@ -302,7 +302,7 @@ fn two_workers_bound_to_one_task_produce_exactly_one_worker() {
     assert_eq!(runner.calls(), 1, "the loser must not run at all");
     assert_eq!(
         board.task("t1").expect("task").status,
-        jw_team::Status::Completed
+        wen_team::Status::Completed
     );
 }
 
@@ -335,7 +335,7 @@ fn a_failed_worker_reopens_its_task_so_the_board_is_not_left_occupied() {
     let report = run(&plan, &board, &RecordingRunner::failing("the build broke"));
 
     let task = board.task("t1").expect("task");
-    assert_eq!(task.status, jw_team::Status::Pending);
+    assert_eq!(task.status, wen_team::Status::Pending);
     assert_eq!(task.owner, None);
     assert!(task.revision > 1);
     assert!(!report.ok());
@@ -350,7 +350,7 @@ fn a_panicking_runner_becomes_one_failed_worker_and_the_others_still_report() {
     board
         .add_task(NewTask::new("doomed").id("t1"))
         .expect("add task");
-    let runner = RecordingRunner::from_fn(|call: &Call<'_>| -> jw_core::Result<WorkerResult> {
+    let runner = RecordingRunner::from_fn(|call: &Call<'_>| -> wen_core::Result<WorkerResult> {
         if call.name() == "beta" {
             panic!("the runner exploded");
         }
@@ -379,7 +379,7 @@ fn a_panicking_runner_becomes_one_failed_worker_and_the_others_still_report() {
     // The task is not stranded in_progress by the unwind.
     assert_eq!(
         board.task("t1").expect("task").status,
-        jw_team::Status::Pending
+        wen_team::Status::Pending
     );
     // The team is still usable afterwards: the board is not poisoned.
     let again = run(
@@ -395,7 +395,7 @@ fn a_runner_that_returns_an_error_fails_only_its_worker() {
     let (dir, board) = board("runner-error");
     let runner = RecordingRunner::from_fn(|call: &Call<'_>| {
         if call.name() == "alpha" {
-            return Err(jw_core::Error::new(
+            return Err(wen_core::Error::new(
                 ErrorKind::Refused,
                 "no provider configured",
             ));
@@ -612,7 +612,7 @@ fn the_report_serializes_to_the_documented_wire_shape() {
 
     // The report round-trips: a caller can hand the JSON to a model and read it
     // back without a second schema.
-    let parsed: jw_team::Report = serde_json::from_value(value).expect("deserialize report");
+    let parsed: wen_team::Report = serde_json::from_value(value).expect("deserialize report");
     assert_eq!(parsed, report);
 }
 
@@ -632,8 +632,8 @@ fn a_boxed_runner_can_dispatch() {
 
 #[cfg(windows)]
 #[test]
-fn the_command_runner_shells_out_through_jw_exec() {
-    use jw_team::CommandRunner;
+fn the_command_runner_shells_out_through_wen_exec() {
+    use wen_team::CommandRunner;
 
     let comspec =
         std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string());
@@ -670,7 +670,7 @@ fn the_command_runner_shells_out_through_jw_exec() {
 #[cfg(windows)]
 #[test]
 fn the_command_runner_refuses_an_empty_program() {
-    use jw_team::CommandRunner;
+    use wen_team::CommandRunner;
 
     let (dir, board) = board("command-empty");
     let report = run(
@@ -689,7 +689,7 @@ fn the_command_runner_refuses_an_empty_program() {
 #[cfg(windows)]
 #[test]
 fn the_command_runner_refuses_a_tool_filter_it_cannot_enforce() {
-    use jw_team::{CommandRunner, WorkerSpec};
+    use wen_team::{CommandRunner, WorkerSpec};
 
     let comspec =
         std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string());

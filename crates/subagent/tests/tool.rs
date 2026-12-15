@@ -2,9 +2,9 @@
 
 mod common;
 
-use jw_llm::{Message, Request};
-use jw_subagent::{spec, tool_schema, CODE_DEPTH_EXCEEDED, TOOL_NAME};
 use serde_json::json;
+use wen_llm::{Message, Request};
+use wen_subagent::{spec, tool_schema, CODE_DEPTH_EXCEEDED, TOOL_NAME};
 
 #[test]
 fn spec_is_valid_and_acceptable_to_the_provider_request() {

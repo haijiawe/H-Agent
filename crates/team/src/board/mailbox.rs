@@ -14,7 +14,7 @@
 //!   the next drain with the old cursor sees them again. At-least-once, never
 //!   at-most-once: losing a message is silent, repeating one is visible.
 //!
-//! The torn-tail rule is the same one `jw_session::Store` uses, for the same
+//! The torn-tail rule is the same one `wen_session::Store` uses, for the same
 //! reason: a writer can die between the bytes of a line and its newline. A line
 //! without its terminating newline was never committed, so it is skipped rather
 //! than parsed, and it must not make the rest of the file unreadable. A line
@@ -28,8 +28,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use jw_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
+use wen_core::{Error, ErrorKind, Result};
 
 use crate::{lock, now_millis, valid_name};
 

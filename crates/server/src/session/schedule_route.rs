@@ -1,6 +1,6 @@
 //! Scheduled tasks as a wire value and two small write operations.
 //!
-//! Layer L3. `jw-schedule` owns the registry (`<dataDir>/schedule/tasks.json`);
+//! Layer L3. `wen-schedule` owns the registry (`<dataDir>/schedule/tasks.json`);
 //! this module carries it to the browser and accepts the two writes the
 //! console needs: add one task, remove one task. Three rules follow:
 //!
@@ -18,8 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use jw_core::ErrorKind;
-use jw_schedule::{parse_rule, Registry, Task, DEFAULT_SANDBOX};
+use wen_core::ErrorKind;
+use wen_schedule::{parse_rule, Registry, Task, DEFAULT_SANDBOX};
 
 /// One row of the answer: the task as stored, plus the next instant the rule
 /// produces. `nextMs` is `null` when the rule has no further occurrence --
@@ -65,7 +65,7 @@ pub struct AddRequest {
     pub rule: String,
     pub prompt: String,
     /// Session to continue when the task fires; absent means a fresh session
-    /// per occurrence, exactly like `jw schedule add` without `--target`.
+    /// per occurrence, exactly like `wen schedule add` without `--target`.
     #[serde(default)]
     pub target: Option<String>,
     /// DTSTART in epoch milliseconds. Missing means "now, on the minute", the
@@ -113,7 +113,7 @@ pub enum Problem {
 /// A registry that will not parse answers an empty list plus one diagnostic:
 /// the route still explains itself, and the operator still learns the path.
 pub fn report(data_dir: &std::path::Path, now_ms: i64) -> Report {
-    // 目录名必须是单数 `schedule`：`jw schedule` 的 CLI 写的是
+    // 目录名必须是单数 `schedule`：`wen schedule` 的 CLI 写的是
     // `crates/cli/src/goal/schedulecmd.rs:208` 的 `dir.join("schedule")`。我第一版
     // 写成复数 `schedules`，于是路由读的是一个永远没人写的目录 —— 空列表看着
     // 合理，实际是读错了地方。

@@ -8,13 +8,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use jw_market::{
+use ring::rand::SystemRandom;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use wen_market::{
     install, install_with, sha256_hex, signed_message, Bundle, Signature, SignaturePolicy, Store,
     TrustedKey, TrustedKeys, ERR_SIGNATURE_INVALID, ERR_SIGNATURE_MISSING,
     ERR_SIGNATURE_UNKNOWN_KEY, ERR_TRUSTED_KEYS,
 };
-use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair};
 
 const TARBALL_GZ: &[u8] = include_bytes!("fixtures/fixture.tar.gz");
 const TARBALL_GZ_SHA256: &str = "fc52df773ef9be8b2ad0bacf6a4908324117cbc64001f91637a2eb4224957683";
@@ -22,7 +22,7 @@ const TARBALL_GZ_SHA256: &str = "fc52df773ef9be8b2ad0bacf6a4908324117cbc64001f91
 fn scratch(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "jw-market-sig-{}-{}-{label}",
+        "wen-market-sig-{}-{}-{label}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
@@ -50,7 +50,7 @@ impl Key {
     fn trusted(&self) -> TrustedKey {
         TrustedKey {
             id: self.id.clone(),
-            ed25519: jw_core::codec::base64_encode_padded(self.pair.public_key().as_ref()),
+            ed25519: wen_core::codec::base64_encode_padded(self.pair.public_key().as_ref()),
         }
     }
 
@@ -58,7 +58,7 @@ impl Key {
         let message = signed_message(name, version, sha256);
         Signature {
             key_id: self.id.clone(),
-            value: jw_market::encode_signature(self.pair.sign(message.as_bytes()).as_ref()),
+            value: wen_market::encode_signature(self.pair.sign(message.as_bytes()).as_ref()),
         }
     }
 
@@ -153,7 +153,7 @@ fn a_signature_over_a_different_version_is_refused() {
         },
     )
     .expect_err("a signature over other bytes is refused");
-    assert_eq!(error.kind(), jw_core::ErrorKind::Refused);
+    assert_eq!(error.kind(), wen_core::ErrorKind::Refused);
     assert!(
         error.message().contains(ERR_SIGNATURE_INVALID),
         "{}",
@@ -294,7 +294,7 @@ fn the_keyring_on_disk_is_what_install_reads() {
         Some(key.signature_over(&published.name, &published.version, &published.sha256));
     fs::write(
         store.root().join("trusted-keys.json"),
-        jw_market::encode_keys(&key.keyring()),
+        wen_market::encode_keys(&key.keyring()),
     )
     .expect("write the keyring");
     let loaded = TrustedKeys::load(&store)

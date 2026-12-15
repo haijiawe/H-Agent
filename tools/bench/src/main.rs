@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::exit;
 
-use jw_bench::args;
-use jw_bench::baseline::{self, Report};
-use jw_bench::gate::{self, CompareResult};
-use jw_bench::metrics;
-use jw_bench::platform;
-use jw_bench::stats::fmt_num;
-use jw_bench::time;
+use wen_bench::args;
+use wen_bench::baseline::{self, Report};
+use wen_bench::gate::{self, CompareResult};
+use wen_bench::metrics;
+use wen_bench::platform;
+use wen_bench::stats::fmt_num;
+use wen_bench::time;
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();

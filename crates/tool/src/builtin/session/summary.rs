@@ -16,9 +16,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use jw_core::Event;
 use serde::Deserialize;
 use serde_json::json;
+use wen_core::Event;
 
 use crate::contract::{
     decode_args, Call, Meta, Result as ToolResult, CODE_IO_ERROR, CODE_NOT_FOUND,
@@ -78,8 +78,8 @@ impl Tool for SessionSummary {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "session_summary".into(),
             description: "Fold the current session's append-only event log once and answer with counts: events by type, tool calls by name (failures, codes, output bytes), turns, steps, and the usage the assistant messages reported. Use it instead of paging with session_trace when the question is \"how many\", \"which tool failed\", or \"what did this session cost\". It is read-only, reads the same fixed log as session_trace, and refuses a log from an unsupported version rather than summarizing part of it. Unknown event types are counted under their own name, not dropped.\n\nExample: {\"since\":120,\"top\":5}".into(),
             schema: json!({
@@ -392,12 +392,12 @@ fn kv(rows: &[(String, String)], hidden: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jw_core::{Event, EventType};
     use std::fs;
     use std::path::Path;
+    use wen_core::{Event, EventType};
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jw-summary-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-summary-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir.join("s.jsonl")

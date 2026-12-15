@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jw_server::api::{Options, StaticSource};
-use jw_server::Server;
+use wen_server::api::{Options, StaticSource};
+use wen_server::Server;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -38,7 +38,7 @@ impl Fixture {
 
     fn start_with(label: &str, static_source: StaticSource) -> Self {
         let data_dir = std::env::temp_dir().join(format!(
-            "jw-static-gzip-{}-{}-{}",
+            "wen-static-gzip-{}-{}-{}",
             label,
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -190,7 +190,7 @@ fn q_zero_is_a_refusal_not_a_request() {
 #[test]
 fn a_windows_drive_relative_static_path_falls_back_to_the_shell() {
     let base = std::env::temp_dir().join(format!(
-        "jw-static-dir-{}-{}",
+        "wen-static-dir-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ));

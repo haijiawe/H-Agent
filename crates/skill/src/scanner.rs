@@ -463,7 +463,7 @@ mod tests {
         fn new(tag: &str) -> Self {
             let serial = NEXT_TREE.fetch_add(1, Ordering::Relaxed);
             let root = std::env::temp_dir()
-                .join(format!("jw-skill-{tag}-{}-{serial}", std::process::id()));
+                .join(format!("wen-skill-{tag}-{}-{serial}", std::process::id()));
             fs::create_dir_all(&root).expect("create temp root");
             Self { root }
         }

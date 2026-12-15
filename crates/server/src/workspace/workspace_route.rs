@@ -35,8 +35,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use jw_core::{ErrorKind, Event};
 use serde_json::{json, Value};
+use wen_core::{ErrorKind, Event};
 
 /// How much of a file the UI is handed in one response.
 ///
@@ -203,7 +203,7 @@ pub struct DiffBody {
 /// The filesystem behind the browser's file routes.
 ///
 /// The server does not own a process runner and must not learn how to speak
-/// SSH. `jw web --ssh-fs` supplies an implementation in `crates/cli`; a
+/// SSH. `wen web --ssh-fs` supplies an implementation in `crates/cli`; a
 /// server started without one keeps [`LocalBackend`], which is the shared-tree
 /// behaviour ADR-0006 describes. Every method receives the session's workspace
 /// because a backend may be shared by every session in one process even when
@@ -663,7 +663,7 @@ pub fn read_file(workspace: &str, relative: &str) -> Result<FileBody, Problem> {
     let sha256 = if truncated || binary {
         String::new()
     } else {
-        jw_core::sha256_hex(&bytes)
+        wen_core::sha256_hex(&bytes)
     };
     let text = if binary {
         String::new()
@@ -754,7 +754,7 @@ pub fn write_file(
     Ok(Written {
         path: clean,
         bytes: text.len() as u64,
-        sha256: jw_core::sha256_hex(text.as_bytes()),
+        sha256: wen_core::sha256_hex(text.as_bytes()),
     })
 }
 
@@ -843,7 +843,7 @@ fn smells_binary(path: &Path) -> Result<bool, Problem> {
 /// The digest of a whole file, read in blocks so a large one need not be held.
 fn digest_file(path: &Path) -> Result<String, Problem> {
     let mut handle = fs::File::open(path).map_err(|_| Problem::Read)?;
-    let mut context = jw_core::Sha256::new();
+    let mut context = wen_core::Sha256::new();
     let mut chunk = vec![0u8; SNIFF_BYTES];
     loop {
         let read = std::io::Read::read(&mut handle, &mut chunk).map_err(|_| Problem::Read)?;
@@ -867,7 +867,7 @@ fn write_atomically(parent: &Path, path: &Path, bytes: &[u8]) -> Result<(), Prob
         None => return Err(Problem::BadPath),
     };
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp = parent.join(format!(".{name}.jw-{}-{counter}.tmp", std::process::id()));
+    let temp = parent.join(format!(".{name}.wen-{}-{counter}.tmp", std::process::id()));
     let written = (|| -> std::io::Result<()> {
         // `create_new` refuses a pre-existing path. Without it a predictable
         // temp name next to a symlink would let the write land somewhere other
@@ -1286,13 +1286,16 @@ fn preview(line: &str) -> String {
     if trimmed.len() <= MAX_LINE_BYTES {
         return trimmed.to_string();
     }
-    format!("{}…", jw_core::text::truncate_utf8(trimmed, MAX_LINE_BYTES))
+    format!(
+        "{}…",
+        wen_core::text::truncate_utf8(trimmed, MAX_LINE_BYTES)
+    )
 }
 
 /// Cut a body at the read cap, reporting whether anything was dropped.
 fn cut(text: String, already: bool) -> (String, bool) {
     if already || text.len() as u64 > MAX_TEXT_BYTES {
-        let end = jw_core::text::truncate_utf8(&text, MAX_TEXT_BYTES as usize).len();
+        let end = wen_core::text::truncate_utf8(&text, MAX_TEXT_BYTES as usize).len();
         return (text[..end].to_string(), true);
     }
     (text, false)
@@ -1433,7 +1436,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join("jw-workspace-route").join(name);
+        let path = std::env::temp_dir().join("wen-workspace-route").join(name);
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("scratch");
         path
@@ -1445,7 +1448,7 @@ mod tests {
         let log = root.join("s1.jsonl");
         let mut event = Event::new(
             "s1",
-            jw_core::EventType("session/start"),
+            wen_core::EventType("session/start"),
             Some(serde_json::json!({"workspace": "E:/ws"})),
         );
         // `Event::new` leaves the envelope for the store to stamp; this test
@@ -1770,7 +1773,7 @@ mod tests {
             fs::read_to_string(root.join("note.txt")).expect("disk"),
             "after\n"
         );
-        assert_eq!(saved.sha256, jw_core::sha256_hex(b"after\n"));
+        assert_eq!(saved.sha256, wen_core::sha256_hex(b"after\n"));
         // The digest the save reported is the one a later read will hand back,
         // which is what makes it usable as a token.
         assert_eq!(
@@ -1796,7 +1799,7 @@ mod tests {
         let root = scratch("conflict");
         fs::write(root.join("note.txt"), "original\n").expect("file");
         let workspace = root.to_str().expect("utf8");
-        let stale = jw_core::sha256_hex(b"something else");
+        let stale = wen_core::sha256_hex(b"something else");
         assert_eq!(
             write_file(workspace, "note.txt", "mine\n", Some(&stale)),
             Err(Problem::Conflict)
@@ -1923,7 +1926,7 @@ mod tests {
         // configuration.
         let bytes = fs::read(root.join("a.txt")).expect("read");
         assert_eq!(written.bytes, bytes.len() as u64);
-        assert_eq!(written.sha256, jw_core::sha256_hex(&bytes));
+        assert_eq!(written.sha256, wen_core::sha256_hex(&bytes));
         assert_eq!(
             String::from_utf8(bytes).expect("utf8").trim_end(),
             "committed"

@@ -5,7 +5,7 @@
     "method": "GET",
     "path": "/api/sessions",
     "headers": {
-      "X-JW-Protocol": "2"
+      "X-WEN-Protocol": "2"
     }
   },
   "expect": {

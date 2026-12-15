@@ -40,7 +40,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::json;
 
-use jw_exec::{Pipe, Result as ExecResult, Runner};
+use wen_exec::{Pipe, Result as ExecResult, Runner};
 
 use crate::builtin::fs::{
     glob_match, normalize_pattern, validate_glob, CODE_AMBIGUOUS, CODE_BINARY,
@@ -535,7 +535,7 @@ fi
         let marker = Self::marker();
         let n = NONCE.fetch_add(1, Ordering::Relaxed);
         let script = format!(
-            "{}\ntmp=\"$target.jw-{}-{}.tmp\"\ncat > \"$tmp\" || {{ rm -f \"$tmp\"; exit 7; }}\nmv -f \"$tmp\" \"$target\" || {{ rm -f \"$tmp\"; exit 7; }}\nprintf '%s\\n' {}\n",
+            "{}\ntmp=\"$target.wen-{}-{}.tmp\"\ncat > \"$tmp\" || {{ rm -f \"$tmp\"; exit 7; }}\nmv -f \"$tmp\" \"$target\" || {{ rm -f \"$tmp\"; exit 7; }}\nprintf '%s\\n' {}\n",
             self.write_prelude(&rel),
             std::process::id(),
             n,
@@ -1017,7 +1017,7 @@ fn preview_line(line: &str) -> String {
     }
     format!(
         "{}…",
-        jw_core::text::truncate_utf8(trimmed, SEARCH_LINE_BYTES)
+        wen_core::text::truncate_utf8(trimmed, SEARCH_LINE_BYTES)
     )
 }
 
@@ -1162,8 +1162,8 @@ impl Tool for RemoteFsRead {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "fs_read".into(),
             description: "Read a text file from the REMOTE workspace (the SSH host, not the local checkout) and return its raw contents. offset and limit are 1-based inclusive line numbers. Binary files are refused. Example: {\"path\":\"src/main.rs\",\"offset\":200,\"limit\":60}".into(),
             schema: json!({
@@ -1278,8 +1278,8 @@ impl Tool for RemoteFsReadImage {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "read_image".into(),
             description: format!(
                 "Read an image file from the REMOTE workspace (the SSH host, not the local checkout) so you can see it. \
@@ -1363,7 +1363,7 @@ impl Tool for RemoteFsReadImage {
         .with_meta("bytes", json!(data.len() as u64))
         .with_meta("remoteTarget", json!(self.fs.target()))
         .with_meta("remoteWorkspace", json!(self.fs.workspace()))
-        .with_parts(vec![jw_llm::ContentPart::image(media_type, data)])
+        .with_parts(vec![wen_llm::ContentPart::image(media_type, data)])
     }
 }
 
@@ -1385,7 +1385,7 @@ impl RemoteFsWrite {
     }
 }
 impl Tool for RemoteFsWrite {
-    fn spec(&self) -> jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
         let idempotency_line = if self.receipts.is_some() {
             "\n\nIdempotency: for a write whose crash-retry must not run twice, pass a stable \"idempotencyKey\". The first call records its result under that key; a later call with the same key, path and content returns the recorded result instead of writing again. If a previous call claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — read the file before using a new key. Do not reuse a key for different content."
         } else {
@@ -1411,7 +1411,7 @@ impl Tool for RemoteFsWrite {
                 );
             }
         }
-        jw_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "fs_write".into(),
             description,
             schema,
@@ -1578,7 +1578,7 @@ impl RemoteFsEdit {
 }
 
 impl Tool for RemoteFsEdit {
-    fn spec(&self) -> jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
         let idempotency_line = if self.receipts.is_some() {
             "\n\nIdempotency: for an edit whose crash-retry must not apply twice, pass a stable \"idempotencyKey\". The first call records its result under that key; a later call with the same key, path and texts returns the recorded result instead of editing again. If a previous call claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — read the file before using a new key. Do not reuse a key for a different edit."
         } else {
@@ -1606,7 +1606,7 @@ impl Tool for RemoteFsEdit {
                 );
             }
         }
-        jw_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "fs_edit".into(),
             description,
             schema,
@@ -1777,8 +1777,8 @@ impl Tool for RemoteFsGlob {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "fs_glob".into(),
             description: "Find files in the REMOTE workspace by name or path pattern. A pattern with no slash matches base names at any depth; ** crosses directories. Sorted, at most 500 matches. Example: {\"pattern\":\"**/*_test.go\",\"path\":\"src\"}".into(),
             schema: json!({
@@ -1884,8 +1884,8 @@ impl Tool for RemoteFsGrep {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "fs_grep".into(),
             description: "Search file contents in the REMOTE workspace line by line and return matches as path:line: text. The expression is first checked as RE2 and then sent to the remote POSIX `grep -E`; binary files and files over 2 MB are skipped. Example: {\"pattern\":\"func Test\",\"include\":\"*_test.go\"}".into(),
             schema: json!({
@@ -2025,7 +2025,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use jw_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+    use wen_exec::{Command as ExecCommand, Result as ExecResult, Runner};
 
     /// Answers each SSH script with one queued body, keeping the generated
     /// nonce marker so `strip_marker` sees the same protocol a real host does.
@@ -2042,7 +2042,7 @@ mod tests {
     }
 
     impl Runner for ScriptedRunner {
-        fn run(&self, command: ExecCommand) -> jw_core::Result<ExecResult> {
+        fn run(&self, command: ExecCommand) -> wen_core::Result<ExecResult> {
             let joined = command.args.join(" ");
             let marker = Regex::new(r"__H_FS_[0-9]+_[0-9]+__")
                 .expect("marker regex")
@@ -2109,7 +2109,7 @@ mod tests {
         );
         assert_eq!(result.parts.len(), 1);
         match &result.parts[0] {
-            jw_llm::ContentPart::Image { media_type, data } => {
+            wen_llm::ContentPart::Image { media_type, data } => {
                 assert_eq!(media_type, "image/png");
                 assert_eq!(data.as_slice(), PNG);
             }
@@ -2180,7 +2180,7 @@ mod tests {
     #[test]
     fn a_keyed_remote_edit_replays_without_touching_the_file_again() {
         let dir =
-            std::env::temp_dir().join(format!("jw-remote-edit-receipt-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-remote-edit-receipt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let shell = RemoteShell::new("host", "/srv/repo").expect("shell");
@@ -2214,7 +2214,7 @@ mod tests {
     #[test]
     fn a_keyed_remote_write_replays_without_touching_the_file_again() {
         let dir =
-            std::env::temp_dir().join(format!("jw-remote-write-receipt-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-remote-write-receipt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let shell = RemoteShell::new("host", "/srv/repo").expect("shell");
@@ -2257,7 +2257,8 @@ mod tests {
             "{}",
             without.schema
         );
-        let dir = std::env::temp_dir().join(format!("jw-remote-write-spec-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("wen-remote-write-spec-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let with = RemoteFsWrite::new(RemoteFs::new(shell))
             .with_receipts(dir.join("receipts"), "sess-1")
@@ -2276,7 +2277,7 @@ mod tests {
             "{}",
             without.schema
         );
-        let dir = std::env::temp_dir().join(format!("jw-remote-edit-spec-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-remote-edit-spec-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let with = RemoteFsEdit::new(RemoteFs::new(shell))

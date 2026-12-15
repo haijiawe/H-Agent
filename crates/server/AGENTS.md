@@ -19,4 +19,4 @@
 
 - `api.rs` 是冻结边界，改它要同步 `docs/contracts/api.md` 和契约测试。
 - 路由表 `src/http/routes.rs` 是声明；真正分派在 `src/http/server/sessions.rs`，新增路由必须同时改两处，否则 `tests/routes_table.rs` 会红。
-- 门禁：`cargo test -p jw-server`、`cargo clippy -p jw-server -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p wen-server`、`cargo clippy -p wen-server -- -D warnings`、`cargo run -q -p archcheck --offline`。

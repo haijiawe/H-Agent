@@ -10,8 +10,8 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jw_agent::{Agent, ContextBudget, Options};
-use jw_llm::{Delta, Request};
+use wen_agent::{Agent, ContextBudget, Options};
+use wen_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -47,7 +47,7 @@ fn prompt() -> String {
 
 /// Runs one turn with `compact_after_bytes` set and returns the request the model
 /// actually received, plus the log written.
-fn run(path: &PathBuf, threshold: usize, prompt: &str) -> (Request, Vec<jw_core::Event>) {
+fn run(path: &PathBuf, threshold: usize, prompt: &str) -> (Request, Vec<wen_core::Event>) {
     let store = open_store(path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);

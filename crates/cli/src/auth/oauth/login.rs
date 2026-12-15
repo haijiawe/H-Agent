@@ -86,7 +86,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
               usage: h auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
               \x20      h auth status [--account <name>]\n\
               \x20      h auth logout [--account <name>]\n\
-              For API-key lines set JW_API_KEY before login (run `h auth status` to see the line).\n",
+              For API-key lines set WEN_API_KEY before login (run `h auth status` to see the line).\n",
         );
         return EXIT_USAGE;
     };
@@ -160,7 +160,7 @@ pub(super) fn requested_account(args: &[String]) -> std::result::Result<Option<S
 }
 
 pub(super) fn load_config() -> std::result::Result<Config, String> {
-    let path = jw_config::default_path().map_err(|err| err.to_string())?;
+    let path = wen_config::default_path().map_err(|err| err.to_string())?;
     let cfg = Config::load(&path).map_err(|err| err.to_string())?;
     cfg.validate().map_err(|err| err.to_string())?;
     Ok(cfg)
@@ -181,7 +181,7 @@ pub(super) fn login(
               --no-browser   print the URL instead of opening a browser\n\
               --manual-code  paste the provider's code#state instead of binding a loopback port\n\
               \n\
-              For API-key lines set JW_API_KEY before login.\n\
+              For API-key lines set WEN_API_KEY before login.\n\
               WorkBuddy uses its own browser state/poll flow; the flags above do not apply.\n",
         );
         return EXIT_OK;
@@ -191,7 +191,7 @@ pub(super) fn login(
     let manual_code = args.iter().any(|a| a == "--manual-code");
     let glm_login = runtime.line().is_some_and(|line| {
         line.id.starts_with("glm-coding-plan")
-            && line.auth == jw_config::subscription::AuthKind::OAuth
+            && line.auth == wen_config::subscription::AuthKind::OAuth
     });
     if (runtime.preset() == "workbuddy" || glm_login) && (force_device || force_code || manual_code)
     {
@@ -203,7 +203,7 @@ pub(super) fn login(
     }
     if runtime
         .line()
-        .is_some_and(jw_config::subscription::SubscriptionLine::is_api_key)
+        .is_some_and(wen_config::subscription::SubscriptionLine::is_api_key)
     {
         return match login_api_key(runtime, stdout) {
             Ok(token) => save_login(runtime, token, stdout, stderr),
@@ -253,7 +253,7 @@ pub fn login_oauth(
         .ok_or_else(|| "oauth is not configured for this line".to_string())?;
     if runtime
         .line()
-        .is_some_and(jw_config::subscription::SubscriptionLine::is_api_key)
+        .is_some_and(wen_config::subscription::SubscriptionLine::is_api_key)
     {
         return Err("this line takes an API key, not a browser login".to_string());
     }
@@ -272,7 +272,7 @@ pub fn save_token_for(cfg: &Config, token: &StoredToken) -> std::result::Result<
 /// the same protected token file as a browser token; it is never written to
 /// `config.json`, returned by a route, or included in an error.
 pub fn save_api_key(cfg: &Config, provider: &str, key: &str) -> std::result::Result<(), String> {
-    let line = jw_config::subscription::find(provider)
+    let line = wen_config::subscription::find(provider)
         .ok_or_else(|| format!("{provider} is not a configured custom provider"))?;
     if !line.is_api_key() {
         return Err(format!("{} is not an API-key line", line.id));
@@ -366,7 +366,7 @@ pub fn accounts_for_line(cfg: &Config, line_id: &str) -> Vec<AccountCredential> 
     if !cfg.oauth.token_file.trim().is_empty() {
         return Vec::new();
     }
-    let Some(line) = jw_config::subscription::find(line_id) else {
+    let Some(line) = wen_config::subscription::find(line_id) else {
         return Vec::new();
     };
     let dir = Path::new(&cfg.data_dir).join("oauth");
@@ -385,7 +385,7 @@ pub fn accounts_for_line(cfg: &Config, line_id: &str) -> Vec<AccountCredential> 
             let Some(account) = rest.strip_suffix(".json") else {
                 continue;
             };
-            if jw_config::valid_account_name(account) {
+            if wen_config::valid_account_name(account) {
                 ids.push(account.to_string());
             }
         }
@@ -433,7 +433,7 @@ pub(super) fn login_flow(
 ) -> std::result::Result<StoredToken, String> {
     let glm_login = runtime.line().is_some_and(|line| {
         line.id.starts_with("glm-coding-plan")
-            && line.auth == jw_config::subscription::AuthKind::OAuth
+            && line.auth == wen_config::subscription::AuthKind::OAuth
     });
     if runtime.preset() == "github-copilot" && (force_code || manual_code) {
         return Err("github-copilot uses GitHub device authorization; use --device".to_string());
@@ -477,7 +477,7 @@ pub(super) fn login_api_key(
     runtime: &Runtime,
     stdout: &mut dyn Write,
 ) -> std::result::Result<StoredToken, String> {
-    let key = std::env::var("JW_API_KEY").unwrap_or_default();
+    let key = std::env::var("WEN_API_KEY").unwrap_or_default();
     login_api_key_value(runtime, key.trim(), stdout)
 }
 
@@ -488,12 +488,12 @@ pub(super) fn login_api_key_value(
 ) -> std::result::Result<StoredToken, String> {
     if key.is_empty() {
         return Err(
-            "API-key line: set JW_API_KEY to the provider key, then rerun `h auth login`"
+            "API-key line: set WEN_API_KEY to the provider key, then rerun `h auth login`"
                 .to_string(),
         );
     }
     let preset = runtime.preset();
-    let Some(line) = jw_config::subscription::find(&preset) else {
+    let Some(line) = wen_config::subscription::find(&preset) else {
         return Err(format!("{preset} is not a configured custom provider"));
     };
     if !line.is_api_key() {
@@ -689,7 +689,7 @@ pub(super) fn login_glm(
         GLM_CN_BUSINESS
     };
     let coding_plan_key = runtime.glm_exchange(business, region, &auth.access_token)?;
-    let base_url = jw_config::subscription::find(&runtime.preset())
+    let base_url = wen_config::subscription::find(&runtime.preset())
         .map(|line| line.base_url)
         .unwrap_or("");
     let account = if !auth.email.is_empty() {
@@ -930,7 +930,7 @@ pub(super) fn login_code(
         .map_err(|err| format!("nonblocking listener: {err}"))?;
 
     let verifier = random_token(32)?;
-    let challenge = base64url(&jw_core::sha256_bytes(verifier.as_bytes()));
+    let challenge = base64url(&wen_core::sha256_bytes(verifier.as_bytes()));
     // Anthropic's flow uses the PKCE verifier as `state`; the token endpoint
     // expects that exact value back. Other providers use an independent state.
     let state = if runtime.preset() == "anthropic" {
@@ -1024,7 +1024,7 @@ pub(super) fn login_manual_code(
         runtime.config.redirect_uri.trim().to_string()
     };
     let verifier = random_token(32)?;
-    let challenge = base64url(&jw_core::sha256_bytes(verifier.as_bytes()));
+    let challenge = base64url(&wen_core::sha256_bytes(verifier.as_bytes()));
     // Anthropic uses the verifier as `state`, exactly as in the loopback flow.
     let state = if runtime.preset() == "anthropic" {
         verifier.clone()

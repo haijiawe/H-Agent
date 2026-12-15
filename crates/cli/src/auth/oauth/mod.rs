@@ -15,7 +15,7 @@
 //! active line, so an old single-file login keeps working without becoming a
 //! credential another line can borrow. The access token is refreshed lazily by
 //! [`token_source`], which is called once per LLM request: a long-lived
-//! `jw web` process does not pin an expired token.
+//! `wen web` process does not pin an expired token.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use jw_config::{Config, OAuthConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use wen_config::{Config, OAuthConfig};
 
 use crate::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
@@ -69,7 +69,7 @@ const GLM_INTL_BUSINESS: &str = "https://api.z.ai";
 /// The key this CLI creates on the account. It is deliberately different from
 /// DSH's `dsh-glm-coding-plan` so the two clients do not rotate each other's
 /// key.
-const GLM_KEY_NAME: &str = "jw-glm-coding-plan";
+const GLM_KEY_NAME: &str = "wen-glm-coding-plan";
 const GLM_LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 mod login;
@@ -286,7 +286,7 @@ mod tests {
             .expect("verifier");
         assert_eq!(
             challenge,
-            base64url(&jw_core::sha256_bytes(verifier.as_bytes()))
+            base64url(&wen_core::sha256_bytes(verifier.as_bytes()))
         );
     }
 
@@ -304,7 +304,7 @@ mod tests {
                 r#"{"code":0,"data":{"organizations":[{"id":"org-1","name":"默认机构","projects":[{"id":"proj-1","name":"默认项目"}]}]}}"#,
             ),
             response(
-                r#"{"code":0,"data":{"apiKeys":[{"name":"jw-glm-coding-plan","apiKey":"key-1"}]}}"#,
+                r#"{"code":0,"data":{"apiKeys":[{"name":"wen-glm-coding-plan","apiKey":"key-1"}]}}"#,
             ),
             response(r#"{"code":0,"data":{"secretKey":"secret-1"}}"#),
         ];
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn github_copilot_refresh_reuses_the_github_token() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let token_file = dir.join("oauth.json");
         fs::write(
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn workbuddy_refresh_replaces_the_token_and_keeps_the_identity() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let token_file = dir.join("oauth.json");
         let (base, server) = serve_script(vec![response(
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn refresh_uses_the_refresh_token_and_persists_rotation() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let token_file = dir.join("oauth.json");
         fs::write(
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn an_expired_token_without_a_refresh_token_is_refused() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let token_file = dir.join("oauth.json");
         fs::write(&token_file, r#"{"accessToken":"old","expiresAt":1}"#).expect("seed");
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn a_token_from_another_preset_is_not_sent() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let token_file = dir.join("oauth.json");
         fs::write(
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn an_explicit_token_file_does_not_fall_back_to_the_legacy_file() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let legacy = dir.join("oauth.json");
         fs::write(
@@ -725,7 +725,7 @@ mod tests {
 
     #[test]
     fn concurrent_callers_refresh_once() {
-        let dir = std::env::temp_dir().join(format!("jw-oauth-test-{}", random_token(6).unwrap()));
+        let dir = std::env::temp_dir().join(format!("wen-oauth-test-{}", random_token(6).unwrap()));
         fs::create_dir_all(&dir).expect("dir");
         let token_file = dir.join("oauth.json");
         fs::write(
@@ -760,7 +760,7 @@ mod tests {
     fn pkce_challenge_is_base64url_of_sha256() {
         // RFC 7636 Appendix B.
         assert_eq!(
-            base64url(&jw_core::sha256_bytes(
+            base64url(&wen_core::sha256_bytes(
                 b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
             )),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"

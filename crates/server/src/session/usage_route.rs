@@ -71,7 +71,7 @@ pub fn summarize(data_dir: &Path, session: &str) -> Result<Usage, SummaryError> 
             ))))
         }
     }
-    let store = jw_session::Store::open(&path, jw_session::store::configured())
+    let store = wen_session::Store::open(&path, wen_session::store::configured())
         .map_err(|error| SummaryError::Unreadable(Unreadable(error.message().to_string())))?;
     let mut usage = Usage {
         session: session.to_string(),
@@ -128,21 +128,21 @@ pub enum SummaryError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jw_core::EventType;
     use serde_json::json;
+    use wen_core::EventType;
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "jw-usage-{name}-{}-{}",
+            "wen-usage-{name}-{}-{}",
             std::process::id(),
-            jw_core::new_id().unwrap_or_default()
+            wen_core::new_id().unwrap_or_default()
         ));
         std::fs::create_dir_all(dir.join("sessions")).expect("create");
         dir
     }
 
-    fn append(store: &jw_session::Store, session: &str, typ: EventType, payload: Value) {
-        let event = jw_core::Event::new(session, typ, Some(payload));
+    fn append(store: &wen_session::Store, session: &str, typ: EventType, payload: Value) {
+        let event = wen_core::Event::new(session, typ, Some(payload));
         store.append(&event).expect("append");
     }
 
@@ -150,7 +150,8 @@ mod tests {
     fn totals_are_read_from_assistant_rows_and_never_invented() {
         let dir = scratch("totals");
         let path = dir.join("sessions").join("s1.jsonl");
-        let store = jw_session::Store::open(&path, jw_session::store::configured()).expect("open");
+        let store =
+            wen_session::Store::open(&path, wen_session::store::configured()).expect("open");
         append(
             &store,
             "s1",

@@ -6,7 +6,7 @@
 // that promised a running goal would be lying about what the route does.
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import type { JwApi } from '../../api/core/client';
+import type { WenApi } from '../../api/core/client';
 import {
   currentRound,
   goalStatusLabel,
@@ -15,7 +15,7 @@ import {
 import { t as ui } from '../../i18n';
 
 export interface GoalPanelProps {
-  api: JwApi;
+  api: WenApi;
   sessionId: string;
   /** The goal the parent already folded; `null` means this session has none. */
   goal: Goal | null;

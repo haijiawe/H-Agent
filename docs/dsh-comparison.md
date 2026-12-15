@@ -26,8 +26,8 @@
 | --- | ---: | ---: | --- |
 | `dsh --version` | 1,470 ms | 160 ms | `0.2.2-rc.1` |
 | `dsh web --version` | — | 350 ms | `0.2.2-rc.1` |
-| `jw.exe --version` | bench harness 里约 5 ms | 约 5 ms | `jw 0.0.0-dev (unknown) windows/amd64 rustc 1.96.0` |
-| Go 版 `jw.exe --version` | Go bench harness 里约 7 ms | 约 7 ms | `jw 0.7.0-m7 …` |
+| `wen.exe --version` | bench harness 里约 5 ms | 约 5 ms | `wen 0.0.0-dev (unknown) windows/amd64 rustc 1.96.0` |
+| Go 版 `wen.exe --version` | Go bench harness 里约 7 ms | 约 7 ms | `wen 0.7.0-m7 …` |
 
 DSH 的冷启动包含引导 Node CLI/profile 启动器。Rust 与 Go 的 CLI 启动是一条原生快路，回答 `--version` 之前根本不加载配置。
 

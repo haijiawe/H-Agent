@@ -250,7 +250,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!("jw-office-cmd-{stamp}.xlsx"))
+        std::env::temp_dir().join(format!("wen-office-cmd-{stamp}.xlsx"))
     }
 
     const SPEC: &str = r#"{"format":"xlsx","sheets":[

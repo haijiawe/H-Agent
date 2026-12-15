@@ -13,7 +13,7 @@
 | **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config` |
 | **L1** | 与外界打交道的**机制**：起进程、关进程、连网络、说 MCP、读技能、读名册、读工作台 | 可以依赖 L0 | `exec`、`sandbox`、`mcp`、`skill`、`net`、`experts`、`workbench` |
 | **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`context` |
-| **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `jw` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
+| **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `wen` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
 
 分层图写在根目录 `architecture.yaml` 里，不是在某个人的脑子里；`crate.undeclared`（用了没声明的 crate）、
 `edge.upward`（依赖指向上层）、`edge.forbidden`（明确禁止的边，例如 `core` 不许依赖 `config`）都会让
@@ -51,7 +51,7 @@
 | [`context/`](context/README.md) | L2 | 可命名、可还原、可搜索的压缩块 |
 | [`server/`](server/README.md) | L3 | 日志之上的 HTTP/1.1 与 WebSocket |
 | [`runtime/`](runtime/README.md) | L3 | 可复用 agent 装配层：桥、上下文工具与 tool wiring |
-| [`cli/`](cli/README.md) | L3 | `jw` 这个可执行文件 |
+| [`cli/`](cli/README.md) | L3 | `wen` 这个可执行文件 |
 
 ## crate 内的源码目录
 
@@ -116,17 +116,17 @@
 先量依赖闭包：
 
 ```powershell
-cargo tree --offline -p jw-agent --edges normal --depth 2
-cargo tree --offline -p jw-cli --edges normal --depth 1
+cargo tree --offline -p wen-agent --edges normal --depth 2
+cargo tree --offline -p wen-cli --edges normal --depth 1
 ```
 
-第一条会显示 `jw-agent` 只依赖 `jw-context`、`jw-core`、`jw-llm`、`jw-session`
-这几个内部 crate；第二条会显示 `jw-cli` 直接依赖几乎所有产品 crate。**这意味着“搬 loop”很容易，
+第一条会显示 `wen-agent` 只依赖 `wen-context`、`wen-core`、`wen-llm`、`wen-session`
+这几个内部 crate；第二条会显示 `wen-cli` 直接依赖几乎所有产品 crate。**这意味着“搬 loop”很容易，
 “搬完整产品”不是目录复制，而是要用 `crates/runtime/src/wiring/mod.rs` 的装配层，而不是把 CLI 整个拖走。**
 
 `crates/runtime` 是独立的 L3 装配层，`Runtime::build`/`RuntimeOptions` 已经是稳定门面。
 门面负责工具装配；会话、循环和 provider 仍要按上表组合 crate，目前没有单独的 umbrella SDK。
-外部宿主可以依赖 `jw-runtime`，但不要依赖 `jw-cli`：那会把 server、UI 相关
+外部宿主可以依赖 `wen-runtime`，但不要依赖 `wen-cli`：那会把 server、UI 相关
 依赖一起拖进去。`protocol` 与 `web/src/api/core/protocol.ts` 是手工镜像，没有生成器；搬 UI 或改
 wire 类型时两边必须一起动。冻结契约 `docs/contracts/` 和语言中立的 `tests/` 应当随
 agent 一起带走，它们是兼容性的判据。

@@ -5,7 +5,7 @@
 // 新建恢复点属于文件工具在写入前的自动行为，不该由面板凭空造一个空快照。
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import type { JwApi } from '../../../api/core/client';
+import type { WenApi } from '../../../api/core/client';
 import type {
   CheckpointReport,
   CheckpointRow,
@@ -19,7 +19,7 @@ import './maintenance-panel.css';
 type Tab = 'worktrees' | 'checkpoints';
 
 export interface MaintenancePanelProps {
-  api: JwApi;
+  api: WenApi;
   sessionId: string;
   onClose(): void;
 }

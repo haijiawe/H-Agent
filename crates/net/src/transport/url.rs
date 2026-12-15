@@ -5,7 +5,7 @@
 //! malformed URL is reported once, at parse time, instead of producing a
 //! request line the server reads as a different resource.
 
-use jw_core::{Error, ErrorKind, Result};
+use wen_core::{Error, ErrorKind, Result};
 
 /// A parsed absolute HTTP(S) URL.
 ///

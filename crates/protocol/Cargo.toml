@@ -1,5 +1,5 @@
 [package]
-name = "jw-protocol"
+name = "wen-protocol"
 description = "the wire types shared by the server and the UI"
 version.workspace = true
 edition.workspace = true

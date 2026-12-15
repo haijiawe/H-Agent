@@ -205,331 +205,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "jw-agent"
-version = "0.2.1"
-dependencies = [
- "jw-context",
- "jw-core",
- "jw-llm",
- "jw-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-bench"
-version = "0.2.1"
-dependencies = [
- "jw-agent",
- "jw-core",
- "jw-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-cli"
-version = "0.2.1"
-dependencies = [
- "ctrlc",
- "getrandom 0.3.4",
- "jw-agent",
- "jw-config",
- "jw-context",
- "jw-core",
- "jw-exec",
- "jw-experts",
- "jw-goal",
- "jw-llm",
- "jw-market",
- "jw-mcp",
- "jw-net",
- "jw-plugin",
- "jw-protocol",
- "jw-runtime",
- "jw-sandbox",
- "jw-schedule",
- "jw-server",
- "jw-session",
- "jw-skill",
- "jw-store",
- "jw-subagent",
- "jw-team",
- "jw-tool",
- "jw-workbench",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "windows-sys 0.52.0",
- "zip",
-]
-
-[[package]]
-name = "jw-config"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-context"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "serde_json",
-]
-
-[[package]]
-name = "jw-core"
-version = "0.2.1"
-dependencies = [
- "base64",
- "getrandom 0.3.4",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-e2e"
-version = "0.2.1"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "jw-exec"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "jw-experts"
-version = "0.2.1"
-
-[[package]]
-name = "jw-goal"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "serde_json",
-]
-
-[[package]]
-name = "jw-kernel"
-version = "0.2.1"
-dependencies = [
- "jw-agent",
- "jw-config",
- "jw-core",
- "jw-llm",
- "jw-runtime",
- "jw-session",
- "jw-tool",
-]
-
-[[package]]
-name = "jw-llm"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "jw-market"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "jw-net",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-mcp"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "jw-net"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "jw-plugin"
-version = "0.2.1"
-dependencies = [
- "jw-mcp",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-protocol"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-runtime"
-version = "0.2.1"
-dependencies = [
- "jw-agent",
- "jw-config",
- "jw-context",
- "jw-core",
- "jw-exec",
- "jw-experts",
- "jw-llm",
- "jw-mcp",
- "jw-net",
- "jw-plugin",
- "jw-sandbox",
- "jw-session",
- "jw-skill",
- "jw-subagent",
- "jw-team",
- "jw-tool",
- "jw-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-sandbox"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-schedule"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-server"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "jw-agent",
- "jw-core",
- "jw-goal",
- "jw-protocol",
- "jw-schedule",
- "jw-session",
- "jw-subagent",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-session"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-skill"
-version = "0.2.1"
-
-[[package]]
-name = "jw-store"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "jw-protocol",
- "jw-session",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-subagent"
-version = "0.2.1"
-dependencies = [
- "jw-agent",
- "jw-core",
- "jw-llm",
- "jw-session",
- "jw-tool",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-team"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "jw-exec",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-tool"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "jw-core",
- "jw-exec",
- "jw-llm",
- "jw-net",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jw-workbench"
-version = "0.2.1"
-
-[[package]]
-name = "jw-ws"
-version = "0.2.1"
-dependencies = [
- "jw-core",
- "jw-server",
- "serde_json",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -918,6 +593,331 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "wen-agent"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-context",
+ "wen-core",
+ "wen-llm",
+ "wen-session",
+]
+
+[[package]]
+name = "wen-bench"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-agent",
+ "wen-core",
+ "wen-session",
+]
+
+[[package]]
+name = "wen-cli"
+version = "0.2.1"
+dependencies = [
+ "ctrlc",
+ "getrandom 0.3.4",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "wen-agent",
+ "wen-config",
+ "wen-context",
+ "wen-core",
+ "wen-exec",
+ "wen-experts",
+ "wen-goal",
+ "wen-llm",
+ "wen-market",
+ "wen-mcp",
+ "wen-net",
+ "wen-plugin",
+ "wen-protocol",
+ "wen-runtime",
+ "wen-sandbox",
+ "wen-schedule",
+ "wen-server",
+ "wen-session",
+ "wen-skill",
+ "wen-store",
+ "wen-subagent",
+ "wen-team",
+ "wen-tool",
+ "wen-workbench",
+ "windows-sys 0.52.0",
+ "zip",
+]
+
+[[package]]
+name = "wen-config"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-context"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-core"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "wen-e2e"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "wen-exec"
+version = "0.2.1"
+dependencies = [
+ "wen-core",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "wen-experts"
+version = "0.2.1"
+
+[[package]]
+name = "wen-goal"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-kernel"
+version = "0.2.1"
+dependencies = [
+ "wen-agent",
+ "wen-config",
+ "wen-core",
+ "wen-llm",
+ "wen-runtime",
+ "wen-session",
+ "wen-tool",
+]
+
+[[package]]
+name = "wen-llm"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-market"
+version = "0.2.1"
+dependencies = [
+ "ring",
+ "serde",
+ "serde_json",
+ "wen-core",
+ "wen-net",
+]
+
+[[package]]
+name = "wen-mcp"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "wen-net"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "webpki-roots",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-plugin"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-mcp",
+]
+
+[[package]]
+name = "wen-protocol"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "wen-runtime"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-agent",
+ "wen-config",
+ "wen-context",
+ "wen-core",
+ "wen-exec",
+ "wen-experts",
+ "wen-llm",
+ "wen-mcp",
+ "wen-net",
+ "wen-plugin",
+ "wen-sandbox",
+ "wen-session",
+ "wen-skill",
+ "wen-subagent",
+ "wen-team",
+ "wen-tool",
+ "wen-workbench",
+]
+
+[[package]]
+name = "wen-sandbox"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-schedule"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-server"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "wen-agent",
+ "wen-core",
+ "wen-goal",
+ "wen-protocol",
+ "wen-schedule",
+ "wen-session",
+ "wen-subagent",
+]
+
+[[package]]
+name = "wen-session"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-core",
+]
+
+[[package]]
+name = "wen-skill"
+version = "0.2.1"
+
+[[package]]
+name = "wen-store"
+version = "0.2.1"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "wen-core",
+ "wen-protocol",
+ "wen-session",
+]
+
+[[package]]
+name = "wen-subagent"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-agent",
+ "wen-core",
+ "wen-llm",
+ "wen-session",
+ "wen-tool",
+]
+
+[[package]]
+name = "wen-team"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wen-core",
+ "wen-exec",
+]
+
+[[package]]
+name = "wen-tool"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "wen-core",
+ "wen-exec",
+ "wen-llm",
+ "wen-net",
+]
+
+[[package]]
+name = "wen-workbench"
+version = "0.2.1"
+
+[[package]]
+name = "wen-ws"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+ "wen-core",
+ "wen-server",
 ]
 
 [[package]]

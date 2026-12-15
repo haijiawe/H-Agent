@@ -28,13 +28,13 @@
 //! saying so, before anything is spawned.
 
 use crate::backend::{Backend, BackendOutcome, BackendRequest, DEFAULT_BACKEND_TIMEOUT};
-use jw_core::{Error, ErrorKind, Result};
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
+use wen_core::{Error, ErrorKind, Result};
 
 /// The vendor CLIs this tree knows how to drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

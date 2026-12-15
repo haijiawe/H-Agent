@@ -8,8 +8,8 @@
 //!
 //! Lines whose login is a browser/device flow still get their OAuth endpoints
 //! filled by [`crate::OAuthConfig::resolved`]. Lines marked [`AuthKind::ApiKey`]
-//! have no OAuth registration: `h auth login` reads `JW_API_KEY` once
-//! and stores it in the token file, and `JW_API_KEY` alone is enough for a
+//! have no OAuth registration: `h auth login` reads `WEN_API_KEY` once
+//! and stores it in the token file, and `WEN_API_KEY` alone is enough for a
 //! request when no token file exists.
 
 /// The wire dialect a line speaks.
@@ -40,7 +40,7 @@ impl WireApi {
 /// How a line authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthKind {
-    /// A static provider key. `h auth login` stores `JW_API_KEY`.
+    /// A static provider key. `h auth login` stores `WEN_API_KEY`.
     ApiKey,
     /// An OAuth flow whose public endpoints are filled by `OAuthConfig::resolved`.
     OAuth,

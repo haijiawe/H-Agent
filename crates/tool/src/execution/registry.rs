@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use jw_llm::ToolSpec;
+use wen_llm::ToolSpec;
 
 use crate::Tool;
 

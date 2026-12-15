@@ -130,7 +130,7 @@ fn parse_manifest(text: &str) -> Result<(String, Vec<Dependency>), String> {
                 if dependency_key.is_empty() {
                     continue;
                 }
-                // `core = { package = "jw-core", path = "../core" }`
+                // `core = { package = "wen-core", path = "../core" }`
                 // renames an internal crate; the architecture cares about the
                 // real crate name, not the local alias.
                 let real_name = inline_package_name(value).unwrap_or(dependency_key);
@@ -240,27 +240,27 @@ mod tests {
     fn reads_package_name_and_dependencies() {
         let (name, deps) = parse_manifest(
             "[package]\n\
-             name = \"jw-server\"\n\
+             name = \"wen-server\"\n\
              \n\
              [dependencies]\n\
-             jw-core = { path = \"../core\" }\n\
+             wen-core = { path = \"../core\" }\n\
              serde.workspace = true\n\
              \n\
              [dev-dependencies]\n\
-             jw-core = { path = \"../core\" }\n",
+             wen-core = { path = \"../core\" }\n",
         )
         .expect("valid manifest");
-        assert_eq!(name, "jw-server");
+        assert_eq!(name, "wen-server");
         assert_eq!(
             deps,
             vec![
                 Dependency {
-                    name: "jw-core".to_string(),
-                    line: 5
-                },
-                Dependency {
                     name: "serde".to_string(),
                     line: 6
+                },
+                Dependency {
+                    name: "wen-core".to_string(),
+                    line: 5
                 },
             ]
         );
@@ -269,9 +269,9 @@ mod tests {
     #[test]
     fn follows_a_renamed_package() {
         let (_, deps) = parse_manifest(
-            "[package]\nname = \"jw-cli\"\n\n[dependencies]\ncore = { package = \"jw-core\", path = \"../core\" }\n",
+            "[package]\nname = \"wen-cli\"\n\n[dependencies]\ncore = { package = \"wen-core\", path = \"../core\" }\n",
         )
         .expect("valid manifest");
-        assert_eq!(deps[0].name, "jw-core");
+        assert_eq!(deps[0].name, "wen-core");
     }
 }

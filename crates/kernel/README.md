@@ -3,10 +3,10 @@ dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
 public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, Store, StoreOptions, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
-may_import: [jw-agent, jw-config, jw-core, jw-llm, jw-runtime, jw-session, jw-tool]
+may_import: [wen-agent, wen-config, wen-core, wen-llm, wen-runtime, wen-session, wen-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
-  - import jw-cli, jw-server or jw-store
+  - import wen-cli, wen-server or wen-store
 gate: cargo run -q -p archcheck --offline
 ---
 
@@ -18,7 +18,7 @@ gate: cargo run -q -p archcheck --offline
 重新导出一次，让二改只需要依赖一个箱子：
 
 ```rust
-use jw_kernel::*;
+use wen_kernel::*;
 
 let log = Store::open(path, StoreOptions { sync_every: 1, no_fsync: true })?;
 let mut options = AgentOptions::new(provider, Arc::new(log), model, session, workspace);
@@ -27,7 +27,7 @@ let agent = Agent::new(options)?;
 let (result, error) = agent.run("ping");
 ```
 
-这段不是示意：`crates/kernel/tests/minimal_agent.rs` 就是它，`cargo test -p jw-kernel` 会编译并跑
+这段不是示意：`crates/kernel/tests/minimal_agent.rs` 就是它，`cargo test -p wen-kernel` 会编译并跑
 起来——一个自带流式 provider、写真实事件日志、跑完一个回合的最小装配。写在这里的代码过期了，测试先红。
 
 它回答的是「我要嵌入这个内核，第一行 `use` 写什么」，而不是「这个仓库一共有什么」。
@@ -49,7 +49,7 @@ let (result, error) = agent.run("ping");
 
 - `Class`——`BuildOptions::builder(..).tool(tool, class)` 的第二个参数。宿主说不出分类，就等于把工具放进目录
   再让每个受限模式拒绝它。
-- `CallResult`——`Tool::call` 的返回类型（`jw_tool::Result`），在门面上改这个名字是因为
+- `CallResult`——`Tool::call` 的返回类型（`wen_tool::Result`），在门面上改这个名字是因为
   `Result` 已经被错误类型占着。少了它，`impl Tool for MyTool` 写不出来。
 
 `Provider` 不在这个列表里实现不了任何东西——它的入参和出参（`Request`、`Stream`、`Delta`）必须一起导出，
@@ -82,5 +82,5 @@ tool/call → tool/result → turn/end，且一个会 panic 的监听器拖不�
 
 - 不要在这里写逻辑。加了逻辑就有两个地方要改，而这个 crate 存在的唯一理由是「只有一个地方」。
 - 不要为了「有人可能会用」而加名字。加一个名字是承诺稳定性，也是最容易承诺过头的一步。
-- 不要 import `jw-cli`、`jw-server` 或 `jw-store`；门面一旦拖进
+- 不要 import `wen-cli`、`wen-server` 或 `wen-store`；门面一旦拖进
   产品壳或索引，它就不再是内核。

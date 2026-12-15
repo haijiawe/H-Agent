@@ -25,7 +25,7 @@
 //   node scripts/sync.cjs --dry "message"      say what would happen, write nothing
 //
 // The token comes from $GITHUB_PAT, or from `GITHUB_PAT:` in the YAML named by
-// $JW_CREDENTIALS. There is no default path: guessing another
+// $WEN_CREDENTIALS. There is no default path: guessing another
 // checkout's credential store is worse than stopping with a clear error.
 // Nothing is logged.
 
@@ -34,8 +34,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const REPO = path.resolve(__dirname, '..');
-const SLUG = process.env.JW_REPO || 'haijiawe/h';
-const GIT = process.env.JW_GIT || 'git';
+const SLUG = process.env.WEN_REPO || 'haijiawe/h';
+const GIT = process.env.WEN_GIT || 'git';
 const API = `https://api.github.com/repos/${SLUG}`;
 const OFFSETS = ['+0000', '+0800', '-0700'];
 
@@ -63,9 +63,9 @@ function gitText(argv) {
 
 function token() {
   if (process.env.GITHUB_PAT) return process.env.GITHUB_PAT;
-  const file = process.env.JW_CREDENTIALS;
+  const file = process.env.WEN_CREDENTIALS;
   if (!file) {
-    throw new Error('no GitHub token: set GITHUB_PAT, or point JW_CREDENTIALS at a YAML file containing GITHUB_PAT:');
+    throw new Error('no GitHub token: set GITHUB_PAT, or point WEN_CREDENTIALS at a YAML file containing GITHUB_PAT:');
   }
   const m = /GITHUB_PAT:\s*(\S+)/.exec(fs.readFileSync(file, 'utf8'));
   if (!m) throw new Error(`no GITHUB_PAT in ${file}`);
@@ -82,7 +82,7 @@ async function call(method, url, body) {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
       'Content-Type': 'application/json',
-      'User-Agent': 'jw-sync',
+      'User-Agent': 'wen-sync',
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

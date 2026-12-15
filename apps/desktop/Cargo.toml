@@ -1,5 +1,5 @@
 [package]
-name = "jw-desktop"
+name = "wen-desktop"
 version = "0.2.1"
 edition = "2021"
 rust-version = "1.100.1"

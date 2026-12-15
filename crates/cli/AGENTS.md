@@ -1,6 +1,6 @@
 # CLI 目录规则
 
-`crates/cli` 是 L3 二进制 crate。用户看到的是 `jw <command>`；代码按命令所属的功能域分目录。
+`crates/cli` 是 L3 二进制 crate。用户看到的是 `wen <command>`；代码按命令所属的功能域分目录。
 
 ## 放置
 
@@ -12,11 +12,11 @@
 ## 模块路径
 
 - `src/lib.rs` 是唯一模块清单。每个模块用 `#[path = "<dir>/<file>.rs"]` 指向功能目录，但模块名仍保持在 crate 根，例如 `pub mod chat;`。
-- 不要为了搬文件改 `crate::chat`、`crate::memorycmd` 这类调用路径；外部依赖 `jw_cli::evalcmd` 等也依赖这些平面路径。
+- 不要为了搬文件改 `crate::chat`、`crate::memorycmd` 这类调用路径；外部依赖 `wen_cli::evalcmd` 等也依赖这些平面路径。
 - 移动文件时同步更新 `lib.rs` 的 `#[path]`、README 的目录表和所有文档里的完整路径。
 
 ## 边界
 
 - `USAGE` 是冻结契约（`docs/contracts/cli.md` §2.2），不要改字节；新增命令先改契约和测试。
 - `main.rs` 只做 stdio 与退出码适配；行为放库，测试才能不 spawn 进程。
-- 需要跑 CLI 门禁时：`cargo test -p jw-cli`，再加 `cargo fmt --all -- --check` 和 `cargo clippy -p jw-cli -- -D warnings`。
+- 需要跑 CLI 门禁时：`cargo test -p wen-cli`，再加 `cargo fmt --all -- --check` 和 `cargo clippy -p wen-cli -- -D warnings`。

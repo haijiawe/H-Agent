@@ -8,7 +8,7 @@
 | 文件 | 是什么 |
 | --- | --- |
 | [`src/lib.rs`](src/lib.rs) | 一个极小的 WebSocket 客户端（握手、masked frame、读 `Incoming`），加八个用例的驱动 |
-| [`Cargo.toml`](Cargo.toml) | 独立的测试 crate，`cargo test -p jw-ws` 跑它 |
+| [`Cargo.toml`](Cargo.toml) | 独立的测试 crate，`cargo test -p wen-ws` 跑它 |
 
 ## 八个用例
 
@@ -56,7 +56,7 @@
 
 ## 已知的假失败
 
-`golden_ws_transcripts` 偶尔在全量并行跑时红一次，单跑 `cargo test -p jw-ws --lib` 必绿。
+`golden_ws_transcripts` 偶尔在全量并行跑时红一次，单跑 `cargo test -p wen-ws --lib` 必绿。
 原因是每次用 `127.0.0.1:0` 临时端口、测试之间抢 CPU，不是固定端口冲突，也不是服务端缺陷。
 **不要为了让它并行稳定而放宽断言**——放宽之后它就再也抓不到真的帧序错误。
 

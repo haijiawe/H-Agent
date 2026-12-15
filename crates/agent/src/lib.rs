@@ -1,9 +1,9 @@
-//! jw-agent — the one-turn agent loop and transcript summarizer.
+//! wen-agent — the one-turn agent loop and transcript summarizer.
 //!
 //! A port of forge-go's `internal/agent` package. The event log is the only
-//! truth: every turn re-projects it through `jw-session` (invariant I1), and
+//! truth: every turn re-projects it through `wen-session` (invariant I1), and
 //! this crate never keeps a second copy of conversation history. The tool hook
-//! is consumer-owned so no `jw-tool` dependency is needed; the W3 tool crate
+//! is consumer-owned so no `wen-tool` dependency is needed; the W3 tool crate
 //! implements [`ToolExecutor`] later.
 
 #[path = "loop/agent.rs"]

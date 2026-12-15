@@ -41,15 +41,16 @@
 
 | 何时 | 从 | 到 | 波及 |
 | --- | --- | --- | --- |
-| 2026-11-21 | `forge` | `h` | 24 个 crate 名、`h_*` 模块、`H_*` 环境变量、`~/.h`、WebSocket 子协议 `h.v1`、协议头 `X-H-Protocol`、`bin/h.exe`、仓库名 `haijiawe/forge-rs` → `haijiawe/h` |
-| 同期 | 旧名 `docs/dsh-vs-forge.md`（已改名为右列） | [dsh-vs-jw.md](dsh-vs-jw.md) | 4 处引用 |
-| 2026-12-15 | `h` | `jw` | 26 个 crate 名（`jw-core`…`jw-kernel`）、`jw_*` 模块路径、60 个 `JW_*` 环境变量、`~/.jw`、WS 子协议 `jw.v1`、协议头 `X-JW-Protocol`、`bin/jw.exe`、AppContainer profile 前缀 `jw.sandbox.*`、`localStorage` 的 `jw.*` 键、OpenTelemetry 的 `jw.turn`/`jw.cost.*` 属性名 |
+| 2026-11-21 | `forge` | `h` | 24 个 crate 名、`h_*` 模块、`H_*` 环境变量、`~/.h`、WebSocket 子协议 `h.v1`、协议头 `X-H-Protocol`、`bin/` 下的 `h.exe`、仓库名 `haijiawe/forge-rs` → `haijiawe/h` |
+| 同期 | 旧名 `docs/dsh-vs-forge.md`（已改名为右列） | [dsh-vs-wen.md](dsh-vs-wen.md) | 4 处引用 |
+| 2026-12-15 | `h` | `jw` | 26 个 crate 名（`jw-core`…`jw-kernel`）、`jw_*` 模块路径、60 个 `JW_*` 环境变量、`~/.jw`、WS 子协议 `jw.v1`、协议头 `X-JW-Protocol`、`bin/` 下的 `jw.exe`、AppContainer profile 前缀 `jw.sandbox.*`、`localStorage` 的 `jw.*` 键、OpenTelemetry 的 `jw.turn`/`jw.cost.*` 属性名 |
+| 2026-12-16 | `jw` | `wen` | 26 个 crate 名（`wen-core`…`wen-kernel`）、`wen_*` 模块路径、60 个 `WEN_*` 环境变量、`~/.wen`、WS 子协议 `wen.v1`、协议头 `X-WEN-Protocol`、`bin/` 下的 `wen.exe`、AppContainer profile 前缀 `wen.sandbox.*`、`localStorage` 的 `wen.*` 键、OpenTelemetry 的 `wen.turn`/`wen.cost.*` 属性名、`web/package-lock.json` 的 `h-web` 一并归位为 `wen-web` |
 
-改名时**刻意保留**了两处旧名，因为改掉会让它们指向不存在的东西：
+改名时**刻意保留**了三处旧名，因为改掉会让它们指向不存在的东西：
 
 - 契约与注释里的 `forge-go/...`、`cmd/forge`——它们是已删 Go 树里的真实路径，是规则的出处。
 - market 测试语料里那个夹具 tarball 的内部字符串——它是二进制，摘要被钉死在索引里（`fc52df77…`），改内容等于换语料。
-- 凭据文件头 `AGENT_EVOLUTION-DPAPI-1`——它是 Windows DPAPI 加密块的魔数，改了旧机器上已存在的 token 文件就解不开。两次改名都没动它，`crates/cli/src/auth/oauth/mod.rs` 的常量旁有注释。
+- 凭据文件头 `AGENT_EVOLUTION-DPAPI-1`——它是 Windows DPAPI 加密块的魔数，改了旧机器上已存在的 token 文件就解不开。三次改名都没动它，`crates/cli/src/auth/oauth/mod.rs` 的常量旁有注释。
 
 ---
 

@@ -12,7 +12,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use jw_core::{Error, ErrorKind, Result};
+use wen_core::{Error, ErrorKind, Result};
 
 use crate::{Delta, Provider, Request, Stream};
 

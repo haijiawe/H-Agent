@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use jw_core::{Error, ErrorKind, Result};
+use wen_core::{Error, ErrorKind, Result};
 
 /// One worktree created for a child.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Worktree {
         out.push_str("\ngit diff HEAD:\n");
         out.push_str(&diff);
         if out.len() > max_bytes {
-            let cut = jw_core::truncate_utf8(&out, max_bytes);
+            let cut = wen_core::truncate_utf8(&out, max_bytes);
             let mut clipped = cut.to_string();
             clipped.push_str("\n[worktree diff truncated]\n");
             return Ok(clipped);
@@ -182,9 +182,9 @@ mod tests {
 
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "jw-worktree-{tag}-{}-{}",
+            "wen-worktree-{tag}-{}-{}",
             std::process::id(),
-            jw_core::now_millis()
+            wen_core::now_millis()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");

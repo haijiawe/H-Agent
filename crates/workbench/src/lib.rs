@@ -6,7 +6,7 @@
 //! for the prompt — so an operator can add one without touching Rust.
 //!
 //! Three decisions shape this crate, and they are the same three that
-//! `jw-experts` made for the same reason:
+//! `wen-experts` made for the same reason:
 //!
 //! 1. **Refuse, do not warn.** A pack that does not parse is an error naming the
 //!    file and the fix. A warning would let a half-read pack start a session, and

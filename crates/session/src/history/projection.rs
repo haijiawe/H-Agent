@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use jw_core::{Error, ErrorKind, Event, Result};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use wen_core::{Error, ErrorKind, Event, Result};
 
 pub const TURN_RUNNING: &str = "running";
 pub const TURN_COMPLETE: &str = "complete";
@@ -1507,8 +1507,8 @@ pub fn is_abort_reason(reason: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jw_core::EventType;
     use serde_json::json;
+    use wen_core::EventType;
 
     fn event(seq: u64, turn: u32, typ: EventType, payload: Value) -> Event {
         let mut event = Event::new("s1", typ, Some(payload));

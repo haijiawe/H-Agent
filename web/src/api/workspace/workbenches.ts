@@ -27,7 +27,7 @@
 //   * The catalog carries no prompt body. A browser picks a pack; it does not
 //     read the instructions the model will be given.
 
-import { captureToken, JwClient } from '../core/client';
+import { captureToken, WenClient } from '../core/client';
 import type {
   CreateSessionRequest,
   CreateSessionResponse,
@@ -39,17 +39,17 @@ import type {
 } from '../core/types';
 import type { MutationReply } from '../control/capabilityAdmin';
 
-let injected: JwClient | null = null;
-let fallback: JwClient | null = null;
+let injected: WenClient | null = null;
+let fallback: WenClient | null = null;
 
 /** Point these helpers at a client, or pass null to restore the default. */
-export function setWorkbenchesClient(client: JwClient | null): void {
+export function setWorkbenchesClient(client: WenClient | null): void {
   injected = client;
 }
 
-function http(): JwClient {
+function http(): WenClient {
   if (injected !== null) return injected;
-  fallback ??= new JwClient({ token: captureToken() });
+  fallback ??= new WenClient({ token: captureToken() });
   return fallback;
 }
 

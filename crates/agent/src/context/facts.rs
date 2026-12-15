@@ -9,9 +9,9 @@
 
 use std::collections::HashMap;
 
-use jw_core::EventType;
-use jw_llm::Usage;
 use serde_json::Value;
+use wen_core::EventType;
+use wen_llm::Usage;
 
 use crate::payload::error_class;
 use crate::tool::EventLog;
@@ -67,7 +67,7 @@ pub struct TurnFacts {
 ///
 /// `no_approver_code` is the tool-result code that means "no human was
 /// available"; the caller owns that vocabulary because this crate deliberately
-/// does not depend on `jw-tool`. A read error yields an empty summary, the
+/// does not depend on `wen-tool`. A read error yields an empty summary, the
 /// same answer the three old readers gave when the log could not be read.
 pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> TurnFacts {
     let mut usage_parts = Vec::new();
@@ -274,7 +274,7 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
 }
 
 /// The one argument a person needs to see. Kept local because this crate does
-/// not depend on `jw-tool`; the tool's own preview is the richer one.
+/// not depend on `wen-tool`; the tool's own preview is the richer one.
 fn target_of(args: &Value) -> String {
     let Value::Object(map) = args else {
         return "—".to_string();

@@ -1,4 +1,4 @@
-//! Report types and rendering for `jw self habit`.
+//! Report types and rendering for `wen self habit`.
 //!
 //! Rendering is deliberately downstream of both collection and the ruler: it
 //! receives a finished `HabitReport` and never decides what counts.

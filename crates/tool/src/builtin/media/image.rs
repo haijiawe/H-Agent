@@ -60,8 +60,8 @@ impl Tool for ReadImageTool {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "read_image".into(),
             description: format!(
                 "Read an image file so you can see it. Supports {} up to {} MiB. \
@@ -161,7 +161,7 @@ impl Tool for ReadImageTool {
             // absolute imagePath when the result carries it.
             result = result.with_meta("outsideWorkspace", json!(true));
         }
-        result.with_parts(vec![jw_llm::ContentPart::image(media_type, data)])
+        result.with_parts(vec![wen_llm::ContentPart::image(media_type, data)])
     }
 }
 
@@ -217,7 +217,7 @@ mod tests {
 
     fn scratch(label: &str) -> std::path::PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("jw-read-image-{}-{label}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-read-image-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create the scratch directory");
         dir
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(result.output, "read_image: shot.png (image/png, 8 bytes)");
         assert_eq!(result.parts.len(), 1);
         match &result.parts[0] {
-            jw_llm::ContentPart::Image { media_type, data } => {
+            wen_llm::ContentPart::Image { media_type, data } => {
                 assert_eq!(media_type, "image/png");
                 assert_eq!(data.as_slice(), PNG);
             }

@@ -2,15 +2,15 @@
 //! server must make the overlap check and the append one critical section, or
 //! both summaries land and the log claims the same history twice.
 
-use jw_core::{Event, EventType};
-use jw_server::api::Options;
-use jw_server::Server;
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
+use wen_core::{Event, EventType};
+use wen_server::api::Options;
+use wen_server::Server;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -25,7 +25,7 @@ impl Drop for TempGuard {
 #[test]
 fn concurrent_summaries_for_one_range_land_once() {
     let dir = std::env::temp_dir().join(format!(
-        "jw-compaction-race-{}-{}",
+        "wen-compaction-race-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ));

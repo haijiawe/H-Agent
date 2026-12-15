@@ -3,9 +3,9 @@
 //! Run with a real host in the operator's `~/.ssh/config`:
 //!
 //! ```text
-//! set JW_SSH_TARGET=build-box
-//! set JW_SSJW_WORKSPACE=/srv/repo
-//! cargo run -p jw-tool --example ssh_check -- "uname -a"
+//! set WEN_SSH_TARGET=build-box
+//! set WEN_SSH_WORKSPACE=/srv/repo
+//! cargo run -p wen-tool --example ssh_check -- "uname -a"
 //! ```
 //!
 //! It prints the exact argv and environment the tool would launch, then runs
@@ -14,12 +14,12 @@
 
 use std::time::Duration;
 
-use jw_exec::Pipe;
-use jw_tool::RemoteShell;
+use wen_exec::Pipe;
+use wen_tool::RemoteShell;
 
 fn main() {
-    let target = std::env::var("JW_SSH_TARGET").unwrap_or_default();
-    let workspace = std::env::var("JW_SSJW_WORKSPACE").unwrap_or_default();
+    let target = std::env::var("WEN_SSH_TARGET").unwrap_or_default();
+    let workspace = std::env::var("WEN_SSH_WORKSPACE").unwrap_or_default();
     let command = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     let command = if command.trim().is_empty() {
         "printf 'ssh-check:%s\\n' \"$(pwd)\"".to_string()

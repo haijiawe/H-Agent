@@ -1,4 +1,4 @@
-//! `jw-bench`: an eight-metric performance harness with a per-platform
+//! `wen-bench`: an eight-metric performance harness with a per-platform
 //! baseline gate. The library exposes the pure pieces (baseline documents,
 //! statistics, gate decisions) so they can be unit-tested without running the
 //! slow measurements; `src/main.rs` wires them to the real harness.

@@ -2,7 +2,7 @@
 //!
 //! A client that wants to run the agent used to assemble two objects and hope
 //! they stayed alive together: [`Runtime`] for tools, then
-//! [`jw_agent::Agent`] with `runtime.runner()` and
+//! [`wen_agent::Agent`] with `runtime.runner()` and
 //! `runtime.hooks()`. Dropping the runtime early closed the MCP clients and
 //! unloaded plugin hosts while the agent still held their tool handles.
 //!
@@ -11,8 +11,8 @@
 //! for the whole turn. It does not parse CLI flags, open a session log, choose a
 //! provider or decide a sandbox policy; those remain host adapters.
 
-use jw_agent::{Agent, Options, RunResult};
-use jw_core::Error;
+use wen_agent::{Agent, Options, RunResult};
+use wen_core::Error;
 
 use crate::{Runtime, RuntimeOptions};
 
@@ -118,10 +118,10 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use jw_config::Config;
-    use jw_core::Result as CoreResult;
-    use jw_llm::{Delta, Provider, Request, Stream};
-    use jw_session::{Options as StoreOptions, Store};
+    use wen_config::Config;
+    use wen_core::Result as CoreResult;
+    use wen_llm::{Delta, Provider, Request, Stream};
+    use wen_session::{Options as StoreOptions, Store};
 
     struct OneShotProvider;
 
@@ -151,7 +151,7 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("jw-host-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create test dir");
         dir
@@ -164,7 +164,7 @@ mod tests {
         let mut cfg = Config::defaults();
         cfg.skills.roots.clear();
         cfg.workbench.roots.clear();
-        let set = jw_workbench::builtin().expect("builtin workbenches");
+        let set = wen_workbench::builtin().expect("builtin workbenches");
         let workbench = set
             .get("general")
             .cloned()
@@ -195,7 +195,7 @@ mod tests {
             )
             .expect("open test log"),
         );
-        let log: Arc<dyn jw_agent::EventLog> = store;
+        let log: Arc<dyn wen_agent::EventLog> = store;
         let mut options = Options::new(
             provider,
             log,

@@ -47,8 +47,8 @@
 //!   a key that is not 32 bytes) is refused as a whole rather than read for the
 //!   parts it happens to understand.
 
-use jw_core::codec::{base64_decode, base64_encode_padded};
 use serde::{Deserialize, Serialize};
+use wen_core::codec::{base64_decode, base64_encode_padded};
 
 use crate::error::{
     invalid_with, not_found_with, refuse_with, unsupported_with, ERR_SIGNATURE_INVALID,
@@ -111,7 +111,7 @@ impl TrustedKeys {
     /// Read `<root>/trusted-keys.json`. `Ok(None)` when there is none: an operator
     /// who has not configured trust has not configured it, which is different from
     /// a keyring that is broken.
-    pub fn load(store: &Store) -> jw_core::Result<Option<TrustedKeys>> {
+    pub fn load(store: &Store) -> wen_core::Result<Option<TrustedKeys>> {
         let path = store.root().join(TRUSTED_KEYS_NAME);
         match std::fs::read(&path) {
             Ok(bytes) => TrustedKeys::parse(&bytes).map(Some),
@@ -124,7 +124,7 @@ impl TrustedKeys {
     }
 
     /// Parse and check a keyring. Every refusal names the key or field.
-    pub fn parse(bytes: &[u8]) -> jw_core::Result<TrustedKeys> {
+    pub fn parse(bytes: &[u8]) -> wen_core::Result<TrustedKeys> {
         let keys: TrustedKeys = serde_json::from_slice(bytes).map_err(|error| {
             invalid_with(
                 ERR_TRUSTED_KEYS,
@@ -212,7 +212,7 @@ pub fn signed_message(name: &str, version: &str, sha256: &str) -> String {
 /// job is only "is the signature this bundle carries a true one". A bundle with
 /// no signature is [`ERR_SIGNATURE_MISSING`], so a caller that wants to allow it
 /// has to say so explicitly instead of treating "no signature" as success.
-pub fn verify(bundle: &Bundle, keys: &TrustedKeys) -> jw_core::Result<String> {
+pub fn verify(bundle: &Bundle, keys: &TrustedKeys) -> wen_core::Result<String> {
     let Some(signature) = &bundle.signature else {
         return Err(refuse_with(
             ERR_SIGNATURE_MISSING,
@@ -276,7 +276,7 @@ pub fn verify(bundle: &Bundle, keys: &TrustedKeys) -> jw_core::Result<String> {
 /// demanded and absent.
 ///
 /// Returns the signing key id, or `None` for "unsigned and allowed".
-pub fn enforce(bundle: &Bundle, policy: &SignaturePolicy<'_>) -> jw_core::Result<Option<String>> {
+pub fn enforce(bundle: &Bundle, policy: &SignaturePolicy<'_>) -> wen_core::Result<Option<String>> {
     match (&bundle.signature, policy.keys) {
         (Some(_), Some(keys)) => verify(bundle, keys).map(Some),
         (Some(_), None) => Err(refuse_with(

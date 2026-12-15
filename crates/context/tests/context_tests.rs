@@ -1,13 +1,13 @@
 //! What a compressed block has to guarantee before anything trusts it.
 
-use jw_context::{
+use std::collections::BTreeSet;
+use wen_context::{
     context_compressed, context_compressed_with_surface, is_bad_block, is_block_too_large,
     is_empty_summary, is_overlap, parse_block, parse_record, parse_surface_op, prune_tool_outputs,
     Block, Ledger, SurfaceOp, ToolOutput, MAX_SUMMARY_BYTES,
 };
-use jw_core::event::{parse_log, Event, EventType};
-use jw_core::ErrorKind;
-use std::collections::BTreeSet;
+use wen_core::event::{parse_log, Event, EventType};
+use wen_core::ErrorKind;
 
 const SESSION: &str = "s_01jya7c9q3r5t7v9w1x3y5z7";
 const BLOCK_ID: &str = "d1b2c3d4e5f60718293a4b5c6d7e8f93";

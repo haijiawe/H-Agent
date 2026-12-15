@@ -90,7 +90,7 @@ fn read_one(root: &Path, file: &'static str, relative: &str) -> Option<ProjectIn
     if trimmed.is_empty() {
         return None;
     }
-    let body = jw_core::truncate_utf8(trimmed, MAX_BYTES);
+    let body = wen_core::truncate_utf8(trimmed, MAX_BYTES);
     Some(ProjectInstructions {
         file,
         relative: relative.replace('\\', "/"),
@@ -153,7 +153,7 @@ pub fn load_all(workspace: &str) -> Vec<ProjectInstructions> {
                 let name = name.to_string_lossy();
                 if matches!(
                     name.as_ref(),
-                    ".git" | "target" | "node_modules" | ".jw" | "dist" | "build"
+                    ".git" | "target" | "node_modules" | ".wen" | "dist" | "build"
                 ) {
                     continue;
                 }
@@ -197,7 +197,7 @@ pub fn block_all(workspace: &str) -> Option<String> {
             break;
         }
         let header = format!("\n\n<!-- project instructions:{} -->\n\n", item.relative);
-        let body = jw_core::truncate_utf8(&item.text, remaining);
+        let body = wen_core::truncate_utf8(&item.text, remaining);
         if body.is_empty() {
             break;
         }
@@ -225,7 +225,7 @@ mod tests {
             .expect("clock")
             .as_nanos();
         let dir =
-            std::env::temp_dir().join(format!("jw-instructions-{tag}-{}-{n}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-instructions-{tag}-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).expect("scratch dir");
         dir
     }

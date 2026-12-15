@@ -20,11 +20,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jw_config::Config;
-use jw_core::{Error, ErrorKind, Result};
-use jw_llm::{Delta, Message, Provider, Request};
-use jw_protocol::{memory_scope, MemoryEntry};
 use serde_json::{json, Value};
+use wen_config::Config;
+use wen_core::{Error, ErrorKind, Result};
+use wen_llm::{Delta, Message, Provider, Request};
+use wen_protocol::{memory_scope, MemoryEntry};
 
 /// One model call is bounded by this many characters per side. The extractor
 /// is a reader, not a summary: the tail of a long final answer often carries
@@ -170,13 +170,13 @@ impl MemoryExtractor {
             if scope == memory_scope::PROJECT && workspace.is_empty() {
                 continue;
             }
-            match jw_server::memory_route::remember_with_provenance(
+            match wen_server::memory_route::remember_with_provenance(
                 &self.data_dir,
                 scope,
                 workspace,
                 &text,
-                jw_core::now_millis(),
-                &jw_server::memory_route::Provenance {
+                wen_core::now_millis(),
+                &wen_server::memory_route::Provenance {
                     source_session: self.source_session.clone(),
                     confidence: Some((confidence * 100.0).round().clamp(0.0, 100.0) as u8),
                 },
@@ -203,7 +203,7 @@ impl MemoryExtractor {
             (memory_scope::PROJECT, self.workspace.as_str()),
             (memory_scope::GLOBAL, ""),
         ] {
-            match jw_server::memory_route::report(&self.data_dir, scope, workspace) {
+            match wen_server::memory_route::report(&self.data_dir, scope, workspace) {
                 Ok(mut list) => entries.append(&mut list.entries),
                 Err(problem) => {
                     // A corrupt notebook is not a reason to guess what it says.
@@ -450,9 +450,9 @@ fn contains_key_prefix(lower: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jw_llm::{Stream, Usage};
     use std::fs;
     use std::path::Path;
+    use wen_llm::{Stream, Usage};
 
     struct FixedProvider(String);
 
@@ -476,7 +476,7 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "jw-memory-extract-{tag}-{}-{}",
+            "wen-memory-extract-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(written[0].scope, memory_scope::PROJECT);
         assert_eq!(written[1].text, "The user prefers short reports.");
         assert_eq!(written[1].scope, memory_scope::GLOBAL);
-        let list = jw_server::memory_route::report(&dir, memory_scope::PROJECT, "E:/work/project")
+        let list = wen_server::memory_route::report(&dir, memory_scope::PROJECT, "E:/work/project")
             .expect("report");
         assert_eq!(list.entries.len(), 1);
         let _ = fs::remove_dir_all(dir);
@@ -541,7 +541,7 @@ mod tests {
             .extract_after_turn("a durable preference", "")
             .expect_err("must fail");
         assert!(error.message().contains("no JSON"), "{}", error.message());
-        let list = jw_server::memory_route::report(&dir, memory_scope::PROJECT, "E:/work/project")
+        let list = wen_server::memory_route::report(&dir, memory_scope::PROJECT, "E:/work/project")
             .expect("report");
         assert!(list.entries.is_empty());
         let _ = fs::remove_dir_all(dir);
@@ -646,7 +646,7 @@ mod tests {
                 }
                 self.0 = true;
                 Ok(Some(Delta {
-                    tool_call: Some(jw_llm::ToolCallDelta {
+                    tool_call: Some(wen_llm::ToolCallDelta {
                         index: 0,
                         id: "1".to_string(),
                         name: "memory".to_string(),

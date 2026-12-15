@@ -1,8 +1,8 @@
-//! `jw schedule` — recurring prompts, kept in one JSON file.
+//! `wen schedule` — recurring prompts, kept in one JSON file.
 //!
-//! The rule engine is `jw-schedule`; this command is the operator's half: a
+//! The rule engine is `wen-schedule`; this command is the operator's half: a
 //! place to add, look at and remove tasks, a way to ask a rule what it means
-//! (`jw schedule next`), and a tick (`run`) that opens the turns which are
+//! (`wen schedule next`), and a tick (`run`) that opens the turns which are
 //! due.
 //!
 //! Times are UTC everywhere, because the log is UTC and a schedule that silently
@@ -14,11 +14,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use jw_schedule::{parse_rule, Due, Registry, Task};
+use wen_schedule::{parse_rule, Due, Registry, Task};
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: jw schedule <command> [flags]
+pub const USAGE: &str = "usage: wen schedule <command> [flags]
 
 Commands:
   add      record a recurring prompt
@@ -41,18 +41,18 @@ Flags:
   --json               machine-readable output
 ";
 
-const USAGE_ADD: &str = "usage: jw schedule add --rule <rrule> --prompt <text> [--id <id>] [--target <session>] [--sandbox <mode>] [--start <time>] [--json]
+const USAGE_ADD: &str = "usage: wen schedule add --rule <rrule> --prompt <text> [--id <id>] [--target <session>] [--sandbox <mode>] [--start <time>] [--json]
 ";
-const USAGE_LIST: &str = "usage: jw schedule list [--json]
+const USAGE_LIST: &str = "usage: wen schedule list [--json]
 ";
-const USAGE_REMOVE: &str = "usage: jw schedule remove <id> [--json]
+const USAGE_REMOVE: &str = "usage: wen schedule remove <id> [--json]
 ";
 const USAGE_NEXT: &str =
-    "usage: jw schedule next --rule <rrule> [--start <time>] [--count <n>] [--json]
+    "usage: wen schedule next --rule <rrule> [--start <time>] [--count <n>] [--json]
 ";
-const USAGE_RUN: &str = "usage: jw schedule run [--limit <n>] [--dry-run] [--json]
+const USAGE_RUN: &str = "usage: wen schedule run [--limit <n>] [--dry-run] [--json]
 ";
-const USAGE_HISTORY: &str = "usage: jw schedule history [--id <task>] [--limit <n>] [--json]
+const USAGE_HISTORY: &str = "usage: wen schedule history [--id <task>] [--limit <n>] [--json]
 
 One row per fire, oldest first. `--limit` 0 (the default) prints every row the
 file still keeps; the file is capped, so the oldest rows fall off first.";
@@ -77,7 +77,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
     while i < args.len() {
         let arg = &args[i];
         if !arg.starts_with('-') {
-            let _ = writeln!(stderr, "jw schedule: unexpected argument {arg:?}");
+            let _ = writeln!(stderr, "wen schedule: unexpected argument {arg:?}");
             let _ = stderr.write_all(usage.as_bytes());
             return Err(EXIT_USAGE);
         }
@@ -104,7 +104,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
                 let value = match value {
                     Some(value) => value,
                     None => {
-                        let _ = writeln!(stderr, "jw schedule: flag needs an argument: -{name}");
+                        let _ = writeln!(stderr, "wen schedule: flag needs an argument: -{name}");
                         let _ = stderr.write_all(usage.as_bytes());
                         return Err(EXIT_USAGE);
                     }
@@ -122,7 +122,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
                 }
             }
             other => {
-                let _ = writeln!(stderr, "jw schedule: unknown flag -{other}");
+                let _ = writeln!(stderr, "wen schedule: unknown flag -{other}");
                 let _ = stderr.write_all(usage.as_bytes());
                 return Err(EXIT_USAGE);
             }
@@ -134,7 +134,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
 
 /// Milliseconds since the Unix epoch, the only clock this command knows.
 pub fn now_ms() -> i64 {
-    jw_core::now_millis()
+    wen_core::now_millis()
 }
 
 /// Render an instant the way the log and the contract write it.
@@ -189,7 +189,7 @@ fn parse_instant(text: &str) -> std::result::Result<i64, String> {
     if !(1..=12).contains(&month) || day < 1 || hour > 23 || minute > 59 || second > 59 {
         return Err(format!("{text:?} is not a real time"));
     }
-    Ok(jw_schedule::from_civil(
+    Ok(wen_schedule::from_civil(
         year, month, day, hour, minute, second,
     ))
 }
@@ -200,7 +200,7 @@ fn data_dir(stderr: &mut dyn Write, command: &str) -> std::result::Result<PathBu
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "jw schedule {command}: read config: {}",
+                "wen schedule {command}: read config: {}",
                 one_line(err.message())
             );
             Err(EXIT_FAILURE)
@@ -230,7 +230,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "run" => run_due(rest, stdout, stderr),
         "history" => history(rest, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "jw schedule: unknown command {other:?}");
+            let _ = writeln!(stderr, "wen schedule: unknown command {other:?}");
             let _ = stderr.write_all(USAGE.as_bytes());
             EXIT_USAGE
         }
@@ -249,7 +249,7 @@ fn add(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if flags.rule.trim().is_empty() || flags.prompt.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "jw schedule add: --rule and --prompt are both required"
+            "wen schedule add: --rule and --prompt are both required"
         );
         let _ = stderr.write_all(USAGE_ADD.as_bytes());
         return EXIT_USAGE;
@@ -257,13 +257,13 @@ fn add(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     // Parse the rule before touching the file: a stored rule that cannot fire is
     // a task that will be quietly skipped on every tick.
     if let Err(err) = parse_rule(&flags.rule) {
-        let _ = writeln!(stderr, "jw schedule add: {}", one_line(err.message()));
+        let _ = writeln!(stderr, "wen schedule add: {}", one_line(err.message()));
         return EXIT_USAGE;
     }
     let start_ms = match parse_instant(&flags.start) {
         Ok(ms) => ms,
         Err(message) => {
-            let _ = writeln!(stderr, "jw schedule add: {message}");
+            let _ = writeln!(stderr, "wen schedule add: {message}");
             return EXIT_USAGE;
         }
     };
@@ -282,10 +282,10 @@ fn add(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     }
     if !flags.sandbox.trim().is_empty() {
         let raw = flags.sandbox.trim();
-        if jw_sandbox::mode_from_str(raw).is_none() {
+        if wen_sandbox::mode_from_str(raw).is_none() {
             let _ = writeln!(
                 stderr,
-                "jw schedule add: unknown sandbox {raw:?}; use read-only, workspace-write or full-access"
+                "wen schedule add: unknown sandbox {raw:?}; use read-only, workspace-write or full-access"
             );
             let _ = stderr.write_all(USAGE_ADD.as_bytes());
             return EXIT_USAGE;
@@ -293,7 +293,7 @@ fn add(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         task.sandbox = raw.to_string();
     }
     if let Err(err) = registry.add(task.clone()) {
-        let _ = writeln!(stderr, "jw schedule add: {}", one_line(err.message()));
+        let _ = writeln!(stderr, "wen schedule add: {}", one_line(err.message()));
         return EXIT_FAILURE;
     }
 
@@ -316,7 +316,7 @@ fn add(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     }
     let _ = writeln!(stdout, "{}", task.id);
     for at in &upcoming {
-        let _ = writeln!(stderr, "jw schedule: next {at}");
+        let _ = writeln!(stderr, "wen schedule: next {at}");
     }
     EXIT_OK
 }
@@ -349,7 +349,7 @@ fn list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
     let tasks = match registry.load() {
         Ok(tasks) => tasks,
         Err(err) => {
-            let _ = writeln!(stderr, "jw schedule list: {}", one_line(err.message()));
+            let _ = writeln!(stderr, "wen schedule list: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -388,7 +388,7 @@ fn list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
     if tasks.is_empty() {
         let _ = writeln!(
             stdout,
-            "no tasks in {} (add one with `jw schedule add`)",
+            "no tasks in {} (add one with `wen schedule add`)",
             registry.path().display()
         );
         return EXIT_OK;
@@ -427,7 +427,7 @@ fn remove(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
         return EXIT_OK;
     }
     let Some(id) = args.iter().find(|arg| !arg.starts_with('-')).cloned() else {
-        let _ = writeln!(stderr, "jw schedule remove: which task? pass an id");
+        let _ = writeln!(stderr, "wen schedule remove: which task? pass an id");
         let _ = stderr.write_all(USAGE_REMOVE.as_bytes());
         return EXIT_USAGE;
     };
@@ -441,7 +441,7 @@ fn remove(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
     };
     let registry = registry(&dir);
     if let Err(err) = registry.remove(&id) {
-        let _ = writeln!(stderr, "jw schedule remove: {}", one_line(err.message()));
+        let _ = writeln!(stderr, "wen schedule remove: {}", one_line(err.message()));
         return EXIT_FAILURE;
     }
     if flags.json {
@@ -466,27 +466,27 @@ fn next(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
         Err(code) => return code,
     };
     if flags.rule.trim().is_empty() {
-        let _ = writeln!(stderr, "jw schedule next: --rule is required");
+        let _ = writeln!(stderr, "wen schedule next: --rule is required");
         let _ = stderr.write_all(USAGE_NEXT.as_bytes());
         return EXIT_USAGE;
     }
     let rule = match parse_rule(&flags.rule) {
         Ok(rule) => rule,
         Err(err) => {
-            let _ = writeln!(stderr, "jw schedule next: {}", one_line(err.message()));
+            let _ = writeln!(stderr, "wen schedule next: {}", one_line(err.message()));
             return EXIT_USAGE;
         }
     };
     let start_ms = match parse_instant(&flags.start) {
         Ok(ms) => ms,
         Err(message) => {
-            let _ = writeln!(stderr, "jw schedule next: {message}");
+            let _ = writeln!(stderr, "wen schedule next: {message}");
             return EXIT_USAGE;
         }
     };
     let count = match flags.count.trim().parse::<usize>() {
         Ok(0) => {
-            let _ = writeln!(stderr, "jw schedule next: --count must be at least 1");
+            let _ = writeln!(stderr, "wen schedule next: --count must be at least 1");
             return EXIT_USAGE;
         }
         Ok(count) => count.min(50),
@@ -494,7 +494,7 @@ fn next(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "jw schedule next: --count {:?} is not a number",
+                "wen schedule next: --count {:?} is not a number",
                 flags.count
             );
             return EXIT_USAGE;
@@ -546,7 +546,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     };
     let limit = match flags.limit.trim().parse::<usize>() {
         Ok(0) => {
-            let _ = writeln!(stderr, "jw schedule run: --limit must be at least 1");
+            let _ = writeln!(stderr, "wen schedule run: --limit must be at least 1");
             return EXIT_USAGE;
         }
         Ok(limit) => limit,
@@ -554,7 +554,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "jw schedule run: --limit {:?} is not a number",
+                "wen schedule run: --limit {:?} is not a number",
                 flags.limit
             );
             return EXIT_USAGE;
@@ -568,7 +568,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let due: Vec<Due> = match registry.due(now_ms()) {
         Ok(due) => due,
         Err(err) => {
-            let _ = writeln!(stderr, "jw schedule run: {}", one_line(err.message()));
+            let _ = writeln!(stderr, "wen schedule run: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -632,12 +632,12 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             .clone()
             .unwrap_or_else(|| crate::new_session_id().unwrap_or_default());
         if session.is_empty() {
-            let _ = writeln!(stderr, "jw schedule run: could not allocate a session id");
+            let _ = writeln!(stderr, "wen schedule run: could not allocate a session id");
             return EXIT_FAILURE;
         }
         let _ = writeln!(
             stderr,
-            "jw schedule: {} at {} into session {}",
+            "wen schedule: {} at {} into session {}",
             due.task.id,
             iso(due.at_ms),
             session
@@ -665,7 +665,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         let blocked = code != EXIT_OK;
         failed |= blocked;
         let note = if blocked {
-            Some(format!("jw schedule: {} exited {code}", due.task.id))
+            Some(format!("wen schedule: {} exited {code}", due.task.id))
         } else {
             None
         };
@@ -674,7 +674,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         if let Err(err) = registry.mark_run(&due.task.id, due.at_ms) {
             let _ = writeln!(
                 stderr,
-                "jw schedule run: could not record {}: {}",
+                "wen schedule run: could not record {}: {}",
                 due.task.id,
                 one_line(err.message())
             );
@@ -682,7 +682,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         // And the fire itself goes into the delivery history: `runs` and
         // `lastRunMs` say how many and how recently, never *which* occurrences
         // fired. One row per fire, named by the session it opened.
-        let delivery = jw_schedule::Delivery {
+        let delivery = wen_schedule::Delivery {
             task_id: due.task.id.clone(),
             at_ms: due.at_ms,
             fired_ms: now_ms(),
@@ -690,10 +690,10 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             ok: !blocked,
             code,
         };
-        if let Err(err) = jw_schedule::deliveries::record(registry.root(), &delivery) {
+        if let Err(err) = wen_schedule::deliveries::record(registry.root(), &delivery) {
             let _ = writeln!(
                 stderr,
-                "jw schedule run: could not write the delivery row for {}: {}",
+                "wen schedule run: could not write the delivery row for {}: {}",
                 due.task.id,
                 one_line(err.message())
             );
@@ -737,7 +737,7 @@ fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "jw schedule history: --limit {:?} is not a number",
+                "wen schedule history: --limit {:?} is not a number",
                 flags.limit
             );
             return EXIT_USAGE;
@@ -750,16 +750,16 @@ fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let root = registry(&dir);
     let task = flags.id.trim();
     let rows = if task.is_empty() {
-        jw_schedule::deliveries::history(root.root(), limit)
+        wen_schedule::deliveries::history(root.root(), limit)
     } else {
-        jw_schedule::deliveries::for_task(root.root(), task)
+        wen_schedule::deliveries::for_task(root.root(), task)
     };
     let rows = match rows {
         Ok(rows) => rows,
         // An unreadable delivery file is reported, not treated as "nothing ran":
         // the two answers differ exactly when it matters.
         Err(err) => {
-            let _ = writeln!(stderr, "jw schedule history: {}", one_line(err.message()));
+            let _ = writeln!(stderr, "wen schedule history: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -866,7 +866,7 @@ mod tests {
 
     fn temp_dir(label: &str) -> PathBuf {
         let path = std::env::temp_dir()
-            .join("jw-schedule-cmd-test")
+            .join("wen-schedule-cmd-test")
             .join(format!("{}-{}", label, std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create dir");

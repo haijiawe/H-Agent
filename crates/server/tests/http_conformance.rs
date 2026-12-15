@@ -4,9 +4,6 @@
 //! edits them. A scripted `TurnRunner` replaces the model so no network or
 //! credentials are needed.
 
-use jw_core::{Event, EventType};
-use jw_server::api::{CancelToken, Options, TurnContext, TurnRunner};
-use jw_server::Server;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -18,6 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use wen_core::{Event, EventType};
+use wen_server::api::{CancelToken, Options, TurnContext, TurnRunner};
+use wen_server::Server;
 
 // ---------------------------------------------------------------------------
 // Case file schema. `deny_unknown_fields` mirrors the Go runner's
@@ -332,7 +332,7 @@ impl TurnRunner for FakeRunner {
         context: &TurnContext,
         session_id: &str,
         _text: &str,
-    ) -> jw_core::Result<()> {
+    ) -> wen_core::Result<()> {
         let control = self
             .controls
             .lock()
@@ -415,8 +415,8 @@ impl TurnRunner for FakeRunner {
                     1,
                     json!({ "index": 0, "model": "fake" }),
                 );
-                return Err(jw_core::Error::new(
-                    jw_core::ErrorKind::Io,
+                return Err(wen_core::Error::new(
+                    wen_core::ErrorKind::Io,
                     "fake runner exploded",
                 ));
             }
@@ -439,7 +439,7 @@ impl TurnRunner for FakeRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> jw_core::Result<()> {
+    fn cancel(&self) -> wen_core::Result<()> {
         Ok(())
     }
 }
@@ -466,7 +466,7 @@ struct World {
     vars: HashMap<String, Value>,
     controls: Arc<Mutex<HashMap<String, RunnerControl>>>,
     releases: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
-    serve_thread: Option<JoinHandle<jw_core::Result<()>>>,
+    serve_thread: Option<JoinHandle<wen_core::Result<()>>>,
     _temp: TempGuard,
 }
 
@@ -475,7 +475,7 @@ impl World {
         static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
         let index = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let base = std::env::temp_dir().join(format!(
-            "jw-http-conf-{}-{index}-{label}",
+            "wen-http-conf-{}-{index}-{label}",
             std::process::id()
         ));
         let data_dir = base.join("data");
@@ -539,7 +539,7 @@ impl World {
         body: Option<&[u8]>,
     ) -> (HttpResponse, Duration) {
         let mut headers = vec![
-            ("X-JW-Protocol".to_string(), "1".to_string()),
+            ("X-WEN-Protocol".to_string(), "1".to_string()),
             ("Origin".to_string(), format!("http://{}", self.addr)),
             (
                 "Authorization".to_string(),
@@ -773,7 +773,7 @@ impl World {
             String::from_utf8_lossy(&response.body)
         );
         assert_eq!(
-            response.header("X-JW-Protocol"),
+            response.header("X-WEN-Protocol"),
             Some("1"),
             "every response carries the negotiated protocol header"
         );

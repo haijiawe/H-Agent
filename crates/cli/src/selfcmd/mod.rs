@@ -1,8 +1,8 @@
-//! `jw self` — the self-improvement subcommands.
+//! `wen self` — the self-improvement subcommands.
 //!
 //! `repair` is the slow half: it does not let the model edit the checkout it
 //! was run from. It creates a git worktree, runs exactly one
-//! `jw chat` turn there, records the diff, then asks the
+//! `wen chat` turn there, records the diff, then asks the
 //! repository's own gate whether the patch is real. A failed gate keeps the
 //! worktree for inspection; nothing is merged unless the operator passes
 //! `--apply` and every requested check passed.
@@ -42,7 +42,7 @@ use parse::*;
 use repair::*;
 use shared::*;
 
-pub const USAGE: &str = "usage: jw self <command> [flags]
+pub const USAGE: &str = "usage: wen self <command> [flags]
 
 `self repair` turns one evaluation failure brief into an isolated patch. It
 creates a git worktree from the current HEAD, runs one repair turn there, writes
@@ -86,7 +86,7 @@ passes the gate is still a proposal until --apply is used.
 exit: 0 repair and every requested check passed, 1 a check failed, 2 usage error
 ";
 
-const CYCLE_USAGE: &str = "usage: jw self cycle --task <id> [flags]
+const CYCLE_USAGE: &str = "usage: wen self cycle --task <id> [flags]
 
 Runs one live card, turns a failure into a brief, repairs it in an isolated
 worktree, and (with --apply) can repeat from the merged checkout. The default is
@@ -113,7 +113,7 @@ exit: 0 the card passed or a verified proposal is ready, 1 the cycle failed,
 2 usage error
 ";
 
-const EVOLVE_USAGE: &str = "usage: jw self evolve [--baseline <file>] [flags]
+const EVOLVE_USAGE: &str = "usage: wen self evolve [--baseline <file>] [flags]
 
 Runs the full general-live card set against an existing baseline, chooses the
 first failed card, repairs it in an isolated worktree, then reruns the full set
@@ -155,13 +155,13 @@ The ledger is append-only: failed and proposal runs are recorded, but only an
 applied run raises the score that later runs must strictly beat. A successful
 apply also creates a lightweight local tag `evolve/gen-NNNN`, so
 `git diff evolve/gen-0001..evolve/gen-0002` shows what one generation changed;
-`jw self history` lists them.
+`wen self history` lists them.
 
 exit: 0 the full set passed or a verified proposal is ready, 1 the evolution
 failed (including a tag that could not be created after a merge), 2 usage error
 ";
 
-const HABIT_EVOLVE_USAGE: &str = "usage: jw self habit --evolve [flags]
+const HABIT_EVOLVE_USAGE: &str = "usage: wen self habit --evolve [flags]
 
 Runs the habit review over real sessions, chooses the first friction (or the one
 named by --friction), writes its brief, and hands that brief to the isolated
@@ -208,7 +208,7 @@ and is not evidence of improvement. A worse or unreadable count is `rejected`:
 nothing is merged or tagged, and the ledger records `applied: false`.
 ";
 
-const HISTORY_USAGE: &str = "usage: jw self history [flags]
+const HISTORY_USAGE: &str = "usage: wen self history [flags]
 
 Prints the append-only evolution ledger for the current repository. Each applied
 entry is one generation, and `git diff <old-tag>..<new-tag>` compares the code
@@ -224,7 +224,7 @@ exit: 0 the ledger was read (an absent ledger is an empty history), 1 the
 ledger is corrupt, 2 usage error
 ";
 
-const REVIEW_USAGE: &str = "usage: jw self review [flags]
+const REVIEW_USAGE: &str = "usage: wen self review [flags]
 
 Reads two git refs with `git log` and `git diff --numstat`, then prints the
 commits, files, lines, and categories that changed. It also joins each ref to
@@ -243,7 +243,7 @@ flags:
   --to <ref>           newer ref (default: the latest generation tag; when
                        --from is given alone, HEAD)
   --ledger <file>      ledger to read (default: <data-dir>/evolve/ledger.jsonl)
-  --lang <zh|en>       human output language (default: JW_LANG, else zh)
+  --lang <zh|en>       human output language (default: WEN_LANG, else zh)
   --fail-on-worse      exit 1 after printing the report when any side is worse
   --json               print one JSON object instead of the human report
   -h, --help           print this message
@@ -256,7 +256,7 @@ exit: 0 the diff and ledger were read, 1 a ref or git command failed or
 --fail-on-worse saw a worse generation, 2 usage error
 ";
 
-const REVIEW_USAGE_ZH: &str = "用法: jw self review [flags]
+const REVIEW_USAGE_ZH: &str = "用法: wen self review [flags]
 
 读取两个 git ref，用 `git log` 和 `git diff --numstat` 打印提交、文件、行数和分类，
 并把两侧对到进化账本，让记录的分数移动和修复自己写的变更说明与 diff 放在一起。
@@ -270,7 +270,7 @@ checkout、不跑门禁、不合并、不打标签。分数按指标方向报“
   --from <ref>         较旧的 ref（默认：--to 前面的标签，或上一代标签）
   --to <ref>           较新的 ref（默认：最新的代际标签；只给 --from 时是 HEAD）
   --ledger <file>      要读的账本（默认：<data-dir>/evolve/ledger.jsonl）
-  --lang <zh|en>       人类可读输出的语言（默认：JW_LANG，否则 zh）
+  --lang <zh|en>       人类可读输出的语言（默认：WEN_LANG，否则 zh）
   --fail-on-worse      打印报告后，只要有一代变差就以 1 退出
   --json               输出一个 JSON 对象，不打印人类报告
   -h, --help           打印这条帮助
@@ -282,7 +282,7 @@ checkout、不跑门禁、不合并、不打标签。分数按指标方向报“
 2 用法错误
 ";
 
-const GROW_USAGE: &str = "usage: jw self grow --from <card> [flags]
+const GROW_USAGE: &str = "usage: wen self grow --from <card> [flags]
 Authors one harder general-live card from an existing card, then proves the
 growth instead of asserting it:
 
@@ -305,7 +305,7 @@ flags:
                        author one; the rest of the proof is unchanged
   --model <id>         model for authoring, eval, and repair
   --verify <command>   gate command inside the repair worktree
-                       (default: cargo test --offline -p jw-cli)
+                       (default: cargo test --offline -p wen-cli)
   --no-verify          skip the repository gate; both live runs still happen
   --apply              merge the card and repair only after the full set passes
   --no-tag             do not create the local `evolve/gen-NNNN` tag on apply
@@ -322,19 +322,19 @@ exit: 0 the full set passed or a verified proposal is ready, 1 the growth
 failed, 2 usage error
 ";
 
-const CODIFY_USAGE: &str = "usage: jw self skill --from <card> --name <name> [flags]
+const CODIFY_USAGE: &str = "usage: wen self skill --from <card> --name <name> [flags]
 
 Turns one general-live card into a reusable SKILL.md instead of a code patch.
 The model writes only skills/<name>/SKILL.md in an isolated worktree; the
 command then refuses to merge unless:
 
-1. `jw skill install` accepts the frontmatter and copies it to a temporary
+1. `wen skill install` accepts the frontmatter and copies it to a temporary
    root;
 2. the body has the four required sections (when to use, procedure,
    verification, pitfalls);
 3. the repository verify command passes;
 4. with --smoke-card, one real live card passes when the skill is installed in
-   an isolated JW_HOME (so the skill is loaded by the same scanner).
+   an isolated WEN_HOME (so the skill is loaded by the same scanner).
 
 Nothing is merged without --apply.
 
@@ -344,7 +344,7 @@ flags:
   --model <id>         model for the skill turn and the smoke card
   --smoke-card <id>    run this live card with the skill installed
   --verify <command>   repository gate (default: cargo test --offline -p
-                       jw-cli)
+                       wen-cli)
   --no-verify          skip the repository gate
   --apply              commit the skill after every requested check passes
   --no-tag             do not create `evolve/gen-NNNN` on apply
@@ -814,7 +814,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "history" => review::history(&args[1..], stdout, stderr),
         "review" => review::review(&args[1..], stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "jw self: unknown command {other:?}");
+            let _ = writeln!(stderr, "wen self: unknown command {other:?}");
             write_usage(stderr);
             EXIT_USAGE
         }

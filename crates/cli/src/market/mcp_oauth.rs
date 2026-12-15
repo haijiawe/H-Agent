@@ -2,12 +2,12 @@
 //!
 //! The MCP crate deliberately knows only JSON-RPC; an HTTP server that wants a
 //! bearer token is an operator concern. This module owns the three pieces that
-//! make OAuth usable without embedding a browser stack in `jw-mcp`:
+//! make OAuth usable without embedding a browser stack in `wen-mcp`:
 //!
 //! * RFC 9728 / RFC 8414 discovery (protected-resource metadata, then
 //!   authorization-server metadata);
 //! * an RFC 7591 dynamic registration and loopback authorization-code + PKCE
-//!   login (`jw mcp login`);
+//!   login (`wen mcp login`);
 //! * a token file that is refreshed before it expires. Tokens are encrypted
 //!   with DPAPI on Windows and mode 0600 elsewhere, the same policy as
 //!   `h auth`.
@@ -22,10 +22,10 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use jw_config::{Config, MCPOAuthConfig, MCPServerConfig};
-use jw_net::{Client, ClientOptions, Response, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use wen_config::{Config, MCPOAuthConfig, MCPServerConfig};
+use wen_net::{Client, ClientOptions, Response, Url};
 
 use crate::oauth::{
     base64url, form_encode, open_browser, percent_decode, protect, random_token,
@@ -546,7 +546,7 @@ fn bind_redirect(configured: &str) -> std::result::Result<(TcpListener, String, 
     if !matches!(host.as_str(), "127.0.0.1" | "::1" | "localhost") {
         return Err("redirectUri must use 127.0.0.1, ::1 or localhost".into());
     }
-    let explicit_port = jw_net::url::port_from_authority(&url.authority);
+    let explicit_port = wen_net::url::port_from_authority(&url.authority);
     let Some(port) = explicit_port else {
         return Err(
             "redirectUri must include an explicit port (use http://127.0.0.1:0/callback for an ephemeral one)"
@@ -752,8 +752,8 @@ pub fn remove_token(path: &Path) -> std::result::Result<(), String> {
 /// Entry point for the settings page. It opens the browser and waits for the
 /// loopback callback, so callers must run it off the HTTP request thread.
 pub fn login_server(server: &str) -> std::result::Result<(), String> {
-    let path = jw_config::default_path().map_err(|error| error.message().to_string())?;
-    let cfg = jw_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let path = wen_config::default_path().map_err(|error| error.message().to_string())?;
+    let cfg = wen_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let entry = cfg
         .mcp
         .servers
@@ -782,14 +782,14 @@ pub fn access_token(
     let mut token = load_token(&path)?;
     if token.access_token.trim().is_empty() {
         return Err(format!(
-            "not logged in; run `jw mcp login {server}` (token file {})",
+            "not logged in; run `wen mcp login {server}` (token file {})",
             path.display()
         ));
     }
     if token.expires_at > 0 && token.expires_at <= unix_now().saturating_add(60) {
         if token.refresh_token.trim().is_empty() {
             return Err(format!(
-                "access token expired and no refresh token was stored; run `jw mcp login {server}`"
+                "access token expired and no refresh token was stored; run `wen mcp login {server}`"
             ));
         }
         let endpoint = if !oauth.token_url.trim().is_empty() {
@@ -799,7 +799,7 @@ pub fn access_token(
         };
         if endpoint.is_empty() {
             return Err(
-                "access token expired and no token endpoint was stored; run `jw mcp login`".into(),
+                "access token expired and no token endpoint was stored; run `wen mcp login`".into(),
             );
         }
         let client = make_client(ca_file, TOKEN_TIMEOUT)?;
@@ -858,7 +858,7 @@ fn read_manual_code(
 ) -> std::result::Result<String, String> {
     let _ = writeln!(
         stderr,
-        "jw mcp: paste the full redirect URL (including code and state) and press Enter"
+        "wen mcp: paste the full redirect URL (including code and state) and press Enter"
     );
     let _ = stdout.flush();
     let mut line = String::new();
@@ -968,7 +968,7 @@ fn login(
         return Err("OAuth client id is empty after registration".into());
     }
     let verifier = random_token(32)?;
-    let challenge = base64url(&jw_core::sha256_bytes(verifier.as_bytes()));
+    let challenge = base64url(&wen_core::sha256_bytes(verifier.as_bytes()));
     let state = random_token(24)?;
     let url = authorize_url(
         &authorization_endpoint,
@@ -991,7 +991,7 @@ fn login(
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "jw mcp: could not open a browser ({err}); open the URL above manually"
+                    "wen mcp: could not open a browser ({err}); open the URL above manually"
                 );
             }
         }
@@ -1096,7 +1096,7 @@ fn logout(
 }
 
 fn load_config() -> std::result::Result<Config, String> {
-    let path = jw_config::default_path().map_err(|err| err.to_string())?;
+    let path = wen_config::default_path().map_err(|err| err.to_string())?;
     let cfg = Config::load(&path).map_err(|err| err.to_string())?;
     cfg.validate().map_err(|err| err.to_string())?;
     Ok(cfg)
@@ -1123,7 +1123,7 @@ fn find_server<'a>(
         })
 }
 
-/// Entry point for `jw mcp ...`. Returns a process exit code so the caller
+/// Entry point for `wen mcp ...`. Returns a process exit code so the caller
 /// can keep the command table in one place.
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(command) = args.first().map(String::as_str) else {
@@ -1135,7 +1135,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return EXIT_OK;
     }
     if !matches!(command, "login" | "status" | "logout") {
-        let _ = writeln!(stderr, "jw mcp: unknown command {command:?}");
+        let _ = writeln!(stderr, "wen mcp: unknown command {command:?}");
         usage(stderr);
         return EXIT_USAGE;
     }
@@ -1147,12 +1147,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             "--no-browser" if command == "login" => no_browser = true,
             "--manual" if command == "login" => manual = true,
             value if value.starts_with('-') => {
-                let _ = writeln!(stderr, "jw mcp: unknown option {value:?}");
+                let _ = writeln!(stderr, "wen mcp: unknown option {value:?}");
                 return EXIT_USAGE;
             }
             value => {
                 if name.is_some() {
-                    let _ = writeln!(stderr, "jw mcp: only one server name is allowed");
+                    let _ = writeln!(stderr, "wen mcp: only one server name is allowed");
                     return EXIT_USAGE;
                 }
                 name = Some(value.to_string());
@@ -1166,14 +1166,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let cfg = match load_config() {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "jw mcp: {err}");
+            let _ = writeln!(stderr, "wen mcp: {err}");
             return EXIT_FAILURE;
         }
     };
     let server = match find_server(&cfg, &name) {
         Ok(server) => server,
         Err(err) => {
-            let _ = writeln!(stderr, "jw mcp: {err}");
+            let _ = writeln!(stderr, "wen mcp: {err}");
             return EXIT_FAILURE;
         }
     };
@@ -1186,7 +1186,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     match result {
         Ok(()) => EXIT_OK,
         Err(err) => {
-            let _ = writeln!(stderr, "jw mcp: {err}");
+            let _ = writeln!(stderr, "wen mcp: {err}");
             EXIT_FAILURE
         }
     }
@@ -1194,9 +1194,9 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn usage(write: &mut dyn Write) {
     let _ = write.write_all(
-        b"usage: jw mcp login <server> [--no-browser] [--manual]\n\
-          \x20      jw mcp status <server>\n\
-          \x20      jw mcp logout <server>\n\
+        b"usage: wen mcp login <server> [--no-browser] [--manual]\n\
+          \x20      wen mcp status <server>\n\
+          \x20      wen mcp logout <server>\n\
           \n\
           OAuth settings live in mcp.servers[].oauth. An empty object asks for\n\
           RFC 9728/8414 discovery; set clientId for a pre-registered client.\n\
@@ -1217,7 +1217,7 @@ mod tests {
 
     fn temp_dir(label: &str) -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("jw-mcp-oautjw-{label}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-mcp-oauth-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("temp dir");
         path
@@ -1258,7 +1258,7 @@ mod tests {
     fn pkce_challenge_matches_rfc7636() {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         assert_eq!(
-            base64url(&jw_core::sha256_bytes(verifier.as_bytes())),
+            base64url(&wen_core::sha256_bytes(verifier.as_bytes())),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
     }
@@ -1292,7 +1292,7 @@ mod tests {
             token_path(&oauth, "s", "/data"),
             PathBuf::from("/data/tokens/x.json")
         );
-        let absolute = std::env::temp_dir().join("jw-mcp-oauth-absolute.json");
+        let absolute = std::env::temp_dir().join("wen-mcp-oauth-absolute.json");
         let oauth = MCPOAuthConfig {
             token_file: absolute.to_string_lossy().into_owned(),
             ..MCPOAuthConfig::default()

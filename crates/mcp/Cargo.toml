@@ -1,6 +1,6 @@
 [package]
-name = "jw-mcp"
-description = "MCP client: stdio and Streamable HTTP transports, with no jw-internal dependencies"
+name = "wen-mcp"
+description = "MCP client: stdio and Streamable HTTP transports, with no wen-internal dependencies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

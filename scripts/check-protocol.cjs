@@ -7,9 +7,9 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const rustPath =
-  process.env.JW_PROTOCOL_RUST || path.join(root, 'crates', 'protocol', 'src', 'protocol.rs');
+  process.env.WEN_PROTOCOL_RUST || path.join(root, 'crates', 'protocol', 'src', 'protocol.rs');
 const tsPath =
-  process.env.JW_PROTOCOL_TS || path.join(root, 'web', 'src', 'api', 'core', 'protocol.ts');
+  process.env.WEN_PROTOCOL_TS || path.join(root, 'web', 'src', 'api', 'core', 'protocol.ts');
 
 function read(file) {
   try {

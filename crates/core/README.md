@@ -15,10 +15,10 @@ public:
   - Result
 may_import: []
 must_not:
-  - import any other jw crate
+  - import any other wen crate
   - validate payload members (only the envelope is enforced)
   - depend on the filesystem, the clock, or the network
-gate: cargo test -p jw-core --offline
+gate: cargo test -p wen-core --offline
 ---
 
 ## 做什么
@@ -49,4 +49,4 @@ gate: cargo test -p jw-core --offline
 
 - 不要在这里加 payload 校验。契约负责描述 payload；读者必须能挺过它从没见过的成员，否则每次升级都会让全部历史失效。
 - 不要把 `v` 改成可选或带默认值。没有版本号的记录，其含义无法校验，而猜测比拒绝更糟。
-- 不要加文件访问或网络访问。文件归 `jw-session` 所有，本 crate 只拥有字节。
+- 不要加文件访问或网络访问。文件归 `wen-session` 所有，本 crate 只拥有字节。

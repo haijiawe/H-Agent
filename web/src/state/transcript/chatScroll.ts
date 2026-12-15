@@ -10,7 +10,7 @@ export interface ChatScrollPosition {
   scrollTop: number;
 }
 
-const KEY = 'jw.chatScroll.';
+const KEY = 'wen.chatScroll.';
 
 export function readChatScroll(sessionId: string): ChatScrollPosition | null {
   try {

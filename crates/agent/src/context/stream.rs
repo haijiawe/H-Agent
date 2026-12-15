@@ -6,8 +6,8 @@
 //! JSON object per token. Raw chunks cover usage and the finish reason, which
 //! have no run form.
 
-use jw_llm::{ToolCallDelta, Usage};
 use serde::Serialize;
+use wen_llm::{ToolCallDelta, Usage};
 
 /// One record embedded in `assistant/message.stream` or
 /// `assistant/attempt.stream`.

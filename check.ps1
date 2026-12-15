@@ -20,8 +20,8 @@ param(
     [switch]$SkipLint,
     [switch]$Browser,
     [switch]$EvalGate,
-    [string]$EvalBaseline = '.jw/general-baseline.json',
-    [string]$EvalHistory = '.jw/eval-history'
+    [string]$EvalBaseline = '.wen/general-baseline.json',
+    [string]$EvalHistory = '.wen/eval-history'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,7 +40,7 @@ if (-not $env:CARGO_TARGET_DIR) {
         if ([int]$ch -gt 127) { $nonAscii = $true; break }
     }
     if ($nonAscii) {
-        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'jw-target\h'
+        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'wen-target\wen'
         Write-Host "CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR (the checkout path is not ASCII)" -ForegroundColor DarkGray
     }
 }
@@ -100,7 +100,7 @@ Step 'translations' { node scripts/check-translations.cjs }
 Step 'browser-syntax' { node --check tests/browser/check.mjs }
 Step 'arch' { cargo run -q -p archcheck --offline -- }
 Step 'test' { cargo test --workspace --offline }
-Step 'eval' { cargo run -q -p jw-cli --offline -- eval }
+Step 'eval' { cargo run -q -p wen-cli --offline -- eval }
 Step 'web-typecheck' { Push-Location web; try { npm run typecheck } finally { Pop-Location } }
 Step 'web-test' { Push-Location web; try { npm test } finally { Pop-Location } }
 Step 'web-build' { Push-Location web; try { npm run build } finally { Pop-Location } }
@@ -109,18 +109,18 @@ if ($EvalGate) {
     Step 'eval-gate' {
         if (-not (Test-Path -LiteralPath $EvalBaseline)) {
             Write-Host "   baseline not found: $EvalBaseline" -ForegroundColor Red
-            Write-Host "   record one first: jw eval --general --live --baseline $EvalBaseline" -ForegroundColor Red
+            Write-Host "   record one first: wen eval --general --live --baseline $EvalBaseline" -ForegroundColor Red
             $global:LASTEXITCODE = 1
             return
         }
-        cargo run -q -p jw-cli --offline -- eval --general --live --baseline $EvalBaseline --history $EvalHistory --gate
+        cargo run -q -p wen-cli --offline -- eval --general --live --baseline $EvalBaseline --history $EvalHistory --gate
     }
 }
 if ($Browser) {
     $edge = Find-Browser 'Microsoft\Edge' 'msedge.exe'
     $chrome = Find-Browser 'Google\Chrome' 'chrome.exe'
     Step 'browser-edge' {
-        cargo build -q -p jw-cli --offline
+        cargo build -q -p wen-cli --offline
         if ($LASTEXITCODE -ne 0) { return }
         if (-not $edge) {
             Write-Host "   Edge not found; the browser gate requires it on this host" -ForegroundColor Red
@@ -137,11 +137,11 @@ if ($Browser) {
         }
         # Chrome writes to its own directory so an Edge failure and a Chrome
         # failure leave two distinguishable sets of screenshots.
-        $shots = Join-Path $env:TEMP 'jw-chrome-gate'
+        $shots = Join-Path $env:TEMP 'wen-chrome-gate'
         node tests/browser/check.mjs --browser $chrome --screenshot-dir $shots
     }
     Step 'browser-tool' {
-        cargo run -q -p jw-tool --offline --example browser_check
+        cargo run -q -p wen-tool --offline --example browser_check
     }
 }
 

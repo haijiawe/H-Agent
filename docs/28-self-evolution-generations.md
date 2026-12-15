@@ -2,7 +2,7 @@
 
 这篇是记录，不是新的承诺。它回答两个问题：**每一次 `evolve/gen-NNNN` 到底改了什么**，
 以及**凭什么说后一代比前一代强**。判断依据只有三样：全量卡分数、本地 git 标签之间的
-diff、以及 `jw self history` 读出的账本。没有第四样。
+diff、以及 `wen self history` 读出的账本。没有第四样。
 
 ## 先看结论
 
@@ -12,11 +12,11 @@ diff、以及 `jw self history` 读出的账本。没有第四样。
 
 | 仓库 | 代 | 标签 | 提交 | 分数 | 这一代新增了什么 |
 | --- | --- | --- | --- | --- | --- |
-| `E:\jw-target\grow-repair-repo-2` | gen-0001 | `evolve/gen-0001` | `9f27af6` | 8/9 → 9/9 | G9 卡 + 多 sheet XLSX 不再直接拒绝 |
+| `E:\wen-target\grow-repair-repo-2` | gen-0001 | `evolve/gen-0001` | `9f27af6` | 8/9 → 9/9 | G9 卡 + 多 sheet XLSX 不再直接拒绝 |
 | 同上 | gen-0002 | `evolve/gen-0002` | `e14db60` | — → codified | `xlsx-two-sheets` 的 `SKILL.md`（49 行） |
-| `E:\jw-target\grow-command-repo-4` | gen-0001 | `evolve/gen-0001` | `0eeb0a4` | 8/9 → 9/9 | G10 卡 + `office read --sheet`（36 行） |
+| `E:\wen-target\grow-command-repo-4` | gen-0001 | `evolve/gen-0001` | `0eeb0a4` | 8/9 → 9/9 | G10 卡 + `office read --sheet`（36 行） |
 | 同上 | gen-0002 | `evolve/gen-0002` | `29e1237` | — → codified | `skills/xlsx-sheet-selection/SKILL.md`（50 行） |
-| `E:\GitHub\我的项目\jw-master` | habit gen-0001 | `evolve/gen-0001` | `1a91900` | H1 14 → 15（v1；v2 重测 5，不可直接比） | `habit --evolve` 自己选中 H1、隔离修复、门禁、合并、记账 |
+| `E:\GitHub\我的项目\wen-master` | habit gen-0001 | `evolve/gen-0001` | `1a91900` | H1 14 → 15（v1；v2 重测 5，不可直接比） | `habit --evolve` 自己选中 H1、隔离修复、门禁、合并、记账 |
 
 两轮 gen-0002 的 `git diff --stat evolve/gen-0001..evolve/gen-0002` 都只有一行：
 一个 `SKILL.md`。这就是“技能代”和“代码代”分离的直接证据——固化没有偷偷改代码。
@@ -25,8 +25,8 @@ diff、以及 `jw self history` 读出的账本。没有第四样。
 
 `grow-command-repo-4` 从主仓库 `82af552` 克隆。回放卡 G10 的要求是：
 
-1. 用 `jw office write` 写一个含 `Budget` 和 `Notes` 两张 sheet 的 `budget.xlsx`；
-2. 用 `jw office read budget.xlsx --sheet Budget --json` 只读 `Budget`；
+1. 用 `wen office write` 写一个含 `Budget` 和 `Notes` 两张 sheet 的 `budget.xlsx`；
+2. 用 `wen office read budget.xlsx --sheet Budget --json` 只读 `Budget`；
 3. 写 `selected.json`，内容为 `{"sheet":"Budget","rows":4,"total":135}`。
 
 修复前的真实结果是 `8/9`：旧卡全过，G10 失败，失败原因是
@@ -37,7 +37,7 @@ diff、以及 `jw self history` 读出的账本。没有第四样。
 筛选 `summary.sheets`，未知名字返回退出码 2，并补了两个单测。修复后的全量是 `9/9`，
 旧卡没有退步，`--apply` 合并并打了 `evolve/gen-0001`。
 
-关键点：G10 的 `command` 检查要求当前 JW 二进制真的执行 `office read ... --sheet`，
+关键点：G10 的 `command` 检查要求当前 WEN 二进制真的执行 `office read ... --sheet`，
 并从 stdout 读到 `Budget`、`Hosting`、`Domain`。模型不能靠提前写一个 `selected.json`
 绕过它，因为命令本身会以退出码 2 失败。
 
@@ -46,10 +46,10 @@ diff、以及 `jw self history` 读出的账本。没有第四样。
 G10 全绿之后，`self skill --from G10 --name xlsx-sheet-selection --smoke-card G10`
 让模型只写 `skills/xlsx-sheet-selection/SKILL.md`。命令依次检查：
 
-- `jw skill install --force` 能把技能装进临时 root；
+- `wen skill install --force` 能把技能装进临时 root；
 - 正文有 `When to use / Procedure / Verification / Pitfalls` 四段；
-- `cargo test --offline -p jw-cli` 通过；
-- 在临时 `JW_HOME` 下重跑 G10，技能被同一个扫描器加载，卡仍然 `PASS`。
+- `cargo test --offline -p wen-cli` 通过；
+- 在临时 `WEN_HOME` 下重跑 G10，技能被同一个扫描器加载，卡仍然 `PASS`。
 
 全部通过后才提交、打 `evolve/gen-0002`、写一条 `baseline="skill"` 的账本。技能正文明确
 写了“`--sheet` 只筛选 sheet，公式仍是字面字符串，`total` 要自己按引用单元格算”，这把
@@ -61,18 +61,18 @@ G10 的隐性知识变成了下一次可复用的程序。
 
 - `04f304e`（标签 `milestone/self-evolve-command-check`）：命令级检查、`grow --card`、
   G10 卡、`office read --sheet` 与 `xlsx-sheet-selection` 技能一起进主线。
-- 全量门禁 `check.ps1`：`check: ok`，日志 `E:\jw-build\check-final-gen2.log`。
-- `cargo test --offline -p jw-cli`：495 passed；`cargo clippy --workspace
+- 全量门禁 `check.ps1`：`check: ok`，日志 `E:\wen-build\check-final-gen2.log`。
+- `cargo test --offline -p wen-cli`：495 passed；`cargo clippy --workspace
   --all-targets --offline -- -D warnings` 通过。
-- 离线 `jw eval --general`：9/9；G10 的 5 项全是 `liveOnly`，离线按设计
+- 离线 `wen eval --general`：9/9；G10 的 5 项全是 `liveOnly`，离线按设计
   `checks=0 skipped=5`。
-- 主线单卡 live：`jw eval --general --live --task G10` 返回 1/1、`checks=5`，
+- 主线单卡 live：`wen eval --general --live --task G10` 返回 1/1、`checks=5`，
   说明主线二进制真的执行了 `office read --sheet`，不是只把卡和技能放进仓库。
 
 ## gen-0003：把“日常习惯”做成可检查的器官
 
 前两代回答的是“给一张卡，能不能变强”。这一代换了一个入口：不问评测，先问自己每天
-把时间花在哪。新增 `jw self habit`，它读 `<data-dir>/sessions/*.jsonl`，不调用
+把时间花在哪。新增 `wen self habit`，它读 `<data-dir>/sessions/*.jsonl`，不调用
 模型，输出 `report.md` / `report.json`，`--brief` 再写一份可以交给 `self repair` 的
 功能简报。
 
@@ -88,7 +88,7 @@ G10 的隐性知识变成了下一次可复用的程序。
 这一步刻意把三类失败分开：`verify_failed` 是检查的结论，不是工具坏了；`no_approver`
 是策略/审批摩擦，不是参数错误。把它们混成一个“错误率”会得出错误的改进方向。
 
-同代还新增 `skills/self-habit-review/SKILL.md`，把“先读日志 → 只选一个 JW → 核实 →
+同代还新增 `skills/self-habit-review/SKILL.md`，把“先读日志 → 只选一个 WEN → 核实 →
 最小实现 → 复跑同一份复盘 → 交给主人”写成可加载的流程，并安装了
 `self-improvement` 的 0.5 节指向它。
 
@@ -104,8 +104,8 @@ self habit: this is my work log, not a scorecard.
     H2 [medium] fs_edit keeps hitting a policy refusal, not a tool bug
 ```
 
-产物：`C:\Users\MSUser\.jw\habit\habit-1796474317489-18844-000\report.md`。
-这是本机真实日志的摘要，不是基准排名；下一次复跑同一个 JW 的计数是否下降，才是这一代
+产物：`C:\Users\MSUser\.wen\habit\habit-1796474317489-18844-000\report.md`。
+这是本机真实日志的摘要，不是基准排名；下一次复跑同一个 WEN 的计数是否下降，才是这一代
 是否有效的判据。
 
 ## gen-0004：把 H1–H4 从提案变成运行时能力（2026-12-05）
@@ -151,10 +151,10 @@ friction 也从“错误没有分类”改成“旧日志里的错误没有分�
 验证命令与结果：
 
 ```text
-cargo test --offline -p jw-tool -p jw-agent -p jw-cli   ok
+cargo test --offline -p wen-tool -p wen-agent -p wen-cli   ok
 cargo clippy -- -D warnings                                        ok
 .\check.ps1                                                        check: ok
-.\target\debug\jw.exe self habit --days 30 --limit 300 --brief  exit 0
+.\target\debug\wen.exe self habit --days 30 --limit 300 --brief  exit 0
 ```
 
 诚实边界：
@@ -170,7 +170,7 @@ cargo clippy -- -D warnings                                        ok
 
 gen-0004 让 `self habit` 能提出 H1–H4，也让 `self repair` 能在隔离工作树里修一张
 已知失败的卡；但两件事之间仍要人把 `brief.md` 复制到 `self repair`。这一代补上
-`jw self habit --evolve`：它读自己的复盘、选中一条摩擦、生成 brief、调用
+`wen self habit --evolve`：它读自己的复盘、选中一条摩擦、生成 brief、调用
 `repair --from-habit`，门禁通过后才允许合并，并写账本、打代际标签。
 
 改动：
@@ -193,7 +193,7 @@ gen-0004 让 `self habit` 能提出 H1–H4，也让 `self repair` 能在隔离�
 同一批日志上的真实 dry-run：
 
 ```text
-$ jw self habit --evolve --dry-run --friction H1 --json
+$ wen self habit --evolve --dry-run --friction H1 --json
 result        dry-run
 friction      H1 "Turns still run past two minutes"
 count         11
@@ -211,14 +211,14 @@ web 测试抖动”逐条变成了编排器或环境修复。
    不只打印到 stderr）。门禁在 `check.ps1` 的 web 段失败：
    `'tsc' is not recognized`、`'vitest'`、`'vite'`，因为隔离工作树只有源码，
    没有 `web/node_modules`。证据：
-   `C:\Users\MSUser\AppData\Local\Temp\jw-repair\2026-12-05T13-49-54Z-38048-000\`。
+   `C:\Users\MSUser\AppData\Local\Temp\wen-repair\2026-12-05T13-49-54Z-38048-000\`。
 2. **`repair-failed`，第二次。** 修 worktree 依赖时，Windows 的 `mklink` 被
    `cmd /C` 的逐参数引号规则拆坏（`Invalid switch - "GitHub"`），工作树没建起来。
    改成一条 `raw_arg` 命令行后通过；单测在临时仓库上建 junction 并读回源文件。
 3. **`repair-failed`，max_steps。** 第三次模型换了实现路径，在第 64 步被
    `agent: turn exceeded 64 steps` 终止；它没有写出可解析的 repair JSON，也没有合并。
    工作树保留在
-   `C:\Users\MSUser\AppData\Local\Temp\jw-repair\2026-12-05T14-03-50Z-30552-000\`。
+   `C:\Users\MSUser\AppData\Local\Temp\wen-repair\2026-12-05T14-03-50Z-30552-000\`。
    这次暴露的是 repair 回合的步数预算，而不是门禁造假；`--from-habit` prompt 已加
    “只读要改的文件 + 一个测试，12 步内说不清就停”的约束。
 4. **`repair-failed`，只差 fmt。** 第四次模型 51 步写完 95 行 `chat.rs`，门禁只在
@@ -237,7 +237,7 @@ web 测试抖动”逐条变成了编排器或环境修复。
 7. **`evolved`。** 第七次在带 Node 路径、`VITEST_MAX_THREADS=1` 的环境里跑：
    模型 58 步，4 文件 `+104/-41`，`check.ps1` 退出 0；`--apply` 合并为
    `1a91900`，打 `evolve/gen-0001`，账本写 `H1=14 -> H1=15`。
-   日志 `E:\jw-build\habit-evolve-apply-7.log`，门禁
+   日志 `E:\wen-build\habit-evolve-apply-7.log`，门禁
    `...\2026-12-05T15-31-23Z-10760-000\verify.log`。
 
 这一代真正新增的代码是 `crates/cli/src/chat/chat/turn.rs` 的 `TURN_LANDING_MS = 120_000`：
@@ -248,10 +248,10 @@ web 测试抖动”逐条变成了编排器或环境修复。
 验证命令与结果：
 
 ```text
-cargo test --offline -p jw-cli --lib                 509 passed; 0 failed
-cargo test --offline -p jw-cli --lib habit_evolve    1 passed
-cargo test --offline -p jw-cli --lib friction_is...  1 passed
-cargo test --offline -p jw-cli --lib a_worktree...   1 passed
+cargo test --offline -p wen-cli --lib                 509 passed; 0 failed
+cargo test --offline -p wen-cli --lib habit_evolve    1 passed
+cargo test --offline -p wen-cli --lib friction_is...  1 passed
+cargo test --offline -p wen-cli --lib a_worktree...   1 passed
 .\check.ps1                                              check: ok
 ```
 
@@ -259,10 +259,10 @@ cargo test --offline -p jw-cli --lib a_worktree...   1 passed
 `a_declared_cache_policy_reaches_the_trace` 失败：测试进程收到
 `llm openai: transport: 远程主机强迫关闭了一个现有的连接 (os error 10054)`。该测试
 单独重跑通过，随后第二次全量 `check.ps1` 全绿；失败日志在
-`E:\jw-build\check-habit-evolve-1.log`，成功日志在
-`E:\jw-build\check-habit-evolve-2.log`。worktree 修复后的门禁在
-`E:\jw-build\check-worktree-deps.log`，自动格式化后的门禁在
-`E:\jw-build\check-autofmt.log`。
+`E:\wen-build\check-habit-evolve-1.log`，成功日志在
+`E:\wen-build\check-habit-evolve-2.log`。worktree 修复后的门禁在
+`E:\wen-build\check-worktree-deps.log`，自动格式化后的门禁在
+`E:\wen-build\check-autofmt.log`。
 
 诚实边界：
 
@@ -291,10 +291,10 @@ cargo test --offline -p jw-cli --lib a_worktree...   1 passed
 ## gen-0006：第一次由 habit 自己合并的一代
 
 这是主仓库的第一条 `evolve/gen-0001`，也是第一次不需要人把 `brief.md` 复制给
-`self repair`：`jw self habit --evolve --apply --recheck --friction H1` 自己完成了
+`self repair`：`wen self habit --evolve --apply --recheck --friction H1` 自己完成了
 选摩擦、写 brief、建工作树、改代码、跑全量门禁、合并、打标签、写账本。
 
-- 提交：`1a91900`（`jw self repair: apply verified worktree change`），父提交
+- 提交：`1a91900`（`wen self repair: apply verified worktree change`），父提交
   `9b702e4`；标签 `evolve/gen-0001`。
 - 改动：4 文件 `+104/-41`，核心是 `chat.rs` 的两分钟 `LANDING` 通知与一个单测；
   `habit.rs` 的 H1 证据/feature 同步描述这条通知。
@@ -354,9 +354,9 @@ v2 之前，采集、判定、渲染和账本是同一个 `habit.rs`（1473 行�
 
 1. **`grow-command-repo-2`：`repair-failed`。** 模型尝试实现公式求值，`officefmt.rs`
    出现 3 个 Rust 编译错误；补丁没有合并。证据：
-   `C:\Users\MSUser\AppData\Local\Temp\jw-repair\2026-12-05T11-14-50Z-22924-000\`。
+   `C:\Users\MSUser\AppData\Local\Temp\wen-repair\2026-12-05T11-14-50Z-22924-000\`。
 2. **`grow-command-repo-3`：`repair-failed`。** 修复后的 G10 单卡已经 `PASS`，但
-   `cargo test -p jw-cli` 失败：三个测试硬编码“正好 8 张卡”，而工作树里多了 G10。
+   `cargo test -p wen-cli` 失败：三个测试硬编码“正好 8 张卡”，而工作树里多了 G10。
    这不是修复补丁的错，是评测测试不允许运行时加卡。主仓库随后改成“基线 8 张必须在、
    id 唯一、额外 live-only 卡允许”，`82af552` 提交。
 3. **`grow-command-repo`：`invalid-card`。** 克隆基线早于命令检查，工作树里的旧二进制
@@ -368,19 +368,19 @@ v2 之前，采集、判定、渲染和账本是同一个 `habit.rs`（1473 行�
 ## 怎么自己复核
 
 ```powershell
-git -C E:\jw-target\grow-command-repo-4 log --oneline --decorate --graph -5
-git -C E:\jw-target\grow-command-repo-4 diff --stat evolve/gen-0001..evolve/gen-0002
-git -C E:\GitHub\我的项目\jw-master log --oneline --decorate -3
-E:\jw-build\jw-command-driver.exe self history --json
-cargo test --offline -p jw-cli --lib habit::
-E:\jw-build\debug\jw.exe self habit --days 0 --ruler 1 --json
-E:\jw-build\debug\jw.exe self habit --days 0 --ruler 2 --json
+git -C E:\wen-target\grow-command-repo-4 log --oneline --decorate --graph -5
+git -C E:\wen-target\grow-command-repo-4 diff --stat evolve/gen-0001..evolve/gen-0002
+git -C E:\GitHub\我的项目\wen-master log --oneline --decorate -3
+E:\wen-build\wen-command-driver.exe self history --json
+cargo test --offline -p wen-cli --lib habit::
+E:\wen-build\debug\wen.exe self habit --days 0 --ruler 1 --json
+E:\wen-build\debug\wen.exe self habit --days 0 --ruler 2 --json
 ```
 
 期望看到：`grow-command-repo-4` 的 `gen-0001` 改 `officecmd.rs`，`gen-0002` 只加一个
 `SKILL.md`；主仓库 `1a91900` 带 `evolve/gen-0001`，`self history` 里有一条
 `H1=14 -> H1=15` 的 `evolved`；账本里 `grow-command-repo-4` 有 `8/9 -> 9/9` 的
-`grown` 和一条 `codified`，`jw-master` 有一条旧 v1 的 `habit:H1` 的 `evolved`；
+`grown` 和一条 `codified`，`wen-master` 有一条旧 v1 的 `habit:H1` 的 `evolved`；
 v2 之后新写的条目会用 `habit/v2:H1`，旧条目不改写。`habit::` 的 12 个测试通过；
 同一批日志 v1 报 `H1=15`、v2 报 `H1=5`。
 
@@ -425,7 +425,7 @@ v2 之后新写的条目会用 `habit/v2:H1`，旧条目不改写。`habit::` �
 （节选：完整输出还包含每代 result / change / files 和 ledger 路径）
 self review（只读审核）: evolve/gen-0001..evolve/gen-0002
   提交: 5 (1a919001f1f8..3b2c7d0e9fff)
-    3b2c7d0  jw self repair: apply verified worktree change
+    3b2c7d0  wen self repair: apply verified worktree change
     5e8e0e8  fix(session): keep messages outside a compaction range
     f32c4f7  ci: drop needless return in non-Windows detach
     237e4ef  ci: fix linux-only clippy failures
@@ -446,7 +446,7 @@ self review（只读审核）: evolve/gen-0001..evolve/gen-0002
 `已进化`。新版审核不会再把两者混在一起：变差的一代显示 `已应用（复测变差）`，
 只有 `better` 才显示 `已进化`。
 
-旧版默认就是中文输出；当前版本仍默认中文，`--lang en` 或 `JW_LANG=en` 会切回英文帮助和英文报告，`--json`
+旧版默认就是中文输出；当前版本仍默认中文，`--lang en` 或 `WEN_LANG=en` 会切回英文帮助和英文报告，`--json`
 的键不受影响。需要把审核当门禁时用 `self review --fail-on-worse`：报告照常打印，只要有一侧
 是 `worse` 就以 1 退出。审核还要求 `--from` 是 `--to` 的祖先，并只把 `HEAD` 历史里的
 `evolve/gen-*` 当作主线代际。
@@ -460,7 +460,7 @@ self review（只读审核）: evolve/gen-0001..evolve/gen-0002
   `habit:H1` 和 `H3=2 -> H3=2` 现在会被审核直接标出来，而不是藏在 `evolved` 后面。
 
 审核的祖先检查还发现一件旧账本没有说清的事：这两个 tag 当前落在各自的
-`jw-repair-*` 分支上，不在 `master` 的历史里。所以
+`wen-repair-*` 分支上，不在 `master` 的历史里。所以
 `self review --from evolve/gen-0001 --to evolve/gen-0002` 现在会以“不是祖先”拒绝，
 而不是继续给出一份旁支对旁支的 diff。旧账本和旧标签保留为历史证据；`self` 命令现在
 统一解析主工作树根目录，后续代际不会再被留在旁支分支上。

@@ -2,15 +2,15 @@
 dir: crates/agent
 layer: L2
 role: one-turn agent loop and transcript summarizer; owns event ordering and the consumer-owned tool hook
-public: [jw-agent]
-may_import: [jw-core, jw-llm, jw-session, jw-context]
-must_not: [jw-tool, jw-server, jw-cli]
+public: [wen-agent]
+may_import: [wen-core, wen-llm, wen-session, wen-context]
+must_not: [wen-tool, wen-server, wen-cli]
 gate: cargo run -q -p archcheck --offline
 ---
 
 ## 做什么
 
-从已退役的 Go 树移植过来的单轮 agent 循环与转录摘要器。`Agent::run` 驱动一个 user 轮次：它通过 jw-session 重新投影那份只追加日志（不变量 I1），按冻结的 events-v1 顺序发事件（信封里的 step 从 1 开始，payload 里的 index 从 0 开始），只在第一个文本片段到达之前重试 provider 失败，取消时恰好关闭一次流，同时仍然写下 `turn/end`，并把工具调用结果送回模型。`ProviderSummarizer` 把一段有序事件折叠成消息并对其摘要——不用工具、不重试、不回退，且剥掉思考标记。
+从已退役的 Go 树移植过来的单轮 agent 循环与转录摘要器。`Agent::run` 驱动一个 user 轮次：它通过 wen-session 重新投影那份只追加日志（不变量 I1），按冻结的 events-v1 顺序发事件（信封里的 step 从 1 开始，payload 里的 index 从 0 开始），只在第一个文本片段到达之前重试 provider 失败，取消时恰好关闭一次流，同时仍然写下 `turn/end`，并把工具调用结果送回模型。`ProviderSummarizer` 把一段有序事件折叠成消息并对其摘要——不用工具、不重试、不回退，且剥掉思考标记。
 
 ## 目录
 
@@ -26,11 +26,11 @@ gate: cargo run -q -p archcheck --offline
 
 ## 公开面
 
-`Agent`、`Options`、`RunResult`、`Cancel`，`ToolRunner` 与 `EventLog` 两个 trait 和 `ToolResult` 形状（这就是那个刻意收窄、由消费方提供的工具钩子，如今由 `jw-tool` 实现），payload 常量与 stop/reason 助手，`history` 助手，`err` 元数据助手，两个扩展面——`Hooks`/`Hook`/`HookCall`/`HookOutcome`/`HOOK_PHASES`（五个相位：`pre-step`/`request`/`post-tool` 改写、`request-error` 决定重试、`pre-tool` 否决，见 `docs/11-adr-agent-hooks.md`；装了任一 hook 时 `batch` 被拒，`CODE_BATCH_WITH_HOOKS`）与 `Dispatch`/`EventView`/`Listener`/`Problem`（纯观察：每追加一行就 `emit`、在轮次边界 `serial`），常驻面——`Agent::pending`/`enqueue`/`kick`/`when_idle`/`run_maintenance`/`phase` 建在 `inbox` 里的持久队列上（`Inbox`/`Msg`/`Target`，其行是 `agent/inbox`，其维护窗口是 `agent/status`）——以及 `ProviderSummarizer` / `Summary` / 摘要器的错误常量。
+`Agent`、`Options`、`RunResult`、`Cancel`，`ToolRunner` 与 `EventLog` 两个 trait 和 `ToolResult` 形状（这就是那个刻意收窄、由消费方提供的工具钩子，如今由 `wen-tool` 实现），payload 常量与 stop/reason 助手，`history` 助手，`err` 元数据助手，两个扩展面——`Hooks`/`Hook`/`HookCall`/`HookOutcome`/`HOOK_PHASES`（五个相位：`pre-step`/`request`/`post-tool` 改写、`request-error` 决定重试、`pre-tool` 否决，见 `docs/11-adr-agent-hooks.md`；装了任一 hook 时 `batch` 被拒，`CODE_BATCH_WITH_HOOKS`）与 `Dispatch`/`EventView`/`Listener`/`Problem`（纯观察：每追加一行就 `emit`、在轮次边界 `serial`），常驻面——`Agent::pending`/`enqueue`/`kick`/`when_idle`/`run_maintenance`/`phase` 建在 `inbox` 里的持久队列上（`Inbox`/`Msg`/`Target`，其行是 `agent/inbox`，其维护窗口是 `agent/status`）——以及 `ProviderSummarizer` / `Summary` / 摘要器的错误常量。
 
 ## 依赖与边界
 
-只依赖 jw-core（事件与错误）、jw-llm（冻结的 provider 契约）、jw-session（store 与投影）、jw-context（工具结果修剪的纯函数）、serde（把带时刻的流记录序列化为 wire JSON）和 serde_json。绝不导入 jw-tool 或任何更高层；工具由 `ToolRunner` 提供。历史永远从日志重建——本 crate 不保存会话真相的第二份副本。没有 async 运行时，没有 unsafe；serde 只服务于 events-v1 的 wire 形状，不引入第二套序列化模型。
+只依赖 wen-core（事件与错误）、wen-llm（冻结的 provider 契约）、wen-session（store 与投影）、wen-context（工具结果修剪的纯函数）、serde（把带时刻的流记录序列化为 wire JSON）和 serde_json。绝不导入 wen-tool 或任何更高层；工具由 `ToolRunner` 提供。历史永远从日志重建——本 crate 不保存会话真相的第二份副本。没有 async 运行时，没有 unsafe；serde 只服务于 events-v1 的 wire 形状，不引入第二套序列化模型。
 
 ## 不要做
 
@@ -42,5 +42,5 @@ gate: cargo run -q -p archcheck --offline
 - 不要把工具调用或推理内容送给摘要器所用的模型。
 - 不要退回到编造的摘要文本。
 - 不要允许观察者反驳改写者：listener 绝不能改变循环发出的内容——那是 `Hooks` 的事，而且它有记录。
-- 不要加 `jw-tool` 依赖，也（不经 `may_import` 声明）不要改 `Cargo.toml` / `architecture.yaml`。
+- 不要加 `wen-tool` 依赖，也（不经 `may_import` 声明）不要改 `Cargo.toml` / `architecture.yaml`。
 - 不要让修剪只活在内存里：`Options::prune` 必须把这次替换写成可重放的 `compaction/prune`（目标 seq、callId、前后字节），折叠时按 seq 替换消息文本；原始 `tool/result` 一个字节都不改。目标不存在、不是工具消息或字节数不匹配时让折叠失败，不能静默假装修剪过。`Options::cache.allows_history_rewrite` 为假时必须拒绝修剪，并在 `request/context.pruneBlocked` 上说出来。

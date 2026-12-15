@@ -9,12 +9,6 @@
 //! every way out of the workspace, and (c) create nothing — a GET that writes is
 //! a GET that lies about being safe to call.
 
-use jw_server::api::Options;
-use jw_server::workspace_route::{
-    Change, DiffBody, Entry, FileBody, Found, Listing, Problem, SharedBackend, WorkspaceBackend,
-    Written,
-};
-use jw_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -24,6 +18,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+use wen_server::api::Options;
+use wen_server::workspace_route::{
+    Change, DiffBody, Entry, FileBody, Found, Listing, Problem, SharedBackend, WorkspaceBackend,
+    Written,
+};
+use wen_server::Server;
 
 struct TempGuard(PathBuf);
 
@@ -37,7 +37,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "jw-workspace-test-{}-{}-{}",
+        "wen-workspace-test-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -62,7 +62,7 @@ impl Fixture {
         Self::start_full(label, false, Some(backend))
     }
 
-    /// `write` turns on `PUT /file`, the way `jw web` does for a session
+    /// `write` turns on `PUT /file`, the way `wen web` does for a session
     /// whose sandbox is not read-only.
     fn start_with(label: &str, write: bool) -> Self {
         Self::start_full(label, write, None)
@@ -114,7 +114,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-JW-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-WEN-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));
@@ -503,7 +503,7 @@ fn a_save_writes_the_bytes_and_records_which_digest_they_replaced() {
     assert_eq!(event["payload"]["bytes"], on_disk.len() as u64);
     assert_eq!(
         event["payload"]["sha256"].as_str().expect("digest"),
-        jw_core::sha256_hex(on_disk.as_bytes())
+        wen_core::sha256_hex(on_disk.as_bytes())
     );
     assert!(
         !lines.iter().any(|line| line.contains("tool/call")),
@@ -656,7 +656,7 @@ fn a_revert_restores_the_committed_bytes_and_records_that_it_did() {
     // "# demo\n" would be a statement about the developer's autocrlf setting.
     assert_eq!(
         body["sha256"].as_str().expect("digest"),
-        jw_core::sha256_hex(&on_disk)
+        wen_core::sha256_hex(&on_disk)
     );
     assert_eq!(
         String::from_utf8(on_disk).expect("utf8").trim_end(),
@@ -873,7 +873,7 @@ impl WorkspaceBackend for StubBackend {
             query: query.to_string(),
             files: 1,
             truncated: false,
-            hits: vec![jw_server::workspace_route::Hit {
+            hits: vec![wen_server::workspace_route::Hit {
                 path: "remote.txt".to_string(),
                 line: 1,
                 column: 1,

@@ -7,11 +7,11 @@
 //! that the server emits. Samples are deliberately complete (all optional
 //! members present) so a skipped member is visible rather than plausible.
 
-use jw_protocol::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fmt::Debug;
+use wen_protocol::*;
 
 fn round_trip<T>(label: &str, value: Value)
 where

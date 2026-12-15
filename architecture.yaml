@@ -10,17 +10,17 @@
 version: 1
 
 layers:
-  L0: [jw-core, jw-config]
-  L1: [jw-exec, jw-sandbox, jw-mcp, jw-skill, jw-net, jw-experts, jw-workbench]
-  L2: [jw-session, jw-llm, jw-tool, jw-protocol, jw-agent, jw-store, jw-subagent, jw-goal, jw-schedule, jw-market, jw-plugin, jw-team, jw-context]
-  L3: [jw-server, jw-runtime, jw-kernel, jw-cli]
+  L0: [wen-core, wen-config]
+  L1: [wen-exec, wen-sandbox, wen-mcp, wen-skill, wen-net, wen-experts, wen-workbench]
+  L2: [wen-session, wen-llm, wen-tool, wen-protocol, wen-agent, wen-store, wen-subagent, wen-goal, wen-schedule, wen-market, wen-plugin, wen-team, wen-context]
+  L3: [wen-server, wen-runtime, wen-kernel, wen-cli]
 
 # Same-layer edges the layer rule cannot judge but §2 forbids outright.
-# jw-core is the vocabulary every crate shares, so it may import no other
-# h crate; jw-llm must not know that sessions exist.
+# wen-core is the vocabulary every crate shares, so it may import no other
+# h crate; wen-llm must not know that sessions exist.
 forbidden_edges:
-  - [jw-core, jw-config]
-  - [jw-llm, jw-session]
+  - [wen-core, wen-config]
+  - [wen-llm, wen-session]
 
 # Tooling artifacts, never crates.
 ignore_dirs: [.git, target, node_modules]

@@ -10,7 +10,7 @@
 // - no children, no panel: a session that never delegated should not carry an
 //   empty box saying so;
 // - a failed read prints one quiet line pointing at the CLI, because the
-//   sessions still works and the operator still has `jw subagent tree`;
+//   sessions still works and the operator still has `wen subagent tree`;
 // - a child whose log is unreadable keeps its row with the diagnostic, since
 //   hiding it would make it look like a child that never existed.
 import { describeState, flatten, type SubagentRow, type SubagentTree } from '../../api/collaboration/subagents';
@@ -74,7 +74,7 @@ export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onO
   if (error !== undefined && error !== null) {
     return (
       <section className="subagents" aria-label={ui('ui.232d2c850c')}>
-        <p className="subagents-empty">{ui('ui.f00bacdc9f')}<code>{error}</code>{ui('ui.c781cb5122')}<code>jw subagent tree</code>
+        <p className="subagents-empty">{ui('ui.f00bacdc9f')}<code>{error}</code>{ui('ui.c781cb5122')}<code>wen subagent tree</code>
         </p>
       </section>
     );

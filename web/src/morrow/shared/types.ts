@@ -1,7 +1,7 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
 // 视图模型是预览壳与 H 真实会话之间的唯一契约（docs/18 §6）。
-// 这里只有形状，没有逻辑：demo.ts 与将来的 jwAdapter.ts 必须产出同一个
+// 这里只有形状，没有逻辑：demo.ts 与将来的 wenAdapter.ts 必须产出同一个
 // MorrowShellModel，组件里因此不允许出现 `if (demo)`。
 import type { Plan } from '../../state/session/plan';
 import type { TurnChangeTurn } from '../../state/transcript/turnChanges';
@@ -150,7 +150,7 @@ export interface MorrowShellModel {
    */
   goal: MorrowGoal | null;
   /**
-   * 团队工作板：这台机器上 `jw team run` 留下的运行记录。
+   * 团队工作板：这台机器上 `wen team run` 留下的运行记录。
    * 空数组表示「没跑过团队」，不是「还没读」。
    */
   boards: readonly MorrowBoard[];

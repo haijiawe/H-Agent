@@ -8,10 +8,10 @@ mod common;
 
 use std::sync::Arc;
 
-use jw_agent::{Agent, Options, ToolResult, ToolRunner};
-use jw_core::EventType;
-use jw_llm::{Delta, Role, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
+use wen_agent::{Agent, Options, ToolResult, ToolRunner};
+use wen_core::EventType;
+use wen_llm::{Delta, Role, ToolCall, ToolCallDelta, ToolSpec};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -34,7 +34,7 @@ impl ToolRunner for Echo {
         }]
     }
 
-    fn run(&self, call: ToolCall) -> jw_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> wen_core::Result<ToolResult> {
         Ok(ToolResult {
             output: format!("{}:{}", call.name, call.id),
             ..Default::default()
@@ -74,7 +74,7 @@ fn final_text() -> Response {
     ])
 }
 
-fn run_three(name: &str, args: &str) -> (Vec<jw_core::Event>, Vec<jw_llm::Request>) {
+fn run_three(name: &str, args: &str) -> (Vec<wen_core::Event>, Vec<wen_llm::Request>) {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -95,7 +95,7 @@ fn run_three(name: &str, args: &str) -> (Vec<jw_core::Event>, Vec<jw_llm::Reques
     (events, provider.requests())
 }
 
-fn tool_messages(req: &jw_llm::Request) -> Vec<String> {
+fn tool_messages(req: &wen_llm::Request) -> Vec<String> {
     req.messages
         .iter()
         .filter(|m| m.role == Role::Tool)

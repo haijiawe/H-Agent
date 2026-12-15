@@ -46,7 +46,7 @@ export interface DockStorage {
 }
 
 const DOCK_TABS = KNOWN_DOCK_TABS;
-const DOCK_KEY_PREFIX = 'jw.dock.';
+const DOCK_KEY_PREFIX = 'wen.dock.';
 // v2: general 的 dock:none 不再被自动改写为 files。旧版本把空文件树默认
 // 展开并持久化，升级后不能继续用那条旧记忆；一次失忆好过每次重开都挤窄对话。
 const SAVED_VERSION = 2;

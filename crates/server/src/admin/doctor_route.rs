@@ -1,4 +1,4 @@
-//! `GET /api/doctor`: the same read-only environment report as `jw doctor`.
+//! `GET /api/doctor`: the same read-only environment report as `wen doctor`.
 //!
 //! This crate cannot depend on the CLI (both are L3), so the report is produced
 //! by a handle the CLI installs at startup. The server only owns the HTTP shape:

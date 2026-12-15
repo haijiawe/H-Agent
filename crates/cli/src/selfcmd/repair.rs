@@ -12,25 +12,25 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let brief_text = match read_brief(&options.brief) {
         Ok(text) => text,
         Err(message) => {
-            let _ = writeln!(stderr, "jw self: brief: {message}");
+            let _ = writeln!(stderr, "wen self: brief: {message}");
             return EXIT_FAILURE;
         }
     };
     let repo = match primary_repo_root() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "jw self: repository: {message}");
+            let _ = writeln!(stderr, "wen self: repository: {message}");
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = require_clean(&repo) {
-        let _ = writeln!(stderr, "jw self: {message}");
+        let _ = writeln!(stderr, "wen self: {message}");
         return EXIT_FAILURE;
     }
     let base = match git_text(&repo, &["rev-parse", "HEAD"]) {
         Ok(sha) => sha,
         Err(message) => {
-            let _ = writeln!(stderr, "jw self: HEAD: {message}");
+            let _ = writeln!(stderr, "wen self: HEAD: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -42,9 +42,9 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         }
     });
     let run_id = run_id();
-    let run_root = std::env::temp_dir().join("jw-repair").join(&run_id);
+    let run_root = std::env::temp_dir().join("wen-repair").join(&run_id);
     let worktree = run_root.join("worktree");
-    let branch = format!("jw-repair-{run_id}");
+    let branch = format!("wen-repair-{run_id}");
     let session = format!("s_self_{}", run_id.replace([':', '+'], "-"));
     let model = if options.model.trim().is_empty() {
         configured_model().unwrap_or_default()
@@ -79,11 +79,11 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     }
 
     if let Err(message) = create_worktree(&repo, &worktree, &branch, &base) {
-        let _ = writeln!(stderr, "jw self: worktree: {message}");
+        let _ = writeln!(stderr, "wen self: worktree: {message}");
         return EXIT_FAILURE;
     }
     if let Err(message) = exclude_agent_scratch(&worktree) {
-        let _ = writeln!(stderr, "jw self: worktree exclude: {message}");
+        let _ = writeln!(stderr, "wen self: worktree exclude: {message}");
         return EXIT_FAILURE;
     }
 
@@ -97,13 +97,13 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let child = match run_repair_turn(&worktree, &session, &model, &prompt) {
         Ok(report) => report,
         Err(message) => {
-            let _ = writeln!(stderr, "jw self: repair turn: {message}");
-            let _ = writeln!(stderr, "jw self: worktree kept at {}", worktree.display());
+            let _ = writeln!(stderr, "wen self: repair turn: {message}");
+            let _ = writeln!(stderr, "wen self: worktree kept at {}", worktree.display());
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = format_worktree(&worktree) {
-        let _ = writeln!(stderr, "jw self: format: {message}");
+        let _ = writeln!(stderr, "wen self: format: {message}");
     }
 
     let status = git_text(&worktree, &["status", "--porcelain"]).unwrap_or_default();
@@ -130,7 +130,7 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let eval = if let Some(task) = &task {
         if model.trim().is_empty() {
             Check::skipped(
-                format!("cargo run -q -p jw-cli -- eval --general --live --task {task}"),
+                format!("cargo run -q -p wen-cli -- eval --general --live --task {task}"),
                 "not-run (no model configured; pass --model)",
             )
         } else if !changed {
@@ -140,7 +140,7 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
             )
         } else if !looks_like_h(&worktree) {
             Check::skipped(
-                format!("cargo run -q -p jw-cli -- eval --general --live --task {task}"),
+                format!("cargo run -q -p wen-cli -- eval --general --live --task {task}"),
                 "not-run (the worktree has no crates/cli/Cargo.toml; card retest is H-only)",
             )
         } else {
@@ -201,14 +201,14 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         report.ok = false;
         let _ = writeln!(
             stderr,
-            "jw self: --apply needs at least one check that ran; pass --verify or --task"
+            "wen self: --apply needs at least one check that ran; pass --verify or --task"
         );
     } else if report.ok && options.apply {
         match apply_repair(&repo, &worktree, &report.branch, &base) {
             Ok(()) => report.applied = true,
             Err(message) => {
                 report.ok = false;
-                let _ = writeln!(stderr, "jw self: apply: {message}");
+                let _ = writeln!(stderr, "wen self: apply: {message}");
             }
         }
     }
@@ -216,7 +216,7 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     if let Some(summary) = &report.agent_summary {
         let summary_path = run_root.join("summary.md");
         if let Err(err) = fs::write(&summary_path, summary) {
-            let _ = writeln!(stderr, "jw self: write {}: {err}", summary_path.display());
+            let _ = writeln!(stderr, "wen self: write {}: {err}", summary_path.display());
         }
     }
 
@@ -245,7 +245,7 @@ pub(super) fn render(
                 }
             }
             Err(err) => {
-                let _ = writeln!(stderr, "jw self: json: {err}");
+                let _ = writeln!(stderr, "wen self: json: {err}");
                 EXIT_FAILURE
             }
         };
@@ -309,7 +309,7 @@ pub(super) fn render(
     if !report.ok {
         let _ = writeln!(
             stderr,
-            "jw self: repair did not pass; worktree kept at {}",
+            "wen self: repair did not pass; worktree kept at {}",
             report.worktree
         );
     }
@@ -432,7 +432,7 @@ pub(super) fn infer_task(text: &str) -> Option<String> {
 }
 
 pub(super) fn run_id() -> String {
-    let stamp = jw_market::store::now_rfc3339().replace(':', "-");
+    let stamp = wen_market::store::now_rfc3339().replace(':', "-");
     let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("{stamp}-{}-{sequence:03}", std::process::id())
 }
@@ -459,7 +459,7 @@ pub(super) fn default_baseline_path(repo: &Path) -> Result<PathBuf, String> {
     } else {
         label
     };
-    let digest = jw_core::sha256_hex(repo.to_string_lossy().as_bytes());
+    let digest = wen_core::sha256_hex(repo.to_string_lossy().as_bytes());
     Ok(dir
         .join("evolve")
         .join("baselines")
@@ -489,8 +489,8 @@ pub(super) fn create_generation_tag(repo: &Path, start: usize) -> Result<String,
 }
 
 pub(super) fn configured_model() -> Result<String, String> {
-    let path = jw_config::default_path().map_err(|err| err.message().to_string())?;
-    let cfg = jw_config::Config::load(&path).map_err(|err| err.message().to_string())?;
+    let path = wen_config::default_path().map_err(|err| err.message().to_string())?;
+    let cfg = wen_config::Config::load(&path).map_err(|err| err.message().to_string())?;
     Ok(cfg.model.trim().to_string())
 }
 
@@ -632,7 +632,7 @@ pub(super) fn share_web_dependencies(repo: &Path, worktree: &Path) -> Result<(),
     Ok(())
 }
 
-/// The agent's checkpoint tool writes `.jw/` into its workspace. That is
+/// The agent's checkpoint tool writes `.wen/` into its workspace. That is
 /// session state, not part of a repair: exclude it in this worktree so neither
 /// `git status` nor `git add -A` can turn a checkpoint into a committed source
 /// change. The exclude is per-worktree and never touches the main checkout.
@@ -650,11 +650,11 @@ pub(super) fn exclude_agent_scratch(worktree: &Path) -> Result<(), String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(format!("read {}: {err}", path.display())),
     };
-    if !body.lines().any(|line| line.trim() == ".jw/") {
+    if !body.lines().any(|line| line.trim() == ".wen/") {
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
         }
-        body.push_str(".jw/\n");
+        body.push_str(".wen/\n");
     }
     if !body.lines().any(|line| line.trim() == "target/") {
         if !body.is_empty() && !body.ends_with('\n') {
@@ -842,7 +842,7 @@ pub(super) fn write_patch(
     fs::create_dir_all(run_root).map_err(|err| format!("create {}: {err}", run_root.display()))?;
     let patch = run_root.join("repair.patch");
     // `git diff` alone omits a file the repair created. Stage first, with the
-    // worktree's local exclude hiding `.jw/`, then diff the index against
+    // worktree's local exclude hiding `.wen/`, then diff the index against
     // the base so new files are in the artifact a human reviews.
     let add = Command::new("git")
         .args(["add", "-A"])
@@ -956,12 +956,12 @@ pub(super) fn repair_eval_target(repo: &Path) -> PathBuf {
     // Keep the card retest target outside the sandboxed worktree. On Windows
     // the workspace sandbox may rewrite ACLs under the worktree and the repair
     // run root, after which cargo's build scripts fail to create probes with
-    // "Access is denied". `target/` is ignored, and the `jw-self-eval`
-    // subdirectory cannot replace a running `target/debug/jw.exe`.
+    // "Access is denied". `target/` is ignored, and the `wen-self-eval`
+    // subdirectory cannot replace a running `target/debug/wen.exe`.
     let base = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("target"));
-    base.join("jw-self-eval")
+    base.join("wen-self-eval")
 }
 
 pub(super) fn run_eval_card(
@@ -972,7 +972,7 @@ pub(super) fn run_eval_card(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "cargo run --target-dir {} -q -p jw-cli -- eval --general --live --task {task} --model {model} --keep",
+        "cargo run --target-dir {} -q -p wen-cli -- eval --general --live --task {task} --model {model} --keep",
         target.display()
     );
     let mut process = Command::new("cargo");
@@ -981,7 +981,7 @@ pub(super) fn run_eval_card(
     process.args([
         "-q",
         "-p",
-        "jw-cli",
+        "wen-cli",
         "--",
         "eval",
         "--general",
@@ -1062,7 +1062,7 @@ pub(super) fn apply_repair(
             &[
                 "commit",
                 "-m",
-                "jw self repair: apply verified worktree change",
+                "wen self repair: apply verified worktree change",
             ],
         )?;
     }

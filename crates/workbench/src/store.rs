@@ -282,7 +282,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let root =
-            std::env::temp_dir().join(format!("jw-workbench-store-{tag}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-workbench-store-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("create temp root");
         root

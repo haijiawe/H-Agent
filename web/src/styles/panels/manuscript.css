@@ -253,7 +253,7 @@
   background: transparent;
   color: var(--text);
   font-family: var(--ui-font-family-text);
-  font-size: var(--jw-manuscript-size, 16px);
+  font-size: var(--wen-manuscript-size, 16px);
   line-height: 1.8;
   padding: 8px 0;
 }

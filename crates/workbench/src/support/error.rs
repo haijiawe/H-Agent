@@ -1,6 +1,6 @@
 //! The crate's one error type, plus the stable codes a CLI branches on.
 //!
-//! Same shape as `jw-experts`: an enum of refusal kinds, each mapping to one
+//! Same shape as `wen-experts`: an enum of refusal kinds, each mapping to one
 //! fixed string, so `doctor` and the HTTP error body can name a problem without a
 //! human reading prose. The message beside the code always names the file and the
 //! fix, because a workbench pack is edited by hand.

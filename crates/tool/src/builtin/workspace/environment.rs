@@ -23,7 +23,7 @@ use crate::Tool;
 /// The workspace-relative file this tool reads. Fixed on purpose: an argument
 /// that selected any path would duplicate `fs_read` and make the tool's name
 /// stop meaning "the environment declaration".
-pub const ENVIRONMENT_PATH: &str = ".jw/environment.json";
+pub const ENVIRONMENT_PATH: &str = ".wen/environment.json";
 /// A declaration larger than this is a mistake, not a document.
 pub const MAX_ENVIRONMENT_BYTES: u64 = 512 * 1024;
 /// Stable tool codes, kept distinct so a caller can tell a typo from a future
@@ -41,7 +41,7 @@ pub struct VerifyCommands {
     pub build: Vec<String>,
 }
 
-/// The parsed `.jw/environment.json`.
+/// The parsed `.wen/environment.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct EnvironmentManifest {
@@ -252,10 +252,10 @@ impl Tool for EnvironmentTool {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "environment".into(),
-            description: "Read the repository's declared environment from .jw/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.".into(),
+            description: "Read the repository's declared environment from .wen/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.".into(),
             schema: json!({
                 "type":"object",
                 "properties":{},
@@ -313,10 +313,10 @@ impl Tool for RemoteEnvironmentTool {
         true
     }
 
-    fn spec(&self) -> jw_llm::ToolSpec {
-        jw_llm::ToolSpec {
+    fn spec(&self) -> wen_llm::ToolSpec {
+        wen_llm::ToolSpec {
             name: "environment".into(),
-            description: "Read the REMOTE repository's declared environment from .jw/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.".into(),
+            description: "Read the REMOTE repository's declared environment from .wen/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.".into(),
             schema: json!({
                 "type":"object",
                 "properties":{},
@@ -393,10 +393,12 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn workspace(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("jw-environment-test-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "wen-environment-test-{}-{name}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".jw")).unwrap();
+        fs::create_dir_all(dir.join(".wen")).unwrap();
         dir
     }
 

@@ -6,15 +6,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use jw_config::Config;
-use jw_llm::ToolSpec;
-use jw_tool::{is_edit_tool, Call, Executor, Registry};
 use serde_json::Value;
+use wen_config::Config;
+use wen_llm::ToolSpec;
+use wen_tool::{is_edit_tool, Call, Executor, Registry};
 
 use super::Notes;
 
 /// A logger that collects diagnostics for the caller to print. Both
-/// `jw-mcp` and `jw-subagent` define their own narrow `Logger` trait on
+/// `wen-mcp` and `wen-subagent` define their own narrow `Logger` trait on
 /// purpose (neither may depend on a CLI type), so this implements both.
 #[derive(Clone, Default)]
 pub struct NoteLogger {
@@ -36,7 +36,7 @@ impl NoteLogger {
     }
 }
 
-impl jw_mcp::Logger for NoteLogger {
+impl wen_mcp::Logger for NoteLogger {
     fn debug(&self, message: &str) {
         // Debug output is protocol chatter; it is only interesting when
         // something is wrong, and then the warning says so.
@@ -48,7 +48,7 @@ impl jw_mcp::Logger for NoteLogger {
     }
 }
 
-impl jw_subagent::Logger for NoteLogger {
+impl wen_subagent::Logger for NoteLogger {
     fn info(&self, message: &str) {
         self.push("subagent", message);
     }
@@ -72,7 +72,7 @@ pub(super) struct ExecutorRunner {
     pub(super) auto_verify: Option<String>,
 }
 
-impl jw_agent::ToolRunner for ExecutorRunner {
+impl wen_agent::ToolRunner for ExecutorRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         self.executor.specs()
     }
@@ -85,7 +85,7 @@ impl jw_agent::ToolRunner for ExecutorRunner {
         self.auto_verify.clone()
     }
 
-    fn run(&self, call: jw_llm::ToolCall) -> jw_core::Result<jw_agent::ToolResult> {
+    fn run(&self, call: wen_llm::ToolCall) -> wen_core::Result<wen_agent::ToolResult> {
         let input = Call::from_tool_call(&call, self.executor.workspace());
         let mut out = self.executor.run(input);
         self.verify_after_edit(&call, &mut out);
@@ -94,9 +94,9 @@ impl jw_agent::ToolRunner for ExecutorRunner {
 
     fn execute_batch(
         &self,
-        calls: &[jw_llm::ToolCall],
+        calls: &[wen_llm::ToolCall],
         max_parallel: usize,
-    ) -> Vec<jw_core::Result<jw_agent::ToolResult>> {
+    ) -> Vec<wen_core::Result<wen_agent::ToolResult>> {
         // A batch group is read-only by construction, but this adapter owns the
         // auto-verify behaviour, so a single call or a group containing an edit
         // goes through `run` and cannot skip it.
@@ -116,9 +116,9 @@ impl jw_agent::ToolRunner for ExecutorRunner {
 
     fn run_in(
         &self,
-        call: jw_llm::ToolCall,
+        call: wen_llm::ToolCall,
         workspace: &str,
-    ) -> jw_core::Result<jw_agent::ToolResult> {
+    ) -> wen_core::Result<wen_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         Ok(agent_result(
             self.executor
@@ -129,10 +129,10 @@ impl jw_agent::ToolRunner for ExecutorRunner {
 
     fn run_in_preapproved(
         &self,
-        call: jw_llm::ToolCall,
+        call: wen_llm::ToolCall,
         workspace: &str,
         approved_escalation: bool,
-    ) -> jw_core::Result<jw_agent::ToolResult> {
+    ) -> wen_core::Result<wen_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         let executor = self.executor.with_workspace(workspace.to_string());
         let executor = if approved_escalation {
@@ -151,9 +151,9 @@ impl ExecutorRunner {
     /// gets it from `Runtime::runner()` instead of from an adapter it would have
     /// to write. *When* to run — the turn opted in, the call was an edit, the
     /// edit succeeded — is decided here; *how* the answer folds into the result
-    /// is `jw_tool::Result::with_auto_verify`, because the subagent
+    /// is `wen_tool::Result::with_auto_verify`, because the subagent
     /// and team runners apply the same contract and it must not drift.
-    fn verify_after_edit(&self, call: &jw_llm::ToolCall, result: &mut jw_tool::Result) {
+    fn verify_after_edit(&self, call: &wen_llm::ToolCall, result: &mut wen_tool::Result) {
         let Some(only) = &self.auto_verify else {
             return;
         };
@@ -185,8 +185,8 @@ pub(super) fn auto_verify_group(registry: &Registry, cfg: &Config) -> Option<Str
         .then(|| cfg.verify.only.clone())
 }
 
-pub(super) fn agent_result(out: jw_tool::Result) -> jw_agent::ToolResult {
-    jw_agent::ToolResult {
+pub(super) fn agent_result(out: wen_tool::Result) -> wen_agent::ToolResult {
+    wen_agent::ToolResult {
         output: out.output,
         is_error: out.is_error,
         code: out.code,

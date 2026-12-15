@@ -10,14 +10,14 @@ mod common;
 use std::sync::Arc;
 
 use common::{ScriptedProvider, TempDir};
-use jw_core::{Error, ErrorKind};
-use jw_subagent::error_code::{from_error, from_kind, Code, ALL};
-use jw_subagent::{
+use serde_json::json;
+use wen_core::{Error, ErrorKind};
+use wen_subagent::error_code::{from_error, from_kind, Code, ALL};
+use wen_subagent::{
     Backend, BackendOutcome, BackendRequest, Options, Runner, CODE_BAD_OUTPUT, CODE_DEPTH_EXCEEDED,
     CODE_FAILED, CODE_TERMINATED,
 };
-use jw_tool::Call;
-use serde_json::json;
+use wen_tool::Call;
 
 #[test]
 fn every_code_has_its_own_string_and_the_published_four_are_frozen() {
@@ -214,7 +214,7 @@ impl Backend for OneModelRouter {
         "one-model"
     }
 
-    fn call(&self, request: &BackendRequest) -> jw_core::Result<BackendOutcome> {
+    fn call(&self, request: &BackendRequest) -> wen_core::Result<BackendOutcome> {
         let model = request.model.as_deref().unwrap_or("");
         if model == KNOWN_MODEL {
             return Ok(BackendOutcome::success(

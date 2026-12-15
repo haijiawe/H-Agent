@@ -7,9 +7,9 @@
 use std::fmt;
 use std::time::Duration;
 
-use jw_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use wen_core::{Error, ErrorKind, Result};
 
 /// Who produced a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +152,7 @@ pub fn image_pressure(messages: &[Message]) -> ImagePressure {
                 pressure.images += 1;
                 pressure.wire_bytes = pressure
                     .wire_bytes
-                    .saturating_add(jw_core::codec::base64_encoded_len(data.len()));
+                    .saturating_add(wen_core::codec::base64_encoded_len(data.len()));
             }
         }
     }

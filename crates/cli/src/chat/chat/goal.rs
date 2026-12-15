@@ -29,14 +29,14 @@ pub(super) fn execute_goal(
             if goal.text != opts.goal.trim() {
                 let _ = writeln!(
                     stderr,
-                    "jw chat: session {session_id} already pursues {:?}; end it with `jw goal end` before starting another",
+                    "wen chat: session {session_id} already pursues {:?}; end it with `wen goal end` before starting another",
                     goal.text
                 );
                 return Ok(EXIT_FAILURE);
             }
             let _ = writeln!(
                 stderr,
-                "jw chat: continuing goal {} round {}/{max_rounds}",
+                "wen chat: continuing goal {} round {}/{max_rounds}",
                 goal.id,
                 goal.rounds + 1
             );
@@ -45,7 +45,7 @@ pub(super) fn execute_goal(
         Some(goal) => {
             let _ = writeln!(
                 stderr,
-                "jw chat: session {session_id} already finished its goal ({}); start a new session or `jw goal start`",
+                "wen chat: session {session_id} already finished its goal ({}); start a new session or `wen goal start`",
                 goal.status.as_str()
             );
             return Ok(EXIT_FAILURE);
@@ -57,7 +57,7 @@ pub(super) fn execute_goal(
                 })?;
             let _ = writeln!(
                 stderr,
-                "jw chat: goal {} recorded in session {session_id}",
+                "wen chat: goal {} recorded in session {session_id}",
                 started.id
             );
             started
@@ -70,10 +70,10 @@ pub(super) fn execute_goal(
     // the next round starts. `ctrlc` may already be installed by another caller
     // (or a second goal in one process); if so we keep the first handler, which
     // is the one this run's token is not, so a failed install is not fatal.
-    let pause = jw_agent::Cancel::default();
+    let pause = wen_agent::Cancel::default();
     {
         let pause = pause.clone();
-        let _ = ctrlc::set_handler(move || pause.cancel_with(jw_agent::Cause::User));
+        let _ = ctrlc::set_handler(move || pause.cancel_with(wen_agent::Cause::User));
     }
     loop {
         // Before a round begins, honour a pause that arrived during the last one.
@@ -86,19 +86,19 @@ pub(super) fn execute_goal(
             )?;
             let _ = writeln!(
                 stderr,
-                "jw chat: goal {} paused; ended as cancelled",
+                "wen chat: goal {} paused; ended as cancelled",
                 goal.id
             );
             return Ok(EXIT_INTERRUPTED);
         }
         let before_offset = if log.exists() {
-            Store::open(&log, jw_session::store::configured())
+            Store::open(&log, wen_session::store::configured())
                 .and_then(|store| store.tail_offset())
                 .unwrap_or(0)
         } else {
             0
         };
-        let reservation = jw_goal::Reservation {
+        let reservation = wen_goal::Reservation {
             goal_id: goal.id.clone(),
             revision: goal.revision,
             round: goal.rounds,
@@ -136,7 +136,7 @@ pub(super) fn execute_goal(
                 )?;
                 let _ = writeln!(
                     stderr,
-                    "jw chat: goal {} paused; ended as cancelled",
+                    "wen chat: goal {} paused; ended as cancelled",
                     goal.id
                 );
             }
@@ -144,9 +144,9 @@ pub(super) fn execute_goal(
         }
 
         let mut this_round = Vec::new();
-        let mut folded = jw_goal::GoalFold::from_goal(goal.clone());
+        let mut folded = wen_goal::GoalFold::from_goal(goal.clone());
         if log.exists() {
-            let store = Store::open(&log, jw_session::store::configured()).map_err(|e| {
+            let store = Store::open(&log, wen_session::store::configured()).map_err(|e| {
                 runtime_error_str(stderr, &format!("read goal: {}", one_line(e.message())))
             })?;
             // A repaired or truncated log is not the prefix the cursor came
@@ -161,7 +161,7 @@ pub(super) fn execute_goal(
             };
             if start == 0 {
                 this_round.clear();
-                folded = jw_goal::GoalFold::new();
+                folded = wen_goal::GoalFold::new();
             }
             store
                 .read_after(start, |event| {
@@ -183,7 +183,7 @@ pub(super) fn execute_goal(
             })?;
             let _ = writeln!(
                 stderr,
-                "jw chat: goal {} ended as {} after {} round(s)",
+                "wen chat: goal {} ended as {} after {} round(s)",
                 goal.id,
                 reason.as_str(),
                 goal.rounds + 1
@@ -192,29 +192,29 @@ pub(super) fn execute_goal(
         }
 
         match goal.next_action() {
-            jw_goal::Action::Continue { round } => {
+            wen_goal::Action::Continue { round } => {
                 // Open the round only if no other entry advanced this goal since
-                // we folded it. Two `jw chat --goal` processes on one session
+                // we folded it. Two `wen chat --goal` processes on one session
                 // both reach here with the same revision; the loser must not run
                 // a second turn for work the winner is already doing.
                 match goalcmd::append_continued_at(&log, session_id, &goal, round) {
-                    Ok(jw_goal::CasOutcome::Written(revision)) => {
+                    Ok(wen_goal::CasOutcome::Written(revision)) => {
                         goal.revision = revision;
                         goal.rounds = round;
                         let _ = writeln!(
                             stderr,
-                            "jw chat: goal {} round {}/{max_rounds}",
+                            "wen chat: goal {} round {}/{max_rounds}",
                             goal.id,
                             round + 1
                         );
-                        round_prompt = jw_goal::continuation_prompt(&goal);
+                        round_prompt = wen_goal::continuation_prompt(&goal);
                     }
-                    Ok(jw_goal::CasOutcome::Stale { expected, found }) => {
+                    Ok(wen_goal::CasOutcome::Stale { expected, found }) => {
                         // Another entry already opened this round. We stop here
                         // rather than double-run; it owns the goal now.
                         let _ = writeln!(
                             stderr,
-                            "jw chat: goal {} was advanced by another entry (expected revision {expected}, found {found}); not opening round {}",
+                            "wen chat: goal {} was advanced by another entry (expected revision {expected}, found {found}); not opening round {}",
                             goal.id,
                             round + 1
                         );
@@ -228,13 +228,13 @@ pub(super) fn execute_goal(
                     }
                 }
             }
-            jw_goal::Action::Stop { reason } => {
+            wen_goal::Action::Stop { reason } => {
                 goalcmd::end_goal(&log, session_id, &goal, reason, None).map_err(|e| {
                     runtime_error_str(stderr, &format!("record goal: {}", one_line(e.message())))
                 })?;
                 let _ = writeln!(
                     stderr,
-                    "jw chat: goal {} ended as {} after {} round(s)",
+                    "wen chat: goal {} ended as {} after {} round(s)",
                     goal.id,
                     reason.as_str(),
                     goal.rounds + 1

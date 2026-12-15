@@ -1,5 +1,5 @@
 [package]
-name = "jw-subagent"
+name = "wen-subagent"
 description = "delegated child agents: fresh logs, chained parents, fail-closed tools"
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-jw-core = { path = "../core" }
-jw-session = { path = "../session" }
-jw-llm = { path = "../llm" }
-jw-agent = { path = "../agent" }
-jw-tool = { path = "../tool" }
+wen-core = { path = "../core" }
+wen-session = { path = "../session" }
+wen-llm = { path = "../llm" }
+wen-agent = { path = "../agent" }
+wen-tool = { path = "../tool" }
 serde.workspace = true
 serde_json.workspace = true

@@ -33,7 +33,7 @@
 
 use std::path::Path;
 
-use jw_core::digest;
+use wen_core::digest;
 
 /// How much context to contribute, and whether to contribute it at all.
 ///
@@ -701,7 +701,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jw-sources-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-sources-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         dir

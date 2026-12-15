@@ -11,10 +11,10 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use jw_core::event::FORMAT_VERSION;
-use jw_core::Event;
 use serde::Serialize;
 use serde_json::Value;
+use wen_core::event::FORMAT_VERSION;
+use wen_core::Event;
 
 use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
@@ -931,7 +931,7 @@ fn render_human(stdout: &mut dyn Write, data: &TraceData, path: &Path, summary_o
                 summary.cache_rewrite.unwrap_or(false),
             ),
             _ => {
-                let policy = jw_llm::policy_for(provider);
+                let policy = wen_llm::policy_for(provider);
                 (
                     policy.mode.label().to_string(),
                     policy.scope.label().to_string(),
@@ -1010,8 +1010,8 @@ fn render_human(stdout: &mut dyn Write, data: &TraceData, path: &Path, summary_o
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jw_core::{Event, EventType};
     use serde_json::json;
+    use wen_core::{Event, EventType};
 
     fn event(seq: u64, typ: EventType, turn: u32, step: u32, payload: Value) -> Event {
         let mut event = Event::new("s_trace", typ, Some(payload));
@@ -1089,7 +1089,7 @@ mod tests {
 
     #[test]
     fn a_foreign_session_or_version_is_refused() {
-        let dir = std::env::temp_dir().join(format!("jw-trace-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-trace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s.jsonl");
@@ -1107,7 +1107,7 @@ mod tests {
 
     #[test]
     fn a_partial_last_line_is_not_interpreted() {
-        let dir = std::env::temp_dir().join(format!("jw-trace-tail-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-trace-tail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s.jsonl");
@@ -1124,7 +1124,7 @@ mod tests {
 
     #[test]
     fn a_summary_trace_does_not_keep_the_records_it_counted() {
-        let dir = std::env::temp_dir().join(format!("jw-trace-summary-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wen-trace-summary-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s.jsonl");

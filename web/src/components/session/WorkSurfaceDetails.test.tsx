@@ -31,8 +31,8 @@ describe('WorkSurfaceDetails', () => {
         files={files}
         addedLines={12}
         removedLines={3}
-        workspace="jw-master"
-        workspacePath="E:\\GitHub\\我的项目\\jw-master"
+        workspace="wen-master"
+        workspacePath="E:\\GitHub\\我的项目\\wen-master"
         workbench="通用"
         model="deepseek-v4"
         blocksLabel={null}
@@ -56,7 +56,7 @@ describe('WorkSurfaceDetails', () => {
     expect(mounted.container.textContent).toContain('读现有接口');
     expect(mounted.container.textContent).toContain('接上保存按钮');
     expect(mounted.container.textContent).toContain('web/src/App.tsx');
-    expect(mounted.container.textContent).toContain('jw-master');
+    expect(mounted.container.textContent).toContain('wen-master');
     expect(mounted.container.textContent).toContain('deepseek-v4');
 
     mounted.unmount();

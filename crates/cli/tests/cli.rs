@@ -1,6 +1,6 @@
 //! CLI surface tests: no process spawning, because `run` takes its streams.
 //! Env-mutating tests share one lock; the config path is the only global state
-//! doctor reads, and leaking a test's `JW_HOME` into another would make the
+//! doctor reads, and leaking a test's `WEN_HOME` into another would make the
 //! suite lie about what it exercised.
 
 use std::ffi::OsString;
@@ -14,11 +14,11 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use jw_cli::{reorder_flags, run, USAGE};
-use jw_core::{Event, EventType};
-use jw_session::{Options as StoreOptions, Store as SessionStore};
+use wen_cli::{reorder_flags, run, USAGE};
+use wen_core::{Event, EventType};
+use wen_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "h — an agent harness\n\nusage:\n  h --version              print version (fast path, no config)\n  jw chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h \"<prompt>\"             shorthand for jw chat\n  jw web [flags]            serve the browser UI on loopback\n  jw daemon <command>       start, stop or inspect a resident host\n  jw session <command>      operate on a session log without running a turn\n  jw config <command>       read or write one config key\n  h trace <sessionId>      summarize one session log for debugging\n  h cost [flags]           aggregate tokens and optional cost across sessions\n  h cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h auth <command>         log in to an OAuth provider (login|status|logout)\n  jw mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  jw eval [flags]           run the deterministic agent-loop eval\n  h verify [flags]         run the repository's declared verify commands\n  h pr [flags]             render a PR draft from a session log\n  h github <command>       save or remove the GitHub token for PR publish\n  jw index [flags]          rebuild or query the search index\n  jw memory <command>       list, forget, or compact the memory notebook\n  jw goal <command>         record, inspect or close a goal\n  jw schedule <command>     record recurring prompts and run the ones due\n  h job daemon [flags]     run the background-job host for a workspace\n  h job stop [flags]       ask that host to stop and wait for it\n  jw plugin <command>       inspect the installed plugin set\n  jw expert <command>       list or show the expert roster\n  jw skill <command>        list or show the skills the model was offered\n  jw self <command>         repair an eval failure in an isolated worktree\n  jw subagent <command>     list, walk, resume, stop, or run a child\n  jw team <command>         list teams, or run one over a shared board\n  jw market <command>       install or remove plugin bundles\n  h office <command>       read or write Office documents natively\n  jw doctor [flags]         check the environment\n  jw help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "h — an agent harness\n\nusage:\n  h --version              print version (fast path, no config)\n  wen chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h \"<prompt>\"             shorthand for wen chat\n  wen web [flags]            serve the browser UI on loopback\n  wen daemon <command>       start, stop or inspect a resident host\n  wen session <command>      operate on a session log without running a turn\n  wen config <command>       read or write one config key\n  h trace <sessionId>      summarize one session log for debugging\n  h cost [flags]           aggregate tokens and optional cost across sessions\n  h cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h auth <command>         log in to an OAuth provider (login|status|logout)\n  wen mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  wen eval [flags]           run the deterministic agent-loop eval\n  h verify [flags]         run the repository's declared verify commands\n  h pr [flags]             render a PR draft from a session log\n  h github <command>       save or remove the GitHub token for PR publish\n  wen index [flags]          rebuild or query the search index\n  wen memory <command>       list, forget, or compact the memory notebook\n  wen goal <command>         record, inspect or close a goal\n  wen schedule <command>     record recurring prompts and run the ones due\n  h job daemon [flags]     run the background-job host for a workspace\n  h job stop [flags]       ask that host to stop and wait for it\n  wen plugin <command>       inspect the installed plugin set\n  wen expert <command>       list or show the expert roster\n  wen skill <command>        list or show the skills the model was offered\n  wen self <command>         repair an eval failure in an isolated worktree\n  wen subagent <command>     list, walk, resume, stop, or run a child\n  wen team <command>         list teams, or run one over a shared board\n  wen market <command>       install or remove plugin bundles\n  h office <command>       read or write Office documents natively\n  wen doctor [flags]         check the environment\n  wen help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -43,8 +43,10 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("clock before epoch")
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("jw-cli-test-{}-{tag}-{unique}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "wen-cli-test-{}-{tag}-{unique}",
+            std::process::id()
+        ));
         fs::create_dir_all(&path).expect("create temp dir");
         TempDir { path }
     }
@@ -60,27 +62,27 @@ impl Drop for TempDir {
     }
 }
 
-struct JwHome {
+struct WenHome {
     old: Option<OsString>,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
-impl JwHome {
+impl WenHome {
     fn set(dir: &TempDir) -> Self {
         let lock = env_lock()
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let old = std::env::var_os("JW_HOME");
-        std::env::set_var("JW_HOME", &dir.path);
-        JwHome { old, _lock: lock }
+        let old = std::env::var_os("WEN_HOME");
+        std::env::set_var("WEN_HOME", &dir.path);
+        WenHome { old, _lock: lock }
     }
 }
 
-impl Drop for JwHome {
+impl Drop for WenHome {
     fn drop(&mut self) {
         match &self.old {
-            Some(value) => std::env::set_var("JW_HOME", value),
-            None => std::env::remove_var("JW_HOME"),
+            Some(value) => std::env::set_var("WEN_HOME", value),
+            None => std::env::remove_var("WEN_HOME"),
         }
     }
 }
@@ -125,7 +127,7 @@ fn token_env(token: Option<&str>) -> EnvVars {
         ("GITHUB_PAT", token),
         ("GITHUB_TOKEN", None),
         ("GH_TOKEN", None),
-        ("JW_CREDENTIALS", None),
+        ("WEN_CREDENTIALS", None),
     ])
 }
 
@@ -410,7 +412,7 @@ fn web_request(
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect web");
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-JW-Protocol: 1\r\nAuthorization: Bearer {token}\r\n{extra_headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-WEN-Protocol: 1\r\nAuthorization: Bearer {token}\r\n{extra_headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream
@@ -453,7 +455,7 @@ fn spawn_web_with_args(
     extra_args: &[&str],
 ) -> std::process::Child {
     let stderr = fs::File::create(stderr_path).expect("create web stderr log");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_jw"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wen"));
     command
         .args([
             "web",
@@ -468,15 +470,15 @@ fn spawn_web_with_args(
             "never",
         ])
         .args(extra_args)
-        .env("JW_HOME", home)
-        .env("JW_BASE_URL", base_url)
-        .env("JW_API_KEY", "test-key")
+        .env("WEN_HOME", home)
+        .env("WEN_BASE_URL", base_url)
+        .env("WEN_API_KEY", "test-key")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::from(stderr));
     for (name, value) in extra_env {
         command.env(name, value);
     }
-    command.spawn().expect("spawn jw web")
+    command.spawn().expect("spawn wen web")
 }
 
 fn wait_for_web_port(stderr_path: &Path) -> u16 {
@@ -485,7 +487,7 @@ fn wait_for_web_port(stderr_path: &Path) -> u16 {
         if let Ok(text) = fs::read_to_string(stderr_path) {
             if let Some(port) = text.lines().find_map(|line| {
                 line.trim()
-                    .strip_prefix("jw web: serving http://127.0.0.1:")
+                    .strip_prefix("wen web: serving http://127.0.0.1:")
                     .and_then(|port| port.trim().parse::<u16>().ok())
             }) {
                 return port;
@@ -648,7 +650,7 @@ fn write_session(dir: &TempDir, id: &str, workspace: &Path) -> PathBuf {
     path
 }
 
-/// A child log that `jw subagent prompt` can resume: session start,
+/// A child log that `wen subagent prompt` can resume: session start,
 /// continuable descriptor, and one finished turn, with no terminal end.
 fn write_child_session(dir: &TempDir, id: &str, workspace: &Path) -> PathBuf {
     let sessions = dir.path.join("sessions");
@@ -724,7 +726,7 @@ fn write_child_session(dir: &TempDir, id: &str, workspace: &Path) -> PathBuf {
 #[test]
 fn memory_compact_previews_then_forgets_an_older_duplicate() {
     let dir = TempDir::new("memory-compact");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let memory = dir.path.join("memory");
     fs::create_dir_all(&memory).expect("memory dir");
     let file = memory.join("memory.jsonl");
@@ -770,7 +772,7 @@ fn usage_is_byte_equal_to_the_frozen_contract() {
 #[test]
 fn ssh_usage_errors_precede_a_missing_model() {
     let dir = TempDir::new("ssh-flags-no-model");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
 
     let (code, _stdout, stderr) = run_cli(&["chat", "--ssh", "deploy@host", "hi"]);
     assert_eq!(code, 2, "{stderr}");
@@ -783,7 +785,7 @@ fn ssh_usage_errors_precede_a_missing_model() {
 #[test]
 fn ssh_flags_that_cannot_be_honored_are_usage_errors() {
     let dir = TempDir::new("ssh-flags");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     dir.write("config.json", r#"{"model":"ssh-test"}"#);
 
     let (code, _stdout, stderr) = run_cli(&["chat", "--ssh", "deploy@host", "hi"]);
@@ -1063,7 +1065,7 @@ fn eval_general_live_routes_to_the_live_runner() {
         "config.json",
         r#"{"model": "", "sandbox": "workspace-write", "dataDir": ""}"#,
     );
-    let _home = JwHome::set(&home);
+    let _home = WenHome::set(&home);
     let (code, stdout, stderr) = run_cli(&["eval", "--general", "--live", "--task", "G1"]);
     assert_eq!(code, 2, "{stdout}\n{stderr}");
     assert!(stdout.is_empty(), "{stdout}");
@@ -1213,11 +1215,11 @@ fn eval_trend_reads_an_empty_history_without_a_model() {
 #[test]
 fn verify_reads_the_manifest_and_dry_run_executes_nothing() {
     let home = TempDir::new("verify-home");
-    let _home = JwHome::set(&home);
+    let _home = WenHome::set(&home);
     let workspace = TempDir::new("verify-workspace");
-    fs::create_dir_all(workspace.path.join(".jw")).expect("manifest dir");
+    fs::create_dir_all(workspace.path.join(".wen")).expect("manifest dir");
     fs::write(
-        workspace.path.join(".jw/environment.json"),
+        workspace.path.join(".wen/environment.json"),
         r#"{"version":1,"verify":{"test":["echo test"],"lint":["echo lint"]}}"#,
     )
     .expect("manifest");
@@ -1312,13 +1314,13 @@ fn pr_renders_a_read_only_draft_from_a_session_and_a_git_diff() {
 #[test]
 fn pr_verify_runs_commands_and_reports_a_pass() {
     let home = TempDir::new("pr-verify-home");
-    let _home = JwHome::set(&home);
+    let _home = WenHome::set(&home);
     let data = TempDir::new("pr-verify-data");
     let repo = TempDir::new("pr-verify-repo");
     init_dirty_repo(&repo);
-    fs::create_dir_all(repo.path.join(".jw")).expect("manifest dir");
+    fs::create_dir_all(repo.path.join(".wen")).expect("manifest dir");
     fs::write(
-        repo.path.join(".jw/environment.json"),
+        repo.path.join(".wen/environment.json"),
         r#"{"version":1,"verify":{"test":["echo test-ok"],"lint":["echo lint-ok"]}}"#,
     )
     .expect("manifest");
@@ -1352,13 +1354,13 @@ fn pr_verify_runs_commands_and_reports_a_pass() {
 #[test]
 fn pr_verify_exits_one_when_a_command_fails_and_keeps_the_draft() {
     let home = TempDir::new("pr-fail-home");
-    let _home = JwHome::set(&home);
+    let _home = WenHome::set(&home);
     let data = TempDir::new("pr-fail-data");
     let repo = TempDir::new("pr-fail-repo");
     init_dirty_repo(&repo);
-    fs::create_dir_all(repo.path.join(".jw")).expect("manifest dir");
+    fs::create_dir_all(repo.path.join(".wen")).expect("manifest dir");
     fs::write(
-        repo.path.join(".jw/environment.json"),
+        repo.path.join(".wen/environment.json"),
         r#"{"version":1,"verify":{"test":["echo test-ok"],"lint":["exit 3"]}}"#,
     )
     .expect("manifest");
@@ -1390,7 +1392,7 @@ fn pr_verify_exits_one_when_a_command_fails_and_keeps_the_draft() {
 #[test]
 fn pr_verify_without_a_manifest_fails_closed_but_still_prints_the_draft() {
     let home = TempDir::new("pr-nomanifest-home");
-    let _home = JwHome::set(&home);
+    let _home = WenHome::set(&home);
     let data = TempDir::new("pr-nomanifest-data");
     let repo = TempDir::new("pr-nomanifest-repo");
     init_dirty_repo(&repo);
@@ -1763,13 +1765,13 @@ fn pr_publish_does_not_push_when_verification_failed() {
     let repo = TempDir::new("pr-publish-verify-repo");
     let bare = TempDir::new("pr-publish-verify-bare");
     init_publish_repo(&repo, &bare);
-    fs::create_dir_all(repo.path.join(".jw")).expect("manifest dir");
+    fs::create_dir_all(repo.path.join(".wen")).expect("manifest dir");
     fs::write(
-        repo.path.join(".jw/environment.json"),
+        repo.path.join(".wen/environment.json"),
         r#"{"version":1,"verify":{"test":["exit 3"]}}"#,
     )
     .expect("manifest");
-    git(&repo.path, &["add", ".jw/environment.json"]);
+    git(&repo.path, &["add", ".wen/environment.json"]);
     git(&repo.path, &["commit", "-m", "manifest"]);
     write_session(&data, "pr-publish-verify", &repo.path);
 
@@ -1841,7 +1843,7 @@ fn pr_publish_flags_are_usage_errors_without_publish() {
 fn version_is_a_fast_path_that_does_not_read_a_broken_config() {
     let dir = TempDir::new("version-fast");
     dir.write("config.json", "{ this is not json at all");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     for flag in ["--version", "-v", "version"] {
         let (code, stdout, stderr) = run_cli(&[flag]);
         assert_eq!(code, 0, "{flag}");
@@ -1857,13 +1859,13 @@ fn version_is_a_fast_path_that_does_not_read_a_broken_config() {
 fn mcp_help_prints_its_usage_and_missing_command_is_usage_error() {
     let (code, stdout, stderr) = run_cli(&["mcp", "--help"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("jw mcp login <server>"), "{stdout}");
+    assert!(stdout.contains("wen mcp login <server>"), "{stdout}");
     assert!(stderr.is_empty(), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["mcp"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("jw mcp login <server>"), "{stderr}");
+    assert!(stderr.contains("wen mcp login <server>"), "{stderr}");
 }
 
 #[test]
@@ -1873,7 +1875,7 @@ fn mcp_update_can_move_an_entry_key_without_dropping_state() {
         "config.json",
         r#"{"mcp":{"servers":[{"name":"old","transport":"stdio","command":["node"],"disabled":true,"oauth":{"token":"keep"}}]}}"#,
     );
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, stderr) = run_cli(&[
         "mcp",
         "update",
@@ -2045,12 +2047,12 @@ fn session_list_reads_the_index_and_refreshes_it_when_a_log_appears() {
     )
     .expect("log s1");
 
-    let exe = env!("CARGO_BIN_EXE_jw");
+    let exe = env!("CARGO_BIN_EXE_wen");
     let list = |extra: &[&str]| -> Vec<String> {
         let output = Command::new(exe)
             .args(["session", "list", "--json"])
             .args(extra)
-            .env("JW_HOME", &home.path)
+            .env("WEN_HOME", &home.path)
             .output()
             .expect("run session list");
         assert_eq!(
@@ -2107,7 +2109,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
         listener.local_addr().expect("free address").port()
     };
     let addr = format!("127.0.0.1:{port}");
-    let exe = env!("CARGO_BIN_EXE_jw");
+    let exe = env!("CARGO_BIN_EXE_wen");
     let output = Command::new(exe)
         .args([
             "daemon",
@@ -2118,9 +2120,9 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
             workspace.path.to_str().expect("workspace"),
             "--json",
         ])
-        .env("JW_HOME", &home.path)
-        .env("JW_API_KEY", "daemon-test-key")
-        .env("JW_BASE_URL", "http://127.0.0.1:1/v1")
+        .env("WEN_HOME", &home.path)
+        .env("WEN_API_KEY", "daemon-test-key")
+        .env("WEN_BASE_URL", "http://127.0.0.1:1/v1")
         .output()
         .expect("run daemon start");
     assert_eq!(
@@ -2138,7 +2140,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 
     let output = Command::new(exe)
         .args(["daemon", "status", "--json"])
-        .env("JW_HOME", &home.path)
+        .env("WEN_HOME", &home.path)
         .output()
         .expect("run daemon status");
     assert_eq!(
@@ -2155,7 +2157,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 
     let output = Command::new(exe)
         .args(["daemon", "stop", "--json"])
-        .env("JW_HOME", &home.path)
+        .env("WEN_HOME", &home.path)
         .output()
         .expect("run daemon stop");
     assert_eq!(
@@ -2183,7 +2185,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 #[test]
 fn help_prints_the_usage_text_without_a_config() {
     let dir = TempDir::new("help");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     for args in [vec![], vec!["help"], vec!["-h"], vec!["--help"]] {
         let (code, stdout, stderr) = run_cli(&args);
         assert_eq!(code, 0);
@@ -2207,7 +2209,7 @@ fn bare_config_is_usage_not_a_chat_prompt() {
     assert_eq!(code, 2);
     assert!(stdout.is_empty());
     assert!(
-        stderr.starts_with("usage: jw config <command> [flags]"),
+        stderr.starts_with("usage: wen config <command> [flags]"),
         "{stderr}"
     );
 }
@@ -2219,7 +2221,7 @@ fn doctor_json_has_the_stable_key_set_and_eighteen_checks_in_order() {
         "config.json",
         r#"{"model": "", "sandbox": "workspace-write", "dataDir": ""}"#,
     );
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, stderr) = run_cli(&["doctor", "--json"]);
     assert_eq!(code, 0, "unexpected failure: {stdout}\n{stderr}");
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
@@ -2289,7 +2291,7 @@ fn doctor_model_check_uses_the_configured_base_url() {
             fake.base_url()
         ),
     );
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, stderr) = run_cli(&["doctor", "--json"]);
     assert_eq!(code, 0, "unexpected failure: {stdout}\n{stderr}");
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
@@ -2318,12 +2320,12 @@ fn doctor_text_table_names_the_same_checks_in_the_same_order() {
         "config.json",
         r#"{"model": "", "sandbox": "workspace-write", "dataDir": ""}"#,
     );
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, stderr) = run_cli(&["doctor"]);
     assert_eq!(code, 0, "unexpected failure: {stdout}\n{stderr}");
     // The table is the human form of the same report, so a check that only
     // exists in `--json` would be invisible to the operator who runs
-    // `jw doctor`. A row starts with the status label; the name column is
+    // `wen doctor`. A row starts with the status label; the name column is
     // padded, so the name is the first run between two spaces.
     let mut names: Vec<&str> = Vec::new();
     for line in stdout.lines() {
@@ -2384,7 +2386,7 @@ fn doctor_text_table_names_the_same_checks_in_the_same_order() {
 fn doctor_invalid_sandbox_config_is_exit_one_and_shows_fail() {
     let dir = TempDir::new("doctor-bad-sandbox");
     dir.write("config.json", r#"{"sandbox": "yolo"}"#);
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, _stderr) = run_cli(&["doctor"]);
     assert_eq!(code, 1);
     assert!(
@@ -2398,7 +2400,7 @@ fn doctor_invalid_sandbox_config_is_exit_one_and_shows_fail() {
 fn doctor_skips_unconfigured_model_mcp_and_lsp_but_reports_pty_on_windows() {
     let dir = TempDir::new("doctor-skips");
     dir.write("config.json", r#"{"model": "", "sandbox": "full-access"}"#);
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, _stderr) = run_cli(&["doctor", "--json"]);
     assert_eq!(code, 0);
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
@@ -2437,7 +2439,7 @@ fn doctor_unknown_flag_is_exit_two_with_the_flag_package_message() {
 fn doctor_fix_moves_an_unparseable_config_aside_and_reports_defaults() {
     let dir = TempDir::new("doctor-fix");
     dir.write("config.json", "{not json");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, stderr) = run_cli(&["doctor", "--fix", "--json"]);
     assert_eq!(code, 0, "unexpected failure: {stdout}\n{stderr}");
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
@@ -2469,7 +2471,7 @@ fn doctor_fix_moves_an_unparseable_config_aside_and_reports_defaults() {
 fn doctor_ignores_positional_arguments() {
     let dir = TempDir::new("doctor-positional");
     dir.write("config.json", r#"{"sandbox": "full-access"}"#);
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let (code, stdout, _stderr) = run_cli(&["doctor", "ignored", "--json"]);
     assert_eq!(code, 0, "{stdout}");
     assert!(serde_json::from_str::<serde_json::Value>(&stdout).is_ok());
@@ -2612,9 +2614,9 @@ fn a_second_chat_turn_reports_its_provider_cache_hits_in_the_trace() {
     let fake = FakeLlm::start();
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("JW_HOME", Some(home.as_str())),
-        ("JW_BASE_URL", Some(fake.base_url())),
-        ("JW_API_KEY", Some("test-key")),
+        ("WEN_HOME", Some(home.as_str())),
+        ("WEN_BASE_URL", Some(fake.base_url())),
+        ("WEN_API_KEY", Some("test-key")),
     ]);
     // This test counts the agent's requests and cache fields; the post-turn
     // memory extractor is a second provider call and is exercised separately.
@@ -2647,9 +2649,9 @@ fn retry_last_opens_a_new_attempt_instead_of_rewriting_the_error_turn() {
     let fake = FakeLlm::start();
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("JW_HOME", Some(home.as_str())),
-        ("JW_BASE_URL", Some(fake.base_url())),
-        ("JW_API_KEY", Some("test-key")),
+        ("WEN_HOME", Some(home.as_str())),
+        ("WEN_BASE_URL", Some(fake.base_url())),
+        ("WEN_API_KEY", Some("test-key")),
     ]);
     // The retry itself is one provider call; memory extraction is tested on its
     // own and would otherwise make the count two.
@@ -2724,9 +2726,9 @@ fn no_tools_reports_zero_tools_and_an_empty_json_list() {
     let fake = FakeLlm::start();
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("JW_HOME", Some(home.as_str())),
-        ("JW_BASE_URL", Some(fake.base_url())),
-        ("JW_API_KEY", Some("test-key")),
+        ("WEN_HOME", Some(home.as_str())),
+        ("WEN_BASE_URL", Some(fake.base_url())),
+        ("WEN_API_KEY", Some("test-key")),
     ]);
     // "No tools" is about the agent request; the extractor is a separate,
     // tool-free call with its own test.
@@ -2787,9 +2789,9 @@ fn a_trim_on_a_line_that_allows_it_reaches_the_wire_and_the_trace() {
     );
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("JW_HOME", Some(home.as_str())),
-        ("JW_BASE_URL", Some(fake.base_url())),
-        ("JW_API_KEY", Some("test-key")),
+        ("WEN_HOME", Some(home.as_str())),
+        ("WEN_BASE_URL", Some(fake.base_url())),
+        ("WEN_API_KEY", Some("test-key")),
     ]);
 
     let (code, _, stderr) = run_cli(&["chat", "--model", "fake", "--session", "p1", "read it"]);
@@ -2825,9 +2827,9 @@ fn a_declared_cache_policy_reaches_the_trace() {
     );
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("JW_HOME", Some(home.as_str())),
-        ("JW_BASE_URL", Some(fake.base_url())),
-        ("JW_API_KEY", Some("test-key")),
+        ("WEN_HOME", Some(home.as_str())),
+        ("WEN_BASE_URL", Some(fake.base_url())),
+        ("WEN_API_KEY", Some("test-key")),
     ]);
 
     let (code, _, stderr) = run_cli(&["chat", "--model", "fake", "--session", "c2", "hello"]);
@@ -2882,7 +2884,7 @@ fn web_turns_apply_the_declared_cache_policy() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "jw web did not become ready on 127.0.0.1:{port}"
+            "wen web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3190,7 +3192,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "jw web did not become ready on 127.0.0.1:{port}"
+            "wen web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3238,7 +3240,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
 
     // This is the same write the post-turn extractor makes. It must not touch
     // the prompt of the still-resident host.
-    jw_server::memory_route::remember(
+    wen_server::memory_route::remember(
         &home.path,
         "global",
         "",
@@ -3342,7 +3344,7 @@ fn web_subagent_prompt_starts_a_real_child_turn() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "jw web did not become ready on 127.0.0.1:{port}"
+            "wen web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3407,7 +3409,7 @@ fn web_provider_probe_makes_one_real_request_and_never_echoes_the_key() {
         &workspace,
         fake.base_url(),
         &web_stderr,
-        &[("JW_PROBE_DEBUG", "1")],
+        &[("WEN_PROBE_DEBUG", "1")],
     );
     let port = wait_for_web_port(&web_stderr);
     let _child = WebChild(child);
@@ -3430,7 +3432,7 @@ fn web_provider_probe_makes_one_real_request_and_never_echoes_the_key() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "jw web did not become ready on 127.0.0.1:{port}"
+            "wen web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3476,7 +3478,7 @@ fn web_provider_probe_makes_one_real_request_and_never_echoes_the_key() {
 #[test]
 fn session_list_show_and_export_read_a_log_without_rewriting_it() {
     let dir = TempDir::new("session-read");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     let workspace = dir.path.join("workspace");
     fs::create_dir_all(&workspace).expect("workspace");
     let log = write_session(&dir, "s-read", &workspace);
@@ -3522,7 +3524,7 @@ fn session_list_show_and_export_read_a_log_without_rewriting_it() {
 #[test]
 fn config_set_writes_a_typed_key_and_refuses_an_unknown_one() {
     let dir = TempDir::new("config-cmd");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     fs::write(
         dir.path.join("config.json"),
         r#"{"model":"old","debug":false}"#,
@@ -3559,7 +3561,7 @@ fn config_set_writes_a_typed_key_and_refuses_an_unknown_one() {
 #[test]
 fn config_set_accepts_json_values_and_arrays() {
     let dir = TempDir::new("config-json");
-    let _home = JwHome::set(&dir);
+    let _home = WenHome::set(&dir);
     fs::write(dir.path.join("config.json"), "{}").expect("config fixture");
 
     let (code, out, err) = run_cli(&["config", "set", "debug", "true"]);

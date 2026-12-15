@@ -4,12 +4,12 @@
 //
 // 三条规则（docs/18 §6）：demo 与 adapter 产出同一个模型；预览组件里不出现
 // \`if (demo)\` 的布局分支；这里不碰 window.morrow，所有访问走现有的 SessionStore
-// 与 JwClient。
+// 与 WenClient。
 //
 // 只映射日志已经写下的事实：用户行、assistant 行、工具行、todo_write 折出来的计划。
 // 审批不进消息流（继续用现有 ApprovalDialog），错误横幅仍由 SessionView 负责。
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { JwClient, captureToken } from '../../api/core/client';
+import { WenClient, captureToken } from '../../api/core/client';
 import type { OutgoingAttachment } from '../../api/core/client';
 import { t } from '../../i18n';
 import { latestPlan, planCounts } from '../../state/session/plan';
@@ -571,7 +571,7 @@ export interface LiveModel extends MorrowShellModel {
   remove(id: string): Promise<void>;
 }
 
-export function useJwModel(sessionId: string | null, version = ''): LiveModel | null {
+export function useWenModel(sessionId: string | null, version = ''): LiveModel | null {
   const [canvasOpen, setCanvasOpen] = useState(true);
   // A live switch changes the composer label before the next request lands in
   // the log. Reset it on session change so one session cannot inherit another's
@@ -581,7 +581,7 @@ export function useJwModel(sessionId: string | null, version = ''): LiveModel | 
   // read once from the provider report and then moved by the chip itself.
   const [effort, setEffortState] = useState('');
   const [effortSupported, setEffortSupported] = useState(false);
-  const api = useMemo(() => new JwClient({ token: captureToken() }), []);
+  const api = useMemo(() => new WenClient({ token: captureToken() }), []);
   const store = useMemo(() => {
     if (sessionId === null) return null;
     return new SessionStore({ api, sessionId, token: captureToken() });

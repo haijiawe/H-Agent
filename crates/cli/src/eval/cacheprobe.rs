@@ -14,8 +14,8 @@
 use std::io::Write;
 use std::time::Duration;
 
-use jw_core::Result as JwResult;
-use jw_llm::{Client as LlmClient, Message, Provider, Request, Usage};
+use wen_core::Result as WenResult;
+use wen_llm::{Client as LlmClient, Message, Provider, Request, Usage};
 
 const USAGE: &str = "\
 h cache probe [flags]
@@ -218,7 +218,7 @@ fn now_ms() -> u128 {
 }
 
 /// Send one request and return the usage report the provider attached to it.
-fn send_once(provider: &dyn Provider, request: &Request) -> JwResult<Option<Usage>> {
+fn send_once(provider: &dyn Provider, request: &Request) -> WenResult<Option<Usage>> {
     let mut stream = provider.stream(request)?;
     let mut usage = None;
     loop {
@@ -318,11 +318,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return 2;
     }
 
-    let path = match jw_config::default_path() {
+    let path = match wen_config::default_path() {
         Ok(path) => path,
         Err(error) => return runtime_error(stderr, &format!("config: {}", error.message())),
     };
-    let cfg = match jw_config::Config::load(&path) {
+    let cfg = match wen_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(error) => return runtime_error(stderr, &format!("config: {}", error.message())),
     };

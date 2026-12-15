@@ -5,34 +5,34 @@
 //! counterexample to "you must read `crates/cli` to embed the agent".
 //!
 //! Environment:
-//! - `JW_MODEL` (required unless the prompt is only `--check`)
-//! - `JW_BASE_URL` (optional; the llm client's default is used)
-//! - `JW_API_KEY` (optional when the llm client can read it)
-//! - `JW_DATA_DIR` (optional; defaults to the config home)
-//! - `JW_SESSION` (optional; defaults to `headless`)
-//! - `JW_WORKSPACE` (optional; defaults to the current directory)
+//! - `WEN_MODEL` (required unless the prompt is only `--check`)
+//! - `WEN_BASE_URL` (optional; the llm client's default is used)
+//! - `WEN_API_KEY` (optional when the llm client can read it)
+//! - `WEN_DATA_DIR` (optional; defaults to the config home)
+//! - `WEN_SESSION` (optional; defaults to `headless`)
+//! - `WEN_WORKSPACE` (optional; defaults to the current directory)
 //!
-//! Run it with `cargo run -p jw-runtime --example headless_host -- --check`
+//! Run it with `cargo run -p wen-runtime --example headless_host -- --check`
 //! to build the host without spending a model request, then pass a prompt to run
 //! one turn.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jw_agent::{EventLog, Options as AgentOptions};
-use jw_config::Config;
-use jw_llm::{Client, Options as LlmOptions, Provider};
-use jw_runtime::{
+use wen_agent::{EventLog, Options as AgentOptions};
+use wen_config::Config;
+use wen_llm::{Client, Options as LlmOptions, Provider};
+use wen_runtime::{
     exec_sandbox::tool_sandbox_with_spec, wiring::system_for_with_tools, Host, Runtime,
     RuntimeOptions,
 };
-use jw_sandbox::{Mode, Spec};
-use jw_session::{Options as StoreOptions, Store};
+use wen_sandbox::{Mode, Spec};
+use wen_session::{Options as StoreOptions, Store};
 
 fn main() {
     // The sandbox re-exec wrapper points back at this executable. It must be
     // the first statement so a wrapped child exits before any client work.
-    jw_sandbox::maybe_exec_helper();
+    wen_sandbox::maybe_exec_helper();
 
     if let Err(message) = run() {
         eprintln!("headless_host: {message}");
@@ -64,17 +64,17 @@ fn run() -> Result<(), String> {
     cfg.skills.roots.clear();
     cfg.workbench.roots.clear();
 
-    let data_dir = std::env::var("JW_DATA_DIR")
+    let data_dir = std::env::var("WEN_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(&cfg.data_dir));
-    let workspace = match std::env::var("JW_WORKSPACE") {
+    let workspace = match std::env::var("WEN_WORKSPACE") {
         Ok(path) => PathBuf::from(path),
         Err(_) => std::env::current_dir().map_err(|e| format!("cwd: {e}"))?,
     };
     let workspace = std::fs::canonicalize(&workspace)
         .map_err(|e| format!("workspace {}: {e}", workspace.display()))?;
-    let session = std::env::var("JW_SESSION").unwrap_or_else(|_| "headless".into());
-    let model = std::env::var("JW_MODEL").unwrap_or_default();
+    let session = std::env::var("WEN_SESSION").unwrap_or_else(|_| "headless".into());
+    let model = std::env::var("WEN_MODEL").unwrap_or_default();
     // `--check` only proves the host can be assembled; it must not require a
     // real model just to construct the loop.
     let model = if check && model.trim().is_empty() {
@@ -90,7 +90,7 @@ fn run() -> Result<(), String> {
 
     let provider: Arc<dyn Provider> = Arc::new(
         Client::new(LlmOptions {
-            base_url: std::env::var("JW_BASE_URL").unwrap_or_default(),
+            base_url: std::env::var("WEN_BASE_URL").unwrap_or_default(),
             ..LlmOptions::default()
         })
         .map_err(|e| format!("provider: {}", e.message()))?,
@@ -105,8 +105,8 @@ fn run() -> Result<(), String> {
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
     let enforcer =
-        jw_sandbox::new(spec.clone(), None).map_err(|e| format!("sandbox: {}", e.message()))?;
-    let enforcer: Arc<dyn jw_sandbox::Enforcer> = Arc::from(enforcer);
+        wen_sandbox::new(spec.clone(), None).map_err(|e| format!("sandbox: {}", e.message()))?;
+    let enforcer: Arc<dyn wen_sandbox::Enforcer> = Arc::from(enforcer);
     let exec_sandbox = tool_sandbox_with_spec(enforcer, spec);
 
     let store = Arc::new(
@@ -188,6 +188,6 @@ fn print_usage() {
          \n\
          Builds one sandboxed runtime and one Agent host, then runs one turn.\n\
          --check builds the host without sending a model request.\n\
-         Set JW_MODEL before running a prompt."
+         Set WEN_MODEL before running a prompt."
     );
 }

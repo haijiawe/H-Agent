@@ -14,8 +14,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use jw_core::{Error, ErrorKind};
-use jw_store::{is_closed, Fingerprint, Hit, Index, Options, Query, Result, Session, Stats, Store};
+use wen_core::{Error, ErrorKind};
+use wen_store::{
+    is_closed, Fingerprint, Hit, Index, Options, Query, Result, Session, Stats, Store,
+};
 
 const BASE_TS: i64 = 1_700_000_000_000;
 
@@ -29,7 +31,7 @@ impl TempDir {
     fn new(tag: &str) -> Self {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "jw-index-contract-{tag}-{}-{id}",
+            "wen-index-contract-{tag}-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);

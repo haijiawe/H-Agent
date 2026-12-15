@@ -1,11 +1,11 @@
-// 环境诊断：把 `jw doctor` 的只读报告画在设置页里。
+// 环境诊断：把 `wen doctor` 的只读报告画在设置页里。
 //
 // 这一节没有写控件，也不应该有一键修复：报告里的 hint 是给人看的下一步，
 // 不是一个后台任务。检查失败时保留上一份报告，读者能对比"刚才是什么样"，
 // 但标题必须说清这份报告是旧的。
 
 import { useEffect, useState } from 'react';
-import type { JwClient } from '../../api/core/client';
+import type { WenClient } from '../../api/core/client';
 import type { DoctorCheck, DoctorReport, DoctorStatus } from '../../api/control/doctor';
 import { t as ui } from '../../i18n';
 
@@ -33,7 +33,7 @@ function counts(checks: readonly DoctorCheck[]): Record<DoctorStatus, number> {
   return result;
 }
 
-export function DoctorSection({ client }: { client: JwClient }) {
+export function DoctorSection({ client }: { client: WenClient }) {
   const [state, setState] = useState<DoctorState>({ report: null, loading: true, error: null });
   const [seq, setSeq] = useState(0);
 

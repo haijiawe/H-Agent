@@ -29,7 +29,7 @@
 // nothing at all, which leaves the HttpOnly cookie to authenticate, exactly as
 // the shell's own client does); tests point it at a fake fetch.
 
-import { captureToken, JwClient } from '../core/client';
+import { captureToken, WenClient } from '../core/client';
 import { t as tx } from '../../i18n';
 
 
@@ -112,10 +112,10 @@ export interface FileDiff {
   truncated: boolean;
 }
 
-let fallback: JwClient | null = null;
+let fallback: WenClient | null = null;
 
-function http(): JwClient {
-  fallback ??= new JwClient({ token: captureToken() });
+function http(): WenClient {
+  fallback ??= new WenClient({ token: captureToken() });
   return fallback;
 }
 

@@ -1,15 +1,17 @@
 use super::*;
-use jw_tool::Call as ToolCall;
 use std::time::{SystemTime, UNIX_EPOCH};
+use wen_tool::Call as ToolCall;
 
 fn temp_store() -> (Arc<Store>, PathBuf) {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("jw-chat-test-{nanos}-{}.jsonl", std::process::id()));
-    let store = Arc::new(Store::open(&path, jw_session::Options::default()).unwrap());
+    let path = std::env::temp_dir().join(format!(
+        "wen-chat-test-{nanos}-{}.jsonl",
+        std::process::id()
+    ));
+    let store = Arc::new(Store::open(&path, wen_session::Options::default()).unwrap());
     (store, path)
 }
 
@@ -43,7 +45,7 @@ fn turn_budget_says_when_it_reaches_the_long_turn_threshold() {
 #[test]
 fn turn_budget_names_the_step_tool_and_the_sixty_second_checkpoint() {
     let payload = json!({"tool": "fs_edit"});
-    let view = jw_agent::EventView::new(&EventType::TOOL_CALL, 3, 2, Some(&payload));
+    let view = wen_agent::EventView::new(&EventType::TOOL_CALL, 3, 2, Some(&payload));
     let mut budget = TurnBudget::new();
     budget.observe(&view);
 
@@ -65,7 +67,7 @@ fn turn_budget_names_the_step_tool_and_the_sixty_second_checkpoint() {
     // A result clears the tool; the next heartbeat must not pretend the
     // edit is still running.
     let result = json!({"tool": "fs_edit"});
-    let view = jw_agent::EventView::new(&EventType::TOOL_RESULT, 3, 2, Some(&result));
+    let view = wen_agent::EventView::new(&EventType::TOOL_RESULT, 3, 2, Some(&result));
     budget.observe(&view);
     let (_, line) = budget
         .poll(75_000)
@@ -174,7 +176,7 @@ fn retry_last_reads_the_question_and_numbers_the_next_attempt() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let base = std::env::temp_dir().join(format!("jw-retry-test-{nanos}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("wen-retry-test-{nanos}-{}", std::process::id()));
     let sessions = base.join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let cfg = Config {
@@ -182,7 +184,7 @@ fn retry_last_reads_the_question_and_numbers_the_next_attempt() {
         ..Config::default()
     };
     let path = session_log_path(&cfg, "s1");
-    let store = Store::open(&path, jw_session::Options::default()).unwrap();
+    let store = Store::open(&path, wen_session::Options::default()).unwrap();
     for event in [
         step_event(
             "s1",
@@ -227,7 +229,7 @@ fn retry_last_accepts_an_interrupted_turn() {
         .unwrap()
         .as_nanos();
     let base = std::env::temp_dir().join(format!(
-        "jw-retry-interrupted-{nanos}-{}",
+        "wen-retry-interrupted-{nanos}-{}",
         std::process::id()
     ));
     let sessions = base.join("sessions");
@@ -237,7 +239,7 @@ fn retry_last_accepts_an_interrupted_turn() {
         ..Config::default()
     };
     let path = session_log_path(&cfg, "s1");
-    let store = Store::open(&path, jw_session::Options::default()).unwrap();
+    let store = Store::open(&path, wen_session::Options::default()).unwrap();
     for event in [
         step_event(
             "s1",
@@ -280,7 +282,7 @@ fn continue_picks_the_newest_session_from_this_workspace() {
         .unwrap()
         .as_nanos();
     let base =
-        std::env::temp_dir().join(format!("jw-continue-test-{nanos}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("wen-continue-test-{nanos}-{}", std::process::id()));
     let sessions = base.join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let write = |id: &str, workspace: &str| {
@@ -324,7 +326,7 @@ fn the_last_request_context_wins_when_reading_backwards() {
         .unwrap()
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "jw-cache-context-{nanos}-{}.jsonl",
+        "wen-cache-context-{nanos}-{}.jsonl",
         std::process::id()
     ));
     let first = json!({
@@ -525,7 +527,7 @@ fn turn_facts_reads_usage_approvals_and_no_approver_in_one_pass() {
             1,
             1,
             EventType::TOOL_RESULT,
-            json!({"callId": "c1", "ok": false, "code": jw_tool::executor::CODE_NO_APPROVER}),
+            json!({"callId": "c1", "ok": false, "code": wen_tool::executor::CODE_NO_APPROVER}),
         ))
         .unwrap();
     store
@@ -554,7 +556,7 @@ fn turn_facts_reads_usage_approvals_and_no_approver_in_one_pass() {
         ))
         .unwrap();
 
-    let facts = jw_agent::turn_facts(store.as_ref(), 1, jw_tool::executor::CODE_NO_APPROVER);
+    let facts = wen_agent::turn_facts(store.as_ref(), 1, wen_tool::executor::CODE_NO_APPROVER);
     assert_eq!(facts.usage.input_tokens, 3);
     assert_eq!(facts.usage.output_tokens, 4);
     assert_eq!(facts.approvals.len(), 1);

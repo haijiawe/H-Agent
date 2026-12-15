@@ -14,7 +14,7 @@
 //   4. 不提供任何开关。这个面板只读；能改变配置的是 h 的配置文件和重启。
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, JwClient } from '../../api/core/client';
+import { captureToken, WenClient } from '../../api/core/client';
 import { parseReport, type CapabilityEntry } from '../../api/control/capabilities';
 import { t as ui } from '../../i18n';
 import './morrow-connectors.css';
@@ -111,10 +111,10 @@ function decode(value: unknown): ConnectorReport {
   };
 }
 
-/** 缺省数据源：和 jwAdapter 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: JwClient | null = null;
+/** 缺省数据源：和 wenAdapter 一样，用页面的 token 现建一个客户端。 */
+let sharedClient: WenClient | null = null;
 function defaultSource(): Promise<unknown> {
-  sharedClient ??= new JwClient({ token: captureToken() });
+  sharedClient ??= new WenClient({ token: captureToken() });
   // 不能走 capabilities()：它按 CapabilityReport 解码，只留下六组，tools /
   // routes / events 会在到达 decode 之前就被丢掉，面板于是永远显示三个 0。
   return sharedClient.capabilitySnapshot();

@@ -7,7 +7,7 @@
 // contract, so a fix lands in both.
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import type { JwApi } from '../../api/core/client';
+import type { WenApi } from '../../api/core/client';
 import type { Goal } from '../../api/delivery/goal';
 import type { ScheduleReport } from '../../api/delivery/schedules';
 import { GoalPanel } from '../goals/GoalPanel';
@@ -32,7 +32,7 @@ export type SessionUtilityPanel =
   | 'maintenance';
 
 export interface SessionUtilitiesProps {
-  api: JwApi;
+  api: WenApi;
   sessionId: string;
   /** Absolute workspace path; empty before the session detail arrives. */
   workspace: string;
@@ -108,7 +108,7 @@ function SchedulesPanel({
   sessionId,
   onClose,
 }: {
-  api: JwApi;
+  api: WenApi;
   sessionId: string;
   onClose(): void;
 }): JSX.Element {

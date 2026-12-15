@@ -17,9 +17,9 @@
 
 use std::sync::Arc;
 
-use jw_core::{Error, ErrorKind, Result};
-use jw_llm::{Message, Request, ToolCall, ToolSpec};
 use serde_json::json;
+use wen_core::{Error, ErrorKind, Result};
+use wen_llm::{Message, Request, ToolCall, ToolSpec};
 
 use crate::ToolResult;
 
@@ -518,7 +518,7 @@ fn hook_wrong_phase(name: &str, ran_as: &str, returned: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jw_llm::Message;
+    use wen_llm::Message;
 
     fn user(text: &str) -> Message {
         Message::user(text)

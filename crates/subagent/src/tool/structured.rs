@@ -20,9 +20,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use jw_llm::ToolSpec;
-use jw_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde_json::{json, Value};
+use wen_llm::ToolSpec;
+use wen_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 
 /// Wire name of the terminal tool.
 pub const STRUCTURED_OUTPUT_TOOL: &str = "structured_output";
@@ -323,8 +323,8 @@ mod tests {
 
     // --- terminal tool + guard -------------------------------------------
 
-    use jw_llm::ToolSpec;
-    use jw_tool::{Call, Result as ToolResult, Tool};
+    use wen_llm::ToolSpec;
+    use wen_tool::{Call, Result as ToolResult, Tool};
 
     struct EchoTool;
 

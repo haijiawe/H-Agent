@@ -6,7 +6,7 @@
 //! single-session route can answer.
 //!
 //! The reader here parses each line into the shared event envelope with
-//! `jw_core` (`Event` is the format this crate already owns) but reads
+//! `wen_core` (`Event` is the format this crate already owns) but reads
 //! payload members as `serde_json::Value`, exactly as `crates/server/src/collaboration/teams.rs` does and
 //! for the same reason: the payload is described by the contract and never
 //! enforced by the reader, so a message written by a build that added a member
@@ -46,10 +46,10 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use jw_core::error::ErrorKind;
-use jw_core::{Event, EventType};
-use jw_protocol::{SearchHit, SearchReport};
 use serde_json::Value;
+use wen_core::error::ErrorKind;
+use wen_core::{Event, EventType};
+use wen_protocol::{SearchHit, SearchReport};
 
 use crate::server::{session_title, valid_session_id};
 

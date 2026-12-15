@@ -11,10 +11,10 @@ mod common;
 
 use std::sync::Arc;
 
-use jw_agent::{Agent, Options, ToolResult, ToolRunner};
-use jw_core::EventType;
-use jw_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
+use wen_agent::{Agent, Options, ToolResult, ToolRunner};
+use wen_core::EventType;
+use wen_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -39,7 +39,7 @@ impl ToolRunner for ScriptRunner {
         }]
     }
 
-    fn run(&self, _call: ToolCall) -> jw_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> wen_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "one|two".into(),
             meta: Some(json!({
@@ -101,7 +101,7 @@ fn one_script_call() -> Vec<Response> {
     ]
 }
 
-fn run_turn(name: &str) -> Vec<jw_core::Event> {
+fn run_turn(name: &str) -> Vec<wen_core::Event> {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider: Arc<ScriptedProvider> = Arc::new(ScriptedProvider::new(one_script_call()));
@@ -116,7 +116,7 @@ fn run_turn(name: &str) -> Vec<jw_core::Event> {
 #[test]
 fn a_script_writes_one_pair_per_inner_call_that_names_its_parent() {
     let events = run_turn("script_pairs");
-    let calls: Vec<&jw_core::Event> = events
+    let calls: Vec<&wen_core::Event> = events
         .iter()
         .filter(|event| event.typ == EventType::TOOL_CALL.0)
         .collect();
@@ -228,7 +228,7 @@ fn a_row_without_a_call_id_writes_no_pair() {
             }]
         }
 
-        fn run(&self, _call: ToolCall) -> jw_core::Result<ToolResult> {
+        fn run(&self, _call: ToolCall) -> wen_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: "ok".into(),
                 meta: Some(json!({"scriptCalls": [{"tool": "echo", "output": "x"}]})),

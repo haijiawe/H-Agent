@@ -1,5 +1,5 @@
 [package]
-name = "jw-exec"
+name = "wen-exec"
 description = "process spawn, tree kill, sandbox hook"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-jw-core = { path = "../core" }
+wen-core = { path = "../core" }
 
 [target.'cfg(windows)'.dependencies]
 # The shell tool receives bytes from cmd.exe, and a GBK console program still

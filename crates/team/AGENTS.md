@@ -20,4 +20,4 @@
 - 任务认领必须带 `expected_revision`，CAS 冲突是 `conflict`，不是静默覆盖。
 - worker 没在跑也有 inbox；先发消息、后启动是正常路径。
 - 失败是数据：进 `Report::problems` 或单个 worker 的 `ok=false`，不要因为三个成功两个失败就整体 `Err`。
-- 门禁：`cargo test -p jw-team`、`cargo clippy -p jw-team -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p wen-team`、`cargo clippy -p wen-team -- -D warnings`、`cargo run -q -p archcheck --offline`。

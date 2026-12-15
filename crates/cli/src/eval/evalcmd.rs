@@ -1,14 +1,14 @@
-//! `jw eval` — a deterministic eval harness for the agent loop.
+//! `wen eval` — a deterministic eval harness for the agent loop.
 //!
 //! It is deliberately not a model benchmark: the provider is scripted, so the
 //! number it reports says nothing about a model's planning. What it does
-//! exercise is the real path a task takes — `jw-agent` turn loop,
-//! `jw-session` append-only log, `jw-tool` registry/executor/policy,
+//! exercise is the real path a task takes — `wen-agent` turn loop,
+//! `wen-session` append-only log, `wen-tool` registry/executor/policy,
 //! and the event rows a later reader folds.
 //!
 //! This is the product form of what used to be `crates/cli/examples/eval.rs`.
 //! The example still exists as a thin wrapper, so `cargo run --example eval`
-//! keeps working while the gated path uses `jw eval`.
+//! keeps working while the gated path uses `wen eval`.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -18,20 +18,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use jw_agent::search::SearchingRunner;
-use jw_agent::{
-    Agent, EventLog, Options as AgentOptions, ToolResult as AgentToolResult, ToolRunner,
-};
-use jw_core::EventType;
-use jw_llm::{Delta, Provider, Request, Role, Stream, ToolCallDelta, Usage};
-use jw_session::{Options as StoreOptions, Store};
-use jw_tool::{AllowAll, Call as ToolCall, DefaultLimits, Executor, ExecutorOptions, Registry};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
+use wen_agent::search::SearchingRunner;
+use wen_agent::{
+    Agent, EventLog, Options as AgentOptions, ToolResult as AgentToolResult, ToolRunner,
+};
+use wen_core::EventType;
+use wen_llm::{Delta, Provider, Request, Role, Stream, ToolCallDelta, Usage};
+use wen_session::{Options as StoreOptions, Store};
+use wen_tool::{AllowAll, Call as ToolCall, DefaultLimits, Executor, ExecutorOptions, Registry};
 
 use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: jw eval [flags]
+pub const USAGE: &str = "usage: wen eval [flags]
 
 Run the agent-loop eval. The default scripted provider drives the real agent,
 session log, and tool executor; no network or model call is made. Pass --live
@@ -231,11 +231,11 @@ fn parse_option(
         "--gate" => raw.gate = true,
         "--model" => {
             raw.model =
-                take_value(args, index, "jw eval: --model needs a value", stderr)?.to_string();
+                take_value(args, index, "wen eval: --model needs a value", stderr)?.to_string();
         }
         "--live-task" => {
             raw.live_task = Some(
-                take_value(args, index, "jw eval: --live-task needs a value", stderr)?.to_string(),
+                take_value(args, index, "wen eval: --live-task needs a value", stderr)?.to_string(),
             );
         }
         "--task" => parse_task(raw, args, index, stderr)?,
@@ -248,12 +248,12 @@ fn parse_option(
             parse_path_option(raw, arg, args, index, stderr)?;
         }
         other if other.starts_with('-') => {
-            return Err(fail(stderr, &format!("jw eval: unknown flag {other:?}")));
+            return Err(fail(stderr, &format!("wen eval: unknown flag {other:?}")));
         }
         other => {
             return Err(fail(
                 stderr,
-                &format!("jw eval: unexpected argument {:?}", one_line(other)),
+                &format!("wen eval: unexpected argument {:?}", one_line(other)),
             ));
         }
     }
@@ -266,7 +266,7 @@ fn parse_task(
     index: &mut usize,
     stderr: &mut dyn Write,
 ) -> Result<(), i32> {
-    let value = take_value(args, index, "jw eval: --task needs a value", stderr)?;
+    let value = take_value(args, index, "wen eval: --task needs a value", stderr)?;
     set_task(raw, value, stderr)
 }
 
@@ -277,10 +277,10 @@ fn parse_task_equals(raw: &mut RawOptions, arg: &str, stderr: &mut dyn Write) ->
 
 fn set_task(raw: &mut RawOptions, value: &str, stderr: &mut dyn Write) -> Result<(), i32> {
     if raw.task.is_some() {
-        return Err(fail(stderr, "jw eval: only one --task may be given"));
+        return Err(fail(stderr, "wen eval: only one --task may be given"));
     }
     if value.is_empty() {
-        return Err(fail(stderr, "jw eval: --task needs a non-empty name"));
+        return Err(fail(stderr, "wen eval: --task needs a non-empty name"));
     }
     raw.task = Some(value.to_string());
     Ok(())
@@ -295,12 +295,12 @@ fn parse_gaia_option(
 ) -> Result<(), i32> {
     match arg {
         "--gaia" => {
-            let value = take_value(args, index, "jw eval: --gaia needs a file", stderr)?;
+            let value = take_value(args, index, "wen eval: --gaia needs a file", stderr)?;
             if value.trim().is_empty() {
-                return Err(fail(stderr, "jw eval: --gaia needs a file"));
+                return Err(fail(stderr, "wen eval: --gaia needs a file"));
             }
             if raw.gaia.is_some() {
-                return Err(fail(stderr, "jw eval: only one --gaia may be given"));
+                return Err(fail(stderr, "wen eval: only one --gaia may be given"));
             }
             raw.gaia = Some(PathBuf::from(value));
         }
@@ -308,11 +308,14 @@ fn parse_gaia_option(
             let value = take_value(
                 args,
                 index,
-                "jw eval: --gaia-level needs 1, 2, 3 or all",
+                "wen eval: --gaia-level needs 1, 2, 3 or all",
                 stderr,
             )?;
             let Some(level) = normalize_gaia_level(value) else {
-                return Err(fail(stderr, "jw eval: --gaia-level must be 1, 2, 3 or all"));
+                return Err(fail(
+                    stderr,
+                    "wen eval: --gaia-level must be 1, 2, 3 or all",
+                ));
             };
             raw.gaia_level = Some(level);
         }
@@ -320,19 +323,19 @@ fn parse_gaia_option(
             let value = take_value(
                 args,
                 index,
-                "jw eval: --gaia-limit needs a positive integer",
+                "wen eval: --gaia-limit needs a positive integer",
                 stderr,
             )?;
             let Ok(limit) = value.parse::<usize>() else {
                 return Err(fail(
                     stderr,
-                    "jw eval: --gaia-limit must be a positive integer",
+                    "wen eval: --gaia-limit must be a positive integer",
                 ));
             };
             if limit == 0 {
                 return Err(fail(
                     stderr,
-                    "jw eval: --gaia-limit must be a positive integer",
+                    "wen eval: --gaia-limit must be a positive integer",
                 ));
             }
             raw.gaia_limit = Some(limit);
@@ -351,19 +354,19 @@ fn parse_repeat(
     let value = take_value(
         args,
         index,
-        "jw eval: --repeat needs an integer from 1 to 10",
+        "wen eval: --repeat needs an integer from 1 to 10",
         stderr,
     )?;
     let Ok(count) = value.parse::<usize>() else {
         return Err(fail(
             stderr,
-            "jw eval: --repeat needs an integer from 1 to 10",
+            "wen eval: --repeat needs an integer from 1 to 10",
         ));
     };
     if !(1..=10).contains(&count) {
         return Err(fail(
             stderr,
-            "jw eval: --repeat needs an integer from 1 to 10",
+            "wen eval: --repeat needs an integer from 1 to 10",
         ));
     }
     raw.repeat = count;
@@ -379,9 +382,9 @@ fn parse_path_option(
     stderr: &mut dyn Write,
 ) -> Result<(), i32> {
     let (message, slot): (&str, &mut Option<PathBuf>) = match arg {
-        "--baseline" => ("jw eval: --baseline needs a file", &mut raw.baseline),
-        "--history" => ("jw eval: --history needs a directory", &mut raw.history),
-        "--brief" => ("jw eval: --brief needs a directory", &mut raw.brief),
+        "--baseline" => ("wen eval: --baseline needs a file", &mut raw.baseline),
+        "--history" => ("wen eval: --history needs a directory", &mut raw.history),
+        "--brief" => ("wen eval: --brief needs a directory", &mut raw.brief),
         _ => unreachable!("caller only sends path flags"),
     };
     let value = take_value(args, index, message, stderr)?;
@@ -410,13 +413,13 @@ fn validate_combinations(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(),
     if raw.list && raw.task.is_some() {
         return Err(fail(
             stderr,
-            "jw eval: --list and --task cannot be combined",
+            "wen eval: --list and --task cannot be combined",
         ));
     }
     if raw.general && raw.kernel {
         return Err(fail(
             stderr,
-            "jw eval: --general and --kernel cannot be combined",
+            "wen eval: --general and --kernel cannot be combined",
         ));
     }
     Ok(())
@@ -427,27 +430,27 @@ fn validate_gaia(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
         if raw.list {
             return Err(fail(
                 stderr,
-                "jw eval: --gaia and --list cannot be combined",
+                "wen eval: --gaia and --list cannot be combined",
             ));
         }
         if raw.task.is_some() {
             return Err(fail(
                 stderr,
-                "jw eval: --gaia and --task cannot be combined",
+                "wen eval: --gaia and --task cannot be combined",
             ));
         }
         if raw.live_task.is_some() {
             return Err(fail(
                 stderr,
-                "jw eval: --gaia and --live-task cannot be combined",
+                "wen eval: --gaia and --live-task cannot be combined",
             ));
         }
     } else {
         if raw.gaia_level.is_some() {
-            return Err(fail(stderr, "jw eval: --gaia-level requires --gaia"));
+            return Err(fail(stderr, "wen eval: --gaia-level requires --gaia"));
         }
         if raw.gaia_limit.is_some() {
-            return Err(fail(stderr, "jw eval: --gaia-limit requires --gaia"));
+            return Err(fail(stderr, "wen eval: --gaia-limit requires --gaia"));
         }
     }
     Ok(())
@@ -458,7 +461,7 @@ fn validate_live(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
     {
         return Err(fail(
             stderr,
-            "jw eval: --model and --live-task require --live or --gaia",
+            "wen eval: --model and --live-task require --live or --gaia",
         ));
     }
     Ok(())
@@ -470,13 +473,13 @@ fn validate_general(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32>
         if raw.gaia.is_some() {
             return Err(fail(
                 stderr,
-                &format!("jw eval: {flag} and --gaia cannot be combined"),
+                &format!("wen eval: {flag} and --gaia cannot be combined"),
             ));
         }
         if raw.live_task.is_some() {
             return Err(fail(
                 stderr,
-                &format!("jw eval: {flag} and --live-task cannot be combined"),
+                &format!("wen eval: {flag} and --live-task cannot be combined"),
             ));
         }
     }
@@ -487,7 +490,7 @@ fn validate_repeat(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> 
     if raw.repeat_given && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "jw eval: --repeat requires --general or --kernel and --live",
+            "wen eval: --repeat requires --general or --kernel and --live",
         ));
     }
     Ok(())
@@ -497,13 +500,13 @@ fn validate_baseline(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32
     if raw.baseline.is_some() && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "jw eval: --baseline requires --general or --kernel and --live",
+            "wen eval: --baseline requires --general or --kernel and --live",
         ));
     }
     if raw.baseline.is_some() && raw.list {
         return Err(fail(
             stderr,
-            "jw eval: --baseline cannot be combined with --list",
+            "wen eval: --baseline cannot be combined with --list",
         ));
     }
     Ok(())
@@ -516,7 +519,7 @@ fn validate_trend(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
     if raw_suite(raw).is_none() || raw.history.is_none() {
         return Err(fail(
             stderr,
-            "jw eval: --trend requires --general or --kernel and --history <dir>",
+            "wen eval: --trend requires --general or --kernel and --history <dir>",
         ));
     }
     if raw.live
@@ -530,7 +533,7 @@ fn validate_trend(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
     {
         return Err(fail(
             stderr,
-            "jw eval: --trend is read-only and cannot be combined with run flags",
+            "wen eval: --trend is read-only and cannot be combined with run flags",
         ));
     }
     Ok(())
@@ -540,13 +543,13 @@ fn validate_history(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32>
     if raw.history.is_some() && !(raw_suite(raw).is_some() && (raw.live || raw.trend)) {
         return Err(fail(
             stderr,
-            "jw eval: --history requires --general or --kernel and --live (or --trend)",
+            "wen eval: --history requires --general or --kernel and --live (or --trend)",
         ));
     }
     if raw.history.is_some() && raw.list {
         return Err(fail(
             stderr,
-            "jw eval: --history cannot be combined with --list",
+            "wen eval: --history cannot be combined with --list",
         ));
     }
     Ok(())
@@ -556,13 +559,13 @@ fn validate_brief(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
     if raw.brief.is_some() && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "jw eval: --brief requires --general or --kernel and --live",
+            "wen eval: --brief requires --general or --kernel and --live",
         ));
     }
     if raw.brief.is_some() && raw.list {
         return Err(fail(
             stderr,
-            "jw eval: --brief cannot be combined with --list",
+            "wen eval: --brief cannot be combined with --list",
         ));
     }
     Ok(())
@@ -572,16 +575,16 @@ fn validate_gate(raw: &RawOptions, stderr: &mut dyn Write) -> Result<(), i32> {
     if raw.gate && !(raw_suite(raw).is_some() && raw.live) {
         return Err(fail(
             stderr,
-            "jw eval: --gate requires --general or --kernel and --live",
+            "wen eval: --gate requires --general or --kernel and --live",
         ));
     }
     if raw.gate && raw.baseline.is_none() {
-        return Err(fail(stderr, "jw eval: --gate requires --baseline <file>"));
+        return Err(fail(stderr, "wen eval: --gate requires --baseline <file>"));
     }
     if raw.gate && raw.list {
         return Err(fail(
             stderr,
-            "jw eval: --gate cannot be combined with --list",
+            "wen eval: --gate cannot be combined with --list",
         ));
     }
     Ok(())
@@ -598,11 +601,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     };
     if options.trend {
         let Some(dir) = options.history.as_deref() else {
-            let _ = writeln!(stderr, "jw eval: --trend requires --history <dir>");
+            let _ = writeln!(stderr, "wen eval: --trend requires --history <dir>");
             return EXIT_USAGE;
         };
         let Some(suite) = options.card_suite() else {
-            let _ = writeln!(stderr, "jw eval: --trend requires --general or --kernel");
+            let _ = writeln!(stderr, "wen eval: --trend requires --general or --kernel");
             return EXIT_USAGE;
         };
         return crate::generaleval::trend_for(suite, options.json, dir, stdout, stderr);
@@ -696,7 +699,7 @@ fn select_tasks(task: Option<&str>, stderr: &mut dyn Write) -> Result<Vec<Task>,
             .join(", ");
         let _ = writeln!(
             stderr,
-            "jw eval: unknown task {:?}; known: {known}",
+            "wen eval: unknown task {:?}; known: {known}",
             one_line(name)
         );
         return Err(EXIT_USAGE);
@@ -1053,17 +1056,17 @@ fn all_live_tasks() -> Vec<LiveTask> {
 }
 
 fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let path = match jw_config::default_path() {
+    let path = match wen_config::default_path() {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "jw eval: config: {}", err.message());
+            let _ = writeln!(stderr, "wen eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
-    let cfg = match jw_config::Config::load(&path) {
+    let cfg = match wen_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "jw eval: config: {}", err.message());
+            let _ = writeln!(stderr, "wen eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -1075,14 +1078,14 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if model.is_empty() {
         let _ = writeln!(
             stderr,
-            "jw eval: no model configured; pass --model or set config.json model"
+            "wen eval: no model configured; pass --model or set config.json model"
         );
         return EXIT_USAGE;
     }
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "jw eval: provider: {}", err.message());
+            let _ = writeln!(stderr, "wen eval: provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -1097,7 +1100,7 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 .join(", ");
             let _ = writeln!(
                 stderr,
-                "jw eval: unknown live task {:?}; known: {known}",
+                "wen eval: unknown live task {:?}; known: {known}",
                 one_line(name)
             );
             return EXIT_USAGE;
@@ -1363,29 +1366,29 @@ fn run_gaia(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let rows = match load_gaia_rows(dataset) {
         Ok(rows) => rows,
         Err(message) => {
-            let _ = writeln!(stderr, "jw eval: gaia: {message}");
+            let _ = writeln!(stderr, "wen eval: gaia: {message}");
             return EXIT_FAILURE;
         }
     };
     let rows = match select_gaia_rows(rows, options.gaia_level.as_deref(), options.gaia_limit) {
         Ok(rows) => rows,
         Err(message) => {
-            let _ = writeln!(stderr, "jw eval: gaia: {message}");
+            let _ = writeln!(stderr, "wen eval: gaia: {message}");
             return EXIT_FAILURE;
         }
     };
 
-    let path = match jw_config::default_path() {
+    let path = match wen_config::default_path() {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "jw eval: config: {}", err.message());
+            let _ = writeln!(stderr, "wen eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
-    let cfg = match jw_config::Config::load(&path) {
+    let cfg = match wen_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "jw eval: config: {}", err.message());
+            let _ = writeln!(stderr, "wen eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -1397,14 +1400,14 @@ fn run_gaia(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if model.is_empty() {
         let _ = writeln!(
             stderr,
-            "jw eval: no model configured; pass --model or set config.json model"
+            "wen eval: no model configured; pass --model or set config.json model"
         );
         return EXIT_USAGE;
     }
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "jw eval: provider: {}", err.message());
+            let _ = writeln!(stderr, "wen eval: provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -2032,7 +2035,7 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
-    fn stream(&self, req: &Request) -> jw_core::Result<Box<dyn Stream>> {
+    fn stream(&self, req: &Request) -> wen_core::Result<Box<dyn Stream>> {
         self.requests
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -2043,7 +2046,7 @@ impl Provider for ScriptedProvider {
             .unwrap_or_else(|poison| poison.into_inner())
             .pop_front()
             .ok_or_else(|| {
-                jw_core::Error::new(jw_core::ErrorKind::Invalid, "eval: no script left")
+                wen_core::Error::new(wen_core::ErrorKind::Invalid, "eval: no script left")
             })?;
         self.usage
             .lock()
@@ -2095,7 +2098,7 @@ struct ScriptedStream {
 }
 
 impl Stream for ScriptedStream {
-    fn recv(&mut self) -> jw_core::Result<Option<Delta>> {
+    fn recv(&mut self) -> wen_core::Result<Option<Delta>> {
         Ok(self.deltas.pop_front())
     }
     fn close(&mut self) {}
@@ -2251,7 +2254,7 @@ fn tasks() -> Vec<Task> {
 
 fn unique_base() -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
-    std::env::temp_dir().join(format!("jw-eval-{}-{n}", std::process::id()))
+    std::env::temp_dir().join(format!("wen-eval-{}-{n}", std::process::id()))
 }
 
 struct Runner {
@@ -2259,7 +2262,7 @@ struct Runner {
 }
 
 impl ToolRunner for Runner {
-    fn specs(&self) -> Vec<jw_llm::ToolSpec> {
+    fn specs(&self) -> Vec<wen_llm::ToolSpec> {
         self.executor.specs()
     }
 
@@ -2267,7 +2270,7 @@ impl ToolRunner for Runner {
         self.executor.parallel_safe(name)
     }
 
-    fn run(&self, call: jw_llm::ToolCall) -> jw_core::Result<AgentToolResult> {
+    fn run(&self, call: wen_llm::ToolCall) -> wen_core::Result<AgentToolResult> {
         let call = ToolCall::from_tool_call(&call, self.executor.workspace());
         let result = self.executor.run(call);
         Ok(AgentToolResult {
@@ -2289,8 +2292,8 @@ impl ToolRunner for Runner {
 /// is created once: doing it per row would repeat TLS setup and, on a bad CA,
 /// repeat the same failure for every row.
 pub(crate) struct ToolFactory {
-    net: Option<Arc<jw_net::Client>>,
-    search: Option<jw_tool::SearchConfig>,
+    net: Option<Arc<wen_net::Client>>,
+    search: Option<wen_tool::SearchConfig>,
     note: Option<String>,
 }
 
@@ -2303,11 +2306,11 @@ impl ToolFactory {
         }
     }
 
-    fn from_config(cfg: &jw_config::Config) -> Self {
+    fn from_config(cfg: &wen_config::Config) -> Self {
         let mut factory = Self::plain();
-        let client = jw_net::Client::new(jw_net::ClientOptions {
+        let client = wen_net::Client::new(wen_net::ClientOptions {
             ca_file: cfg.ca_file.as_deref().map(PathBuf::from),
-            ..jw_net::ClientOptions::default()
+            ..wen_net::ClientOptions::default()
         });
         match client {
             Ok(client) => {
@@ -2340,14 +2343,14 @@ impl ToolFactory {
         allowed: Option<&[&str]>,
         search_core: Option<&[&str]>,
     ) -> Arc<dyn ToolRunner> {
-        let mut options = jw_tool::Options::new(DefaultLimits);
+        let mut options = wen_tool::Options::new(DefaultLimits);
         options.data_dir = data_dir.to_path_buf();
         // The eval harness is the only surface that reads `meta.finalAnswer`.
         // Normal chat deliberately does not advertise this tool.
         options.final_answer = true;
         options.net = self.net.clone();
         options.search = self.search.clone();
-        let all = jw_tool::all(&options);
+        let all = wen_tool::all(&options);
         let selected = match allowed {
             None => all,
             Some(allowed) => all
@@ -2359,7 +2362,7 @@ impl ToolFactory {
         let executor = Executor::new(
             Arc::new(registry),
             ExecutorOptions {
-                policy: Some(Arc::new(AllowAll) as Arc<dyn jw_tool::Policy>),
+                policy: Some(Arc::new(AllowAll) as Arc<dyn wen_tool::Policy>),
                 workspace: workspace.to_string_lossy().into_owned(),
                 ..ExecutorOptions::default()
             },
@@ -2375,23 +2378,25 @@ impl ToolFactory {
     }
 }
 
-pub(crate) fn search_config_from_config(cfg: &jw_config::Config) -> Option<jw_tool::SearchConfig> {
+pub(crate) fn search_config_from_config(
+    cfg: &wen_config::Config,
+) -> Option<wen_tool::SearchConfig> {
     let provider = cfg.search.provider.trim().to_ascii_lowercase();
     let configured = cfg.search.endpoint.trim();
     let kind = match provider.as_str() {
-        "duckduckgo" | "ddg" => Some(jw_tool::SearchKind::DuckDuckGo),
-        "bing" => Some(jw_tool::SearchKind::Bing),
-        _ if !configured.is_empty() => Some(jw_tool::SearchKind::Json),
+        "duckduckgo" | "ddg" => Some(wen_tool::SearchKind::DuckDuckGo),
+        "bing" => Some(wen_tool::SearchKind::Bing),
+        _ if !configured.is_empty() => Some(wen_tool::SearchKind::Json),
         _ => None,
     }?;
     let endpoint = if !configured.is_empty() {
         configured.to_string()
-    } else if kind == jw_tool::SearchKind::Bing {
+    } else if kind == wen_tool::SearchKind::Bing {
         "https://www.bing.com/search".to_string()
     } else {
         "https://html.duckduckgo.com/html/".to_string()
     };
-    Some(jw_tool::SearchConfig {
+    Some(wen_tool::SearchConfig {
         kind,
         endpoint,
         key: cfg.search.key.clone(),
@@ -2673,7 +2678,7 @@ mod tests {
         let (code, stdout, stderr) = run_cli(&["--help"]);
         assert_eq!(code, 0);
         assert!(stderr.is_empty());
-        assert!(stdout.starts_with("usage: jw eval [flags]\n"));
+        assert!(stdout.starts_with("usage: wen eval [flags]\n"));
         assert!(stdout.contains("scripted provider"));
     }
 
@@ -2923,7 +2928,7 @@ mod tests {
         ] {
             let (code, _stdout, stderr) = run_cli(&args);
             assert_eq!(code, 2, "{args:?}: {stderr}");
-            assert!(stderr.contains("jw eval:"), "{args:?}: {stderr}");
+            assert!(stderr.contains("wen eval:"), "{args:?}: {stderr}");
         }
     }
 

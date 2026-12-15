@@ -8,9 +8,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use jw_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use wen_core::{Error, ErrorKind, Result};
 
 use crate::sse::{clip, provider_error_with, MAX_ERROR_BODY};
 use crate::{ContentPart, Delta, Message, ProviderError, Request, Role, ToolCallDelta, Usage};
@@ -67,7 +67,7 @@ fn inline_part(media_type: &str, data: &[u8]) -> Value {
     json!({
         "inlineData": {
             "mimeType": media_type,
-            "data": jw_core::codec::base64_encode_padded(data),
+            "data": wen_core::codec::base64_encode_padded(data),
         }
     })
 }

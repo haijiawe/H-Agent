@@ -2,9 +2,9 @@
 
 use std::sync::atomic::Ordering;
 
-use jw_core::{Error, EventType};
-use jw_llm::Message;
 use serde_json::json;
+use wen_core::{Error, EventType};
+use wen_llm::Message;
 
 use crate::history::{next_turn, open_turn};
 use crate::payload::{clip_system, MAX_SYSTEM_BYTES};

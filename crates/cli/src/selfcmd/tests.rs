@@ -6,7 +6,7 @@ use crate::selfcmd::review::*;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("jw-self-{tag}-{}-{unique}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("wen-self-{tag}-{}-{unique}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("temp dir");
     path
@@ -590,7 +590,7 @@ fn a_worktree_can_be_created_from_a_real_repository() {
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "jw-repair-test", &base).expect("worktree");
+    create_worktree(&root, &worktree, "wen-repair-test", &base).expect("worktree");
     assert!(worktree.join("file.txt").exists());
     fs::write(worktree.join("file.txt"), "after\n").expect("edit");
     let diff = git_text(&worktree, &["diff", "--stat"]).expect("diff");
@@ -623,17 +623,17 @@ fn the_patch_contains_a_new_source_file_but_not_agent_scratch() {
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "jw-repair-patch", &base).expect("worktree");
+    create_worktree(&root, &worktree, "wen-repair-patch", &base).expect("worktree");
     exclude_agent_scratch(&worktree).expect("exclude");
     fs::write(worktree.join("new.py"), "print('new')\n").expect("new file");
-    fs::create_dir_all(worktree.join(".jw").join("checkpoints")).expect("scratch dir");
-    fs::write(worktree.join(".jw").join("checkpoints").join("0.bin"), "x").expect("scratch");
+    fs::create_dir_all(worktree.join(".wen").join("checkpoints")).expect("scratch dir");
+    fs::write(worktree.join(".wen").join("checkpoints").join("0.bin"), "x").expect("scratch");
     let status = git_text(&worktree, &["status", "--porcelain"]).expect("status");
     let run_root = root.join("run");
     let patch = write_patch(&run_root, &worktree, &base, &status).expect("patch");
     let body = fs::read_to_string(&patch).expect("patch body");
     assert!(body.contains("new.py"), "{body}");
-    assert!(!body.contains(".jw"), "{body}");
+    assert!(!body.contains(".wen"), "{body}");
     let worktree_arg = worktree.to_string_lossy().to_string();
     git_text(&root, &["worktree", "remove", "--force", &worktree_arg]).expect("remove worktree");
     let _ = fs::remove_dir_all(root);
@@ -663,12 +663,12 @@ fn apply_commits_leftover_changes_on_top_of_a_child_commit() {
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "jw-repair-apply", &base).expect("worktree");
+    create_worktree(&root, &worktree, "wen-repair-apply", &base).expect("worktree");
     fs::write(worktree.join("a.txt"), "a2\n").expect("a2");
     git_text(&worktree, &["add", "a.txt"]).expect("add a");
     git_text(&worktree, &["commit", "-m", "child commit"]).expect("commit a");
     fs::write(worktree.join("b.txt"), "b2\n").expect("b2");
-    apply_repair(&root, &worktree, "jw-repair-apply", &base).expect("apply");
+    apply_repair(&root, &worktree, "wen-repair-apply", &base).expect("apply");
     assert_eq!(
         fs::read_to_string(root.join("a.txt")).expect("a").trim(),
         "a2"
@@ -705,10 +705,10 @@ fn agent_checkpoints_are_excluded_from_the_repair_diff() {
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "jw-repair-scratch", &base).expect("worktree");
+    create_worktree(&root, &worktree, "wen-repair-scratch", &base).expect("worktree");
     exclude_agent_scratch(&worktree).expect("exclude");
-    fs::create_dir_all(worktree.join(".jw").join("checkpoints")).expect("scratch dir");
-    fs::write(worktree.join(".jw").join("checkpoints").join("0.bin"), "x").expect("scratch");
+    fs::create_dir_all(worktree.join(".wen").join("checkpoints")).expect("scratch dir");
+    fs::write(worktree.join(".wen").join("checkpoints").join("0.bin"), "x").expect("scratch");
     let status = git_text(&worktree, &["status", "--porcelain"]).expect("status");
     assert!(
         status.trim().is_empty(),

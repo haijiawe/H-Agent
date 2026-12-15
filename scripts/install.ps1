@@ -1,11 +1,11 @@
 #!/usr/bin/env pwsh
-# Install a built `jw.exe` into a directory on your PATH.
+# Install a built `wen.exe` into a directory on your PATH.
 #
 # This copies a binary you already have; it does not download anything. Run it
 # after `cargo build --release` (or point -Source at a release artifact).
 #
-#   pwsh scripts/install.ps1                      # copy target/release/jw.exe
-#   pwsh scripts/install.ps1 -Source bin\jw.exe
+#   pwsh scripts/install.ps1                      # copy target/release/wen.exe
+#   pwsh scripts/install.ps1 -Source bin\wen.exe
 #   pwsh scripts/install.ps1 -AddToPath           # also edit the user PATH
 #
 # Exits 0 when the installed copy answers `--version`, 1 otherwise. Every step
@@ -21,14 +21,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Resolve-JwSource {
+function Resolve-WenSource {
     param([string]$explicit)
     $candidates = @()
     if ($explicit) {
         $candidates += $explicit
     } else {
-        $candidates += (Join-Path $PSScriptRoot "..\target\release\jw.exe")
-        $candidates += (Join-Path $PSScriptRoot "..\bin\jw.exe")
+        $candidates += (Join-Path $PSScriptRoot "..\target\release\wen.exe")
+        $candidates += (Join-Path $PSScriptRoot "..\bin\wen.exe")
     }
     foreach ($candidate in $candidates) {
         $full = [System.IO.Path]::GetFullPath($candidate)
@@ -36,10 +36,10 @@ function Resolve-JwSource {
             return $full
         }
     }
-    throw "no jw.exe found; build one with 'cargo build --release' or pass -Source"
+    throw "no wen.exe found; build one with 'cargo build --release' or pass -Source"
 }
 
-function Get-JwVersion {
+function Get-WenVersion {
     param([string]$binary)
     $output = & $binary --version 2>&1
     if ($LASTEXITCODE -ne 0) {
@@ -52,8 +52,8 @@ function Get-JwVersion {
     return $line
 }
 
-$sourceFull = Resolve-JwSource -explicit $Source
-$sourceVersion = Get-JwVersion -binary $sourceFull
+$sourceFull = Resolve-WenSource -explicit $Source
+$sourceVersion = Get-WenVersion -binary $sourceFull
 Write-Host "source:  $sourceFull"
 Write-Host "version: $sourceVersion"
 
@@ -64,7 +64,7 @@ $prefixFull = [System.IO.Path]::GetFullPath($Prefix)
 if (-not (Test-Path -LiteralPath $prefixFull -PathType Container)) {
     New-Item -ItemType Directory -Force -Path $prefixFull | Out-Null
 }
-$target = Join-Path $prefixFull "jw.exe"
+$target = Join-Path $prefixFull "wen.exe"
 
 # Replacing a running binary fails on Windows; say so instead of throwing an
 # opaque access-denied from Copy-Item.
@@ -78,7 +78,7 @@ if ((Test-Path -LiteralPath $target) -and -not $Force) {
 }
 
 Copy-Item -LiteralPath $sourceFull -Destination $target -Force
-$installedVersion = Get-JwVersion -binary $target
+$installedVersion = Get-WenVersion -binary $target
 if ($installedVersion -ne $sourceVersion) {
     throw "installed copy reports '$installedVersion', expected '$sourceVersion'"
 }
@@ -102,4 +102,4 @@ if ($AddToPath -and -not $inUserPath) {
 }
 
 Write-Host ""
-Write-Host "next: jw doctor"
+Write-Host "next: wen doctor"

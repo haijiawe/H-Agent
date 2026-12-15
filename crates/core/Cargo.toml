@@ -1,5 +1,5 @@
 [package]
-name = "jw-core"
+name = "wen-core"
 description = "The frozen vocabulary: event envelope, ids, canonical JSON"
 version.workspace = true
 edition.workspace = true

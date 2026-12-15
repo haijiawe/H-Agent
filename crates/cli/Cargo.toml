@@ -1,40 +1,40 @@
 [package]
-name = "jw-cli"
-description = "the jw binary: argument parsing, help, doctor"
+name = "wen-cli"
+description = "the wen binary: argument parsing, help, doctor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "jw"
+name = "wen"
 path = "src/main.rs"
 
 [dependencies]
-jw-core = { path = "../core" }
-jw-exec = { path = "../exec" }
-jw-config = { path = "../config" }
-jw-sandbox = { path = "../sandbox" }
-jw-llm = { path = "../llm" }
-jw-session = { path = "../session" }
-jw-agent = { path = "../agent" }
-jw-tool = { path = "../tool" }
-jw-net = { path = "../net" }
-jw-server = { path = "../server" }
-jw-protocol = { path = "../protocol" }
-jw-store = { path = "../store" }
-jw-mcp = { path = "../mcp" }
-jw-skill = { path = "../skill" }
-jw-subagent = { path = "../subagent" }
-jw-goal = { path = "../goal" }
-jw-schedule = { path = "../schedule" }
-jw-plugin = { path = "../plugin" }
-jw-experts = { path = "../experts" }
-jw-workbench = { path = "../workbench" }
-jw-team = { path = "../team" }
-jw-market = { path = "../market" }
-jw-context = { path = "../context" }
-jw-runtime = { path = "../runtime" }
+wen-core = { path = "../core" }
+wen-exec = { path = "../exec" }
+wen-config = { path = "../config" }
+wen-sandbox = { path = "../sandbox" }
+wen-llm = { path = "../llm" }
+wen-session = { path = "../session" }
+wen-agent = { path = "../agent" }
+wen-tool = { path = "../tool" }
+wen-net = { path = "../net" }
+wen-server = { path = "../server" }
+wen-protocol = { path = "../protocol" }
+wen-store = { path = "../store" }
+wen-mcp = { path = "../mcp" }
+wen-skill = { path = "../skill" }
+wen-subagent = { path = "../subagent" }
+wen-goal = { path = "../goal" }
+wen-schedule = { path = "../schedule" }
+wen-plugin = { path = "../plugin" }
+wen-experts = { path = "../experts" }
+wen-workbench = { path = "../workbench" }
+wen-team = { path = "../team" }
+wen-market = { path = "../market" }
+wen-context = { path = "../context" }
+wen-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ctrlc = "3.4"
 serde.workspace = true

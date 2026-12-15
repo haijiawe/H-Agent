@@ -12,14 +12,14 @@ use std::io::Write;
 use std::path::Path;
 
 use common::TempDir;
-use jw_core::event::{Event, EventType};
-use jw_core::ErrorKind;
-use jw_session::{Options as StoreOptions, Store};
-use jw_subagent::catalog::CatalogEntry;
-use jw_subagent::child::child_log_path;
-use jw_subagent::descriptor::{Descriptor, Mode};
-use jw_subagent::list::{self, Diagnostic};
 use serde_json::json;
+use wen_core::event::{Event, EventType};
+use wen_core::ErrorKind;
+use wen_session::{Options as StoreOptions, Store};
+use wen_subagent::catalog::CatalogEntry;
+use wen_subagent::child::child_log_path;
+use wen_subagent::descriptor::{Descriptor, Mode};
+use wen_subagent::list::{self, Diagnostic};
 
 /// A data dir with the `sessions/` directory the store writes into.
 fn data_dir(name: &str) -> TempDir {

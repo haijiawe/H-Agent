@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jw_core::{Error, Result};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
+use wen_core::{Error, Result};
 
 use crate::http::read_head;
 use crate::proxy::Proxy;
@@ -49,7 +49,7 @@ impl Roots {
         let mut roots = Self::public();
         let bytes = std::fs::read(ca_file).map_err(|e| {
             Error::new(
-                jw_core::ErrorKind::Io,
+                wen_core::ErrorKind::Io,
                 format!("net: cannot read CA file {}: {e}", ca_file.display()),
             )
         })?;
@@ -62,7 +62,7 @@ impl Roots {
         let (valid, rejected) = roots.0.add_parsable_certificates(certs);
         if valid == 0 {
             return Err(Error::new(
-                jw_core::ErrorKind::Invalid,
+                wen_core::ErrorKind::Invalid,
                 format!(
                     "net: no usable certificates in CA file {} ({rejected} rejected)",
                     ca_file.display()
@@ -95,7 +95,7 @@ pub fn parse_pem_certificates(bytes: &[u8]) -> Result<Vec<CertificateDer<'static
             Ok(cert) => certs.push(cert),
             Err(e) => {
                 return Err(Error::new(
-                    jw_core::ErrorKind::Invalid,
+                    wen_core::ErrorKind::Invalid,
                     format!("invalid CA PEM: {e}"),
                 ))
             }
@@ -103,7 +103,7 @@ pub fn parse_pem_certificates(bytes: &[u8]) -> Result<Vec<CertificateDer<'static
     }
     if certs.is_empty() {
         return Err(Error::new(
-            jw_core::ErrorKind::Invalid,
+            wen_core::ErrorKind::Invalid,
             "no certificates found in CA PEM".to_string(),
         ));
     }
@@ -283,7 +283,7 @@ fn establish_tunnel(stream: &mut TcpStream, url: &Url, proxy: &Proxy) -> Result<
 }
 
 fn transport(message: &str) -> Error {
-    Error::new(jw_core::ErrorKind::Io, format!("net: {message}"))
+    Error::new(wen_core::ErrorKind::Io, format!("net: {message}"))
 }
 
 /// The TLS half of a connection.

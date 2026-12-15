@@ -17,7 +17,7 @@ pub(crate) struct RecordingApprover {
     inner: Arc<dyn Approver>,
     name: String,
     /// When true a successful answer is recorded by somebody else (the HTTP
-    /// handler in `jw web`), so only the failure path is written here.
+    /// handler in `wen web`), so only the failure path is written here.
     inner_records_decision: bool,
     calls: CallLocator,
 }
@@ -42,10 +42,10 @@ impl RecordingApprover {
     }
 }
 
-/// `jw_core::new_id` is 16 random bytes (32 hex); the contract asks for a
+/// `wen_core::new_id` is 16 random bytes (32 hex); the contract asks for a
 /// fresh opaque id with exactly that shape.
 pub(crate) fn approval_id() -> std::result::Result<String, String> {
-    jw_core::new_id().map_err(|e| e.message().to_string())
+    wen_core::new_id().map_err(|e| e.message().to_string())
 }
 
 /// Classify a failed ask. The three values are different audit facts and must
@@ -204,7 +204,7 @@ impl Approver for RecordingApprover {
                 "callId": req.call.id,
                 "tool": req.call.name,
                 "args": args,
-                "target": jw_tool::call_target(&req.call),
+                "target": wen_tool::call_target(&req.call),
                 "reason": req.reason,
             }),
         );
@@ -298,8 +298,8 @@ impl StdinAsker {
     }
 }
 
-impl jw_tool::Asker for StdinAsker {
-    fn ask(&self, request: jw_tool::AskRequest) -> std::result::Result<String, String> {
+impl wen_tool::Asker for StdinAsker {
+    fn ask(&self, request: wen_tool::AskRequest) -> std::result::Result<String, String> {
         let id = approval_id()?;
         let (turn, step) = self.calls.locate(&request.call.id);
         let args = if request.call.args.is_null() {
@@ -329,7 +329,7 @@ impl jw_tool::Asker for StdinAsker {
             let mut stderr = std::io::stderr().lock();
             let _ = write!(
                 stderr,
-                "jw chat: the agent asks: {}\nanswer (empty line skips): ",
+                "wen chat: the agent asks: {}\nanswer (empty line skips): ",
                 request.question
             );
         }
@@ -402,7 +402,7 @@ impl PromptApprover {
         format!(
             "{}\u{0}{}",
             request.call.name,
-            jw_tool::call_target(&request.call)
+            wen_tool::call_target(&request.call)
         )
     }
 
@@ -437,18 +437,18 @@ pub(super) fn denial_substitute(request: &ApprovalRequest, target: &str) -> Stri
 
 impl Approver for PromptApprover {
     fn approve(&self, request: ApprovalRequest) -> std::result::Result<bool, String> {
-        let target = jw_tool::call_target(&request.call);
+        let target = wen_tool::call_target(&request.call);
         let key = Self::key(&request);
         let mut stderr = std::io::stderr().lock();
         if self.remembered(&key) {
             let _ = writeln!(
                 stderr,
-                "jw chat: approval: allow (session) {} {}",
+                "wen chat: approval: allow (session) {} {}",
                 request.call.name, target
             );
             return Ok(true);
         }
-        let _ = writeln!(stderr, "jw chat: approval needed");
+        let _ = writeln!(stderr, "wen chat: approval needed");
         let _ = writeln!(stderr, "  tool: {}", request.call.name);
         let _ = writeln!(stderr, "  target: {target}");
         let _ = writeln!(stderr, "  workspace: {}", request.call.workspace);
@@ -479,7 +479,7 @@ impl Approver for PromptApprover {
         }
         let _ = writeln!(
             stderr,
-            "jw chat: approval: {}",
+            "wen chat: approval: {}",
             match answer {
                 ApprovalAnswer::Once => "allow",
                 ApprovalAnswer::Session => "allow (session)",
@@ -489,7 +489,7 @@ impl Approver for PromptApprover {
         if answer == ApprovalAnswer::Deny {
             let _ = writeln!(
                 stderr,
-                "jw chat: denied: {}",
+                "wen chat: denied: {}",
                 denial_substitute(&request, &target)
             );
             return Ok(false);

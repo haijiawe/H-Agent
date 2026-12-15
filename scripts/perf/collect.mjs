@@ -23,14 +23,14 @@ Usage:
 
 Commands:
   model     probe the configured model and split TTFT from decode time
-  agent     fold jw session logs into model/tool/other time
+  agent     fold wen session logs into model/tool/other time
   dsh       fold installed DSH session logs; optionally time its CLI
   startup   time the agent and DSH CLI entry points
   all       everything above that has an input (default)
 
 Flags:
   --yes                  allow the model probe to spend tokens
-  --config <path>        agent config (default ~/.jw/config.json)
+  --config <path>        agent config (default ~/.wen/config.json)
   --model <id>           override the configured model
   --samples <n>          model samples (default 3)
   --prompt-words <n>     requested paragraph length (default 40)
@@ -38,8 +38,8 @@ Flags:
   --effort <level>       reasoning effort; empty means provider default
   --agent-sessions <dir> agent session directory
   --dsh-sessions <dir>   DSH session directory
-  --agent-bin <path>     h binary (default $JW_BIN or PATH)
-  --dsh-bin <path>       dsh CLI (default $DSJW_BIN; DSH timing is skipped if unset)
+  --agent-bin <path>     h binary (default $WEN_BIN or PATH)
+  --dsh-bin <path>       dsh CLI (default $DSH_BIN; DSH timing is skipped if unset)
   --limit <n>            newest session files per source (default 20)
   --startup-samples <n>  repeats per CLI startup (default 3)
   --out <dir>            write perf.json and perf.md there
@@ -91,8 +91,8 @@ function parseArgs(argv) {
     effort: "",
     agentSessions: defaultAgentSessionsDir(),
     dshSessions: defaultDshSessionsDir(),
-    agentBin: process.env.JW_BIN || "h",
-    dshBin: process.env.DSJW_BIN || "",
+    agentBin: process.env.WEN_BIN || "h",
+    dshBin: process.env.DSH_BIN || "",
     limit: 20,
     startupSamples: 3,
     out: "",

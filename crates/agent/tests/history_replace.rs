@@ -4,10 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use jw_agent::history::{to_llm_messages_hiding, to_llm_messages_replacing, SurfaceMode};
-use jw_llm::{Request, Role};
-use jw_session::projection::{AssistantCall, Message as ProjectedMessage};
-use jw_session::Snapshot;
+use wen_agent::history::{to_llm_messages_hiding, to_llm_messages_replacing, SurfaceMode};
+use wen_llm::{Request, Role};
+use wen_session::projection::{AssistantCall, Message as ProjectedMessage};
+use wen_session::Snapshot;
 
 fn msg(kind: &str, seq: u64, text: &str) -> ProjectedMessage {
     ProjectedMessage {
@@ -33,13 +33,13 @@ fn snapshot(messages: Vec<ProjectedMessage>) -> Snapshot {
     }
 }
 
-fn no_parts(_: &ProjectedMessage) -> Vec<jw_llm::ContentPart> {
+fn no_parts(_: &ProjectedMessage) -> Vec<wen_llm::ContentPart> {
     Vec::new()
 }
 
 /// Assert the two directions providers enforce: no tool result without a
 /// matching call, and no call without a matching result.
-fn assert_pairs_closed(out: &[jw_llm::Message]) {
+fn assert_pairs_closed(out: &[wen_llm::Message]) {
     let mut calls: BTreeSet<String> = BTreeSet::new();
     let mut results: BTreeSet<String> = BTreeSet::new();
     for message in out {
@@ -56,7 +56,7 @@ fn assert_pairs_closed(out: &[jw_llm::Message]) {
     );
 }
 
-fn summary_user_count(out: &[jw_llm::Message]) -> usize {
+fn summary_user_count(out: &[wen_llm::Message]) -> usize {
     out.iter()
         .filter(|m| m.role == Role::User && m.content.contains("SUMMARY"))
         .count()
@@ -225,7 +225,7 @@ fn hide_mode_is_unchanged_and_leaves_no_trace() {
     assert_eq!(summary_user_count(&out), 0, "{out:?}");
 
     // The same selection through the explicit mode enum agrees with the shim.
-    let explicit = jw_agent::history::to_llm_messages_with_mode(
+    let explicit = wen_agent::history::to_llm_messages_with_mode(
         &snap,
         "",
         &no_parts,

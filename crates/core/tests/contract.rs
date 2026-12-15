@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use jw_core::{EventClass, EventType};
+use wen_core::{EventClass, EventType};
 
 /// The repository root, found from this crate's manifest directory.
 fn root() -> PathBuf {

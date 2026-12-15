@@ -37,7 +37,7 @@
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: var(--jw-font-size-text, var(--fs-body));
+  font-size: var(--wen-font-size-text, var(--fs-body));
   line-height: var(--lh-copy);
   resize: vertical;
   user-select: text;

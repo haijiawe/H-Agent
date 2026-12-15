@@ -1,7 +1,7 @@
 //! Session list, detail, event window, fork, archive, delete, and rename routes.
 
 use super::*;
-use jw_goal::{Goal, Status, StopReason};
+use wen_goal::{Goal, Status, StopReason};
 
 /// The three goal routes share one translation from a log problem to a status:
 /// a missing log is 404, an unreadable one is 500. Two routes disagreeing about
@@ -89,7 +89,7 @@ fn control_failure(problem: crate::control_route::Problem) -> ApiFailure {
 }
 
 /// One path segment a team or board name may be. Deliberately narrower than
-/// `jw-team::valid_name`: no dot, so `..` cannot be expressed at all, and
+/// `wen-team::valid_name`: no dot, so `..` cannot be expressed at all, and
 /// no uppercase, because board names are timestamps and slugs.
 fn plain_name(name: &str) -> bool {
     !name.is_empty()
@@ -150,7 +150,7 @@ impl Server {
             pending: HashMap::new(),
             answered: HashSet::new(),
             idem: HashMap::new(),
-            inbox: jw_agent::Inbox::default(),
+            inbox: wen_agent::Inbox::default(),
         };
         let mut saw_event = false;
         visit_values(&read_path, |value| {
@@ -246,17 +246,17 @@ impl Server {
     ///
     /// Two of its three vocabulary sections are filled here rather than by the
     /// caller, because this crate is where they live: the event types are
-    /// `jw_core::EventType::ALL` and the routes are [`crate::ROUTES`]. A
+    /// `wen_core::EventType::ALL` and the routes are [`crate::ROUTES`]. A
     /// caller that had to remember them would eventually not, and the panel
     /// would say "0 event types" on a build that writes thirty-three — which
     /// reads as "this build is broken", not "someone forgot a line".
     ///
     /// `tools` is *not* filled here: listing them means building the tool
-    /// objects, and `jw-tool` is a layer above this one. Whoever wired the
+    /// objects, and `wen-tool` is a layer above this one. Whoever wired the
     /// tools is the only party that knows what it registered.
     pub(super) fn capability_report(&self) -> crate::capabilities::Report {
         let mut report = self.shared.options.capabilities.clone();
-        report.events = jw_core::EventType::ALL
+        report.events = wen_core::EventType::ALL
             .iter()
             .map(|typ| typ.as_str().to_string())
             .collect();
@@ -579,7 +579,7 @@ impl Server {
     /// The live catalog. A CLI-backed server asks its scanner so a pack saved
     /// from the settings page appears without a restart; an embedded server
     /// keeps the startup snapshot it was given.
-    pub(super) fn workbench_infos(&self) -> Vec<jw_protocol::WorkbenchInfo> {
+    pub(super) fn workbench_infos(&self) -> Vec<wen_protocol::WorkbenchInfo> {
         self.shared
             .options
             .control_admin
@@ -601,7 +601,7 @@ impl Server {
     fn handle_workbenches(&self) -> ApiResult<Response> {
         Ok(Response::json(
             200,
-            &jw_protocol::WorkbenchCatalog {
+            &wen_protocol::WorkbenchCatalog {
                 workbenches: self.workbench_infos(),
                 approvals: self.shared.options.approvals.clone(),
                 default_approve: self.shared.options.default_approve.clone(),
@@ -617,7 +617,7 @@ impl Server {
 
     fn handle_workbench_create(&self, request: &Request) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let body: jw_protocol::WorkbenchDraft = self.parse_json(request)?.ok_or_else(|| {
+        let body: wen_protocol::WorkbenchDraft = self.parse_json(request)?.ok_or_else(|| {
             ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
         })?;
         let admin = self.workbench_admin()?;
@@ -627,9 +627,10 @@ impl Server {
 
     fn handle_workbench_update(&self, request: &Request, slug: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let mut body: jw_protocol::WorkbenchDraft = self.parse_json(request)?.ok_or_else(|| {
-            ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
-        })?;
+        let mut body: wen_protocol::WorkbenchDraft =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
         if body.slug.trim().is_empty() {
             body.slug = slug.to_string();
         }
@@ -668,7 +669,7 @@ impl Server {
             (1, "GET") => {
                 let scope = request
                     .query("scope")
-                    .unwrap_or(jw_protocol::memory_scope::GLOBAL);
+                    .unwrap_or(wen_protocol::memory_scope::GLOBAL);
                 let workspace = request.query("workspace").unwrap_or("");
                 crate::memory_route::report(&data_dir, scope, workspace)
                     .map(|report| Response::json(200, &report))
@@ -1162,7 +1163,7 @@ impl Server {
     ///
     /// Read-only in the strict sense: `goal_route::read` opens the file for
     /// reading and creates nothing, which matters because
-    /// `jw_session::Store::open` would create the file it cannot find and a
+    /// `wen_session::Store::open` would create the file it cannot find and a
     /// GET must not manufacture a session. A goal that was never set is
     /// `{"goal":null}` -- a fact, not a 404; only a missing log is a 404.
     pub(super) fn handle_goal(&self, id: &str) -> ApiResult<Response> {
@@ -1204,7 +1205,7 @@ impl Server {
                 "goal text exceeds {MAX_TEXT} bytes"
             )));
         }
-        let max_rounds = body.max_rounds.unwrap_or(jw_goal::DEFAULT_MAX_ROUNDS);
+        let max_rounds = body.max_rounds.unwrap_or(wen_goal::DEFAULT_MAX_ROUNDS);
         if max_rounds == 0 {
             return Err(ApiFailure::new(
                 422,
@@ -1227,7 +1228,7 @@ impl Server {
                 "this session already pursues an active goal",
             ));
         }
-        let goal_id = jw_core::new_id().map_err(|error| {
+        let goal_id = wen_core::new_id().map_err(|error| {
             ApiFailure::new(
                 500,
                 code::INTERNAL,
@@ -1235,10 +1236,10 @@ impl Server {
             )
         })?;
         let goal = Goal::new(goal_id, text, max_rounds);
-        jw_goal::validate(&goal).map_err(|error| {
+        wen_goal::validate(&goal).map_err(|error| {
             ApiFailure::new(422, code::UNPROCESSABLE, error.message().to_string())
         })?;
-        let event = jw_goal::goal_created(id, &goal);
+        let event = wen_goal::goal_created(id, &goal);
         self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -1295,7 +1296,7 @@ impl Server {
                 "this session has no active goal to end",
             ));
         };
-        let event = jw_goal::goal_ended(id, &goal, reason, note);
+        let event = wen_goal::goal_ended(id, &goal, reason, note);
         self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -1355,7 +1356,7 @@ impl Server {
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        let Some(event) = jw_agent::inbox::remove(id, &state.inbox, message_id) else {
+        let Some(event) = wen_agent::inbox::remove(id, &state.inbox, message_id) else {
             return Err(ApiFailure::new(
                 404,
                 code::NOT_FOUND,
@@ -1434,7 +1435,7 @@ impl Server {
                 "the message is already at that index",
             ));
         }
-        let Some(event) = jw_agent::inbox::move_item(id, &state.inbox, message_id, body.to_index)
+        let Some(event) = wen_agent::inbox::move_item(id, &state.inbox, message_id, body.to_index)
         else {
             return Err(ApiFailure::new(
                 404,
@@ -1494,7 +1495,7 @@ impl Server {
                 },
             ));
         }
-        let event = jw_agent::inbox::set_paused(id, body.paused);
+        let event = wen_agent::inbox::set_paused(id, body.paused);
         let seq = self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -1656,7 +1657,7 @@ impl Server {
 
     /// `GET /api/sessions/{id}/checkpoints`.
     ///
-    /// A missing `.jw/checkpoints` directory is an empty list; a directory
+    /// A missing `.wen/checkpoints` directory is an empty list; a directory
     /// that exists but cannot be read is a diagnostic, because those are
     /// different facts and one of them means "your snapshots are still there".
     pub(super) fn handle_checkpoints(&self, id: &str) -> ApiResult<Response> {
@@ -2059,15 +2060,14 @@ impl Server {
                 "this server has no process runner for subagents",
             ));
         };
-        let nodes = jw_subagent::list::descendants(&self.shared.options.data_dir, parent).map_err(
-            |error| {
+        let nodes = wen_subagent::list::descendants(&self.shared.options.data_dir, parent)
+            .map_err(|error| {
                 ApiFailure::new(
                     500,
                     code::LOG_READ_FAILED,
                     format!("the subagent tree could not be read: {}", error.message()),
                 )
-            },
-        )?;
+            })?;
         let mut names = std::collections::BTreeSet::new();
         let mut stack = nodes;
         while let Some(node) = stack.pop() {
@@ -2076,18 +2076,18 @@ impl Server {
             }
             stack.extend(node.children);
         }
-        let name = jw_subagent::names::reserve(&names, None)
+        let name = wen_subagent::names::reserve(&names, None)
             .map_err(|error| ApiFailure::new(500, code::INTERNAL, error.message()))?;
         // A child id is not a session id: subagent paths enforce the
         // `<stamp>-<hex>` shape, and a session-shaped `s_…` id would be refused
-        // by `jw subagent start` after the catalog row had already been
+        // by `wen subagent start` after the catalog row had already been
         // written. Mint the child-shaped id here, from the same rule the
         // subagent runner uses.
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_millis() as i64)
             .unwrap_or(0);
-        let child = jw_subagent::new_child_id(now_ms)
+        let child = wen_subagent::new_child_id(now_ms)
             .map_err(|error| ApiFailure::new(500, code::INTERNAL, error.message()))?;
         let request = crate::control_route::SubagentSpawnRequest {
             prompt,
@@ -2096,7 +2096,7 @@ impl Server {
         let reply = admin
             .spawn_subagent(parent, &child, &name, &request)
             .map_err(control_failure)?;
-        let entry = jw_subagent::CatalogEntry::new(child.clone(), jw_subagent::Mode::OneShot)
+        let entry = wen_subagent::CatalogEntry::new(child.clone(), wen_subagent::Mode::OneShot)
             .with_name(name.clone());
         let mut event = Event::new(
             parent,
@@ -2132,13 +2132,13 @@ impl Server {
         if !valid_session_id(parent) || !self.session_path(parent).is_file() {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
         }
-        if !jw_subagent::is_child_id(child) {
+        if !wen_subagent::is_child_id(child) {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such child"));
         }
         let mode = crate::control_route::child_mode(&self.shared.options.data_dir, parent, child)
             .map_err(control_failure)?
             .ok_or_else(|| ApiFailure::new(404, code::NOT_FOUND, "no such child"))?;
-        if mode != jw_subagent::Mode::Continuable {
+        if mode != wen_subagent::Mode::Continuable {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
@@ -2148,7 +2148,7 @@ impl Server {
         // The catalog row can outlive the log (a child log deleted by hand).
         // A prompt process that can only fail is a 409 here, not a 202 that
         // sends the operator to a log file to discover it.
-        if !jw_subagent::child_log_path(&self.shared.options.data_dir, child).is_file() {
+        if !wen_subagent::child_log_path(&self.shared.options.data_dir, child).is_file() {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
@@ -2200,7 +2200,7 @@ impl Server {
         if !valid_session_id(parent) || !self.session_path(parent).is_file() {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
         }
-        if !jw_subagent::is_child_id(child) {
+        if !wen_subagent::is_child_id(child) {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such child"));
         }
         let related =
@@ -2209,7 +2209,7 @@ impl Server {
         if !related {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such child"));
         }
-        jw_subagent::cancel_file::request(&self.shared.options.data_dir, child).map_err(
+        wen_subagent::cancel_file::request(&self.shared.options.data_dir, child).map_err(
             |error| {
                 ApiFailure::new(
                     500,

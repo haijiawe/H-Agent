@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, test))]
 use std::time::Duration;
 
-use jw_core::Result;
+use wen_core::Result;
 
 use crate::error::{
     conflict_with, invalid_with, not_found_with, refuse_with, ERR_EMPTY_BUNDLE, ERR_EXTRA_FILES,
@@ -521,7 +521,7 @@ mod tests {
 
     fn scratch(label: &str) -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("jw-market-install-{}-{label}", std::process::id()));
+            std::env::temp_dir().join(format!("wen-market-install-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create scratch");
         path
@@ -814,7 +814,7 @@ mod tests {
             err.to_string().starts_with(crate::error::ERR_NOT_INSTALLED),
             "{err}"
         );
-        assert_eq!(err.kind(), jw_core::ErrorKind::NotFound);
+        assert_eq!(err.kind(), wen_core::ErrorKind::NotFound);
         let _ = fs::remove_dir_all(&root);
     }
 

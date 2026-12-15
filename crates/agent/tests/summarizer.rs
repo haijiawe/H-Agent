@@ -5,13 +5,13 @@ mod common;
 
 use std::sync::Arc;
 
-use jw_agent::{
+use serde_json::json;
+use wen_agent::{
     clip_summary, strip_thinking, ProviderSummarizer, ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL,
     ERR_SUMMARY_TRUNCATED,
 };
-use jw_core::{Event, EventType};
-use jw_llm::{Delta, Message, Role, ToolCallDelta, Usage};
-use serde_json::json;
+use wen_core::{Event, EventType};
+use wen_llm::{Delta, Message, Role, ToolCallDelta, Usage};
 
 use common::{Response, ScriptedProvider};
 
