@@ -103,7 +103,7 @@ pub(super) fn select(
             .join(", ");
         let _ = writeln!(
             stderr,
-            "wen eval: unknown {} task {:?}; known: {known}",
+            "haijiawe eval: unknown {} task {:?}; known: {known}",
             suite.name,
             one_line(name)
         );

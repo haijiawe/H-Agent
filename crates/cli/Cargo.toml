@@ -1,40 +1,40 @@
 [package]
-name = "wen-cli"
-description = "the wen binary: argument parsing, help, doctor"
+name = "haijiawe-cli"
+description = "the haijiawe binary: argument parsing, help, doctor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "wen"
+name = "haijiawe"
 path = "src/main.rs"
 
 [dependencies]
-wen-core = { path = "../core" }
-wen-exec = { path = "../exec" }
-wen-config = { path = "../config" }
-wen-sandbox = { path = "../sandbox" }
-wen-llm = { path = "../llm" }
-wen-session = { path = "../session" }
-wen-agent = { path = "../agent" }
-wen-tool = { path = "../tool" }
-wen-net = { path = "../net" }
-wen-server = { path = "../server" }
-wen-protocol = { path = "../protocol" }
-wen-store = { path = "../store" }
-wen-mcp = { path = "../mcp" }
-wen-skill = { path = "../skill" }
-wen-subagent = { path = "../subagent" }
-wen-goal = { path = "../goal" }
-wen-schedule = { path = "../schedule" }
-wen-plugin = { path = "../plugin" }
-wen-experts = { path = "../experts" }
-wen-workbench = { path = "../workbench" }
-wen-team = { path = "../team" }
-wen-market = { path = "../market" }
-wen-context = { path = "../context" }
-wen-runtime = { path = "../runtime" }
+haijiawe-core = { path = "../core" }
+haijiawe-exec = { path = "../exec" }
+haijiawe-config = { path = "../config" }
+haijiawe-sandbox = { path = "../sandbox" }
+haijiawe-llm = { path = "../llm" }
+haijiawe-session = { path = "../session" }
+haijiawe-agent = { path = "../agent" }
+haijiawe-tool = { path = "../tool" }
+haijiawe-net = { path = "../net" }
+haijiawe-server = { path = "../server" }
+haijiawe-protocol = { path = "../protocol" }
+haijiawe-store = { path = "../store" }
+haijiawe-mcp = { path = "../mcp" }
+haijiawe-skill = { path = "../skill" }
+haijiawe-subagent = { path = "../subagent" }
+haijiawe-goal = { path = "../goal" }
+haijiawe-schedule = { path = "../schedule" }
+haijiawe-plugin = { path = "../plugin" }
+haijiawe-experts = { path = "../experts" }
+haijiawe-workbench = { path = "../workbench" }
+haijiawe-team = { path = "../team" }
+haijiawe-market = { path = "../market" }
+haijiawe-context = { path = "../context" }
+haijiawe-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ctrlc = "3.4"
 serde.workspace = true

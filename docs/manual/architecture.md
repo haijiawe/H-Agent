@@ -1,6 +1,6 @@
 # 架构与安全
 
-> 本页解释 wen 为什么长成这样：事件日志的数据模型、单轮执行流程、crate 分层与安全边界。
+> 本页解释 haijiawe 为什么长成这样：事件日志的数据模型、单轮执行流程、crate 分层与安全边界。
 > 返回 [手册总览](../manual.md)｜上一篇 [使用与能力](using.md)｜下一篇 [参考与运维](reference.md)
 
 ## 3. 数据模型：只追加事件日志
@@ -38,7 +38,7 @@
 用例计数、`docs/README.md` 的语料计数），少一处就有一条谎——`crates/core/tests/contract.rs`
 会替你核对表格与计数。
 
-`index.db` 是派生数据：删掉什么都不会丢，`wen index --rebuild` 从日志重新推导。
+`index.db` 是派生数据：删掉什么都不会丢，`haijiawe index --rebuild` 从日志重新推导。
 
 ## 4. 单轮执行流程
 
@@ -57,7 +57,7 @@
 - **取消**（`POST .../cancel`）——打断正在跑的这一轮；
 - **转向**（`POST .../steer`）——给下一步排队一条消息，不打断当前步，记 `agent/inbox`；
 - **压缩**（默认 200 事件触发）——把旧区间折成带名字、可还原、可搜索的块；
-- **分叉**（`wen session fork`）——在某个 seq 处复制成新会话，默认停在最后一个完成的回合，
+- **分叉**（`haijiawe session fork`）——在某个 seq 处复制成新会话，默认停在最后一个完成的回合，
   不会带着一个开着的轮次走。
 
 两个改写缝与一个决策缝的设计理由在 [11-adr-agent-hooks.md](../11-adr-agent-hooks.md)。
@@ -95,7 +95,7 @@
 | L2 | `context` | 压缩块、裁剪、账本 |
 | L3 | `server` | HTTP/1.1 + WebSocket，全部路由 |
 | L3 | `runtime` | 可复用装配层：桥、上下文工具与 tool wiring |
-| L3 | `cli` | `wen` 二进制与它的子命令 |
+| L3 | `cli` | `haijiawe` 二进制与它的子命令 |
 
 分层图不是建议：边指向上层时 `make arch` 让构建失败。一个 crate 就是一个边界。
 

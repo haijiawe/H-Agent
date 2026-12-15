@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use haijiawe_core::{Event, EventType};
+use haijiawe_llm::ToolSpec;
+use haijiawe_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wen_core::{Event, EventType};
-use wen_llm::ToolSpec;
-use wen_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 
 use crate::child::{child_log_path, is_child_id};
 
@@ -568,7 +568,7 @@ fn tail_events(path: &Path) -> Vec<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wen_session::Store;
+    use haijiawe_session::Store;
 
     /// A data directory with `sessions/`, and a writer for child logs that uses
     /// the real store so the test reads what production writes.
@@ -578,8 +578,8 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("wen-control-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir()
+                .join(format!("haijiawe-control-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("sessions")).expect("sessions dir");
             Scratch { dir }
@@ -591,7 +591,8 @@ mod tests {
 
         fn child(&self, id: &str, parent: &str, finish: bool, text: &str) {
             let path = child_log_path(&self.dir, id);
-            let store = Store::open(&path, wen_session::store::configured()).expect("open child");
+            let store =
+                Store::open(&path, haijiawe_session::store::configured()).expect("open child");
             store
                 .append(&Event::new(
                     id,

@@ -227,7 +227,7 @@ export interface MorrowHostShellProps {
 }
 
 const MOBILE_QUERY = '(max-width: 1023px)';
-const DRAG_MIME = 'application/x-wen-host-panel';
+const DRAG_MIME = 'application/x-haijiawe-host-panel';
 
 function readCompact(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;

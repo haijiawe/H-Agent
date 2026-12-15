@@ -8,6 +8,6 @@
 pub(crate) fn apply(
     _command: &mut std::process::Command,
     _line: Option<&str>,
-) -> wen_core::Result<()> {
+) -> haijiawe_core::Result<()> {
     Ok(())
 }

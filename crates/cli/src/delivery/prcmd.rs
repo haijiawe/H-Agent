@@ -1,4 +1,4 @@
-//! `wen pr` — render, and on request publish, a pull-request draft from one
+//! `haijiawe pr` — render, and on request publish, a pull-request draft from one
 //! session.
 //!
 //! Without `--publish` this is deliberately a **draft** command: it reads one
@@ -11,7 +11,7 @@
 //! HEAD (creating it first when `--branch` names one), then asks the GitHub REST
 //! API to open the pull request. It never commits and never forces a push.
 //!
-//! The session log is read through the same strict reader as `wen trace`;
+//! The session log is read through the same strict reader as `haijiawe trace`;
 //! the log is not opened for writing, so a torn tail is reported and ignored
 //! rather than repaired. Git is asked for read-only facts with
 //! `--no-optional-locks`, so a draft does not refresh the index behind the
@@ -28,18 +28,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use haijiawe_core::truncate_utf8;
+use haijiawe_goal::Goal;
+use haijiawe_net::{Client, ClientOptions, Url};
+use haijiawe_sandbox::mode_from_str;
+use haijiawe_session::{Projection, SessionView, Snapshot};
+use haijiawe_tool::{truncate, Limits};
 use serde::Serialize;
 use serde_json::{json, Value};
-use wen_core::truncate_utf8;
-use wen_goal::Goal;
-use wen_net::{Client, ClientOptions, Url};
-use wen_sandbox::mode_from_str;
-use wen_session::{Projection, SessionView, Snapshot};
-use wen_tool::{truncate, Limits};
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: wen pr --session <id> [flags]
+pub const USAGE: &str = "usage: haijiawe pr --session <id> [flags]
 
 Render a pull-request draft from one session log, the workspace diff and, with
 --verify, the repository's declared verification commands. The draft is
@@ -284,7 +284,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         let Some(raw) = arg.strip_prefix("--") else {
             let _ = writeln!(
                 stderr,
-                "wen pr: unexpected argument {:?}\n\n{USAGE}",
+                "haijiawe pr: unexpected argument {:?}\n\n{USAGE}",
                 one_line(arg)
             );
             return Err(EXIT_USAGE);
@@ -297,7 +297,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         match name {
             "verify" | "diff" | "json" | "publish" | "as-draft" | "token-stdin" => {
                 if inline.is_some() {
-                    let _ = writeln!(stderr, "wen pr: --{name} takes no value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "haijiawe pr: --{name} takes no value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 match name {
@@ -328,7 +328,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if raw.starts_with('-') {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --base must name a ref, not an option\n\n{USAGE}"
+                        "haijiawe pr: --base must name a ref, not an option\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -340,7 +340,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if !valid_repo(&raw) {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --repo must be owner/name, not {:?}\n\n{USAGE}",
+                        "haijiawe pr: --repo must be owner/name, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     return Err(EXIT_USAGE);
@@ -353,7 +353,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if raw.starts_with('-') || raw.chars().any(char::is_whitespace) {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --remote must name a git remote, not {:?}\n\n{USAGE}",
+                        "haijiawe pr: --remote must name a git remote, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     return Err(EXIT_USAGE);
@@ -366,7 +366,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if raw.starts_with('-') || raw == "HEAD" {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --branch must name a branch, not {:?}\n\n{USAGE}",
+                        "haijiawe pr: --branch must name a branch, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     return Err(EXIT_USAGE);
@@ -377,7 +377,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "api" => {
                 let raw = value(name, inline, args, &mut index, stderr)?;
                 api = normalize_api(&raw).map_err(|message| {
-                    let _ = writeln!(stderr, "wen pr: --api {message}\n\n{USAGE}");
+                    let _ = writeln!(stderr, "haijiawe pr: --api {message}\n\n{USAGE}");
                     EXIT_USAGE
                 })?;
                 publish_only = true;
@@ -387,7 +387,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if mode_from_str(&raw).is_none() {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --sandbox must be read-only, workspace-write or full-access, not {:?}\n\n{USAGE}",
+                        "haijiawe pr: --sandbox must be read-only, workspace-write or full-access, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     return Err(EXIT_USAGE);
@@ -400,7 +400,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "ssh-port" => {
                 let raw = value(name, inline, args, &mut index, stderr)?;
                 ssh_port = Some(crate::remote::parse_port(&raw).map_err(|err| {
-                    let _ = writeln!(stderr, "wen pr: {err}\n\n{USAGE}");
+                    let _ = writeln!(stderr, "haijiawe pr: {err}\n\n{USAGE}");
                     EXIT_USAGE
                 })?);
             }
@@ -409,7 +409,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 let parsed: i64 = raw.parse().map_err(|_| {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --timeout-ms must be an integer, not {:?}\n\n{USAGE}",
+                        "haijiawe pr: --timeout-ms must be an integer, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     EXIT_USAGE
@@ -417,31 +417,31 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if !(1..=600_000).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "wen pr: --timeout-ms must be 1..600000, not {parsed}\n\n{USAGE}"
+                        "haijiawe pr: --timeout-ms must be 1..600000, not {parsed}\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
                 timeout_ms = Some(parsed);
             }
             "help" => {
-                let _ = writeln!(stderr, "wen pr: use --help for usage");
+                let _ = writeln!(stderr, "haijiawe pr: use --help for usage");
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(stderr, "wen pr: unknown flag --{other}\n\n{USAGE}");
+                let _ = writeln!(stderr, "haijiawe pr: unknown flag --{other}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
         }
     }
 
     if session.is_empty() {
-        let _ = writeln!(stderr, "wen pr: --session is required\n\n{USAGE}");
+        let _ = writeln!(stderr, "haijiawe pr: --session is required\n\n{USAGE}");
         return Err(EXIT_USAGE);
     }
     if session == "." || session == ".." || session.contains('/') || session.contains('\\') {
         let _ = writeln!(
             stderr,
-            "wen pr: invalid session id {:?}\n\n{USAGE}",
+            "haijiawe pr: invalid session id {:?}\n\n{USAGE}",
             one_line(&session)
         );
         return Err(EXIT_USAGE);
@@ -449,7 +449,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     if publish_only && !publish {
         let _ = writeln!(
             stderr,
-            "wen pr: --repo, --remote, --branch, --api, --token-stdin and --as-draft require --publish\n\n{USAGE}"
+            "haijiawe pr: --repo, --remote, --branch, --api, --token-stdin and --as-draft require --publish\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -460,28 +460,28 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     if ssh_given && !verify {
         let _ = writeln!(
             stderr,
-            "wen pr: --ssh, --ssh-workspace, --ssh-port and --ssh-identity only apply with --verify\n\n{USAGE}"
+            "haijiawe pr: --ssh, --ssh-workspace, --ssh-port and --ssh-identity only apply with --verify\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if ssh.trim().is_empty() != ssh_workspace.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "wen pr: --ssh and --ssh-workspace must be given together\n\n{USAGE}"
+            "haijiawe pr: --ssh and --ssh-workspace must be given together\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if (ssh_port.is_some() || !ssh_identity.trim().is_empty()) && ssh.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "wen pr: --ssh-port and --ssh-identity require --ssh and --ssh-workspace\n\n{USAGE}"
+            "haijiawe pr: --ssh-port and --ssh-identity require --ssh and --ssh-workspace\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if publish && base == "HEAD" {
         let _ = writeln!(
             stderr,
-            "wen pr: --publish requires --base <branch>; HEAD is the current commit, not a base branch\n\n{USAGE}"
+            "haijiawe pr: --publish requires --base <branch>; HEAD is the current commit, not a base branch\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -564,7 +564,7 @@ fn value(
         if value.is_empty() {
             let _ = writeln!(
                 stderr,
-                "wen pr: --{name} needs a non-empty value\n\n{USAGE}"
+                "haijiawe pr: --{name} needs a non-empty value\n\n{USAGE}"
             );
             return Err(EXIT_USAGE);
         }
@@ -578,12 +578,12 @@ fn value(
         Some(_) => {
             let _ = writeln!(
                 stderr,
-                "wen pr: --{name} needs a non-empty value\n\n{USAGE}"
+                "haijiawe pr: --{name} needs a non-empty value\n\n{USAGE}"
             );
             Err(EXIT_USAGE)
         }
         None => {
-            let _ = writeln!(stderr, "wen pr: --{name} needs a value\n\n{USAGE}");
+            let _ = writeln!(stderr, "haijiawe pr: --{name} needs a value\n\n{USAGE}");
             Err(EXIT_USAGE)
         }
     }
@@ -743,10 +743,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let _ = stdout.write_all(report.markdown.as_bytes());
     if let Some(info) = report.publish.as_ref() {
         if let Some(pull) = info.pull_request.as_ref() {
-            let _ = writeln!(stderr, "wen pr: published #{} {}", pull.number, pull.url);
+            let _ = writeln!(
+                stderr,
+                "haijiawe pr: published #{} {}",
+                pull.number, pull.url
+            );
         }
         if let Some(error) = info.error.as_deref() {
-            let _ = writeln!(stderr, "wen pr: publish: {error}");
+            let _ = writeln!(stderr, "haijiawe pr: publish: {error}");
         }
     }
     if failed {
@@ -764,7 +768,7 @@ fn record_report(options: &Options, report: &PrReport, stderr: &mut dyn Write) {
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "wen pr: report not recorded: {}",
+                    "haijiawe pr: report not recorded: {}",
                     one_line(error.message())
                 );
                 return;
@@ -772,7 +776,7 @@ fn record_report(options: &Options, report: &PrReport, stderr: &mut dyn Write) {
         },
     };
     if let Err(error) = crate::delivery::record(&dir, &options.session, "pr", report) {
-        let _ = writeln!(stderr, "wen pr: report not recorded: {error}");
+        let _ = writeln!(stderr, "haijiawe pr: report not recorded: {error}");
     }
 }
 
@@ -805,7 +809,7 @@ fn fail(
             write
         };
     }
-    let _ = writeln!(stderr, "wen pr: {message}");
+    let _ = writeln!(stderr, "haijiawe pr: {message}");
     EXIT_FAILURE
 }
 
@@ -882,7 +886,7 @@ fn publish_attempt(
 fn prepare_context(options: &Options, git: &GitInfo) -> Result<PublishContext, String> {
     if !git.clean {
         return Err(
-            "working tree is not clean; commit or stash before --publish (wen pr never commits)"
+            "working tree is not clean; commit or stash before --publish (haijiawe pr never commits)"
                 .to_string(),
         );
     }
@@ -1152,7 +1156,7 @@ fn create_pull(
     })
 }
 
-fn github_error(response: &wen_net::Response) -> String {
+fn github_error(response: &haijiawe_net::Response) -> String {
     let body = response.text();
     let message = serde_json::from_str::<Value>(&body)
         .ok()
@@ -1176,7 +1180,7 @@ fn stored_github_token() -> Result<String, String> {
     match crate::github_credential::load() {
         Ok(Some(token)) => crate::github_credential::validate(&token).map(str::to_string),
         Ok(None) => Err(
-            "no GitHub token; run `wen github save --token-stdin`, set GITHUB_PAT, GITHUB_TOKEN or GH_TOKEN, or point WEN_CREDENTIALS at a credentials file"
+            "no GitHub token; run `haijiawe github save --token-stdin`, set GITHUB_PAT, GITHUB_TOKEN or GH_TOKEN, or point HAIJIWE_CREDENTIALS at a credentials file"
                 .to_string(),
         ),
         Err(error) => Err(error),
@@ -1210,7 +1214,7 @@ fn github_token(from_stdin: bool) -> Result<String, String> {
         }
         return Ok(value.to_string());
     }
-    let Ok(path) = std::env::var("WEN_CREDENTIALS") else {
+    let Ok(path) = std::env::var("HAIJIWE_CREDENTIALS") else {
         // Last resort: the one token saved in the OS credential store. An
         // explicit environment variable or credentials file still wins, so a
         // script that sets a token for one run is not silently overridden.
@@ -1274,7 +1278,7 @@ fn repo_from_remote(remote: &str) -> Option<String> {
 fn read_session(path: &Path, expected_session: &str) -> Result<SessionData, String> {
     let mut stream = crate::tracecmd::RecordStream::open(path, expected_session)?;
     let mut projection = Projection::new();
-    let mut goal = wen_goal::GoalFold::new();
+    let mut goal = haijiawe_goal::GoalFold::new();
     let mut count = 0usize;
     let mut first_seq = None;
     let mut last_seq = None;
@@ -1289,7 +1293,7 @@ fn read_session(path: &Path, expected_session: &str) -> Result<SessionData, Stri
         last_seq = Some(event.seq);
         last_ts = event.ts;
         count += 1;
-        archived |= event.typ == wen_core::EventType::SESSION_ARCHIVED.as_str();
+        archived |= event.typ == haijiawe_core::EventType::SESSION_ARCHIVED.as_str();
         projection
             .apply(&event)
             .map_err(|err| one_line(err.message()))?;
@@ -1352,7 +1356,7 @@ fn first_user_text(snapshot: &Snapshot) -> String {
     snapshot
         .messages
         .iter()
-        .find(|message| message.kind == wen_session::projection::MESSAGE_USER)
+        .find(|message| message.kind == haijiawe_session::projection::MESSAGE_USER)
         .map(|message| clip_chars(&message.text, SESSION_TEXT_CHARS))
         .unwrap_or_default()
 }
@@ -1363,7 +1367,7 @@ fn last_assistant_text(snapshot: &Snapshot) -> String {
         .iter()
         .rev()
         .find(|message| {
-            message.kind == wen_session::projection::MESSAGE_ASSISTANT
+            message.kind == haijiawe_session::projection::MESSAGE_ASSISTANT
                 && !message.text.trim().is_empty()
         })
         .map(|message| clip_chars(&message.text, SESSION_TEXT_CHARS))
@@ -1714,7 +1718,7 @@ fn render_markdown(
         None => {
             let _ = writeln!(
                 out,
-                "Verification was not run. Use `wen pr --session {} --verify` to execute the repository's declared commands.",
+                "Verification was not run. Use `haijiawe pr --session {} --verify` to execute the repository's declared commands.",
                 session.id
             );
         }
@@ -1788,16 +1792,16 @@ fn render_markdown(
     out.push_str("\n## Notes\n\n");
     if publish {
         out.push_str(
-            "This is the body `wen pr --publish` sends to GitHub after pushing the branch at HEAD. It never commits and never force-pushes; the working tree must be clean before publishing. The diff is read at generation time.\n",
+            "This is the body `haijiawe pr --publish` sends to GitHub after pushing the branch at HEAD. It never commits and never force-pushes; the working tree must be clean before publishing. The diff is read at generation time.\n",
         );
     } else {
         out.push_str(
-            "Draft only: `wen pr` did not create a branch, commit or pull request. The diff is read from the workspace at generation time. Use `--publish` to push and open a pull request.\n",
+            "Draft only: `haijiawe pr` did not create a branch, commit or pull request. The diff is read from the workspace at generation time. Use `--publish` to push and open a pull request.\n",
         );
     }
     if verify.is_some() {
         out.push_str(
-            "Verification commands were executed because `--verify` was given; they went through the same shell sandbox and danger check as `wen verify`.\n",
+            "Verification commands were executed because `--verify` was given; they went through the same shell sandbox and danger check as `haijiawe verify`.\n",
         );
     } else {
         out.push_str("No verification commands were executed.\n");

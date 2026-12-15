@@ -4,11 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
+use haijiawe_tool::{Call, LspServer, LspTool, Tool};
 use serde_json::json;
-use wen_tool::{Call, LspServer, LspTool, Tool};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("wen-lsp-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("haijiawe-lsp-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
     dir
@@ -40,7 +40,7 @@ fn call(dir: &Path, args: serde_json::Value) -> Call {
 fn every_read_only_action_round_trips_over_a_real_pipe() {
     let dir = scratch("actions");
     std::fs::write(dir.join("main.rs"), "fn alpha() {}\nalpha;\n").expect("seed");
-    let tool = LspTool::new(wen_tool::DefaultLimits, vec![server("fake")]);
+    let tool = LspTool::new(haijiawe_tool::DefaultLimits, vec![server("fake")]);
 
     let symbols = tool.call(call(&dir, json!({"action": "symbols", "path": "main.rs"})));
     assert!(!symbols.is_error, "{}", symbols.output);
@@ -92,13 +92,13 @@ fn every_read_only_action_round_trips_over_a_real_pipe() {
 fn a_file_with_no_configured_server_is_refused_with_a_named_code() {
     let dir = scratch("no-server");
     std::fs::write(dir.join("notes.txt"), "text\n").expect("seed");
-    let tool = LspTool::new(wen_tool::DefaultLimits, vec![server("fake")]);
+    let tool = LspTool::new(haijiawe_tool::DefaultLimits, vec![server("fake")]);
     let result = tool.call(call(
         &dir,
         json!({"action": "symbols", "path": "notes.txt"}),
     ));
     assert!(result.is_error, "{}", result.output);
-    assert_eq!(result.code, wen_tool::LSP_CODE_NO_SERVER);
+    assert_eq!(result.code, haijiawe_tool::LSP_CODE_NO_SERVER);
     assert!(
         result.output.contains("no configured server matches"),
         "{}",
@@ -111,12 +111,12 @@ fn a_file_with_no_configured_server_is_refused_with_a_named_code() {
 fn a_one_based_position_past_the_line_is_refused_before_the_server() {
     let dir = scratch("bad-position");
     std::fs::write(dir.join("main.rs"), "fn alpha() {}\n").expect("seed");
-    let tool = LspTool::new(wen_tool::DefaultLimits, vec![server("fake")]);
+    let tool = LspTool::new(haijiawe_tool::DefaultLimits, vec![server("fake")]);
     let result = tool.call(call(
         &dir,
         json!({"action": "hover", "path": "main.rs", "line": 9, "column": 1}),
     ));
     assert!(result.is_error, "{}", result.output);
-    assert_eq!(result.code, wen_tool::LSP_CODE_BAD_POSITION);
+    assert_eq!(result.code, haijiawe_tool::LSP_CODE_BAD_POSITION);
     let _ = std::fs::remove_dir_all(&dir);
 }

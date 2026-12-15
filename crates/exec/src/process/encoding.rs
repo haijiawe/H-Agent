@@ -1,6 +1,6 @@
 //! Decode the bytes a child wrote on a console.
 //!
-//! `wen-exec` deliberately returns bytes, not text: a caller may want to
+//! `haijiawe-exec` deliberately returns bytes, not text: a caller may want to
 //! forward them untouched. But the `shell` tool has to put those bytes into a
 //! UTF-8 transcript, and on Windows a console program can still write in the
 //! console's code page (GBK on a Chinese host is the common case). Treating

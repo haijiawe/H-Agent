@@ -1,4 +1,4 @@
-//! `wen cache probe` — how long does this line keep a prefix warm?
+//! `haijiawe cache probe` — how long does this line keep a prefix warm?
 //!
 //! Keepalive (ADR-0009 §5.1) cannot be built on a guessed lifetime: a warmup
 //! request that lands after the entry expired buys nothing and is billed in
@@ -14,11 +14,11 @@
 use std::io::Write;
 use std::time::Duration;
 
-use wen_core::Result as WenResult;
-use wen_llm::{Client as LlmClient, Message, Provider, Request, Usage};
+use haijiawe_core::Result as HaijiaweResult;
+use haijiawe_llm::{Client as LlmClient, Message, Provider, Request, Usage};
 
 const USAGE: &str = "\
-wen cache probe [flags]
+haijiawe cache probe [flags]
 
 Measure how long one line keeps a cached prefix warm. Spends real tokens.
 
@@ -149,7 +149,7 @@ fn human(duration: Duration) -> String {
     }
 }
 
-/// One line per round, in the shape `wen trace` uses for its own counts.
+/// One line per round, in the shape `haijiawe trace` uses for its own counts.
 pub fn render_table(points: &[Point]) -> String {
     let mut out = String::new();
     for point in points {
@@ -218,7 +218,7 @@ fn now_ms() -> u128 {
 }
 
 /// Send one request and return the usage report the provider attached to it.
-fn send_once(provider: &dyn Provider, request: &Request) -> WenResult<Option<Usage>> {
+fn send_once(provider: &dyn Provider, request: &Request) -> HaijiaweResult<Option<Usage>> {
     let mut stream = provider.stream(request)?;
     let mut usage = None;
     loop {
@@ -240,12 +240,12 @@ fn send_once(provider: &dyn Provider, request: &Request) -> WenResult<Option<Usa
 }
 
 fn runtime_error(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "wen cache probe: {message}");
+    let _ = writeln!(stderr, "haijiawe cache probe: {message}");
     1
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    // `wen cache probe` is the only sub-command today; `probe` is part of the
+    // `haijiawe cache probe` is the only sub-command today; `probe` is part of the
     // spelling, not a flag, so it is consumed here and nowhere else.
     let args = match args.first().map(String::as_str) {
         Some("probe") => &args[1..],
@@ -275,7 +275,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                     i += 2;
                 }
                 None => {
-                    let _ = writeln!(stderr, "wen cache probe: --model needs a value");
+                    let _ = writeln!(stderr, "haijiawe cache probe: --model needs a value");
                     return 2;
                 }
             },
@@ -285,7 +285,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                     i += 2;
                 }
                 None => {
-                    let _ = writeln!(stderr, "wen cache probe: --wait needs a value");
+                    let _ = writeln!(stderr, "haijiawe cache probe: --wait needs a value");
                     return 2;
                 }
             },
@@ -295,12 +295,15 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                     i += 2;
                 }
                 None => {
-                    let _ = writeln!(stderr, "wen cache probe: --prefix-words needs a number");
+                    let _ = writeln!(
+                        stderr,
+                        "haijiawe cache probe: --prefix-words needs a number"
+                    );
                     return 2;
                 }
             },
             other => {
-                let _ = writeln!(stderr, "wen cache probe: unknown flag {other:?}");
+                let _ = writeln!(stderr, "haijiawe cache probe: unknown flag {other:?}");
                 let _ = stderr.write_all(USAGE.as_bytes());
                 return 2;
             }
@@ -309,20 +312,23 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let marks = match parse_marks(&waits) {
         Ok(marks) => marks,
         Err(message) => {
-            let _ = writeln!(stderr, "wen cache probe: {message}");
+            let _ = writeln!(stderr, "haijiawe cache probe: {message}");
             return 2;
         }
     };
     if prefix_words == 0 {
-        let _ = writeln!(stderr, "wen cache probe: --prefix-words must be positive");
+        let _ = writeln!(
+            stderr,
+            "haijiawe cache probe: --prefix-words must be positive"
+        );
         return 2;
     }
 
-    let path = match wen_config::default_path() {
+    let path = match haijiawe_config::default_path() {
         Ok(path) => path,
         Err(error) => return runtime_error(stderr, &format!("config: {}", error.message())),
     };
-    let cfg = match wen_config::Config::load(&path) {
+    let cfg = match haijiawe_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(error) => return runtime_error(stderr, &format!("config: {}", error.message())),
     };

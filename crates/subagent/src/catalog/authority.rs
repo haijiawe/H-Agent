@@ -20,8 +20,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use wen_core::event::EventType;
-use wen_core::{Error, ErrorKind, Result};
+use haijiawe_core::event::EventType;
+use haijiawe_core::{Error, ErrorKind, Result};
 
 use crate::child::{child_log_path, is_child_id, is_session_id};
 use crate::names::ROOT_AGENT_NAME;

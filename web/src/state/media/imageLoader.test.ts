@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionImageLoader } from './imageLoader';
 
-const createObjectURL = vi.fn(() => 'blob:wen-image');
+const createObjectURL = vi.fn(() => 'blob:haijiawe-image');
 const revokeObjectURL = vi.fn();
 const originalCreate = URL.createObjectURL;
 const originalRevoke = URL.revokeObjectURL;
@@ -39,7 +39,7 @@ describe('createSessionImageLoader', () => {
       baseUrl: 'http://127.0.0.1:9642',
     });
 
-    await expect(loader.load(image())).resolves.toBe('blob:wen-image');
+    await expect(loader.load(image())).resolves.toBe('blob:haijiawe-image');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`http://127.0.0.1:9642/api/sessions/s%2Fone/attachments/${'a'.repeat(32)}`);
@@ -47,11 +47,11 @@ describe('createSessionImageLoader', () => {
     expect(url).not.toContain('token');
 
     // A second read of the same id is served from the loader's own cache.
-    await expect(loader.load(image())).resolves.toBe('blob:wen-image');
+    await expect(loader.load(image())).resolves.toBe('blob:haijiawe-image');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     loader.dispose();
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:wen-image');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:haijiawe-image');
   });
 
   it('rejects an image without an id and never calls fetch', async () => {
@@ -74,7 +74,7 @@ describe('createSessionImageLoader', () => {
     const loader = createSessionImageLoader({ sessionId: 's', token: '' });
 
     await expect(loader.load(image())).rejects.toThrow('HTTP 404');
-    await expect(loader.load(image())).resolves.toBe('blob:wen-image');
+    await expect(loader.load(image())).resolves.toBe('blob:haijiawe-image');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     loader.dispose();
   });

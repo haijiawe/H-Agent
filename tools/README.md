@@ -1,6 +1,6 @@
 # tools/ — 两个不产出产品功能的 crate，只负责「不许退步」
 
-它们不是产品的一部分：`wen` 运行时不依赖它们。它们存在的理由是**把口头规矩变成退出码**。
+它们不是产品的一部分：`haijiawe` 运行时不依赖它们。它们存在的理由是**把口头规矩变成退出码**。
 一条只写在文档里的规则，会在第一次赶时间的时候消失；一条会红的检查不会。
 
 ## 里面有什么
@@ -25,7 +25,7 @@
 | `readme.missing` / `readme.unreadable` | crate 没有说明书，或读不出来 |
 | `readme.frontmatter` / `readme.key` / `readme.layer` | 七键缺失、写错、layer 与分层图不一致 |
 | `readme.section` | 缺 `做什么` / `公开面` / `依赖与边界` / `不要做` 里的一节 |
-| `docs.missing` | `wen help` 里提到的某个 `docs/*.md` 不存在 |
+| `docs.missing` | `haijiawe help` 里提到的某个 `docs/*.md` 不存在 |
 
 退出码：`0` 干净、`1` 有发现、`2` 用法错误。`-root <路径>` 可以检查另一棵树。
 

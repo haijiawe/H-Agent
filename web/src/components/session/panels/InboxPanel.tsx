@@ -10,7 +10,7 @@
 // show a stale list right after the operator queued a second message.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import type { WenApi } from '../../../api/core/client';
+import type { HaijiaweApi } from '../../../api/core/client';
 import type { InboxItem, InboxReport } from '../../../api/control/inbox';
 import { t as ui } from '../../../i18n';
 
@@ -120,7 +120,7 @@ export function InboxPanel({
   sessionId,
   onClose,
 }: {
-  api: WenApi;
+  api: HaijiaweApi;
   sessionId: string;
   onClose(): void;
 }): JSX.Element {

@@ -6,11 +6,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
-use wen_mcp::{
+use haijiawe_mcp::{
     dial, CallResult, Client, Error, Logger, NoopLogger, Server, ServerInfo, Transport,
     PROTOCOL_VERSION,
 };
+use serde_json::{json, Value};
 
 const WAIT: Duration = Duration::from_secs(3);
 
@@ -84,7 +84,7 @@ fn text(result: &CallResult) -> String {
         .unwrap_or_default()
 }
 
-fn notifications(client: &mut Box<dyn Client>) -> Vec<wen_mcp::Notification> {
+fn notifications(client: &mut Box<dyn Client>) -> Vec<haijiawe_mcp::Notification> {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = client.notifications();
@@ -422,29 +422,31 @@ fn minimal_environment_is_used_by_default() {
     wait_for(&rx, "tool:env");
     let env = text(&result);
     assert!(env.contains("PATH="), "env was {env}");
-    assert!(!env.contains("WEN_SECRET"), "env was {env}");
+    assert!(!env.contains("HAIJIWE_SECRET"), "env was {env}");
     let _ = client.close();
 }
 
 #[test]
 fn explicit_environment_is_exact() {
     let mut config = server("plain", None, 0);
-    config.env = vec!["WEN_SECRET=only".into(), "EMPTY=".into()];
+    config.env = vec!["HAIJIWE_SECRET=only".into(), "EMPTY=".into()];
     let (logger, rx) = CapturingLogger::new();
     let mut client = dial(&config, logger).expect("dial");
     client.initialize().expect("initialize");
     let result = client.call("env", json!({})).expect("env");
     wait_for(&rx, "tool:env");
     let env = text(&result);
-    assert!(env.contains("WEN_SECRET=only"), "env was {env}");
+    assert!(env.contains("HAIJIWE_SECRET=only"), "env was {env}");
     assert!(!env.contains("PATH="), "env was {env}");
     let _ = client.close();
 }
 
 #[test]
 fn graceful_close_writes_marker() {
-    let marker =
-        std::env::temp_dir().join(format!("wen-mcp-graceful-{}.marker", std::process::id()));
+    let marker = std::env::temp_dir().join(format!(
+        "haijiawe-mcp-graceful-{}.marker",
+        std::process::id()
+    ));
     let _ = fs::remove_file(&marker);
     let (logger, _rx) = CapturingLogger::new();
     let mut client = dial(&server("plain", Some(&marker), 0), logger).expect("dial");

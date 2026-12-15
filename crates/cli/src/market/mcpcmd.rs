@@ -1,4 +1,4 @@
-//! `wen mcp`: the MCP servers in `config.json`, and the off switch.
+//! `haijiawe mcp`: the MCP servers in `config.json`, and the off switch.
 //!
 //! The runtime reads `mcp.servers` and dials every usable entry. This command
 //! exists because an entry an operator wants to keep but not run had only one
@@ -13,12 +13,12 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use haijiawe_config::MCPServerConfig;
 use serde_json::{json, Value};
-use wen_config::MCPServerConfig;
 
 use crate::configio::{config_path, patch_root};
 
-use wen_server::control_route::{
+use haijiawe_server::control_route::{
     McpEntry, McpOAuthStatus, McpProbeReply, McpReport, McpTool, McpUpdateRequest, MutationReply,
 };
 
@@ -26,7 +26,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: wen mcp <command> [flags]
+pub const USAGE: &str = "usage: haijiawe mcp <command> [flags]
 
 List, install, enable or disable the MCP servers in config.json. `disabled` keeps
 an entry in the file without starting it.
@@ -40,7 +40,7 @@ commands:
   remove <name>        delete the entry
 
 oauth:
-  wen mcp login <server> [--no-browser|--manual]  authorize one HTTP server
+  haijiawe mcp login <server> [--no-browser|--manual]  authorize one HTTP server
   status <server>      whether a token is stored
   logout <server>      delete the stored token
 
@@ -109,7 +109,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "update" => update_command(&opt, &reordered, stdout, stderr),
         "remove" => remove(&opt, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "wen mcp: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(stderr, "haijiawe mcp: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -138,7 +138,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     match args.get(*index) {
                         Some(value) => Ok(value.clone()),
                         None => {
-                            let _ = writeln!(stderr, "wen mcp: --{name} needs a value");
+                            let _ = writeln!(stderr, "haijiawe mcp: --{name} needs a value");
                             Err(EXIT_USAGE)
                         }
                     }
@@ -158,12 +158,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "timeout-ms" => {
                 let value = take(&mut i)?;
                 opt.timeout_ms = value.parse().map_err(|_| {
-                    let _ = writeln!(stderr, "wen mcp: --timeout-ms needs a number");
+                    let _ = writeln!(stderr, "haijiawe mcp: --timeout-ms needs a number");
                     EXIT_USAGE
                 })?;
             }
             other => {
-                let _ = writeln!(stderr, "wen mcp: unknown flag --{other}");
+                let _ = writeln!(stderr, "haijiawe mcp: unknown flag --{other}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -221,7 +221,7 @@ fn list(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
             }
         }
         Err(message) => {
-            let _ = writeln!(stderr, "wen mcp: {message}");
+            let _ = writeln!(stderr, "haijiawe mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -232,7 +232,7 @@ fn list(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
 /// make the file and the panel disagree.
 pub fn catalog() -> std::result::Result<McpReport, String> {
     let path = config_path()?;
-    let cfg = wen_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let cfg = haijiawe_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let problems = cfg.mcp_warnings();
     let servers = cfg
         .mcp
@@ -264,7 +264,7 @@ pub fn catalog() -> std::result::Result<McpReport, String> {
 /// static "configuration complete" bit the list uses.
 pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
     let path = config_path()?;
-    let cfg = wen_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let cfg = haijiawe_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let server = cfg
         .mcp
         .servers
@@ -283,8 +283,8 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         });
     }
     let transport = match server.effective_transport() {
-        "stdio" => wen_mcp::Transport::Stdio,
-        "http" => wen_mcp::Transport::Http,
+        "stdio" => haijiawe_mcp::Transport::Stdio,
+        "http" => haijiawe_mcp::Transport::Http,
         _ => {
             return Ok(McpProbeReply {
                 name: name.to_string(),
@@ -324,7 +324,7 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
             }
         }
     }
-    let spec = wen_mcp::Server {
+    let spec = haijiawe_mcp::Server {
         name: server.name.clone(),
         transport,
         command: server.command.clone(),
@@ -338,7 +338,7 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         },
         reconnect: Default::default(),
     };
-    let mut client = match wen_mcp::dial(&spec, Arc::new(wen_mcp::NoopLogger)) {
+    let mut client = match haijiawe_mcp::dial(&spec, Arc::new(haijiawe_mcp::NoopLogger)) {
         Ok(client) => client,
         Err(error) => {
             return Ok(McpProbeReply {
@@ -402,9 +402,9 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
 
 fn server_with_oauth(
     name: &str,
-) -> std::result::Result<(wen_config::Config, MCPServerConfig), String> {
+) -> std::result::Result<(haijiawe_config::Config, MCPServerConfig), String> {
     let path = config_path()?;
-    let cfg = wen_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let cfg = haijiawe_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let server = cfg
         .mcp
         .servers
@@ -479,7 +479,7 @@ pub fn start_oauth(name: &str) -> std::result::Result<MutationReply, String> {
     }
     let thread_name = name.to_string();
     let spawned = std::thread::Builder::new()
-        .name("wen-mcp-oauth".to_string())
+        .name("haijiawe-mcp-oauth".to_string())
         .spawn(move || {
             let _ = super::mcp_oauth::login_server(&thread_name);
             if let Some(logins) = OAUTH_LOGINS.get() {
@@ -523,7 +523,7 @@ fn set_enabled(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(name) = server_name(opt, args).map(str::to_string) else {
-        let _ = writeln!(stderr, "wen mcp: enable/disable needs a server name");
+        let _ = writeln!(stderr, "haijiawe mcp: enable/disable needs a server name");
         return EXIT_USAGE;
     };
     match patch_server(&name, |entry| {
@@ -539,7 +539,7 @@ fn set_enabled(
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "wen mcp: {message}");
+            let _ = writeln!(stderr, "haijiawe mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -548,19 +548,19 @@ fn set_enabled(
 fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let name = opt.name.trim();
     if name.is_empty() {
-        let _ = writeln!(stderr, "wen mcp: install needs --name");
+        let _ = writeln!(stderr, "haijiawe mcp: install needs --name");
         return EXIT_USAGE;
     }
     let mut command: Vec<String> = opt.commands.clone();
     command.extend(opt.args.iter().cloned());
     if command.is_empty() && opt.url.trim().is_empty() {
-        let _ = writeln!(stderr, "wen mcp: install needs --command or --url");
+        let _ = writeln!(stderr, "haijiawe mcp: install needs --command or --url");
         return EXIT_USAGE;
     }
     let mut env = Vec::new();
     for pair in &opt.env {
         if !pair.contains('=') {
-            let _ = writeln!(stderr, "wen mcp: --env needs K=V, got {pair:?}");
+            let _ = writeln!(stderr, "haijiawe mcp: --env needs K=V, got {pair:?}");
             return EXIT_USAGE;
         }
         env.push(pair.clone());
@@ -568,7 +568,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let mut headers = BTreeMap::new();
     for pair in &opt.headers {
         let Some((key, value)) = pair.split_once('=') else {
-            let _ = writeln!(stderr, "wen mcp: --header needs K=V, got {pair:?}");
+            let _ = writeln!(stderr, "haijiawe mcp: --header needs K=V, got {pair:?}");
             return EXIT_USAGE;
         };
         headers.insert(key.trim().to_string(), value.trim().to_string());
@@ -600,7 +600,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "wen mcp: {message}");
+            let _ = writeln!(stderr, "haijiawe mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -608,7 +608,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
 
 fn remove(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(name) = server_name(opt, args).map(str::to_string) else {
-        let _ = writeln!(stderr, "wen mcp: remove needs a server name");
+        let _ = writeln!(stderr, "haijiawe mcp: remove needs a server name");
         return EXIT_USAGE;
     };
     match patch_root(|root| {
@@ -625,7 +625,7 @@ fn remove(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut d
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "wen mcp: {message}");
+            let _ = writeln!(stderr, "haijiawe mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -773,7 +773,7 @@ fn update_command(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(name) = server_name(opt, args).map(str::to_string) else {
-        let _ = writeln!(stderr, "wen mcp: update needs a server name");
+        let _ = writeln!(stderr, "haijiawe mcp: update needs a server name");
         return EXIT_USAGE;
     };
     let mut command = opt.commands.clone();
@@ -800,7 +800,7 @@ fn update_command(
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "wen mcp: {message}");
+            let _ = writeln!(stderr, "haijiawe mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -809,7 +809,7 @@ fn update_command(
 fn parse_env(pairs: &[String], stderr: &mut dyn Write) -> Option<Vec<String>> {
     for pair in pairs {
         if !pair.contains('=') {
-            let _ = writeln!(stderr, "wen mcp: --env needs K=V, got {pair:?}");
+            let _ = writeln!(stderr, "haijiawe mcp: --env needs K=V, got {pair:?}");
             return None;
         }
     }
@@ -823,7 +823,7 @@ fn parse_headers(
     let mut headers = std::collections::BTreeMap::new();
     for pair in pairs {
         let Some((key, value)) = pair.split_once('=') else {
-            let _ = writeln!(stderr, "wen mcp: --header needs K=V, got {pair:?}");
+            let _ = writeln!(stderr, "haijiawe mcp: --header needs K=V, got {pair:?}");
             return None;
         };
         headers.insert(key.trim().to_string(), value.trim().to_string());

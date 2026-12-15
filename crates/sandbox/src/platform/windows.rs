@@ -22,7 +22,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use wen_core::{Error, ErrorKind, Result as CoreResult};
+use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::appcontainer;
 use crate::job_windows::{
@@ -430,7 +430,7 @@ impl Enforcer for JobEnforcer {
     fn runner_failure_signatures(&self) -> &'static [&'static str] {
         // The restricted-token wrapper prints this before it fails to start
         // the child; the command never ran when this line is present.
-        &["wen: sandbox:", "wen: sandbox wrapper:"]
+        &["haijiawe: sandbox:", "haijiawe: sandbox wrapper:"]
     }
 
     fn runner_failure_exit_codes(&self) -> &'static [i32] {

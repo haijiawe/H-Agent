@@ -69,7 +69,7 @@ fn main() {
         "spawn-writer" => {
             let sentinel = rest.first().cloned().unwrap_or_default();
             let Ok(current) = std::env::current_exe() else {
-                eprintln!("wen-exec-helper: cannot resolve own executable");
+                eprintln!("haijiawe-exec-helper: cannot resolve own executable");
                 return;
             };
             let child = std::process::Command::new(current)
@@ -98,7 +98,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("wen-exec-helper: unknown mode {mode:?}");
+            eprintln!("haijiawe-exec-helper: unknown mode {mode:?}");
             std::process::exit(2);
         }
     }

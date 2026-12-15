@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use wen_experts::Set as ExpertSet;
-use wen_skill::scan;
-use wen_tool::{Registry, Rule, Tool, ACTION_ALLOW};
+use haijiawe_experts::Set as ExpertSet;
+use haijiawe_skill::scan;
+use haijiawe_tool::{Registry, Rule, Tool, ACTION_ALLOW};
 
 use crate::bridges;
 
@@ -35,7 +35,7 @@ pub(super) fn find_experts(options: &BuildOptions<'_>, notes: &mut Notes) -> Opt
         .collect();
     if !expert_roots.is_empty() {
         for root in &expert_roots {
-            match wen_experts::scan(root) {
+            match haijiawe_experts::scan(root) {
                 Ok(set) => {
                     if set.is_empty() {
                         continue;
@@ -162,7 +162,7 @@ pub(super) fn apply_workbench(
     registry: Arc<Registry>,
     team_wanted: bool,
     notes: &mut Notes,
-) -> wen_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
+) -> haijiawe_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
     let Some(pack) = options.workbench else {
         return Ok((registry, None));
     };
@@ -174,15 +174,15 @@ pub(super) fn apply_workbench(
         available.push(bridges::TEAM_TOOL_NAME.to_string());
     }
     if options.cfg.subagent.max_depth > 0 {
-        available.push(wen_subagent::TOOL_NAME.to_string());
+        available.push(haijiawe_subagent::TOOL_NAME.to_string());
         // Registered alongside it, from the same runner, whenever the parent is
         // known: a pack that names `wait_agent` must not be told it is missing.
-        available.push(wen_subagent::LIST_NAME.to_string());
-        available.push(wen_subagent::WAIT_NAME.to_string());
+        available.push(haijiawe_subagent::LIST_NAME.to_string());
+        available.push(haijiawe_subagent::WAIT_NAME.to_string());
     }
     available.sort();
     available.dedup();
-    let missing = wen_workbench::missing_tools(pack, &available);
+    let missing = haijiawe_workbench::missing_tools(pack, &available);
     if !missing.is_empty() {
         let listed = missing
             .iter()
@@ -200,9 +200,12 @@ pub(super) fn apply_workbench(
                 pack.slug
             )
         };
-        return Err(wen_core::Error::new(wen_core::ErrorKind::Invalid, message));
+        return Err(haijiawe_core::Error::new(
+            haijiawe_core::ErrorKind::Invalid,
+            message,
+        ));
     }
-    let mut keep = wen_workbench::effective_tools(pack, &available);
+    let mut keep = haijiawe_workbench::effective_tools(pack, &available);
     // A pack may narrow MCP to a named set of servers. The connection phase has
     // already registered every configured server, so the filter is applied here,
     // before the registry is handed to team and subagent bridges. Empty means

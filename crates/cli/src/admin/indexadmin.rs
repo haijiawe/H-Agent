@@ -1,4 +1,4 @@
-//! Runs `wen index` for the HTTP panel and hands the totals to the server.
+//! Runs `haijiawe index` for the HTTP panel and hands the totals to the server.
 //!
 //! The server cannot open the index itself (that would make L3 depend on the
 //! store layer), so this adapter is the CLI half of the same split as
@@ -12,9 +12,9 @@
 use serde::Deserialize;
 use std::sync::{Mutex, MutexGuard};
 
-use wen_server::index_route::{Admin, Report, Stats};
+use haijiawe_server::index_route::{Admin, Report, Stats};
 
-/// The part of `wen index --json` this panel needs. The command also lists
+/// The part of `haijiawe index --json` this panel needs. The command also lists
 /// the newest sessions; the panel does not render them, and serde ignores them.
 #[derive(Deserialize)]
 struct CliReport {
@@ -47,13 +47,13 @@ impl IndexAdmin {
         if code != crate::EXIT_OK {
             let message = String::from_utf8_lossy(&err).trim().to_owned();
             return Err(if message.is_empty() {
-                format!("wen index exited with {code}")
+                format!("haijiawe index exited with {code}")
             } else {
                 message
             });
         }
         let cli: CliReport = serde_json::from_slice(&out)
-            .map_err(|error| format!("wen index printed invalid JSON: {error}"))?;
+            .map_err(|error| format!("haijiawe index printed invalid JSON: {error}"))?;
         Ok(Report {
             available: true,
             db: cli.db,
@@ -67,7 +67,7 @@ impl IndexAdmin {
 impl Admin for IndexAdmin {
     fn stats(&self) -> Result<Report, String> {
         let _gate = self.gate()?;
-        // `wen index` deliberately refuses to open a missing file, because
+        // `haijiawe index` deliberately refuses to open a missing file, because
         // opening would create an empty index and answer "0 sessions" for a
         // directory full of logs. The panel needs the same distinction, so the
         // existence check happens before the command, not by parsing its error.

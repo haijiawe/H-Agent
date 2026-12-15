@@ -11,14 +11,14 @@ const RECIPES = [
     title: 'settings.developer.tool.title',
     body: 'settings.developer.tool.body',
     path: 'crates/tool/examples/echo_tool.rs',
-    command: 'cargo run -p wen-tool --example echo_tool',
+    command: 'cargo run -p haijiawe-tool --example echo_tool',
   },
   {
     id: 'plugin',
     title: 'settings.developer.plugin.title',
     body: 'settings.developer.plugin.body',
     path: 'examples/plugins/hello/',
-    command: "wen plugin call hello greet --args '{\"name\":\"world\"}'",
+    command: "haijiawe plugin call hello greet --args '{\"name\":\"world\"}'",
   },
   {
     id: 'page',

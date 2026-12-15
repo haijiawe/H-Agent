@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadPins, savePins } from './pins';
 
-const KEY = 'wen.nav.pins.v1';
+const KEY = 'haijiawe.nav.pins.v1';
 
 describe('pins', () => {
   beforeEach(() => {

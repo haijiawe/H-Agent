@@ -6,15 +6,15 @@
 
 use std::sync::{Arc, Mutex};
 
+use haijiawe_config::Config;
+use haijiawe_llm::ToolSpec;
+use haijiawe_tool::{is_edit_tool, Call, Executor, Registry};
 use serde_json::Value;
-use wen_config::Config;
-use wen_llm::ToolSpec;
-use wen_tool::{is_edit_tool, Call, Executor, Registry};
 
 use super::Notes;
 
 /// A logger that collects diagnostics for the caller to print. Both
-/// `wen-mcp` and `wen-subagent` define their own narrow `Logger` trait on
+/// `haijiawe-mcp` and `haijiawe-subagent` define their own narrow `Logger` trait on
 /// purpose (neither may depend on a CLI type), so this implements both.
 #[derive(Clone, Default)]
 pub struct NoteLogger {
@@ -36,7 +36,7 @@ impl NoteLogger {
     }
 }
 
-impl wen_mcp::Logger for NoteLogger {
+impl haijiawe_mcp::Logger for NoteLogger {
     fn debug(&self, message: &str) {
         // Debug output is protocol chatter; it is only interesting when
         // something is wrong, and then the warning says so.
@@ -48,7 +48,7 @@ impl wen_mcp::Logger for NoteLogger {
     }
 }
 
-impl wen_subagent::Logger for NoteLogger {
+impl haijiawe_subagent::Logger for NoteLogger {
     fn info(&self, message: &str) {
         self.push("subagent", message);
     }
@@ -72,7 +72,7 @@ pub(super) struct ExecutorRunner {
     pub(super) auto_verify: Option<String>,
 }
 
-impl wen_agent::ToolRunner for ExecutorRunner {
+impl haijiawe_agent::ToolRunner for ExecutorRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         self.executor.specs()
     }
@@ -85,7 +85,10 @@ impl wen_agent::ToolRunner for ExecutorRunner {
         self.auto_verify.clone()
     }
 
-    fn run(&self, call: wen_llm::ToolCall) -> wen_core::Result<wen_agent::ToolResult> {
+    fn run(
+        &self,
+        call: haijiawe_llm::ToolCall,
+    ) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
         let input = Call::from_tool_call(&call, self.executor.workspace());
         let mut out = self.executor.run(input);
         self.verify_after_edit(&call, &mut out);
@@ -94,9 +97,9 @@ impl wen_agent::ToolRunner for ExecutorRunner {
 
     fn execute_batch(
         &self,
-        calls: &[wen_llm::ToolCall],
+        calls: &[haijiawe_llm::ToolCall],
         max_parallel: usize,
-    ) -> Vec<wen_core::Result<wen_agent::ToolResult>> {
+    ) -> Vec<haijiawe_core::Result<haijiawe_agent::ToolResult>> {
         // A batch group is read-only by construction, but this adapter owns the
         // auto-verify behaviour, so a single call or a group containing an edit
         // goes through `run` and cannot skip it.
@@ -116,9 +119,9 @@ impl wen_agent::ToolRunner for ExecutorRunner {
 
     fn run_in(
         &self,
-        call: wen_llm::ToolCall,
+        call: haijiawe_llm::ToolCall,
         workspace: &str,
-    ) -> wen_core::Result<wen_agent::ToolResult> {
+    ) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         Ok(agent_result(
             self.executor
@@ -129,10 +132,10 @@ impl wen_agent::ToolRunner for ExecutorRunner {
 
     fn run_in_preapproved(
         &self,
-        call: wen_llm::ToolCall,
+        call: haijiawe_llm::ToolCall,
         workspace: &str,
         approved_escalation: bool,
-    ) -> wen_core::Result<wen_agent::ToolResult> {
+    ) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         let executor = self.executor.with_workspace(workspace.to_string());
         let executor = if approved_escalation {
@@ -151,9 +154,9 @@ impl ExecutorRunner {
     /// gets it from `Runtime::runner()` instead of from an adapter it would have
     /// to write. *When* to run — the turn opted in, the call was an edit, the
     /// edit succeeded — is decided here; *how* the answer folds into the result
-    /// is `wen_tool::Result::with_auto_verify`, because the subagent
+    /// is `haijiawe_tool::Result::with_auto_verify`, because the subagent
     /// and team runners apply the same contract and it must not drift.
-    fn verify_after_edit(&self, call: &wen_llm::ToolCall, result: &mut wen_tool::Result) {
+    fn verify_after_edit(&self, call: &haijiawe_llm::ToolCall, result: &mut haijiawe_tool::Result) {
         let Some(only) = &self.auto_verify else {
             return;
         };
@@ -185,8 +188,8 @@ pub(super) fn auto_verify_group(registry: &Registry, cfg: &Config) -> Option<Str
         .then(|| cfg.verify.only.clone())
 }
 
-pub(super) fn agent_result(out: wen_tool::Result) -> wen_agent::ToolResult {
-    wen_agent::ToolResult {
+pub(super) fn agent_result(out: haijiawe_tool::Result) -> haijiawe_agent::ToolResult {
+    haijiawe_agent::ToolResult {
         output: out.output,
         is_error: out.is_error,
         code: out.code,

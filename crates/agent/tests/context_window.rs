@@ -8,8 +8,8 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use wen_agent::{Agent, ContextBudget, Options};
-use wen_llm::{Delta, Request};
+use haijiawe_agent::{Agent, ContextBudget, Options};
+use haijiawe_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -76,7 +76,11 @@ fn run(
     compact_at: usize,
     max_tokens: Option<i64>,
     text: &str,
-) -> (Request, Option<wen_core::Error>, Vec<wen_core::Event>) {
+) -> (
+    Request,
+    Option<haijiawe_core::Error>,
+    Vec<haijiawe_core::Event>,
+) {
     let store = open_store(path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
@@ -98,7 +102,7 @@ fn run(
     (request, error, read_all(&open_store(path)))
 }
 
-fn error_code(events: &[wen_core::Event]) -> Option<&str> {
+fn error_code(events: &[haijiawe_core::Event]) -> Option<&str> {
     events
         .iter()
         .find(|event| event.typ == "error")

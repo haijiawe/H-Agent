@@ -1,5 +1,5 @@
 [package]
-name = "wen-subagent"
+name = "haijiawe-subagent"
 description = "delegated child agents: fresh logs, chained parents, fail-closed tools"
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-wen-core = { path = "../core" }
-wen-session = { path = "../session" }
-wen-llm = { path = "../llm" }
-wen-agent = { path = "../agent" }
-wen-tool = { path = "../tool" }
+haijiawe-core = { path = "../core" }
+haijiawe-session = { path = "../session" }
+haijiawe-llm = { path = "../llm" }
+haijiawe-agent = { path = "../agent" }
+haijiawe-tool = { path = "../tool" }
 serde.workspace = true
 serde_json.workspace = true

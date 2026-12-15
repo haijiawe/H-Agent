@@ -42,9 +42,9 @@
 
 不加别的阶段。这个封闭集合只住在一个地方（`crates/agent` 的 hook 模块，五个名字），集合之外的阶段会按名字被拒，就像 `crates/plugin/src/protocol/mod.rs` 已经在拒绝 `"during_breakfast"` 那样。插件协议只承认其中三个（`before_turn`、`before_tool`、`after_tool`），因为 `request` 与 `request-error` 是宿主传输策略的缝，不是插件要表达的东西。
 
-## 3. 为什么用 Rust 写、放在 `wen-agent` 里而不是新开 crate
+## 3. 为什么用 Rust 写、放在 `haijiawe-agent` 里而不是新开 crate
 
-这个缝大约是几个 `Arc<dyn Fn>` 加相应调用点。为它开一个 crate，会得到一个只有一条内部边、没有第二个实现者的边界。它住在 `wen-agent`——拥有循环的那个 crate 里。*填充*这个缝的插件桥住在 `crates/cli`（它需要 `wen-plugin`），跟 MCP 桥完全一样——`wen-agent` 不该知道插件或 Cordis 的存在。
+这个缝大约是几个 `Arc<dyn Fn>` 加相应调用点。为它开一个 crate，会得到一个只有一条内部边、没有第二个实现者的边界。它住在 `haijiawe-agent`——拥有循环的那个 crate 里。*填充*这个缝的插件桥住在 `crates/cli`（它需要 `haijiawe-plugin`），跟 MCP 桥完全一样——`haijiawe-agent` 不该知道插件或 Cordis 的存在。
 
 ## 4. 为什么这东西发得出去
 

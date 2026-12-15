@@ -12,10 +12,10 @@ mod common;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use haijiawe_agent::{Agent, Options, ToolResult, ToolRunner};
+use haijiawe_core::{Event, EventType};
+use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
-use wen_agent::{Agent, Options, ToolResult, ToolRunner};
-use wen_core::{Event, EventType};
-use wen_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -79,7 +79,7 @@ impl ToolRunner for Shrinking {
         specs
     }
 
-    fn run(&self, call: ToolCall) -> wen_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> haijiawe_core::Result<ToolResult> {
         self.ran.store(true, Ordering::SeqCst);
         Ok(ToolResult {
             output: format!("ran {}", call.name),

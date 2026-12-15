@@ -24,8 +24,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use wen_config::Config;
-use wen_workbench::Set;
+use haijiawe_config::Config;
+use haijiawe_workbench::Set;
 
 /// The slug a process starts with when nothing else says otherwise.
 ///
@@ -130,7 +130,7 @@ pub fn load(cfg: &Config) -> Packs {
 fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
     let mut notes: Vec<String> = Vec::new();
     let mut failed = false;
-    let mut set = match wen_workbench::builtin() {
+    let mut set = match haijiawe_workbench::builtin() {
         Ok(set) => set,
         Err(err) => {
             // Compiled-in packs can only fail if the tree itself is broken. Say
@@ -145,7 +145,7 @@ fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
         }
     };
     for root in roots {
-        match wen_workbench::scan(root) {
+        match haijiawe_workbench::scan(root) {
             Ok(found) if !found.is_empty() => {
                 set = set.overlay(found);
                 break;
@@ -162,16 +162,16 @@ fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
 
 /// The slug in force for the session whose log is `log`.
 ///
-/// Reads through a short-lived [`wen_session::Store`] and drops it before
+/// Reads through a short-lived [`haijiawe_session::Store`] and drops it before
 /// returning, because the caller may be about to append through the server's own
 /// handle: two handles on one log are two seq counters.
-pub fn slug_in_force(log: &Path, fallback: &str) -> wen_core::Result<String> {
+pub fn slug_in_force(log: &Path, fallback: &str) -> haijiawe_core::Result<String> {
     if !log.exists() {
         // Nothing has been written yet, so nothing has been recorded yet.
         return Ok(fallback.to_string());
     }
-    let store = wen_session::Store::open(log, wen_session::store::configured())?;
-    let mut projection = wen_session::Projection::new();
+    let store = haijiawe_session::Store::open(log, haijiawe_session::store::configured())?;
+    let mut projection = haijiawe_session::Projection::new();
     let read = store.read_from(1, |event| projection.apply(event));
     drop(store);
     read?;
@@ -186,12 +186,12 @@ pub fn slug_in_force(log: &Path, fallback: &str) -> wen_core::Result<String> {
 ///
 /// Same fold as [`slug_in_force`], and the same refusal rule: a log that exists
 /// but cannot be read is an error, never a fallback to the loosest mode.
-pub fn approve_in_force(log: &Path, fallback: &str) -> wen_core::Result<String> {
+pub fn approve_in_force(log: &Path, fallback: &str) -> haijiawe_core::Result<String> {
     if !log.exists() {
         return Ok(fallback.to_string());
     }
-    let store = wen_session::Store::open(log, wen_session::store::configured())?;
-    let mut projection = wen_session::Projection::new();
+    let store = haijiawe_session::Store::open(log, haijiawe_session::store::configured())?;
+    let mut projection = haijiawe_session::Projection::new();
     let read = store.read_from(1, |event| projection.apply(event));
     drop(store);
     read?;
@@ -206,12 +206,12 @@ pub fn approve_in_force(log: &Path, fallback: &str) -> wen_core::Result<String> 
 ///
 /// Same fold and the same refusal rule as [`approve_in_force`]: a log that
 /// exists but cannot be read is an error, never a fallback to the loosest mode.
-pub fn sandbox_in_force(log: &Path, fallback: &str) -> wen_core::Result<String> {
+pub fn sandbox_in_force(log: &Path, fallback: &str) -> haijiawe_core::Result<String> {
     if !log.exists() {
         return Ok(fallback.to_string());
     }
-    let store = wen_session::Store::open(log, wen_session::store::configured())?;
-    let mut projection = wen_session::Projection::new();
+    let store = haijiawe_session::Store::open(log, haijiawe_session::store::configured())?;
+    let mut projection = haijiawe_session::Projection::new();
     let read = store.read_from(1, |event| projection.apply(event));
     drop(store);
     read?;
@@ -224,15 +224,15 @@ pub fn sandbox_in_force(log: &Path, fallback: &str) -> wen_core::Result<String> 
 
 /// The catalog as the wire carries it.
 ///
-/// The conversion lives here rather than in `wen-workbench` because that
+/// The conversion lives here rather than in `haijiawe-workbench` because that
 /// crate is L1 and must not know the protocol; and rather than in the server
 /// because reading packs needs a crate the server must not depend on. The prompt
 /// body is deliberately absent: a browser picks a pack, it does not read the
 /// instructions the model will be given.
-pub fn infos(set: &Set) -> Vec<wen_protocol::WorkbenchInfo> {
+pub fn infos(set: &Set) -> Vec<haijiawe_protocol::WorkbenchInfo> {
     set.catalog()
         .into_iter()
-        .map(|entry| wen_protocol::WorkbenchInfo {
+        .map(|entry| haijiawe_protocol::WorkbenchInfo {
             slug: entry.slug,
             name: entry.name,
             description: entry.description,
@@ -255,8 +255,8 @@ pub fn infos(set: &Set) -> Vec<wen_protocol::WorkbenchInfo> {
 ///
 /// The catalog deliberately omits the prompt; the detail route is the one place
 /// that hands it to a browser, and only after the editor asked for that slug.
-pub fn detail(pack: &wen_workbench::Workbench) -> wen_protocol::WorkbenchDetail {
-    wen_protocol::WorkbenchDetail {
+pub fn detail(pack: &haijiawe_workbench::Workbench) -> haijiawe_protocol::WorkbenchDetail {
+    haijiawe_protocol::WorkbenchDetail {
         slug: pack.slug.clone(),
         name: pack.name.clone(),
         description: pack.description.clone(),
@@ -287,7 +287,7 @@ mod tests {
 
     fn scratch(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "wen-packs-{label}-{}-{}",
+            "haijiawe-packs-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn a_failed_reload_keeps_the_last_good_set_instead_of_falling_back_to_builtins() {
         let root = scratch("reload");
-        wen_workbench::save(&root, &wen_workbench::Draft::blank("custom"))
+        haijiawe_workbench::save(&root, &haijiawe_workbench::Draft::blank("custom"))
             .expect("save a valid pack");
         let packs = packs_at(&root);
         assert!(packs.set().get("custom").is_some());

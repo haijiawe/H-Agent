@@ -14,12 +14,12 @@
 //! Each carries `synthetic:true`, so a reader can tell a repair from something
 //! a model or tool actually produced. The parent is never touched.
 
+use haijiawe_core::{new_id, now_millis, Error, ErrorKind, Event, EventType, Result};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use wen_core::{new_id, now_millis, Error, ErrorKind, Event, EventType, Result};
 
 use crate::log::repair::{close_open_tail, OpenTail};
 use crate::projection::Projection;

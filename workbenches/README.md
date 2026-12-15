@@ -1,7 +1,7 @@
 ---
 dir: workbenches
 role: 随树发布的工作台能力包；一个目录一个工作台
-gate: cargo test -p wen-workbench --offline
+gate: cargo test -p haijiawe-workbench --offline
 ---
 
 # workbenches

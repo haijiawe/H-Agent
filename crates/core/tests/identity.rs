@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use wen_core::identity;
+use haijiawe_core::identity;
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -150,7 +150,7 @@ fn identity_matches_workspace_names() {
         }
         assert!(
             package == name || package.starts_with(&prefix),
-            "底层名字不一致：identity::NAME = \"{name}\"，但 {} 的 [package] name = \"{package}\"。\n改名前请同步 crates/core/src/identity.rs、各 Cargo.toml、环境变量与 docs/removals.md。",
+            "底层名字不一致：identity::NAME = \"{name}\"，但 {} 的 [package] name = \"{package}\"。\n底层名字固定不可改：包名前缀应是 `{prefix}`，二进制名应是 `{name}`；门禁报到这里说明有人改断了底层名字。",
             manifest.strip_prefix(&root).unwrap_or(&manifest).display()
         );
         checked += 1;
@@ -168,28 +168,32 @@ fn identity_matches_workspace_names() {
 #[test]
 fn identity_constants_agree() {
     let name = identity::NAME;
-    assert_eq!(identity::ENV_PREFIX, format!("{}_", name.to_uppercase()));
+    assert_eq!(identity::BRAND, "HAIJIWE");
+    assert_eq!(name, "haijiawe");
+    assert_eq!(identity::ENV_PREFIX, format!("{}_", identity::BRAND));
     assert_eq!(identity::HOME_ENV, format!("{}HOME", identity::ENV_PREFIX));
     assert_eq!(identity::HOME_DIR, format!(".{name}"));
     assert_eq!(identity::WS_SUBPROTOCOL, format!("{name}.v1"));
     assert_eq!(
         identity::PROTOCOL_HEADER,
-        format!("X-{}-Protocol", name.to_uppercase())
+        format!("X-{}-Protocol", identity::BRAND)
     );
 }
 
 #[test]
-fn mismatch_note_is_soft() {
-    assert_eq!(identity::binary_mismatch_note(identity::NAME), None);
+fn mismatched_binary_is_rejected() {
+    assert_eq!(identity::binary_mismatch_error(identity::NAME), None);
     assert_eq!(
-        identity::binary_mismatch_note(&identity::NAME.to_uppercase()),
+        identity::binary_mismatch_error(&identity::NAME.to_uppercase()),
         None
     );
-    let note = identity::binary_mismatch_note("renamed").expect("different name gives a note");
-    assert!(note.contains(identity::NAME), "{note}");
-    assert!(note.contains("renamed"), "{note}");
+    let error =
+        identity::binary_mismatch_error("renamed").expect("different name gives a hard error");
+    assert!(error.contains(identity::NAME), "{error}");
+    assert!(error.contains(identity::BRAND), "{error}");
+    assert!(error.contains("renamed"), "{error}");
     assert!(
-        note.contains("功能不受影响"),
-        "the note must say it does not block: {note}"
+        error.contains("拒绝启动"),
+        "the mismatch must refuse to start: {error}"
     );
 }

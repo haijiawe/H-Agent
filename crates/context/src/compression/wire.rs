@@ -13,9 +13,9 @@
 //! state a reader could catch.
 
 use crate::block::Block;
+use haijiawe_core::event::{Event, EventType};
+use haijiawe_core::{Error, ErrorKind, Result};
 use serde_json::{Map, Value};
-use wen_core::event::{Event, EventType};
-use wen_core::{Error, ErrorKind, Result};
 
 /// The event type, spelled once. `EventType::CONTEXT_COMPRESSED` must equal
 /// this, and the conformance corpus asserts the spelling.

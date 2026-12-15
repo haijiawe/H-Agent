@@ -50,8 +50,8 @@ impl AskUserTool {
 }
 
 impl Tool for AskUserTool {
-    fn spec(&self) -> wen_llm::ToolSpec {
-        wen_llm::ToolSpec {
+    fn spec(&self) -> haijiawe_llm::ToolSpec {
+        haijiawe_llm::ToolSpec {
             name: "ask_user_question".into(),
             description: [
                 "Ask the person you are working for one question and wait for their answer.",

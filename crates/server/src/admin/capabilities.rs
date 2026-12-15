@@ -1,8 +1,8 @@
 //! What this process can do, as a read-only snapshot for the browser.
 //!
 //! Layer L3. The server is deliberately the wrong place to *discover* these
-//! things: a plugin root needs `wen-plugin`, a roster needs `wen-experts`, a
-//! bundle list needs `wen-market`, and pulling those in would turn the HTTP
+//! things: a plugin root needs `haijiawe-plugin`, a roster needs `haijiawe-experts`, a
+//! bundle list needs `haijiawe-market`, and pulling those in would turn the HTTP
 //! layer into the assembly layer (and would put process-spawning code on the
 //! request path). So the CLI computes the report once at startup, and this crate
 //! only carries and serialises it.
@@ -21,7 +21,7 @@
 //! experts, teams, bundles, skills, MCP servers, and the tool list — can only be
 //! discovered by the CLI, because discovering it means reading roots that belong
 //! to crates above this one. Build vocabulary cannot: `events` comes from
-//! `wen_core::EventType::ALL` and `routes` from [`crate::ROUTES`], both of
+//! `haijiawe_core::EventType::ALL` and `routes` from [`crate::ROUTES`], both of
 //! which this crate already has. `crate::Server::capability_report` therefore
 //! fills those two on every request, so no caller can forget them and no
 //! snapshot can claim a build knows zero event types.

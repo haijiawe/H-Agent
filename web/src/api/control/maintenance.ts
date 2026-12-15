@@ -14,7 +14,7 @@ export interface WorktreeRow {
 
 export interface WorktreeReport {
   worktrees: WorktreeRow[];
-  /** `<workspace>/.wen/worktrees`. */
+  /** `<workspace>/.haijiawe/worktrees`. */
   root: string;
   diagnostics: string[];
 }
@@ -32,7 +32,7 @@ export interface CheckpointRow {
 
 export interface CheckpointReport {
   checkpoints: CheckpointRow[];
-  /** `<workspace>/.wen/checkpoints`. */
+  /** `<workspace>/.haijiawe/checkpoints`. */
   path: string;
   diagnostics: string[];
 }

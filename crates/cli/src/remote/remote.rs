@@ -9,9 +9,9 @@ use std::path::Path;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use wen_exec::{Pipe, Result as ExecResult};
-use wen_sandbox::Mode;
-use wen_tool::RemoteShell;
+use haijiawe_exec::{Pipe, Result as ExecResult};
+use haijiawe_sandbox::Mode;
+use haijiawe_tool::RemoteShell;
 
 /// The four flag values that describe one remote shell. Empty strings mean the
 /// flag was absent; `port` is already parsed because a malformed port is a
@@ -83,7 +83,7 @@ fn run_probe(remote: &RemoteShell, script: &str) -> Result<ExecResult, String> {
 
 /// Fail closed unless the local and remote directories are actually one tree.
 ///
-/// Both sides write a uniquely named marker under `.wen/` and read each
+/// Both sides write a uniquely named marker under `.haijiawe/` and read each
 /// other's marker. A live shared mount or a bidirectional sync passes; two
 /// independent trees do not, and a one-time clone is not enough. The markers
 /// are removed on every path, including failure, but a killed process can leave
@@ -97,8 +97,8 @@ where
     F: Fn(&str) -> Result<ExecResult, String>,
 {
     let nonce = marker_nonce();
-    let local_rel = format!(".wen/.ssh-workspace-check-{nonce}-local");
-    let remote_rel = format!(".wen/.ssh-workspace-check-{nonce}-remote");
+    let local_rel = format!(".haijiawe/.ssh-workspace-check-{nonce}-local");
+    let remote_rel = format!(".haijiawe/.ssh-workspace-check-{nonce}-remote");
     let local_marker = local.join(&local_rel);
     let remote_marker_in_local = local.join(&remote_rel);
     let local_token = format!("local-{nonce}");
@@ -136,7 +136,7 @@ where
         }
 
         let write = run(&format!(
-            "mkdir -p .wen && printf '%s' '{remote_token}' > {remote_rel}"
+            "mkdir -p .haijiawe && printf '%s' '{remote_token}' > {remote_rel}"
         ))?;
         if write.exit_code != 0 {
             return Err(format!(
@@ -179,10 +179,10 @@ where
     F: Fn(&str) -> Result<ExecResult, String>,
 {
     let nonce = marker_nonce();
-    let marker = format!(".wen/.ssh-fs-check-{nonce}");
+    let marker = format!(".haijiawe/.ssh-fs-check-{nonce}");
     let token = format!("remote-fs-{nonce}");
     let script = format!(
-        "mkdir -p .wen || exit 7; printf '%s' '{token}' > {marker} || exit 7; cat {marker} || exit 4; rm -f {marker} || true"
+        "mkdir -p .haijiawe || exit 7; printf '%s' '{token}' > {marker} || exit 7; cat {marker} || exit 4; rm -f {marker} || true"
     );
     let result = run(&script)?;
     if result.exit_code != 0 {
@@ -251,8 +251,8 @@ mod tests {
 
     impl TempDir {
         fn new(label: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("wen-remote-check-{label}-{}", marker_nonce()));
+            let path = std::env::temp_dir()
+                .join(format!("haijiawe-remote-check-{label}-{}", marker_nonce()));
             fs::create_dir_all(&path).expect("temp dir");
             Self(path)
         }
@@ -294,7 +294,7 @@ mod tests {
                     }),
                 };
             }
-            if script.starts_with("mkdir -p .wen && printf '%s' '") {
+            if script.starts_with("mkdir -p .haijiawe && printf '%s' '") {
                 let token = script
                     .split("printf '%s' '")
                     .nth(1)
@@ -360,8 +360,8 @@ mod tests {
         let remote = RemoteShell::new("host", "/remote").expect("remote");
         check_shared_workspace_with(&remote, &dir.0, shared_runner(dir.0.clone()))
             .expect("a shared tree passes");
-        let leftovers = fs::read_dir(dir.0.join(".wen"))
-            .expect("the check creates .wen")
+        let leftovers = fs::read_dir(dir.0.join(".haijiawe"))
+            .expect("the check creates .haijiawe")
             .filter_map(|entry| entry.ok())
             .filter(|entry| {
                 entry
@@ -400,8 +400,8 @@ mod tests {
             .expect_err("independent trees must not pass");
         assert!(error.contains("does not see the marker"), "{error}");
         assert!(
-            !dir.0.join(".wen").exists()
-                || fs::read_dir(dir.0.join(".wen"))
+            !dir.0.join(".haijiawe").exists()
+                || fs::read_dir(dir.0.join(".haijiawe"))
                     .expect("dir")
                     .filter_map(|entry| entry.ok())
                     .all(|entry| !entry
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn a_local_workspace_that_cannot_be_written_is_refused() {
         let dir = TempDir::new("local-read-only");
-        fs::write(dir.0.join(".wen"), b"not a directory").expect("fixture");
+        fs::write(dir.0.join(".haijiawe"), b"not a directory").expect("fixture");
         let remote = RemoteShell::new("host", "/remote").expect("remote");
         let runner = |_script: &str| Ok(ok_result(Vec::new()));
         let error = check_shared_workspace_with(&remote, &dir.0, runner)

@@ -8,8 +8,8 @@
 
 use std::fs;
 
-use wen_tool::builtin::BrowserCheck;
-use wen_tool::{Call, Tool};
+use haijiawe_tool::builtin::BrowserCheck;
+use haijiawe_tool::{Call, Tool};
 
 fn run() -> Result<(), String> {
     if !BrowserCheck::available() {
@@ -18,7 +18,7 @@ fn run() -> Result<(), String> {
         );
     }
     let workspace =
-        std::env::temp_dir().join(format!("wen-browser-example-{}", std::process::id()));
+        std::env::temp_dir().join(format!("haijiawe-browser-example-{}", std::process::id()));
     let _ = fs::remove_dir_all(&workspace);
     fs::create_dir_all(&workspace).map_err(|err| format!("create workspace: {err}"))?;
     fs::write(
@@ -71,7 +71,7 @@ fn run() -> Result<(), String> {
 
     // Optional real-network smoke: only runs when the operator supplies a URL.
     // The gate never sets this, so a machine without network still passes.
-    if let Ok(url) = std::env::var("WEN_BROWSER_REMOTE_URL") {
+    if let Ok(url) = std::env::var("HAIJIWE_BROWSER_REMOTE_URL") {
         let remote = BrowserCheck::new().call(Call::new(
             "browser-check-remote",
             "browser_check",

@@ -2,13 +2,13 @@
 dir: tools/bench
 layer: L3
 role: ten-metric performance harness and per-platform baseline gate
-public: [wen-bench binary, baseline JSON shape, five flags, gate policy]
-may_import: [wen-agent, wen-core, wen-session, serde, serde_json]
+public: [haijiawe-bench binary, baseline JSON shape, five flags, gate policy]
+may_import: [haijiawe-agent, haijiawe-core, haijiawe-session, serde, serde_json]
 must_not: [edit crates/**, edit Makefile, edit root Cargo.toml, add third-party crates, tokio]
-gate: cargo fmt -p wen-bench -- --check && cargo clippy -p wen-bench --all-targets --offline -- -D warnings && cargo test -p wen-bench --offline
+gate: cargo fmt -p haijiawe-bench -- --check && cargo clippy -p haijiawe-bench --all-targets --offline -- -D warnings && cargo test -p haijiawe-bench --offline
 ---
 
-# wen-bench
+# haijiawe-bench
 
 退役 Go 树的 `scripts/bench` 的 Rust 版本。十项指标、一份基线文档、一条规矩：
 **只有 `-strict` 会让回归失败**。
@@ -26,23 +26,23 @@ gate: cargo fmt -p wen-bench -- --check && cargo clippy -p wen-bench --all-targe
   当前平台那一条记录。
 
 ```
-cargo run --release -q -p wen-bench --offline --                          # 只报告
-cargo run --release -q -p wen-bench --offline -- -strict                  # CI 门禁
-$env:WEN_BENCH_OFFLINE = "1"   # 只在离线的开发机上需要
-cargo run --release -q -p wen-bench --offline -- -out scripts/bench/baseline.json -baseline ""
+cargo run --release -q -p haijiawe-bench --offline --                          # 只报告
+cargo run --release -q -p haijiawe-bench --offline -- -strict                  # CI 门禁
+$env:HAIJIWE_BENCH_OFFLINE = "1"   # 只在离线的开发机上需要
+cargo run --release -q -p haijiawe-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 ```
 
 `--release` 是测量本身的一部分，不是「快一点」的提示：多数指标跑在这个进程内，
 debug 构建会比 release 基线低 4–15 倍（同一台机器上 `event_roundtrip` 是
 91,792 对 2,840 ns/op）。
 
-这个工具会自己 `cargo build` 出 `wen-cli`；`WEN_BENCH_OFFLINE=1` 让那次内层构建
+这个工具会自己 `cargo build` 出 `haijiawe-cli`；`HAIJIWE_BENCH_OFFLINE=1` 让那次内层构建
 带上 `--offline`。托管 runner 上不要设它——空的 registry 配上 `--offline` 正是第一次
 bench 工作流失败的方式。
 
 ## 公开面
 
-- 二进制 `wen-bench`；参数 `-out`、`-baseline`、`-fail-over`、`-strict`、
+- 二进制 `haijiawe-bench`；参数 `-out`、`-baseline`、`-fail-over`、`-strict`、
   `-require-baseline`（默认值依次是：空、`scripts/bench/baseline.json`、10、
   关、关）。
 - 基线形状：`{"version":1,"baselines":[{os,arch,rustVersion,timestamp,
@@ -53,15 +53,15 @@ bench 工作流失败的方式。
 
 ## 依赖与边界
 
-- 所有会话相关工作都经 `wen-core`（`Event`、`EventType`、规范 JSON）、
-  `wen-session`（`Store`、`Options`、`Projection`）和 `wen-agent`
+- 所有会话相关工作都经 `haijiawe-core`（`Event`、`EventType`、规范 JSON）、
+  `haijiawe-session`（`Store`、`Options`、`Projection`）和 `haijiawe-agent`
   （`InboxCursor`、`turn_facts`）。没有新增第三方依赖：
   `serde`/`serde_json` 是工作区既有条目，只用于基线文档和那个 4 KB 报文。
 - `Projection::from_store` 取代了 Go 的 `session.Project(path)`：日志被逐行读取，
   折叠时不再保留整份 `Event` 列表；这次读取算在计时区间内。`session_inbox_10k`
   和 `session_turn_facts_10k` 同样把整份日志算进计时，因为它们量的是读路径；
   `session_inbox_10k` 是 `InboxCursor` 的冷启动，稳定态只读尾部新增的行。
-- `wen` 二进制的位置从 `cargo build --message-format=json` 里取，所以自定义
+- `haijiawe` 二进制的位置从 `cargo build --message-format=json` 里取，所以自定义
   `CARGO_TARGET_DIR` 也能用。工具会向上找到同时有 `Cargo.toml` 与
   `architecture.yaml` 的目录当作仓库根。
 - 基线文档或平台记录缺失时，打印一句诚实的跳过并退出 0，**即使在 `-strict` 下**；

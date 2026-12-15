@@ -16,9 +16,9 @@ struct WebRun {
     provider_name: String,
     sandbox: SandboxMode,
     approve: WebApproveMode,
-    remote: Option<wen_tool::RemoteShell>,
-    remote_sandbox: Option<wen_tool::RemoteSandbox>,
-    enforcer: Arc<dyn wen_sandbox::Enforcer>,
+    remote: Option<haijiawe_tool::RemoteShell>,
+    remote_sandbox: Option<haijiawe_tool::RemoteSandbox>,
+    enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
     enforcer_spec: SandboxSpec,
     data_dir: PathBuf,
     ssh_fs: bool,
@@ -29,7 +29,7 @@ struct WebRun {
 
 /// A bound server plus the channel its listener thread reports on.
 type StartedServer = (
-    Arc<wen_server::Server>,
+    Arc<haijiawe_server::Server>,
     String,
     std::sync::mpsc::Receiver<Result<()>>,
 );
@@ -50,7 +50,7 @@ struct WebStart {
     runtime_effort: Arc<Mutex<String>>,
 }
 
-/// Run `wen web`.
+/// Run `haijiawe web`.
 pub fn run(args: &[String], _stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     run_inner(args, stderr)
 }
@@ -76,7 +76,7 @@ fn prepare_web_start(
     let (opts, cfg, config_path, approve) = load_web_config(args, stderr)?;
     let packs = Arc::new(crate::workbenches::load(&cfg));
     for note in packs.notes() {
-        let _ = writeln!(stderr, "wen web: {note}");
+        let _ = writeln!(stderr, "haijiawe web: {note}");
     }
     let workbench = resolve_workbench(&opts, &packs, stderr)?;
     let (workspace, workspace_str) = resolve_workspace(&opts, stderr)?;
@@ -227,8 +227,8 @@ fn prepare_web_runtime(
     // constrained nothing about a child process — only which tools the policy
     // layer would offer. Keeping the value here is what makes the terminal
     // stricter than the `shell` tool rather than merely equivalent.
-    let enforcer: Arc<dyn wen_sandbox::Enforcer> =
-        match wen_sandbox::new(enforcer_spec.clone(), None) {
+    let enforcer: Arc<dyn haijiawe_sandbox::Enforcer> =
+        match haijiawe_sandbox::new(enforcer_spec.clone(), None) {
             Ok(enforcer) => Arc::from(enforcer),
             Err(e) => return Err(runtime_error(stderr, &format!("sandbox: {}", e.message()))),
         };
@@ -300,7 +300,7 @@ fn resolve_remote(
     sandbox: SandboxMode,
     workspace: &std::path::Path,
     stderr: &mut dyn Write,
-) -> std::result::Result<Option<wen_tool::RemoteShell>, i32> {
+) -> std::result::Result<Option<haijiawe_tool::RemoteShell>, i32> {
     let remote = crate::remote::resolve(
         crate::remote::Flags {
             target: &opts.ssh,
@@ -327,7 +327,7 @@ fn resolve_remote(
         if opts.ssh_fs {
             let _ = writeln!(
                 stderr,
-                "wen web: remote workspace on {} at {}; the file panel, editor, diff, search, terminal and fs.* tools use it",
+                "haijiawe web: remote workspace on {} at {}; the file panel, editor, diff, search, terminal and fs.* tools use it",
                 remote.target(),
                 remote.workspace()
             );
@@ -340,7 +340,7 @@ fn resolve_remote(
         } else {
             let _ = writeln!(
                 stderr,
-                "wen web: remote shell on {} at {}; the fs.* tools and the browser terminal still use the local workspace",
+                "haijiawe web: remote shell on {} at {}; the fs.* tools and the browser terminal still use the local workspace",
                 remote.target(),
                 remote.workspace()
             );
@@ -374,26 +374,26 @@ fn resolve_data_dir(cfg: &Config) -> PathBuf {
 
 fn resolve_remote_sandbox(
     opts: &WebOptions,
-    remote: Option<&wen_tool::RemoteShell>,
+    remote: Option<&haijiawe_tool::RemoteShell>,
     stderr: &mut dyn Write,
-) -> Option<wen_tool::RemoteSandbox> {
+) -> Option<haijiawe_tool::RemoteSandbox> {
     if !opts.ssh_sandbox {
         return None;
     }
     remote.map(|remote| {
         let sandbox = remote.probe_sandbox();
         match &sandbox {
-            wen_tool::RemoteSandbox::Bubblewrap { .. } => {
+            haijiawe_tool::RemoteSandbox::Bubblewrap { .. } => {
                 let _ = writeln!(
                     stderr,
-                    "wen web: remote sandbox on {}: bubblewrap, workspace-write",
+                    "haijiawe web: remote sandbox on {}: bubblewrap, workspace-write",
                     remote.target()
                 );
             }
-            wen_tool::RemoteSandbox::Unavailable { reason } => {
+            haijiawe_tool::RemoteSandbox::Unavailable { reason } => {
                 let _ = writeln!(
                     stderr,
-                    "wen web: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
+                    "haijiawe web: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
                     remote.target()
                 );
             }
@@ -411,7 +411,7 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
     // The terminal and every session's tool set already share this enforcer.
     // The maintenance panel uses the same one for git, so a worktree action is
     // constrained exactly like the model's `worktree` call.
-    let exec_sandbox: Option<Arc<dyn wen_exec::Sandbox>> =
+    let exec_sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>> =
         Some(crate::exec_sandbox::tool_sandbox_with_spec(
             Arc::clone(&run.enforcer),
             run.enforcer_spec.clone(),
@@ -424,7 +424,7 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
         remote_fs.clone(),
         &run.data_dir,
     );
-    let server_slot: Arc<Mutex<Option<Arc<wen_server::Server>>>> = Arc::new(Mutex::new(None));
+    let server_slot: Arc<Mutex<Option<Arc<haijiawe_server::Server>>>> = Arc::new(Mutex::new(None));
     install_runner_factory(
         &run,
         &mut server_options,
@@ -450,13 +450,13 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
     wait_for_shutdown(&server, serve_rx, run.opts.no_browser, open_url, stderr)
 }
 
-fn build_exec_sandboxes(run: &WebRun) -> HashMap<SandboxMode, Arc<dyn wen_exec::Sandbox>> {
+fn build_exec_sandboxes(run: &WebRun) -> HashMap<SandboxMode, Arc<dyn haijiawe_exec::Sandbox>> {
     // One enforcer per mode, so a session whose log switched presets runs under
     // the mode it recorded. The process-level one above still serves the
     // terminal and the maintenance panel; each host takes its session's mode.
     // A mode this host cannot build is simply absent, and the runner refuses a
     // session that names it instead of falling back to unrestricted commands.
-    let mut sandboxes: HashMap<SandboxMode, Arc<dyn wen_exec::Sandbox>> = HashMap::new();
+    let mut sandboxes: HashMap<SandboxMode, Arc<dyn haijiawe_exec::Sandbox>> = HashMap::new();
     sandboxes.insert(
         run.sandbox,
         crate::exec_sandbox::tool_sandbox_with_spec(
@@ -476,7 +476,7 @@ fn build_exec_sandboxes(run: &WebRun) -> HashMap<SandboxMode, Arc<dyn wen_exec::
         spec.workspace = run.workspace_str.clone();
         let grants = crate::grants::effective(&run.cfg);
         crate::grants::apply_to_spec(&mut spec, &grants);
-        if let Ok(enforcer) = wen_sandbox::new(spec.clone(), None) {
+        if let Ok(enforcer) = haijiawe_sandbox::new(spec.clone(), None) {
             sandboxes.insert(
                 mode,
                 crate::exec_sandbox::tool_sandbox_with_spec(Arc::from(enforcer), spec),
@@ -488,9 +488,9 @@ fn build_exec_sandboxes(run: &WebRun) -> HashMap<SandboxMode, Arc<dyn wen_exec::
 
 fn build_server_options(
     run: &WebRun,
-    exec_sandbox: Option<Arc<dyn wen_exec::Sandbox>>,
-    remote_terminal: Option<wen_tool::RemoteShell>,
-    remote_fs: Option<wen_tool::RemoteShell>,
+    exec_sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>,
+    remote_terminal: Option<haijiawe_tool::RemoteShell>,
+    remote_fs: Option<haijiawe_tool::RemoteShell>,
     data_dir: &std::path::Path,
 ) -> ServerOptions {
     let mut options = ServerOptions {
@@ -513,18 +513,18 @@ fn build_server_options(
         } else if let Some(remote) = remote_terminal {
             Some(Arc::new(move |_session: &str| {
                 Arc::new(crate::terminal::RemoteTerminal::new(remote.clone()))
-                    as Arc<dyn wen_server::api::TerminalRunner>
+                    as Arc<dyn haijiawe_server::api::TerminalRunner>
             }))
         } else {
             let enforcer = Arc::clone(&run.enforcer);
             Some(Arc::new(move |_session: &str| {
                 Arc::new(crate::terminal::Terminal::new(Arc::clone(&enforcer)))
-                    as Arc<dyn wen_server::api::TerminalRunner>
+                    as Arc<dyn haijiawe_server::api::TerminalRunner>
             }))
         },
         // A snapshot, not a query: plugins are loaded once, so what the model
         // can reach does not change while this process runs. Discovering it here
-        // keeps `wen-server` free of the four crates that would be needed.
+        // keeps `haijiawe-server` free of the four crates that would be needed.
         capabilities: crate::capabilities::report(
             &run.cfg,
             &crate::capabilities::Facts {
@@ -549,19 +549,19 @@ fn build_server_options(
 fn fill_server_admins(
     options: &mut ServerOptions,
     run: &WebRun,
-    exec_sandbox: Option<Arc<dyn wen_exec::Sandbox>>,
+    exec_sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>,
     data_dir: &std::path::Path,
 ) {
     // The read-only environment report. It runs the same checks as the CLI,
     // including the configured base URL, and never mutates anything; the
     // server only owns the HTTP response.
     options.doctor_admin = Some(std::sync::Arc::new(crate::doctoradmin::DoctorAdmin)
-        as wen_server::doctor_route::AdminHandle);
+        as haijiawe_server::doctor_route::AdminHandle);
     // The derived index. The CLI resolves the data directory and runs the
-    // same commands as `wen index`; the server never opens SQLite.
+    // same commands as `haijiawe index`; the server never opens SQLite.
     options.index_admin = Some(
         std::sync::Arc::new(crate::indexadmin::IndexAdmin::default())
-            as wen_server::index_route::AdminHandle,
+            as haijiawe_server::index_route::AdminHandle,
     );
     // The write half of the same panel. It owns `config.json` and the token
     // file; the server only sees the trait and never learns either path.
@@ -573,19 +573,19 @@ fn fill_server_admins(
             Arc::clone(&run.model_epoch),
             Arc::clone(&run.runtime_effort),
         ),
-    ) as wen_server::providers_route::AdminHandle);
+    ) as haijiawe_server::providers_route::AdminHandle);
     // The same boundary for worktrees and checkpoints: the CLI owns the
     // process runner and snapshot bodies; the server only sees the trait.
     options.maintenance_admin = Some(std::sync::Arc::new(crate::maintenance::Maintenance::new(
         data_dir.to_path_buf(),
         exec_sandbox,
-    )) as wen_server::maintenance_route::AdminHandle);
+    )) as haijiawe_server::maintenance_route::AdminHandle);
     // The native folder chooser. This process draws on the same desktop the
     // browser is on, so it is the only side that can hand back an absolute
     // path; the server just starts a job and polls it.
     options.folder_admin = Some(
         std::sync::Arc::new(crate::folderdialog::FolderDialog::default())
-            as wen_server::folder_route::AdminHandle,
+            as haijiawe_server::folder_route::AdminHandle,
     );
     // Prompting a child and dispatching a team re-enter this same binary.
     // A process that cannot find itself still serves every read route; the
@@ -593,7 +593,9 @@ fn fill_server_admins(
     options.control_admin =
         crate::control::Control::new(data_dir.to_path_buf(), Arc::clone(&run.packs))
             .ok()
-            .map(|control| std::sync::Arc::new(control) as wen_server::control_route::AdminHandle);
+            .map(|control| {
+                std::sync::Arc::new(control) as haijiawe_server::control_route::AdminHandle
+            });
     // The packs this process can run, handed over for the same reason as
     // `capabilities`. The catalog carries no prompt body: the prompt belongs
     // to the model, not to a browser that only picks.
@@ -606,10 +608,10 @@ fn fill_server_admins(
 fn install_runner_factory(
     run: &WebRun,
     server_options: &mut ServerOptions,
-    server_slot: Arc<Mutex<Option<Arc<wen_server::Server>>>>,
-    exec_sandbox: Option<Arc<dyn wen_exec::Sandbox>>,
-    exec_sandboxes: HashMap<SandboxMode, Arc<dyn wen_exec::Sandbox>>,
-    remote_fs: Option<wen_tool::RemoteShell>,
+    server_slot: Arc<Mutex<Option<Arc<haijiawe_server::Server>>>>,
+    exec_sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>,
+    exec_sandboxes: HashMap<SandboxMode, Arc<dyn haijiawe_exec::Sandbox>>,
+    remote_fs: Option<haijiawe_tool::RemoteShell>,
 ) {
     // The runner factory needs the server, which does not exist until after
     // Server::new; share a slot and fill it immediately after construction.
@@ -696,10 +698,10 @@ fn install_runner_factory(
 
 fn start_server(
     options: ServerOptions,
-    server_slot: Arc<Mutex<Option<Arc<wen_server::Server>>>>,
+    server_slot: Arc<Mutex<Option<Arc<haijiawe_server::Server>>>>,
     stderr: &mut dyn Write,
 ) -> std::result::Result<StartedServer, i32> {
-    let server = match wen_server::Server::new(options) {
+    let server = match haijiawe_server::Server::new(options) {
         Ok(server) => Arc::new(server),
         Err(e) => return Err(runtime_error(stderr, &format!("server: {}", e.message()))),
     };
@@ -737,7 +739,7 @@ fn start_server(
 
 fn create_session_with_retry(
     run: &WebRun,
-    server: &wen_server::Server,
+    server: &haijiawe_server::Server,
     request: &CreateSessionRequest,
     stderr: &mut dyn Write,
 ) -> std::result::Result<CreateSessionResponse, i32> {
@@ -745,13 +747,13 @@ fn create_session_with_retry(
     loop {
         match server.create_session(request) {
             Ok(response) => return Ok(response),
-            Err(e) if e.kind() == wen_core::ErrorKind::Conflict && !retried => {
+            Err(e) if e.kind() == haijiawe_core::ErrorKind::Conflict && !retried => {
                 retried = true;
                 match recover_conflicting_session(server, &run.data_dir, &run.workspace_str) {
                     Ok(Some((old_id, turn, steps))) => {
                         let _ = writeln!(
                             stderr,
-                            "wen web: recovered session {old_id}: closed turn {turn} ({steps} step(s)) a dead process left open"
+                            "haijiawe web: recovered session {old_id}: closed turn {turn} ({steps} step(s)) a dead process left open"
                         );
                     }
                     Ok(None) => {
@@ -775,7 +777,7 @@ fn create_session_with_retry(
 
 fn create_startup_session(
     run: &WebRun,
-    server: &wen_server::Server,
+    server: &haijiawe_server::Server,
     stderr: &mut dyn Write,
 ) -> std::result::Result<String, i32> {
     let request = CreateSessionRequest {
@@ -798,14 +800,14 @@ fn create_startup_session(
             for open in &recovered {
                 let _ = writeln!(
                     stderr,
-                    "wen web: recovered session {}: closed turn {} ({} step(s)) a dead process left open (workspace {})",
+                    "haijiawe web: recovered session {}: closed turn {} ({} step(s)) a dead process left open (workspace {})",
                     open.session_id, open.turn, open.steps, open.workspace
                 );
             }
             if !recovered.is_empty() {
                 let _ = writeln!(
                     stderr,
-                    "wen web: recovered {} unfinished turn(s); each session can retry it from the browser",
+                    "haijiawe web: recovered {} unfinished turn(s); each session can retry it from the browser",
                     recovered.len()
                 );
             }
@@ -824,7 +826,7 @@ fn create_startup_session(
         Ok(Some((turn, steps))) => {
             let _ = writeln!(
                 stderr,
-                "wen web: recovered session {session_id}: closed turn {turn} ({steps} step(s)) a dead process left open"
+                "haijiawe web: recovered session {session_id}: closed turn {turn} ({steps} step(s)) a dead process left open"
             );
         }
         Ok(None) => {
@@ -847,7 +849,7 @@ fn create_startup_session(
 
 fn announce(
     run: &WebRun,
-    server: &wen_server::Server,
+    server: &haijiawe_server::Server,
     bound_addr: &str,
     session_id: &str,
     stderr: &mut dyn Write,
@@ -856,10 +858,10 @@ fn announce(
     let open_url = format!("{base_url}/?token={}#/s/{session_id}", server.token());
     let redacted_url = format!("{base_url}/?token=<redacted>#/s/{session_id}");
 
-    let _ = writeln!(stderr, "wen web: serving {base_url}");
+    let _ = writeln!(stderr, "haijiawe web: serving {base_url}");
     let _ = writeln!(
         stderr,
-        "wen web: session={session_id} model={} workspace={} sandbox={} approve={} workbench={}",
+        "haijiawe web: session={session_id} model={} workspace={} sandbox={} approve={} workbench={}",
         run.model,
         run.workspace_str,
         run.sandbox.as_str(),
@@ -871,17 +873,21 @@ fn announce(
     // beside the session data and print only the file path. An interactive
     // terminal still gets the clickable URL, which is not captured by a pipe.
     if std::io::stderr().is_terminal() {
-        let _ = writeln!(stderr, "wen web: open {open_url}");
+        let _ = writeln!(stderr, "haijiawe web: open {open_url}");
     } else {
         let open_path = run.data_dir.join(format!("web-open-{session_id}.url"));
         match write_open_url_file(&open_path, &open_url) {
             Ok(()) => {
-                let _ = writeln!(stderr, "wen web: open-url-file {}", open_path.display());
+                let _ = writeln!(
+                    stderr,
+                    "haijiawe web: open-url-file {}",
+                    open_path.display()
+                );
             }
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "wen web: open {redacted_url} (could not write the URL file: {error})"
+                    "haijiawe web: open {redacted_url} (could not write the URL file: {error})"
                 );
             }
         }
@@ -890,7 +896,7 @@ fn announce(
 }
 
 fn wait_for_shutdown(
-    server: &wen_server::Server,
+    server: &haijiawe_server::Server,
     serve_rx: std::sync::mpsc::Receiver<Result<()>>,
     no_browser: bool,
     open_url: String,

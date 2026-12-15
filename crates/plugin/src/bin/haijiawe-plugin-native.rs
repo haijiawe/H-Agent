@@ -13,13 +13,13 @@
 //!    error means the call was never attempted.
 //! 4. `shutdown` is answered and flushed before the process exits.
 //!
-//! Build it with `cargo build -p wen-plugin --bin wen-plugin-native`, then
+//! Build it with `cargo build -p haijiawe-plugin --bin haijiawe-plugin-native`, then
 //! point a `plugin.json` at the produced executable with `"runtime": "exec"`.
 
 use std::io::{BufRead, Write};
 
+use haijiawe_plugin::protocol::code;
 use serde_json::{json, Value};
-use wen_plugin::protocol::code;
 
 const NAME: &str = "native";
 const VERSION: &str = "0.1.0";

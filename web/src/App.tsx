@@ -8,7 +8,7 @@
 // A hash route is deliberate: this bundle is served from a Rust binary at '/',
 // so /s/<id> would need a fallback route on the server; '#/s/<id>' does not.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { WenClient, captureToken, type ApiError } from './api/core/client';
+import { HaijiaweClient, captureToken, type ApiError } from './api/core/client';
 import { fetchHealth } from './api/control/health';
 import type { SessionSummary } from './api/core/protocol';
 import { StatusAwaitingApproval, StatusIdle, StatusRunning, StatusEnded } from './api/core/protocol';
@@ -180,7 +180,7 @@ export function App({ baseUrl }: AppProps) {
 
   const api = useMemo(
     () =>
-      new WenClient(
+      new HaijiaweClient(
         baseUrl === undefined
           ? { token, onError: noteFailure }
           : { token, baseUrl, onError: noteFailure },

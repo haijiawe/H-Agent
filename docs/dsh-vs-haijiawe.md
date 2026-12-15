@@ -1,4 +1,4 @@
-# DSH 0.2.2-rc.5 vs wen：一次逐层对比
+# DSH 0.2.2-rc.5 vs haijiawe：一次逐层对比
 
 > **2026-12-07 现状注：** 下文的 24 个 crate、HEAD `f4ccae4`、88 个提交是写作时的快照；
 > 当前树是 26 个 crate；2026-12-07 审计时 HEAD 是 `5a7ac14`，HEAD 以 `git log` 为准。新增 crate 不改变下文的层间判断，但引用计数时
@@ -10,19 +10,19 @@
 - 重构版：`D:\h\`，24 个 Rust crate（写作时；当前 26），MIT，rustc 1.100.1（MSRV 1.100.1）；交接时 HEAD 是 `f4ccae4`（88 个提交），当前值以 `git log` 为准。
 - 性能数字取自 `docs/dsh-comparison.md`，那次实测用的是本机安装的 **0.2.2-rc.1** npm 包，不是这份 rc.5 源码。版本差一个 rc，数字只作量级参考。
 
-一个容易混淆的点：DSH 自己有个叫 **wen** 的子系统（`packages/experimental/h*`），它是 GitHub/GitLab 的 PR/MR 集成，跟本项目 `wen` 没有任何关系。下文说"wen"均指 `wen`。
+一个容易混淆的点：DSH 自己有个叫 **haijiawe** 的子系统（`packages/experimental/h*`），它是 GitHub/GitLab 的 PR/MR 集成，跟本项目 `haijiawe` 没有任何关系。下文说"haijiawe"均指 `haijiawe`。
 
 ## 1. 一句话结论
 
-DSH 是一个**可重配置的插件操作系统**，wen 是一个**固定内核的确定性运行时**。
+DSH 是一个**可重配置的插件操作系统**，haijiawe 是一个**固定内核的确定性运行时**。
 
 前者把"一切皆可替换"做到极致——连 agent loop 本身都是插件，代价是 155 万行 TypeScript、Node 启动链和 4.9 GB 的桌面进程组；后者把边界焊死在编译期——24 个 crate（写作时；当前 26）、9 条依赖预算、单二进制 8.8 MB、冷启动毫秒级，代价是扩展只能沿预留的几条缝（MCP、stdio 插件、名册、技能）进行，不能替换内核。
 
-这不是"谁更完整"的问题，是两种工程赌注：DSH 赌的是生态与可塑性，wen 赌的是可控与可验证。
+这不是"谁更完整"的问题，是两种工程赌注：DSH 赌的是生态与可塑性，haijiawe 赌的是可控与可验证。
 
 ## 2. 规模
 
-| 指标 | DSH rc.5 源码 | wen |
+| 指标 | DSH rc.5 源码 | haijiawe |
 | --- | ---: | ---: |
 | TypeScript / TSX | 6,760 + 926 文件，**约 1,549,000 行** | — |
 | Rust | 0 | 237 文件，源约 67,300 行 + 测试约 19,200 行 |
@@ -32,7 +32,7 @@ DSH 是一个**可重配置的插件操作系统**，wen 是一个**固定内核
 | 根依赖 | 0 runtime / 91 dev（依赖下沉到子包） | 9 条外部依赖 + windows-sys |
 | 发布形态 | Electron exe 246 MB + asar 209 MB；CLI 走 Node | 单 exe **8,767,488 B** |
 | 启动 `--version` | 冷 1,470 ms / 热 160 ms（rc.1 安装包） | **约 5 ms** |
-| 进程内存 | 桌面 10 进程合计 **4,914 MB** | `wen web` idle **6.3 MB / 6 线程** |
+| 进程内存 | 桌面 10 进程合计 **4,914 MB** | `haijiawe web` idle **6.3 MB / 6 线程** |
 
 DSH 的 155 万行不是注水：393 个子包各自有 README、类型契约、测试和 i18n 文件（`README.md` / `README.zh.md` / `.i18n.yaml` 三件套）。把文件数除以包数，每个包平均不到 10 个源文件——这是刻意拆细的边界，不是巨石。
 
@@ -56,7 +56,7 @@ DSH 仓库的 `docs/architecture.md` 开篇：
 
 `base` bundle 有 **101 个插件行**，`web-app` 有 **102 行**。这不是"插件_support"，这是产品本身由 100 多个可替换部件拼起来。
 
-### wen：边界在编译期
+### haijiawe：边界在编译期
 
 `architecture.yaml` 把 24 个 crate 分成 L0–L3（写作时；当前 26）：
 
@@ -69,11 +69,11 @@ DSH 仓库的 `docs/architecture.md` 开篇：
 
 `archcheck` 禁止向上依赖和同层依赖，CI 里跑，违者退出 1。每个 crate `#![forbid(unsafe_code)]`（sandbox 例外），依赖预算 9 条 + windows-sys，不引 tokio、不引 async。
 
-结果：任何一次改动的影响面都能从 `cargo check` 和 archcheck 推导出来；代价是"想换掉 agent loop"在 wen 里等于重写，在 DSH 里等于写个插件。
+结果：任何一次改动的影响面都能从 `cargo check` 和 archcheck 推导出来；代价是"想换掉 agent loop"在 haijiawe 里等于重写，在 DSH 里等于写个插件。
 
 ### 对比表
 
-| | DSH | wen |
+| | DSH | haijiawe |
 | --- | --- | --- |
 | 组织单元 | Cordis 插件（运行时注册） | Rust crate（编译期链接） |
 | 内核可替换 | 是，loop/session/tools 都是服务 | 否，内核是代码 |
@@ -93,14 +93,14 @@ DSH 的核心抽象叫 **capability seam**，一个能力由三个角色组成�
 - **subagent provider 差异极大但接口统一**：从"新建一个子 agent"到"把一轮委派给另一个产品"，都走 `startActivation`。
 - **每个能力一个 `ctx.*` 键**：`ctx.llm`、`ctx.tools`、`ctx.sessions`、`ctx.agents`、`ctx.agentLoop`、`ctx.sandbox`、`ctx.shell`、`ctx.terminals`、`ctx.jobs`、`ctx.goals`、`ctx.workflowEngine`、`ctx.compaction`、`ctx.sessionProjections`、`ctx.webhookRuntime`、`ctx.h`……架构文档有一张"新行为放哪里"的表，逐项指明注册到哪个键。
 
-wen 对应的是 Rust trait：`Tool`、`Provider`、`Runner`、`Sandbox`、`Policy`、`Enforcer`、`AttachmentHook`、`HiddenHook`。这些 trait 是静态分发的，靠 `Arc<dyn Trait>` 做少量动态。`crates/runtime/src/wiring/mod.rs` 是唯一的接线处——好处是所有能力在一个文件里可见，坏处是加一条缝要改代码、重编译、重新发版。
+haijiawe 对应的是 Rust trait：`Tool`、`Provider`、`Runner`、`Sandbox`、`Policy`、`Enforcer`、`AttachmentHook`、`HiddenHook`。这些 trait 是静态分发的，靠 `Arc<dyn Trait>` 做少量动态。`crates/runtime/src/wiring/mod.rs` 是唯一的接线处——好处是所有能力在一个文件里可见，坏处是加一条缝要改代码、重编译、重新发版。
 
 **插件的含义也不同**：
 
 - DSH 插件 = 进程内的 Cordis 插件，可以贡献服务、事件、效果，卸载时效果回滚；可以换掉模型适配器。
-- wen 插件 = 进程外 stdio JSON-RPC 子进程，只能贡献工具（`<plugin>.<tool>`）、prompt、hook；协议是固定的，不能换内核。它复用 `wen-mcp` 的 L1 传输，符合"插件语言由作者决定，宿主只讲协议"。
+- haijiawe 插件 = 进程外 stdio JSON-RPC 子进程，只能贡献工具（`<plugin>.<tool>`）、prompt、hook；协议是固定的，不能换内核。它复用 `haijiawe-mcp` 的 L1 传输，符合"插件语言由作者决定，宿主只讲协议"。
 
-实测 stdio JSON-RPC 往返（Node 父↔Node 子 2,000 次）：空 result **80.6 µs**、4 KB **118.3 µs**、64 KB **343.7 µs**。对照一次模型往返 1,203 ms，一次插件调用占 **0.007%**——这就是 wen 敢把插件放进程外的依据。
+实测 stdio JSON-RPC 往返（Node 父↔Node 子 2,000 次）：空 result **80.6 µs**、4 KB **118.3 µs**、64 KB **343.7 µs**。对照一次模型往返 1,203 ms，一次插件调用占 **0.007%**——这就是 haijiawe 敢把插件放进程外的依据。
 
 ## 5. 事件与持久化
 
@@ -116,13 +116,13 @@ wen 对应的是 Rust trait：`Tool`、`Provider`、`Runner`、`Sandbox`、`Poli
 | agent 活事件 | `agent/created`、`agent/pre-step`、`agent/request`、`agent/turn-stopping` | 观察或**拦截**进行中的工作 |
 | capability 事件 | `fs/*`、`tools/*`、`telemetry/*` | 把策略和适配器接到缝上，不 import loop |
 
-其中 `agent/pre-step`、`agent/request` 和三个 `tools/*` 是 **waterfall**：监听器必须调用 `next()` 才能委托给下一个。这意味着插件可以接受、改写或拒绝一次输入，可以拦截工具执行前后——wen 的只读观测模型完全没有这个层级。
+其中 `agent/pre-step`、`agent/request` 和三个 `tools/*` 是 **waterfall**：监听器必须调用 `next()` 才能委托给下一个。这意味着插件可以接受、改写或拒绝一次输入，可以拦截工具执行前后——haijiawe 的只读观测模型完全没有这个层级。
 
 `assistant/message` 内嵌产生它的**完整计时流**；失败的、重试的、取消的、流错误的尝试记成 `assistant/attempt`，不进模型历史。硬崩溃发生在结算前就不留持久尝试流。
 
 会话格式有**版本迁移链**：v0 → v1 → v2 → v3 → v4，各有独立迁移包（`session-format-v0-to-v1` … `v3-to-v4`）。存储支持 JSONL 和 SQLite，v0 用 `session.jsonl[.zstd]`，v1+ 用 `session.vN.jsonl[.zstd]`；header 只读的 `stat`/`list` 可以扫描目录而不加载事件；写打开会编码、校验、然后**独占发布**一个新的版本命名文件，旧文件永不改名、替换或删除。
 
-### wen
+### haijiawe
 
 事件类型冻结在 `crates/core/src/contract/event.rs`，当前 19 种：
 
@@ -141,7 +141,7 @@ context/compressed, …
 
 ### 对比
 
-| | DSH | wen |
+| | DSH | haijiawe |
 | --- | --- | --- |
 | 活事件拦截 | waterfall，可改写/拒绝 | 无，只有只读投影 |
 | 失败尝试 | `assistant/attempt` 独立记录 | `error` 事件 + tool/result 的 is_error |
@@ -157,9 +157,9 @@ context/compressed, …
 
 **DSH**：压缩是**可选能力**（capability seam），不是 agent loop 的脊椎。三个事件 `compaction/start` / `compaction/summary` / `compaction/end` 构成一把**日志记录的锁**——start 最先写，end 最后写，所以中途崩溃留下的是"孤立的 start"（可检测），而不是"谎称完成的 end"。摘要本身不走事件进模型，而是挂在一条 `user/message` 上，带 `surfaceOp: { op: 'replace', startSeq, endSeq }`——这是 surface 唯一的变更操作。此外还有 `compaction-image-offload`（图片卸载）和 `compaction-tool-result-pruner`（工具结果裁剪）两个兄弟 provider。token 数、模型、raw 输出、usage 全部记进 summary 事件，保证"一次请求可从日志+代码重建"。
 
-**wen**：`wen-context`（L2）用一条 `context/compressed` 事件寻址 **seq 闭区间**，payload 为 `{blockId, from, to, summary, messages?}`。不重叠、id 唯一且是 32 hex、区间必须已被日志闭合。三个工具 `compress` / `decompress` / `search_context` 放在 CLI 层（因为 archcheck 禁同层边），通过 `HiddenHook` 接进 agent；`to_llm_messages_hiding` 做**两遍配对闭合**——隐藏一次工具调用必须带走它的结果，反之亦然，否则会发出"有 tool 消息没 call"的请求被 provider 拒。取回是读，不是改写，日志永不缩小。
+**haijiawe**：`haijiawe-context`（L2）用一条 `context/compressed` 事件寻址 **seq 闭区间**，payload 为 `{blockId, from, to, summary, messages?}`。不重叠、id 唯一且是 32 hex、区间必须已被日志闭合。三个工具 `compress` / `decompress` / `search_context` 放在 CLI 层（因为 archcheck 禁同层边），通过 `HiddenHook` 接进 agent；`to_llm_messages_hiding` 做**两遍配对闭合**——隐藏一次工具调用必须带走它的结果，反之亦然，否则会发出"有 tool 消息没 call"的请求被 provider 拒。取回是读，不是改写，日志永不缩小。
 
-| | DSH compaction | wen wen-context |
+| | DSH compaction | haijiawe haijiawe-context |
 | --- | --- | --- |
 | 事件 | 3 个（start/summary/end）+ surface replace | 1 个（context/compressed） |
 | 并发安全 | 日志锁，崩溃可检测 | 工具侧拒绝重叠 + 区间闭合检查 |
@@ -169,11 +169,11 @@ context/compressed, …
 | 搜索 | 不在 compaction 内，另有 session-query | `search_context` 词频 AND 排序 |
 | 兄弟能力 | image offload、tool result pruner | 无（图片走 ContentPart，不卸载） |
 
-一个实测细节值得记：wen 的第二轮请求里旧消息确实不再作为 user 消息出现，但**全文 grep 仍能看到旧文本**——那是摘要正文里的引用。判断"压缩生效"必须看 message role，不能 grep 全文。
+一个实测细节值得记：haijiawe 的第二轮请求里旧消息确实不再作为 user 消息出现，但**全文 grep 仍能看到旧文本**——那是摘要正文里的引用。判断"压缩生效"必须看 message role，不能 grep 全文。
 
 ## 7. 能力清单
 
-### DSH 有、wen 完全没有的
+### DSH 有、haijiawe 完全没有的
 
 | 类别 | DSH 包 / 子系统 | 说明 |
 | --- | --- | --- |
@@ -193,39 +193,39 @@ context/compressed, …
 | 会话查询 | `packages/session-query/*`（4 个） | 对日志的结构化查询 |
 | 插件市场 UI | `ui-plugin-manager`、`ui-plugin-market` | 浏览器里管理插件 |
 | 会话格式迁移 | v0→v4 五个包 | 见上 |
-| Code-host wen | `experimental/h*` | GitHub/GitLab PR/MR 集成（与本项目无关）|
+| Code-host haijiawe | `experimental/h*` | GitHub/GitLab PR/MR 集成（与本项目无关）|
 
 ### 两边都有的（实现形态不同）
 
-| 能力 | DSH | wen |
+| 能力 | DSH | haijiawe |
 | --- | --- | --- |
-| 模型适配 | `ctx.llm` + 多 adapter，运行时可换 | `wen-llm` 内 openai 兼容，静态 |
+| 模型适配 | `ctx.llm` + 多 adapter，运行时可换 | `haijiawe-llm` 内 openai 兼容，静态 |
 | 工具 | 40+ 工具包，schema DSL + 输出契约 + UI presenter | 10 个无条件 + 3 个网络/上下文 + 插件/MCP/专家/团队等条件工具 |
-| 沙箱 | `sandbox` / `sandbox-local` / `sandbox-policy` / `sandbox-windows-acl` | `wen-sandbox`：Windows job object + AppContainer 优先 / write-restricted token 回退、Linux bwrap 优先 / Landlock 回退、macOS sandbox-exec |
-| MCP | `packages/mcp/*`（4 个） | `wen-mcp`，stdio + HTTP |
-| 技能 | `packages/skill/*`（5 个）、`ui-skill` | `wen-skill` + `wen skill` 命令 + Office skill |
-| 子代理 | `packages/subagent/*`（9 个）、4 种后端 | `wen-subagent` + `wen-team`，单一本地 runner |
-| 团队 | `team/agent-team` + 共享任务板 + `ui-agent-team` | `wen-team` + 共享板 + `GET /api/collaboration/teams.ts` + 浏览器面板 |
-| 目标 | `goal/goal` + event-sourced + CAS revision | `wen-goal`，事件+续跑循环 |
-| 定时 | `schedule/*`（2 个） | `wen-schedule`，rrule 子集 |
-| 压缩 | 4 个 compaction 包 | `wen-context` 单 crate + 3 工具 |
+| 沙箱 | `sandbox` / `sandbox-local` / `sandbox-policy` / `sandbox-windows-acl` | `haijiawe-sandbox`：Windows job object + AppContainer 优先 / write-restricted token 回退、Linux bwrap 优先 / Landlock 回退、macOS sandbox-exec |
+| MCP | `packages/mcp/*`（4 个） | `haijiawe-mcp`，stdio + HTTP |
+| 技能 | `packages/skill/*`（5 个）、`ui-skill` | `haijiawe-skill` + `haijiawe skill` 命令 + Office skill |
+| 子代理 | `packages/subagent/*`（9 个）、4 种后端 | `haijiawe-subagent` + `haijiawe-team`，单一本地 runner |
+| 团队 | `team/agent-team` + 共享任务板 + `ui-agent-team` | `haijiawe-team` + 共享板 + `GET /api/collaboration/teams.ts` + 浏览器面板 |
+| 目标 | `goal/goal` + event-sourced + CAS revision | `haijiawe-goal`，事件+续跑循环 |
+| 定时 | `schedule/*`（2 个） | `haijiawe-schedule`，rrule 子集 |
+| 压缩 | 4 个 compaction 包 | `haijiawe-context` 单 crate + 3 工具 |
 | 附件 | `packages/attachment/*`（2 个）、`ui-attachment` | 存 `blobs/` + 引用进日志 + 模型可见 + 浏览器上传 |
 | present | `deliverables/tool-present` + `ui-deliverables` + git 工作树差异 | `present` 工具 + `GET /api/delivery/presents.ts` + 浏览器面板 |
-| worktree | `experimental/tool-worktree` + worktree service | `wen worktree` 工具，经 `wen-exec` |
+| worktree | `experimental/tool-worktree` + worktree service | `haijiawe worktree` 工具，经 `haijiawe-exec` |
 | Web UI | 62 个 `ui-*` 包 | 少量组件：transcript、能力面板、团队板、goal 药丸、交接面板、附件 |
 | 桌面壳 | Electron 应用 + Desktop Host | 无，只有 CLI + 本地 Web |
 
-### wen 工具清单（当前二进制 14 个）
+### haijiawe 工具清单（当前二进制 14 个）
 
 `fs_read` / `fs_write` / `fs_edit` / `fs_glob` / `fs_grep` / `shell` / `todo_write` / `worktree` / `present` / `read_image` 是无条件的；`web_fetch`（+ 配置后的 `web_search`）、`compress` / `decompress` / `search_context`（有会话日志时）、`expert`（有名册时）、`team`（有 team 且 maxParallel>0）、`skill`、`subagent`（maxDepth>0）、`goal_end`（只在 goal 循环内）、以及每个 MCP / 插件工具。
 
-DSH 的本会话可见原生工具超过 60 个（bash / pwsh / persistent 版本、LSP、terminal、jobs、browser、computer、office、workflow、wen、session-query、subagent 控制、agent-team、webhook 等）。
+DSH 的本会话可见原生工具超过 60 个（bash / pwsh / persistent 版本、LSP、terminal、jobs、browser、computer、office、workflow、haijiawe、session-query、subagent 控制、agent-team、webhook 等）。
 
 ## 8. 沙箱与安全
 
-| | DSH | wen |
+| | DSH | haijiawe |
 | --- | --- | --- |
-| 抽象 | `ctx.sandbox` capability seam，backend 可换；`confine(argv, policy)` 逐调用收窄 | `Enforcer` trait，按 OS 编译期选择；`wen-exec::Sandbox::for_policy` 用同一 `Spec` 重建 enforcer，一次调用一个策略 |
+| 抽象 | `ctx.sandbox` capability seam，backend 可换；`confine(argv, policy)` 逐调用收窄 | `Enforcer` trait，按 OS 编译期选择；`haijiawe-exec::Sandbox::for_policy` 用同一 `Spec` 重建 enforcer，一次调用一个策略 |
 | Windows | 4 个包含 `sandbox-windows-acl` | job object + AppContainer 优先（package SID 管读写、`internetClient` 管网络），不可用时回退 write-restricted token + Low IL；两条路径都手写 Win32 FFI，不用 windows-sys |
 | Linux | `sandbox-local`：bwrap 探针 + Landlock 回退 | `bwrap` 优先：用本次 `Spec` 的真实 profile（只读主机根、私有 `/dev`/PID、workspace rw bind、私有 `/tmp`、按 `allow_net` 与 `netAllowlist` 决定网络命名空间）加 `true` 预检，失败回退 Landlock；ABI≥4 时可断网 |
 | 拒绝诊断 | `ConfinedArgv.denialSignatures` + `runnerFailureRules` | `Enforcer::denial_signatures` / `runner_failure_signatures` 按后端给出 stderr 方言；`Enforcement` 是显式字段（`full`/`partial`/`none`），runner 失败可再按退出码与 informational-line 收窄，`shell` 把非零退出分成命令失败 / 沙箱拒绝 / runner 失败并写 meta |
@@ -240,31 +240,31 @@ DSH 的本会话可见原生工具超过 60 个（bash / pwsh / persistent 版�
 
 两边都强调"沙箱不是安全边界"。DSH 的 SAFETY.md 措辞更重：developer preview、未经过安全审计、不得视为 secure 或 production-ready，建议在一次性 VM / 容器 / 专用环境里跑。
 
-wen 的独特之处在于**把限制的成本摆在明面上**：Windows 优先 AppContainer，读、写、网络都是真边界，`enforcement=full`；没有 AppContainer 时才回退到只限制写的受限令牌，`Support.network=false` 与 `partial` 会如实报告。AppContainer 的 profile 成本、共享身份降级与回退路径的限制都写进契约文档而不是藏在实现里。
+haijiawe 的独特之处在于**把限制的成本摆在明面上**：Windows 优先 AppContainer，读、写、网络都是真边界，`enforcement=full`；没有 AppContainer 时才回退到只限制写的受限令牌，`Support.network=false` 与 `partial` 会如实报告。AppContainer 的 profile 成本、共享身份降级与回退路径的限制都写进契约文档而不是藏在实现里。
 
 ## 9. 性能
 
-同一台机器、同一个自定义端点、同一个模型（`deepseek-v4.1-flash-1017`）、同一个 prompt，三次运行的中位数（rc.1 安装包 vs wen）：
+同一台机器、同一个自定义端点、同一个模型（`deepseek-v4.1-flash-1017`）、同一个 prompt，三次运行的中位数（rc.1 安装包 vs haijiawe）：
 
-| | DSH rc.1 | wen |
+| | DSH rc.1 | haijiawe |
 | --- | ---: | ---: |
 | 完整一次模型往返 | **5,724 ms** | **1,203 ms** |
 | 最好一次 | 5,491 ms | 1,044 ms |
 | `--version` 冷 | 1,470 ms | ~5 ms |
 | `--version` 热 | 160 ms | ~5 ms |
-| idle 内存 | 桌面进程组合计 4,914 MB | `wen web` 6.3 MB |
+| idle 内存 | 桌面进程组合计 4,914 MB | `haijiawe web` 6.3 MB |
 
-注意这是**量级对比，不是公平基准**：DSH 那 5.7 秒包含 Node 启动、profile 组装和插件激活；wen 的 1.2 秒是原生 CLI 直连同端点。DSH 的 4.9 GB 是十个进程（主进程 1,558 + 渲染 825 + 本会话 node agent 1,510 + utility/GPU）之和，与单进程 RSS 不可直接比。
+注意这是**量级对比，不是公平基准**：DSH 那 5.7 秒包含 Node 启动、profile 组装和插件激活；haijiawe 的 1.2 秒是原生 CLI 直连同端点。DSH 的 4.9 GB 是十个进程（主进程 1,558 + 渲染 825 + 本会话 node agent 1,510 + utility/GPU）之和，与单进程 RSS 不可直接比。
 
-wen 自己的六项 bench（`bench -strict` 三平台全绿）记录：`fsync` 4,839/s、`batch` 87,697/s、`replay` 248,997/s、`projection` 82,186/s、`roundtrip` 6,183 ns/op（这一组是本机 Windows/amd64 基线，linux 与 darwin 另有记录）。
+haijiawe 自己的六项 bench（`bench -strict` 三平台全绿）记录：`fsync` 4,839/s、`batch` 87,697/s、`replay` 248,997/s、`projection` 82,186/s、`roundtrip` 6,183 ns/op（这一组是本机 Windows/amd64 基线，linux 与 darwin 另有记录）。
 
 ## 10. 交付与可移植性
 
-| | DSH | wen |
+| | DSH | haijiawe |
 | --- | --- | --- |
 | 安装 | npm / Electron 安装包 / Python wheel | 单二进制 + `scripts/install.ps1` / `.sh` |
 | 跨平台 | Electron 三平台 + Node 任意平台 | 六平台交叉编译产物（release workflow），CI 用 native runner 出 artifact |
-| 前端更新 | HMR 热重载（部分 profile） | 改 `web/src` 必须 `vite build` → `cargo build --release` → 手工复制 `bin/wen.exe`（它不是 cargo 产物）|
+| 前端更新 | HMR 热重载（部分 profile） | 改 `web/src` 必须 `vite build` → `cargo build --release` → 手工复制 `bin/haijiawe.exe`（它不是 cargo 产物）|
 | 版本演进 | rc 阶段明确声明会有破坏性变更 | `0.0.0-dev`，契约冻结在 `docs/contracts/` + 语料 |
 | 可审查性 | 运行时组合需 `--dump-config` 才可见 | 源码即结构，archcheck 强制层图 |
 
@@ -272,12 +272,12 @@ wen 自己的六项 bench（`bench -strict` 三平台全绿）记录：`fsync` 4
 
 **选 DSH**：需要替换内核某部分（换模型适配器、换会话存储、拦截每一步 agent 行为）、需要 PTY/LSP/SSH/浏览器自动化/ACP、需要插件市场和 HMR、愿意为可塑性付启动时间和内存。
 
-**选 wen**：需要单文件分发、毫秒启动、可预测的内存、编译期可验证的边界、契约驱动的行为一致性（同一份 conformance 语料锁住事件与 HTTP 形状）、或者要把 harness 嵌进别的系统里当库用。
+**选 haijiawe**：需要单文件分发、毫秒启动、可预测的内存、编译期可验证的边界、契约驱动的行为一致性（同一份 conformance 语料锁住事件与 HTTP 形状）、或者要把 harness 嵌进别的系统里当库用。
 
-wen 刻意不买的东西写在 `docs/09-platform-tier.md` §6：桌面壳、xterm 终端、ACP agent 协议、Office 渲染、图片生成模型——这些是 DSH 的**表面**，不是能力。Office 已改成原生 Rust CLI（DOCX/XLSX 读写、PPTX 标题/要点；图片、模板、备注、PDF 转换仍明确拒绝），不再是 Python skill + 程序探测。
+haijiawe 刻意不买的东西写在 `docs/09-platform-tier.md` §6：桌面壳、xterm 终端、ACP agent 协议、Office 渲染、图片生成模型——这些是 DSH 的**表面**，不是能力。Office 已改成原生 Rust CLI（DOCX/XLSX 读写、PPTX 标题/要点；图片、模板、备注、PDF 转换仍明确拒绝），不再是 Python skill + 程序探测。
 
 ## 12. 证据索引
 
 - DSH：`deepseek-harness-master/docs/architecture.md`、`docs/subsystems/*.md`（60+ 主题中英双语）、`packages/bundle/base/cordis.patch.yml`（101 行插件）、`package.json`（rc.5 / 393 包）、`SAFETY.md`。
-- wen：`docs/09-platform-tier.md`（ADR-0003，P1–P4）、`docs/08-rust-port.md`（ADR-0002，24 crate 表；接受时数字，当前 26）、`docs/contracts/`（7 份冻结契约）、`docs/dsh-comparison.md`（rc.1 实测）、`docs/bench.md`（三平台基线）、`docs/ci.md`（22 次运行、11 个真实缺陷，另有 2026-12-06 的收尾运行）。
-- 所有 wen 侧数字都来自本会话的磁盘实测与 CI 记录；DSH 侧数字来自源码统计，性能数字来自 rc.1 安装包实测，已在开头标注版本差。
+- haijiawe：`docs/09-platform-tier.md`（ADR-0003，P1–P4）、`docs/08-rust-port.md`（ADR-0002，24 crate 表；接受时数字，当前 26）、`docs/contracts/`（7 份冻结契约）、`docs/dsh-comparison.md`（rc.1 实测）、`docs/bench.md`（三平台基线）、`docs/ci.md`（22 次运行、11 个真实缺陷，另有 2026-12-06 的收尾运行）。
+- 所有 haijiawe 侧数字都来自本会话的磁盘实测与 CI 记录；DSH 侧数字来自源码统计，性能数字来自 rc.1 安装包实测，已在开头标注版本差。

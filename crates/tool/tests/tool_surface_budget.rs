@@ -19,17 +19,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wen_exec::Sandbox;
-use wen_llm::ToolSpec;
-use wen_tool::builtin::{
+use haijiawe_exec::Sandbox;
+use haijiawe_llm::ToolSpec;
+use haijiawe_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, CheckpointTool, EnvironmentTool, FsApplyPatch,
     FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool, LspTool, PresentTool,
     ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig,
     SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
 };
-use wen_tool::lsp::LspServer;
-use wen_tool::truncate::Limits;
-use wen_tool::{AskRequest, Asker, Tool};
+use haijiawe_tool::lsp::LspServer;
+use haijiawe_tool::truncate::Limits;
+use haijiawe_tool::{AskRequest, Asker, Tool};
 
 /// Ceiling for the whole default surface, in estimated tokens.
 ///
@@ -104,7 +104,7 @@ impl Sandbox for NamedSandbox {
         "budget"
     }
 
-    fn apply(&self, _command: &mut std::process::Command) -> wen_core::Result<()> {
+    fn apply(&self, _command: &mut std::process::Command) -> haijiawe_core::Result<()> {
         Ok(())
     }
 }
@@ -120,14 +120,14 @@ fn surface() -> Vec<Arc<dyn Tool>> {
     let data_dir = PathBuf::from("target").join("tool-surface-budget");
     let sandbox: Arc<dyn Sandbox> = Arc::new(NamedSandbox);
     let client = Arc::new(
-        wen_net::Client::new(wen_net::ClientOptions {
+        haijiawe_net::Client::new(haijiawe_net::ClientOptions {
             timeout: Duration::from_secs(1),
-            ..wen_net::ClientOptions::default()
+            ..haijiawe_net::ClientOptions::default()
         })
         .expect("a client with default roots"),
     );
     let search = SearchConfig {
-        kind: wen_tool::SearchKind::Json,
+        kind: haijiawe_tool::SearchKind::Json,
         endpoint: "http://127.0.0.1/search".to_string(),
         key: "budget".to_string(),
     };

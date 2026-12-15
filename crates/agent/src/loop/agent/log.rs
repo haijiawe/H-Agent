@@ -2,10 +2,10 @@
 
 use std::sync::atomic::Ordering;
 
+use haijiawe_core::{Error, Event, EventType, Result};
+use haijiawe_llm::ToolCall;
+use haijiawe_session::{Projection, Snapshot};
 use serde_json::{json, Map, Value};
-use wen_core::{Error, Event, EventType, Result};
-use wen_llm::ToolCall;
-use wen_session::{Projection, Snapshot};
 
 use crate::err::{code_of, retryable_of};
 use crate::payload::{clip_system, error_event, MAX_SYSTEM_BYTES};

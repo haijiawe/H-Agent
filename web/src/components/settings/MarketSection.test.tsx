@@ -162,7 +162,7 @@ describe('MarketSection', () => {
     await waitFor(() => live!.container.querySelector('.settings-market-row') !== null);
 
     expect(live.container.querySelector('[data-testid="settings-market-develop"]')?.textContent)
-      .toContain('wen plugin new hello');
+      .toContain('haijiawe plugin new hello');
     interact(() =>
       (live!.container.querySelector('[data-testid="settings-developer-skills"]') as HTMLElement).click(),
     );

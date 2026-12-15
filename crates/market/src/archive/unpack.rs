@@ -16,7 +16,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use wen_core::Result;
+use haijiawe_core::Result;
 
 use crate::error::{refuse_with, ERR_EMPTY_BUNDLE, ERR_UNSAFE_PATH};
 use crate::hash::sha256_hex;
@@ -67,8 +67,8 @@ pub fn unpack(archive: &Archive, dest: &Path) -> Result<Vec<Unpacked>> {
             .create_new(true)
             .open(&target)
             .map_err(|err| {
-                wen_core::Error::new(
-                    wen_core::ErrorKind::Io,
+                haijiawe_core::Error::new(
+                    haijiawe_core::ErrorKind::Io,
                     format!("market: cannot create {}: {err}", target.display()),
                 )
             })?;
@@ -139,8 +139,10 @@ mod tests {
     const BLOCK: usize = 512;
 
     fn scratch(label: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("wen-market-unpack-{}-{label}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "haijiawe-market-unpack-{}-{label}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&path);
         path
     }

@@ -5,11 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use wen_config::{
+use haijiawe_config::{
     Config, FSYNC_EVERY, FSYNC_TURN, MCP_TRANSPORT_HTTP, MCP_TRANSPORT_STDIO, SANDBOX_FULL_ACCESS,
     SANDBOX_WORKSPACE_WRITE,
 };
-use wen_core::ErrorKind;
+use haijiawe_core::ErrorKind;
 
 struct TempDir {
     path: PathBuf,
@@ -22,7 +22,7 @@ impl TempDir {
             .expect("clock before epoch")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "wen-config-test-{}-{tag}-{unique}",
+            "haijiawe-config-test-{}-{tag}-{unique}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -132,7 +132,7 @@ fn invalid_sandbox_is_a_typed_error_with_the_go_message() {
 fn every_sandbox_mode_constant_validates() {
     let dir = TempDir::new("sandbox-modes");
     for mode in [
-        wen_config::SANDBOX_READ_ONLY,
+        haijiawe_config::SANDBOX_READ_ONLY,
         SANDBOX_WORKSPACE_WRITE,
         SANDBOX_FULL_ACCESS,
     ] {
@@ -164,7 +164,7 @@ fn broken_mcp_entry_is_skipped_with_a_warning_and_the_rest_still_loads() {
         .expect_err("a bad MCP entry is reported by Validate, not by Load");
     assert_eq!(err.kind(), ErrorKind::Invalid);
     let mcp_err = std::error::Error::source(&err)
-        .and_then(|source| source.downcast_ref::<wen_config::MCPConfigError>())
+        .and_then(|source| source.downcast_ref::<haijiawe_config::MCPConfigError>())
         .expect("the error carries the typed MCPConfigError");
     assert_eq!(mcp_err.problems.len(), 1);
     assert!(mcp_err.problems[0].contains("mcp.servers[1] (\"typo\")"));
@@ -206,7 +206,7 @@ fn duplicate_mcp_names_keep_the_first_declaration() {
 
 #[test]
 fn transport_is_inferred_from_command_or_url() {
-    let mut server = wen_config::MCPServerConfig {
+    let mut server = haijiawe_config::MCPServerConfig {
         name: "local".to_string(),
         command: vec!["server".to_string()],
         ..Default::default()
@@ -676,7 +676,7 @@ fn lsp_servers_are_parsed_and_a_missing_program_is_reported_not_registered() {
         &format!(
             r#"{{"lsp": {{"servers": [
                 {{"name": "local", "language": "rust", "command": "{command}", "extensions": ["rs"]}},
-                {{"name": "ghost", "language": "rust", "command": "wen-definitely-not-here", "extensions": ["rs"]}}
+                {{"name": "ghost", "language": "rust", "command": "haijiawe-definitely-not-here", "extensions": ["rs"]}}
             ]}}}}"#
         ),
     );
@@ -826,7 +826,7 @@ fn a_cache_declaration_is_read_and_the_trim_is_off_by_default() {
         .expect("a well-formed declaration is valid");
     let decl = &config.cache.providers[0];
     assert_eq!(decl.host, "gateway.example.com");
-    assert_eq!(decl.mode, wen_config::CACHE_MODE_EXPLICIT);
+    assert_eq!(decl.mode, haijiawe_config::CACHE_MODE_EXPLICIT);
     assert_eq!(decl.ttl_ms, Some(300_000));
     assert!(decl.allows_history_rewrite);
     assert!(config.cache.prune.enabled);

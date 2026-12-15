@@ -1,10 +1,10 @@
 [package]
-name = "wen-context"
+name = "haijiawe-context"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-wen-core = { path = "../core" }
+haijiawe-core = { path = "../core" }
 serde_json.workspace = true

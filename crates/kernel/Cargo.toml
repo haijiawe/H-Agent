@@ -1,5 +1,5 @@
 [package]
-name = "wen-kernel"
+name = "haijiawe-kernel"
 description = "the one crate a fork depends on: the kernel's public surface, re-exported"
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-wen-agent = { path = "../agent" }
-wen-config = { path = "../config" }
-wen-core = { path = "../core" }
-wen-llm = { path = "../llm" }
-wen-runtime = { path = "../runtime" }
-wen-session = { path = "../session" }
-wen-tool = { path = "../tool" }
+haijiawe-agent = { path = "../agent" }
+haijiawe-config = { path = "../config" }
+haijiawe-core = { path = "../core" }
+haijiawe-llm = { path = "../llm" }
+haijiawe-runtime = { path = "../runtime" }
+haijiawe-session = { path = "../session" }
+haijiawe-tool = { path = "../tool" }

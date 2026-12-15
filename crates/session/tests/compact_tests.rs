@@ -10,16 +10,16 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use haijiawe_core::event::{Event, EventType};
 use serde_json::{json, Value};
-use wen_core::event::{Event, EventType};
 
-use wen_session::compact::{
+use haijiawe_session::compact::{
     compact, compact_log, is_already_compacted, is_empty_summary, is_invalid_log, is_invalid_plan,
     last_compacted_span, open_compaction, plan_compaction, plan_compaction_from_store, Summarizer,
     TruncatingSummarizer, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES,
 };
-use wen_session::projection::{Projection, MESSAGE_SUMMARY};
-use wen_session::store::{Options, Store};
+use haijiawe_session::projection::{Projection, MESSAGE_SUMMARY};
+use haijiawe_session::store::{Options, Store};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -29,7 +29,7 @@ impl TempDir {
     fn new(name: &str) -> TempDir {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "wen-compact-{}-{}-{}",
+            "haijiawe-compact-{}-{}-{}",
             name,
             std::process::id(),
             id
@@ -430,7 +430,7 @@ fn compact_validates_the_plan_before_writing() {
     let plan = plan_compaction(&events, 0).expect("plan");
     let before = read_all(&store);
 
-    let zero_from = wen_session::CompactPlan {
+    let zero_from = haijiawe_session::CompactPlan {
         from: 0,
         to: plan.to,
         reason: String::new(),
@@ -439,7 +439,7 @@ fn compact_validates_the_plan_before_writing() {
         &compact(&store, &zero_from, "text", None).expect_err("from=0")
     ));
 
-    let inverted = wen_session::CompactPlan {
+    let inverted = haijiawe_session::CompactPlan {
         from: plan.to,
         to: plan.from,
         reason: String::new(),
@@ -448,7 +448,7 @@ fn compact_validates_the_plan_before_writing() {
         &compact(&store, &inverted, "text", None).expect_err("to<from")
     ));
 
-    let past_end = wen_session::CompactPlan {
+    let past_end = haijiawe_session::CompactPlan {
         from: 1,
         to: 99_999,
         reason: String::new(),
@@ -457,7 +457,7 @@ fn compact_validates_the_plan_before_writing() {
         &compact(&store, &past_end, "text", None).expect_err("past last seq")
     ));
 
-    let empty_text = wen_session::CompactPlan {
+    let empty_text = haijiawe_session::CompactPlan {
         from: 1,
         to: plan.to,
         reason: String::new(),
@@ -767,7 +767,7 @@ struct RecordingSummarizer {
 }
 
 impl Summarizer for RecordingSummarizer {
-    fn summarize(&self, events: &[Event]) -> wen_core::Result<String> {
+    fn summarize(&self, events: &[Event]) -> haijiawe_core::Result<String> {
         let from = events.first().map(|e| e.seq).unwrap_or(0);
         let to = events.last().map(|e| e.seq).unwrap_or(0);
         self.seen.lock().expect("lock").push((from, to));
@@ -780,7 +780,7 @@ impl Summarizer for RecordingSummarizer {
 struct MetadataSummarizer;
 
 impl Summarizer for MetadataSummarizer {
-    fn summarize(&self, _events: &[Event]) -> wen_core::Result<String> {
+    fn summarize(&self, _events: &[Event]) -> haijiawe_core::Result<String> {
         Ok("meta summary".to_string())
     }
 
@@ -817,11 +817,11 @@ fn compact_log_folds_exactly_the_planned_range() {
 /// [`compact_log`] has to read as "someone else already did it".
 struct RacingSummarizer<'a> {
     store: &'a Store,
-    plan: wen_session::CompactPlan,
+    plan: haijiawe_session::CompactPlan,
 }
 
 impl Summarizer for RacingSummarizer<'_> {
-    fn summarize(&self, _events: &[Event]) -> wen_session::Result<String> {
+    fn summarize(&self, _events: &[Event]) -> haijiawe_session::Result<String> {
         compact(
             self.store,
             &self.plan,
@@ -926,9 +926,9 @@ fn planning_ten_thousand_events_stays_within_the_budget() {
 struct FailingSummarizer;
 
 impl Summarizer for FailingSummarizer {
-    fn summarize(&self, _events: &[Event]) -> wen_core::Result<String> {
-        Err(wen_core::Error::new(
-            wen_core::ErrorKind::Refused,
+    fn summarize(&self, _events: &[Event]) -> haijiawe_core::Result<String> {
+        Err(haijiawe_core::Error::new(
+            haijiawe_core::ErrorKind::Refused,
             "summary provider is down",
         ))
     }

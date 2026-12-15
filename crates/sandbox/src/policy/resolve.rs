@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use wen_core::{Error, ErrorKind, Result as CoreResult};
+use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::{canonical_path, is_filesystem_root, Mode, Spec};
 

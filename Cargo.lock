@@ -169,6 +169,331 @@ dependencies = [
 ]
 
 [[package]]
+name = "haijiawe-agent"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-context",
+ "haijiawe-core",
+ "haijiawe-llm",
+ "haijiawe-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-bench"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-agent",
+ "haijiawe-core",
+ "haijiawe-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-cli"
+version = "0.2.1"
+dependencies = [
+ "ctrlc",
+ "getrandom 0.3.4",
+ "haijiawe-agent",
+ "haijiawe-config",
+ "haijiawe-context",
+ "haijiawe-core",
+ "haijiawe-exec",
+ "haijiawe-experts",
+ "haijiawe-goal",
+ "haijiawe-llm",
+ "haijiawe-market",
+ "haijiawe-mcp",
+ "haijiawe-net",
+ "haijiawe-plugin",
+ "haijiawe-protocol",
+ "haijiawe-runtime",
+ "haijiawe-sandbox",
+ "haijiawe-schedule",
+ "haijiawe-server",
+ "haijiawe-session",
+ "haijiawe-skill",
+ "haijiawe-store",
+ "haijiawe-subagent",
+ "haijiawe-team",
+ "haijiawe-tool",
+ "haijiawe-workbench",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "windows-sys 0.52.0",
+ "zip",
+]
+
+[[package]]
+name = "haijiawe-config"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-context"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-core"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-e2e"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-exec"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "haijiawe-experts"
+version = "0.2.1"
+
+[[package]]
+name = "haijiawe-goal"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-kernel"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-agent",
+ "haijiawe-config",
+ "haijiawe-core",
+ "haijiawe-llm",
+ "haijiawe-runtime",
+ "haijiawe-session",
+ "haijiawe-tool",
+]
+
+[[package]]
+name = "haijiawe-llm"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "haijiawe-market"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "haijiawe-net",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-mcp"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "haijiawe-net"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "haijiawe-plugin"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-protocol"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-runtime"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-agent",
+ "haijiawe-config",
+ "haijiawe-context",
+ "haijiawe-core",
+ "haijiawe-exec",
+ "haijiawe-experts",
+ "haijiawe-llm",
+ "haijiawe-mcp",
+ "haijiawe-net",
+ "haijiawe-plugin",
+ "haijiawe-sandbox",
+ "haijiawe-session",
+ "haijiawe-skill",
+ "haijiawe-subagent",
+ "haijiawe-team",
+ "haijiawe-tool",
+ "haijiawe-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-sandbox"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-schedule"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-server"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "haijiawe-agent",
+ "haijiawe-core",
+ "haijiawe-goal",
+ "haijiawe-protocol",
+ "haijiawe-schedule",
+ "haijiawe-session",
+ "haijiawe-subagent",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-session"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-skill"
+version = "0.2.1"
+
+[[package]]
+name = "haijiawe-store"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "haijiawe-protocol",
+ "haijiawe-session",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-subagent"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-agent",
+ "haijiawe-core",
+ "haijiawe-llm",
+ "haijiawe-session",
+ "haijiawe-tool",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-team"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "haijiawe-exec",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-tool"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "haijiawe-core",
+ "haijiawe-exec",
+ "haijiawe-llm",
+ "haijiawe-net",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "haijiawe-workbench"
+version = "0.2.1"
+
+[[package]]
+name = "haijiawe-ws"
+version = "0.2.1"
+dependencies = [
+ "haijiawe-core",
+ "haijiawe-server",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -593,331 +918,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
-]
-
-[[package]]
-name = "wen-agent"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-context",
- "wen-core",
- "wen-llm",
- "wen-session",
-]
-
-[[package]]
-name = "wen-bench"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-agent",
- "wen-core",
- "wen-session",
-]
-
-[[package]]
-name = "wen-cli"
-version = "0.2.1"
-dependencies = [
- "ctrlc",
- "getrandom 0.3.4",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "wen-agent",
- "wen-config",
- "wen-context",
- "wen-core",
- "wen-exec",
- "wen-experts",
- "wen-goal",
- "wen-llm",
- "wen-market",
- "wen-mcp",
- "wen-net",
- "wen-plugin",
- "wen-protocol",
- "wen-runtime",
- "wen-sandbox",
- "wen-schedule",
- "wen-server",
- "wen-session",
- "wen-skill",
- "wen-store",
- "wen-subagent",
- "wen-team",
- "wen-tool",
- "wen-workbench",
- "windows-sys 0.52.0",
- "zip",
-]
-
-[[package]]
-name = "wen-config"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-core",
-]
-
-[[package]]
-name = "wen-context"
-version = "0.2.1"
-dependencies = [
- "serde_json",
- "wen-core",
-]
-
-[[package]]
-name = "wen-core"
-version = "0.2.1"
-dependencies = [
- "base64",
- "getrandom 0.3.4",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "wen-e2e"
-version = "0.2.1"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "wen-exec"
-version = "0.2.1"
-dependencies = [
- "wen-core",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "wen-experts"
-version = "0.2.1"
-
-[[package]]
-name = "wen-goal"
-version = "0.2.1"
-dependencies = [
- "serde_json",
- "wen-core",
-]
-
-[[package]]
-name = "wen-kernel"
-version = "0.2.1"
-dependencies = [
- "wen-agent",
- "wen-config",
- "wen-core",
- "wen-llm",
- "wen-runtime",
- "wen-session",
- "wen-tool",
-]
-
-[[package]]
-name = "wen-llm"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "wen-core",
-]
-
-[[package]]
-name = "wen-market"
-version = "0.2.1"
-dependencies = [
- "ring",
- "serde",
- "serde_json",
- "wen-core",
- "wen-net",
-]
-
-[[package]]
-name = "wen-mcp"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "wen-net"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "webpki-roots",
- "wen-core",
-]
-
-[[package]]
-name = "wen-plugin"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-mcp",
-]
-
-[[package]]
-name = "wen-protocol"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "wen-runtime"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-agent",
- "wen-config",
- "wen-context",
- "wen-core",
- "wen-exec",
- "wen-experts",
- "wen-llm",
- "wen-mcp",
- "wen-net",
- "wen-plugin",
- "wen-sandbox",
- "wen-session",
- "wen-skill",
- "wen-subagent",
- "wen-team",
- "wen-tool",
- "wen-workbench",
-]
-
-[[package]]
-name = "wen-sandbox"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-core",
-]
-
-[[package]]
-name = "wen-schedule"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-core",
-]
-
-[[package]]
-name = "wen-server"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "serde",
- "serde_json",
- "wen-agent",
- "wen-core",
- "wen-goal",
- "wen-protocol",
- "wen-schedule",
- "wen-session",
- "wen-subagent",
-]
-
-[[package]]
-name = "wen-session"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-core",
-]
-
-[[package]]
-name = "wen-skill"
-version = "0.2.1"
-
-[[package]]
-name = "wen-store"
-version = "0.2.1"
-dependencies = [
- "rusqlite",
- "serde",
- "serde_json",
- "wen-core",
- "wen-protocol",
- "wen-session",
-]
-
-[[package]]
-name = "wen-subagent"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-agent",
- "wen-core",
- "wen-llm",
- "wen-session",
- "wen-tool",
-]
-
-[[package]]
-name = "wen-team"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "wen-core",
- "wen-exec",
-]
-
-[[package]]
-name = "wen-tool"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
- "wen-core",
- "wen-exec",
- "wen-llm",
- "wen-net",
-]
-
-[[package]]
-name = "wen-workbench"
-version = "0.2.1"
-
-[[package]]
-name = "wen-ws"
-version = "0.2.1"
-dependencies = [
- "serde_json",
- "wen-core",
- "wen-server",
 ]
 
 [[package]]

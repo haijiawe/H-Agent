@@ -1,4 +1,4 @@
-//! `wen team`: run a team definition from the roster, or list the teams.
+//! `haijiawe team`: run a team definition from the roster, or list the teams.
 //!
 //! A team in the roster is documentation — a coordinator, a list of members and
 //! each member's duty — and this command turns it into a dispatch: one worker
@@ -16,7 +16,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: wen team <command> [flags]
+pub const USAGE: &str = "usage: haijiawe team <command> [flags]
 
 Run a team of workers or list the teams the roster holds. A worker is one
 subagent session; the members share a task board under <dataDir>/teams so their
@@ -111,7 +111,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "list" => list(&sets, &roots, opt.json, stdout, stderr),
         "run" => run_team(&opt, &sets, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "wen team: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "haijiawe team: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -122,7 +125,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
-        // Positionals belong to the dispatch arm (`wen team run <slug>`); reading
+        // Positionals belong to the dispatch arm (`haijiawe team run <slug>`); reading
         // them as flags made every concrete invocation a usage error.
         if !arg.starts_with('-') {
             i += 1;
@@ -141,7 +144,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     match args.get(*index) {
                         Some(value) => Ok(value.clone()),
                         None => {
-                            let _ = writeln!(stderr, "wen team: --{name} needs a value");
+                            let _ = writeln!(stderr, "haijiawe team: --{name} needs a value");
                             Err(EXIT_USAGE)
                         }
                     }
@@ -163,7 +166,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     _ => {
                         let _ = writeln!(
                             stderr,
-                            "wen team: --max-parallel wants a positive number, got {raw:?}"
+                            "haijiawe team: --max-parallel wants a positive number, got {raw:?}"
                         );
                         return Err(EXIT_USAGE);
                     }
@@ -171,7 +174,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             }
             "" => {}
             other => {
-                let _ = writeln!(stderr, "wen team: unknown flag --{other}");
+                let _ = writeln!(stderr, "haijiawe team: unknown flag --{other}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -202,13 +205,13 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
     vec![data_dir.join("experts")]
 }
 
-fn config_for(opt: &Options) -> wen_config::Config {
-    let mut cfg = wen_config::default_path()
+fn config_for(opt: &Options) -> haijiawe_config::Config {
+    let mut cfg = haijiawe_config::default_path()
         .ok()
-        .and_then(|path| wen_config::Config::load(&path).ok())
+        .and_then(|path| haijiawe_config::Config::load(&path).ok())
         .unwrap_or_default();
     // `--data-dir` overrides the config for this run, which is what makes
-    // `wen team run --data-dir X` land its board under X rather than under
+    // `haijiawe team run --data-dir X` land its board under X rather than under
     // whichever home the config names.
     if !opt.data_dir.trim().is_empty() {
         cfg.data_dir = opt.data_dir.trim().to_string();
@@ -229,13 +232,13 @@ fn data_dir(opt: &Options) -> PathBuf {
 fn scan_roots(
     roots: &[PathBuf],
     stderr: &mut dyn Write,
-) -> std::result::Result<Vec<wen_experts::Set>, i32> {
+) -> std::result::Result<Vec<haijiawe_experts::Set>, i32> {
     let mut sets = Vec::new();
     for root in roots {
-        match wen_experts::scan(root) {
+        match haijiawe_experts::scan(root) {
             Ok(set) => sets.push(set),
             Err(err) => {
-                let _ = writeln!(stderr, "wen team: {}: {err}", root.display());
+                let _ = writeln!(stderr, "haijiawe team: {}: {err}", root.display());
                 return Err(EXIT_FAILURE);
             }
         }
@@ -249,18 +252,18 @@ fn scan_roots(
 fn view(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let positionals = positional(args, "view");
     let Some(dir) = positionals.first().copied() else {
-        let _ = writeln!(stderr, "wen team: view needs a board directory");
+        let _ = writeln!(stderr, "haijiawe team: view needs a board directory");
         return EXIT_USAGE;
     };
     let path = std::path::Path::new(dir);
     if !path.is_dir() {
-        let _ = writeln!(stderr, "wen team: no such board directory: {dir}");
+        let _ = writeln!(stderr, "haijiawe team: no such board directory: {dir}");
         return EXIT_FAILURE;
     }
-    let view = match wen_team::project(path) {
+    let view = match haijiawe_team::project(path) {
         Ok(view) => view,
         Err(err) => {
-            let _ = writeln!(stderr, "wen team: {}", err.message());
+            let _ = writeln!(stderr, "haijiawe team: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -302,13 +305,13 @@ fn view(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
 }
 
 fn list(
-    sets: &[wen_experts::Set],
+    sets: &[haijiawe_experts::Set],
     roots: &[PathBuf],
     json: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let teams: Vec<&wen_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
+    let teams: Vec<&haijiawe_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
     if json {
         let entries: Vec<serde_json::Value> = teams
             .iter()
@@ -371,7 +374,7 @@ fn list(
 
 fn run_team(
     opt: &Options,
-    sets: &[wen_experts::Set],
+    sets: &[haijiawe_experts::Set],
     args: &[String],
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -383,7 +386,7 @@ fn run_team(
     let Some(team) = sets.iter().find_map(|set| set.team(slug)) else {
         let _ = writeln!(
             stderr,
-            "wen team: no team named {slug:?}; known: {}",
+            "haijiawe team: no team named {slug:?}; known: {}",
             known(sets)
         );
         return EXIT_FAILURE;
@@ -397,13 +400,13 @@ fn run_team(
     for member in &team.members {
         let mut brief = match sets
             .iter()
-            .find_map(|set| wen_experts::prompt_for(set, &member.expert))
+            .find_map(|set| haijiawe_experts::prompt_for(set, &member.expert))
         {
             Some(brief) => brief,
             None => {
                 let _ = writeln!(
                     stderr,
-                    "wen team: member {:?} is not summonable (the roster names it, the scanner refused it)",
+                    "haijiawe team: member {:?} is not summonable (the roster names it, the scanner refused it)",
                     member.expert
                 );
                 return EXIT_FAILURE;
@@ -424,7 +427,7 @@ fn run_team(
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "wen team: no LLM provider: {}", err.message());
+            let _ = writeln!(stderr, "haijiawe team: no LLM provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -440,21 +443,21 @@ fn run_team(
         // do while we still know we are the team command.
         let _ = writeln!(
             stderr,
-            "wen team: no model configured: pass --model <name> or set \"model\" in config.json"
+            "haijiawe team: no model configured: pass --model <name> or set \"model\" in config.json"
         );
         return EXIT_FAILURE;
     }
-    let mut sub = wen_subagent::Options::new(
+    let mut sub = haijiawe_subagent::Options::new(
         Arc::clone(&provider),
         data_dir(opt),
         workspace.clone(),
         model,
     );
     sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
-    let runner = match wen_subagent::Runner::new(sub) {
+    let runner = match haijiawe_subagent::Runner::new(sub) {
         Ok(runner) => Arc::new(runner),
         Err(err) => {
-            let _ = writeln!(stderr, "wen team: subagent: {}", err.message());
+            let _ = writeln!(stderr, "haijiawe team: subagent: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -468,16 +471,16 @@ fn run_team(
     let stamp = crate::epoch_stamp(now_secs());
     let board_name = if opt.board.trim().is_empty() {
         if opt.resume {
-            let _ = writeln!(stderr, "wen team: --resume needs an existing --board");
+            let _ = writeln!(stderr, "haijiawe team: --resume needs an existing --board");
             return EXIT_USAGE;
         }
         format!("{slug}-{stamp}")
     } else {
         let name = opt.board.trim();
-        if !wen_team::valid_name(name) {
+        if !haijiawe_team::valid_name(name) {
             let _ = writeln!(
                 stderr,
-                "wen team: --board {name:?} is not a usable directory name"
+                "haijiawe team: --board {name:?} is not a usable directory name"
             );
             return EXIT_USAGE;
         }
@@ -485,22 +488,22 @@ fn run_team(
             .join(name)
             .exists();
         if exists && !opt.resume {
-            let _ = writeln!(stderr, "wen team: board {name:?} already exists");
+            let _ = writeln!(stderr, "haijiawe team: board {name:?} already exists");
             return EXIT_FAILURE;
         }
         if !exists && opt.resume {
-            let _ = writeln!(stderr, "wen team: board {name:?} does not exist");
+            let _ = writeln!(stderr, "haijiawe team: board {name:?} does not exist");
             return EXIT_FAILURE;
         }
         name.to_string()
     };
     let board_root = crate::bridges::team_root(&data_dir(opt)).join(board_name);
-    let board = match wen_team::Board::open(&board_root) {
+    let board = match haijiawe_team::Board::open(&board_root) {
         Ok(board) => board,
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "wen team: open board {}: {err}",
+                "haijiawe team: open board {}: {err}",
                 board_root.display()
             );
             return EXIT_FAILURE;
@@ -512,7 +515,7 @@ fn run_team(
     } else if cfg.team.max_parallel > 0 {
         cfg.team.max_parallel as usize
     } else {
-        wen_team::DEFAULT_MAX_PARALLEL
+        haijiawe_team::DEFAULT_MAX_PARALLEL
     };
 
     // A board task per member, named after the worker, so the report counts
@@ -528,12 +531,12 @@ fn run_team(
                 continue;
             }
         }
-        let mut task = wen_team::NewTask::new(team.members[index].duty.clone());
+        let mut task = haijiawe_team::NewTask::new(team.members[index].duty.clone());
         task.description = format!("{} on team {}", team.members[index].expert, team.slug);
         let task = match board.add_task(task.id(name)) {
             Ok(task) => task,
             Err(err) => {
-                let _ = writeln!(stderr, "wen team: add task {name:?}: {err}");
+                let _ = writeln!(stderr, "haijiawe team: add task {name:?}: {err}");
                 return EXIT_FAILURE;
             }
         };
@@ -543,18 +546,18 @@ fn run_team(
         board
             .tasks()
             .into_iter()
-            .filter(|task| task.status == wen_team::Status::Completed)
+            .filter(|task| task.status == haijiawe_team::Status::Completed)
             .map(|task| task.id)
             .collect()
     } else {
         std::collections::BTreeSet::new()
     };
-    let mut plan = wen_team::Plan::new(&board_root).max_parallel(parallel);
+    let mut plan = haijiawe_team::Plan::new(&board_root).max_parallel(parallel);
     for (name, prompt) in &prompts {
         if completed.contains(name) {
             continue;
         }
-        plan = plan.worker(wen_team::WorkerSpec::new(name, prompt).task(name));
+        plan = plan.worker(haijiawe_team::WorkerSpec::new(name, prompt).task(name));
     }
 
     // The cancel file is the cross-process half of the handle: a supervisor
@@ -576,7 +579,7 @@ fn run_team(
         });
     }
 
-    let report = wen_team::run::run(&plan, &board, &workers);
+    let report = haijiawe_team::run::run(&plan, &board, &workers);
     if opt.json {
         return crate::write_json(
             stdout,
@@ -640,14 +643,14 @@ fn workflow_run(
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            let _ = writeln!(stderr, "wen team: cannot read {path}: {error}");
+            let _ = writeln!(stderr, "haijiawe team: cannot read {path}: {error}");
             return EXIT_FAILURE;
         }
     };
-    let workflow = match wen_team::Workflow::parse(&bytes) {
+    let workflow = match haijiawe_team::Workflow::parse(&bytes) {
         Ok(workflow) => workflow,
         Err(error) => {
-            let _ = writeln!(stderr, "wen team: {path}: {}", error.message());
+            let _ = writeln!(stderr, "haijiawe team: {path}: {}", error.message());
             return EXIT_FAILURE;
         }
     };
@@ -657,30 +660,30 @@ fn workflow_run(
     } else {
         opt.board.trim().to_string()
     };
-    if !wen_team::valid_name(&name) {
+    if !haijiawe_team::valid_name(&name) {
         return usage(
             stderr,
             &format!("--board {name:?} is not a usable directory name"),
         );
     }
     let board_root = crate::bridges::team_root(&data_dir(opt)).join(&name);
-    let board = match wen_team::Board::open(&board_root) {
+    let board = match haijiawe_team::Board::open(&board_root) {
         Ok(board) => board,
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "wen team: open board {}: {err}",
+                "haijiawe team: open board {}: {err}",
                 board_root.display()
             );
             return EXIT_FAILURE;
         }
     };
-    if board_root.join(wen_team::BOARD_FILE).exists() {
+    if board_root.join(haijiawe_team::BOARD_FILE).exists() {
         // Not an error and not silent: the point of a saved plan is that a second
         // run continues the first one, so say that is what is happening.
         let _ = writeln!(
             stderr,
-            "wen team: continuing on the existing board {}; completed steps are not re-run",
+            "haijiawe team: continuing on the existing board {}; completed steps are not re-run",
             board_root.display()
         );
     }
@@ -689,7 +692,7 @@ fn workflow_run(
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "wen team: no LLM provider: {}", err.message());
+            let _ = writeln!(stderr, "haijiawe team: no LLM provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -702,21 +705,21 @@ fn workflow_run(
     if model.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "wen team: no model configured: pass --model <name> or set \"model\" in config.json"
+            "haijiawe team: no model configured: pass --model <name> or set \"model\" in config.json"
         );
         return EXIT_FAILURE;
     }
-    let mut sub = wen_subagent::Options::new(
+    let mut sub = haijiawe_subagent::Options::new(
         Arc::clone(&provider),
         data_dir(opt),
         workspace.clone(),
         model,
     );
     sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
-    let runner = match wen_subagent::Runner::new(sub) {
+    let runner = match haijiawe_subagent::Runner::new(sub) {
         Ok(runner) => Arc::new(runner),
         Err(err) => {
-            let _ = writeln!(stderr, "wen team: subagent: {}", err.message());
+            let _ = writeln!(stderr, "haijiawe team: subagent: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -727,16 +730,17 @@ fn workflow_run(
     } else if cfg.team.max_parallel > 0 {
         cfg.team.max_parallel as usize
     } else {
-        wen_team::DEFAULT_MAX_PARALLEL
+        haijiawe_team::DEFAULT_MAX_PARALLEL
     };
 
-    let report = match wen_team::run_workflow(&workflow, &board, &board_root, &workers, parallel) {
-        Ok(report) => report,
-        Err(err) => {
-            let _ = writeln!(stderr, "wen team: {}", err.message());
-            return EXIT_FAILURE;
-        }
-    };
+    let report =
+        match haijiawe_team::run_workflow(&workflow, &board, &board_root, &workers, parallel) {
+            Ok(report) => report,
+            Err(err) => {
+                let _ = writeln!(stderr, "haijiawe team: {}", err.message());
+                return EXIT_FAILURE;
+            }
+        };
     if opt.json {
         return crate::write_json(
             stdout,
@@ -811,13 +815,13 @@ fn worker_name(expert: &str, index: usize) -> String {
     if name.is_empty() {
         name = format!("worker-{index}");
     }
-    if !wen_team::valid_name(&name) {
+    if !haijiawe_team::valid_name(&name) {
         name = format!("worker-{index}");
     }
     name
 }
 
-fn known(sets: &[wen_experts::Set]) -> String {
+fn known(sets: &[haijiawe_experts::Set]) -> String {
     let mut names: Vec<String> = sets
         .iter()
         .flat_map(|set| set.teams().iter().map(|team| team.slug.clone()))
@@ -866,10 +870,10 @@ fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
 }
 
 fn now_secs() -> i64 {
-    wen_core::now_millis() / 1000
+    haijiawe_core::now_millis() / 1000
 }
 
-/// The workspace the workers see: the directory `wen team run` was typed in.
+/// The workspace the workers see: the directory `haijiawe team run` was typed in.
 fn workspace_dir() -> String {
     match std::env::current_dir() {
         Ok(path) => path.to_string_lossy().to_string(),
@@ -878,7 +882,7 @@ fn workspace_dir() -> String {
 }
 
 fn usage(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "wen team: {message}\n\n{USAGE}");
+    let _ = writeln!(stderr, "haijiawe team: {message}\n\n{USAGE}");
     EXIT_USAGE
 }
 
@@ -957,11 +961,11 @@ mod tests {
 
     #[test]
     fn listing_no_teams_is_success() {
-        let set = wen_experts::Set::empty();
+        let set = haijiawe_experts::Set::empty();
         let dir = std::env::temp_dir().join(format!(
-            "wen-team-cmd-{}-{}",
+            "haijiawe-team-cmd-{}-{}",
             std::process::id(),
-            wen_core::new_id().unwrap_or_default()
+            haijiawe_core::new_id().unwrap_or_default()
         ));
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -998,7 +1002,7 @@ fn view_of_a_directory_that_does_not_exist_is_a_failure() {
 
 #[test]
 fn view_describes_an_empty_board() {
-    let dir = std::env::temp_dir().join(format!("wen-team-view-cli-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("haijiawe-team-view-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create");
     let opt = Options::default();

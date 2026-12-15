@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use haijiawe_agent::{Agent, Options};
+use haijiawe_core::EventType;
+use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
-use wen_agent::{Agent, Options};
-use wen_core::EventType;
-use wen_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -57,7 +57,7 @@ impl ConcurrentRunner {
     }
 }
 
-impl wen_agent::ToolRunner for ConcurrentRunner {
+impl haijiawe_agent::ToolRunner for ConcurrentRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
@@ -77,7 +77,7 @@ impl wen_agent::ToolRunner for ConcurrentRunner {
         name == "read"
     }
 
-    fn run(&self, call: ToolCall) -> wen_core::Result<wen_agent::ToolResult> {
+    fn run(&self, call: ToolCall) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
         let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_active.fetch_max(now, Ordering::SeqCst);
         let ms = self
@@ -96,7 +96,7 @@ impl wen_agent::ToolRunner for ConcurrentRunner {
             .lock()
             .expect("finished lock")
             .push(output.clone());
-        Ok(wen_agent::ToolResult {
+        Ok(haijiawe_agent::ToolResult {
             output,
             ..Default::default()
         })
@@ -142,7 +142,7 @@ fn run_with(
     calls: &[(&str, &str)],
     delays: &[(&str, u64)],
     max_parallel: Option<usize>,
-) -> (Arc<ConcurrentRunner>, Vec<wen_core::Event>) {
+) -> (Arc<ConcurrentRunner>, Vec<haijiawe_core::Event>) {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider: Arc<ScriptedProvider> = Arc::new(ScriptedProvider::new(scripted(calls)));
@@ -159,7 +159,7 @@ fn run_with(
     (runner, events)
 }
 
-fn tool_result_call_ids(events: &[wen_core::Event]) -> Vec<String> {
+fn tool_result_call_ids(events: &[haijiawe_core::Event]) -> Vec<String> {
     events
         .iter()
         .filter(|e| e.typ == EventType::TOOL_RESULT.0)

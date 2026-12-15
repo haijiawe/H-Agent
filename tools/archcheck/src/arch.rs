@@ -256,7 +256,7 @@ fn parse_layer(name: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-// "L2: [wen-core, wen-config]" -> ("L2", "[wen-core, wen-config]").
+// "L2: [haijiawe-core, haijiawe-config]" -> ("L2", "[haijiawe-core, haijiawe-config]").
 // The colon must be followed by whitespace or end-of-line so a Windows path in
 // a value (C:\...) is not mistaken for a key.
 fn split_key_value(text: &str) -> Option<(String, String)> {
@@ -376,16 +376,16 @@ mod tests {
         let architecture = parse(
             "version: 1\n\
              layers:\n\
-             \x20 L0: [wen-core, wen-config]\n\
-             \x20 L1: [wen-exec]\n\
+             \x20 L0: [haijiawe-core, haijiawe-config]\n\
+             \x20 L1: [haijiawe-exec]\n\
              forbidden_edges:\n\
-             \x20 - [wen-core, wen-config]\n\
+             \x20 - [haijiawe-core, haijiawe-config]\n\
              ignore_dirs: [target]\n",
         )
         .expect("valid architecture");
-        assert_eq!(architecture.rank_of("wen-core"), Some(0));
-        assert_eq!(architecture.rank_of("wen-exec"), Some(1));
-        assert!(architecture.is_forbidden("wen-core", "wen-config"));
+        assert_eq!(architecture.rank_of("haijiawe-core"), Some(0));
+        assert_eq!(architecture.rank_of("haijiawe-exec"), Some(1));
+        assert!(architecture.is_forbidden("haijiawe-core", "haijiawe-config"));
         assert_eq!(architecture.ignore_dirs, vec!["target".to_string()]);
     }
 
@@ -405,8 +405,9 @@ mod tests {
 
     #[test]
     fn accepts_an_empty_forbidden_edges_list() {
-        let architecture = parse("version: 1\nlayers:\n  L0: [wen-core]\nforbidden_edges: []\n")
-            .expect("empty forbidden_edges is valid");
+        let architecture =
+            parse("version: 1\nlayers:\n  L0: [haijiawe-core]\nforbidden_edges: []\n")
+                .expect("empty forbidden_edges is valid");
         assert!(architecture.forbidden_edges.is_empty());
     }
 }

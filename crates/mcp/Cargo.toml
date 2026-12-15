@@ -1,6 +1,6 @@
 [package]
-name = "wen-mcp"
-description = "MCP client: stdio and Streamable HTTP transports, with no wen-internal dependencies"
+name = "haijiawe-mcp"
+description = "MCP client: stdio and Streamable HTTP transports, with no haijiawe-internal dependencies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

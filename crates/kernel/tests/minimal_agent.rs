@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use wen_kernel::{
+use haijiawe_kernel::{
     Agent, AgentOptions, Delta, Event, EventLog, EventType, Provider, Request, Result, Store,
     StoreOptions, Stream,
 };
@@ -29,7 +29,7 @@ impl TempDir {
     fn new(tag: &str) -> Self {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("wen-kernel-{tag}-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("haijiawe-kernel-{tag}-{}-{id}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create temp dir");
         Self { path }

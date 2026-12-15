@@ -10,12 +10,13 @@ fn main() {
     // expects this call to apply the ruleset, replace the image, and never
     // return. Doing it before args are read is what makes the wrapper
     // indistinguishable from the real command; on Windows/macOS it is a no-op.
-    wen_sandbox::maybe_exec_helper();
+    haijiawe_sandbox::maybe_exec_helper();
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(stem) = exe.file_stem().and_then(|value| value.to_str()) {
-            if let Some(note) = wen_core::identity::binary_mismatch_note(stem) {
-                eprintln!("{note}");
+            if let Some(error) = haijiawe_core::identity::binary_mismatch_error(stem) {
+                eprintln!("{error}");
+                std::process::exit(2);
             }
         }
     }
@@ -25,7 +26,7 @@ fn main() {
     let stderr = io::stderr();
     let mut out = stdout.lock();
     let mut err = stderr.lock();
-    let code = wen_cli::run(&args, &mut out, &mut err);
+    let code = haijiawe_cli::run(&args, &mut out, &mut err);
     let _ = out.flush();
     let _ = err.flush();
     std::process::exit(code);

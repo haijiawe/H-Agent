@@ -1,6 +1,6 @@
 # Workspace Host · v0.1 契约
 
-这个原型的重点不是“再画一套页面”，而是把 `wen` 的前端收敛成一个可停靠的宿主。页面只是宿主的第一份工作区快照。
+这个原型的重点不是“再画一套页面”，而是把 `haijiawe` 的前端收敛成一个可停靠的宿主。页面只是宿主的第一份工作区快照。
 
 ## 1. 分层
 
@@ -76,7 +76,7 @@ WorkspaceHost
 }
 ```
 
-当前实现把这个状态存在 `localStorage["wen.morrow.host.v1"]`，拖 tab、关闭、resize、切 preset 都会写入。顶栏「面板 → 复制布局 JSON」可以导出，格式与上面的对象一致。
+当前实现把这个状态存在 `localStorage["haijiawe.morrow.host.v1"]`，拖 tab、关闭、resize、切 preset 都会写入。顶栏「面板 → 复制布局 JSON」可以导出，格式与上面的对象一致。
 
 ## 4. 原型里的 Host API
 
@@ -139,11 +139,11 @@ v0.1 只允许：
 
 - 左栏 `MorrowSidebar` 与中列 `MorrowConversation` 是固定轨道；右栏/底栏是可停靠区。
 - 面板注册表目前是 `HOST_PANELS` 常量，18 个面板；`terminal` 默认底栏，其余默认右栏。
-- 布局 key 是 `wen.morrow.host.v1`；`v` 不匹配或面板 id 不认识时回退 Mission，不渲染空标签。
+- 布局 key 是 `haijiawe.morrow.host.v1`；`v` 不匹配或面板 id 不认识时回退 Mission，不渲染空标签。
 - 拖拽时会出现右/底两个边缘投放区，所以空 dock 也能接收 tab；这补上了单文件原型的一个缺口。
 - `#/host` 默认找真实会话；`#/host?s=<demo-id>` 才是 demo。`#/s/<id>` 现在也由路由层直接交给宿主，带当前会话；`#/classic/<id>` 保留旧壳作为回退。
 - 命令面板（Ctrl+K）新增「打开工作台宿主」，不用记 URL；`#/host` 无参数会自动跳到最近一条有回合的真实会话。
-- 会话头新增「▦ 工作台」入口：从 `#/classic/<id>` 旧壳进入时保留当前会话，生成 `#/host?source=wen&session=<id>`，不再跳到“最近一条”；默认会话链接已经是 `#/s/<id>` → 宿主。
+- 会话头新增「▦ 工作台」入口：从 `#/classic/<id>` 旧壳进入时保留当前会话，生成 `#/host?source=haijiawe&session=<id>`，不再跳到“最近一条”；默认会话链接已经是 `#/s/<id>` → 宿主。
 - 宿主命令面挂在 `window.workspaceHost`，包含 `getState`、`panels`、`applyPreset`、`openPanel`、`closePanel`、`movePanel`、`setSizes`、`reset`。命令只走 `morrowHostLayout.ts` 的纯函数，不直接改 DOM。
 - 面板菜单底部固定显示「控制台命令：workspaceHost」和「复制布局 JSON」；复制失败不会假装成功。
 - 审批已接进宿主：`LiveModel` 暴露 `pendingApproval` / `decide`，宿主直接渲染原有 `ApprovalDialog`；`MorrowHostShell` 的审批 props 是可选的，demo 不传也能独立渲染。

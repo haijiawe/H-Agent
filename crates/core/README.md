@@ -16,10 +16,10 @@ public:
   - identity
 may_import: []
 must_not:
-  - import any other wen crate
+  - import any other haijiawe crate
   - validate payload members (only the envelope is enforced)
   - depend on the filesystem, the clock, or the network
-gate: cargo test -p wen-core --offline
+gate: cargo test -p haijiawe-core --offline
 ---
 
 ## 做什么
@@ -36,7 +36,7 @@ gate: cargo test -p wen-core --offline
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
 
-`src/identity.rs` 放底层名字 `NAME = "wen"` 与由它派生的环境变量前缀、状态目录、WS 子协议、协议头常量。二改时展示文案可以换；包前缀、二进制名与这些运行时锚点要改就同步改这一个文件，否则 `tests/identity.rs` 会失败并指出漂移的那一处（日志里叫“底层名字”）。二进制被改名时只在 stderr 打一行提示，不影响运行。
+`src/identity.rs` 放固定底层名字：大写 `BRAND = "HAIJIWE"`（展示与环境变量前缀）、小写 `NAME = "haijiawe"`（包前缀、二进制、状态目录、WS 子协议、协议头），以及由它们派生的运行时锚点常量。底层名字不可改：二进制被改成别的名字时直接拒绝启动（exit 2）；包名、二进制或常量漂移时 `tests/identity.rs` 会失败并指出漂移位置。二改可换上层展示文案，但必须保留这套底层锚点。
 
 ## 公开面
 
@@ -52,4 +52,4 @@ gate: cargo test -p wen-core --offline
 
 - 不要在这里加 payload 校验。契约负责描述 payload；读者必须能挺过它从没见过的成员，否则每次升级都会让全部历史失效。
 - 不要把 `v` 改成可选或带默认值。没有版本号的记录，其含义无法校验，而猜测比拒绝更糟。
-- 不要加文件访问或网络访问。文件归 `wen-session` 所有，本 crate 只拥有字节。
+- 不要加文件访问或网络访问。文件归 `haijiawe-session` 所有，本 crate 只拥有字节。

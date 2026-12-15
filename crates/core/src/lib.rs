@@ -25,7 +25,7 @@ pub mod encoding;
 pub mod identity;
 pub mod primitives;
 
-// Flat aliases keep the old `wen_core::<module>` paths working;
+// Flat aliases keep the old `haijiawe_core::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
 pub use contract::{event, ids};
 pub use encoding::{codec, json};

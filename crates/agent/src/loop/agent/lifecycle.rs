@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+use haijiawe_core::{Error, ErrorKind, EventType, Result};
 use serde_json::json;
-use wen_core::{Error, ErrorKind, EventType, Result};
 
 use crate::cancel::Cancel;
 use crate::inbox::{Inbox, Msg, Target};
@@ -30,7 +30,7 @@ impl Agent {
                 "agent: MaxSteps must be positive",
             ));
         }
-        let system_fingerprint = wen_core::fingerprint(opt.system.as_bytes());
+        let system_fingerprint = haijiawe_core::fingerprint(opt.system.as_bytes());
         Ok(Self {
             opt,
             cur_turn: AtomicU32::new(0),

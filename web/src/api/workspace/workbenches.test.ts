@@ -4,7 +4,7 @@
 // route does not deduplicate, so sending one would promise something the server
 // never implemented), and a switch MUST carry one (without it the server 428s).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, WenClient } from '../core/client';
+import { ApiError, HaijiaweClient } from '../core/client';
 import { HeaderVersion, IdempotencyKeyHeader, Version } from '../core/protocol';
 import { catalog, catalogOptions, createSession, parseInfo, setWorkbenchesClient, switchWorkbench } from './workbenches';
 
@@ -51,7 +51,7 @@ function wired(answer: unknown, status = 200): { calls: Call[] } {
       headers: { 'Content-Type': 'application/json', [HeaderVersion]: String(Version) },
     });
   });
-  setWorkbenchesClient(new WenClient({ token: 't', fetchImpl: fetchImpl as unknown as typeof fetch }));
+  setWorkbenchesClient(new HaijiaweClient({ token: 't', fetchImpl: fetchImpl as unknown as typeof fetch }));
   return { calls };
 }
 

@@ -2,7 +2,7 @@
 //!
 //! The route appends one `session/renamed` row and answers from it. These cases
 //! drive the wire, not the projection: the title a client sees is the one the
-//! reply carries, and the fold that prefers it lives in `wen-store`.
+//! reply carries, and the fold that prefers it lives in `haijiawe-store`.
 
 mod common;
 
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 #[test]
 fn a_rename_appends_one_row_and_answers_with_the_clipped_title() {
-    let fixture = Fixture::start("wen-rename-route", "ok", "rename-route-test");
+    let fixture = Fixture::start("haijiawe-rename-route", "ok", "rename-route-test");
     let id = fixture.create();
     let long = "x".repeat(200);
     let (status, body) = fixture.call_key(
@@ -31,7 +31,7 @@ fn a_rename_appends_one_row_and_answers_with_the_clipped_title() {
 
 #[test]
 fn a_replayed_key_appends_nothing_and_answers_with_the_recorded_title() {
-    let fixture = Fixture::start("wen-rename-route", "replay", "rename-route-test");
+    let fixture = Fixture::start("haijiawe-rename-route", "replay", "rename-route-test");
     let id = fixture.create();
     let path = format!("/api/sessions/{id}/rename");
     let (first, body1) =
@@ -46,7 +46,7 @@ fn a_replayed_key_appends_nothing_and_answers_with_the_recorded_title() {
 
 #[test]
 fn a_blank_title_is_refused_and_writes_nothing() {
-    let fixture = Fixture::start("wen-rename-route", "blank", "rename-route-test");
+    let fixture = Fixture::start("haijiawe-rename-route", "blank", "rename-route-test");
     let id = fixture.create();
     let (status, body) = fixture.call_key(
         "POST",

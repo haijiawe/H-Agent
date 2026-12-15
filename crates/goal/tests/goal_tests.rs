@@ -2,12 +2,12 @@
 //! every rule in `fold` and `next_action` is pinned here, including the ones
 //! that only matter when a log is written by a version that is not this build.
 
-use serde_json::{json, Value};
-use wen_core::{Event, EventType};
-use wen_goal::{
+use haijiawe_core::{Event, EventType};
+use haijiawe_goal::{
     continuation_prompt, fold, goal_continued, goal_created, goal_ended, validate, Action, Goal,
     GoalFold, Status, StopReason, CONTINUATION_PROMPT, DEFAULT_MAX_ROUNDS,
 };
+use serde_json::{json, Value};
 
 const SESSION: &str = "s_01jya7c9q3r5t7v9w1x3y5z7";
 

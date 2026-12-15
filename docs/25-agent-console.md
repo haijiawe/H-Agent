@@ -39,7 +39,7 @@
 
 | 看起来顺手的事 | 为什么不做 |
 | --- | --- |
-| PR / CI / review queue | 只读交付面板已在 2026-12-03 接上：`wen verify --session` / `wen pr` 把结果写到 `<dataDir>/reports/sessions/<id>/`，`GET …/delivery` 只读，会话页展示。浏览器仍不能创建 PR、看 CI 或 review 队列；伪造一个「创建 PR」按钮会让界面比能力更会说话。 |
+| PR / CI / review queue | 只读交付面板已在 2026-12-03 接上：`haijiawe verify --session` / `haijiawe pr` 把结果写到 `<dataDir>/reports/sessions/<id>/`，`GET …/delivery` 只读，会话页展示。浏览器仍不能创建 PR、看 CI 或 review 队列；伪造一个「创建 PR」按钮会让界面比能力更会说话。 |
 | 每会话 worktree / 环境容量 | 会话级 worktree 路由与面板已在 2026-12-03 补上；容量与排队数据仍没有，环境徽标只能显示已有的 workspace。 |
 | durable message queue 的完整控制 | 查看、单条撤回、队列内排序、暂停/恢复、来源与时间已在 2026-12-03 补上（`GET /api/sessions/{id}/inbox`、`POST …/inbox/cancel`、`POST …/inbox/move`、`POST …/inbox/pause`）；暂停是日志控制行，只阻止下一次领取，不取消已运行回合。 |
 | 文件级 rewind | checkpoint 的列出、恢复与丢弃已在 2026-12-03 接上会话级路由；完整回合的 fork 点仍在 `/fork`。 |
@@ -115,7 +115,7 @@ unknowns:  真实浏览器视觉验收是否通过；全量 check.ps1 是否受�
 
 | 门禁 | 命令 | 结果 |
 | --- | --- | --- |
-| Rust 编译与契约 | `$env:CARGO_TARGET_DIR='D:\wen-target'; cargo test --offline -p wen-agent` | 52 unit + 44 integration + batch/compact/history/parallel/plan/repeat/summarizer/tool-hooks/untrusted 集成全绿；`the_request_context_row_names_what_went_out` 断言 `contextWindow` 只在配置时出现 |
+| Rust 编译与契约 | `$env:CARGO_TARGET_DIR='D:\haijiawe-target'; cargo test --offline -p haijiawe-agent` | 52 unit + 44 integration + batch/compact/history/parallel/plan/repeat/summarizer/tool-hooks/untrusted 集成全绿；`the_request_context_row_names_what_went_out` 断言 `contextWindow` 只在配置时出现 |
 | Rust 格式 | `cargo fmt --all -- --check` | 通过 |
 | 前端类型 | `cd web; npm run typecheck` | 通过 |
 | 前端单测 | `cd web; npx vitest run` | 117 个文件、1137 条测试全绿；新增 48 条覆盖左栏任务控件、命令面、审批风险与范围、交付预览、上下文账与 pins |
@@ -123,14 +123,14 @@ unknowns:  真实浏览器视觉验收是否通过；全量 check.ps1 是否受�
 | 首屏预算 | `cd web; node scripts/bundle-budget.cjs` | eager 682005 raw / 212946 gzip；cap 2019227 raw / 614400 gzip |
 | 文案审计 | `cd web; npm run audit:i18n` | 退出 0；`zhKeys=1065`、`enValues=999`、`missingEn=0`、`unknown=0` |
 | 文档 | `node scripts/check-doc-counts.cjs`、`node scripts/check-links.cjs`、`node scripts/check-translations.cjs`、`node scripts/check-protocol.cjs` | 32 篇文档、425 条相对链接、1160 条反引号路径、3 对译文、57 个协议形状全部通过 |
-| 真实浏览器 | `node tests/browser/check.mjs --binary D:\wen-target\debug\wen.exe` | 16 项全 PASS：cookie、WebSocket 101 子协议、三列外壳、左栏搜索与四个筛选、`Ctrl+K` 命令面开关、真实回合、上下文账、`fs_write` 审批（含范围行）、`present` 交付预览、PR/verify 只读空面板、团队名册 datalist 与派工表单、Provider 真实探测、1440×900 截图、700px 抽屉、窄屏截图 |
+| 真实浏览器 | `node tests/browser/check.mjs --binary D:\haijiawe-target\debug\haijiawe.exe` | 16 项全 PASS：cookie、WebSocket 101 子协议、三列外壳、左栏搜索与四个筛选、`Ctrl+K` 命令面开关、真实回合、上下文账、`fs_write` 审批（含范围行）、`present` 交付预览、PR/verify 只读空面板、团队名册 datalist 与派工表单、Provider 真实探测、1440×900 截图、700px 抽屉、窄屏截图 |
 
 浏览器证据：
 
 - 两张浏览器截图（1440 与 700 宽）已随旧审计归档移除。
 
 宽屏截图确认左栏出现搜索框、全部/待批/固定/归档筛选与选择按钮，中栏底部出现
-「上下文 —」的账本芯片；这是新代码进入真实 `wen web` 二进制的证据，不是只跑了
+「上下文 —」的账本芯片；这是新代码进入真实 `haijiawe web` 二进制的证据，不是只跑了
 jsdom。浏览器门禁现在也真实按下 `Ctrl+K` 打开命令面、用 `Escape` 关闭，点击「待批」
 筛选并确认选中，以及读取上下文账。本轮又让脚本化 provider 真实调用一次 `present`，
 把工作区里的 `gate-note.md` 交给界面；门禁切到「交付」页、点击「预览」，并等
@@ -150,11 +150,11 @@ PR/CI、durable queue 的 worker 生命周期、文件级 rewind、skills/MCP �
   模型名推断，缺省时只写「—」。
 - 当 `inputTokens` 与缓存桶同时出现时，前端保留原值但不计算 `promptTokens`；这是
   为了避免在 OpenAI 与 Messages 两种语义之间重复计数，宁可少画一个百分比。
-- 全量门禁在刚跑完真实浏览器/CDP 探针后立刻重跑时，曾出现 e2e 与 `wen-cli` 的
+- 全量门禁在刚跑完真实浏览器/CDP 探针后立刻重跑时，曾出现 e2e 与 `haijiawe-cli` 的
   本地 mock 连接 `os error 10054`，以及一次 daemon job 超时；三次都在单独重跑时通过，
   等套接字回落后全量 `check: ok`。`docs/16-chat-ui-port.md` §6.9 记过同一类并行抖动；
   再次出现时先空载重跑，不要把它当成 UI 或协议回归。
-- 本轮第一次全量门禁的 `eval` 步骤曾在 `wen-core` 写 `.d` 依赖文件时报
-  `os error 3`（系统找不到指定的路径），单独重跑 `cargo run -q -p wen-cli --offline -- eval`
+- 本轮第一次全量门禁的 `eval` 步骤曾在 `haijiawe-core` 写 `.d` 依赖文件时报
+  `os error 3`（系统找不到指定的路径），单独重跑 `cargo run -q -p haijiawe-cli --offline -- eval`
   为 4/4 通过；随后空载重跑全量 `check: ok`。原因未定，暂时按目标目录/磁盘压力处理，
   不作为代码回归。

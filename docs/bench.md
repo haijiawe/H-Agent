@@ -1,10 +1,10 @@
-# wen-bench —— 性能测试台与基线门禁
+# haijiawe-bench —— 性能测试台与基线门禁
 
 已退役 Go 树里 `scripts/bench` 的 Rust 移植。那棵树在 2026-11-17 删掉了，但它的决策留了下来：指标名、单位、基线文档的形状和门禁策略都保留，只把 `goVersion` 改名为 `rustVersion`。2026-11-29 增加了两样东西：每个指标在独立子进程里测，以及给设备噪声指标加可选的绝对下限/上限（`floor` / `ceiling`）。2026-12-01 增加了两项读路径指标：`session_inbox_10k` 和 `session_turn_facts_10k`，它们量的是生产恢复路径，而不是「把所有事件读进一个 `Vec` 再折叠」。
 
 ## 为什么要有第二个测试台
 
-`cargo bench` 量的是一个 crate 里的函数。这个测试台量的是用户看得见的产品：`wen` 可执行文件、磁盘上的会话日志、JSON 编解码器。它只写一份语言无关的文档，所以一次 Rust 运行和一次 Go 运行能在同一平台上比较，而不必共用一套 schema。
+`cargo bench` 量的是一个 crate 里的函数。这个测试台量的是用户看得见的产品：`haijiawe` 可执行文件、磁盘上的会话日志、JSON 编解码器。它只写一份语言无关的文档，所以一次 Rust 运行和一次 Go 运行能在同一平台上比较，而不必共用一套 schema。
 
 ## 命令行开关
 
@@ -25,7 +25,7 @@
 
 | 名称 | 单位 | 越大越好还是越小越好 | 负载 |
 | --- | --- | --- | --- |
-| `version_startup` | ms | 越小越好 | 1 次不记录的预热启动 + 20 次 `wen --version`，每个阶段一次 |
+| `version_startup` | ms | 越小越好 | 1 次不记录的预热启动 + 20 次 `haijiawe --version`，每个阶段一次 |
 | `session_append_fsync` | events/sec | 越大越好 | 200 次追加，每条事件一次 fsync，20 个阶段 |
 | `session_append_batch` | events/sec | 越大越好 | 2,000 次追加，`sync_every=100`，20 个阶段 |
 | `session_append_shipped` | events/sec | 越大越好 | 同上，但用 `Options::default()`——二进制真正出厂的那套策略 |
@@ -38,7 +38,7 @@
 
 每个阶段产出一个样本。`value` 取最快的那个阶段（延迟类取最小值，吞吐类取最大值）；`p50`/`p95` 是最近秩百分位。低于中位数一半的样本在汇总前被丢弃，但只在还剩至少两个样本时才丢。数值保留四位小数。时钟没有前进的阶段最多重试六次；失败的阶段是错误，不是零。
 
-**每个指标由两次独立的 `wen-bench -metric <name>` 子进程测量，取两者中较好的一次。** 顶层父进程只负责找一次 `wen` 二进制、按顺序启动子进程、收集 JSON 行。这样上一项写的页缓存、磁盘队列或分配器状态不会决定下一项的数字；一次被外部负载打断的测量也不会变成代码回退，真正的回退会在两次里都出现。整轮仍是一个 `-strict` 入口，60 秒预算也仍在父进程里计算，超时就跳过后续指标并写明一行。
+**每个指标由两次独立的 `haijiawe-bench -metric <name>` 子进程测量，取两者中较好的一次。** 顶层父进程只负责找一次 `haijiawe` 二进制、按顺序启动子进程、收集 JSON 行。这样上一项写的页缓存、磁盘队列或分配器状态不会决定下一项的数字；一次被外部负载打断的测量也不会变成代码回退，真正的回退会在两次里都出现。整轮仍是一个 `-strict` 入口，60 秒预算也仍在父进程里计算，超时就跳过后续指标并写明一行。
 
 容差**按行**存储：`session_append_fsync`、`session_append_batch`、`session_append_shipped` 和 `session_open_10k` 是 `0.35`（35%），其余四项（`version_startup`、`session_replay_10k`、`session_projection_10k`、`event_roundtrip`）是 `0.10`（10%）。只有在基线行写着 `tolerance == 0` 时才用 `-fail-over`。`session_inbox_10k` / `session_turn_facts_10k` 也写了 `0.35`，但真正决定红绿的是它们的 `floor`。
 
@@ -80,7 +80,7 @@
 规则，全部在 `tools/bench/src/baseline.rs` 里有单元测试：
 
 - version 必须是 1；集合必须非空；每条记录都要有 `os`、`arch` 和至少一个结果。顶层的旧的单份报告会被接受，并包成一个单记录集合。
-- `floor`、`ceiling` 都是可选字段；缺省表示这一行仍按 `tolerance` 的百分比比较。记录新基线时，`wen-bench` 会按指标名和平台自动写入当前边界，避免下一次 `-out` 悄悄丢掉它。
+- `floor`、`ceiling` 都是可选字段；缺省表示这一行仍按 `tolerance` 的百分比比较。记录新基线时，`haijiawe-bench` 会按指标名和平台自动写入当前边界，避免下一次 `-out` 悄悄丢掉它。
 - 选择同时匹配 `os` **和** `arch`；最新的 RFC 3339 时间戳获胜，比较时考虑时区偏移。可解析的时间戳胜过不可解析的；并列时保留第一条记录。
 - upsert 就地替换第一条匹配的记录，丢弃后面的重复项，平台不存在时追加一条新记录。写入器拒绝覆盖一份无法解析的文件。
 - 编组用两空格缩进、只用 LF、字段顺序稳定、恰好一个结尾换行。
@@ -128,7 +128,7 @@ Rust 的架构名在文档里映射成 Go 的名字（`x86_64` → `amd64`、`aa
 
 同一轮里，`compact_now` 和 web compaction 也改成两遍流式：第一遍用 `CompactionPlanner` 只保留 turn 边界和 tool call/result 配对，第二遍只把计划覆盖的 `seq` 范围克隆进 `covered`。这样 compaction 不再持有整份日志；代价是两遍 I/O/解析，而不是一遍。`plan_compaction_from_store` 与旧的切片规划有等价性测试（`streaming_plan_matches_the_slice_plan`）。
 
-`turn_facts` 之前是三次全量扫描（用量、审批、no-approver）；现在 `wen_agent::turn_facts` 一次扫描同时收集三者，CLI 只做 JSON 映射。它的语义测试在 CLI，折叠逻辑的单测在 `crates/agent/src/context/facts.rs`。
+`turn_facts` 之前是三次全量扫描（用量、审批、no-approver）；现在 `haijiawe_agent::turn_facts` 一次扫描同时收集三者，CLI 只做 JSON 映射。它的语义测试在 CLI，折叠逻辑的单测在 `crates/agent/src/context/facts.rs`。
 
 `call_turn_step` 和 `Agent::pending` 的冷启动仍然要读完前缀：前者第一次定位一次 call 会全扫，后者第一次折叠一次收件箱会全扫。区别在稳定态：`CallLocator` 从文件尾部开始，只解析上次定位之后追加的 `tool/call` 行，并缓存 `callId -> (turn, step)`；每次定位仍先做一次 tail 检查，所以缓存命中是亚毫秒级，而不是零。`Agent::pending` 的 `InboxCursor` 只应用 `read_after` 交回的新行。10k × 4KB 日志上的 debug 探针（单进程，非 `-strict` 基线）：`CallLocator::locate` 冷启动 0.55 ms、旧全扫 246 ms；`InboxCursor::pending` 冷启动 248 ms、稳定态 0.04 ms，旧 `pending_from_log` 299 ms。稳定态数字含一次 `tail_offset` 元数据查询，所以不是零，但不再随日志长度增长。
 
@@ -180,16 +180,16 @@ Rust 的架构名在文档里映射成 Go 的名字（`x86_64` → `amd64`、`aa
 ## 运行与集成
 
 ```powershell
-$env:CARGO_TARGET_DIR = "D:\wen-target\wen"
-cargo fmt -p wen-bench -- --check
-cargo clippy -p wen-bench --all-targets --offline -- -D warnings
-cargo test -p wen-bench --offline
+$env:CARGO_TARGET_DIR = "D:\haijiawe-target\haijiawe"
+cargo fmt -p haijiawe-bench -- --check
+cargo clippy -p haijiawe-bench --all-targets --offline -- -D warnings
+cargo test -p haijiawe-bench --offline
 cargo run -q -p archcheck --offline
 
 # 报告 / 门禁 / 有意记录（永远不要从吵闹的构建里记录）
-cargo run --release -q -p wen-bench --offline --
-cargo run --release -q -p wen-bench --offline -- -strict
-cargo run --release -q -p wen-bench --offline -- -out scripts/bench/baseline.json -baseline ""
+cargo run --release -q -p haijiawe-bench --offline --
+cargo run --release -q -p haijiawe-bench --offline -- -strict
+cargo run --release -q -p haijiawe-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 ```
 
 `--release` 不是优化建议，它是计量单位的一部分。每个指标都在自己的子进程里测；debug 构建量的是 debug profile，比每条记录都低 4–15×（同一台机器上 `event_roundtrip` 在 debug 里是 91,792 ns/op，在 release 里是 2,840 ns/op）。`Makefile` 的 `bench-*` 目标与 `.github/workflows/bench.yml` 都会带上它；一个照着不加 `--release` 的命令去跑的运维，会看到每个指标都回退，而没有一个是真实的。
@@ -198,7 +198,7 @@ cargo run --release -q -p wen-bench --offline -- -out scripts/bench/baseline.jso
 
 ## 边界
 
-这个 crate 只许 import `wen-core` 和 `wen-session`。别的都是 std 加上 workspace 已有的 `serde`/`serde_json`（基线文档和 4KB 载荷）。没有 CLI 框架，没有异步运行时，没有新的 workspace 依赖。这个工具从不编辑 `crates/**`、根 `Cargo.toml`、`Makefile`、`architecture.yaml` 或 `docs/08-rust-port.md`。
+这个 crate 只许 import `haijiawe-core` 和 `haijiawe-session`。别的都是 std 加上 workspace 已有的 `serde`/`serde_json`（基线文档和 4KB 载荷）。没有 CLI 框架，没有异步运行时，没有新的 workspace 依赖。这个工具从不编辑 `crates/**`、根 `Cargo.toml`、`Makefile`、`architecture.yaml` 或 `docs/08-rust-port.md`。
 
 ## 进程隔离与绝对边界：95k / 45k 的收口（2026-11-29）
 
@@ -211,7 +211,7 @@ cargo run --release -q -p wen-bench --offline -- -out scripts/bench/baseline.jso
 
 所以改成两层：
 
-1. **进程隔离**：`wen-bench -metric <name>` 只跑一项并打印 JSON；顶层父进程为每一项各起两个子进程，取较好的一次。上一项的页缓存、磁盘队列和分配器状态不再进入下一项；一次被外部负载打断的测量也不会单独决定红绿。
+1. **进程隔离**：`haijiawe-bench -metric <name>` 只跑一项并打印 JSON；顶层父进程为每一项各起两个子进程，取较好的一次。上一项的页缓存、磁盘队列和分配器状态不再进入下一项；一次被外部负载打断的测量也不会单独决定红绿。
 2. **绝对边界**：`session_append_batch` 用 `floor = 25,000 events/sec`，`session_replay_10k` 用 `floor = 100,000 events/sec`，Windows 的 `version_startup` 用 `ceiling = 12 ms`。边界内是环境噪声；越过边界才是回退。百分比仍然打印，但不再单独决定红绿。
 
 2026-11-29 在同一台 Windows 开发机、同一棵树上连续四次 `-strict`：
@@ -234,7 +234,7 @@ cargo run --release -q -p wen-bench --offline -- -out scripts/bench/baseline.jso
 `session_append_batch` 在 Windows 开发机上曾从 89,477/s 掉到约 46,400/s，超过 35% 容差。没有归因就把容差调宽，等于把一次可能的回退变成永久噪声；所以先加了一个只诊断、不参与门禁的开关，用同一份 4KB 事件、同样“每阶段一个新文件”的方法，只改变刷盘频率：
 
 ```bash
-cargo run --release -q -p wen-bench -- -append-profile
+cargo run --release -q -p haijiawe-bench -- -append-profile
 ```
 
 在一台 Linux/amd64 云主机（rustc 1.100.1）上的实测：
@@ -294,7 +294,7 @@ Windows 开发机（rustc 1.100.0，windows/amd64）在同一天复测了同一�
 | 蓝屏 / 断电 / 内核 panic | 丢未完成那一轮的记录 + 长轮次最后 200 ms |
 | 正常退出 | `close` 落盘 |
 
-`store.fsync` 是回退开关：`turn`（默认）/ `every`。跑了 `wen doctor` 验证两条路径——`every` 报 `OK config valid`，`sometimes` 报 `FAIL config: invalid store.fsync "sometimes" (want turn|every)`。
+`store.fsync` 是回退开关：`turn`（默认）/ `every`。跑了 `haijiawe doctor` 验证两条路径——`every` 报 `OK config valid`，`sometimes` 报 `FAIL config: invalid store.fsync "sometimes" (want turn|every)`。
 
 **借用编码。** `append_to` 原来先 `event.clone()`（连 payload 的 `Value` 树），再走 `canonical()` 里的 `to_value` 建第二棵树，再序列化成 `String`。现在 `RecordRef` 借用 `&str`/`&Value`，按 `canonical` 的键序手写序列化进 `Inner.line` 这个复用缓冲。`canonical` 的排序来自 `BTreeMap`，这里的排序是手写的，所以 `crates/core/src/contract/event.rs` 里有一个测试逐个 `EventType` 比对两种编码的字节，另外覆盖三个省略成员（`turn`/`step`/`payload` 缺席而不是 null）。
 
@@ -334,7 +334,7 @@ Windows 开发机（rustc 1.100.0，windows/amd64）在同一天复测了同一�
 
 第二处改动在 `crates/core/src/contract/event.rs`：`Event::parse_line` 先走一遍 `serde_json::from_str::<Event>`，成功且 `v` 对就直接返回；否则回落到原来的「先建 `Value` 再 `from_value`」——版本错误的 kind 与文案是契约的一部分，只有那条路能原样产出。4 KiB 记录上 1.64 → 0.92 µs（`from_slice` 口径）。
 
-bench 自己在同一轮的对照（`cargo run --offline --release -q -p wen-bench --`，rustc 1.100.0）：
+bench 自己在同一轮的对照（`cargo run --offline --release -q -p haijiawe-bench --`，rustc 1.100.0）：
 
 | 指标 | 改动前 | 改动后 |
 | --- | --- | --- |
@@ -381,9 +381,9 @@ bench 自己在同一轮的对照（`cargo run --offline --release -q -p wen-ben
 命令：
 
 ```powershell
-$env:WEN_BENCH_OFFLINE = "1"
-cargo run --release -q -p wen-bench --offline -- -metric event_roundtrip
-cargo run --release -q -p wen-bench --offline -- -metric session_projection_10k
+$env:HAIJIWE_BENCH_OFFLINE = "1"
+cargo run --release -q -p haijiawe-bench --offline -- -metric event_roundtrip
+cargo run --release -q -p haijiawe-bench --offline -- -metric session_projection_10k
 ```
 
 `event_roundtrip` 的收益来自少一次 `to_value` 和它拥有的全部字符串；`session_projection_10k` 的差值来自不再物化事件列表和不再 clone 每个 payload。`session_append_fsync` 仍由设备决定，不用这轮的数字改基线。
@@ -396,22 +396,22 @@ cargo run --release -q -p wen-bench --offline -- -metric session_projection_10k
 
 结论：在当前这个注入了 sandbox DLL 的执行环境里，`version_startup` 测到的是进程创建与注入的等待，不是产品的启动代码。不要用这类运行改 Windows 基线，也不要把它判成代码回退；要重录启动行，需要一台没有被注入的机器，或一个不经过该注入的启动方式。其余指标仍应单独跑，不能因为启动项耗尽预算而把它们报成通过。
 
-2026-12-01 下午用第二种方式做了对照：把 `wen-bench -metric version_startup` 放进一个临时的 Windows 计划任务里执行。计划任务的进程树由 Task Scheduler 创建，不经过豆包工作台的 sandbox 注入；同一棵 release 树、同一个 `wen.exe`，两次干净运行的输出是：
+2026-12-01 下午用第二种方式做了对照：把 `haijiawe-bench -metric version_startup` 放进一个临时的 Windows 计划任务里执行。计划任务的进程树由 Task Scheduler 创建，不经过豆包工作台的 sandbox 注入；同一棵 release 树、同一个 `haijiawe.exe`，两次干净运行的输出是：
 
 | 运行 | `value` | `p50` | `p95` | `samples` |
 | --- | --- | --- | --- | --- |
 | 第一次（刚构建完） | 10.1259 ms | 11.2583 ms | 17.3498 ms | 20 |
 | 第二次（构建已热） | 5.4716 ms | 6.1398 ms | 6.5069 ms | 20 |
 
-第二次落在原有 6.37 ms 基线附近，p95 也低于基线的 7.59 ms；第一次的高 p95 是刚重建后的 Defender 扫描，不是 `main` 变慢。对照组和同一时刻从注入进程里跑出的 4,013 ms 停顿差别三个数量级，足以确认慢启动来自注入，不是这棵树。命令形状（计划任务的动作指向一个临时 `.cmd`，不在树里；它设置 `PATH`、`CARGO_TARGET_DIR`、`WEN_BENCH_OFFLINE=1`，`cd` 到仓库后运行 `wen-bench -metric version_startup`，把输出写到 `wen-version-clean.json`）：
+第二次落在原有 6.37 ms 基线附近，p95 也低于基线的 7.59 ms；第一次的高 p95 是刚重建后的 Defender 扫描，不是 `main` 变慢。对照组和同一时刻从注入进程里跑出的 4,013 ms 停顿差别三个数量级，足以确认慢启动来自注入，不是这棵树。命令形状（计划任务的动作指向一个临时 `.cmd`，不在树里；它设置 `PATH`、`CARGO_TARGET_DIR`、`HAIJIWE_BENCH_OFFLINE=1`，`cd` 到仓库后运行 `haijiawe-bench -metric version_startup`，把输出写到 `haijiawe-version-clean.json`）：
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute 'C:\wen-target\wen-version-bench.cmd'
+$action = New-ScheduledTaskAction -Execute 'C:\haijiawe-target\haijiawe-version-bench.cmd'
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1)
-Register-ScheduledTask -TaskName 'WenVersionBench' -Action $action -Trigger $trigger -Force
-Start-ScheduledTask -TaskName 'WenVersionBench'
-# 等 wen-version-clean.json 非空后读取；不要用注入进程里的 4 秒数字改基线
-Unregister-ScheduledTask -TaskName 'WenVersionBench' -Confirm:$false
+Register-ScheduledTask -TaskName 'HaijiaweVersionBench' -Action $action -Trigger $trigger -Force
+Start-ScheduledTask -TaskName 'HaijiaweVersionBench'
+# 等 haijiawe-version-clean.json 非空后读取；不要用注入进程里的 4 秒数字改基线
+Unregister-ScheduledTask -TaskName 'HaijiaweVersionBench' -Confirm:$false
 ```
 
 这条对照没有改 `scripts/bench/baseline.json` 的 Windows `version_startup` 行：5.47 ms 比记录的 6.37 ms 更快，记录仍然成立。它解决的是“这个环境里能不能量到产品启动时间”的问题，不是把一次干净的数字伪装成历史基线。
@@ -422,7 +422,7 @@ Unregister-ScheduledTask -TaskName 'WenVersionBench' -Confirm:$false
 
 ## 会话窗口读路径：有界内存，不放弃版本门禁（2026-12-01）
 
-`wen-session` 现在只保留一个读入口：`visit_values(path, f)` 逐条把完整记录交给调用方，`read_values_after(path, after, limit)` 和 `read_values_before(path, before, limit)` 只保留调用方要的窗口。会物化整份日志的 `read_values` 已删除，工作区里没有生产调用者。
+`haijiawe-session` 现在只保留一个读入口：`visit_values(path, f)` 逐条把完整记录交给调用方，`read_values_after(path, after, limit)` 和 `read_values_before(path, before, limit)` 只保留调用方要的窗口。会物化整份日志的 `read_values` 已删除，工作区里没有生产调用者。
 
 一个刻意的取舍：**窗口读取仍然扫描到文件尾**。如果只看前 `limit` 条就停，后面某条 `v` 不认识的记录会被漏掉，而 AGENTS 法则 2 要求拒绝整份文件。因此 `after`/`before` 省的是内存，不是全部解析；峰值只与窗口大小有关，不再随日志长度增长。`crates/session/tests/session_tests.rs` 的 `value_readers_take_only_the_window_they_need` 钉住窗口语义，`a_paged_read_still_refuses_a_later_unknown_version` 钉住「窗口后面的 v2 也必须让整次读取失败」。
 
@@ -441,7 +441,7 @@ Unregister-ScheduledTask -TaskName 'WenVersionBench' -Confirm:$false
 
 - `fork` 的父日志扫描分三遍：第一遍只保留第一条记录，校验全文件的版本、序号密度和事件 ID 唯一性，并记住切点；第二遍只折叠切点前缀，避免切点后的坏 payload 影响 fork；第三遍边读边写子日志。父日志不再有 `Vec<Event>`，但 fork 仍会在写出前完成整份父日志的校验——这是「不能复制一个父自己也回放不了的前缀」的代价。新增测试 `fork_refuses_a_version_it_cannot_read_after_the_cut` 钉住「切点之后出现 v2 也必须拒绝整份父日志」。
 - `store::rebuild` 的 `scan_session_log` 改为 `BufReader::read_until`，边解析边折叠 `Projection` 与索引行； torn 尾行只截断到最后一个完整记录，未知版本仍拒绝整个会话，非 dense 序号和重复 ID 仍判为不可索引。`good_prefix` 已删除，`torn_final_line_is_dropped_without_touching_the_file` 改为直接验证流式扫描。
-- `wen trace` 与 `wen pr` 共用 `RecordStream`：按行解析、按行检查 `v` 与会话 ID，`--summary` 不保留时间线，人类报告不保留事件数组；只有 `--json` 的完整输出才收集事件，因为那是输出本身。`read_records` 已删除。`pr` 的投影与 goal 折叠改为同一遍流式推进。
+- `haijiawe trace` 与 `haijiawe pr` 共用 `RecordStream`：按行解析、按行检查 `v` 与会话 ID，`--summary` 不保留时间线，人类报告不保留事件数组；只有 `--json` 的完整输出才收集事件，因为那是输出本身。`read_records` 已删除。`pr` 的投影与 goal 折叠改为同一遍流式推进。
 
 这些是结构性/诊断路径，不是每请求读路径，所以没有新增吞吐指标；它们的门禁用行为测试和全量 `check.ps1` 表达。
 
@@ -461,6 +461,6 @@ Unregister-ScheduledTask -TaskName 'WenVersionBench' -Confirm:$false
 | `session_inbox_10k` | 468,084 /s | 481,531 /s | +2.9% |
 | `session_turn_facts_10k` | 481,288 /s | 476,949 /s | −0.9% |
 
-结论：差异都在轮次波动内，且方向不一致；没有可测提升，也没有回退证据。`session_append_fsync` 与 `session_append_shipped` 受磁盘刷盘状态影响最大，三轮回合范围互相重叠；`session_open_10k` 的 +3.0% 是延迟，仍在 0.37/0.38 ms 的舍入范围内。两套 release 的冷构建各只测了一次（76 s vs 65 s），不能当稳定结论。当前执行环境的 sandbox DLL 注入会把 `version_startup` 量成 pre-main 等待，因此本轮没有把启动时间放进对照，也没有改 `scripts/bench/baseline.json`。原始数据在 `C:\wen-target\perf-results\metrics.jsonl` 与 `event-roundtrip.jsonl`，构建分别在 `C:\wen-target\perf-11000`、`perf-11001`。
+结论：差异都在轮次波动内，且方向不一致；没有可测提升，也没有回退证据。`session_append_fsync` 与 `session_append_shipped` 受磁盘刷盘状态影响最大，三轮回合范围互相重叠；`session_open_10k` 的 +3.0% 是延迟，仍在 0.37/0.38 ms 的舍入范围内。两套 release 的冷构建各只测了一次（76 s vs 65 s），不能当稳定结论。当前执行环境的 sandbox DLL 注入会把 `version_startup` 量成 pre-main 等待，因此本轮没有把启动时间放进对照，也没有改 `scripts/bench/baseline.json`。原始数据在 `C:\haijiawe-target\perf-results\metrics.jsonl` 与 `event-roundtrip.jsonl`，构建分别在 `C:\haijiawe-target\perf-11000`、`perf-11001`。
 
 

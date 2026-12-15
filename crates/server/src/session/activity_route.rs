@@ -26,7 +26,7 @@
 //!    skipped, so one bad byte never hides a good plan.
 //!
 //! Nothing here writes: no append, no file creation, no lock.
-//! `wen_session::Store::open` would create the log it cannot find, so these
+//! `haijiawe_session::Store::open` would create the log it cannot find, so these
 //! routes read the bytes themselves, the way `goal_route` does.
 
 use std::collections::HashMap;
@@ -34,10 +34,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use haijiawe_core::{Event, EventType};
+use haijiawe_protocol::{activity_state, plan_status, Activity, ActivityCall, Plan, PlanItem};
+use haijiawe_session::visit_values;
 use serde_json::Value;
-use wen_core::{Event, EventType};
-use wen_protocol::{activity_state, plan_status, Activity, ActivityCall, Plan, PlanItem};
-use wen_session::visit_values;
 
 /// Why a fold could not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -634,7 +634,7 @@ mod tests {
     impl TempLog {
         fn new(label: &str) -> TempLog {
             TempLog(std::env::temp_dir().join(format!(
-                "wen-activity-route-{}-{}-{}.jsonl",
+                "haijiawe-activity-route-{}-{}-{}.jsonl",
                 label,
                 std::process::id(),
                 NEXT_FILE.fetch_add(1, Ordering::Relaxed)

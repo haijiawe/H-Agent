@@ -7,7 +7,7 @@
 // browser: the HTTP-only token query never became a cookie, the WebSocket
 // version header could not be set by a browser, and the padded
 // Sec-WebSocket-Accept was required. This gate drives a real Chromium page over
-// CDP against the real `wen web` binary, so the browser's own cookie and
+// CDP against the real `haijiawe web` binary, so the browser's own cookie and
 // WebSocket rules are part of the judgement.
 //
 // It is deliberately dependency-free. Node 22 has a global WebSocket, and CDP
@@ -16,7 +16,7 @@
 //
 // Usage:
 //   node tests/browser/check.mjs
-//   node tests/browser/check.mjs --binary C:\wen-target\wen\debug\wen.exe
+//   node tests/browser/check.mjs --binary C:\haijiawe-target\haijiawe\debug\haijiawe.exe
 //   node tests/browser/check.mjs --browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
 //
 // Exit: 0 every assertion passed, 1 a check or the browser/server failed,
@@ -36,15 +36,15 @@ const IS_WINDOWS = process.platform === 'win32';
 // Ctrl+K or Cmd+K; use the platform's own command key so the gate tests the
 // gesture a user would actually make.
 const COMMAND_MODIFIER = process.platform === 'darwin' ? 4 : 2;
-const EXE = IS_WINDOWS ? 'wen.exe' : 'h';
+const EXE = IS_WINDOWS ? 'haijiawe.exe' : 'h';
 
 const USAGE = `usage: node tests/browser/check.mjs [flags]
 
-Starts a real \`wen web\` process with a temporary home and workspace, opens
+Starts a real \`haijiawe web\` process with a temporary home and workspace, opens
 it in a real headless Chromium browser, and checks the browser-only contracts.
 
 Flags:
-  --binary <path>        h executable (default: $WEN_BIN, then cargo target)
+  --binary <path>        h executable (default: $HAIJIWE_BIN, then cargo target)
   --browser <path>       Chromium executable (default: Edge or Chrome on this host)
   --screenshot-dir <dir> where PNG evidence is written (default: target/browser-gate)
   --timeout-ms <n>       per-step timeout, 1000..120000 (default: 15000)
@@ -94,8 +94,8 @@ function unquote(value) {
 
 function parseArgs(argv) {
   const opts = {
-    binary: process.env.WEN_BIN || '',
-    browser: process.env.WEN_BROWSER || '',
+    binary: process.env.HAIJIWE_BIN || '',
+    browser: process.env.HAIJIWE_BROWSER || '',
     screenshotDir: path.join(ROOT, 'target', 'browser-gate'),
     timeoutMs: 15_000,
     keep: false,
@@ -162,7 +162,7 @@ function hBinary(explicit) {
   }
   fail(
     `browser-check: no h binary found (looked at ${candidates.join(', ')}); ` +
-      'build it with `cargo build -p wen-cli` or pass --binary',
+      'build it with `cargo build -p haijiawe-cli` or pass --binary',
   );
 }
 
@@ -412,7 +412,7 @@ function headerValue(headers, name) {
 // ---------------------------------------------------------------------------
 
 function temporaryRoot() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'wen-browser-gate-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'haijiawe-browser-gate-'));
 }
 
 // A scripted OpenAI-compatible stream. The gate is not judging a model; it is
@@ -567,11 +567,11 @@ async function startServer(binary, temp, timeoutMs, provider) {
       cwd: workspace,
       env: {
         ...process.env,
-        WEN_HOME: home,
+        HAIJIWE_HOME: home,
         // The gate sends a real turn; it goes to the scripted provider above,
         // never to a configured provider.
-        WEN_BASE_URL: provider.url,
-        WEN_API_KEY: 'browser-gate',
+        HAIJIWE_BASE_URL: provider.url,
+        HAIJIWE_API_KEY: 'browser-gate',
       },
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
@@ -585,9 +585,9 @@ async function startServer(binary, temp, timeoutMs, provider) {
 
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    let match = stderr.match(/wen web: open (http:\/\/[^\s]+)/);
+    let match = stderr.match(/haijiawe web: open (http:\/\/[^\s]+)/);
     if (!match) {
-      const file = stderr.match(/wen web: open-url-file ([^\r\n]+)/);
+      const file = stderr.match(/haijiawe web: open-url-file ([^\r\n]+)/);
       if (file) {
         try {
           const url = fs.readFileSync(file[1].trim(), 'utf8').trim();
@@ -626,7 +626,7 @@ async function startServer(binary, temp, timeoutMs, provider) {
     }
     if (child.exitCode !== null) {
       fail(
-        `browser-check: wen web exited ${child.exitCode}: ` +
+        `browser-check: haijiawe web exited ${child.exitCode}: ` +
           `${redactToken(stderr.trim().slice(-2000))}`,
       );
     }
@@ -634,7 +634,7 @@ async function startServer(binary, temp, timeoutMs, provider) {
   }
   killTree(child);
   fail(
-    `browser-check: wen web did not print its open URL: ` +
+    `browser-check: haijiawe web did not print its open URL: ` +
       `${redactToken(stderr.trim().slice(-2000))}`,
   );
 }
@@ -738,17 +738,17 @@ async function assertCookie(cdp, timeoutMs) {
   while (Date.now() - started < timeoutMs) {
     const result = await cdp.send('Network.getAllCookies');
     cookies = result.cookies || [];
-    if (cookies.some((cookie) => cookie.name === 'wen_token')) break;
+    if (cookies.some((cookie) => cookie.name === 'haijiawe_token')) break;
     await sleep(100);
   }
-  const cookie = cookies.find((entry) => entry.name === 'wen_token');
-  if (!cookie) fail('browser-check: the shell did not set the wen_token cookie');
-  if (!cookie.httpOnly) fail('browser-check: wen_token cookie is not HttpOnly');
+  const cookie = cookies.find((entry) => entry.name === 'haijiawe_token');
+  if (!cookie) fail('browser-check: the shell did not set the haijiawe_token cookie');
+  if (!cookie.httpOnly) fail('browser-check: haijiawe_token cookie is not HttpOnly');
   if (cookie.sameSite !== 'Strict') {
-    fail(`browser-check: wen_token cookie SameSite is ${cookie.sameSite || '(unset)'}, expected Strict`);
+    fail(`browser-check: haijiawe_token cookie SameSite is ${cookie.sameSite || '(unset)'}, expected Strict`);
   }
-  if (cookie.path !== '/') fail(`browser-check: wen_token cookie path is ${cookie.path}, expected /`);
-  return `cookie wen_token HttpOnly SameSite=${cookie.sameSite || '(unset)'} path=${cookie.path}`;
+  if (cookie.path !== '/') fail(`browser-check: haijiawe_token cookie path is ${cookie.path}, expected /`);
+  return `cookie haijiawe_token HttpOnly SameSite=${cookie.sameSite || '(unset)'} path=${cookie.path}`;
 }
 
 async function assertWebSocket(cdp, timeoutMs) {
@@ -775,8 +775,8 @@ async function assertWebSocket(cdp, timeoutMs) {
     );
   }
   const protocol = headerValue(response.response.headers, 'sec-websocket-protocol');
-  if (!protocol.includes('wen.v1')) {
-    fail(`browser-check: WebSocket subprotocol is ${JSON.stringify(protocol)}, expected wen.v1`);
+  if (!protocol.includes('haijiawe.v1')) {
+    fail(`browser-check: WebSocket subprotocol is ${JSON.stringify(protocol)}, expected haijiawe.v1`);
   }
   return `websocket 101 subprotocol=${protocol.trim()}`;
 }
@@ -1595,8 +1595,8 @@ async function assertDeliveryAndTeams(cdp, timeoutMs) {
   for (const expected of [
     'verify 仍由命令行运行',
     '创建 PR',
-    'wen verify --session',
-    'wen pr --session',
+    'haijiawe verify --session',
+    'haijiawe pr --session',
     'GitHub 系统凭据',
   ]) {
     if (!deliveryText.includes(expected)) {

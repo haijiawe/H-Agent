@@ -5,12 +5,12 @@
 //! async state machine that reacts to agent events; here the same lifecycle is
 //! six assertions over a `Vec<Event>`.
 
-use serde_json::json;
-use wen_core::{Event, EventType};
-use wen_goal::{
+use haijiawe_core::{Event, EventType};
+use haijiawe_goal::{
     fold, goal_continued, goal_created, goal_ended, next, reservation_to_open, Goal, Next,
     Reservation, Snapshot, Status, StopReason,
 };
+use serde_json::json;
 
 fn created(text: &str, max_rounds: u32) -> Event {
     goal_created("s", &Goal::new("g1", text, max_rounds))

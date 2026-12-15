@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::exit;
 
-use wen_bench::args;
-use wen_bench::baseline::{self, Report};
-use wen_bench::gate::{self, CompareResult};
-use wen_bench::metrics;
-use wen_bench::platform;
-use wen_bench::stats::fmt_num;
-use wen_bench::time;
+use haijiawe_bench::args;
+use haijiawe_bench::baseline::{self, Report};
+use haijiawe_bench::gate::{self, CompareResult};
+use haijiawe_bench::metrics;
+use haijiawe_bench::platform;
+use haijiawe_bench::stats::fmt_num;
+use haijiawe_bench::time;
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();

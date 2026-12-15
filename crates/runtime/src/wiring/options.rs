@@ -4,12 +4,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use wen_config::Config;
-use wen_exec::Sandbox;
-use wen_llm::Provider;
-use wen_tool::truncate::DefaultLimits;
-use wen_tool::{Approver, Asker, Class, Limits, Tool};
-use wen_workbench::Workbench;
+use haijiawe_config::Config;
+use haijiawe_exec::Sandbox;
+use haijiawe_llm::Provider;
+use haijiawe_tool::truncate::DefaultLimits;
+use haijiawe_tool::{Approver, Asker, Class, Limits, Tool};
+use haijiawe_workbench::Workbench;
 
 use super::McpAuth;
 
@@ -28,16 +28,16 @@ pub struct BuildOptions<'a> {
     /// Remote shell commands, if the operator chose an SSH execution surface.
     /// `None` keeps every command local. File tools are remote only when
     /// `remote_fs` is also set; `remote` by itself is the remote shell surface.
-    pub remote: Option<wen_tool::RemoteShell>,
+    pub remote: Option<haijiawe_tool::RemoteShell>,
     /// A probed remote sandbox for `remote`. `None` leaves the remote account as
     /// the only boundary; `Some(Unavailable)` still registers `shell` but every
     /// call refuses, which is what "fail closed" means here.
-    pub remote_sandbox: Option<wen_tool::RemoteSandbox>,
+    pub remote_sandbox: Option<haijiawe_tool::RemoteSandbox>,
     /// When set, the file tools run against this SSH host rather than the
     /// local workspace. `remote` still controls `shell`; both normally carry the
     /// same destination, but keeping them separate makes the two decisions
     /// explicit at the call site.
-    pub remote_fs: Option<wen_tool::RemoteShell>,
+    pub remote_fs: Option<haijiawe_tool::RemoteShell>,
     /// The sandbox installed on every child process the tools start.
     ///
     /// `None` runs them with this process's own privileges, which is right for a
@@ -69,7 +69,7 @@ pub struct BuildOptions<'a> {
     pub goal: bool,
     /// The capability pack this turn runs under, already resolved by the caller
     /// from the session's log. `None` means no pack: every tool this build
-    /// provides stays, which is what `wen chat` did before workbenches
+    /// provides stays, which is what `haijiawe chat` did before workbenches
     /// existed and what a caller with no pack root still gets.
     pub workbench: Option<&'a Workbench>,
     /// Somewhere a human can answer a question about this turn. `None` means no
@@ -81,7 +81,7 @@ pub struct BuildOptions<'a> {
     ///
     /// A fork that adds a tool hands it over here instead of editing `build()`
     /// in `mod.rs`: it is registered like a builtin, gets its rule from the same
-    /// class table (`wen_tool::action_for`), and is filtered by the
+    /// class table (`haijiawe_tool::action_for`), and is filtered by the
     /// workbench like everything else.
     ///
     /// The class is not optional on purpose. A tool registered without one
@@ -148,17 +148,17 @@ impl<'a> BuildOptionsBuilder<'a> {
         self
     }
 
-    pub fn remote(mut self, remote: Option<wen_tool::RemoteShell>) -> Self {
+    pub fn remote(mut self, remote: Option<haijiawe_tool::RemoteShell>) -> Self {
         self.options.remote = remote;
         self
     }
 
-    pub fn remote_sandbox(mut self, remote_sandbox: Option<wen_tool::RemoteSandbox>) -> Self {
+    pub fn remote_sandbox(mut self, remote_sandbox: Option<haijiawe_tool::RemoteSandbox>) -> Self {
         self.options.remote_sandbox = remote_sandbox;
         self
     }
 
-    pub fn remote_fs(mut self, remote_fs: Option<wen_tool::RemoteShell>) -> Self {
+    pub fn remote_fs(mut self, remote_fs: Option<haijiawe_tool::RemoteShell>) -> Self {
         self.options.remote_fs = remote_fs;
         self
     }
@@ -233,8 +233,8 @@ impl<'a> BuildOptionsBuilder<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wen_core::{Error, ErrorKind, Result as CoreResult};
-    use wen_llm::{Request, Stream};
+    use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
+    use haijiawe_llm::{Request, Stream};
 
     struct NoStream;
 

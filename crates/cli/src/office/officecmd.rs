@@ -1,4 +1,4 @@
-//! `wen office`: native DOCX/XLSX/PPTX read and write.
+//! `haijiawe office`: native DOCX/XLSX/PPTX read and write.
 //!
 //! The command is deliberately JSON-in/JSON-out so the `office` skill can
 //! generate one spec, run one command, and read one report. It does not need
@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::officefmt::{self, OfficeError, OfficeSummary, WriteSpec};
 
 const USAGE: &str = "\
-usage: wen office <command> [flags]
+usage: haijiawe office <command> [flags]
 
 commands:
   read <path> [--sheet <name>]  summarize a .docx, .xlsx or .pptx
@@ -36,7 +36,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "read" => read(&args[1..], stdout, stderr),
         "write" => write(&args[1..], stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "wen office: unknown command {other:?}\n");
+            let _ = writeln!(stderr, "haijiawe office: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
             2
         }
@@ -155,7 +155,7 @@ fn write(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let spec: WriteSpec = match serde_json::from_str(&text) {
         Ok(spec) => spec,
         Err(error) => {
-            let _ = writeln!(stderr, "wen office: invalid spec: {error}");
+            let _ = writeln!(stderr, "haijiawe office: invalid spec: {error}");
             return 1;
         }
     };
@@ -194,7 +194,7 @@ fn print_json(stdout: &mut dyn Write, stderr: &mut dyn Write, summary: &OfficeSu
     match serde_json::to_value(summary) {
         Ok(value) => crate::write_json(stdout, stderr, "office", &value),
         Err(error) => {
-            let _ = writeln!(stderr, "wen office: encode report: {error}");
+            let _ = writeln!(stderr, "haijiawe office: encode report: {error}");
             1
         }
     }
@@ -230,13 +230,13 @@ fn print_human(stdout: &mut dyn Write, summary: &OfficeSummary) {
 }
 
 fn usage_error(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "wen office: {message}\n");
+    let _ = writeln!(stderr, "haijiawe office: {message}\n");
     let _ = stderr.write_all(USAGE.as_bytes());
     2
 }
 
 fn report_error(stderr: &mut dyn Write, error: &OfficeError) -> i32 {
-    let _ = writeln!(stderr, "wen office: {}: {error}", error.code());
+    let _ = writeln!(stderr, "haijiawe office: {}: {error}", error.code());
     1
 }
 
@@ -250,7 +250,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!("wen-office-cmd-{stamp}.xlsx"))
+        std::env::temp_dir().join(format!("haijiawe-office-cmd-{stamp}.xlsx"))
     }
 
     const SPEC: &str = r#"{"format":"xlsx","sheets":[

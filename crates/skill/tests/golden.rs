@@ -8,7 +8,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use wen_skill::{scan, Set};
+use haijiawe_skill::{scan, Set};
 
 fn quote(value: &str) -> String {
     format!("{value:?}")

@@ -7,8 +7,8 @@
 
 use std::fmt;
 
-use wen_core::codec::base64_encode_padded;
-use wen_core::{Error, ErrorKind, Result};
+use haijiawe_core::codec::base64_encode_padded;
+use haijiawe_core::{Error, ErrorKind, Result};
 
 use crate::url::{host_without_port, port_from_authority};
 

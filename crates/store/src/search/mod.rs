@@ -6,8 +6,8 @@
 
 pub(crate) mod cursor;
 
+use haijiawe_core::Result;
 use rusqlite::params;
-use wen_core::Result;
 
 use crate::store::{store_err, Hit, Query, Store};
 
@@ -53,7 +53,7 @@ fn tokenize(text: &str) -> Vec<String> {
 
 /// Largest index <= `max` that is a UTF-8 character boundary.
 fn clip_len(text: &str, max: usize) -> usize {
-    wen_core::text::truncate_utf8(text, max).len()
+    haijiawe_core::text::truncate_utf8(text, max).len()
 }
 
 fn match_expression(tokens: &[String]) -> String {

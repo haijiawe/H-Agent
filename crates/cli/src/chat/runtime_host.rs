@@ -4,10 +4,10 @@
 //! opens a browser, or prints diagnostics. This module is where those product
 //! decisions stay.
 
-use wen_config::MCPOAuthConfig;
-use wen_runtime::McpAuth;
+use haijiawe_config::MCPOAuthConfig;
+use haijiawe_runtime::McpAuth;
 
-/// `wen-cli`'s MCP OAuth implementation, injected into the runtime.
+/// `haijiawe-cli`'s MCP OAuth implementation, injected into the runtime.
 pub struct HostMcpAuth;
 
 impl McpAuth for HostMcpAuth {

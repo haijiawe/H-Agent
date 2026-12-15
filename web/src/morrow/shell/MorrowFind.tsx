@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, WenClient, type SearchReport, type SearchHit } from '../../api/core/client';
+import { captureToken, HaijiaweClient, type SearchReport, type SearchHit } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { SearchIcon } from '../shared/icons';
 import { t as ui } from '../../i18n';
@@ -10,7 +10,7 @@ import './morrow-find.css';
  * 面板只依赖跨会话搜索这一个调用。
  *
  * MorrowShell 继续按 <MorrowFind model={...} onClose={...} /> 调用；缺省数据源由面板
- * 自己用页面 token 现建。测试只注入这一个方法，不用伪造整张 WenApi。
+ * 自己用页面 token 现建。测试只注入这一个方法，不用伪造整张 HaijiaweApi。
  */
 export interface FindApi {
   searchAll(query: string, limit?: number): Promise<SearchReport>;
@@ -26,10 +26,10 @@ export interface MorrowFindProps {
 const DEBOUNCE_MS = 150;
 const SEARCH_LIMIT = 200;
 
-let sharedClient: WenClient | null = null;
+let sharedClient: HaijiaweClient | null = null;
 function defaultSource(): FindApi {
   // 和别的 Morrow 面板一样，仅建一次；token 从页面读取后由客户端自己保存。
-  sharedClient ??= new WenClient({ token: captureToken() });
+  sharedClient ??= new HaijiaweClient({ token: captureToken() });
   return sharedClient;
 }
 

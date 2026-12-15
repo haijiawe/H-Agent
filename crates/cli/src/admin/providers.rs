@@ -10,16 +10,18 @@
 //! dialect it speaks, and *where* a credential was found. The catalogue is
 //! included so a reader can see the alternatives without opening the source.
 
-use wen_config::subscription::{self, SubscriptionLine};
-use wen_config::Config;
-use wen_server::{ModelDefaults, ProviderAccount, ProviderLine, ProviderReport, ProviderRoute};
+use haijiawe_config::subscription::{self, SubscriptionLine};
+use haijiawe_config::Config;
+use haijiawe_server::{
+    ModelDefaults, ProviderAccount, ProviderLine, ProviderReport, ProviderRoute,
+};
 
 /// What a credential probe saw. Kept explicit so tests do not read the
 /// operator's real environment or token file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CredentialProbe {
     pub token_file: bool,
-    /// `WEN_API_KEY` is set and non-blank.
+    /// `HAIJIWE_API_KEY` is set and non-blank.
     pub api_key: bool,
 }
 
@@ -41,7 +43,7 @@ impl CredentialProbe {
         } else {
             false
         };
-        let api_key = std::env::var("WEN_API_KEY")
+        let api_key = std::env::var("HAIJIWE_API_KEY")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false);
         Self {
@@ -203,7 +205,7 @@ pub fn report_with(cfg: &Config, model: &str, probe: CredentialProbe) -> Provide
 /// The canonical line id the process is using.
 ///
 /// Order matters: `config.provider` is the operator's explicit dialect, then the
-/// OAuth preset (which is what a token login records), then `WEN_PROVIDER`,
+/// OAuth preset (which is what a token login records), then `HAIJIWE_PROVIDER`,
 /// then the historical OpenAI-compatible default.
 fn active_id(cfg: &Config) -> String {
     let explicit = cfg.provider.trim();
@@ -214,7 +216,7 @@ fn active_id(cfg: &Config) -> String {
     if !preset.trim().is_empty() {
         return canonical(&preset);
     }
-    let env = std::env::var("WEN_PROVIDER").unwrap_or_default();
+    let env = std::env::var("HAIJIWE_PROVIDER").unwrap_or_default();
     if env.trim().is_empty() {
         "openai".to_string()
     } else {
@@ -268,7 +270,7 @@ fn credential_for(auth: &str, probe: CredentialProbe) -> String {
 /// variable, which is checked by name and never returned.
 fn custom_credential_for(
     cfg: &Config,
-    custom: &wen_config::CustomProviderConfig,
+    custom: &haijiawe_config::CustomProviderConfig,
     probe: CredentialProbe,
 ) -> String {
     let mut target = cfg.clone();
@@ -297,13 +299,13 @@ fn custom_credential_for(
     "missing".to_string()
 }
 
-fn api_name(api: Option<wen_llm::Api>, id: &str) -> String {
+fn api_name(api: Option<haijiawe_llm::Api>, id: &str) -> String {
     let name = match api {
-        Some(wen_llm::Api::OpenAi) => "openai",
-        Some(wen_llm::Api::Anthropic) => "anthropic",
-        Some(wen_llm::Api::Gemini) => "gemini",
-        Some(wen_llm::Api::Responses) => "responses",
-        Some(wen_llm::Api::Codex) => "codex",
+        Some(haijiawe_llm::Api::OpenAi) => "openai",
+        Some(haijiawe_llm::Api::Anthropic) => "anthropic",
+        Some(haijiawe_llm::Api::Gemini) => "gemini",
+        Some(haijiawe_llm::Api::Responses) => "responses",
+        Some(haijiawe_llm::Api::Codex) => "codex",
         None => match id {
             "anthropic" => "anthropic",
             "openai-codex" => "codex",
@@ -323,7 +325,7 @@ fn endpoint_label(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wen_config::FallbackRouteConfig;
+    use haijiawe_config::FallbackRouteConfig;
 
     fn config() -> Config {
         Config::defaults()
@@ -333,17 +335,17 @@ mod tests {
     fn a_report_carries_only_the_current_models_saved_defaults() {
         let mut cfg = Config::defaults();
         cfg.model = "model-a".into();
-        cfg.set_model_default(wen_config::ModelDefaultConfig {
+        cfg.set_model_default(haijiawe_config::ModelDefaultConfig {
             model: "model-a".into(),
             temperature: Some(0.5),
             top_p: Some(0.7),
             max_output_tokens: 1024,
             reasoning_effort: "low".into(),
         });
-        cfg.set_model_default(wen_config::ModelDefaultConfig {
+        cfg.set_model_default(haijiawe_config::ModelDefaultConfig {
             model: "model-b".into(),
             temperature: Some(1.0),
-            ..wen_config::ModelDefaultConfig::default()
+            ..haijiawe_config::ModelDefaultConfig::default()
         });
         let report = report_with(
             &cfg,
@@ -386,13 +388,14 @@ mod tests {
         assert_eq!(report.auth, "api-key");
         assert_eq!(report.credential, "environment");
         let json = serde_json::to_string(&report).expect("encode");
-        assert!(!json.contains("WEN_API_KEY"));
+        assert!(!json.contains("HAIJIWE_API_KEY"));
         assert!(!json.contains("relay-model-secret"));
     }
 
     #[test]
     fn an_empty_default_token_file_is_not_a_credential() {
-        let dir = std::env::temp_dir().join(format!("wen-provider-probe-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-provider-probe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create temp data dir");
         std::fs::write(dir.join("oauth.json"), "{}").expect("write stray token file");
         let mut cfg = config();
@@ -470,13 +473,13 @@ mod tests {
     fn a_custom_platform_is_reported_from_its_own_row_not_the_builtin_catalog() {
         let mut cfg = config();
         cfg.provider = "company-gateway".into();
-        cfg.custom_providers = vec![wen_config::CustomProviderConfig {
+        cfg.custom_providers = vec![haijiawe_config::CustomProviderConfig {
             id: "company-gateway".into(),
             label: "公司网关".into(),
             api: "anthropic".into(),
             base_url: "https://gateway.example.com/v1".into(),
             api_key_env: String::new(),
-            models: vec![wen_config::CustomModelConfig {
+            models: vec![haijiawe_config::CustomModelConfig {
                 id: "deepseek-v4".into(),
                 name: "DeepSeek V4".into(),
             }],

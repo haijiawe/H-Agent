@@ -6,9 +6,9 @@
 
 use std::time::Duration;
 
+use haijiawe_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use wen_core::{Error, ErrorKind, Result};
 
 use crate::sse::{clip, provider_error_with, MAX_ERROR_BODY};
 use crate::{
@@ -69,7 +69,7 @@ fn image_block(media_type: &str, data: &[u8]) -> Value {
         "source": {
             "type": "base64",
             "media_type": media_type,
-            "data": wen_core::codec::base64_encode_padded(data),
+            "data": haijiawe_core::codec::base64_encode_padded(data),
         }
     })
 }

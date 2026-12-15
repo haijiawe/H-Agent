@@ -4,7 +4,7 @@
 //! is recorded. Both hand the agent a `ToolRunner` they wrote themselves, which
 //! is the easy half: it says nothing about whether a host can reach the wiring —
 //! the part that turns a sandbox mode into a tool set and a policy. That door
-//! used to be private to `wen_runtime`, so a fork could name every
+//! used to be private to `haijiawe_runtime`, so a fork could name every
 //! piece of the kernel and still not assemble one.
 //!
 //! These tests walk through it: `BuildOptions` in, `WiredTools` out, a real
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use wen_kernel::{
+use haijiawe_kernel::{
     build, Agent, AgentOptions, BuildOptions, Call, CallResult, Class, Config, Delta, Dispatch,
     Event, EventLog, EventType, EventView, Hook, HookCall, HookOutcome, Hooks, Host, Message,
     Provider, Request, Result, Runtime, RuntimeOptions, Store, StoreOptions, Stream, Tool,
@@ -32,8 +32,10 @@ struct TempDir {
 impl TempDir {
     fn new(tag: &str) -> Self {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("wen-skeleton-{tag}-{}-{id}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "haijiawe-skeleton-{tag}-{}-{id}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create temp dir");
         Self { path }
@@ -246,7 +248,7 @@ fn a_turn_through_the_facade_runs_a_tool_and_records_the_pair() {
         "read-only",
     );
     let (store, session) = open_log(&data);
-    let log: Arc<dyn wen_kernel::EventLog> = Arc::clone(&store) as _;
+    let log: Arc<dyn haijiawe_kernel::EventLog> = Arc::clone(&store) as _;
 
     let mut options = AgentOptions::new(
         Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
@@ -296,7 +298,7 @@ fn the_same_node_denies_a_write_it_was_not_given_a_rule_for() {
         "read-only",
     );
     let (store, session) = open_log(&data);
-    let log: Arc<dyn wen_kernel::EventLog> = Arc::clone(&store) as _;
+    let log: Arc<dyn haijiawe_kernel::EventLog> = Arc::clone(&store) as _;
 
     let mut options = AgentOptions::new(
         Arc::new(Scripted::one_call(
@@ -354,7 +356,7 @@ fn a_host_adds_its_own_tool_with_a_class_and_the_policy_gates_it() {
     assert!(allowed.names().iter().any(|name| name == "host_tool"));
 
     let (store, session) = open_log(&data);
-    let log: Arc<dyn wen_kernel::EventLog> = Arc::clone(&store) as _;
+    let log: Arc<dyn haijiawe_kernel::EventLog> = Arc::clone(&store) as _;
     let mut options = AgentOptions::new(
         Arc::new(Scripted::one_call("host_tool", "{}")),
         log,
@@ -398,7 +400,7 @@ fn a_host_adds_its_own_tool_with_a_class_and_the_policy_gates_it() {
     assert!(refused.names().iter().any(|name| name == "host_tool"));
 
     let (store, session) = open_log(&data);
-    let log: Arc<dyn wen_kernel::EventLog> = Arc::clone(&store) as _;
+    let log: Arc<dyn haijiawe_kernel::EventLog> = Arc::clone(&store) as _;
     let mut options = AgentOptions::new(
         Arc::new(Scripted::one_call("host_tool", "{}")),
         log,
@@ -546,7 +548,7 @@ fn a_tool_less_host_refuses_instead_of_quietly_getting_the_runner() {
     // failure — a call that looks answered and never ran.
     let error = error.expect("a tool call with no tools must refuse the turn, not answer it");
     assert!(
-        matches!(error.kind(), wen_kernel::ErrorKind::Refused),
+        matches!(error.kind(), haijiawe_kernel::ErrorKind::Refused),
         "the tool-less turn failed for another reason: {error:?}"
     );
     assert!(

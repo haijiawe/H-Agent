@@ -1,6 +1,6 @@
 //! The last verification and pull-request report for one session.
 //!
-//! `wen verify --session` and `wen pr` write a small wrapper under
+//! `haijiawe verify --session` and `haijiawe pr` write a small wrapper under
 //! `<dataDir>/reports/sessions/<id>/<kind>.json`. This module reads that
 //! wrapper for the browser; it never runs a command, opens a session log for
 //! writing, or talks to GitHub. The report is a cache of a CLI run, not a
@@ -197,7 +197,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "wen-delivery-{}-{}",
+                "haijiawe-delivery-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

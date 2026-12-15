@@ -18,8 +18,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use wen_core::Result as CoreResult;
-pub use wen_core::{Error, ErrorKind};
+use haijiawe_core::Result as CoreResult;
+pub use haijiawe_core::{Error, ErrorKind};
 
 #[path = "process/buffer.rs"]
 mod buffer;
@@ -76,10 +76,10 @@ pub const ERR_SANDBOX: &str = "exec: sandbox refused the process";
 /// it before starting the child. An enforcer that wraps nothing never reads it,
 /// and the runner deletes it again in that case.
 ///
-/// `wen-sandbox` declares the same literal — the dependency direction (both
+/// `haijiawe-sandbox` declares the same literal — the dependency direction (both
 /// sit above core, neither below the other) leaves no crate to share it with,
 /// so `crates/cli` holds a test that the two agree.
-pub const RAW_CMDLINE_ENV: &str = "WEN_EXEC_RAW_CMDLINE";
+pub const RAW_CMDLINE_ENV: &str = "HAIJIWE_EXEC_RAW_CMDLINE";
 
 /// How long we keep draining a pipe after the child was reaped.
 ///

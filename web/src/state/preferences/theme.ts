@@ -3,7 +3,7 @@
 // 与 DSH 的 dsh-client-ui-theme/theme-settings.ts 对齐：preference 取 light/dark/system
 // （默认 system），另加一个显式的 anime（二次元）。light/dark/system 仍按系统解析；
 // anime 是固定主题，不跟系统走。字号夹在 10..22，三个角色 text/code/terminal 各自独立。
-// 偏好持久化在 localStorage 的 'wen.ui-theme' 键下（JSON）；读不到合法值就回落默认，
+// 偏好持久化在 localStorage 的 'haijiawe.ui-theme' 键下（JSON）；读不到合法值就回落默认，
 // 绝不因为一段坏数据让界面起不来。
 
 /** 用户选择的主题偏好：固定亮、固定暗、跟随系统，或二次元。 */
@@ -48,13 +48,13 @@ export const DEFAULT_FONT_SIZES: Readonly<Record<FontRole, number>> = Object.fre
 });
 
 /** localStorage 里承载整份主题偏好的键（命名空间即 h.ui-theme）。 */
-export const THEME_STORAGE_KEY = 'wen.ui-theme';
+export const THEME_STORAGE_KEY = 'haijiawe.ui-theme';
 
 /** 每个角色对应的 CSS 自定义属性名，直接写在 <html> 上供样式消费。 */
 export const FONT_SIZE_VARS: Readonly<Record<FontRole, string>> = Object.freeze({
-  text: '--wen-font-size-text',
-  code: '--wen-font-size-code',
-  terminal: '--wen-font-size-terminal',
+  text: '--haijiawe-font-size-text',
+  code: '--haijiawe-font-size-code',
+  terminal: '--haijiawe-font-size-terminal',
 });
 
 /** 一份完整的主题状态：偏好 + 三角色字号 + 星海动态强度。 */

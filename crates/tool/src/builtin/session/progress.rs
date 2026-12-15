@@ -28,8 +28,8 @@ struct ProgressArgs {
 }
 
 impl Tool for ProgressTool {
-    fn spec(&self) -> wen_llm::ToolSpec {
-        wen_llm::ToolSpec {
+    fn spec(&self) -> haijiawe_llm::ToolSpec {
+        haijiawe_llm::ToolSpec {
             name: "progress".into(),
             description: "Progress for a long task. Call it when a stage ends, not between every tool; it is for the operator, never a model message. `percent` only with a countable end.".into(),
             schema: json!({
@@ -60,7 +60,10 @@ impl Tool for ProgressTool {
             );
         }
         let text = if text.len() > MAX_TEXT_BYTES {
-            format!("{}…", wen_core::truncate_utf8(text, MAX_TEXT_BYTES - 3))
+            format!(
+                "{}…",
+                haijiawe_core::truncate_utf8(text, MAX_TEXT_BYTES - 3)
+            )
         } else {
             text.to_string()
         };

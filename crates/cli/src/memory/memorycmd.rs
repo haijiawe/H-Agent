@@ -1,6 +1,6 @@
-//! `wen memory` — inspect, forget, or tidy the cross-session notebook.
+//! `haijiawe memory` — inspect, forget, or tidy the cross-session notebook.
 //!
-//! The store itself is `wen_server::memory_route`; this command is only the
+//! The store itself is `haijiawe_server::memory_route`; this command is only the
 //! operator's door into it. `list` and `forget` are the two operations the panel
 //! already offers. `compact` is the one the panel cannot do safely in one shot:
 //! it may retire several historical duplicates, so it has a `--dry-run` that
@@ -13,12 +13,12 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use wen_protocol::{memory_scope, MemoryList};
-use wen_server::memory_route::{self, CompactReport, Problem};
+use haijiawe_protocol::{memory_scope, MemoryList};
+use haijiawe_server::memory_route::{self, CompactReport, Problem};
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: wen memory <command> [flags]
+pub const USAGE: &str = "usage: haijiawe memory <command> [flags]
 
 commands:
   list                 show the live memories on one side
@@ -82,7 +82,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
                 let value = value.unwrap_or_else(|| {
                     let _ = writeln!(
                         stderr,
-                        "wen memory {command}: flag needs an argument: --{name}"
+                        "haijiawe memory {command}: flag needs an argument: --{name}"
                     );
                     let _ = stderr.write_all(USAGE.as_bytes());
                     String::new()
@@ -97,7 +97,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
                 }
             }
             other => {
-                let _ = writeln!(stderr, "wen memory {command}: unknown flag --{other}");
+                let _ = writeln!(stderr, "haijiawe memory {command}: unknown flag --{other}");
                 let _ = stderr.write_all(USAGE.as_bytes());
                 return Err(EXIT_USAGE);
             }
@@ -113,7 +113,7 @@ fn data_dir(stderr: &mut dyn Write, command: &str) -> Result<PathBuf, i32> {
         Err(error) => {
             let _ = writeln!(
                 stderr,
-                "wen memory {command}: read config: {}",
+                "haijiawe memory {command}: read config: {}",
                 one_line(error.message())
             );
             Err(EXIT_FAILURE)
@@ -129,7 +129,7 @@ fn failure(command: &str, problem: Problem, stderr: &mut dyn Write) -> i32 {
         Problem::Corrupt(message) => (EXIT_FAILURE, format!("memory log is unreadable: {message}")),
         Problem::Encode(message) => (EXIT_FAILURE, format!("memory row: {message}")),
     };
-    let _ = writeln!(stderr, "wen memory {command}: {}", one_line(&message));
+    let _ = writeln!(stderr, "haijiawe memory {command}: {}", one_line(&message));
     if code == EXIT_USAGE {
         let _ = stderr.write_all(USAGE.as_bytes());
     }
@@ -146,7 +146,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return EXIT_USAGE;
     };
     if command.starts_with('-') {
-        let _ = writeln!(stderr, "wen memory: expected a command, got {command:?}");
+        let _ = writeln!(
+            stderr,
+            "haijiawe memory: expected a command, got {command:?}"
+        );
         let _ = stderr.write_all(USAGE.as_bytes());
         return EXIT_USAGE;
     }
@@ -157,7 +160,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if options.dry_run && command != "compact" {
         let _ = writeln!(
             stderr,
-            "wen memory {command}: --dry-run only applies to compact"
+            "haijiawe memory {command}: --dry-run only applies to compact"
         );
         let _ = stderr.write_all(USAGE.as_bytes());
         return EXIT_USAGE;
@@ -165,7 +168,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     match command {
         "list" => {
             if !options.positional.is_empty() {
-                let _ = writeln!(stderr, "wen memory list: unexpected argument");
+                let _ = writeln!(stderr, "haijiawe memory list: unexpected argument");
                 let _ = stderr.write_all(USAGE.as_bytes());
                 return EXIT_USAGE;
             }
@@ -184,7 +187,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         }
         "forget" => {
             if options.positional.len() != 1 {
-                let _ = writeln!(stderr, "wen memory forget: needs exactly one id");
+                let _ = writeln!(stderr, "haijiawe memory forget: needs exactly one id");
                 let _ = stderr.write_all(USAGE.as_bytes());
                 return EXIT_USAGE;
             }
@@ -192,7 +195,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 Ok(dir) => dir,
                 Err(code) => return code,
             };
-            match memory_route::forget(&dir, &options.positional[0], wen_core::now_millis()) {
+            match memory_route::forget(&dir, &options.positional[0], haijiawe_core::now_millis()) {
                 Ok(row) if options.json => write_json(stdout, stderr, "memory forget", &row),
                 Ok(row) => {
                     let _ = writeln!(stdout, "forgot {} (#{})", row.forget, row.seq);
@@ -203,7 +206,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         }
         "compact" => {
             if !options.positional.is_empty() {
-                let _ = writeln!(stderr, "wen memory compact: unexpected argument");
+                let _ = writeln!(stderr, "haijiawe memory compact: unexpected argument");
                 let _ = stderr.write_all(USAGE.as_bytes());
                 return EXIT_USAGE;
             }
@@ -216,7 +219,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 &options.scope,
                 &options.workspace,
                 options.dry_run,
-                wen_core::now_millis(),
+                haijiawe_core::now_millis(),
             ) {
                 Ok(report) if options.json => write_json(stdout, stderr, "memory compact", &report),
                 Ok(report) => {
@@ -227,7 +230,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             }
         }
         other => {
-            let _ = writeln!(stderr, "wen memory: unknown command {other:?}");
+            let _ = writeln!(stderr, "haijiawe memory: unknown command {other:?}");
             let _ = stderr.write_all(USAGE.as_bytes());
             EXIT_USAGE
         }
@@ -311,7 +314,7 @@ mod tests {
 
     fn home(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "wen-memory-cmd-{tag}-{}-{}",
+            "haijiawe-memory-cmd-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -350,7 +353,7 @@ mod tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
         assert_eq!(run(&[], &mut out, &mut err), EXIT_USAGE);
-        assert!(String::from_utf8_lossy(&err).contains("usage: wen memory"));
+        assert!(String::from_utf8_lossy(&err).contains("usage: haijiawe memory"));
 
         let mut out = Vec::new();
         let mut err = Vec::new();

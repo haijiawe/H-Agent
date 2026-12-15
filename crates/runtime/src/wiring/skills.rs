@@ -9,14 +9,14 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use serde::Deserialize;
-use serde_json::json;
-use wen_llm::ToolSpec;
-use wen_skill::{Set as SkillSet, Skill};
-use wen_tool::{
+use haijiawe_llm::ToolSpec;
+use haijiawe_skill::{Set as SkillSet, Skill};
+use haijiawe_tool::{
     decode_args, effective_limits, resolve, truncate, Call, Limits, Result as ToolResult, Tool,
     CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, ERR_BAD_ARGS,
 };
+use serde::Deserialize;
+use serde_json::json;
 
 use super::{MAX_SKILLS_IN_DESCRIPTION, SKILL_TOOL_NAME, SKILL_TOOL_SCHEMA};
 
@@ -187,7 +187,7 @@ impl SkillTool {
         let path = match resolve(&skill.dir, want) {
             Ok(path) => path,
             Err(err) => {
-                if wen_tool::is_outside(&err) {
+                if haijiawe_tool::is_outside(&err) {
                     return ToolResult::error(
                         CODE_OUTSIDE_WORKSPACE,
                         format!(
@@ -255,7 +255,7 @@ fn append_file_list(body: String, files: &[String]) -> String {
     out
 }
 
-fn describe(err: &wen_tool::PathError) -> String {
+fn describe(err: &haijiawe_tool::PathError) -> String {
     format!("{err}")
 }
 

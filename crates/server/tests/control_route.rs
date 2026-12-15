@@ -6,6 +6,17 @@
 //! boundary at all. Interrupt is real: it writes the same marker file the
 //! runner polls.
 
+use haijiawe_server::api::Options;
+use haijiawe_server::control_route::{
+    Admin, GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply,
+    McpReport, McpTool, McpUpdateRequest, MutationReply, PrPublishReply, PrPublishRequest, Problem,
+    PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
+    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
+    TeamStopReply,
+};
+use haijiawe_server::Server;
+use haijiawe_subagent::{CatalogEntry, Mode};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -15,17 +26,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use wen_server::api::Options;
-use wen_server::control_route::{
-    Admin, GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply,
-    McpReport, McpTool, McpUpdateRequest, MutationReply, PrPublishReply, PrPublishRequest, Problem,
-    PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
-    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
-    TeamStopReply,
-};
-use wen_server::Server;
-use wen_subagent::{CatalogEntry, Mode};
 
 struct TempGuard(PathBuf);
 
@@ -483,7 +483,7 @@ struct Fixture {
 impl Fixture {
     fn start(label: &str, wired: bool) -> Self {
         let data_dir = std::env::temp_dir().join(format!(
-            "wen-control-route-{}-{}-{}",
+            "haijiawe-control-route-{}-{}-{}",
             label,
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -535,7 +535,7 @@ impl Fixture {
         let bytes = body.map(|body| serde_json::to_vec(body).expect("encode"));
         let length = bytes.as_ref().map(Vec::len).unwrap_or(0);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-WEN-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");
@@ -565,7 +565,7 @@ impl Fixture {
         let bytes = body.map(|body| serde_json::to_vec(body).expect("encode"));
         let length = bytes.as_ref().map(Vec::len).unwrap_or(0);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-WEN-Protocol: 1\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");
@@ -638,7 +638,7 @@ fn a_new_subagent_gets_an_id_a_name_and_a_catalog_row_before_the_process_starts(
     // runner rejects ids containing `_`, so an `s_…` value would pass this
     // route, write a catalog row, and then fail in a process nobody can see.
     assert!(
-        wen_subagent::is_child_id(&child),
+        haijiawe_subagent::is_child_id(&child),
         "spawn returned a non-child id: {child:?}"
     );
     assert_eq!(value["name"], json!("agent-1"));

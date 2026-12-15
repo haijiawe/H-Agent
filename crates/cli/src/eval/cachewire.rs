@@ -1,14 +1,14 @@
 //! Turning `[cache]` in `config.json` into the two facts the loop reads.
 //!
-//! The loop (`wen-agent`) deliberately takes a resolved [`CachePolicy`] and a
+//! The loop (`haijiawe-agent`) deliberately takes a resolved [`CachePolicy`] and a
 //! [`PruneOptions`], not a config file: a library that parses an operator's JSON
 //! would have to decide policy, and policy belongs where the operator can see
 //! it. This module is that decision, in one place, so `chat`, `web` and `eval`
 //! cannot disagree about what a line promises.
 
-use wen_agent::{Options as AgentOptions, PruneOptions};
-use wen_config::Config;
-use wen_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
+use haijiawe_agent::{Options as AgentOptions, PruneOptions};
+use haijiawe_config::Config;
+use haijiawe_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
 
 /// The policy for one request target.
 ///
@@ -18,7 +18,7 @@ use wen_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
 /// built-in table says, and an unknown host stays [`UNKNOWN`], which denies the
 /// history rewrite.
 pub fn policy(cfg: &Config, provider: &str) -> CachePolicy {
-    let key = wen_llm::host_key(provider);
+    let key = haijiawe_llm::host_key(provider);
     if key.is_empty() {
         return UNKNOWN;
     }
@@ -26,22 +26,22 @@ pub fn policy(cfg: &Config, provider: &str) -> CachePolicy {
         .cache
         .providers
         .iter()
-        .find(|decl| wen_llm::host_key(&decl.host) == key)
+        .find(|decl| haijiawe_llm::host_key(&decl.host) == key)
     else {
-        return wen_llm::policy_for(provider);
+        return haijiawe_llm::policy_for(provider);
     };
     // `Config::validate` rejects other spellings at load time; reaching this
     // fallback means someone built a `Config` in code and skipped validation,
     // and "unknown" is the safe answer there too.
     CachePolicy {
         mode: match decl.mode.as_str() {
-            wen_config::CACHE_MODE_AUTOMATIC => CacheMode::Automatic,
-            wen_config::CACHE_MODE_EXPLICIT => CacheMode::Explicit,
+            haijiawe_config::CACHE_MODE_AUTOMATIC => CacheMode::Automatic,
+            haijiawe_config::CACHE_MODE_EXPLICIT => CacheMode::Explicit,
             _ => CacheMode::Unknown,
         },
         scope: match decl.scope.as_str() {
-            wen_config::CACHE_SCOPE_SHARED => CacheScope::Shared,
-            wen_config::CACHE_SCOPE_ACCOUNT => CacheScope::Account,
+            haijiawe_config::CACHE_SCOPE_SHARED => CacheScope::Shared,
+            haijiawe_config::CACHE_SCOPE_ACCOUNT => CacheScope::Account,
             _ => CacheScope::Unknown,
         },
         ttl_ms: decl.ttl_ms,
@@ -76,13 +76,13 @@ pub fn apply(opts: &mut AgentOptions, cfg: &Config, provider: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wen_config::CacheProviderConfig;
+    use haijiawe_config::CacheProviderConfig;
 
     fn declared(host: &str, allows: bool) -> CacheProviderConfig {
         CacheProviderConfig {
             host: host.into(),
-            mode: wen_config::CACHE_MODE_EXPLICIT.to_string(),
-            scope: wen_config::CACHE_SCOPE_ACCOUNT.to_string(),
+            mode: haijiawe_config::CACHE_MODE_EXPLICIT.to_string(),
+            scope: haijiawe_config::CACHE_SCOPE_ACCOUNT.to_string(),
             ttl_ms: Some(300_000),
             static_prefix: true,
             allows_history_rewrite: allows,

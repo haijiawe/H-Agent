@@ -1,6 +1,6 @@
 // Generated from crates/protocol/src/protocol.rs — do not edit by hand.
 // Regenerate:
-//   UPDATE_GOLDEN=1 cargo test -p wen-protocol --test typescript
+//   UPDATE_GOLDEN=1 cargo test -p haijiawe-protocol --test typescript
 //
 // The Rust file is the definition; this is its TypeScript view. `?` means the
 // field is omitted rather than sent as null, per the protocol header comment.

@@ -2,15 +2,15 @@
 //! final answer back out of the log.
 //!
 //! A subagent child is a NEW session with a FRESH id. It never borrows event
-//! ids from its parent (that rule belongs to `wen_session::fork`, not here).
+//! ids from its parent (that rule belongs to `haijiawe_session::fork`, not here).
 //! The only parent link is the `parent` member of `session/start`.
 
 use std::path::PathBuf;
 
+use haijiawe_core::{new_id, Error, ErrorKind, Event, EventType, Result};
+use haijiawe_session::Store;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use wen_core::{new_id, Error, ErrorKind, Event, EventType, Result};
-use wen_session::Store;
 
 use crate::descriptor::{Descriptor, Mode, ToolFilter};
 use crate::options::Options;
@@ -73,7 +73,7 @@ pub struct ChildRun {
     pub structured: Option<Value>,
     /// Set when the agent loop started and then failed. Setup failures are
     /// returned as `Err` from `Runner::run` instead.
-    pub error: Option<wen_core::Error>,
+    pub error: Option<haijiawe_core::Error>,
     pub cancelled: bool,
     /// The sibling name reserved in the parent catalog, when there was a parent
     /// log to reserve it against.
@@ -170,8 +170,8 @@ pub(crate) fn open_child_log(
 ) -> Result<(ChildRun, Store)> {
     let sessions = opt.data_dir.join("sessions");
     std::fs::create_dir_all(&sessions).map_err(|e| {
-        wen_core::Error::new(
-            wen_core::ErrorKind::Io,
+        haijiawe_core::Error::new(
+            haijiawe_core::ErrorKind::Io,
             format!(
                 "subagent: cannot create sessions dir {}: {e}",
                 sessions.display()
@@ -202,17 +202,17 @@ pub(crate) fn open_child_log(
         };
         let path = child_log_path(&opt.data_dir, &id);
         if path.exists() {
-            last = Some(wen_core::Error::new(
-                wen_core::ErrorKind::Conflict,
+            last = Some(haijiawe_core::Error::new(
+                haijiawe_core::ErrorKind::Conflict,
                 format!("subagent: child log id collision: {id}"),
             ));
             continue;
         }
-        let store = wen_session::Store::open(
+        let store = haijiawe_session::Store::open(
             &path,
-            wen_session::Options {
+            haijiawe_session::Options {
                 no_fsync: true,
-                ..wen_session::Options::default()
+                ..haijiawe_session::Options::default()
             },
         )?;
         write_head(&store, &id, workspace, model, system, parent, depth)?;
@@ -248,8 +248,8 @@ pub(crate) fn open_child_log(
         ));
     }
     Err(last.unwrap_or_else(|| {
-        wen_core::Error::new(
-            wen_core::ErrorKind::Io,
+        haijiawe_core::Error::new(
+            haijiawe_core::ErrorKind::Io,
             "subagent: could not mint a unique child id",
         )
     }))
@@ -280,7 +280,8 @@ pub(crate) fn write_head(
         payload.insert("parent".into(), json!(parent));
     }
     if !system.is_empty() {
-        let (kept, truncated) = wen_agent::clip_system(system, wen_agent::MAX_SYSTEM_BYTES);
+        let (kept, truncated) =
+            haijiawe_agent::clip_system(system, haijiawe_agent::MAX_SYSTEM_BYTES);
         payload.insert("system".into(), json!(kept));
         if truncated {
             payload.insert("systemTruncated".into(), json!(true));
@@ -383,9 +384,9 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
     }
     let store = Store::open(
         &path,
-        wen_session::Options {
+        haijiawe_session::Options {
             no_fsync: true,
-            ..wen_session::Options::default()
+            ..haijiawe_session::Options::default()
         },
     )?;
 
@@ -471,12 +472,12 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wen_session::Options;
+    use haijiawe_session::Options;
 
     #[test]
     fn child_facts_fold_usage_from_the_log() {
         let dir = std::env::temp_dir().join(format!(
-            "wen-child-usage-{}-{}",
+            "haijiawe-child-usage-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

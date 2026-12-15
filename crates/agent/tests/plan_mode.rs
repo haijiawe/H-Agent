@@ -9,10 +9,10 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use haijiawe_agent::{Agent, Options, ToolResult, ToolRunner, CODE_PLAN_READ_ONLY};
+use haijiawe_core::EventType;
+use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
-use wen_agent::{Agent, Options, ToolResult, ToolRunner, CODE_PLAN_READ_ONLY};
-use wen_core::EventType;
-use wen_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -41,7 +41,7 @@ impl ToolRunner for TwoTools {
         ]
     }
 
-    fn run(&self, call: ToolCall) -> wen_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> haijiawe_core::Result<ToolResult> {
         self.ran.lock().expect("ran lock").push(call.name.clone());
         Ok(ToolResult {
             output: format!("ran {}", call.name),
@@ -81,7 +81,7 @@ fn final_text() -> Response {
     ])
 }
 
-fn run(name: &str, plan: bool) -> (Vec<wen_core::Event>, Vec<wen_llm::Request>, usize) {
+fn run(name: &str, plan: bool) -> (Vec<haijiawe_core::Event>, Vec<haijiawe_llm::Request>, usize) {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -113,7 +113,7 @@ fn run(name: &str, plan: bool) -> (Vec<wen_core::Event>, Vec<wen_llm::Request>, 
     (events, requests, ran)
 }
 
-fn tool_results(events: &[wen_core::Event]) -> Vec<(String, Option<String>)> {
+fn tool_results(events: &[haijiawe_core::Event]) -> Vec<(String, Option<String>)> {
     events
         .iter()
         .filter(|e| e.typ == EventType::TOOL_RESULT.0)

@@ -3,20 +3,20 @@
 // 数据来自 crates/server 的 /api/sessions/{id}/subagents 与 /api/teams。前者 fold
 // 父会话的 subagent/catalog，后者读磁盘上的 board.json。两条路由都只读，所以这里
 // 一个写按钮也不画：参考实现里的 stop / retry / reactivate / 插话 / 验收操作的是
-// Electron 主进程，H 的运行由 CLI 的 wen team 管理，画一个点了没用的按钮
+// Electron 主进程，H 的运行由 CLI 的 haijiawe team 管理，画一个点了没用的按钮
 // 比少画一个按钮更糟。
 //
 // 四态严格分开：加载中 / 读失败（原文） / 没有成员也没有看板（一句陈述） / 有数据。
 // 两条请求分开管理：一条失败不能把另一条已经读到的事实擦掉。
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, WenClient } from '../../api/core/client';
+import { captureToken, HaijiaweClient } from '../../api/core/client';
 import type { TeamBoardReport, TeamTask } from '../../api/collaboration/teams';
 import { flatten, type SubagentRow, type SubagentTree } from '../../api/collaboration/subagents';
 import { t as ui } from '../../i18n';
 import './morrow-superagent.css';
 
-/** 面板只碰两个 GET，收窄接口而不是收整个 WenApi，测试只需伪造这两个。 */
+/** 面板只碰两个 GET，收窄接口而不是收整个 HaijiaweApi，测试只需伪造这两个。 */
 export interface SuperAgentApi {
   subagents(id: string): Promise<SubagentTree>;
   teams(): Promise<TeamBoardReport>;
@@ -30,9 +30,9 @@ export interface MorrowSuperAgentProps {
 }
 
 /** 缺省数据源：沿用其它 Morrow 面板的做法，用页面 token 建一次客户端。 */
-let sharedClient: WenClient | null = null;
+let sharedClient: HaijiaweClient | null = null;
 function defaultSource(): SuperAgentApi {
-  sharedClient ??= new WenClient({ token: captureToken() });
+  sharedClient ??= new HaijiaweClient({ token: captureToken() });
   return sharedClient;
 }
 
@@ -217,7 +217,7 @@ export function MorrowSuperAgent({ sessionId, source, onClose }: MorrowSuperAgen
       <div className="mo-canvas-body">
         <p className="mo-sa-note">
           {ui('morrow.sa.notePrefix')}
-          <code>wen team</code>
+          <code>haijiawe team</code>
           {ui('morrow.sa.noteSuffix')}
         </p>
 

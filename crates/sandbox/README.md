@@ -3,16 +3,16 @@ dir: crates/sandbox
 layer: L1
 role: containment enforcers for job objects plus AppContainer/write-restricted tokens, bwrap/Landlock, and sandbox-exec
 public: [Mode, Spec, Support, Enforcer, Logger, NoopLogger, UnavailableError, new, available, windows_acl_available, appcontainer_available, prune_appcontainer_profiles, maybe_exec_helper, mode_from_str]
-may_import: [wen-core]
-must_not: [wen-exec, wen-session, wen-llm, wen-tool, wen-protocol, wen-server, wen-cli]
+may_import: [haijiawe-core]
+must_not: [haijiawe-exec, haijiawe-session, haijiawe-llm, haijiawe-tool, haijiawe-protocol, haijiawe-server, haijiawe-cli]
 gate: make arch
 ---
 
-# wen-sandbox
+# haijiawe-sandbox
 
 ## 做什么
 
-`wen-sandbox` 决定“这台机器能限制什么”，并安装对应的执行器。它有三种模式：
+`haijiawe-sandbox` 决定“这台机器能限制什么”，并安装对应的执行器。它有三种模式：
 `read-only`、`workspace-write`、`full-access`。`full-access` 是一个明确声明的
 空操作（`enforced=false`）；其余模式必须真的执行，做不到就拒绝，绝不静默降级。
 
@@ -39,7 +39,7 @@ Windows 的首选后端是 AppContainer：`CreateAppContainerProfile` 得到 pac
 或远程执行器，而不是把本地令牌说成“沙箱”。`Support.detail` 与 `enforcement()`
 必须说明当前是 AppContainer（`full`）还是受限令牌（`partial`）。
 
-Linux 照 DSH 的 runner 链：先在 PATH 或 `WEN_BWRAP` 覆盖路径上探测
+Linux 照 DSH 的 runner 链：先在 PATH 或 `HAIJIWE_BWRAP` 覆盖路径上探测
 `bwrap`，再用**本次 `Spec` 真正要跑的 profile** 加 `true` 做一次有界预检。
 只读模式预检 `--ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent`；
 workspace-write 还会实际带上 `--tmpfs /tmp`、workspace 与 `extra_write` 的 `--bind`，
@@ -84,7 +84,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   `false`，唯一来源是配置里的 `sandboxAccess.network`。在 Linux/macOS 上它是真的
   开关；Windows 的 AppContainer 路径用 `internetClient` 能力实现它，回退的受限令牌
   路径不限制网络，所以此时 `Support.network` 为 `false`。`wrapper` 是“`main` 第一句调用
-  `maybe_exec_helper` 的可执行文件”，默认 `None` 表示本进程（`wen`
+  `maybe_exec_helper` 的可执行文件”，默认 `None` 表示本进程（`haijiawe`
   自己）；把本 crate 当库嵌进别的宿主才需要设置它。
   `resources` 是 Linux cgroup v2 的 `memory.max` / `pids.max` / `cpu.max` 上限，
   默认 4 GiB / 512 pids / 不设 CPU；委派目录里仍有进程时先把它们下移到 leaf 子组，
@@ -107,7 +107,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   放行；Windows 的 AppContainer 每条授权给 package SID，回退的受限令牌则授给
   workspace SID。如果其中
   包含 `%TEMP%`，回退令牌不会改写共享的 `%TEMP%` 根，而是把子进程的 `TEMP`/`TMP`
-  指向一个每次运行私有的 scratch 目录（`%LOCALAPPDATA%\wen-scratch\...`），
+  指向一个每次运行私有的 scratch 目录（`%LOCALAPPDATA%\haijiawe-scratch\...`），
   只授权这个目录；AppContainer 用包自己的 `AC\Temp`。`%TEMP%` 在本机带有数百条从
   AppContainer profile 继承来的 `S-1-15-2-*` ACE，Low 令牌即使拿到
   `Everyone: FullControl` 也写不进去；这是它被排除在默认 scratch 根之外的原因。
@@ -117,7 +117,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   capability 与 `Everyone` 的 `FILE_DELETE_CHILD` deny；DACL 会传播到已有子对象。
   Windows 不会在第二次 `SetNamedSecurityInfoW` 里把 Low 标签传播给已有子对象，所以
   首次授权还会用 `TreeSetNamedSecurityInfoW` 对整棵树做一次标签传播；完成后在
-  `%LOCALAPPDATA%\wen-sandbox-labels` 写一个带根目录创建时间的 sidecar，
+  `%LOCALAPPDATA%\haijiawe-sandbox-labels` 写一个带根目录创建时间的 sidecar，
   后续启动不再遍历整棵树。目录被删除重建时创建时间变化，sidecar 自动失效。
   旧 AppContainer 后端留在工作区里的 `S-1-15-2-*` 包 SID ACE 会让 Low 令牌即使拿到
   `FullControl` 也读不了文件；`grant_write` 会在授权前检测根目录 DACL 里的这种 SID，
@@ -133,7 +133,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   给出**当前后端自己的** stderr 方言（bwrap 的 `read-only file system`、Landlock 的
   `permission denied`、Seatbelt 的 `operation not permitted`、Windows 的
   `access is denied` 等），以及 runner 自身在命令启动前失败的签名（`bwrap:`、
-  `sandbox: landlock helper:`、`sandbox-exec:`、`wen: sandbox:`）。`shell` 工具用它们把一个非零退出
+  `sandbox: landlock helper:`、`sandbox-exec:`、`haijiawe: sandbox:`）。`shell` 工具用它们把一个非零退出
   区分为“真命令失败”“沙箱拒绝了这次文件效果”“runner 根本没把命令跑起来”，
   后者优先；未经后端签名匹配的非零退出仍然只是命令数据。
   `enforcement()` 是正式字段（`full` / `partial` / `none`），不再让宿主从
@@ -142,7 +142,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   为空表示任意非零），`runner_failure_informational_lines()` 排除
   `bwrap: No permissions to create new namespace` 这类已知提示行，避免把可理解的
   降级提示误报成 runner 崩溃。两者都由 `shell` 的 `classify_sandbox_outcome`
-  在匹配签名之前使用。`for_policy()` 不在这里：一次性授权由 `wen-exec`
+  在匹配签名之前使用。`for_policy()` 不在这里：一次性授权由 `haijiawe-exec`
   的 `Sandbox` 重新 `new` 一个 enforcer，crate 本身不保存跨调用状态。
 - `new(spec, logger) -> Result<Box<dyn Enforcer>>`：唯一安装入口。失败语义：
   非法 spec → `ErrorKind::Invalid`；本机不支持或安装后无法执行 → `ErrorKind::Refused`；
@@ -150,7 +150,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
 - `maybe_exec_helper()`：wrapper 子进程入口（Linux 的 Landlock 回退、Linux 严格网络
   relay、Windows 写受限令牌），`main` 必须最先调用；其他平台为空操作。
 - `prune_appcontainer_profiles() -> Result<PruneReport>`（Windows，历史维护）：删掉本
-  工具早期版本在该用户下创建的 `wen.sandbox.*` 包身份，返回
+  工具早期版本在该用户下创建的 `haijiawe.sandbox.*` 包身份，返回
   `{found, removed, failed, stopped_early}`。新后端不再创建 profile；这个入口只用于
   清掉旧版本留下的目录。profile 服务没有枚举 API，所以索引就是
   `%LOCALAPPDATA%\Packages` 里的目录名。服务会成段时间拒绝新名字，删除撞的是同一个
@@ -159,10 +159,10 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
 
 ## 依赖与边界
 
-只依赖 `wen-core` 和标准库；wrapper payload 用 workspace 的 serde/serde_json。
-不得依赖 `wen-exec`：`apply` 接收的是 `std::process::Command`，由 exec 调用。
+只依赖 `haijiawe-core` 和标准库；wrapper payload 用 workspace 的 serde/serde_json。
+不得依赖 `haijiawe-exec`：`apply` 接收的是 `std::process::Command`，由 exec 调用。
 不得知道会话、LLM、工具或 HTTP。本 crate 只负责“安装限制”，进程树的日常终止
-仍然由 `wen-exec` 负责；Windows 的 job object 与 AppContainer/受限令牌是额外限制。
+仍然由 `haijiawe-exec` 负责；Windows 的 job object 与 AppContainer/受限令牌是额外限制。
 
 ## 不要做
 
@@ -198,7 +198,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   “父进程级别”和“自身镜像标签”中较低的那个：镜像放在打了 `Low` 标签的目录里
   （浏览器解压的下载常见），进程就以 Low 运行，而 Low 进程**写不了 `%LOCALAPPDATA%`**，
   profile 服务因此每次拒绝，连读 Medium 对象的 DACL 都会拒。本机栽过：项目树带
-  `Low` 标签，于是 `bin\wen.exe` 全部失败而 `%TEMP%` 下的同一份二进制正常，还
+  `Low` 标签，于是 `bin\haijiawe.exe` 全部失败而 `%TEMP%` 下的同一份二进制正常，还
   被误诊成“中文路径”。`integrity_rid()` 现在把这种情况写进拒绝文案并给出
   `icacls <dir> /setintegritylevel (OI)(CI)M /T /C`；`available()` 在这种进程里
   直接返回 false，不让严格模式声称它做不到的遏制。

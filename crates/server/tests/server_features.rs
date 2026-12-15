@@ -3,6 +3,10 @@
 //! loopback-only binding, and turn control. Everything runs against a real
 //! loopback listener with no model in the loop.
 
+use haijiawe_core::{Event, EventType};
+use haijiawe_protocol::SnapshotFrame;
+use haijiawe_server::api::{Options, StaticSource, TurnContext, TurnRunner};
+use haijiawe_server::{RateLimit, Server, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -12,10 +16,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use wen_core::{Event, EventType};
-use wen_protocol::SnapshotFrame;
-use wen_server::api::{Options, StaticSource, TurnContext, TurnRunner};
-use wen_server::{RateLimit, Server, WS_SUBPROTOCOL};
 
 struct TempGuard(PathBuf);
 
@@ -29,7 +29,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "wen-feature-{}-{}-{}",
+        "haijiawe-feature-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -51,14 +51,19 @@ struct HoldRunner {
 }
 
 impl TurnRunner for HoldRunner {
-    fn run_turn(&self, context: &TurnContext, _session: &str, _text: &str) -> wen_core::Result<()> {
+    fn run_turn(
+        &self,
+        context: &TurnContext,
+        _session: &str,
+        _text: &str,
+    ) -> haijiawe_core::Result<()> {
         while !self.stop.load(Ordering::Relaxed) && !context.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())
     }
 
-    fn cancel(&self) -> wen_core::Result<()> {
+    fn cancel(&self) -> haijiawe_core::Result<()> {
         Ok(())
     }
 }
@@ -162,7 +167,7 @@ impl Fixture {
         let origin = format!("http://{}", self.addr);
         let content_type = "application/json; charset=utf-8";
         let mut headers = vec![
-            ("X-WEN-Protocol", "1"),
+            ("X-HAIJIWE-Protocol", "1"),
             ("Origin", origin.as_str()),
             ("Authorization", bearer.as_str()),
             ("Content-Type", content_type),
@@ -274,7 +279,7 @@ fn connect_ws(fixture: &Fixture, session: &str) -> TcpStream {
          Connection: keep-alive, Upgrade\r\n\
          Sec-WebSocket-Key: {key}\r\n\
          Sec-WebSocket-Version: 13\r\n\
-         X-WEN-Protocol: 1\r\n\
+         X-HAIJIWE-Protocol: 1\r\n\
          Origin: {origin}\r\n\
          Authorization: {bearer}\r\n\r\n",
         fixture.addr
@@ -300,7 +305,12 @@ fn connect_ws(fixture: &Fixture, session: &str) -> TcpStream {
 struct DeltaRunner;
 
 impl TurnRunner for DeltaRunner {
-    fn run_turn(&self, context: &TurnContext, _session: &str, _text: &str) -> wen_core::Result<()> {
+    fn run_turn(
+        &self,
+        context: &TurnContext,
+        _session: &str,
+        _text: &str,
+    ) -> haijiawe_core::Result<()> {
         context.reasoning(1, 1, "思考");
         thread::sleep(Duration::from_millis(300));
         context.delta(1, 1, "正文");
@@ -308,7 +318,7 @@ impl TurnRunner for DeltaRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> wen_core::Result<()> {
+    fn cancel(&self) -> haijiawe_core::Result<()> {
         Ok(())
     }
 }
@@ -325,7 +335,7 @@ fn a_delta_is_stamped_with_the_seq_its_assistant_event_will_take() {
         ..Options::default()
     };
     let fixture = Fixture::start(options);
-    let workspace = std::env::temp_dir().join(format!("wen-delta-ws-{}", std::process::id()));
+    let workspace = std::env::temp_dir().join(format!("haijiawe-delta-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let mut stream = connect_ws(&fixture, &session);
@@ -367,7 +377,8 @@ fn a_delta_is_stamped_with_the_seq_its_assistant_event_will_take() {
 #[test]
 fn websocket_snapshot_backlog_live_ping_and_close() {
     let fixture = Fixture::default();
-    let workspace = std::env::temp_dir().join(format!("wen-ws-workspace-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-ws-workspace-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
     fixture.append(&session, EventType::TURN_START, 1, json!({ "number": 1 }));
 
@@ -385,7 +396,7 @@ fn websocket_snapshot_backlog_live_ping_and_close() {
          Connection: keep-alive, Upgrade\r\n\
          Sec-WebSocket-Key: {key}\r\n\
          Sec-WebSocket-Version: 13\r\n\
-         X-WEN-Protocol: 1\r\n\
+         X-HAIJIWE-Protocol: 1\r\n\
          Origin: {origin}\r\n\
          Authorization: {bearer}\r\n\r\n",
         fixture.addr
@@ -404,7 +415,7 @@ fn websocket_snapshot_backlog_live_ping_and_close() {
         head.starts_with("HTTP/1.1 101 Switching Protocols"),
         "{head}"
     );
-    assert!(head.contains("X-WEN-Protocol: 1"), "{head}");
+    assert!(head.contains("X-HAIJIWE-Protocol: 1"), "{head}");
     assert!(head.contains("Sec-WebSocket-Accept:"), "{head}");
 
     let mut accept_value = String::new();
@@ -477,7 +488,7 @@ fn read_upgrade_head(stream: &mut TcpStream) -> String {
 }
 
 /// A browser-shaped upgrade: cookie credential, subprotocol version, and no
-/// `Authorization` or `X-WEN-Protocol` header at all.
+/// `Authorization` or `X-HAIJIWE-Protocol` header at all.
 const WS_PADDED_KEY: &str = "4P9nCkKqC5XSj9D3a7utoQ==";
 /// SHA-1 of `WS_PADDED_KEY` plus the RFC 6455 GUID, base64 with padding.
 const WS_PADDED_ACCEPT: &str = "uYxl2aMFAJzUVMCCqNX8cPhh+8U=";
@@ -529,7 +540,7 @@ fn the_shell_sets_the_cookie_for_the_printed_token() {
     assert_eq!(
         cookie,
         format!(
-            "wen_token={}; HttpOnly; SameSite=Strict; Path=/",
+            "haijiawe_token={}; HttpOnly; SameSite=Strict; Path=/",
             fixture.token
         )
     );
@@ -538,7 +549,8 @@ fn the_shell_sets_the_cookie_for_the_printed_token() {
 #[test]
 fn a_browser_style_upgrade_authenticates_by_cookie_and_names_its_subprotocol() {
     let fixture = Fixture::default();
-    let workspace = std::env::temp_dir().join(format!("wen-ws-browser-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-ws-browser-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
     fixture.append(&session, EventType::TURN_START, 1, json!({ "number": 1 }));
 
@@ -550,7 +562,7 @@ fn a_browser_style_upgrade_authenticates_by_cookie_and_names_its_subprotocol() {
         "a handshake with no credential must be refused: {head}"
     );
 
-    let cookie = format!("wen_token={}", fixture.token);
+    let cookie = format!("haijiawe_token={}", fixture.token);
     let mut stream = browser_upgrade(&fixture.addr.to_string(), &session, Some(&cookie));
     let head = read_upgrade_head(&mut stream);
     assert!(
@@ -579,14 +591,14 @@ fn a_browser_style_upgrade_authenticates_by_cookie_and_names_its_subprotocol() {
 #[test]
 fn websocket_policy_failure_before_upgrade_is_http() {
     let fixture = Fixture::default();
-    let workspace = std::env::temp_dir().join(format!("wen-ws-policy-{}", std::process::id()));
+    let workspace = std::env::temp_dir().join(format!("haijiawe-ws-policy-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
     let bearer = format!("Bearer {}", fixture.token);
     let (status, _, bytes) = fixture.raw_request(
         "GET",
         &format!("/api/sessions/{session}/stream"),
         &[
-            ("X-WEN-Protocol", "1"),
+            ("X-HAIJIWE-Protocol", "1"),
             ("Origin", "http://example.com"),
             ("Authorization", bearer.as_str()),
             ("Connection", "Upgrade"),
@@ -610,7 +622,7 @@ fn websocket_policy_failure_before_upgrade_is_http() {
 
 #[test]
 fn static_dir_serves_shell_and_assets_with_distinct_cache_headers() {
-    let root = std::env::temp_dir().join(format!("wen-static-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("haijiawe-static-{}", std::process::id()));
     let assets = root.join("assets");
     fs::create_dir_all(&assets).expect("create assets dir");
     fs::write(root.join("index.html"), b"<html>shell</html>").expect("write shell");
@@ -690,11 +702,11 @@ fn shutdown_route_acknowledges_and_requires_post() {
 #[test]
 fn cookie_auth_and_loopback_only_binding() {
     let fixture = Fixture::default();
-    let cookie = format!("wen_token={}", fixture.token);
+    let cookie = format!("haijiawe_token={}", fixture.token);
     let (status, _, _) = fixture.raw_request(
         "GET",
         "/api/sessions",
-        &[("X-WEN-Protocol", "1"), ("Cookie", cookie.as_str())],
+        &[("X-HAIJIWE-Protocol", "1"), ("Cookie", cookie.as_str())],
         &[],
     );
     assert_eq!(status, 200, "cookie is an accepted credential");
@@ -775,7 +787,7 @@ fn a_non_ascii_or_non_utf8_authorization_header_is_a_401_not_a_panic() {
     let (status, _, _) = fixture.raw_request(
         "GET",
         "/api/sessions",
-        &[("X-WEN-Protocol", "1"), ("Authorization", "abcdefé")],
+        &[("X-HAIJIWE-Protocol", "1"), ("Authorization", "abcdefé")],
         &[],
     );
     assert_eq!(status, 401, "a non-ASCII bearer is not a credential");
@@ -784,7 +796,7 @@ fn a_non_ascii_or_non_utf8_authorization_header_is_a_401_not_a_panic() {
     // beginning at byte 5 spans byte 7, which is the other way to cut a code
     // point; send the bytes rather than a Rust `&str` so this stays a wire test.
     let mut request = format!(
-        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nX-WEN-Protocol: 1\r\nAuthorization: ",
+        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nX-HAIJIWE-Protocol: 1\r\nAuthorization: ",
         fixture.addr
     )
     .into_bytes();
@@ -820,7 +832,8 @@ fn cancel_and_steer_act_on_a_live_turn() {
         ..Options::default()
     };
     let fixture = Fixture::start(options);
-    let workspace = std::env::temp_dir().join(format!("wen-control-ws-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-control-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let message = json!({ "text": "start a turn" });
@@ -886,11 +899,11 @@ impl TurnRunner for QuickRunner {
         _context: &TurnContext,
         _session: &str,
         _text: &str,
-    ) -> wen_core::Result<()> {
+    ) -> haijiawe_core::Result<()> {
         Ok(())
     }
 
-    fn cancel(&self) -> wen_core::Result<()> {
+    fn cancel(&self) -> haijiawe_core::Result<()> {
         Ok(())
     }
 }
@@ -907,7 +920,8 @@ fn a_burst_of_turns_is_refused_with_429_and_retry_after() {
         ..Options::default()
     };
     let fixture = Fixture::start(options);
-    let workspace = std::env::temp_dir().join(format!("wen-ratelimit-ws-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-ratelimit-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     for (index, key) in ["rl-1", "rl-2"].iter().enumerate() {
@@ -989,7 +1003,7 @@ fn post_message(fixture: &Fixture, session: &str, body: &Value, key: &str) -> (u
 #[test]
 fn an_attachment_body_goes_to_the_blob_store_and_the_event_names_it() {
     let fixture = attachment_fixture("attach-store");
-    let workspace = std::env::temp_dir().join(format!("wen-attach-ws-{}", std::process::id()));
+    let workspace = std::env::temp_dir().join(format!("haijiawe-attach-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let payload = b"the bytes of a small image";
@@ -1074,7 +1088,8 @@ fn an_attachment_body_goes_to_the_blob_store_and_the_event_names_it() {
 #[test]
 fn uploaded_audio_and_video_go_to_the_blob_store_like_an_image() {
     let fixture = attachment_fixture("attach-av-store");
-    let workspace = std::env::temp_dir().join(format!("wen-attach-av-ws-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-attach-av-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let audio = b"RIFFaudio";
@@ -1144,7 +1159,7 @@ fn uploaded_audio_and_video_go_to_the_blob_store_like_an_image() {
 fn attachment_bodies_over_the_total_cap_are_refused_before_anything_is_written() {
     let fixture = attachment_fixture("attach-av-total");
     let workspace =
-        std::env::temp_dir().join(format!("wen-attach-av-total-{}", std::process::id()));
+        std::env::temp_dir().join(format!("haijiawe-attach-av-total-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let too_big = vec![0u8; 8 * 1024 * 1024 + 1];
@@ -1174,7 +1189,8 @@ fn attachment_bodies_over_the_total_cap_are_refused_before_anything_is_written()
 #[test]
 fn an_attachment_name_is_never_a_path() {
     let fixture = attachment_fixture("attach-names");
-    let workspace = std::env::temp_dir().join(format!("wen-attach-name-ws-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-attach-name-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     for name in [
@@ -1201,8 +1217,8 @@ fn an_attachment_name_is_never_a_path() {
 #[test]
 fn an_attachment_from_another_session_is_not_served_here() {
     let fixture = attachment_fixture("attach-cross");
-    let one = std::env::temp_dir().join(format!("wen-attach-own-{}", std::process::id()));
-    let two = std::env::temp_dir().join(format!("wen-attach-other-{}", std::process::id()));
+    let one = std::env::temp_dir().join(format!("haijiawe-attach-own-{}", std::process::id()));
+    let two = std::env::temp_dir().join(format!("haijiawe-attach-other-{}", std::process::id()));
     let owner = fixture.create_session(&one);
     let stranger = fixture.create_session(&two);
 
@@ -1242,7 +1258,8 @@ fn an_attachment_from_another_session_is_not_served_here() {
 #[test]
 fn a_body_that_is_not_base64_is_refused_and_leaves_no_turn() {
     let fixture = attachment_fixture("attach-bad64");
-    let workspace = std::env::temp_dir().join(format!("wen-attach-bad-ws-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-attach-bad-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
     let before = fs::read_to_string(fixture.server.path(&session)).expect("session log");
 
@@ -1271,7 +1288,7 @@ fn a_body_that_is_not_base64_is_refused_and_leaves_no_turn() {
 fn an_image_without_a_body_is_refused() {
     let fixture = attachment_fixture("attach-nobody");
     let workspace =
-        std::env::temp_dir().join(format!("wen-attach-nobody-ws-{}", std::process::id()));
+        std::env::temp_dir().join(format!("haijiawe-attach-nobody-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let body = json!({
@@ -1290,7 +1307,8 @@ fn an_image_without_a_body_is_refused() {
 #[test]
 fn a_file_attachment_names_a_workspace_path_and_carries_no_body() {
     let fixture = attachment_fixture("attach-file");
-    let workspace = std::env::temp_dir().join(format!("wen-attach-file-ws-{}", std::process::id()));
+    let workspace =
+        std::env::temp_dir().join(format!("haijiawe-attach-file-ws-{}", std::process::id()));
     let session = fixture.create_session(&workspace);
 
     let body = json!({
@@ -1353,15 +1371,15 @@ fn the_capability_report_is_served_before_any_session_exists() {
         addr: "127.0.0.1:0".to_string(),
         data_dir: unique_dir("capabilities"),
         version: "feature-test".to_string(),
-        capabilities: wen_server::Report {
+        capabilities: haijiawe_server::Report {
             mode: "workspace-write".to_string(),
             workspace: "C:/work".to_string(),
             model: "m1".to_string(),
             plugins: vec![
-                wen_server::Entry::new("counter", "1.0.0 (node runtime)", true),
-                wen_server::Entry::inactive("ghost", "0.1.0 (node runtime), not enabled"),
+                haijiawe_server::Entry::new("counter", "1.0.0 (node runtime)", true),
+                haijiawe_server::Entry::inactive("ghost", "0.1.0 (node runtime), not enabled"),
             ],
-            skills: vec![wen_server::Entry::new("deploy", "ship it", true)],
+            skills: vec![haijiawe_server::Entry::new("deploy", "ship it", true)],
             ..Default::default()
         },
         ..Options::default()
@@ -1462,7 +1480,7 @@ fn the_present_route_creates_nothing() {
 }
 
 /// A fixture whose data dir is a path the test already prepared, so a board can
-/// be written the way `wen team run` writes one before the server starts.
+/// be written the way `haijiawe team run` writes one before the server starts.
 fn fixture_for(data_dir: &Path) -> Fixture {
     Fixture::start(Options {
         addr: "127.0.0.1:0".to_string(),
@@ -1565,7 +1583,7 @@ fn a_board_written_by_hand_is_listed() {
     let row = &boards[0];
     assert_eq!(row["board"], "release-squad-20261118-002223");
     assert_eq!(row["team"], "release-squad");
-    // Chosen by `wen team run` and persisted nowhere, so it is an honest null
+    // Chosen by `haijiawe team run` and persisted nowhere, so it is an honest null
     // rather than a number this process would have had to invent.
     assert!(row.get("parallel").is_some(), "{row}");
     assert!(row["parallel"].is_null(), "{row}");
@@ -1870,9 +1888,9 @@ fn a_server_embedded_in_a_test_still_names_every_capability_group() {
 fn seed_child_log(root: &Path, child: &str, parent: &str, turns: u32) {
     let dir = root.join("sessions");
     fs::create_dir_all(&dir).expect("sessions dir");
-    let store = wen_session::Store::open(
+    let store = haijiawe_session::Store::open(
         dir.join(format!("{child}.jsonl")),
-        wen_session::Options::default(),
+        haijiawe_session::Options::default(),
     )
     .expect("open child log");
     let head = Event::new(
@@ -2034,7 +2052,12 @@ struct PlanWatcher {
 }
 
 impl TurnRunner for PlanWatcher {
-    fn run_turn(&self, context: &TurnContext, _session: &str, _text: &str) -> wen_core::Result<()> {
+    fn run_turn(
+        &self,
+        context: &TurnContext,
+        _session: &str,
+        _text: &str,
+    ) -> haijiawe_core::Result<()> {
         self.seen
             .lock()
             .expect("plan watcher poisoned")
@@ -2042,7 +2065,7 @@ impl TurnRunner for PlanWatcher {
         Ok(())
     }
 
-    fn cancel(&self) -> wen_core::Result<()> {
+    fn cancel(&self) -> haijiawe_core::Result<()> {
         Ok(())
     }
 }
@@ -2329,13 +2352,13 @@ fn an_external_rename_invalidates_the_cached_fold() {
     let before: Value = serde_json::from_slice(&bytes).expect("detail");
     assert!(before["title"].as_str().unwrap_or_default().is_empty());
 
-    // A different Store handle is the same shape as `wen goal` appending
+    // A different Store handle is the same shape as `haijiawe goal` appending
     // behind the server's back. The next read must notice the new length.
     let path = fixture
         .data_dir()
         .join("sessions")
         .join(format!("{session}.jsonl"));
-    let store = wen_session::Store::open(&path, wen_session::store::Options::default())
+    let store = haijiawe_session::Store::open(&path, haijiawe_session::store::Options::default())
         .expect("open second store");
     let event = Event::new(
         &session,

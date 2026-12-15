@@ -33,7 +33,7 @@ const SKIPPED_DIRS: &[&str] = &[
     "target",
     "node_modules",
     "bin",
-    ".wen",
+    ".haijiawe",
     "dist",
     "build",
     ".cache",
@@ -73,8 +73,8 @@ impl RepoMapTool {
 }
 
 impl Tool for RepoMapTool {
-    fn spec(&self) -> wen_llm::ToolSpec {
-        wen_llm::ToolSpec {
+    fn spec(&self) -> haijiawe_llm::ToolSpec {
+        haijiawe_llm::ToolSpec {
             name: "repo_map".into(),
             description: "Map definitions in the workspace without changing anything. Reads source files, extracts function/class/type/module definitions heuristically, and ranks them by name frequency and proximity to focus. Use it to find entry points before opening files; it is approximate and reports what it skipped or truncated.".into(),
             schema: json!({
@@ -537,7 +537,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wen-repomap-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-repomap-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir

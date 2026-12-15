@@ -1,5 +1,5 @@
 [package]
-name = "wen-exec"
+name = "haijiawe-exec"
 description = "process spawn, tree kill, sandbox hook"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-wen-core = { path = "../core" }
+haijiawe-core = { path = "../core" }
 
 [target.'cfg(windows)'.dependencies]
 # The shell tool receives bytes from cmd.exe, and a GBK console program still

@@ -5,6 +5,10 @@
 //! this file carries the smallest fixture it needs: one temp data dir, one
 //! server on an ephemeral port, one authenticated JSON request helper.
 
+use haijiawe_core::Event;
+use haijiawe_goal::StopReason;
+use haijiawe_server::api::Options;
+use haijiawe_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -14,10 +18,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use wen_core::Event;
-use wen_goal::StopReason;
-use wen_server::api::Options;
-use wen_server::Server;
 
 struct TempGuard(PathBuf);
 
@@ -31,7 +31,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "wen-goal-route-{}-{}-{}",
+        "haijiawe-goal-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -91,7 +91,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-WEN-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));
@@ -228,9 +228,9 @@ fn a_session_with_no_goal_answers_null() {
 fn an_active_goal_is_reported_with_the_round_that_comes_next() {
     let fixture = Fixture::start("active");
     let session = fixture.create_session();
-    let goal = wen_goal::Goal::new("g1", "ship the goal route", 10);
-    fixture.append(&session, wen_goal::goal_created(&session, &goal));
-    fixture.append(&session, wen_goal::goal_continued(&session, &goal, 1));
+    let goal = haijiawe_goal::Goal::new("g1", "ship the goal route", 10);
+    fixture.append(&session, haijiawe_goal::goal_created(&session, &goal));
+    fixture.append(&session, haijiawe_goal::goal_continued(&session, &goal, 1));
 
     let (status, body) = fixture.goal(&session);
     assert_eq!(status, 200);
@@ -256,12 +256,12 @@ fn an_active_goal_is_reported_with_the_round_that_comes_next() {
 fn a_finished_goal_has_no_next_round() {
     let fixture = Fixture::start("blocked");
     let session = fixture.create_session();
-    let goal = wen_goal::Goal::new("g1", "ship the goal route", 10);
-    fixture.append(&session, wen_goal::goal_created(&session, &goal));
-    fixture.append(&session, wen_goal::goal_continued(&session, &goal, 1));
+    let goal = haijiawe_goal::Goal::new("g1", "ship the goal route", 10);
+    fixture.append(&session, haijiawe_goal::goal_created(&session, &goal));
+    fixture.append(&session, haijiawe_goal::goal_continued(&session, &goal, 1));
     fixture.append(
         &session,
-        wen_goal::goal_ended(&session, &goal, StopReason::Blocked, Some("no token")),
+        haijiawe_goal::goal_ended(&session, &goal, StopReason::Blocked, Some("no token")),
     );
 
     let (status, body) = fixture.goal(&session);

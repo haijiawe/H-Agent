@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use wen_core::{Error, ErrorKind};
-use wen_store::{
+use haijiawe_core::{Error, ErrorKind};
+use haijiawe_store::{
     is_closed, Fingerprint, Hit, Index, Options, Query, Result, Session, Stats, Store,
 };
 
@@ -31,7 +31,7 @@ impl TempDir {
     fn new(tag: &str) -> Self {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "wen-index-contract-{tag}-{}-{id}",
+            "haijiawe-index-contract-{tag}-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);

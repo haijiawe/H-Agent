@@ -91,7 +91,7 @@
   padding: 6px 8px;
   background: var(--surface-inset);
   font-family: var(--font-code);
-  font-size: var(--wen-font-size-terminal, var(--fs-code));
+  font-size: var(--haijiawe-font-size-terminal, var(--fs-code));
   line-height: var(--lh-ui);
 }
 
@@ -146,7 +146,7 @@
 .morrow-root .mo-term-body .wb-term-prompt {
   color: var(--gold);
   font-family: var(--font-code);
-  font-size: var(--wen-font-size-terminal, var(--fs-code));
+  font-size: var(--haijiawe-font-size-terminal, var(--fs-code));
 }
 
 .morrow-root .mo-term-body .wb-term-input {
@@ -156,7 +156,7 @@
   background: var(--surface-inset);
   color: var(--text);
   font-family: var(--font-code);
-  font-size: var(--wen-font-size-terminal, var(--fs-code));
+  font-size: var(--haijiawe-font-size-terminal, var(--fs-code));
 }
 
 .morrow-root .mo-term-body .wb-term-input:focus-visible {

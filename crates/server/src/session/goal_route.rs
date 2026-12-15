@@ -2,8 +2,8 @@
 //! request shapes the write routes accept.
 //!
 //! Layer L3. A goal is not server state: it is three `goal/*` lines in the
-//! session log, and `wen_goal::fold` is the state machine that turns them
-//! back into a [`wen_goal::Goal`]. This module carries that fold to the
+//! session log, and `haijiawe_goal::fold` is the state machine that turns them
+//! back into a [`haijiawe_goal::Goal`]. This module carries that fold to the
 //! browser and names what a write request must contain, so
 //! `GET /api/sessions/{id}/goal` answers on a box that has never run a turn
 //! and on a session whose model provider is dead.
@@ -11,7 +11,7 @@
 //! Three rules for what belongs here:
 //!
 //! 1. **Read, do not create.** A missing log is [`Problem::NotFound`], never a
-//!    file to open for append. `wen_session::Store::open` would create the
+//!    file to open for append. `haijiawe_session::Store::open` would create the
 //!    file it cannot find, so this module reads the bytes itself and parses
 //!    them with `Event::parse_line`, the same way `fold_session` in
 //!    `server.rs` does for the other read-only routes.
@@ -35,9 +35,9 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
+use haijiawe_core::{ErrorKind, Event};
+use haijiawe_goal::{Action, Goal, GoalFold};
 use serde::{Deserialize, Serialize};
-use wen_core::{ErrorKind, Event};
-use wen_goal::{Action, Goal, GoalFold};
 
 /// Why [`read`] could not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,8 +65,8 @@ pub struct Reply {
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
     pub text: String,
-    /// The turn budget. Missing means [`wen_goal::DEFAULT_MAX_ROUNDS`], the
-    /// same default `wen goal start` uses.
+    /// The turn budget. Missing means [`haijiawe_goal::DEFAULT_MAX_ROUNDS`], the
+    /// same default `haijiawe goal start` uses.
     #[serde(default)]
     pub max_rounds: Option<u32>,
 }
@@ -113,7 +113,7 @@ pub struct GoalView {
 #[cfg(test)]
 pub fn report(events: &[Event]) -> Reply {
     Reply {
-        goal: wen_goal::fold(events).as_ref().map(view),
+        goal: haijiawe_goal::fold(events).as_ref().map(view),
     }
 }
 
@@ -192,7 +192,7 @@ pub fn read_folded(path: &Path) -> Result<Option<Goal>, Problem> {
 /// count rounds, and `goal/created` already spent round 1. So a goal with
 /// `rounds: 0` is on round 1 and its next round is round 2 — `round + 1` here.
 /// Reporting the raw member would promise a round the loop has already
-/// numbered differently, and `wen goal status` would print "next round 2"
+/// numbered differently, and `haijiawe goal status` would print "next round 2"
 /// while this route said "nextRound": 1 about the same log.
 fn view(goal: &Goal) -> GoalView {
     let next_round = match goal.next_action() {
@@ -214,11 +214,11 @@ fn view(goal: &Goal) -> GoalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use haijiawe_core::EventType;
+    use haijiawe_goal::{goal_continued, goal_created, goal_ended, StopReason};
     use serde_json::{json, Value};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use wen_core::EventType;
-    use wen_goal::{goal_continued, goal_created, goal_ended, StopReason};
 
     const SESSION: &str = "s_01jya7c9q3r5t7v9w1x3y5z7ab";
     const TEXT: &str = "ship the goal route";
@@ -339,7 +339,7 @@ mod tests {
     impl TempLog {
         fn new(label: &str) -> TempLog {
             TempLog(std::env::temp_dir().join(format!(
-                "wen-goal-route-{}-{}-{}.jsonl",
+                "haijiawe-goal-route-{}-{}-{}.jsonl",
                 label,
                 std::process::id(),
                 NEXT_FILE.fetch_add(1, Ordering::Relaxed)

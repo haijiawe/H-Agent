@@ -1,17 +1,20 @@
 //! Live `pty` tool acceptance. Run on Windows:
 //!
-//! `cargo test -p wen-tool --offline --test pty_live -- --ignored --nocapture`
+//! `cargo test -p haijiawe-tool --offline --test pty_live -- --ignored --nocapture`
 
 use std::fs;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use haijiawe_tool::{Call, Limits, PtyTool, Tool};
 use serde_json::{json, Value};
-use wen_tool::{Call, Limits, PtyTool, Tool};
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("wen-pty-tool-live-{}-{tag}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "haijiawe-pty-tool-live-{}-{tag}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("scratch");
     dir

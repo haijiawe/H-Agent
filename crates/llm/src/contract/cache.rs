@@ -185,7 +185,7 @@ pub fn tools_fingerprint(tools: &[ToolSpec]) -> String {
         table.push('\u{1f}');
         table.push_str(&tool.description);
         table.push('\u{1f}');
-        match wen_core::canonical(&tool.schema) {
+        match haijiawe_core::canonical(&tool.schema) {
             Ok(schema) => table.push_str(&schema),
             // A schema that will not serialise is still part of the table. Fold
             // in its debug shape rather than dropping it, or two different
@@ -194,7 +194,7 @@ pub fn tools_fingerprint(tools: &[ToolSpec]) -> String {
         }
         table.push('\u{1e}');
     }
-    wen_core::fingerprint(table.as_bytes())
+    haijiawe_core::fingerprint(table.as_bytes())
 }
 
 /// The host part of whatever the caller passed, lower-cased, with any port

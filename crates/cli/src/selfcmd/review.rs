@@ -16,11 +16,17 @@ pub(super) fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn 
         match arg.as_str() {
             "--ledger" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "wen self: --ledger needs a file\n\n{HISTORY_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "haijiawe self: --ledger needs a file\n\n{HISTORY_USAGE}"
+                    );
                     return EXIT_USAGE;
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(stderr, "wen self: --ledger needs a file\n\n{HISTORY_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "haijiawe self: --ledger needs a file\n\n{HISTORY_USAGE}"
+                    );
                     return EXIT_USAGE;
                 }
                 ledger = Some(PathBuf::from(value));
@@ -31,14 +37,14 @@ pub(super) fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn 
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "wen self: unknown flag {other:?}\n\n{HISTORY_USAGE}"
+                    "haijiawe self: unknown flag {other:?}\n\n{HISTORY_USAGE}"
                 );
                 return EXIT_USAGE;
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "wen self: unexpected argument {:?}\n\n{HISTORY_USAGE}",
+                    "haijiawe self: unexpected argument {:?}\n\n{HISTORY_USAGE}",
                     one_line(other)
                 );
                 return EXIT_USAGE;
@@ -52,7 +58,7 @@ pub(super) fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "wen self: cannot resolve the default ledger: {}; pass --ledger",
+                    "haijiawe self: cannot resolve the default ledger: {}; pass --ledger",
                     err.message()
                 );
                 return EXIT_FAILURE;
@@ -74,7 +80,7 @@ pub(super) fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn 
             Err(message) => {
                 let _ = writeln!(
                     stderr,
-                    "wen self: repository: {message}; pass --all to read the whole ledger"
+                    "haijiawe self: repository: {message}; pass --all to read the whole ledger"
                 );
                 return EXIT_FAILURE;
             }
@@ -83,7 +89,7 @@ pub(super) fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn 
     let entries = match read_ledger(&path) {
         Ok(entries) => entries,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self: ledger: {message}");
+            let _ = writeln!(stderr, "haijiawe self: ledger: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -107,7 +113,7 @@ pub(super) fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn 
                 EXIT_OK
             }
             Err(err) => {
-                let _ = writeln!(stderr, "wen self: json: {err}");
+                let _ = writeln!(stderr, "haijiawe self: json: {err}");
                 EXIT_FAILURE
             }
         };
@@ -164,7 +170,7 @@ pub(super) fn review(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let repo = match primary_repo_root() {
         Ok(path) => path.display().to_string(),
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: repository: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: repository: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -172,21 +178,21 @@ pub(super) fn review(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let (from, to) = match review_refs(repo_path, options.from.as_deref(), options.to.as_deref()) {
         Ok(pair) => pair,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: {message}");
             return EXIT_FAILURE;
         }
     };
     let from_commit = match review_commit(repo_path, &from) {
         Ok(commit) => commit,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: from {from}: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: from {from}: {message}");
             return EXIT_FAILURE;
         }
     };
     let to_commit = match review_commit(repo_path, &to) {
         Ok(commit) => commit,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: to {to}: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: to {to}: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -195,12 +201,12 @@ pub(super) fn review(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         Ok(false) => {
             let _ = writeln!(
                 stderr,
-                "wen self review: {from} ({from_commit}) is not an ancestor of {to} ({to_commit}); the review cannot read a reversed or unrelated pair"
+                "haijiawe self review: {from} ({from_commit}) is not an ancestor of {to} ({to_commit}); the review cannot read a reversed or unrelated pair"
             );
             return EXIT_FAILURE;
         }
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: {message}");
             return EXIT_FAILURE;
         }
     }
@@ -208,21 +214,21 @@ pub(super) fn review(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let commits = match review_commits(repo_path, &range) {
         Ok(commits) => commits,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: commits: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: commits: {message}");
             return EXIT_FAILURE;
         }
     };
     let files = match review_files(repo_path, &range) {
         Ok(files) => files,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: files: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: files: {message}");
             return EXIT_FAILURE;
         }
     };
     let stat = match git_text(repo_path, &["diff", "--stat", &range]) {
         Ok(stat) => stat,
         Err(message) => {
-            let _ = writeln!(stderr, "wen self review: diffstat: {message}");
+            let _ = writeln!(stderr, "haijiawe self review: diffstat: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -235,7 +241,7 @@ pub(super) fn review(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "wen self review: cannot resolve the default ledger: {}; pass --ledger",
+                    "haijiawe self review: cannot resolve the default ledger: {}; pass --ledger",
                     err.message()
                 );
                 return EXIT_FAILURE;
@@ -282,7 +288,7 @@ pub(super) fn review(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
                 }
             }
             Err(err) => {
-                let _ = writeln!(stderr, "wen self review: json: {err}");
+                let _ = writeln!(stderr, "haijiawe self review: json: {err}");
                 EXIT_FAILURE
             }
         };
@@ -313,14 +319,14 @@ pub(super) fn parse_review(args: &[String], stderr: &mut dyn Write) -> Result<Re
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "wen self review: {arg} needs a git ref\n\n{REVIEW_USAGE}"
+                        "haijiawe self review: {arg} needs a git ref\n\n{REVIEW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if !valid_review_ref(value) {
                     let _ = writeln!(
                         stderr,
-                        "wen self review: {arg} is not a single git ref: {:?}\n\n{REVIEW_USAGE}",
+                        "haijiawe self review: {arg} is not a single git ref: {:?}\n\n{REVIEW_USAGE}",
                         one_line(value)
                     );
                     return Err(EXIT_USAGE);
@@ -336,14 +342,14 @@ pub(super) fn parse_review(args: &[String], stderr: &mut dyn Write) -> Result<Re
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "wen self review: --ledger needs a file\n\n{REVIEW_USAGE}"
+                        "haijiawe self review: --ledger needs a file\n\n{REVIEW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "wen self review: --ledger needs a file\n\n{REVIEW_USAGE}"
+                        "haijiawe self review: --ledger needs a file\n\n{REVIEW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -354,14 +360,14 @@ pub(super) fn parse_review(args: &[String], stderr: &mut dyn Write) -> Result<Re
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "wen self review: --lang needs zh or en\n\n{REVIEW_USAGE}"
+                        "haijiawe self review: --lang needs zh or en\n\n{REVIEW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 let Some(lang) = review_lang(value) else {
                     let _ = writeln!(
                         stderr,
-                        "wen self review: --lang expects zh or en, got {:?}\n\n{REVIEW_USAGE}",
+                        "haijiawe self review: --lang expects zh or en, got {:?}\n\n{REVIEW_USAGE}",
                         one_line(value)
                     );
                     return Err(EXIT_USAGE);
@@ -374,14 +380,14 @@ pub(super) fn parse_review(args: &[String], stderr: &mut dyn Write) -> Result<Re
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "wen self review: unknown flag {other:?}\n\n{REVIEW_USAGE}"
+                    "haijiawe self review: unknown flag {other:?}\n\n{REVIEW_USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "wen self review: unexpected argument {:?}\n\n{REVIEW_USAGE}",
+                    "haijiawe self review: unexpected argument {:?}\n\n{REVIEW_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -403,7 +409,7 @@ pub(super) fn review_lang(value: &str) -> Option<ReviewLang> {
 }
 
 pub(super) fn review_default_lang() -> ReviewLang {
-    std::env::var("WEN_LANG")
+    std::env::var("HAIJIWE_LANG")
         .ok()
         .as_deref()
         .and_then(review_lang)

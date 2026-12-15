@@ -1,4 +1,4 @@
-//! Native OOXML read/write for the `wen office` command.
+//! Native OOXML read/write for the `haijiawe office` command.
 //!
 //! This is the Python-free path: DOCX and XLSX can be created and read back;
 //! PPTX can be read and written as title-and-bullet text slides. The package
@@ -985,7 +985,7 @@ fn write_zip(path: &Path, files: Vec<(String, String)>) -> OfficeResult<()> {
         .unwrap_or_else(|| "office".to_string());
     let counter = OFFICE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp = parent.join(format!(
-        ".{name}.wen-office-{}-{counter}.tmp",
+        ".{name}.haijiawe-office-{}-{counter}.tmp",
         std::process::id()
     ));
 
@@ -1235,7 +1235,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("wen-office-{stamp}.{ext}"))
+        std::env::temp_dir().join(format!("haijiawe-office-{stamp}.{ext}"))
     }
 
     fn slide(text: &str) -> String {

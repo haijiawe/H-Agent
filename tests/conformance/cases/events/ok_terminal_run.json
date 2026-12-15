@@ -39,7 +39,7 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "terminal/run",
       "payload": {
-        "command": "cargo build --release -p wen-cli",
+        "command": "cargo build --release -p haijiawe-cli",
         "cwd": "."
       }
     },
@@ -51,12 +51,12 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "terminal/end",
       "payload": {
-        "command": "cargo build --release -p wen-cli",
+        "command": "cargo build --release -p haijiawe-cli",
         "cwd": ".",
         "exitCode": 130,
         "durationMs": 1502,
         "cancelled": true,
-        "stdoutTail": "   Compiling wen-core v0.1.0\n",
+        "stdoutTail": "   Compiling haijiawe-core v0.1.0\n",
         "stderrTail": ""
       }
     },
@@ -130,7 +130,7 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "terminal/run",
       "payload": {
-        "command": "cargo build --release -p wen-cli",
+        "command": "cargo build --release -p haijiawe-cli",
         "cwd": "."
       }
     },
@@ -142,12 +142,12 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "terminal/end",
       "payload": {
-        "command": "cargo build --release -p wen-cli",
+        "command": "cargo build --release -p haijiawe-cli",
         "cwd": ".",
         "exitCode": 130,
         "durationMs": 1502,
         "cancelled": true,
-        "stdoutTail": "   Compiling wen-core v0.1.0\n",
+        "stdoutTail": "   Compiling haijiawe-core v0.1.0\n",
         "stderrTail": ""
       }
     },

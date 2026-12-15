@@ -8,10 +8,10 @@ mod common;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use haijiawe_agent::{Agent, Cancel, Options, ToolResult, ToolRunner};
+use haijiawe_core::EventType;
+use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
-use wen_agent::{Agent, Cancel, Options, ToolResult, ToolRunner};
-use wen_core::EventType;
-use wen_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -62,7 +62,7 @@ impl ToolRunner for Settler {
         }]
     }
 
-    fn run(&self, call: ToolCall) -> wen_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> haijiawe_core::Result<ToolResult> {
         self.runs.fetch_add(1, Ordering::SeqCst);
         if self.conclude_on.as_deref() == Some(call.id.as_str()) {
             self.after_conclude_ran.store(true, Ordering::SeqCst);
@@ -127,8 +127,8 @@ fn run_settler(
 ) -> (
     Arc<Settler>,
     Arc<ScriptedProvider>,
-    Vec<wen_core::Event>,
-    Option<wen_core::Error>,
+    Vec<haijiawe_core::Event>,
+    Option<haijiawe_core::Error>,
 ) {
     let path = temp_log(tag);
     let store = open_store(&path);
@@ -149,7 +149,7 @@ fn run_settler(
     (runner, provider, events, error)
 }
 
-fn results(events: &[wen_core::Event]) -> Vec<(String, bool, String)> {
+fn results(events: &[haijiawe_core::Event]) -> Vec<(String, bool, String)> {
     events
         .iter()
         .filter(|e| e.typ == EventType::TOOL_RESULT.0)
@@ -209,7 +209,7 @@ fn cancellation_leaves_no_orphan_tool_call() {
         run_settler("settle-cancel", &["c0", "c1", "c2"], None, Some(cancel));
     let error = error.expect("a cancelled turn returns an error");
     assert!(
-        wen_agent::is_cancelled(&error),
+        haijiawe_agent::is_cancelled(&error),
         "expected cancel: {error:?}"
     );
     assert_eq!(runner.ran(), vec!["c0", "c1"]);

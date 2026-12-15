@@ -1,4 +1,4 @@
-//! `wen github`: the one GitHub token the console can remember.
+//! `haijiawe github`: the one GitHub token the console can remember.
 //!
 //! This is the command-line half of [`crate::github_credential`]. `save` exists
 //! only with `--token-stdin`: a token in argv is visible to every same-user
@@ -12,9 +12,9 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: wen github <command> [flags]
+pub const USAGE: &str = "usage: haijiawe github <command> [flags]
 
-The GitHub token used by `wen pr --publish` when no --token-stdin is given.
+The GitHub token used by `haijiawe pr --publish` when no --token-stdin is given.
 It is stored in the operating system's credential store (Windows Credential
 Manager in this build), never in a file, and status never prints it.
 
@@ -52,7 +52,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "save" => save(&opt, stdout, stderr),
         "remove" => remove(&opt, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "wen github: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "haijiawe github: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -73,14 +76,14 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(stderr, "wen github: unknown flag {other}\n\n{USAGE}");
+                let _ = writeln!(stderr, "haijiawe github: unknown flag {other}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             other if opt.command.is_empty() => opt.command = other.to_string(),
             other => {
                 let _ = writeln!(
                     stderr,
-                    "wen github: unexpected argument {other:?}\n\n{USAGE}"
+                    "haijiawe github: unexpected argument {other:?}\n\n{USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
@@ -93,7 +96,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     if opt.token_stdin && opt.command != "save" {
         let _ = writeln!(
             stderr,
-            "wen github: --token-stdin is only valid with `save`\n\n{USAGE}"
+            "haijiawe github: --token-stdin is only valid with `save`\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -115,7 +118,7 @@ fn save(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if !opt.token_stdin {
         let _ = writeln!(
             stderr,
-            "wen github: save requires --token-stdin (a token in argv is visible to other processes)\n\n{USAGE}"
+            "haijiawe github: save requires --token-stdin (a token in argv is visible to other processes)\n\n{USAGE}"
         );
         return EXIT_USAGE;
     }
@@ -160,6 +163,6 @@ fn remove(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
 }
 
 fn fail(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "wen github: {message}");
+    let _ = writeln!(stderr, "haijiawe github: {message}");
     EXIT_FAILURE
 }

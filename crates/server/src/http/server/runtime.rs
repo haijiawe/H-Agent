@@ -319,7 +319,7 @@ impl Server {
     /// instead of hanging or pretending the turn started.
     ///
     /// ```no_run
-    /// # use wen_server::{api::{Call, Options}, Server};
+    /// # use haijiawe_server::{api::{Call, Options}, Server};
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// # let options = Options::default();
     /// let server = Server::new(options)?;
@@ -423,7 +423,7 @@ impl Server {
             return Err(ApiFailure::new(
                 400,
                 "protocol_required",
-                "the X-WEN-Protocol header is required",
+                "the X-HAIJIWE-Protocol header is required",
             ));
         }
         let mut parts = value.split(',');

@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use wen_core::event::FORMAT_VERSION;
-use wen_core::{Error, ErrorKind, Event, Result};
+use haijiawe_core::event::FORMAT_VERSION;
+use haijiawe_core::{Error, ErrorKind, Event, Result};
 
 /// How often the store calls `fsync`.
 ///
@@ -399,12 +399,12 @@ impl Store {
             event.ts
         };
         let id = if event.id.is_empty() {
-            std::borrow::Cow::Owned(wen_core::new_id()?)
+            std::borrow::Cow::Owned(haijiawe_core::new_id()?)
         } else {
             std::borrow::Cow::Borrowed(event.id.as_str())
         };
         crate::log::validate::event(event)?;
-        let record = wen_core::event::RecordRef {
+        let record = haijiawe_core::event::RecordRef {
             v: FORMAT_VERSION,
             seq: assigned_seq,
             id: &id,
@@ -1247,7 +1247,7 @@ mod tests {
     #[test]
     fn a_malformed_payload_is_refused_before_it_reaches_the_file() {
         let dir = std::env::temp_dir().join(format!(
-            "wen-store-shape-{}-{:?}",
+            "haijiawe-store-shape-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -1257,7 +1257,7 @@ mod tests {
 
         let bad = Event::new(
             "s1",
-            wen_core::EventType::ASSISTANT_MESSAGE,
+            haijiawe_core::EventType::ASSISTANT_MESSAGE,
             Some(serde_json::json!({"text": 7, "stopReason": "end_turn"})),
         );
         let error = writer
@@ -1268,7 +1268,7 @@ mod tests {
         writer
             .append(&Event::new(
                 "s1",
-                wen_core::EventType::ASSISTANT_MESSAGE,
+                haijiawe_core::EventType::ASSISTANT_MESSAGE,
                 Some(serde_json::json!({"text": "ok", "stopReason": "end_turn"})),
             ))
             .expect("valid append");
@@ -1292,7 +1292,7 @@ mod tests {
         // the log while the writer is alive must see every appended record, or
         // "a process crash loses nothing" would be false.
         let dir = std::env::temp_dir().join(format!(
-            "wen-store-grouped-{}-{:?}",
+            "haijiawe-store-grouped-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -1302,7 +1302,11 @@ mod tests {
         let writer = Store::open(&path, Options::default()).expect("open writer");
         for _ in 0..3 {
             writer
-                .append(&Event::new("s1", wen_core::EventType::USER_MESSAGE, None))
+                .append(&Event::new(
+                    "s1",
+                    haijiawe_core::EventType::USER_MESSAGE,
+                    None,
+                ))
                 .expect("append");
         }
         // No `sync` and no `close`: the bytes are in the file, not yet on the
@@ -1325,7 +1329,7 @@ mod tests {
     #[test]
     fn a_refused_open_releases_its_repair_probe() {
         let dir = std::env::temp_dir().join(format!(
-            "wen-store-probe-{}-{:?}",
+            "haijiawe-store-probe-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

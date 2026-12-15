@@ -20,4 +20,4 @@
 - 不引入 async 运行时；取消靠 `Canceller`，child 在 stream 边界轮询。
 - child 不继承 approver：`Decision::Ask` 必须 fail closed。
 - child 只看自己的 prompt，不读父会话 transcript；日志是唯一真相。
-- 门禁：`cargo test -p wen-subagent`、`cargo clippy -p wen-subagent -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p haijiawe-subagent`、`cargo clippy -p haijiawe-subagent -- -D warnings`、`cargo run -q -p archcheck --offline`。

@@ -3,15 +3,15 @@ dir: crates/goal
 layer: L2
 role: goal state folded out of the session log, and the continuation decision
 public: [Goal, Status, Action, StopReason, RoundIdentity, Reservation, CasOutcome, FenceOutcome, fold, fence, check_in, CheckIn, fold_and_decide, validate, goal_created, goal_continued, goal_ended, continuation_prompt, CONTINUATION_PROMPT, DEFAULT_MAX_ROUNDS, next, Next, Snapshot, reservation_to_open]
-may_import: [wen-core]
+may_import: [haijiawe-core]
 must_not:
   - own a timer, a thread or a turn loop
   - call a model
   - decide anything the log cannot justify
-gate: cargo test -p wen-goal --offline
+gate: cargo test -p haijiawe-goal --offline
 ---
 
-# wen-goal
+# haijiawe-goal
 
 ## 做什么
 
@@ -55,7 +55,7 @@ H3 起分成三块，各管一件事：
 
 ## 依赖与边界
 
-只依赖 `wen-core`（`Event`/`EventType`/`Error`）与 `serde_json`。不依赖 `wen-session`：折叠只需要 `&[Event]`，让本 crate 依赖日志存储会把"读一份事件"和"拥有一份存储"绑死，而测试、导入器和未来的迁移都只想要前者。
+只依赖 `haijiawe-core`（`Event`/`EventType`/`Error`）与 `serde_json`。不依赖 `haijiawe-session`：折叠只需要 `&[Event]`，让本 crate 依赖日志存储会把"读一份事件"和"拥有一份存储"绑死，而测试、导入器和未来的迁移都只想要前者。
 
 不读时钟、不起线程、不调模型。所有需要"现在"的东西都在调用方。
 

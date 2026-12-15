@@ -6,12 +6,12 @@
 //! checks are not skipped by walking through it (so it is not a back door).
 //! A route that genuinely needs the connection says so by name.
 
+use haijiawe_protocol::{HEADER_VERSION, VERSION};
+use haijiawe_server::api::{Call, Options};
+use haijiawe_server::Server;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use wen_protocol::{HEADER_VERSION, VERSION};
-use wen_server::api::{Call, Options};
-use wen_server::Server;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -27,7 +27,7 @@ const TOKEN: &str = "seam-token";
 
 fn server() -> (Server, TempGuard) {
     let data_dir = std::env::temp_dir().join(format!(
-        "wen-seam-{}-{}",
+        "haijiawe-seam-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ));

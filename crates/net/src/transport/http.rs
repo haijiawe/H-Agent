@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wen_core::{Error, ErrorKind, Result};
+use haijiawe_core::{Error, ErrorKind, Result};
 
 use crate::tls::ERR_ABORTED;
 

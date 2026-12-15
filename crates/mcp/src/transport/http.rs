@@ -1027,7 +1027,7 @@ impl Conn for HttpConn {
         let tls = self.tls.clone();
         let logger = Arc::clone(&self.logger);
         let spawned = thread::Builder::new()
-            .name("wen-mcp-http".to_string())
+            .name("haijiawe-mcp-http".to_string())
             .spawn(move || listen_for_notifications(name, url, headers, tls, state, logger));
         if let Err(err) = spawned {
             self.logger.warn(&format!(

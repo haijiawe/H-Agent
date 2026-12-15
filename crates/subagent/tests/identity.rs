@@ -11,9 +11,9 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
+use haijiawe_core::event::{Event, EventType};
+use haijiawe_subagent::{CallContext, CatalogEntry, Mode, Options, Runner};
 use serde_json::json;
-use wen_core::event::{Event, EventType};
-use wen_subagent::{CallContext, CatalogEntry, Mode, Options, Runner};
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
 

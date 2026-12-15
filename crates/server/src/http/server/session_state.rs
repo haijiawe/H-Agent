@@ -35,7 +35,7 @@ impl SessionState {
     }
 
     /// 快照用的冻结形状：不带 title/workbench/pendingApproval，理由见
-    /// `wen_protocol::StreamSession` 的注释。
+    /// `haijiawe_protocol::StreamSession` 的注释。
     pub(super) fn stream_session(&self) -> StreamSession {
         StreamSession {
             id: self.id.clone(),
@@ -84,7 +84,7 @@ impl SessionState {
         if event.seq > self.last_seq {
             self.last_seq = event.seq;
         }
-        wen_agent::inbox::apply(&mut self.inbox, event);
+        haijiawe_agent::inbox::apply(&mut self.inbox, event);
         let payload = event.payload.as_ref();
         match event.typ.as_str() {
             "session/start" => {

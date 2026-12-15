@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
+use haijiawe_core::{Error, Event};
+use haijiawe_llm::{Delta, Provider, Request, Stream, ToolCallDelta, ToolSpec};
+use haijiawe_session::{Options as StoreOptions, Store};
+use haijiawe_tool::{ApprovalRequest, Approver, Call, Decision, Policy};
 use serde_json::{json, Value};
-use wen_core::{Error, Event};
-use wen_llm::{Delta, Provider, Request, Stream, ToolCallDelta, ToolSpec};
-use wen_session::{Options as StoreOptions, Store};
-use wen_tool::{ApprovalRequest, Approver, Call, Decision, Policy};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -27,11 +27,11 @@ impl TempDir {
     pub fn new(name: &str) -> Self {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let path = std::env::temp_dir().join(format!(
-            "wen-subagent-{}-{}-{}-{}",
+            "haijiawe-subagent-{}-{}-{}-{}",
             name,
             std::process::id(),
             n,
-            wen_core::new_id().unwrap_or_else(|_| "noid".into())
+            haijiawe_core::new_id().unwrap_or_else(|_| "noid".into())
         ));
         if let Err(e) = std::fs::create_dir_all(&path) {
             panic!("create temp dir {}: {e}", path.display());
@@ -122,7 +122,7 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
-    fn stream(&self, req: &Request) -> wen_core::Result<Box<dyn Stream>> {
+    fn stream(&self, req: &Request) -> haijiawe_core::Result<Box<dyn Stream>> {
         self.requests
             .lock()
             .expect("requests lock")
@@ -134,7 +134,10 @@ impl Provider for ScriptedProvider {
             .expect("responses lock")
             .pop_front()
             .ok_or_else(|| {
-                wen_core::Error::new(wen_core::ErrorKind::Invalid, "no more scripted responses")
+                haijiawe_core::Error::new(
+                    haijiawe_core::ErrorKind::Invalid,
+                    "no more scripted responses",
+                )
             })?;
         match response {
             Response::Deltas(deltas) => Ok(Box::new(ScriptedStream {
@@ -171,7 +174,7 @@ struct ScriptedStream {
 }
 
 impl Stream for ScriptedStream {
-    fn recv(&mut self) -> wen_core::Result<Option<Delta>> {
+    fn recv(&mut self) -> haijiawe_core::Result<Option<Delta>> {
         Ok(self.deltas.pop_front())
     }
 
@@ -187,7 +190,7 @@ struct BlockingStream {
 }
 
 impl Stream for BlockingStream {
-    fn recv(&mut self) -> wen_core::Result<Option<Delta>> {
+    fn recv(&mut self) -> haijiawe_core::Result<Option<Delta>> {
         self.gate.wait();
         Ok(self.deltas.pop_front())
     }
@@ -200,7 +203,7 @@ impl Stream for BlockingStream {
 /// A parent tool runner with configurable specs and recorded calls.
 pub struct RecordingTools {
     specs: Vec<ToolSpec>,
-    calls: Mutex<Vec<wen_llm::ToolCall>>,
+    calls: Mutex<Vec<haijiawe_llm::ToolCall>>,
     output: String,
 }
 
@@ -217,19 +220,22 @@ impl RecordingTools {
         self.calls.lock().expect("calls lock").len()
     }
 
-    pub fn calls(&self) -> Vec<wen_llm::ToolCall> {
+    pub fn calls(&self) -> Vec<haijiawe_llm::ToolCall> {
         self.calls.lock().expect("calls lock").clone()
     }
 }
 
-impl wen_agent::ToolRunner for RecordingTools {
+impl haijiawe_agent::ToolRunner for RecordingTools {
     fn specs(&self) -> Vec<ToolSpec> {
         self.specs.clone()
     }
 
-    fn run(&self, call: wen_llm::ToolCall) -> wen_core::Result<wen_agent::ToolResult> {
+    fn run(
+        &self,
+        call: haijiawe_llm::ToolCall,
+    ) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
         self.calls.lock().expect("calls lock").push(call);
-        Ok(wen_agent::ToolResult {
+        Ok(haijiawe_agent::ToolResult {
             output: self.output.clone(),
             ..Default::default()
         })

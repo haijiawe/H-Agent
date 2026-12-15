@@ -1,5 +1,5 @@
 # Build output is not committed. `target/` is cargo's; `bin/` holds the release
-# binary rebuilt by hand (`npx vite build` → `cargo build --release -p wen-cli`
+# binary rebuilt by hand (`npx vite build` → `cargo build --release -p haijiawe-cli`
 # → copy), because the binary embeds web/dist and cargo knows nothing about that.
 # See docs/13-handover.md "Rebuilding the binary".
 #
@@ -47,22 +47,27 @@ web/debug.log
 /apps/desktop/target
 /apps/desktop/gen
 
-# Agent runtime spill is per-machine and not source; `.wen/environment.json`
+# Agent runtime spill is per-machine and not source; `.haijiawe/environment.json`
 # still belongs to the project when it exists.
-/.wen/spill/
+/.haijiawe/spill/
 # Tests run inside crate directories create the same spill under their own
-# `.wen`; it is test output, not source.
-**/.wen/spill/
+# `.haijiawe`; it is test output, not source.
+**/.haijiawe/spill/
 # Background job logs are process-local runtime output, not project source.
-/.wen/jobs/
+/.haijiawe/jobs/
 # Pre-edit checkpoints are local recovery data for this machine, not source.
-/.wen/checkpoints/
+/.haijiawe/checkpoints/
 # PTY transcripts are process-local runtime output, not project source.
-/.wen/pty/
+/.haijiawe/pty/
 # The state directory under its retired name. A machine that ran 0.1 still has
 # one (spill, eval history); it is local data, never source — and the rename did
 # not carry a migration, so this line is the only thing that keeps it out of a
 # commit.
+# Retired state directory name from the previous rename (same reason as
+# `.agent-evolution` below): old spill output on this machine is local data,
+# never source, and must not be pulled back in by a broad `git add -A`.
+**/.wen/spill/
+/.wen/
 /.agent-evolution/
 # Design-skill runs are local evidence (screenshots and generated pages), not a
 # deliverable the repository carries.

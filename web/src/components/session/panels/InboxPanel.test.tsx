@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WenApi } from '../../../api/core/client';
+import type { HaijiaweApi } from '../../../api/core/client';
 import type { InboxReport } from '../../../api/control/inbox';
 import { InboxPanel } from './InboxPanel';
 import { interact, mount, waitFor } from '../../../test/render';
@@ -16,7 +16,7 @@ function report(overrides: Partial<InboxReport> = {}): InboxReport {
   };
 }
 
-function fakeApi(overrides: Partial<WenApi> = {}): WenApi {
+function fakeApi(overrides: Partial<HaijiaweApi> = {}): HaijiaweApi {
   return {
     inbox: vi.fn(async () => report()),
     cancelInbox: vi.fn(async (_id: string, messageId: string) => ({
@@ -34,7 +34,7 @@ function fakeApi(overrides: Partial<WenApi> = {}): WenApi {
       seq: 45,
     })),
     ...overrides,
-  } as unknown as WenApi;
+  } as unknown as HaijiaweApi;
 }
 
 describe('InboxPanel', () => {
@@ -58,7 +58,7 @@ describe('InboxPanel', () => {
 
   it('cancels exactly one id and re-reads the log-backed queue', async () => {
     const inbox = vi
-      .fn<WenApi['inbox']>()
+      .fn<HaijiaweApi['inbox']>()
       .mockResolvedValueOnce(report())
       .mockResolvedValue(report({ nextTurn: [], nextStep: [] }));
     const cancelInbox = vi.fn(async (_id: string, messageId: string) => ({
@@ -68,7 +68,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, cancelInbox } as unknown as WenApi}
+        api={{ inbox, cancelInbox } as unknown as HaijiaweApi}
         sessionId="s-1"
         onClose={() => {}}
       />,
@@ -106,7 +106,7 @@ describe('InboxPanel', () => {
 
   it('moves one row by index and disables impossible directions', async () => {
     const inbox = vi
-      .fn<WenApi['inbox']>()
+      .fn<HaijiaweApi['inbox']>()
       .mockResolvedValue(
         report({
           nextTurn: [
@@ -123,7 +123,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, moveInbox } as unknown as WenApi}
+        api={{ inbox, moveInbox } as unknown as HaijiaweApi}
         sessionId="s-1"
         onClose={() => {}}
       />,
@@ -146,7 +146,7 @@ describe('InboxPanel', () => {
 
   it('pauses delivery without hiding the queued messages', async () => {
     const inbox = vi
-      .fn<WenApi['inbox']>()
+      .fn<HaijiaweApi['inbox']>()
       .mockResolvedValueOnce(report())
       .mockResolvedValue(report({ paused: true }));
     const pauseInbox = vi.fn(async (_id: string, paused: boolean) => ({
@@ -155,7 +155,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, pauseInbox } as unknown as WenApi}
+        api={{ inbox, pauseInbox } as unknown as HaijiaweApi}
         sessionId="s-1"
         onClose={() => {}}
       />,

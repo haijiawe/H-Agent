@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use haijiawe_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
-use wen_core::{Error, ErrorKind, Result};
 
 use crate::{lock, valid_name, write_atomic};
 
@@ -892,7 +892,7 @@ fn normalise_scope(scope: &str) -> String {
 
 /// Mint a task id: `t` plus 12 hex characters of a fresh random id.
 fn mint_id() -> Result<String> {
-    let id = wen_core::new_id()?;
+    let id = haijiawe_core::new_id()?;
     let suffix: String = id
         .chars()
         .filter(|ch| ch.is_ascii_hexdigit())

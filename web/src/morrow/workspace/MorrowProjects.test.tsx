@@ -64,7 +64,7 @@ describe('MorrowProjects', () => {
   });
 
   it('treats the Windows extended-length prefix as the same workspace', async () => {
-    // 真机上踩到的：服务端有的行带 \\?\ 前缀、有的不带，同一个 wen-master 被拆成了
+    // 真机上踩到的：服务端有的行带 \\?\ 前缀、有的不带，同一个 haijiawe-master 被拆成了
     // 两个项目（一边 1 个会话、一边 4 个）。workspaceLabel 早就在剥这个前缀，
     // 分组键必须用同一条规则，否则标题一样、分组却不同。
     const view = mount(

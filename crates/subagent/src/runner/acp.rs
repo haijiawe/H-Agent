@@ -49,13 +49,13 @@
 //! a child that streams forever or never answers cannot hold the caller.
 
 use crate::backend::{Backend, BackendOutcome, BackendRequest};
+use haijiawe_core::{truncate_utf8, Error, ErrorKind, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use wen_core::{truncate_utf8, Error, ErrorKind, Result};
 
 /// The ACP revision this backend speaks. A child that answers with another
 /// number is refused rather than talked to in the wrong dialect.
@@ -793,7 +793,8 @@ mod tests {
     /// A fresh directory to serve reads out of.
     fn workspace() -> PathBuf {
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("wen-acp-ws-{}-{tag}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-acp-ws-{}-{tag}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -905,7 +906,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 "#;
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let script = dir.join(format!("wen-acp-reading-{}-{tag}.ps1", std::process::id()));
+        let script = dir.join(format!(
+            "haijiawe-acp-reading-{}-{tag}.ps1",
+            std::process::id()
+        ));
         std::fs::write(&script, SCRIPT).unwrap();
         Peer {
             program: powershell().to_string(),
@@ -948,7 +952,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     fn peer(body: &str) -> Peer {
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let stem = format!("wen-acp-{}-{tag}", std::process::id());
+        let stem = format!("haijiawe-acp-{}-{tag}", std::process::id());
         let script = dir.join(format!("{stem}.ps1"));
         let body_path = dir.join(format!("{stem}.jsonl"));
         std::fs::write(&body_path, body).unwrap();
@@ -975,7 +979,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     #[cfg(unix)]
     fn peer(body: &str) -> Peer {
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("wen-acp-{}-{tag}.jsonl", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("haijiawe-acp-{}-{tag}.jsonl", std::process::id()));
         std::fs::write(&path, body).unwrap();
         Peer {
             program: "sh".to_string(),
@@ -1014,7 +1019,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 "#;
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let stem = format!("wen-acp-dispatch-{}-{tag}", std::process::id());
+        let stem = format!("haijiawe-acp-dispatch-{}-{tag}", std::process::id());
         let script = dir.join(format!("{stem}.ps1"));
         let log = dir.join(format!("{stem}.log"));
         std::fs::write(&script, SCRIPT).unwrap();
@@ -1054,7 +1059,7 @@ done
 "#;
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let stem = format!("wen-acp-dispatch-{}-{tag}", std::process::id());
+        let stem = format!("haijiawe-acp-dispatch-{}-{tag}", std::process::id());
         let script = dir.join(format!("{stem}.sh"));
         let log = dir.join(format!("{stem}.log"));
         std::fs::write(&script, SCRIPT).unwrap();

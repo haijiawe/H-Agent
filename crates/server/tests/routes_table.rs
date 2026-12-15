@@ -1,4 +1,4 @@
-//! Every row of `wen_server::routes::ROUTES` must be served.
+//! Every row of `haijiawe_server::routes::ROUTES` must be served.
 //!
 //! The table in `crates/server/src/http/routes.rs` is a declaration: it is what
 //! `GET /api/capabilities` prints when an agent asks "what can I call here". A
@@ -12,6 +12,8 @@
 //! a missing board, a missing attachment, a rejected upgrade and a required
 //! header are all correct answers from a route that is there.
 
+use haijiawe_server::api::Options;
+use haijiawe_server::{Server, ROUTES};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -21,8 +23,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use wen_server::api::Options;
-use wen_server::{Server, ROUTES};
 
 /// The dispatcher's answer for a path it never matched. Nothing else in the
 /// server says this, so the string is the test's whole notion of "absent".
@@ -40,7 +40,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "wen-routes-table-{}-{}-{}",
+        "haijiawe-routes-table-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -110,7 +110,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-WEN-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         for (key, value) in extra {
@@ -298,9 +298,9 @@ fn the_report_names_every_event_type() {
     let events = report["events"].as_array().expect("events array").len();
     assert_eq!(
         events,
-        wen_core::EventType::ALL.len(),
+        haijiawe_core::EventType::ALL.len(),
         "the report lists {events} event types, the code knows {}",
-        wen_core::EventType::ALL.len()
+        haijiawe_core::EventType::ALL.len()
     );
 
     // `tools` is filled by whoever wired the tools, which in this fixture is

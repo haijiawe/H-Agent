@@ -16,10 +16,10 @@
 node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
 
 # 折我们自己的会话日志
-node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.wen\sessions"
+node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.haijiawe\sessions"
 
 # 量一次真正的无工具前缀（应看到 prefix 0t）
-& 'E:\path\to\wen.exe' chat --no-tools --session perf-no-tools `
+& 'E:\path\to\haijiawe.exe' chat --no-tools --session perf-no-tools `
   'Reply with exactly: COMPARE-OK'
 node scripts/perf/collect.mjs agent --limit 1
 
@@ -28,11 +28,11 @@ node scripts/perf/collect.mjs dsh --dsh-sessions "$env:USERPROFILE\.dsh\sessions
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 启动开销
-node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\wen.exe" `
+node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\haijiawe.exe" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 全部；模型只在 --yes 时跑
-node scripts/perf/collect.mjs all --yes --out E:\wen-target\perf
+node scripts/perf/collect.mjs all --yes --out E:\haijiawe-target\perf
 ```
 
 `--out` 写 `perf.json` 与 `perf.md`，不指定就只打印 Markdown（`--json` 打印 JSON）。
@@ -82,7 +82,7 @@ node scripts/perf/collect.mjs all --yes --out E:\wen-target\perf
 ```powershell
 $env:MAGPIE_API_KEY = 'magpie'
 & 'D:\dsh\resources\runtime\cli\bin\dsh.cmd' --profile headless `
-  --patch E:\wen-target\dsh-magpie.patch.yml `
+  --patch E:\haijiawe-target\dsh-magpie.patch.yml `
   'Reply with exactly: COMPARE-OK'
 ```
 
@@ -91,7 +91,7 @@ $env:MAGPIE_API_KEY = 'magpie'
 
 ## 边界
 
-- 模型探针复用 `~/.wen/config.json` 的 `baseUrl`、`model` 和
+- 模型探针复用 `~/.haijiawe/config.json` 的 `baseUrl`、`model` 和
   `modelDefaults[].reasoningEffort`；不读也不打印密钥。需要网关在跑。
 - DSH 历史日志是 zstd 多帧追加。Node 的 `zstdDecompressSync` 只解第一帧，所以这里先
   按 magic 切帧再逐帧解；不切帧只会看到一条 session 头。

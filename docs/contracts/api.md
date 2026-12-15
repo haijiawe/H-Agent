@@ -6,19 +6,19 @@ crates implement, and the language-neutral conformance corpora under
 tests/conformance/cases/ are what proves it. Read Go signatures as history:
 the Rust signatures live in the crates' README.md files.
 -->
-# wen HTTP + WebSocket API contract, protocol version 1
+# haijiawe HTTP + WebSocket API contract, protocol version 1
 
 > 中文全文：[api.zh.md](api.zh.md)（HTTP + WebSocket 协议契约的完整翻译）。英文原文是规范；两者冲突时以本文件为准，并回去修译文。
 
-> **中文导读。** 这份契约管一件事：`wen web` 对外暴露的 HTTP + WebSocket 面（协议版本 1）。
+> **中文导读。** 这份契约管一件事：`haijiawe web` 对外暴露的 HTTP + WebSocket 面（协议版本 1）。
 > 浏览器 UI、桌面壳、任何脚本客户端都只按这份文本工作；一旦有客户端按协议 1 发布，服务端就不能单方面改它。
 >
 > 怎么读：§1 是整个面的形状；§2 讲认证（loopback 之外一律拒绝、`?token=` 会换成 cookie）；
-> §3 讲协议协商（`X-WEN-Protocol: 1`，WebSocket 上等价的是子协议 `wen.v1`）；
+> §3 讲协议协商（`X-HAIJIWE-Protocol: 1`，WebSocket 上等价的是子协议 `haijiawe.v1`）；
 > §4 一条路由一节，每节给方法、请求体、成功响应、以及每种失败的状态码与错误码；
 > §5 是错误信封（`{code, message, details?}`）；§6 讲哪些还能改、哪些不能。
 >
-> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `wen_token` cookie；
+> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `haijiawe_token` cookie；
 > **Idempotency-Key** 是 `POST /messages` 的必填头，缺了返回 428 而不是默默重放；
 > **lastSeq** 是这条会话日志当前的最大 `seq`，客户端拿它判断自己有没有落后；
 > **「不只是 GET」** ——同一路径不同方法常常对应不同能力（`/file` 的 GET 读、PUT 存），405 是真实答案。
@@ -30,7 +30,7 @@ the Rust signatures live in the crates' README.md files.
 > 声明了却服务不了会红，服务得了却没声明没人发现。再加一条 `tests/conformance/cases/http/` 用例。
 
 > **Implemented.** Protocol 1 shipped in M3 and is served today by
-> `wen web` (`docs/contracts/cli.md` §2.7), which also serves the browser UI from
+> `haijiawe web` (`docs/contracts/cli.md` §2.7), which also serves the browser UI from
 > the same origin. `internal/server` is the implementation; `web/` is the
 > protocol-1 client, and `internal/protocol` + `web/src/api/core/protocol.ts` (generated
 > from it) are the shared wire types.
@@ -45,7 +45,7 @@ the Rust signatures live in the crates' README.md files.
 > a transport for those events, and it must never expose state that cannot be
 > derived from the log.
 
-Version: **1**. Negotiated with the `X-WEN-Protocol` header (§3).
+Version: **1**. Negotiated with the `X-HAIJIWE-Protocol` header (§3).
 
 ---
 
@@ -59,7 +59,7 @@ Version: **1**. Negotiated with the `X-WEN-Protocol` header (§3).
   body. A request with any other body content type is `415 unsupported_media_type`.
 - Bodies are UTF-8 JSON objects. Unknown request members MUST be ignored
   (forward compatibility mirrors the event format).
-- Every response carries `X-WEN-Protocol: 1`.
+- Every response carries `X-HAIJIWE-Protocol: 1`.
 - The server is single-user and local: no multi-tenant concepts, no user ids.
 - All state is derived from the event log. The API may cache projections, but a
   restart must reproduce identical responses from the log alone.
@@ -82,20 +82,20 @@ Version: **1**. Negotiated with the `X-WEN-Protocol` header (§3).
 - On first start the server generates a **32-byte random token** (256 bits,
   base64url without padding) and stores it in `<dataDir>/token` with owner-only
   permissions (`0600`); a later start reuses that file. The server itself prints
-  nothing: `wen web` prints the UI URL with the token as its `token` query
+  nothing: `haijiawe web` prints the UI URL with the token as its `token` query
   parameter on stderr, once per start, and that URL is a credential (§2.7 of
   `docs/contracts/cli.md`).
 - Every request must present the token, either as
   `Authorization: Bearer {token}` or, for browser clients, as the `HttpOnly`
-  cookie `wen_token`. Missing or wrong token → `401 unauthorized`. The token is
+  cookie `haijiawe_token`. Missing or wrong token → `401 unauthorized`. The token is
   compared in constant time.
   - A browser cannot set `Authorization` on a `GET /` navigation, so the server
     itself sets the cookie: when it serves the shell for a request whose `token`
     query parameter matches, the response carries
-    `Set-Cookie: wen_token={token}; HttpOnly; SameSite=Strict; Path=/`. A wrong
+    `Set-Cookie: haijiawe_token={token}; HttpOnly; SameSite=Strict; Path=/`. A wrong
     or absent `token` parameter still serves the shell, just without the cookie
     (the operator may also set it out of band; there is no auth endpoint in
-    protocol 1). This is what makes the URL `wen web` prints a working
+    protocol 1). This is what makes the URL `haijiawe web` prints a working
     credential end to end, including the WebSocket, which a page cannot attach a
     header to.
 - Requests whose peer address is not a loopback address are rejected with
@@ -114,8 +114,8 @@ Version: **1**. Negotiated with the `X-WEN-Protocol` header (§3).
 
 | Header | Direction | Required | Value |
 | --- | --- | --- | --- |
-| `X-WEN-Protocol` | request | yes | `1` |
-| `X-WEN-Protocol` | response | always | `1` |
+| `X-HAIJIWE-Protocol` | request | yes | `1` |
+| `X-HAIJIWE-Protocol` | response | always | `1` |
 
 - Missing header on an `/api/*` request → `400` with code `protocol_required`.
 - A version the server does not speak (e.g. `2`) → `400` with code
@@ -130,10 +130,10 @@ Version: **1**. Negotiated with the `X-WEN-Protocol` header (§3).
   also carries `"protocol": 1` so a proxy that strips headers cannot silently
   downgrade a stream.
   - A browser cannot send a request header on a WebSocket handshake at all. Such
-    a client therefore offers the subprotocol `wen.v1` in
-    `Sec-WebSocket-Protocol` instead of sending `X-WEN-Protocol`; the server
+    a client therefore offers the subprotocol `haijiawe.v1` in
+    `Sec-WebSocket-Protocol` instead of sending `X-HAIJIWE-Protocol`; the server
     accepts a handshake that offers it and echoes
-    `Sec-WebSocket-Protocol: wen.v1` in the `101` (RFC 6455 §4.2.2 requires the
+    `Sec-WebSocket-Protocol: haijiawe.v1` in the `101` (RFC 6455 §4.2.2 requires the
     selection to be named, or the browser fails the connection). Either signal
     satisfies negotiation; a handshake carrying neither is still
     `400 protocol_required`.
@@ -226,7 +226,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 77 | `GET` | `/api/github/credential` | Whether a GitHub token is saved; never the token | `200` |
 | 78 | `POST` | `/api/github/credential` | Save one GitHub token in the OS credential store | `200` |
 | 79 | `DELETE` | `/api/github/credential` | Delete the saved GitHub token | `200` |
-| 80 | `GET` | `/api/control/doctor.ts` | The same read-only environment checks as `wen doctor` | `200` |
+| 80 | `GET` | `/api/control/doctor.ts` | The same read-only environment checks as `haijiawe doctor` | `200` |
 | 81 | `GET` | `/api/core/index.ts` | The totals of the derived session index, or `available:false` | `200` |
 | 82 | `POST` | `/api/index/rebuild` | Drop and re-derive the index from the session logs | `200` |
 | 83 | `POST` | `/api/sessions/{id}/retry` | Re-run the last failed turn as a new attempt | `202` |
@@ -260,7 +260,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 
 ### 4.1 `GET /healthz`
 
-No auth, no `X-WEN-Protocol`, no body. `200` with:
+No auth, no `X-HAIJIWE-Protocol`, no body. `200` with:
 
 ```json
 {"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
@@ -567,7 +567,7 @@ slow"). Server pings every 30 s; a client that misses two pings is dropped with
 Policy failures are **not** close codes: a bad or missing token, a foreign or
 missing `Origin`, and a non-loopback peer are all rejected *before* the upgrade,
 so the client sees an ordinary HTTP status — `401 unauthorized`, `403 forbidden`
-or, for a missing/mismatched `X-WEN-Protocol`, `400 protocol_required` /
+or, for a missing/mismatched `X-HAIJIWE-Protocol`, `400 protocol_required` /
 `protocol_unsupported` (§2, §3). Protocol 1 has no `1008` frame: by the time the
 socket is open, every policy check has already passed.
 
@@ -781,7 +781,7 @@ it are not ones this layer may depend on.
 
 ### 4.13 `GET /api/collaboration/teams.ts` and `GET /api/teams/{board}`
 
-Describes the team boards on **this machine**, not one session. `wen team run`
+Describes the team boards on **this machine**, not one session. `haijiawe team run`
 writes a run into `<dataDir>/teams/<slug>-<YYYYMMDD-HHMMSS>/`, and this route is
 the browser's window on it. It reads files and starts nothing: no worker process,
 no board repair, and no directory created on the request path.
@@ -824,7 +824,7 @@ no `boards` array.
   as RFC 3339 in UTC. A directory named otherwise (the `TeamTool` bridge names one
   after its call id) reports its own modification time and says so in
   `diagnostics`.
-- `parallel` is how many workers `wen team run` allowed at once. Nothing
+- `parallel` is how many workers `haijiawe team run` allowed at once. Nothing
   persists it — `--max-parallel`, `team.max_parallel` and the default are resolved
   in the CLI and then dropped — so a board written by this build reports `null`
   rather than a number the server would have had to invent. A client must render
@@ -866,7 +866,7 @@ no `boards` array.
 
 The goal this session is working toward, folded from the `goal/created`,
 `goal/continued` and `goal/ended` records in its log — the same fold
-`wen goal status` prints. It is a read of the log and nothing else: a goal
+`haijiawe goal status` prints. It is a read of the log and nothing else: a goal
 that lived in process memory would be a goal a restart loses, which is the
 thing a goal exists to survive.
 
@@ -904,14 +904,14 @@ A session that has one:
   goal — `complete`, `blocked`, `cancelled`, `exhausted` — because a round
   number there would promise a round nobody will run.
 - `nextRound` is a **round number**, the same numbering `maxRounds`, `rounds`
-  and `wen goal status` use, in which `goal/created` already spent round 1.
+  and `haijiawe goal status` use, in which `goal/created` already spent round 1.
   So the example above (on its third turn) reports `nextRound: 4`, and a goal
   with `rounds: 0` reports `nextRound: 2`. `Goal::next_action` hands back a
   *continuation* index instead — one lower — and this route adds the one back.
   A client that mirrors this field must not also add it: `rounds + 2` is the
   round number, `rounds + 1` is the continuation index, and reporting the
   latter as a round is the off-by-one that makes the browser and
-  `wen goal status` disagree about the same log.
+  `haijiawe goal status` disagree about the same log.
 - It is also **absent for an `active` goal whose budget is spent**: `fold` still
   says `active` because no `goal/ended` has been written yet, while
   `next_action` already says `Stop { Exhausted }`. `status: "active"` with no
@@ -921,7 +921,7 @@ A session that has one:
   continuation spent, `rounds: 1` and no `nextRound` is the truth, and
   `nextRound: 2` is precisely the lie the absent member avoids.
 - `status` is one of `active`, `complete`, `blocked`, `cancelled`, `exhausted`,
-  spelled as `wen_goal::Status::as_str()` spells them.
+  spelled as `haijiawe_goal::Status::as_str()` spells them.
 - The most recent `goal/created` wins. A session that finished one goal and
   started another reports the live one, and a trailing `goal/ended` carrying an
   older `goalId` does not close the new goal.
@@ -940,7 +940,7 @@ A session that has one:
 - `404 not_found` — no such session. `405 method_not_allowed` — any method other
   than `GET` or `POST`; the `Allow` header is `GET, POST`. `500 log_read_failed` — the log exists but its bytes could not be
   read; that is not "no such session", because the session may be perfectly fine.
-- `wen goal status --json` folds the same records but names the id `goalId`
+- `haijiawe goal status --json` folds the same records but names the id `goalId`
   and carries no `nextRound`. This route is the HTTP shape; a client porting one
   to the other renames the field rather than assuming they are byte-identical.
 
@@ -956,10 +956,10 @@ is the read side of that manifest, and the only reader of it.
   "presents": [
     {
       "ts": 1732000000000,
-      "path": "wen@127.0.0.1:/workspace/reports/q3.md",
+      "path": "haijiawe@127.0.0.1:/workspace/reports/q3.md",
       "size": 17,
       "description": "remote report",
-      "remote": { "target": "wen@127.0.0.1", "workspace": "/workspace" }
+      "remote": { "target": "haijiawe@127.0.0.1", "workspace": "/workspace" }
     },
     {
       "ts": 1731990000000,
@@ -1013,7 +1013,7 @@ is the read side of that manifest, and the only reader of it.
   is a fact, not an error, and not a `404`. A `GET` that manufactured the file
   would answer its own question.
 - The route answers from the configured data directory only. The
-  `<workspace>/.wen/presented.jsonl` fallback `present` uses when no data
+  `<workspace>/.haijiawe/presented.jsonl` fallback `present` uses when no data
   directory is configured is a different path, and serving it here would report
   handoffs this host's data directory never recorded.
 - `GET` only; anything else is `405 method_not_allowed`.
@@ -1094,7 +1094,7 @@ The workspace is taken from the session's own `session/start` record
 the agent was told it may touch.
 
 An implementation may resolve that workspace through a configured backend
-instead of the local filesystem: `wen web --ssh-fs` points §4.17–4.20, §4.21
+instead of the local filesystem: `haijiawe web --ssh-fs` points §4.17–4.20, §4.21
 and the terminal at the SSH workspace the model's `fs_*` tools use. The wire
 shape is identical; in that mode `session/start.workspace` remains the local
 start path (a label, not a promise that the bytes are local), and every path and
@@ -1320,13 +1320,13 @@ interactive stdin (see `docs/14-adr-terminal.md` §6).
 
 ```
 GET /api/sessions/{id}/terminal
-Sec-WebSocket-Protocol: wen.v1
+Sec-WebSocket-Protocol: haijiawe.v1
 ```
 
 An upgrade on the same base URL as §4.8, through the *same* handshake function
-(`ws_upgrade`): the auth, `Origin`, `X-WEN-Protocol` and `Sec-WebSocket-Accept`
+(`ws_upgrade`): the auth, `Origin`, `X-HAIJIWE-Protocol` and `Sec-WebSocket-Accept`
 checks are written once, so a rule cannot hold on the event socket and be forgotten
-on this one. `wen.v1` is echoed back when it was offered.
+on this one. `haijiawe.v1` is echoed back when it was offered.
 
 **Client to server — two frames.** `kind` is the discriminator:
 
@@ -1485,7 +1485,7 @@ Header: `Idempotency-Key` required, same rule as §4.6.
   session.
 - History is not rewritten: earlier turns keep the pack they ran under, and the
   next turn rebuilds its registry and system prompt from the new pack. In
-  `wen web` the resident host is cached per session **and per slug**, so a
+  `haijiawe web` the resident host is cached per session **and per slug**, so a
   switch drops the old host (closing its MCP and plugin children) rather than
   serving the old tool set.
 - A pack subtracts tools; it never grants permission. Sandbox and approval move
@@ -1607,14 +1607,14 @@ on purpose:
   that never existed teaches a client its typos worked.
 
 `200` with `{sessionId, deleted: true}`. No index is purged here — this crate does not
-link `wen-store`, and the list route folds the logs it finds on disk. A caller that
+link `haijiawe-store`, and the list route folds the logs it finds on disk. A caller that
 keeps its own index must rebuild it.
 
 ### 4.31 `GET /api/delivery/schedules.ts`
 
 The scheduled tasks this machine holds, and the next instant each rule produces.
 It answers from `<dataDir>/schedule/` — **singular**, matching what
-`wen schedule` writes; a plural path would read a directory nobody writes and
+`haijiawe schedule` writes; a plural path would read a directory nobody writes and
 answer an empty list that looks correct.
 
 ```json
@@ -1640,7 +1640,7 @@ answer an empty list that looks correct.
 ```
 
 - `target` is the session a firing continues; `null` means a fresh session per
-  occurrence, the same distinction `wen schedule add` makes without
+  occurrence, the same distinction `haijiawe schedule add` makes without
   `--target`.
 - `nextMs` is `null` when the rule has no further occurrence. That is a fact
   about the rule, not an error; `diagnostics` carries a sentence naming the task
@@ -1654,7 +1654,7 @@ answer an empty list that looks correct.
   not a file opened for append.
 - There is no route that **starts a turn**: a GET that opens one is a scheduler
   nobody asked for. `POST …/run` only queues a request, and firing still belongs
-  to `wen schedule run` or an external timer.
+  to `haijiawe schedule run` or an external timer.
 
 ### 4.32 `GET /api/memory`
 
@@ -1877,7 +1877,7 @@ Record a goal at the end of the session log, as `goal/created`, and answer
 - `text` is required non-blank UTF-8 and is trimmed; blank is `422
   unprocessable_entity`, and a body whose shape does not carry `text` is `400
   bad_request`. `maxRounds` may be omitted and defaults to
-  `wen_goal::DEFAULT_MAX_ROUNDS` (10); `0` is `422`, because a goal that can
+  `haijiawe_goal::DEFAULT_MAX_ROUNDS` (10); `0` is `422`, because a goal that can
   never run is not a budget.
 - The check for an existing `active` goal and the append run under one session
   lock. Two concurrent starts therefore cannot both write `goal/created`; the
@@ -1933,7 +1933,7 @@ the write.
   so and `500 internal` when it could not be read or written; neither is
   reported as an empty list.
 - This writes the registry; it does not fire the task. Firing still belongs to
-  `wen schedule run` or an external timer.
+  `haijiawe schedule run` or an external timer.
 
 ### 4.42 `DELETE /api/schedules/{id}`
 
@@ -2102,7 +2102,7 @@ empty value keeps the configured model. A successful `200` is:
   "label": "GLM Coding Plan",
   "model": "glm-5",
   "restartRequired": true,
-  "message": "written; restart wen web to use this line"
+  "message": "written; restart haijiawe web to use this line"
 }
 ```
 
@@ -2202,7 +2202,7 @@ The write routes exist in every build. A server embedded without the CLI's
 provider owner answers `501 not_implemented` with
 `error.code: "not_implemented"`; it never pretends to have written a file. When
 the owner is present, every write requires the same loopback `Origin`,
-`Authorization`, `X-WEN-Protocol` and `Content-Type: application/json` checks
+`Authorization`, `X-HAIJIWE-Protocol` and `Content-Type: application/json` checks
 as the other POST routes.
 
 ### 4.50 `GET` / `POST` `/api/sessions/{id}/worktrees`
@@ -2213,9 +2213,9 @@ harness-owned root `<dataDir>/worktrees`:
 ```json
 {
   "worktrees": [
-    {"name": "turn-1", "path": "C:/work/.wen/worktrees/turn-1", "branch": "turn-1", "managed": false}
+    {"name": "turn-1", "path": "C:/work/.haijiawe/worktrees/turn-1", "branch": "turn-1", "managed": false}
   ],
-  "root": "C:/work/.wen/worktrees",
+  "root": "C:/work/.haijiawe/worktrees",
   "diagnostics": []
 }
 ```
@@ -2229,12 +2229,12 @@ cannot name another directory. `name` is one argv element, not shell text.
 - A server embedded without the CLI's maintenance owner answers `501
   not_implemented`; it does not return an empty list that would read as "none".
 - A non-`GET`/`POST` is `405` with `Allow: GET, POST`.
-- The route never creates `.wen/worktrees` just to answer a read. A missing
+- The route never creates `.haijiawe/worktrees` just to answer a read. A missing
   root is an empty list.
 
 ### 4.51 `GET /api/sessions/{id}/checkpoints`
 
-Lists the file-level snapshots under `<workspace>/.wen/checkpoints`, newest
+Lists the file-level snapshots under `<workspace>/.haijiawe/checkpoints`, newest
 first:
 
 ```json
@@ -2242,7 +2242,7 @@ first:
   "checkpoints": [
     {"id": "0123456789abcdef0123456789abcdef", "createdAt": 1794873600000, "reason": "edit", "source": "fs_edit", "files": 1, "bytes": 12}
   ],
-  "path": "C:/work/.wen/checkpoints",
+  "path": "C:/work/.haijiawe/checkpoints",
   "diagnostics": []
 }
 ```
@@ -2263,7 +2263,7 @@ whole restore worked:
   "removed": [],
   "partial": false,
   "failed": null,
-  "checkpoints": {"checkpoints": [], "path": "C:/work/.wen/checkpoints", "diagnostics": []}
+  "checkpoints": {"checkpoints": [], "path": "C:/work/.haijiawe/checkpoints", "diagnostics": []}
 }
 ```
 
@@ -2302,7 +2302,7 @@ produces after the write.
 
 Queue one manual delivery and answer `200` with the full report. The route does
 **not** open a turn: it writes `runRequestedMs` on the task, and the next
-`wen schedule run` tick delivers it even when the rule is not due or the task
+`haijiawe schedule run` tick delivers it even when the rule is not due or the task
 is paused. `mark_run` clears the request and increments `runs`; the schedule
 itself is not otherwise rewritten. An unknown id is `404 not_found`.
 
@@ -2368,8 +2368,8 @@ A successful change appends exactly one `agent/inbox` control row and answers
 ### 4.58 `GET /api/sessions/{id}/delivery`
 
 The last verification and pull-request reports the CLI recorded for this
-session. `wen verify --session <id>` writes
-`<dataDir>/reports/sessions/<id>/verify.json`; `wen pr --session <id>` writes
+session. `haijiawe verify --session <id>` writes
+`<dataDir>/reports/sessions/<id>/verify.json`; `haijiawe pr --session <id>` writes
 `pr.json` beside it. Both files are wrappers: `{"version":1,"recordedAt":<ms>,
 "report":{…}}`.
 
@@ -2407,7 +2407,7 @@ transcripts and `board.json` stay on disk as the record of what ran.
 
 Append one turn to an existing **continuable** child. Body: `{"text":"…"}`, at
 most 16 KiB after trimming and not empty. `202` answers
-`{"child":…,"accepted":true}` once `wen subagent prompt` has been started;
+`{"child":…,"accepted":true}` once `haijiawe subagent prompt` has been started;
 the model's answer belongs to the child log and is read through
 `GET …/subagents`. The parent/child relation comes from the parent's own
 `subagent/catalog` rows, never from the caller.
@@ -2438,7 +2438,7 @@ a valid answer.
 
 ### 4.64 `GET /api/teams/{board}/log`
 
-The stdout/stderr of one `wen team run`, read from
+The stdout/stderr of one `haijiawe team run`, read from
 `<dataDir>/reports/teams/<board>.log`. `200` answers
 `{"board":…,"log":"…","truncated":false}`; at most 1 MiB is returned, and a
 larger file sets `truncated:true` while still answering `200`. `404` means the
@@ -2497,7 +2497,7 @@ zero because nothing was reported, and the UI must say "unknown", not "$0".
 
 ### 4.68 `POST /api/sessions/{id}/pr/publish`
 
-Start `wen pr --publish` for one session. Body:
+Start `haijiawe pr --publish` for one session. Body:
 `{"repo":"owner/name","base":"main","token":"…","title":"…","draft":false}`.
 `repo`, `base` and a non-empty `token` are required; `title` and `draft` are
 optional. `202` answers `{"session","accepted":true,"log"}` once the writer
@@ -2516,7 +2516,7 @@ Start one conversational child and record it in the parent's catalog. Body:
 answers `{"session","child","name","accepted":true,"log"}`. The **server**
 chooses the child id and the next `agent-N` name, writes the
 `subagent/catalog` row into the parent log, and only then starts
-`wen subagent start`. The child is one-shot and has **no tools**: this route
+`haijiawe subagent start`. The child is one-shot and has **no tools**: this route
 is a conversation branch, not a second agent with the parent's authority.
 
 `404` means the parent session is unknown, `422` means the prompt is empty,
@@ -2608,7 +2608,7 @@ Copy one local directory into the **first** configured skill root. Body:
 `rename` defaults to the source directory name, and an existing target is
 refused unless `force:true`. `201` answers `{"name","enabled":true,"message"}`.
 
-The copy is accepted only if `wen_skill::scan` then sees the skill; otherwise
+The copy is accepted only if `haijiawe_skill::scan` then sees the skill; otherwise
 the new directory is removed and the route fails. The name may not contain a
 path separator. `422` means the source is missing, has no `SKILL.md`, or the
 name is invalid; `409` means the target exists; `501` means no CLI.
@@ -2721,7 +2721,7 @@ Whether one GitHub token is saved, without returning it. `200` answers
 `{"available":true,"saved":true,"backend":"windows-credential-manager","note":"…"}`.
 `available:false` means this build has no system credential store (non-Windows
 today) and `note` says so; it is not an empty token. `saved:false` means the
-store exists and holds no `wen:github:token` entry. A server with no CLI
+store exists and holds no `haijiawe:github:token` entry. A server with no CLI
 answers `501`; a read failure is `500`, not `saved:false`.
 
 ### 4.79 `POST /api/github/credential`
@@ -2744,7 +2744,7 @@ saved is also `200` with `saved:false`. `501` means no CLI; a store failure is
 
 ### 4.81 `GET /api/control/doctor.ts`
 
-The same read-only environment report as `wen doctor --json`. The server does
+The same read-only environment report as `haijiawe doctor --json`. The server does
 not own the checks; the CLI installs a handle at startup and this route only
 serialises its answer.
 
@@ -2763,11 +2763,11 @@ serialises its answer.
   "os": "windows",
   "arch": "x86_64",
   "rustVersion": "rustc 1.85.0",
-  "configPath": "C:/Users/me/.wen/config.json",
+  "configPath": "C:/Users/me/.haijiawe/config.json",
   "workspace": "D:/work/demo",
   "durationMs": 55,
   "checks": [
-    { "name": "config", "status": "ok", "detail": "C:/Users/me/.wen/config.json" },
+    { "name": "config", "status": "ok", "detail": "C:/Users/me/.haijiawe/config.json" },
     { "name": "model", "status": "ok", "detail": "HTTP 200 from the configured base URL" },
     { "name": "mcp", "status": "skip", "detail": "not configured", "hint": "install one to see it here" }
   ]
@@ -2777,7 +2777,7 @@ serialises its answer.
 ### 4.82 `GET /api/core/index.ts`
 
 The totals of the derived SQLite index, read through the same CLI handle that
-implements `wen index`. The server never opens the database itself.
+implements `haijiawe index`. The server never opens the database itself.
 
 - `available` is `true` only when an index file exists. A fresh install answers
   `200` with `available:false` and no `stats`; it does not report zero rows for a
@@ -2790,7 +2790,7 @@ implements `wen index`. The server never opens the database itself.
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.wen/index.db",
+  "db": "C:/Users/me/.haijiawe/index.db",
   "mode": "read-only",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -2799,7 +2799,7 @@ implements `wen index`. The server never opens the database itself.
 ### 4.83 `POST /api/index/rebuild`
 
 Drops the index and re-derives it from `<dataDir>/sessions/*.jsonl`, exactly as
-`wen index --rebuild --json` does. The session logs are read-only inputs;
+`haijiawe index --rebuild --json` does. The session logs are read-only inputs;
 nothing under `sessions/` is rewritten.
 
 - Requires `Origin` like every other `POST`; the body is ignored and may be
@@ -2811,7 +2811,7 @@ nothing under `sessions/` is rewritten.
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.wen/index.db",
+  "db": "C:/Users/me/.haijiawe/index.db",
   "mode": "rebuilt",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -3107,7 +3107,7 @@ Switch the whole preset. Header: `Idempotency-Key` required, same rule as §4.6.
 - `422` — `preset` is empty or whitespace only. `428` — missing
   `Idempotency-Key`. `404` — unknown session.
 - History is not rewritten: earlier rows keep saying what was in force then.
-  `wen web` rebuilds the resident host when the folded sandbox
+  `haijiawe web` rebuilds the resident host when the folded sandbox
   differs, and the execution sandbox for that session comes from the same
   folded value.
 
@@ -3214,7 +3214,7 @@ silent delete; an unknown bundle is `404`.
 
 ### 4.98 `POST /api/shutdown`
 
-No body is required. Auth, `X-WEN-Protocol: 1` and a loopback
+No body is required. Auth, `X-HAIJIWE-Protocol: 1` and a loopback
 `Origin` are required, exactly as every other `POST`. A successful request
 answers `202`:
 
@@ -3227,7 +3227,7 @@ The server cancels any in-flight turns, waits up to five seconds for their
 that wait starts, so a supervisor sees the acknowledgement rather than a
 timeout. A non-`POST` is `405` with `Allow: POST`; a second request while the
 host is already stopping is also accepted. This route is how
-`wen daemon stop` ends a managed host; it is not a general restart
+`haijiawe daemon stop` ends a managed host; it is not a general restart
 or configuration-reload primitive. The route is deliberately absent from
 `GET /api/capabilities`: it is a host-control endpoint, not a capability an
 agent session should discover and call. `daemon stop` knows the path directly.
@@ -3257,7 +3257,7 @@ Codes and their HTTP statuses:
 | `code` | Status | When |
 | --- | --- | --- |
 | `bad_request` | 400 | Malformed JSON, missing/invalid member, bad query value. |
-| `protocol_required` | 400 | `X-WEN-Protocol` missing on an `/api/*` request. |
+| `protocol_required` | 400 | `X-HAIJIWE-Protocol` missing on an `/api/*` request. |
 | `protocol_unsupported` | 400 | Header present but not a version the server speaks. |
 | `unauthorized` | 401 | Missing/wrong token. |
 | `forbidden` | 403 | Non-loopback peer, or bad `Origin` on POST. |
@@ -3285,7 +3285,7 @@ Codes and their HTTP statuses:
 >    `POST /api/sessions/{id}/messages` is limited. The budget is per *session*
 >    (not per peer: the listener is loopback-only, and one browser tab is one
 >    session), with a fixed window of **120 turns per 60 s** by default
->    (`wen_server::RateLimit::default()`). The response carries
+>    (`haijiawe_server::RateLimit::default()`). The response carries
 >    `Retry-After: <seconds>`, rounded up and never below `1`, plus
 >    `details: {sessionId, limit, windowSeconds, retryAfterSeconds}`. A refused
 >    request appends **nothing** — the charge happens after the state checks and
@@ -3296,13 +3296,13 @@ Codes and their HTTP statuses:
 >    (the e2e harness, the benchmark) and know their own rate.
 >
 > `method_not_allowed` used to be deviation #1: `405` answers shipped with
-> `bad_request`. Fixed in M7 — `wen_protocol::code` now has the constant and
+> `bad_request`. Fixed in M7 — `haijiawe_protocol::code` now has the constant and
 > the three sites use it.
 >
 > §2 and §3 gained the two browser mechanisms late: the shell sets the
-> `wen_token` cookie for the printed `?token=` URL, and a WebSocket handshake
-> may signal its version with the `wen.v1` subprotocol instead of
-> `X-WEN-Protocol`. Neither is a wire deviation — both are additive, and a
+> `haijiawe_token` cookie for the printed `?token=` URL, and a WebSocket handshake
+> may signal its version with the `haijiawe.v1` subprotocol instead of
+> `X-HAIJIWE-Protocol`. Neither is a wire deviation — both are additive, and a
 > handshake carrying neither signal is still `400`. They exist because the
 > earlier text described a browser flow no browser could perform: the UI's
 > stream retried `401` forever against a real Edge window before these landed.
@@ -3322,7 +3322,7 @@ added; unknown codes must be handled as their HTTP status category.
   version.
 - Breaking changes (removing/renaming members, changing types or semantics,
   changing status codes, dropping an endpoint) require
-  `X-WEN-Protocol: 2` and a documented overlap window in which the server
+  `X-HAIJIWE-Protocol: 2` and a documented overlap window in which the server
   accepts both header values.
 - Responses may add members at any time; clients MUST ignore unknown members.
   Clients MUST NOT fail on an unknown event `type` (it is passed through).

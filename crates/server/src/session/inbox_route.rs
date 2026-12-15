@@ -2,7 +2,7 @@
 //! write request that removes a still-pending message.
 //!
 //! Layer L3. The queue is not server state: it is folded from `agent/inbox`
-//! rows by `wen_agent::inbox`, the same fold the turn loop uses. This module
+//! rows by `haijiawe_agent::inbox`, the same fold the turn loop uses. This module
 //! only names the shape the browser reads and the id it may cancel.
 //!
 //! Two boundaries are deliberate:
@@ -95,8 +95,8 @@ pub struct CancelReply {
 }
 
 impl Reply {
-    pub fn from_inbox(inbox: &wen_agent::Inbox, last_seq: u64) -> Self {
-        let row = |msg: &wen_agent::inbox::Msg| Item {
+    pub fn from_inbox(inbox: &haijiawe_agent::Inbox, last_seq: u64) -> Self {
+        let row = |msg: &haijiawe_agent::inbox::Msg| Item {
             id: msg.id.clone(),
             text: msg.text.clone(),
             source: msg.source.clone(),

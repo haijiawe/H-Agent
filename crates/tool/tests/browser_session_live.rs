@@ -2,18 +2,18 @@
 //! Node helper, so it is ignored by default. Run it on a machine with Node 22
 //! and a Chromium browser:
 //!
-//! `cargo test -p wen-tool --offline --test browser_session_live -- --ignored --nocapture`
+//! `cargo test -p haijiawe-tool --offline --test browser_session_live -- --ignored --nocapture`
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use haijiawe_tool::builtin::BrowserCheck;
+use haijiawe_tool::{BrowserSessionTool, Call, Limits, Tool};
 use serde_json::json;
-use wen_tool::builtin::BrowserCheck;
-use wen_tool::{BrowserSessionTool, Call, Limits, Tool};
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "wen-browser-session-live-{}-{tag}",
+        "haijiawe-browser-session-live-{}-{tag}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);

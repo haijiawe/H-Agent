@@ -16,8 +16,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use haijiawe_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
-use wen_core::{Error, ErrorKind, Result};
 
 /// The file a registry keeps beside `tasks.json`.
 pub const FILE_NAME: &str = "deliveries.jsonl";
@@ -165,7 +165,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir()
-            .join("wen-deliveries")
+            .join("haijiawe-deliveries")
             .join(format!("{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         root

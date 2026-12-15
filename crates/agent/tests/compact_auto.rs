@@ -10,9 +10,9 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use wen_agent::{Agent, ContextBudget, Options};
-use wen_core::{Event, EventType};
-use wen_llm::{Delta, Request};
+use haijiawe_agent::{Agent, ContextBudget, Options};
+use haijiawe_core::{Event, EventType};
+use haijiawe_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 

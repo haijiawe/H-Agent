@@ -6,10 +6,10 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use haijiawe_llm::{ContentPart, ToolCall, ToolSpec};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use wen_llm::{ContentPart, ToolCall, ToolSpec};
 
 /// Tool-result metadata. Kept as JSON so the event payload needs no conversion.
 pub type Meta = Map<String, Value>;

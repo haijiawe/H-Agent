@@ -1,4 +1,4 @@
-//! `wen job daemon` — run the workspace-scoped background-job host.
+//! `haijiawe job daemon` — run the workspace-scoped background-job host.
 //!
 //! A job tool call is otherwise owned by the harness process that made it. This
 //! daemon is the one long-lived owner that lets a later harness process read the
@@ -12,12 +12,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wen_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+use haijiawe_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
 
 use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: wen job daemon [flags]
-       wen job stop [--workspace <dir>] [--json]
+pub const USAGE: &str = "usage: haijiawe job daemon [flags]
+       haijiawe job stop [--workspace <dir>] [--json]
 
 Run or stop the background-job host for one workspace. While it is alive, the
 `job` tool submits starts and kills to it instead of owning the child in the
@@ -27,7 +27,7 @@ harness process, so a later harness can still read the log and stop the child.
 reports a timeout instead of claiming the daemon stopped.
 
 Flags:
-  --workspace <dir>   workspace whose .wen/jobs this command owns (default: .)
+  --workspace <dir>   workspace whose .haijiawe/jobs this command owns (default: .)
   --sandbox <mode>    read-only | workspace-write | full-access (default: config)
   --detach            start a detached copy and return (Windows)
   --json              print one JSON object after a detached start or a stop
@@ -63,19 +63,25 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         match arg.as_str() {
             "daemon" => {
                 if command.replace(Command::Daemon).is_some() {
-                    let _ = writeln!(stderr, "wen job: only one subcommand is allowed\n\n{USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "haijiawe job: only one subcommand is allowed\n\n{USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 }
             }
             "stop" => {
                 if command.replace(Command::Stop).is_some() {
-                    let _ = writeln!(stderr, "wen job: only one subcommand is allowed\n\n{USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "haijiawe job: only one subcommand is allowed\n\n{USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 }
             }
             "--workspace" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "wen job: --workspace needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "haijiawe job: --workspace needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 workspace = Some(PathBuf::from(value));
@@ -83,7 +89,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             }
             "--sandbox" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "wen job: --sandbox needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "haijiawe job: --sandbox needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 sandbox = Some(value.clone());
@@ -96,19 +102,25 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(stderr, "wen job: unexpected argument {other:?}\n\n{USAGE}");
+                let _ = writeln!(
+                    stderr,
+                    "haijiawe job: unexpected argument {other:?}\n\n{USAGE}"
+                );
                 return Err(EXIT_USAGE);
             }
         }
     }
     let Some(command) = command else {
-        let _ = writeln!(stderr, "wen job: expected `daemon` or `stop`\n\n{USAGE}");
+        let _ = writeln!(
+            stderr,
+            "haijiawe job: expected `daemon` or `stop`\n\n{USAGE}"
+        );
         return Err(EXIT_USAGE);
     };
     if command == Command::Stop && (sandbox.is_some() || detach) {
         let _ = writeln!(
             stderr,
-            "wen job: `stop` takes only --workspace and --json; the daemon's sandbox was fixed when it started\n\n{USAGE}"
+            "haijiawe job: `stop` takes only --workspace and --json; the daemon's sandbox was fixed when it started\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -124,7 +136,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
 /// The mode the daemon will enforce. It is the same resolution `chat` and `web`
 /// use: an explicit flag wins, then `config.json`, and an unknown value is a
 /// usage error rather than a silent fallback.
-fn resolve_mode(flag: Option<&str>, cfg: &wen_config::Config) -> Result<SandboxMode, i32> {
+fn resolve_mode(flag: Option<&str>, cfg: &haijiawe_config::Config) -> Result<SandboxMode, i32> {
     let raw = flag.unwrap_or(cfg.sandbox.as_str());
     mode_from_str(raw).ok_or(EXIT_USAGE)
 }
@@ -137,21 +149,25 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if options.command == Command::Stop {
         return stop(options.workspace.as_path(), options.json, stdout, stderr);
     }
-    let path = match wen_config::default_path() {
+    let path = match haijiawe_config::default_path() {
         Ok(path) => path,
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "wen job: config path: {}",
+                "haijiawe job: config path: {}",
                 one_line(&err.to_string())
             );
             return EXIT_FAILURE;
         }
     };
-    let cfg = match wen_config::Config::load(&path) {
+    let cfg = match haijiawe_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "wen job: config: {}", one_line(&err.to_string()));
+            let _ = writeln!(
+                stderr,
+                "haijiawe job: config: {}",
+                one_line(&err.to_string())
+            );
             return EXIT_FAILURE;
         }
     };
@@ -160,7 +176,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(code) => {
             let _ = writeln!(
                 stderr,
-                "wen job: unknown sandbox {:?}; use read-only, workspace-write or full-access\n\n{USAGE}",
+                "haijiawe job: unknown sandbox {:?}; use read-only, workspace-write or full-access\n\n{USAGE}",
                 options.sandbox.as_deref().unwrap_or(cfg.sandbox.as_str())
             );
             return code;
@@ -181,19 +197,21 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     spec.workspace = options.workspace.to_string_lossy().into_owned();
     let grants = crate::grants::effective(&cfg);
     crate::grants::apply_to_spec(&mut spec, &grants);
-    let enforcer: Arc<dyn wen_sandbox::Enforcer> = match wen_sandbox::new(spec.clone(), None) {
-        Ok(enforcer) => Arc::from(enforcer),
-        Err(err) => {
-            let _ = writeln!(stderr, "wen job: sandbox: {}", one_line(err.message()));
-            return EXIT_FAILURE;
-        }
-    };
+    let enforcer: Arc<dyn haijiawe_sandbox::Enforcer> =
+        match haijiawe_sandbox::new(spec.clone(), None) {
+            Ok(enforcer) => Arc::from(enforcer),
+            Err(err) => {
+                let _ = writeln!(stderr, "haijiawe job: sandbox: {}", one_line(err.message()));
+                return EXIT_FAILURE;
+            }
+        };
     let sandbox = crate::exec_sandbox::tool_sandbox_with_spec(enforcer, spec);
     let stop = Arc::new(AtomicBool::new(false));
-    match wen_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr) {
+    match haijiawe_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr)
+    {
         Ok(()) => EXIT_OK,
         Err(err) => {
-            let _ = writeln!(stderr, "wen job: {}", one_line(&err));
+            let _ = writeln!(stderr, "haijiawe job: {}", one_line(&err));
             EXIT_FAILURE
         }
     }
@@ -206,7 +224,7 @@ fn stop(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    match wen_tool::stop_job_daemon(workspace, Duration::from_secs(5)) {
+    match haijiawe_tool::stop_job_daemon(workspace, Duration::from_secs(5)) {
         Ok(()) => {
             if json {
                 let body = serde_json::json!({
@@ -221,14 +239,14 @@ fn stop(
             } else {
                 let _ = writeln!(
                     stdout,
-                    "wen job daemon: stopped for {}",
+                    "haijiawe job daemon: stopped for {}",
                     workspace.display()
                 );
             }
             EXIT_OK
         }
         Err(err) => {
-            let _ = writeln!(stderr, "wen job: {}", one_line(&err));
+            let _ = writeln!(stderr, "haijiawe job: {}", one_line(&err));
             EXIT_FAILURE
         }
     }
@@ -249,7 +267,7 @@ fn detach(
         let _ = (workspace, mode, json, stdout);
         let _ = writeln!(
             stderr,
-            "wen job: --detach is implemented only on Windows; run `wen job daemon` in a terminal"
+            "haijiawe job: --detach is implemented only on Windows; run `haijiawe job daemon` in a terminal"
         );
         EXIT_FAILURE
     }
@@ -263,7 +281,7 @@ fn detach(
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
             Err(err) => {
-                let _ = writeln!(stderr, "wen job: current exe: {err}");
+                let _ = writeln!(stderr, "haijiawe job: current exe: {err}");
                 return EXIT_FAILURE;
             }
         };
@@ -288,17 +306,17 @@ fn detach(
         let child = match command.spawn() {
             Ok(child) => child,
             Err(err) => {
-                let _ = writeln!(stderr, "wen job: could not start the daemon: {err}");
+                let _ = writeln!(stderr, "haijiawe job: could not start the daemon: {err}");
                 return EXIT_FAILURE;
             }
         };
-        let manifest = workspace.join(".wen").join("jobs").join("daemon.json");
+        let manifest = workspace.join(".haijiawe").join("jobs").join("daemon.json");
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
             if let Ok(bytes) = std::fs::read(&manifest) {
                 if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                     let pid = value.get("pid").and_then(|pid| pid.as_u64()).unwrap_or(0) as u32;
-                    if pid != 0 && wen_exec::process_alive(pid) {
+                    if pid != 0 && haijiawe_exec::process_alive(pid) {
                         if json {
                             let body = serde_json::json!({
                                 "pid": pid,
@@ -313,7 +331,7 @@ fn detach(
                         } else {
                             let _ = writeln!(
                                 stdout,
-                                "wen job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
+                                "haijiawe job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
                                 workspace.display()
                             );
                         }
@@ -324,7 +342,7 @@ fn detach(
             if std::time::Instant::now() >= deadline {
                 let _ = writeln!(
                     stderr,
-                    "wen job: started pid {} but no live daemon manifest appeared at {}; \
+                    "haijiawe job: started pid {} but no live daemon manifest appeared at {}; \
                      check whether another daemon owns this workspace",
                     child.id(),
                     manifest.display()
@@ -397,7 +415,7 @@ mod tests {
         let mut err = Vec::new();
         let parsed = parse(&args(&["daemon", "--sandbox", "wide-open"]), &mut err)
             .expect("parse accepts any value");
-        let cfg = wen_config::Config::default();
+        let cfg = haijiawe_config::Config::default();
         assert_eq!(
             resolve_mode(parsed.sandbox.as_deref(), &cfg),
             Err(EXIT_USAGE)

@@ -19,4 +19,4 @@
 
 - `full-access` 是明确声明的 no-op；其他模式必须真的执行，做不到就返回 `Unavailable`，绝不静默降级。
 - 一个执行器不能声称它没有安装的限制；`Support` 的每个维度都要有真实机制。
-- 门禁：`cargo test -p wen-sandbox`、`cargo clippy -p wen-sandbox -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p haijiawe-sandbox`、`cargo clippy -p haijiawe-sandbox -- -D warnings`、`cargo run -q -p archcheck --offline`。

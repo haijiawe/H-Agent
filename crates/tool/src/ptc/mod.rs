@@ -14,7 +14,7 @@
 //!   a thrown exception and a memory exhaustion all come back as `Err` with the
 //!   stage that failed; nothing returns an empty success.
 //!
-//! This module is deliberately free of `wen-tool` types: the
+//! This module is deliberately free of `haijiawe-tool` types: the
 //! bridge is a trait, and the registry wiring is what adapts it.
 
 pub mod agents;

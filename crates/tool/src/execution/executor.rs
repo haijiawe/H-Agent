@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use haijiawe_llm::ToolSpec;
 use serde_json::json;
-use wen_llm::ToolSpec;
 
 use crate::approval::{ApprovalRequest, Approver, Policy};
 use crate::contract::{Call, Result, CODE_DENIED};
@@ -50,7 +50,7 @@ fn is_path_tool(name: &str) -> bool {
 }
 
 /// Where spilled outputs go, relative to the workspace root.
-pub const SPILL_DIR: &str = ".wen/spill";
+pub const SPILL_DIR: &str = ".haijiawe/spill";
 
 /// The threshold the harness wires in: wide enough that ordinary results stay
 /// inline, narrow enough that a runaway listing cannot eat the context window.

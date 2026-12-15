@@ -183,8 +183,8 @@ export function languageFor(path: string): string {
  * light/dark choice follows `<html data-theme>`, the same attribute the rest of
  * the interface uses, and `EditorPane` re-applies it when that attribute changes.
  */
-const LIGHT_THEME = 'wen-light';
-const DARK_THEME = 'wen-dark';
+const LIGHT_THEME = 'haijiawe-light';
+const DARK_THEME = 'haijiawe-dark';
 
 export function currentTheme(): string {
   return document.documentElement.dataset['theme'] === 'dark' ? DARK_THEME : LIGHT_THEME;

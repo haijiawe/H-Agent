@@ -5,7 +5,7 @@
 // 这一份不落 DOM，它决定转录画多少行、Enter 做什么、链接去哪、新会话填什么。两件事的读者不同、
 // 生效方式不同，混在一起会让「改字号」和「改过程可见性」互相触发对方的订阅者。
 //
-// 持久化在 localStorage 的 'wen.ui-preferences' 键下（JSON）。读不到合法值就回落默认，
+// 持久化在 localStorage 的 'haijiawe.ui-preferences' 键下（JSON）。读不到合法值就回落默认，
 // 永不抛错：一份坏掉的偏好不该让界面打不开。
 
 /** 过程可见性三档。brief 只留对话，standard 留对话与工具卡，verbose 全摊开。 */
@@ -202,7 +202,7 @@ export function normalizeWorkspaceTitles(value: unknown): Record<string, string>
 }
 
 /** localStorage 里承载这份偏好的键。 */
-export const PREFERENCES_STORAGE_KEY = 'wen.ui-preferences';
+export const PREFERENCES_STORAGE_KEY = 'haijiawe.ui-preferences';
 
 function resolveStorage(storage?: Storage | null): Storage | null {
   if (storage !== undefined) return storage;

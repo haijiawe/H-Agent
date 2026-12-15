@@ -1,5 +1,5 @@
 [package]
-name = "wen-agent"
+name = "haijiawe-agent"
 description = "the one-turn loop: history from the log, tool calls on the record"
 version.workspace = true
 edition.workspace = true
@@ -7,9 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-wen-core = { path = "../core" }
-wen-session = { path = "../session" }
-wen-llm = { path = "../llm" }
-wen-context = { path = "../context" }
+haijiawe-core = { path = "../core" }
+haijiawe-session = { path = "../session" }
+haijiawe-llm = { path = "../llm" }
+haijiawe-context = { path = "../context" }
 serde.workspace = true
 serde_json.workspace = true

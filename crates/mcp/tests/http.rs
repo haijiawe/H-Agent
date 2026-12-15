@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use haijiawe_mcp::{dial, Client, Error, NoopLogger, Server, Transport};
 use serde_json::{json, Value};
-use wen_mcp::{dial, Client, Error, NoopLogger, Server, Transport};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -94,7 +94,7 @@ fn server(fake: &FakeHttp, timeout_ms: u64) -> Server {
         name: "http-test".into(),
         transport: Transport::Http,
         url: fake.url(),
-        headers: vec!["X-WEN-Test: yes".into()],
+        headers: vec!["X-HAIJIWE-Test: yes".into()],
         timeout_ms,
         ..Server::default()
     }
@@ -169,7 +169,7 @@ fn handle(mut stream: TcpStream, mode: Mode, state: &Captured) {
                 "content-length" => length = value.parse().unwrap_or(0),
                 "mcp-protocol-version" => protocol = value.to_string(),
                 "mcp-session-id" => session = value.to_string(),
-                "x-wen-test" => x_test = value.to_string(),
+                "x-haijiwe-test" => x_test = value.to_string(),
                 _ => {}
             }
         }
@@ -324,7 +324,7 @@ fn connect(mode: Mode, timeout_ms: u64) -> (FakeHttp, Box<dyn Client>) {
     (fake, client)
 }
 
-fn text(result: &wen_mcp::CallResult) -> String {
+fn text(result: &haijiawe_mcp::CallResult) -> String {
     result
         .content
         .first()

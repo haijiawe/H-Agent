@@ -12,14 +12,14 @@ use std::io::Write;
 use std::path::Path;
 
 use common::TempDir;
+use haijiawe_core::event::{Event, EventType};
+use haijiawe_core::ErrorKind;
+use haijiawe_session::{Options as StoreOptions, Store};
+use haijiawe_subagent::catalog::CatalogEntry;
+use haijiawe_subagent::child::child_log_path;
+use haijiawe_subagent::descriptor::{Descriptor, Mode};
+use haijiawe_subagent::list::{self, Diagnostic};
 use serde_json::json;
-use wen_core::event::{Event, EventType};
-use wen_core::ErrorKind;
-use wen_session::{Options as StoreOptions, Store};
-use wen_subagent::catalog::CatalogEntry;
-use wen_subagent::child::child_log_path;
-use wen_subagent::descriptor::{Descriptor, Mode};
-use wen_subagent::list::{self, Diagnostic};
 
 /// A data dir with the `sessions/` directory the store writes into.
 fn data_dir(name: &str) -> TempDir {

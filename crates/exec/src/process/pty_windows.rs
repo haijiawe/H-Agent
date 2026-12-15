@@ -10,7 +10,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::thread::{self, JoinHandle};
 
-use wen_core::{Error, ErrorKind, Result as CoreResult};
+use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -145,7 +145,7 @@ impl PtySession {
 
         let observer = options.observe.clone();
         let reader = thread::Builder::new()
-            .name(format!("wen-pty-{}", process_info.dwProcessId))
+            .name(format!("haijiawe-pty-{}", process_info.dwProcessId))
             .spawn(move || read_loop(output_read, observer))
             .map_err(|error| {
                 unsafe { TerminateProcess(process_info.hProcess, 1) };

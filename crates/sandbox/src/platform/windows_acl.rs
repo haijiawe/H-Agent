@@ -31,12 +31,12 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use wen_core::{Error, ErrorKind, Result as CoreResult};
+use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
 
 /// The channel the harness uses to tell its own re-executed self what to confine.
-pub(crate) const HELPER_ENV: &str = "WEN_SANDBOX_ACL_SPEC";
+pub(crate) const HELPER_ENV: &str = "HAIJIWE_SANDBOX_ACL_SPEC";
 
 type Sid = *mut c_void;
 type Acl = *mut c_void;
@@ -452,7 +452,7 @@ fn label_marker(workspace: &str) -> PathBuf {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    base.join("wen-sandbox-labels").join(format!(
+    base.join("haijiawe-sandbox-labels").join(format!(
         "{:016x}-{created:016x}.done",
         workspace_hash(workspace)
     ))
@@ -471,7 +471,7 @@ fn scratch_dir(workspace: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("wen-scratch")
+    base.join("haijiawe-scratch")
         .join(format!("{hash:016x}-{}-{nanos}", std::process::id()))
 }
 
@@ -1679,7 +1679,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     let spec: WrapperSpec = match serde_json::from_str(&raw) {
         Ok(spec) => spec,
         Err(error) => {
-            eprintln!("wen: sandbox wrapper: bad spec: {error}");
+            eprintln!("haijiawe: sandbox wrapper: bad spec: {error}");
             return Some(1);
         }
     };
@@ -1687,7 +1687,7 @@ pub(crate) fn helper_code() -> Option<i32> {
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {
-        eprintln!("wen: sandbox wrapper: no program to run");
+        eprintln!("haijiawe: sandbox wrapper: no program to run");
         return Some(1);
     };
     let args: Vec<String> = arguments
@@ -1696,7 +1696,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     match run_in_restricted(&spec, &program, &args, spec.raw_cmd_line.as_deref()) {
         Ok(code) => Some(code as i32),
         Err(error) => {
-            eprintln!("wen: sandbox: {}", error.message());
+            eprintln!("haijiawe: sandbox: {}", error.message());
             Some(1)
         }
     }
@@ -1769,7 +1769,7 @@ mod tests {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        let dir = base.join(format!("wen-package-sid-test-{}", std::process::id()));
+        let dir = base.join(format!("haijiawe-package-sid-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create test directory");
 

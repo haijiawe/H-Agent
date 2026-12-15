@@ -28,7 +28,7 @@
   border-radius: var(--r-md);
   background: var(--user-bubble);
   color: var(--text);
-  font-size: var(--wen-font-size-text, var(--fs-body));
+  font-size: var(--haijiawe-font-size-text, var(--fs-body));
   line-height: var(--lh-copy);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -36,7 +36,7 @@
 
 .morrow-root .mo-assistant-text,
 .morrow-root .mo-assistant-body {
-  font-size: var(--wen-font-size-text, var(--fs-body));
+  font-size: var(--haijiawe-font-size-text, var(--fs-body));
 }
 
 .morrow-root .mo-assistant-text {
@@ -80,7 +80,7 @@
 
 .morrow-root .mo-thinking-text {
   margin: 0;
-  font-size: var(--wen-font-size-text, var(--fs-base-plus));
+  font-size: var(--haijiawe-font-size-text, var(--fs-base-plus));
   line-height: var(--lh-copy);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -188,7 +188,7 @@
 .morrow-root .mo-exec-item {
   min-width: 0;
   color: var(--text-3);
-  font-size: var(--wen-font-size-text, var(--fs-sm-plus));
+  font-size: var(--haijiawe-font-size-text, var(--fs-sm-plus));
 }
 
 .morrow-root .mo-exec-item-head {
@@ -346,7 +346,7 @@
   background: var(--code-bg);
   overflow-x: auto;
   font-family: var(--font-code);
-  font-size: var(--wen-font-size-code, var(--fs-code));
+  font-size: var(--haijiawe-font-size-code, var(--fs-code));
   line-height: var(--lh-code);
   color: var(--text-2);
 }
@@ -358,7 +358,7 @@
 
 .morrow-root .mo-md-list > li {
   margin: 0 0 4px;
-  font-size: var(--wen-font-size-text, 14.5px);
+  font-size: var(--haijiawe-font-size-text, 14.5px);
   line-height: 1.78;
   color: var(--text-2);
 }
@@ -477,7 +477,7 @@
   padding-left: 12px;
   border-left: 1px solid var(--line-strong);
   color: var(--text-3);
-  font-size: var(--wen-font-size-text, var(--fs-base-plus));
+  font-size: var(--haijiawe-font-size-text, var(--fs-base-plus));
   font-style: italic;
   line-height: var(--lh-copy);
   white-space: pre-wrap;

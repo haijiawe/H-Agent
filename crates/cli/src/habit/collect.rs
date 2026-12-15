@@ -1,4 +1,4 @@
-//! Session-log collection for `wen self habit`.
+//! Session-log collection for `haijiawe self habit`.
 //!
 //! This module only turns log lines into facts. It does not decide what counts
 //! as friction; that belongs to `ruler`, and presentation belongs to `report`.
@@ -325,7 +325,7 @@ fn analyze_file(path: &Path, long_turn_ms: u64) -> Result<FileAnalysis, String> 
                     .get("retryable")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let (fallback, _) = wen_agent::error_class(code, retryable);
+                let (fallback, _) = haijiawe_agent::error_class(code, retryable);
                 let category = payload
                     .get("category")
                     .and_then(Value::as_str)

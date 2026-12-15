@@ -173,7 +173,7 @@ pub fn check(root: &Path, crate_dir: &str, expected_layer: Option<&str>) -> Vec<
 
     // `may_import` is a claim about what the crate is allowed to depend on. Until
     // this check existed it was the one thing in the file nothing verified, and
-    // it had already drifted: `crates/server` imported `wen-goal` while its
+    // it had already drifted: `crates/server` imported `haijiawe-goal` while its
     // README named three neighbours. A boundary that is *narrower* than the
     // manifest is the harmful direction — a reader trusts it and adds an import
     // that looks new but is already there. Being wider than the manifest is
@@ -269,7 +269,7 @@ fn list_items(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `wen-*` crates this crate's `[dependencies]` names.
+/// The `haijiawe-*` crates this crate's `[dependencies]` names.
 ///
 /// Only `[dependencies]`: a `dev-dependency` is allowed to point anywhere a test
 /// needs (a test may compare two layers without the shipped binary gaining an
@@ -297,11 +297,11 @@ fn declared_dependencies(root: &Path, crate_dir: &str) -> Vec<String> {
         let Some((name, _)) = line.split_once('=') else {
             continue;
         };
-        // `wen-core = { path = "../core" }` and `wen_core.workspace = true`
+        // `haijiawe-core = { path = "../core" }` and `haijiawe_core.workspace = true`
         // both name the dependency before the first `.` or `=`.
         let name = name.trim().split('.').next().unwrap_or("").trim();
         let name = name.replace('_', "-");
-        if name.starts_with("wen-") {
+        if name.starts_with("haijiawe-") {
             out.push(name);
         }
     }
@@ -319,7 +319,7 @@ fn check_shape(key: &str, value: &str, line: usize, file: &str, findings: &mut V
                     file,
                     line,
                     "readme.key",
-                    format!("{key} must be a list like [wen-core], got {value:?}"),
+                    format!("{key} must be a list like [haijiawe-core], got {value:?}"),
                 ));
             }
         }
@@ -368,8 +368,8 @@ mod tests {
          layer: L1\n\
          role: demo\n\
          public: [Demo]\n\
-         may_import: [wen-core]\n\
-         must_not: [wen-server]\n\
+         may_import: [haijiawe-core]\n\
+         must_not: [haijiawe-server]\n\
          gate: make arch\n\
          ---\n\
          \n\
@@ -380,7 +380,7 @@ mod tests {
          Demo type.\n\
          \n\
          ## 依赖与边界\n\
-         wen-core only.\n\
+         haijiawe-core only.\n\
          \n\
          ## 不要做\n\
          no upward imports.\n"
@@ -412,21 +412,19 @@ mod tests {
         let (root, dir) = write_fixture("dep-missing", valid_readme());
         write_manifest(
             &root,
-            "[package]\nname = \"demo\"\n\n[dependencies]\nwen-core = { path = \"../core\" }\nwen-session = { path = \"../session\" }\n",
+            "[package]\nname = \"demo\"\n\n[dependencies]\nhaijiawe-core = { path = \"../core\" }\nhaijiawe-session = { path = \"../session\" }\n",
         );
         let findings = check(&root, &dir, Some("L1"));
         assert!(
             findings
                 .iter()
-                .any(|f| f.rule == "readme.may_import" && f.message.contains("wen-session")),
+                .any(|f| f.rule == "readme.may_import" && f.message.contains("haijiawe-session")),
             "{findings:?}"
         );
         assert!(
-            !findings
-                .iter()
-                .any(|f| f.rule == "readme.may_import"
-                    && f.message.contains("depends on \"wen-core\"")),
-            "wen-core is promised, so it must not be reported: {findings:?}"
+            !findings.iter().any(|f| f.rule == "readme.may_import"
+                && f.message.contains("depends on \"haijiawe-core\"")),
+            "haijiawe-core is promised, so it must not be reported: {findings:?}"
         );
     }
 
@@ -437,7 +435,7 @@ mod tests {
         let (root, dir) = write_fixture("dep-wide", valid_readme());
         write_manifest(
             &root,
-            "[package]\nname = \"demo\"\n\n[dependencies]\nwen-core = { path = \"../core\" }\n",
+            "[package]\nname = \"demo\"\n\n[dependencies]\nhaijiawe-core = { path = \"../core\" }\n",
         );
         let findings = check(&root, &dir, Some("L1"));
         assert!(findings.is_empty(), "{findings:?}");
@@ -450,7 +448,7 @@ mod tests {
         let (root, dir) = write_fixture("dep-dev", valid_readme());
         write_manifest(
             &root,
-            "[package]\nname = \"demo\"\n\n[dependencies]\nwen-core = { path = \"../core\" }\n\n[dev-dependencies]\nwen-server = { path = \"../server\" }\n",
+            "[package]\nname = \"demo\"\n\n[dependencies]\nhaijiawe-core = { path = \"../core\" }\n\n[dev-dependencies]\nhaijiawe-server = { path = \"../server\" }\n",
         );
         let findings = check(&root, &dir, Some("L1"));
         assert!(

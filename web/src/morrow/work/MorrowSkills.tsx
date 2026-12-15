@@ -18,7 +18,7 @@
 //      倒序代替，并在面板上把这件事写出来，而不是假装有 mtime。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, WenClient } from '../../api/core/client';
+import { captureToken, HaijiaweClient } from '../../api/core/client';
 import { parseReport, type CapabilityEntry } from '../../api/control/capabilities';
 import { t as ui } from '../../i18n';
 import './morrow-skills.css';
@@ -55,9 +55,9 @@ function reason(failure: unknown): string {
 }
 
 /** 缺省数据源：和 MorrowConnectors 一样，用页面的 token 现建一个客户端，只建一次。 */
-let sharedClient: WenClient | null = null;
+let sharedClient: HaijiaweClient | null = null;
 function defaultSource(): Promise<unknown> {
-  sharedClient ??= new WenClient({ token: captureToken() });
+  sharedClient ??= new HaijiaweClient({ token: captureToken() });
   return sharedClient.capabilities();
 }
 

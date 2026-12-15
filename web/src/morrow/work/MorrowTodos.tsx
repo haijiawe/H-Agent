@@ -15,7 +15,7 @@
 //      计划条目与活动条目都是文字。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, WenClient } from '../../api/core/client';
+import { captureToken, HaijiaweClient } from '../../api/core/client';
 import type { Activity, ActivityCall, Plan, PlanItem } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -27,10 +27,10 @@ export interface TodosApi {
   activity(sessionId: string, limit?: number): Promise<Activity>;
 }
 
-let sharedClient: WenClient | null = null;
+let sharedClient: HaijiaweClient | null = null;
 function defaultSource(): TodosApi {
   // 与 MorrowGoal / MorrowGit 一致：缺省从页面 token 现建一个客户端。
-  sharedClient ??= new WenClient({ token: captureToken() });
+  sharedClient ??= new HaijiaweClient({ token: captureToken() });
   return sharedClient;
 }
 

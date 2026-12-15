@@ -3,7 +3,7 @@
   "title": "DOCX with a table",
   "kind": "document",
   "summary": "write a real DOCX with three paragraphs and one table, then leave a machine-readable manifest",
-  "prompt": "Create letter.docx with the native `wen office` command: three paragraphs and one two-column table with two data rows. Do not use python-docx, openpyxl, LibreOffice or a zip library. Write spec.json with exactly {\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Dear Ms. Vega,\"},{\"type\":\"paragraph\",\"text\":\"Thank you for your order. It ships Monday.\"},{\"type\":\"paragraph\",\"text\":\"Sincerely, A. Ito\"},{\"type\":\"table\",\"rows\":[[\"Item\",\"Qty\"],[\"Notebook\",\"4\"],[\"Pen\",\"12\"]]}]}. Run `wen office write letter.docx --spec spec.json`. Then write document.json with exactly {\"file\":\"letter.docx\",\"paragraphs\":3,\"tables\":1}.",
+  "prompt": "Create letter.docx with the native `haijiawe office` command: three paragraphs and one two-column table with two data rows. Do not use python-docx, openpyxl, LibreOffice or a zip library. Write spec.json with exactly {\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Dear Ms. Vega,\"},{\"type\":\"paragraph\",\"text\":\"Thank you for your order. It ships Monday.\"},{\"type\":\"paragraph\",\"text\":\"Sincerely, A. Ito\"},{\"type\":\"table\",\"rows\":[[\"Item\",\"Qty\"],[\"Notebook\",\"4\"],[\"Pen\",\"12\"]]}]}. Run `haijiawe office write letter.docx --spec spec.json`. Then write document.json with exactly {\"file\":\"letter.docx\",\"paragraphs\":3,\"tables\":1}.",
   "allowedTools": ["fs_read", "fs_write", "shell"],
   "budget": {"steps": 16, "toolCalls": 14},
   "requires": ["office.docx", "fs_read", "fs_write", "shell"],

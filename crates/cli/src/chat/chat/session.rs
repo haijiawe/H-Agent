@@ -32,7 +32,7 @@ pub(super) fn retry_last_turn(
             &format!("--retry-last: no session log at {}", path.display()),
         ));
     }
-    let store = Store::open(&path, wen_session::store::configured())
+    let store = Store::open(&path, haijiawe_session::store::configured())
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
     let snapshot = Projection::from_store(&store)
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
@@ -79,7 +79,7 @@ pub(super) fn retry_last_turn(
     };
     let _ = writeln!(
         stderr,
-        "wen chat: retrying turn {} as attempt {} (new turn)",
+        "haijiawe chat: retrying turn {} as attempt {} (new turn)",
         last.number, attempt
     );
     Ok((text, attempt, last.number))
@@ -106,7 +106,7 @@ pub(super) fn quote_prompt(
             &format!("--quote: no session log at {}", path.display()),
         ));
     }
-    let store = Store::open(&path, wen_session::store::configured())
+    let store = Store::open(&path, haijiawe_session::store::configured())
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
     let snapshot = Projection::from_store(&store)
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
@@ -258,19 +258,19 @@ pub(super) fn last_request_context(path: &std::path::Path) -> Option<(String, St
 pub(super) fn report_cache_prefix(
     log_path: &std::path::Path,
     system: &str,
-    specs: &[wen_llm::ToolSpec],
+    specs: &[haijiawe_llm::ToolSpec],
     stderr: &mut dyn Write,
 ) {
-    let system_fingerprint = wen_core::fingerprint(system.as_bytes());
+    let system_fingerprint = haijiawe_core::fingerprint(system.as_bytes());
     let tools_fingerprint = if specs.is_empty() {
         String::new()
     } else {
-        wen_llm::tools_fingerprint(specs)
+        haijiawe_llm::tools_fingerprint(specs)
     };
     let Some((previous_system, previous_tools)) = last_request_context(log_path) else {
         let _ = writeln!(
             stderr,
-            "wen chat: cache: no prior request in this session; this request builds the prefix"
+            "haijiawe chat: cache: no prior request in this session; this request builds the prefix"
         );
         return;
     };
@@ -299,12 +299,12 @@ pub(super) fn report_cache_prefix(
         };
         let _ = writeln!(
             stderr,
-            "wen chat: cache: prefix unchanged (system {system_fingerprint}, tools {tools})"
+            "haijiawe chat: cache: prefix unchanged (system {system_fingerprint}, tools {tools})"
         );
     } else {
         let _ = writeln!(
             stderr,
-            "wen chat: cache: prefix drift: {}; the next request rebuilds from the first moved byte",
+            "haijiawe chat: cache: prefix drift: {}; the next request rebuilds from the first moved byte",
             moved.join("; ")
         );
     }

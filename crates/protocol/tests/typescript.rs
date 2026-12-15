@@ -13,7 +13,7 @@
 //! `map_type` the new spelling, then rewrite the golden with
 //!
 //! ```text
-//! UPDATE_GOLDEN=1 cargo test -p wen-protocol --test typescript
+//! UPDATE_GOLDEN=1 cargo test -p haijiawe-protocol --test typescript
 //! ```
 //!
 //! Why a test and not a build script: the output is a checked-in file the web
@@ -284,7 +284,7 @@ fn render(shapes: &[Shape]) -> String {
     let mut out = String::new();
     out.push_str("// Generated from crates/protocol/src/protocol.rs — do not edit by hand.\n");
     out.push_str("// Regenerate:\n");
-    out.push_str("//   UPDATE_GOLDEN=1 cargo test -p wen-protocol --test typescript\n");
+    out.push_str("//   UPDATE_GOLDEN=1 cargo test -p haijiawe-protocol --test typescript\n");
     out.push_str("//\n");
     out.push_str(
         "// The Rust file is the definition; this is its TypeScript view. `?` means the\n",
@@ -369,7 +369,7 @@ fn the_checked_in_view_matches_the_rust_shapes() {
     assert_eq!(
         normalize(&actual),
         normalize(&generated),
-        "{} is stale; regenerate with UPDATE_GOLDEN=1 cargo test -p wen-protocol --test typescript",
+        "{} is stale; regenerate with UPDATE_GOLDEN=1 cargo test -p haijiawe-protocol --test typescript",
         GOLDEN
     );
 }

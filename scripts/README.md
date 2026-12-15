@@ -6,12 +6,12 @@
 
 | 文件 | 干什么 | 谁用 |
 | --- | --- | --- |
-| [`install.ps1`](install.ps1) | Windows 安装：把 `bin/wen.exe` 装到前缀目录并加进 `PATH` | 想在一台新机器上用它的人 |
+| [`install.ps1`](install.ps1) | Windows 安装：把 `bin/haijiawe.exe` 装到前缀目录并加进 `PATH` | 想在一台新机器上用它的人 |
 | [`install.sh`](install.sh) | 同上，POSIX。**本机没有 bash，从未执行过**，标注在文件头 | Linux/macOS |
 | [`sync.cjs`](sync.cjs) | 提交 → 走 API 推送 → 把远端新建的提交在本地重建并核对 SHA | 维护者 |
 | [`check-links.cjs`](check-links.cjs) | 两条：markdown 的相对链接能解析；反引号里写的仓库路径真实存在 | `check.ps1` 与 CI |
 | [`check-translations.cjs`](check-translations.cjs) | `X.zh.md` 与 `X.md` 没有走散（代码块、标题层级、表格行数、互相指名） | `check.ps1` 与 CI |
-| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`wen-bench -strict` 的比对对象 | `wen-bench` |
+| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`haijiawe-bench -strict` 的比对对象 | `haijiawe-bench` |
 
 ## 两个检查脚本为什么存在
 
@@ -44,7 +44,7 @@ node scripts/sync.cjs --message-file msg.txt
 node scripts/sync.cjs --no-commit "..."   # 只推送已有的 HEAD
 ```
 
-token 从 `$env:GITHUB_PAT` 或 `$env:WEN_CREDENTIALS` 指向的 YAML 里的
+token 从 `$env:GITHUB_PAT` 或 `$env:HAIJIWE_CREDENTIALS` 指向的 YAML 里的
 `GITHUB_PAT:` 读，从不打印；没有默认凭证路径，两个都没设时直接报错。这个脚本现在只是
 API 流程的备用路径；`git push` 可用时不必经过它。
 

@@ -1,6 +1,6 @@
 //! The `memory` tool: what the model can ask the cross-session notebook.
 //!
-//! The storage itself lives beside the server routes (`wen_server::memory_route`)
+//! The storage itself lives beside the server routes (`haijiawe_server::memory_route`)
 //! because the UI and the model must read and append the same file. This tool is
 //! only the model-facing adapter: it does not invent a second store, and a failed
 //! read is a tool error rather than an empty list.
@@ -8,11 +8,11 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use haijiawe_config::Config;
+use haijiawe_llm::ToolSpec;
+use haijiawe_protocol::memory_scope;
+use haijiawe_tool::{Call, Meta, Result, Tool};
 use serde_json::{json, Value};
-use wen_config::Config;
-use wen_llm::ToolSpec;
-use wen_protocol::memory_scope;
-use wen_tool::{Call, Meta, Result, Tool};
 
 use crate::memory_retriever::{LexicalRetriever, Retriever};
 
@@ -88,7 +88,8 @@ impl MemoryTool {
     }
 
     fn recall(&self, args: &Value, scope: &str, workspace: &str) -> Result {
-        let mut list = match wen_server::memory_route::report(&self.data_dir, scope, workspace) {
+        let mut list = match haijiawe_server::memory_route::report(&self.data_dir, scope, workspace)
+        {
             Ok(list) => list,
             Err(problem) => return problem_result(problem),
         };
@@ -166,18 +167,18 @@ impl Tool for MemoryTool {
             .and_then(Value::as_str)
             .unwrap_or(memory_scope::PROJECT);
         let workspace = self.workspace(&call, args);
-        let outcome: std::result::Result<(String, Meta), wen_server::memory_route::Problem> =
+        let outcome: std::result::Result<(String, Meta), haijiawe_server::memory_route::Problem> =
             match action {
                 "recall" => return self.recall(args, scope, workspace),
                 "remember" => {
                     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
-                    wen_server::memory_route::remember_with_provenance(
+                    haijiawe_server::memory_route::remember_with_provenance(
                         &self.data_dir,
                         scope,
                         workspace,
                         text,
                         now_ms(),
-                        &wen_server::memory_route::Provenance {
+                        &haijiawe_server::memory_route::Provenance {
                             source_session: self.source_session.clone(),
                             confidence: None,
                         },
@@ -186,19 +187,23 @@ impl Tool for MemoryTool {
                         serde_json::to_string(&entry)
                             .map(|text| (text, Meta::new()))
                             .map_err(|error| {
-                                wen_server::memory_route::Problem::Encode(error.to_string())
+                                haijiawe_server::memory_route::Problem::Encode(error.to_string())
                             })
                     })
                 }
                 "forget" => {
                     let id = args.get("id").and_then(Value::as_str).unwrap_or("");
-                    wen_server::memory_route::forget(&self.data_dir, id, now_ms()).and_then(|row| {
-                        serde_json::to_string(&row)
-                            .map(|text| (text, Meta::new()))
-                            .map_err(|error| {
-                                wen_server::memory_route::Problem::Encode(error.to_string())
-                            })
-                    })
+                    haijiawe_server::memory_route::forget(&self.data_dir, id, now_ms()).and_then(
+                        |row| {
+                            serde_json::to_string(&row)
+                                .map(|text| (text, Meta::new()))
+                                .map_err(|error| {
+                                    haijiawe_server::memory_route::Problem::Encode(
+                                        error.to_string(),
+                                    )
+                                })
+                        },
+                    )
                 }
                 other => {
                     return Result::error(
@@ -218,15 +223,15 @@ impl Tool for MemoryTool {
     }
 }
 
-fn problem_result(problem: wen_server::memory_route::Problem) -> Result {
+fn problem_result(problem: haijiawe_server::memory_route::Problem) -> Result {
     let (code, message) = match problem {
-        wen_server::memory_route::Problem::Invalid(message) => ("bad_args", message),
-        wen_server::memory_route::Problem::Unknown(id) => {
+        haijiawe_server::memory_route::Problem::Invalid(message) => ("bad_args", message),
+        haijiawe_server::memory_route::Problem::Unknown(id) => {
             ("not_found", format!("no live memory with id {id:?}"))
         }
-        wen_server::memory_route::Problem::Corrupt(message) => ("memory_corrupt", message),
-        wen_server::memory_route::Problem::Io(message) => ("memory_io", message),
-        wen_server::memory_route::Problem::Encode(message) => ("memory_encode", message),
+        haijiawe_server::memory_route::Problem::Corrupt(message) => ("memory_corrupt", message),
+        haijiawe_server::memory_route::Problem::Io(message) => ("memory_io", message),
+        haijiawe_server::memory_route::Problem::Encode(message) => ("memory_encode", message),
     };
     Result::error(code, message)
 }
@@ -242,7 +247,7 @@ fn short(text: &str) -> String {
 }
 
 fn now_ms() -> i64 {
-    wen_core::now_millis()
+    haijiawe_core::now_millis()
 }
 
 /// The lexical scorer lives in `memory_retriever`; this re-export keeps the
@@ -257,7 +262,7 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "wen-memory-tool-{tag}-{}-{}",
+            "haijiawe-memory-tool-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -374,7 +379,7 @@ mod tests {
     #[test]
     fn recall_query_ranks_the_relevant_fact_first() {
         let entries = vec![
-            wen_protocol::MemoryEntry {
+            haijiawe_protocol::MemoryEntry {
                 v: 1,
                 seq: 1,
                 id: "a".into(),
@@ -386,7 +391,7 @@ mod tests {
                 source_session: None,
                 confidence: None,
             },
-            wen_protocol::MemoryEntry {
+            haijiawe_protocol::MemoryEntry {
                 v: 1,
                 seq: 2,
                 id: "b".into(),
@@ -407,7 +412,7 @@ mod tests {
     #[test]
     fn a_broken_memory_file_is_an_error_not_an_empty_list() {
         let dir = scratch("broken");
-        let path = wen_server::memory_route::path(&dir);
+        let path = haijiawe_server::memory_route::path(&dir);
         fs::create_dir_all(path.parent().expect("parent")).expect("memory dir");
         fs::write(&path, "{bad}\n").expect("write corrupt memory");
         let tool = MemoryTool::new(dir.clone());
@@ -427,7 +432,7 @@ mod tests {
     impl Retriever for ReverseRetriever {
         fn rank(
             &self,
-            entries: &mut [wen_protocol::MemoryEntry],
+            entries: &mut [haijiawe_protocol::MemoryEntry],
             _query: &str,
         ) -> std::result::Result<(), String> {
             entries.reverse();
@@ -444,7 +449,7 @@ mod tests {
     impl Retriever for BrokenRetriever {
         fn rank(
             &self,
-            _entries: &mut [wen_protocol::MemoryEntry],
+            _entries: &mut [haijiawe_protocol::MemoryEntry],
             _query: &str,
         ) -> std::result::Result<(), String> {
             Err("embedding endpoint offline".to_string())
@@ -479,7 +484,7 @@ mod tests {
         ));
         assert!(!recalled.is_error, "{}", recalled.output);
         assert_eq!(recalled.meta.get("retrieval"), Some(&json!("reverse")));
-        let list: wen_protocol::MemoryList =
+        let list: haijiawe_protocol::MemoryList =
             serde_json::from_str(&recalled.output).expect("memory list");
         assert_eq!(list.entries[0].text, "second fact");
         let _ = fs::remove_dir_all(&dir);
@@ -524,7 +529,7 @@ mod tests {
             "{:?}",
             recalled.meta
         );
-        let list: wen_protocol::MemoryList =
+        let list: haijiawe_protocol::MemoryList =
             serde_json::from_str(&recalled.output).expect("memory list");
         assert_eq!(list.entries[0].text, "the build uses MSVC");
         let _ = fs::remove_dir_all(&dir);

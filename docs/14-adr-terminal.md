@@ -20,11 +20,11 @@ ConPTY 买得到的是 `vim`、`htop`、进度条原地刷新。这些是**人�
 
 ## 3. 形态
 
-- 传输：`GET /api/sessions/{id}/terminal`，WebSocket 升级，子协议 `wen.v1`。它与事件流共用同一个握手函数 `ws_upgrade`——升级头、Origin 检查、`Sec-WebSocket-Accept`、子协议回声都在那里，所以两条 socket 的鉴权规则不会走散。
+- 传输：`GET /api/sessions/{id}/terminal`，WebSocket 升级，子协议 `haijiawe.v1`。它与事件流共用同一个握手函数 `ws_upgrade`——升级头、Origin 检查、`Sec-WebSocket-Accept`、子协议回声都在那里，所以两条 socket 的鉴权规则不会走散。
 - 客户端 → 服务端，两种帧：`{"kind":"run","command":"…","cwd":"…"}`、`{"kind":"cancel"}`。判别字段是 `kind`。
 - 服务端 → 客户端，四种帧，都带 `protocol: 1`：`start{command,cwd}`、`output{stream:"stdout"|"stderr",text}`、`exit{exitCode,durationMs,cancelled,stdoutTail,stderrTail}`、`denied{reason}`。一条 `output` 帧只装一条流，stdout 与 stderr 各有各的帧。
 - `start` 在进程启动之前发出：客户端没收到 `start`，就说明什么都没跑。`exitCode` 为 `-1` 表示进程没跑起来（被拒或起不来），原因在 `terminal/end` 的 `message` 里——`exit` 帧不带 `message`，它只报数字。
-- 危险命令名单与 `shell` 工具共用一份（`wen_tool::builtin::dangerous`）：命中的行不跑，`exitCode` 为 `-1`，原因进 `terminal/end` 的 `message`。人可以在自己的终端里跑它们，这个面不能带着工作区的名分跑。
+- 危险命令名单与 `shell` 工具共用一份（`haijiawe_tool::builtin::dangerous`）：命中的行不跑，`exitCode` 为 `-1`，原因进 `terminal/end` 的 `message`。人可以在自己的终端里跑它们，这个面不能带着工作区的名分跑。
 - cwd 是工作区相对路径，省略或空串是工作区根，每次 `run` 带上；服务端用 `workspace_route::resolve` 校验（拒 `..` 与符号链接逃逸），不存在则 `denied`。`cd` 是面板的内建动作，不是 shell 的 cwd。
 - 取消：`cancel` 翻转该次运行的取消令牌，走 `crates/exec` 已有的杀进程树路径（每 10 ms 轮询一次，与 exec 自己的等待循环同频）。取消**不写第三条事件**，`terminal/end` 的 `cancelled: true` 就是它的记录。socket 一起关掉时，正在跑的那条同样被取消——不留看不见的进程。
 - 同一 socket 同一时刻只跑一条：第二条 `run` 得到 `denied`（"a command is already running"），不排队。被拒的帧（命令为空、cwd 不存在、已有一条在跑、日志写不进去）只回 `denied`，不写任何事件。
@@ -51,7 +51,7 @@ ConPTY 买得到的是 `vim`、`htop`、进度条原地刷新。这些是**人�
 
 1. **与 `file/write` 同一 doctrine。** 人发起的动作不是模型调用工具。审批提示约束的是**模型无人看管时能做什么**，而键盘前的那个人正是审批要保护的对象——让一个人批准自己的按键是装样子。
 2. **它不增加安全性，只增加摩擦。** 终端与 agent 的 `shell` 工具同权：`full-access` 下 shell 连问都不问。一个人既然已经能用面板让模型跑同一条命令，再为他亲手敲的同一条命令弹一次窗，买到的是被训练出来的无脑"允许"——那会削弱审批本来要保护的那条通路。
-3. **取而代之的是三条真约束。**（i）read-only 会话根本不提供终端：`new_terminal` 为 `None`，升级前就 403。（ii）每条命令必写 `terminal/run` 与 `terminal/end` 两条事件，写不进日志就不跑。（iii）沙箱 enforcer 逐命令装在子进程上——这一点比 `shell` 工具更严，不是更松：`wen-server` 的 `--sandbox` 过去只约束策略层提供哪些工具，现在真的落在每条终端命令的子进程上。
+3. **取而代之的是三条真约束。**（i）read-only 会话根本不提供终端：`new_terminal` 为 `None`，升级前就 403。（ii）每条命令必写 `terminal/run` 与 `terminal/end` 两条事件，写不进日志就不跑。（iii）沙箱 enforcer 逐命令装在子进程上——这一点比 `shell` 工具更严，不是更松：`haijiawe-server` 的 `--sandbox` 过去只约束策略层提供哪些工具，现在真的落在每条终端命令的子进程上。
 
 所以答案是：**不审批，但每条命令都在日志里，而且不比 shell 工具更能干。**
 

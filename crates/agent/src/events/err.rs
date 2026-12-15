@@ -1,18 +1,18 @@
 //! Consumer-owned error metadata.
 //!
-//! `wen_llm` deliberately keeps retry fields in `ProviderError`, which does
+//! `haijiawe_llm` deliberately keeps retry fields in `ProviderError`, which does
 //! not implement `std::error::Error` and therefore cannot travel as the `source`
-//! of a `wen_core::Error`. To keep the retry policy in this crate (and avoid
+//! of a `haijiawe_core::Error`. To keep the retry policy in this crate (and avoid
 //! a dependency on any concrete provider), the scripted fake — and, later, a
 //! real provider adapter — attaches [`ProviderFailure`] as the source. The
 //! helpers here downcast that source to recover `code`, `retryable` and
 //! `retry_after`.
 
+use haijiawe_core::{Error, ErrorKind};
 use std::fmt;
 use std::time::Duration;
-use wen_core::{Error, ErrorKind};
 
-/// Retry-relevant details carried as the source of a `wen_core::Error`.
+/// Retry-relevant details carried as the source of a `haijiawe_core::Error`.
 #[derive(Debug, Clone)]
 pub struct ProviderFailure {
     pub message: String,

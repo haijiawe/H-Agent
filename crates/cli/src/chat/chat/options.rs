@@ -12,8 +12,8 @@ pub(super) const EXIT_INTERRUPTED: i32 = 130;
 /// floor the Go original uses.
 pub(super) const COMPACT_MESSAGE_EVENTS: u64 = 200;
 
-pub(super) const CHAT_USAGE: &str = "usage: wen chat [flags] [prompt]\n\n\
-Run one agent turn and stream the answer to stdout. With no prompt argument the prompt is read from stdin until EOF, so `echo hi | wen chat` works.\n\n\
+pub(super) const CHAT_USAGE: &str = "usage: haijiawe chat [flags] [prompt]\n\n\
+Run one agent turn and stream the answer to stdout. With no prompt argument the prompt is read from stdin until EOF, so `echo hi | haijiawe chat` works.\n\n\
   --model <name>     model to use (otherwise config.json's \"model\")\n\
   --session <id>     session id to use (generated if absent)\n\
   --resume <id>      resume an existing session, adopting its open turn\n\
@@ -39,12 +39,12 @@ Run one agent turn and stream the answer to stdout. With no prompt argument the 
   --goal <text>      pursue a goal: keep opening turns until it ends\n\
   --max-rounds <n>   how many turns a goal may spend (default 10)\n\
   --max-steps <n>    step budget for one turn; 0 means no step cap (default 64)\n\
-  --daemon <url>     run this turn on a running `wen web` host (url or `auto`)\n\n\
+  --daemon <url>     run this turn on a running `haijiawe web` host (url or `auto`)\n\n\
 exit: 0 turn completed, 1 error, 2 usage error, 130 cancelled\n";
 
 pub(super) const CHAT_STDIN_HINT: &str =
     "reading prompt from stdin; end with Ctrl+Z then Enter (Windows) or Ctrl+D\n";
-pub(super) const NO_APPROVER_HINT: &str = "wen chat: a tool call was denied because --approve=never: rerun with --approve=always to allow every call, or --approve=prompt to answer each one (the turn itself succeeded)\n";
+pub(super) const NO_APPROVER_HINT: &str = "haijiawe chat: a tool call was denied because --approve=never: rerun with --approve=always to allow every call, or --approve=prompt to answer each one (the turn itself succeeded)\n";
 
 pub(super) const CHAT_VALUE_FLAGS: &[&str] = &[
     "model",
@@ -66,7 +66,7 @@ pub(super) const CHAT_VALUE_FLAGS: &[&str] = &[
     "quote",
 ];
 
-/// Whether bare `wen` arguments are a prompt (contract §2.5).
+/// Whether bare `haijiawe` arguments are a prompt (contract §2.5).
 pub fn is_prompt_invocation(args: &[String]) -> bool {
     let Some(first) = args.first() else {
         return false;
@@ -133,7 +133,7 @@ pub(super) struct ChatOptions {
     /// to the trace. It does not choose a session; pair it with `--continue` or
     /// `--resume` when the same conversation is wanted.
     pub(super) cache_friendly: bool,
-    /// `--daemon`: run on an existing `wen web` process instead of
+    /// `--daemon`: run on an existing `haijiawe web` process instead of
     /// building a local host. `auto` means the default loopback address.
     pub(super) daemon: String,
     pub(super) positionals: Vec<String>,
@@ -210,7 +210,7 @@ pub(super) fn parse_chat_flags(
                 let val = value.ok_or_else(|| {
                     usage_error(
                         stderr,
-                        &format!("wen chat: flag needs an argument: -{name}\n"),
+                        &format!("haijiawe chat: flag needs an argument: -{name}\n"),
                     )
                 })?;
                 match name {
@@ -225,10 +225,9 @@ pub(super) fn parse_chat_flags(
                     "ssh" => opts.ssh = val,
                     "ssh-workspace" => opts.ssh_workspace = val,
                     "ssh-port" => {
-                        opts.ssh_port =
-                            Some(crate::remote::parse_port(&val).map_err(|err| {
-                                usage_error(stderr, &format!("wen chat: {err}\n"))
-                            })?)
+                        opts.ssh_port = Some(crate::remote::parse_port(&val).map_err(|err| {
+                            usage_error(stderr, &format!("haijiawe chat: {err}\n"))
+                        })?)
                     }
                     "ssh-identity" => opts.ssh_identity = val,
                     "goal" => opts.goal = val,
@@ -250,7 +249,7 @@ pub(super) fn parse_chat_flags(
             _ => {
                 return Err(usage_error(
                     stderr,
-                    &format!("wen chat: unknown flag -{name}\n"),
+                    &format!("haijiawe chat: unknown flag -{name}\n"),
                 ));
             }
         }
@@ -293,19 +292,19 @@ pub(super) fn resolve_model(flag: &str, cfg: &Config) -> std::result::Result<Str
 }
 
 pub(super) fn runtime_error_msg(message: &str) -> i32 {
-    eprintln!("wen chat: {message}");
+    eprintln!("haijiawe chat: {message}");
     EXIT_FAILURE
 }
 
 pub(super) fn load_config() -> std::result::Result<Config, i32> {
     let path =
-        wen_config::default_path().map_err(|e| runtime_error_msg(&format!("config: {e}")))?;
+        haijiawe_config::default_path().map_err(|e| runtime_error_msg(&format!("config: {e}")))?;
     let cfg = Config::load(&path).map_err(|e| runtime_error_msg(&format!("config: {e}")))?;
     if let Err(err) = cfg.validate() {
         if !err.message().contains("mcp") {
             return Err(runtime_error_msg(&format!("config: {err}")));
         }
-        eprintln!("wen: {err} (continuing without those servers)");
+        eprintln!("haijiawe: {err} (continuing without those servers)");
     }
     crate::adopt_store_policy(&cfg);
     Ok(cfg)
@@ -325,7 +324,7 @@ pub(super) fn resolve_sandbox(flag: &str, cfg: &Config) -> std::result::Result<S
 }
 
 pub(super) fn usage_error_msg(message: &str) -> i32 {
-    eprintln!("wen chat: {message}");
+    eprintln!("haijiawe chat: {message}");
     let _ = std::io::stderr().write_all(CHAT_USAGE.as_bytes());
     EXIT_USAGE
 }

@@ -1,4 +1,4 @@
-//! `wen expert`: list the operators' expert roster and print one brief.
+//! `haijiawe expert`: list the operators' expert roster and print one brief.
 //!
 //! A roster is documentation, not code: `scan` reads Markdown with frontmatter
 //! and validates the whole tree together. This command lists what the same
@@ -15,7 +15,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: wen expert <command> [flags]
+pub const USAGE: &str = "usage: haijiawe expert <command> [flags]
 
 Inspect the expert roster: Markdown files with frontmatter that describe a persona
 (an expert), or a team of personas. The same scanner the `expert` tool uses runs
@@ -68,10 +68,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     // lookup walks them in the order the operator listed them.
     let mut sets = Vec::new();
     for root in &roots {
-        match wen_experts::scan(root) {
+        match haijiawe_experts::scan(root) {
             Ok(set) => sets.push(set),
             Err(err) => {
-                let _ = writeln!(stderr, "wen expert: {}: {err}", root.display());
+                let _ = writeln!(stderr, "haijiawe expert: {}: {err}", root.display());
                 return EXIT_FAILURE;
             }
         }
@@ -81,7 +81,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "list" => list(&sets, &roots, opt.json, stdout, stderr),
         "show" => show(&sets, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "wen expert: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "haijiawe expert: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -89,7 +92,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut parser = FlagParser::new(args, "wen expert", stderr);
+    let mut parser = FlagParser::new(args, "haijiawe expert", stderr);
     while let Some(flag) = parser.next_flag()? {
         match flag.name.as_str() {
             "json" if flag.inline.is_none() => opt.json = true,
@@ -118,9 +121,9 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
     } else {
         PathBuf::from(opt.data_dir.trim())
     };
-    let cfg = wen_config::default_path()
+    let cfg = haijiawe_config::default_path()
         .ok()
-        .and_then(|path| wen_config::Config::load(&path).ok())
+        .and_then(|path| haijiawe_config::Config::load(&path).ok())
         .unwrap_or_default();
     let configured: Vec<PathBuf> = cfg
         .expert_roots()
@@ -135,14 +138,15 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
 }
 
 fn list(
-    sets: &[wen_experts::Set],
+    sets: &[haijiawe_experts::Set],
     roots: &[PathBuf],
     json: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let experts: Vec<&wen_experts::Expert> = sets.iter().flat_map(|set| set.experts()).collect();
-    let teams: Vec<&wen_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
+    let experts: Vec<&haijiawe_experts::Expert> =
+        sets.iter().flat_map(|set| set.experts()).collect();
+    let teams: Vec<&haijiawe_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
 
     if json {
         let expert_entries: Vec<serde_json::Value> = experts
@@ -234,7 +238,7 @@ fn list(
 }
 
 fn show(
-    sets: &[wen_experts::Set],
+    sets: &[haijiawe_experts::Set],
     args: &[String],
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -246,13 +250,13 @@ fn show(
     // Experts first: a roster where a slug names both is a defect the scanner
     // refuses, so the order only decides which lookup reports a miss.
     for set in sets {
-        if let Some(brief) = wen_experts::prompt_for(set, slug) {
+        if let Some(brief) = haijiawe_experts::prompt_for(set, slug) {
             let _ = writeln!(stdout, "{brief}");
             return EXIT_OK;
         }
     }
     for set in sets {
-        if let Some(brief) = wen_experts::team_prompt(set, slug) {
+        if let Some(brief) = haijiawe_experts::team_prompt(set, slug) {
             let _ = writeln!(stdout, "{brief}");
             return EXIT_OK;
         }
@@ -263,7 +267,7 @@ fn show(
         if let Some(expert) = set.expert(slug) {
             let _ = writeln!(
                 stderr,
-                "wen expert: {slug:?} is disabled (enabled: false in {})",
+                "haijiawe expert: {slug:?} is disabled (enabled: false in {})",
                 expert.path.display()
             );
             return EXIT_FAILURE;
@@ -271,7 +275,7 @@ fn show(
     }
     let _ = writeln!(
         stderr,
-        "wen expert: no expert or team named {slug:?}; known: {}",
+        "haijiawe expert: no expert or team named {slug:?}; known: {}",
         known(sets)
     );
     EXIT_FAILURE
@@ -313,7 +317,7 @@ fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
     out
 }
 
-fn known(sets: &[wen_experts::Set]) -> String {
+fn known(sets: &[haijiawe_experts::Set]) -> String {
     let mut names: Vec<String> = sets
         .iter()
         .flat_map(|set| {
@@ -331,7 +335,7 @@ fn known(sets: &[wen_experts::Set]) -> String {
 }
 
 fn usage(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "wen expert: {message}\n\n{USAGE}");
+    let _ = writeln!(stderr, "haijiawe expert: {message}\n\n{USAGE}");
     EXIT_USAGE
 }
 
@@ -361,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_slug_is_not_a_flag() {
-        // `wen expert show <slug>` is the ordinary invocation; the slug is a bare
+        // `haijiawe expert show <slug>` is the ordinary invocation; the slug is a bare
         // word, and reading it as a flag turned it into "unknown flag --<slug>".
         let mut err = Vec::new();
         let outcome = parse(&args(&["show", "rust-reviewer"]), &mut err);
@@ -370,7 +374,7 @@ mod tests {
 
     #[test]
     fn an_explicit_root_that_does_not_exist_lists_nothing() {
-        let dir = std::env::temp_dir().join("wen-expert-cmd-empty");
+        let dir = std::env::temp_dir().join("haijiawe-expert-cmd-empty");
         let mut out = Vec::new();
         let mut err = Vec::new();
         let code = run(
@@ -386,7 +390,7 @@ mod tests {
     fn show_without_a_slug_is_a_usage_error() {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let dir = std::env::temp_dir().join("wen-expert-cmd-none");
+        let dir = std::env::temp_dir().join("haijiawe-expert-cmd-none");
         let code = run(
             &args(&["show", "--root", &dir.to_string_lossy(), "--json"]),
             &mut out,

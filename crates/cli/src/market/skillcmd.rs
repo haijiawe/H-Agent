@@ -1,6 +1,6 @@
-//! `wen skill`: the roster the scanner already reads, made visible.
+//! `haijiawe skill`: the roster the scanner already reads, made visible.
 //!
-//! Skills are offered to the model, not to the operator: `wen_skill::scan`
+//! Skills are offered to the model, not to the operator: `haijiawe_skill::scan`
 //! feeds the `skill` tool, and until now nothing on the command line showed what
 //! that scan found. The result was that a `SKILL.md` with broken frontmatter was
 //! silently absent — the model was offered less than the operator believed — and
@@ -10,21 +10,21 @@
 //! roster on stdout, and the scanner's own diagnostics on stderr, verbatim. The
 //! diagnostics are not paraphrased because they are the only record of *why* a
 //! skill is missing; the strings are the scanner's contract, and this module adds
-//! a `wen skill:` prefix and nothing else.
+//! a `haijiawe skill:` prefix and nothing else.
 //!
 //! Nothing here writes to disk. An empty or absent root is a successful listing
 //! of nothing, which is why `run` never creates the directory it looked in: a
-//! `wen skill list` that mkdir'd would turn a typo into a permanent home for
+//! `haijiawe skill list` that mkdir'd would turn a typo into a permanent home for
 //! future confusion.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use wen_skill::{Set as SkillSet, Skill};
+use haijiawe_skill::{Set as SkillSet, Skill};
 
 use crate::one_line;
 
-use wen_server::control_route::{
+use haijiawe_server::control_route::{
     SkillDetail, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport,
 };
 
@@ -37,7 +37,7 @@ const EXIT_USAGE: i32 = 2;
 /// off the line, because the root is the column an operator is looking for.
 const MAX_DESCRIPTION: usize = 64;
 
-pub const USAGE: &str = "usage: wen skill <command> [flags]
+pub const USAGE: &str = "usage: haijiawe skill <command> [flags]
 
 Show the skills the model was actually offered. The same scanner the `skill` tool
 uses runs here, so a SKILL.md with broken frontmatter is named on stderr instead
@@ -99,12 +99,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     // several roots as a single set, and that is what makes a duplicate name
     // across roots resolvable (the first root wins, the second is reported). Per
     // root scans would each accept the duplicate and print the same skill twice.
-    let set = match wen_skill::scan(&roots) {
+    let set = match haijiawe_skill::scan(&roots) {
         Ok(set) => set,
         // `scan` only fails on a broken internal invariant, but a CLI that
         // pretended otherwise would report an empty roster as an empty machine.
         Err(err) => {
-            let _ = writeln!(stderr, "wen skill: scan: {err}");
+            let _ = writeln!(stderr, "haijiawe skill: scan: {err}");
             return EXIT_FAILURE;
         }
     };
@@ -117,7 +117,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "enable" => toggle(&set, &roots, &reordered, true, stdout, stderr),
         "install" => install(&opt, &roots, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "wen skill: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "haijiawe skill: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -130,7 +133,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// any other way.
 fn diagnostics(set: &SkillSet, stderr: &mut dyn Write) {
     for line in set.skipped.iter().chain(set.warnings.iter()) {
-        let _ = writeln!(stderr, "wen skill: {line}");
+        let _ = writeln!(stderr, "haijiawe skill: {line}");
     }
 }
 
@@ -139,7 +142,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
-        // Positionals belong to the dispatch arm: `wen skill show <name>` passes
+        // Positionals belong to the dispatch arm: `haijiawe skill show <name>` passes
         // a bare word, and reading it as a flag produced "unknown flag --<name>"
         // for the most ordinary invocation.
         if !arg.starts_with('-') {
@@ -159,7 +162,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     match args.get(*index) {
                         Some(value) => Ok(value.clone()),
                         None => {
-                            let _ = writeln!(stderr, "wen skill: --{name} needs a value");
+                            let _ = writeln!(stderr, "haijiawe skill: --{name} needs a value");
                             Err(EXIT_USAGE)
                         }
                     }
@@ -175,7 +178,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "force" if inline.is_none() => opt.force = true,
             "" => {}
             other => {
-                let _ = writeln!(stderr, "wen skill: unknown flag --{other}");
+                let _ = writeln!(stderr, "haijiawe skill: unknown flag --{other}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -185,7 +188,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
 }
 
 /// Explicit `--root`s win; otherwise the config's skill roots, then
-/// `<dataDir>/skills` — the same default the turn uses, so `wen skill list`
+/// `<dataDir>/skills` — the same default the turn uses, so `haijiawe skill list`
 /// without flags lists exactly what the model was offered.
 fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
     if !opt.roots.is_empty() {
@@ -196,9 +199,9 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
     } else {
         PathBuf::from(opt.data_dir.trim())
     };
-    let cfg = wen_config::default_path()
+    let cfg = haijiawe_config::default_path()
         .ok()
-        .and_then(|path| wen_config::Config::load(&path).ok())
+        .and_then(|path| haijiawe_config::Config::load(&path).ok())
         .unwrap_or_default();
     let configured: Vec<PathBuf> = cfg
         .skill_roots()
@@ -291,7 +294,10 @@ fn list(
         } else {
             format!("{count} entries were skipped")
         };
-        let _ = writeln!(stderr, "wen skill: nothing parsed; {entries} (see above)");
+        let _ = writeln!(
+            stderr,
+            "haijiawe skill: nothing parsed; {entries} (see above)"
+        );
         return EXIT_FAILURE;
     }
     EXIT_OK
@@ -311,7 +317,7 @@ fn show(
     let Some(skill) = set.skills.iter().find(|skill| skill.name == name) else {
         let _ = writeln!(
             stderr,
-            "wen skill: no skill named {name:?}; known: {}",
+            "haijiawe skill: no skill named {name:?}; known: {}",
             known(set)
         );
         return EXIT_FAILURE;
@@ -321,7 +327,7 @@ fn show(
         Ok(loaded) => loaded,
         // The message already carries the path, so it is printed as it comes.
         Err(err) => {
-            let _ = writeln!(stderr, "wen skill: {err}");
+            let _ = writeln!(stderr, "haijiawe skill: {err}");
             return EXIT_FAILURE;
         }
     };
@@ -439,7 +445,7 @@ fn known(set: &SkillSet) -> String {
 }
 
 fn usage(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "wen skill: {message}\n\n{USAGE}");
+    let _ = writeln!(stderr, "haijiawe skill: {message}\n\n{USAGE}");
     EXIT_USAGE
 }
 
@@ -476,7 +482,7 @@ fn toggle(
         let found = match disabled_skill(roots, name) {
             Ok(path) => path,
             Err(message) => {
-                let _ = writeln!(stderr, "wen skill: {message}");
+                let _ = writeln!(stderr, "haijiawe skill: {message}");
                 return EXIT_FAILURE;
             }
         };
@@ -484,13 +490,17 @@ fn toggle(
         if target.exists() {
             let _ = writeln!(
                 stderr,
-                "wen skill: {} already has a SKILL.md; refusing to overwrite it",
+                "haijiawe skill: {} already has a SKILL.md; refusing to overwrite it",
                 target.display()
             );
             return EXIT_FAILURE;
         }
         if let Err(error) = std::fs::rename(&found, &target) {
-            let _ = writeln!(stderr, "wen skill: rename {}: {error}", found.display());
+            let _ = writeln!(
+                stderr,
+                "haijiawe skill: rename {}: {error}",
+                found.display()
+            );
             return EXIT_FAILURE;
         }
         let _ = writeln!(stdout, "enabled {name} ({})", target.display());
@@ -499,7 +509,7 @@ fn toggle(
     let Some(skill) = set.skills.iter().find(|skill| skill.name == *name) else {
         let _ = writeln!(
             stderr,
-            "wen skill: no enabled skill named {name:?} (known: {})",
+            "haijiawe skill: no enabled skill named {name:?} (known: {})",
             known(set)
         );
         return EXIT_FAILURE;
@@ -509,13 +519,17 @@ fn toggle(
     if target.exists() {
         let _ = writeln!(
             stderr,
-            "wen skill: {} already exists; refusing to overwrite it",
+            "haijiawe skill: {} already exists; refusing to overwrite it",
             target.display()
         );
         return EXIT_FAILURE;
     }
     if let Err(error) = std::fs::rename(&source, &target) {
-        let _ = writeln!(stderr, "wen skill: rename {}: {error}", source.display());
+        let _ = writeln!(
+            stderr,
+            "haijiawe skill: rename {}: {error}",
+            source.display()
+        );
         return EXIT_FAILURE;
     }
     let _ = writeln!(stdout, "disabled {name} ({})", target.display());
@@ -578,11 +592,15 @@ fn install(
     }
     let source = PathBuf::from(opt.from.trim());
     if !source.join("SKILL.md").is_file() {
-        let _ = writeln!(stderr, "wen skill: {} has no SKILL.md", source.display());
+        let _ = writeln!(
+            stderr,
+            "haijiawe skill: {} has no SKILL.md",
+            source.display()
+        );
         return EXIT_FAILURE;
     }
     let Some(root) = roots.first() else {
-        let _ = writeln!(stderr, "wen skill: no skill root is configured");
+        let _ = writeln!(stderr, "haijiawe skill: no skill root is configured");
         return EXIT_FAILURE;
     };
     let directory = if opt.rename.trim().is_empty() {
@@ -599,7 +617,7 @@ fn install(
         || directory.contains('/')
         || directory.contains('\\')
     {
-        let _ = writeln!(stderr, "wen skill: invalid install name {directory:?}");
+        let _ = writeln!(stderr, "haijiawe skill: invalid install name {directory:?}");
         return EXIT_FAILURE;
     }
     let destination = root.join(&directory);
@@ -607,7 +625,7 @@ fn install(
         if !opt.force {
             let _ = writeln!(
                 stderr,
-                "wen skill: {} already exists (use --force to replace it)",
+                "haijiawe skill: {} already exists (use --force to replace it)",
                 destination.display()
             );
             return EXIT_FAILURE;
@@ -615,20 +633,20 @@ fn install(
         if let Err(error) = std::fs::remove_dir_all(&destination) {
             let _ = writeln!(
                 stderr,
-                "wen skill: remove {}: {error}",
+                "haijiawe skill: remove {}: {error}",
                 destination.display()
             );
             return EXIT_FAILURE;
         }
     }
     if let Err(error) = copy_tree(&source, &destination) {
-        let _ = writeln!(stderr, "wen skill: install: {error}");
+        let _ = writeln!(stderr, "haijiawe skill: install: {error}");
         let _ = std::fs::remove_dir_all(&destination);
         return EXIT_FAILURE;
     }
     // Installed means the same scanner that feeds the model accepts it. A copy
     // that lands on disk but is skipped for broken frontmatter is not installed.
-    match wen_skill::scan(std::slice::from_ref(root)) {
+    match haijiawe_skill::scan(std::slice::from_ref(root)) {
         Ok(set)
             if set
                 .skills
@@ -642,14 +660,14 @@ fn install(
             let _ = std::fs::remove_dir_all(&destination);
             let _ = writeln!(
                 stderr,
-                "wen skill: the copied skill was rejected by the scanner: {}",
+                "haijiawe skill: the copied skill was rejected by the scanner: {}",
                 set.skipped.join("; ")
             );
             EXIT_FAILURE
         }
         Err(error) => {
             let _ = std::fs::remove_dir_all(&destination);
-            let _ = writeln!(stderr, "wen skill: scan after install: {error}");
+            let _ = writeln!(stderr, "haijiawe skill: scan after install: {error}");
             EXIT_FAILURE
         }
     }
@@ -671,14 +689,14 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
 }
 
 /// The settings page's skill list: accepted skills plus disabled ones.
-pub fn catalog() -> std::result::Result<wen_server::control_route::SkillsReport, String> {
+pub fn catalog() -> std::result::Result<haijiawe_server::control_route::SkillsReport, String> {
     let opt = Options::default();
     let roots = resolve_roots(&opt);
-    let set = wen_skill::scan(&roots).map_err(|error| error.to_string())?;
-    let mut skills: Vec<wen_server::control_route::SkillEntry> = set
+    let set = haijiawe_skill::scan(&roots).map_err(|error| error.to_string())?;
+    let mut skills: Vec<haijiawe_server::control_route::SkillEntry> = set
         .skills
         .iter()
-        .map(|skill| wen_server::control_route::SkillEntry {
+        .map(|skill| haijiawe_server::control_route::SkillEntry {
             name: skill.name.clone(),
             description: skill.description.clone(),
             root: root_of(skill, &roots),
@@ -701,7 +719,7 @@ pub fn catalog() -> std::result::Result<wen_server::control_route::SkillsReport,
             if skills.iter().any(|skill| skill.name == name) {
                 continue;
             }
-            skills.push(wen_server::control_route::SkillEntry {
+            skills.push(haijiawe_server::control_route::SkillEntry {
                 name,
                 description: frontmatter_field(&path, "description").unwrap_or_default(),
                 root: root.to_string_lossy().into_owned(),
@@ -711,7 +729,7 @@ pub fn catalog() -> std::result::Result<wen_server::control_route::SkillsReport,
             });
         }
     }
-    Ok(wen_server::control_route::SkillsReport {
+    Ok(haijiawe_server::control_route::SkillsReport {
         roots: roots
             .iter()
             .map(|root| root.to_string_lossy().into_owned())
@@ -727,10 +745,10 @@ pub fn catalog() -> std::result::Result<wen_server::control_route::SkillsReport,
 pub fn set_enabled(
     name: &str,
     enabled: bool,
-) -> std::result::Result<wen_server::control_route::MutationReply, String> {
+) -> std::result::Result<haijiawe_server::control_route::MutationReply, String> {
     let opt = Options::default();
     let roots = resolve_roots(&opt);
-    let set = wen_skill::scan(&roots).map_err(|error| error.to_string())?;
+    let set = haijiawe_skill::scan(&roots).map_err(|error| error.to_string())?;
     let command = if enabled { "enable" } else { "disable" };
     let args = vec![command.to_string(), name.to_string()];
     let mut out = Vec::new();
@@ -739,7 +757,7 @@ pub fn set_enabled(
     if code != EXIT_OK {
         return Err(String::from_utf8_lossy(&err).trim().to_string());
     }
-    Ok(wen_server::control_route::MutationReply {
+    Ok(haijiawe_server::control_route::MutationReply {
         name: name.to_string(),
         enabled,
         message: String::from_utf8_lossy(&out).trim().to_string(),
@@ -829,8 +847,8 @@ pub fn set_roots(request: &SkillRootsUpdateRequest) -> std::result::Result<Skill
 /// identity, so the caller cannot create `foo` inside an unconfigured path or
 /// reuse an existing directory.
 pub fn create(
-    request: &wen_server::control_route::SkillCreateRequest,
-) -> std::result::Result<wen_server::control_route::MutationReply, String> {
+    request: &haijiawe_server::control_route::SkillCreateRequest,
+) -> std::result::Result<haijiawe_server::control_route::MutationReply, String> {
     let name = request.name.trim();
     validate_new_name(name)?;
     let description = request
@@ -893,7 +911,7 @@ pub fn create(
             "the scanner did not accept the new skill {name:?}; the directory was removed"
         ));
     }
-    Ok(wen_server::control_route::MutationReply {
+    Ok(haijiawe_server::control_route::MutationReply {
         name: name.to_string(),
         enabled: true,
         message: format!("created {name} at {}", dir.display()),
@@ -903,7 +921,9 @@ pub fn create(
 /// Delete one skill directory, but only after proving it is a real descendant
 /// of the root the scanner reported. This deliberately refuses to delete a root
 /// itself or a path reached through a symlink outside the root.
-pub fn delete(name: &str) -> std::result::Result<wen_server::control_route::MutationReply, String> {
+pub fn delete(
+    name: &str,
+) -> std::result::Result<haijiawe_server::control_route::MutationReply, String> {
     let report = catalog()?;
     let entry = report
         .skills
@@ -922,7 +942,7 @@ pub fn delete(name: &str) -> std::result::Result<wen_server::control_route::Muta
         ));
     }
     std::fs::remove_dir_all(&dir).map_err(|error| format!("delete {}: {error}", dir.display()))?;
-    Ok(wen_server::control_route::MutationReply {
+    Ok(haijiawe_server::control_route::MutationReply {
         name: name.to_string(),
         enabled: false,
         message: format!("deleted {} from {}", name, dir.display()),
@@ -934,7 +954,7 @@ pub fn delete(name: &str) -> std::result::Result<wen_server::control_route::Muta
 pub fn open(
     name: &str,
     target: &str,
-) -> std::result::Result<wen_server::control_route::SkillOpenReply, String> {
+) -> std::result::Result<haijiawe_server::control_route::SkillOpenReply, String> {
     let report = catalog()?;
     let entry = report
         .skills
@@ -968,7 +988,7 @@ pub fn open(
         ));
     }
     open_in_shell(&resolved, target == "file")?;
-    Ok(wen_server::control_route::SkillOpenReply {
+    Ok(haijiawe_server::control_route::SkillOpenReply {
         name: name.to_string(),
         target,
         path: resolved.to_string_lossy().into_owned(),
@@ -1020,7 +1040,7 @@ fn open_in_shell(path: &Path, select_file: bool) -> std::result::Result<(), Stri
 pub fn update(
     name: &str,
     request: &SkillUpdateRequest,
-) -> std::result::Result<wen_server::control_route::MutationReply, String> {
+) -> std::result::Result<haijiawe_server::control_route::MutationReply, String> {
     let description = request
         .description
         .replace(['\r', '\n'], " ")
@@ -1106,7 +1126,7 @@ pub fn update(
     } else {
         format!("updated {final_name}")
     };
-    Ok(wen_server::control_route::MutationReply {
+    Ok(haijiawe_server::control_route::MutationReply {
         name: final_name,
         enabled: entry.enabled,
         message: action,
@@ -1114,12 +1134,12 @@ pub fn update(
 }
 
 fn verify_update(
-    before: &wen_server::control_route::SkillEntry,
+    before: &haijiawe_server::control_route::SkillEntry,
     name: &str,
     description: &str,
     body: &str,
     path: &Path,
-    advanced: Option<&wen_server::control_route::SkillAdvanced>,
+    advanced: Option<&haijiawe_server::control_route::SkillAdvanced>,
 ) -> std::result::Result<(), String> {
     let after = catalog()?;
     let found = after
@@ -1210,8 +1230,8 @@ fn validate_new_name(name: &str) -> std::result::Result<(), String> {
 /// Read the common optional frontmatter fields without turning the whole YAML
 /// document into a typed model. Unknown keys stay untouched on disk; this
 /// helper only needs to round-trip the fields the editor exposes.
-fn advanced_of(data: &str) -> wen_server::control_route::SkillAdvanced {
-    use wen_server::control_route::SkillAdvanced;
+fn advanced_of(data: &str) -> haijiawe_server::control_route::SkillAdvanced {
+    use haijiawe_server::control_route::SkillAdvanced;
     SkillAdvanced {
         argument_hint: scalar_field(data, "argument-hint").unwrap_or_default(),
         user_invocable: bool_field(data, "user-invocable"),
@@ -1365,7 +1385,7 @@ fn yaml_scalar(value: &str) -> String {
     }
 }
 
-fn advanced_fields(advanced: &wen_server::control_route::SkillAdvanced) -> Vec<String> {
+fn advanced_fields(advanced: &haijiawe_server::control_route::SkillAdvanced) -> Vec<String> {
     let mut fields = Vec::new();
     if !advanced.argument_hint.trim().is_empty() {
         fields.push(format!(
@@ -1438,7 +1458,7 @@ fn rewrite_skill(
     description: &str,
     body: &str,
     name: &str,
-    advanced: Option<&wen_server::control_route::SkillAdvanced>,
+    advanced: Option<&haijiawe_server::control_route::SkillAdvanced>,
 ) -> std::result::Result<String, String> {
     let crlf = data.contains("\r\n");
     let (bom, rest) = match data.strip_prefix('\u{feff}') {
@@ -1548,7 +1568,7 @@ pub fn install_dir(
     from: &str,
     rename: &str,
     force: bool,
-) -> std::result::Result<wen_server::control_route::MutationReply, String> {
+) -> std::result::Result<haijiawe_server::control_route::MutationReply, String> {
     let target = if rename.trim().is_empty() {
         Path::new(from)
             .file_name()
@@ -1570,7 +1590,7 @@ pub fn install_dir(
     if code != EXIT_OK {
         return Err(String::from_utf8_lossy(&err).trim().to_string());
     }
-    Ok(wen_server::control_route::MutationReply {
+    Ok(haijiawe_server::control_route::MutationReply {
         name: target,
         enabled: true,
         message: String::from_utf8_lossy(&out).trim().to_string(),
@@ -1607,7 +1627,7 @@ mod tests {
         fn new(tag: &str) -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let path = std::env::temp_dir().join(format!(
-                "wen-skill-cmd-{tag}-{}-{}",
+                "haijiawe-skill-cmd-{tag}-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -1658,7 +1678,7 @@ mod tests {
     #[test]
     fn an_explicit_root_that_does_not_exist_lists_nothing_and_creates_nothing() {
         let absent = std::env::temp_dir().join(format!(
-            "wen-skill-cmd-absent-{}-{}",
+            "haijiawe-skill-cmd-absent-{}-{}",
             std::process::id(),
             "root"
         ));
@@ -1693,7 +1713,7 @@ mod tests {
             root_text(&root.path.join("bad"))
         );
         assert!(err.contains(&expected), "stderr: {err}");
-        assert!(err.starts_with("wen skill: "), "stderr: {err}");
+        assert!(err.starts_with("haijiawe skill: "), "stderr: {err}");
         assert!(err.contains("nothing parsed"), "stderr: {err}");
     }
 
@@ -1802,7 +1822,7 @@ mod tests {
 
     #[test]
     fn rewrite_skill_replaces_advanced_fields_and_keeps_unmanaged_ones() {
-        use wen_server::control_route::SkillAdvanced;
+        use haijiawe_server::control_route::SkillAdvanced;
         let original = concat!(
             "---\n",
             "name: office\n",

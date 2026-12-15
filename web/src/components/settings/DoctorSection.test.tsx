@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WenClient } from '../../api/core/client';
+import type { HaijiaweClient } from '../../api/core/client';
 import type { DoctorReport } from '../../api/control/doctor';
 import { flush, interact, mount, waitFor, type Mounted } from '../../test/render';
 import { DoctorSection } from './DoctorSection';
@@ -17,7 +17,7 @@ function report(overrides: Partial<DoctorReport> = {}): DoctorReport {
     os: 'windows',
     arch: 'x86_64',
     rustVersion: 'rustc 1.85.0',
-    configPath: 'C:\\Users\\test\\.wen\\config.json',
+    configPath: 'C:\\Users\\test\\.haijiawe\\config.json',
     workspace: 'C:\\work',
     durationMs: 55,
     checks: [
@@ -28,8 +28,8 @@ function report(overrides: Partial<DoctorReport> = {}): DoctorReport {
   };
 }
 
-function client(answer: Promise<DoctorReport>): WenClient {
-  return { doctor: vi.fn(() => answer) } as unknown as WenClient;
+function client(answer: Promise<DoctorReport>): HaijiaweClient {
+  return { doctor: vi.fn(() => answer) } as unknown as HaijiaweClient;
 }
 
 describe('DoctorSection', () => {
@@ -48,10 +48,10 @@ describe('DoctorSection', () => {
 
   it('keeps the last report visible when a re-check fails', async () => {
     const doctor = vi
-      .fn<WenClient['doctor']>()
+      .fn<HaijiaweClient['doctor']>()
       .mockResolvedValueOnce(report())
       .mockRejectedValueOnce(new Error('连接被重置'));
-    live = mount(<DoctorSection client={{ doctor } as unknown as WenClient} />);
+    live = mount(<DoctorSection client={{ doctor } as unknown as HaijiaweClient} />);
     await waitFor(() => live!.container.querySelector('[data-testid="settings-doctor-checks"]') !== null);
 
     interact(() => {

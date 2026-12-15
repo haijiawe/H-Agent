@@ -33,10 +33,10 @@ use crate::board::{Board, NewTask, Status};
 use crate::run::{run, Plan, Report, TaskCounts};
 use crate::worker::{WorkerRunner, WorkerSpec};
 use crate::{valid_name, MAX_NAME_LEN};
+use haijiawe_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use wen_core::{Error, ErrorKind, Result};
 
 /// The only workflow generation this build reads.
 ///

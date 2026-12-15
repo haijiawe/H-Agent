@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use wen_core::{Error, ErrorKind, Result as CoreResult};
+use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::{Mode, Platform, Spec, Support, ERR_CLOSED, ERR_UNAVAILABLE};
 
@@ -71,7 +71,10 @@ fn write_profile(profile: &str) -> CoreResult<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("wen-sandbox-{}-{stamp}.sb", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "haijiawe-sandbox-{}-{stamp}.sb",
+        std::process::id()
+    ));
     std::fs::write(&path, profile).map_err(|error| {
         Error::new(
             ErrorKind::Refused,

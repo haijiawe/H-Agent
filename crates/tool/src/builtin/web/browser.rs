@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use haijiawe_exec::{Command, Pipe, Result as ExecResult, Runner};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wen_exec::{Command, Pipe, Result as ExecResult, Runner};
 
 use crate::builtin::remote_fs::{normalize_relative, RemoteFs, RemoteFsError};
 use crate::contract::{
@@ -119,7 +119,7 @@ impl BrowserCheck {
 }
 
 pub(crate) fn node_program() -> String {
-    std::env::var("WEN_NODE").unwrap_or_else(|_| "node".to_string())
+    std::env::var("HAIJIWE_NODE").unwrap_or_else(|_| "node".to_string())
 }
 
 fn node_is_new_enough() -> bool {
@@ -141,12 +141,12 @@ fn node_is_new_enough() -> bool {
         .is_some_and(|major| major >= 22)
 }
 
-/// The Chromium browser this machine will use. `WEN_BROWSER` wins; the
+/// The Chromium browser this machine will use. `HAIJIWE_BROWSER` wins; the
 /// fallback mirrors the helper's own discovery order so the tool list and the
 /// runtime agree.
 pub(crate) fn find_browser() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(explicit) = std::env::var_os("WEN_BROWSER") {
+    if let Some(explicit) = std::env::var_os("HAIJIWE_BROWSER") {
         candidates.push(PathBuf::from(explicit));
     }
     #[cfg(windows)]
@@ -204,8 +204,8 @@ impl Tool for BrowserCheck {
         true
     }
 
-    fn spec(&self) -> wen_llm::ToolSpec {
-        wen_llm::ToolSpec {
+    fn spec(&self) -> haijiawe_llm::ToolSpec {
+        haijiawe_llm::ToolSpec {
             name: "browser_check".into(),
             description: "Open a page in headless Edge/Chrome and verify it: title, visible \
                 selectors, required text, action results, optional screenshot under the \
@@ -518,7 +518,7 @@ impl Tool for RemoteBrowserCheck {
         true
     }
 
-    fn spec(&self) -> wen_llm::ToolSpec {
+    fn spec(&self) -> haijiawe_llm::ToolSpec {
         let mut spec = BrowserCheck::new().spec();
         spec.description = format!(
             "Run a browser check on the SSH host {} in its workspace {}. The check, its screenshots and every file URL are remote: the Node 22 helper is written into the remote workspace, launched with `node`, and the page is loaded there. Only loopback HTTP(S), ordinary HTTP(S) when allowRemote is true, and file:/// URLs under the remote workspace are accepted. H does not run a local browser for this call, does not download the page, and does not fetch or inspect the remote screenshot; it reports the helper's JSON, including screenshot bytes and path. If the remote helper cannot start, the call says so instead of falling back to this machine.",
@@ -610,7 +610,7 @@ impl Tool for RemoteBrowserCheck {
 
         let index = REMOTE_NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = format!(
-            ".wen/browser-checks/{}-{}-{}",
+            ".haijiawe/browser-checks/{}-{}-{}",
             std::process::id(),
             index,
             std::time::SystemTime::now()
@@ -847,7 +847,7 @@ fn helper_path() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let index = NEXT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "wen-browser-check-{}-{index}.mjs",
+        "haijiawe-browser-check-{}-{index}.mjs",
         std::process::id()
     ))
 }
@@ -962,7 +962,8 @@ mod tests {
     use std::sync::Mutex;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wen-browser-{}-{tag}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-browser-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         dir
@@ -979,12 +980,12 @@ mod tests {
 
     #[derive(Default)]
     struct FakeRunner {
-        result: Mutex<Option<wen_core::Result<ExecResult>>>,
+        result: Mutex<Option<haijiawe_core::Result<ExecResult>>>,
         commands: Mutex<Vec<Command>>,
     }
 
     impl Runner for FakeRunner {
-        fn run(&self, command: Command) -> wen_core::Result<ExecResult> {
+        fn run(&self, command: Command) -> haijiawe_core::Result<ExecResult> {
             self.commands
                 .lock()
                 .expect("commands")
@@ -993,7 +994,12 @@ mod tests {
                 .lock()
                 .expect("result")
                 .take()
-                .unwrap_or_else(|| Err(wen_core::Error::new(wen_core::ErrorKind::Io, "no result")))
+                .unwrap_or_else(|| {
+                    Err(haijiawe_core::Error::new(
+                        haijiawe_core::ErrorKind::Io,
+                        "no result",
+                    ))
+                })
         }
     }
 
@@ -1028,7 +1034,7 @@ mod tests {
             validate_url(url, &dir.to_string_lossy(), true)
                 .unwrap_or_else(|err| panic!("{url}: {err}"));
         }
-        let outside = std::env::temp_dir().join("wen-browser-remote-outside.html");
+        let outside = std::env::temp_dir().join("haijiawe-browser-remote-outside.html");
         fs::write(&outside, "outside").expect("outside file");
         let outside_url = format!("file:///{}", outside.to_string_lossy().replace('\\', "/"));
         let err = validate_url(&outside_url, &dir.to_string_lossy(), true).expect_err("outside");
@@ -1116,7 +1122,7 @@ mod tests {
             dir.join("page.html").to_string_lossy().replace('\\', "/")
         );
         validate_url(&file, &dir.to_string_lossy(), false).expect("workspace file URL");
-        let outside = std::env::temp_dir().join("wen-browser-outside.html");
+        let outside = std::env::temp_dir().join("haijiawe-browser-outside.html");
         fs::write(&outside, "outside").expect("outside file");
         let outside_url = format!("file:///{}", outside.to_string_lossy().replace('\\', "/"));
         let err = validate_url(&outside_url, &dir.to_string_lossy(), false).expect_err("outside");
@@ -1214,9 +1220,9 @@ mod tests {
         #[derive(Default)]
         struct Missing;
         impl Runner for Missing {
-            fn run(&self, _command: Command) -> wen_core::Result<ExecResult> {
-                Err(wen_core::Error::new(
-                    wen_core::ErrorKind::Io,
+            fn run(&self, _command: Command) -> haijiawe_core::Result<ExecResult> {
+                Err(haijiawe_core::Error::new(
+                    haijiawe_core::ErrorKind::Io,
                     "program not found",
                 ))
             }

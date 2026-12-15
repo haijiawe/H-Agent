@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 pub fn config_path() -> std::result::Result<PathBuf, String> {
-    wen_config::default_path().map_err(|error| error.message().to_string())
+    haijiawe_config::default_path().map_err(|error| error.message().to_string())
 }
 
 /// Read, edit, validate and atomically replace `config.json`.
@@ -54,7 +54,7 @@ fn write_root(path: &Path, root: &Value) -> std::result::Result<(), String> {
         file.sync_all()
             .map_err(|error| format!("sync {}: {error}", temp.display()))?;
     }
-    let loaded = match wen_config::Config::load(&temp) {
+    let loaded = match haijiawe_config::Config::load(&temp) {
         Ok(loaded) => loaded,
         Err(error) => {
             let _ = std::fs::remove_file(&temp);

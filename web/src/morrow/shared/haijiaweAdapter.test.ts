@@ -1,4 +1,4 @@
-// wenAdapter 的纯函数测试：输入是投影行，输出是 Morrow 模型，不需要 DOM。
+// haijiaweAdapter 的纯函数测试：输入是投影行，输出是 Morrow 模型，不需要 DOM。
 import { describe, expect, it } from 'vitest';
 import { setLocale } from '../../i18n';
 import {
@@ -12,7 +12,7 @@ import {
   sessionGroup,
   workspaceLabel,
   type AdapterInput,
-} from './wenAdapter';
+} from './haijiaweAdapter';
 import type { Row } from '../../state/transcript/rows';
 import type { DirListing, FileEntry, FileText } from '../../api/workspace/workbench';
 
@@ -52,7 +52,7 @@ const base: AdapterInput = {
   defaultApprove: 'web',
 };
 
-describe('wenAdapter', () => {
+describe('haijiaweAdapter', () => {
   it('maps the four status words the header already uses', () => {
     expect(adapterStatus({ status: 'idle', connecting: true, needsResync: false })).toBe('connecting');
     expect(adapterStatus({ status: 'idle', connecting: false, needsResync: true })).toBe('resync');
@@ -203,7 +203,7 @@ describe('wenAdapter', () => {
     const model = adapt({
       ...base,
       sessions: [
-        { id: 'a', title: '第一个会话', group: 'wen-master' },
+        { id: 'a', title: '第一个会话', group: 'haijiawe-master' },
         { id: 'b', title: '', group: 'e2e-workspace' },
       ],
     });
@@ -350,8 +350,8 @@ describe('wenAdapter', () => {
 
   it('labels a workspace group with its last directory, not the whole path', () => {
     // 服务端在 Windows 上给的是 \\?\ 前缀的扩展长度路径。
-    expect(workspaceLabel('\\\\?\\E:\\GitHub\\我的项目\\wen-master')).toBe('wen-master');
-    expect(workspaceLabel('E:\\wen-target\\e2e-workspace')).toBe('e2e-workspace');
+    expect(workspaceLabel('\\\\?\\E:\\GitHub\\我的项目\\haijiawe-master')).toBe('haijiawe-master');
+    expect(workspaceLabel('E:\\haijiawe-target\\e2e-workspace')).toBe('e2e-workspace');
     expect(workspaceLabel('/home/me/project/')).toBe('project');
     expect(workspaceLabel('')).toBe('临时');
     expect(workspaceLabel('   ')).toBe('临时');

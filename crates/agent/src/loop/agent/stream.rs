@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use wen_core::Error;
-use wen_llm::{Aggregator, Request, Stream, Usage};
+use haijiawe_core::Error;
+use haijiawe_llm::{Aggregator, Request, Stream, Usage};
 
 use crate::err::{
     cancelled_error, code_of, is_cancelled, refusal_error, retry_delay, retryable_of,
@@ -356,7 +356,7 @@ impl Agent {
         &self,
         attempt: usize,
         err: &Error,
-    ) -> wen_core::Result<bool> {
+    ) -> haijiawe_core::Result<bool> {
         if self.opt.hooks.is_empty() || attempt >= self.opt.max_retries {
             return Ok(false);
         }

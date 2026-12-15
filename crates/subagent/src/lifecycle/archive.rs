@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use wen_core::{Error, ErrorKind, EventType, Result};
+use haijiawe_core::{Error, ErrorKind, EventType, Result};
 
 use crate::authority;
 
@@ -103,11 +103,12 @@ pub fn payload(reason: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use haijiawe_core::{new_id, Event};
     use std::path::PathBuf;
-    use wen_core::{new_id, Event};
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wen-archive-{label}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-archive-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sessions")).expect("sessions dir");
         dir

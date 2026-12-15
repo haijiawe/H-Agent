@@ -6,6 +6,10 @@
 //! are appended through `Server::append_event`, which assigns the same `seq`
 //! and `ts` a running turn would.
 
+use haijiawe_agent::inbox::{enqueue, Inbox, Msg, Target};
+use haijiawe_core::Event;
+use haijiawe_server::api::Options;
+use haijiawe_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -15,10 +19,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use wen_agent::inbox::{enqueue, Inbox, Msg, Target};
-use wen_core::Event;
-use wen_server::api::Options;
-use wen_server::Server;
 
 struct TempGuard(PathBuf);
 
@@ -32,7 +32,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "wen-inbox-route-{}-{}-{}",
+        "haijiawe-inbox-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -87,7 +87,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-WEN-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));

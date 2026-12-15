@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install a built `wen` binary into a directory on your PATH.
+# Install a built `haijiawe` binary into a directory on your PATH.
 #
 # Copies a binary you already have; downloads nothing. Run it after
 # `cargo build --release` (or point --source at a release artifact).
@@ -31,7 +31,7 @@ done
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 if [ -z "$source_path" ]; then
-    for candidate in "$here/../target/release/h" "$here/../bin/wen"; do
+    for candidate in "$here/../target/release/h" "$here/../bin/haijiawe"; do
         if [ -f "$candidate" ]; then
             source_path=$candidate
             break
@@ -82,10 +82,10 @@ case ":${PATH}:" in
         if [ "$add_to_path" -eq 1 ]; then
             profile="${HOME}/.profile"
             touch "$profile"
-            if ! grep -F "wen install: $prefix" "$profile" >/dev/null 2>&1; then
+            if ! grep -F "haijiawe install: $prefix" "$profile" >/dev/null 2>&1; then
                 # Idempotent: the marker makes a second run a no-op, so nobody
                 # ends up with the same directory prepended five times.
-                printf '\n# wen install: %s\nexport PATH="%s:$PATH"\n' "$prefix" "$prefix" >>"$profile"
+                printf '\n# haijiawe install: %s\nexport PATH="%s:$PATH"\n' "$prefix" "$prefix" >>"$profile"
                 echo "path:      appended $prefix to $profile (new shells only)"
             else
                 echo "path:      $profile already exports $prefix"
@@ -98,4 +98,4 @@ case ":${PATH}:" in
 esac
 
 echo ""
-echo "next: wen doctor"
+echo "next: haijiawe doctor"

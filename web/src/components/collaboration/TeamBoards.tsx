@@ -1,4 +1,4 @@
-// The team-board view: what `wen team run` left on this machine, as one list.
+// The team-board view: what `haijiawe team run` left on this machine, as one list.
 //
 // Three things this pane refuses to do, because the API refuses to know them:
 //
@@ -610,7 +610,7 @@ export function TeamBoards({ load, dispatch, roster, log, stop, retry }: TeamBoa
           {reading && report === null ? ui("dyn.fcabadb2a7") : ui("dyn.7784972fc8")}
         </button>
       </div>
-      <p className="muted teams-note">{ui('ui.f31bae8ea0')}<code>wen team run</code>{ui('ui.dcd4550f8e')}</p>
+      <p className="muted teams-note">{ui('ui.f31bae8ea0')}<code>haijiawe team run</code>{ui('ui.dcd4550f8e')}</p>
       {rosterError === null ? null : (
         <p className="banner banner-error" role="alert">{ui('名册读取失败：{v1}（仍可手填 slug）', { v1: rosterError })}</p>
       )}
@@ -672,12 +672,12 @@ export function TeamBoards({ load, dispatch, roster, log, stop, retry }: TeamBoa
 
       {error !== null && (
         <p className="banner banner-error" role="alert">{ui('ui.52b5931e9a')}<code>{error}</code>{ui('ui.f4a0f9b982')}{' '}
-          <code>wen team list</code>。
+          <code>haijiawe team list</code>。
         </p>
       )}
 
       {!reading && error === null && boards.length === 0 && (
-        <p className="empty teams-empty">{ui('ui.9ee3bf127f')}<code>wen team list</code>{' '}{ui('ui.e9ea260e34')}</p>
+        <p className="empty teams-empty">{ui('ui.9ee3bf127f')}<code>haijiawe team list</code>{' '}{ui('ui.e9ea260e34')}</p>
       )}
 
       {boards.length > 0 && (

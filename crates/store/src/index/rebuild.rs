@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
+use haijiawe_core::{Error, ErrorKind, Event, Result};
+use haijiawe_session::{Projection, SessionView};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Transaction};
 use serde_json::Value as JsonValue;
-use wen_core::{Error, ErrorKind, Event, Result};
-use wen_session::{Projection, SessionView};
 
 use crate::schema::{
     trigger_statements, META_BYTES_KEY, META_DIR_BYTES_KEY, META_DIR_COUNT_KEY, META_DIR_HASH_KEY,
@@ -261,7 +261,7 @@ fn scan_session_log(id: &str, path: &Path) -> std::result::Result<Option<Scanned
     // Put's normalization rules also apply to Rebuild, so rows are identical
     // whichever path produced them.
     if session.status.is_empty() {
-        session.status = wen_protocol::status::IDLE.to_owned();
+        session.status = haijiawe_protocol::status::IDLE.to_owned();
     }
     for message in &mut state.messages {
         message.session_id = id.to_owned();
@@ -500,14 +500,17 @@ mod tests {
 
     #[test]
     fn abort_reasons_are_case_insensitive() {
-        assert!(wen_session::projection::is_abort_reason("  Cancelled "));
-        assert!(wen_session::projection::is_abort_reason("timeout"));
-        assert!(!wen_session::projection::is_abort_reason("done"));
+        assert!(haijiawe_session::projection::is_abort_reason(
+            "  Cancelled "
+        ));
+        assert!(haijiawe_session::projection::is_abort_reason("timeout"));
+        assert!(!haijiawe_session::projection::is_abort_reason("done"));
     }
 
     #[test]
     fn torn_final_line_is_dropped_without_touching_the_file() {
-        let dir = std::env::temp_dir().join(format!("wen-rebuild-torn-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-rebuild-torn-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s1.jsonl");
@@ -532,7 +535,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wen-rebuild-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("haijiawe-rebuild-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sessions")).expect("temp dir");
         dir
