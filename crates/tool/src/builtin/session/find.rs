@@ -75,6 +75,11 @@ impl SessionFind {
 }
 
 impl Tool for SessionFind {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
         agent_evolution_llm::ToolSpec {
             name: "session_find".into(),

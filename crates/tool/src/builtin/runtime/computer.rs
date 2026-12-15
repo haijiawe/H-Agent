@@ -340,6 +340,11 @@ impl ComputerTool {
 }
 
 impl Tool for ComputerTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
         agent_evolution_llm::ToolSpec {
             name: "computer".into(),

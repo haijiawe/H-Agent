@@ -201,6 +201,11 @@ impl BrowserSessionTool {
 }
 
 impl Tool for BrowserSessionTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
         agent_evolution_llm::ToolSpec {
             name: "browser_session".into(),

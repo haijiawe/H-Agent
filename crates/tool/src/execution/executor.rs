@@ -562,13 +562,22 @@ impl Executor {
         if let Some(budget) = tool.timeout() {
             bounded.deadline = Some(Instant::now() + budget);
         }
-        match panic::catch_unwind(AssertUnwindSafe(|| tool.call(bounded))) {
+        let mut result = match panic::catch_unwind(AssertUnwindSafe(|| tool.call(bounded))) {
             Ok(result) => result,
             Err(payload) => Result::error(
                 CODE_PANIC,
                 format!("tool {:?} panicked: {}", call.name, panic_text(&payload)),
             ),
+        };
+        // The trust boundary is the tool's own answer, stamped while the tool is
+        // still in hand. The loop, the log row and a cold replay then read one
+        // fact, instead of three name lists that a rename can leave behind.
+        if tool.untrusted() {
+            result
+                .meta
+                .insert("untrusted".into(), serde_json::Value::Bool(true));
         }
+        result
     }
 }
 

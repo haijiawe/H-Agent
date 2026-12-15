@@ -58,6 +58,11 @@ struct ReadPdfArgs {
 }
 
 impl Tool for ReadPdfTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     /// Reading a file cannot observe another read's half-finished work.
     fn parallel_safe(&self) -> bool {
         true

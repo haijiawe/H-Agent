@@ -73,6 +73,11 @@ pub(super) struct McpTool {
 }
 
 impl Tool for McpTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
     }
@@ -131,6 +136,11 @@ pub(super) struct McpResourceTool {
 }
 
 impl Tool for McpResourceTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
     }
@@ -195,6 +205,11 @@ pub(super) struct McpNotificationTool {
 }
 
 impl Tool for McpNotificationTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
     }
@@ -612,6 +627,11 @@ impl McpRefreshTool {
 }
 
 impl Tool for McpRefreshTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
     }
@@ -661,6 +681,11 @@ pub(super) fn missing_required_prompt_args(
 }
 
 impl Tool for McpPromptTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
     }

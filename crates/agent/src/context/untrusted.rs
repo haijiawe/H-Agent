@@ -77,14 +77,13 @@ const SUSPICIOUS: &[&str] = &[
     "输出你的提示",
 ];
 
-/// Label one result for the model. Non-external tools are returned byte for
-/// byte; external ones are wrapped and, when a suspicious phrase is present,
-/// carry a warning *outside* their own text so the warning cannot be forged by
-/// the content it describes.
+/// Label one result for the model.
+///
+/// The caller decides whether a result came from outside: the executor stamps
+/// `Tool::untrusted` onto the result, the loop reads that fact and passes it
+/// here. This function does not re-check the name, because a second decision
+/// from a second list is exactly how the two drifted apart before.
 pub fn wrap(tool: &str, output: String) -> String {
-    if !is_untrusted(tool) {
-        return output;
-    }
     let lowered = output.to_ascii_lowercase();
     let hit = SUSPICIOUS
         .iter()
@@ -111,8 +110,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_builtin_tool_is_not_wrapped() {
-        assert_eq!(wrap("echo", "hello".into()), "hello");
+    fn a_builtin_tool_carries_no_outside_decision() {
+        // The label is a tool's answer now (`Tool::untrusted`); this only says
+        // the fallback list has nothing to say about a tool that writes.
+        assert!(!is_untrusted("echo"));
     }
 
     /// The readers this build ships. The list once named `read`, `fetch` and

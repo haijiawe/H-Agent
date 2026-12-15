@@ -45,6 +45,11 @@ pub(super) struct SkillTool {
 static SKILL_SCHEMA: OnceLock<serde_json::Value> = OnceLock::new();
 
 impl Tool for SkillTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: SKILL_TOOL_NAME.to_string(),

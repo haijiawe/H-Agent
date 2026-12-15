@@ -223,7 +223,7 @@ cargo test --offline -p agent-evolution-core --test contract
 | `crates/tool/src/builtin/mod.rs` 的注册与 `names(options)` | 测试和文档用的排序名单会对不上 |
 | `crates/tool/src/safety/policy.rs`：`default_rules` 的 `Rule::new("fs_write", …)` 与 `"fs_write" \| "fs_edit" => "write"` 这类 kind 映射 | 从“询问/拒绝”掉进兜底，或前端把写的风险画成读 |
 | `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（八个只读名） | 计划模式当场变成“什么都不给” |
-| `crates/agent/src/context/untrusted.rs` 的 `EXACT` | 该裹 untrusted 标记的输出不裹了，提示注入面变大 |
+| `crates/agent/src/context/untrusted.rs` 的 `EXACT` | 该裹 untrusted 标记的输出不裹了，提示注入面变大。首选做法是在工具里覆盖 `Tool::untrusted`（见下），这张表只是兜底 |
 | `crates/agent/src/loop/search.rs` 的标签表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出 |
 | `web/src/**/approvalRisk.ts` 的 `READ_TOOLS`、`ApprovalDialog.tsx` 的工具分组 | 前端把读当写、把写当读 |
 
@@ -253,6 +253,23 @@ cargo test --offline -p agent-evolution-runtime the_hand_written_name_lists
 它也是踩出来的：`is_untrusted` 长期停在改名前的 `read`/`fetch`/`pdf`，于是 `fs_read`、`fs_grep`、`read_pdf`
 的工作区内容一直没有被裹 untrusted 标记——安全默认值无声地变成了“不裹”。现在 `EXACT` 只写这次构建真有的
 名字，旧拼法留在 `LEGACY` 里，并在注释里说明它不参与校验：多一个死名字不花钱，少一个真名字就漏一次标记。
+
+不过名字表终归是离工具太远的东西，所以信任边界的第一来源是**工具自己**：
+
+```rust
+impl Tool for FsRead {
+    fn untrusted(&self) -> bool {
+        true
+    }
+}
+```
+
+执行器在调用返回处把答案盖到结果的 `meta.untrusted` 上，循环据此决定裹不裹、日志行也据此写；冷恢复只读
+日志里那一位，不再自己算一遍。默认是 `false`：只写、只计数、只问人的工具不裹，因为那会把模型的注意力花在
+我们自己写的字上。这张表因此只服务两种工具——一个还没实现该方法的第三方 `Tool`，或者一个在这个 crate 里
+只剩字符串的名字——加工具时该做的是写方法，不是改表。
+
+`crates/tool/tests/declarations.rs` 要求每个内置工具在这个问题上表态：新工具不进表就 panic，改错就断言失败。
 
 ## 共同门禁
 

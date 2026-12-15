@@ -90,6 +90,11 @@ impl WebFetchTool {
 }
 
 impl Tool for WebFetchTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     /// Observing only: two of these may run at once without either seeing the
     /// other's half-finished work.
     fn parallel_safe(&self) -> bool {
@@ -263,6 +268,11 @@ fn parse_hits(value: &Value) -> Option<Vec<Hit>> {
 }
 
 impl Tool for WebSearchTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     /// Observing only: two of these may run at once without either seeing the
     /// other's half-finished work.
     fn parallel_safe(&self) -> bool {

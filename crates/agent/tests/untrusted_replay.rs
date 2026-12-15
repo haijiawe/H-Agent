@@ -78,6 +78,71 @@ fn tool_messages(req: &agent_evolution_llm::Request) -> Vec<String> {
 }
 
 #[test]
+fn a_tool_that_says_it_reads_outside_is_labelled_under_any_name() {
+    // The declaration is the primary source: a tool whose name means nothing to
+    // this crate still gets the boundary when its result says the output came
+    // from outside. That is what lets a fork add a reader without editing a
+    // list in another crate.
+    struct Declared;
+
+    impl ToolRunner for Declared {
+        fn specs(&self) -> Vec<ToolSpec> {
+            vec![ToolSpec {
+                name: "vendor_reader".into(),
+                description: "read".into(),
+                schema: json!({"type": "object"}),
+            }]
+        }
+
+        fn run(&self, _call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+            Ok(ToolResult {
+                output: "a file's bytes".into(),
+                meta: Some(json!({"untrusted": true})),
+                ..Default::default()
+            })
+        }
+    }
+
+    let path = temp_log("untrusted-declared");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(vec![
+            Delta {
+                tool_call: Some(ToolCallDelta {
+                    index: 0,
+                    id: "c0".into(),
+                    name: "vendor_reader".into(),
+                    args_fragment: "{}".into(),
+                }),
+                ..Default::default()
+            },
+            Delta {
+                stop_reason: Some("tool_calls".into()),
+                ..Default::default()
+            },
+        ]),
+        final_text(),
+    ]));
+    let mut opt = Options::new(
+        provider.clone(),
+        Arc::new(open_store(&path)),
+        MODEL,
+        SESSION,
+        WORKSPACE,
+    );
+    opt.tools = Some(Arc::new(Declared));
+    let agent = Agent::new(opt).expect("agent");
+    let (_result, error) = agent.run("go");
+    assert!(error.is_none(), "turn failed: {:?}", error);
+
+    let seen = tool_messages(&provider.requests()[1]);
+    assert!(
+        seen[0].contains("[agent-evolution: untrusted tool output from \"vendor_reader\""),
+        "a declared reader went unlabelled: {:?}",
+        seen[0]
+    );
+}
+
+#[test]
 fn a_cold_replay_keeps_the_untrusted_wrapper() {
     let path = temp_log("untrusted-replay");
     let first = Arc::new(ScriptedProvider::new(vec![call_step(), final_text()]));

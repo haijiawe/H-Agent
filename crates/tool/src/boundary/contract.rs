@@ -239,6 +239,20 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether this tool's output can carry an instruction from outside the
+    /// harness: a command's text, a file's bytes, a page, another model's
+    /// answer.
+    ///
+    /// The executor stamps the answer onto the result, so the trust boundary is
+    /// decided by the tool next to the code that reads, instead of by a name
+    /// list in the loop that has to be kept in step with it. `false` is the
+    /// default because a tool that only writes, counts or asks a human carries
+    /// nothing an outsider chose — and labelling it would spend the model's
+    /// attention on text that is already ours.
+    fn untrusted(&self) -> bool {
+        false
+    }
+
     /// How long one call of this tool may take, or `None` for "no budget".
     ///
     /// The executor turns this into a deadline on the call; the tool decides

@@ -332,6 +332,19 @@ impl Agent {
                     ))
                 }
             };
+            // One question, two answers. The tool says whether its output can
+            // carry an outsider's instruction, and the executor stamps that onto
+            // the result, so the tool next to the code that reads is the source.
+            // The name list stays as the fallback for a tool that cannot say —
+            // an implementation that predates the method, or a name this crate
+            // only ever sees as a string.
+            let untrusted = res
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get("untrusted"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || crate::untrusted::is_untrusted(&call.name);
             let mut m = Map::new();
             m.insert("callId".into(), json!(call.id));
             m.insert("tool".into(), json!(call.name));
@@ -352,7 +365,7 @@ impl Agent {
             // boundary. Without this the live copy was wrapped and the history
             // rebuilt after a restart was not, which made the boundary depend on
             // whether the process had restarted.
-            if crate::untrusted::is_untrusted(&call.name) {
+            if untrusted {
                 let meta = m.entry("meta").or_insert_with(|| Value::Object(Map::new()));
                 if let Value::Object(meta) = meta {
                     meta.insert("untrusted".into(), Value::Bool(true));
@@ -426,7 +439,11 @@ impl Agent {
                 Some(note) => format!("{output}\n\n{note}"),
                 None => output,
             };
-            let output = crate::untrusted::wrap(&call.name, output);
+            let output = if untrusted {
+                crate::untrusted::wrap(&call.name, output)
+            } else {
+                output
+            };
             msgs.push(Message::tool_result(&call.id, output));
             if !res.parts.is_empty() {
                 parts.extend(res.parts);

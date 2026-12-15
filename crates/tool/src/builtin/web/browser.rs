@@ -199,6 +199,11 @@ impl Default for BrowserCheck {
 }
 
 impl Tool for BrowserCheck {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
         agent_evolution_llm::ToolSpec {
             name: "browser_check".into(),
@@ -508,6 +513,11 @@ exit 1
 }
 
 impl Tool for RemoteBrowserCheck {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
         let mut spec = BrowserCheck::new().spec();
         spec.description = format!(

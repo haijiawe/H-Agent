@@ -82,6 +82,11 @@ enum AttachKind {
 }
 
 impl Tool for ReadMediaTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn parallel_safe(&self) -> bool {
         true
     }
@@ -511,6 +516,11 @@ struct RemoteReadMediaArgs {
 }
 
 impl Tool for RemoteReadMediaTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn parallel_safe(&self) -> bool {
         true
     }

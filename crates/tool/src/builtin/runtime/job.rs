@@ -1182,6 +1182,11 @@ impl JobTool {
 }
 
 impl Tool for JobTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> agent_evolution_llm::ToolSpec {
         let idempotency_line = if self.receipts.is_some() {
             "\n\nIdempotency: for a start whose crash-retry must not launch a second process, pass a stable \"idempotencyKey\". The first start records its result under that key; a later start with the same key, command and scope returns the recorded result instead of starting again. If a previous start claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — check action=list and the manifests before using a new key. Do not reuse a key for a different command. Only start accepts this argument."

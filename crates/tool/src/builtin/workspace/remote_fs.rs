@@ -1153,6 +1153,11 @@ impl RemoteFsRead {
 }
 
 impl Tool for RemoteFsRead {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn parallel_safe(&self) -> bool {
         true
     }
@@ -1264,6 +1269,11 @@ impl RemoteFsReadImage {
 }
 
 impl Tool for RemoteFsReadImage {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn parallel_safe(&self) -> bool {
         true
     }
@@ -1863,6 +1873,11 @@ impl RemoteFsGrep {
 }
 
 impl Tool for RemoteFsGrep {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn timeout(&self) -> Option<Duration> {
         Some(GREP_BUDGET)
     }

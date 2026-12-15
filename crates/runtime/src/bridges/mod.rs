@@ -94,6 +94,11 @@ impl PluginTool {
 }
 
 impl Tool for PluginTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         self.spec.clone()
     }
@@ -202,6 +207,11 @@ impl ExpertTool {
 }
 
 impl Tool for ExpertTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: EXPERT_TOOL_NAME.to_string(),
@@ -589,6 +599,11 @@ fn team_schema(advertise_expert: bool) -> Value {
 }
 
 impl Tool for TeamTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: TEAM_TOOL_NAME.to_string(),
@@ -1306,6 +1321,11 @@ impl WorkflowTool {
 }
 
 impl Tool for WorkflowTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WORKFLOW_TOOL_NAME.to_string(),

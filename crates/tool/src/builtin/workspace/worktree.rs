@@ -1012,6 +1012,11 @@ impl RemoteWorktreeTool {
 }
 
 impl Tool for RemoteWorktreeTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         let containment = format!(
             "Process: git runs on {} through OpenSSH in the remote workspace; Agent Evolution installs no local sandbox on that process, so the remote host and its account are the boundary. A timeout stops the local ssh client, not a git process that may survive its session.",
@@ -1140,6 +1145,11 @@ fn classify_remote_git_failure(stdout: &[u8], stderr: &str) -> &'static str {
 }
 
 impl Tool for WorktreeTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         let containment = match &self.sandbox {
             Some(sandbox) => format!(

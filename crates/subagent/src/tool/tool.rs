@@ -159,6 +159,11 @@ pub(crate) struct DelegateTool {
 }
 
 impl Tool for DelegateTool {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         spec()
     }

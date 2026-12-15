@@ -208,6 +208,11 @@ struct GrepArgs {
 }
 
 impl Tool for FsRead {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     /// Observing only: two of these may run at once without either seeing the
     /// other's half-finished work.
     fn parallel_safe(&self) -> bool {
@@ -865,6 +870,11 @@ impl Tool for FsGlob {
 }
 
 impl Tool for FsGrep {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     /// A search can walk a large tree; the loop below checks the deadline between
     /// files and hands back what it found instead of pretending it finished.
     fn timeout(&self) -> Option<Duration> {
