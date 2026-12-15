@@ -1,0 +1,16 @@
+[package]
+name = "agent-evolution-kernel"
+description = "the one crate a fork depends on: the kernel's public surface, re-exported"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+agent-evolution-agent = { path = "../agent" }
+agent-evolution-config = { path = "../config" }
+agent-evolution-core = { path = "../core" }
+agent-evolution-llm = { path = "../llm" }
+agent-evolution-runtime = { path = "../runtime" }
+agent-evolution-session = { path = "../session" }
+agent-evolution-tool = { path = "../tool" }

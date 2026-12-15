@@ -54,6 +54,7 @@ crate 是 Cargo 在编译期唯一强制的依赖边，所以这张层图用 cra
 | `agent-evolution-plugin` | L2 | 走 stdio JSON-RPC 的插件宿主，一套协议，没有第二种传输 | 没有清单就跑插件 |
 | `agent-evolution-team` | L2 | 共享任务板上的并行 worker | 让两个 worker 写同一个 scope |
 | `agent-evolution-context` | L2 | 事件日志之上的可寻址块：区间、账本、事件 | 写日志 |
+| `agent-evolution-kernel` | L3 | 门面：把宿主必须拿到的类型重新导出一次，让二改只依赖一个箱子 | 有任何逻辑 |
 | `agent-evolution-server` | L3 | 日志之上的 HTTP/1.1 + WebSocket | 装 agent 逻辑 |
 | `agent-evolution-cli` | L3 | `agent-evolution` 二进制 | 持有本该属于某个 crate 的逻辑 |
 

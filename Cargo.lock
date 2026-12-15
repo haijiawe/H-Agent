@@ -126,6 +126,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-evolution-kernel"
+version = "0.2.1"
+dependencies = [
+ "agent-evolution-agent",
+ "agent-evolution-config",
+ "agent-evolution-core",
+ "agent-evolution-llm",
+ "agent-evolution-runtime",
+ "agent-evolution-session",
+ "agent-evolution-tool",
+]
+
+[[package]]
 name = "agent-evolution-llm"
 version = "0.2.1"
 dependencies = [

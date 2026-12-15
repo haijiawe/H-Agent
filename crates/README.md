@@ -13,7 +13,7 @@
 | **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config` |
 | **L1** | 与外界打交道的**机制**：起进程、关进程、连网络、说 MCP、读技能、读名册、读工作台 | 可以依赖 L0 | `exec`、`sandbox`、`mcp`、`skill`、`net`、`experts`、`workbench` |
 | **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`context` |
-| **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `agent-evolution` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`cli` |
+| **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `agent-evolution` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
 
 分层图写在根目录 `architecture.yaml` 里，不是在某个人的脑子里；`crate.undeclared`（用了没声明的 crate）、
 `edge.upward`（依赖指向上层）、`edge.forbidden`（明确禁止的边，例如 `core` 不许依赖 `config`）都会让

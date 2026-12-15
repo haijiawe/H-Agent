@@ -153,7 +153,7 @@ Agent Evolution 的自我进化不是“模型说自己变强了”，而是一�
 
 ## 架构
 
-二十五个产品 crate，四层，依赖方向由 `architecture.yaml` 和 `tools/archcheck` 守住：
+二十六个产品 crate，四层，依赖方向由 `architecture.yaml` 和 `tools/archcheck` 守住：
 
 | 层 | 代表 crate | 责任 |
 | --- | --- | --- |
