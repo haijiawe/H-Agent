@@ -23,6 +23,22 @@ pub use agent_evolution_core::{Error, ErrorKind, Event, EventType, Result};
 pub use agent_evolution_llm::{
     Delta, Provider, Request, Stream, ToolCall, ToolCallDelta, ToolSpec,
 };
-pub use agent_evolution_runtime::{Host, Runtime, RuntimeOptions};
+// The assembly door, not just the pieces. `build` is where a sandbox mode
+// becomes a tool set and a policy, and `WiredTools` is what comes out: a
+// registry, the policy that gates it, and the executor the loop runs through.
+// A fork that could name `Tool` but not `build` would have to copy the wiring,
+// which is the one thing this crate exists to prevent.
+pub use agent_evolution_runtime::{build, BuildOptions, BuildOptionsBuilder};
+pub use agent_evolution_runtime::{Host, Runtime, RuntimeOptions, WiredTools};
 pub use agent_evolution_session::{Options as StoreOptions, Store};
-pub use agent_evolution_tool::{Call, Executor, Registry, Rule, Rules, Tool};
+// `Class` is here because `BuildOptions::builder(..).tool(tool, class)` takes one:
+// a host adding its own tool cannot call that setter without naming the class,
+// and a class picked from a private table is how a tool ends up unrunnable.
+//
+// `CallResult` is `agent_evolution_tool::Result` — what `Tool::call` returns —
+// renamed at this boundary so it does not collide with the `Result` a fallible
+// function returns. Without it a host can import `Tool` and still not write an
+// `impl Tool for MyTool`, which is the shortest path to a silent fork.
+pub use agent_evolution_tool::{
+    Call, Class, Executor, Registry, Result as CallResult, Rule, Rules, Tool,
+};

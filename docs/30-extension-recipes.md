@@ -128,6 +128,25 @@ drop 时关闭它们。还没迁移的调用方可以继续使用
 `agent_evolution_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
 `Runtime::as_wired` / `Runtime::into_wired` 拿到低层值。
 
+低层那三个名字也在门面上（`agent_evolution_kernel::{build, BuildOptions, WiredTools}`），所以只依赖
+kernel 的宿主同样能装配，不用反过来依赖 `runtime`。要么只加工具，用 builder：
+
+```rust
+let wired = agent_evolution_kernel::build(
+    agent_evolution_kernel::BuildOptions::builder(
+        &cfg, provider, "my-model", data_dir, workspace, "read-only",
+    )
+    .tool(std::sync::Arc::new(MyTool::new()), agent_evolution_kernel::Class::Read)
+    .build(),
+)?;
+let tools = wired.runner();      // 交给 AgentOptions.tools
+```
+
+`crates/kernel/tests/host_skeleton.rs` 把这条路走完并断言：默认工具集装配出来、read-only 回合里
+`fs_read` 拿到真内容并落一对 `tool/call` + `tool/result`、`fs_write` 被拒且文件没落盘、`Class::Write`
+的宿主工具在 read-only 里同样被拒。`Class` 和 `CallResult` 也是因此才在门面上的——前者是 `.tool()`
+的入参，后者是 `impl Tool` 的返回类型。
+
 如果宿主还要跑一轮对话，用 `Host`。它拥有 runtime 和 agent，保证 MCP 客户端与插件
 宿主不会在第一次工具调用前被 drop：
 
