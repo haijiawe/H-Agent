@@ -402,6 +402,12 @@ const DECLARED: &[(&str, Class, &str)] = &[
     ("lsp", Class::Lsp, ""),
 ];
 
+/// The table as data, so a test in another crate can ask "is this name
+/// classified?" instead of keeping its own copy of the answer.
+pub fn declared() -> &'static [(&'static str, Class, &'static str)] {
+    DECLARED
+}
+
 /// What one mode does about one class, or `None` when the tool gets no rule at
 /// all — a confined mode that has no reason to offer it, where the fallback
 /// denies. Never returning a rule is not the same as denying one: only a class

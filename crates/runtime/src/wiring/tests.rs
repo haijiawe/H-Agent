@@ -831,6 +831,28 @@ fn runtime_facade_exposes_the_wired_registry() {
     assert!(!runtime.catalog().is_empty(), "built-ins must be visible");
 }
 
+/// `tool_search` finds a tool by its Chinese alias, so a label is a claim that a
+/// tool exists and can be searched for. Nothing fails when the claim goes stale:
+/// the alias simply points at nothing, and the model searches a name that is not
+/// there. The policy table is the other list that has to name every tool, so it
+/// is the witness here — a label with no class is a label for a tool this build
+/// does not have.
+#[test]
+fn every_search_label_names_a_tool_the_policy_knows() {
+    let classified: std::collections::BTreeSet<&str> = agent_evolution_tool::policy::declared()
+        .iter()
+        .map(|(name, _, _)| *name)
+        .collect();
+    for (name, words) in agent_evolution_agent::search::LABELS {
+        assert!(
+            classified.contains(name),
+            "tool_search carries an alias for {name:?}, which the policy table does not classify; \
+             a renamed or deleted tool must take its labels with it"
+        );
+        assert!(!words.is_empty(), "{name:?} has an empty alias list");
+    }
+}
+
 /// The kernel keeps the same fact — "this is a tool" — in more than one crate:
 /// plan mode's read-only set (`PLAN_TOOLS`) and the trust boundary's readers
 /// (`untrusted::EXACT`). Both are hand written, and a rename updates the tool

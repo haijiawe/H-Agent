@@ -221,10 +221,10 @@ cargo test --offline -p agent-evolution-core --test contract
 |---|---|
 | `crates/tool/src/builtin/**` 里的 `name:` 字面量 | 名字的源头，其余全部派生自它 |
 | `crates/tool/src/builtin/mod.rs` 的注册与 `names(options)` | 测试和文档用的排序名单会对不上 |
-| `crates/tool/src/safety/policy.rs` 的 `DECLARED` 表（一行一个工具：名字、类别、路径模式） | 从“询问/拒绝”掉进兜底。类别决定三种模式的动作，一行改错会同时移动一批工具，所以决策由 `crates/tool/tests/policy_decisions.rs` 逐条钉住 |
+| `crates/tool/src/safety/policy.rs` 的 `DECLARED` 表（一行一个工具：名字、类别、路径模式） | 从“询问/拒绝”掉进兜底。类别决定三种模式的动作，一行改错会同时移动一批工具，所以决策由 `crates/tool/tests/policy_decisions.rs` 逐条钉住。表经 `pub fn declared()` 暴露成数据，别的 crate 拿它当“这个工具存在”的凭据 |
 | `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（八个只读名） | 计划模式当场变成“什么都不给” |
 | `crates/agent/src/context/untrusted.rs` 的 `EXACT` | 该裹 untrusted 标记的输出不裹了，提示注入面变大。首选做法是在工具里覆盖 `Tool::untrusted`（见下），这张表只是兜底 |
-| `crates/agent/src/loop/search.rs` 的标签表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出 |
+| `crates/agent/src/loop/search.rs` 的 `LABELS` 表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出。这张表是数据（`pub const LABELS`），`crates/runtime/src/wiring/tests.rs` 断言每个标签名都能在 `policy::declared()` 里找到，所以改名/删工具时标签会先亮 |
 | `web/src/**/approvalRisk.ts` 的 `READ_TOOLS`、`ApprovalDialog.tsx` 的工具分组 | 前端把读当写、把写当读 |
 
 不用改的：`tests/conformance/**` 里的 `"fs_read"` 是历史日志数据，只是字符串，不是登记表——那是

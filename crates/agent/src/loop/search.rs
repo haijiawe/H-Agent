@@ -23,37 +23,46 @@ const MAX_RESULTS: usize = 5;
 /// Chinese capability words for the built-in tools. They are search aliases,
 /// not wire names: the model still calls `repo_map`, but a query like
 /// `仓库结构` can find it without relying on the model to translate first.
+///
+/// A table rather than a `match`, so the names can be read — and checked — as
+/// data: `crates/runtime/src/wiring/tests.rs` holds every one of them to the
+/// policy table, which is how a label stops outliving the tool it names.
+pub const LABELS: &[(&str, &[&str])] = &[
+    ("repo_map", &["仓库结构", "代码地图", "项目结构", "符号表"]),
+    ("read_image", &["看图", "图片", "截图", "图像"]),
+    ("read_pdf", &["PDF", "PDF文档", "文档"]),
+    ("read_media", &["音视频", "媒体", "视频", "音频"]),
+    ("web_fetch", &["抓网页", "网页内容", "读取网页", "链接"]),
+    ("web_search", &["联网搜索", "网络搜索", "搜索", "查资料"]),
+    ("browser_check", &["浏览器", "打开网页", "网页检查", "截图"]),
+    ("browser_session", &["浏览器会话", "浏览器", "网页"]),
+    ("worktree", &["工作树", "隔离分支", "临时工作区"]),
+    ("lsp", &["语言服务", "跳转定义", "查找引用", "代码补全"]),
+    ("checkpoint", &["检查点", "快照", "回滚"]),
+    ("computer", &["桌面", "截图", "鼠标", "键盘"]),
+    ("job", &["后台任务", "作业"]),
+    ("pty", &["终端", "伪终端"]),
+    ("ask_user_question", &["问用户", "确认", "澄清"]),
+    ("final_answer", &["最终回答", "提交答案"]),
+    ("progress", &["进度", "进展"]),
+    ("verify", &["验证", "测试", "门禁"]),
+    ("present", &["交付", "展示", "文件"]),
+    ("environment", &["环境", "初始化"]),
+    ("todo_write", &["待办", "任务清单"]),
+    ("shell", &["命令", "终端"]),
+    ("fs_read", &["读文件"]),
+    ("fs_write", &["写文件"]),
+    ("fs_edit", &["改文件"]),
+    ("fs_glob", &["找文件"]),
+    ("fs_grep", &["搜内容"]),
+];
+
 fn aliases_for(name: &str) -> &'static [&'static str] {
-    match name {
-        "repo_map" => &["仓库结构", "代码地图", "项目结构", "符号表"],
-        "read_image" => &["看图", "图片", "截图", "图像"],
-        "read_pdf" => &["PDF", "PDF文档", "文档"],
-        "read_media" => &["音视频", "媒体", "视频", "音频"],
-        "web_fetch" => &["抓网页", "网页内容", "读取网页", "链接"],
-        "web_search" => &["联网搜索", "网络搜索", "搜索", "查资料"],
-        "browser_check" => &["浏览器", "打开网页", "网页检查", "截图"],
-        "browser_session" => &["浏览器会话", "浏览器", "网页"],
-        "worktree" => &["工作树", "隔离分支", "临时工作区"],
-        "lsp" => &["语言服务", "跳转定义", "查找引用", "代码补全"],
-        "checkpoint" => &["检查点", "快照", "回滚"],
-        "computer" => &["桌面", "截图", "鼠标", "键盘"],
-        "job" => &["后台任务", "作业"],
-        "pty" => &["终端", "伪终端"],
-        "ask_user_question" => &["问用户", "确认", "澄清"],
-        "final_answer" => &["最终回答", "提交答案"],
-        "progress" => &["进度", "进展"],
-        "verify" => &["验证", "测试", "门禁"],
-        "present" => &["交付", "展示", "文件"],
-        "environment" => &["环境", "初始化"],
-        "todo_write" => &["待办", "任务清单"],
-        "shell" => &["命令", "终端"],
-        "fs_read" => &["读文件"],
-        "fs_write" => &["写文件"],
-        "fs_edit" => &["改文件"],
-        "fs_glob" => &["找文件"],
-        "fs_grep" => &["搜内容"],
-        _ => &[],
-    }
+    LABELS
+        .iter()
+        .find(|(tool, _)| *tool == name)
+        .map(|(_, words)| *words)
+        .unwrap_or(&[])
 }
 
 /// A runner that advertises `core` plus [`SEARCH_TOOL`] up front, and grows the
