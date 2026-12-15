@@ -831,6 +831,53 @@ fn runtime_facade_exposes_the_wired_registry() {
     assert!(!runtime.catalog().is_empty(), "built-ins must be visible");
 }
 
+/// The kernel keeps the same fact — "this is a tool" — in more than one crate:
+/// plan mode's read-only set (`PLAN_TOOLS`) and the trust boundary's readers
+/// (`untrusted::EXACT`). Both are hand written, and a rename updates the tool
+/// before it updates them, which is the order that hides the mistake. This is
+/// the check that makes the order visible.
+///
+/// The second list is the dangerous one: when it drifts, nothing fails — the
+/// label is simply not applied to a file read. That is what happened once,
+/// when `read`/`fetch`/`pdf` outlived the tools they named.
+#[test]
+fn the_hand_written_name_lists_name_tools_this_build_wires() {
+    let cfg = Config::defaults();
+    let base = scratch("kernel-names");
+    let workspace = base.to_string_lossy().to_string();
+    let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
+    let wired: std::collections::BTreeSet<String> = runtime.names().into_iter().collect();
+
+    // A host without a network client wires neither network tool, and this
+    // fixture has none. Plan mode still names them: a mode says what may run,
+    // not what one host happens to carry.
+    let needs_network = ["web_fetch", "web_search"];
+    for name in agent_evolution_agent::PLAN_TOOLS {
+        if needs_network.contains(&name) {
+            continue;
+        }
+        assert!(
+            wired.contains(name),
+            "plan mode offers {name:?}, but this build wires no tool by that name; \
+             a rename must update PLAN_TOOLS too"
+        );
+    }
+
+    // Only the readers every build has are asserted. The rest of `EXACT` names
+    // tools that appear when their feature is on (`job`, `subagent`, `skill`,
+    // `session_*`), which this minimal fixture leaves out on purpose.
+    for name in agent_evolution_agent::untrusted::EXACT {
+        if !(name.starts_with("fs_") || name.starts_with("read_")) {
+            continue;
+        }
+        assert!(
+            wired.contains(*name),
+            "the trust boundary names {name:?}, but this build wires no tool by that name; \
+             a rename must update untrusted::EXACT too"
+        );
+    }
+}
+
 /// `ptc.enabled` is the only switch: the tool exists when it is on, and the
 /// executor built afterwards is the one its inner calls run on. A script with
 /// no tool call in it still proves the seam, because reaching the result means

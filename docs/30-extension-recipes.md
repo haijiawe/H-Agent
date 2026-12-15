@@ -223,7 +223,7 @@ cargo test --offline -p agent-evolution-core --test contract
 | `crates/tool/src/builtin/mod.rs` 的注册与 `names(options)` | 测试和文档用的排序名单会对不上 |
 | `crates/tool/src/safety/policy.rs`：`default_rules` 的 `Rule::new("fs_write", …)` 与 `"fs_write" \| "fs_edit" => "write"` 这类 kind 映射 | 从“询问/拒绝”掉进兜底，或前端把写的风险画成读 |
 | `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（八个只读名） | 计划模式当场变成“什么都不给” |
-| `crates/agent/src/context/untrusted.rs` 的 `is_untrusted` | 该裹 untrusted 标记的输出不裹了，提示注入面变大 |
+| `crates/agent/src/context/untrusted.rs` 的 `EXACT` | 该裹 untrusted 标记的输出不裹了，提示注入面变大 |
 | `crates/agent/src/loop/search.rs` 的标签表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出 |
 | `web/src/**/approvalRisk.ts` 的 `READ_TOOLS`、`ApprovalDialog.tsx` 的工具分组 | 前端把读当写、把写当读 |
 
@@ -238,6 +238,21 @@ pwsh -File check.ps1
 ```
 
 策略单测按名字断言，所以漏改会在这里先亮，而不是等到线上某次写入没被问。
+
+名单里有两处是**跨 crate 的手写表**——计划模式的 `PLAN_TOOLS` 和信任边界的 `EXACT`——它们离工具本身很远，
+改名时最容易漏。所以还有一条接线级检查，跑在真实装配出来的工具集上：
+
+```text
+cargo test --offline -p agent-evolution-runtime the_hand_written_name_lists
+```
+
+`the_hand_written_name_lists_name_tools_this_build_wires` 要求这两个表里的每个名字，要么是这次装配真的接上了的
+工具，要么是测试里明写的例外（`web_fetch`/`web_search` 只在宿主有网络客户端时存在；`job`/`subagent`/`skill`/
+`session_*` 在最小装配里故意不接）。写对了名字但工具没接上，这条先亮。
+
+它也是踩出来的：`is_untrusted` 长期停在改名前的 `read`/`fetch`/`pdf`，于是 `fs_read`、`fs_grep`、`read_pdf`
+的工作区内容一直没有被裹 untrusted 标记——安全默认值无声地变成了“不裹”。现在 `EXACT` 只写这次构建真有的
+名字，旧拼法留在 `LEGACY` 里，并在注释里说明它不参与校验：多一个死名字不花钱，少一个真名字就漏一次标记。
 
 ## 共同门禁
 
