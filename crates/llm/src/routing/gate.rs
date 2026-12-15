@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use agent_evolution_core::{fingerprint, Result};
+use h_core::{fingerprint, Result};
 
 use crate::cache::{tools_fingerprint, CacheMode, CachePolicy};
 use crate::contract::{Delta, Request, Role, Stream};

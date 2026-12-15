@@ -1,6 +1,6 @@
 // 终端面板（右栏）。这个文件**不实现终端**。
 //
-// Agent Evolution 已经有一份成熟的实现，直接用：
+// H 已经有一份成熟的实现，直接用：
 //   - `state/workspace/terminal.ts` 的 TerminalStore 管 socket、命令、日志、取消；
 //   - `components/ide/TerminalPanel` 管画出来的工具行、五色日志、输入行，以及
 //     「读者往上滚之后不再抢回尾部」的 stickRef。抄一遍必定走散，所以这里不抄。

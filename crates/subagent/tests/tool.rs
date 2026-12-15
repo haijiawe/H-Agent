@@ -2,8 +2,8 @@
 
 mod common;
 
-use agent_evolution_llm::{Message, Request};
-use agent_evolution_subagent::{spec, tool_schema, CODE_DEPTH_EXCEEDED, TOOL_NAME};
+use h_llm::{Message, Request};
+use h_subagent::{spec, tool_schema, CODE_DEPTH_EXCEEDED, TOOL_NAME};
 use serde_json::json;
 
 #[test]

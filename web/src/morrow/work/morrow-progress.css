@@ -1,6 +1,6 @@
 /* 进展浮窗分片：右上胶囊、三块并排统计、明细展开与四态。
  * 数据全部只读，所有能点的控件只切展开态或展开明细；不画参考实现里的
- * openExternal/revealArtifact 之类 Electron 跳转，Agent Evolution 没有那些目的地。
+ * openExternal/revealArtifact 之类 Electron 跳转，H 没有那些目的地。
  * 硬约束：每条规则都以 .morrow-root 开头，否则会漏到面板之外。 */
 
 .morrow-root .mo-progress-body {

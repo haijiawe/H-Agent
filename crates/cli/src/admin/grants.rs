@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_evolution_config::Config;
+use h_config::Config;
 
 /// Read grants for the platforms that deny reads by default.
 ///
@@ -102,7 +102,7 @@ pub fn effective(cfg: &Config) -> Grants {
                 let cheap = default_read_is_cheap(Path::new(path), MAX_DEFAULT_READ_ENTRIES);
                 if !cheap {
                     eprintln!(
-                        "agent-evolution: sandbox: skipping default read grant {path}: more than \
+                        "h: sandbox: skipping default read grant {path}: more than \
                          {MAX_DEFAULT_READ_ENTRIES} entries; add it to sandboxAccess.read to \
                          grant it explicitly"
                     );
@@ -128,7 +128,7 @@ pub fn effective(cfg: &Config) -> Grants {
 
 /// Fill a sandbox spec from one effective grant set, including the resource
 /// ceilings and host allowlist. `Some(0)` is the explicit "uncapped" spelling.
-pub fn apply_to_spec(spec: &mut agent_evolution_sandbox::Spec, grants: &Grants) {
+pub fn apply_to_spec(spec: &mut h_sandbox::Spec, grants: &Grants) {
     spec.extra_read = grants.read.clone();
     spec.extra_write = grants.write.clone();
     spec.allow_net = grants.allow_net;
@@ -302,8 +302,7 @@ mod tests {
 
     #[test]
     fn a_default_read_tree_over_the_cap_is_skipped() {
-        let root =
-            std::env::temp_dir().join(format!("agent-evolution-grants-cap-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("h-grants-cap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("create the test tree");
         for index in 0..6 {
@@ -320,10 +319,7 @@ mod tests {
 
     #[test]
     fn a_tree_spread_over_too_many_directories_is_skipped() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-evolution-grants-dirs-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("h-grants-dirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("create the test tree");
         for index in 0..(MAX_DEFAULT_READ_DIRECTORIES + 2) {
@@ -372,7 +368,7 @@ mod tests {
         // in a config whose `network` member is written as false while everything
         // else is wide open. The written false must win, not be re-derived.
         let mut cfg = Config::defaults();
-        cfg.sandbox = agent_evolution_config::SANDBOX_FULL_ACCESS.to_string();
+        cfg.sandbox = h_config::SANDBOX_FULL_ACCESS.to_string();
         cfg.sandbox_access.read = Some(Vec::new());
         cfg.sandbox_access.write = Some(Vec::new());
         cfg.sandbox_access.network = Some(false);

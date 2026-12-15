@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 
 /// One worktree created for a child.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Worktree {
         out.push_str("\ngit diff HEAD:\n");
         out.push_str(&diff);
         if out.len() > max_bytes {
-            let cut = agent_evolution_core::truncate_utf8(&out, max_bytes);
+            let cut = h_core::truncate_utf8(&out, max_bytes);
             let mut clipped = cut.to_string();
             clipped.push_str("\n[worktree diff truncated]\n");
             return Ok(clipped);
@@ -108,7 +108,7 @@ pub fn create(data_dir: &Path, workspace: &str, name: &str) -> Result<Worktree> 
             format!("worktree: {} already exists", path.display()),
         ));
     }
-    let branch = format!("agent-evolution/{safe}");
+    let branch = format!("h/{safe}");
     git(
         &repo,
         &["worktree", "add", "-b", &branch, path_str(&path)?, "HEAD"],
@@ -182,9 +182,9 @@ mod tests {
 
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-worktree-{tag}-{}-{}",
+            "h-worktree-{tag}-{}-{}",
             std::process::id(),
-            agent_evolution_core::now_millis()
+            h_core::now_millis()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");

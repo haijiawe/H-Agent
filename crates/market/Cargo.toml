@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-market"
+name = "h-market"
 description = "plugin market client: index, checksummed download, tarball extraction, install records"
 version.workspace = true
 edition.workspace = true
@@ -7,8 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-core = { path = "../core" }
-agent-evolution-net = { path = "../net" }
+h-core = { path = "../core" }
+h-net = { path = "../net" }
 # Ed25519 verification of a publisher's signature. ring is already in the binary
 # (core uses it for SHA-256, net for TLS), so this is a manifest line, not a new
 # crate: no second implementation of anything enters the build.

@@ -130,14 +130,14 @@ func FingerprintOf(dataDir string) (Fingerprint, error)
 - `Rebuild` 必须能在 1,000 个会话 / 100,000 事件上于 10 s 内完成（给实测数字）。
 
 命令行（装配由集成者做，单元提供函数）：
-`agent-evolution index [--rebuild] [--stats] [--search TEXT] [--json]`。
+`h index [--rebuild] [--stats] [--search TEXT] [--json]`。
 
-`agent-evolution session list` 读这个索引：当前就直接答，落后就先重建，`--no-index` 走日志；
+`h session list` 读这个索引：当前就直接答，落后就先重建，`--no-index` 走日志；
 索引用不了时退回读日志并在 stderr 说明。索引仍是缓存，日志仍是唯一事实。
 
-## 3. U2：`internal/import`（旧 agent-evolution 会话只读导入）
+## 3. U2：`internal/import`（旧 h 会话只读导入）
 
-**已撤回。** 这一节保留为记录：当时的交付物是 `crates/import` 加 `agent-evolution import` 命令，
+**已撤回。** 这一节保留为记录：当时的交付物是 `crates/import` 加 `h import` 命令，
 后来被删掉了——树里没有 v0..v4 的日志，读不回来的东西不需要常驻，v1 的读路径本身仍是契约。
 下面两段是当时要求的接口面，不再是当前形状。
 
@@ -149,7 +149,7 @@ package import // 包名 importold？见下
 // Source 是一个旧会话目录的探测结果。
 type Source struct {
 	Dir       string
-	Format    string // "agent-evolution-session-v1" 等，未知则 "unknown"
+	Format    string // "h-session-v1" 等，未知则 "unknown"
 	Sessions  int
 	Events    int
 	Warnings  []string
@@ -174,13 +174,13 @@ func Write(ctx context.Context, src Source, plan Plan, dataDir string) (string, 
 ```
 
 约束：
-- 旧格式的真相在 `D:\魔改版Agent框架\agent-evolution\packages\session-format\**` 与 `agent-evolution\snapshots\`、
-  `agent-evolution\projects\` 的真实数据里。**先读代码与真实样本再写映射**，不要凭猜。
-- 导入产物必须能被 `session.Project` 与 `agent-evolution` 的读路径完整消费（写测试证明）。
+- 旧格式的真相在 `D:\魔改版Agent框架\h\packages\session-format\**` 与 `h\snapshots\`、
+  `h\projects\` 的真实数据里。**先读代码与真实样本再写映射**，不要凭猜。
+- 导入产物必须能被 `session.Project` 与 `h` 的读路径完整消费（写测试证明）。
 - 无法映射的记录进 `Dropped` 而不是静默丢弃；命令行必须把它们打印出来。
 - 包名不能用 `import`（关键字）：用 `internal/import` 目录 + `package importold`。
 
-命令行：`agent-evolution import <旧目录> [--dry-run] [--json]`；`--dry-run` 只打印 Plan。
+命令行：`h import <旧目录> [--dry-run] [--json]`；`--dry-run` 只打印 Plan。
 
 ## 4. U3：真实摘要器（替换 `TruncatingSummarizer` 作为默认）
 
@@ -210,4 +210,4 @@ type ProviderSummarizer struct {
 - 各目录 `README.md` 的 `may_import`（archcheck R3 会逼你加）。
 - `architecture.yaml`：新增 `internal/store`、`internal/import` 的层。
 - 已退役的 Go 树里的 `docs/deps.md`：`modernc.org/sqlite` 一行（版本、理由、替代方案、实测构建时间）。
-- `docs/contracts/cli.md`：`agent-evolution index` 一节。
+- `docs/contracts/cli.md`：`h index` 一节。

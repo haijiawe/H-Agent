@@ -24,7 +24,7 @@ function summary(partial: Partial<SessionSummary> & { id: string }): SessionSumm
     status: 'idle',
     lastSeq: 1,
     turns: 0,
-    workspace: 'D:\\agent-evolution',
+    workspace: 'D:\\h',
     model: 'default',
     ...partial,
   };
@@ -62,7 +62,7 @@ describe('Sidebar', () => {
 
     // Collapse is CSS (nav.css hides the wide-only spans in the rail); the DOM
     // keeps the labels so the same markup serves both widths.
-    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('agent-evolution');
+    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('h');
     expect(container.querySelectorAll('.nav-session-time').length).toBe(sessions.length);
 
     // Every button in the rail has a title, so a glyph is never an unlabelled box.
@@ -77,7 +77,7 @@ describe('Sidebar', () => {
   it('expanded shows the brand word, the new-session hint and the version', () => {
     live = mount(<Sidebar {...props()} />);
     const { container } = live;
-    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('agent-evolution');
+    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('h');
     expect(container.querySelector('.nav-new')?.textContent).toContain('Alt+N');
     expect(container.querySelector('.nav-version')?.textContent).toBe('v0.3.1');
   });
@@ -134,7 +134,7 @@ describe('Sidebar', () => {
 
   it('names each workspace group by its last path segment, and keeps the full path in title', () => {
     const sessions = [
-      summary({ id: 's-a', workspace: 'C:\\work\\agent-evolution' }),
+      summary({ id: 's-a', workspace: 'C:\\work\\h' }),
       summary({ id: 's-b', workspace: 'C:\\Users\\someone\\src\\world-engine' }),
     ];
     live = mount(<Sidebar {...props({ sessions })} />);
@@ -143,17 +143,17 @@ describe('Sidebar', () => {
     const titles = [...container.querySelectorAll('.nav-group-title')];
     expect(titles.length).toBe(2);
     // 显示的是项目名（最后一段），不是整条盘符路径；完整路径仍在 title 上。
-    expect(titles[0]?.querySelector('.nav-group-name')?.textContent).toBe('agent-evolution');
-    expect(titles[0]?.getAttribute('title')).toBe('C:\\work\\agent-evolution');
+    expect(titles[0]?.querySelector('.nav-group-name')?.textContent).toBe('h');
+    expect(titles[0]?.getAttribute('title')).toBe('C:\\work\\h');
     expect(titles[1]?.querySelector('.nav-group-name')?.textContent).toBe('world-engine');
     // 文件夹是纯 CSS 画的线框，不是 emoji：占位元素在，文字里不许有图标字符。
     expect(titles[0]?.querySelector('.nav-folder')).not.toBeNull();
-    expect(titles[0]?.textContent).toBe('agent-evolution');
+    expect(titles[0]?.textContent).toBe('h');
   });
 
   it('starts a new conversation from the folder group itself', () => {
     const sessions = [
-      summary({ id: 's-a', workspace: 'D:\\agent-evolution' }),
+      summary({ id: 's-a', workspace: 'D:\\h' }),
       summary({ id: 's-b', workspace: 'D:\\other' }),
     ];
     const onNewInWorkspace = vi.fn();
@@ -166,22 +166,22 @@ describe('Sidebar', () => {
 
   it('merges long-path and slash spellings of one workspace into one group', () => {
     const sessions = [
-      summary({ id: 's-long', workspace: '\\\\?\\E:\\GitHub\\agent-evolution' }),
-      summary({ id: 's-short', workspace: 'E:/GitHub/agent-evolution' }),
+      summary({ id: 's-long', workspace: '\\\\?\\E:\\GitHub\\h' }),
+      summary({ id: 's-short', workspace: 'E:/GitHub/h' }),
     ];
     const { groups } = groupSessions(sessions);
 
     expect(groups).toHaveLength(1);
     // The header drops the `\\?\` prefix; it is a spelling of the path, not its name.
-    expect(groups[0]?.workspace).toBe('E:\\GitHub\\agent-evolution');
+    expect(groups[0]?.workspace).toBe('E:\\GitHub\\h');
     expect(groups[0]?.sessions.map((session) => session.id)).toEqual(['s-long', 's-short']);
   });
 
   it('groups sessions by workspace and marks the active row', () => {
     const sessions = [
-      summary({ id: 's-a', workspace: 'D:\\agent-evolution' }),
+      summary({ id: 's-a', workspace: 'D:\\h' }),
       summary({ id: 's-b', workspace: 'D:\\other' }),
-      summary({ id: 's-c', workspace: 'D:\\agent-evolution' }),
+      summary({ id: 's-c', workspace: 'D:\\h' }),
     ];
     live = mount(<Sidebar {...props({ sessions, activeId: 's-b' })} />);
     const { container } = live;
@@ -469,16 +469,16 @@ describe('Sidebar workspace chip', () => {
     live = mount(
       <Sidebar
         {...props({
-          workspace: 'D:\\agent-evolution',
+          workspace: 'D:\\h',
           onPickWorkspace: () => picked.push('pick'),
         })}
       />,
     );
     const chip = live.container.querySelector('[data-testid="nav-workspace-pick"]') as HTMLButtonElement;
     expect(chip).not.toBeNull();
-    expect(chip.textContent).toContain('agent-evolution');
-    expect(chip.getAttribute('title')).toBe('D:\\agent-evolution');
-    expect(chip.getAttribute('aria-label')).toBe('当前工作区 D:\\agent-evolution，点击更换');
+    expect(chip.textContent).toContain('h');
+    expect(chip.getAttribute('title')).toBe('D:\\h');
+    expect(chip.getAttribute('aria-label')).toBe('当前工作区 D:\\h，点击更换');
     expect(chip.disabled).toBe(false);
 
     interact(() => chip.click());
@@ -497,7 +497,7 @@ describe('Sidebar workspace chip', () => {
     live = mount(
       <Sidebar
         {...props({
-          workspace: 'D:\\agent-evolution',
+          workspace: 'D:\\h',
           workspacePicking: true,
           onPickWorkspace: () => undefined,
         })}
@@ -511,7 +511,7 @@ describe('Sidebar workspace chip', () => {
     live.rerender(
       <Sidebar
         {...props({
-          workspace: 'D:\\agent-evolution',
+          workspace: 'D:\\h',
           workspaceError: '这个进程所在的系统没有可用的文件夹对话框',
           onPickWorkspace: () => undefined,
         })}
@@ -528,8 +528,8 @@ describe('Sidebar workspace chip', () => {
     live = mount(
       <Sidebar
         {...props({
-          workspace: 'D:\\agent-evolution',
-          workspaces: ['D:\\agent-evolution', 'D:\\notes', 'D:\\shelf'],
+          workspace: 'D:\\h',
+          workspaces: ['D:\\h', 'D:\\notes', 'D:\\shelf'],
           onPickWorkspace: () => undefined,
           onChooseWorkspace: (path) => chosen.push(path),
         })}
@@ -543,7 +543,7 @@ describe('Sidebar workspace chip', () => {
   });
 
   it('draws no chip at all when the caller cannot open a chooser', () => {
-    live = mount(<Sidebar {...props({ workspace: 'D:\\agent-evolution' })} />);
+    live = mount(<Sidebar {...props({ workspace: 'D:\\h' })} />);
     expect(live.container.querySelector('[data-testid="nav-workspace-pick"]')).toBeNull();
   });
 

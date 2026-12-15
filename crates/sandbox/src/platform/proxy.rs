@@ -472,10 +472,7 @@ mod tests {
             assert_eq!(&request, b"ping");
             stream.write_all(b"pong").expect("write the tunneled reply");
         });
-        let path = std::env::temp_dir().join(format!(
-            "agent-evolution-proxy-test-{}.sock",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("h-proxy-test-{}.sock", std::process::id()));
         let _proxy = AllowlistProxy::start_unix(path.clone(), vec!["localhost".to_string()])
             .expect("start unix proxy");
         let mut client = UnixStream::connect(&path).expect("connect unix proxy");

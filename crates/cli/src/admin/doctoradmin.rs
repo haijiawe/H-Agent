@@ -2,14 +2,14 @@
 //!
 //! The check list lives in [`crate::doctor`], which already owns config, the data
 //! dir and every bounded probe. This adapter runs the same `doctor --json` path
-//! the terminal uses, so the panel and `agent-evolution doctor` can never disagree about
+//! the terminal uses, so the panel and `h doctor` can never disagree about
 //! what was checked or what a SKIP means.
 //!
 //! It runs that path in a child process, not in the server. The doctor builds a
 //! sandbox enforcer to report what a turn would get; the web server already
 //! holds one for its terminal, and constructing a second one inside the same
 //! process hung on Windows (measured: `GET /api/doctor` never answered while
-//! `agent-evolution doctor` from a shell took 186 ms). The child gets a clean process,
+//! `h doctor` from a shell took 186 ms). The child gets a clean process,
 //! just as the terminal command does.
 
 use serde_json::Value;
@@ -17,28 +17,25 @@ use serde_json::Value;
 /// Runs the doctor on demand and hands the report to the server.
 pub struct DoctorAdmin;
 
-impl agent_evolution_server::doctor_route::Admin for DoctorAdmin {
+impl h_server::doctor_route::Admin for DoctorAdmin {
     fn report(&self) -> Result<Value, String> {
         let exe = std::env::current_exe()
-            .map_err(|error| format!("cannot locate the agent-evolution binary: {error}"))?;
+            .map_err(|error| format!("cannot locate the h binary: {error}"))?;
         let output = std::process::Command::new(exe)
             .arg("doctor")
             .arg("--json")
             .output()
-            .map_err(|error| format!("cannot run agent-evolution doctor: {error}"))?;
+            .map_err(|error| format!("cannot run h doctor: {error}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stderr = stderr.trim();
             return Err(if stderr.is_empty() {
-                format!("agent-evolution doctor exited with {}", output.status)
+                format!("h doctor exited with {}", output.status)
             } else {
-                format!(
-                    "agent-evolution doctor exited with {}: {stderr}",
-                    output.status
-                )
+                format!("h doctor exited with {}: {stderr}", output.status)
             });
         }
         serde_json::from_slice::<Value>(&output.stdout)
-            .map_err(|error| format!("agent-evolution doctor did not return JSON: {error}"))
+            .map_err(|error| format!("h doctor did not return JSON: {error}"))
     }
 }

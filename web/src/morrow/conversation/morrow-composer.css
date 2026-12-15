@@ -2,7 +2,7 @@
  *
  * 分片：输入区 —— 输入卡外壳、textarea、工具条、.mo-spacer 与发送/停止按钮三态。
  * 来源：src/renderer/features/composer.tsx 的壳与 components.tsx 里 Button 的骨架；
- * 只搬外壳，附件、slash、模型选择的逻辑仍由 Agent Evolution 的 Composer 持有。
+ * 只搬外壳，附件、slash、模型选择的逻辑仍由 H 的 Composer 持有。
  */
 /* ---------- Wave 4：输入区 ---------- */
 
@@ -26,7 +26,7 @@
 
 .morrow-root .composer-input {
   /* display / margin / user-select 搬自 Morrow features/composer.css 的 .composer-input；
-   * 高度与 resize 保留 Agent Evolution 的（我们让它在 220px 处可滚动，Morrow 是自动长高）。 */
+   * 高度与 resize 保留 H 的（我们让它在 220px 处可滚动，Morrow 是自动长高）。 */
   display: block;
   width: 100%;
   min-height: 46px;
@@ -37,7 +37,7 @@
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: var(--agent-evolution-font-size-text, var(--fs-body));
+  font-size: var(--h-font-size-text, var(--fs-body));
   line-height: var(--lh-copy);
   resize: vertical;
   user-select: text;
@@ -57,7 +57,7 @@
 
 /* 等待审批时 textarea 会被 disabled，光标与配色一起收住。
  * 搬自 Morrow features/composer.css 的 .composer-input 家族（它没有 disabled，
- * 这里按 Agent Evolution 的禁用语义补一条同风格的）。 */
+ * 这里按 H 的禁用语义补一条同风格的）。 */
 .morrow-root .composer-input:disabled {
   color: var(--text-3);
   cursor: not-allowed;
@@ -71,7 +71,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 全局 .composer-toolbar 为了 Agent Evolution 自己的附件按钮组允许换行；Morrow 的
+  /* 全局 .composer-toolbar 为了 H 自己的附件按钮组允许换行；Morrow 的
    * 工具条只有模型、chip、发送三件事，换行只会把发送甩到下一行左边。
    * 窄屏靠模型名省略，不靠换行。 */
   flex-wrap: nowrap;

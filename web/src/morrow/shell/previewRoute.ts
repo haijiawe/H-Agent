@@ -3,7 +3,7 @@
 // 单独成文件是为了让两个页面各自懒加载：宿主不需要把 MorrowShell 的样式和
 // 组件图带进 chunk，只需要这段无依赖的 URL 读取。
 export interface MorrowQuery {
-  source: 'demo' | 'agent-evolution';
+  source: 'demo' | 'h';
   session: string | null;
   demo: string | null;
 }
@@ -20,15 +20,15 @@ export function readMorrowQuery(): MorrowQuery {
     } catch {
       // 手工拼坏的 URL 宁可保留原串，也不要让整页解析失败。
     }
-    return { source: 'agent-evolution', session, demo: null };
+    return { source: 'h', session, demo: null };
   }
   const query = hash.indexOf('?');
   const params = new URLSearchParams(query < 0 ? '' : hash.slice(query + 1));
   const session = params.get('session');
   const demo = params.get('s');
   return {
-    source: params.get('source') === 'agent-evolution' && session !== null && session !== ''
-      ? 'agent-evolution'
+    source: params.get('source') === 'h' && session !== null && session !== ''
+      ? 'h'
       : 'demo',
     session: session === '' ? null : session,
     demo: demo === '' ? null : demo,

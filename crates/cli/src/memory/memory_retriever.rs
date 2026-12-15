@@ -18,9 +18,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_evolution_config::Config;
-use agent_evolution_net::{Client, ClientOptions};
-use agent_evolution_protocol::MemoryEntry;
+use h_config::Config;
+use h_net::{Client, ClientOptions};
+use h_protocol::MemoryEntry;
 use serde_json::Value;
 
 /// Rank one recall. `Err` is advisory: the caller falls back to lexical
@@ -489,7 +489,7 @@ mod tests {
         cfg.memory.embedding.endpoint = "http://127.0.0.1:9/v1/embeddings".to_string();
         cfg.memory.embedding.model = "test-embedding".to_string();
         cfg.memory.embedding.api_key_env = format!(
-            "AGENT_EVOLUTION_TEST_MISSING_KEY_{}_{}",
+            "H_TEST_MISSING_KEY_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

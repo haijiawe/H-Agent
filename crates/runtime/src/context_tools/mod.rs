@@ -1,8 +1,8 @@
 //! The three tools that make a compressed block addressable.
 //!
-//! They live in the CLI rather than in `agent-evolution-tool` for the same reason the MCP
+//! They live in the CLI rather than in `h-tool` for the same reason the MCP
 //! and plugin bridges do: they need the *log*, which is an L2 concern owned by
-//! the surface that knows which session is running. `agent-evolution-tool` sees an
+//! the surface that knows which session is running. `h-tool` sees an
 //! `Arc<dyn Tool>` and nothing else.
 //!
 //! Three rules:
@@ -21,14 +21,12 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_evolution_context::{Block, Ledger, ERR_OVERLAP};
-use agent_evolution_core::ids::new_id;
-use agent_evolution_core::{Error, Result as CoreResult};
-use agent_evolution_llm::ToolSpec;
-use agent_evolution_session::Store;
-use agent_evolution_tool::{
-    decode_args, truncate, Call, Limits, Result as ToolResult, Tool, ERR_BAD_ARGS,
-};
+use h_context::{Block, Ledger, ERR_OVERLAP};
+use h_core::ids::new_id;
+use h_core::{Error, Result as CoreResult};
+use h_llm::ToolSpec;
+use h_session::Store;
+use h_tool::{decode_args, truncate, Call, Limits, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -46,7 +44,7 @@ pub const CODE_BAD_RANGE: &str = "bad_range";
 
 /// The store for one log. Opening is cheap; the file is only read when asked.
 fn open(log: &Path) -> CoreResult<Store> {
-    Store::open(log, agent_evolution_session::store::configured())
+    Store::open(log, h_session::store::configured())
 }
 
 fn ledger_of(store: &Store) -> CoreResult<Ledger> {
@@ -72,13 +70,13 @@ fn failed(err: Error) -> ToolResult {
     let message = err.message().to_string();
     let code = if message.starts_with(ERR_OVERLAP) {
         CODE_OVERLAP
-    } else if message.starts_with(agent_evolution_context::ERR_BAD_BLOCK)
-        || message.starts_with(agent_evolution_context::ERR_EMPTY_SUMMARY)
-        || message.starts_with(agent_evolution_context::ERR_BLOCK_TOO_LARGE)
+    } else if message.starts_with(h_context::ERR_BAD_BLOCK)
+        || message.starts_with(h_context::ERR_EMPTY_SUMMARY)
+        || message.starts_with(h_context::ERR_BLOCK_TOO_LARGE)
     {
         ERR_BAD_ARGS
     } else {
-        agent_evolution_tool::CODE_IO_ERROR
+        h_tool::CODE_IO_ERROR
     };
     ToolResult::error(code, message)
 }
@@ -430,20 +428,17 @@ pub fn hidden_hook(log: &Path) -> impl Fn(u64) -> bool + Send + Sync + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_evolution_core::event::{Event, EventType};
+    use h_core::event::{Event, EventType};
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-ctx-{label}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-ctx-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         dir.join("session.jsonl")
     }
 
     fn seed(log: &Path, count: usize) -> Store {
-        let store = Store::open(log, agent_evolution_session::Options::default()).expect("open");
+        let store = Store::open(log, h_session::Options::default()).expect("open");
         for _ in 0..count {
             let event = Event::new(
                 "s_01jya7c9q3r5t7v9w1x3y5z7",
@@ -481,7 +476,7 @@ mod tests {
         assert_eq!(payload["from"], json!(1));
         assert_eq!(payload["to"], json!(3));
         assert_eq!(payload["summary"], json!("the first three"));
-        let parsed = agent_evolution_context::wire::decode(&payload, 9).expect("decodes");
+        let parsed = h_context::wire::decode(&payload, 9).expect("decodes");
         assert_eq!(parsed.span(), 3);
         assert!(result.output.contains(&parsed.id), "{}", result.output);
     }
@@ -538,16 +533,11 @@ mod tests {
     fn a_second_block_cannot_overlap_the_first() {
         let log = scratch("overlap");
         let store = seed(&log, 6);
-        let first = agent_evolution_context::Block::new(
-            "d1b2c3d4e5f60718293a4b5c6d7e8f93",
-            1,
-            3,
-            "the first three",
-        )
-        .expect("block");
+        let first =
+            h_context::Block::new("d1b2c3d4e5f60718293a4b5c6d7e8f93", 1, 3, "the first three")
+                .expect("block");
         let event =
-            agent_evolution_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &first)
-                .expect("event");
+            h_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &first).expect("event");
         store.append(&event).expect("append");
 
         let tool = CompressTool::new(Limits::default(), &log);
@@ -573,8 +563,7 @@ mod tests {
         )
         .expect("block");
         let event =
-            agent_evolution_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block)
-                .expect("event");
+            h_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block).expect("event");
         store.append(&event).expect("append");
 
         let tool = DecompressTool::new(Limits::default(), &log);
@@ -624,8 +613,7 @@ mod tests {
         )
         .expect("block");
         let event =
-            agent_evolution_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block)
-                .expect("event");
+            h_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block).expect("event");
         store.append(&event).expect("append");
 
         let tool = SearchContextTool::new(Limits::default(), &log);

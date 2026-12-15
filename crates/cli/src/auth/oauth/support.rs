@@ -29,7 +29,7 @@ pub(super) fn status(runtime: &Runtime, stdout: &mut dyn Write, stderr: &mut dyn
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution auth: {message}");
+            let _ = writeln!(stderr, "h auth: {message}");
             EXIT_FAILURE
         }
     }
@@ -47,7 +47,7 @@ pub(super) fn logout(runtime: &Runtime, stdout: &mut dyn Write, stderr: &mut dyn
             EXIT_OK
         }
         Err(err) => {
-            let _ = writeln!(stderr, "agent-evolution auth: {err}");
+            let _ = writeln!(stderr, "h auth: {err}");
             EXIT_FAILURE
         }
     }

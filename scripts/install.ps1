@@ -1,11 +1,11 @@
 #!/usr/bin/env pwsh
-# Install a built `agent-evolution.exe` into a directory on your PATH.
+# Install a built `h.exe` into a directory on your PATH.
 #
 # This copies a binary you already have; it does not download anything. Run it
 # after `cargo build --release` (or point -Source at a release artifact).
 #
-#   pwsh scripts/install.ps1                      # copy target/release/agent-evolution.exe
-#   pwsh scripts/install.ps1 -Source bin\agent-evolution.exe
+#   pwsh scripts/install.ps1                      # copy target/release/h.exe
+#   pwsh scripts/install.ps1 -Source bin\h.exe
 #   pwsh scripts/install.ps1 -AddToPath           # also edit the user PATH
 #
 # Exits 0 when the installed copy answers `--version`, 1 otherwise. Every step
@@ -21,14 +21,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Resolve-AgentEvolutionSource {
+function Resolve-HSource {
     param([string]$explicit)
     $candidates = @()
     if ($explicit) {
         $candidates += $explicit
     } else {
-        $candidates += (Join-Path $PSScriptRoot "..\target\release\agent-evolution.exe")
-        $candidates += (Join-Path $PSScriptRoot "..\bin\agent-evolution.exe")
+        $candidates += (Join-Path $PSScriptRoot "..\target\release\h.exe")
+        $candidates += (Join-Path $PSScriptRoot "..\bin\h.exe")
     }
     foreach ($candidate in $candidates) {
         $full = [System.IO.Path]::GetFullPath($candidate)
@@ -36,35 +36,35 @@ function Resolve-AgentEvolutionSource {
             return $full
         }
     }
-    throw "no agent-evolution.exe found; build one with 'cargo build --release' or pass -Source"
+    throw "no h.exe found; build one with 'cargo build --release' or pass -Source"
 }
 
-function Get-AgentEvolutionVersion {
+function Get-HVersion {
     param([string]$binary)
     $output = & $binary --version 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "$binary --version exited $LASTEXITCODE"
     }
     $line = ($output | Select-Object -First 1).ToString()
-    if (-not $line.StartsWith("agent-evolution ")) {
-        throw "$binary does not look like agent-evolution: '$line'"
+    if (-not $line.StartsWith("h ")) {
+        throw "$binary does not look like h: '$line'"
     }
     return $line
 }
 
-$sourceFull = Resolve-AgentEvolutionSource -explicit $Source
-$sourceVersion = Get-AgentEvolutionVersion -binary $sourceFull
+$sourceFull = Resolve-HSource -explicit $Source
+$sourceVersion = Get-HVersion -binary $sourceFull
 Write-Host "source:  $sourceFull"
 Write-Host "version: $sourceVersion"
 
 if (-not $Prefix) {
-    $Prefix = Join-Path $env:LOCALAPPDATA "agent-evolution\bin"
+    $Prefix = Join-Path $env:LOCALAPPDATA "h\bin"
 }
 $prefixFull = [System.IO.Path]::GetFullPath($Prefix)
 if (-not (Test-Path -LiteralPath $prefixFull -PathType Container)) {
     New-Item -ItemType Directory -Force -Path $prefixFull | Out-Null
 }
-$target = Join-Path $prefixFull "agent-evolution.exe"
+$target = Join-Path $prefixFull "h.exe"
 
 # Replacing a running binary fails on Windows; say so instead of throwing an
 # opaque access-denied from Copy-Item.
@@ -73,12 +73,12 @@ if ((Test-Path -LiteralPath $target) -and -not $Force) {
         $stream = [System.IO.File]::Open($target, "Open", "ReadWrite", "None")
         $stream.Dispose()
     } catch {
-        throw "$target is in use (a running agent-evolution?). Close it or pass -Force after stopping it."
+        throw "$target is in use (a running h?). Close it or pass -Force after stopping it."
     }
 }
 
 Copy-Item -LiteralPath $sourceFull -Destination $target -Force
-$installedVersion = Get-AgentEvolutionVersion -binary $target
+$installedVersion = Get-HVersion -binary $target
 if ($installedVersion -ne $sourceVersion) {
     throw "installed copy reports '$installedVersion', expected '$sourceVersion'"
 }
@@ -102,4 +102,4 @@ if ($AddToPath -and -not $inUserPath) {
 }
 
 Write-Host ""
-Write-Host "next: agent-evolution doctor"
+Write-Host "next: h doctor"

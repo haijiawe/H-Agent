@@ -1,8 +1,8 @@
-//! `agent-evolution goal` — record, inspect and close the goal of a session.
+//! `h goal` — record, inspect and close the goal of a session.
 //!
 //! A goal is three events in the session log (`goal/created`, `goal/continued`,
 //! `goal/ended`), folded into a status. It lives in the log rather than in a
-//! side file so that `agent-evolution chat --resume`, `agent-evolution session fork` and the web UI
+//! side file so that `h chat --resume`, `h session fork` and the web UI
 //! all see the same thing, and so that a goal outlives the process that started
 //! it: the acceptance criterion for P2 is literally "a goal survives a restart
 //! because it is in the log".
@@ -14,13 +14,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::Result as CoreResult;
-use agent_evolution_goal::{Action, CasOutcome, Goal, GoalFold, Status, StopReason};
-use agent_evolution_session::Store;
+use h_core::Result as CoreResult;
+use h_goal::{Action, CasOutcome, Goal, GoalFold, Status, StopReason};
+use h_session::Store;
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: agent-evolution goal <command> [flags]
+pub const USAGE: &str = "usage: h goal <command> [flags]
 
 Commands:
   start    record a new goal in a session log
@@ -37,12 +37,12 @@ Flags:
 ";
 
 const USAGE_START: &str =
-    "usage: agent-evolution goal start --text <text> [--session <id>] [--max-rounds <n>] [--json]
+    "usage: h goal start --text <text> [--session <id>] [--max-rounds <n>] [--json]
 ";
-const USAGE_STATUS: &str = "usage: agent-evolution goal status --session <id> [--json]
+const USAGE_STATUS: &str = "usage: h goal status --session <id> [--json]
 ";
 const USAGE_END: &str =
-    "usage: agent-evolution goal end --session <id> --reason complete|blocked [--note <text>] [--json]
+    "usage: h goal end --session <id> --reason complete|blocked [--note <text>] [--json]
 ";
 
 #[derive(Debug, Default)]
@@ -65,7 +65,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
             None => (arg.trim_start_matches('-'), None),
         };
         if !arg.starts_with('-') {
-            let _ = writeln!(stderr, "agent-evolution goal: unexpected argument {arg:?}");
+            let _ = writeln!(stderr, "h goal: unexpected argument {arg:?}");
             let _ = stderr.write_all(usage.as_bytes());
             return Err(EXIT_USAGE);
         }
@@ -84,10 +84,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
                 let value = match value {
                     Some(value) => value,
                     None => {
-                        let _ = writeln!(
-                            stderr,
-                            "agent-evolution goal: flag needs an argument: -{name}"
-                        );
+                        let _ = writeln!(stderr, "h goal: flag needs an argument: -{name}");
                         let _ = stderr.write_all(usage.as_bytes());
                         return Err(EXIT_USAGE);
                     }
@@ -102,7 +99,7 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
                 }
             }
             other => {
-                let _ = writeln!(stderr, "agent-evolution goal: unknown flag -{other}");
+                let _ = writeln!(stderr, "h goal: unknown flag -{other}");
                 let _ = stderr.write_all(usage.as_bytes());
                 return Err(EXIT_USAGE);
             }
@@ -125,7 +122,7 @@ fn data_dir(stderr: &mut dyn Write, command: &str) -> std::result::Result<PathBu
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution goal {command}: read config: {}",
+                "h goal {command}: read config: {}",
                 one_line(err.message())
             );
             Err(EXIT_FAILURE)
@@ -137,17 +134,17 @@ fn data_dir(stderr: &mut dyn Write, command: &str) -> std::result::Result<PathBu
 fn open_for_write(path: &Path) -> CoreResult<Store> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Io,
+            h_core::Error::new(
+                h_core::ErrorKind::Io,
                 format!("goal: cannot create {}: {err}", parent.display()),
             )
         })?;
     }
-    Store::open(path, agent_evolution_session::store::configured())
+    Store::open(path, h_session::store::configured())
 }
 
 /// Append one goal event, then drop the handle: see the module comment.
-fn append(path: &Path, event: &agent_evolution_core::Event) -> CoreResult<()> {
+fn append(path: &Path, event: &h_core::Event) -> CoreResult<()> {
     let store = open_for_write(path)?;
     store.append(event)?;
     Ok(())
@@ -156,17 +153,17 @@ fn append(path: &Path, event: &agent_evolution_core::Event) -> CoreResult<()> {
 /// Every event in the log, or an empty list when the log does not exist.
 ///
 /// A missing log is not an error here: "no goal" and "no session" are the same
-/// answer to `agent-evolution goal status`, and the caller says which session it looked
+/// answer to `h goal status`, and the caller says which session it looked
 /// at so the operator can spot a typo.
 ///
 /// Production callers fold the log in place; this materialising form exists
 /// only for tests that need to inspect individual records.
 #[cfg(test)]
-fn read_events(path: &Path) -> CoreResult<Vec<agent_evolution_core::Event>> {
+fn read_events(path: &Path) -> CoreResult<Vec<h_core::Event>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let store = Store::open(path, agent_evolution_session::store::configured())?;
+    let store = Store::open(path, h_session::store::configured())?;
     let mut events = Vec::new();
     store.read_from(0, |event| {
         events.push(event.clone());
@@ -180,7 +177,7 @@ pub fn open_goal(path: &Path) -> CoreResult<Option<Goal>> {
     if !path.exists() {
         return Ok(None);
     }
-    let store = Store::open(path, agent_evolution_session::store::configured())?;
+    let store = Store::open(path, h_session::store::configured())?;
     let mut fold = GoalFold::new();
     store.read_from(0, |event| {
         fold.push(event);
@@ -197,12 +194,10 @@ pub fn open_goal(path: &Path) -> CoreResult<Option<Goal>> {
 ///
 /// The last verdict wins: a model that changes its mind in the same turn meant
 /// the later one, and the earlier one is still in the log for anyone reading.
-pub fn round_verdict(
-    events: &[agent_evolution_core::Event],
-) -> Option<(StopReason, Option<String>)> {
+pub fn round_verdict(events: &[h_core::Event]) -> Option<(StopReason, Option<String>)> {
     let mut verdict = None;
     for event in events {
-        if event.typ != agent_evolution_core::EventType::TOOL_RESULT.as_str() {
+        if event.typ != h_core::EventType::TOOL_RESULT.as_str() {
             continue;
         }
         let Some(payload) = event.payload.as_ref() else {
@@ -211,10 +206,7 @@ pub fn round_verdict(
         let Some(meta) = payload.get("meta") else {
             continue;
         };
-        let Some(raw) = meta
-            .get(agent_evolution_tool::GOAL_META_KEY)
-            .and_then(|v| v.as_str())
-        else {
+        let Some(raw) = meta.get(h_tool::GOAL_META_KEY).and_then(|v| v.as_str()) else {
             continue;
         };
         let Some(reason) = StopReason::parse(raw) else {
@@ -232,18 +224,15 @@ pub fn round_verdict(
 
 /// Record a new goal. Returns the goal as written.
 pub fn start_goal(path: &Path, session_id: &str, text: &str, max_rounds: u32) -> CoreResult<Goal> {
-    let goal = Goal::new(agent_evolution_core::new_id()?, text.trim(), max_rounds);
-    agent_evolution_goal::validate(&goal)?;
-    append(path, &agent_evolution_goal::goal_created(session_id, &goal))?;
+    let goal = Goal::new(h_core::new_id()?, text.trim(), max_rounds);
+    h_goal::validate(&goal)?;
+    append(path, &h_goal::goal_created(session_id, &goal))?;
     Ok(goal)
 }
 
 /// Record that a round is being opened.
 pub fn continue_goal(path: &Path, session_id: &str, goal: &Goal, round: u32) -> CoreResult<()> {
-    append(
-        path,
-        &agent_evolution_goal::goal_continued(session_id, goal, round),
-    )
+    append(path, &h_goal::goal_continued(session_id, goal, round))
 }
 
 /// Record that a goal is over.
@@ -254,10 +243,7 @@ pub fn end_goal(
     reason: StopReason,
     note: Option<&str>,
 ) -> CoreResult<()> {
-    append(
-        path,
-        &agent_evolution_goal::goal_ended(session_id, goal, reason, note),
-    )
+    append(path, &h_goal::goal_ended(session_id, goal, reason, note))
 }
 
 /// Open the next round only if the log still shows the revision we folded.
@@ -268,7 +254,7 @@ pub fn end_goal(
 /// `Stale` instead of opening a second continuation for a single turn of work.
 ///
 /// `expected` is `goal.revision`; on success the new revision is `expected + 1`,
-/// matching the `+1` [`agent_evolution_goal::goal_continued`] puts in the payload.
+/// matching the `+1` [`h_goal::goal_continued`] puts in the payload.
 pub fn append_continued_if_current(
     store: &Store,
     session_id: &str,
@@ -286,7 +272,7 @@ pub fn append_continued_if_current(
         events.push(event.clone());
         Ok(())
     })?;
-    let found = agent_evolution_goal::fold(&events)
+    let found = h_goal::fold(&events)
         .map(|current| current.revision)
         .unwrap_or(0);
     if found != goal.revision {
@@ -295,9 +281,7 @@ pub fn append_continued_if_current(
             found,
         });
     }
-    store.append(&agent_evolution_goal::goal_continued(
-        session_id, goal, round,
-    ))?;
+    store.append(&h_goal::goal_continued(session_id, goal, round))?;
     Ok(CasOutcome::Written(goal.revision + 1))
 }
 
@@ -346,7 +330,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "status" => status(rest, stdout, stderr),
         "end" => end(rest, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "agent-evolution goal: unknown command {other:?}");
+            let _ = writeln!(stderr, "h goal: unknown command {other:?}");
             let _ = stderr.write_all(USAGE.as_bytes());
             EXIT_USAGE
         }
@@ -365,7 +349,7 @@ fn start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     if flags.text.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "agent-evolution goal start: --text is required: a goal nobody wrote down cannot be finished"
+            "h goal start: --text is required: a goal nobody wrote down cannot be finished"
         );
         let _ = stderr.write_all(USAGE_START.as_bytes());
         return EXIT_USAGE;
@@ -373,7 +357,7 @@ fn start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let max_rounds = match parse_rounds(&flags.max_rounds) {
         Ok(rounds) => rounds,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution goal start: {message}");
+            let _ = writeln!(stderr, "h goal start: {message}");
             return EXIT_USAGE;
         }
     };
@@ -385,11 +369,7 @@ fn start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         match crate::new_session_id() {
             Ok(id) => id,
             Err(err) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution goal start: {}",
-                    one_line(err.message())
-                );
+                let _ = writeln!(stderr, "h goal start: {}", one_line(err.message()));
                 return EXIT_FAILURE;
             }
         }
@@ -400,11 +380,7 @@ fn start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let goal = match start_goal(&path, &session_id, &flags.text, max_rounds) {
         Ok(goal) => goal,
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution goal start: {}",
-                one_line(err.message())
-            );
+            let _ = writeln!(stderr, "h goal start: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -426,7 +402,7 @@ fn start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let _ = writeln!(stdout, "{}", session_id);
     let _ = writeln!(
         stderr,
-        "agent-evolution goal: recorded {}/{} in session {} (max {} rounds)",
+        "h goal: recorded {}/{} in session {} (max {} rounds)",
         goal.id, goal.text, session_id, goal.max_rounds
     );
     EXIT_OK
@@ -442,7 +418,7 @@ fn status(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
         Err(code) => return code,
     };
     if flags.session.trim().is_empty() {
-        let _ = writeln!(stderr, "agent-evolution goal status: --session is required");
+        let _ = writeln!(stderr, "h goal status: --session is required");
         let _ = stderr.write_all(USAGE_STATUS.as_bytes());
         return EXIT_USAGE;
     }
@@ -455,11 +431,7 @@ fn status(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
     let goal = match open_goal(&path) {
         Ok(goal) => goal,
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution goal status: {}",
-                one_line(err.message())
-            );
+            let _ = writeln!(stderr, "h goal status: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -532,7 +504,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         Err(code) => return code,
     };
     if flags.session.trim().is_empty() {
-        let _ = writeln!(stderr, "agent-evolution goal end: --session is required");
+        let _ = writeln!(stderr, "h goal end: --session is required");
         let _ = stderr.write_all(USAGE_END.as_bytes());
         return EXIT_USAGE;
     }
@@ -542,7 +514,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         "" => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution goal end: --reason is required: complete or blocked"
+                "h goal end: --reason is required: complete or blocked"
             );
             let _ = stderr.write_all(USAGE_END.as_bytes());
             return EXIT_USAGE;
@@ -550,7 +522,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         other => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution goal end: unknown --reason {other:?}: use complete or blocked"
+                "h goal end: unknown --reason {other:?}: use complete or blocked"
             );
             return EXIT_USAGE;
         }
@@ -566,16 +538,12 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         Ok(None) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution goal end: no goal recorded in session {session_id}"
+                "h goal end: no goal recorded in session {session_id}"
             );
             return EXIT_FAILURE;
         }
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution goal end: {}",
-                one_line(err.message())
-            );
+            let _ = writeln!(stderr, "h goal end: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -584,7 +552,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         // fold would silently prefer the later one. Refuse instead.
         let _ = writeln!(
             stderr,
-            "agent-evolution goal end: the goal in session {session_id} is already {} ({})",
+            "h goal end: the goal in session {session_id} is already {} ({})",
             goal.status.as_str(),
             goal.id
         );
@@ -593,11 +561,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let note = flags.note.trim();
     let note = if note.is_empty() { None } else { Some(note) };
     if let Err(err) = end_goal(&path, &session_id, &goal, reason, note) {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution goal end: {}",
-            one_line(err.message())
-        );
+        let _ = writeln!(stderr, "h goal end: {}", one_line(err.message()));
         return EXIT_FAILURE;
     }
     if flags.json {
@@ -619,7 +583,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
 
 fn parse_rounds(raw: &str) -> std::result::Result<u32, String> {
     if raw.trim().is_empty() {
-        return Ok(agent_evolution_goal::DEFAULT_MAX_ROUNDS);
+        return Ok(h_goal::DEFAULT_MAX_ROUNDS);
     }
     match raw.trim().parse::<u32>() {
         Ok(0) => Err("--max-rounds must be at least 1: a goal with no rounds can never run".into()),
@@ -636,9 +600,11 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     fn temp_dir(label: &str) -> PathBuf {
-        let path = std::env::temp_dir()
-            .join("agent-evolution-goal-cmd-test")
-            .join(format!("{}-{}", label, std::process::id()));
+        let path = std::env::temp_dir().join("h-goal-cmd-test").join(format!(
+            "{}-{}",
+            label,
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create dir");
         path
@@ -712,7 +678,7 @@ mod tests {
     fn the_round_cap_is_a_positive_integer() {
         assert_eq!(
             parse_rounds("").expect("default"),
-            agent_evolution_goal::DEFAULT_MAX_ROUNDS
+            h_goal::DEFAULT_MAX_ROUNDS
         );
         assert_eq!(parse_rounds(" 4 ").expect("parses"), 4);
         assert!(parse_rounds("0").is_err());
@@ -725,21 +691,21 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(stdout.is_empty());
         assert!(stderr.contains("unknown command"), "{stderr}");
-        assert!(stderr.contains("usage: agent-evolution goal"), "{stderr}");
+        assert!(stderr.contains("usage: h goal"), "{stderr}");
     }
 
     #[test]
     fn help_goes_to_stdout_and_exits_zero() {
         let (code, stdout, _stderr) = run_with(&["--help"]);
         assert_eq!(code, EXIT_OK);
-        assert!(stdout.contains("usage: agent-evolution goal"));
+        assert!(stdout.contains("usage: h goal"));
     }
 
     /// A tool result carrying a goal verdict, the way the agent writes one.
-    fn tool_result(seq: u64, meta: serde_json::Value) -> agent_evolution_core::Event {
-        let mut event = agent_evolution_core::Event::new(
+    fn tool_result(seq: u64, meta: serde_json::Value) -> h_core::Event {
+        let mut event = h_core::Event::new(
             "s",
-            agent_evolution_core::EventType::TOOL_RESULT,
+            h_core::EventType::TOOL_RESULT,
             Some(
                 serde_json::json!({"callId": "c1", "tool": "goal_end", "ok": true, "output": "x", "meta": meta}),
             ),
@@ -785,9 +751,9 @@ mod tests {
 
     #[test]
     fn unrelated_results_and_unknown_reasons_are_not_verdicts() {
-        let mut other = agent_evolution_core::Event::new(
+        let mut other = h_core::Event::new(
             "s",
-            agent_evolution_core::EventType::TOOL_RESULT,
+            h_core::EventType::TOOL_RESULT,
             Some(serde_json::json!({"callId": "c2", "tool": "fs_read", "ok": true, "output": "x"})),
         );
         other.seq = 1;
@@ -810,10 +776,8 @@ mod tests {
         let _ = start_goal(&path, "s", "ship P3", 5).expect("start");
 
         // Two independent handles on the same log, each folded before any write.
-        let entrant_a =
-            Store::open(&path, agent_evolution_session::Options::default()).expect("open a");
-        let entrant_b =
-            Store::open(&path, agent_evolution_session::Options::default()).expect("open b");
+        let entrant_a = Store::open(&path, h_session::Options::default()).expect("open a");
+        let entrant_b = Store::open(&path, h_session::Options::default()).expect("open b");
         let goal_a = open_goal(&path).expect("read a").expect("present");
         let goal_b = open_goal(&path).expect("read b").expect("present");
         assert_eq!(goal_a.revision, 0);
@@ -836,7 +800,7 @@ mod tests {
         let events = read_events(&path).expect("events");
         let continued = events
             .iter()
-            .filter(|e| e.typ == agent_evolution_core::EventType::GOAL_CONTINUED.as_str())
+            .filter(|e| e.typ == h_core::EventType::GOAL_CONTINUED.as_str())
             .count();
         assert_eq!(continued, 1, "a stale entrant must not append");
         let folded = open_goal(&path).expect("read").expect("present");
@@ -853,12 +817,8 @@ mod tests {
         let path = temp_dir("cas-overlap").join("s.jsonl");
         let _ = start_goal(&path, "s", "ship overlap", 5).expect("start");
         let stores = [
-            Arc::new(
-                Store::open(&path, agent_evolution_session::Options::default()).expect("open a"),
-            ),
-            Arc::new(
-                Store::open(&path, agent_evolution_session::Options::default()).expect("open b"),
-            ),
+            Arc::new(Store::open(&path, h_session::Options::default()).expect("open a")),
+            Arc::new(Store::open(&path, h_session::Options::default()).expect("open b")),
         ];
         let goal = open_goal(&path).expect("read").expect("present");
         assert_eq!(goal.revision, 0);
@@ -901,7 +861,7 @@ mod tests {
         let events = read_events(&path).expect("events");
         let continued = events
             .iter()
-            .filter(|event| event.typ == agent_evolution_core::EventType::GOAL_CONTINUED.as_str())
+            .filter(|event| event.typ == h_core::EventType::GOAL_CONTINUED.as_str())
             .count();
         assert_eq!(continued, 1, "two winners would write two continuations");
     }
@@ -926,7 +886,7 @@ mod tests {
         let events = read_events(&path).expect("events");
         let ended: Vec<_> = events
             .iter()
-            .filter(|e| e.typ == agent_evolution_core::EventType::GOAL_ENDED.as_str())
+            .filter(|e| e.typ == h_core::EventType::GOAL_ENDED.as_str())
             .collect();
         assert_eq!(ended.len(), 1, "pause writes exactly one goal/ended");
         assert_eq!(

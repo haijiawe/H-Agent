@@ -10,8 +10,8 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
       "type": "session/start",
       "payload": {
-        "workspace": "D:/agent-evolution",
-        "cwd": "D:/agent-evolution",
+        "workspace": "D:/h",
+        "cwd": "D:/h",
         "model": "demo-model",
         "profile": "default",
         "startedBy": "api"
@@ -56,8 +56,8 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7c",
       "type": "session/start",
       "payload": {
-        "workspace": "D:/agent-evolution",
-        "cwd": "D:/agent-evolution",
+        "workspace": "D:/h",
+        "cwd": "D:/h",
         "model": "demo-model",
         "profile": "default",
         "startedBy": "api"

@@ -10,7 +10,7 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "session/start",
       "payload": {
-        "workspace": "D:/agent-evolution",
+        "workspace": "D:/h",
         "model": "demo-model",
         "startedBy": "api"
       }
@@ -23,7 +23,7 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "session/system",
       "payload": {
-        "system": "You are Agent Evolution.",
+        "system": "You are H.",
         "systemBytes": 16,
         "systemFingerprint": "0123456789abcdef",
         "systemTruncated": false,
@@ -41,7 +41,7 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "session/start",
       "payload": {
-        "workspace": "D:/agent-evolution",
+        "workspace": "D:/h",
         "model": "demo-model",
         "startedBy": "api"
       }
@@ -54,7 +54,7 @@
       "session": "s_01jya7c9q3r5t7v9w1x3y5z7",
       "type": "session/system",
       "payload": {
-        "system": "You are Agent Evolution.",
+        "system": "You are H.",
         "systemBytes": 16,
         "systemFingerprint": "0123456789abcdef",
         "systemTruncated": false,

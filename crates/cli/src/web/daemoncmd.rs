@@ -1,6 +1,6 @@
-//! `agent-evolution daemon`: start, stop and inspect the resident web host.
+//! `h daemon`: start, stop and inspect the resident web host.
 //!
-//! The host itself is `agent-evolution web`; this command owns only its
+//! The host itself is `h web`; this command owns only its
 //! lifecycle. A pid file under the data directory is the single fact that lets
 //! a later `stop`/`status` find the process that was started here. Health always
 //! comes from the host's `/healthz`, so a state file left behind by a crash is
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use agent_evolution_net::{Client, ClientOptions};
+use h_net::{Client, ClientOptions};
 use serde::{Deserialize, Serialize};
 
 use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
@@ -24,11 +24,11 @@ const STATE_FILE: &str = "daemon.json";
 const LOG_FILE: &str = "daemon.log";
 const TOKEN_FILE: &str = "token";
 
-pub const USAGE: &str = "usage: agent-evolution daemon <command> [flags]
-Try 'agent-evolution daemon <command> --help' for one command.
+pub const USAGE: &str = "usage: h daemon <command> [flags]
+Try 'h daemon <command> --help' for one command.
 
 Commands:
-  start [flags]    start `agent-evolution web` in the background
+  start [flags]    start `h web` in the background
   stop             ask the managed host to shut down gracefully
   status           report whether the managed host is answering
 
@@ -100,10 +100,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "stop" => run_stop(&args[1..], stdout, stderr),
         "status" => run_status(&args[1..], stdout, stderr),
         other => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution daemon: unknown command {other:?}\n\n{USAGE}"
-            );
+            let _ = writeln!(stderr, "h daemon: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -125,7 +122,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
     if !web.positionals.is_empty() {
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon start: unexpected argument {:?}\n\n{USAGE}",
+            "h daemon start: unexpected argument {:?}\n\n{USAGE}",
             web.positionals[0]
         );
         return EXIT_USAGE;
@@ -136,7 +133,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution daemon start: read config: {}",
+                "h daemon start: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -150,13 +147,13 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
         if health(&state.addr) {
             let _ = writeln!(
                 stderr,
-                "agent-evolution daemon start: already running (pid {}, {}); use `daemon status`",
+                "h daemon start: already running (pid {}, {}); use `daemon status`",
                 state.pid, state.addr
             );
         } else {
             let _ = writeln!(
                 stderr,
-                "agent-evolution daemon start: stale state for pid {}; run `daemon stop` to clear it",
+                "h daemon start: stale state for pid {}; run `daemon stop` to clear it",
                 state.pid
             );
         }
@@ -165,7 +162,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
     if health(&web.addr) {
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon start: a host is already answering at {}; it was not started by `daemon start`, so it is not replaced",
+            "h daemon start: a host is already answering at {}; it was not started by `daemon start`, so it is not replaced",
             web.addr
         );
         return EXIT_FAILURE;
@@ -175,10 +172,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
         match std::env::current_dir() {
             Ok(dir) => dir,
             Err(err) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution daemon start: current directory: {err}"
-                );
+                let _ = writeln!(stderr, "h daemon start: current directory: {err}");
                 return EXIT_FAILURE;
             }
         }
@@ -191,7 +185,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
     if let Err(err) = fs::create_dir_all(&data_dir) {
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon start: create {}: {err}",
+            "h daemon start: create {}: {err}",
             data_dir.display()
         );
         return EXIT_FAILURE;
@@ -203,18 +197,14 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
     {
         Ok(file) => file,
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution daemon start: open {}: {err}",
-                log_path.display()
-            );
+            let _ = writeln!(stderr, "h daemon start: open {}: {err}", log_path.display());
             return EXIT_FAILURE;
         }
     };
     let current = match std::env::current_exe() {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "agent-evolution daemon start: current exe: {err}");
+            let _ = writeln!(stderr, "h daemon start: current exe: {err}");
             return EXIT_FAILURE;
         }
     };
@@ -228,11 +218,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
     let mut child = match spawn_detached(command) {
         Ok(child) => child,
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution daemon start: spawn {}: {err}",
-                current.display()
-            );
+            let _ = writeln!(stderr, "h daemon start: spawn {}: {err}", current.display());
             return EXIT_FAILURE;
         }
     };
@@ -242,7 +228,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
         let _ = child.wait();
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon start: host did not answer at {} within {}s; see {}",
+            "h daemon start: host did not answer at {} within {}s; see {}",
             web.addr,
             READY_TIMEOUT.as_secs(),
             log_path.display()
@@ -264,7 +250,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
         let _ = child.wait();
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon start: write {}: {err}",
+            "h daemon start: write {}: {err}",
             state_path.display()
         );
         return EXIT_FAILURE;
@@ -300,7 +286,7 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     if !opts.rest.is_empty() {
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon stop: unexpected argument {:?}\n\n{USAGE}",
+            "h daemon stop: unexpected argument {:?}\n\n{USAGE}",
             opts.rest[0]
         );
         return EXIT_USAGE;
@@ -310,7 +296,7 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution daemon stop: read config: {}",
+                "h daemon stop: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -323,7 +309,7 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             if health(DEFAULT_ADDR) {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution daemon stop: the host at {DEFAULT_ADDR} was not started by `daemon start`; stop it from its console"
+                    "h daemon stop: the host at {DEFAULT_ADDR} was not started by `daemon start`; stop it from its console"
                 );
                 return EXIT_FAILURE;
             }
@@ -345,7 +331,7 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             if err.kind() != std::io::ErrorKind::NotFound {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution daemon stop: remove stale {}: {err}",
+                    "h daemon stop: remove stale {}: {err}",
                     state_path.display()
                 );
                 return EXIT_FAILURE;
@@ -366,7 +352,7 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     let token = match read_token(&data_dir) {
         Ok(token) => token,
         Err(err) => {
-            let _ = writeln!(stderr, "agent-evolution daemon stop: {err}");
+            let _ = writeln!(stderr, "h daemon stop: {err}");
             return EXIT_FAILURE;
         }
     };
@@ -375,12 +361,12 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Ok(status) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution daemon stop: host answered {status}, expected 202"
+                "h daemon stop: host answered {status}, expected 202"
             );
             return EXIT_FAILURE;
         }
         Err(err) => {
-            let _ = writeln!(stderr, "agent-evolution daemon stop: request: {err}");
+            let _ = writeln!(stderr, "h daemon stop: request: {err}");
             return EXIT_FAILURE;
         }
     }
@@ -403,7 +389,7 @@ fn run_stop(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     }
     let _ = writeln!(
         stderr,
-        "agent-evolution daemon stop: host still answers at {} after {}s; the state file was kept",
+        "h daemon stop: host still answers at {} after {}s; the state file was kept",
         state.addr,
         STOP_TIMEOUT.as_secs()
     );
@@ -422,7 +408,7 @@ fn run_status(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if !opts.rest.is_empty() {
         let _ = writeln!(
             stderr,
-            "agent-evolution daemon status: unexpected argument {:?}\n\n{USAGE}",
+            "h daemon status: unexpected argument {:?}\n\n{USAGE}",
             opts.rest[0]
         );
         return EXIT_USAGE;
@@ -432,7 +418,7 @@ fn run_status(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution daemon status: read config: {}",
+                "h daemon status: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -524,16 +510,13 @@ fn parse_command_options(
                 None => (arg.trim_start_matches('-'), None),
             };
             if !VALUE_FLAGS.contains(&name) {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution daemon: unknown flag -{name}\n\n{USAGE}"
-                );
+                let _ = writeln!(stderr, "h daemon: unknown flag -{name}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             if inline.is_none() && i + 1 >= reordered.len() {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution daemon: flag needs an argument: -{name}\n\n{USAGE}"
+                    "h daemon: flag needs an argument: -{name}\n\n{USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
@@ -601,7 +584,7 @@ fn read_state(
             Ok(state) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution daemon: {} has unsupported version {}",
+                    "h daemon: {} has unsupported version {}",
                     path.display(),
                     state.v
                 );
@@ -610,7 +593,7 @@ fn read_state(
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution daemon: parse {}: {}",
+                    "h daemon: parse {}: {}",
                     path.display(),
                     one_line(&err.to_string())
                 );
@@ -619,11 +602,7 @@ fn read_state(
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution daemon: read {}: {err}",
-                path.display()
-            );
+            let _ = writeln!(stderr, "h daemon: read {}: {err}", path.display());
             Err(EXIT_FAILURE)
         }
     }
@@ -671,7 +650,7 @@ fn request_shutdown(addr: &str, token: &str) -> std::io::Result<u16> {
     .map_err(|err| std::io::Error::other(one_line(err.message())))?;
     let headers = vec![
         ("Authorization".to_string(), format!("Bearer {token}")),
-        ("X-Agent-Evolution-Protocol".to_string(), "1".to_string()),
+        ("X-H-Protocol".to_string(), "1".to_string()),
         ("Origin".to_string(), format!("http://{addr}")),
     ];
     let response = client

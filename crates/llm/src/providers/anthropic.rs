@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -69,7 +69,7 @@ fn image_block(media_type: &str, data: &[u8]) -> Value {
         "source": {
             "type": "base64",
             "media_type": media_type,
-            "data": agent_evolution_core::codec::base64_encode_padded(data),
+            "data": h_core::codec::base64_encode_padded(data),
         }
     })
 }

@@ -6,10 +6,10 @@ import { defineConfig } from 'vitest/config';
 const nodeEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
   ?.env;
 
-// The UI is served by `agent-evolution serve` from web/dist under '/', and the dev server
+// The UI is served by `h serve` from web/dist under '/', and the dev server
 // proxies /api to the Go server on 127.0.0.1:8848 (override with
-// AGENT_EVOLUTION_DEV_API, e.g. AGENT_EVOLUTION_DEV_API=http://127.0.0.1:9000).
-const devApiTarget = nodeEnv?.['AGENT_EVOLUTION_DEV_API'] ?? 'http://127.0.0.1:8848';
+// H_DEV_API, e.g. H_DEV_API=http://127.0.0.1:9000).
+const devApiTarget = nodeEnv?.['H_DEV_API'] ?? 'http://127.0.0.1:8848';
 
 // Test files that swap a module with `vi.mock`. A mocked module cannot be
 // shared with the next file in the same worker, so these run isolated.

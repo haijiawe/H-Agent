@@ -20,8 +20,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use agent_evolution_core::event::EventType;
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::event::EventType;
+use h_core::{Error, ErrorKind, Result};
 
 use crate::child::{child_log_path, is_child_id, is_session_id};
 use crate::names::ROOT_AGENT_NAME;

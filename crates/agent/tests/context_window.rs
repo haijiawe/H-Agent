@@ -8,14 +8,14 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_evolution_agent::{Agent, ContextBudget, Options};
-use agent_evolution_llm::{Delta, Request};
+use h_agent::{Agent, ContextBudget, Options};
+use h_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
 const MODEL: &str = "fake-model";
 const SESSION: &str = "s_window";
-const WORKSPACE: &str = "/work/agent-evolution";
+const WORKSPACE: &str = "/work/h";
 const SYSTEM: &str = "you are a test assistant";
 
 fn final_text(text: &str) -> Response {
@@ -76,11 +76,7 @@ fn run(
     compact_at: usize,
     max_tokens: Option<i64>,
     text: &str,
-) -> (
-    Request,
-    Option<agent_evolution_core::Error>,
-    Vec<agent_evolution_core::Event>,
-) {
+) -> (Request, Option<h_core::Error>, Vec<h_core::Event>) {
     let store = open_store(path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
@@ -102,7 +98,7 @@ fn run(
     (request, error, read_all(&open_store(path)))
 }
 
-fn error_code(events: &[agent_evolution_core::Event]) -> Option<&str> {
+fn error_code(events: &[h_core::Event]) -> Option<&str> {
     events
         .iter()
         .find(|event| event.typ == "error")

@@ -1,11 +1,11 @@
 # Build output is not committed. `target/` is cargo's; `bin/` holds the release
-# binary rebuilt by hand (`npx vite build` → `cargo build --release -p agent-evolution-cli`
+# binary rebuilt by hand (`npx vite build` → `cargo build --release -p h-cli`
 # → copy), because the binary embeds web/dist and cargo knows nothing about that.
 # See docs/13-handover.md "Rebuilding the binary".
 #
 # Historical note: this used to say the target directory must leave the tree
 # because the checkout path contained non-ASCII characters and cl.exe cannot
-# write a debug record into such a path. The checkout is ASCII now (D:\agent-evolution),
+# write a debug record into such a path. The checkout is ASCII now (D:\h),
 # so building in place is fine. The rule survives for the case where the tree is
 # moved somewhere non-ASCII: set CARGO_TARGET_DIR then — see AGENTS.md.
 /target
@@ -21,7 +21,7 @@
 *.pdb
 *.dSYM
 
-# Reference checkout used for structure only; never part of Agent Evolution.
+# Reference checkout used for structure only; never part of H.
 /Morrow-master/
 # Same rule for the second reference checkout, which is unzipped into the tree
 # root by whoever is comparing the two harnesses. Its markdown links point at
@@ -47,18 +47,23 @@ web/debug.log
 /apps/desktop/target
 /apps/desktop/gen
 
-# Agent runtime spill is per-machine and not source; `.agent-evolution/environment.json`
+# Agent runtime spill is per-machine and not source; `.h/environment.json`
 # still belongs to the project when it exists.
-/.agent-evolution/spill/
+/.h/spill/
 # Tests run inside crate directories create the same spill under their own
-# `.agent-evolution`; it is test output, not source.
-**/.agent-evolution/spill/
+# `.h`; it is test output, not source.
+**/.h/spill/
 # Background job logs are process-local runtime output, not project source.
-/.agent-evolution/jobs/
+/.h/jobs/
 # Pre-edit checkpoints are local recovery data for this machine, not source.
-/.agent-evolution/checkpoints/
+/.h/checkpoints/
 # PTY transcripts are process-local runtime output, not project source.
-/.agent-evolution/pty/
+/.h/pty/
+# The state directory under its retired name. A machine that ran 0.1 still has
+# one (spill, eval history); it is local data, never source — and the rename did
+# not carry a migration, so this line is the only thing that keeps it out of a
+# commit.
+/.agent-evolution/
 # Design-skill runs are local evidence (screenshots and generated pages), not a
 # deliverable the repository carries.
 /ui-design-runs/

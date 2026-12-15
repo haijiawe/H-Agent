@@ -1,4 +1,4 @@
-/* agent-evolution 重写的 primitive 视觉：只走 --ui-* / --chat-* 令牌，不引第二套颜色。 */
+/* h 重写的 primitive 视觉：只走 --ui-* / --chat-* 令牌，不引第二套颜色。 */
 /* 气泡皮：DSH 的原始实现 design primitives 包里，那份不在 asar 里（本树拿不到），
    所以这里补一个同形的壳——右对齐的圆角底色块。曾经的 display:contents 等于
    没有壳：真机截图里用户消息是一行裸字，没有底色和圆角。 */

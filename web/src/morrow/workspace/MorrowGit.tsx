@@ -1,7 +1,7 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
 // 改动面板：Morrow 右画布轨道里的版本页（features/git.tsx），观感与信息结构照搬，
-// 数据换成本地 HTTP 路由 —— Agent Evolution 没有 Electron IPC，也没有它那份 GitStatus。
+// 数据换成本地 HTTP 路由 —— H 没有 Electron IPC，也没有它那份 GitStatus。
 //
 // 三条路由，都在 crates/server/src/workspace_route.rs：
 //   GET  /api/sessions/{id}/diff            → { files: [{ path, status, additions, deletions }] }
@@ -16,13 +16,13 @@
 //      这里照抄那一行并在下面说明为什么看不到字节。
 //   3. **读失败不是空列表**：读不到改动、工作区没有改动，是两件相反的事，必须画成
 //      两种画面；把前者画成空表，读者会以为工作区是干净的。
-//   4. **历史这一格没有数据源**：Agent Evolution 没有 git log 路由，所以这一格如实说明，
+//   4. **历史这一格没有数据源**：H 没有 git log 路由，所以这一格如实说明，
 //      不画一条假时间线。
 //   5. **写不了的按钮不画**：untracked 的文件没有已提交版本（服务端 409 拒绝），
 //      所以它不出现「恢复」，只出现一句解释。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import type { GitChange, GitFileDiff, GitRevert } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -127,10 +127,10 @@ function failureText(failure: unknown, fallback: string): string {
   return fallback;
 }
 
-/** 缺省数据源：和 agent-evolutionAdapter 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: AgentEvolutionClient | null = null;
-function http(): AgentEvolutionClient {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+/** 缺省数据源：和 hAdapter 一样，用页面的 token 现建一个客户端。 */
+let sharedClient: HClient | null = null;
+function http(): HClient {
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient;
 }
 

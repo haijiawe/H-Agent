@@ -205,7 +205,7 @@ describe('RowAccumulator', () => {
   it('merges terminal/end into the unfinished run with the same command and cwd', () => {
     const accumulator = new RowAccumulator();
     accumulator.push(
-      envelope({ type: 'terminal/run', seq: 1, payload: { command: 'npm test', cwd: 'D:/agent-evolution/web' } }),
+      envelope({ type: 'terminal/run', seq: 1, payload: { command: 'npm test', cwd: 'D:/h/web' } }),
     );
     accumulator.push(
       envelope({
@@ -213,7 +213,7 @@ describe('RowAccumulator', () => {
         seq: 2,
         payload: {
           command: 'npm test',
-          cwd: 'D:/agent-evolution/web',
+          cwd: 'D:/h/web',
           exitCode: 0,
           durationMs: 1200,
           stdoutTail: '822 passed\n',
@@ -234,13 +234,13 @@ describe('RowAccumulator', () => {
   it('does not merge a terminal/end into an already finished command', () => {
     const accumulator = new RowAccumulator();
     accumulator.push(
-      envelope({ type: 'terminal/run', seq: 1, payload: { command: 'pwd', cwd: 'D:/agent-evolution' } }),
+      envelope({ type: 'terminal/run', seq: 1, payload: { command: 'pwd', cwd: 'D:/h' } }),
     );
     accumulator.push(
-      envelope({ type: 'terminal/end', seq: 2, payload: { command: 'pwd', cwd: 'D:/agent-evolution', exitCode: 0 } }),
+      envelope({ type: 'terminal/end', seq: 2, payload: { command: 'pwd', cwd: 'D:/h', exitCode: 0 } }),
     );
     accumulator.push(
-      envelope({ type: 'terminal/end', seq: 3, payload: { command: 'pwd', cwd: 'D:/agent-evolution', exitCode: 1 } }),
+      envelope({ type: 'terminal/end', seq: 3, payload: { command: 'pwd', cwd: 'D:/h', exitCode: 1 } }),
     );
     expect(accumulator.rows.map((row) => (row.kind === 'terminal' ? row.exitCode : undefined))).toEqual([0, 1]);
   });
@@ -314,7 +314,7 @@ describe('RowAccumulator', () => {
       type: 'session/start',
       seq: 1,
       payload: {
-        system: 'You are Agent Evolution.',
+        system: 'You are H.',
         systemTruncated: true,
       },
     }));
@@ -326,7 +326,7 @@ describe('RowAccumulator', () => {
     const context = accumulator.rows.find((row) => row.kind === 'context');
     expect(context).toMatchObject({
       kind: 'context',
-      systemText: 'You are Agent Evolution.',
+      systemText: 'You are H.',
       systemTruncated: true,
     });
   });

@@ -2,7 +2,7 @@
 //!
 //! This is deliberately narrower than a remote sandbox: it executes one
 //! command line on an SSH host, under a remote workspace, and returns the
-//! remote exit status and output through the same `agent-evolution-exec` pipe the local
+//! remote exit status and output through the same `h-exec` pipe the local
 //! shell uses. The `fs_*` tools still read and write the local workspace; the
 //! caller must arrange for the remote workspace to be a live, writable copy of
 //! that tree (a shared mount or an operator-managed bidirectional sync). A
@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use agent_evolution_exec::{Command, Pipe};
+use h_exec::{Command, Pipe};
 
 /// Stable text for an invalid SSH target or workspace.
 pub const ERR_REMOTE_INVALID: &str = "remote: invalid ssh target or workspace";
@@ -181,16 +181,13 @@ impl RemoteShell {
              bwrap --ro-bind / / --bind {workspace} {workspace} --tmpfs /tmp --dev /dev --proc /proc \
              --unshare-pid --die-with-parent --new-session --chdir {workspace} \
              --setenv HOME {home} --setenv TMPDIR /tmp \
-             /bin/sh -lc 'printf %s AGENT_EVOLUTION_SANDBOX_OK'\n",
+             /bin/sh -lc 'printf %s H_SANDBOX_OK'\n",
             home = shell_quote(&home),
             workspace = shell_quote(&self.workspace),
         );
         let exec = self.ssh_command(script, Some(Duration::from_secs(20)));
         match Pipe.run(exec) {
-            Ok(result)
-                if result.exit_code == 0
-                    && result.stdout.starts_with(b"AGENT_EVOLUTION_SANDBOX_OK") =>
-            {
+            Ok(result) if result.exit_code == 0 && result.stdout.starts_with(b"H_SANDBOX_OK") => {
                 RemoteSandbox::Bubblewrap {
                     workspace: self.workspace.clone(),
                     home,
@@ -350,10 +347,7 @@ impl RemoteShell {
 /// The writable HOME a sandboxed command gets. It lives inside the workspace
 /// because nothing outside the workspace may be written.
 fn sandbox_home(workspace: &str) -> String {
-    format!(
-        "{}/.agent-evolution/sandbox-home",
-        workspace.trim_end_matches('/')
-    )
+    format!("{}/.h/sandbox-home", workspace.trim_end_matches('/'))
 }
 
 /// One line from a failed probe, preferring stderr.
@@ -445,9 +439,7 @@ mod tests {
         if std::env::var("SSH_AUTH_SOCK").is_ok() {
             assert!(env.iter().any(|entry| entry.starts_with("SSH_AUTH_SOCK=")));
         }
-        assert!(!env
-            .iter()
-            .any(|entry| entry.starts_with("AGENT_EVOLUTION_")));
+        assert!(!env.iter().any(|entry| entry.starts_with("H_")));
     }
 
     #[test]
@@ -456,7 +448,7 @@ mod tests {
             .expect("remote")
             .with_sandbox(RemoteSandbox::Bubblewrap {
                 workspace: "/srv/it's here".into(),
-                home: "/srv/it's here/.agent-evolution/sandbox-home".into(),
+                home: "/srv/it's here/.h/sandbox-home".into(),
             });
         let command = remote.command("printf '%s\\n' hi", Duration::from_secs(9));
         let last = command.args.last().expect("remote command");

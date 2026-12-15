@@ -1,7 +1,7 @@
 //! Tool admission, the hook seams around it, and the shape of what comes back.
 
-use agent_evolution_core::{Error, ErrorKind, EventType, Result};
-use agent_evolution_llm::{ContentPart, Message, ToolCall};
+use h_core::{Error, ErrorKind, EventType, Result};
+use h_llm::{ContentPart, Message, ToolCall};
 use serde_json::{json, Map, Value};
 
 use crate::err::cancelled_error;

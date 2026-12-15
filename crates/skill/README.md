@@ -11,10 +11,10 @@ public:
   - SkillErrorKind
 may_import: []
 must_not:
-  - depend on any agent-evolution crate or any external crate
+  - depend on any h crate or any external crate
   - recurse into skill directories or write any file
   - guess at YAML structure that is not a scalar key: value pair
-gate: cargo test -p agent-evolution-skill --offline
+gate: cargo test -p h-skill --offline
 ---
 
 ## 做什么
@@ -40,7 +40,7 @@ gate: cargo test -p agent-evolution-skill --offline
 
 ## 依赖与边界
 
-只用标准库。没有 agent-evolution 内部依赖，没有外部 crate，没有 async 运行时。所有文件系统访问都走 `std::fs` 与 `std::path`；只有**输出**字符串被规范化成正斜杠，好让金样在 Windows 与 Unix 上保持一致。
+只用标准库。没有 h 内部依赖，没有外部 crate，没有 async 运行时。所有文件系统访问都走 `std::fs` 与 `std::path`；只有**输出**字符串被规范化成正斜杠，好让金样在 Windows 与 Unix 上保持一致。
 
 边界是「发现并读取，绝不做决定」：本 crate 报告它找到了什么，不判断某一轮该用哪个技能。策略与调用属于 L1 之上。
 

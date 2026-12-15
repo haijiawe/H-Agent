@@ -227,7 +227,7 @@ export interface MorrowHostShellProps {
 }
 
 const MOBILE_QUERY = '(max-width: 1023px)';
-const DRAG_MIME = 'application/x-agent-evolution-host-panel';
+const DRAG_MIME = 'application/x-h-host-panel';
 
 function readCompact(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;

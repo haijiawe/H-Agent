@@ -1,4 +1,4 @@
-//! `agent-evolution trace` — a read-only summary and timeline of one session log.
+//! `h trace` — a read-only summary and timeline of one session log.
 //!
 //! The event log is already the trace; this command makes it legible without
 //! pretending to be a second source of truth. It reads the records in order,
@@ -11,14 +11,14 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::event::FORMAT_VERSION;
-use agent_evolution_core::Event;
+use h_core::event::FORMAT_VERSION;
+use h_core::Event;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: agent-evolution trace <sessionId> [flags]
+pub const USAGE: &str = "usage: h trace <sessionId> [flags]
 
 Print a summary and timeline of one session log. Read-only: the command never
 appends a record.
@@ -52,27 +52,21 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "--summary" => summary_only = true,
             "--data-dir" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution trace: --data-dir needs a value\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h trace: --data-dir needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 data_dir = Some(PathBuf::from(value));
                 index += 1;
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution trace: unknown flag {other:?}\n\n{USAGE}"
-                );
+                let _ = writeln!(stderr, "h trace: unknown flag {other:?}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 if session.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution trace: expected exactly one session id\n\n{USAGE}"
+                        "h trace: expected exactly one session id\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -81,17 +75,11 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         }
     }
     let Some(session) = session else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution trace: a session id is required\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h trace: a session id is required\n\n{USAGE}");
         return Err(EXIT_USAGE);
     };
     if session.is_empty() || session == ".." || session.contains('/') || session.contains('\\') {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution trace: invalid session id {session:?}\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h trace: invalid session id {session:?}\n\n{USAGE}");
         return Err(EXIT_USAGE);
     }
     Ok(Options {
@@ -116,11 +104,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         None => match default_data_dir() {
             Ok(dir) => dir,
             Err(err) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution trace: read config: {}",
-                    one_line(err.message())
-                );
+                let _ = writeln!(stderr, "h trace: read config: {}", one_line(err.message()));
                 return EXIT_FAILURE;
             }
         },
@@ -129,11 +113,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         .join("sessions")
         .join(format!("{}.jsonl", options.session));
     if !path.is_file() {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution trace: no such session log: {}",
-            path.display()
-        );
+        let _ = writeln!(stderr, "h trace: no such session log: {}", path.display());
         return EXIT_FAILURE;
     }
     let collect_timeline = !options.summary_only;
@@ -141,7 +121,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let data = match read_trace(&path, &options.session, collect_timeline, collect_events) {
         Ok(data) => data,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution trace: {message}");
+            let _ = writeln!(stderr, "h trace: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -153,7 +133,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             timeline: collect_timeline.then_some(data.timeline),
             events: collect_events.then_some(data.events),
         };
-        return crate::write_json(stdout, stderr, "agent-evolution trace", &doc);
+        return crate::write_json(stdout, stderr, "h trace", &doc);
     }
     render_human(stdout, &data, &path, options.summary_only);
     EXIT_OK
@@ -327,7 +307,7 @@ fn read_trace(
     Ok(data)
 }
 
-/// A log read one record at a time. Shared by `agent-evolution trace` and `agent-evolution pr`:
+/// A log read one record at a time. Shared by `h trace` and `h pr`:
 /// both need the same strict version/session check, both must treat an
 /// incomplete final line as data to report rather than bytes to repair, and
 /// neither should have to hold the whole file before folding it.
@@ -951,7 +931,7 @@ fn render_human(stdout: &mut dyn Write, data: &TraceData, path: &Path, summary_o
                 summary.cache_rewrite.unwrap_or(false),
             ),
             _ => {
-                let policy = agent_evolution_llm::policy_for(provider);
+                let policy = h_llm::policy_for(provider);
                 (
                     policy.mode.label().to_string(),
                     policy.scope.label().to_string(),
@@ -1030,7 +1010,7 @@ fn render_human(stdout: &mut dyn Write, data: &TraceData, path: &Path, summary_o
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_evolution_core::{Event, EventType};
+    use h_core::{Event, EventType};
     use serde_json::json;
 
     fn event(seq: u64, typ: EventType, turn: u32, step: u32, payload: Value) -> Event {
@@ -1109,8 +1089,7 @@ mod tests {
 
     #[test]
     fn a_foreign_session_or_version_is_refused() {
-        let dir =
-            std::env::temp_dir().join(format!("agent-evolution-trace-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-trace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s.jsonl");
@@ -1128,8 +1107,7 @@ mod tests {
 
     #[test]
     fn a_partial_last_line_is_not_interpreted() {
-        let dir =
-            std::env::temp_dir().join(format!("agent-evolution-trace-tail-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-trace-tail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s.jsonl");
@@ -1146,10 +1124,7 @@ mod tests {
 
     #[test]
     fn a_summary_trace_does_not_keep_the_records_it_counted() {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-trace-summary-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-trace-summary-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s.jsonl");

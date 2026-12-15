@@ -2,9 +2,9 @@
  *
  * 结构照 Morrow 的 SettingsModal 走：标题栏（标题 + 关闭）、左侧图标分类栏、
  * 右侧唯一滚动面板、页头（这一节是什么）、设置卡（这一节能改什么）、底部说明 +
- * 「完成」。命名、颜色、圆角与字体全部是 Agent Evolution 自己的：类名用 settings-*，
+ * 「完成」。命名、颜色、圆角与字体全部是 H 自己的：类名用 settings-*，
  * 颜色只读 --bg / --bg-raised / --bg-sunken / --border / --text / --accent，
- * 图标用 Agent Evolution 的线条字形，不引入 lucide。
+ * 图标用 H 的线条字形，不引入 lucide。
  *
  * 为什么是 fixed 覆盖层：Morrow 的设置中心本来就是窗口级 dialog，不是主内容区
  * 的一张卡片；setting 入口在侧栏，打开后底下的会话仍然在，只是被遮罩压暗。
@@ -146,7 +146,7 @@
   font-weight: 600;
 }
 
-/* 选中项用一道 2px 强调线，位置在左缘；这是 Agent Evolution 的导航语言，不是
+/* 选中项用一道 2px 强调线，位置在左缘；这是 H 的导航语言，不是
    Morrow 的整块金色底。 */
 .settings-nav-link[aria-selected='true']::before {
   content: '';
@@ -637,18 +637,18 @@
 }
 
 .settings-font-sample {
-  font-size: var(--agent-evolution-font-size-text, 14px);
+  font-size: var(--h-font-size-text, 14px);
   color: var(--text-muted);
 }
 
 .settings-font-sample[data-role='code'] {
   font-family: var(--mono);
-  font-size: var(--agent-evolution-font-size-code, 11px);
+  font-size: var(--h-font-size-code, 11px);
 }
 
 .settings-font-sample[data-role='terminal'] {
   font-family: var(--mono);
-  font-size: var(--agent-evolution-font-size-terminal, 13px);
+  font-size: var(--h-font-size-terminal, 13px);
 }
 
 .settings-font-controls {
@@ -909,7 +909,7 @@
 
 .settings-pack-code {
   font-family: var(--mono);
-  font-size: var(--agent-evolution-font-size-code, 11px);
+  font-size: var(--h-font-size-code, 11px);
 }
 
 .settings-group-title {
@@ -1000,7 +1000,7 @@
 .settings-provider-id {
   margin: 2px 0 0;
   font-family: var(--mono);
-  font-size: var(--agent-evolution-font-size-code, 11px);
+  font-size: var(--h-font-size-code, 11px);
   color: var(--text-muted);
 }
 

@@ -1,8 +1,8 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
 // 左栏（Wave 2）：新建 34px、搜索位 32px 的槽、分组头、会话行 30px、页脚设置行 30px。
-// 结构取自 Morrow 的 features/shell.tsx Sidebar，只保留 Agent Evolution 有数据的两组
-// （项目 / 临时）——置顶、归档、文件树在 Agent Evolution 没有对应数据，因此不画假控件。
+// 结构取自 Morrow 的 features/shell.tsx Sidebar，只保留 H 有数据的两组
+// （项目 / 临时）——置顶、归档、文件树在 H 没有对应数据，因此不画假控件。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -713,7 +713,7 @@ export function MorrowSidebar({
         </span>
       </button>
 
-      {/* Morrow 这里是「搜索或运行命令」按钮。Agent Evolution 一度并排画了两个控件：一个开
+      {/* Morrow 这里是「搜索或运行命令」按钮。H 一度并排画了两个控件：一个开
           命令面板的按钮、一个只筛标题的输入框。同一行、同一视觉、两件事，所以合成一个：
           左边图标按钮开面板（发现路径），中间输入框筛标题，右侧仍是 Ctrl K 的提示。
           Ctrl K 本身由外壳的 keydown 管，不依赖这里的焦点。 */}

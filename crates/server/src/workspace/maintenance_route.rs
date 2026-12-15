@@ -2,13 +2,13 @@
 //!
 //! Two things already exist below the HTTP surface:
 //!
-//! * `checkpoint` snapshots file bytes under `.agent-evolution/checkpoints/<id>` before
+//! * `checkpoint` snapshots file bytes under `.h/checkpoints/<id>` before
 //!   a write, and can restore them;
-//! * `worktree` creates a git checkout under `.agent-evolution/worktrees/<name>`.
+//! * `worktree` creates a git checkout under `.h/worktrees/<name>`.
 //!
 //! Both were reachable only through a model tool or the CLI. This module is the
 //! shape the browser needs, plus the trait boundary that keeps process spawning
-//! in `agent-evolution-cli`: the server never learns how to run `git`, and a server
+//! in `h-cli`: the server never learns how to run `git`, and a server
 //! embedded without a CLI answers 501 rather than pretending it can.
 //!
 //! The workspace is always the one recorded in the session's `session/start`
@@ -38,7 +38,7 @@ pub struct WorktreeRow {
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeReport {
     pub worktrees: Vec<WorktreeRow>,
-    /// `<workspace>/.agent-evolution/worktrees`, the directory the rows are relative to.
+    /// `<workspace>/.h/worktrees`, the directory the rows are relative to.
     pub root: String,
     /// Human sentences; absent when the list is healthy. Never parsed.
     pub diagnostics: Vec<String>,
@@ -62,7 +62,7 @@ pub struct CheckpointRow {
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointReport {
     pub checkpoints: Vec<CheckpointRow>,
-    /// `<workspace>/.agent-evolution/checkpoints`, so an operator can find the bodies.
+    /// `<workspace>/.h/checkpoints`, so an operator can find the bodies.
     pub path: String,
     /// A directory that exists but could not be read is a diagnostic, not an
     /// empty list that would read as "nothing was ever saved".
@@ -130,7 +130,7 @@ impl Problem {
 }
 
 /// The write and list half of the maintenance panel. Implemented by
-/// `agent-evolution-cli`, which owns the process runner and the sandbox. The server
+/// `h-cli`, which owns the process runner and the sandbox. The server
 /// validates HTTP shape and maps errors; it never reads git or checkpoint
 /// bodies itself.
 pub trait Admin: Send + Sync {

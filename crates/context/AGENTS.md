@@ -6,4 +6,4 @@
 - `ledger/`：登记已压缩区间，回答“这段是否已被隐藏”和“摘要里有没有这个词”。
 - `prune/`：工具输出的裁剪规则，和 block 的“可还原压缩”不是同一件事。
 
-`src/lib.rs` 只放模块清单和 re-export；旧的 `agent_evolution_context::block` / `wire` 路径由重导出保留。
+`src/lib.rs` 只放模块清单和 re-export；旧的 `h_context::block` / `wire` 路径由重导出保留。

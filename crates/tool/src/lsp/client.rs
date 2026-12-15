@@ -58,7 +58,7 @@ impl LspClient {
             .ok_or_else(|| "lsp: server stdout was not piped".to_string())?;
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
-            .name(format!("agent-evolution-lsp-{}", server.name))
+            .name(format!("h-lsp-{}", server.name))
             .spawn(move || {
                 let mut reader = BufReader::new(stdout);
                 loop {
@@ -98,7 +98,7 @@ impl LspClient {
             "initialize",
             json!({
                 "processId": null,
-                "clientInfo": {"name": "agent-evolution", "version": env!("CARGO_PKG_VERSION")},
+                "clientInfo": {"name": "h", "version": env!("CARGO_PKG_VERSION")},
                 "rootUri": root_uri,
                 "workspaceFolders": [{"uri": root_uri, "name": "workspace"}],
                 "capabilities": {

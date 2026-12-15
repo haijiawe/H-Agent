@@ -1,4 +1,4 @@
-# architecture.yaml — the crate-layer map for agent-evolution.
+# architecture.yaml — the crate-layer map for h.
 #
 # Cargo can see that a dependency exists; it cannot see that the dependency
 # points the wrong way. This file supplies the missing half: a layer per crate,
@@ -10,17 +10,17 @@
 version: 1
 
 layers:
-  L0: [agent-evolution-core, agent-evolution-config]
-  L1: [agent-evolution-exec, agent-evolution-sandbox, agent-evolution-mcp, agent-evolution-skill, agent-evolution-net, agent-evolution-experts, agent-evolution-workbench]
-  L2: [agent-evolution-session, agent-evolution-llm, agent-evolution-tool, agent-evolution-protocol, agent-evolution-agent, agent-evolution-store, agent-evolution-subagent, agent-evolution-goal, agent-evolution-schedule, agent-evolution-market, agent-evolution-plugin, agent-evolution-team, agent-evolution-context]
-  L3: [agent-evolution-server, agent-evolution-runtime, agent-evolution-kernel, agent-evolution-cli]
+  L0: [h-core, h-config]
+  L1: [h-exec, h-sandbox, h-mcp, h-skill, h-net, h-experts, h-workbench]
+  L2: [h-session, h-llm, h-tool, h-protocol, h-agent, h-store, h-subagent, h-goal, h-schedule, h-market, h-plugin, h-team, h-context]
+  L3: [h-server, h-runtime, h-kernel, h-cli]
 
 # Same-layer edges the layer rule cannot judge but §2 forbids outright.
-# agent-evolution-core is the vocabulary every crate shares, so it may import no other
-# agent-evolution crate; agent-evolution-llm must not know that sessions exist.
+# h-core is the vocabulary every crate shares, so it may import no other
+# h crate; h-llm must not know that sessions exist.
 forbidden_edges:
-  - [agent-evolution-core, agent-evolution-config]
-  - [agent-evolution-llm, agent-evolution-session]
+  - [h-core, h-config]
+  - [h-llm, h-session]
 
 # Tooling artifacts, never crates.
 ignore_dirs: [.git, target, node_modules]

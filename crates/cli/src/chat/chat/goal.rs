@@ -29,14 +29,14 @@ pub(super) fn execute_goal(
             if goal.text != opts.goal.trim() {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution chat: session {session_id} already pursues {:?}; end it with `agent-evolution goal end` before starting another",
+                    "h chat: session {session_id} already pursues {:?}; end it with `h goal end` before starting another",
                     goal.text
                 );
                 return Ok(EXIT_FAILURE);
             }
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: continuing goal {} round {}/{max_rounds}",
+                "h chat: continuing goal {} round {}/{max_rounds}",
                 goal.id,
                 goal.rounds + 1
             );
@@ -45,7 +45,7 @@ pub(super) fn execute_goal(
         Some(goal) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: session {session_id} already finished its goal ({}); start a new session or `agent-evolution goal start`",
+                "h chat: session {session_id} already finished its goal ({}); start a new session or `h goal start`",
                 goal.status.as_str()
             );
             return Ok(EXIT_FAILURE);
@@ -57,7 +57,7 @@ pub(super) fn execute_goal(
                 })?;
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: goal {} recorded in session {session_id}",
+                "h chat: goal {} recorded in session {session_id}",
                 started.id
             );
             started
@@ -70,10 +70,10 @@ pub(super) fn execute_goal(
     // the next round starts. `ctrlc` may already be installed by another caller
     // (or a second goal in one process); if so we keep the first handler, which
     // is the one this run's token is not, so a failed install is not fatal.
-    let pause = agent_evolution_agent::Cancel::default();
+    let pause = h_agent::Cancel::default();
     {
         let pause = pause.clone();
-        let _ = ctrlc::set_handler(move || pause.cancel_with(agent_evolution_agent::Cause::User));
+        let _ = ctrlc::set_handler(move || pause.cancel_with(h_agent::Cause::User));
     }
     loop {
         // Before a round begins, honour a pause that arrived during the last one.
@@ -86,19 +86,19 @@ pub(super) fn execute_goal(
             )?;
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: goal {} paused; ended as cancelled",
+                "h chat: goal {} paused; ended as cancelled",
                 goal.id
             );
             return Ok(EXIT_INTERRUPTED);
         }
         let before_offset = if log.exists() {
-            Store::open(&log, agent_evolution_session::store::configured())
+            Store::open(&log, h_session::store::configured())
                 .and_then(|store| store.tail_offset())
                 .unwrap_or(0)
         } else {
             0
         };
-        let reservation = agent_evolution_goal::Reservation {
+        let reservation = h_goal::Reservation {
             goal_id: goal.id.clone(),
             revision: goal.revision,
             round: goal.rounds,
@@ -136,7 +136,7 @@ pub(super) fn execute_goal(
                 )?;
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution chat: goal {} paused; ended as cancelled",
+                    "h chat: goal {} paused; ended as cancelled",
                     goal.id
                 );
             }
@@ -144,12 +144,11 @@ pub(super) fn execute_goal(
         }
 
         let mut this_round = Vec::new();
-        let mut folded = agent_evolution_goal::GoalFold::from_goal(goal.clone());
+        let mut folded = h_goal::GoalFold::from_goal(goal.clone());
         if log.exists() {
-            let store =
-                Store::open(&log, agent_evolution_session::store::configured()).map_err(|e| {
-                    runtime_error_str(stderr, &format!("read goal: {}", one_line(e.message())))
-                })?;
+            let store = Store::open(&log, h_session::store::configured()).map_err(|e| {
+                runtime_error_str(stderr, &format!("read goal: {}", one_line(e.message())))
+            })?;
             // A repaired or truncated log is not the prefix the cursor came
             // from; read it whole once rather than silently skipping events.
             let start = if store.tail_offset().map_err(|e| {
@@ -162,7 +161,7 @@ pub(super) fn execute_goal(
             };
             if start == 0 {
                 this_round.clear();
-                folded = agent_evolution_goal::GoalFold::new();
+                folded = h_goal::GoalFold::new();
             }
             store
                 .read_after(start, |event| {
@@ -184,7 +183,7 @@ pub(super) fn execute_goal(
             })?;
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: goal {} ended as {} after {} round(s)",
+                "h chat: goal {} ended as {} after {} round(s)",
                 goal.id,
                 reason.as_str(),
                 goal.rounds + 1
@@ -193,29 +192,29 @@ pub(super) fn execute_goal(
         }
 
         match goal.next_action() {
-            agent_evolution_goal::Action::Continue { round } => {
+            h_goal::Action::Continue { round } => {
                 // Open the round only if no other entry advanced this goal since
-                // we folded it. Two `agent-evolution chat --goal` processes on one session
+                // we folded it. Two `h chat --goal` processes on one session
                 // both reach here with the same revision; the loser must not run
                 // a second turn for work the winner is already doing.
                 match goalcmd::append_continued_at(&log, session_id, &goal, round) {
-                    Ok(agent_evolution_goal::CasOutcome::Written(revision)) => {
+                    Ok(h_goal::CasOutcome::Written(revision)) => {
                         goal.revision = revision;
                         goal.rounds = round;
                         let _ = writeln!(
                             stderr,
-                            "agent-evolution chat: goal {} round {}/{max_rounds}",
+                            "h chat: goal {} round {}/{max_rounds}",
                             goal.id,
                             round + 1
                         );
-                        round_prompt = agent_evolution_goal::continuation_prompt(&goal);
+                        round_prompt = h_goal::continuation_prompt(&goal);
                     }
-                    Ok(agent_evolution_goal::CasOutcome::Stale { expected, found }) => {
+                    Ok(h_goal::CasOutcome::Stale { expected, found }) => {
                         // Another entry already opened this round. We stop here
                         // rather than double-run; it owns the goal now.
                         let _ = writeln!(
                             stderr,
-                            "agent-evolution chat: goal {} was advanced by another entry (expected revision {expected}, found {found}); not opening round {}",
+                            "h chat: goal {} was advanced by another entry (expected revision {expected}, found {found}); not opening round {}",
                             goal.id,
                             round + 1
                         );
@@ -229,13 +228,13 @@ pub(super) fn execute_goal(
                     }
                 }
             }
-            agent_evolution_goal::Action::Stop { reason } => {
+            h_goal::Action::Stop { reason } => {
                 goalcmd::end_goal(&log, session_id, &goal, reason, None).map_err(|e| {
                     runtime_error_str(stderr, &format!("record goal: {}", one_line(e.message())))
                 })?;
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution chat: goal {} ended as {} after {} round(s)",
+                    "h chat: goal {} ended as {} after {} round(s)",
                     goal.id,
                     reason.as_str(),
                     goal.rounds + 1

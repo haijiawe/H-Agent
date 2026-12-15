@@ -3,9 +3,9 @@ dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
 public: [bridges, context_tools, exec_sandbox, host, wiring, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
-may_import: [agent-evolution-agent, agent-evolution-config, agent-evolution-context, agent-evolution-core, agent-evolution-exec, agent-evolution-experts, agent-evolution-llm, agent-evolution-mcp, agent-evolution-net, agent-evolution-plugin, agent-evolution-sandbox, agent-evolution-session, agent-evolution-skill, agent-evolution-subagent, agent-evolution-team, agent-evolution-tool, agent-evolution-workbench]
+may_import: [h-agent, h-config, h-context, h-core, h-exec, h-experts, h-llm, h-mcp, h-net, h-plugin, h-sandbox, h-session, h-skill, h-subagent, h-team, h-tool, h-workbench]
 must_not:
-  - import agent-evolution-cli or agent-evolution-server
+  - import h-cli or h-server
   - own CLI argument parsing or UI state
   - claim a capability that is not registered by the caller
 gate: cargo run -q -p archcheck --offline
@@ -43,7 +43,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 一个不依赖 CLI 的可运行样例在 `examples/headless_host.rs`：
 
 ```text
-cargo run -p agent-evolution-runtime --example headless_host -- --check
+cargo run -p h-runtime --example headless_host -- --check
 ```
 
 **`runner()` 就是 CLI 用的那个 runner。** 三件事都在它里面，不再是宿主自己拼：`verify.after_edit`
@@ -73,6 +73,6 @@ cargo run -p agent-evolution-runtime --example headless_host -- --check
 
 ## 不要做
 
-- 不要 import `agent-evolution-cli` 或 `agent-evolution-server`；那会把产品壳重新拖回基础层。
+- 不要 import `h-cli` 或 `h-server`；那会把产品壳重新拖回基础层。
 - 不要在库里解析命令行、弹浏览器 OAuth 或打印到 stderr；这些由宿主适配器做。
 - 不要把 `memory` 直接接到 `server` 的路由上；memory 存储应下沉为独立接口或 L2 crate。

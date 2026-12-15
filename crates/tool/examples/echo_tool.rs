@@ -3,7 +3,7 @@
 //! Run it with:
 //!
 //! ```text
-//! cargo run -p agent-evolution-tool --example echo_tool
+//! cargo run -p h-tool --example echo_tool
 //! ```
 //!
 //! This example deliberately stops at the registry. A real builtin is wired in
@@ -14,8 +14,8 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use agent_evolution_llm::ToolSpec;
-use agent_evolution_tool::{decode_args, Call, Registry, Result as ToolResult, Tool};
+use h_llm::ToolSpec;
+use h_tool::{decode_args, Call, Registry, Result as ToolResult, Tool};
 use serde::Deserialize;
 use serde_json::json;
 

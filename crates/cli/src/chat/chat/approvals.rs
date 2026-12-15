@@ -17,7 +17,7 @@ pub(crate) struct RecordingApprover {
     inner: Arc<dyn Approver>,
     name: String,
     /// When true a successful answer is recorded by somebody else (the HTTP
-    /// handler in `agent-evolution web`), so only the failure path is written here.
+    /// handler in `h web`), so only the failure path is written here.
     inner_records_decision: bool,
     calls: CallLocator,
 }
@@ -42,10 +42,10 @@ impl RecordingApprover {
     }
 }
 
-/// `agent_evolution_core::new_id` is 16 random bytes (32 hex); the contract asks for a
+/// `h_core::new_id` is 16 random bytes (32 hex); the contract asks for a
 /// fresh opaque id with exactly that shape.
 pub(crate) fn approval_id() -> std::result::Result<String, String> {
-    agent_evolution_core::new_id().map_err(|e| e.message().to_string())
+    h_core::new_id().map_err(|e| e.message().to_string())
 }
 
 /// Classify a failed ask. The three values are different audit facts and must
@@ -204,7 +204,7 @@ impl Approver for RecordingApprover {
                 "callId": req.call.id,
                 "tool": req.call.name,
                 "args": args,
-                "target": agent_evolution_tool::call_target(&req.call),
+                "target": h_tool::call_target(&req.call),
                 "reason": req.reason,
             }),
         );
@@ -298,11 +298,8 @@ impl StdinAsker {
     }
 }
 
-impl agent_evolution_tool::Asker for StdinAsker {
-    fn ask(
-        &self,
-        request: agent_evolution_tool::AskRequest,
-    ) -> std::result::Result<String, String> {
+impl h_tool::Asker for StdinAsker {
+    fn ask(&self, request: h_tool::AskRequest) -> std::result::Result<String, String> {
         let id = approval_id()?;
         let (turn, step) = self.calls.locate(&request.call.id);
         let args = if request.call.args.is_null() {
@@ -332,7 +329,7 @@ impl agent_evolution_tool::Asker for StdinAsker {
             let mut stderr = std::io::stderr().lock();
             let _ = write!(
                 stderr,
-                "agent-evolution chat: the agent asks: {}\nanswer (empty line skips): ",
+                "h chat: the agent asks: {}\nanswer (empty line skips): ",
                 request.question
             );
         }
@@ -405,7 +402,7 @@ impl PromptApprover {
         format!(
             "{}\u{0}{}",
             request.call.name,
-            agent_evolution_tool::call_target(&request.call)
+            h_tool::call_target(&request.call)
         )
     }
 
@@ -440,18 +437,18 @@ pub(super) fn denial_substitute(request: &ApprovalRequest, target: &str) -> Stri
 
 impl Approver for PromptApprover {
     fn approve(&self, request: ApprovalRequest) -> std::result::Result<bool, String> {
-        let target = agent_evolution_tool::call_target(&request.call);
+        let target = h_tool::call_target(&request.call);
         let key = Self::key(&request);
         let mut stderr = std::io::stderr().lock();
         if self.remembered(&key) {
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: approval: allow (session) {} {}",
+                "h chat: approval: allow (session) {} {}",
                 request.call.name, target
             );
             return Ok(true);
         }
-        let _ = writeln!(stderr, "agent-evolution chat: approval needed");
+        let _ = writeln!(stderr, "h chat: approval needed");
         let _ = writeln!(stderr, "  tool: {}", request.call.name);
         let _ = writeln!(stderr, "  target: {target}");
         let _ = writeln!(stderr, "  workspace: {}", request.call.workspace);
@@ -482,7 +479,7 @@ impl Approver for PromptApprover {
         }
         let _ = writeln!(
             stderr,
-            "agent-evolution chat: approval: {}",
+            "h chat: approval: {}",
             match answer {
                 ApprovalAnswer::Once => "allow",
                 ApprovalAnswer::Session => "allow (session)",
@@ -492,7 +489,7 @@ impl Approver for PromptApprover {
         if answer == ApprovalAnswer::Deny {
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: denied: {}",
+                "h chat: denied: {}",
                 denial_substitute(&request, &target)
             );
             return Ok(false);

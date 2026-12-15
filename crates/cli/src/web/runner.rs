@@ -37,7 +37,7 @@ pub(super) type SessionRunnerCache = Mutex<Vec<(String, Arc<dyn TurnRunner>)>>;
 
 /// One turn runner per session, supplied to the server by the factory closure.
 pub(super) struct WebRunner {
-    pub(super) server: Arc<agent_evolution_server::Server>,
+    pub(super) server: Arc<h_server::Server>,
     pub(super) provider: Arc<dyn Provider>,
     /// The host the provider points at, for `request/context`. Empty when the
     /// base URL did not name one, and then the event omits the field.
@@ -54,25 +54,25 @@ pub(super) struct WebRunner {
     /// Installed on every child process this runner's tool sets start. `None` only
     /// in tests: a runner without an enforcer would start commands unrestricted
     /// while `--sandbox` claimed otherwise.
-    pub(super) exec_sandbox: Option<Arc<dyn agent_evolution_exec::Sandbox>>,
+    pub(super) exec_sandbox: Option<Arc<dyn h_exec::Sandbox>>,
     /// One enforcer per sandbox mode this process can build, so a session that
     /// switched presets runs under the mode its log names rather than the one
     /// the process started with. Empty in tests, where no child starts.
-    pub(super) exec_sandboxes: HashMap<SandboxMode, Arc<dyn agent_evolution_exec::Sandbox>>,
+    pub(super) exec_sandboxes: HashMap<SandboxMode, Arc<dyn h_exec::Sandbox>>,
     /// When set, `shell` commands go to this SSH host. File tools remain local
     /// unless `remote_fs` is also set.
-    pub(super) remote: Option<agent_evolution_tool::RemoteShell>,
+    pub(super) remote: Option<h_tool::RemoteShell>,
     /// A probed remote sandbox applied to `remote`; `None` keeps the remote
     /// account as the only boundary.
-    pub(super) remote_sandbox: Option<agent_evolution_tool::RemoteSandbox>,
+    pub(super) remote_sandbox: Option<h_tool::RemoteSandbox>,
     /// When set, the model's `fs_*` tools operate on this SSH host too. This is
     /// the same value the server's file backend uses, so the panel and the
     /// agent cannot drift onto different trees.
-    pub(super) remote_fs: Option<agent_evolution_tool::RemoteShell>,
+    pub(super) remote_fs: Option<h_tool::RemoteShell>,
     pub(super) approve: WebApproveMode,
     pub(super) env: TurnEnv,
     /// The agent's cancellation flag; `cancel()` flips it without appending.
-    pub(super) agent_cancel: Arc<Mutex<agent_evolution_agent::Cancel>>,
+    pub(super) agent_cancel: Arc<Mutex<h_agent::Cancel>>,
     /// Bridges the server's per-turn token to the agent's flag.
     pub(super) turn_cancel: Arc<Mutex<Option<CancelToken>>>,
     /// One resident agent per session, built on the first turn and reused after
@@ -95,7 +95,7 @@ impl WebRunner {
     // one ordering that matters (the server must exist before a runner can).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        server: Arc<agent_evolution_server::Server>,
+        server: Arc<h_server::Server>,
         provider: Arc<dyn Provider>,
         provider_name: String,
         model: String,
@@ -120,7 +120,7 @@ impl WebRunner {
             remote_fs: None,
             approve,
             env,
-            agent_cancel: Arc::new(Mutex::new(agent_evolution_agent::Cancel::default())),
+            agent_cancel: Arc::new(Mutex::new(h_agent::Cancel::default())),
             turn_cancel: Arc::new(Mutex::new(None)),
             hosts: Mutex::new(HostCache::default()),
             host_evictions: std::sync::atomic::AtomicUsize::new(0),
@@ -153,12 +153,9 @@ impl WebRunner {
 
     /// Hand the enforcer to every tool set this runner builds.
     ///
-    /// Separate from `new` because only `agent-evolution web` has one to give: the unit
+    /// Separate from `new` because only `h web` has one to give: the unit
     /// tests build runners that never start a child process.
-    pub(super) fn with_exec_sandbox(
-        mut self,
-        sandbox: Option<Arc<dyn agent_evolution_exec::Sandbox>>,
-    ) -> Self {
+    pub(super) fn with_exec_sandbox(mut self, sandbox: Option<Arc<dyn h_exec::Sandbox>>) -> Self {
         self.exec_sandbox = sandbox;
         self
     }
@@ -168,15 +165,15 @@ impl WebRunner {
     /// never an unrestricted fallback.
     pub(super) fn with_exec_sandboxes(
         mut self,
-        sandboxes: HashMap<SandboxMode, Arc<dyn agent_evolution_exec::Sandbox>>,
+        sandboxes: HashMap<SandboxMode, Arc<dyn h_exec::Sandbox>>,
     ) -> Self {
         self.exec_sandboxes = sandboxes;
         self
     }
 
     /// Hand the SSH execution surface to every tool set this runner builds.
-    /// Only `agent-evolution web` calls this; tests keep commands local.
-    pub(super) fn with_remote(mut self, remote: Option<agent_evolution_tool::RemoteShell>) -> Self {
+    /// Only `h web` calls this; tests keep commands local.
+    pub(super) fn with_remote(mut self, remote: Option<h_tool::RemoteShell>) -> Self {
         self.remote = remote;
         self
     }
@@ -184,10 +181,7 @@ impl WebRunner {
     /// Apply the probed remote sandbox to the shell surface. The file backend
     /// stays unsandboxed because it already confines every path to the
     /// workspace and has to stage files outside the sandbox.
-    pub(super) fn with_remote_sandbox(
-        mut self,
-        sandbox: Option<agent_evolution_tool::RemoteSandbox>,
-    ) -> Self {
+    pub(super) fn with_remote_sandbox(mut self, sandbox: Option<h_tool::RemoteSandbox>) -> Self {
         self.remote_sandbox = sandbox;
         self
     }
@@ -195,10 +189,7 @@ impl WebRunner {
     /// Hand the same SSH destination to the model's file tools. The browser's
     /// file backend is separate (it lives in `ServerOptions`), but both are
     /// built from this one value so they cannot name different hosts.
-    pub(super) fn with_remote_fs(
-        mut self,
-        remote_fs: Option<agent_evolution_tool::RemoteShell>,
-    ) -> Self {
+    pub(super) fn with_remote_fs(mut self, remote_fs: Option<h_tool::RemoteShell>) -> Self {
         self.remote_fs = remote_fs;
         self
     }
@@ -208,7 +199,7 @@ impl WebRunner {
     /// Fold the oldest complete history into one summary record, when there is
     /// something worth folding. Returns whether a record landed.
     ///
-    /// The read goes through a short-lived [`agent_evolution_session::Store`] because the file
+    /// The read goes through a short-lived [`h_session::Store`] because the file
     /// is the interface, and the write goes through `Server::append_event` because
     /// the server owns the seq counter: a second writer holding its own counter
     /// would mint duplicate seqs.
@@ -218,14 +209,11 @@ impl WebRunner {
     /// because a summary could not be produced.
     pub(super) fn compact(&self, session_id: &str) -> Result<bool> {
         let path = self.server.path(session_id);
-        let store = agent_evolution_session::Store::open(
-            &path,
-            agent_evolution_session::store::configured(),
-        )?;
+        let store = h_session::Store::open(&path, h_session::store::configured())?;
         // Plan from a streaming pass: turn spans and call/result pairs are
         // metadata, so there is no reason to hold every payload just to count
         // rows and decide a range.
-        let mut planner = agent_evolution_session::CompactionPlanner::new(0);
+        let mut planner = h_session::CompactionPlanner::new(0);
         let mut count = 0u64;
         store.read_from(1, |event| {
             count += 1;
@@ -404,8 +392,8 @@ pub(super) struct ResidentHost {
     /// The runtime and the agent live and die together. Keeping them as
     /// separate fields is what let the runtime be dropped while the agent still
     /// held MCP and plugin tool handles.
-    pub(super) inner: agent_evolution_runtime::Host,
-    pub(super) cancel: agent_evolution_agent::Cancel,
+    pub(super) inner: h_runtime::Host,
+    pub(super) cancel: h_agent::Cancel,
     pub(super) slot: Arc<Mutex<Option<TurnContext>>>,
     /// The cross-process claim on this session. Held for the host's lifetime;
     /// eviction drops the host, which releases the OS lock for the next build.
@@ -471,7 +459,7 @@ impl Drop for HostLease {
 impl ResidentHost {
     /// The resident loop, still owned by the `Host` so its runtime cannot be
     /// dropped independently.
-    pub(super) fn agent(&self) -> &agent_evolution_agent::Agent {
+    pub(super) fn agent(&self) -> &h_agent::Agent {
         self.inner.agent()
     }
 
@@ -486,7 +474,7 @@ impl ResidentHost {
         let weak = Arc::downgrade(self);
         let watcher_dir = data_dir.clone();
         let spawned = thread::Builder::new()
-            .name("agent-evolution-inbox-watch".to_string())
+            .name("h-inbox-watch".to_string())
             .spawn(move || {
                 let mut seen = HashSet::new();
                 loop {
@@ -617,7 +605,7 @@ impl ResidentHost {
         // worker thread: the answer is already streamed and the HTTP turn must
         // not wait for a second model call. A failure is a log line, never a
         // failed turn.
-        if run_error.is_none() && run.reason == agent_evolution_agent::TURN_COMPLETED {
+        if run_error.is_none() && run.reason == h_agent::TURN_COMPLETED {
             if let Some(extractor) = self.memory_extract.clone() {
                 let user = text.to_string();
                 let assistant = run
@@ -626,7 +614,7 @@ impl ResidentHost {
                     .unwrap_or_else(|| run.last_text.clone());
                 let log_dir = data_dir.to_path_buf();
                 if let Err(error) = std::thread::Builder::new()
-                    .name("agent-evolution-memory-extract".to_string())
+                    .name("h-memory-extract".to_string())
                     .spawn(
                         move || match extractor.extract_after_turn(&user, &assistant) {
                             Ok(entries) if !entries.is_empty() => note_diagnostics(
@@ -673,8 +661,8 @@ impl WebRunner {
             return Ok(self.approve);
         }
         let mode = WebApproveMode::parse(&recorded).ok_or_else(|| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+            h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!("web: session {session_id} records unknown approval mode {recorded:?}"),
             )
         })?;
@@ -699,8 +687,8 @@ impl WebRunner {
     ) -> Result<SandboxMode> {
         let recorded = crate::workbenches::sandbox_in_force(log, self.sandbox.as_str())?;
         mode_from_str(&recorded).ok_or_else(|| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+            h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!("web: session {session_id} records unknown sandbox mode {recorded:?}"),
             )
         })
@@ -725,8 +713,8 @@ impl WebRunner {
             None
         } else {
             Some(self.exec_sandboxes.get(&sandbox).cloned().ok_or_else(|| {
-                agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Invalid,
+                h_core::Error::new(
+                    h_core::ErrorKind::Invalid,
                     format!(
                         "web: session {session_id} runs sandbox {}, which this host cannot enforce",
                         sandbox.as_str()
@@ -741,8 +729,8 @@ impl WebRunner {
             .get(&slug)
             .cloned()
             .ok_or_else(|| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+            h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!(
                     "web: session {session_id} runs workbench {slug:?}, which this build does not offer"
                 ),
@@ -827,7 +815,7 @@ impl WebRunner {
         self.host_builds
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-        let cancel = agent_evolution_agent::Cancel::default();
+        let cancel = h_agent::Cancel::default();
         *self
             .agent_cancel
             .lock()
@@ -877,8 +865,8 @@ impl WebRunner {
         // A no-tool workbench must not install the executor adapter: its
         // `batch` wrapper would still be advertised as a one-tool schema.
         let tool_less = pack.tools.is_empty();
-        let runtime = agent_evolution_runtime::Runtime::build(
-            agent_evolution_runtime::RuntimeOptions::builder(
+        let runtime = h_runtime::Runtime::build(
+            h_runtime::RuntimeOptions::builder(
                 self.env.cfg.as_ref(),
                 Arc::clone(&self.provider),
                 model.clone(),
@@ -914,8 +902,8 @@ impl WebRunner {
             .build(),
         )
         .map_err(|e| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+            h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!("web: wiring: {}", e.message()),
             )
         })?;
@@ -924,7 +912,7 @@ impl WebRunner {
         // advertise. A hand-written list would keep naming a tool this platform
         // dropped, and the model would search for something that cannot exist.
         let tool_catalog = runtime.catalog();
-        let tools: Option<Arc<dyn agent_evolution_agent::ToolRunner>> = if tool_less {
+        let tools: Option<Arc<dyn h_agent::ToolRunner>> = if tool_less {
             None
         } else {
             // Same runner the CLI builds and the façade hands out: the pack's
@@ -934,22 +922,21 @@ impl WebRunner {
 
         let slot: Arc<Mutex<Option<TurnContext>>> = Arc::new(Mutex::new(None));
         let delta_slot = Arc::clone(&slot);
-        let on_delta: agent_evolution_agent::DeltaHook = Arc::new(move |turn, step, text| {
+        let on_delta: h_agent::DeltaHook = Arc::new(move |turn, step, text| {
             let live = delta_slot.lock().ok().and_then(|guard| guard.clone());
             if let Some(ctx) = live {
                 ctx.delta(turn, step, text);
             }
         });
         let reasoning_slot = Arc::clone(&slot);
-        let on_reasoning: agent_evolution_agent::ReasoningHook =
-            Arc::new(move |turn, step, text| {
-                let live = reasoning_slot.lock().ok().and_then(|guard| guard.clone());
-                if let Some(ctx) = live {
-                    ctx.reasoning(turn, step, text);
-                }
-            });
+        let on_reasoning: h_agent::ReasoningHook = Arc::new(move |turn, step, text| {
+            let live = reasoning_slot.lock().ok().and_then(|guard| guard.clone());
+            if let Some(ctx) = live {
+                ctx.reasoning(turn, step, text);
+            }
+        });
         let steer_slot = Arc::clone(&slot);
-        let steering: agent_evolution_agent::SteeringHook = Arc::new(move || {
+        let steering: h_agent::SteeringHook = Arc::new(move || {
             steer_slot
                 .lock()
                 .ok()
@@ -972,7 +959,7 @@ impl WebRunner {
             Some(PathBuf::from(&self.workspace)),
             self.remote_fs
                 .clone()
-                .map(agent_evolution_tool::builtin::remote_fs::RemoteFs::new),
+                .map(h_tool::builtin::remote_fs::RemoteFs::new),
         ));
         opts.hidden = Some(Arc::new(crate::context_tools::hidden_hook(&log_path)));
         opts.on_delta = Some(on_delta);
@@ -1005,7 +992,7 @@ impl WebRunner {
         // A conversation pack has no runner; listing native tools it cannot
         // load would spend prefix on names that can only return an error.
         let tooling = opts.tools.is_some();
-        let catalog: &[agent_evolution_llm::ToolSpec] = if tooling { &tool_catalog } else { &[] };
+        let catalog: &[h_llm::ToolSpec] = if tooling { &tool_catalog } else { &[] };
         opts.system = crate::memory_prompt::system_with_memory_query_and_tools_opt(
             Some(&pack),
             &self.env.system,
@@ -1017,17 +1004,15 @@ impl WebRunner {
         );
         opts.workbench = slug.clone();
 
-        let host =
-            match agent_evolution_runtime::Host::from_runtime_without_default_runner(runtime, opts)
-            {
-                Ok(host) => host,
-                Err(e) => {
-                    return Err(agent_evolution_core::Error::new(
-                        agent_evolution_core::ErrorKind::Invalid,
-                        format!("web: host: {}", e.message()),
-                    ))
-                }
-            };
+        let host = match h_runtime::Host::from_runtime_without_default_runner(runtime, opts) {
+            Ok(host) => host,
+            Err(e) => {
+                return Err(h_core::Error::new(
+                    h_core::ErrorKind::Invalid,
+                    format!("web: host: {}", e.message()),
+                ))
+            }
+        };
         let host = Arc::new(ResidentHost {
             inner: host,
             cancel,
@@ -1107,7 +1092,7 @@ impl TurnRunner for WebRunner {
 
     fn cancel(&self) -> Result<()> {
         if let Ok(guard) = self.agent_cancel.lock() {
-            guard.cancel_with(agent_evolution_agent::Cause::User);
+            guard.cancel_with(h_agent::Cause::User);
         }
         Ok(())
     }
@@ -1144,7 +1129,7 @@ pub(super) fn note_diagnostics(data_dir: &Path, notes: &[String]) {
         return;
     };
     for note in notes {
-        let _ = writeln!(file, "agent-evolution web: {note}");
+        let _ = writeln!(file, "h web: {note}");
     }
 }
 

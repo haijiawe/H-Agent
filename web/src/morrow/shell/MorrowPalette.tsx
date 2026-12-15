@@ -1,7 +1,7 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
 // 命令面板（搬自 Morrow 的 features/palette.tsx）。Morrow 那里是三组：
-// 操作 / 对话 / 文件，每组自带行为。Agent Evolution 预览里只有两件真的能做：
+// 操作 / 对话 / 文件，每组自带行为。H 预览里只有两件真的能做：
 //   * 会话：切到另一条会话（数据是 ModelShellModel.sessions，本地 hash 跳转）
 //   * 命令：/plan 与 /help 两条界面命令（判定复用 state/composer/slash.ts 的 runSlash）
 // 文件和主题切换没有对应能力，所以不列——列了就是点了没反应。

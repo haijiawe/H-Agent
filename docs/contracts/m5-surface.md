@@ -205,16 +205,16 @@ aconfig.Configa 增加（集成者改）：
 aaajson
 {
   "mcp": { "servers": [ { "name": "fs", "transport": "stdio", "command": ["npx","-y","@modelcontextprotocol/server-filesystem","."] } ] },
-  "skills": { "roots": ["~/.agent-evolution/skills", "./.agent-evolution/skills"] },
+  "skills": { "roots": ["~/.h/skills", "./.h/skills"] },
   "subagent": { "maxDepth": 1 }
 }
 aaa
 
-未知字段忽略；amcp.serversa 里的坏条目**不阻止启动**，进 aagent-evolution doctora 的 warning，该 server 不加载。
+未知字段忽略；amcp.serversa 里的坏条目**不阻止启动**，进 ah doctora 的 warning，该 server 不加载。
 
 ## 7. 集成者负责的改动（单元不要碰）
 
 - aarchitecture.yamla：新增 ainternal/mcpa、ainternal/skilla、ainternal/subagenta 的层。
 - 各目录 aREADME.mda 的 amay_importa/apublica。
-- acmd/forge/**a：注册 MCP/技能/子代理工具，aagent-evolution mcp list|calla（可选）。
+- acmd/forge/**a：注册 MCP/技能/子代理工具，ah mcp list|calla（可选）。
 - adocs/deps.mda、adocs/contracts/cli.mda、adocs/05-roadmap.mda。

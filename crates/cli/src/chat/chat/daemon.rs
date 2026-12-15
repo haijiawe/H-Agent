@@ -1,5 +1,5 @@
-//! `agent-evolution chat --daemon <url>`: one turn through a running
-//! `agent-evolution web` host.
+//! `h chat --daemon <url>`: one turn through a running
+//! `h web` host.
 //!
 //! The daemon path deliberately does not build a runtime, open a session log or
 //! claim a local lease. It talks to the HTTP surface in `docs/contracts/api.md`,
@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent_evolution_config::Config;
-use agent_evolution_net::{Client, ClientOptions};
+use h_config::Config;
+use h_net::{Client, ClientOptions};
 use serde_json::{json, Value};
 
 use super::*;
@@ -90,7 +90,7 @@ pub(super) fn run(
             let _ = client.post(&format!("/api/sessions/{session}/cancel"), &json!({}), None);
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: daemon: interrupted; cancellation sent to the host"
+                "h chat: daemon: interrupted; cancellation sent to the host"
             );
             reason = "cancelled".into();
             break;
@@ -174,7 +174,7 @@ pub(super) fn run(
         });
         let _ = crate::write_json(stdout, stderr, "chat", &report);
     } else if let Some(message) = &error {
-        let _ = writeln!(stderr, "agent-evolution chat: daemon: {message}");
+        let _ = writeln!(stderr, "h chat: daemon: {message}");
     } else if !text.is_empty() {
         let _ = writeln!(stdout, "{text}");
     }
@@ -189,9 +189,7 @@ fn unsupported(opts: &ChatOptions) -> Option<String> {
         );
     }
     if !opts.fork.is_empty() {
-        return Some(
-            "--daemon does not fork; use `agent-evolution session fork` and then --resume".into(),
-        );
+        return Some("--daemon does not fork; use `h session fork` and then --resume".into());
     }
     if opts.retry_last {
         return Some("--daemon does not retry locally; retry the session in the browser or with a local chat".into());
@@ -271,7 +269,7 @@ fn daemon_approve(raw: &str, stderr: &mut dyn Write) -> std::result::Result<&'st
         other => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: unknown --approve value {other:?}: use never, always or prompt"
+                "h chat: unknown --approve value {other:?}: use never, always or prompt"
             );
             Err(EXIT_USAGE)
         }
@@ -279,8 +277,8 @@ fn daemon_approve(raw: &str, stderr: &mut dyn Write) -> std::result::Result<&'st
 }
 
 fn load_config_for_daemon(stderr: &mut dyn Write) -> std::result::Result<Config, i32> {
-    let path = agent_evolution_config::default_path()
-        .map_err(|e| runtime_error_str(stderr, &format!("config: {e}")))?;
+    let path =
+        h_config::default_path().map_err(|e| runtime_error_str(stderr, &format!("config: {e}")))?;
     Config::load(&path).map_err(|e| runtime_error_str(stderr, &format!("config: {e}")))
 }
 
@@ -302,7 +300,7 @@ fn select_session(
         if let Some(id) = latest_daemon_session(client, workspace)? {
             let _ = writeln!(
                 stderr,
-                "agent-evolution chat: daemon: continuing session {id} (newest in this workspace)"
+                "h chat: daemon: continuing session {id} (newest in this workspace)"
             );
             return Ok((id, true));
         }
@@ -352,7 +350,7 @@ impl DaemonClient {
                 runtime_error_str(
                     stderr,
                     &format!(
-                        "no daemon token at {}: start `agent-evolution web` first ({e})",
+                        "no daemon token at {}: start `h web` first ({e})",
                         token_path.display()
                     ),
                 )
@@ -391,7 +389,7 @@ impl DaemonClient {
             Ok(())
         } else {
             Err(format!(
-                "{} is not a live agent-evolution host ({})",
+                "{} is not a live h host ({})",
                 self.base, response.status
             ))
         }
@@ -400,7 +398,7 @@ impl DaemonClient {
     fn headers(&self, idempotency: Option<&str>) -> Vec<(String, String)> {
         let mut headers = vec![
             ("Authorization".into(), format!("Bearer {}", self.token)),
-            ("X-Agent-Evolution-Protocol".into(), "1".into()),
+            ("X-H-Protocol".into(), "1".into()),
             ("Origin".into(), self.origin.clone()),
         ];
         if let Some(key) = idempotency {
@@ -561,7 +559,7 @@ impl DaemonClient {
             "prompt" => {
                 let _ = write!(
                     stderr,
-                    "agent-evolution chat: daemon asks about {tool} {reason}\n{}",
+                    "h chat: daemon asks about {tool} {reason}\n{}",
                     if question {
                         "answer: "
                     } else {
@@ -625,7 +623,7 @@ fn normalize_daemon(raw: &str) -> std::result::Result<String, String> {
     Ok(base)
 }
 
-fn json_response(response: agent_evolution_net::Response) -> std::result::Result<Value, String> {
+fn json_response(response: h_net::Response) -> std::result::Result<Value, String> {
     let value: Value =
         serde_json::from_slice(&response.body).unwrap_or_else(|_| json!({"raw": response.text()}));
     if (200..300).contains(&response.status) {

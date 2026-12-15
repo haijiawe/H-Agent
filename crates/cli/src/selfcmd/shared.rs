@@ -68,14 +68,13 @@ pub(super) fn run_eval(
     let mut command = Command::new("cargo");
     command.current_dir(repo);
     let shown = if repo.join("crates").join("cli").join("Cargo.toml").is_file() {
-        command.arg("run").arg("--target-dir").arg(target).args([
-            "-q",
-            "-p",
-            "agent-evolution-cli",
-            "--",
-        ]);
+        command
+            .arg("run")
+            .arg("--target-dir")
+            .arg(target)
+            .args(["-q", "-p", "h-cli", "--"]);
         format!(
-            "cargo run --target-dir {} -q -p agent-evolution-cli -- ",
+            "cargo run --target-dir {} -q -p h-cli -- ",
             target.display()
         )
     } else {
@@ -243,7 +242,7 @@ pub(super) fn ledger_entries_for_rounds(
             .clone()
             .or_else(|| row.eval_passed.then(|| row.score.clone()));
         entries.push(EvolveLedgerEntry {
-            recorded_at: agent_evolution_market::store::now_rfc3339(),
+            recorded_at: h_market::store::now_rfc3339(),
             repo: repo.to_string(),
             baseline: baseline.to_string(),
             model: model.to_string(),
@@ -310,10 +309,10 @@ pub(super) fn append_ledger(path: &Path, entry: &EvolveLedgerEntry) -> Result<()
 pub(super) fn run_cycle_eval(round_root: &Path, task: &str, model: &str, repo: &Path) -> EvalRun {
     let log_path = round_root.join("eval.log");
     let json_path = round_root.join("eval.json");
-    // In the Agent Evolution checkout, run the source rather than whatever binary is
+    // In the H checkout, run the source rather than whatever binary is
     // currently installed: after --apply, the next round must compile the
     // merged code, not reuse the pre-repair executable. A dedicated target
-    // directory also avoids trying to replace the running agent-evolution.exe on
+    // directory also avoids trying to replace the running h.exe on
     // Windows.
     let mut command = Command::new("cargo");
     command.current_dir(repo);
@@ -322,14 +321,13 @@ pub(super) fn run_cycle_eval(round_root: &Path, task: &str, model: &str, repo: &
             .parent()
             .map(|path| path.join("eval-target"))
             .unwrap_or_else(|| round_root.join("eval-target"));
-        command.arg("run").arg("--target-dir").arg(&target).args([
-            "-q",
-            "-p",
-            "agent-evolution-cli",
-            "--",
-        ]);
+        command
+            .arg("run")
+            .arg("--target-dir")
+            .arg(&target)
+            .args(["-q", "-p", "h-cli", "--"]);
         format!(
-            "cargo run --target-dir {} -q -p agent-evolution-cli -- ",
+            "cargo run --target-dir {} -q -p h-cli -- ",
             target.display()
         )
     } else {
@@ -508,7 +506,7 @@ pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: 
         .unwrap_or_else(|| format!("tests/golden/general/<{wanted}>"));
     let target = format!("tests/golden/general/{card_name}");
     format!(
-        "You are adding exactly one evaluation card to the Agent Evolution repository at {}.\n\
+        "You are adding exactly one evaluation card to the H repository at {}.\n\
          \n\
          Read the source card at {source_path}. Its full JSON is included below so you do not need to guess the schema.\n\
          \n\
@@ -537,7 +535,7 @@ pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: 
 
 pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: &Path) -> Check {
     let command = format!(
-        "cargo run --target-dir {} -q -p agent-evolution-cli -- eval --general --task {task}",
+        "cargo run --target-dir {} -q -p h-cli -- eval --general --task {task}",
         target.display()
     );
     let mut process = Command::new("cargo");
@@ -546,7 +544,7 @@ pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: 
     process.args([
         "-q",
         "-p",
-        "agent-evolution-cli",
+        "h-cli",
         "--",
         "eval",
         "--general",
@@ -591,7 +589,7 @@ pub(super) fn run_eval_card_with_brief(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "cargo run --target-dir {} -q -p agent-evolution-cli -- eval --general --live --task {task} --model {model} --brief {} --keep --json",
+        "cargo run --target-dir {} -q -p h-cli -- eval --general --live --task {task} --model {model} --brief {} --keep --json",
         target.display(),
         brief_dir.display()
     );
@@ -601,7 +599,7 @@ pub(super) fn run_eval_card_with_brief(
     process.args([
         "-q",
         "-p",
-        "agent-evolution-cli",
+        "h-cli",
         "--",
         "eval",
         "--general",
@@ -653,7 +651,7 @@ pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path)
     process.args([
         "-q",
         "-p",
-        "agent-evolution-cli",
+        "h-cli",
         "--",
         "eval",
         "--general",
@@ -673,7 +671,7 @@ pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path)
         Ok(output) => {
             let _ = fs::write(&json_path, &output.stdout);
             let log = format!(
-                "$ agent-evolution eval --general --live (all cards)\nexit: {}\n\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                "$ h eval --general --live (all cards)\nexit: {}\n\n--- stdout ---\n{}\n--- stderr ---\n{}",
                 output.status.code().unwrap_or(-1),
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
@@ -747,7 +745,7 @@ pub(super) fn codify_prompt(worktree: &Path, from: &str, name: &str) -> String {
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| format!("tests/golden/general/<{wanted}>"));
     format!(
-        "You are turning one Agent Evolution evaluation card into a reusable skill at {}.\n\
+        "You are turning one H evaluation card into a reusable skill at {}.\n\
          \n\
          Read the source card at {source_path}. Its full JSON is included below.\n\
          \n\
@@ -770,7 +768,7 @@ pub(super) fn codify_prompt(worktree: &Path, from: &str, name: &str) -> String {
          - Include a short worked example drawn from the card, with the exact values.\n\
          - Verification must name the command(s) that prove the output, not just 'check the file'.\n\
          - Pitfalls must include at least two real failure modes visible in this kind of task.\n\
-         - Do not invent tools, commands, flags, or capabilities. Use only what the card and Agent Evolution's documented CLI actually provide.\n\
+         - Do not invent tools, commands, flags, or capabilities. Use only what the card and H's documented CLI actually provide.\n\
          - Do not edit any other file, code, card, Cargo file, or baseline.\n\
          \n\
          When the file is written, reply with one short sentence and stop.\n\
@@ -845,8 +843,7 @@ pub(super) fn prepare_skill_home(
     name: &str,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(home).map_err(|err| format!("create {}: {err}", home.display()))?;
-    let config_path =
-        agent_evolution_config::default_path().map_err(|err| err.message().to_string())?;
+    let config_path = h_config::default_path().map_err(|err| err.message().to_string())?;
     let config_text = fs::read_to_string(&config_path)
         .map_err(|err| format!("read {}: {err}", config_path.display()))?;
     let mut config: Value = serde_json::from_str(&config_text)
@@ -888,7 +885,7 @@ pub(super) fn run_eval_card_with_home(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "AGENT_EVOLUTION_HOME={} cargo run --target-dir {} -q -p agent-evolution-cli -- eval --general --live --task {task} --model {model} --json",
+        "H_HOME={} cargo run --target-dir {} -q -p h-cli -- eval --general --live --task {task} --model {model} --json",
         home.display(),
         target.display()
     );
@@ -899,7 +896,7 @@ pub(super) fn run_eval_card_with_home(
         .args([
             "-q",
             "-p",
-            "agent-evolution-cli",
+            "h-cli",
             "--",
             "eval",
             "--general",
@@ -911,7 +908,7 @@ pub(super) fn run_eval_card_with_home(
             "--json",
         ])
         .current_dir(worktree)
-        .env("AGENT_EVOLUTION_HOME", home)
+        .env("H_HOME", home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

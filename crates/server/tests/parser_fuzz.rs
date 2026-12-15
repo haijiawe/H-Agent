@@ -26,7 +26,7 @@ fn health(fixture: &Fixture) -> Value {
 
 #[test]
 fn malformed_http_requests_do_not_take_the_server_down() {
-    let fixture = Fixture::start("agent-evolution-parser-fuzz", "http", "parser-fuzz-test");
+    let fixture = Fixture::start("h-parser-fuzz", "http", "parser-fuzz-test");
     health(&fixture);
 
     let mut state = 0x5eed_1234_abcd_0001u64;

@@ -45,7 +45,7 @@ export function formatStamp(ms: number): string {
  * separators are normalised to '/' only for display; no path is rewritten.
  */
 /**
- * workspaceName is the last path segment — "agent-evolution" for D:\agent-evolution.
+ * workspaceName is the last path segment — "h" for D:\h.
  *
  * 这是分组标题用的名字。列出会话时读者认的是「哪个项目」，不是「哪条盘符
  * 路径」；完整路径仍在标题的 title 属性里，需要核对时悬停就有。短到只剩

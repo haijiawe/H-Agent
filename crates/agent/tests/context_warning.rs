@@ -10,14 +10,14 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_evolution_agent::{Agent, ContextBudget, Options};
-use agent_evolution_llm::{Delta, Request};
+use h_agent::{Agent, ContextBudget, Options};
+use h_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
 const MODEL: &str = "fake-model";
 const SESSION: &str = "s_test";
-const WORKSPACE: &str = "/work/agent-evolution";
+const WORKSPACE: &str = "/work/h";
 const SYSTEM: &str = "you are a test assistant";
 
 fn final_text(text: &str) -> Response {
@@ -47,11 +47,7 @@ fn prompt() -> String {
 
 /// Runs one turn with `compact_after_bytes` set and returns the request the model
 /// actually received, plus the log written.
-fn run(
-    path: &PathBuf,
-    threshold: usize,
-    prompt: &str,
-) -> (Request, Vec<agent_evolution_core::Event>) {
+fn run(path: &PathBuf, threshold: usize, prompt: &str) -> (Request, Vec<h_core::Event>) {
     let store = open_store(path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);

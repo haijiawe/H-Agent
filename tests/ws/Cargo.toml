@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-ws"
+name = "h-ws"
 description = "Language-neutral golden WebSocket transcript runner for the Rust port"
 version.workspace = true
 edition = "2021"
@@ -9,9 +9,9 @@ publish = false
 
 # Workspace member: the root Cargo.toml lists tests/ws explicitly.
 # Keep this crate dependency-light; it reads the shared golden corpus from
-# tests/conformance/cases/ws and drives a real agent-evolution-server WS endpoint.
+# tests/conformance/cases/ws and drives a real h-server WS endpoint.
 
 [dependencies]
 serde_json = { version = "1", features = ["arbitrary_precision"] }
-agent-evolution-core = { path = "../../crates/core" }
-agent-evolution-server = { path = "../../crates/server" }
+h-core = { path = "../../crates/core" }
+h-server = { path = "../../crates/server" }

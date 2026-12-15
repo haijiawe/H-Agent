@@ -21,4 +21,4 @@
 - 非零退出码是数据，不是 `Err`；只有启动失败、超时、取消、非法参数和 sandbox 拒绝才报错。
 - PTY 在 Windows 是真实 ConPTY，其他平台返回 typed unsupported，不退化成管道。
 - exec 不知道任何具体沙箱实现，只暴露 `Sandbox` trait。
-- 门禁：`cargo test -p agent-evolution-exec`、`cargo clippy -p agent-evolution-exec -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p h-exec`、`cargo clippy -p h-exec -- -D warnings`、`cargo run -q -p archcheck --offline`。

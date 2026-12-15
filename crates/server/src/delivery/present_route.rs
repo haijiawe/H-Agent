@@ -10,7 +10,7 @@
 //! The line shape belongs to the tool and is authoritative here:
 //! `{"ts": <unix millis>, "path": <string>, "size": <bytes>, "description": <string>}`.
 //! Only `<dataDir>/presented.jsonl` is served. The
-//! `<workspace>/.agent-evolution/presented.jsonl` fallback the tool writes when no data
+//! `<workspace>/.h/presented.jsonl` fallback the tool writes when no data
 //! directory is configured is a different path owned by a different directory,
 //! so answering from it would report handoffs the configured data directory
 //! never saw — and merge two operators' lists into one.
@@ -373,13 +373,13 @@ mod tests {
     #[test]
     fn a_remote_line_carries_the_host_and_workspace_it_belongs_to() {
         let entry = entry_in(
-            r#"{"ts":1,"path":"agent-evolution@127.0.0.1:/workspace/q3.md","size":17,"description":"remote","remote":{"target":"agent-evolution@127.0.0.1","workspace":"/workspace"}}"#,
+            r#"{"ts":1,"path":"h@127.0.0.1:/workspace/q3.md","size":17,"description":"remote","remote":{"target":"h@127.0.0.1","workspace":"/workspace"}}"#,
         )
         .expect("one entry");
         assert_eq!(
             entry.remote,
             Some(Remote {
-                target: "agent-evolution@127.0.0.1".into(),
+                target: "h@127.0.0.1".into(),
                 workspace: "/workspace".into(),
             })
         );

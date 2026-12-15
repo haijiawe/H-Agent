@@ -71,7 +71,7 @@ const fencePattern = /^\s*(```|~~~)/;
 const codePattern = /`([^`\n]+)`/g;
 
 // 一行散文里的路径，只有以这些顶层目录开头才算「仓库路径」。这条限制是刻意的：
-// `agent-evolution-core`、`serde_json`、`/api/sessions` 都不是文件，把它们当路径查会制造
+// `h-core`、`serde_json`、`/api/sessions` 都不是文件，把它们当路径查会制造
 // 一堆噪声，而噪声会训练人忽略这个检查。
 //
 // 历史审计归档目录不在这里：它随旧品牌清理被删除，历史文档也不再引用它的路径；
@@ -120,7 +120,7 @@ const RETIRED = [
   // DSH 参考实现仓库（D:\reference\deepseek-harness-master），不是本仓库。
   { token: 'docs/architecture.md', qualifier: /DSH|deepseek-harness/ },
   { token: 'docs/subsystems/webhook.md', qualifier: /DSH|deepseek-harness/ },
-  // 本仓库里被改过名的文件（2026-11-21 forge 改成 agent-evolution）。旧名出现在删除台账里
+  // 本仓库里被改过名的文件（2026-11-21 forge 改成 h）。旧名出现在删除台账里
   // 是它的职责，但同一行必须说清楚这是个旧名，否则读者会去点它。
   { token: 'docs/dsh-vs-forge.md', qualifier: /旧名|改名为|已改名|renamed/ },
   // 2026-11-27 审计台账里记录、随后在批次 5 删除的入口。审计报告保留原始证据，
@@ -162,13 +162,13 @@ const EXTENSIONS = [
   '.yml',
 ];
 
-// 构建产物：在本地存在，在干净检出里不存在。把 `bin/agent-evolution.exe` 报成断链是错的
+// 构建产物：在本地存在，在干净检出里不存在。把 `bin/h.exe` 报成断链是错的
 // ——它确实在那里，只是需要一个 `cargo build`。CI 在干净检出上跑这个脚本，所以这
 // 条名单是被 CI 教出来的：第一次带上反引号检查时，它报了 12 条，全是这一种。
 // 只跳过产物本身，不跳过整个目录：`bin/README.md` 是被跟踪的，写错它要能报出来。
 const GENERATED = [
-  'bin/agent-evolution.exe',
-  'bin/agent-evolution',
+  'bin/h.exe',
+  'bin/h',
   'target/',
   'web/dist',
   'web/node_modules/',

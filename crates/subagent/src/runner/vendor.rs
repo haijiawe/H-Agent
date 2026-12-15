@@ -28,7 +28,7 @@
 //! saying so, before anything is spawned.
 
 use crate::backend::{Backend, BackendOutcome, BackendRequest, DEFAULT_BACKEND_TIMEOUT};
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

@@ -42,8 +42,8 @@ describe('TaskBar', () => {
         changedFiles={2}
         addedLines={12}
         removedLines={3}
-        workspace="agent-evolution-master"
-        workspacePath="E:\\GitHub\\我的项目\\agent-evolution-master"
+        workspace="h-master"
+        workspacePath="E:\\GitHub\\我的项目\\h-master"
         rightAvailable
         onOpenPlan={onOpenPlan}
         onOpenChanges={onOpenChanges}
@@ -81,7 +81,7 @@ describe('TaskBar', () => {
         changedFiles={0}
         addedLines={0}
         removedLines={0}
-        workspace="agent-evolution-master"
+        workspace="h-master"
         rightAvailable
         onOpenPlan={onOpenPlan}
       />,
@@ -106,13 +106,13 @@ describe('TaskBar', () => {
         changedFiles={0}
         addedLines={0}
         removedLines={0}
-        workspace="agent-evolution-master"
+        workspace="h-master"
         rightAvailable
         onOpenPlan={() => undefined}
       />,
     );
 
-    expect(mounted.container.querySelector('.task-bar-workspace')?.textContent).toBe('agent-evolution-master');
+    expect(mounted.container.querySelector('.task-bar-workspace')?.textContent).toBe('h-master');
     expect(mounted.container.querySelector('.task-bar-title')).toBeNull();
     expect(mounted.container.querySelector('[data-testid="task-bar-state"]')).toBeNull();
     expect(mounted.container.querySelector('.task-bar-facts')).toBeNull();
@@ -176,7 +176,7 @@ describe('TaskBar', () => {
         changedFiles={1}
         addedLines={3}
         removedLines={1}
-        workspace="agent-evolution-master"
+        workspace="h-master"
         rightAvailable
         onOpenPlan={() => undefined}
         onOpenChanges={() => undefined}
@@ -204,7 +204,7 @@ describe('TaskBar', () => {
         changedFiles={0}
         addedLines={0}
         removedLines={0}
-        workspace="agent-evolution-master"
+        workspace="h-master"
         rightAvailable
         onOpenPlan={() => undefined}
       />,
@@ -230,7 +230,7 @@ describe('TaskBar', () => {
         changedFiles={0}
         addedLines={0}
         removedLines={0}
-        workspace="agent-evolution-master"
+        workspace="h-master"
         rightAvailable
         onOpenPlan={() => undefined}
       />,

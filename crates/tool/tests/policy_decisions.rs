@@ -7,7 +7,7 @@
 //! pinned here, independently of how it is produced: this file says what the
 //! gate decides, the table says why.
 
-use agent_evolution_tool::{default_rules, Call, ACTION_ALLOW, ACTION_ASK, ACTION_DENY};
+use h_tool::{default_rules, Call, ACTION_ALLOW, ACTION_ASK, ACTION_DENY};
 use serde_json::json;
 
 /// Sorted by name; `pairs` sorts before comparing.
@@ -158,11 +158,11 @@ fn the_write_rules_carry_the_any_path() {
 /// that absence *is* the decision.
 #[test]
 fn every_wired_builtin_has_a_class_and_a_pinned_decision() {
-    use agent_evolution_tool::builtin::{all, Options};
-    use agent_evolution_tool::{action_for, Class};
+    use h_tool::builtin::{all, Options};
+    use h_tool::{action_for, Class};
     use std::collections::BTreeMap;
 
-    let classes: BTreeMap<&str, Class> = agent_evolution_tool::policy::declared()
+    let classes: BTreeMap<&str, Class> = h_tool::policy::declared()
         .iter()
         .map(|(name, class, _)| (*name, *class))
         .collect();

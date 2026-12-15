@@ -1,7 +1,7 @@
 // DSH 的托管收件箱（InboxState）子集。
 //
 // 原件里它是服务端算出的「还没落进日志的输入」：ChatView 拿它过滤本地提交回声、
-// 并把待提交的引导消息排在流末尾。agent-evolution 没有这条投影（我们的提交回声走
+// 并把待提交的引导消息排在流末尾。h 没有这条投影（我们的提交回声走
 // session-controller 的 PendingSubmission），所以这里只声明形状，生产者为空数组——
 // 「没有待提交的引导消息」是事实，不是假装。
 import type { PendingSubmission } from './session-controller';

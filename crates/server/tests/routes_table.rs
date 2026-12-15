@@ -1,4 +1,4 @@
-//! Every row of `agent_evolution_server::routes::ROUTES` must be served.
+//! Every row of `h_server::routes::ROUTES` must be served.
 //!
 //! The table in `crates/server/src/http/routes.rs` is a declaration: it is what
 //! `GET /api/capabilities` prints when an agent asks "what can I call here". A
@@ -12,8 +12,8 @@
 //! a missing board, a missing attachment, a rejected upgrade and a required
 //! header are all correct answers from a route that is there.
 
-use agent_evolution_server::api::Options;
-use agent_evolution_server::{Server, ROUTES};
+use h_server::api::Options;
+use h_server::{Server, ROUTES};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -40,7 +40,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "agent-evolution-routes-table-{}-{}-{}",
+        "h-routes-table-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -110,7 +110,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Agent-Evolution-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         for (key, value) in extra {
@@ -298,9 +298,9 @@ fn the_report_names_every_event_type() {
     let events = report["events"].as_array().expect("events array").len();
     assert_eq!(
         events,
-        agent_evolution_core::EventType::ALL.len(),
+        h_core::EventType::ALL.len(),
         "the report lists {events} event types, the code knows {}",
-        agent_evolution_core::EventType::ALL.len()
+        h_core::EventType::ALL.len()
     );
 
     // `tools` is filled by whoever wired the tools, which in this fixture is

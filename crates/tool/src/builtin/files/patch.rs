@@ -138,7 +138,7 @@ impl Tool for FsApplyPatch {
         true
     }
 
-    fn spec(&self) -> agent_evolution_llm::ToolSpec {
+    fn spec(&self) -> h_llm::ToolSpec {
         let idempotency_line = if self.receipts.is_some() {
             "\n\nIdempotency: for a patch whose crash-retry must not apply twice, pass a stable \"idempotencyKey\". The first call records its result under that key; a later call with the same key and patch text returns the recorded result instead of writing again. If a previous call claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — inspect the files before using a new key. Do not reuse a key for a different patch."
         } else {
@@ -163,7 +163,7 @@ impl Tool for FsApplyPatch {
                 );
             }
         }
-        agent_evolution_llm::ToolSpec {
+        h_llm::ToolSpec {
             name: "fs_apply_patch".into(),
             description,
             schema,
@@ -774,10 +774,7 @@ mod tests {
     use serde_json::Value;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-patch-{}-{name}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-patch-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir

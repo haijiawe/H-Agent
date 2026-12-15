@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 use rustls_pki_types::{pem::PemObject, CertificateDer, ServerName};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -29,8 +29,8 @@ pub use crate::sse::{
 };
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
-const ENV_BASE_URL: &str = "AGENT_EVOLUTION_BASE_URL";
-const ENV_API_KEY: &str = "AGENT_EVOLUTION_API_KEY";
+const ENV_BASE_URL: &str = "H_BASE_URL";
+const ENV_API_KEY: &str = "H_API_KEY";
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A connect that never returns turns a dead endpoint into a frozen CLI. The
@@ -153,7 +153,7 @@ pub enum Api {
 
 impl Api {
     fn from_env() -> Self {
-        match std::env::var("AGENT_EVOLUTION_PROVIDER")
+        match std::env::var("H_PROVIDER")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase()
@@ -195,7 +195,7 @@ pub struct Options {
     /// vendor subscription endpoints (`anthropic-beta`, `OpenAI-Beta`,
     /// `originator`) that are not part of any public OpenAI-compatible shape.
     pub extra_headers: Vec<(String, String)>,
-    /// `None` means `AGENT_EVOLUTION_PROVIDER` (default OpenAI-compatible).
+    /// `None` means `H_PROVIDER` (default OpenAI-compatible).
     pub api: Option<Api>,
     /// Optional PEM file holding extra root certificates, such as a private CA.
     /// The certificates are added to the pinned `webpki-roots` bundle, never
@@ -350,7 +350,7 @@ impl Client {
     }
 
     /// Resolve the credential for this request. A token provider runs here, not
-    /// in `new`, so a long-lived `agent-evolution web` process cannot pin an expired
+    /// in `new`, so a long-lived `h web` process cannot pin an expired
     /// access token for its whole lifetime.
     fn auth_key(&self) -> Result<String> {
         match &self.api_key_provider {
@@ -500,7 +500,7 @@ impl Client {
         }
         if self.api == Api::Codex {
             request.extend_from_slice(b"OpenAI-Beta: responses=experimental\r\n");
-            request.extend_from_slice(b"originator: agent-evolution\r\n");
+            request.extend_from_slice(b"originator: h\r\n");
             if let Some(account) = jwt_chatgpt_account(&api_key) {
                 let header = format!("chatgpt-account-id: {account}\r\n");
                 request.extend_from_slice(header.as_bytes());
@@ -1126,7 +1126,7 @@ impl<R: Read> Read for HttpBody<R> {
 /// signature because the token came from a TLS token endpoint.
 fn jwt_chatgpt_account(token: &str) -> Option<String> {
     let payload = token.split('.').nth(1)?;
-    let bytes = agent_evolution_core::codec::base64_url_decode(payload)?;
+    let bytes = h_core::codec::base64_url_decode(payload)?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     value
         .get("https://api.openai.com/auth")?
@@ -1741,12 +1741,12 @@ fn content_is_empty(value: &Value) -> bool {
 /// Separated from `encode_parts` so the base64 itself can be checked against
 /// values computed outside this crate: padding is where hand-written encoders go
 /// wrong, and an off-by-one there is invisible in a round-trip test. The
-/// encoder itself lives in `agent_evolution_core::codec`, shared with the WebSocket
+/// encoder itself lives in `h_core::codec`, shared with the WebSocket
 /// handshake, because two copies of a padding rule will eventually disagree.
 pub(crate) fn encode_message_image_uri(media_type: &str, data: &[u8]) -> String {
     format!(
         "data:{media_type};base64,{}",
-        agent_evolution_core::codec::base64_encode_padded(data)
+        h_core::codec::base64_encode_padded(data)
     )
 }
 
@@ -1771,7 +1771,7 @@ fn encode_parts(message: &Message) -> Value {
                 Some(format) => parts.push(json!({
                     "type": "input_audio",
                     "input_audio": {
-                        "data": agent_evolution_core::codec::base64_encode_padded(data),
+                        "data": h_core::codec::base64_encode_padded(data),
                         "format": format,
                     },
                 })),

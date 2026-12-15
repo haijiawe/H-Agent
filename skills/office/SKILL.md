@@ -1,11 +1,11 @@
 ---
 name: office
-description: 用内置的 `agent-evolution office` 原生读写 DOCX/XLSX，读写 PPTX 的标题与要点；原生格式读写不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h office` 原生读写 DOCX/XLSX，读写 PPTX 的标题与要点；原生格式读写不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
 
-Agent Evolution 内置 `agent-evolution office`，直接生成和解析 OOXML 包。创建和读取 DOCX/XLSX，
+H 内置 `h office`，直接生成和解析 OOXML 包。创建和读取 DOCX/XLSX，
 以及写 PPTX 的标题与要点，不需要 Python，不需要 Office 安装，也不需要联网。
 
 先记住能力边界：
@@ -14,22 +14,22 @@ Agent Evolution 内置 `agent-evolution office`，直接生成和解析 OOXML �
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式；读回这些值。
 - **PPTX**：读每页文本；写每页的标题与要点（`slides` spec），固定为 16:9、
   空白版式、纯文本，不写图片、表格、备注或主题字体。
-- **PDF/ODT/旧格式转换**：不在 `agent-evolution office` 里。只有 `agent-evolution doctor` 报告
+- **PDF/ODT/旧格式转换**：不在 `h office` 里。只有 `h doctor` 报告
   `convert` 可用时，才走 LibreOffice；否则明确拒绝，不写空文件。
 
 ## 1. 先确认命令在
 
-    agent-evolution office --help
+    h office --help
 
-`agent-evolution` 可能不在 `PATH` 上，因为宿主是用绝对路径启动的。如果 shell 回
-`agent-evolution: not recognized`，就用完整路径跑同一个二进制，或者在源码树里跑
-`cargo run -q -p agent-evolution-cli -- office --help`（包名是 `agent-evolution-cli`，二进制叫
-`agent-evolution`）。不要跳过这次探测，也不要在没跑通时假装命令可用。
+`h` 可能不在 `PATH` 上，因为宿主是用绝对路径启动的。如果 shell 回
+`h: not recognized`，就用完整路径跑同一个二进制，或者在源码树里跑
+`cargo run -q -p h-cli -- office --help`（包名是 `h-cli`，二进制叫
+`h`）。不要跳过这次探测，也不要在没跑通时假装命令可用。
 
 ## 2. 读文档
 
-    agent-evolution office read in.docx --json
-    agent-evolution office read in.xlsx --sheet Summary --json
+    h office read in.docx --json
+    h office read in.xlsx --sheet Summary --json
 
 `--json` 输出一个对象。`path`、`format`、`bytes` 始终存在；其余字段只在非空时出现：
 
@@ -60,7 +60,7 @@ spec 顶层是 `format` 与 `blocks`（见下一节）；把 `paragraphs`/`table
 ]}
 ```
 
-    agent-evolution office write out.docx --spec spec.json --json
+    h office write out.docx --spec spec.json --json
 
 `blocks` 支持三种：
 
@@ -81,7 +81,7 @@ spec 顶层是 `format` 与 `blocks`（见下一节）；把 `paragraphs`/`table
 ]}
 ```
 
-    agent-evolution office write out.xlsx --spec spec.json --json
+    h office write out.xlsx --spec spec.json --json
 
 规则：
 
@@ -100,7 +100,7 @@ spec 顶层是 `format` 与 `blocks`（见下一节）；把 `paragraphs`/`table
 ]}
 ```
 
-    agent-evolution office write out.pptx --spec spec.json --json
+    h office write out.pptx --spec spec.json --json
 
 规则：
 
@@ -111,7 +111,7 @@ spec 顶层是 `format` 与 `blocks`（见下一节）；把 `paragraphs`/`table
   在报告里声称它们存在。
 - 写完读回：
 
-      agent-evolution office read out.pptx --json
+      h office read out.pptx --json
 
   检查 `slides[].text`：第一项应是标题，后面依次是要点；数量不对就说明没写全。
 
@@ -119,7 +119,7 @@ spec 顶层是 `format` 与 `blocks`（见下一节）；把 `paragraphs`/`table
 
 先跑：
 
-    agent-evolution doctor
+    h doctor
 
 只有报告 `convert` 可用时，才用：
 
@@ -134,9 +134,9 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 
 写完必须用同一个 CLI 读回：
 
-    agent-evolution office read out.docx --json
-    agent-evolution office read out.xlsx --json
-    agent-evolution office read out.pptx --json
+    h office read out.docx --json
+    h office read out.xlsx --json
+    h office read out.pptx --json
 
 检查你被要求的东西真的在：DOCX 的 `paragraphs`/`tables` 计数与关键单元格；XLSX 的
 `sheets[].name`、行数和公式字符串；PPTX 的 `slides` 数与标题文本。

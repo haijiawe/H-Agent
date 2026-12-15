@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-store"
+name = "h-store"
 description = "Rebuildable SQLite index: session list, FTS5 search and stats"
 version.workspace = true
 edition.workspace = true
@@ -9,9 +9,9 @@ license.workspace = true
 [dependencies]
 # L2 -> L0/L2: the event envelope/error vocabulary, the projection rules and
 # the status words. These are internal crates, not new external dependencies.
-agent-evolution-core = { path = "../core" }
-agent-evolution-session = { path = "../session" }
-agent-evolution-protocol = { path = "../protocol" }
+h-core = { path = "../core" }
+h-session = { path = "../session" }
+h-protocol = { path = "../protocol" }
 # Already in the workspace dependency budget: bundled SQLite 3.54 with FTS5.
 rusqlite.workspace = true
 serde.workspace = true

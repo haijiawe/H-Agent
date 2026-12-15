@@ -4,10 +4,10 @@
 //! opens a browser, or prints diagnostics. This module is where those product
 //! decisions stay.
 
-use agent_evolution_config::MCPOAuthConfig;
-use agent_evolution_runtime::McpAuth;
+use h_config::MCPOAuthConfig;
+use h_runtime::McpAuth;
 
-/// `agent-evolution-cli`'s MCP OAuth implementation, injected into the runtime.
+/// `h-cli`'s MCP OAuth implementation, injected into the runtime.
 pub struct HostMcpAuth;
 
 impl McpAuth for HostMcpAuth {

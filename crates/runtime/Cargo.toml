@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-runtime"
+name = "h-runtime"
 description = "reusable agent runtime assembly: bridges, context tools, and the tool wiring facade"
 version.workspace = true
 edition.workspace = true
@@ -7,22 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-agent = { path = "../agent" }
-agent-evolution-config = { path = "../config" }
-agent-evolution-context = { path = "../context" }
-agent-evolution-core = { path = "../core" }
-agent-evolution-exec = { path = "../exec" }
-agent-evolution-experts = { path = "../experts" }
-agent-evolution-llm = { path = "../llm" }
-agent-evolution-mcp = { path = "../mcp" }
-agent-evolution-net = { path = "../net" }
-agent-evolution-plugin = { path = "../plugin" }
-agent-evolution-sandbox = { path = "../sandbox" }
-agent-evolution-session = { path = "../session" }
-agent-evolution-skill = { path = "../skill" }
-agent-evolution-subagent = { path = "../subagent" }
-agent-evolution-team = { path = "../team" }
-agent-evolution-tool = { path = "../tool" }
-agent-evolution-workbench = { path = "../workbench" }
+h-agent = { path = "../agent" }
+h-config = { path = "../config" }
+h-context = { path = "../context" }
+h-core = { path = "../core" }
+h-exec = { path = "../exec" }
+h-experts = { path = "../experts" }
+h-llm = { path = "../llm" }
+h-mcp = { path = "../mcp" }
+h-net = { path = "../net" }
+h-plugin = { path = "../plugin" }
+h-sandbox = { path = "../sandbox" }
+h-session = { path = "../session" }
+h-skill = { path = "../skill" }
+h-subagent = { path = "../subagent" }
+h-team = { path = "../team" }
+h-tool = { path = "../tool" }
+h-workbench = { path = "../workbench" }
 serde.workspace = true
 serde_json.workspace = true

@@ -6,15 +6,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use agent_evolution_config::Config;
-use agent_evolution_llm::ToolSpec;
-use agent_evolution_tool::{is_edit_tool, Call, Executor, Registry};
+use h_config::Config;
+use h_llm::ToolSpec;
+use h_tool::{is_edit_tool, Call, Executor, Registry};
 use serde_json::Value;
 
 use super::Notes;
 
 /// A logger that collects diagnostics for the caller to print. Both
-/// `agent-evolution-mcp` and `agent-evolution-subagent` define their own narrow `Logger` trait on
+/// `h-mcp` and `h-subagent` define their own narrow `Logger` trait on
 /// purpose (neither may depend on a CLI type), so this implements both.
 #[derive(Clone, Default)]
 pub struct NoteLogger {
@@ -36,7 +36,7 @@ impl NoteLogger {
     }
 }
 
-impl agent_evolution_mcp::Logger for NoteLogger {
+impl h_mcp::Logger for NoteLogger {
     fn debug(&self, message: &str) {
         // Debug output is protocol chatter; it is only interesting when
         // something is wrong, and then the warning says so.
@@ -48,7 +48,7 @@ impl agent_evolution_mcp::Logger for NoteLogger {
     }
 }
 
-impl agent_evolution_subagent::Logger for NoteLogger {
+impl h_subagent::Logger for NoteLogger {
     fn info(&self, message: &str) {
         self.push("subagent", message);
     }
@@ -72,7 +72,7 @@ pub(super) struct ExecutorRunner {
     pub(super) auto_verify: Option<String>,
 }
 
-impl agent_evolution_agent::ToolRunner for ExecutorRunner {
+impl h_agent::ToolRunner for ExecutorRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         self.executor.specs()
     }
@@ -85,10 +85,7 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
         self.auto_verify.clone()
     }
 
-    fn run(
-        &self,
-        call: agent_evolution_llm::ToolCall,
-    ) -> agent_evolution_core::Result<agent_evolution_agent::ToolResult> {
+    fn run(&self, call: h_llm::ToolCall) -> h_core::Result<h_agent::ToolResult> {
         let input = Call::from_tool_call(&call, self.executor.workspace());
         let mut out = self.executor.run(input);
         self.verify_after_edit(&call, &mut out);
@@ -97,9 +94,9 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
 
     fn execute_batch(
         &self,
-        calls: &[agent_evolution_llm::ToolCall],
+        calls: &[h_llm::ToolCall],
         max_parallel: usize,
-    ) -> Vec<agent_evolution_core::Result<agent_evolution_agent::ToolResult>> {
+    ) -> Vec<h_core::Result<h_agent::ToolResult>> {
         // A batch group is read-only by construction, but this adapter owns the
         // auto-verify behaviour, so a single call or a group containing an edit
         // goes through `run` and cannot skip it.
@@ -119,9 +116,9 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
 
     fn run_in(
         &self,
-        call: agent_evolution_llm::ToolCall,
+        call: h_llm::ToolCall,
         workspace: &str,
-    ) -> agent_evolution_core::Result<agent_evolution_agent::ToolResult> {
+    ) -> h_core::Result<h_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         Ok(agent_result(
             self.executor
@@ -132,10 +129,10 @@ impl agent_evolution_agent::ToolRunner for ExecutorRunner {
 
     fn run_in_preapproved(
         &self,
-        call: agent_evolution_llm::ToolCall,
+        call: h_llm::ToolCall,
         workspace: &str,
         approved_escalation: bool,
-    ) -> agent_evolution_core::Result<agent_evolution_agent::ToolResult> {
+    ) -> h_core::Result<h_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         let executor = self.executor.with_workspace(workspace.to_string());
         let executor = if approved_escalation {
@@ -154,13 +151,9 @@ impl ExecutorRunner {
     /// gets it from `Runtime::runner()` instead of from an adapter it would have
     /// to write. *When* to run — the turn opted in, the call was an edit, the
     /// edit succeeded — is decided here; *how* the answer folds into the result
-    /// is `agent_evolution_tool::Result::with_auto_verify`, because the subagent
+    /// is `h_tool::Result::with_auto_verify`, because the subagent
     /// and team runners apply the same contract and it must not drift.
-    fn verify_after_edit(
-        &self,
-        call: &agent_evolution_llm::ToolCall,
-        result: &mut agent_evolution_tool::Result,
-    ) {
+    fn verify_after_edit(&self, call: &h_llm::ToolCall, result: &mut h_tool::Result) {
         let Some(only) = &self.auto_verify else {
             return;
         };
@@ -192,8 +185,8 @@ pub(super) fn auto_verify_group(registry: &Registry, cfg: &Config) -> Option<Str
         .then(|| cfg.verify.only.clone())
 }
 
-pub(super) fn agent_result(out: agent_evolution_tool::Result) -> agent_evolution_agent::ToolResult {
-    agent_evolution_agent::ToolResult {
+pub(super) fn agent_result(out: h_tool::Result) -> h_agent::ToolResult {
+    h_agent::ToolResult {
         output: out.output,
         is_error: out.is_error,
         code: out.code,

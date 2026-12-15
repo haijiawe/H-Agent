@@ -1,12 +1,12 @@
 //! `GET /api/sessions/{id}/delivery` against a real loopback listener.
 //!
-//! The fixture writes the same wrapper `agent-evolution verify --session` and `agent-evolution pr`
+//! The fixture writes the same wrapper `h verify --session` and `h pr`
 //! write under `<dataDir>/reports/sessions/<id>/`. No command is started and no
 //! session log is changed by the route; the session is created only so the
 //! route has something to ask about.
 
-use agent_evolution_server::api::Options;
-use agent_evolution_server::Server;
+use h_server::api::Options;
+use h_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -37,7 +37,7 @@ struct Fixture {
 impl Fixture {
     fn start(label: &str) -> Self {
         let data_dir = std::env::temp_dir().join(format!(
-            "agent-evolution-delivery-route-{}-{}-{}",
+            "h-delivery-route-{}-{}-{}",
             label,
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -76,7 +76,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Agent-Evolution-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");
@@ -111,7 +111,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let request = format!(
-            "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Agent-Evolution-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
+            "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
             self.addr,
             bytes.len()
         );
@@ -149,7 +149,7 @@ fn verify_wrapper() -> String {
         "recordedAt": 1_700_000_000_000_i64,
         "report": {
             "workspace": "/w",
-            "manifest": ".agent-evolution/environment.json",
+            "manifest": ".h/environment.json",
             "sandbox": "workspace-write",
             "dryRun": false,
             "passed": 1,

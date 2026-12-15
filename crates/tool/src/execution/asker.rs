@@ -3,7 +3,7 @@
 //! A model that needs a decision only a person can make has nowhere to put the
 //! question: a turn is a stream of tool results, and none of them is a human.
 //! [`Asker`] is the seam between the tool and whatever surface can actually
-//! reach a person — the browser in `agent-evolution web`, stdin in `agent-evolution chat`.
+//! reach a person — the browser in `h web`, stdin in `h chat`.
 //!
 //! It returns text rather than a boolean because the useful answer to "which of
 //! these two APIs do you mean" is a sentence. Failure is a `Result`: nobody

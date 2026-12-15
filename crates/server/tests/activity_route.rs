@@ -7,9 +7,9 @@
 //! request helper. Events are appended through the server's own store, so every
 //! log this test reads is one this build could have written.
 
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_server::api::Options;
-use agent_evolution_server::Server;
+use h_core::{Event, EventType};
+use h_server::api::Options;
+use h_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -32,7 +32,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "agent-evolution-activity-route-{}-{}-{}",
+        "h-activity-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -87,7 +87,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Agent-Evolution-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));

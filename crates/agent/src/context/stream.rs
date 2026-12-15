@@ -6,7 +6,7 @@
 //! JSON object per token. Raw chunks cover usage and the finish reason, which
 //! have no run form.
 
-use agent_evolution_llm::{ToolCallDelta, Usage};
+use h_llm::{ToolCallDelta, Usage};
 use serde::Serialize;
 
 /// One record embedded in `assistant/message.stream` or

@@ -1,6 +1,6 @@
 /* DSH 聊天切片的令牌桥。vendor/chat 的 module.css 逐字引用 DSH 的令牌名；
-   agent-evolution 的 tokens.css 已有三层 --ui-* 体系，这里只补它没定义的那些，
-   并把值映射到 agent-evolution 既有令牌上——不引入第二套颜色来源。
+   h 的 tokens.css 已有三层 --ui-* 体系，这里只补它没定义的那些，
+   并把值映射到 h 既有令牌上——不引入第二套颜色来源。
    数值取 DSH ChatView.module.css 的实测默认：正文 14px、次要 13px、列宽 748px。 */
 :root {
   --chat-content-width: 748px;
@@ -18,7 +18,7 @@
   --alias-label-tertiary: color-mix(in srgb, var(--alias-label-primary) 55%, transparent);
   --alias-state-business-primary: var(--alias-link);
   /* 切片二（运行时钟 / 消息动作 / 压缩标记）用到的令牌：
-     与前文同样的规则——只补 tokens.css 没定义的，值映射到 agent-evolution 的既有令牌。 */
+     与前文同样的规则——只补 tokens.css 没定义的，值映射到 h 的既有令牌。 */
   --chat-flow-gap: 12px;
   --alias-label-deep-diving: var(--alias-state-business-primary);
   --alias-label-deep-diving-shimmer: color-mix(in srgb, var(--alias-state-business-primary) 45%, transparent);

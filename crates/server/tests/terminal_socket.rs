@@ -5,10 +5,8 @@
 //! frames, cancellation, and the read-only refusal. Whether a process actually
 //! starts is the CLI's test to make, and it does.
 
-use agent_evolution_server::api::{
-    Options, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink,
-};
-use agent_evolution_server::{Server, WS_SUBPROTOCOL};
+use h_server::api::{Options, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
+use h_server::{Server, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -31,7 +29,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "agent-evolution-terminal-{}-{}-{}",
+        "h-terminal-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -47,7 +45,7 @@ impl TerminalRunner for EchoRunner {
         &self,
         _request: &TerminalRequest,
         sink: Arc<dyn TerminalSink>,
-    ) -> agent_evolution_core::Result<TerminalOutcome> {
+    ) -> h_core::Result<TerminalOutcome> {
         sink.output("stdout", b"hello\n");
         sink.output("stderr", b"oops\n");
         Ok(TerminalOutcome {
@@ -70,7 +68,7 @@ impl TerminalRunner for HoldRunner {
         &self,
         request: &TerminalRequest,
         sink: Arc<dyn TerminalSink>,
-    ) -> agent_evolution_core::Result<TerminalOutcome> {
+    ) -> h_core::Result<TerminalOutcome> {
         sink.output("stdout", b"started\n");
         while !request.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
@@ -193,7 +191,7 @@ impl Fixture {
         let origin = format!("http://{}", self.addr);
         let content_type = "application/json; charset=utf-8";
         let mut headers = vec![
-            ("X-Agent-Evolution-Protocol", "1"),
+            ("X-H-Protocol", "1"),
             ("Origin", origin.as_str()),
             ("Authorization", bearer.as_str()),
             ("Content-Type", content_type),
@@ -223,7 +221,7 @@ impl Fixture {
     }
 
     /// Open the terminal socket the way a browser does: cookie credential and
-    /// subprotocol, no Authorization and no X-Agent-Evolution-Protocol header.
+    /// subprotocol, no Authorization and no X-H-Protocol header.
     fn upgrade(&self, session: &str) -> TcpStream {
         let mut stream = TcpStream::connect(&self.addr).expect("connect ws");
         stream
@@ -238,7 +236,7 @@ impl Fixture {
              Sec-WebSocket-Version: 13\r\n\
              Sec-WebSocket-Protocol: {WS_SUBPROTOCOL}\r\n\
              Origin: http://{}\r\n\
-             Cookie: agent_evolution_token={}\r\n\r\n",
+             Cookie: h_token={}\r\n\r\n",
             self.addr, self.addr, self.token
         );
         stream.write_all(request.as_bytes()).expect("send upgrade");
@@ -331,7 +329,7 @@ fn echo() -> TerminalFactory {
 
 #[test]
 fn a_read_only_session_has_no_terminal() {
-    // None is what "agent-evolution web --sandbox read-only" passes: the refusal happens
+    // None is what "h web --sandbox read-only" passes: the refusal happens
     // before the upgrade, so a client learns why instead of watching a socket
     // open and immediately close.
     let fixture = Fixture::start(None);

@@ -1,6 +1,6 @@
 # AGENTS.md —— 改任何文件之前先读这一页
 
-这棵树就是 `agent-evolution`：一个用 Rust 写的本地 Agent 宿主。它对外承诺的接口冻结在
+这棵树就是 `h`：一个用 Rust 写的本地 Agent 宿主。它对外承诺的接口冻结在
 `docs/contracts/` 与 `tests/` 下的语料里，测试比对的就是它们；个别注释里残留的早期原型
 路径只是历史注记，构建和测试都不读它们。
 
@@ -47,7 +47,7 @@
 | L2 | `crates/context` | 压缩块、裁剪、账本 |
 | L3 | `crates/server` | HTTP/1.1 + WebSocket，全部路由 |
 | L3 | `crates/runtime` | 可复用 agent 装配层：桥、上下文工具与 tool wiring |
-| L3 | `crates/cli` | `agent-evolution` 二进制与它的子命令 |
+| L3 | `crates/cli` | `h` 二进制与它的子命令 |
 
 不是 crate、但同样是这张地图一部分的东西：
 
@@ -99,14 +99,14 @@
 | 对象 | 规则 | 现有例外 |
 | --- | --- | --- |
 | 顶层目录 | 小写单词，如 `crates/`、`web/`、`tests/` | 无 |
-| crate 目录 | `crates/<短名>`，如 `crates/session`；package 名是 `agent-evolution-<短名>`，以 `Cargo.toml` 和 `architecture.yaml` 为准 | 目录名与 package 名故意不同，例如 `crates/cli` 的 package 是 `agent-evolution-cli` |
-| Rust 模块 | 新文件用 snake_case；二进制目标可用 kebab-case，因为文件名就是 target 名 | `crates/team/src/board/task-graph.rs` 通过 `#[path]` 接成 `task_graph`；`src/bin/agent-evolution-*.rs` 对应二进制名；`crates/cli/src` 有一批历史连写名（如 `doctoradmin.rs`、`evalcmd.rs`），保留不动 |
+| crate 目录 | `crates/<短名>`，如 `crates/session`；package 名是 `h-<短名>`，以 `Cargo.toml` 和 `architecture.yaml` 为准 | 目录名与 package 名故意不同，例如 `crates/cli` 的 package 是 `h-cli` |
+| Rust 模块 | 新文件用 snake_case；二进制目标可用 kebab-case，因为文件名就是 target 名 | `crates/team/src/board/task-graph.rs` 通过 `#[path]` 接成 `task_graph`；`src/bin/h-*.rs` 对应二进制名；`crates/cli/src` 有一批历史连写名（如 `doctoradmin.rs`、`evalcmd.rs`），保留不动 |
 | Web 组件 | 组件文件 PascalCase；hook/工具模块 camelCase；测试 `<Component>.test.tsx` | `web/src/components/transcript/chatSeats.tsx` 是插槽/渲染模块；`morrow/shared/icons.tsx`、`inline.tsx` 是工具模块；`vendor/` 保留上游命名 |
 | CSS | 自有 CSS 用 kebab-case；CSS Module 跟随组件名 | `web/src/vendor/**` 保留上游 PascalCase |
 | 文档 | `docs/` 下用两位编号加 kebab-case（如 `docs/08-rust-port.md`），也允许纯 kebab-case；目录入口 `README.md`；契约原文与 `.zh.md` 成对 | 根目录 `AGENTS.md`/`README.md`/`LICENSE` 等约定文件 |
-| 临时/交接文件 | 不放仓库根；放 `agent-evolution-audit/<date>/` 或删掉 | 当前 `HANDOVER-layout-audit.md` 是未跟踪工作文件，不应提交 |
+| 临时/交接文件 | 不放仓库根；放 `h-audit/<date>/` 或删掉 | 当前 `HANDOVER-layout-audit.md` 是未跟踪工作文件，不应提交 |
 
-仓库路径本身是 `E:\GitHub\我的项目\agent-evolution`：项目目录名 `agent-evolution` 符合小写 kebab-case，但父目录含中文，属于构建风险而不是命名违规。直接跑 `cargo` 前按本页「构建与验证」设置 ASCII 的 `CARGO_TARGET_DIR`；`check.ps1` 会自动处理。
+仓库路径本身是 `E:\GitHub\我的项目\h`：项目目录名 `h` 符合小写 kebab-case，但父目录含中文，属于构建风险而不是命名违规。直接跑 `cargo` 前按本页「构建与验证」设置 ASCII 的 `CARGO_TARGET_DIR`；`check.ps1` 会自动处理。
 
 分层图不是建议。`architecture.yaml` 声明它，边指向上层时 `make arch` 会让构建失败。
 一个 crate 就是一个边界：如果你动了「只 import 上层一样东西」的念头，答案是下层
@@ -170,7 +170,7 @@ node scripts/sync.cjs --dry "信息"                   # 说会发生什么，�
 的时区偏移），并且除非重建出来的对象哈希等于 GitHub 报的那个 SHA，否则拒绝移动分支。
 它跑完之后，`git status` 会显示 `master...origin/master`，前不领先、后不落后。
 
-token 来自 `$GITHUB_PAT`，或者 `$AGENT_EVOLUTION_CREDENTIALS` 指向的 YAML 里的
+token 来自 `$GITHUB_PAT`，或者 `$H_CREDENTIALS` 指向的 YAML 里的
 `GITHUB_PAT:`。没有默认路径；两个都没设时 `sync.cjs` 直接报错，不会去猜别的
 checkout 的凭证目录。它永远不会被打印出来。
 
@@ -190,7 +190,7 @@ unknowns:  哪些东西你会如实报告而不是编出来
 | 改动 | 完成的含义 |
 | --- | --- |
 | 新 crate | 带 frontmatter 与四个小节的 README；`make arch` 绿 |
-| 新事件类型 | 上面「我要加东西」表里那五处都改到；`cargo test -p agent-evolution-core --test contract` 会核对表格与计数 |
+| 新事件类型 | 上面「我要加东西」表里那五处都改到；`cargo test -p h-core --test contract` 会核对表格与计数 |
 | 修 bug | 一个在旧代码上失败、在新代码上通过的测试 |
 | 性能声明 | 这台机器上测出来的数字，以及产生它的那条命令 |
 | 平台声明 | 要么在这台机器上测过，要么标成 `本机未验证` |

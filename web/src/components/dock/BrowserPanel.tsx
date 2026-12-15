@@ -1,4 +1,4 @@
-// 右栏浏览器页签（agent-evolution 自己的实现，不搬 DSH 的 sidebar-browser）。
+// 右栏浏览器页签（h 自己的实现，不搬 DSH 的 sidebar-browser）。
 //
 // 载体是一个 iframe：Web 版没有 webview，iframe 是唯一能在右栏里放外部页面的
 // 浏览器原语。与 DSH 的取舍一致：历史由应用记（跨源后读不到 iframe 的真实

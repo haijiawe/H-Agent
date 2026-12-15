@@ -1,40 +1,40 @@
 [package]
-name = "agent-evolution-cli"
-description = "the agent-evolution binary: argument parsing, help, doctor"
+name = "h-cli"
+description = "the h binary: argument parsing, help, doctor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "agent-evolution"
+name = "h"
 path = "src/main.rs"
 
 [dependencies]
-agent-evolution-core = { path = "../core" }
-agent-evolution-exec = { path = "../exec" }
-agent-evolution-config = { path = "../config" }
-agent-evolution-sandbox = { path = "../sandbox" }
-agent-evolution-llm = { path = "../llm" }
-agent-evolution-session = { path = "../session" }
-agent-evolution-agent = { path = "../agent" }
-agent-evolution-tool = { path = "../tool" }
-agent-evolution-net = { path = "../net" }
-agent-evolution-server = { path = "../server" }
-agent-evolution-protocol = { path = "../protocol" }
-agent-evolution-store = { path = "../store" }
-agent-evolution-mcp = { path = "../mcp" }
-agent-evolution-skill = { path = "../skill" }
-agent-evolution-subagent = { path = "../subagent" }
-agent-evolution-goal = { path = "../goal" }
-agent-evolution-schedule = { path = "../schedule" }
-agent-evolution-plugin = { path = "../plugin" }
-agent-evolution-experts = { path = "../experts" }
-agent-evolution-workbench = { path = "../workbench" }
-agent-evolution-team = { path = "../team" }
-agent-evolution-market = { path = "../market" }
-agent-evolution-context = { path = "../context" }
-agent-evolution-runtime = { path = "../runtime" }
+h-core = { path = "../core" }
+h-exec = { path = "../exec" }
+h-config = { path = "../config" }
+h-sandbox = { path = "../sandbox" }
+h-llm = { path = "../llm" }
+h-session = { path = "../session" }
+h-agent = { path = "../agent" }
+h-tool = { path = "../tool" }
+h-net = { path = "../net" }
+h-server = { path = "../server" }
+h-protocol = { path = "../protocol" }
+h-store = { path = "../store" }
+h-mcp = { path = "../mcp" }
+h-skill = { path = "../skill" }
+h-subagent = { path = "../subagent" }
+h-goal = { path = "../goal" }
+h-schedule = { path = "../schedule" }
+h-plugin = { path = "../plugin" }
+h-experts = { path = "../experts" }
+h-workbench = { path = "../workbench" }
+h-team = { path = "../team" }
+h-market = { path = "../market" }
+h-context = { path = "../context" }
+h-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ctrlc = "3.4"
 serde.workspace = true

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -67,7 +67,7 @@ fn inline_part(media_type: &str, data: &[u8]) -> Value {
     json!({
         "inlineData": {
             "mimeType": media_type,
-            "data": agent_evolution_core::codec::base64_encode_padded(data),
+            "data": h_core::codec::base64_encode_padded(data),
         }
     })
 }

@@ -1,4 +1,4 @@
-// 框架缝的类型子集（agent-evolution 重写，形状照 DSH dsh-client-ui-slots 裁出）。
+// 框架缝的类型子集（h 重写，形状照 DSH dsh-client-ui-slots 裁出）。
 // 原版 slots.ts 有 21KB、牵着 cordis 的 service 类型；这里只声明搬过来的组件
 // 真正解构的成员。DSH 的 ChatView 把这些钩子当 props 传下去，所以我们用
 // 「props 里带钩子」的同一形状，只是由适配层实现。
@@ -20,7 +20,7 @@ import type { ChatStoreState } from './store';
 
 /** 读快照的订阅钩子：selector 只有它算出来的部分变了才重渲染。 */
 export type UseChat = <T>(selector: (snapshot: ChatSnapshot) => T) => T;
-/** 能力开关（DSH 的 access 服务）：agent-evolution 目前恒为 true 或按配置。 */
+/** 能力开关（DSH 的 access 服务）：h 目前恒为 true 或按配置。 */
 export type UseAccess = (feature: string) => boolean;
 /** 用量细节档位；detailed 才在回合尾挂用量面板。 */
 export type PerformanceUsageMode = 'compact' | 'detailed';
@@ -141,7 +141,7 @@ export interface ChatActions {
 
 export interface PresentationPolicy {
   settledReasoningPreview: boolean;
-  /** 整个回合收进「过程」里折叠（agent-evolution 不用它：我们按条目折叠）。 */
+  /** 整个回合收进「过程」里折叠（h 不用它：我们按条目折叠）。 */
   foldCompletedTurns: boolean;
   /** 过程怎么分组：collapsed＝完成的组收成一行头；history/flat 留给将来。 */
   stepGrouping: 'collapsed' | 'history' | 'flat';
@@ -159,7 +159,7 @@ export type UsePresentation = <T>(selector: (policy: PresentationPolicy) => T) =
 /** 折叠用的 ref：原件既把它当 ref 用（.current），也当订阅点用。 */
 export type UseGroupAction = (hidden: boolean, reveal: () => void) => RefObject<HTMLDivElement | null>;
 
-/** 头部显隐（DSH 用它给「头部随折叠长出来」的动画）；agent-evolution 目前只记录可见性。 */
+/** 头部显隐（DSH 用它给「头部随折叠长出来」的动画）；h 目前只记录可见性。 */
 export type UseGroupHeaderAction = (ref: RefObject<HTMLDivElement | null>, visible: boolean) => void;
 
 export interface UseDisclosureResult {

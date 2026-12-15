@@ -1,4 +1,4 @@
-//! `agent-evolution mcp`: the MCP servers in `config.json`, and the off switch.
+//! `h mcp`: the MCP servers in `config.json`, and the off switch.
 //!
 //! The runtime reads `mcp.servers` and dials every usable entry. This command
 //! exists because an entry an operator wants to keep but not run had only one
@@ -13,12 +13,12 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use agent_evolution_config::MCPServerConfig;
+use h_config::MCPServerConfig;
 use serde_json::{json, Value};
 
 use crate::configio::{config_path, patch_root};
 
-use agent_evolution_server::control_route::{
+use h_server::control_route::{
     McpEntry, McpOAuthStatus, McpProbeReply, McpReport, McpTool, McpUpdateRequest, MutationReply,
 };
 
@@ -26,7 +26,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: agent-evolution mcp <command> [flags]
+pub const USAGE: &str = "usage: h mcp <command> [flags]
 
 List, install, enable or disable the MCP servers in config.json. `disabled` keeps
 an entry in the file without starting it.
@@ -40,7 +40,7 @@ commands:
   remove <name>        delete the entry
 
 oauth:
-  agent-evolution mcp login <server> [--no-browser|--manual]  authorize one HTTP server
+  h mcp login <server> [--no-browser|--manual]  authorize one HTTP server
   status <server>      whether a token is stored
   logout <server>      delete the stored token
 
@@ -109,10 +109,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "update" => update_command(&opt, &reordered, stdout, stderr),
         "remove" => remove(&opt, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution mcp: unknown command {other:?}\n\n{USAGE}"
-            );
+            let _ = writeln!(stderr, "h mcp: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -141,7 +138,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     match args.get(*index) {
                         Some(value) => Ok(value.clone()),
                         None => {
-                            let _ = writeln!(stderr, "agent-evolution mcp: --{name} needs a value");
+                            let _ = writeln!(stderr, "h mcp: --{name} needs a value");
                             Err(EXIT_USAGE)
                         }
                     }
@@ -161,12 +158,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "timeout-ms" => {
                 let value = take(&mut i)?;
                 opt.timeout_ms = value.parse().map_err(|_| {
-                    let _ = writeln!(stderr, "agent-evolution mcp: --timeout-ms needs a number");
+                    let _ = writeln!(stderr, "h mcp: --timeout-ms needs a number");
                     EXIT_USAGE
                 })?;
             }
             other => {
-                let _ = writeln!(stderr, "agent-evolution mcp: unknown flag --{other}");
+                let _ = writeln!(stderr, "h mcp: unknown flag --{other}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -224,7 +221,7 @@ fn list(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
             }
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution mcp: {message}");
+            let _ = writeln!(stderr, "h mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -235,8 +232,7 @@ fn list(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
 /// make the file and the panel disagree.
 pub fn catalog() -> std::result::Result<McpReport, String> {
     let path = config_path()?;
-    let cfg =
-        agent_evolution_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let cfg = h_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let problems = cfg.mcp_warnings();
     let servers = cfg
         .mcp
@@ -268,8 +264,7 @@ pub fn catalog() -> std::result::Result<McpReport, String> {
 /// static "configuration complete" bit the list uses.
 pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
     let path = config_path()?;
-    let cfg =
-        agent_evolution_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let cfg = h_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let server = cfg
         .mcp
         .servers
@@ -288,8 +283,8 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         });
     }
     let transport = match server.effective_transport() {
-        "stdio" => agent_evolution_mcp::Transport::Stdio,
-        "http" => agent_evolution_mcp::Transport::Http,
+        "stdio" => h_mcp::Transport::Stdio,
+        "http" => h_mcp::Transport::Http,
         _ => {
             return Ok(McpProbeReply {
                 name: name.to_string(),
@@ -329,7 +324,7 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
             }
         }
     }
-    let spec = agent_evolution_mcp::Server {
+    let spec = h_mcp::Server {
         name: server.name.clone(),
         transport,
         command: server.command.clone(),
@@ -343,20 +338,19 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         },
         reconnect: Default::default(),
     };
-    let mut client =
-        match agent_evolution_mcp::dial(&spec, Arc::new(agent_evolution_mcp::NoopLogger)) {
-            Ok(client) => client,
-            Err(error) => {
-                return Ok(McpProbeReply {
-                    name: name.to_string(),
-                    ok: false,
-                    status: "error".to_string(),
-                    error: error.to_string(),
-                    elapsed_ms: started.elapsed().as_millis() as u64,
-                    ..McpProbeReply::default()
-                })
-            }
-        };
+    let mut client = match h_mcp::dial(&spec, Arc::new(h_mcp::NoopLogger)) {
+        Ok(client) => client,
+        Err(error) => {
+            return Ok(McpProbeReply {
+                name: name.to_string(),
+                ok: false,
+                status: "error".to_string(),
+                error: error.to_string(),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                ..McpProbeReply::default()
+            })
+        }
+    };
     let info = match client.initialize() {
         Ok(info) => info,
         Err(error) => {
@@ -408,10 +402,9 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
 
 fn server_with_oauth(
     name: &str,
-) -> std::result::Result<(agent_evolution_config::Config, MCPServerConfig), String> {
+) -> std::result::Result<(h_config::Config, MCPServerConfig), String> {
     let path = config_path()?;
-    let cfg =
-        agent_evolution_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    let cfg = h_config::Config::load(&path).map_err(|error| error.message().to_string())?;
     let server = cfg
         .mcp
         .servers
@@ -486,7 +479,7 @@ pub fn start_oauth(name: &str) -> std::result::Result<MutationReply, String> {
     }
     let thread_name = name.to_string();
     let spawned = std::thread::Builder::new()
-        .name("agent-evolution-mcp-oauth".to_string())
+        .name("h-mcp-oauth".to_string())
         .spawn(move || {
             let _ = super::mcp_oauth::login_server(&thread_name);
             if let Some(logins) = OAUTH_LOGINS.get() {
@@ -530,10 +523,7 @@ fn set_enabled(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(name) = server_name(opt, args).map(str::to_string) else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution mcp: enable/disable needs a server name"
-        );
+        let _ = writeln!(stderr, "h mcp: enable/disable needs a server name");
         return EXIT_USAGE;
     };
     match patch_server(&name, |entry| {
@@ -549,7 +539,7 @@ fn set_enabled(
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution mcp: {message}");
+            let _ = writeln!(stderr, "h mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -558,22 +548,19 @@ fn set_enabled(
 fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let name = opt.name.trim();
     if name.is_empty() {
-        let _ = writeln!(stderr, "agent-evolution mcp: install needs --name");
+        let _ = writeln!(stderr, "h mcp: install needs --name");
         return EXIT_USAGE;
     }
     let mut command: Vec<String> = opt.commands.clone();
     command.extend(opt.args.iter().cloned());
     if command.is_empty() && opt.url.trim().is_empty() {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution mcp: install needs --command or --url"
-        );
+        let _ = writeln!(stderr, "h mcp: install needs --command or --url");
         return EXIT_USAGE;
     }
     let mut env = Vec::new();
     for pair in &opt.env {
         if !pair.contains('=') {
-            let _ = writeln!(stderr, "agent-evolution mcp: --env needs K=V, got {pair:?}");
+            let _ = writeln!(stderr, "h mcp: --env needs K=V, got {pair:?}");
             return EXIT_USAGE;
         }
         env.push(pair.clone());
@@ -581,10 +568,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let mut headers = BTreeMap::new();
     for pair in &opt.headers {
         let Some((key, value)) = pair.split_once('=') else {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution mcp: --header needs K=V, got {pair:?}"
-            );
+            let _ = writeln!(stderr, "h mcp: --header needs K=V, got {pair:?}");
             return EXIT_USAGE;
         };
         headers.insert(key.trim().to_string(), value.trim().to_string());
@@ -616,7 +600,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution mcp: {message}");
+            let _ = writeln!(stderr, "h mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -624,7 +608,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
 
 fn remove(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(name) = server_name(opt, args).map(str::to_string) else {
-        let _ = writeln!(stderr, "agent-evolution mcp: remove needs a server name");
+        let _ = writeln!(stderr, "h mcp: remove needs a server name");
         return EXIT_USAGE;
     };
     match patch_root(|root| {
@@ -641,7 +625,7 @@ fn remove(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut d
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution mcp: {message}");
+            let _ = writeln!(stderr, "h mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -789,7 +773,7 @@ fn update_command(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(name) = server_name(opt, args).map(str::to_string) else {
-        let _ = writeln!(stderr, "agent-evolution mcp: update needs a server name");
+        let _ = writeln!(stderr, "h mcp: update needs a server name");
         return EXIT_USAGE;
     };
     let mut command = opt.commands.clone();
@@ -816,7 +800,7 @@ fn update_command(
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution mcp: {message}");
+            let _ = writeln!(stderr, "h mcp: {message}");
             EXIT_FAILURE
         }
     }
@@ -825,7 +809,7 @@ fn update_command(
 fn parse_env(pairs: &[String], stderr: &mut dyn Write) -> Option<Vec<String>> {
     for pair in pairs {
         if !pair.contains('=') {
-            let _ = writeln!(stderr, "agent-evolution mcp: --env needs K=V, got {pair:?}");
+            let _ = writeln!(stderr, "h mcp: --env needs K=V, got {pair:?}");
             return None;
         }
     }
@@ -839,10 +823,7 @@ fn parse_headers(
     let mut headers = std::collections::BTreeMap::new();
     for pair in pairs {
         let Some((key, value)) = pair.split_once('=') else {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution mcp: --header needs K=V, got {pair:?}"
-            );
+            let _ = writeln!(stderr, "h mcp: --header needs K=V, got {pair:?}");
             return None;
         };
         headers.insert(key.trim().to_string(), value.trim().to_string());

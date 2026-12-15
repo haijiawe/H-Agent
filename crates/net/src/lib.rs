@@ -2,8 +2,8 @@
 //!
 //! Layer L1. This crate knows URLs, sockets, TLS and response framing; it does
 //! **not** know what a provider is, what a session is, or what a tool is. The
-//! provider keeps its own SSE shaping and error vocabulary (`agent-evolution-llm`), the
-//! tools keep their argument decoding (`agent-evolution-tool`), and both share the
+//! provider keeps its own SSE shaping and error vocabulary (`h-llm`), the
+//! tools keep their argument decoding (`h-tool`), and both share the
 //! transport below.
 //!
 //! Deliberate omissions: no async (the whole harness is thread-based, and one
@@ -18,7 +18,7 @@
 pub mod html;
 pub mod transport;
 
-// Flat aliases keep the old `agent_evolution_net::<module>` paths working;
+// Flat aliases keep the old `h_net::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
 pub use transport::{client, http, proxy, tls, url};
 

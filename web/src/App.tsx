@@ -8,7 +8,7 @@
 // A hash route is deliberate: this bundle is served from a Rust binary at '/',
 // so /s/<id> would need a fallback route on the server; '#/s/<id>' does not.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AgentEvolutionClient, captureToken, type ApiError } from './api/core/client';
+import { HClient, captureToken, type ApiError } from './api/core/client';
 import { fetchHealth } from './api/control/health';
 import type { SessionSummary } from './api/core/protocol';
 import { StatusAwaitingApproval, StatusIdle, StatusRunning, StatusEnded } from './api/core/protocol';
@@ -180,7 +180,7 @@ export function App({ baseUrl }: AppProps) {
 
   const api = useMemo(
     () =>
-      new AgentEvolutionClient(
+      new HClient(
         baseUrl === undefined
           ? { token, onError: noteFailure }
           : { token, baseUrl, onError: noteFailure },
@@ -268,7 +268,7 @@ export function App({ baseUrl }: AppProps) {
     // #/host 自己找最近一条有回合的会话。
     window.location.hash = routeSessionId === null
       ? '#/host'
-      : '#/host?source=agent-evolution&session=' + encodeURIComponent(routeSessionId);
+      : '#/host?source=h&session=' + encodeURIComponent(routeSessionId);
   }, [routeSessionId]);
   const settings = useCallback(() => {
     const here = window.location.hash;

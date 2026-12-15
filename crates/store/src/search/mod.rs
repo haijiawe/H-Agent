@@ -6,7 +6,7 @@
 
 pub(crate) mod cursor;
 
-use agent_evolution_core::Result;
+use h_core::Result;
 use rusqlite::params;
 
 use crate::store::{store_err, Hit, Query, Store};
@@ -53,7 +53,7 @@ fn tokenize(text: &str) -> Vec<String> {
 
 /// Largest index <= `max` that is a UTF-8 character boundary.
 fn clip_len(text: &str, max: usize) -> usize {
-    agent_evolution_core::text::truncate_utf8(text, max).len()
+    h_core::text::truncate_utf8(text, max).len()
 }
 
 fn match_expression(tokens: &[String]) -> String {

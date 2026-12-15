@@ -32,7 +32,7 @@ pub(super) fn retry_last_turn(
             &format!("--retry-last: no session log at {}", path.display()),
         ));
     }
-    let store = Store::open(&path, agent_evolution_session::store::configured())
+    let store = Store::open(&path, h_session::store::configured())
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
     let snapshot = Projection::from_store(&store)
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
@@ -79,7 +79,7 @@ pub(super) fn retry_last_turn(
     };
     let _ = writeln!(
         stderr,
-        "agent-evolution chat: retrying turn {} as attempt {} (new turn)",
+        "h chat: retrying turn {} as attempt {} (new turn)",
         last.number, attempt
     );
     Ok((text, attempt, last.number))
@@ -106,7 +106,7 @@ pub(super) fn quote_prompt(
             &format!("--quote: no session log at {}", path.display()),
         ));
     }
-    let store = Store::open(&path, agent_evolution_session::store::configured())
+    let store = Store::open(&path, h_session::store::configured())
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
     let snapshot = Projection::from_store(&store)
         .map_err(|e| runtime_error_str(stderr, &format!("read session: {}", e.message())))?;
@@ -258,19 +258,19 @@ pub(super) fn last_request_context(path: &std::path::Path) -> Option<(String, St
 pub(super) fn report_cache_prefix(
     log_path: &std::path::Path,
     system: &str,
-    specs: &[agent_evolution_llm::ToolSpec],
+    specs: &[h_llm::ToolSpec],
     stderr: &mut dyn Write,
 ) {
-    let system_fingerprint = agent_evolution_core::fingerprint(system.as_bytes());
+    let system_fingerprint = h_core::fingerprint(system.as_bytes());
     let tools_fingerprint = if specs.is_empty() {
         String::new()
     } else {
-        agent_evolution_llm::tools_fingerprint(specs)
+        h_llm::tools_fingerprint(specs)
     };
     let Some((previous_system, previous_tools)) = last_request_context(log_path) else {
         let _ = writeln!(
             stderr,
-            "agent-evolution chat: cache: no prior request in this session; this request builds the prefix"
+            "h chat: cache: no prior request in this session; this request builds the prefix"
         );
         return;
     };
@@ -299,12 +299,12 @@ pub(super) fn report_cache_prefix(
         };
         let _ = writeln!(
             stderr,
-            "agent-evolution chat: cache: prefix unchanged (system {system_fingerprint}, tools {tools})"
+            "h chat: cache: prefix unchanged (system {system_fingerprint}, tools {tools})"
         );
     } else {
         let _ = writeln!(
             stderr,
-            "agent-evolution chat: cache: prefix drift: {}; the next request rebuilds from the first moved byte",
+            "h chat: cache: prefix drift: {}; the next request rebuilds from the first moved byte",
             moved.join("; ")
         );
     }

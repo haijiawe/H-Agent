@@ -1,4 +1,4 @@
-// agent-evolution 侧的节点契约子集：只定义搬过来的三个组件真正读到的成员。
+// h 侧的节点契约子集：只定义搬过来的三个组件真正读到的成员。
 // 形状照 DSH dsh-client-ui-conversation 的节点 union 裁出（MIT，见 ../LICENSE）；
 // tool-call 的 args/result、image 的 blob 地址等成员等搬对应组件时再补，
 // 现在补了也没有生产者，只会是谎。
@@ -41,7 +41,7 @@ export interface UserContentData {
 export type UserTextFacts = Readonly<Record<string, unknown>>;
 
 /**
- * 压缩标记节点。agent-evolution 的投影有摘要与条数、没有 token 计数，所以
+ * 压缩标记节点。h 的投影有摘要与条数、没有 token 计数，所以
  * shadowedTokenCount 恒为 null——CompactionItem 会因此走 fallback 文案，
  * 不假装有 token 账。summary 为 null 表示不可展开（摘要缺失）。
  */

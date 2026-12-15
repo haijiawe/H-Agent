@@ -1,4 +1,4 @@
-# agent-evolution 插件协议，版本 1
+# h 插件协议，版本 1
 
 插件是一个子进程，在 stdin 与 stdout 上以换行分隔的 JSON-RPC 2.0 说话。每行一个 JSON
 对象，UTF-8，以 `\n` 结尾。不美化打印、不带长度前缀、不批量、不用 `Content-Length`
@@ -99,7 +99,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 参数：
 
 ```json
-{ "protocolVersion": 1, "client": { "name": "agent-evolution", "version": "0.1.0" } }
+{ "protocolVersion": 1, "client": { "name": "h", "version": "0.1.0" } }
 ```
 
 结果：

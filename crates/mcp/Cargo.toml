@@ -1,6 +1,6 @@
 [package]
-name = "agent-evolution-mcp"
-description = "MCP client: stdio and Streamable HTTP transports, with no agent-evolution-internal dependencies"
+name = "h-mcp"
+description = "MCP client: stdio and Streamable HTTP transports, with no h-internal dependencies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

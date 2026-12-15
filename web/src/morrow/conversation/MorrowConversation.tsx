@@ -590,7 +590,7 @@ function visibleMessages(messages: MorrowMessage[], process: ProcessDetail): Mor
  * 自动贴底，但只在读者本来就在底部时。
  *
  * 用户向上滚动之后不再抢滚动条：把他拽回底部，等于让他没法读上面的内容。
- * 判据是「离底距离小于一屏的 10% 或 48px」，与 Agent Evolution 现有 chatScroll 同义。
+ * 判据是「离底距离小于一屏的 10% 或 48px」，与 H 现有 chatScroll 同义。
  */
 export function MorrowConversation({
   model,

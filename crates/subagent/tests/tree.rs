@@ -11,14 +11,14 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
-use agent_evolution_core::event::{Event, EventType};
-use agent_evolution_core::ErrorKind;
-use agent_evolution_session::{Options as StoreOptions, Store};
-use agent_evolution_subagent::catalog::CatalogEntry;
-use agent_evolution_subagent::child::child_log_path;
-use agent_evolution_subagent::descriptor::{Descriptor, Mode};
-use agent_evolution_subagent::list::{self, Diagnostic};
 use common::TempDir;
+use h_core::event::{Event, EventType};
+use h_core::ErrorKind;
+use h_session::{Options as StoreOptions, Store};
+use h_subagent::catalog::CatalogEntry;
+use h_subagent::child::child_log_path;
+use h_subagent::descriptor::{Descriptor, Mode};
+use h_subagent::list::{self, Diagnostic};
 use serde_json::json;
 
 /// A data dir with the `sessions/` directory the store writes into.

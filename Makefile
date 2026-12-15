@@ -4,8 +4,8 @@
 
 .PHONY: web web-check build test fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch eval eval-gate browser-check check bench bench-run bench-record bench-check release
 
-EVAL_BASELINE ?= .agent-evolution/general-baseline.json
-EVAL_HISTORY ?= .agent-evolution/eval-history
+EVAL_BASELINE ?= .h/general-baseline.json
+EVAL_HISTORY ?= .h/eval-history
 
 # npm uses POSIX ';' here; the managed shell runs this recipe through bash/Git-Bash.
 web:
@@ -60,21 +60,21 @@ arch:
 	cargo run -q -p archcheck --offline --
 
 eval:
-	cargo run -q -p agent-evolution-cli --offline -- eval
+	cargo run -q -p h-cli --offline -- eval
 
 # Live regression gate: deliberately outside `check` because it needs a
 # configured model and spends tokens. Record the baseline once without `--gate`
 # before using this target.
 eval-gate:
-	cargo run -q -p agent-evolution-cli --offline -- eval --general --live --baseline "$(EVAL_BASELINE)" --history "$(EVAL_HISTORY)" --gate
+	cargo run -q -p h-cli --offline -- eval --general --live --baseline "$(EVAL_BASELINE)" --history "$(EVAL_HISTORY)" --gate
 
 # A real-browser gate, deliberately outside `check`: it needs a Chromium
 # installation and a display-less browser launcher, which CI images do not all
 # have. Run it on a workstation after building the debug binary.
 browser-check:
-	cargo build -p agent-evolution-cli --offline
+	cargo build -p h-cli --offline
 	node tests/browser/check.mjs
-	cargo run -q -p agent-evolution-tool --offline --example browser_check
+	cargo run -q -p h-tool --offline --example browser_check
 
 check: fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch test eval web-check bench-check
 
@@ -82,22 +82,22 @@ bench:
 	cargo bench --offline
 
 bench-run: build
-	cargo run --release -q -p agent-evolution-bench --offline --
+	cargo run --release -q -p h-bench --offline --
 
 bench-record: build
-	cargo run --release -q -p agent-evolution-bench --offline -- -out scripts/bench/baseline.json -baseline ""
+	cargo run --release -q -p h-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 
 bench-check: build
-	cargo run --release -q -p agent-evolution-bench --offline -- -strict
+	cargo run --release -q -p h-bench --offline -- -strict
 
 # Cross builds are compile checks only: x86_64-unknown-linux-gnu and
 # aarch64-apple-darwin are installed, but no linker for either triple exists on
 # this host. Do not turn this into a link step and call it verified.
 #
-# agent-evolution-cli is excluded because rustls/ring compiles C and needs a target cc;
+# h-cli is excluded because rustls/ring compiles C and needs a target cc;
 # this host has none. The other nine crates are pure Rust and can be checked.
 release:
 	@echo "release: compile-checking installed cross targets only (no linkers on this host)"
-	@echo "release: agent-evolution-cli excluded (rustls/ring needs a target C compiler)"
-	cargo check --release --offline --target x86_64-unknown-linux-gnu --workspace --exclude agent-evolution-cli
-	cargo check --release --offline --target aarch64-apple-darwin --workspace --exclude agent-evolution-cli
+	@echo "release: h-cli excluded (rustls/ring needs a target C compiler)"
+	cargo check --release --offline --target x86_64-unknown-linux-gnu --workspace --exclude h-cli
+	cargo check --release --offline --target aarch64-apple-darwin --workspace --exclude h-cli

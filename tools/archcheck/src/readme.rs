@@ -173,7 +173,7 @@ pub fn check(root: &Path, crate_dir: &str, expected_layer: Option<&str>) -> Vec<
 
     // `may_import` is a claim about what the crate is allowed to depend on. Until
     // this check existed it was the one thing in the file nothing verified, and
-    // it had already drifted: `crates/server` imported `agent-evolution-goal` while its
+    // it had already drifted: `crates/server` imported `h-goal` while its
     // README named three neighbours. A boundary that is *narrower* than the
     // manifest is the harmful direction — a reader trusts it and adds an import
     // that looks new but is already there. Being wider than the manifest is
@@ -269,7 +269,7 @@ fn list_items(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `agent-evolution-*` crates this crate's `[dependencies]` names.
+/// The `h-*` crates this crate's `[dependencies]` names.
 ///
 /// Only `[dependencies]`: a `dev-dependency` is allowed to point anywhere a test
 /// needs (a test may compare two layers without the shipped binary gaining an
@@ -297,11 +297,11 @@ fn declared_dependencies(root: &Path, crate_dir: &str) -> Vec<String> {
         let Some((name, _)) = line.split_once('=') else {
             continue;
         };
-        // `agent-evolution-core = { path = "../core" }` and `agent_evolution_core.workspace = true`
+        // `h-core = { path = "../core" }` and `h_core.workspace = true`
         // both name the dependency before the first `.` or `=`.
         let name = name.trim().split('.').next().unwrap_or("").trim();
         let name = name.replace('_', "-");
-        if name.starts_with("agent-evolution-") {
+        if name.starts_with("h-") {
             out.push(name);
         }
     }
@@ -319,7 +319,7 @@ fn check_shape(key: &str, value: &str, line: usize, file: &str, findings: &mut V
                     file,
                     line,
                     "readme.key",
-                    format!("{key} must be a list like [agent-evolution-core], got {value:?}"),
+                    format!("{key} must be a list like [h-core], got {value:?}"),
                 ));
             }
         }
@@ -368,8 +368,8 @@ mod tests {
          layer: L1\n\
          role: demo\n\
          public: [Demo]\n\
-         may_import: [agent-evolution-core]\n\
-         must_not: [agent-evolution-server]\n\
+         may_import: [h-core]\n\
+         must_not: [h-server]\n\
          gate: make arch\n\
          ---\n\
          \n\
@@ -380,7 +380,7 @@ mod tests {
          Demo type.\n\
          \n\
          ## 依赖与边界\n\
-         agent-evolution-core only.\n\
+         h-core only.\n\
          \n\
          ## 不要做\n\
          no upward imports.\n"
@@ -412,20 +412,21 @@ mod tests {
         let (root, dir) = write_fixture("dep-missing", valid_readme());
         write_manifest(
             &root,
-            "[package]\nname = \"demo\"\n\n[dependencies]\nagent-evolution-core = { path = \"../core\" }\nagent-evolution-session = { path = \"../session\" }\n",
+            "[package]\nname = \"demo\"\n\n[dependencies]\nh-core = { path = \"../core\" }\nh-session = { path = \"../session\" }\n",
         );
         let findings = check(&root, &dir, Some("L1"));
         assert!(
             findings
                 .iter()
-                .any(|f| f.rule == "readme.may_import"
-                    && f.message.contains("agent-evolution-session")),
+                .any(|f| f.rule == "readme.may_import" && f.message.contains("h-session")),
             "{findings:?}"
         );
         assert!(
-            !findings.iter().any(|f| f.rule == "readme.may_import"
-                && f.message.contains("depends on \"agent-evolution-core\"")),
-            "agent-evolution-core is promised, so it must not be reported: {findings:?}"
+            !findings
+                .iter()
+                .any(|f| f.rule == "readme.may_import"
+                    && f.message.contains("depends on \"h-core\"")),
+            "h-core is promised, so it must not be reported: {findings:?}"
         );
     }
 
@@ -436,7 +437,7 @@ mod tests {
         let (root, dir) = write_fixture("dep-wide", valid_readme());
         write_manifest(
             &root,
-            "[package]\nname = \"demo\"\n\n[dependencies]\nagent-evolution-core = { path = \"../core\" }\n",
+            "[package]\nname = \"demo\"\n\n[dependencies]\nh-core = { path = \"../core\" }\n",
         );
         let findings = check(&root, &dir, Some("L1"));
         assert!(findings.is_empty(), "{findings:?}");
@@ -449,7 +450,7 @@ mod tests {
         let (root, dir) = write_fixture("dep-dev", valid_readme());
         write_manifest(
             &root,
-            "[package]\nname = \"demo\"\n\n[dependencies]\nagent-evolution-core = { path = \"../core\" }\n\n[dev-dependencies]\nagent-evolution-server = { path = \"../server\" }\n",
+            "[package]\nname = \"demo\"\n\n[dependencies]\nh-core = { path = \"../core\" }\n\n[dev-dependencies]\nh-server = { path = \"../server\" }\n",
         );
         let findings = check(&root, &dir, Some("L1"));
         assert!(

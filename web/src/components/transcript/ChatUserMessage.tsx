@@ -1,4 +1,4 @@
-// 把 agent-evolution 的用户行接上 DSH 的 UserMessageNodeView（vendor/chat/chat/MessageItem）。
+// 把 h 的用户行接上 DSH 的 UserMessageNodeView（vendor/chat/chat/MessageItem）。
 // 这一层只做「行 → 节点 + 宿主缝」的翻译：气泡、动作条、时间都由原件画，
 // 与之前手写的那一版相比少了两套时钟口径。
 import { memo, useMemo } from 'react';

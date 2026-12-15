@@ -6,10 +6,10 @@
 //! are appended through `Server::append_event`, which assigns the same `seq`
 //! and `ts` a running turn would.
 
-use agent_evolution_agent::inbox::{enqueue, Inbox, Msg, Target};
-use agent_evolution_core::Event;
-use agent_evolution_server::api::Options;
-use agent_evolution_server::Server;
+use h_agent::inbox::{enqueue, Inbox, Msg, Target};
+use h_core::Event;
+use h_server::api::Options;
+use h_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -32,7 +32,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "agent-evolution-inbox-route-{}-{}-{}",
+        "h-inbox-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -87,7 +87,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Agent-Evolution-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));

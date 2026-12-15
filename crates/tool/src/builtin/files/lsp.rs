@@ -36,8 +36,8 @@ impl LspTool {
 }
 
 impl Tool for LspTool {
-    fn spec(&self) -> agent_evolution_llm::ToolSpec {
-        agent_evolution_llm::ToolSpec {
+    fn spec(&self) -> h_llm::ToolSpec {
+        h_llm::ToolSpec {
             name: "lsp".into(),
             description: "Ask an operator-configured language server for read-only code intelligence: document symbols, definition, references, hover, or diagnostics. The server is never discovered from PATH by this tool; an empty lsp.servers config means the tool is absent. Positions are 1-based line and UTF-16 column. The tool opens the document, asks one question, and closes it; it never writes files.".into(),
             schema: json!({

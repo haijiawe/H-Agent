@@ -1,4 +1,4 @@
-{"payload":{"model":"fake-model","startedBy":"cli","system":"you are a test assistant","workspace":"/work/agent-evolution"},"seq":1,"session":"s_test","type":"session/start","v":1}
+{"payload":{"model":"fake-model","startedBy":"cli","system":"you are a test assistant","workspace":"/work/h"},"seq":1,"session":"s_test","type":"session/start","v":1}
 {"payload":{"number":1},"seq":2,"session":"s_test","turn":1,"type":"turn/start","v":1}
 {"payload":{"attachments":[],"text":"ping"},"seq":3,"session":"s_test","turn":1,"type":"user/message","v":1}
 {"payload":{"index":0,"model":"fake-model"},"seq":4,"session":"s_test","step":1,"turn":1,"type":"step/start","v":1}

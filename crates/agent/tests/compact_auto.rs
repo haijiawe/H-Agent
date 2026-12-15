@@ -10,15 +10,15 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_evolution_agent::{Agent, ContextBudget, Options};
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_llm::{Delta, Request};
+use h_agent::{Agent, ContextBudget, Options};
+use h_core::{Event, EventType};
+use h_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
 const MODEL: &str = "fake-model";
 const SESSION: &str = "s_test";
-const WORKSPACE: &str = "/work/agent-evolution";
+const WORKSPACE: &str = "/work/h";
 
 fn text(t: &str) -> Response {
     Response::Deltas(vec![

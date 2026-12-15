@@ -19,8 +19,8 @@
 # Do not assume a fixed checkout path. If the current path is ASCII, the
 # default in-tree `target/` works and no override is needed. If it contains a
 # non-ASCII character, set an ASCII target directory:
-#   PowerShell:  $env:CARGO_TARGET_DIR = 'D:\agent-evolution-target'
-#   bash:        export CARGO_TARGET_DIR=/tmp/agent-evolution-target
+#   PowerShell:  $env:CARGO_TARGET_DIR = 'D:\h-target'
+#   bash:        export CARGO_TARGET_DIR=/tmp/h-target
 # `check.ps1` does that automatically when the checkout path is not ASCII;
 # a direct `cargo` invocation must set it itself.
 

@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-net"
+name = "h-net"
 description = "blocking HTTP for tools: URLs, TLS connections, response framing, redirects"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-core = { path = "../core" }
+h-core = { path = "../core" }
 rustls.workspace = true
 webpki-roots.workspace = true

@@ -23,7 +23,7 @@ pub mod contract;
 pub mod encoding;
 pub mod primitives;
 
-// Flat aliases keep the old `agent_evolution_core::<module>` paths working;
+// Flat aliases keep the old `h_core::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
 pub use contract::{event, ids};
 pub use encoding::{codec, json};

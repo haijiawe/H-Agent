@@ -1,16 +1,16 @@
 //! `GET /api/index` and `POST /api/index/rebuild`: the session index, from the
-//! same commands as `agent-evolution index`.
+//! same commands as `h index`.
 //!
 //! The index is derived data: its rows are a projection of the append-only
 //! session logs, so rebuilding it loses nothing and is safe to offer as a
-//! button. The server still cannot open it — `agent-evolution-store` is a layer this
+//! button. The server still cannot open it — `h-store` is a layer this
 //! crate does not depend on — so the CLI installs a handle at startup. An
 //! embedded server without one answers 501 rather than pretending it has an
 //! index it cannot read.
 
 use serde::{Deserialize, Serialize};
 
-/// Totals carried by both `agent-evolution index --json` and this route.
+/// Totals carried by both `h index --json` and this route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
     pub sessions: i64,

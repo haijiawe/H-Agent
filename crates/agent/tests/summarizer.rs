@@ -5,12 +5,12 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_evolution_agent::{
+use h_agent::{
     clip_summary, strip_thinking, ProviderSummarizer, ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL,
     ERR_SUMMARY_TRUNCATED,
 };
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_llm::{Delta, Message, Role, ToolCallDelta, Usage};
+use h_core::{Event, EventType};
+use h_llm::{Delta, Message, Role, ToolCallDelta, Usage};
 use serde_json::json;
 
 use common::{Response, ScriptedProvider};

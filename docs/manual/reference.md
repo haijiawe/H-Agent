@@ -9,25 +9,25 @@
 
 | 命令 | 做什么 |
 | --- | --- |
-| `agent-evolution --version` | 打印版本（快速路径，不读配置） |
-| `agent-evolution chat [flags] [prompt]` | 跑一轮并把答案流到 stdout |
-| `agent-evolution web [flags]` | 在 loopback 上开浏览器界面 |
-| `agent-evolution session fork|archive` | 在某个 seq 处分叉；标记会话不再开新工作 |
-| `agent-evolution trace <sessionId>` | 只读汇总一份会话日志：工具、错误、token、序号缺口与时间线（`--json` / `--summary`） |
-| `agent-evolution cache probe` | 量一条线路的前缀缓存寿命：先发一个固定前缀，再按 `--wait 25m,30m,35m` 重发同一个前缀，用 `cacheRead` 判定冷暖，输出 `ttl between X and Y` 括号。**会真实花 token**，不带 `--yes` 只打印计划并退出 2 |
-| `agent-evolution eval [flags]` | 跑脚本化的确定性 agent 循环评测（`--json` / `--list` / `--task` / `--keep`）；`--live [--model <id>] [--live-task <n>]` 改用配置里的真实 provider 冒烟；`--gaia <file> [--gaia-level <n>] [--gaia-limit <n>]` 用本地 GAIA 风格数据集跑真实 provider，评分是归一化精确匹配 |
-| `agent-evolution verify [flags]` | 按 `.agent-evolution/environment.json` 的 `verify.test|lint|build` 逐条跑验证命令，走沙箱；`--dry-run` 只列计划，`--json` 给稳定报告，`--remote-check` 只跑 SSH 共享树探测 |
-| `agent-evolution pr [flags]` | 从会话日志 + git status/stat 生成 PR 草稿；默认只读，`--verify` 跑验证，`--publish` 在干净工作树上推分支并创建 GitHub PR |
-| `agent-evolution index` | 读或重建 SQLite 索引（`--rebuild` / `--stats` / `--search`） |
-| `agent-evolution goal start|status|end` | 记录、查看、结束目标 |
-| `agent-evolution schedule add|list|remove|next|run` | 定时任务 |
-| `agent-evolution plugin new|list|start|stop|call|doctor` | 插件 |
-| `agent-evolution expert list|show` | 专家名册 |
-| `agent-evolution skill list|show` | 模型实际被提供到的技能 |
-| `agent-evolution subagent ...` | 子代理树、计时、续跑、打断 |
-| `agent-evolution team ...` | 列团队或在共享板上跑一个 |
-| `agent-evolution market ...` | 安装 / 卸载插件包 |
-| `agent-evolution doctor` | 环境检查 |
+| `h --version` | 打印版本（快速路径，不读配置） |
+| `h chat [flags] [prompt]` | 跑一轮并把答案流到 stdout |
+| `h web [flags]` | 在 loopback 上开浏览器界面 |
+| `h session fork|archive` | 在某个 seq 处分叉；标记会话不再开新工作 |
+| `h trace <sessionId>` | 只读汇总一份会话日志：工具、错误、token、序号缺口与时间线（`--json` / `--summary`） |
+| `h cache probe` | 量一条线路的前缀缓存寿命：先发一个固定前缀，再按 `--wait 25m,30m,35m` 重发同一个前缀，用 `cacheRead` 判定冷暖，输出 `ttl between X and Y` 括号。**会真实花 token**，不带 `--yes` 只打印计划并退出 2 |
+| `h eval [flags]` | 跑脚本化的确定性 agent 循环评测（`--json` / `--list` / `--task` / `--keep`）；`--live [--model <id>] [--live-task <n>]` 改用配置里的真实 provider 冒烟；`--gaia <file> [--gaia-level <n>] [--gaia-limit <n>]` 用本地 GAIA 风格数据集跑真实 provider，评分是归一化精确匹配 |
+| `h verify [flags]` | 按 `.h/environment.json` 的 `verify.test|lint|build` 逐条跑验证命令，走沙箱；`--dry-run` 只列计划，`--json` 给稳定报告，`--remote-check` 只跑 SSH 共享树探测 |
+| `h pr [flags]` | 从会话日志 + git status/stat 生成 PR 草稿；默认只读，`--verify` 跑验证，`--publish` 在干净工作树上推分支并创建 GitHub PR |
+| `h index` | 读或重建 SQLite 索引（`--rebuild` / `--stats` / `--search`） |
+| `h goal start|status|end` | 记录、查看、结束目标 |
+| `h schedule add|list|remove|next|run` | 定时任务 |
+| `h plugin new|list|start|stop|call|doctor` | 插件 |
+| `h expert list|show` | 专家名册 |
+| `h skill list|show` | 模型实际被提供到的技能 |
+| `h subagent ...` | 子代理树、计时、续跑、打断 |
+| `h team ...` | 列团队或在共享板上跑一个 |
+| `h market ...` | 安装 / 卸载插件包 |
+| `h doctor` | 环境检查 |
 
 用法文本本身是冻结契约：[contracts/cli.md](../contracts/cli.md)。
 
@@ -58,10 +58,10 @@ image/audio/video 还原成 `ContentPart`，`diff` 仍按文本引用处理。We
 ### 6.3 协议与认证
 
 - 除健康检查外的 API 要 `Authorization: Bearer <token>`。
-- 部分端点（如 `/api/control/capabilities.ts`）还要求 `X-Agent-Evolution-Protocol: 1` 与**同源** `Origin`，
+- 部分端点（如 `/api/control/capabilities.ts`）还要求 `X-H-Protocol: 1` 与**同源** `Origin`，
   否则 400。
 - WS 升级需要子协议或协议头。
-- `agent_evolution_net` 从 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 读取的代理会自动绕过 loopback；
+- `h_net` 从 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 读取的代理会自动绕过 loopback；
   只有显式传入的 `ClientOptions.proxy` 才会把 loopback 请求也交给代理。
 
 ## 10. 构建、验证、发布
@@ -74,7 +74,7 @@ image/audio/video 还原成 `ContentPart`，`diff` 仍按文本引用处理。We
 | `cargo test --workspace --offline`（`check.ps1` 内） | 聚合 **2303 passed / 0 failed / 12 ignored** |
 | `cd web; npx vitest run` | **112 files / 1086 tests passed** |
 | `npx tsc --noEmit` | 干净 |
-| `cargo build --release -p agent-evolution-cli --offline` | 67.7s；`bin/agent-evolution.exe` 与 `target/release/agent-evolution.exe` SHA-256 一致 |
+| `cargo build --release -p h-cli --offline` | 67.7s；`bin/h.exe` 与 `target/release/h.exe` SHA-256 一致 |
 
 2026-12-02 把工具链抬到 Rust 1.100.1 / Node 26.14.0 后，重新跑了真实 home 下的 e2e：12/12；完整 `cargo test --workspace --offline --no-fail-fast` 的 151 个 test result 全部 `ok`、0 failed；`cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。这是主动抬高 MSRV，不是依赖倒逼，依赖树里旧的 1.89/1.88 下限仍在。Rust 1.100.0 → 1.100.1 的 9 项 bench 各 3 轮（`event_roundtrip` 10 轮）没有可测提升，差异都在噪声内，也没有回退；测法与数据见 [bench.md](../bench.md)。
 
@@ -92,14 +92,14 @@ CI 把 Rust 部分放在 `test` job、前端四步放在 `web` job；`check.ps1`
 **浏览器验收门禁**是单独一条，不进默认 `check`（它要本机有 Chromium）：
 
 ```powershell
-cargo build -p agent-evolution-cli --offline
+cargo build -p h-cli --offline
 node tests/browser/check.mjs          # 或 make browser-check（本机无 make，未实测）
-cargo run -q -p agent-evolution-tool --offline --example browser_check
+cargo run -q -p h-tool --offline --example browser_check
 pwsh -File check.ps1 -Browser         # 全量门禁后再跑界面门禁（Edge 与 Chrome 各一遍）和工具示例
 ```
 
-它启动真实 `agent-evolution web` 二进制，用 Edge/Chrome headless + CDP 断言 cookie、WebSocket
-`101`/`agent-evolution.v1`、三列外壳与窄窗抽屉；还会从输入框发一条消息到本地脚本化 provider，
+它启动真实 `h web` 二进制，用 Edge/Chrome headless + CDP 断言 cookie、WebSocket
+`101`/`h.v1`、三列外壳与窄窗抽屉；还会从输入框发一条消息到本地脚本化 provider，
 并触发一次工作区外 `fs_write` 审批，核对 tool card、审批框和 tool result 回到模型。它把
 1440×900 与 700×900 两张 PNG 落到 `target/browser-gate/`。`browser_check` 示例再用内置
 工具打开一张临时 `file://` 页面，核对 selector/文本/click/type、截图与控制台，证明 Rust
@@ -130,7 +130,7 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
 - **Web 终端里的交互式终端**没有做。Web 终端只是一次一条命令；要 ConPTY + 双向流，而且一条能跑任意命令的
   UI 通路必须先过策略与审批。独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
 - **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../15-workbenches.md) §8）。
-- **Office 原生读写**已落地：`agent-evolution office` 支持 DOCX/XLSX 读写与 PPTX 标题/要点读写；模板、图片、批注、原地编辑仍未做（见 [27](../27-general-agent-roadmap.md) §1.4）。
+- **Office 原生读写**已落地：`h office` 支持 DOCX/XLSX 读写与 PPTX 标题/要点读写；模板、图片、批注、原地编辑仍未做（见 [27](../27-general-agent-roadmap.md) §1.4）。
 - **office 的格式转换**不可用（doctor 报 `convert=missing`），需要 LibreOffice。
 - **Windows 没有按主机名的网络 allowlist。** AppContainer 路径的 `allow_net` 是整开整关；
   配置 `net_allowlist` 会退回只限制写的 ACL 受限令牌，`enforcement=partial`、`Support.network=false`

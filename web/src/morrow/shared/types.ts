@@ -1,12 +1,12 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
-// 视图模型是预览壳与 Agent Evolution 真实会话之间的唯一契约（docs/18 §6）。
-// 这里只有形状，没有逻辑：demo.ts 与将来的 agent-evolutionAdapter.ts 必须产出同一个
+// 视图模型是预览壳与 H 真实会话之间的唯一契约（docs/18 §6）。
+// 这里只有形状，没有逻辑：demo.ts 与将来的 hAdapter.ts 必须产出同一个
 // MorrowShellModel，组件里因此不允许出现 `if (demo)`。
 import type { Plan } from '../../state/session/plan';
 import type { TurnChangeTurn } from '../../state/transcript/turnChanges';
 
-/** 左栏一条会话。字段是 Agent Evolution 能如实给出的那些，不是 Morrow store 的全集。 */
+/** 左栏一条会话。字段是 H 能如实给出的那些，不是 Morrow store 的全集。 */
 export interface NavSession {
   id: string;
   title: string;
@@ -112,10 +112,10 @@ export interface MorrowComposerModel {
 
 export interface MorrowShellModel {
   /**
-   * 数据源。demo 与 agent-evolution 必须产出同一个模型；组件里出现的唯一分支是这条提示条的
+   * 数据源。demo 与 h 必须产出同一个模型；组件里出现的唯一分支是这条提示条的
    * 文案，不是布局或行为——`if (demo)` 仍然不允许出现在渲染路径里。
    */
-  source: 'demo' | 'agent-evolution';
+  source: 'demo' | 'h';
   /** The real session this model was folded from; absent in a fixture. */
   sessionId?: string;
   workspace: string;
@@ -150,7 +150,7 @@ export interface MorrowShellModel {
    */
   goal: MorrowGoal | null;
   /**
-   * 团队工作板：这台机器上 `agent-evolution team run` 留下的运行记录。
+   * 团队工作板：这台机器上 `h team run` 留下的运行记录。
    * 空数组表示「没跑过团队」，不是「还没读」。
    */
   boards: readonly MorrowBoard[];

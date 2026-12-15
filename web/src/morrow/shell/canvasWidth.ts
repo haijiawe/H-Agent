@@ -3,7 +3,7 @@
 // 画布宽度约束，搬自 Morrow 的 store.ts:345-362（CANVAS_MIN / CANVAS_MAX /
 // CANVAS_CHAT_MIN / maxCanvasWidthForViewport / clampCanvasWidth）。
 //
-// 这里只保留纯函数：Morrow 的版本读 window 与 store，Agent Evolution 的版本收参数，
+// 这里只保留纯函数：Morrow 的版本读 window 与 store，H 的版本收参数，
 // 好让它在 jsdom 里可测、在真实路由里由调用方喂视口。
 
 /** 画布最窄：再窄文档页的 22px 内边距会把正文压成一条。 */

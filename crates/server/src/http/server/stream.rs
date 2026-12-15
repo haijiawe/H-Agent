@@ -70,7 +70,7 @@ impl Server {
              Connection: Upgrade\r\n\
              Sec-WebSocket-Accept: {accept}\r\n\
              {selected}\
-             X-Agent-Evolution-Protocol: 1\r\n\r\n"
+             X-H-Protocol: 1\r\n\r\n"
         );
         stream
             .write_all(response.as_bytes())
@@ -337,8 +337,8 @@ impl Server {
         };
         response = response.header("Cache-Control", cache);
         response = response.header("X-Content-Type-Options", "nosniff");
-        // The URL `agent-evolution web` prints carries the token as a query parameter, and
-        // the contract's browser mechanism is the HttpOnly `agent_evolution_token` cookie.
+        // The URL `h web` prints carries the token as a query parameter, and
+        // the contract's browser mechanism is the HttpOnly `h_token` cookie.
         // Nothing bridged the two, so the UI could read history over REST (it
         // sets `Authorization` from the URL) and never open its stream: a
         // browser cannot put a token on a WebSocket handshake. Setting the

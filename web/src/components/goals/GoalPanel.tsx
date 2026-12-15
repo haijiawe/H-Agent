@@ -6,7 +6,7 @@
 // that promised a running goal would be lying about what the route does.
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import type { AgentEvolutionApi } from '../../api/core/client';
+import type { HApi } from '../../api/core/client';
 import {
   currentRound,
   goalStatusLabel,
@@ -15,7 +15,7 @@ import {
 import { t as ui } from '../../i18n';
 
 export interface GoalPanelProps {
-  api: AgentEvolutionApi;
+  api: HApi;
   sessionId: string;
   /** The goal the parent already folded; `null` means this session has none. */
   goal: Goal | null;

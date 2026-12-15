@@ -1,9 +1,9 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
-// 参考图的静态 fixture。它只产出 MorrowShellModel，和将来的 agent-evolutionAdapter.ts
+// 参考图的静态 fixture。它只产出 MorrowShellModel，和将来的 hAdapter.ts
 // 完全同形——组件里因此不出现「这份数据是不是 demo」的判断（docs/18 §6）。
 //
-// 内容刻意写成「正在把 shell 移植进 Agent Evolution」本身：字长、条目数、工具组和计划条
+// 内容刻意写成「正在把 shell 移植进 H」本身：字长、条目数、工具组和计划条
 // 都贴近真实会话，好让溢出、折行、工具组状态色在 Wave 1 就能被看见。
 
 import type {
@@ -30,14 +30,14 @@ interface DemoSessionSpec {
 const SPECS: DemoSessionSpec[] = [
   {
     id: 'demo-morrow',
-    title: '把 Morrow 的壳移植进 Agent Evolution',
+    title: '把 Morrow 的壳移植进 H',
     group: '项目',
     meta: '5/5',
     running: true,
     question:
       '按 docs/18 的 Wave 1 先把壳立起来：token、三栏、标题栏、空态。不要碰 AppFrame，也不要把 Morrow 的 store 搬进来。',
     answer:
-      'Wave 1 只搬看得见的东西：Morrow 的墨夜色板、44px 标题栏、240px 左栏和 800px 阅读列。所有选择器都挂在 .morrow-root 下，Agent Evolution 的 :root 一个字节没动。',
+      'Wave 1 只搬看得见的东西：Morrow 的墨夜色板、44px 标题栏、240px 左栏和 800px 阅读列。所有选择器都挂在 .morrow-root 下，H 的 :root 一个字节没动。',
   },
   {
     id: 'demo-composer',
@@ -155,7 +155,7 @@ const FULL_CONVERSATION: MorrowMessage[] = [
   {
     kind: 'assistant',
     id: 'm4',
-    text: '壳的形状定下来了：标题栏 44px 三段网格（工作区 / 会话标题 / 状态与画布开关），左栏 240px 取截图档、可切 264px 默认档，中列最大 800px 居中，右画布 360px。\n\nMorrow 的 :root 不进来，所有令牌改挂 .morrow-root；.app / .sidebar / .titlebar 这些和 Agent Evolution 重名的类全部前缀化，所以新会话页和设置页一行都不受影响。',
+    text: '壳的形状定下来了：标题栏 44px 三段网格（工作区 / 会话标题 / 状态与画布开关），左栏 240px 取截图档、可切 264px 默认档，中列最大 800px 居中，右画布 360px。\n\nMorrow 的 :root 不进来，所有令牌改挂 .morrow-root；.app / .sidebar / .titlebar 这些和 H 重名的类全部前缀化，所以新会话页和设置页一行都不受影响。',
   },
   {
     kind: 'exec',
@@ -238,7 +238,7 @@ export function demoModel(sessionId?: string | null): MorrowShellModel {
       ];
   return {
     source: 'demo',
-    workspace: 'agent-evolution-master',
+    workspace: 'h-master',
     version: '0.4.0',
     sessions: demoSessions,
     activeSessionId: spec.id,
@@ -248,7 +248,7 @@ export function demoModel(sessionId?: string | null): MorrowShellModel {
     plan: primary ? { done: 5, total: 5 } : null,
     planDetail: primary ? DEMO_PLAN : null,
     goal: primary
-      ? { text: '把 Morrow 的壳移植进 Agent Evolution，保留 React/Vite/Rust', status: 'active', round: 2, maxRounds: 5 }
+      ? { text: '把 Morrow 的壳移植进 H，保留 React/Vite/Rust', status: 'active', round: 2, maxRounds: 5 }
       : null,
     // demo 里给一块合成的工作板：真机上多数机器没跑过 team run，
     // 但预览要能看见这个面板长什么样。真实路由下这里是空数组或真实记录。

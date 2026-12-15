@@ -13,9 +13,9 @@
 use std::path::{Path, PathBuf};
 
 /// The directory name, relative to a workspace root.
-pub const DIR: &str = ".agent-evolution";
+pub const DIR: &str = ".h";
 
-/// `<workspace>/.agent-evolution`: the root of a workspace's agent state.
+/// `<workspace>/.h`: the root of a workspace's agent state.
 pub fn dir(workspace: &Path) -> PathBuf {
     workspace.join(DIR)
 }

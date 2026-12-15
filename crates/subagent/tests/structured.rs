@@ -9,9 +9,9 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_evolution_subagent::{Options, Runner, CODE_BAD_OUTPUT, STRUCTURED_OUTPUT_TOOL};
-use agent_evolution_tool::Call;
 use common::*;
+use h_subagent::{Options, Runner, CODE_BAD_OUTPUT, STRUCTURED_OUTPUT_TOOL};
+use h_tool::Call;
 use serde_json::{json, Value};
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
@@ -45,7 +45,7 @@ fn make_runner(
     Arc::new(Runner::new(opt).expect("runner"))
 }
 
-fn call_tool(runner: &Arc<Runner>, id: &str, args: Value) -> agent_evolution_tool::Result {
+fn call_tool(runner: &Arc<Runner>, id: &str, args: Value) -> h_tool::Result {
     runner.tool().call(Call::new(id, "subagent", args, ""))
 }
 

@@ -11,7 +11,7 @@
 //! DSH solves this with a resident agent: a long-lived object per session that
 //! owns an inbox and a phase, woken by events. This tree's web host is resident
 //! (one per live session), but the queue consumer is still
-//! [`agent_evolution_agent::Agent::kick`]: the host polls the log for work it did
+//! [`h_agent::Agent::kick`]: the host polls the log for work it did
 //! not start, and a process that is not running loses nothing because the queue
 //! is rows. "Resident" here means a loop that keeps asking, not an inbox object
 //! that stays alive.
@@ -22,7 +22,7 @@
 //! is that stop, and [`Drained::capped`] says whether it was hit, so a caller can
 //! report "there is still work queued" rather than pretending the queue is empty.
 
-use agent_evolution_agent::Agent;
+use h_agent::Agent;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ use std::sync::Mutex;
 /// a lease is who may advance a session *now*, not a fact about the
 /// conversation. The log stays the truth for what happened; this sidecar is the
 /// truth for who is allowed to write the next row.
-const LEASE_MAGIC: &str = "agent-evolution-session-lease-v1";
+const LEASE_MAGIC: &str = "h-session-lease-v1";
 
 /// An exclusive claim on one session, held for as long as its host lives.
 ///
@@ -60,18 +60,18 @@ impl SessionLease {
     ///
     /// The caller must keep the returned value alive for the whole time it can
     /// write the session. Dropping it releases the OS lock.
-    pub fn acquire(data_dir: &Path, session_id: &str) -> agent_evolution_core::Result<Self> {
+    pub fn acquire(data_dir: &Path, session_id: &str) -> h_core::Result<Self> {
         if !is_safe_session_id(session_id) {
-            return Err(agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+            return Err(h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!("lease: session id {session_id:?} is not a safe file name"),
             ));
         }
         let path = lease_path(data_dir, session_id);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
-                agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Io,
+                h_core::Error::new(
+                    h_core::ErrorKind::Io,
                     format!("lease: could not create {}: {error}", parent.display()),
                 )
             })?;
@@ -83,16 +83,16 @@ impl SessionLease {
             .truncate(false)
             .open(&path)
             .map_err(|error| {
-                agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Io,
+                h_core::Error::new(
+                    h_core::ErrorKind::Io,
                     format!("lease: could not open {}: {error}", path.display()),
                 )
             })?;
         match file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Conflict,
+                return Err(h_core::Error::new(
+                    h_core::ErrorKind::Conflict,
                     format!(
                         "lease: session {session_id} is already owned by another host; \
                          close that host or wait for it to exit"
@@ -100,8 +100,8 @@ impl SessionLease {
                 ));
             }
             Err(std::fs::TryLockError::Error(error)) => {
-                return Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Io,
+                return Err(h_core::Error::new(
+                    h_core::ErrorKind::Io,
                     format!("lease: could not lock {}: {error}", path.display()),
                 ));
             }
@@ -110,14 +110,14 @@ impl SessionLease {
         let previous = read_epoch(&mut file, &path)?;
         let epoch = previous.saturating_add(1);
         file.set_len(0).map_err(|error| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Io,
+            h_core::Error::new(
+                h_core::ErrorKind::Io,
                 format!("lease: could not reset {}: {error}", path.display()),
             )
         })?;
         file.seek(SeekFrom::Start(0)).map_err(|error| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Io,
+            h_core::Error::new(
+                h_core::ErrorKind::Io,
                 format!("lease: could not seek {}: {error}", path.display()),
             )
         })?;
@@ -126,8 +126,8 @@ impl SessionLease {
             std::process::id()
         );
         file.write_all(record.as_bytes()).map_err(|error| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Io,
+            h_core::Error::new(
+                h_core::ErrorKind::Io,
                 format!("lease: could not write {}: {error}", path.display()),
             )
         })?;
@@ -135,8 +135,8 @@ impl SessionLease {
         // the same crash that releases the lock. Without this a restart could
         // read a torn epoch and hand out a number that never existed.
         file.sync_all().map_err(|error| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Io,
+            h_core::Error::new(
+                h_core::ErrorKind::Io,
                 format!("lease: could not sync {}: {error}", path.display()),
             )
         })?;
@@ -174,28 +174,28 @@ impl SessionLease {
     /// value is alive. This check is the second half of the contract: it catches
     /// a lease file removed or replaced by an operator, and it makes the
     /// "old host must not write" rule testable without killing a process.
-    pub fn ensure_current(&self) -> agent_evolution_core::Result<()> {
+    pub fn ensure_current(&self) -> h_core::Result<()> {
         let mut file = self
             ._file
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         file.seek(SeekFrom::Start(0)).map_err(|error| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Conflict,
+            h_core::Error::new(
+                h_core::ErrorKind::Conflict,
                 format!("lease: could not seek {}: {error}", self.path.display()),
             )
         })?;
         let mut text = String::new();
         file.read_to_string(&mut text).map_err(|error| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Conflict,
+            h_core::Error::new(
+                h_core::ErrorKind::Conflict,
                 format!("lease: could not read {}: {error}", self.path.display()),
             )
         })?;
         let epoch = parse_epoch(&text, &self.path)?;
         if epoch != self.epoch {
-            return Err(agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Conflict,
+            return Err(h_core::Error::new(
+                h_core::ErrorKind::Conflict,
                 format!(
                     "lease: session lease moved from epoch {} to {epoch}; \
                      this host no longer owns the session",
@@ -221,17 +221,17 @@ fn lease_path(data_dir: &Path, session_id: &str) -> PathBuf {
     data_dir.join("leases").join(format!("{session_id}.lease"))
 }
 
-fn read_epoch(file: &mut File, path: &Path) -> agent_evolution_core::Result<u64> {
+fn read_epoch(file: &mut File, path: &Path) -> h_core::Result<u64> {
     let mut text = String::new();
     file.seek(SeekFrom::Start(0)).map_err(|error| {
-        agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Io,
+        h_core::Error::new(
+            h_core::ErrorKind::Io,
             format!("lease: could not seek {}: {error}", path.display()),
         )
     })?;
     file.read_to_string(&mut text).map_err(|error| {
-        agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Io,
+        h_core::Error::new(
+            h_core::ErrorKind::Io,
             format!("lease: could not read {}: {error}", path.display()),
         )
     })?;
@@ -241,11 +241,11 @@ fn read_epoch(file: &mut File, path: &Path) -> agent_evolution_core::Result<u64>
     parse_epoch(&text, path)
 }
 
-fn parse_epoch(text: &str, path: &Path) -> agent_evolution_core::Result<u64> {
+fn parse_epoch(text: &str, path: &Path) -> h_core::Result<u64> {
     let mut lines = text.lines();
     if lines.next() != Some(LEASE_MAGIC) {
-        return Err(agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Invalid,
+        return Err(h_core::Error::new(
+            h_core::ErrorKind::Invalid,
             format!(
                 "lease: {} is not a {LEASE_MAGIC} file; refusing to guess its epoch",
                 path.display()
@@ -256,8 +256,8 @@ fn parse_epoch(text: &str, path: &Path) -> agent_evolution_core::Result<u64> {
         .find_map(|line| line.strip_prefix("epoch "))
         .and_then(|value| value.trim().parse::<u64>().ok())
         .ok_or_else(|| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+            h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!("lease: {} has no readable epoch", path.display()),
             )
         })?;
@@ -289,7 +289,7 @@ pub struct Drained {
     pub capped: bool,
     /// The first failure, if one stopped the drain early. A failed turn's error is
     /// already in the log; this is for the host to report, not to re-record.
-    pub error: Option<agent_evolution_core::Error>,
+    pub error: Option<h_core::Error>,
 }
 
 impl Drained {
@@ -327,8 +327,8 @@ pub fn drain(agent: &Agent) -> Drained {
 /// provider that would only ever answer "pong".
 pub fn drain_with<P, K>(mut pending: P, mut kick: K) -> Drained
 where
-    P: FnMut() -> agent_evolution_core::Result<bool>,
-    K: FnMut() -> (usize, Option<agent_evolution_core::Error>),
+    P: FnMut() -> h_core::Result<bool>,
+    K: FnMut() -> (usize, Option<h_core::Error>),
 {
     let mut out = Drained::default();
     loop {
@@ -364,7 +364,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_evolution_core::{Error, ErrorKind};
+    use h_core::{Error, ErrorKind};
     use std::cell::Cell;
 
     // The cap itself is guarded by the `const _: () = assert!(..)` above: a test
@@ -466,10 +466,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock after epoch")
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "agent-evolution-lease-{name}-{}-{nanos}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("h-lease-{name}-{}-{nanos}", std::process::id()))
     }
 
     #[test]

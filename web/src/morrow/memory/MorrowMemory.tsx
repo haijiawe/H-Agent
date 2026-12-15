@@ -2,7 +2,7 @@
 //
 // 记忆面板：读写 `/api/memory` —— 跨会话、只追加的那份「值得记住的事」。
 // 结构取自 Morrow 的 features/memory.tsx（MemoryCenter）：作用域切换 + 列表 +
-// 新增框 + 每行的改写与忘记。Agent Evolution 没有向量检索、没有演化建议、没有重要度排序，
+// 新增框 + 每行的改写与忘记。H 没有向量检索、没有演化建议、没有重要度排序，
 // 所以这里一件也不画：一个假按钮比少一个按钮贵得多。
 //
 // 五条规矩，前四条来自 crates/server/src/memory_route.rs 的模块注释：
@@ -20,14 +20,14 @@
 //      token 现建一个客户端，测试直接给一个假的。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryScope } from '../../api/core/client';
+import { captureToken, HClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryScope } from '../../api/core/client';
 import { t as ui } from '../../i18n';
 import './morrow-memory.css';
 
 /**
  * 面板用到的那三个调用。
  *
- * 不直接收 `AgentEvolutionApi`：它要求二十多个方法，而这个面板只碰三个。收窄之后
+ * 不直接收 `HApi`：它要求二十多个方法，而这个面板只碰三个。收窄之后
  * MorrowShell 继续按原样 `<MorrowMemory onClose={...} />` 调用（数据源缺省由面板
  * 自己拿），测试也只需要伪造这三个。
  */
@@ -56,9 +56,9 @@ export interface MorrowMemoryProps {
 }
 
 /** 缺省数据源：和 MorrowConnectors 一样，用页面的 token 现建一个客户端，只建一次。 */
-let sharedClient: AgentEvolutionClient | null = null;
+let sharedClient: HClient | null = null;
 function defaultSource(): MemoryApi {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient;
 }
 

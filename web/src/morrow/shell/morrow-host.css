@@ -261,7 +261,7 @@
   border-color: var(--mo-danger, #d14343);
 }
 
-/* 宿主是深海主题，不能用 Agent Evolution 亮色主题的 banner 底色：否则
+/* 宿主是深海主题，不能用 H 亮色主题的 banner 底色：否则
    标题和按钮会变成浅色字压在米色底上。这里用 Morrow 自己的 surface/amber
    令牌重新着色，只影响宿主里的这两条。 */
 .mo-host-retry .banner-warn {
@@ -1254,7 +1254,7 @@ body.mo-host-resizing .mo-host-resize::after {
 }
 
 /* ---------- 文件工作台与计划面板 ---------- */
-/* Workbench 是 Agent Evolution 的老组件，读的是一组旧的语义变量（--bg-raised、
+/* Workbench 是 H 的老组件，读的是一组旧的语义变量（--bg-raised、
    --border、--text-muted…）。宿主只提供 Morrow 的深海令牌，所以在这个面板里
    把旧名逐个别名过去；不改全局变量，也不改 Workbench 自己的样式。 */
 .mo-host-panel .wb-shell,

@@ -4,9 +4,9 @@
 //! edits them. A scripted `TurnRunner` replaces the model so no network or
 //! credentials are needed.
 
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_server::api::{CancelToken, Options, TurnContext, TurnRunner};
-use agent_evolution_server::Server;
+use h_core::{Event, EventType};
+use h_server::api::{CancelToken, Options, TurnContext, TurnRunner};
+use h_server::Server;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -327,12 +327,7 @@ impl FakeRunner {
 }
 
 impl TurnRunner for FakeRunner {
-    fn run_turn(
-        &self,
-        context: &TurnContext,
-        session_id: &str,
-        _text: &str,
-    ) -> agent_evolution_core::Result<()> {
+    fn run_turn(&self, context: &TurnContext, session_id: &str, _text: &str) -> h_core::Result<()> {
         let control = self
             .controls
             .lock()
@@ -415,8 +410,8 @@ impl TurnRunner for FakeRunner {
                     1,
                     json!({ "index": 0, "model": "fake" }),
                 );
-                return Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Io,
+                return Err(h_core::Error::new(
+                    h_core::ErrorKind::Io,
                     "fake runner exploded",
                 ));
             }
@@ -439,7 +434,7 @@ impl TurnRunner for FakeRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> agent_evolution_core::Result<()> {
+    fn cancel(&self) -> h_core::Result<()> {
         Ok(())
     }
 }
@@ -466,7 +461,7 @@ struct World {
     vars: HashMap<String, Value>,
     controls: Arc<Mutex<HashMap<String, RunnerControl>>>,
     releases: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
-    serve_thread: Option<JoinHandle<agent_evolution_core::Result<()>>>,
+    serve_thread: Option<JoinHandle<h_core::Result<()>>>,
     _temp: TempGuard,
 }
 
@@ -475,7 +470,7 @@ impl World {
         static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
         let index = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let base = std::env::temp_dir().join(format!(
-            "agent-evolution-http-conf-{}-{index}-{label}",
+            "h-http-conf-{}-{index}-{label}",
             std::process::id()
         ));
         let data_dir = base.join("data");
@@ -539,7 +534,7 @@ impl World {
         body: Option<&[u8]>,
     ) -> (HttpResponse, Duration) {
         let mut headers = vec![
-            ("X-Agent-Evolution-Protocol".to_string(), "1".to_string()),
+            ("X-H-Protocol".to_string(), "1".to_string()),
             ("Origin".to_string(), format!("http://{}", self.addr)),
             (
                 "Authorization".to_string(),
@@ -773,7 +768,7 @@ impl World {
             String::from_utf8_lossy(&response.body)
         );
         assert_eq!(
-            response.header("X-Agent-Evolution-Protocol"),
+            response.header("X-H-Protocol"),
             Some("1"),
             "every response carries the negotiated protocol header"
         );

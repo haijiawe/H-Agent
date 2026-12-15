@@ -1,4 +1,4 @@
-//! `agent-evolution auth login`: the provider flows and their CLI dispatch.
+//! `h auth login`: the provider flows and their CLI dispatch.
 
 use super::*;
 
@@ -78,22 +78,22 @@ pub(super) fn copilot_base_from_token(proxy_ep: &str) -> String {
     format!("https://api.{value}")
 }
 
-/// `agent-evolution auth <login|status|logout>`.
+/// `h auth <login|status|logout>`.
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(command) = args.first().map(String::as_str) else {
         let _ = stderr.write_all(
-            b"agent-evolution auth: want login, status or logout\n\
-              usage: agent-evolution auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
-              \x20      agent-evolution auth status [--account <name>]\n\
-              \x20      agent-evolution auth logout [--account <name>]\n\
-              For API-key lines set AGENT_EVOLUTION_API_KEY before login (run `agent-evolution auth status` to see the line).\n",
+            b"h auth: want login, status or logout\n\
+              usage: h auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
+              \x20      h auth status [--account <name>]\n\
+              \x20      h auth logout [--account <name>]\n\
+              For API-key lines set H_API_KEY before login (run `h auth status` to see the line).\n",
         );
         return EXIT_USAGE;
     };
     let mut cfg = match load_config() {
         Ok(cfg) => cfg,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution auth: {message}");
+            let _ = writeln!(stderr, "h auth: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -102,13 +102,13 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             Ok(Some(account)) => {
                 cfg.oauth.account = account;
                 if let Err(err) = cfg.validate() {
-                    let _ = writeln!(stderr, "agent-evolution auth: {err}");
+                    let _ = writeln!(stderr, "h auth: {err}");
                     return EXIT_FAILURE;
                 }
             }
             Ok(None) => {}
             Err(message) => {
-                let _ = writeln!(stderr, "agent-evolution auth: {message}");
+                let _ = writeln!(stderr, "h auth: {message}");
                 return EXIT_USAGE;
             }
         }
@@ -116,7 +116,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let Some(runtime) = Runtime::from_config(&cfg) else {
         let _ = writeln!(
             stderr,
-            "agent-evolution auth: oauth is not configured; set oauth.preset to a customProviders id or fill oauth.clientId/oauth.tokenUrl/oauth.authorizeUrl in config.json"
+            "h auth: oauth is not configured; set oauth.preset to a customProviders id or fill oauth.clientId/oauth.tokenUrl/oauth.authorizeUrl in config.json"
         );
         return EXIT_FAILURE;
     };
@@ -126,14 +126,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "logout" => logout(&runtime, stdout, stderr),
         "-h" | "--help" | "help" => {
             let _ = stdout.write_all(
-                b"usage: agent-evolution auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
-                  \x20      agent-evolution auth status [--account <name>]\n\
-                  \x20      agent-evolution auth logout [--account <name>]\n",
+                b"usage: h auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
+                  \x20      h auth status [--account <name>]\n\
+                  \x20      h auth logout [--account <name>]\n",
             );
             EXIT_OK
         }
         other => {
-            let _ = writeln!(stderr, "agent-evolution auth: unknown command {other:?}");
+            let _ = writeln!(stderr, "h auth: unknown command {other:?}");
             EXIT_USAGE
         }
     }
@@ -160,7 +160,7 @@ pub(super) fn requested_account(args: &[String]) -> std::result::Result<Option<S
 }
 
 pub(super) fn load_config() -> std::result::Result<Config, String> {
-    let path = agent_evolution_config::default_path().map_err(|err| err.to_string())?;
+    let path = h_config::default_path().map_err(|err| err.to_string())?;
     let cfg = Config::load(&path).map_err(|err| err.to_string())?;
     cfg.validate().map_err(|err| err.to_string())?;
     Ok(cfg)
@@ -174,14 +174,14 @@ pub(super) fn login(
 ) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         let _ = stdout.write_all(
-            b"usage: agent-evolution auth login [--device|--code] [--no-browser] [--manual-code]\n\
+            b"usage: h auth login [--device|--code] [--no-browser] [--manual-code]\n\
               \n\
               --device       use RFC 8628 device authorization\n\
               --code         use loopback authorization code + PKCE\n\
               --no-browser   print the URL instead of opening a browser\n\
               --manual-code  paste the provider's code#state instead of binding a loopback port\n\
               \n\
-              For API-key lines set AGENT_EVOLUTION_API_KEY before login.\n\
+              For API-key lines set H_API_KEY before login.\n\
               WorkBuddy uses its own browser state/poll flow; the flags above do not apply.\n",
         );
         return EXIT_OK;
@@ -191,39 +191,36 @@ pub(super) fn login(
     let manual_code = args.iter().any(|a| a == "--manual-code");
     let glm_login = runtime.line().is_some_and(|line| {
         line.id.starts_with("glm-coding-plan")
-            && line.auth == agent_evolution_config::subscription::AuthKind::OAuth
+            && line.auth == h_config::subscription::AuthKind::OAuth
     });
     if (runtime.preset() == "workbuddy" || glm_login) && (force_device || force_code || manual_code)
     {
         let _ = writeln!(
             stderr,
-            "agent-evolution auth: this subscription uses its own browser flow; --device, --code and --manual-code do not apply"
+            "h auth: this subscription uses its own browser flow; --device, --code and --manual-code do not apply"
         );
         return EXIT_USAGE;
     }
     if runtime
         .line()
-        .is_some_and(agent_evolution_config::subscription::SubscriptionLine::is_api_key)
+        .is_some_and(h_config::subscription::SubscriptionLine::is_api_key)
     {
         return match login_api_key(runtime, stdout) {
             Ok(token) => save_login(runtime, token, stdout, stderr),
             Err(message) => {
-                let _ = writeln!(stderr, "agent-evolution auth: {message}");
+                let _ = writeln!(stderr, "h auth: {message}");
                 EXIT_FAILURE
             }
         };
     }
     if force_device && force_code {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution auth: choose --device or --code, not both"
-        );
+        let _ = writeln!(stderr, "h auth: choose --device or --code, not both");
         return EXIT_USAGE;
     }
     if manual_code && force_device {
         let _ = writeln!(
             stderr,
-            "agent-evolution auth: --manual-code is an authorization-code flow; it cannot be combined with --device"
+            "h auth: --manual-code is an authorization-code flow; it cannot be combined with --device"
         );
         return EXIT_USAGE;
     }
@@ -231,20 +228,20 @@ pub(super) fn login(
     if runtime.preset() == "github-copilot" && (force_code || manual_code) {
         let _ = writeln!(
             stderr,
-            "agent-evolution auth: github-copilot uses GitHub device authorization; use --device"
+            "h auth: github-copilot uses GitHub device authorization; use --device"
         );
         return EXIT_USAGE;
     }
     match login_flow(runtime, force_device, force_code, manual_code, open, stdout) {
         Ok(token) => save_login(runtime, token, stdout, stderr),
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution auth: {message}");
+            let _ = writeln!(stderr, "h auth: {message}");
             EXIT_FAILURE
         }
     }
 }
 
-/// Run the interactive half of `agent-evolution auth login` for a web-created runtime.
+/// Run the interactive half of `h auth login` for a web-created runtime.
 /// The caller watches the lines this writes for `open:` and `code:`; the token
 /// is returned but not stored, so a failed config write can be reported before
 /// the old token is replaced.
@@ -256,7 +253,7 @@ pub fn login_oauth(
         .ok_or_else(|| "oauth is not configured for this line".to_string())?;
     if runtime
         .line()
-        .is_some_and(agent_evolution_config::subscription::SubscriptionLine::is_api_key)
+        .is_some_and(h_config::subscription::SubscriptionLine::is_api_key)
     {
         return Err("this line takes an API key, not a browser login".to_string());
     }
@@ -275,7 +272,7 @@ pub fn save_token_for(cfg: &Config, token: &StoredToken) -> std::result::Result<
 /// the same protected token file as a browser token; it is never written to
 /// `config.json`, returned by a route, or included in an error.
 pub fn save_api_key(cfg: &Config, provider: &str, key: &str) -> std::result::Result<(), String> {
-    let line = agent_evolution_config::subscription::find(provider)
+    let line = h_config::subscription::find(provider)
         .ok_or_else(|| format!("{provider} is not a configured custom provider"))?;
     if !line.is_api_key() {
         return Err(format!("{} is not an API-key line", line.id));
@@ -369,7 +366,7 @@ pub fn accounts_for_line(cfg: &Config, line_id: &str) -> Vec<AccountCredential> 
     if !cfg.oauth.token_file.trim().is_empty() {
         return Vec::new();
     }
-    let Some(line) = agent_evolution_config::subscription::find(line_id) else {
+    let Some(line) = h_config::subscription::find(line_id) else {
         return Vec::new();
     };
     let dir = Path::new(&cfg.data_dir).join("oauth");
@@ -388,7 +385,7 @@ pub fn accounts_for_line(cfg: &Config, line_id: &str) -> Vec<AccountCredential> 
             let Some(account) = rest.strip_suffix(".json") else {
                 continue;
             };
-            if agent_evolution_config::valid_account_name(account) {
+            if h_config::valid_account_name(account) {
                 ids.push(account.to_string());
             }
         }
@@ -436,7 +433,7 @@ pub(super) fn login_flow(
 ) -> std::result::Result<StoredToken, String> {
     let glm_login = runtime.line().is_some_and(|line| {
         line.id.starts_with("glm-coding-plan")
-            && line.auth == agent_evolution_config::subscription::AuthKind::OAuth
+            && line.auth == h_config::subscription::AuthKind::OAuth
     });
     if runtime.preset() == "github-copilot" && (force_code || manual_code) {
         return Err("github-copilot uses GitHub device authorization; use --device".to_string());
@@ -465,7 +462,7 @@ pub(super) fn save_login(
     stderr: &mut dyn Write,
 ) -> i32 {
     if let Err(err) = runtime.save_token(&token) {
-        let _ = writeln!(stderr, "agent-evolution auth: save token: {err}");
+        let _ = writeln!(stderr, "h auth: save token: {err}");
         return EXIT_FAILURE;
     }
     let _ = writeln!(
@@ -480,7 +477,7 @@ pub(super) fn login_api_key(
     runtime: &Runtime,
     stdout: &mut dyn Write,
 ) -> std::result::Result<StoredToken, String> {
-    let key = std::env::var("AGENT_EVOLUTION_API_KEY").unwrap_or_default();
+    let key = std::env::var("H_API_KEY").unwrap_or_default();
     login_api_key_value(runtime, key.trim(), stdout)
 }
 
@@ -491,12 +488,12 @@ pub(super) fn login_api_key_value(
 ) -> std::result::Result<StoredToken, String> {
     if key.is_empty() {
         return Err(
-            "API-key line: set AGENT_EVOLUTION_API_KEY to the provider key, then rerun `agent-evolution auth login`"
+            "API-key line: set H_API_KEY to the provider key, then rerun `h auth login`"
                 .to_string(),
         );
     }
     let preset = runtime.preset();
-    let Some(line) = agent_evolution_config::subscription::find(&preset) else {
+    let Some(line) = h_config::subscription::find(&preset) else {
         return Err(format!("{preset} is not a configured custom provider"));
     };
     if !line.is_api_key() {
@@ -692,7 +689,7 @@ pub(super) fn login_glm(
         GLM_CN_BUSINESS
     };
     let coding_plan_key = runtime.glm_exchange(business, region, &auth.access_token)?;
-    let base_url = agent_evolution_config::subscription::find(&runtime.preset())
+    let base_url = h_config::subscription::find(&runtime.preset())
         .map(|line| line.base_url)
         .unwrap_or("");
     let account = if !auth.email.is_empty() {
@@ -933,7 +930,7 @@ pub(super) fn login_code(
         .map_err(|err| format!("nonblocking listener: {err}"))?;
 
     let verifier = random_token(32)?;
-    let challenge = base64url(&agent_evolution_core::sha256_bytes(verifier.as_bytes()));
+    let challenge = base64url(&h_core::sha256_bytes(verifier.as_bytes()));
     // Anthropic's flow uses the PKCE verifier as `state`; the token endpoint
     // expects that exact value back. Other providers use an independent state.
     let state = if runtime.preset() == "anthropic" {
@@ -991,7 +988,7 @@ pub(super) fn authorize_url(
         }
         if runtime.preset() == "openai-codex" {
             url.push_str(
-                "&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=agent-evolution",
+                "&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=h",
             );
         }
         url
@@ -1027,7 +1024,7 @@ pub(super) fn login_manual_code(
         runtime.config.redirect_uri.trim().to_string()
     };
     let verifier = random_token(32)?;
-    let challenge = base64url(&agent_evolution_core::sha256_bytes(verifier.as_bytes()));
+    let challenge = base64url(&h_core::sha256_bytes(verifier.as_bytes()));
     // Anthropic uses the verifier as `state`, exactly as in the loopback flow.
     let state = if runtime.preset() == "anthropic" {
         verifier.clone()

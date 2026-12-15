@@ -13,7 +13,7 @@
 
 下面每一条都由本机或 hosted runner 上的某条命令产出，段落里点名的那份文档写着数字与取数方式。
 
-- 压缩在两条表面上都接了线（`agent-evolution chat` 每轮之前、`agent-evolution web` 在轮次的顶部，都沿用 Go 原版的
+- 压缩在两条表面上都接了线（`h chat` 每轮之前、`h web` 在轮次的顶部，都沿用 Go 原版的
   200 条底线）。web 表面只折叠已经关闭的轮次，所以摘要覆盖的是用户已经看不见的历史、
   并且落在触发它的那一轮之内——待处理的提示在摘要之后被投影，和 CLI 上的顺序完全一致。
   回来的摘要是空的会被拒绝而不是追加（`crates/cli/src/web/runner.rs` 的
@@ -39,7 +39,7 @@
   `crates/sandbox/tests/linux.rs`，在工作区内写成功、在外被拒、在 `read-only` 下写被拒、
   按名字授权的 `extra_write` 路径可用、`allow_net = false` 时不能连到宿主监听器
   （`allow_net = true` 时 `connected`）；本机 WSL 上分别用默认 bwrap 和
-  `AGENT_EVOLUTION_BWRAP=` 强制 Landlock 各跑过五个用例。
+  `H_BWRAP=` 强制 Landlock 各跑过五个用例。
   macOS 的 `sandbox-exec` 受同样待遇：`sandbox macos-latest` job 在 `crates/{sandbox,exec}/**`
   或依赖解析改动时跑 `crates/sandbox/tests/macos.rs`，在真 macOS 内核上断言模式矩阵、工作区
   写范围、`read-only`、`extra_write` 与两个方向的网络。
@@ -70,11 +70,11 @@
   实测 `%TEMP%` 9 s、`AppData\Local` 11 s、`AppData` 20 s、用户目录根 25 s。每个目录每个身份只付一次——
   重复授权靠先问 ACL 来跳过，超过两秒的停顿会打印它在做什么。`%TEMP%` 的写 ACE 有一个刻意的例外：
   它不授给每个工作区自己的 package SID，也不是共享 capability，而是把子进程的 `TEMP`/`TMP`
-  指到一个每工作区私有的 `%TEMP%\agent-evolution-scratch\<profile-hash>`，只授权那个小目录；否则每来一个
+  指到一个每工作区私有的 `%TEMP%\h-scratch\<profile-hash>`，只授权那个小目录；否则每来一个
   新工作区都会重写整个临时目录并永久多一条 `S-1-15-2-*` ACE。本机曾在 `%TEMP%` 上积累 278 条
   这样的 ACE，单次授权从 9 s 涨到 80–100 s；共享 capability 的版本又会让所有工作区读到彼此的
   临时文件，被 `windows_reads_are_granted_only_where_asked` 当场抓住。工作区路径会在
-  `%LOCALAPPDATA%\Packages` 留下一个 profile（永久，按路径键）；`agent-evolution doctor --prune-profiles` 删掉它们——
+  `%LOCALAPPDATA%\Packages` 留下一个 profile（永久，按路径键）；`h doctor --prune-profiles` 删掉它们——
   这台机器上删了 106 个，之后计数读回 0。那个服务是这段故事里唯一不可靠的部分：
   在一台攒够这些 profile 的机器上，它会连续几分钟干脆拒绝**新**名字，所以已存在的 profile 靠 lookup 采纳、
   永不重建；一次抖动会重试约八秒；如果新身份仍然造不出来，遏制退回到该用户的一个共享身份——

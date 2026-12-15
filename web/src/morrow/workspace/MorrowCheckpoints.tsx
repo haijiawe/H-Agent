@@ -4,7 +4,7 @@
 // 这不是参考实现的 RewindConfirm。那边的确认框做的是**破坏性回滚**：对话与文件一起回到
 // 某一轮开始前，弹窗写明「不能撤销」——因为它是 Electron 应用，可以直接改磁盘。
 //
-// Agent Evolution 不做那个，也不能做那个：日志只追加（AGENTS.md 法则 1），而且树上没有任何
+// H 不做那个，也不能做那个：日志只追加（AGENTS.md 法则 1），而且树上没有任何
 // 「某个 seq 时的文件内容」快照，所以「把文件改回去」在这里根本无数据可用。这个面板用
 // 的是那条已有的路由：
 //
@@ -12,14 +12,14 @@
 //
 // 语义是「从这一轮结束时复制出一个新会话」：旧会话一行不动，文件也一行不动。所以整块
 // 面板的措辞是「从这里开新分支」——「回退」「撤销」「恢复」这组词承诺了删掉后面的轮次、
-// 把文件改回旧内容两件事，而 Agent Evolution 两件都不做，承诺了就是把读者送去信一个不存在的按钮。
+// 把文件改回旧内容两件事，而 H 两件都不做，承诺了就是把读者送去信一个不存在的按钮。
 //
 // 轮次从哪来：GET /api/sessions/{id}/events 里的 turn/start 与 turn/end。一个能切的
 // 分支点就是某条 turn/end 的 seq；折轮次的写法借自 state/transcript/turnChanges.ts（同一套
 // 「只认日志里写下的东西」的规矩），文件改动也直接读它的 turnChangesFrom，不另造一份。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import { decodeEvent, eventAs, payloadOf } from '../../api/core/events';
 import type { Event, TurnEndPayload, TurnStartPayload } from '../../api/core/events';
 import { turnChangesFrom, type TurnChangeFile } from '../../state/transcript/turnChanges';
@@ -154,7 +154,7 @@ export function turnLabel(turn: number): string {
 /**
  * 面板用到的那两个调用。
  *
- * 不收整张 AgentEvolutionApi：它要求二十多个方法，而这里只碰两个。收窄之后 MorrowShell 继续
+ * 不收整张 HApi：它要求二十多个方法，而这里只碰两个。收窄之后 MorrowShell 继续
  * 按 <MorrowCheckpoints model={model} onClose={...} /> 调用（数据源缺省由面板自己拿
  * 页面的 token 现建），测试也不用为了两个方法伪造整张接口。
  */
@@ -173,9 +173,9 @@ export interface CheckpointApi {
 }
 
 /** 缺省数据源：和 MorrowGit / MorrowGoal 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: AgentEvolutionClient | null = null;
-function http(): AgentEvolutionClient {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+let sharedClient: HClient | null = null;
+function http(): HClient {
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient;
 }
 

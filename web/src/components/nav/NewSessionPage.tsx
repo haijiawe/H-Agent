@@ -11,7 +11,7 @@
 // owner reports them.
 import { useEffect, useRef, useState } from 'react';
 import type { WorkbenchInfo } from '../../api/core/protocol';
-import type { AgentEvolutionApi } from '../../api/core/client';
+import type { HApi } from '../../api/core/client';
 import type { AgentPreset } from '../../state/presets/agentPresets';
 import type { NewSessionDefaults } from '../../state/preferences/preferences';
 import { visibleWorkbenches } from '../../state/workspace/workbenchPolicy';
@@ -72,7 +72,7 @@ export interface NewSessionPageProps {
    * Live upstream catalogue, for the real model picker. Omitted by tests and by
    * any caller that has no client; the field then stays a text input.
    */
-  modelApi?: Pick<AgentEvolutionApi, 'providerCatalog' | 'selectModel' | 'currentModel'>;
+  modelApi?: Pick<HApi, 'providerCatalog' | 'selectModel' | 'currentModel'>;
   onCreate: (req: CreateRequest) => void;
   onRetry: () => void;
 }

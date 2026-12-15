@@ -1,5 +1,5 @@
 // 项目面板。Morrow 的项目是一个一等面板（features/projects.tsx），不是一个会话
-// 分组标签：它的提示词是「项目：长期说明、资料与项目内对话」。Agent Evolution 没有项目存储，
+// 分组标签：它的提示词是「项目：长期说明、资料与项目内对话」。H 没有项目存储，
 // 所以这里的「项目」是**推导出来的**：一个工作区，加上已经挂在它下面的会话。
 //
 // 三条规矩：
@@ -18,11 +18,11 @@
 // 不新增路由、不新增客户端方法。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import type { SessionList, SessionSummary } from '../../api/core/protocol';
 import { listDir, type DirListing } from '../../api/workspace/workbench';
 import { MorrowFileTree } from './MorrowFileTree';
-import { relativeTime, workspaceLabel } from '../shared/agent-evolutionAdapter';
+import { relativeTime, workspaceLabel } from '../shared/hAdapter';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
 import './morrow-projects.css';
@@ -64,7 +64,7 @@ function workspaceKey(workspace: unknown): string {
   const raw = typeof workspace === 'string' ? workspace.trim() : '';
   // Windows 的扩展长度前缀 `\\?\` 是同一台机器上同一个目录的另一种写法：服务端
   // 有的行带它、有的不带，不剥掉就会把同一个工作区拆成两个项目（真机上实测到：
-  // agent-evolution-master 出现了两次，一边 1 个会话、一边 4 个）。`workspaceLabel` 早就
+  // h-master 出现了两次，一边 1 个会话、一边 4 个）。`workspaceLabel` 早就
   // 在剥它，这里必须用同一条规则，否则标题一样、分组却不同。
   const unprefixed = raw.startsWith(WIN_PREFIX) ? raw.slice(WIN_PREFIX.length) : raw;
   const trimmed = unprefixed.replace(/[\\/]+$/, '');
@@ -127,9 +127,9 @@ function turnCount(count: number): string {
 }
 
 /** 缺省数据源：与会话界面同一个规矩 —— 用页面的 token 现建一个客户端。 */
-let sharedClient: AgentEvolutionClient | null = null;
+let sharedClient: HClient | null = null;
 function defaultSource(): Promise<SessionList> {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient.listSessions();
 }
 

@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use agent_evolution_core::{Error, ErrorKind, EventType, Result};
+use h_core::{Error, ErrorKind, EventType, Result};
 use serde_json::json;
 
 use crate::cancel::Cancel;
@@ -30,7 +30,7 @@ impl Agent {
                 "agent: MaxSteps must be positive",
             ));
         }
-        let system_fingerprint = agent_evolution_core::fingerprint(opt.system.as_bytes());
+        let system_fingerprint = h_core::fingerprint(opt.system.as_bytes());
         Ok(Self {
             opt,
             cur_turn: AtomicU32::new(0),
@@ -66,7 +66,7 @@ impl Agent {
     // ---- the resident surface ---------------------------------------------
     //
     // DSH's `ReactLoopAgent` is a long-lived object with a phase, an inbox and a
-    // `kick()` that runs turns until there is nothing left. agent-evolution's loop has
+    // `kick()` that runs turns until there is nothing left. h's loop has
     // always been `run(text)` = exactly one turn, and that stays: the CLI, the
     // HTTP server and every golden file depend on it. What this section adds is
     // the *resident* shape on top, so a caller that wants a queue gets one that

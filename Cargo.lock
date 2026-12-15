@@ -9,331 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent-evolution-agent"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-context",
- "agent-evolution-core",
- "agent-evolution-llm",
- "agent-evolution-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-bench"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-agent",
- "agent-evolution-core",
- "agent-evolution-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-cli"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-agent",
- "agent-evolution-config",
- "agent-evolution-context",
- "agent-evolution-core",
- "agent-evolution-exec",
- "agent-evolution-experts",
- "agent-evolution-goal",
- "agent-evolution-llm",
- "agent-evolution-market",
- "agent-evolution-mcp",
- "agent-evolution-net",
- "agent-evolution-plugin",
- "agent-evolution-protocol",
- "agent-evolution-runtime",
- "agent-evolution-sandbox",
- "agent-evolution-schedule",
- "agent-evolution-server",
- "agent-evolution-session",
- "agent-evolution-skill",
- "agent-evolution-store",
- "agent-evolution-subagent",
- "agent-evolution-team",
- "agent-evolution-tool",
- "agent-evolution-workbench",
- "ctrlc",
- "getrandom 0.3.4",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "windows-sys 0.52.0",
- "zip",
-]
-
-[[package]]
-name = "agent-evolution-config"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-context"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-core"
-version = "0.2.1"
-dependencies = [
- "base64",
- "getrandom 0.3.4",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-e2e"
-version = "0.2.1"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-exec"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "agent-evolution-experts"
-version = "0.2.1"
-
-[[package]]
-name = "agent-evolution-goal"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-kernel"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-agent",
- "agent-evolution-config",
- "agent-evolution-core",
- "agent-evolution-llm",
- "agent-evolution-runtime",
- "agent-evolution-session",
- "agent-evolution-tool",
-]
-
-[[package]]
-name = "agent-evolution-llm"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "agent-evolution-market"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "agent-evolution-net",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-mcp"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "agent-evolution-net"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "agent-evolution-plugin"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-mcp",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-protocol"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-runtime"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-agent",
- "agent-evolution-config",
- "agent-evolution-context",
- "agent-evolution-core",
- "agent-evolution-exec",
- "agent-evolution-experts",
- "agent-evolution-llm",
- "agent-evolution-mcp",
- "agent-evolution-net",
- "agent-evolution-plugin",
- "agent-evolution-sandbox",
- "agent-evolution-session",
- "agent-evolution-skill",
- "agent-evolution-subagent",
- "agent-evolution-team",
- "agent-evolution-tool",
- "agent-evolution-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-sandbox"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-schedule"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-server"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-agent",
- "agent-evolution-core",
- "agent-evolution-goal",
- "agent-evolution-protocol",
- "agent-evolution-schedule",
- "agent-evolution-session",
- "agent-evolution-subagent",
- "flate2",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-session"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-skill"
-version = "0.2.1"
-
-[[package]]
-name = "agent-evolution-store"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "agent-evolution-protocol",
- "agent-evolution-session",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-subagent"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-agent",
- "agent-evolution-core",
- "agent-evolution-llm",
- "agent-evolution-session",
- "agent-evolution-tool",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-team"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "agent-evolution-exec",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-tool"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "agent-evolution-exec",
- "agent-evolution-llm",
- "agent-evolution-net",
- "flate2",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-evolution-workbench"
-version = "0.2.1"
-
-[[package]]
-name = "agent-evolution-ws"
-version = "0.2.1"
-dependencies = [
- "agent-evolution-core",
- "agent-evolution-server",
- "serde_json",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -491,6 +166,331 @@ dependencies = [
  "libc",
  "r-efi",
  "wasip2",
+]
+
+[[package]]
+name = "h-agent"
+version = "0.2.1"
+dependencies = [
+ "h-context",
+ "h-core",
+ "h-llm",
+ "h-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-bench"
+version = "0.2.1"
+dependencies = [
+ "h-agent",
+ "h-core",
+ "h-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-cli"
+version = "0.2.1"
+dependencies = [
+ "ctrlc",
+ "getrandom 0.3.4",
+ "h-agent",
+ "h-config",
+ "h-context",
+ "h-core",
+ "h-exec",
+ "h-experts",
+ "h-goal",
+ "h-llm",
+ "h-market",
+ "h-mcp",
+ "h-net",
+ "h-plugin",
+ "h-protocol",
+ "h-runtime",
+ "h-sandbox",
+ "h-schedule",
+ "h-server",
+ "h-session",
+ "h-skill",
+ "h-store",
+ "h-subagent",
+ "h-team",
+ "h-tool",
+ "h-workbench",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "windows-sys 0.52.0",
+ "zip",
+]
+
+[[package]]
+name = "h-config"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-context"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "serde_json",
+]
+
+[[package]]
+name = "h-core"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-e2e"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "h-exec"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "h-experts"
+version = "0.2.1"
+
+[[package]]
+name = "h-goal"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "serde_json",
+]
+
+[[package]]
+name = "h-kernel"
+version = "0.2.1"
+dependencies = [
+ "h-agent",
+ "h-config",
+ "h-core",
+ "h-llm",
+ "h-runtime",
+ "h-session",
+ "h-tool",
+]
+
+[[package]]
+name = "h-llm"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "h-market"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "h-net",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-mcp"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "h-net"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "h-plugin"
+version = "0.2.1"
+dependencies = [
+ "h-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-protocol"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-runtime"
+version = "0.2.1"
+dependencies = [
+ "h-agent",
+ "h-config",
+ "h-context",
+ "h-core",
+ "h-exec",
+ "h-experts",
+ "h-llm",
+ "h-mcp",
+ "h-net",
+ "h-plugin",
+ "h-sandbox",
+ "h-session",
+ "h-skill",
+ "h-subagent",
+ "h-team",
+ "h-tool",
+ "h-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-sandbox"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-schedule"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-server"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "h-agent",
+ "h-core",
+ "h-goal",
+ "h-protocol",
+ "h-schedule",
+ "h-session",
+ "h-subagent",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-session"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-skill"
+version = "0.2.1"
+
+[[package]]
+name = "h-store"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "h-protocol",
+ "h-session",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-subagent"
+version = "0.2.1"
+dependencies = [
+ "h-agent",
+ "h-core",
+ "h-llm",
+ "h-session",
+ "h-tool",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-team"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "h-exec",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-tool"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "h-core",
+ "h-exec",
+ "h-llm",
+ "h-net",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-workbench"
+version = "0.2.1"
+
+[[package]]
+name = "h-ws"
+version = "0.2.1"
+dependencies = [
+ "h-core",
+ "h-server",
+ "serde_json",
 ]
 
 [[package]]

@@ -19,17 +19,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_evolution_exec::Sandbox;
-use agent_evolution_llm::ToolSpec;
-use agent_evolution_tool::builtin::{
+use h_exec::Sandbox;
+use h_llm::ToolSpec;
+use h_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, CheckpointTool, EnvironmentTool, FsApplyPatch,
     FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool, LspTool, PresentTool,
     ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig,
     SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
 };
-use agent_evolution_tool::lsp::LspServer;
-use agent_evolution_tool::truncate::Limits;
-use agent_evolution_tool::{AskRequest, Asker, Tool};
+use h_tool::lsp::LspServer;
+use h_tool::truncate::Limits;
+use h_tool::{AskRequest, Asker, Tool};
 
 /// Ceiling for the whole default surface, in estimated tokens.
 ///
@@ -104,7 +104,7 @@ impl Sandbox for NamedSandbox {
         "budget"
     }
 
-    fn apply(&self, _command: &mut std::process::Command) -> agent_evolution_core::Result<()> {
+    fn apply(&self, _command: &mut std::process::Command) -> h_core::Result<()> {
         Ok(())
     }
 }
@@ -120,14 +120,14 @@ fn surface() -> Vec<Arc<dyn Tool>> {
     let data_dir = PathBuf::from("target").join("tool-surface-budget");
     let sandbox: Arc<dyn Sandbox> = Arc::new(NamedSandbox);
     let client = Arc::new(
-        agent_evolution_net::Client::new(agent_evolution_net::ClientOptions {
+        h_net::Client::new(h_net::ClientOptions {
             timeout: Duration::from_secs(1),
-            ..agent_evolution_net::ClientOptions::default()
+            ..h_net::ClientOptions::default()
         })
         .expect("a client with default roots"),
     );
     let search = SearchConfig {
-        kind: agent_evolution_tool::SearchKind::Json,
+        kind: h_tool::SearchKind::Json,
         endpoint: "http://127.0.0.1/search".to_string(),
         key: "budget".to_string(),
     };

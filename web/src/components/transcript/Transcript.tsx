@@ -115,7 +115,7 @@ function gapWeight(row: Row): number {
  *
  * 这个值必须落在 .row-wrap 的 padding 上（border-box 内），虚拟化器量行高时
  * 才量得到；用 margin 会塌出盒外，测高与贴底/锚定就会算错。steering 批次的
- * 44px 在 agent-evolution 没有对应的 row kind，无挂点，见交接 open。
+ * 44px 在 h 没有对应的 row kind，无挂点，见交接 open。
  */
 export function flowGapBefore(prev: Row | undefined, cur: Row): number {
   if (prev === undefined) return 16;

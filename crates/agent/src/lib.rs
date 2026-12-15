@@ -1,9 +1,9 @@
-//! agent-evolution-agent — the one-turn agent loop and transcript summarizer.
+//! h-agent — the one-turn agent loop and transcript summarizer.
 //!
 //! A port of forge-go's `internal/agent` package. The event log is the only
-//! truth: every turn re-projects it through `agent-evolution-session` (invariant I1), and
+//! truth: every turn re-projects it through `h-session` (invariant I1), and
 //! this crate never keeps a second copy of conversation history. The tool hook
-//! is consumer-owned so no `agent-evolution-tool` dependency is needed; the W3 tool crate
+//! is consumer-owned so no `h-tool` dependency is needed; the W3 tool crate
 //! implements [`ToolExecutor`] later.
 
 #[path = "loop/agent.rs"]

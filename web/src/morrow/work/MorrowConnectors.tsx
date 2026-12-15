@@ -11,10 +11,10 @@
 //   2. **active: false 的行是这张表里最有用的一行** —— 那是操作者忘了打开的那个
 //      开关。它必须看起来像「装好了但没启用」，不能看起来像一条禁用的残骸。
 //   3. 读失败要说出来，而不是画八张空表：那样读者会把「没读到」读成「没配置」。
-//   4. 不提供任何开关。这个面板只读；能改变配置的是 agent-evolution 的配置文件和重启。
+//   4. 不提供任何开关。这个面板只读；能改变配置的是 h 的配置文件和重启。
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import { parseReport, type CapabilityEntry } from '../../api/control/capabilities';
 import { t as ui } from '../../i18n';
 import './morrow-connectors.css';
@@ -111,10 +111,10 @@ function decode(value: unknown): ConnectorReport {
   };
 }
 
-/** 缺省数据源：和 agent-evolutionAdapter 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: AgentEvolutionClient | null = null;
+/** 缺省数据源：和 hAdapter 一样，用页面的 token 现建一个客户端。 */
+let sharedClient: HClient | null = null;
 function defaultSource(): Promise<unknown> {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+  sharedClient ??= new HClient({ token: captureToken() });
   // 不能走 capabilities()：它按 CapabilityReport 解码，只留下六组，tools /
   // routes / events 会在到达 decode 之前就被丢掉，面板于是永远显示三个 0。
   return sharedClient.capabilitySnapshot();

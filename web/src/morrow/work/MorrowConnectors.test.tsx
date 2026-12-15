@@ -7,7 +7,7 @@ import { interact, mount, waitFor } from '../../test/render';
 /** 服务端在「什么都没有配置」时会发的东西：九个键都在，九个列表都空。 */
 const BARE = {
   mode: 'read-only',
-  workspace: 'D:/agent-evolution',
+  workspace: 'D:/h',
   model: 'deepseek',
   plugins: [],
   experts: [],

@@ -7,11 +7,11 @@ import { interact, mount, typeInto, waitFor } from '../../test/render';
 /** 扫描成功的快照：两条技能，detail 分别是「描述」和「没写描述时的目录路径」。 */
 const REPORT = {
   mode: 'read-only',
-  workspace: 'D:/agent-evolution',
+  workspace: 'D:/h',
   model: 'deepseek',
   skills: [
     { name: 'bravo-notes', detail: '把会议记录整理成待办。', active: true },
-    { name: 'alpha-scan', detail: 'D:/agent-evolution/skills/alpha-scan', active: true },
+    { name: 'alpha-scan', detail: 'D:/h/skills/alpha-scan', active: true },
     { name: 'charlie-deploy', detail: '', active: true },
   ],
 };

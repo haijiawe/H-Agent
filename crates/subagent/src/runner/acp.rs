@@ -49,7 +49,7 @@
 //! a child that streams forever or never answers cannot hold the caller.
 
 use crate::backend::{Backend, BackendOutcome, BackendRequest};
-use agent_evolution_core::{truncate_utf8, Error, ErrorKind, Result};
+use h_core::{truncate_utf8, Error, ErrorKind, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -793,10 +793,7 @@ mod tests {
     /// A fresh directory to serve reads out of.
     fn workspace() -> PathBuf {
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-acp-ws-{}-{tag}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-acp-ws-{}-{tag}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -908,10 +905,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 "#;
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let script = dir.join(format!(
-            "agent-evolution-acp-reading-{}-{tag}.ps1",
-            std::process::id()
-        ));
+        let script = dir.join(format!("h-acp-reading-{}-{tag}.ps1", std::process::id()));
         std::fs::write(&script, SCRIPT).unwrap();
         Peer {
             program: powershell().to_string(),
@@ -954,7 +948,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     fn peer(body: &str) -> Peer {
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let stem = format!("agent-evolution-acp-{}-{tag}", std::process::id());
+        let stem = format!("h-acp-{}-{tag}", std::process::id());
         let script = dir.join(format!("{stem}.ps1"));
         let body_path = dir.join(format!("{stem}.jsonl"));
         std::fs::write(&body_path, body).unwrap();
@@ -981,10 +975,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     #[cfg(unix)]
     fn peer(body: &str) -> Peer {
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!(
-            "agent-evolution-acp-{}-{tag}.jsonl",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("h-acp-{}-{tag}.jsonl", std::process::id()));
         std::fs::write(&path, body).unwrap();
         Peer {
             program: "sh".to_string(),
@@ -1023,7 +1014,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 "#;
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let stem = format!("agent-evolution-acp-dispatch-{}-{tag}", std::process::id());
+        let stem = format!("h-acp-dispatch-{}-{tag}", std::process::id());
         let script = dir.join(format!("{stem}.ps1"));
         let log = dir.join(format!("{stem}.log"));
         std::fs::write(&script, SCRIPT).unwrap();
@@ -1063,7 +1054,7 @@ done
 "#;
         let tag = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir();
-        let stem = format!("agent-evolution-acp-dispatch-{}-{tag}", std::process::id());
+        let stem = format!("h-acp-dispatch-{}-{tag}", std::process::id());
         let script = dir.join(format!("{stem}.sh"));
         let log = dir.join(format!("{stem}.log"));
         std::fs::write(&script, SCRIPT).unwrap();

@@ -5,7 +5,7 @@
 // 一个进程生命周期内不会变，所以这里只读一次，不轮询、不重扫。
 //
 // 五条规矩：
-//   1. **Agent Evolution 一个写入动作都没有。** 参考实现有安装 / 删除 / 启用开关，这里的后端
+//   1. **H 一个写入动作都没有。** 参考实现有安装 / 删除 / 启用开关，这里的后端
 //      三个都没有：crates/cli/src/capabilities.rs 扫描到的技能 active 恒为 true，
 //      没有启用列表可以翻转。所以一个都不画 —— 点了没反应的按钮比少一个按钮贵得多。
 //   2. **三态不许压成两态。** 读着、读失败、确实一个技能都没有是三件事。失败时
@@ -18,7 +18,7 @@
 //      倒序代替，并在面板上把这件事写出来，而不是假装有 mtime。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import { parseReport, type CapabilityEntry } from '../../api/control/capabilities';
 import { t as ui } from '../../i18n';
 import './morrow-skills.css';
@@ -55,9 +55,9 @@ function reason(failure: unknown): string {
 }
 
 /** 缺省数据源：和 MorrowConnectors 一样，用页面的 token 现建一个客户端，只建一次。 */
-let sharedClient: AgentEvolutionClient | null = null;
+let sharedClient: HClient | null = null;
 function defaultSource(): Promise<unknown> {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient.capabilities();
 }
 

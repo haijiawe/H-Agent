@@ -20,9 +20,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use agent_evolution_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
-use agent_evolution_llm::{Provider, ToolCall as LlmCall, ToolSpec};
-use agent_evolution_session::{Options as StoreOptions, Store};
+use h_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
+use h_llm::{Provider, ToolCall as LlmCall, ToolSpec};
+use h_session::{Options as StoreOptions, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

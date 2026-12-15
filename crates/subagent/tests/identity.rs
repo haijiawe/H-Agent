@@ -10,9 +10,9 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_evolution_core::event::{Event, EventType};
-use agent_evolution_subagent::{CallContext, CatalogEntry, Mode, Options, Runner};
 use common::*;
+use h_core::event::{Event, EventType};
+use h_subagent::{CallContext, CatalogEntry, Mode, Options, Runner};
 use serde_json::json;
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;

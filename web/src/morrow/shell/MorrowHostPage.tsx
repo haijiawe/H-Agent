@@ -1,19 +1,19 @@
 // #/host —— 可停靠工作台宿主的真实入口。
 //
 // 与 #/morrow 预览的区别：宿主壳固定左栏会话/中列对话，右栏和底栏是面板；
-// 数据源仍走同一条 useAgentEvolutionModel，不新写一套 store。
+// 数据源仍走同一条 useHModel，不新写一套 store。
 //
-// demo 路由（没有 source=agent-evolution）只用于看壳：改名/归档/删除都只改
+// demo 路由（没有 source=h）只用于看壳：改名/归档/删除都只改
 // 本地模型，不假装写过日志；真实路由的发送、停止、改名、归档、删除都落到
 // SessionStore。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { AgentEvolutionClient, captureToken } from '../../api/core/client';
+import { HClient, captureToken } from '../../api/core/client';
 import { MorrowHostShell, type HostRetryPrompt } from './MorrowHostShell';
 import { CONTINUE_TURN_PROMPT_KEY } from '../../components/session/RetryTurnBanner';
 import { dismissedTurn, dismissTurn } from '../../state/session/attention';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
-import { useAgentEvolutionModel } from '../shared/agent-evolutionAdapter';
+import { useHModel } from '../shared/hAdapter';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
 import {
@@ -80,7 +80,7 @@ export function MorrowHostPage({
   const [demoArchived, setDemoArchived] = useState(false);
   const [demoDeleted, setDemoDeleted] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<number | null>(() =>
-    query.source === 'agent-evolution' && query.session !== null ? dismissedTurn(query.session) : null,
+    query.source === 'h' && query.session !== null ? dismissedTurn(query.session) : null,
   );
   const [retryBusy, setRetryBusy] = useState<'continue' | 'retry' | null>(null);
   const retryBusyRef = useRef(false);
@@ -97,7 +97,7 @@ export function MorrowHostPage({
   useEffect(() => {
     if (!autoSession) return undefined;
     let live = true;
-    const api = new AgentEvolutionClient({ token: captureToken() });
+    const api = new HClient({ token: captureToken() });
     api.listSessions().then(
       (page) => {
         if (!live) return;
@@ -108,7 +108,7 @@ export function MorrowHostPage({
         }
         const base = window.location.href.split('#')[0];
         window.location.replace(
-          `${base}#/host?source=agent-evolution&session=${encodeURIComponent(chosen.id)}`,
+          `${base}#/host?source=h&session=${encodeURIComponent(chosen.id)}`,
         );
       },
       () => {
@@ -130,9 +130,9 @@ export function MorrowHostPage({
   }, []);
 
   const demo = useMemo(() => demoModel(query.demo ?? DEMO_PRIMARY_ID), [query.demo]);
-  const live = useAgentEvolutionModel(query.source === 'agent-evolution' ? query.session : null, version);
+  const live = useHModel(query.source === 'h' ? query.session : null, version);
   const base = live ?? demo;
-  const activeSessionId = query.source === 'agent-evolution' ? query.session : null;
+  const activeSessionId = query.source === 'h' ? query.session : null;
 
   // 失败回合的「放弃」只记在这台浏览器上；换会话必须重新读一遍，否则上一个
   // 会话的号会误伤这个会话同号的失败轮。
@@ -171,7 +171,7 @@ export function MorrowHostPage({
 
   const onOpenSession = useCallback(
     (id: string) => {
-      if (query.source === 'agent-evolution') openHostLiveSessionHash(id);
+      if (query.source === 'h') openHostLiveSessionHash(id);
       else openHostDemoSessionHash(id);
     },
     [query.source],
@@ -179,7 +179,7 @@ export function MorrowHostPage({
 
   const onSend = useCallback(
     async (text: string): Promise<boolean> => {
-      if (query.source !== 'agent-evolution') return true;
+      if (query.source !== 'h') return true;
       return live?.send(text) ?? false;
     },
     [query.source, live],
@@ -191,7 +191,7 @@ export function MorrowHostPage({
       attachments: readonly import('../../api/core/client').OutgoingAttachment[],
       plan: boolean,
     ): Promise<boolean> => {
-      if (query.source !== 'agent-evolution') return true;
+      if (query.source !== 'h') return true;
       return live?.sendMessage(text, attachments, plan) ?? false;
     },
     [query.source, live],
@@ -303,7 +303,7 @@ export function MorrowHostPage({
       onOpenSettings={onOpenSettings}
       onLeave={onLeave}
       onSend={onSend}
-      onSendRich={query.source === 'agent-evolution' ? onSendRich : undefined}
+      onSendRich={query.source === 'h' ? onSendRich : undefined}
       onSteer={live?.steer}
       modelOptions={live?.modelCatalog}
       onSelectModel={live?.selectModel}

@@ -1,4 +1,4 @@
-//! `agent-evolution session`: commands that operate on a session log without running a
+//! `h session`: commands that operate on a session log without running a
 //! turn. `fork` is a rewrite-free copy and says nothing about a provider, a model
 //! or stdin; `list`/`show`/`export` read the same logs without a provider either.
 
@@ -7,8 +7,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::{Error, ErrorKind, EventType, SessionId};
-use agent_evolution_session::{fork, ForkOptions, Projection, SessionView, Snapshot};
+use h_core::{Error, ErrorKind, EventType, SessionId};
+use h_session::{fork, ForkOptions, Projection, SessionView, Snapshot};
 
 use crate::{one_line, reorder_flags};
 
@@ -16,8 +16,8 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: agent-evolution session <command> [flags]
-Try 'agent-evolution session <command> --help' for one command.
+pub const USAGE: &str = "usage: h session <command> [flags]
+Try 'h session <command> --help' for one command.
 
 Commands:
   list [--json] [--no-index]
@@ -85,10 +85,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             // Naming the word it did not recognise, because a typo'd subcommand is
             // the common case and "unknown command" alone leaves the operator
             // guessing which of their words was wrong.
-            let _ = writeln!(
-                stderr,
-                "agent-evolution session: unknown command {other:?}\n\n{USAGE}"
-            );
+            let _ = writeln!(stderr, "h session: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -101,7 +98,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// index is a cache, not a truth: a missing, stale or unusable one is rebuilt
 /// from the logs (or skipped, with `--no-index`), and the answer is then the
 /// same rows the projection would have produced — `SessionView` is built once in
-/// `agent_evolution_session`, and both paths go through it.
+/// `h_session`, and both paths go through it.
 fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if crate::wants_help(args) {
         let _ = stdout.write_all(USAGE.as_bytes());
@@ -116,7 +113,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             other => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session list: unknown argument {other:?}\n\n{USAGE}"
+                    "h session list: unknown argument {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -127,7 +124,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session list: read config: {}",
+                "h session list: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -146,10 +143,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         match list_from_index(&data_dir) {
             Ok(rows) => indexed = Some(rows),
             Err(reason) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution session list: {reason}; reading the logs instead"
-                );
+                let _ = writeln!(stderr, "h session list: {reason}; reading the logs instead");
             }
         }
     }
@@ -183,7 +177,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session list: report: {}",
+                    "h session list: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -194,7 +188,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     if let Err(err) = writeln!(stdout, "id\tupdated\tstatus\ttitle") {
         let _ = writeln!(
             stderr,
-            "agent-evolution session list: write: {}",
+            "h session list: write: {}",
             one_line(&err.to_string())
         );
         return EXIT_FAILURE;
@@ -210,7 +204,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         ) {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session list: write: {}",
+                "h session list: write: {}",
                 one_line(&err.to_string())
             );
             return EXIT_FAILURE;
@@ -232,13 +226,13 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
 /// omission). Every one of those falls back to reading the logs, which is the
 /// truth, so nothing is lost but speed.
 fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
-    use agent_evolution_store::Store;
+    use h_store::Store;
 
     let db = data_dir.join("index.db");
     if !db.exists() {
         // Build it once, here, rather than making the operator remember a second
         // command before the first one gets fast.
-        let store = Store::open(agent_evolution_store::Options {
+        let store = Store::open(h_store::Options {
             path: db.clone(),
             now: None,
         })
@@ -249,7 +243,7 @@ fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
         return page_through(&store);
     }
 
-    let store = Store::open(agent_evolution_store::Options {
+    let store = Store::open(h_store::Options {
         path: db.clone(),
         now: None,
     })
@@ -285,8 +279,8 @@ fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
 }
 
 /// Every row in the index, following the keyset cursor to the end.
-fn page_through(store: &agent_evolution_store::Store) -> Result<Vec<SessionView>, String> {
-    use agent_evolution_store::Query;
+fn page_through(store: &h_store::Store) -> Result<Vec<SessionView>, String> {
+    use h_store::Query;
 
     let mut rows = Vec::new();
     let mut cursor = String::new();
@@ -335,11 +329,7 @@ fn list_from_logs(
             .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
             .collect(),
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution session list: read {}: {err}",
-                sessions.display()
-            );
+            let _ = writeln!(stderr, "h session list: read {}: {err}", sessions.display());
             return Err(EXIT_FAILURE);
         }
     };
@@ -359,7 +349,7 @@ fn list_from_logs(
             Err(message) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session list: {}: {}",
+                    "h session list: {}: {}",
                     path.display(),
                     one_line(&message)
                 );
@@ -385,7 +375,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             if id.is_some() {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session show: one session id at a time\n\n{USAGE}"
+                    "h session show: one session id at a time\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -396,17 +386,14 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             "--" => after_double_dash = true,
             "--json" => json = true,
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution session show: unknown flag {other:?}\n\n{USAGE}"
-                );
+                let _ = writeln!(stderr, "h session show: unknown flag {other:?}\n\n{USAGE}");
                 return EXIT_USAGE;
             }
             other => {
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution session show: one session id at a time\n\n{USAGE}"
+                        "h session show: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -415,10 +402,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         }
     }
     let Some(raw_id) = id else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution session show: needs a session id\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h session show: needs a session id\n\n{USAGE}");
         return EXIT_USAGE;
     };
     let id = match SessionId::parse(raw_id.clone()) {
@@ -426,7 +410,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session show: {raw_id:?} is not a usable session id\n\n{USAGE}"
+                "h session show: {raw_id:?} is not a usable session id\n\n{USAGE}"
             );
             return EXIT_USAGE;
         }
@@ -436,7 +420,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session show: read config: {}",
+                "h session show: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -445,11 +429,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     let (view, snapshot) = match read_session(&data_dir, &id) {
         Ok(pair) => pair,
         Err(message) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution session show: {}",
-                one_line(&message)
-            );
+            let _ = writeln!(stderr, "h session show: {}", one_line(&message));
             return EXIT_FAILURE;
         }
     };
@@ -473,7 +453,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session show: report: {}",
+                    "h session show: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -520,7 +500,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session show: write: {}",
+                "h session show: write: {}",
                 one_line(&err.to_string())
             );
             EXIT_FAILURE
@@ -546,7 +526,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session format: unknown flag {other:?}\n\n{USAGE}"
+                    "h session format: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -554,7 +534,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution session format: one session id at a time\n\n{USAGE}"
+                        "h session format: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -563,10 +543,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         }
     }
     let Some(raw_id) = id else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution session format: needs a session id\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h session format: needs a session id\n\n{USAGE}");
         return EXIT_USAGE;
     };
     let id = match SessionId::parse(raw_id.clone()) {
@@ -574,7 +551,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session format: {raw_id:?} is not a usable session id\n\n{USAGE}"
+                "h session format: {raw_id:?} is not a usable session id\n\n{USAGE}"
             );
             return EXIT_USAGE;
         }
@@ -584,7 +561,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session format: read config: {}",
+                "h session format: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -596,7 +573,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session format: read {}: {}",
+                "h session format: read {}: {}",
                 path.display(),
                 one_line(&err.to_string())
             );
@@ -616,7 +593,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session format: line {}: {}",
+                    "h session format: line {}: {}",
                     line_number + 1,
                     one_line(&err.to_string())
                 );
@@ -626,7 +603,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         let Some(v) = value.get("v").and_then(serde_json::Value::as_u64) else {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session format: line {}: no \"v\" member",
+                "h session format: line {}: no \"v\" member",
                 line_number + 1
             );
             return EXIT_FAILURE;
@@ -635,7 +612,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             if expected != v {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session format: line {}: version {v} after version {expected}",
+                    "h session format: line {}: version {v} after version {expected}",
                     line_number + 1
                 );
                 return EXIT_FAILURE;
@@ -650,7 +627,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         if typ.is_empty() {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session format: line {}: no \"type\" member",
+                "h session format: line {}: no \"type\" member",
                 line_number + 1
             );
             return EXIT_FAILURE;
@@ -663,7 +640,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let Some(version) = version else {
         let _ = writeln!(
             stderr,
-            "agent-evolution session format: {} has no records",
+            "h session format: {} has no records",
             path.display()
         );
         return EXIT_FAILURE;
@@ -718,7 +695,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session format: report: {}",
+                    "h session format: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -745,7 +722,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session format: write: {}",
+                "h session format: write: {}",
                 one_line(&err.to_string())
             );
             EXIT_FAILURE
@@ -767,10 +744,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         match arg.as_str() {
             "--out" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution session export: --out needs a value\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h session export: --out needs a value\n\n{USAGE}");
                     return EXIT_USAGE;
                 };
                 out = Some(PathBuf::from(value));
@@ -782,7 +756,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session export: unknown flag {other:?}\n\n{USAGE}"
+                    "h session export: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -790,7 +764,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution session export: one session id at a time\n\n{USAGE}"
+                        "h session export: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -799,10 +773,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         }
     }
     let Some(raw_id) = id else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution session export: needs a session id\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h session export: needs a session id\n\n{USAGE}");
         return EXIT_USAGE;
     };
     let id = match SessionId::parse(raw_id.clone()) {
@@ -810,7 +781,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session export: {raw_id:?} is not a usable session id\n\n{USAGE}"
+                "h session export: {raw_id:?} is not a usable session id\n\n{USAGE}"
             );
             return EXIT_USAGE;
         }
@@ -820,7 +791,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session export: read config: {}",
+                "h session export: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -830,7 +801,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if !source.is_file() {
         let _ = writeln!(
             stderr,
-            "agent-evolution session export: no such session log: {}",
+            "h session export: no such session log: {}",
             source.display()
         );
         return EXIT_FAILURE;
@@ -845,18 +816,14 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                     Err(err) => {
                         let _ = writeln!(
                             stderr,
-                            "agent-evolution session export: write: {}",
+                            "h session export: write: {}",
                             one_line(&err.to_string())
                         );
                         EXIT_FAILURE
                     }
                 },
                 Err(err) => {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution session export: read {}: {err}",
-                        source.display()
-                    );
+                    let _ = writeln!(stderr, "h session export: read {}: {err}", source.display());
                     EXIT_FAILURE
                 }
             };
@@ -865,7 +832,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if same_file(&source, &target) {
         let _ = writeln!(
             stderr,
-            "agent-evolution session export: refusing to overwrite the source log\n\n{USAGE}"
+            "h session export: refusing to overwrite the source log\n\n{USAGE}"
         );
         return EXIT_USAGE;
     }
@@ -873,7 +840,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Ok(bytes) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session export: exported {id} to {} ({bytes} bytes)",
+                "h session export: exported {id} to {} ({bytes} bytes)",
                 target.display()
             );
             EXIT_OK
@@ -881,7 +848,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session export: copy to {}: {err}",
+                "h session export: copy to {}: {err}",
                 target.display()
             );
             EXIT_FAILURE
@@ -896,9 +863,8 @@ fn read_session(data_dir: &Path, id: &str) -> Result<(SessionView, Snapshot), St
     if !path.is_file() {
         return Err(format!("no such session log: {}", path.display()));
     }
-    let store =
-        agent_evolution_session::Store::open(&path, agent_evolution_session::store::configured())
-            .map_err(|err| format!("open {}: {}", path.display(), one_line(err.message())))?;
+    let store = h_session::Store::open(&path, h_session::store::configured())
+        .map_err(|err| format!("open {}: {}", path.display(), one_line(err.message())))?;
     let snapshot = Projection::from_store(&store)
         .map_err(|err| format!("read {}: {}", path.display(), one_line(err.message())))?;
     let meta = fs::metadata(&path).map_err(|err| format!("stat {}: {err}", path.display()))?;
@@ -914,7 +880,7 @@ fn read_session(data_dir: &Path, id: &str) -> Result<(SessionView, Snapshot), St
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(updated);
-    let archived = agent_evolution_subagent::archive::is_archived(data_dir, id).unwrap_or(false);
+    let archived = h_subagent::archive::is_archived(data_dir, id).unwrap_or(false);
     let view = SessionView::from_snapshot(&snapshot, created, updated, archived);
     Ok((view, snapshot))
 }
@@ -987,7 +953,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution session archive: --reason needs a value\n\n{USAGE}"
+                        "h session archive: --reason needs a value\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 };
@@ -1000,7 +966,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session archive: unknown flag {other:?}\n\n{USAGE}"
+                    "h session archive: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -1008,7 +974,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution session archive: one session id at a time\n\n{USAGE}"
+                        "h session archive: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -1017,10 +983,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         }
     }
     let Some(id) = id else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution session archive: needs a session id\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h session archive: needs a session id\n\n{USAGE}");
         return EXIT_USAGE;
     };
 
@@ -1029,7 +992,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session archive: read config: {}",
+                "h session archive: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -1041,37 +1004,34 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         // let a typo turn into a confident claim.
         let _ = writeln!(
             stderr,
-            "agent-evolution session archive: no such session log: {}",
+            "h session archive: no such session log: {}",
             path.display()
         );
         return EXIT_FAILURE;
     }
-    let store = match agent_evolution_session::Store::open(
-        &path,
-        agent_evolution_session::store::configured(),
-    ) {
+    let store = match h_session::Store::open(&path, h_session::store::configured()) {
         Ok(store) => store,
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session archive: open {}: {}",
+                "h session archive: open {}: {}",
                 path.display(),
                 one_line(err.message())
             );
             return EXIT_FAILURE;
         }
     };
-    let already = agent_evolution_subagent::archive::is_archived(&data_dir, &id).unwrap_or(false);
+    let already = h_subagent::archive::is_archived(&data_dir, &id).unwrap_or(false);
     if !already {
-        let event = agent_evolution_core::Event::new(
+        let event = h_core::Event::new(
             &id,
-            agent_evolution_core::EventType::SESSION_ARCHIVED,
-            Some(agent_evolution_subagent::archive::payload(&reason)),
+            h_core::EventType::SESSION_ARCHIVED,
+            Some(h_subagent::archive::payload(&reason)),
         );
         if let Err(err) = store.append(&event) {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session archive: append: {}",
+                "h session archive: append: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -1093,7 +1053,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session archive: report: {}",
+                    "h session archive: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -1104,7 +1064,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
     if let Err(err) = writeln!(stdout, "archived {id}{note}") {
         let _ = writeln!(
             stderr,
-            "agent-evolution session archive: write: {}",
+            "h session archive: write: {}",
             one_line(&err.to_string())
         );
         return EXIT_FAILURE;
@@ -1113,7 +1073,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
 }
 
 /// Copies a parent log into a new session id and prints that id, so a shell can
-/// do `child=$(agent-evolution session fork "$parent")`. Every diagnostic, including the
+/// do `child=$(h session fork "$parent")`. Every diagnostic, including the
 /// summary of what was copied, goes to stderr.
 fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if crate::wants_help(args) {
@@ -1129,11 +1089,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         match crate::new_session_id() {
             Ok(id) => id,
             Err(err) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution session fork: {}",
-                    one_line(err.message())
-                );
+                let _ = writeln!(stderr, "h session fork: {}", one_line(err.message()));
                 return EXIT_FAILURE;
             }
         }
@@ -1146,7 +1102,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session fork: read config: {}",
+                "h session fork: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -1167,11 +1123,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Ok(result) => result,
         Err(err) => {
             let message = describe_fork_error(&err, &parent, &new_id);
-            let _ = writeln!(
-                stderr,
-                "agent-evolution session fork: {}",
-                one_line(&message)
-            );
+            let _ = writeln!(stderr, "h session fork: {}", one_line(&message));
             // A missing parent or a bad cut is the caller's mistake, not a
             // runtime failure: exit 2 tells a script not to retry it as-is.
             return if is_usage_error(&err) {
@@ -1198,7 +1150,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution session fork: report: {}",
+                    "h session fork: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -1209,7 +1161,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     if let Err(err) = writeln!(stdout, "{}", result.session_id) {
         let _ = writeln!(
             stderr,
-            "agent-evolution session fork: write session id: {}",
+            "h session fork: write session id: {}",
             one_line(&err.to_string())
         );
         return EXIT_FAILURE;
@@ -1219,7 +1171,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     // that makes the fork reproducible.
     let _ = writeln!(
         stderr,
-        "agent-evolution session fork: forked {} at seq {} into {} ({} events, {} bytes)",
+        "h session fork: forked {} at seq {} into {} ({} events, {} bytes)",
         result.parent_id, result.forked_at_seq, result.session_id, result.events, result.bytes
     );
     EXIT_OK
@@ -1260,10 +1212,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
                             next.clone()
                         }
                         None => {
-                            let _ = writeln!(
-                                stderr,
-                                "agent-evolution session fork: {name} needs a value\n\n{USAGE}"
-                            );
+                            let _ =
+                                writeln!(stderr, "h session fork: {name} needs a value\n\n{USAGE}");
                             return Err(EXIT_USAGE);
                         }
                     },
@@ -1277,7 +1227,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
                         Err(_) => {
                             let _ = writeln!(
                                 stderr,
-                                "agent-evolution session fork: --at {value:?} is not a record number\n"
+                                "h session fork: --at {value:?} is not a record number\n"
                             );
                             return Err(EXIT_USAGE);
                         }
@@ -1287,10 +1237,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
                 }
             }
             other => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution session fork: unknown flag {other:?}\n\n{USAGE}"
-                );
+                let _ = writeln!(stderr, "h session fork: unknown flag {other:?}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -1302,14 +1249,14 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
     if opt.at_set && opt.at == 0 {
         let _ = writeln!(
             stderr,
-            "agent-evolution session fork: --at 0 names no record: seqs are dense from 1\n"
+            "h session fork: --at 0 names no record: seqs are dense from 1\n"
         );
         return Err(EXIT_USAGE);
     }
     if !opt.new_id.trim().is_empty() && !valid_session_id(opt.new_id.trim()) {
         let _ = writeln!(
             stderr,
-            "agent-evolution session fork: --id {:?} is not a usable session id\n",
+            "h session fork: --id {:?} is not a usable session id\n",
             opt.new_id.trim()
         );
         return Err(EXIT_USAGE);
@@ -1319,7 +1266,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
         many => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution session fork: expected exactly one parent session id, got {many}\n\n{USAGE}"
+                "h session fork: expected exactly one parent session id, got {many}\n\n{USAGE}"
             );
             Err(EXIT_USAGE)
         }
@@ -1343,7 +1290,7 @@ fn valid_session_id(value: &str) -> bool {
 /// "not found" is never ambiguous about *what* was not found.
 fn describe_fork_error(err: &Error, parent: &str, new_id: &str) -> String {
     let text = err.message();
-    // `agent_evolution_session::fork` reports a missing parent as "fork parent log does not
+    // `h_session::fork` reports a missing parent as "fork parent log does not
     // exist"; naming the id turns that into something an operator can act on.
     if text.contains("does not exist") || text.contains("no session log at") {
         return format!("no session {parent} in this data directory ({text})");
@@ -1400,7 +1347,7 @@ mod tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
         assert_eq!(run(&args(&["--help"]), &mut out, &mut err), EXIT_OK);
-        assert!(String::from_utf8_lossy(&out).contains("agent-evolution session <command>"));
+        assert!(String::from_utf8_lossy(&out).contains("h session <command>"));
         assert!(err.is_empty());
     }
 
@@ -1495,7 +1442,7 @@ mod tests {
 
     #[test]
     fn a_missing_parent_is_a_usage_error() {
-        let dir = std::env::temp_dir().join(format!("agent-evolution-fork-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-fork-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sessions")).expect("temp dir");
         let sessions = dir.join("sessions");

@@ -5,34 +5,34 @@
 //! counterexample to "you must read `crates/cli` to embed the agent".
 //!
 //! Environment:
-//! - `AGENT_EVOLUTION_MODEL` (required unless the prompt is only `--check`)
-//! - `AGENT_EVOLUTION_BASE_URL` (optional; the llm client's default is used)
-//! - `AGENT_EVOLUTION_API_KEY` (optional when the llm client can read it)
-//! - `AGENT_EVOLUTION_DATA_DIR` (optional; defaults to the config home)
-//! - `AGENT_EVOLUTION_SESSION` (optional; defaults to `headless`)
-//! - `AGENT_EVOLUTION_WORKSPACE` (optional; defaults to the current directory)
+//! - `H_MODEL` (required unless the prompt is only `--check`)
+//! - `H_BASE_URL` (optional; the llm client's default is used)
+//! - `H_API_KEY` (optional when the llm client can read it)
+//! - `H_DATA_DIR` (optional; defaults to the config home)
+//! - `H_SESSION` (optional; defaults to `headless`)
+//! - `H_WORKSPACE` (optional; defaults to the current directory)
 //!
-//! Run it with `cargo run -p agent-evolution-runtime --example headless_host -- --check`
+//! Run it with `cargo run -p h-runtime --example headless_host -- --check`
 //! to build the host without spending a model request, then pass a prompt to run
 //! one turn.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_evolution_agent::{EventLog, Options as AgentOptions};
-use agent_evolution_config::Config;
-use agent_evolution_llm::{Client, Options as LlmOptions, Provider};
-use agent_evolution_runtime::{
+use h_agent::{EventLog, Options as AgentOptions};
+use h_config::Config;
+use h_llm::{Client, Options as LlmOptions, Provider};
+use h_runtime::{
     exec_sandbox::tool_sandbox_with_spec, wiring::system_for_with_tools, Host, Runtime,
     RuntimeOptions,
 };
-use agent_evolution_sandbox::{Mode, Spec};
-use agent_evolution_session::{Options as StoreOptions, Store};
+use h_sandbox::{Mode, Spec};
+use h_session::{Options as StoreOptions, Store};
 
 fn main() {
     // The sandbox re-exec wrapper points back at this executable. It must be
     // the first statement so a wrapped child exits before any client work.
-    agent_evolution_sandbox::maybe_exec_helper();
+    h_sandbox::maybe_exec_helper();
 
     if let Err(message) = run() {
         eprintln!("headless_host: {message}");
@@ -64,17 +64,17 @@ fn run() -> Result<(), String> {
     cfg.skills.roots.clear();
     cfg.workbench.roots.clear();
 
-    let data_dir = std::env::var("AGENT_EVOLUTION_DATA_DIR")
+    let data_dir = std::env::var("H_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(&cfg.data_dir));
-    let workspace = match std::env::var("AGENT_EVOLUTION_WORKSPACE") {
+    let workspace = match std::env::var("H_WORKSPACE") {
         Ok(path) => PathBuf::from(path),
         Err(_) => std::env::current_dir().map_err(|e| format!("cwd: {e}"))?,
     };
     let workspace = std::fs::canonicalize(&workspace)
         .map_err(|e| format!("workspace {}: {e}", workspace.display()))?;
-    let session = std::env::var("AGENT_EVOLUTION_SESSION").unwrap_or_else(|_| "headless".into());
-    let model = std::env::var("AGENT_EVOLUTION_MODEL").unwrap_or_default();
+    let session = std::env::var("H_SESSION").unwrap_or_else(|_| "headless".into());
+    let model = std::env::var("H_MODEL").unwrap_or_default();
     // `--check` only proves the host can be assembled; it must not require a
     // real model just to construct the loop.
     let model = if check && model.trim().is_empty() {
@@ -90,7 +90,7 @@ fn run() -> Result<(), String> {
 
     let provider: Arc<dyn Provider> = Arc::new(
         Client::new(LlmOptions {
-            base_url: std::env::var("AGENT_EVOLUTION_BASE_URL").unwrap_or_default(),
+            base_url: std::env::var("H_BASE_URL").unwrap_or_default(),
             ..LlmOptions::default()
         })
         .map_err(|e| format!("provider: {}", e.message()))?,
@@ -104,9 +104,9 @@ fn run() -> Result<(), String> {
     spec.wrapper = std::env::current_exe()
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
-    let enforcer = agent_evolution_sandbox::new(spec.clone(), None)
-        .map_err(|e| format!("sandbox: {}", e.message()))?;
-    let enforcer: Arc<dyn agent_evolution_sandbox::Enforcer> = Arc::from(enforcer);
+    let enforcer =
+        h_sandbox::new(spec.clone(), None).map_err(|e| format!("sandbox: {}", e.message()))?;
+    let enforcer: Arc<dyn h_sandbox::Enforcer> = Arc::from(enforcer);
     let exec_sandbox = tool_sandbox_with_spec(enforcer, spec);
 
     let store = Arc::new(
@@ -139,7 +139,7 @@ fn run() -> Result<(), String> {
 
     let system = system_for_with_tools(
         None,
-        "You are a headless Agent Evolution client. Answer the user directly.",
+        "You are a headless H client. Answer the user directly.",
         &runtime.catalog(),
     );
     let mut agent_options = AgentOptions::new(
@@ -188,6 +188,6 @@ fn print_usage() {
          \n\
          Builds one sandboxed runtime and one Agent host, then runs one turn.\n\
          --check builds the host without sending a model request.\n\
-         Set AGENT_EVOLUTION_MODEL before running a prompt."
+         Set H_MODEL before running a prompt."
     );
 }

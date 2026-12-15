@@ -2,8 +2,8 @@
 //! every rule in `fold` and `next_action` is pinned here, including the ones
 //! that only matter when a log is written by a version that is not this build.
 
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_goal::{
+use h_core::{Event, EventType};
+use h_goal::{
     continuation_prompt, fold, goal_continued, goal_created, goal_ended, validate, Action, Goal,
     GoalFold, Status, StopReason, CONTINUATION_PROMPT, DEFAULT_MAX_ROUNDS,
 };

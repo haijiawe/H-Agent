@@ -3,7 +3,7 @@
 // 输入区外壳（Wave 4）：受控组件，只收 value/onChange/onSend/onStop。
 // Morrow 的 composer 有 53 处 store、4 处 IPC，照搬会把发送逻辑写两遍，所以这里
 // 只做视觉外壳：状态与发送规则来自 state/composer/composerDraft.ts 的同一个 hook，
-// Agent Evolution 的 Composer 用的是它，这里不再抄一遍（Enter 发送、Shift+Enter 换行，
+// H 的 Composer 用的是它，这里不再抄一遍（Enter 发送、Shift+Enter 换行，
 // 重入闸、只受理才清空，都是那份实现的一部分）。
 //
 // 布局按 DSH 的 InputBar 重排：28px 卡片圆角、输入区在上、工具条在下；

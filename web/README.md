@@ -1,22 +1,22 @@
-# agent-evolution web 界面
+# h web 界面
 
-一个 `agent-evolution` 会话的浏览器界面：会话列表、虚拟化转录、工具卡片、审批弹窗和输入框。
-它通过 HTTP 加上每会话一个 WebSocket 跟 `agent-evolution web` 说话。没有 UI 套件、没有 CSS
+一个 `h` 会话的浏览器界面：会话列表、虚拟化转录、工具卡片、审批弹窗和输入框。
+它通过 HTTP 加上每会话一个 WebSocket 跟 `h web` 说话。没有 UI 套件、没有 CSS
 框架、没有虚拟化库——虚拟滚动与流式 reducer 就在这个目录里，因为它们才是有意思的
 部分。
 
 ## 跑起来
 
-界面在编译期从 `web/dist` 内嵌进 `agent-evolution` 二进制，并从 `/` 提供。开发时把 API 与
+界面在编译期从 `web/dist` 内嵌进 `h` 二进制，并从 `/` 提供。开发时把 API 与
 Vite 并行跑：
 
 ```powershell
 # 终端 1 —— 127.0.0.1:8848 上的 API（token 打在 stderr）
-cd D:\agent-evolution
-.\bin\agent-evolution.exe web --addr 127.0.0.1:8848
+cd D:\h
+.\bin\h.exe web --addr 127.0.0.1:8848
 
 # 终端 2 —— 127.0.0.1:5173 上的界面，把 /api 与 /ws 代理到 :8848
-$env:npm_config_cache="D:\agent-evolution\.cache\npm"
+$env:npm_config_cache="D:\h\.cache\npm"
 cd web
 npm run dev
 ```
@@ -32,14 +32,14 @@ http://127.0.0.1:5173/?token=<token>
 和浏览器历史里。刷新时复用已存的 token。路由是 hash 路由（`#/s/<id>`），所以服务器
 不需要任何 SPA 兜底规则。
 
-想把开发代理指向别的服务器，设 `$env:AGENT_EVOLUTION_DEV_API="http://127.0.0.1:9000"`。
+想把开发代理指向别的服务器，设 `$env:H_DEV_API="http://127.0.0.1:9000"`。
 
 ## 构建、测试、检查
 
 工具链是 Node 26.14.0 LTS（根 `.nvmrc`；`web/package.json` 的 `engines` 要求 `>=26.14.0`）。
 
 ```powershell
-$env:npm_config_cache="D:\agent-evolution\.cache\npm"
+$env:npm_config_cache="D:\h\.cache\npm"
 cd web
 npm ci            # 精确锁定的版本，lockfile 进仓库
 npm run typecheck # tsc --noEmit (the wrapper moves the native compiler off a non-ASCII path when needed)
@@ -81,9 +81,9 @@ gzip 是承诺，也是浏览器实际收到的传输量**：`crates/server/src/
 的读数，只在说明「搬字节而不是调尺子」时保留；它们不是当前值，也不该拿来算余量。当前
 首屏构成与 sourcemap 归属需要重新跑构建后测，旧归属不再引用。
 
-`npm run build` 写出 `web/dist`，`agent-evolution-cli` 在编译期用 `include_dir!` 把它内嵌——
+`npm run build` 写出 `web/dist`，`h-cli` 在编译期用 `include_dir!` 把它内嵌——
 跑起来的二进制不读这个目录，所以重建了 bundle 就得重建二进制
-（`cargo build --release -p agent-evolution-cli`，再把产物复制成 `bin/agent-evolution.exe`）。
+（`cargo build --release -p h-cli`，再把产物复制成 `bin/h.exe`）。
 source map 保持关闭（它们会把源码也打进二进制）。
 
 ## 每样东西在哪
@@ -94,7 +94,7 @@ source map 保持关闭（它们会把源码也打进二进制）。
 | `src/api/core/protocol.ts` | wire 形状，镜像 `crates/protocol/src/protocol.rs`——两者必须在同一次提交里改（当初生成这个文件的 Go 生成器没有随重写搬过来） |
 | `src/api/core/types.ts` | 协议类型唯一的导入口（让测试不依赖生成器） |
 | `src/api/core/events.ts` | 来自 `docs/contracts/events-v1.md` 的事件信封与 payload 形状，带未知类型的兜底 |
-| `src/api/core/client.ts` | 带类型的 fetch 包装（Bearer + `X-Agent-Evolution-Protocol`）、token 捕获、POST 上的 `Idempotency-Key` |
+| `src/api/core/client.ts` | 带类型的 fetch 包装（Bearer + `X-H-Protocol`）、token 捕获、POST 上的 `Idempotency-Key` |
 | `src/api/core/stream.ts` | 流式 reducer：snapshot → event → delta，按 seq 去重，检测空洞 |
 | `src/api/core/transport.ts` | WebSocket 本身：带退避的重连、`?after=<lastSeq>`、心跳 |
 | `src/state/transcript/rows.ts` | 事件 → 转录行（工具调用/结果与审批请求/裁决各自合并） |
@@ -138,7 +138,7 @@ source map 保持关闭（它们会把源码也打进二进制）。
 
 - 目标与定时任务是这一版新增的两条写路径。目标只往会话日志追加 `goal/created` /
   `goal/ended`，不会自动开一轮；定时任务只改 `<dataDir>/schedule/tasks.json`，
-  触发仍由 `agent-evolution schedule run` 负责，界面不提供「立即运行」。
+  触发仍由 `h schedule run` 负责，界面不提供「立即运行」。
 - 交付物预览是只读的：Markdown、JSON、CSV/TSV、HTML（空沙箱，脚本不运行）与纯文本
   可以就地读；二进制、被截断的文件、以及远端工作区里的交付物仍交给右栏工作台。
 - 审批卡解释的是一条调用，不是一份权限。批准只对这一次生效，界面不提供会话中途

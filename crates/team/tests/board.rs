@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use agent_evolution_core::ErrorKind;
-use agent_evolution_team::{Board, NewTask, ProblemKind, Status, TaskPatch};
+use h_core::ErrorKind;
+use h_team::{Board, NewTask, ProblemKind, Status, TaskPatch};
 
 fn temp_dir(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -23,7 +23,7 @@ fn temp_dir(label: &str) -> PathBuf {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "agent-evolution-team-board-{}-{}-{}-{}",
+        "h-team-board-{}-{}-{}-{}",
         std::process::id(),
         stamp,
         NEXT.fetch_add(1, Ordering::SeqCst),

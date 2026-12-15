@@ -1,6 +1,6 @@
 //! Manual smoke test for `browser_check`.
 //!
-//! `check.ps1 -Browser` runs this after the Agent Evolution UI gate: it proves that the
+//! `check.ps1 -Browser` runs this after the H UI gate: it proves that the
 //! embedded Node helper, the Rust tool wrapper, the executor-facing `Pipe`
 //! path, and the local Edge/Chrome installation agree on a real page. It is an
 //! example rather than a default test because a machine without a browser
@@ -8,8 +8,8 @@
 
 use std::fs;
 
-use agent_evolution_tool::builtin::BrowserCheck;
-use agent_evolution_tool::{Call, Tool};
+use h_tool::builtin::BrowserCheck;
+use h_tool::{Call, Tool};
 
 fn run() -> Result<(), String> {
     if !BrowserCheck::available() {
@@ -17,10 +17,7 @@ fn run() -> Result<(), String> {
             "browser_check is unavailable: Node 22 and Edge/Chrome/Chromium are required".into(),
         );
     }
-    let workspace = std::env::temp_dir().join(format!(
-        "agent-evolution-browser-example-{}",
-        std::process::id()
-    ));
+    let workspace = std::env::temp_dir().join(format!("h-browser-example-{}", std::process::id()));
     let _ = fs::remove_dir_all(&workspace);
     fs::create_dir_all(&workspace).map_err(|err| format!("create workspace: {err}"))?;
     fs::write(
@@ -48,8 +45,8 @@ fn run() -> Result<(), String> {
             "text": ["Ready"],
             "actions": [
                 {"action": "click", "selector": "#go"},
-                {"action": "type", "selector": "#name", "text": "Agent Evolution"},
-                {"action": "wait", "selector": "#shown", "text": "Agent Evolution"}
+                {"action": "type", "selector": "#name", "text": "H"},
+                {"action": "wait", "selector": "#shown", "text": "H"}
             ],
             "screenshot": "browser-check.png",
             "width": 1000,
@@ -73,7 +70,7 @@ fn run() -> Result<(), String> {
 
     // Optional real-network smoke: only runs when the operator supplies a URL.
     // The gate never sets this, so a machine without network still passes.
-    if let Ok(url) = std::env::var("AGENT_EVOLUTION_BROWSER_REMOTE_URL") {
+    if let Ok(url) = std::env::var("H_BROWSER_REMOTE_URL") {
         let remote = BrowserCheck::new().call(Call::new(
             "browser-check-remote",
             "browser_check",

@@ -5,10 +5,10 @@
 //! this file carries the smallest fixture it needs: one temp data dir, one
 //! server on an ephemeral port, one authenticated JSON request helper.
 
-use agent_evolution_core::Event;
-use agent_evolution_goal::StopReason;
-use agent_evolution_server::api::Options;
-use agent_evolution_server::Server;
+use h_core::Event;
+use h_goal::StopReason;
+use h_server::api::Options;
+use h_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -31,7 +31,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "agent-evolution-goal-route-{}-{}-{}",
+        "h-goal-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -91,7 +91,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Agent-Evolution-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));
@@ -228,15 +228,9 @@ fn a_session_with_no_goal_answers_null() {
 fn an_active_goal_is_reported_with_the_round_that_comes_next() {
     let fixture = Fixture::start("active");
     let session = fixture.create_session();
-    let goal = agent_evolution_goal::Goal::new("g1", "ship the goal route", 10);
-    fixture.append(
-        &session,
-        agent_evolution_goal::goal_created(&session, &goal),
-    );
-    fixture.append(
-        &session,
-        agent_evolution_goal::goal_continued(&session, &goal, 1),
-    );
+    let goal = h_goal::Goal::new("g1", "ship the goal route", 10);
+    fixture.append(&session, h_goal::goal_created(&session, &goal));
+    fixture.append(&session, h_goal::goal_continued(&session, &goal, 1));
 
     let (status, body) = fixture.goal(&session);
     assert_eq!(status, 200);
@@ -262,18 +256,12 @@ fn an_active_goal_is_reported_with_the_round_that_comes_next() {
 fn a_finished_goal_has_no_next_round() {
     let fixture = Fixture::start("blocked");
     let session = fixture.create_session();
-    let goal = agent_evolution_goal::Goal::new("g1", "ship the goal route", 10);
+    let goal = h_goal::Goal::new("g1", "ship the goal route", 10);
+    fixture.append(&session, h_goal::goal_created(&session, &goal));
+    fixture.append(&session, h_goal::goal_continued(&session, &goal, 1));
     fixture.append(
         &session,
-        agent_evolution_goal::goal_created(&session, &goal),
-    );
-    fixture.append(
-        &session,
-        agent_evolution_goal::goal_continued(&session, &goal, 1),
-    );
-    fixture.append(
-        &session,
-        agent_evolution_goal::goal_ended(&session, &goal, StopReason::Blocked, Some("no token")),
+        h_goal::goal_ended(&session, &goal, StopReason::Blocked, Some("no token")),
     );
 
     let (status, body) = fixture.goal(&session);

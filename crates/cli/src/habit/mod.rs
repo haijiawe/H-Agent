@@ -1,4 +1,4 @@
-//! `agent-evolution self habit` — read the agent's own work logs and name the friction.
+//! `h self habit` — read the agent's own work logs and name the friction.
 //!
 //! This is not another benchmark. It replays the session logs the agent
 //! actually wrote, counts what it used and where those calls failed, and turns
@@ -29,7 +29,7 @@ use ruler::build_frictions;
 
 use crate::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: agent-evolution self habit [flags]
+pub const USAGE: &str = "usage: h self habit [flags]
 
 Reads this agent's own session logs as a workday, not as a scorecard. It counts
 the tools it actually used, the calls that failed, the turns that ran long, and
@@ -42,7 +42,7 @@ flags:
                        0 means every session)
   --limit <n>          inspect at most n session files (default: 200)
   --out <dir>          evidence root (default: <data-dir>/habit)
-  --brief              also write brief.md for `agent-evolution self repair`
+  --brief              also write brief.md for `h self repair`
   --friction <id>      with --brief, select H1…H5 instead of the first one
   --ruler <n>          replay one frozen ruler version (default: 2)
   --exclude-self       drop every `s_self_*` repair session from the report
@@ -407,10 +407,7 @@ mod tests {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let stamp = now_ms();
         let sequence = SEQ.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "agent-evolution-habit-{}-{stamp}-{sequence}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("h-habit-{}-{stamp}-{sequence}", std::process::id()))
     }
 
     fn write_session(dir: &Path, name: &str, lines: &[&str]) {

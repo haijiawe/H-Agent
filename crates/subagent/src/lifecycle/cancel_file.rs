@@ -1,7 +1,7 @@
 //! Cross-process interrupt requests, carried as a file in the data directory.
 //!
 //! `Runner::interrupt` cancels a child that is running in *this* process by
-//! tripping the cancel token it registered under the child's id. A `agent-evolution
+//! tripping the cancel token it registered under the child's id. A `h
 //! subagent interrupt <id>` invocation is a different process, so it cannot see
 //! that token. Instead it drops a marker file next to the child's log:
 //! `<data_dir>/sessions/<id>.cancel`. A `Runner` that is running that child
@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 
 use crate::child::is_child_id;
 
@@ -67,10 +67,7 @@ mod tests {
     use super::*;
 
     fn dir(label: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "agent-evolution-cancel-{label}-{}",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("h-cancel-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("temp dir");
         path

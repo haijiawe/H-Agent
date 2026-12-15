@@ -27,7 +27,7 @@
 //   * The catalog carries no prompt body. A browser picks a pack; it does not
 //     read the instructions the model will be given.
 
-import { captureToken, AgentEvolutionClient } from '../core/client';
+import { captureToken, HClient } from '../core/client';
 import type {
   CreateSessionRequest,
   CreateSessionResponse,
@@ -39,17 +39,17 @@ import type {
 } from '../core/types';
 import type { MutationReply } from '../control/capabilityAdmin';
 
-let injected: AgentEvolutionClient | null = null;
-let fallback: AgentEvolutionClient | null = null;
+let injected: HClient | null = null;
+let fallback: HClient | null = null;
 
 /** Point these helpers at a client, or pass null to restore the default. */
-export function setWorkbenchesClient(client: AgentEvolutionClient | null): void {
+export function setWorkbenchesClient(client: HClient | null): void {
   injected = client;
 }
 
-function http(): AgentEvolutionClient {
+function http(): HClient {
   if (injected !== null) return injected;
-  fallback ??= new AgentEvolutionClient({ token: captureToken() });
+  fallback ??= new HClient({ token: captureToken() });
   return fallback;
 }
 

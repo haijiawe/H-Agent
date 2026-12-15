@@ -261,7 +261,7 @@ const ZH: Record<string, string> = {
   "market.dev.copyFailed": "无法写入剪贴板，请手动选中命令。",
 
   "settings.maintenance.lead": "环境的只读诊断与搜索索引维护；这些操作不会改会话日志。",
-  "settings.doctor.lead": "与 `agent-evolution doctor` 同一份只读检查；不会改配置、不会写工作区。",
+  "settings.doctor.lead": "与 `h doctor` 同一份只读检查；不会改配置、不会写工作区。",
   "settings.doctor.run": "重新检查",
   "settings.doctor.loading": "正在检查…",
   "settings.doctor.error": "检查没有跑完。",
@@ -359,7 +359,7 @@ const ZH: Record<string, string> = {
   "settings.provider.oauth.failed": "登录失败",
   "settings.provider.oauth.open": "打开授权页",
   "settings.provider.oauth.code": "用户码",
-  "settings.provider.write.note": "切换、写 key 或登录只改磁盘；当前进程仍用启动时的线路，重启 `agent-evolution web` 后生效。",
+  "settings.provider.write.note": "切换、写 key 或登录只改磁盘；当前进程仍用启动时的线路，重启 `h web` 后生效。",
   "settings.provider.line.configure": "配置",
   "settings.provider.line.initialize": "初始化",
   "settings.provider.setup.title": "初始化 {v1}",
@@ -432,7 +432,7 @@ const ZH: Record<string, string> = {
   "settings.custom.protocol.anthropic": "Anthropic Messages",
   "settings.custom.baseUrl": "API 地址",
   "settings.custom.apiKeyEnv": "凭据环境变量",
-  "settings.custom.apiKeyEnvHint": "可选。填写后从该变量读取 key，缺失时回退到已保存的令牌或全局 AGENT_EVOLUTION_API_KEY。",
+  "settings.custom.apiKeyEnvHint": "可选。填写后从该变量读取 key，缺失时回退到已保存的令牌或全局 H_API_KEY。",
   "settings.custom.key": "API 密钥",
   "settings.custom.keyPlaceholder": "sk-…（留空则稍后单独设置）",
   "settings.custom.keyKeepPlaceholder": "留空则保留现有凭据",
@@ -448,7 +448,7 @@ const ZH: Record<string, string> = {
   "settings.custom.save": "保存平台",
   "settings.custom.activate": "设为当前",
   "settings.custom.saving": "正在保存…",
-  "settings.custom.restartHint": "保存只改磁盘；重启 `agent-evolution web` 后新平台才会进入客户端。",
+  "settings.custom.restartHint": "保存只改磁盘；重启 `h web` 后新平台才会进入客户端。",
   "settings.custom.saved": "{v1} 已保存；重启后生效。",
   "settings.custom.savedWithKey": "{v1} 已保存并写入 key，且设为当前线路；重启后生效。",
   "settings.custom.activated": "{v1} 已写入当前线路；重启后生效。",
@@ -577,7 +577,7 @@ const ZH: Record<string, string> = {
   "unit.turnChange": "第 {v1} 轮改动",
   "row.turn.number": "第 {turn} 轮",
   "row.turn.reason": "（{reason}）",
-  "app.title": "Agent Evolution",
+  "app.title": "H",
   "workbench.general.name": "通用",
   "workbench.general.description": "不预设行业的助手。答问题、查资料、读代码、改文件都行，右栏按需打开。",
   "workbench.chat.name": "对话",
@@ -999,13 +999,13 @@ const ZH: Record<string, string> = {
   "ui.e9b74d4761": "这个服务器没有提供工作台能力包。现在创建会话会被服务端按名字拒绝，所以这里不给一个假的创建按钮。",
   "ui.09ceea7644": "内置",
   "ui.c493338e8c": "自定义",
-  "ui.aecbe52138": "必须是已存在的绝对路径，例如 D:\\agent-evolution",
+  "ui.aecbe52138": "必须是已存在的绝对路径，例如 D:\\h",
   "new.preset": "智能体预设",
   "new.preset.custom": "自定义",
   "new.preset.customHint": "手动选工作台与模型",
   "new.preset.default": "默认",
   "new.preset.modelInherit": "进程当前模型",
-  "new.workspacePlaceholder": "如 E:\\agent-evolution",
+  "new.workspacePlaceholder": "如 E:\\h",
   "选择文件夹…": "选择文件夹…",
   "等待选择…": "等待选择…",
   "选择文件夹": "选择文件夹",
@@ -1215,11 +1215,11 @@ const ZH: Record<string, string> = {
   "ui.8f90f8cc95": "决定文件与进程操作有没有边界：受约束时越界会被拒绝，而不是默默放行；约束不起来时进程拒绝启动，\n                  而不是安静地不受约束地跑。",
   "ui.7984203bd3": "决定哪些工具调用要先停下来等人点同意；它不改变沙箱，沙箱也不改变它。",
   "ui.bed172efc9": "关于",
-  "ui.cd45a3c06b": "Agent Evolution 是一个本地优先的通用 Agent 宿主：事件日志是唯一真相，界面只是它的一面镜子。",
+  "ui.cd45a3c06b": "H 是一个本地优先的通用 Agent 宿主：事件日志是唯一真相，界面只是它的一面镜子。",
   "ui.989d1affa0": "版本",
   "ui.c186ac8a42": "（没读到：",
   "ui.3c4065adbc": "界面",
-  "ui.9b1e7e0c89": "React 19 + TypeScript，由 Agent Evolution 服务器在同一端口发布（无框架、无运行时依赖）。",
+  "ui.9b1e7e0c89": "React 19 + TypeScript，由 H 服务器在同一端口发布（无框架、无运行时依赖）。",
   "ui.cf330d7daf": "这个项目做什么",
   "ui.188d21fd15": "把一次会话的每一步写进",
   "ui.c4da9df3b4": "，\n                永不重写；重启不丢东西，日志本身就能被人读懂。",
@@ -1930,8 +1930,8 @@ const ZH: Record<string, string> = {
   "记录不会自动开启下一轮；发消息或由 CLI 的 goal 回合继续。": "记录不会自动开启下一轮；发消息或由 CLI 的 goal 回合继续。",
   "不再触发": "不再触发",
   "还没有定时任务": "还没有定时任务",
-  "用 agent-evolution schedule add 排一条；这里显示的是它写下的注册表。": "用 agent-evolution schedule add 排一条；这里显示的是它写下的注册表。",
-  "用上面的表单排一条；它写进注册表，触发器仍由 agent-evolution schedule run 负责。": "用上面的表单排一条；它写进注册表，触发器仍由 agent-evolution schedule run 负责。",
+  "用 h schedule add 排一条；这里显示的是它写下的注册表。": "用 h schedule add 排一条；这里显示的是它写下的注册表。",
+  "用上面的表单排一条；它写进注册表，触发器仍由 h schedule run 负责。": "用上面的表单排一条；它写进注册表，触发器仍由 h schedule run 负责。",
   "下一次 {v1}": "下一次 {v1}",
   "已跑 {v1} 次": "已跑 {v1} 次",
   "来源 {v1}": "来源 {v1}",
@@ -2248,10 +2248,10 @@ const ZH: Record<string, string> = {
   "morrow.host.mobile": "面板",
   "morrow.host.loading": "正在找工作台…",
   "morrow.preview.source": "数据源：{v1}",
-  "morrow.preview.source.agent-evolution": "真实会话",
+  "morrow.preview.source.h": "真实会话",
   "morrow.preview.source.demo": "demo",
   "morrow.preview.source.demoHint": "（静态 fixture，不写真实日志）",
-  "morrow.preview.back": "返回 Agent Evolution",
+  "morrow.preview.back": "返回 H",
   "morrow.preview.nav": "Morrow 面板",
   "morrow.nav.connectors": "连接器",
   "morrow.nav.memory": "记忆",
@@ -2284,7 +2284,7 @@ const ZH: Record<string, string> = {
   "morrow.sidebar.paletteAria": "打开命令面板",
   "morrow.sidebar.searchPlaceholder": "搜索或筛选会话",
   "morrow.sidebar.searchAria": "搜索或筛选会话标题",
-  "morrow.sidebar.teamsTitle": "团队工作板：agent-evolution team run 留下的记录",
+  "morrow.sidebar.teamsTitle": "团队工作板：h team run 留下的记录",
   "morrow.sidebar.teams": "团队",
   "morrow.sidebar.teams.none": "没跑过",
   "morrow.sidebar.teams.one": "{v1} 块",
@@ -2532,7 +2532,7 @@ const ZH: Record<string, string> = {
   "morrow.git.truncatedNote": "服务端把这份差异截到了 1 MiB，下面的内容不完整。",
   "morrow.git.renderedCap": "界面仅渲染前 {v1} 行（这份差异共 {v2} 行）。",
   "morrow.git.history.title": "后端没有提供提交历史",
-  "morrow.git.history.hint": "Agent Evolution 只开了一条读改动的路由（GET /api/sessions/{id}/diff），没有任何返回 git log 的接口。",
+  "morrow.git.history.hint": "H 只开了一条读改动的路由（GET /api/sessions/{id}/diff），没有任何返回 git log 的接口。",
   "morrow.git.history.why": "这一格因此只说明这件事，不画一条假时间线：一条编出来的提交记录比一片空白更难被识破。",
   "morrow.git.history.note": "要看历史：在这个工作区的终端里跑 git log。",
   "morrow.git.status.modified": "修改",
@@ -2579,7 +2579,7 @@ const ZH: Record<string, string> = {
   "morrow.skills.pathMissing": "这份快照里没有它的路径：服务端只在这个技能没写描述时才把目录路径塞进说明。",
   "morrow.skills.filesLabel": "文件清单",
   "morrow.skills.filesMissing": "这份快照不带文件清单，能看到的只有名字、说明和是否可用。",
-  "morrow.skills.note": "这个面板只读：Agent Evolution 没有安装、删除、启用开关这三件事，所以这里一个都不画。要加减技能，改配置里的技能根目录然后重启。",
+  "morrow.skills.note": "这个面板只读：H 没有安装、删除、启用开关这三件事，所以这里一个都不画。要加减技能，改配置里的技能根目录然后重启。",
   "morrow.goal.title": "目标",
   "morrow.goal.status.active": "进行中",
   "morrow.goal.status.complete": "已完成",
@@ -2642,7 +2642,7 @@ const ZH: Record<string, string> = {
   "morrow.checkpoints.copySummary": "新会话会把这个日志复制到第 {v1} 条事件为止（含{v2}的全部内容）；旧会话一行不动，也不会被删。",
   "morrow.checkpoints.noFileDetail": "日志里没有记下这一轮改过哪些文件的哪几行 —— 可能是通过脚本改的，也可能是这个日志来自更早的版本。",
   "morrow.checkpoints.filesAria": "这一轮改过的文件",
-  "morrow.checkpoints.fileNote": "新会话拿到的是日志里的那一份对话；磁盘上的文件不会被改动，所以它看到的是文件此刻的样子 —— Agent Evolution 不保存某一轮结束时的文件内容。",
+  "morrow.checkpoints.fileNote": "新会话拿到的是日志里的那一份对话；磁盘上的文件不会被改动，所以它看到的是文件此刻的样子 —— H 不保存某一轮结束时的文件内容。",
   "morrow.checkpoints.reasonNote": "这一轮结束的原因：{v1}",
   "morrow.checkpoints.branchAction": "从这里开新分支",
   "morrow.checkpoints.confirmAria": "开新分支确认",
@@ -2777,7 +2777,7 @@ const ZH: Record<string, string> = {
   "morrow.boards.title": "团队工作板",
   "morrow.boards.collapse": "收起",
   "morrow.boards.emptyTitle": "还没有工作板",
-  "morrow.boards.emptyHint": "这台机器上还没有跑过 agent-evolution team run，所以没有可读的记录。",
+  "morrow.boards.emptyHint": "这台机器上还没有跑过 h team run，所以没有可读的记录。",
   "morrow.boards.noTimestamp": "无时间戳",
   "morrow.boards.tasks": "任务",
   "morrow.boards.workers": "协作者",
@@ -2799,8 +2799,8 @@ const ZH: Record<string, string> = {
   "morrow.schedules.collapse": "收起",
   "morrow.schedules.noNext": "不再触发",
   "morrow.schedules.emptyTitle": "还没有定时任务",
-  "morrow.schedules.emptyHintReadonly": "用 agent-evolution schedule add 排一条；这里显示的是它写下的注册表。",
-  "morrow.schedules.emptyHintForm": "用上面的表单排一条；它写进注册表，触发器仍由 agent-evolution schedule run 负责。",
+  "morrow.schedules.emptyHintReadonly": "用 h schedule add 排一条；这里显示的是它写下的注册表。",
+  "morrow.schedules.emptyHintForm": "用上面的表单排一条；它写进注册表，触发器仍由 h schedule run 负责。",
   "morrow.schedules.next": "下一次 {v1}",
   "morrow.schedules.runs": "已跑 {v1} 次",
   "morrow.schedules.diagJoin": "；",
@@ -2951,7 +2951,7 @@ const listeners = new Set<() => void>();
 
 function readLocale(): Locale {
   try {
-    const stored = globalThis.localStorage?.getItem('agent-evolution.ui-locale');
+    const stored = globalThis.localStorage?.getItem('h.ui-locale');
     return stored === 'en' ? 'en' : 'zh';
   } catch {
     return 'zh';
@@ -2969,7 +2969,7 @@ export async function setLocale(next: Locale): Promise<void> {
   if (next === 'en' && english === null) await loadEnglish();
   locale = next;
   try {
-    globalThis.localStorage?.setItem('agent-evolution.ui-locale', next);
+    globalThis.localStorage?.setItem('h.ui-locale', next);
   } catch {
     // A browser that refuses storage still gets the in-memory switch.
   }

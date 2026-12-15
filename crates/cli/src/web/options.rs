@@ -1,4 +1,4 @@
-//! CLI flags, approval mode and config loading for `agent-evolution web`.
+//! CLI flags, approval mode and config loading for `h web`.
 
 use super::*;
 
@@ -117,10 +117,7 @@ pub(crate) fn parse_web_flags(
             "addr" | "model" | "workspace" | "sandbox" | "ssh" | "ssh-workspace" | "ssh-port"
             | "ssh-identity" | "approve" | "workbench" => {
                 let val = value.ok_or_else(|| {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution web: flag needs an argument: -{name}"
-                    );
+                    let _ = writeln!(stderr, "h web: flag needs an argument: -{name}");
                     EXIT_USAGE
                 })?;
                 match name {
@@ -132,7 +129,7 @@ pub(crate) fn parse_web_flags(
                     "ssh-workspace" => opts.ssh_workspace = val,
                     "ssh-port" => {
                         opts.ssh_port = Some(crate::remote::parse_port(&val).map_err(|err| {
-                            let _ = writeln!(stderr, "agent-evolution web: {err}");
+                            let _ = writeln!(stderr, "h web: {err}");
                             EXIT_USAGE
                         })?)
                     }
@@ -146,7 +143,7 @@ pub(crate) fn parse_web_flags(
             "ssh-fs" => opts.ssh_fs = true,
             "ssh-sandbox" => opts.ssh_sandbox = true,
             _ => {
-                let _ = writeln!(stderr, "agent-evolution web: unknown flag -{name}");
+                let _ = writeln!(stderr, "h web: unknown flag -{name}");
                 let _ = write!(stderr, "{WEB_USAGE}");
                 return Err(EXIT_USAGE);
             }
@@ -157,13 +154,13 @@ pub(crate) fn parse_web_flags(
 }
 
 pub(super) fn usage_error(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "agent-evolution web: {message}");
+    let _ = writeln!(stderr, "h web: {message}");
     let _ = write!(stderr, "{WEB_USAGE}");
     EXIT_USAGE
 }
 
 pub(super) fn runtime_error(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "agent-evolution web: {message}");
+    let _ = writeln!(stderr, "h web: {message}");
     EXIT_FAILURE
 }
 
@@ -177,7 +174,7 @@ pub(super) fn web_approve_mode(
         "always" => Ok(WebApproveMode::Always),
         "prompt" => Err(usage_error(
             stderr,
-            "--approve=prompt reads stdin, which `agent-evolution web` does not ask on: use --approve=web to answer in the browser",
+            "--approve=prompt reads stdin, which `h web` does not ask on: use --approve=web to answer in the browser",
         )),
         other => Err(usage_error(
             stderr,
@@ -189,17 +186,14 @@ pub(super) fn web_approve_mode(
 pub(super) fn load_config(
     stderr: &mut dyn Write,
 ) -> std::result::Result<(Config, std::path::PathBuf), i32> {
-    let path = agent_evolution_config::default_path()
-        .map_err(|e| runtime_error(stderr, &format!("config: {e}")))?;
+    let path =
+        h_config::default_path().map_err(|e| runtime_error(stderr, &format!("config: {e}")))?;
     let cfg = Config::load(&path).map_err(|e| runtime_error(stderr, &format!("config: {e}")))?;
     if let Err(err) = cfg.validate() {
         if !err.message().contains("mcp") {
             return Err(runtime_error(stderr, &format!("config: {err}")));
         }
-        let _ = writeln!(
-            stderr,
-            "agent-evolution web: {err} (continuing without those servers)"
-        );
+        let _ = writeln!(stderr, "h web: {err} (continuing without those servers)");
     }
     crate::adopt_store_policy(&cfg);
     Ok((cfg, path))

@@ -1,4 +1,4 @@
-// agent-evolution 的 Chat 业务节点注册表。
+// h 的 Chat 业务节点注册表。
 // DSH 里这些 kind 由各个业务包通过 declare module 注册；我们只有一个业务模块，
 // 所以集中在这里声明：user / assistant-step / tool / turn-process。
 //
@@ -40,7 +40,7 @@ declare module './chat-nodes' {
     /** 模型可见的系统提示词；update 表示它是历史中途替换上去的那一份。 */
     'system-prompt': { readonly text: string; readonly update?: boolean };
     /**
-     * agent-evolution 自己的条目：一个节点就是一格（一条消息，或者一个已经折好的过程组）。
+     * h 自己的条目：一个节点就是一格（一条消息，或者一个已经折好的过程组）。
      * DSH 把每种业务节点拆成一个 kind、各配一个渲染器；我们的渲染是同一个回落，
      * 所以用一个 kind 指回条目表就够了，data 里只放条目的 key。
      */

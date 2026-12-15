@@ -1,4 +1,4 @@
-// 会话控制器在 DSH 里是服务；agent-evolution 没有它，只有「本地已提交、还没被日志确认」
+// 会话控制器在 DSH 里是服务；h 没有它，只有「本地已提交、还没被日志确认」
 // 这一种回声要画。形状照原件的 PendingSubmission 裁出（MIT，见 ../LICENSE）。
 
 import type { ImageAttachment, UserContentFile } from '../contract/conversation';
@@ -31,7 +31,7 @@ export interface PendingSubmission {
 /**
  * 宿主侧整日志投影的读取口。
  *
- * DSH 的投影由服务端会话控制器算好送达；agent-evolution 没有那层，所以这个类型只是
+ * DSH 的投影由服务端会话控制器算好送达；h 没有那层，所以这个类型只是
  * 让原件编译得过去。真正接线时它必须返回 undefined（= 没有投影），
  * 组件会退到自己的 window 折叠路径，而不是凭空造数值。
  */

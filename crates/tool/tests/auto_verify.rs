@@ -5,7 +5,7 @@
 //! had already drifted: one propagated `truncated` from the verify result, the
 //! other did not. These tests say what the one implementation owes all three.
 
-use agent_evolution_tool::{is_edit_tool, Meta, Result};
+use h_tool::{is_edit_tool, Meta, Result};
 
 fn meta(pairs: &[(&str, serde_json::Value)]) -> Meta {
     let mut map = Meta::new();

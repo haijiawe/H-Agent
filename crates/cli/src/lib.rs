@@ -1,4 +1,4 @@
-//! The `agent-evolution` binary: argument parsing, help text, and the doctor command.
+//! The `h` binary: argument parsing, help text, and the doctor command.
 //!
 //! Layer L3. [`run`] takes the argument list without the program name and
 //! writes through caller-supplied streams, so the whole surface is testable
@@ -95,7 +95,7 @@ pub mod configcmd;
 pub mod costcmd;
 #[path = "admin/doctor.rs"]
 pub mod doctor;
-/// The `GET /api/doctor` adapter: the same report `agent-evolution doctor --json` prints.
+/// The `GET /api/doctor` adapter: the same report `h doctor --json` prints.
 #[path = "admin/doctoradmin.rs"]
 pub mod doctoradmin;
 /// The native folder chooser behind `POST /api/workspaces/pick`: one platform
@@ -105,7 +105,7 @@ pub mod folderdialog;
 #[path = "admin/grants.rs"]
 pub mod grants;
 /// The `GET /api/index` and `POST /api/index/rebuild` adapter: the same totals
-/// `agent-evolution index --json` prints.
+/// `h index --json` prints.
 #[path = "admin/indexadmin.rs"]
 pub mod indexadmin;
 #[path = "admin/indexcmd.rs"]
@@ -187,9 +187,9 @@ pub mod workbenches;
 // web: the browser server command
 pub mod web;
 
-pub use agent_evolution_runtime::bridges;
-pub use agent_evolution_runtime::context_tools;
-pub use agent_evolution_runtime::wiring;
+pub use h_runtime::bridges;
+pub use h_runtime::context_tools;
+pub use h_runtime::wiring;
 pub mod habit;
 pub mod selfcmd;
 
@@ -218,7 +218,7 @@ pub fn write_json<T: serde::Serialize>(
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution {command}: write json: {}",
+                "h {command}: write json: {}",
                 one_line(&err.to_string())
             );
             1
@@ -257,17 +257,17 @@ pub fn wants_help(args: &[String]) -> bool {
 /// The configured data directory, without requiring a valid sandbox mode:
 /// `import` and `index` need a place to write and nothing else from the config,
 /// so a sandbox typo must not stop them.
-pub fn default_data_dir() -> agent_evolution_core::Result<PathBuf> {
-    let path = agent_evolution_config::default_path()?;
-    let cfg = agent_evolution_config::Config::load(&path)?;
+pub fn default_data_dir() -> h_core::Result<PathBuf> {
+    let path = h_config::default_path()?;
+    let cfg = h_config::Config::load(&path)?;
     // Every command that resolves a data directory may open a session log, and
     // this is the only config read most of them do. Adopting here is what makes
     // `store.fsync` reach `import`, `index` and the session subcommands without
     // each of them loading the file a second time.
     adopt_store_policy(&cfg);
     if cfg.data_dir.trim().is_empty() {
-        return Err(agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Invalid,
+        return Err(h_core::Error::new(
+            h_core::ErrorKind::Invalid,
             "no data directory resolved; pass --data-dir",
         ));
     }
@@ -280,7 +280,7 @@ pub fn default_data_dir() -> agent_evolution_core::Result<PathBuf> {
 /// calls this: `chat`, `web`, `verify`, `subagent`, `team`, `doctor`. The store
 /// open sites themselves are spread over a dozen functions with no `Config` in
 /// hand, so the choice is resolved once here and read back through
-/// [`agent_evolution_session::configured`].
+/// [`h_session::configured`].
 ///
 /// First call wins inside the session crate, which is what makes a command that
 /// loads the config twice (`chat --resume`) harmless.
@@ -288,14 +288,12 @@ pub fn default_data_dir() -> agent_evolution_core::Result<PathBuf> {
 ///
 /// Split from [`adopt_store_policy`] so the mapping from the file's string to
 /// the store's numbers can be tested without setting the process-wide policy.
-pub fn store_policy(cfg: &agent_evolution_config::Config) -> agent_evolution_session::Options {
-    agent_evolution_session::policy_for_fsync(
-        cfg.store.fsync == agent_evolution_config::FSYNC_EVERY,
-    )
+pub fn store_policy(cfg: &h_config::Config) -> h_session::Options {
+    h_session::policy_for_fsync(cfg.store.fsync == h_config::FSYNC_EVERY)
 }
 
-pub fn adopt_store_policy(cfg: &agent_evolution_config::Config) {
-    agent_evolution_session::set_policy(store_policy(cfg));
+pub fn adopt_store_policy(cfg: &h_config::Config) {
+    h_session::set_policy(store_policy(cfg));
 }
 
 /// Explodes a Unix timestamp into UTC civil fields: `(year, month, day, hour,
@@ -321,20 +319,16 @@ pub fn epoch_stamp(secs: i64) -> String {
 ///
 /// Lives here rather than in one command because `chat`, `session fork` and
 /// `import` all mint ids, and two generators would eventually disagree about the
-/// format `agent_evolution_core::SessionId::parse` accepts.
-pub fn new_session_id() -> agent_evolution_core::Result<String> {
+/// format `h_core::SessionId::parse` accepts.
+pub fn new_session_id() -> h_core::Result<String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
     let stamp = epoch_stamp(secs);
     let mut bytes = [0u8; 3];
-    getrandom::fill(&mut bytes).map_err(|err| {
-        agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Io,
-            format!("random: {err}"),
-        )
-    })?;
+    getrandom::fill(&mut bytes)
+        .map_err(|err| h_core::Error::new(h_core::ErrorKind::Io, format!("random: {err}")))?;
     Ok(format!(
         "{stamp}-{:02x}{:02x}{:02x}",
         bytes[0], bytes[1], bytes[2]
@@ -361,54 +355,54 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Commit hash injected by the release workflow; `unknown` for a working-tree
 /// build. `build.rs` shortens a full SHA to twelve hex characters.
-pub const COMMIT: &str = match option_env!("AGENT_EVOLUTION_BUILD_COMMIT") {
+pub const COMMIT: &str = match option_env!("H_BUILD_COMMIT") {
     Some(commit) => commit,
     None => "unknown",
 };
 
-/// The frozen `agent-evolution help` text from `docs/contracts/cli.md` §2.2.
-pub const USAGE: &str = "agent-evolution — an agent harness
+/// The frozen `h help` text from `docs/contracts/cli.md` §2.2.
+pub const USAGE: &str = "h — an agent harness
 
 usage:
-  agent-evolution --version              print version (fast path, no config)
-  agent-evolution chat [flags] [prompt]  run one turn and stream the answer to stdout
-  agent-evolution \"<prompt>\"             shorthand for agent-evolution chat
-  agent-evolution web [flags]            serve the browser UI on loopback
-  agent-evolution daemon <command>       start, stop or inspect a resident host
-  agent-evolution session <command>      operate on a session log without running a turn
-  agent-evolution config <command>       read or write one config key
-  agent-evolution trace <sessionId>      summarize one session log for debugging
-  agent-evolution cost [flags]           aggregate tokens and optional cost across sessions
-  agent-evolution cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  agent-evolution auth <command>         log in to an OAuth provider (login|status|logout)
-  agent-evolution mcp <command>          log in to an HTTP MCP server (login|status|logout)
-  agent-evolution eval [flags]           run the deterministic agent-loop eval
-  agent-evolution verify [flags]         run the repository's declared verify commands
-  agent-evolution pr [flags]             render a PR draft from a session log
-  agent-evolution github <command>       save or remove the GitHub token for PR publish
-  agent-evolution index [flags]          rebuild or query the search index
-  agent-evolution memory <command>       list, forget, or compact the memory notebook
-  agent-evolution goal <command>         record, inspect or close a goal
-  agent-evolution schedule <command>     record recurring prompts and run the ones due
-  agent-evolution job daemon [flags]     run the background-job host for a workspace
-  agent-evolution job stop [flags]       ask that host to stop and wait for it
-  agent-evolution plugin <command>       inspect the installed plugin set
-  agent-evolution expert <command>       list or show the expert roster
-  agent-evolution skill <command>        list or show the skills the model was offered
-  agent-evolution self <command>         repair an eval failure in an isolated worktree
-  agent-evolution subagent <command>     list, walk, resume, stop, or run a child
-  agent-evolution team <command>         list teams, or run one over a shared board
-  agent-evolution market <command>       install or remove plugin bundles
-  agent-evolution office <command>       read or write Office documents natively
-  agent-evolution doctor [flags]         check the environment
-  agent-evolution help                   this message
+  h --version              print version (fast path, no config)
+  h chat [flags] [prompt]  run one turn and stream the answer to stdout
+  h \"<prompt>\"             shorthand for h chat
+  h web [flags]            serve the browser UI on loopback
+  h daemon <command>       start, stop or inspect a resident host
+  h session <command>      operate on a session log without running a turn
+  h config <command>       read or write one config key
+  h trace <sessionId>      summarize one session log for debugging
+  h cost [flags]           aggregate tokens and optional cost across sessions
+  h cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
+  h auth <command>         log in to an OAuth provider (login|status|logout)
+  h mcp <command>          log in to an HTTP MCP server (login|status|logout)
+  h eval [flags]           run the deterministic agent-loop eval
+  h verify [flags]         run the repository's declared verify commands
+  h pr [flags]             render a PR draft from a session log
+  h github <command>       save or remove the GitHub token for PR publish
+  h index [flags]          rebuild or query the search index
+  h memory <command>       list, forget, or compact the memory notebook
+  h goal <command>         record, inspect or close a goal
+  h schedule <command>     record recurring prompts and run the ones due
+  h job daemon [flags]     run the background-job host for a workspace
+  h job stop [flags]       ask that host to stop and wait for it
+  h plugin <command>       inspect the installed plugin set
+  h expert <command>       list or show the expert roster
+  h skill <command>        list or show the skills the model was offered
+  h self <command>         repair an eval failure in an isolated worktree
+  h subagent <command>     list, walk, resume, stop, or run a child
+  h team <command>         list teams, or run one over a shared board
+  h market <command>       install or remove plugin bundles
+  h office <command>       read or write Office documents natively
+  h doctor [flags]         check the environment
+  h help                   this message
 
 docs: docs/README.md
 ";
 
 /// The compiler that built this binary, captured by `build.rs`.
 pub fn rust_version() -> &'static str {
-    option_env!("AGENT_EVOLUTION_RUSTC_VERSION").unwrap_or("unknown")
+    option_env!("H_RUSTC_VERSION").unwrap_or("unknown")
 }
 
 /// The platform name used on the wire: Go spelled macOS `darwin`, and the
@@ -432,7 +426,7 @@ pub fn arch_name() -> &'static str {
 /// The one-line version string printed by `--version`, `-v`, and `version`.
 pub fn version_line() -> String {
     format!(
-        "agent-evolution {} ({}) {}/{} {}",
+        "h {} ({}) {}/{} {}",
         VERSION,
         COMMIT,
         os_name(),
@@ -458,7 +452,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
     match first {
         // Fast path: must not read the config file, because a broken config
-        // must not make `agent-evolution --version` fail.
+        // must not make `h --version` fail.
         "--version" | "-v" | "version" => {
             let _ = writeln!(stdout, "{}", version_line());
             0
@@ -512,14 +506,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "github" => githubcmd::run(&args[1..], stdout, stderr),
         "config" => configcmd::run(&args[1..], stdout, stderr),
         other => {
-            // Bare `agent-evolution "问题"` is shorthand for `agent-evolution chat`. A lone ASCII
+            // Bare `h "问题"` is shorthand for `h chat`. A lone ASCII
             // word stays an unknown command so a typo fails fast instead of
             // spending a model call (contract §2.5, main.go isPromptInvocation).
             if chat::is_prompt_invocation(args) {
                 return chat::run(args, stdout, stderr);
             }
             // `%q` in the Go build: a quoted, escaped command name.
-            let _ = writeln!(stderr, "agent-evolution: unknown command {other:?}\n");
+            let _ = writeln!(stderr, "h: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
             2
         }
@@ -530,7 +524,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// seen by the command's parser.
 ///
 /// This exists once, here, because the Go build had a separate parser in each
-/// command and `agent-evolution chat "hi" --model x` silently ignored `--model`. Value
+/// command and `h chat "hi" --model x` silently ignored `--model`. Value
 /// flags consume the following token (unless written `--name=value`), and a
 /// bare `--` keeps everything after it positional.
 pub fn reorder_flags(args: &[String], value_flags: &[&str]) -> Vec<String> {
@@ -575,7 +569,7 @@ pub fn reorder_flags(args: &[String], value_flags: &[&str]) -> Vec<String> {
 /// `reorder_flags` moves flags to the front, so the first token without a dash
 /// in the reordered list is usually the value of `--root`/`--dir`, not the
 /// subcommand. Reading the subcommand with a bare `!arg.starts_with('-')` test
-/// turns `agent-evolution plugin list --dir /plugins` into a call whose subcommand is
+/// turns `h plugin list --dir /plugins` into a call whose subcommand is
 /// `/plugins`, which then fails as an unknown command — a usage exit for a
 /// correct invocation.
 pub fn command_after_flags(args: &[String], value_flags: &[&str]) -> Option<String> {
@@ -601,30 +595,26 @@ pub fn command_after_flags(args: &[String], value_flags: &[&str]) -> Option<Stri
     None
 }
 
-fn llm_api(api: agent_evolution_config::subscription::WireApi) -> agent_evolution_llm::Api {
+fn llm_api(api: h_config::subscription::WireApi) -> h_llm::Api {
     match api {
-        agent_evolution_config::subscription::WireApi::OpenAi => agent_evolution_llm::Api::OpenAi,
-        agent_evolution_config::subscription::WireApi::Responses => {
-            agent_evolution_llm::Api::Responses
-        }
-        agent_evolution_config::subscription::WireApi::Codex => agent_evolution_llm::Api::Codex,
-        agent_evolution_config::subscription::WireApi::Anthropic => {
-            agent_evolution_llm::Api::Anthropic
-        }
+        h_config::subscription::WireApi::OpenAi => h_llm::Api::OpenAi,
+        h_config::subscription::WireApi::Responses => h_llm::Api::Responses,
+        h_config::subscription::WireApi::Codex => h_llm::Api::Codex,
+        h_config::subscription::WireApi::Anthropic => h_llm::Api::Anthropic,
     }
 }
 
 /// Build LLM client options from the operator config.
 ///
 /// `provider` selects the wire dialect; an empty value keeps the historical
-/// `AGENT_EVOLUTION_PROVIDER` fallback inside `agent-evolution-llm`. `caFile` is passed here and
+/// `H_PROVIDER` fallback inside `h-llm`. `caFile` is passed here and
 /// nowhere else: the tool HTTP client already honoured it, but the LLM client
 /// used to be built with `Options::default()` and silently ignored a private CA.
 /// Whether the configured OAuth section belongs to the provider this process
 /// will actually call. A config that names `openai` while `oauth.preset` still
 /// says `anthropic` is asking for two different hosts; attaching the Anthropic
 /// token to the OpenAI request would send one provider's bearer to another.
-pub(crate) fn oauth_applies(cfg: &agent_evolution_config::Config) -> bool {
+pub(crate) fn oauth_applies(cfg: &h_config::Config) -> bool {
     if !cfg.oauth.is_configured() {
         return false;
     }
@@ -633,34 +623,34 @@ pub(crate) fn oauth_applies(cfg: &agent_evolution_config::Config) -> bool {
         return true;
     }
     let preset = cfg.oauth.resolved().preset_name();
-    agent_evolution_config::subscription::canonical_alias(&provider.to_ascii_lowercase())
-        == agent_evolution_config::subscription::canonical_alias(&preset.to_ascii_lowercase())
+    h_config::subscription::canonical_alias(&provider.to_ascii_lowercase())
+        == h_config::subscription::canonical_alias(&preset.to_ascii_lowercase())
 }
 
 /// Map a custom platform's stored dialect to the client's enum. Unknown values
 /// are rejected by config validation; returning `None` here keeps an old or
 /// hand-edited file on the historical OpenAI-compatible path instead of
 /// inventing a protocol.
-fn custom_llm_api(api: &str) -> Option<agent_evolution_llm::Api> {
+fn custom_llm_api(api: &str) -> Option<h_llm::Api> {
     match api.trim().to_ascii_lowercase().as_str() {
-        "openai" => Some(agent_evolution_llm::Api::OpenAi),
-        "responses" => Some(agent_evolution_llm::Api::Responses),
-        "anthropic" => Some(agent_evolution_llm::Api::Anthropic),
+        "openai" => Some(h_llm::Api::OpenAi),
+        "responses" => Some(h_llm::Api::Responses),
+        "anthropic" => Some(h_llm::Api::Anthropic),
         _ => None,
     }
 }
 
-pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm::Options {
+pub fn llm_options(cfg: &h_config::Config) -> h_llm::Options {
     let oauth_applies = oauth_applies(cfg);
     let preset = if oauth_applies {
         cfg.oauth.resolved()
     } else {
-        agent_evolution_config::OAuthConfig::default()
+        h_config::OAuthConfig::default()
     };
     let preset_name = preset.preset_name();
     let provider_name = cfg.provider.trim().to_ascii_lowercase();
-    let preset_line = agent_evolution_config::subscription::find(&preset_name);
-    let provider_line = agent_evolution_config::subscription::find(&provider_name);
+    let preset_line = h_config::subscription::find(&preset_name);
+    let provider_line = h_config::subscription::find(&provider_name);
     let custom = cfg.custom_provider(&provider_name);
     let preset_api = preset_line.map(|line| llm_api(line.api));
     let custom_api = custom.and_then(|provider| custom_llm_api(&provider.api));
@@ -668,15 +658,15 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
         .map(|line| llm_api(line.api))
         .or(custom_api)
         .or(match provider_name.as_str() {
-            "anthropic" | "claude" => Some(agent_evolution_llm::Api::Anthropic),
-            "gemini" | "google" => Some(agent_evolution_llm::Api::Gemini),
-            "responses" | "openai-responses" => Some(agent_evolution_llm::Api::Responses),
-            "codex" | "openai-codex" => Some(agent_evolution_llm::Api::Codex),
-            "openai" | "openai-compatible" => Some(agent_evolution_llm::Api::OpenAi),
+            "anthropic" | "claude" => Some(h_llm::Api::Anthropic),
+            "gemini" | "google" => Some(h_llm::Api::Gemini),
+            "responses" | "openai-responses" => Some(h_llm::Api::Responses),
+            "codex" | "openai-codex" => Some(h_llm::Api::Codex),
+            "openai" | "openai-compatible" => Some(h_llm::Api::OpenAi),
             _ => None,
         });
     let effective_api = explicit_api.or(preset_api);
-    let env_base = std::env::var("AGENT_EVOLUTION_BASE_URL").unwrap_or_default();
+    let env_base = std::env::var("H_BASE_URL").unwrap_or_default();
     let preset_base = if explicit_api.is_some() && explicit_api != preset_api {
         ""
     } else {
@@ -689,7 +679,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
     let base_url = if !cfg.base_url.trim().is_empty() {
         cfg.base_url.trim().to_string()
     } else if !env_base.trim().is_empty() {
-        // The client reads AGENT_EVOLUTION_BASE_URL itself; keeping this empty preserves
+        // The client reads H_BASE_URL itself; keeping this empty preserves
         // the documented env-over-preset order.
         String::new()
     } else if !provider_base.is_empty() {
@@ -699,7 +689,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
     };
     let mut extra_headers = Vec::new();
     let mut system_prefix = String::new();
-    if effective_api == Some(agent_evolution_llm::Api::Anthropic)
+    if effective_api == Some(h_llm::Api::Anthropic)
         && oauth_applies
         && custom.is_none()
         && preset_name != "claude-api"
@@ -766,7 +756,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
         base_url.as_str()
     } else if !env_base.trim().is_empty() {
         env_base.as_str()
-    } else if effective_api == Some(agent_evolution_llm::Api::Anthropic) {
+    } else if effective_api == Some(h_llm::Api::Anthropic) {
         "https://api.anthropic.com"
     } else {
         ""
@@ -780,7 +770,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
     } else {
         None
     };
-    agent_evolution_llm::Options {
+    h_llm::Options {
         api: effective_api,
         base_url,
         system_prefix,
@@ -789,7 +779,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
         cache,
         api_key_provider: if let Some(name) = custom_key_env {
             // A custom platform may point at a dedicated variable instead of
-            // the process-wide AGENT_EVOLUTION_API_KEY. The variable wins, but
+            // the process-wide H_API_KEY. The variable wins, but
             // a stored token is still the fallback so rotating by environment
             // does not strand an existing installation when the variable is
             // temporarily absent.
@@ -803,7 +793,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
                 if let Some(source) = &fallback {
                     return source();
                 }
-                if let Ok(value) = std::env::var("AGENT_EVOLUTION_API_KEY") {
+                if let Ok(value) = std::env::var("H_API_KEY") {
                     if !value.trim().is_empty() {
                         return Ok(value);
                     }
@@ -820,7 +810,7 @@ pub fn llm_options(cfg: &agent_evolution_config::Config) -> agent_evolution_llm:
         } else {
             None
         },
-        ..agent_evolution_llm::Options::default()
+        ..h_llm::Options::default()
     }
 }
 
@@ -851,9 +841,9 @@ pub fn provider_label(base_url: &str) -> String {
 /// be built (missing env key, bad endpoint) stops the start with its name. A
 /// silent skip would leave an operator believing a backup exists that does not.
 fn fallback_config(
-    cfg: &agent_evolution_config::Config,
-    route: &agent_evolution_config::FallbackRouteConfig,
-) -> agent_evolution_config::Config {
+    cfg: &h_config::Config,
+    route: &h_config::FallbackRouteConfig,
+) -> h_config::Config {
     let mut options = cfg.clone();
     let route_provider = route.provider.trim();
     let provider_changed =
@@ -875,7 +865,7 @@ fn fallback_config(
         // subscription the primary may be logged into. Keeping the primary's
         // token source would send one provider's bearer to another provider's
         // host.
-        options.oauth = agent_evolution_config::OAuthConfig::default();
+        options.oauth = h_config::OAuthConfig::default();
     }
     options
 }
@@ -884,13 +874,13 @@ fn fallback_config(
 /// reusable opening. A route whose policy is unknown keeps its old behaviour:
 /// an unproven cache is not worth a two-and-a-half second delay.
 fn gated_route(
-    provider: std::sync::Arc<dyn agent_evolution_llm::Provider>,
+    provider: std::sync::Arc<dyn h_llm::Provider>,
     label: &str,
-    cfg: &agent_evolution_config::Config,
-) -> std::sync::Arc<dyn agent_evolution_llm::Provider> {
+    cfg: &h_config::Config,
+) -> std::sync::Arc<dyn h_llm::Provider> {
     let policy = crate::cachewire::policy(cfg, label);
-    if policy.static_prefix && policy.mode != agent_evolution_llm::CacheMode::Unknown {
-        std::sync::Arc::new(agent_evolution_llm::GatedProvider::new(
+    if policy.static_prefix && policy.mode != h_llm::CacheMode::Unknown {
+        std::sync::Arc::new(h_llm::GatedProvider::new(
             provider,
             label.to_string(),
             policy,
@@ -901,17 +891,17 @@ fn gated_route(
 }
 
 pub fn build_provider(
-    cfg: &agent_evolution_config::Config,
-) -> agent_evolution_core::Result<(std::sync::Arc<dyn agent_evolution_llm::Provider>, String)> {
-    let primary = agent_evolution_llm::Client::new(llm_options(cfg))?;
+    cfg: &h_config::Config,
+) -> h_core::Result<(std::sync::Arc<dyn h_llm::Provider>, String)> {
+    let primary = h_llm::Client::new(llm_options(cfg))?;
     let label = provider_label(primary.base_url());
     let primary = gated_route(std::sync::Arc::new(primary), &label, cfg);
     if cfg.fallback.is_empty() {
         return Ok((primary, label));
     }
 
-    let mut routes: Vec<agent_evolution_llm::Route> = Vec::new();
-    routes.push(agent_evolution_llm::Route::new("primary", primary));
+    let mut routes: Vec<h_llm::Route> = Vec::new();
+    routes.push(h_llm::Route::new("primary", primary));
     for (index, route) in cfg.fallback.iter().enumerate() {
         let options = fallback_config(cfg, route);
         let mut llm = llm_options(&options);
@@ -920,8 +910,8 @@ pub fn build_provider(
                 .ok()
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| {
-                    agent_evolution_core::Error::new(
-                        agent_evolution_core::ErrorKind::Invalid,
+                    h_core::Error::new(
+                        h_core::ErrorKind::Invalid,
                         format!(
                             "config: fallback[{index}] {:?} names env {} but it is not set",
                             route.name, route.api_key_env
@@ -931,9 +921,9 @@ pub fn build_provider(
             llm.api_key = key;
             llm.api_key_provider = None;
         }
-        let client = agent_evolution_llm::Client::new(llm).map_err(|err| {
-            agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Invalid,
+        let client = h_llm::Client::new(llm).map_err(|err| {
+            h_core::Error::new(
+                h_core::ErrorKind::Invalid,
                 format!(
                     "config: fallback[{index}] {:?}: {}",
                     route.name,
@@ -943,16 +933,13 @@ pub fn build_provider(
         })?;
         let route_label = provider_label(client.base_url());
         let client = gated_route(std::sync::Arc::new(client), &route_label, &options);
-        let mut built = agent_evolution_llm::Route::new(route.name.clone(), client);
+        let mut built = h_llm::Route::new(route.name.clone(), client);
         if !route.model.trim().is_empty() {
             built = built.with_model(route.model.clone());
         }
         routes.push(built);
     }
-    Ok((
-        std::sync::Arc::new(agent_evolution_llm::Fallback::new(routes)),
-        label,
-    ))
+    Ok((std::sync::Arc::new(h_llm::Fallback::new(routes)), label))
 }
 
 #[cfg(test)]
@@ -961,45 +948,33 @@ mod tests {
 
     #[test]
     fn config_provider_selects_the_wire_dialect() {
-        let mut cfg = agent_evolution_config::Config::defaults();
+        let mut cfg = h_config::Config::defaults();
         cfg.provider = "anthropic".into();
-        assert_eq!(
-            llm_options(&cfg).api,
-            Some(agent_evolution_llm::Api::Anthropic)
-        );
+        assert_eq!(llm_options(&cfg).api, Some(h_llm::Api::Anthropic));
         cfg.provider = "gemini".into();
-        assert_eq!(
-            llm_options(&cfg).api,
-            Some(agent_evolution_llm::Api::Gemini)
-        );
+        assert_eq!(llm_options(&cfg).api, Some(h_llm::Api::Gemini));
         cfg.provider = "responses".into();
-        assert_eq!(
-            llm_options(&cfg).api,
-            Some(agent_evolution_llm::Api::Responses)
-        );
+        assert_eq!(llm_options(&cfg).api, Some(h_llm::Api::Responses));
         cfg.provider = "openai".into();
-        assert_eq!(
-            llm_options(&cfg).api,
-            Some(agent_evolution_llm::Api::OpenAi)
-        );
+        assert_eq!(llm_options(&cfg).api, Some(h_llm::Api::OpenAi));
         cfg.provider.clear();
         assert_eq!(llm_options(&cfg).api, None);
     }
 
     #[test]
     fn a_route_that_changes_provider_does_not_inherit_primary_oauth_or_endpoint() {
-        let mut cfg = agent_evolution_config::Config::defaults();
+        let mut cfg = h_config::Config::defaults();
         cfg.provider = "openai".into();
         cfg.base_url = "https://primary.example/v1".into();
-        cfg.oauth = agent_evolution_config::OAuthConfig {
+        cfg.oauth = h_config::OAuthConfig {
             preset: "github-copilot".into(),
-            ..agent_evolution_config::OAuthConfig::default()
+            ..h_config::OAuthConfig::default()
         };
 
-        let changed = agent_evolution_config::FallbackRouteConfig {
+        let changed = h_config::FallbackRouteConfig {
             name: "backup".into(),
             provider: "anthropic".into(),
-            ..agent_evolution_config::FallbackRouteConfig::default()
+            ..h_config::FallbackRouteConfig::default()
         };
         let route = fallback_config(&cfg, &changed);
         assert_eq!(route.provider, "anthropic");
@@ -1009,10 +984,10 @@ mod tests {
             "primary OAuth must not leak to another provider"
         );
 
-        let same = agent_evolution_config::FallbackRouteConfig {
+        let same = h_config::FallbackRouteConfig {
             name: "same-host".into(),
             provider: "openai".into(),
-            ..agent_evolution_config::FallbackRouteConfig::default()
+            ..h_config::FallbackRouteConfig::default()
         };
         let route = fallback_config(&cfg, &same);
         assert_eq!(route.base_url, "https://primary.example/v1");
@@ -1021,7 +996,7 @@ mod tests {
 
     #[test]
     fn a_mismatched_provider_does_not_receive_the_oauth_token() {
-        let mut cfg = agent_evolution_config::Config::defaults();
+        let mut cfg = h_config::Config::defaults();
         cfg.provider = "openai".into();
         cfg.oauth.preset = "anthropic".into();
         let mismatched = llm_options(&cfg);
@@ -1039,7 +1014,7 @@ mod tests {
 
     #[test]
     fn config_ca_file_reaches_the_llm_client() {
-        let mut cfg = agent_evolution_config::Config::defaults();
+        let mut cfg = h_config::Config::defaults();
         cfg.ca_file = Some("private-ca.pem".into());
         assert_eq!(
             llm_options(&cfg).ca_file.as_deref(),
@@ -1050,20 +1025,14 @@ mod tests {
     #[test]
     fn only_a_declared_static_prefix_is_gated() {
         struct Probe;
-        impl agent_evolution_llm::Provider for Probe {
-            fn stream(
-                &self,
-                _request: &agent_evolution_llm::Request,
-            ) -> agent_evolution_core::Result<Box<dyn agent_evolution_llm::Stream>> {
-                Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Invalid,
-                    "probe",
-                ))
+        impl h_llm::Provider for Probe {
+            fn stream(&self, _request: &h_llm::Request) -> h_core::Result<Box<dyn h_llm::Stream>> {
+                Err(h_core::Error::new(h_core::ErrorKind::Invalid, "probe"))
             }
         }
 
-        let probe: std::sync::Arc<dyn agent_evolution_llm::Provider> = std::sync::Arc::new(Probe);
-        let plain = agent_evolution_config::Config::defaults();
+        let probe: std::sync::Arc<dyn h_llm::Provider> = std::sync::Arc::new(Probe);
+        let plain = h_config::Config::defaults();
         let same = gated_route(std::sync::Arc::clone(&probe), "127.0.0.1:3425", &plain);
         assert!(std::sync::Arc::ptr_eq(&same, &probe));
 
@@ -1071,10 +1040,10 @@ mod tests {
         declared
             .cache
             .providers
-            .push(agent_evolution_config::CacheProviderConfig {
+            .push(h_config::CacheProviderConfig {
                 host: "127.0.0.1:3425".into(),
-                mode: agent_evolution_config::CACHE_MODE_AUTOMATIC.into(),
-                scope: agent_evolution_config::CACHE_SCOPE_SHARED.into(),
+                mode: h_config::CACHE_MODE_AUTOMATIC.into(),
+                scope: h_config::CACHE_SCOPE_SHARED.into(),
                 ttl_ms: Some(35 * 60 * 1000),
                 static_prefix: true,
                 allows_history_rewrite: false,

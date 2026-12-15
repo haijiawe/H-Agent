@@ -12,7 +12,7 @@
 //! understand: the fields it does not understand are exactly the ones that would
 //! change what "verified" means.
 
-use agent_evolution_core::Result;
+use h_core::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
@@ -159,12 +159,8 @@ impl Bundle {
 /// The `engines` object: factual constraints from the publisher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Engines {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        rename = "agent-evolution"
-    )]
-    pub agent_evolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "h")]
+    pub h: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
 }
@@ -303,8 +299,8 @@ impl Index {
         }
         let all: Vec<&Bundle> = self.versions_of(name);
         if all.is_empty() {
-            return Err(agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::NotFound,
+            return Err(h_core::Error::new(
+                h_core::ErrorKind::NotFound,
                 format!("{}: {name:?}", ERR_UNKNOWN_NAME),
             ));
         }
@@ -402,8 +398,8 @@ impl Index {
                     .collect();
                 versions.sort_unstable();
                 versions.dedup();
-                Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::NotFound,
+                Err(h_core::Error::new(
+                    h_core::ErrorKind::NotFound,
                     format!(
                         "{}: {name:?} has {}",
                         ERR_UNKNOWN_VERSION,
@@ -522,7 +518,7 @@ fn validate_bundle(bundle: &mut Bundle, position: usize) -> Result<()> {
 }
 
 /// A bundle name becomes `<root>/bundles/<name>`; the rule is the same one
-/// `agent-evolution-skill` and the plugin protocol use for a name that becomes a path.
+/// `h-skill` and the plugin protocol use for a name that becomes a path.
 pub fn is_safe_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     match bytes.next() {
@@ -627,10 +623,7 @@ mod tests {
         let text = r#"{"version":2,"bundles":[]}"#;
         let err = Index::parse(text.as_bytes()).unwrap_err();
         assert!(err.to_string().starts_with(ERR_INDEX_VERSION), "{err}");
-        assert_eq!(
-            err.kind(),
-            agent_evolution_core::ErrorKind::UnsupportedVersion
-        );
+        assert_eq!(err.kind(), h_core::ErrorKind::UnsupportedVersion);
     }
 
     #[test]
@@ -795,7 +788,7 @@ mod tests {
 
         let err = index.resolve("beta", "1.0.0").unwrap_err();
         assert!(err.to_string().starts_with(ERR_UNKNOWN_NAME), "{err}");
-        assert_eq!(err.kind(), agent_evolution_core::ErrorKind::NotFound);
+        assert_eq!(err.kind(), h_core::ErrorKind::NotFound);
 
         let err = index.resolve("alpha", "9.9.9").unwrap_err();
         assert!(err.to_string().starts_with(ERR_UNKNOWN_VERSION), "{err}");
@@ -825,7 +818,7 @@ mod tests {
     #[test]
     fn an_unknown_member_does_not_stop_a_v1_index_from_reading() {
         // Additive members are how a market grows without a version bump; the
-        // same rule `agent-evolution-core` states for event payloads.
+        // same rule `h-core` states for event payloads.
         let text = format!(
             r#"{{"version":1,"bundles":[{{"name":"a","version":"1","description":"d","tarball":"https://x.invalid/a.tar","sha256":"{}","size":1,"screenshots":["a.png"]}}]}}"#,
             sha256_hex(b"x")

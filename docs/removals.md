@@ -41,8 +41,8 @@
 
 | 何时 | 从 | 到 | 波及 |
 | --- | --- | --- | --- |
-| 2026-11-21 | `forge` | `agent-evolution` | 24 个 crate 名、`agent_evolution_*` 模块、`AGENT_EVOLUTION_*` 环境变量、`~/.agent-evolution`、WebSocket 子协议 `agent-evolution.v1`、协议头 `X-Agent-Evolution-Protocol`、`bin/agent-evolution.exe`、仓库名 `haijiawe/forge-rs` → `haijiawe/agent-evolution` |
-| 同期 | 旧名 `docs/dsh-vs-forge.md`（已改名为右列） | [dsh-vs-agent-evolution.md](dsh-vs-agent-evolution.md) | 4 处引用 |
+| 2026-11-21 | `forge` | `h` | 24 个 crate 名、`h_*` 模块、`H_*` 环境变量、`~/.h`、WebSocket 子协议 `h.v1`、协议头 `X-H-Protocol`、`bin/h.exe`、仓库名 `haijiawe/forge-rs` → `haijiawe/h` |
+| 同期 | 旧名 `docs/dsh-vs-forge.md`（已改名为右列） | [dsh-vs-h.md](dsh-vs-h.md) | 4 处引用 |
 
 改名时**刻意保留**了两处旧名，因为改掉会让它们指向不存在的东西：
 
@@ -56,7 +56,7 @@
 | 何时 | 删了什么 | 为什么 |
 | --- | --- | --- |
 | 2026-11-21 | `D:\魔改版Agent框架` 空壳目录 | 树搬走后只剩个名字；它曾经让 `icacls` 的完整性标签拖慢一切，机制见 [contracts/m6-surface.md](contracts/m6-surface.md) |
-| 2026-11-21 | `D:\agent-evolution\target`（4.94 GB）、`D:\forge-rs-target`（1.33 GB） | 构建缓存，可重建。外部 target 目录是中文路径时代的绕行产物，现在路径是 ASCII，不再需要 `CARGO_TARGET_DIR` |
+| 2026-11-21 | `D:\h\target`（4.94 GB）、`D:\forge-rs-target`（1.33 GB） | 构建缓存，可重建。外部 target 目录是中文路径时代的绕行产物，现在路径是 ASCII，不再需要 `CARGO_TARGET_DIR` |
 | 多次 | `%TEMP%` 下的冒烟目录、临时截图、探针工程 | 每次真机验证后清掉，脚本留在 `D:\reference`（不入仓库） |
 
 ---

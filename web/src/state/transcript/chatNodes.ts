@@ -1,4 +1,4 @@
-// agent-evolution 行模型 → DSH 切片节点契约的适配器。rows.ts 是投影层（测试钉住），
+// h 行模型 → DSH 切片节点契约的适配器。rows.ts 是投影层（测试钉住），
 // 这里只做形状转换，不改投影语义。
 import type { AssistantRow, UserRow } from './rows';
 import type { AssistantBlock, UserContentData } from '../../vendor/chat/contract/nodes';

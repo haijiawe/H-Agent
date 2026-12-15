@@ -1,6 +1,6 @@
 // The composer's decisions, without a DOM.
 //
-// Two surfaces draw a composer — the Agent Evolution one (components/Composer.tsx) and the
+// Two surfaces draw a composer — the H one (components/Composer.tsx) and the
 // Morrow shell (morrow/MorrowComposer.tsx) — and the send path must not exist
 // twice. The rules that live here are the ones a second copy would get wrong:
 //

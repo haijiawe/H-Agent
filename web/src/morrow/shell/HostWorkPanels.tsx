@@ -12,17 +12,17 @@ import { ExecutionPanel } from '../../components/session/execution/ExecutionPane
 import type { Activity } from '../../api/core/types';
 import type { Event } from '../../api/core/events';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
-import { AgentEvolutionClient, captureToken } from '../../api/core/client';
+import { HClient, captureToken } from '../../api/core/client';
 import { buildExecutionGraph } from '../../state/execution/graph';
 import { MorrowGoal } from '../work/MorrowGoal';
 import { MorrowSchedules } from '../memory/MorrowSchedules';
 import type { MorrowSchedule, MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
 
-let client: AgentEvolutionClient | null = null;
+let client: HClient | null = null;
 
-function http(): AgentEvolutionClient {
-  client ??= new AgentEvolutionClient({ token: captureToken() });
+function http(): HClient {
+  client ??= new HClient({ token: captureToken() });
   return client;
 }
 

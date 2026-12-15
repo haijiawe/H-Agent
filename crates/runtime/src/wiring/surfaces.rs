@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_evolution_experts::Set as ExpertSet;
-use agent_evolution_skill::scan;
-use agent_evolution_tool::{Registry, Rule, Tool, ACTION_ALLOW};
+use h_experts::Set as ExpertSet;
+use h_skill::scan;
+use h_tool::{Registry, Rule, Tool, ACTION_ALLOW};
 
 use crate::bridges;
 
@@ -35,7 +35,7 @@ pub(super) fn find_experts(options: &BuildOptions<'_>, notes: &mut Notes) -> Opt
         .collect();
     if !expert_roots.is_empty() {
         for root in &expert_roots {
-            match agent_evolution_experts::scan(root) {
+            match h_experts::scan(root) {
                 Ok(set) => {
                     if set.is_empty() {
                         continue;
@@ -162,7 +162,7 @@ pub(super) fn apply_workbench(
     registry: Arc<Registry>,
     team_wanted: bool,
     notes: &mut Notes,
-) -> agent_evolution_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
+) -> h_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
     let Some(pack) = options.workbench else {
         return Ok((registry, None));
     };
@@ -174,15 +174,15 @@ pub(super) fn apply_workbench(
         available.push(bridges::TEAM_TOOL_NAME.to_string());
     }
     if options.cfg.subagent.max_depth > 0 {
-        available.push(agent_evolution_subagent::TOOL_NAME.to_string());
+        available.push(h_subagent::TOOL_NAME.to_string());
         // Registered alongside it, from the same runner, whenever the parent is
         // known: a pack that names `wait_agent` must not be told it is missing.
-        available.push(agent_evolution_subagent::LIST_NAME.to_string());
-        available.push(agent_evolution_subagent::WAIT_NAME.to_string());
+        available.push(h_subagent::LIST_NAME.to_string());
+        available.push(h_subagent::WAIT_NAME.to_string());
     }
     available.sort();
     available.dedup();
-    let missing = agent_evolution_workbench::missing_tools(pack, &available);
+    let missing = h_workbench::missing_tools(pack, &available);
     if !missing.is_empty() {
         let listed = missing
             .iter()
@@ -200,12 +200,9 @@ pub(super) fn apply_workbench(
                 pack.slug
             )
         };
-        return Err(agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Invalid,
-            message,
-        ));
+        return Err(h_core::Error::new(h_core::ErrorKind::Invalid, message));
     }
-    let mut keep = agent_evolution_workbench::effective_tools(pack, &available);
+    let mut keep = h_workbench::effective_tools(pack, &available);
     // A pack may narrow MCP to a named set of servers. The connection phase has
     // already registered every configured server, so the filter is applied here,
     // before the registry is handed to team and subagent bridges. Empty means

@@ -1,6 +1,6 @@
-// agent-evolution 重写的 DSH primitives（用户已授权重构）。DSH 只随包发布了消费方，
+// h 重写的 DSH primitives（用户已授权重构）。DSH 只随包发布了消费方，
 // primitive 的实现藏在 GUI bundle 里；这里按调用点的 props 形状重写，视觉走
-// primitives.module.css 的令牌。MarkdownText 复用 agent-evolution 自己的零依赖 markdown
+// primitives.module.css 的令牌。MarkdownText 复用 h 自己的零依赖 markdown
 // 解析器，只把 DSH 的 fence 工具条标签接进去——不引第二个解析器、不加 npm 依赖。
 import { memo, useEffect, useRef, useState, type HTMLAttributes, type MutableRefObject, type ReactNode } from 'react';
 import { Markdown, type FenceLabels } from '../../../components/ui/Markdown';
@@ -15,7 +15,7 @@ export interface MarkdownLabels {
   footnotes: string;
 }
 
-/** 散文里的文件 mention；agent-evolution 还没有 mention 通路，组件只透传不消费。 */
+/** 散文里的文件 mention；h 还没有 mention 通路，组件只透传不消费。 */
 export type MarkdownFileMentions = Readonly<Record<string, unknown>>;
 
 export interface MarkdownPathImages {
@@ -204,7 +204,7 @@ export function fileSizeText(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** agent-evolution 的 .user-bubble 已经拥有气泡 chrome；这里只做透明包裹，避免双层气泡。 */
+/** h 的 .user-bubble 已经拥有气泡 chrome；这里只做透明包裹，避免双层气泡。 */
 
 /** 图标统一吃 size 与 className：DSH 的调用点两样都传。 */
 export interface IconProps {
@@ -468,7 +468,7 @@ export type MarkdownMenuTarget =
  * markdown 委托层。
  *
  * 原件的这一层负责把正文里的文件提及、外链与带 diff 的围栏接到宿主的动作上。
- * agent-evolution 的正文由自己的零依赖解析器画（MarkdownText），fence 渲染也走那一套，
+ * h 的正文由自己的零依赖解析器画（MarkdownText），fence 渲染也走那一套，
  * 所以这里只把上下文原样收下、把孩子画出来——接文件提及时要改的是 Markdown 组件，
  * 不是在这一层假装接好了。
  */

@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-config"
+name = "h-config"
 description = "config file, home directory, defaults"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-core = { path = "../core" }
+h-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true

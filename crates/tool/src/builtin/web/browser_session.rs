@@ -70,7 +70,7 @@ impl Session {
             .ok_or_else(|| "browser_session: helper stdout was not piped".to_string())?;
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
-            .name("agent-evolution-browser-session".into())
+            .name("h-browser-session".into())
             .spawn(move || {
                 let mut reader = BufReader::new(stdout);
                 loop {
@@ -165,7 +165,7 @@ fn helper_path() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let index = NEXT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "agent-evolution-browser-session-{}-{index}.mjs",
+        "h-browser-session-{}-{index}.mjs",
         std::process::id()
     ))
 }
@@ -206,10 +206,10 @@ impl Tool for BrowserSessionTool {
         true
     }
 
-    fn spec(&self) -> agent_evolution_llm::ToolSpec {
-        agent_evolution_llm::ToolSpec {
+    fn spec(&self) -> h_llm::ToolSpec {
+        h_llm::ToolSpec {
             name: "browser_session".into(),
-            description: "Drive one persistent headless browser for multi-step page work.\n\nActions: start (url), navigate (url), snapshot, click (selector), type (selector, text), press (key), screenshot (path), status, close.\n\nLocal to this harness process: restarting Agent Evolution loses the session. URL rules match browser_check — loopback or workspace file:// by default, ordinary http(s) only with allowRemote — and screenshots stay under the workspace. Use browser_check for a one-shot pass/fail check; use this only when several actions must share one page.".into(),
+            description: "Drive one persistent headless browser for multi-step page work.\n\nActions: start (url), navigate (url), snapshot, click (selector), type (selector, text), press (key), screenshot (path), status, close.\n\nLocal to this harness process: restarting H loses the session. URL rules match browser_check — loopback or workspace file:// by default, ordinary http(s) only with allowRemote — and screenshots stay under the workspace. Use browser_check for a one-shot pass/fail check; use this only when several actions must share one page.".into(),
             schema: json!({
                 "type": "object",
                 "required": ["action"],
@@ -299,7 +299,7 @@ impl BrowserSessionTool {
         if find_browser().is_none() {
             return Result::error(
                 crate::builtin::CODE_BROWSER_MISSING,
-                "browser_session: no Chromium browser found; install Edge/Chrome/Chromium or set AGENT_EVOLUTION_BROWSER",
+                "browser_session: no Chromium browser found; install Edge/Chrome/Chromium or set H_BROWSER",
             );
         }
         let mut guard = match self.session.lock() {
@@ -587,10 +587,8 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-browser-session-{}-{tag}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("h-browser-session-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         dir

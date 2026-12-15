@@ -71,10 +71,10 @@ describe('pickWorkspaceFolder', () => {
       status({ state: 'waiting' }),
       status({ state: 'done', path: 'D:\\picked' }),
     ]);
-    await expect(pickWorkspaceFolder('  D:\\agent-evolution  ', fake, { intervalMs: 0, timeoutMs: 500 }, noPause))
+    await expect(pickWorkspaceFolder('  D:\\h  ', fake, { intervalMs: 0, timeoutMs: 500 }, noPause))
       .resolves.toBe('D:\\picked');
     // The start folder is trimmed once, here, so the server never sees padding.
-    expect(fake.starts).toEqual(['D:\\agent-evolution']);
+    expect(fake.starts).toEqual(['D:\\h']);
   });
 
   it('resolves null when the person cancels', async () => {

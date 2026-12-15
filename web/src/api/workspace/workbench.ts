@@ -29,7 +29,7 @@
 // nothing at all, which leaves the HttpOnly cookie to authenticate, exactly as
 // the shell's own client does); tests point it at a fake fetch.
 
-import { captureToken, AgentEvolutionClient } from '../core/client';
+import { captureToken, HClient } from '../core/client';
 import { t as tx } from '../../i18n';
 
 
@@ -112,10 +112,10 @@ export interface FileDiff {
   truncated: boolean;
 }
 
-let fallback: AgentEvolutionClient | null = null;
+let fallback: HClient | null = null;
 
-function http(): AgentEvolutionClient {
-  fallback ??= new AgentEvolutionClient({ token: captureToken() });
+function http(): HClient {
+  fallback ??= new HClient({ token: captureToken() });
   return fallback;
 }
 

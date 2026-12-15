@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-kernel"
+name = "h-kernel"
 description = "the one crate a fork depends on: the kernel's public surface, re-exported"
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-agent = { path = "../agent" }
-agent-evolution-config = { path = "../config" }
-agent-evolution-core = { path = "../core" }
-agent-evolution-llm = { path = "../llm" }
-agent-evolution-runtime = { path = "../runtime" }
-agent-evolution-session = { path = "../session" }
-agent-evolution-tool = { path = "../tool" }
+h-agent = { path = "../agent" }
+h-config = { path = "../config" }
+h-core = { path = "../core" }
+h-llm = { path = "../llm" }
+h-runtime = { path = "../runtime" }
+h-session = { path = "../session" }
+h-tool = { path = "../tool" }

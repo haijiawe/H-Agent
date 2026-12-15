@@ -8,7 +8,7 @@ import { t as tx } from '../../i18n';
 // shapes, and let `docs/contracts/api.md` win where the two disagree.
 
 /**
- * Version is the protocol version carried in X-Agent-Evolution-Protocol and in every
+ * Version is the protocol version carried in X-H-Protocol and in every
  * server-sent WebSocket frame. A client that does not know this number must
  * refuse the connection rather than guess.
  */
@@ -18,7 +18,7 @@ export const Version = 1 as const;
  * HeaderVersion is the request/response header a client uses to state the
  * version it speaks. The server echoes it on every response.
  */
-export const HeaderVersion = "X-Agent-Evolution-Protocol" as const;
+export const HeaderVersion = "X-H-Protocol" as const;
 
 /**
  * IdempotencyKeyHeader makes POST /messages retry-safe. A retried request with

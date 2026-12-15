@@ -1,13 +1,13 @@
 # apps/ — 图形外壳，不是产品的核心
 
-这里放**站在 `agent-evolution` 外面的东西**。核心永远是一个可执行文件加一个 loopback 服务；
+这里放**站在 `h` 外面的东西**。核心永远是一个可执行文件加一个 loopback 服务；
 这一层只是给它开一扇窗。
 
 ## 里面有什么
 
 | 目录 | 是什么 | 说明书 |
 | --- | --- | --- |
-| [`desktop/`](desktop/README.md) | Tauri 2 桌面壳：起 `agent-evolution web --no-browser` 子进程，等它打印 URL，再开窗 | [desktop/README.md](desktop/README.md) |
+| [`desktop/`](desktop/README.md) | Tauri 2 桌面壳：起 `h web --no-browser` 子进程，等它打印 URL，再开窗 | [desktop/README.md](desktop/README.md) |
 
 ## 三条设计约束
 
@@ -27,6 +27,6 @@
 
 ## 相关
 
-- [desktop/README.md](desktop/README.md) — 构建方式、`AGENT_EVOLUTION_BIN`、两个窗口缺陷的完整复盘
+- [desktop/README.md](desktop/README.md) — 构建方式、`H_BIN`、两个窗口缺陷的完整复盘
 - [web/](../web/README.md) — 壳里显示的那份界面
 - [docs/13-handover.md](../docs/13-handover.md) — 坑清单，含这两条窗口事故

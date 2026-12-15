@@ -274,7 +274,7 @@ describe('MorrowComposer', () => {
     typeInto(input, '你好');
     interact(() => view.container.querySelector('form')?.requestSubmit());
     await waitFor(() => onSend.mock.calls.length > 0);
-    // 外壳只透传文本：附件列表与 plan 标志是 Agent Evolution composer 的概念。
+    // 外壳只透传文本：附件列表与 plan 标志是 H composer 的概念。
     expect(onSend.mock.calls[0]?.[0]).toBe('你好');
     view.unmount();
   });

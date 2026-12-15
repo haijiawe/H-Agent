@@ -19,10 +19,7 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
         match arg.as_str() {
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --model needs a value\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --model needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -30,24 +27,15 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
             }
             "--task" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --task needs a value\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --task needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --task needs a value\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --task needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 if task.is_some() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: only one --task may be given\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: only one --task may be given\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 task = Some(value.clone());
@@ -55,17 +43,11 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
             }
             "--verify" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 verify = Some(value.clone());
@@ -81,17 +63,14 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: unknown flag {other:?}\n\n{USAGE}"
-                );
+                let _ = writeln!(stderr, "h self: unknown flag {other:?}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 if brief.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: unexpected argument {:?}\n\n{USAGE}",
+                        "h self: unexpected argument {:?}\n\n{USAGE}",
                         one_line(other)
                     );
                     return Err(EXIT_USAGE);
@@ -103,15 +82,12 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-verify and --verify cannot be combined\n\n{USAGE}"
+            "h self: --no-verify and --verify cannot be combined\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let Some(brief) = brief else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution self: repair needs a brief directory\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "h self: repair needs a brief directory\n\n{USAGE}");
         return Err(EXIT_USAGE);
     };
     Ok(Options {
@@ -144,16 +120,13 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
         match arg.as_str() {
             "--task" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --task needs a value\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --task needs a value\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || task.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: exactly one non-empty --task is required\n\n{CYCLE_USAGE}"
+                        "h self: exactly one non-empty --task is required\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -162,10 +135,7 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --model needs a value\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --model needs a value\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -173,23 +143,20 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             }
             "--rounds" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --rounds needs a value\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --rounds needs a value\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 let Ok(parsed) = value.parse::<usize>() else {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: --rounds must be an integer from 1 to 5\n\n{CYCLE_USAGE}"
+                        "h self: --rounds must be an integer from 1 to 5\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if !(1..=5).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: --rounds must be from 1 to 5\n\n{CYCLE_USAGE}"
+                        "h self: --rounds must be from 1 to 5\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -198,17 +165,11 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             }
             "--verify" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 verify = Some(value.clone());
@@ -216,17 +177,11 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             }
             "--out" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 out = Some(PathBuf::from(value));
@@ -241,16 +196,13 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: unknown flag {other:?}\n\n{CYCLE_USAGE}"
-                );
+                let _ = writeln!(stderr, "h self: unknown flag {other:?}\n\n{CYCLE_USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: unexpected argument {:?}\n\n{CYCLE_USAGE}",
+                    "h self: unexpected argument {:?}\n\n{CYCLE_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -260,14 +212,14 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-verify and --verify cannot be combined\n\n{CYCLE_USAGE}"
+            "h self: --no-verify and --verify cannot be combined\n\n{CYCLE_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let Some(task) = task else {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: cycle needs --task <id>, for example --task G6\n\n{CYCLE_USAGE}"
+            "h self: cycle needs --task <id>, for example --task G6\n\n{CYCLE_USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -305,16 +257,13 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
         match arg.as_str() {
             "--baseline" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --baseline needs a file\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --baseline needs a file\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || baseline.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: exactly one non-empty --baseline is required\n\n{EVOLVE_USAGE}"
+                        "h self: exactly one non-empty --baseline is required\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -323,10 +272,7 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --model needs a value\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --model needs a value\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -334,23 +280,20 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
             }
             "--rounds" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --rounds needs a value\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --rounds needs a value\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 let Ok(parsed) = value.parse::<usize>() else {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: --rounds must be an integer from 1 to 5\n\n{EVOLVE_USAGE}"
+                        "h self: --rounds must be an integer from 1 to 5\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if !(1..=5).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: --rounds must be from 1 to 5\n\n{EVOLVE_USAGE}"
+                        "h self: --rounds must be from 1 to 5\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -359,17 +302,11 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
             }
             "--verify" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 verify = Some(value.clone());
@@ -377,17 +314,11 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
             }
             "--out" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 out = Some(PathBuf::from(value));
@@ -395,17 +326,11 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
             }
             "--ledger" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --ledger needs a file\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --ledger needs a file\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --ledger needs a file\n\n{EVOLVE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --ledger needs a file\n\n{EVOLVE_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 ledger = Some(PathBuf::from(value));
@@ -423,16 +348,13 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: unknown flag {other:?}\n\n{EVOLVE_USAGE}"
-                );
+                let _ = writeln!(stderr, "h self: unknown flag {other:?}\n\n{EVOLVE_USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: unexpected argument {:?}\n\n{EVOLVE_USAGE}",
+                    "h self: unexpected argument {:?}\n\n{EVOLVE_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -442,14 +364,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-verify and --verify cannot be combined\n\n{EVOLVE_USAGE}"
+            "h self: --no-verify and --verify cannot be combined\n\n{EVOLVE_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if no_ledger && ledger.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-ledger and --ledger cannot be combined\n\n{EVOLVE_USAGE}"
+            "h self: --no-ledger and --ledger cannot be combined\n\n{EVOLVE_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -493,16 +415,13 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
         match arg.as_str() {
             "--from" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --from needs a card id\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --from needs a card id\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || from.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: exactly one non-empty --from is required\n\n{GROW_USAGE}"
+                        "h self: exactly one non-empty --from is required\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -513,14 +432,14 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: --card needs a JSON card file\n\n{GROW_USAGE}"
+                        "h self: --card needs a JSON card file\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || card.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: exactly one non-empty --card is allowed\n\n{GROW_USAGE}"
+                        "h self: exactly one non-empty --card is allowed\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -529,10 +448,7 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --model needs a value\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --model needs a value\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -540,17 +456,11 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--verify" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 verify = Some(value.clone());
@@ -558,17 +468,11 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--out" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 out = Some(PathBuf::from(value));
@@ -576,17 +480,11 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--ledger" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --ledger needs a file\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --ledger needs a file\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --ledger needs a file\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --ledger needs a file\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 ledger = Some(PathBuf::from(value));
@@ -603,16 +501,13 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: unknown flag {other:?}\n\n{GROW_USAGE}"
-                );
+                let _ = writeln!(stderr, "h self: unknown flag {other:?}\n\n{GROW_USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: unexpected argument {:?}\n\n{GROW_USAGE}",
+                    "h self: unexpected argument {:?}\n\n{GROW_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -622,22 +517,19 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-verify and --verify cannot be combined\n\n{GROW_USAGE}"
+            "h self: --no-verify and --verify cannot be combined\n\n{GROW_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if no_ledger && ledger.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-ledger and --ledger cannot be combined\n\n{GROW_USAGE}"
+            "h self: --no-ledger and --ledger cannot be combined\n\n{GROW_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let Some(from) = from else {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution self: grow needs --from <card>\n\n{GROW_USAGE}"
-        );
+        let _ = writeln!(stderr, "h self: grow needs --from <card>\n\n{GROW_USAGE}");
         return Err(EXIT_USAGE);
     };
     Ok(GrowOptions {
@@ -677,16 +569,13 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
         match arg.as_str() {
             "--from" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --from needs a card id\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --from needs a card id\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || from.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: exactly one non-empty --from is required\n\n{CODIFY_USAGE}"
+                        "h self: exactly one non-empty --from is required\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -695,16 +584,13 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--name" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --name needs a value\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --name needs a value\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || name.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: exactly one non-empty --name is required\n\n{CODIFY_USAGE}"
+                        "h self: exactly one non-empty --name is required\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -713,10 +599,7 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --model needs a value\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --model needs a value\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -726,7 +609,7 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: --smoke-card needs a card id\n\n{CODIFY_USAGE}"
+                        "h self: --smoke-card needs a card id\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
@@ -735,17 +618,11 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--verify" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --verify needs a command\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --verify needs a command\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 verify = Some(value.clone());
@@ -753,17 +630,11 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--out" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --out needs a directory\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --out needs a directory\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 out = Some(PathBuf::from(value));
@@ -771,17 +642,11 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--ledger" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --ledger needs a file\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --ledger needs a file\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "agent-evolution self: --ledger needs a file\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "h self: --ledger needs a file\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 ledger = Some(PathBuf::from(value));
@@ -798,16 +663,13 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: unknown flag {other:?}\n\n{CODIFY_USAGE}"
-                );
+                let _ = writeln!(stderr, "h self: unknown flag {other:?}\n\n{CODIFY_USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: unexpected argument {:?}\n\n{CODIFY_USAGE}",
+                    "h self: unexpected argument {:?}\n\n{CODIFY_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -817,21 +679,21 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-verify and --verify cannot be combined\n\n{CODIFY_USAGE}"
+            "h self: --no-verify and --verify cannot be combined\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if no_ledger && ledger.is_some() {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --no-ledger and --ledger cannot be combined\n\n{CODIFY_USAGE}"
+            "h self: --no-ledger and --ledger cannot be combined\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let (Some(from), Some(name)) = (from, name) else {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: skill needs --from <card> and --name <name>\n\n{CODIFY_USAGE}"
+            "h self: skill needs --from <card> and --name <name>\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -841,7 +703,7 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
     {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: --name must be a lowercase ASCII slug\n\n{CODIFY_USAGE}"
+            "h self: --name must be a lowercase ASCII slug\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     }

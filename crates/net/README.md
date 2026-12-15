@@ -3,12 +3,12 @@ dir: crates/net
 layer: L1
 role: blocking HTTP and HTTPS client, plus HTML to text
 public: [Client, ClientOptions, Response, Url, Roots, Connection, Head, Body, BodyMode, connect, connect_via, Proxy, read_head, read_bounded, parse_pem_certificates, parse_status, status_slug, to_text, host_without_port, port_from_authority, DEFAULT_TIMEOUT, DEFAULT_MAX_BYTES, MAX_REDIRECTS, ERR_ABORTED]
-may_import: [agent-evolution-core]
+may_import: [h-core]
 must_not:
   - import any crate above L1
   - depend on an async runtime
   - decide that a non-2xx status is an error
-gate: cargo test -p agent-evolution-net --offline
+gate: cargo test -p h-net --offline
 ---
 
 ## 做什么
@@ -32,7 +32,7 @@ gate: cargo test -p agent-evolution-net --offline
 
 ## 依赖与边界
 
-依赖预算是有意为之的：`rustls` + `rustls-pki-types` + `webpki-roots`，别的一概不要。这正是 `agent-evolution-llm` 用的那套栈，所以二进制里只有一份 TLS 实现，而不是两份。
+依赖预算是有意为之的：`rustls` + `rustls-pki-types` + `webpki-roots`，别的一概不要。这正是 `h-llm` 用的那套栈，所以二进制里只有一份 TLS 实现，而不是两份。
 
 非 2xx 状态码是**数据**，不是错误：响应带着状态码返回，由调用方决定。只有传输层失败——DNS、TLS、连接、deadline——才是 `Err`。已经到达一些字节后在传输中途断掉的响应体，以 `truncated` 返回而不是被丢弃，因为一个「大体成功了」的 200 比什么都没有更有用。
 

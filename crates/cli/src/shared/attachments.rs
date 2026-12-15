@@ -10,7 +10,7 @@
 //!
 //! 1. A body that cannot be read is skipped, not fatal. The turn still runs on
 //!    the text; refusing to send anything because one screenshot was collected by
-//!    `agent-evolution doctor --prune-profiles` would be worse than sending less.
+//!    `h doctor --prune-profiles` would be worse than sending less.
 //! 2. Images, audio and video become parts. A `diff` or `file` attachment is a
 //!    reference the model may fetch with a tool; inlining its bytes would be a
 //!    second, silent way to spend the context window.
@@ -21,12 +21,12 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_evolution_llm::ContentPart;
-use agent_evolution_protocol::attachment_kind;
-use agent_evolution_session::projection::{Message, MESSAGE_TOOL};
-use agent_evolution_tool::builtin::remote_fs::RemoteFs;
+use h_llm::ContentPart;
+use h_protocol::attachment_kind;
+use h_session::projection::{Message, MESSAGE_TOOL};
+use h_tool::builtin::remote_fs::RemoteFs;
 
-/// A hook suitable for `agent_evolution_agent::Options::attachments`.
+/// A hook suitable for `h_agent::Options::attachments`.
 ///
 /// `data_dir` is where the server wrote the blobs, so the CLI must resolve it the
 /// same way the server did: `<dataDir>/blobs`, no per-session nesting.
@@ -36,7 +36,7 @@ pub fn parts_hook(
     data_dir: &Path,
     workspace: Option<PathBuf>,
 ) -> impl Fn(&Message) -> Vec<ContentPart> + Send + Sync {
-    let blobs = agent_evolution_session::Blobs::new(data_dir.join(BLOBS_DIR));
+    let blobs = h_session::Blobs::new(data_dir.join(BLOBS_DIR));
     move |message: &Message| {
         let mut parts = parts_from(&blobs, message);
         if let Some(root) = &workspace {
@@ -55,7 +55,7 @@ pub fn remote_parts_hook(
     data_dir: &Path,
     remote: RemoteFs,
 ) -> impl Fn(&Message) -> Vec<ContentPart> + Send + Sync {
-    let blobs = agent_evolution_session::Blobs::new(data_dir.join(BLOBS_DIR));
+    let blobs = h_session::Blobs::new(data_dir.join(BLOBS_DIR));
     move |message: &Message| {
         let mut parts = parts_from(&blobs, message);
         if let Some(part) = remote_tool_image(&remote, message) {
@@ -65,7 +65,7 @@ pub fn remote_parts_hook(
     }
 }
 
-/// The type `agent_evolution_agent::Options::attachments` accepts.
+/// The type `h_agent::Options::attachments` accepts.
 pub type PartsHook = std::sync::Arc<dyn Fn(&Message) -> Vec<ContentPart> + Send + Sync>;
 
 /// Pick the local or remote re-reader without making every caller spell out
@@ -121,9 +121,9 @@ fn tool_image(workspace: &Path, message: &Message) -> Option<ContentPart> {
         }
         path
     } else {
-        agent_evolution_tool::resolve(workspace, relative).ok()?
+        h_tool::resolve(workspace, relative).ok()?
     };
-    if std::fs::metadata(&absolute).ok()?.len() > agent_evolution_tool::MAX_IMAGE_BYTES {
+    if std::fs::metadata(&absolute).ok()?.len() > h_tool::MAX_IMAGE_BYTES {
         return None;
     }
     let data = std::fs::read(&absolute).ok()?;
@@ -160,9 +160,9 @@ fn remote_tool_image(remote: &RemoteFs, message: &Message) -> Option<ContentPart
         return None;
     }
     let (data, size, truncated) = remote
-        .read_capped(relative, agent_evolution_tool::MAX_IMAGE_BYTES as usize)
+        .read_capped(relative, h_tool::MAX_IMAGE_BYTES as usize)
         .ok()?;
-    if truncated || size > agent_evolution_tool::MAX_IMAGE_BYTES {
+    if truncated || size > h_tool::MAX_IMAGE_BYTES {
         return None;
     }
     let sniffed = sniff_image(&data)?;
@@ -232,7 +232,7 @@ fn default_media_type(kind: InlineKind, name: &str) -> &'static str {
     }
 }
 
-fn parts_from(blobs: &agent_evolution_session::Blobs, message: &Message) -> Vec<ContentPart> {
+fn parts_from(blobs: &h_session::Blobs, message: &Message) -> Vec<ContentPart> {
     message
         .attachments
         .iter()
@@ -265,8 +265,8 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use agent_evolution_exec::{Command as ExecCommand, Result as ExecResult, Runner};
-    use agent_evolution_session::projection::{Attachment, Message};
+    use h_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+    use h_session::projection::{Attachment, Message};
 
     /// One queued body for the remote read; the marker is copied from the
     /// generated script so the re-reader sees the same protocol.
@@ -275,9 +275,9 @@ mod tests {
     }
 
     impl Runner for OneShot {
-        fn run(&self, command: ExecCommand) -> agent_evolution_core::Result<ExecResult> {
+        fn run(&self, command: ExecCommand) -> h_core::Result<ExecResult> {
             let joined = command.args.join(" ");
-            let start = joined.find("__AGENT_EVOLUTION_FS_").expect("marker");
+            let start = joined.find("__H_FS_").expect("marker");
             let tail = &joined[start + 12..];
             let end = tail.find("__").expect("marker tail");
             let marker = &joined[start..start + 12 + end + 2];
@@ -298,7 +298,7 @@ mod tests {
 
     fn message_with(attachments: Vec<Attachment>) -> Message {
         Message {
-            kind: agent_evolution_session::projection::MESSAGE_USER.to_string(),
+            kind: h_session::projection::MESSAGE_USER.to_string(),
             text: "look at this".to_string(),
             attachments,
             ..Message::default()
@@ -322,12 +322,9 @@ mod tests {
 
     #[test]
     fn an_uploaded_image_becomes_an_image_part() {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-hook",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-attach-{}-hook", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let blobs = agent_evolution_session::Blobs::new(dir.join(BLOBS_DIR));
+        let blobs = h_session::Blobs::new(dir.join(BLOBS_DIR));
         let id = blobs.put(&[0x89, 0x50, 0x4E, 0x47]).expect("write blob");
         let hook = parts_hook(&dir, None);
         let parts = hook(&message_with(vec![upload(&id, "image/png")]));
@@ -344,10 +341,7 @@ mod tests {
 
     #[test]
     fn a_message_without_attachments_contributes_nothing() {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-plain",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-attach-{}-plain", std::process::id()));
         let hook = parts_hook(&dir, None);
         assert!(hook(&message_with(Vec::new())).is_empty());
     }
@@ -356,10 +350,7 @@ mod tests {
     fn a_missing_body_is_skipped_rather_than_fatal() {
         // The id is well formed but no blob was ever written under it: the turn
         // must still run on the text.
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-gone",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-attach-{}-gone", std::process::id()));
         let hook = parts_hook(&dir, None);
         let id = "0123456789abcdef0123456789abcdef";
         assert!(hook(&message_with(vec![upload(id, "image/png")])).is_empty());
@@ -367,8 +358,7 @@ mod tests {
 
     #[test]
     fn a_reference_without_an_id_is_not_read() {
-        let dir =
-            std::env::temp_dir().join(format!("agent-evolution-attach-{}-ref", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-attach-{}-ref", std::process::id()));
         let hook = parts_hook(&dir, None);
         // `kind: file` names a workspace path; the path must never be opened here.
         let reference = Attachment {
@@ -382,12 +372,9 @@ mod tests {
 
     #[test]
     fn an_uploaded_audio_without_a_media_type_uses_its_name() {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-audio-name",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-attach-{}-audio-name", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let blobs = agent_evolution_session::Blobs::new(dir.join(BLOBS_DIR));
+        let blobs = h_session::Blobs::new(dir.join(BLOBS_DIR));
         let id = blobs.put(b"RIFF").expect("audio blob");
         let hook = parts_hook(&dir, None);
         let parts = hook(&message_with(vec![uploaded(
@@ -427,10 +414,9 @@ mod tests {
 
     #[test]
     fn uploaded_audio_and_video_become_the_right_parts() {
-        let dir =
-            std::env::temp_dir().join(format!("agent-evolution-attach-{}-av", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-attach-{}-av", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let blobs = agent_evolution_session::Blobs::new(dir.join(BLOBS_DIR));
+        let blobs = h_session::Blobs::new(dir.join(BLOBS_DIR));
         let audio_id = blobs.put(b"RIFFaudio").expect("audio blob");
         let video_id = blobs.put(b"ftypvideo").expect("video blob");
         let hook = parts_hook(&dir, None);
@@ -468,10 +454,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_returned_an_image_is_read_again_from_the_workspace() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-tool",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("h-attach-{}-tool", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let workspace = root.join("ws");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -493,15 +476,11 @@ mod tests {
 
     #[test]
     fn a_remote_tool_image_is_read_again_through_the_ssh_workspace() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-remote",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("h-attach-{}-remote", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mut body = b"8\n".to_vec();
         body.extend_from_slice(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-        let shell =
-            agent_evolution_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("shell");
+        let shell = h_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("shell");
         let remote = RemoteFs::new(shell).with_runner(std::sync::Arc::new(OneShot {
             body: Mutex::new(Some(body)),
         }));
@@ -530,8 +509,7 @@ mod tests {
 
     #[test]
     fn a_tool_image_path_outside_the_workspace_is_not_opened() {
-        let root =
-            std::env::temp_dir().join(format!("agent-evolution-attach-{}-esc", std::process::id()));
+        let root = std::env::temp_dir().join(format!("h-attach-{}-esc", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let workspace = root.join("ws");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -555,10 +533,7 @@ mod tests {
 
     #[test]
     fn an_approved_outside_tool_image_is_read_again() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-outside-ok",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("h-attach-{}-outside-ok", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let workspace = root.join("ws");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -583,10 +558,7 @@ mod tests {
 
     #[test]
     fn a_tool_meta_naming_a_file_that_is_no_longer_an_image_is_skipped() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-evolution-attach-{}-gone2",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("h-attach-{}-gone2", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let workspace = root.join("ws");
         std::fs::create_dir_all(&workspace).expect("workspace");

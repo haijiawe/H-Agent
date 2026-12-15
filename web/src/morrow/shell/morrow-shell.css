@@ -1090,7 +1090,7 @@
   box-shadow: 0 0 0 2px var(--amber-dim);
 }
 
-/* 棰勮椤电殑 demo/agent-evolution 鎻愮ず鏉′笌璇█鍒囨崲 */
+/* 棰勮椤电殑 demo/h 鎻愮ず鏉′笌璇█鍒囨崲 */
 .morrow-root .mo-preview-bar {
   display: flex;
   align-items: center;
@@ -1301,7 +1301,7 @@
 /* 鈹€鈹€ 閫氱敤鎷栨嫿璋冨鎵嬫焺锛堝彸鐢诲竷锛?鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
  * 鎼嚜 Morrow 鐨?components.css:808-887銆傚師鏉ョ殑鍏ㄥ眬閫夋嫨鍣?.resize-handle /
  * .resize-line 涓?body.is-resizing-panel 鍏ㄩ儴鎸傚埌 .morrow-root 涓嬮潰锛屽惁鍒欎細
- * 鍜?Agent Evolution 鑷繁鐨勫彸鏍忔嫋鎷斤紙.frame 閭ｅ锛夋挒鍦ㄤ竴璧枫€?*/
+ * 鍜?H 鑷繁鐨勫彸鏍忔嫋鎷斤紙.frame 閭ｅ锛夋挒鍦ㄤ竴璧枫€?*/
 
 .morrow-root .resize-handle {
   position: relative;
@@ -1497,7 +1497,7 @@ body:has(.morrow-root) .is-resizing-panel * {
   color: var(--text-2);
 }
 /* 鏍囬鏍忕殑鍙虫爮寮€鍏炽€侻orrow 鐨?tb-browser-toggle / tb-terminal-toggle 鏄悓褰紝
- * 浣嗛偅浜涘湪 Agent Evolution 棰勮閲屾病鏈夊搴旇涓猴紝鎵€浠ュ彧鐣欒繖涓€涓湡鐨勮兘鐢ㄧ殑銆?*/
+ * 浣嗛偅浜涘湪 H 棰勮閲屾病鏈夊搴旇涓猴紝鎵€浠ュ彧鐣欒繖涓€涓湡鐨勮兘鐢ㄧ殑銆?*/
 .morrow-root .tb-canvas-toggle {
   display: inline-flex;
   align-items: center;

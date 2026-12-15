@@ -6,7 +6,7 @@
 // MorrowShellModel 来（docs/18 §6 的三条规则）。
 //
 // 中列、输入区与画布内容分别由 MorrowConversation / MorrowComposer /
-// MorrowCanvas 承担；本文件只决定布局，不读 Agent Evolution store。
+// MorrowCanvas 承担；本文件只决定布局，不读 H store。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { MorrowBoards } from '../work/MorrowBoards';
@@ -41,7 +41,7 @@ export interface MorrowShellProps {
   onNewSession: () => void;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
-  /** 离开预览、回到 Agent Evolution 原有路由。 */
+  /** 离开预览、回到 H 原有路由。 */
   onLeave: () => void;
   /** 画布开关：模型里有画布时才有意义。 */
   onToggleCanvas: () => void;
@@ -192,9 +192,9 @@ export function MorrowShell({
         <strong>{ui('morrow.preview.title')}</strong>
         <span>
           {ui('morrow.preview.source', {
-            v1: model.source === 'agent-evolution' ? ui('morrow.preview.source.agent-evolution') : ui('morrow.preview.source.demo'),
+            v1: model.source === 'h' ? ui('morrow.preview.source.h') : ui('morrow.preview.source.demo'),
           })}
-          {model.source === 'agent-evolution' ? null : (
+          {model.source === 'h' ? null : (
             <span className="mo-preview-source-hint">{ui('morrow.preview.source.demoHint')}</span>
           )}
         </span>
@@ -204,7 +204,7 @@ export function MorrowShell({
         </button>
         <nav className="mo-preview-nav" aria-label={ui('morrow.preview.nav')}>
         {/* 这三个入口都只有预览条一处：左栏是会话清单，配置与长期资料不归它管。
-            顺序刻意固定（连接器 / 记忆 / 项目），并且都排在「返回 Agent Evolution」之后——
+            顺序刻意固定（连接器 / 记忆 / 项目），并且都排在「返回 H」之后——
             那个链接必须是第一个 .mo-link，MorrowShell.test.tsx 与 App.test.tsx 都按
             顺序取它，插到前面会让两条测试红。 */}
         <button

@@ -19,29 +19,28 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let repo = match primary_repo_root() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution self: repository: {message}");
+            let _ = writeln!(stderr, "h self: repository: {message}");
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = require_clean(&repo) {
-        let _ = writeln!(stderr, "agent-evolution self: {message}");
+        let _ = writeln!(stderr, "h self: {message}");
         return EXIT_FAILURE;
     }
     let base = match git_text(&repo, &["rev-parse", "HEAD"]) {
         Ok(sha) => sha,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution self: HEAD: {message}");
+            let _ = writeln!(stderr, "h self: HEAD: {message}");
             return EXIT_FAILURE;
         }
     };
     let run_id = run_id();
-    let run_root = options.out.clone().unwrap_or_else(|| {
-        std::env::temp_dir()
-            .join("agent-evolution-codify")
-            .join(&run_id)
-    });
+    let run_root = options
+        .out
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("h-codify").join(&run_id));
     let worktree = run_root.join("worktree");
-    let branch = format!("agent-evolution-codify-{run_id}");
+    let branch = format!("h-codify-{run_id}");
     let session = format!("s_skill_{}", run_id.replace([':', '+'], "-"));
     let ledger = if options.no_ledger {
         None
@@ -53,7 +52,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
                 Err(err) => {
                     let _ = writeln!(
                         stderr,
-                        "agent-evolution self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
+                        "h self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
                         err.message()
                     );
                     return EXIT_FAILURE;
@@ -72,7 +71,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         Some(path) => match read_ledger(path) {
             Ok(entries) => entries,
             Err(message) => {
-                let _ = writeln!(stderr, "agent-evolution self: ledger: {message}");
+                let _ = writeln!(stderr, "h self: ledger: {message}");
                 return EXIT_FAILURE;
             }
         },
@@ -110,16 +109,13 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     }
     if model.trim().is_empty() {
         report.result = "no-model".to_string();
-        let _ = writeln!(
-            stderr,
-            "agent-evolution self: skill needs a model; pass --model"
-        );
+        let _ = writeln!(stderr, "h self: skill needs a model; pass --model");
         return render_codify(options.json, &report, stdout, stderr);
     }
     if let Err(err) = fs::create_dir_all(&run_root) {
         let _ = writeln!(
             stderr,
-            "agent-evolution self: cannot create {}: {err}",
+            "h self: cannot create {}: {err}",
             run_root.display()
         );
         return EXIT_FAILURE;
@@ -133,11 +129,11 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     };
     report.run_root = run_root.display().to_string();
     if let Err(message) = create_worktree(&repo, &worktree, &branch, &base) {
-        let _ = writeln!(stderr, "agent-evolution self: worktree: {message}");
+        let _ = writeln!(stderr, "h self: worktree: {message}");
         return EXIT_FAILURE;
     }
     if let Err(message) = exclude_agent_scratch(&worktree) {
-        let _ = writeln!(stderr, "agent-evolution self: worktree exclude: {message}");
+        let _ = writeln!(stderr, "h self: worktree exclude: {message}");
         return EXIT_FAILURE;
     }
     let prompt = codify_prompt(&worktree, &options.from, &options.name);
@@ -145,12 +141,8 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         Ok(report) => report,
         Err(message) => {
             report.result = "author-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: skill turn: {message}");
-            let _ = writeln!(
-                stderr,
-                "agent-evolution self: worktree kept at {}",
-                worktree.display()
-            );
+            let _ = writeln!(stderr, "h self: skill turn: {message}");
+            let _ = writeln!(stderr, "h self: worktree kept at {}", worktree.display());
             return render_codify(options.json, &report, stdout, stderr);
         }
     };
@@ -173,16 +165,16 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         report.result = "scope-violation".to_string();
         let _ = writeln!(
             stderr,
-            "agent-evolution self: the skill turn did not leave exactly one skill at {skill_relative}/SKILL.md"
+            "h self: the skill turn did not leave exactly one skill at {skill_relative}/SKILL.md"
         );
-        let _ = writeln!(stderr, "agent-evolution self: status:\n{status}");
+        let _ = writeln!(stderr, "h self: status:\n{status}");
         return render_codify(options.json, &report, stdout, stderr);
     }
     let body = match fs::read_to_string(&skill_file) {
         Ok(body) => body,
         Err(err) => {
             report.result = "skill-error".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: read skill: {err}");
+            let _ = writeln!(stderr, "h self: read skill: {err}");
             return render_codify(options.json, &report, stdout, stderr);
         }
     };
@@ -199,7 +191,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         report.result = "invalid-skill".to_string();
         let _ = writeln!(
             stderr,
-            "agent-evolution self: skill is missing required sections: {}",
+            "h self: skill is missing required sections: {}",
             missing.join(", ")
         );
         return render_codify(options.json, &report, stdout, stderr);
@@ -217,7 +209,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let verify_command = options
         .verify
         .clone()
-        .unwrap_or_else(|| "cargo test --offline -p agent-evolution-cli".to_string());
+        .unwrap_or_else(|| "cargo test --offline -p h-cli".to_string());
     let verify = if options.no_verify {
         Check::skipped(verify_command, "not-run (--no-verify)")
     } else {
@@ -257,7 +249,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     if options.apply {
         if let Err(message) = git_text(&worktree, &["add", &skill_relative]) {
             report.result = "commit-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: git add: {message}");
+            let _ = writeln!(stderr, "h self: git add: {message}");
             return render_codify(options.json, &report, stdout, stderr);
         }
         if let Err(message) = git_text(
@@ -265,13 +257,13 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
             &["commit", "-m", &format!("skill: 固化 {}", options.name)],
         ) {
             report.result = "commit-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: git commit: {message}");
+            let _ = writeln!(stderr, "h self: git commit: {message}");
             return render_codify(options.json, &report, stdout, stderr);
         }
         report.skill_commit = git_text(&worktree, &["rev-parse", "HEAD"]).ok();
         if let Err(message) = apply_repair(&repo, &worktree, &branch, &base) {
             report.result = "apply-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: apply: {message}");
+            let _ = writeln!(stderr, "h self: apply: {message}");
             return render_codify(options.json, &report, stdout, stderr);
         }
         report.applied = true;
@@ -282,7 +274,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
                 Ok(tag) => report.tag = Some(tag),
                 Err(message) => {
                     report.result = "tag-failed".to_string();
-                    let _ = writeln!(stderr, "agent-evolution self: tag: {message}");
+                    let _ = writeln!(stderr, "h self: tag: {message}");
                     return render_codify(options.json, &report, stdout, stderr);
                 }
             }
@@ -301,7 +293,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
             report.skill_commit.clone().unwrap_or_else(|| base.clone())
         };
         let entry = EvolveLedgerEntry {
-            recorded_at: agent_evolution_market::store::now_rfc3339(),
+            recorded_at: h_market::store::now_rfc3339(),
             repo: repo.display().to_string(),
             baseline: "skill".to_string(),
             model: model.clone(),
@@ -317,7 +309,7 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
             run_root: report.run_root.clone(),
         };
         if let Err(message) = append_ledger(path, &entry) {
-            let _ = writeln!(stderr, "agent-evolution self: ledger: {message}");
+            let _ = writeln!(stderr, "h self: ledger: {message}");
             report.ok = false;
             report.result = "ledger-failed".to_string();
         }
@@ -342,7 +334,7 @@ fn render_codify(
                 }
             }
             Err(err) => {
-                let _ = writeln!(stderr, "agent-evolution self: json: {err}");
+                let _ = writeln!(stderr, "h self: json: {err}");
                 EXIT_FAILURE
             }
         };
@@ -379,11 +371,7 @@ fn render_codify(
         let _ = writeln!(stdout, "  ledger:   {ledger}");
     }
     if !report.ok {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution self: skill failed: {}",
-            report.result
-        );
+        let _ = writeln!(stderr, "h self: skill failed: {}", report.result);
         EXIT_FAILURE
     } else {
         EXIT_OK

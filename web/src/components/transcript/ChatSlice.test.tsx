@@ -1,5 +1,5 @@
-// DSH 聊天切片（vendor/chat）在 agent-evolution 插槽下的行为判据。
-// 组件源码逐字搬自 DSH（MIT），这里钉的是「接上 agent-evolution 的 seats 之后」的事实：
+// DSH 聊天切片（vendor/chat）在 h 插槽下的行为判据。
+// 组件源码逐字搬自 DSH（MIT），这里钉的是「接上 h 的 seats 之后」的事实：
 // fence 工具条、思考折叠、未知块兜底、附件卡片、以及 TranscriptRow 集成不回退。
 import { describe, expect, it } from 'vitest';
 import { AssistantMarkdown } from '../../vendor/chat/chat/AssistantMarkdown';
@@ -154,7 +154,7 @@ describe('DSH 切片二 — 消息动作 / 压缩标记 / 运行时钟', () => {
   });
 
   it('用户行里的图片附件真的从 loader 取图，而不是只画一条附件名', async () => {
-    setImageLoader(() => Promise.resolve('blob:agent-evolution-shot'));
+    setImageLoader(() => Promise.resolve('blob:h-shot'));
     const row = rowFromEvent(envelope('user/message', {
       text: '看这张',
       attachments: [{ kind: 'image', id: 'a'.repeat(32), name: ' shot.png', bytes: 2048, mediaType: 'image/png' }],
@@ -164,7 +164,7 @@ describe('DSH 切片二 — 消息动作 / 压缩标记 / 运行时钟', () => {
     try {
       await waitFor(() => view.container.querySelector('.chat-user-image') !== null);
       const image = view.container.querySelector<HTMLImageElement>('.chat-user-image');
-      expect(image?.getAttribute('src')).toBe('blob:agent-evolution-shot');
+      expect(image?.getAttribute('src')).toBe('blob:h-shot');
       expect(image?.getAttribute('alt')).toBe(' shot.png');
     } finally {
       view.unmount();

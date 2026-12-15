@@ -1,4 +1,4 @@
-//! `agent-evolution plugin`: create, list, start, stop and call plugins in
+//! `h plugin`: create, list, start, stop and call plugins in
 //! `<dataDir>/plugins`.
 //!
 //! One `Host` per invocation, created and dropped inside this command: a
@@ -26,7 +26,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: agent-evolution plugin <command> [flags]
+pub const USAGE: &str = "usage: h plugin <command> [flags]
 
 Inspect and drive the plugins installed under <dataDir>/plugins. A plugin is a
 directory with a plugin.json holding at least name, version, runtime and entry;
@@ -44,7 +44,7 @@ commands:
 
 flags:
   --json               machine-readable output, including tool schemas
-  --data-dir <dir>     data directory to read from (default: the agent-evolution home's
+  --data-dir <dir>     data directory to read from (default: the h home's
                        configured dataDir)
   --dir <dir>          plugin root (default: <dataDir>/plugins)
   --args <json>        JSON arguments for `call` (default: {})
@@ -57,8 +57,8 @@ flags:
 `new` writes a plugin that answers the handshake and one tool, so this sequence
 works with no edits:
 
-  agent-evolution plugin new hello
-  agent-evolution plugin call hello hello --args '{\"name\":\"world\"}'
+  h plugin new hello
+  h plugin call hello hello --args '{\"name\":\"world\"}'
 
 stdout: the listing, the handshake, the tool output, or the doctor report.
 Diagnostics go to stderr.
@@ -110,10 +110,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "call" => call(&opt, &reordered, stdout, stderr),
         "doctor" => doctor(&opt, stdout, stderr),
         other => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution plugin: unknown command {other:?}\n\n{USAGE}"
-            );
+            let _ = writeln!(stderr, "h plugin: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -121,7 +118,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut parser = FlagParser::new(args, "agent-evolution plugin", stderr);
+    let mut parser = FlagParser::new(args, "h plugin", stderr);
     while let Some(flag) = parser.next_flag()? {
         match flag.name.as_str() {
             "json" if flag.inline.is_none() => opt.json = true,
@@ -137,7 +134,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     Ok(value) if value > 0 => opt.timeout = value,
                     _ => {
                         parser.error(&format!(
-                            "agent-evolution plugin: --timeout wants a positive number of milliseconds, got {raw:?}"
+                            "h plugin: --timeout wants a positive number of milliseconds, got {raw:?}"
                         ));
                         return Err(EXIT_USAGE);
                     }
@@ -154,7 +151,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
 }
 
 /// The data directory these commands read from.
-fn data_dir_of(opt: &Options) -> agent_evolution_core::Result<PathBuf> {
+fn data_dir_of(opt: &Options) -> h_core::Result<PathBuf> {
     if opt.data_dir.trim().is_empty() {
         crate::default_data_dir()
     } else {
@@ -163,24 +160,24 @@ fn data_dir_of(opt: &Options) -> agent_evolution_core::Result<PathBuf> {
 }
 
 /// The plugin root, plus the data directory it was derived from.
-fn root_of(opt: &Options) -> agent_evolution_core::Result<PathBuf> {
+fn root_of(opt: &Options) -> h_core::Result<PathBuf> {
     if !opt.dir.trim().is_empty() {
         return Ok(PathBuf::from(opt.dir.trim()));
     }
     Ok(data_dir_of(opt)?.join("plugins"))
 }
 
-/// Where `agent-evolution market install` unpacks bundles. A plugin reaches the machine
+/// Where `h market install` unpacks bundles. A plugin reaches the machine
 /// either by hand into `plugins/` or through the market into `market/bundles/`;
 /// the host must read both or the market's install promise ends at a directory
 /// nothing loads.
-fn market_bundles_root(opt: &Options) -> agent_evolution_core::Result<PathBuf> {
+fn market_bundles_root(opt: &Options) -> h_core::Result<PathBuf> {
     Ok(data_dir_of(opt)?.join("market").join("bundles"))
 }
 
-fn host_of(opt: &Options) -> agent_evolution_core::Result<Arc<agent_evolution_plugin::Host>> {
+fn host_of(opt: &Options) -> h_core::Result<Arc<h_plugin::Host>> {
     let root = root_of(opt)?;
-    let mut host = agent_evolution_plugin::Host::start(&root);
+    let mut host = h_plugin::Host::start(&root);
     // A missing market directory is the normal case (nothing installed yet), so
     // a failure to derive it must not sink the whole command.
     if let Ok(bundles) = market_bundles_root(opt) {
@@ -193,7 +190,7 @@ fn host_of(opt: &Options) -> agent_evolution_core::Result<Arc<agent_evolution_pl
 }
 
 /// Positional arguments of the subcommand, skipping flag values so that
-/// `agent-evolution plugin start --dir X foo` yields `foo` and not `X`.
+/// `h plugin start --dir X foo` yields `foo` and not `X`.
 fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -253,17 +250,12 @@ fn new_plugin(
         Ok(kind) => kind,
         Err(crate::pluginscaffold::Reject::Usage(message)) => return usage_error(stderr, &message),
         Err(crate::pluginscaffold::Reject::Failed(message)) => {
-            return fail(stderr, &format!("agent-evolution plugin: {message}"))
+            return fail(stderr, &format!("h plugin: {message}"))
         }
     };
     let root = match root_of(opt) {
         Ok(root) => root,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!("agent-evolution plugin: {}", err.message()),
-            )
-        }
+        Err(err) => return fail(stderr, &format!("h plugin: {}", err.message())),
     };
     let outcome =
         match crate::pluginscaffold::generate(&root, &name, &kind, &opt.description, opt.force) {
@@ -272,7 +264,7 @@ fn new_plugin(
                 return usage_error(stderr, &message)
             }
             Err(crate::pluginscaffold::Reject::Failed(message)) => {
-                return fail(stderr, &format!("agent-evolution plugin: {message}"))
+                return fail(stderr, &format!("h plugin: {message}"))
             }
         };
     if opt.json {
@@ -301,7 +293,7 @@ fn new_plugin(
     let _ = writeln!(stdout);
     let _ = writeln!(
         stdout,
-        "next: agent-evolution plugin call {name} hello --args '{{\"name\":\"world\"}}'"
+        "next: h plugin call {name} hello --args '{{\"name\":\"world\"}}'"
     );
     let _ = writeln!(
         stdout,
@@ -313,12 +305,7 @@ fn new_plugin(
 fn list(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let host = match host_of(opt) {
         Ok(host) => host,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!("agent-evolution plugin: {}", err.message()),
-            )
-        }
+        Err(err) => return fail(stderr, &format!("h plugin: {}", err.message())),
     };
     let root = host.root().to_path_buf();
     let (found, broken) = host.discover();
@@ -383,7 +370,7 @@ fn list(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         // its tools are missing, and that has to be visible.
         let _ = writeln!(
             stderr,
-            "agent-evolution plugin: {}: {} ({})",
+            "h plugin: {}: {} ({})",
             path.display(),
             error.message(),
             error.code()
@@ -392,7 +379,7 @@ fn list(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if found.is_empty() {
         let _ = writeln!(
             stderr,
-            "agent-evolution plugin: no readable plugin under {}",
+            "h plugin: no readable plugin under {}",
             root.display()
         );
         return EXIT_FAILURE;
@@ -404,10 +391,7 @@ fn list(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
 /// testable without a child process: `tools` stays the names a caller already
 /// consumes, while `toolSpecs` carries the full protocol `ToolSpec` (name,
 /// description, input schema) the server deliberately does not serve over HTTP.
-fn start_report(
-    loaded: &agent_evolution_plugin::Loaded,
-    specs: &[agent_evolution_plugin::ToolSpec],
-) -> serde_json::Value {
+fn start_report(loaded: &h_plugin::Loaded, specs: &[h_plugin::ToolSpec]) -> serde_json::Value {
     let tools: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
     serde_json::json!({
         "name": loaded.manifest.name.clone(),
@@ -432,12 +416,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
     };
     let host = match host_of(opt) {
         Ok(host) => host,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!("agent-evolution plugin: {}", err.message()),
-            )
-        }
+        Err(err) => return fail(stderr, &format!("h plugin: {}", err.message())),
     };
     match host.load(&name) {
         Ok(loaded) => {
@@ -483,7 +462,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution plugin: start {name:?}: {} ({})",
+                "h plugin: start {name:?}: {} ({})",
                 err.message(),
                 err.code()
             );
@@ -501,12 +480,7 @@ fn stop(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
     };
     let host = match host_of(opt) {
         Ok(host) => host,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!("agent-evolution plugin: {}", err.message()),
-            )
-        }
+        Err(err) => return fail(stderr, &format!("h plugin: {}", err.message())),
     };
     // `stop` runs in a fresh process, so in practice nothing is loaded: it says
     // that plainly rather than pretending the plugin had been running.
@@ -533,7 +507,7 @@ fn stop(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution plugin: stop {name:?}: {} ({})",
+                "h plugin: stop {name:?}: {} ({})",
                 err.message(),
                 err.code()
             );
@@ -556,19 +530,14 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
         match serde_json::from_str(opt.args.trim()) {
             Ok(value) => value,
             Err(err) => {
-                let _ = writeln!(stderr, "agent-evolution plugin: --args is not JSON: {err}");
+                let _ = writeln!(stderr, "h plugin: --args is not JSON: {err}");
                 return EXIT_USAGE;
             }
         }
     };
     let host = match host_of(opt) {
         Ok(host) => host,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!("agent-evolution plugin: {}", err.message()),
-            )
-        }
+        Err(err) => return fail(stderr, &format!("h plugin: {}", err.message())),
     };
     // Every CLI invocation is a fresh process, so nothing is loaded yet: the call
     // has to load its own plugin. Without this, `call` always failed with
@@ -577,7 +546,7 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
     if let Err(err) = host.load(&plugin) {
         let _ = writeln!(
             stderr,
-            "agent-evolution plugin: load {plugin:?}: {} ({})",
+            "h plugin: load {plugin:?}: {} ({})",
             err.message(),
             err.code()
         );
@@ -588,7 +557,7 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent-evolution plugin: call {plugin}.{tool}: {} ({})",
+                "h plugin: call {plugin}.{tool}: {} ({})",
                 err.message(),
                 err.code()
             );
@@ -612,10 +581,7 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
     if outcome.is_error {
         // The host answered; the tool said no. stdout still carries the tool's
         // own text, because that text is usually the only explanation.
-        let _ = writeln!(
-            stderr,
-            "agent-evolution plugin: the tool itself reported a failure"
-        );
+        let _ = writeln!(stderr, "h plugin: the tool itself reported a failure");
         return EXIT_FAILURE;
     }
     EXIT_OK
@@ -624,12 +590,7 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
 fn doctor(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let host = match host_of(opt) {
         Ok(host) => host,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!("agent-evolution plugin: {}", err.message()),
-            )
-        }
+        Err(err) => return fail(stderr, &format!("h plugin: {}", err.message())),
     };
     let root = host.root().to_path_buf();
     let (found, broken) = host.discover();
@@ -721,7 +682,7 @@ fn doctor(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
     }
     let _ = writeln!(
         stdout,
-        "note:      this command starts nothing; `agent-evolution plugin start <name>` does."
+        "note:      this command starts nothing; `h plugin start <name>` does."
     );
     if unhealthy {
         return EXIT_FAILURE;
@@ -744,7 +705,7 @@ struct RuntimeProbe {
 /// without them it reported two failures while saying nothing about the binaries
 /// the install really depends on. `exec` is absent here on purpose — it has no
 /// interpreter, and its risk is a missing entry, which `exec_entries` checks.
-fn runtime_probes(found: &[agent_evolution_plugin::Manifest]) -> Vec<RuntimeProbe> {
+fn runtime_probes(found: &[h_plugin::Manifest]) -> Vec<RuntimeProbe> {
     let mut probes: Vec<RuntimeProbe> = Vec::new();
     for manifest in found {
         let program = manifest.runtime.command();
@@ -784,10 +745,10 @@ struct ExecEntry {
 /// from stdin and would treat that argument as nothing at all, so probing it
 /// would either hang or measure something unrelated. The failure this can
 /// actually catch is an entry that was never copied in, or was deleted.
-fn exec_entries(found: &[agent_evolution_plugin::Manifest]) -> Vec<ExecEntry> {
+fn exec_entries(found: &[h_plugin::Manifest]) -> Vec<ExecEntry> {
     let mut entries: Vec<ExecEntry> = found
         .iter()
-        .filter(|manifest| manifest.runtime == agent_evolution_plugin::Runtime::Exec)
+        .filter(|manifest| manifest.runtime == h_plugin::Runtime::Exec)
         .map(|manifest| ExecEntry {
             plugin: manifest.name.clone(),
             entry: manifest.entry.clone(),
@@ -815,7 +776,7 @@ fn interpreter_available(program: &str) -> bool {
 }
 
 fn usage_error(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "agent-evolution plugin: {message}\n\n{USAGE}");
+    let _ = writeln!(stderr, "h plugin: {message}\n\n{USAGE}");
     EXIT_USAGE
 }
 
@@ -847,7 +808,7 @@ mod tests {
 
     #[test]
     fn a_plugin_name_is_not_a_flag() {
-        // The real invocation is `agent-evolution plugin start reference`: the plugin name is
+        // The real invocation is `h plugin start reference`: the plugin name is
         // a bare word. Reading it as a flag made every concrete command a usage
         // error, so this asserts the parser only looks at things that start with
         // `-`.
@@ -892,28 +853,28 @@ mod tests {
 
     #[test]
     fn start_json_carries_the_tool_schema_as_well_as_the_name() {
-        let loaded = agent_evolution_plugin::Loaded {
-            manifest: agent_evolution_plugin::Manifest {
+        let loaded = h_plugin::Loaded {
+            manifest: h_plugin::Manifest {
                 name: "hello".to_string(),
                 version: "1.0.0".to_string(),
                 description: "a fixture".to_string(),
-                runtime: agent_evolution_plugin::Runtime::Node,
+                runtime: h_plugin::Runtime::Node,
                 entry: "index.js".to_string(),
                 permissions: Vec::new(),
                 directory: std::path::PathBuf::from("/plugins/hello"),
             },
-            handshake: agent_evolution_plugin::Handshake {
+            handshake: h_plugin::Handshake {
                 protocol_version: 1,
                 name: "hello".to_string(),
                 version: "1.0.0".to_string(),
-                capabilities: agent_evolution_plugin::Capabilities {
+                capabilities: h_plugin::Capabilities {
                     tools: true,
                     prompts: false,
                     hooks: Vec::new(),
                 },
             },
         };
-        let specs = vec![agent_evolution_plugin::ToolSpec {
+        let specs = vec![h_plugin::ToolSpec {
             name: "hello".to_string(),
             description: "greets a caller".to_string(),
             schema: serde_json::json!({
@@ -938,10 +899,7 @@ mod tests {
 
     /// A scratch plugin root that no other test shares.
     fn scratch(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-plugin-new-{}-{label}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-plugin-new-{}-{label}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -1075,9 +1033,9 @@ mod tests {
     #[test]
     fn listing_an_empty_root_is_success_and_says_so() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-plugin-cmd-{}-{}",
+            "h-plugin-cmd-{}-{}",
             std::process::id(),
-            agent_evolution_core::new_id().unwrap_or_default()
+            h_core::new_id().unwrap_or_default()
         ));
         let mut out = Vec::new();
         let mut err = Vec::new();

@@ -37,7 +37,7 @@
 
 ## Agent 轮次：模型、工具、其它
 
-`collect.mjs agent` 折 `~/.agent-evolution/sessions/*.jsonl`，从
+`collect.mjs agent` 折 `~/.h/sessions/*.jsonl`，从
 `assistant/message.payload.durationMs` 和 `tool/result.payload.meta.durationMs` 分别求和。
 新 live kernel 的 8 张卡：
 
@@ -62,7 +62,7 @@
 ## 同模型单轮：我们与 DSH
 
 同一个网关、同一个模型、同一个提示词 `Reply with exactly: COMPARE-OK`。我们跑
-`agent-evolution chat --no-tools`，DSH 跑 `--profile headless`，用一份临时 `--patch`
+`h chat --no-tools`，DSH 跑 `--profile headless`，用一份临时 `--patch`
 把 DSH 的 provider 指到本地网关。DSH 的补丁与 `MAGPIE_API_KEY` 都只在测试进程里，
 没有写进安装目录。
 
@@ -102,7 +102,7 @@ zstd frame。DSH 每次追加一个 zstd frame，Node 的 `zstdDecompressSync` �
 
 | 命令 | p50 | p95 |
 | --- | ---: | ---: |
-| `agent-evolution --help` | 61.7 ms | 76.6 ms |
+| `h --help` | 61.7 ms | 76.6 ms |
 | `dsh --profile headless --help` | 1,170.6 ms | 1,458.9 ms |
 
 这是 Rust 单二进制与 Electron/Node 启动器的结构差，不是同一个运行时里的优化差距。
@@ -138,7 +138,7 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 
 - DSH 的 headless 会把模型的 reasoning 打到 stderr（前缀 `dsh: reasoning:`），再带
   Electron/crashpad 的诊断行；我们只在 stderr 打
-  `agent-evolution chat: model=... session=... usage=...`，不回显 reasoning。
+  `h chat: model=... session=... usage=...`，不回显 reasoning。
 - DSH `--json` 是 newline-delimited 的 run event 流；我们的 `chat --json` 是单份聚合
   报告。两者不是同一个 wire 形状。
 - 性能表里 DSH 用 `non-model` 而不是 `tool time`：它的 `tool/result` 会成批晚写，
@@ -202,16 +202,16 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
 
 # 折我们的会话
-node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.agent-evolution\sessions"
+node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.h\sessions"
 
 # 折 DSH 最新 20 个会话
 node scripts/perf/collect.mjs dsh --limit 20 --dsh-sessions "$env:USERPROFILE\.dsh\sessions" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # CLI 启动
-node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\agent-evolution.exe" `
+node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\h.exe" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 全部；没有 --yes 时模型段会拒绝发请求
-node scripts/perf/collect.mjs all --yes --out E:\agent-evolution-target\perf
+node scripts/perf/collect.mjs all --yes --out E:\h-target\perf
 ```

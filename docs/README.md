@@ -1,6 +1,6 @@
 # docs —— 这里有什么，以及先读哪一篇
 
-这棵树是 `agent-evolution`，一个 Rust 实现：二十六个 crate 架在一条只追加的事件日志之上，[architecture.yaml](../architecture.yaml) 说明哪个 crate 可以 import 哪个，[tools/archcheck](../tools/archcheck) 在依赖边指向上层时让构建失败。冻结的东西是 [docs/contracts/](contracts/README.md)——v1 事件格式、CLI 文本、HTTP/WS 协议以及 M4–M6 的 crate 接口面——因为一个要由别的实现来遵守的承诺不能悄悄挪动。[tests/](../tests) 下的语料才是证明 Rust 读取器守住了这个承诺的东西：43 个事件用例、57 个 HTTP 用例、8 个 WS 用例、5 份 fixture 日志、`tests/golden/` 与 `crates/agent/tests/golden/` 下的 3 个 golden，以及内联在 `crates/llm/tests/openai.rs` 里的 SSE 转录——全部语言中立。
+这棵树是 `h`，一个 Rust 实现：二十六个 crate 架在一条只追加的事件日志之上，[architecture.yaml](../architecture.yaml) 说明哪个 crate 可以 import 哪个，[tools/archcheck](../tools/archcheck) 在依赖边指向上层时让构建失败。冻结的东西是 [docs/contracts/](contracts/README.md)——v1 事件格式、CLI 文本、HTTP/WS 协议以及 M4–M6 的 crate 接口面——因为一个要由别的实现来遵守的承诺不能悄悄挪动。[tests/](../tests) 下的语料才是证明 Rust 读取器守住了这个承诺的东西：43 个事件用例、57 个 HTTP 用例、8 个 WS 用例、5 份 fixture 日志、`tests/golden/` 与 `crates/agent/tests/golden/` 下的 3 个 golden，以及内联在 `crates/llm/tests/openai.rs` 里的 SSE 转录——全部语言中立。
 
 下面每一篇文档主要属于三类：**决策**（decision）记录某件事为什么是现在这样，并且不该自行改变；**记录**（record）是对已经发生的工作的叙述，带提交和数字，预期是收尾而不是继续延长；**手册**（handbook）面向使用者与维护者，按任务组织，不替代决策与记录。一个已经执行完的计划留在树里就是记录，因为它里面的验收标准是那份工作形状唯一的书面出处。
 
@@ -57,11 +57,11 @@
 | [14 终端 ADR](14-adr-terminal.md) | 为什么终端是一条行式命令通路而不是 shell 复用器、为什么不逐命令审批、它的非目标是什么——面板与服务器作者 | 已交付 (ADR-0005) |
 | [15 工作台](15-workbenches.md) | 能力包是什么形状、工具怎么被收窄、会话跑在哪个包下为什么由日志决定、哪些声明还没生效——crate 与前端作者 | 部分交付（后端与前端阶段一/二已进：停靠 chrome、四个包声明页、跨包计划页、停靠状态持久化与左栏版本号已接；仍未做中列对话完整呈现层重构与词条收编，见该文 §8） |
 | [16 参考界面移植](16-chat-ui-port.md) | 从参考实现搬了哪些布局规则与令牌、刻意没搬什么、归属与许可、行为差异——界面作者；这是来源记录，不是产品验收口径 | 已交付（三列外壳、令牌与亮暗主题、左栏、新建页、头部切换器、外观、右栏停靠 chrome、文件/终端/手稿页、计划页、改动双区、结构化附件、长会话分页、分叉与压缩摘要卡等；明确未搬项见 §7） |
-| [17 Morrow 壳移植](17-morrow-shell-port.md) | 把 Morrow 的视觉壳装进 Agent Evolution、保留 React/Vite/Rust、不引入 Electron/Zustand，以及分波实现与验收——界面作者 | 预览壳已接入 `web/src/morrow`（85 文件；默认生产壳仍是 `#/morrow` 预览路由，未提升为生产壳） |
+| [17 Morrow 壳移植](17-morrow-shell-port.md) | 把 Morrow 的视觉壳装进 H、保留 React/Vite/Rust、不引入 Electron/Zustand，以及分波实现与验收——界面作者 | 预览壳已接入 `web/src/morrow`（85 文件；默认生产壳仍是 `#/morrow` 预览路由，未提升为生产壳） |
 | [18 Morrow 执行单](18-morrow-shell-execution.md) | 源码已固定到哪个提交、七个波次各改哪些文件、每波的命令与停止条件——实现者开工前读 | 部分执行：85 文件预览壳已接，真实会话已接、画布仍为空态；生产壳未替换，未移植模块见执行单 §「对照」 |
 | [19 远端工作区](19-adr-remote-workspace.md) | 默认 `--ssh` 为什么只跑在一棵双方可写的活的共享树上、怎么接这棵树、只读远端树为什么被明确拒绝——远端模式操作者与后续实现者 | 已接受 (ADR-0006；共享树探测 `4ff8bd3` 已交付) |
 | [20 远端文件系统](20-adr-remote-filesystem.md) | `chat --ssh-fs`/`web --ssh-fs` 为什么把文件工具与浏览器文件面整体换成远端后端、哪些工具在远端模式缺席、路径边界与它不是什么——远端模式操作者与后续实现者 | 已接受 (ADR-0007；代码、库级 live test、真实 chat 回合与真实 web 文件面/终端/模型工具回合已交付) |
-| [22 agent PTY](22-adr-agent-pty.md) | PTY 为什么是 `agent-evolution-exec` 的会话原语、为什么只在 Windows `full-access` 注册、Unix 与受限模式缺什么——后续实现者与运维 | 已接受 (ADR-0008；ConPTY 与真实 PowerShell 会话已交付；Unix typed unsupported) |
+| [22 agent PTY](22-adr-agent-pty.md) | PTY 为什么是 `h-exec` 的会话原语、为什么只在 Windows `full-access` 注册、Unix 与受限模式缺什么——后续实现者与运维 | 已接受 (ADR-0008；ConPTY 与真实 PowerShell 会话已交付；Unix typed unsupported) |
 | [24 前缀缓存](24-adr-prompt-cache.md) | 前缀缓存为什么按不变量治理、W1–W9 各改哪里与怎么验收、哪些明确不做——下一轮实现者 | 已实现 (ADR-0009；W1–W9 已实现并接线；探针实测 `ttl >= 35m`；界面徽标已上；显式 `cache_control` 已接 Anthropic Messages；续热仍缺实测上界，未做) |
 | [31 Host 边界](31-adr-host-boundary.md) | `Host` 拥有什么、空 `tools` 与 hooks 顺序怎么解释、并发/关闭/`into_parts()` 的边界——库级宿主作者 | 已接受 (ADR-0010；Web、CLI chat 与 headless 示例已迁移到 Host) |
 
@@ -90,7 +90,7 @@
 | 文档 | 回答什么问题、谁读 | 状态 |
 | --- | --- | --- |
 | [21 其他开源 agent](21-other-agents.md) | 除 DSH 外还该看谁、每种只借一件事——规划者 | 记录（2026-11-29） |
-| [dsh vs agent-evolution](dsh-vs-agent-evolution.md) | 两个代码库实际差在哪，按 rc.5 源码逐层对照——设计读者 | 已交付 |
+| [dsh vs h](dsh-vs-h.md) | 两个代码库实际差在哪，按 rc.5 源码逐层对照——设计读者 | 已交付 |
 | [dsh 对比](dsh-comparison.md) | 装好的 rc.1 CLI 在这台机器上有多快、测量是怎么做的——性能主张，以及上文引用数字的出处 | 已交付（测量记录） |
 | [agent 对比](agent-comparison.md) | 两套 agent 循环差在哪——两个各自演化出来的设计（DSH 与本树） | 已交付 |
 
@@ -103,7 +103,7 @@
 | [ci](ci.md) | CI 跑什么、每轮跑到了什么、哪些只是排练过——工作流编辑者 | 已交付 |
 | [release](release.md) | 一个产物声称什么、不声称什么——发布构建者 | 已交付 |
 | [web-ui](web-ui.md) | 10k 事件的转录能不能稳住 60 fps——转录负责人 | 已交付 |
-| [office](office-run.md) | Python 版 Office 技能当时产出了什么、缺了什么——历史记录 | 历史记录（已被原生 `agent-evolution office` 取代） |
+| [office](office-run.md) | Python 版 Office 技能当时产出了什么、缺了什么——历史记录 | 历史记录（已被原生 `h office` 取代） |
 
 ## 契约 —— 冻结的接口面
 
@@ -118,10 +118,10 @@
 
 ## 状态，照着诚实的读法
 
-`已交付` 是文档自身的证据，不是这张表的看法。[08](08-rust-port.md) 和 [bench](bench.md) 的抬头行曾经自相矛盾（"accepted, in progress" 底下配一张每波都已进场的波次表；"no baseline has been recorded" 底下配一个有三行的基线文件），做法是改正它们，而不是留着一个已知的谎。[09](09-platform-tier.md) 是 `部分交付`：P1–P4 已进；它当时刻意没造纯 Rust 文档写出器，这个判断已在 2026-12-02 被 [27](27-general-agent-roadmap.md) 改写为“原生 Rust、CLI 先行”，并落地为 `agent-evolution office` 的 DOCX/XLSX 读写与 PPTX 标题/要点读写。
+`已交付` 是文档自身的证据，不是这张表的看法。[08](08-rust-port.md) 和 [bench](bench.md) 的抬头行曾经自相矛盾（"accepted, in progress" 底下配一张每波都已进场的波次表；"no baseline has been recorded" 底下配一个有三行的基线文件），做法是改正它们，而不是留着一个已知的谎。[09](09-platform-tier.md) 是 `部分交付`：P1–P4 已进；它当时刻意没造纯 Rust 文档写出器，这个判断已在 2026-12-02 被 [27](27-general-agent-roadmap.md) 改写为“原生 Rust、CLI 先行”，并落地为 `h office` 的 DOCX/XLSX 读写与 PPTX 标题/要点读写。
 [ci](ci.md) 与 [release](release.md) 作为文档已交付，两者现在描述的都是真跑过的运行，在托管 runner 上，带 run id。
 [office](office-run.md) 是同一类历史记录，对象是 Python 版 Office 技能：随树发布的指令当时产出了什么、缺了什么、什么从未被验证。
-[dsh vs agent-evolution](dsh-vs-agent-evolution.md) 一开头就写明版本边界——它读的是 rc.5 源码，却复用 rc.1 的性能数字，并在下任何结论之前先声明这一点；[dsh 对比](dsh-comparison.md) 则是那些数字及其测量方法所在之处，这就是两者分成两个文件而不是一个的原因。
+[dsh vs h](dsh-vs-h.md) 一开头就写明版本边界——它读的是 rc.5 源码，却复用 rc.1 的性能数字，并在下任何结论之前先声明这一点；[dsh 对比](dsh-comparison.md) 则是那些数字及其测量方法所在之处，这就是两者分成两个文件而不是一个的原因。
 [agent 对比](agent-comparison.md) 把同一份 rc.5 源码收窄到 agent 执行层：循环形状、inbox、扩展点、流式记账、取消、子代理、team/goal 与压缩。它把两者当作两个各自演化的设计来读，所以不同之处是设计差异，不是移植 bug；
 [agent 缺口](agent-gaps.md) 是参考实现有而本树没有的东西的账本，评级 P0–P2，规划下一波时打开的就是它。当这张表和某篇文档冲突时，文档是事实来源，表才是 bug。
 [agent 对齐](10-agent-parity.md) 是跟着缺口账本走的执行路线图：它把语言选择定下来（单一 Rust 内核、插件本体任意语言、TypeScript 前端），把工作切成 W1–W6 波，并写明每一波的契约改动、测试与验收——**它点名的每一波现在都已建成**（W2 后来发现冻结契约已经满足，所以不需要写代码），而它之后的那些波（子代理的 S1–S5、A–E、G1–G8 与 H1–H7）关掉了账本剩下的部分。
@@ -129,7 +129,7 @@
 
 ## 别让这份索引烂掉
 
-`agent-evolution help` 的用法文本结尾会点名这个文件（[crates/cli/src/lib.rs](../crates/cli/src/lib.rs) 里的 `USAGE`），而 `cargo run -q -p archcheck --offline` 现在会在它点名的某个 `docs/<file>.md` 不在磁盘上时让 `docs.missing` 失败。新文档在这里加一行；删掉一篇，意味着要在同一次改动里先改那行用法文本。
+`h help` 的用法文本结尾会点名这个文件（[crates/cli/src/lib.rs](../crates/cli/src/lib.rs) 里的 `USAGE`），而 `cargo run -q -p archcheck --offline` 现在会在它点名的某个 `docs/<file>.md` 不在磁盘上时让 `docs.missing` 失败。新文档在这里加一行；删掉一篇，意味着要在同一次改动里先改那行用法文本。
 
 开头那段里的计数是最容易悄悄烂掉的东西，所以值得点出来：每加一个事件类型事件语料就长大一次，而这个文件里的数字曾经错过。检查办法是 `Get-ChildItem tests/conformance/cases/*`，并且 `crates/core/tests/conformance.rs` 会断言事件数，所以对不上会让构建失败，而不是安静地留在这里。
 

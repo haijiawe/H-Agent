@@ -68,8 +68,8 @@ impl Tool for ReadPdfTool {
         true
     }
 
-    fn spec(&self) -> agent_evolution_llm::ToolSpec {
-        agent_evolution_llm::ToolSpec {
+    fn spec(&self) -> h_llm::ToolSpec {
+        h_llm::ToolSpec {
             name: "read_pdf".into(),
             description: "Extract text from a PDF document. Reads the text layer, not a scan: \
                 a scanned PDF has no text and the result says so. `pages` is 1-based and accepts \
@@ -333,7 +333,7 @@ impl PdfError {
             Self::Encrypted => Result::error(
                 CODE_PDF_ENCRYPTED,
                 format!(
-                    "read_pdf: {path:?} is encrypted; Agent Evolution does not decrypt PDFs. Export a text copy or remove the password first"
+                    "read_pdf: {path:?} is encrypted; H does not decrypt PDFs. Export a text copy or remove the password first"
                 ),
             ),
         }
@@ -1928,7 +1928,7 @@ impl ContentRunner<'_, '_> {
                                         // in the fonts PDFs actually use. A
                                         // smaller adjustment is kerning; treating
                                         // it as a space splits words such as
-                                        // "Agent Evolution" into "Hear th".
+                                        // "H" into "Hear th".
                                         Value::Int(adjust) if *adjust <= -200 => self.sink.space(),
                                         Value::Real(adjust) if *adjust <= -200.0 => {
                                             self.sink.space()
@@ -2109,10 +2109,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
 %%EOF\n";
 
     fn scratch(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-read-pdf-{}-{label}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-read-pdf-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create the scratch directory");
         dir
@@ -2205,10 +2202,9 @@ trailer << /Root 1 0 R >>\n",
     }
 
     #[test]
-    #[ignore = "needs AGENT_EVOLUTION_PDF_FIXTURE pointing at a real PDF"]
+    #[ignore = "needs H_PDF_FIXTURE pointing at a real PDF"]
     fn a_real_pdf_fixture_reads_cleanly() {
-        let path =
-            std::env::var("AGENT_EVOLUTION_PDF_FIXTURE").expect("AGENT_EVOLUTION_PDF_FIXTURE");
+        let path = std::env::var("H_PDF_FIXTURE").expect("H_PDF_FIXTURE");
         let path = std::path::PathBuf::from(path);
         let dir = path.parent().expect("fixture parent").to_path_buf();
         let name = path.file_name().unwrap().to_string_lossy().to_string();

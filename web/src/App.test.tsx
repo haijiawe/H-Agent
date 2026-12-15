@@ -299,7 +299,7 @@ describe('App', () => {
     expect(JSON.parse(posts[0]?.body ?? '{}')).toEqual({ start: 'C:\\work\\repo' });
     // Choosing a folder is also a workspace registration: it must survive a
     // reload even before the first session exists in it.
-    const stored = JSON.parse(localStorage.getItem('agent-evolution.ui-preferences') ?? '{}');
+    const stored = JSON.parse(localStorage.getItem('h.ui-preferences') ?? '{}');
     expect(stored.workspaceFolders).toContain('C:\\work\\picked');
     view.unmount();
   });

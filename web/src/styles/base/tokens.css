@@ -1,4 +1,4 @@
-/* agent-evolution 设计令牌 —— 移植自 @deepseek-ai/dsh-client-ui-theme 0.2.2-rc.5（MIT）。
+/* h 设计令牌 —— 移植自 @deepseek-ai/dsh-client-ui-theme 0.2.2-rc.5（MIT）。
  *
  * 只搬用得到的子集，不照抄 DSH 的 512 行 design-platform.css：静态色板（第一层）
  * → 语义别名（第二层）→ 亮/暗两块（第三层），外加 base.css 里被界面真正用到的

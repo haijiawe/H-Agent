@@ -1,4 +1,4 @@
-// 把 agent-evolution 的助手行接上 DSH 的助手渲染器（vendor/chat/chat/AssistantNodeView）。
+// 把 h 的助手行接上 DSH 的助手渲染器（vendor/chat/chat/AssistantNodeView）。
 // 这一层只做「行 → 节点 + 宿主缝」的翻译：流式、中断、推理折叠都由原件决定。
 import { memo, useMemo } from 'react';
 import type { AssistantRow } from '../../state/transcript/rows';

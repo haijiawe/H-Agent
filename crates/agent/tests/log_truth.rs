@@ -12,9 +12,9 @@ mod common;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use agent_evolution_agent::{Agent, Options, ToolResult, ToolRunner};
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use h_agent::{Agent, Options, ToolResult, ToolRunner};
+use h_core::{Event, EventType};
+use h_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
@@ -22,7 +22,7 @@ use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 const MODEL: &str = "fake-model";
 const OTHER_MODEL: &str = "other-model";
 const SESSION: &str = "s_truth";
-const WORKSPACE: &str = "/work/agent-evolution";
+const WORKSPACE: &str = "/work/h";
 
 fn text(value: &str) -> Response {
     Response::Deltas(vec![
@@ -79,7 +79,7 @@ impl ToolRunner for Shrinking {
         specs
     }
 
-    fn run(&self, call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> h_core::Result<ToolResult> {
         self.ran.store(true, Ordering::SeqCst);
         Ok(ToolResult {
             output: format!("ran {}", call.name),

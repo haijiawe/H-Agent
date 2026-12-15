@@ -14,10 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use agent_evolution_core::{Error, ErrorKind};
-use agent_evolution_store::{
-    is_closed, Fingerprint, Hit, Index, Options, Query, Result, Session, Stats, Store,
-};
+use h_core::{Error, ErrorKind};
+use h_store::{is_closed, Fingerprint, Hit, Index, Options, Query, Result, Session, Stats, Store};
 
 const BASE_TS: i64 = 1_700_000_000_000;
 
@@ -31,7 +29,7 @@ impl TempDir {
     fn new(tag: &str) -> Self {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "agent-evolution-index-contract-{tag}-{}-{id}",
+            "h-index-contract-{tag}-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);

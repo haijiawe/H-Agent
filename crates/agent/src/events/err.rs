@@ -1,18 +1,18 @@
 //! Consumer-owned error metadata.
 //!
-//! `agent_evolution_llm` deliberately keeps retry fields in `ProviderError`, which does
+//! `h_llm` deliberately keeps retry fields in `ProviderError`, which does
 //! not implement `std::error::Error` and therefore cannot travel as the `source`
-//! of a `agent_evolution_core::Error`. To keep the retry policy in this crate (and avoid
+//! of a `h_core::Error`. To keep the retry policy in this crate (and avoid
 //! a dependency on any concrete provider), the scripted fake — and, later, a
 //! real provider adapter — attaches [`ProviderFailure`] as the source. The
 //! helpers here downcast that source to recover `code`, `retryable` and
 //! `retry_after`.
 
-use agent_evolution_core::{Error, ErrorKind};
+use h_core::{Error, ErrorKind};
 use std::fmt;
 use std::time::Duration;
 
-/// Retry-relevant details carried as the source of a `agent_evolution_core::Error`.
+/// Retry-relevant details carried as the source of a `h_core::Error`.
 #[derive(Debug, Clone)]
 pub struct ProviderFailure {
     pub message: String,

@@ -1,6 +1,6 @@
 // 聊天列的阅读位置：按会话记住「读到哪了」。
 //
-// DSH 把它写进会话设置，agent-evolution 没有那份存储，就写浏览器的本地存储。存不进
+// DSH 把它写进会话设置，h 没有那份存储，就写浏览器的本地存储。存不进
 // （隐私模式、配额满）就退回「跟尾部」——不假装记住了，也不因为存不下就不让读。
 // 单独成一个模块是为了能被单测直接钉住：写坏一个字段，读者会被送到别处。
 
@@ -10,7 +10,7 @@ export interface ChatScrollPosition {
   scrollTop: number;
 }
 
-const KEY = 'agent-evolution.chatScroll.';
+const KEY = 'h.chatScroll.';
 
 export function readChatScroll(sessionId: string): ChatScrollPosition | null {
   try {

@@ -13,8 +13,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_evolution_agent::sources_turn::SessionReader;
-use agent_evolution_session::{Event, Store};
+use h_agent::sources_turn::SessionReader;
+use h_session::{Event, Store};
 
 /// The longest session id we will turn into a file name. The same 64 the
 /// `session://` grammar allows.
@@ -36,7 +36,7 @@ pub fn reader(data_dir: &Path) -> SessionReader {
                 "no session log named {id} in this data directory, so the reference was not read"
             ));
             }
-            let store = Store::open(&path, agent_evolution_session::store::configured())
+            let store = Store::open(&path, h_session::store::configured())
                 .map_err(|error| format!("open {}: {}", path.display(), error.message()))?;
             let mut out = String::new();
             let mut truncated = false;
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn an_id_that_cannot_be_a_file_name_is_refused_before_the_path_is_built() {
-        let dir = std::env::temp_dir().join("agent-evolution-sessionrefs-id");
+        let dir = std::env::temp_dir().join("h-sessionrefs-id");
         let reader = reader(&dir);
         let err = reader("../etc/passwd", None, None, 1024).unwrap_err();
         assert!(err.contains("not a session id"), "{err}");
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_missing_log_is_a_sentence_not_a_panic() {
-        let dir = std::env::temp_dir().join("agent-evolution-sessionrefs-missing");
+        let dir = std::env::temp_dir().join("h-sessionrefs-missing");
         let reader = reader(&dir);
         let err = reader("nosuch", None, None, 1024).unwrap_err();
         assert!(err.contains("no session log named nosuch"), "{err}");
@@ -133,13 +133,13 @@ mod tests {
 
     #[test]
     fn a_range_reads_user_and_assistant_rows_and_honours_the_cap() {
-        let dir = std::env::temp_dir().join("agent-evolution-sessionrefs-read");
+        let dir = std::env::temp_dir().join("h-sessionrefs-read");
         let sessions = dir.join("sessions");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&sessions).expect("dirs");
         let path = sessions.join("s1.jsonl");
-        let store = Store::open(&path, agent_evolution_session::store::configured()).expect("open");
-        let base = agent_evolution_core::Event {
+        let store = Store::open(&path, h_session::store::configured()).expect("open");
+        let base = h_core::Event {
             v: 1,
             seq: 0,
             id: "e".to_string(),

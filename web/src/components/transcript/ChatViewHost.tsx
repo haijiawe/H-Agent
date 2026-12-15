@@ -1,11 +1,11 @@
-// DSH ChatView 的宿主：把 agent-evolution 的行投影喂给原件，替掉我们自己的虚拟化转录。
+// DSH ChatView 的宿主：把 h 的行投影喂给原件，替掉我们自己的虚拟化转录。
 //
 // 分工要说清楚：滚动、锚定、贴底、回合轨、运行时钟、待提交回声都由 DSH 的
 // ChatView + use-chat-scroll + use-chat-viewport 负责（那是用户抱怨没生效的那层）；
 // 每一行长什么样仍由我们的 ChatFlowEntry 决定（renderSlot 的回落）。
 //
 // 与 DSH 的差别，以及为什么：
-//   1. 没有分页。DSH 靠 loadOlder/consumeOlder + 服务端一页页取；agent-evolution 的日志
+//   1. 没有分页。DSH 靠 loadOlder/consumeOlder + 服务端一页页取；h 的日志
 //      读取是全量的，所以 hasMore 恒 false、historyLoadStatus 恒 complete。
 //      这不是省事，是我们确实没有更早的一页——长会话的成本因此是「全量渲染」。
 //   2. 没有整回合折叠。档位已经在行投影层（chatEntries.ts）折过一次，这里再折

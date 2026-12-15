@@ -2,9 +2,9 @@
  *
  * 只搬 Morrow `src/renderer/styles.css` 里 `:root` 的设计令牌，外加被组件真正用到的
  * 基础规则（选中色、滚动条、焦点环、等宽/截断工具类）。Morrow 的 html / body / #root / *
- * 等全局选择器一律不进来：它们会污染 Agent Evolution 的新会话页、设置页和亮色主题。
+ * 等全局选择器一律不进来：它们会污染 H 的新会话页、设置页和亮色主题。
  *
- * 作用域是唯一的硬约束：所有规则都以 .morrow-root 开头，Agent Evolution 的 :root 一个字节不改。
+ * 作用域是唯一的硬约束：所有规则都以 .morrow-root 开头，H 的 :root 一个字节不改。
  * 字体族保留 Morrow 的取值，但字体包要单独装（见 docs/18 §10-B）；没装时按系统字体回退。
  */
 
@@ -158,7 +158,7 @@
   --dur-base: 240ms;
   --dur-slow: 320ms;
 
-  /* 焦点环：和 Agent Evolution 一样用可见外框，不靠纯颜色提示 */
+  /* 焦点环：和 H 一样用可见外框，不靠纯颜色提示 */
   --focus-ring-width: 2px;
   --focus-ring-color: var(--text);
   --focus-ring-offset: 2px;
@@ -210,7 +210,7 @@
  *
  * 宿主原来只会深海：设置里选「浅色」时首页是纸白，点进会话却整块变黑，像是
  * 换了一个产品。这里把同一组令牌换成纸面调色板——底、卡、线、强调色都从
- * Agent Evolution 的浅色托盘里取，组件一行不用改。
+ * H 的浅色托盘里取，组件一行不用改。
  *
  * 强调色取深林绿而不是海玻璃青：青在纸面上对比度只有 2 出头，读不清；
  * 深林绿对纸面 7:1 以上，也和首页主按钮同色系。 */
@@ -586,7 +586,7 @@ html[data-theme='anime'] .mo-host .mo-host-panelstage {
   background: var(--surface);
 }
 
-/* Morrow 自带的工具类，改名以避免和 Agent Evolution 全局 .mono/.truncate/.muted 撞车 */
+/* Morrow 自带的工具类，改名以避免和 H 全局 .mono/.truncate/.muted 撞车 */
 .morrow-root .mo-mono {
   font-family: var(--font-code);
   font-size: var(--fs-micro);

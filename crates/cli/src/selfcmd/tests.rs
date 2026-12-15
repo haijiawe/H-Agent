@@ -6,10 +6,7 @@ use crate::selfcmd::review::*;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "agent-evolution-self-{tag}-{}-{unique}",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("h-self-{tag}-{}-{unique}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("temp dir");
     path
@@ -587,13 +584,13 @@ fn a_worktree_can_be_created_from_a_real_repository() {
     };
     git(&["init"]);
     git(&["config", "user.email", "self@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Self Test"]);
+    git(&["config", "user.name", "H Self Test"]);
     fs::write(root.join("file.txt"), "before\n").expect("file");
     git(&["add", "file.txt"]);
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "agent-evolution-repair-test", &base).expect("worktree");
+    create_worktree(&root, &worktree, "h-repair-test", &base).expect("worktree");
     assert!(worktree.join("file.txt").exists());
     fs::write(worktree.join("file.txt"), "after\n").expect("edit");
     let diff = git_text(&worktree, &["diff", "--stat"]).expect("diff");
@@ -620,30 +617,23 @@ fn the_patch_contains_a_new_source_file_but_not_agent_scratch() {
     };
     git(&["init"]);
     git(&["config", "user.email", "self@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Self Test"]);
+    git(&["config", "user.name", "H Self Test"]);
     fs::write(root.join("file.txt"), "before\n").expect("file");
     git(&["add", "file.txt"]);
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "agent-evolution-repair-patch", &base).expect("worktree");
+    create_worktree(&root, &worktree, "h-repair-patch", &base).expect("worktree");
     exclude_agent_scratch(&worktree).expect("exclude");
     fs::write(worktree.join("new.py"), "print('new')\n").expect("new file");
-    fs::create_dir_all(worktree.join(".agent-evolution").join("checkpoints")).expect("scratch dir");
-    fs::write(
-        worktree
-            .join(".agent-evolution")
-            .join("checkpoints")
-            .join("0.bin"),
-        "x",
-    )
-    .expect("scratch");
+    fs::create_dir_all(worktree.join(".h").join("checkpoints")).expect("scratch dir");
+    fs::write(worktree.join(".h").join("checkpoints").join("0.bin"), "x").expect("scratch");
     let status = git_text(&worktree, &["status", "--porcelain"]).expect("status");
     let run_root = root.join("run");
     let patch = write_patch(&run_root, &worktree, &base, &status).expect("patch");
     let body = fs::read_to_string(&patch).expect("patch body");
     assert!(body.contains("new.py"), "{body}");
-    assert!(!body.contains(".agent-evolution"), "{body}");
+    assert!(!body.contains(".h"), "{body}");
     let worktree_arg = worktree.to_string_lossy().to_string();
     git_text(&root, &["worktree", "remove", "--force", &worktree_arg]).expect("remove worktree");
     let _ = fs::remove_dir_all(root);
@@ -666,19 +656,19 @@ fn apply_commits_leftover_changes_on_top_of_a_child_commit() {
     };
     git(&["init"]);
     git(&["config", "user.email", "self@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Self Test"]);
+    git(&["config", "user.name", "H Self Test"]);
     fs::write(root.join("a.txt"), "a1\n").expect("a");
     fs::write(root.join("b.txt"), "b1\n").expect("b");
     git(&["add", "a.txt", "b.txt"]);
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "agent-evolution-repair-apply", &base).expect("worktree");
+    create_worktree(&root, &worktree, "h-repair-apply", &base).expect("worktree");
     fs::write(worktree.join("a.txt"), "a2\n").expect("a2");
     git_text(&worktree, &["add", "a.txt"]).expect("add a");
     git_text(&worktree, &["commit", "-m", "child commit"]).expect("commit a");
     fs::write(worktree.join("b.txt"), "b2\n").expect("b2");
-    apply_repair(&root, &worktree, "agent-evolution-repair-apply", &base).expect("apply");
+    apply_repair(&root, &worktree, "h-repair-apply", &base).expect("apply");
     assert_eq!(
         fs::read_to_string(root.join("a.txt")).expect("a").trim(),
         "a2"
@@ -709,23 +699,16 @@ fn agent_checkpoints_are_excluded_from_the_repair_diff() {
     };
     git(&["init"]);
     git(&["config", "user.email", "self@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Self Test"]);
+    git(&["config", "user.name", "H Self Test"]);
     fs::write(root.join("file.txt"), "before\n").expect("file");
     git(&["add", "file.txt"]);
     git(&["commit", "-m", "base"]);
     let base = git_text(&root, &["rev-parse", "HEAD"]).expect("head");
     let worktree = root.join("repair-worktree");
-    create_worktree(&root, &worktree, "agent-evolution-repair-scratch", &base).expect("worktree");
+    create_worktree(&root, &worktree, "h-repair-scratch", &base).expect("worktree");
     exclude_agent_scratch(&worktree).expect("exclude");
-    fs::create_dir_all(worktree.join(".agent-evolution").join("checkpoints")).expect("scratch dir");
-    fs::write(
-        worktree
-            .join(".agent-evolution")
-            .join("checkpoints")
-            .join("0.bin"),
-        "x",
-    )
-    .expect("scratch");
+    fs::create_dir_all(worktree.join(".h").join("checkpoints")).expect("scratch dir");
+    fs::write(worktree.join(".h").join("checkpoints").join("0.bin"), "x").expect("scratch");
     let status = git_text(&worktree, &["status", "--porcelain"]).expect("status");
     assert!(
         status.trim().is_empty(),
@@ -753,7 +736,7 @@ fn generation_tags_skip_numbers_that_already_exist() {
     };
     git(&["init"]);
     git(&["config", "user.email", "self@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Self Test"]);
+    git(&["config", "user.name", "H Self Test"]);
     fs::write(root.join("a.txt"), "a1\n").expect("a");
     git(&["add", "a.txt"]);
     git(&["commit", "-m", "base"]);
@@ -821,7 +804,7 @@ fn review_reads_commits_files_and_categories_between_two_tags() {
     };
     git(&["init"]);
     git(&["config", "user.email", "review@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Review Test"]);
+    git(&["config", "user.name", "H Review Test"]);
     fs::create_dir_all(root.join("crates").join("core").join("src")).expect("code dir");
     fs::create_dir_all(root.join("docs")).expect("docs dir");
     fs::write(
@@ -889,7 +872,7 @@ fn review_refs_uses_an_ancestor_tag_not_the_newest_tag() {
     };
     git(&["init"]);
     git(&["config", "user.email", "review@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Review Test"]);
+    git(&["config", "user.name", "H Review Test"]);
     fs::write(root.join("a.txt"), "a\n").expect("a");
     git(&["add", "a.txt"]);
     git(&["commit", "-m", "base"]);
@@ -937,7 +920,7 @@ fn primary_repo_root_ignores_a_linked_worktree() {
     };
     git(&["init"]);
     git(&["config", "user.email", "root@example.test"]);
-    git(&["config", "user.name", "Agent Evolution Root Test"]);
+    git(&["config", "user.name", "H Root Test"]);
     fs::write(root.join("a.txt"), "a\n").expect("a");
     git(&["add", "a.txt"]);
     git(&["commit", "-m", "base"]);

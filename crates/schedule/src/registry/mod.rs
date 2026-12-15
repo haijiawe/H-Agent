@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 
 use crate::task::{Due, Task};
 
@@ -221,7 +221,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir()
-            .join("agent-evolution-schedule-unit")
+            .join("h-schedule-unit")
             .join(format!("{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         root

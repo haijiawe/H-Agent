@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent_evolution_core::{Error, ErrorKind, Result};
+use h_core::{Error, ErrorKind, Result};
 
 use crate::http::{parse_retry_after, read_head, status_slug, Body};
 use crate::proxy::{is_loopback, no_proxy_matches, Proxy};
@@ -46,7 +46,7 @@ impl Default for ClientOptions {
         Self {
             timeout: DEFAULT_TIMEOUT,
             max_bytes: DEFAULT_MAX_BYTES,
-            user_agent: concat!("agent-evolution/", env!("CARGO_PKG_VERSION")).to_string(),
+            user_agent: concat!("h/", env!("CARGO_PKG_VERSION")).to_string(),
             max_redirects: MAX_REDIRECTS,
             ca_file: None,
             proxy: None,

@@ -4,7 +4,7 @@
 //
 // 数据是 GET /api/sessions/{id}/goal（crates/server/src/goal_route.rs），它把会话
 // 日志里的三行 goal/* 折成一个 GoalView。观感与信息结构照 Morrow 的
-// features/goal.tsx，但**只搬 Agent Evolution 真有的字段**：那边的 stopReason / summary /
+// features/goal.tsx，但**只搬 H 真有的字段**：那边的 stopReason / summary /
 // nextStep / evidence / createdAt / toolCalls 在 wire 上一个都没有，照着画出来就是编。
 //
 // 四条规矩：
@@ -20,7 +20,7 @@
 //      直接用 rounds 会让每个目标早一轮，而标题栏徽记用的是同一个 currentRound()。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import { currentRound, type Goal, type GoalStatus } from '../../api/delivery/goal';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -29,7 +29,7 @@ import './morrow-goal.css';
 /**
  * 面板用到的那一个调用。
  *
- * 不收整张 AgentEvolutionApi：它要求二十多个方法，而这里只碰一个。收窄之后 MorrowShell 继续
+ * 不收整张 HApi：它要求二十多个方法，而这里只碰一个。收窄之后 MorrowShell 继续
  * 按 <MorrowGoal model={model} onClose={...} /> 调用（数据源缺省由面板自己拿页面的
  * token 现建），测试也不用为了一个方法伪造整张接口。
  */
@@ -38,13 +38,13 @@ export interface GoalApi {
 }
 
 /** 缺省数据源：和 MorrowSearch / MorrowGit 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: AgentEvolutionClient | null = null;
+let sharedClient: HClient | null = null;
 function defaultSource(): GoalApi {
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient;
 }
 
-// ── 域内纯逻辑（对照参考实现的四个函数，只留下 Agent Evolution 有数据的那些） ──
+// ── 域内纯逻辑（对照参考实现的四个函数，只留下 H 有数据的那些） ──
 
 /** 状态词的人话。`unknown` 是我们的词，不是服务端的（见 api/delivery/goal.ts）。 */
 export const GOAL_STATUS_LABEL: Readonly<Record<GoalStatus, string>> = {
@@ -63,7 +63,7 @@ export function goalStatusText(status: GoalStatus): string {
 /**
  * 停下时那半句话。
  *
- * 参考实现的 goalStopReasonText 读的是 stopReason 成员，Agent Evolution 的 GoalView 没有这个
+ * 参考实现的 goalStopReasonText 读的是 stopReason 成员，H 的 GoalView 没有这个
  * 成员 —— 它把「为什么停」折进了 status。所以这个函数读 status，并且守住同一条规矩：
  * **停止不是完成**，一句话说清停在哪、以及它不算成功。
  */
@@ -100,7 +100,7 @@ export function goalRoundText(round: number, maxRounds: number): string {
  * 预算这一行。
  *
  * 参考实现的 goalBudgetText 报的是工具调用次数、运行时长与无进展轮数 —— 那三个计数
- * Agent Evolution 的 GoalView 一个都不给。这里只用它真有的两个数（maxRounds 与 rounds）算，
+ * H 的 GoalView 一个都不给。这里只用它真有的两个数（maxRounds 与 rounds）算，
  * 不编第三个：已用的轮 = rounds + 1（goal/created 带来第一轮）。
  */
 export function goalBudgetText(goal: Pick<Goal, 'rounds' | 'maxRounds'>): string {
@@ -284,7 +284,7 @@ export function MorrowGoal({ model, onClose, source }: MorrowGoalProps): JSX.Ele
             </dd>
           </div>
         </dl>
-        {/* 建立时间那一行参考实现有（formatGoalTime），Agent Evolution 的 GoalView 没有时间戳：
+        {/* 建立时间那一行参考实现有（formatGoalTime），H 的 GoalView 没有时间戳：
             goal 事件写在日志里，但这条 wire 值不带 ts。所以这里只说去哪儿看，不编时间。 */}
         <p className="mo-goal-meta mo-mono">{ui('morrow.goal.meta')}</p>
       </>

@@ -22,10 +22,7 @@ pub(super) fn grow(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Wri
     }
     if ctx.model.trim().is_empty() {
         report.result = "no-model".to_string();
-        let _ = writeln!(
-            stderr,
-            "agent-evolution self: grow needs a model; pass --model"
-        );
+        let _ = writeln!(stderr, "h self: grow needs a model; pass --model");
         return render_grow(ctx.options.json, &report, stdout, stderr);
     }
     if let Err(()) = ctx.run(&mut report, stderr) {
@@ -64,36 +61,35 @@ impl GrowCtx {
         let repo = match primary_repo_root() {
             Ok(path) => path,
             Err(message) => {
-                let _ = writeln!(stderr, "agent-evolution self: repository: {message}");
+                let _ = writeln!(stderr, "h self: repository: {message}");
                 return Err(EXIT_FAILURE);
             }
         };
         if let Err(message) = require_clean(&repo) {
-            let _ = writeln!(stderr, "agent-evolution self: {message}");
+            let _ = writeln!(stderr, "h self: {message}");
             return Err(EXIT_FAILURE);
         }
         let base = match git_text(&repo, &["rev-parse", "HEAD"]) {
             Ok(sha) => sha,
             Err(message) => {
-                let _ = writeln!(stderr, "agent-evolution self: HEAD: {message}");
+                let _ = writeln!(stderr, "h self: HEAD: {message}");
                 return Err(EXIT_FAILURE);
             }
         };
         let run_id = run_id();
-        let run_root = options.out.clone().unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("agent-evolution-grow")
-                .join(&run_id)
-        });
+        let run_root = options
+            .out
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("h-grow").join(&run_id));
         let worktree = run_root.join("worktree");
-        let branch = format!("agent-evolution-grow-{run_id}");
+        let branch = format!("h-grow-{run_id}");
         let session = format!("s_grow_{}", run_id.replace([':', '+'], "-"));
         let ledger = resolve_grow_ledger(&options, stderr)?;
         let ledger_entries = match &ledger {
             Some(path) => match read_ledger(path) {
                 Ok(entries) => entries,
                 Err(message) => {
-                    let _ = writeln!(stderr, "agent-evolution self: ledger: {message}");
+                    let _ = writeln!(stderr, "h self: ledger: {message}");
                     return Err(EXIT_FAILURE);
                 }
             },
@@ -167,7 +163,7 @@ impl GrowCtx {
         if let Err(err) = fs::create_dir_all(&self.run_root) {
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: cannot create {}: {err}",
+                "h self: cannot create {}: {err}",
                 self.run_root.display()
             );
             return Err(());
@@ -176,11 +172,11 @@ impl GrowCtx {
         report.run_root = self.run_root.display().to_string();
         if let Err(message) = create_worktree(&self.repo, &self.worktree, &self.branch, &self.base)
         {
-            let _ = writeln!(stderr, "agent-evolution self: worktree: {message}");
+            let _ = writeln!(stderr, "h self: worktree: {message}");
             return Err(());
         }
         if let Err(message) = exclude_agent_scratch(&self.worktree) {
-            let _ = writeln!(stderr, "agent-evolution self: worktree exclude: {message}");
+            let _ = writeln!(stderr, "h self: worktree exclude: {message}");
             return Err(());
         }
         Ok(())
@@ -205,7 +201,7 @@ impl GrowCtx {
                 report.result = "card-error".to_string();
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: read replay card {}: {err}",
+                    "h self: read replay card {}: {err}",
                     card_file.display()
                 );
                 return Err(());
@@ -215,28 +211,25 @@ impl GrowCtx {
             Ok(value) => value,
             Err(err) => {
                 report.result = "invalid-card".to_string();
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: replay card is not JSON: {err}"
-                );
+                let _ = writeln!(stderr, "h self: replay card is not JSON: {err}");
                 return Err(());
             }
         };
         let Some(id) = value.get("id").and_then(Value::as_str) else {
             report.result = "invalid-card".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: replay card has no id");
+            let _ = writeln!(stderr, "h self: replay card has no id");
             return Err(());
         };
         if id.trim().is_empty() {
             report.result = "invalid-card".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: replay card has an empty id");
+            let _ = writeln!(stderr, "h self: replay card has an empty id");
             return Err(());
         }
         let (_, old_total) = match next_card_id(&self.worktree) {
             Ok(value) => value,
             Err(message) => {
                 report.result = "card-error".to_string();
-                let _ = writeln!(stderr, "agent-evolution self: card id: {message}");
+                let _ = writeln!(stderr, "h self: card id: {message}");
                 return Err(());
             }
         };
@@ -245,21 +238,13 @@ impl GrowCtx {
         if let Some(parent) = path.parent() {
             if let Err(err) = fs::create_dir_all(parent) {
                 report.result = "card-error".to_string();
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution self: create {}: {err}",
-                    parent.display()
-                );
+                let _ = writeln!(stderr, "h self: create {}: {err}", parent.display());
                 return Err(());
             }
         }
         if let Err(err) = fs::write(&path, &text) {
             report.result = "card-error".to_string();
-            let _ = writeln!(
-                stderr,
-                "agent-evolution self: write {}: {err}",
-                path.display()
-            );
+            let _ = writeln!(stderr, "h self: write {}: {err}", path.display());
             return Err(());
         }
         report.agent_reason = "replay".to_string();
@@ -276,7 +261,7 @@ impl GrowCtx {
             Ok(value) => value,
             Err(message) => {
                 report.result = "card-error".to_string();
-                let _ = writeln!(stderr, "agent-evolution self: card id: {message}");
+                let _ = writeln!(stderr, "h self: card id: {message}");
                 return Err(());
             }
         };
@@ -286,10 +271,10 @@ impl GrowCtx {
             Ok(report) => report,
             Err(message) => {
                 report.result = "author-failed".to_string();
-                let _ = writeln!(stderr, "agent-evolution self: grow turn: {message}");
+                let _ = writeln!(stderr, "h self: grow turn: {message}");
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: worktree kept at {}",
+                    "h self: worktree kept at {}",
                     self.worktree.display()
                 );
                 return Err(());
@@ -310,9 +295,9 @@ impl GrowCtx {
             report.result = "scope-violation".to_string();
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: the author turn did not leave exactly one new card at {card_relative}"
+                "h self: the author turn did not leave exactly one new card at {card_relative}"
             );
-            let _ = writeln!(stderr, "agent-evolution self: status:\n{status}");
+            let _ = writeln!(stderr, "h self: status:\n{status}");
             return Err(());
         }
         report.new_card = new_id.clone();
@@ -335,7 +320,7 @@ impl GrowCtx {
             Ok(text) => text,
             Err(err) => {
                 report.result = "card-error".to_string();
-                let _ = writeln!(stderr, "agent-evolution self: read card: {err}");
+                let _ = writeln!(stderr, "h self: read card: {err}");
                 return Err(());
             }
         };
@@ -343,13 +328,13 @@ impl GrowCtx {
             Ok(value) => value,
             Err(err) => {
                 report.result = "invalid-card".to_string();
-                let _ = writeln!(stderr, "agent-evolution self: card is not JSON: {err}");
+                let _ = writeln!(stderr, "h self: card is not JSON: {err}");
                 return Err(());
             }
         };
         if card_json.get("id").and_then(Value::as_str) != Some(card.id.as_str()) {
             report.result = "invalid-card".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: card id is not {}", card.id);
+            let _ = writeln!(stderr, "h self: card id is not {}", card.id);
             return Err(());
         }
         report.card_path = Some(card_path.display().to_string());
@@ -379,7 +364,7 @@ impl GrowCtx {
             report.result = "eval-error".to_string();
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: cannot create {}: {err}",
+                "h self: cannot create {}: {err}",
                 live_root.display()
             );
             return Err(());
@@ -398,14 +383,14 @@ impl GrowCtx {
             report.result = "already-capable".to_string();
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: the new card passed unchanged; it is not harder, so it was not merged"
+                "h self: the new card passed unchanged; it is not harder, so it was not merged"
             );
             return Err(());
         }
         let card_relative = format!("tests/golden/general/{}", card.name);
         if let Err(message) = git_text(&self.worktree, &["add", &card_relative]) {
             report.result = "commit-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: git add: {message}");
+            let _ = writeln!(stderr, "h self: git add: {message}");
             return Err(());
         }
         if let Err(message) = git_text(
@@ -417,7 +402,7 @@ impl GrowCtx {
             ],
         ) {
             report.result = "commit-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: git commit: {message}");
+            let _ = writeln!(stderr, "h self: git commit: {message}");
             return Err(());
         }
         report.card_commit = git_text(&self.worktree, &["rev-parse", "HEAD"]).ok();
@@ -426,7 +411,7 @@ impl GrowCtx {
             report.result = "eval-error".to_string();
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: cannot create {}: {err}",
+                "h self: cannot create {}: {err}",
                 pre_root.display()
             );
             return Err(());
@@ -434,7 +419,7 @@ impl GrowCtx {
         let pre = run_all_eval(&self.worktree, &pre_root, &self.model, &target);
         let (pre_score, pre_failed) = eval_summary(&pre_root.join("eval.json"));
         report.pre_full = Some(Check {
-            command: "agent-evolution eval --general --live (all cards)".to_string(),
+            command: "h eval --general --live (all cards)".to_string(),
             ran: true,
             passed: pre.exit == EXIT_OK,
             exit_code: Some(pre.exit),
@@ -447,7 +432,7 @@ impl GrowCtx {
             report.result = "pre-regressed".to_string();
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: before repair the old set is not intact: {pre_score} (expected {expected_pre}, first failure {pre_failed:?})"
+                "h self: before repair the old set is not intact: {pre_score} (expected {expected_pre}, first failure {pre_failed:?})"
             );
             return Err(());
         }
@@ -463,7 +448,7 @@ impl GrowCtx {
         let live_root = self.run_root.join("live");
         let Some(brief) = latest_brief(&live_root) else {
             report.result = "eval-failed".to_string();
-            let _ = writeln!(stderr, "agent-evolution self: no failure brief was written");
+            let _ = writeln!(stderr, "h self: no failure brief was written");
             return Err(());
         };
         let mut repair_args = vec![
@@ -486,7 +471,7 @@ impl GrowCtx {
                 self.options
                     .verify
                     .clone()
-                    .unwrap_or_else(|| "cargo test --offline -p agent-evolution-cli".to_string()),
+                    .unwrap_or_else(|| "cargo test --offline -p h-cli".to_string()),
             );
         }
         match run_self_repair_child(&self.worktree, &repair_args) {
@@ -517,7 +502,7 @@ impl GrowCtx {
             report.result = "eval-error".to_string();
             let _ = writeln!(
                 stderr,
-                "agent-evolution self: cannot create {}: {err}",
+                "h self: cannot create {}: {err}",
                 post_root.display()
             );
             return Err(());
@@ -525,7 +510,7 @@ impl GrowCtx {
         let post = run_all_eval(&self.worktree, &post_root, &self.model, &target);
         let (post_score, post_failed) = eval_summary(&post_root.join("eval.json"));
         report.post_full = Some(Check {
-            command: "agent-evolution eval --general --live (all cards)".to_string(),
+            command: "h eval --general --live (all cards)".to_string(),
             ran: true,
             passed: post.exit == EXIT_OK,
             exit_code: Some(post.exit),
@@ -556,7 +541,7 @@ impl GrowCtx {
             if let Err(message) = apply_repair(&self.repo, &self.worktree, &self.branch, &self.base)
             {
                 report.result = "apply-failed".to_string();
-                let _ = writeln!(stderr, "agent-evolution self: apply: {message}");
+                let _ = writeln!(stderr, "h self: apply: {message}");
                 return Err(());
             }
             report.applied = true;
@@ -568,7 +553,7 @@ impl GrowCtx {
                     Ok(tag) => report.tag = Some(tag),
                     Err(message) => {
                         report.result = "tag-failed".to_string();
-                        let _ = writeln!(stderr, "agent-evolution self: tag: {message}");
+                        let _ = writeln!(stderr, "h self: tag: {message}");
                         return Err(());
                     }
                 }
@@ -595,7 +580,7 @@ impl GrowCtx {
                 .unwrap_or_else(|| self.base.clone())
         };
         let entry = EvolveLedgerEntry {
-            recorded_at: agent_evolution_market::store::now_rfc3339(),
+            recorded_at: h_market::store::now_rfc3339(),
             repo: self.repo.display().to_string(),
             baseline: "grow".to_string(),
             model: self.model.clone(),
@@ -611,7 +596,7 @@ impl GrowCtx {
             run_root: report.run_root.clone(),
         };
         if let Err(message) = append_ledger(path, &entry) {
-            let _ = writeln!(stderr, "agent-evolution self: ledger: {message}");
+            let _ = writeln!(stderr, "h self: ledger: {message}");
             report.ok = false;
             report.result = "ledger-failed".to_string();
         }
@@ -642,7 +627,7 @@ fn resolve_grow_ledger(
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "agent-evolution self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
+                    "h self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
                     err.message()
                 );
                 return Err(EXIT_FAILURE);
@@ -669,7 +654,7 @@ fn render_grow(
                 }
             }
             Err(err) => {
-                let _ = writeln!(stderr, "agent-evolution self: json: {err}");
+                let _ = writeln!(stderr, "h self: json: {err}");
                 EXIT_FAILURE
             }
         };
@@ -731,11 +716,7 @@ fn render_grow(
         let _ = writeln!(stdout, "  ledger:   {ledger}");
     }
     if !report.ok {
-        let _ = writeln!(
-            stderr,
-            "agent-evolution self: grow failed: {}",
-            report.result
-        );
+        let _ = writeln!(stderr, "h self: grow failed: {}", report.result);
         EXIT_FAILURE
     } else {
         EXIT_OK

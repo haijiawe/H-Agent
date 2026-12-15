@@ -14,15 +14,15 @@ public:
   - is_closed
   - is_bad_cursor
 may_import:
-  - agent-evolution-core
-  - agent-evolution-session
-  - agent-evolution-protocol
+  - h-core
+  - h-session
+  - h-protocol
 must_not:
   - write to a session log (the log is the only truth)
   - migrate an unknown schema version (drop and rebuild instead)
   - index tool output or any non-boundary event
   - import anything from L3
-gate: cargo test -p agent-evolution-store --offline
+gate: cargo test -p h-store --offline
 ---
 
 ## 目录
@@ -40,11 +40,11 @@ gate: cargo test -p agent-evolution-store --offline
 
 ## 公开面
 
-`Store::open(Options)`、`close`、`path`、`put`、`delete`、`list`、`search`、`stats`、`rebuild`；类型 `Options`（路径 + 可选时钟）、`Session`、`Hit`、`Stats`、`Query`；`Result<T> = std::result::Result<T, agent_evolution_core::Error>`。`is_closed` 与 `is_bad_cursor` 用来识别这两个哨兵错误，因为 `agent_evolution_core::Error` 没有 downcast。游标是 base64url 的不透明令牌，形状 `{"u":i64,"i":string}`，与冻结契约一致。
+`Store::open(Options)`、`close`、`path`、`put`、`delete`、`list`、`search`、`stats`、`rebuild`；类型 `Options`（路径 + 可选时钟）、`Session`、`Hit`、`Stats`、`Query`；`Result<T> = std::result::Result<T, h_core::Error>`。`is_closed` 与 `is_bad_cursor` 用来识别这两个哨兵错误，因为 `h_core::Error` 没有 downcast。游标是 base64url 的不透明令牌，形状 `{"u":i64,"i":string}`，与冻结契约一致。
 
 ## 依赖与边界
 
-依赖 `agent-evolution-core`（信封、`parse_log`、错误）、`agent-evolution-session`（投影）、`agent-evolution-protocol`（状态常量），以及带 bundled SQLite 的 `rusqlite`；`serde`/`serde_json` 用来编码游标和读取 payload 成员。这些都已在工作区预算内。`Options` 没有 logger 字段，因为本树里没有 slog 的对应物——被跳过的日志报到 stderr。
+依赖 `h-core`（信封、`parse_log`、错误）、`h-session`（投影）、`h-protocol`（状态常量），以及带 bundled SQLite 的 `rusqlite`；`serde`/`serde_json` 用来编码游标和读取 payload 成员。这些都已在工作区预算内。`Options` 没有 logger 字段，因为本树里没有 slog 的对应物——被跳过的日志报到 stderr。
 
 ## 不要做
 

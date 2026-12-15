@@ -1,4 +1,4 @@
-// The MCP form edits the same fields `agent-evolution mcp update` writes.
+// The MCP form edits the same fields `h mcp update` writes.
 //
 // Big-vendor MCP panels converge on the same shape: a list of servers, a
 // per-server editor for transport, command/args, env, headers and timeout, and

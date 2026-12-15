@@ -148,7 +148,7 @@ pub(super) fn write_briefs(dir: &Path, doc: &LiveRunReport<'_>) -> Result<PathBu
 
     let failed: Vec<&LiveTaskReport> = doc.tasks.iter().filter(|task| !task.passed).collect();
     let mut index = String::new();
-    index.push_str("# Agent Evolution improvement brief\n\n");
+    index.push_str("# H improvement brief\n\n");
     index.push_str(&format!("- Run: `{}`\n", doc.mode));
     index.push_str(&format!("- Model: `{}`\n", doc.model));
     index.push_str(&format!(
@@ -271,7 +271,7 @@ pub(super) fn write_task_brief(
     body.push_str("\n## Reproduce\n\n```\n");
     let suite = suite_for_mode(doc.mode);
     body.push_str(&format!(
-        "agent-evolution eval --{} --live --task {} --model {} --keep\n",
+        "h eval --{} --live --task {} --model {} --keep\n",
         suite.flag, task.id, doc.model
     ));
     body.push_str("```\n\n");
@@ -340,11 +340,7 @@ pub(crate) fn trend_for(
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution eval: history: read {}: {err}",
-                dir.display()
-            );
+            let _ = writeln!(stderr, "h eval: history: read {}: {err}", dir.display());
             return EXIT_FAILURE;
         }
     };
@@ -391,7 +387,7 @@ pub(crate) fn trend_for(
     if skipped > 0 {
         let _ = writeln!(
             stderr,
-            "agent-evolution eval: history: skipped {skipped} unreadable file(s)"
+            "h eval: history: skipped {skipped} unreadable file(s)"
         );
     }
     let shown = if total > 10 {

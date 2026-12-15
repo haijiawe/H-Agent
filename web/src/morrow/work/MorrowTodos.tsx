@@ -1,7 +1,7 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
 // 计划面板：顶部一条进度，下面是计划列表与工具活动。信息结构照 Morrow 的
-// features/progress.tsx 的 ProgressDock，但只画 Agent Evolution 两条路由真有的字段：
+// features/progress.tsx 的 ProgressDock，但只画 H 两条路由真有的字段：
 //   GET /api/sessions/{id}/todos    → {todos:[{text,status}], updatedAtSeq}
 //   GET /api/sessions/{id}/activity → {calls:[{callId,tool,state,turn,seq}]}
 //
@@ -15,7 +15,7 @@
 //      计划条目与活动条目都是文字。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentEvolutionClient } from '../../api/core/client';
+import { captureToken, HClient } from '../../api/core/client';
 import type { Activity, ActivityCall, Plan, PlanItem } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -27,10 +27,10 @@ export interface TodosApi {
   activity(sessionId: string, limit?: number): Promise<Activity>;
 }
 
-let sharedClient: AgentEvolutionClient | null = null;
+let sharedClient: HClient | null = null;
 function defaultSource(): TodosApi {
   // 与 MorrowGoal / MorrowGit 一致：缺省从页面 token 现建一个客户端。
-  sharedClient ??= new AgentEvolutionClient({ token: captureToken() });
+  sharedClient ??= new HClient({ token: captureToken() });
   return sharedClient;
 }
 

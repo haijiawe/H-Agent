@@ -1,4 +1,4 @@
-//! `agent-evolution cost` — aggregate token usage and optional cost across every
+//! `h cost` — aggregate token usage and optional cost across every
 //! completed or in-flight session log.
 //!
 //! The event log is the only source of truth. This command does not keep a
@@ -17,14 +17,14 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::Event;
-use agent_evolution_session::{Options, Store};
+use h_core::Event;
+use h_session::{Options, Store};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: agent-evolution cost [flags]
+pub const USAGE: &str = "usage: h cost [flags]
 
 Aggregate token usage from every session log under <dataDir>/sessions. Read-only.
 
@@ -36,16 +36,16 @@ Flags:
   --json               print one JSON object instead of the human table
 
 Price env (USD per million tokens; same names as the OTel span):
-  AGENT_EVOLUTION_PRICE_INPUT_PER_M
-  AGENT_EVOLUTION_PRICE_OUTPUT_PER_M
-  AGENT_EVOLUTION_PRICE_CACHED_PER_M
+  H_PRICE_INPUT_PER_M
+  H_PRICE_OUTPUT_PER_M
+  H_PRICE_CACHED_PER_M
 
 exit: 0 report written, 1 a session log is unreadable, 2 usage error
 ";
 
-const PRICE_INPUT: &str = "AGENT_EVOLUTION_PRICE_INPUT_PER_M";
-const PRICE_OUTPUT: &str = "AGENT_EVOLUTION_PRICE_OUTPUT_PER_M";
-const PRICE_CACHED: &str = "AGENT_EVOLUTION_PRICE_CACHED_PER_M";
+const PRICE_INPUT: &str = "H_PRICE_INPUT_PER_M";
+const PRICE_OUTPUT: &str = "H_PRICE_OUTPUT_PER_M";
+const PRICE_CACHED: &str = "H_PRICE_CACHED_PER_M";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupBy {
@@ -98,20 +98,20 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             "--json" => json = true,
             "--data-dir" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "agent-evolution cost: --data-dir needs a value");
+                    return usage_error(stderr, "h cost: --data-dir needs a value");
                 };
                 data_dir = Some(PathBuf::from(value));
                 index += 1;
             }
             "--group-by" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "agent-evolution cost: --group-by needs a value");
+                    return usage_error(stderr, "h cost: --group-by needs a value");
                 };
                 let Some(kind) = GroupBy::parse(value) else {
                     return usage_error(
                         stderr,
                         &format!(
-                            "agent-evolution cost: unknown group {value:?}; use session, model, provider or day"
+                            "h cost: unknown group {value:?}; use session, model, provider or day"
                         ),
                     );
                 };
@@ -120,12 +120,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             }
             "--since" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "agent-evolution cost: --since needs a date");
+                    return usage_error(stderr, "h cost: --since needs a date");
                 };
                 if !valid_date(value) {
                     return usage_error(
                         stderr,
-                        &format!("agent-evolution cost: --since must be YYYY-MM-DD, got {value:?}"),
+                        &format!("h cost: --since must be YYYY-MM-DD, got {value:?}"),
                     );
                 }
                 since = Some(value.clone());
@@ -133,34 +133,28 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             }
             "--until" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "agent-evolution cost: --until needs a date");
+                    return usage_error(stderr, "h cost: --until needs a date");
                 };
                 if !valid_date(value) {
                     return usage_error(
                         stderr,
-                        &format!("agent-evolution cost: --until must be YYYY-MM-DD, got {value:?}"),
+                        &format!("h cost: --until must be YYYY-MM-DD, got {value:?}"),
                     );
                 }
                 until = Some(value.clone());
                 index += 1;
             }
             other if other.starts_with('-') => {
-                return usage_error(
-                    stderr,
-                    &format!("agent-evolution cost: unknown flag {other:?}"),
-                );
+                return usage_error(stderr, &format!("h cost: unknown flag {other:?}"));
             }
             other => {
-                return usage_error(
-                    stderr,
-                    &format!("agent-evolution cost: unexpected argument {other:?}"),
-                );
+                return usage_error(stderr, &format!("h cost: unexpected argument {other:?}"));
             }
         }
     }
     if let (Some(since), Some(until)) = (&since, &until) {
         if since > until {
-            return usage_error(stderr, "agent-evolution cost: --since is after --until");
+            return usage_error(stderr, "h cost: --since is after --until");
         }
     }
     Ok(Options2 {
@@ -208,11 +202,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         None => match default_data_dir() {
             Ok(dir) => dir,
             Err(error) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent-evolution cost: read config: {}",
-                    one_line(error.message())
-                );
+                let _ = writeln!(stderr, "h cost: read config: {}", one_line(error.message()));
                 return EXIT_FAILURE;
             }
         },
@@ -225,12 +215,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     ) {
         Ok(report) => report,
         Err(message) => {
-            let _ = writeln!(stderr, "agent-evolution cost: {message}");
+            let _ = writeln!(stderr, "h cost: {message}");
             return EXIT_FAILURE;
         }
     };
     if options.json {
-        return crate::write_json(stdout, stderr, "agent-evolution cost", &report);
+        return crate::write_json(stdout, stderr, "h cost", &report);
     }
     render_human(stdout, &report);
     EXIT_OK
@@ -597,12 +587,11 @@ fn check_log(path: &Path) -> Result<(), String> {
             format!("{} is not a readable session log: {error}", path.display())
         })?;
         let version = value.get("v").and_then(Value::as_u64);
-        if !value.is_object() || version != Some(agent_evolution_core::event::FORMAT_VERSION as u64)
-        {
+        if !value.is_object() || version != Some(h_core::event::FORMAT_VERSION as u64) {
             return Err(format!(
                 "{} has an unknown event version (expected v{})",
                 path.display(),
-                agent_evolution_core::event::FORMAT_VERSION
+                h_core::event::FORMAT_VERSION
             ));
         }
     }
@@ -697,12 +686,12 @@ fn clip(value: &str, chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_evolution_core::{Event, EventType};
+    use h_core::{Event, EventType};
     use serde_json::json;
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-cost-{tag}-{}-{}",
+            "h-cost-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

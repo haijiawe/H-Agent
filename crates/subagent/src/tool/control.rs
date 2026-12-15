@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent_evolution_core::{Event, EventType};
-use agent_evolution_llm::ToolSpec;
-use agent_evolution_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
+use h_core::{Event, EventType};
+use h_llm::ToolSpec;
+use h_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -568,7 +568,7 @@ fn tail_events(path: &Path) -> Vec<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_evolution_session::Store;
+    use h_session::Store;
 
     /// A data directory with `sessions/`, and a writer for child logs that uses
     /// the real store so the test reads what production writes.
@@ -578,10 +578,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "agent-evolution-control-{name}-{}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir().join(format!("h-control-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("sessions")).expect("sessions dir");
             Scratch { dir }
@@ -593,8 +590,7 @@ mod tests {
 
         fn child(&self, id: &str, parent: &str, finish: bool, text: &str) {
             let path = child_log_path(&self.dir, id);
-            let store = Store::open(&path, agent_evolution_session::store::configured())
-                .expect("open child");
+            let store = Store::open(&path, h_session::store::configured()).expect("open child");
             store
                 .append(&Event::new(
                     id,

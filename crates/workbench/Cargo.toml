@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-workbench"
+name = "h-workbench"
 description = "workbench capability packs parsed from Markdown plus YAML frontmatter"
 version.workspace = true
 edition.workspace = true

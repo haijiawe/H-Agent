@@ -20,8 +20,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use agent_evolution_llm::ToolSpec;
-use agent_evolution_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
+use h_llm::ToolSpec;
+use h_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde_json::{json, Value};
 
 /// Wire name of the terminal tool.
@@ -323,8 +323,8 @@ mod tests {
 
     // --- terminal tool + guard -------------------------------------------
 
-    use agent_evolution_llm::ToolSpec;
-    use agent_evolution_tool::{Call, Result as ToolResult, Tool};
+    use h_llm::ToolSpec;
+    use h_tool::{Call, Result as ToolResult, Tool};
 
     struct EchoTool;
 

@@ -38,7 +38,7 @@ function digestOf(text: string): string {
 /** A workspace with one directory and one file at the root. */
 function workspace(overrides: Partial<WorkbenchApi> = {}): WorkbenchApi {
   const files: Record<string, FileText> = {
-    'readme.md': textFile('readme.md', '# agent-evolution\n'),
+    'readme.md': textFile('readme.md', '# h\n'),
     'src/main.ts': textFile('src/main.ts', 'export const x = 1;\n'),
   };
   return {
@@ -205,7 +205,7 @@ describe('Workbench', () => {
 
     await waitFor(() => view.container.querySelector('.wb-textarea') !== null);
     expect(view.container.querySelector('.wb-tab-label')?.textContent).toContain('readme.md');
-    expect(view.container.querySelector<HTMLTextAreaElement>('.wb-textarea')?.value).toBe('# agent-evolution\n');
+    expect(view.container.querySelector<HTMLTextAreaElement>('.wb-textarea')?.value).toBe('# h\n');
     view.unmount();
   });
 
@@ -266,7 +266,7 @@ describe('Workbench', () => {
       'value',
     )?.set;
     interact(() => {
-      setValue?.call(editor, '# agent-evolution, edited\n');
+      setValue?.call(editor, '# h, edited\n');
       editor.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
@@ -278,7 +278,7 @@ describe('Workbench', () => {
       );
     });
     await waitFor(() => saveFile.mock.calls.length === 1);
-    expect(saveFile).toHaveBeenCalledWith(SESSION, 'readme.md', '# agent-evolution, edited\n', digestOf('# agent-evolution\n'));
+    expect(saveFile).toHaveBeenCalledWith(SESSION, 'readme.md', '# h, edited\n', digestOf('# h\n'));
     await waitFor(() => !(view.container.textContent ?? '').includes('有未保存的改动'));
     view.unmount();
   });

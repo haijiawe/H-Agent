@@ -1,6 +1,6 @@
 //! Recording the last verify and pull-request report for the browser.
 //!
-//! `agent-evolution verify --session` and `agent-evolution pr` call this after they have built a
+//! `h verify --session` and `h pr` call this after they have built a
 //! report. The file is a cache, not a second truth: the command's stdout and
 //! exit code remain authoritative, and a failed cache write is a warning rather
 //! than a changed verdict.
@@ -22,7 +22,7 @@ const VERSION: u64 = 1;
 const MAX_REPORT_BYTES: usize = 4 << 20;
 
 /// Resolve the data directory the same way the rest of the CLI does: an
-/// explicit flag wins, then `config.json`, then the agent-evolution home.
+/// explicit flag wins, then `config.json`, then the h home.
 pub fn data_dir(raw: &str, configured: &str) -> Result<PathBuf, String> {
     if !raw.trim().is_empty() {
         return Ok(PathBuf::from(raw.trim()));
@@ -116,7 +116,7 @@ mod tests {
             // not unique enough and a shared directory made one Drop delete the
             // other test's live directory on Windows.
             let path = std::env::temp_dir().join(format!(
-                "agent-evolution-delivery-write-{}-{}",
+                "h-delivery-write-{}-{}",
                 std::process::id(),
                 NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
             ));

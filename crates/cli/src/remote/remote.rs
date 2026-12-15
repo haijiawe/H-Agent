@@ -1,6 +1,6 @@
 //! Shared parsing for the remote SSH shell flags.
 //!
-//! Remote commands execute outside Agent Evolution's local sandbox. The CLI therefore
+//! Remote commands execute outside H's local sandbox. The CLI therefore
 //! refuses to combine them with `read-only` or `workspace-write`; claiming a
 //! containment that is not installed would be worse than refusing the flag.
 
@@ -9,9 +9,9 @@ use std::path::Path;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_evolution_exec::{Pipe, Result as ExecResult};
-use agent_evolution_sandbox::Mode;
-use agent_evolution_tool::RemoteShell;
+use h_exec::{Pipe, Result as ExecResult};
+use h_sandbox::Mode;
+use h_tool::RemoteShell;
 
 /// The four flag values that describe one remote shell. Empty strings mean the
 /// flag was absent; `port` is already parsed because a malformed port is a
@@ -59,7 +59,7 @@ pub fn resolve(flags: Flags<'_>, mode: Mode) -> Result<Option<RemoteShell>, Stri
     }
     if mode != Mode::FullAccess {
         return Err(format!(
-            "remote ssh commands run outside Agent Evolution's local sandbox, so --sandbox {} would overstate what is enforced; use --sandbox full-access and treat the remote account as the boundary",
+            "remote ssh commands run outside H's local sandbox, so --sandbox {} would overstate what is enforced; use --sandbox full-access and treat the remote account as the boundary",
             mode.as_str()
         ));
     }
@@ -83,7 +83,7 @@ fn run_probe(remote: &RemoteShell, script: &str) -> Result<ExecResult, String> {
 
 /// Fail closed unless the local and remote directories are actually one tree.
 ///
-/// Both sides write a uniquely named marker under `.agent-evolution/` and read each
+/// Both sides write a uniquely named marker under `.h/` and read each
 /// other's marker. A live shared mount or a bidirectional sync passes; two
 /// independent trees do not, and a one-time clone is not enough. The markers
 /// are removed on every path, including failure, but a killed process can leave
@@ -97,8 +97,8 @@ where
     F: Fn(&str) -> Result<ExecResult, String>,
 {
     let nonce = marker_nonce();
-    let local_rel = format!(".agent-evolution/.ssh-workspace-check-{nonce}-local");
-    let remote_rel = format!(".agent-evolution/.ssh-workspace-check-{nonce}-remote");
+    let local_rel = format!(".h/.ssh-workspace-check-{nonce}-local");
+    let remote_rel = format!(".h/.ssh-workspace-check-{nonce}-remote");
     let local_marker = local.join(&local_rel);
     let remote_marker_in_local = local.join(&remote_rel);
     let local_token = format!("local-{nonce}");
@@ -136,7 +136,7 @@ where
         }
 
         let write = run(&format!(
-            "mkdir -p .agent-evolution && printf '%s' '{remote_token}' > {remote_rel}"
+            "mkdir -p .h && printf '%s' '{remote_token}' > {remote_rel}"
         ))?;
         if write.exit_code != 0 {
             return Err(format!(
@@ -179,10 +179,10 @@ where
     F: Fn(&str) -> Result<ExecResult, String>,
 {
     let nonce = marker_nonce();
-    let marker = format!(".agent-evolution/.ssh-fs-check-{nonce}");
+    let marker = format!(".h/.ssh-fs-check-{nonce}");
     let token = format!("remote-fs-{nonce}");
     let script = format!(
-        "mkdir -p .agent-evolution || exit 7; printf '%s' '{token}' > {marker} || exit 7; cat {marker} || exit 4; rm -f {marker} || true"
+        "mkdir -p .h || exit 7; printf '%s' '{token}' > {marker} || exit 7; cat {marker} || exit 4; rm -f {marker} || true"
     );
     let result = run(&script)?;
     if result.exit_code != 0 {
@@ -251,10 +251,8 @@ mod tests {
 
     impl TempDir {
         fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "agent-evolution-remote-check-{label}-{}",
-                marker_nonce()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("h-remote-check-{label}-{}", marker_nonce()));
             fs::create_dir_all(&path).expect("temp dir");
             Self(path)
         }
@@ -296,7 +294,7 @@ mod tests {
                     }),
                 };
             }
-            if script.starts_with("mkdir -p .agent-evolution && printf '%s' '") {
+            if script.starts_with("mkdir -p .h && printf '%s' '") {
                 let token = script
                     .split("printf '%s' '")
                     .nth(1)
@@ -362,8 +360,8 @@ mod tests {
         let remote = RemoteShell::new("host", "/remote").expect("remote");
         check_shared_workspace_with(&remote, &dir.0, shared_runner(dir.0.clone()))
             .expect("a shared tree passes");
-        let leftovers = fs::read_dir(dir.0.join(".agent-evolution"))
-            .expect("the check creates .agent-evolution")
+        let leftovers = fs::read_dir(dir.0.join(".h"))
+            .expect("the check creates .h")
             .filter_map(|entry| entry.ok())
             .filter(|entry| {
                 entry
@@ -402,8 +400,8 @@ mod tests {
             .expect_err("independent trees must not pass");
         assert!(error.contains("does not see the marker"), "{error}");
         assert!(
-            !dir.0.join(".agent-evolution").exists()
-                || fs::read_dir(dir.0.join(".agent-evolution"))
+            !dir.0.join(".h").exists()
+                || fs::read_dir(dir.0.join(".h"))
                     .expect("dir")
                     .filter_map(|entry| entry.ok())
                     .all(|entry| !entry
@@ -417,7 +415,7 @@ mod tests {
     #[test]
     fn a_local_workspace_that_cannot_be_written_is_refused() {
         let dir = TempDir::new("local-read-only");
-        fs::write(dir.0.join(".agent-evolution"), b"not a directory").expect("fixture");
+        fs::write(dir.0.join(".h"), b"not a directory").expect("fixture");
         let remote = RemoteShell::new("host", "/remote").expect("remote");
         let runner = |_script: &str| Ok(ok_result(Vec::new()));
         let error = check_shared_workspace_with(&remote, &dir.0, runner)

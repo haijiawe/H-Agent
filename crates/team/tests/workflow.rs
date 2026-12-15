@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agent_evolution_team::{
+use h_team::{
     run_workflow, Board, RecordingRunner, Step, Workflow, MAX_NAME_LEN, WORKFLOW_VERSION,
 };
 
@@ -14,7 +14,7 @@ fn temp_dir(label: &str) -> std::path::PathBuf {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "agent-evolution-team-workflow-{}-{}-{}-{}",
+        "h-team-workflow-{}-{}-{}-{}",
         std::process::id(),
         stamp,
         NEXT.fetch_add(1, Ordering::SeqCst),
@@ -83,7 +83,7 @@ fn a_ring_of_steps_is_refused_before_anything_starts() {
         ]
     }"#;
     let error = Workflow::parse(bytes).expect_err("a ring is refused");
-    assert_eq!(error.kind(), agent_evolution_core::ErrorKind::Invalid);
+    assert_eq!(error.kind(), h_core::ErrorKind::Invalid);
     let message = error.message();
     assert!(message.contains("\"a\""), "{message}");
     assert!(message.contains("\"b\""), "{message}");
@@ -161,11 +161,11 @@ fn a_run_dispatches_level_by_level_and_reports_each_step() {
     // The board now says both steps completed, which is what a resume reads.
     assert_eq!(
         board.task("read").map(|task| task.status),
-        Some(agent_evolution_team::Status::Completed)
+        Some(h_team::Status::Completed)
     );
     assert_eq!(
         board.task("fix").map(|task| task.status),
-        Some(agent_evolution_team::Status::Completed)
+        Some(h_team::Status::Completed)
     );
 }
 
@@ -210,14 +210,13 @@ fn a_second_run_retries_only_what_is_not_completed() {
     ]);
 
     // First run: the read succeeds, the fix fails. The board keeps the read.
-    let half =
-        agent_evolution_team::RecordingRunner::from_fn(|call: &agent_evolution_team::Call| {
-            if call.name() == "fix" {
-                Ok(agent_evolution_team::WorkerResult::failed("no"))
-            } else {
-                Ok(agent_evolution_team::WorkerResult::ok("done"))
-            }
-        });
+    let half = h_team::RecordingRunner::from_fn(|call: &h_team::Call| {
+        if call.name() == "fix" {
+            Ok(h_team::WorkerResult::failed("no"))
+        } else {
+            Ok(h_team::WorkerResult::ok("done"))
+        }
+    });
     let first = run_workflow(&plan, &board, &dir, &half, 1).expect("first run");
     assert!(!first.ok());
     assert_eq!(half.calls(), 2);

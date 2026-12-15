@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agent_evolution_mcp::{
+use h_mcp::{
     dial, CallResult, Client, Error, Logger, NoopLogger, Server, ServerInfo, Transport,
     PROTOCOL_VERSION,
 };
@@ -84,7 +84,7 @@ fn text(result: &CallResult) -> String {
         .unwrap_or_default()
 }
 
-fn notifications(client: &mut Box<dyn Client>) -> Vec<agent_evolution_mcp::Notification> {
+fn notifications(client: &mut Box<dyn Client>) -> Vec<h_mcp::Notification> {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = client.notifications();
@@ -422,31 +422,28 @@ fn minimal_environment_is_used_by_default() {
     wait_for(&rx, "tool:env");
     let env = text(&result);
     assert!(env.contains("PATH="), "env was {env}");
-    assert!(!env.contains("AGENT_EVOLUTION_SECRET"), "env was {env}");
+    assert!(!env.contains("H_SECRET"), "env was {env}");
     let _ = client.close();
 }
 
 #[test]
 fn explicit_environment_is_exact() {
     let mut config = server("plain", None, 0);
-    config.env = vec!["AGENT_EVOLUTION_SECRET=only".into(), "EMPTY=".into()];
+    config.env = vec!["H_SECRET=only".into(), "EMPTY=".into()];
     let (logger, rx) = CapturingLogger::new();
     let mut client = dial(&config, logger).expect("dial");
     client.initialize().expect("initialize");
     let result = client.call("env", json!({})).expect("env");
     wait_for(&rx, "tool:env");
     let env = text(&result);
-    assert!(env.contains("AGENT_EVOLUTION_SECRET=only"), "env was {env}");
+    assert!(env.contains("H_SECRET=only"), "env was {env}");
     assert!(!env.contains("PATH="), "env was {env}");
     let _ = client.close();
 }
 
 #[test]
 fn graceful_close_writes_marker() {
-    let marker = std::env::temp_dir().join(format!(
-        "agent-evolution-mcp-graceful-{}.marker",
-        std::process::id()
-    ));
+    let marker = std::env::temp_dir().join(format!("h-mcp-graceful-{}.marker", std::process::id()));
     let _ = fs::remove_file(&marker);
     let (logger, _rx) = CapturingLogger::new();
     let mut client = dial(&server("plain", Some(&marker), 0), logger).expect("dial");

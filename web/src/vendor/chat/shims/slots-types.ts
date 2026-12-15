@@ -1,5 +1,5 @@
 import type * as React from 'react';
-// DSH 的 slots 包把「组件需要哪些框架插槽」编码成类型；agent-evolution 没有 cordis，
+// DSH 的 slots 包把「组件需要哪些框架插槽」编码成类型；h 没有 cordis，
 // 所以这两个类型直接列出切片组件解构出来的 props（形状与原版调用点一致）。
 // 泛型 K 保留原版的调用写法（PropsRenderSlots<'a' | 'b'>），用 keys 成员承载，
 // 再 Pick 掉——组件只读 renderSlot / 内容 props，不读 keys。
@@ -15,7 +15,7 @@ interface SlotBundle<K extends string> {
   renderSlot: RenderSlot;
   /**
    * 插槽链：按顺序问每个插件要不要占这一格，第一个回答非 null 的胜出。
-   * agent-evolution 没有插件宿主，宿主侧实现它时就是把 fallback 原样交回去。
+   * h 没有插件宿主，宿主侧实现它时就是把 fallback 原样交回去。
    */
   renderSlotChain: (key: K, props: unknown, options?: { readonly fallback?: React.ReactNode }) => React.ReactNode;
   keys: K;
@@ -42,14 +42,14 @@ type FactoryPropsFor<K extends string> = K extends 'conversation.chat.reasoning.
 /** 工厂槽 props：用户正文用完整 bundle，推理正文只用文本/流式/标签。 */
 export type FactoryComponentPropsOf<K extends string = string> = FactoryPropsFor<K>;
 
-// DSH 的 Translate 是按键集窄化的翻译函数；agent-evolution 的 t 接受任意键，
+// DSH 的 Translate 是按键集窄化的翻译函数；h 的 t 接受任意键，
 // 协变地满足任何窄键集（message-chrome 的 ClockTranslate / RunDurationTranslate）。
 export type Translate<K extends string = string> = (
   key: K,
   params?: Readonly<Record<string, string | number>>,
 ) => string;
 
-// DSH 的注入面是一张 cordis service 表；agent-evolution 直接把它摊成 props 成员，
+// DSH 的注入面是一张 cordis service 表；h 直接把它摊成 props 成员，
 // 所以 InjectFace 就是恒等——组件解构出来的成员名不变。
 export type InjectFace<T> = T;
 

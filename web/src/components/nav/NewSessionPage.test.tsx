@@ -26,7 +26,7 @@ function pack(partial: Partial<WorkbenchInfo> & { slug: string }): WorkbenchInfo
     skills: [],
     experts: [],
     builtin: true,
-    path: 'D:\\agent-evolution\\workbenches\\' + partial.slug,
+    path: 'D:\\h\\workbenches\\' + partial.slug,
     ...partial,
   };
 }
@@ -52,7 +52,7 @@ function props(overrides: Partial<NewSessionPageProps> = {}): NewSessionPageProp
     creating: false,
     createError: null,
     // The folder comes from the conversation column; this page only reports it.
-    workspace: 'D:\\agent-evolution',
+    workspace: 'D:\\h',
     defaultSlug: 'general',
     onCreate: () => undefined,
     onRetry: () => undefined,
@@ -119,7 +119,7 @@ describe('NewSessionPage', () => {
     expect(workbench.options[0]?.textContent).toContain('默认');
     expect(select(container, 'new-approval').value).toBe('web');
     // 路径和工作台说明各一句，不是一块摘要面板。
-    expect(container.querySelector('[data-testid="new-where"]')?.textContent).toBe('D:\\agent-evolution');
+    expect(container.querySelector('[data-testid="new-where"]')?.textContent).toBe('D:\\h');
     expect(container.querySelector('.nav-start-note')?.textContent).toContain('不预设行业的助手');
   });
 
@@ -150,7 +150,7 @@ describe('NewSessionPage', () => {
     press(box(container), 'Enter');
 
     expect(requests).toEqual([{
-      workspace: 'D:\\agent-evolution',
+      workspace: 'D:\\h',
       workbench: 'general',
       model: '',
       approve: 'web',
@@ -232,7 +232,7 @@ describe('NewSessionPage', () => {
     interact(() => startButton(container).click());
 
     expect(requests).toEqual([{
-      workspace: 'D:\\agent-evolution',
+      workspace: 'D:\\h',
       workbench: 'general',
       model: '',
       approve: 'always',
@@ -241,13 +241,13 @@ describe('NewSessionPage', () => {
   });
 
   it('names the reason a relative folder cannot be used', () => {
-    live = mount(<NewSessionPage {...props({ workspace: 'agent-evolution' })} />);
+    live = mount(<NewSessionPage {...props({ workspace: 'h' })} />);
     const { container } = live;
     typeInto(box(container), '做点什么');
 
     expect(startButton(container).disabled).toBe(true);
     expect(container.querySelector('[data-testid="new-where"]')?.textContent)
-      .toBe('必须是已存在的绝对路径，例如 D:\\agent-evolution');
+      .toBe('必须是已存在的绝对路径，例如 D:\\h');
   });
 
   it('makes the workspace a chooser on this page, not a line of small print', () => {
@@ -256,7 +256,7 @@ describe('NewSessionPage', () => {
     live = mount(
       <NewSessionPage
         {...props({
-          workspaces: ['D:\\agent-evolution', 'D:\\work\\other'],
+          workspaces: ['D:\\h', 'D:\\work\\other'],
           onPickWorkspace: () => {
             picks.push(1);
           },
@@ -266,7 +266,7 @@ describe('NewSessionPage', () => {
     );
     const pick = live.container.querySelector<HTMLButtonElement>('[data-testid="new-workspace-pick"]');
     if (pick === null) throw new Error('no workspace picker');
-    expect(pick.textContent).toContain('agent-evolution');
+    expect(pick.textContent).toContain('h');
     interact(() => pick.click());
     expect(picks).toHaveLength(1);
 
@@ -322,12 +322,12 @@ describe('NewSessionPage', () => {
   });
 
   it('canCreate refuses relative paths, an empty prompt, a missing pack and a create in flight', () => {
-    const ok = { pack: PACKS[0], workspace: 'D:\\agent-evolution', creating: false, prompt: '做点什么' };
+    const ok = { pack: PACKS[0], workspace: 'D:\\h', creating: false, prompt: '做点什么' };
     expect(canCreate(ok)).toBe(true);
-    expect(canCreate({ ...ok, workspace: 'agent-evolution' })).toBe(false);
+    expect(canCreate({ ...ok, workspace: 'h' })).toBe(false);
     expect(canCreate({ ...ok, prompt: '   ' })).toBe(false);
     expect(canCreate({ ...ok, pack: undefined })).toBe(false);
     expect(canCreate({ ...ok, creating: true })).toBe(false);
-    expect(canCreate({ ...ok, workspace: '/home/u/agent-evolution' })).toBe(true);
+    expect(canCreate({ ...ok, workspace: '/home/u/h' })).toBe(true);
   });
 });

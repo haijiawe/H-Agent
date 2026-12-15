@@ -1,4 +1,4 @@
-// agent-evolution 侧的「框架插槽」实现：DSH 用 cordis service 注入的这些 Hook/渲染器，
+// h 侧的「框架插槽」实现：DSH 用 cordis service 注入的这些 Hook/渲染器，
 // 在这里是模块级稳定函数 + 中文字典。身份稳定是刻意的——vendored 组件全是 memo，
 // 每渲染新建一个函数会把 memo 打穿，流式时会整列重渲。
 import { useEffect, useRef, useState } from 'react';
@@ -22,7 +22,7 @@ export const useDisclosure: UseDisclosure = () => {
 };
 
 /**
- * agent-evolution 没有 DSH 的整套呈现策略：settled 的思考也允许预览首行；整回合折叠关掉
+ * h 没有 DSH 的整套呈现策略：settled 的思考也允许预览首行；整回合折叠关掉
  * （档位在行投影层 rows.ts 做，组件层再折一次会双折）；过程组按「收起」呈现。
  */
 export const POLICY = {
@@ -32,7 +32,7 @@ export const POLICY = {
   stepGrouping: 'collapsed',
   collapseTiming: 'next-input',
   liveProcessDetail: false,
-  // 呈现档位。agent-evolution 的「详细/精简」是行投影层的三档，不是 DSH 的两个 transcript
+  // 呈现档位。h 的「详细/精简」是行投影层的三档，不是 DSH 的两个 transcript
   // 视图；这里给 'full' 只是让原件里「是否缩略」的分支取不缩略的一侧。
   mode: 'full',
 } as const satisfies PresentationPolicy;

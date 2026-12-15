@@ -24,8 +24,8 @@ function run(mutator) {
       encoding: 'utf8',
       env: {
         ...process.env,
-        AGENT_EVOLUTION_PROTOCOL_RUST: rust,
-        AGENT_EVOLUTION_PROTOCOL_TS: ts,
+        H_PROTOCOL_RUST: rust,
+        H_PROTOCOL_TS: ts,
       },
     });
   } finally {

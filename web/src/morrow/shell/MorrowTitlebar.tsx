@@ -2,16 +2,16 @@
 //
 // 标题栏（Wave 2）：44px 三段网格——左工作区、中会话标题、右模型与状态点。
 // 结构取自 Morrow 的 features/shell.tsx TitleBar，去掉 window.morrow 窗口控制、
-// 创作台入口与全部 store 读取；Agent Evolution 是浏览器/Tauri，窗口控制归宿主。
+// 创作台入口与全部 store 读取；H 是浏览器/Tauri，窗口控制归宿主。
 //
-// Wave 2b：按「只搬 Agent Evolution 真有数据的」补齐三处 Morrow 结构——
+// Wave 2b：按「只搬 H 真有数据的」补齐三处 Morrow 结构——
 // 工作区 chip 的文件夹图标（Morrow 的 WorkspaceChip 有，数据就是 workspace）、
-// 无活动会话时的中列品牌字（Morrow 的 tb-center 是标题/品牌二选一，Agent Evolution 的
+// 无活动会话时的中列品牌字（Morrow 的 tb-center 是标题/品牌二选一，H 的
 // activeSessionId 为 null 就对应那一支）、状态点的可读状态名（Morrow 的 StatusDot
 // 带 role/aria-label；这里原来只有颜色与小字标题）。
 // 没搬的：目标徽记（模型里没有 goal 投影）、浏览器/终端/画布/主题开关（预览里
 // 没有对应行为，加了就是点了没反应）、窗口控制（归宿主）、临时对话徽记（模型里
-// 没有 temporary 字段）、创作台入口（Agent Evolution 没有这个面板）。
+// 没有 temporary 字段）、创作台入口（H 没有这个面板）。
 import type { JSX, ReactNode } from 'react';
 import { FolderIcon, MenuIcon } from '../shared/icons';
 import type { MorrowShellModel } from '../shared/types';
@@ -19,7 +19,7 @@ import { t as ui } from '../../i18n';
 
 export interface MorrowTitlebarProps {
   model: MorrowShellModel;
-  /** 点工作区名回到 Agent Evolution 原有路由。 */
+  /** 点工作区名回到 H 原有路由。 */
   onLeave: () => void;
   /**
    * 窄屏会话抽屉。桌面左栏常驻时按钮由 CSS 隐藏；不传就完全不画，
@@ -29,7 +29,7 @@ export interface MorrowTitlebarProps {
   /** 抽屉是否打开；只用于 aria-expanded，不决定渲染。 */
   sidebarOpen?: boolean;
   /**
-   * 右栏开关。Morrow 的标题栏有画布开关，Agent Evolution 的预览里右栏有四个视图
+   * 右栏开关。Morrow 的标题栏有画布开关，H 的预览里右栏有四个视图
    * （画布 / 团队 / 交付 / 收起），所以这个按钮管的是「右栏要不要在」，
    * 不是「画布要不要在」。不传就不画——没有行为的按钮一个都不做。
    */
@@ -101,7 +101,7 @@ export function MorrowTitlebar({
       </div>
       <div className="tb-center">
         {/* Morrow 在这里二选一：有会话显示标题（双击重命名），没有则显示品牌字。
-            Agent Evolution 的 activeSessionId 为 null 就是「没有活动会话」那一支；
+            H 的 activeSessionId 为 null 就是「没有活动会话」那一支；
             品牌字是静态文本，不是链接也不是按钮。 */}
         {model.activeSessionId === null ? (
           <span className="tb-brand" aria-label={product}>

@@ -31,12 +31,12 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use agent_evolution_core::{Error, ErrorKind, Result as CoreResult};
+use h_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
 
 /// The channel the harness uses to tell its own re-executed self what to confine.
-pub(crate) const HELPER_ENV: &str = "AGENT_EVOLUTION_SANDBOX_ACL_SPEC";
+pub(crate) const HELPER_ENV: &str = "H_SANDBOX_ACL_SPEC";
 
 type Sid = *mut c_void;
 type Acl = *mut c_void;
@@ -452,7 +452,7 @@ fn label_marker(workspace: &str) -> PathBuf {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    base.join("agent-evolution-sandbox-labels").join(format!(
+    base.join("h-sandbox-labels").join(format!(
         "{:016x}-{created:016x}.done",
         workspace_hash(workspace)
     ))
@@ -471,7 +471,7 @@ fn scratch_dir(workspace: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("agent-evolution-scratch")
+    base.join("h-scratch")
         .join(format!("{hash:016x}-{}-{nanos}", std::process::id()))
 }
 
@@ -1094,7 +1094,7 @@ fn grant_write(
             format!(
                 "sandbox: windows acl: {} carries an AppContainer package SID {package}; a Low \
                  token cannot read or write objects with this ACE. If it is a legacy \
-                 agent-evolution profile, remove it with `icacls {} /remove:g *{package} /T /C` \
+                 h profile, remove it with `icacls {} /remove:g *{package} /T /C` \
                  before workspace-write",
                 path.display(),
                 path.display()
@@ -1679,7 +1679,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     let spec: WrapperSpec = match serde_json::from_str(&raw) {
         Ok(spec) => spec,
         Err(error) => {
-            eprintln!("agent-evolution: sandbox wrapper: bad spec: {error}");
+            eprintln!("h: sandbox wrapper: bad spec: {error}");
             return Some(1);
         }
     };
@@ -1687,7 +1687,7 @@ pub(crate) fn helper_code() -> Option<i32> {
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {
-        eprintln!("agent-evolution: sandbox wrapper: no program to run");
+        eprintln!("h: sandbox wrapper: no program to run");
         return Some(1);
     };
     let args: Vec<String> = arguments
@@ -1696,7 +1696,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     match run_in_restricted(&spec, &program, &args, spec.raw_cmd_line.as_deref()) {
         Ok(code) => Some(code as i32),
         Err(error) => {
-            eprintln!("agent-evolution: sandbox: {}", error.message());
+            eprintln!("h: sandbox: {}", error.message());
             Some(1)
         }
     }
@@ -1769,10 +1769,7 @@ mod tests {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        let dir = base.join(format!(
-            "agent-evolution-package-sid-test-{}",
-            std::process::id()
-        ));
+        let dir = base.join(format!("h-package-sid-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create test directory");
 

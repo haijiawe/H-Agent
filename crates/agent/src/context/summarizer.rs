@@ -8,9 +8,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use agent_evolution_core::{Error, ErrorKind, Event, Result};
-use agent_evolution_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
-use agent_evolution_session::{Projection, Snapshot};
+use h_core::{Error, ErrorKind, Event, Result};
+use h_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
+use h_session::{Projection, Snapshot};
 use serde_json::{Map, Value};
 
 use crate::cancel::Cancel;
@@ -434,11 +434,11 @@ impl Drop for SummarizerClose {
     }
 }
 
-/// `agent-evolution-session` owns the compaction writer and declares `Summarizer` in the
+/// `h-session` owns the compaction writer and declares `Summarizer` in the
 /// consumer, exactly as Go's `session.Summarizer` interface does. This impl is
 /// the bridge: the provider-backed summary is one implementation of that trait,
 /// not a dependency of the session crate (which must not know a model exists).
-impl agent_evolution_session::Summarizer for ProviderSummarizer {
+impl h_session::Summarizer for ProviderSummarizer {
     fn summarize(&self, events: &[Event]) -> Result<String> {
         ProviderSummarizer::summarize(self, events)
     }

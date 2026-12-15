@@ -57,13 +57,12 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/doctor",
-        purpose: "与 `agent-evolution doctor` 相同的只读环境检查；无法运行的检查报 SKIP，不报 OK",
+        purpose: "与 `h doctor` 相同的只读环境检查；无法运行的检查报 SKIP，不报 OK",
     },
     Route {
         method: "GET",
         path: "/api/index",
-        purpose:
-            "与 `agent-evolution index` 相同的索引总数；索引不存在时 available=false，不编造 0 行",
+        purpose: "与 `h index` 相同的索引总数；索引不存在时 available=false，不编造 0 行",
     },
     Route {
         method: "POST",

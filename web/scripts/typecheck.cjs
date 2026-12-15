@@ -26,7 +26,7 @@ if (process.platform === "win32" && /[^\x00-\x7F]/.test(root)) {
   const lib = path.join(path.dirname(packageJson), "lib");
   const version = JSON.parse(fs.readFileSync(packageJson, "utf8")).version;
   const base = fs.existsSync("C:\\temp") ? "C:\\temp" : os.tmpdir();
-  const cache = path.join(base, `agent-evolution-tsc-${version}-${process.arch}`);
+  const cache = path.join(base, `h-tsc-${version}-${process.arch}`);
   const exeDir = path.join(cache, "lib");
   if (!fs.existsSync(path.join(exeDir, "tsc.exe"))) {
     fs.mkdirSync(exeDir, { recursive: true });

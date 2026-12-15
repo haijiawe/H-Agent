@@ -6,9 +6,9 @@
 //! checks are not skipped by walking through it (so it is not a back door).
 //! A route that genuinely needs the connection says so by name.
 
-use agent_evolution_protocol::{HEADER_VERSION, VERSION};
-use agent_evolution_server::api::{Call, Options};
-use agent_evolution_server::Server;
+use h_protocol::{HEADER_VERSION, VERSION};
+use h_server::api::{Call, Options};
+use h_server::Server;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +27,7 @@ const TOKEN: &str = "seam-token";
 
 fn server() -> (Server, TempGuard) {
     let data_dir = std::env::temp_dir().join(format!(
-        "agent-evolution-seam-{}-{}",
+        "h-seam-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ));

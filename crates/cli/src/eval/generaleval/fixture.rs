@@ -25,11 +25,7 @@ pub(crate) fn run_suite(
     let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(
-                stderr,
-                "agent-evolution eval: {} cards: {message}",
-                suite.name
-            );
+            let _ = writeln!(stderr, "h eval: {} cards: {message}", suite.name);
             return EXIT_FAILURE;
         }
     };
@@ -37,7 +33,7 @@ pub(crate) fn run_suite(
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "agent-evolution eval: --{} --list cannot be combined with --task",
+                "h eval: --{} --list cannot be combined with --task",
                 suite.flag
             );
             return EXIT_USAGE;
@@ -346,7 +342,7 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
             ..
         } => {
             let exe = std::env::current_exe()
-                .map_err(|err| format!("cannot find the current agent-evolution binary: {err}"))?;
+                .map_err(|err| format!("cannot find the current h binary: {err}"))?;
             let output = std::process::Command::new(&exe)
                 .args(argv)
                 .current_dir(workspace)
@@ -437,7 +433,7 @@ fn relative_path<'a>(relative: &'a str, phrase: &str) -> Result<&'a Path, String
 
 pub(super) fn unique_base() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "agent-evolution-general-{}-{}",
+        "h-general-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ))

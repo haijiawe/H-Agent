@@ -1,5 +1,5 @@
 [package]
-name = "agent-evolution-team"
+name = "h-team"
 description = "parallel workers, one shared task board, one mailbox per worker"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-core = { path = "../core" }
-agent-evolution-exec = { path = "../exec" }
+h-core = { path = "../core" }
+h-exec = { path = "../exec" }
 serde.workspace = true
 serde_json.workspace = true

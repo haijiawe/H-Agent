@@ -5,20 +5,20 @@
 ## 试一下
 
 ```text
-agent-evolution plugin call hello greet --args '{"name":"world"}'
+h plugin call hello greet --args '{"name":"world"}'
 # hello, world
 ```
 
 想让它出现在 `plugin list` 里，把目录放到 `<dataDir>/plugins/` 下：
 
 ```text
-agent-evolution plugin doctor                    # 打印 root: <dataDir>/plugins
+h plugin doctor                    # 打印 root: <dataDir>/plugins
 ```
 
-或者从市场安装，`agent-evolution market pack` 产出的就是这个形状：
+或者从市场安装，`h market pack` 产出的就是这个形状：
 
 ```text
-agent-evolution market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
+h market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 # packed hello 1.0.0 (2 file(s)) + dist/index.json
 ```
 

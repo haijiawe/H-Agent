@@ -2,13 +2,13 @@
 //! final answer back out of the log.
 //!
 //! A subagent child is a NEW session with a FRESH id. It never borrows event
-//! ids from its parent (that rule belongs to `agent_evolution_session::fork`, not here).
+//! ids from its parent (that rule belongs to `h_session::fork`, not here).
 //! The only parent link is the `parent` member of `session/start`.
 
 use std::path::PathBuf;
 
-use agent_evolution_core::{new_id, Error, ErrorKind, Event, EventType, Result};
-use agent_evolution_session::Store;
+use h_core::{new_id, Error, ErrorKind, Event, EventType, Result};
+use h_session::Store;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -73,7 +73,7 @@ pub struct ChildRun {
     pub structured: Option<Value>,
     /// Set when the agent loop started and then failed. Setup failures are
     /// returned as `Err` from `Runner::run` instead.
-    pub error: Option<agent_evolution_core::Error>,
+    pub error: Option<h_core::Error>,
     pub cancelled: bool,
     /// The sibling name reserved in the parent catalog, when there was a parent
     /// log to reserve it against.
@@ -170,8 +170,8 @@ pub(crate) fn open_child_log(
 ) -> Result<(ChildRun, Store)> {
     let sessions = opt.data_dir.join("sessions");
     std::fs::create_dir_all(&sessions).map_err(|e| {
-        agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Io,
+        h_core::Error::new(
+            h_core::ErrorKind::Io,
             format!(
                 "subagent: cannot create sessions dir {}: {e}",
                 sessions.display()
@@ -202,17 +202,17 @@ pub(crate) fn open_child_log(
         };
         let path = child_log_path(&opt.data_dir, &id);
         if path.exists() {
-            last = Some(agent_evolution_core::Error::new(
-                agent_evolution_core::ErrorKind::Conflict,
+            last = Some(h_core::Error::new(
+                h_core::ErrorKind::Conflict,
                 format!("subagent: child log id collision: {id}"),
             ));
             continue;
         }
-        let store = agent_evolution_session::Store::open(
+        let store = h_session::Store::open(
             &path,
-            agent_evolution_session::Options {
+            h_session::Options {
                 no_fsync: true,
-                ..agent_evolution_session::Options::default()
+                ..h_session::Options::default()
             },
         )?;
         write_head(&store, &id, workspace, model, system, parent, depth)?;
@@ -248,8 +248,8 @@ pub(crate) fn open_child_log(
         ));
     }
     Err(last.unwrap_or_else(|| {
-        agent_evolution_core::Error::new(
-            agent_evolution_core::ErrorKind::Io,
+        h_core::Error::new(
+            h_core::ErrorKind::Io,
             "subagent: could not mint a unique child id",
         )
     }))
@@ -280,8 +280,7 @@ pub(crate) fn write_head(
         payload.insert("parent".into(), json!(parent));
     }
     if !system.is_empty() {
-        let (kept, truncated) =
-            agent_evolution_agent::clip_system(system, agent_evolution_agent::MAX_SYSTEM_BYTES);
+        let (kept, truncated) = h_agent::clip_system(system, h_agent::MAX_SYSTEM_BYTES);
         payload.insert("system".into(), json!(kept));
         if truncated {
             payload.insert("systemTruncated".into(), json!(true));
@@ -384,9 +383,9 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
     }
     let store = Store::open(
         &path,
-        agent_evolution_session::Options {
+        h_session::Options {
             no_fsync: true,
-            ..agent_evolution_session::Options::default()
+            ..h_session::Options::default()
         },
     )?;
 
@@ -472,12 +471,12 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_evolution_session::Options;
+    use h_session::Options;
 
     #[test]
     fn child_facts_fold_usage_from_the_log() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-child-usage-{}-{}",
+            "h-child-usage-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

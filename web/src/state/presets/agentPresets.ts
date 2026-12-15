@@ -6,7 +6,7 @@
 //
 // 存储放在 localStorage，因为这一层没有账号，也没有跨设备同步。同一台机器上
 // 的浏览器共享这份列表；换浏览器就看不到，和主题、字号的行为一致。
-const STORAGE_KEY = 'agent-evolution.agent-presets';
+const STORAGE_KEY = 'h.agent-presets';
 const VERSION = 1;
 export const MAX_AGENT_PRESETS = 24;
 export const MAX_PRESET_NAME = 40;

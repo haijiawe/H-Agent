@@ -1,10 +1,10 @@
 [package]
-name = "agent-evolution-goal"
+name = "h-goal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-evolution-core = { path = "../core" }
+h-core = { path = "../core" }
 serde_json.workspace = true

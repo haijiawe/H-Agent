@@ -22,4 +22,4 @@
 - 新增工具要同时在 `src/safety/policy.rs` 里给规则；没被点名的工具会被兜底规则拒绝。
 - 工具结果必须经过 `truncate`；不要产出无界输出。
 - 没有对应能力时不要注册平台工具：缺一个工具是可发现的，一个永远失败的工具不是。
-- 门禁：`cargo test -p agent-evolution-tool`、`cargo clippy -p agent-evolution-tool -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p h-tool`、`cargo clippy -p h-tool -- -D warnings`、`cargo run -q -p archcheck --offline`。

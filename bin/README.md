@@ -1,6 +1,6 @@
 # bin/ — 手工重建的可执行文件
 
-`bin/agent-evolution.exe` **不是 cargo 的产物**。`cargo build` 会把它写到 `target/release/`，
+`bin/h.exe` **不是 cargo 的产物**。`cargo build` 会把它写到 `target/release/`，
 而 `bin/` 里的这一份是**手动复制**过来的，原因只有一个：它内嵌了 `web/dist`，
 所以「界面改了但二进制没重建」是一个真实会发生的错误，值得有一个固定位置让人一眼看到当前发布物。
 
@@ -9,16 +9,16 @@
 三步，缺一步界面就是旧的：
 
 ```powershell
-cd D:\agent-evolution\web
+cd D:\h\web
 npx vite build                                  # 1. 重编界面 -> web/dist
 
-cd D:\agent-evolution
-cargo build --release -p agent-evolution-cli --offline    # 2. include_dir! 把 dist 编进二进制
+cd D:\h
+cargo build --release -p h-cli --offline    # 2. include_dir! 把 dist 编进二进制
 
-Copy-Item target\release\agent-evolution.exe bin\agent-evolution.exe -Force   # 3. 手工放置
+Copy-Item target\release\h.exe bin\h.exe -Force   # 3. 手工放置
 ```
 
-第 2 步不能省成 `cargo build --release`：只有 `agent-evolution-cli` 这个 crate 会内嵌界面。
+第 2 步不能省成 `cargo build --release`：只有 `h-cli` 这个 crate 会内嵌界面。
 
 ## 为什么要手放
 

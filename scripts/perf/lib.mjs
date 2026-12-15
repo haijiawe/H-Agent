@@ -1,4 +1,4 @@
-// Performance collection for Agent Evolution and reference traces.
+// Performance collection for H and reference traces.
 //
 // This file deliberately uses only Node's standard library. It is a
 // development tool, not a runtime dependency: the agent binary never imports
@@ -375,11 +375,11 @@ export function loadConfig(configPath) {
 }
 
 export function defaultConfigPath() {
-  return path.join(os.homedir(), ".agent-evolution", "config.json");
+  return path.join(os.homedir(), ".h", "config.json");
 }
 
 export function defaultAgentSessionsDir() {
-  return path.join(os.homedir(), ".agent-evolution", "sessions");
+  return path.join(os.homedir(), ".h", "sessions");
 }
 
 export function defaultDshSessionsDir() {
@@ -658,7 +658,7 @@ export function renderMarkdown(report) {
 
   if (report.agentSessions) {
     const section = report.agentSessions;
-    out.push("## Agent Evolution sessions");
+    out.push("## H sessions");
     out.push("");
     out.push(`- Directory: \`${section.dir}\``);
     out.push(`- Files scanned: ${section.files}`);

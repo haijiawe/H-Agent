@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use agent_evolution_exec::{Runner, Sandbox};
+use h_exec::{Runner, Sandbox};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -106,8 +106,8 @@ impl VerifyTool {
 }
 
 impl Tool for VerifyTool {
-    fn spec(&self) -> agent_evolution_llm::ToolSpec {
-        agent_evolution_llm::ToolSpec {
+    fn spec(&self) -> h_llm::ToolSpec {
+        h_llm::ToolSpec {
             name: "verify".into(),
             description: "Run declared test/lint/build. require:[...] fails on a missing group; no manifest is unavailable, never a pass.".into(),
             schema: json!({
@@ -163,7 +163,7 @@ impl Tool for VerifyTool {
             Ok(EnvironmentLoad::Present(manifest)) => manifest,
             Ok(EnvironmentLoad::Missing) => {
                 return Result::ok(
-                    "verify: no .agent-evolution/environment.json; this repository declares no test, lint or build commands. Inspect it before guessing.",
+                    "verify: no .h/environment.json; this repository declares no test, lint or build commands. Inspect it before guessing.",
                 )
                 .with_meta("present", json!(false))
                 .with_meta("verified", json!(false))
@@ -343,17 +343,14 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn workspace(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-evolution-verify-test-{}-{name}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("h-verify-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".agent-evolution")).unwrap();
+        fs::create_dir_all(dir.join(".h")).unwrap();
         dir
     }
 
     fn write_manifest(dir: &Path, body: &str) {
-        fs::write(dir.join(".agent-evolution/environment.json"), body).unwrap();
+        fs::write(dir.join(".h/environment.json"), body).unwrap();
     }
 
     #[test]
@@ -468,17 +465,15 @@ mod tests {
         use std::collections::VecDeque;
         use std::sync::Mutex;
 
-        use agent_evolution_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+        use h_exec::{Command as ExecCommand, Result as ExecResult, Runner};
 
         struct ScriptedRunner {
             bodies: Mutex<VecDeque<Vec<u8>>>,
         }
         impl Runner for ScriptedRunner {
-            fn run(&self, command: ExecCommand) -> agent_evolution_core::Result<ExecResult> {
+            fn run(&self, command: ExecCommand) -> h_core::Result<ExecResult> {
                 let joined = command.args.join(" ");
-                let start = joined
-                    .find("__AGENT_EVOLUTION_FS_")
-                    .expect("script carries a marker");
+                let start = joined.find("__H_FS_").expect("script carries a marker");
                 let tail = &joined[start..];
                 let end = tail
                     .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))

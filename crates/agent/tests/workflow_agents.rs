@@ -11,16 +11,16 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_evolution_agent::{Agent, Options, ToolResult, ToolRunner};
-use agent_evolution_core::EventType;
-use agent_evolution_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use h_agent::{Agent, Options, ToolResult, ToolRunner};
+use h_core::EventType;
+use h_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
 const MODEL: &str = "fake-model";
 const SESSION: &str = "s_workflow_agents";
-const WORKSPACE: &str = "/work/agent-evolution";
+const WORKSPACE: &str = "/work/h";
 
 /// Advertises `run_script` and answers with the rows the real script tool hands
 /// back after it started two agents: one that worked, one that failed.
@@ -39,7 +39,7 @@ impl ToolRunner for TwoAgents {
         }]
     }
 
-    fn run(&self, _call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> h_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "left|right".into(),
             meta: Some(json!({
@@ -71,7 +71,7 @@ impl ToolRunner for NoAgents {
         }]
     }
 
-    fn run(&self, _call: ToolCall) -> agent_evolution_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> h_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "one".into(),
             meta: Some(json!({"scriptCalls": []})),
@@ -110,7 +110,7 @@ fn one_script_call() -> Vec<Response> {
     ]
 }
 
-fn run_turn(name: &str, tools: Arc<dyn ToolRunner>) -> Vec<agent_evolution_core::Event> {
+fn run_turn(name: &str, tools: Arc<dyn ToolRunner>) -> Vec<h_core::Event> {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider: Arc<ScriptedProvider> = Arc::new(ScriptedProvider::new(one_script_call()));
@@ -122,14 +122,14 @@ fn run_turn(name: &str, tools: Arc<dyn ToolRunner>) -> Vec<agent_evolution_core:
     read_all(&open_store(&path))
 }
 
-fn payload(event: &agent_evolution_core::Event) -> serde_json::Value {
+fn payload(event: &h_core::Event) -> serde_json::Value {
     event.payload.clone().unwrap_or_default()
 }
 
 #[test]
 fn every_agent_a_script_started_gets_its_own_row_naming_the_script() {
     let events = run_turn("workflow_agents", Arc::new(TwoAgents));
-    let rows: Vec<&agent_evolution_core::Event> = events
+    let rows: Vec<&h_core::Event> = events
         .iter()
         .filter(|event| event.typ == EventType::WORKFLOW_AGENT.0)
         .collect();
@@ -179,7 +179,7 @@ fn every_agent_a_script_started_gets_its_own_row_naming_the_script() {
 #[test]
 fn the_run_row_counts_the_agents_and_says_whether_they_all_worked() {
     let events = run_turn("workflow_run_row", Arc::new(TwoAgents));
-    let runs: Vec<&agent_evolution_core::Event> = events
+    let runs: Vec<&h_core::Event> = events
         .iter()
         .filter(|event| event.typ == EventType::WORKFLOW_RUN.0)
         .collect();

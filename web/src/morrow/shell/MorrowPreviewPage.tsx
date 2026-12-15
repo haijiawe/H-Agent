@@ -2,7 +2,7 @@
 //
 // #/morrow 预览入口。两种数据源，同一个 MorrowShellModel：
 //   #/morrow                        → demo.ts 的静态 fixture（默认）
-//   #/morrow?source=agent-evolution&session=<id> → agent-evolutionAdapter.ts，读真实 SessionStore
+//   #/morrow?source=h&session=<id> → hAdapter.ts，读真实 SessionStore
 //
 // 预览页不写任何真实日志：demo 路由连 store 都不建；真实路由只读，发送走既有
 // SessionStore.sendMessage，审批仍由 SessionView 的 ApprovalDialog 负责。
@@ -11,7 +11,7 @@ import type { JSX } from 'react';
 import { MorrowShell } from './MorrowShell';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
 import { CANVAS_DEFAULT, canvasLimits, clampCanvasWidth } from './canvasWidth';
-import { useAgentEvolutionModel } from '../shared/agent-evolutionAdapter';
+import { useHModel } from '../shared/hAdapter';
 import type { MorrowShellModel } from '../shared/types';
 import { openDemoSessionHash, readMorrowQuery, type MorrowQuery } from './previewRoute';
 // 预览壳自己的样式与字体，只在 #/morrow 这个懒加载块里付。
@@ -19,7 +19,7 @@ import './morrow.css';
 import '../shared/fonts';
 
 export interface MorrowPreviewPageProps {
-  /** 离开预览，回到 Agent Evolution 的 #/ 新会话路由。 */
+  /** 离开预览，回到 H 的 #/ 新会话路由。 */
   onLeave: () => void;
   /** 打开设置 overlay；由 App 注入，复用现有 SettingsPage，不另写一套。 */
   onOpenSettings: () => void;
@@ -72,7 +72,7 @@ export function MorrowPreviewPage({ onLeave, onOpenSettings }: MorrowPreviewPage
 
   // demo 是纯函数；真实路由由 hook 建 SessionStore 并订阅。两条路径产出同一个模型。
   const demo = useMemo(() => demoModel(query.demo ?? DEMO_PRIMARY_ID), [query.demo]);
-  const live = useAgentEvolutionModel(query.source === 'agent-evolution' ? query.session : null);
+  const live = useHModel(query.source === 'h' ? query.session : null);
   const base = live ?? demo;
   // demo 的本地改名叠加在 fixture 之上：不写任何日志，刷新即回原样。
   const model: MorrowShellModel =
@@ -110,7 +110,7 @@ export function MorrowPreviewPage({ onLeave, onOpenSettings }: MorrowPreviewPage
 
   const onSend = useCallback(
     async (text: string): Promise<boolean> => {
-      if (query.source !== 'agent-evolution') {
+      if (query.source !== 'h') {
         // demo 路由没有后端也不写日志：受理这次输入，但不假装发送成功——
         // 模型里那条用户消息来自 fixture，不是这次输入。
         setDraft('');

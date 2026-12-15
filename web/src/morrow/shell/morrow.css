@@ -2,11 +2,11 @@
  *
  * 预览壳的样式汇总入口，由 shell/MorrowPreviewPage 与生产壳的 SessionUtilities 引入。
  * 只 @import 本预览壳内已经前缀化到 .morrow-root 的分片：不引 Morrow 的整份 styles.css，
- * 因此 Agent Evolution 的 :root、新会话页与设置页不受影响。
+ * 因此 H 的 :root、新会话页与设置页不受影响。
  *
  * 顺序：token 先行（变量与基础重置）；基元紧随其后（状态点、空态是壳与画布都在用的
  * 叶子规则）；然后是壳、对话流、输入区、右画布。所有规则都已带 .morrow-root 前缀，
- * 同权重，因此这个顺序不影响 Agent Evolution 的既有样式。
+ * 同权重，因此这个顺序不影响 H 的既有样式。
  *
  * 字体不在这里：它们由 fonts.ts 在 Morrow 的懒加载入口里引入，首屏不背四套
  * @font-face。生产壳只有打开工具面板或 #/morrow 预览才需要。

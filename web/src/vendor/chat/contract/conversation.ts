@@ -1,5 +1,5 @@
-// agent-evolution 侧的「会话节点」类型子集（形状照 DSH dsh-client-ui-conversation 裁出，MIT）。
-// DSH 的这些类型由会话控制器从实时事件流投影而来；agent-evolution 的投影在我们自己的
+// h 侧的「会话节点」类型子集（形状照 DSH dsh-client-ui-conversation 裁出，MIT）。
+// DSH 的这些类型由会话控制器从实时事件流投影而来；h 的投影在我们自己的
 // state 层（rows.ts → chatEntries.ts），所以这里只声明原件真正读到的成员：
 // 一个节点有 key/kind/data/anchorSeq/location/groupTree，位置能指出它属于哪一轮。
 // 没有生产者的字段一律不声明——补一个没人写的字段只会是谎。
@@ -21,7 +21,7 @@ export interface NodeReference {
   readonly groupPart?: 'reasoning' | 'response';
 }
 
-/** 图片附件引用：agent-evolution 的日志里还没有图片块，先按 DSH 的形状声明，供插槽类型收敛。 */
+/** 图片附件引用：h 的日志里还没有图片块，先按 DSH 的形状声明，供插槽类型收敛。 */
 export interface ImageAttachment {
   /** Blob id in the session log; the loader fetches it from the attachment route. */
   readonly id?: string;
@@ -65,7 +65,7 @@ export interface ConversationStep {
   readonly data: ConversationLocationDataStore<ConversationStepDataMap>;
 }
 
-/** 节点所属位置。agent-evolution 只产出 turn / step 两种；其余留给将来的上下文节点。 */
+/** 节点所属位置。h 只产出 turn / step 两种；其余留给将来的上下文节点。 */
 export type ConversationLocation =
   | { readonly kind: 'turn'; readonly turn: ConversationTurn }
   | { readonly kind: 'step'; readonly turn: ConversationTurn; readonly step: ConversationStep }
@@ -114,7 +114,7 @@ export interface AssistantMessageNode {
   };
 }
 
-/** 压缩标记的数据。agent-evolution 的投影有摘要与条数、没有 token 计数，所以 token 恒 null。 */
+/** 压缩标记的数据。h 的投影有摘要与条数、没有 token 计数，所以 token 恒 null。 */
 export interface CompactionSummaryNode {
   readonly summary: string | null;
   readonly shadowedItemCount: number | null;
@@ -262,7 +262,7 @@ export type KnownContextForm = 'instructions' | 'catalog' | 'snapshot' | 'notice
 /**
  * 节点在投影里的稳定键。
  *
- * 原件是品牌类型（branded string），用来挡住「拿日志序号当键」这类错误；agent-evolution
+ * 原件是品牌类型（branded string），用来挡住「拿日志序号当键」这类错误；h
  * 的键就是我们的行键（字符串），品牌化只会让每个构造点都要断言一次，所以这里
  * 是普通字符串别名，语义靠命名守。
  */

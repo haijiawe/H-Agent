@@ -3,7 +3,7 @@
 //! `Host::start` never spawns anything. Loading is a separate, explicit act,
 //! because discovering what is installed must not run code: a listing of a
 //! directory is not consent to execute what is in it. That is the same rule
-//! `agent-evolution-skill` follows for a `SKILL.md`, and it matters more here, where the
+//! `h-skill` follows for a `SKILL.md`, and it matters more here, where the
 //! artifact is a program.
 //!
 //! The host holds one `Connection` per loaded plugin behind a `Mutex`, so a
@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use agent_evolution_mcp::{Logger, NoopLogger};
+use h_mcp::{Logger, NoopLogger};
 
 use crate::connection::{Connection, Stopped};
 use crate::error::{Error, Kind, Result};
@@ -48,7 +48,7 @@ pub struct Loaded {
 /// The host over one or more plugin roots.
 ///
 /// More than one root exists because a plugin reaches the machine two ways: the
-/// operator puts a directory under `<dataDir>/plugins`, or `agent-evolution market install`
+/// operator puts a directory under `<dataDir>/plugins`, or `h market install`
 /// unpacks a bundle under `<dataDir>/market/bundles`. Both are plugins; a host
 /// that only read the first would make the market's own promise — "install plugin
 /// bundles from an index" — end at a directory nothing loads.
@@ -136,7 +136,7 @@ impl Host {
     ///
     /// A directory whose `plugin.json` is broken is returned in `broken` rather
     /// than dropped: an installed plugin that stopped parsing is something the
-    /// operator has to see, and hiding it would make `agent-evolution plugin list` a
+    /// operator has to see, and hiding it would make `h plugin list` a
     /// report that only mentions the healthy.
     pub fn discover(&self) -> (Vec<Manifest>, Vec<(PathBuf, Error)>) {
         let mut found: Vec<Manifest> = Vec::new();
@@ -171,7 +171,7 @@ impl Host {
                                     Kind::BadManifest,
                                     format!(
                                         "plugin {:?} is installed twice: {} and {}; remove one \
-                                         (`agent-evolution market remove {}` for the market copy, or delete \
+                                         (`h market remove {}` for the market copy, or delete \
                                          the plugin directory for the other)",
                                         manifest.name,
                                         first.directory.display(),
@@ -259,7 +259,7 @@ impl Host {
         let id = self.next_id();
         let params = json!({
             "protocolVersion": self.protocol_version,
-            "client": { "name": "agent-evolution", "version": env!("CARGO_PKG_VERSION") },
+            "client": { "name": "h", "version": env!("CARGO_PKG_VERSION") },
         });
         let reply = connection.call(id, "initialize", Some(params), self.timeout);
         let result = match reply {
@@ -708,7 +708,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join("agent-evolution-plugin-host-tests")
+            .join("h-plugin-host-tests")
             .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
@@ -724,7 +724,7 @@ mod tests {
 
     #[test]
     fn starting_a_host_spawns_nothing_and_a_missing_root_is_empty() {
-        let root = std::env::temp_dir().join("agent-evolution-plugin-nonexistent-root-xyz");
+        let root = std::env::temp_dir().join("h-plugin-nonexistent-root-xyz");
         let _ = std::fs::remove_dir_all(&root);
         let host = Host::start(&root);
         let (found, broken) = host.discover();

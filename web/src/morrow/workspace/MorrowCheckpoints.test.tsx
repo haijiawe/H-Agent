@@ -5,7 +5,7 @@
 //   * 点分支先要一次确认，确认文案说清旧会话不改、新会话是副本；
 //   * 确认后才真的调 fork(sessionId, atSeq)，参数就是那条 turn/end 的 seq；
 //   * 读失败照抄后端原文，并且绝不画成「没有轮次」；
-//   * 页面上不出现「回退」「撤销」「恢复」——那三个词承诺了 Agent Evolution 做不到的事。
+//   * 页面上不出现「回退」「撤销」「恢复」——那三个词承诺了 H 做不到的事。
 import { describe, expect, it, vi } from 'vitest';
 import {
   MorrowCheckpoints,
@@ -229,7 +229,7 @@ describe('MorrowCheckpoints', () => {
   });
 
   it('never says 回退 / 撤销 / 恢复 anywhere on the page', async () => {
-    // 这三个词承诺了删掉后面的轮次、把文件改回旧内容 —— Agent Evolution 两件都不做。
+    // 这三个词承诺了删掉后面的轮次、把文件改回旧内容 —— H 两件都不做。
     const view = mount(<MorrowCheckpoints model={MODEL} source={source(THREE_TURNS)} onClose={() => undefined} />);
     await waitFor(() => view.container.querySelectorAll('.mo-ckpt-row').length === 3);
     interact(() => (view.container.querySelectorAll('.mo-ckpt-point')[0] as HTMLButtonElement).click());

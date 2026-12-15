@@ -2,18 +2,18 @@
 //! Node helper, so it is ignored by default. Run it on a machine with Node 22
 //! and a Chromium browser:
 //!
-//! `cargo test -p agent-evolution-tool --offline --test browser_session_live -- --ignored --nocapture`
+//! `cargo test -p h-tool --offline --test browser_session_live -- --ignored --nocapture`
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_evolution_tool::builtin::BrowserCheck;
-use agent_evolution_tool::{BrowserSessionTool, Call, Limits, Tool};
+use h_tool::builtin::BrowserCheck;
+use h_tool::{BrowserSessionTool, Call, Limits, Tool};
 use serde_json::json;
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "agent-evolution-browser-session-live-{}-{tag}",
+        "h-browser-session-live-{}-{tag}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -86,7 +86,7 @@ fn a_live_session_shares_one_page_across_start_snapshot_actions_and_close() {
     );
 
     let typed = tool.call(call(
-        json!({"action": "type", "selector": "#name", "text": "agent-evolution"}),
+        json!({"action": "type", "selector": "#name", "text": "h"}),
     ));
     assert!(!typed.is_error, "type: {} {}", typed.code, typed.output);
     let pressed = tool.call(call(json!({"action": "press", "key": "Enter"})));
@@ -96,11 +96,7 @@ fn a_live_session_shares_one_page_across_start_snapshot_actions_and_close() {
         pressed.code, pressed.output
     );
     let after_press = tool.call(call(json!({"action": "snapshot"})));
-    assert!(
-        after_press.output.contains("agent-evolution"),
-        "{}",
-        after_press.output
-    );
+    assert!(after_press.output.contains("h"), "{}", after_press.output);
 
     let captured = tool.call(call(json!({"action": "screenshot", "path": "shot.png"})));
     assert!(

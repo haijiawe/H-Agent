@@ -53,7 +53,7 @@ pub(super) fn token_paths(cfg: &Config, oauth: &OAuthConfig) -> (PathBuf, Option
         };
         return (path, None);
     }
-    if let Some(line) = agent_evolution_config::subscription::find(&oauth.preset_name()) {
+    if let Some(line) = h_config::subscription::find(&oauth.preset_name()) {
         let account = oauth.account.trim();
         let file = if account.is_empty() {
             format!("{}.json", line.id)
@@ -101,7 +101,7 @@ pub struct Runtime {
     /// for the same preset, never a second writable location.
     pub(super) legacy_file: Option<PathBuf>,
     pub(super) ca_file: Option<PathBuf>,
-    /// Serializes refresh inside this process. `agent-evolution web` serves one thread per
+    /// Serializes refresh inside this process. `h web` serves one thread per
     /// connection, and a rotating provider rejects two refreshes with the same
     /// old refresh token. The lock is per `Runtime`, and every clone shares it.
     pub(super) refresh_lock: Arc<Mutex<()>>,
@@ -134,8 +134,8 @@ impl Runtime {
     }
 
     /// The catalog entry this runtime was configured from.
-    pub fn line(&self) -> Option<&'static agent_evolution_config::subscription::SubscriptionLine> {
-        agent_evolution_config::subscription::find(&self.preset())
+    pub fn line(&self) -> Option<&'static h_config::subscription::SubscriptionLine> {
+        h_config::subscription::find(&self.preset())
     }
 
     /// The token file an operator should see: the line's own file, or the
@@ -166,14 +166,14 @@ impl Runtime {
             .lock()
             .map_err(|_| "oauth token lock poisoned".to_string())?;
         // The process mutex makes this cheap; the file lock makes it correct
-        // across `agent-evolution web`, `agent-evolution chat`, and any other process sharing the
+        // across `h web`, `h chat`, and any other process sharing the
         // same data directory.
         let _file_lock = self.lock_token()?;
         let mut token = self.load_token()?;
         let now = unix_now();
         if token.access_token.is_empty() {
             return Err(format!(
-                "not logged in; run `agent-evolution auth login` (token file {})",
+                "not logged in; run `h auth login` (token file {})",
                 self.token_file().display()
             ));
         }
@@ -182,10 +182,8 @@ impl Runtime {
         // its rename; refusing here means that race cannot send one line's
         // bearer to another line's host.
         let token_preset = token.preset.trim();
-        if agent_evolution_config::subscription::canonical_alias(&token_preset.to_ascii_lowercase())
-            != agent_evolution_config::subscription::canonical_alias(
-                &self.preset().to_ascii_lowercase(),
-            )
+        if h_config::subscription::canonical_alias(&token_preset.to_ascii_lowercase())
+            != h_config::subscription::canonical_alias(&self.preset().to_ascii_lowercase())
         {
             return Err(format!(
                 "the token in {} belongs to {:?}, not {:?}; log in or write a key for this line",
@@ -197,7 +195,7 @@ impl Runtime {
         if token.expires_at > 0 && token.expires_at <= now + 60 {
             if token.refresh_token.is_empty() {
                 return Err(
-                    "access token expired and no refresh token was stored; run `agent-evolution auth login`"
+                    "access token expired and no refresh token was stored; run `h auth login`"
                         .to_string(),
                 );
             }
@@ -272,8 +270,8 @@ impl Runtime {
         if token_preset.is_empty() {
             return wanted.is_empty();
         }
-        agent_evolution_config::subscription::canonical_alias(&token_preset)
-            == agent_evolution_config::subscription::canonical_alias(&wanted.to_ascii_lowercase())
+        h_config::subscription::canonical_alias(&token_preset)
+            == h_config::subscription::canonical_alias(&wanted.to_ascii_lowercase())
     }
 
     /// Remove this line's writable file and the legacy file only when the
@@ -423,11 +421,11 @@ impl Runtime {
         }
     }
 
-    pub(super) fn http_client(&self) -> std::result::Result<agent_evolution_net::Client, String> {
-        agent_evolution_net::Client::new(agent_evolution_net::ClientOptions {
+    pub(super) fn http_client(&self) -> std::result::Result<h_net::Client, String> {
+        h_net::Client::new(h_net::ClientOptions {
             timeout: TOKEN_TIMEOUT,
             ca_file: self.ca_file.clone(),
-            ..agent_evolution_net::ClientOptions::default()
+            ..h_net::ClientOptions::default()
         })
         .map_err(|err| err.to_string())
     }
@@ -436,7 +434,7 @@ impl Runtime {
         &self,
         url: &str,
         headers: &[(String, String)],
-    ) -> std::result::Result<agent_evolution_net::Response, String> {
+    ) -> std::result::Result<h_net::Response, String> {
         self.http_client()?
             .get_with_headers(url, headers)
             .map_err(|err| err.to_string())
@@ -447,7 +445,7 @@ impl Runtime {
         url: &str,
         body: &[u8],
         headers: &[(String, String)],
-    ) -> std::result::Result<agent_evolution_net::Response, String> {
+    ) -> std::result::Result<h_net::Response, String> {
         self.http_client()?
             .post_with_headers(url, "application/json", headers, body)
             .map_err(|err| err.to_string())
@@ -460,9 +458,7 @@ impl Runtime {
         old: &StoredToken,
     ) -> std::result::Result<StoredToken, String> {
         if old.refresh_token.trim().is_empty() {
-            return Err(
-                "workbuddy refresh token is empty; run `agent-evolution auth login`".to_string(),
-            );
+            return Err("workbuddy refresh token is empty; run `h auth login`".to_string());
         }
         let (backend, domain) = workbuddy_backend_and_domain(old);
         let url = format!("{backend}/v2/plugin/auth/token/refresh");
@@ -562,7 +558,7 @@ impl Runtime {
         &self,
         url: &str,
         body: &str,
-    ) -> std::result::Result<agent_evolution_net::Response, String> {
+    ) -> std::result::Result<h_net::Response, String> {
         let response = self.post_form_raw(url, body)?;
         if !response.is_success() {
             return Err(format!(
@@ -581,7 +577,7 @@ impl Runtime {
         &self,
         url: &str,
         body: &str,
-    ) -> std::result::Result<agent_evolution_net::Response, String> {
+    ) -> std::result::Result<h_net::Response, String> {
         self.post_raw(url, "application/x-www-form-urlencoded", body.as_bytes())
     }
 
@@ -589,7 +585,7 @@ impl Runtime {
         &self,
         url: &str,
         body: &[u8],
-    ) -> std::result::Result<agent_evolution_net::Response, String> {
+    ) -> std::result::Result<h_net::Response, String> {
         self.post_raw(url, "application/json", body)
     }
 
@@ -598,11 +594,11 @@ impl Runtime {
         url: &str,
         content_type: &str,
         body: &[u8],
-    ) -> std::result::Result<agent_evolution_net::Response, String> {
-        let client = agent_evolution_net::Client::new(agent_evolution_net::ClientOptions {
+    ) -> std::result::Result<h_net::Response, String> {
+        let client = h_net::Client::new(h_net::ClientOptions {
             timeout: TOKEN_TIMEOUT,
             ca_file: self.ca_file.clone(),
-            ..agent_evolution_net::ClientOptions::default()
+            ..h_net::ClientOptions::default()
         })
         .map_err(|err| err.to_string())?;
         client
@@ -638,9 +634,7 @@ impl Runtime {
         let pkce_challenge = if pkce_verifier.is_empty() {
             String::new()
         } else {
-            base64url(&agent_evolution_core::sha256_bytes(
-                pkce_verifier.as_bytes(),
-            ))
+            base64url(&h_core::sha256_bytes(pkce_verifier.as_bytes()))
         };
         if !pkce_challenge.is_empty() {
             fields.push(("code_challenge", pkce_challenge.as_str()));
@@ -736,10 +730,10 @@ impl Runtime {
         if url.is_empty() {
             return Err("oauth.copilotTokenUrl is empty".to_string());
         }
-        let client = agent_evolution_net::Client::new(agent_evolution_net::ClientOptions {
+        let client = h_net::Client::new(h_net::ClientOptions {
             timeout: TOKEN_TIMEOUT,
             ca_file: self.ca_file.clone(),
-            ..agent_evolution_net::ClientOptions::default()
+            ..h_net::ClientOptions::default()
         })
         .map_err(|err| err.to_string())?;
         let response = client
@@ -1138,7 +1132,7 @@ impl Runtime {
     }
 }
 
-/// A per-request token provider for `agent_evolution_llm::Options`.
+/// A per-request token provider for `h_llm::Options`.
 pub fn token_source(
     cfg: &Config,
 ) -> Option<Arc<dyn Fn() -> std::result::Result<String, String> + Send + Sync>> {

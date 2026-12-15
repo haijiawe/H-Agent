@@ -1,11 +1,11 @@
-//! Captures the compiler version and release commit for `agent-evolution --version`.
+//! Captures the compiler version and release commit for `h --version`.
 //!
 //! Why a build script: the Go build stamped `runtime.Version()` at build time.
 //! Rust has no runtime version string, and printing a hard-coded one would go
 //! stale the moment the toolchain changes, so the value is read once from the
 //! compiler that actually builds this binary.
 //!
-//! The commit is injected by the release workflow as `AGENT_EVOLUTION_BUILD_COMMIT`.
+//! The commit is injected by the release workflow as `H_BUILD_COMMIT`.
 //! A working-tree build leaves it unset, which is why `--version` prints
 //! `unknown` there. The release job verifies the short hash it injected, so a
 //! release cannot silently go back to claiming a working-tree build.
@@ -13,7 +13,7 @@
 use std::process::Command;
 
 fn build_commit() -> String {
-    let raw = std::env::var("AGENT_EVOLUTION_BUILD_COMMIT")
+    let raw = std::env::var("H_BUILD_COMMIT")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -27,11 +27,8 @@ fn build_commit() -> String {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=AGENT_EVOLUTION_BUILD_COMMIT");
-    println!(
-        "cargo:rustc-env=AGENT_EVOLUTION_BUILD_COMMIT={}",
-        build_commit()
-    );
+    println!("cargo:rerun-if-env-changed=H_BUILD_COMMIT");
+    println!("cargo:rustc-env=H_BUILD_COMMIT={}", build_commit());
     let version = Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string()))
         .arg("--version")
         .output()
@@ -46,5 +43,5 @@ fn main() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
-    println!("cargo:rustc-env=AGENT_EVOLUTION_RUSTC_VERSION={version}");
+    println!("cargo:rustc-env=H_RUSTC_VERSION={version}");
 }

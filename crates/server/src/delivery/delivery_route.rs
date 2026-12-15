@@ -1,6 +1,6 @@
 //! The last verification and pull-request report for one session.
 //!
-//! `agent-evolution verify --session` and `agent-evolution pr` write a small wrapper under
+//! `h verify --session` and `h pr` write a small wrapper under
 //! `<dataDir>/reports/sessions/<id>/<kind>.json`. This module reads that
 //! wrapper for the browser; it never runs a command, opens a session log for
 //! writing, or talks to GitHub. The report is a cache of a CLI run, not a
@@ -197,7 +197,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "agent-evolution-delivery-{}-{}",
+                "h-delivery-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

@@ -1,6 +1,6 @@
 # CI：跑什么、抓到过什么、还有什么没演练
 
-仓库是 `github.com/haijiawe/agent-evolution`（2026-11-21 起公开），代码树采用 MIT 许可证。这里的每个工作流现在都在托管 runner 上执行过，包括 `release.yml`（通过它的 `workflow_dispatch` 干跑模式）和手动的 `bench.yml`。
+仓库是 `github.com/haijiawe/h`（2026-11-21 起公开），代码树采用 MIT 许可证。这里的每个工作流现在都在托管 runner 上执行过，包括 `release.yml`（通过它的 `workflow_dispatch` 干跑模式）和手动的 `bench.yml`。
 
 诚实的头条：**早期的 CI 运行不是走形式。** 头二十四次里有十一次抓到了 Windows 开发机看不见的缺陷，其中好几次是测试本身的缺陷——那种在单台机器上会无限期隐藏下去的缺陷。
 
@@ -76,7 +76,7 @@
 那十一个缺陷，按出现的顺序：
 
 1. **钉死的 target 目录不可移植。** `.cargo/config.toml` 里带着
-   `target-dir = "D:/agent-evolution-target/agent-evolution"`——那是源码路径含非 ASCII 字符时 MSVC 报
+   `target-dir = "D:/h-target/h"`——那是源码路径含非 ASCII 字符时 MSVC 报
    `D8050` 的绕法。在 Linux 上那是一段含冒号的路径，于是 ubuntu 作业死在
    `failed to join paths from $LD_LIBRARY_PATH together`。现在配置里完全不钉 target 目录；`check.ps1` 只在 checkout 路径需要时才推一个 ASCII 的出来，而工作流自己设 `CARGO_TARGET_DIR`。
 2. **两个比开发工具链更新的 clippy lint**：`crates/session/src/log/fork.rs` 里的 `needless_late_init`，以及 `crates/server/src/http/server.rs` 里的 `chunks_exact_to_as_chunks`。两处都改写成 lint 偏好的形式。
@@ -99,14 +99,14 @@
 `bench.yml` 只有 `workflow_dispatch`，因为 runner 硬件是共享的，而基线只在一个平台内部可比。它给每个 runner（ubuntu-latest、windows-latest、macos-latest）各记录一份报告，命令是
 
 ```
-cargo run --release -q -p agent-evolution-bench -- -out "baseline-<os>.json" -baseline ""
+cargo run --release -q -p h-bench -- -out "baseline-<os>.json" -baseline ""
 ```
 
-并把每份上传成产物。要在新平台上武装门禁，就下载产物，把它那条唯一记录抄进 `scripts/bench/baseline.json`（这个文件是一个 `{version, baselines: [...]}` 集合，`agent-evolution-bench` 只比较匹配 `os`/`arch` 的那条记录），连测量日期一起提交。工作流的最后一步带 `continue-on-error: true` 跑 `-strict`：一次还无法比较的运行不是失败，它只报告。
+并把每份上传成产物。要在新平台上武装门禁，就下载产物，把它那条唯一记录抄进 `scripts/bench/baseline.json`（这个文件是一个 `{version, baselines: [...]}` 集合，`h-bench` 只比较匹配 `os`/`arch` 的那条记录），连测量日期一起提交。工作流的最后一步带 `continue-on-error: true` 跑 `-strict`：一次还无法比较的运行不是失败，它只报告。
 
 这个工作流头两次运行各抓到一个缺陷，而且两个在有热 target 目录和可用 registry 的开发机上都看不见：
 
-1. **内层构建被钉成离线。** `agent-evolution-bench` 会调 `cargo build -p agent-evolution-cli` 拿一个可启动的二进制，而那次调用总是带 `--offline`。开发机什么 crate 都缓存着；托管 runner 从空 registry 起步，于是死在 `aho-corasick` 上。现在这个开关取决于 `AGENT_EVOLUTION_BENCH_OFFLINE=1`，所以网络策略归调用方管（Makefile 设它，工作流不设）。
+1. **内层构建被钉成离线。** `h-bench` 会调 `cargo build -p h-cli` 拿一个可启动的二进制，而那次调用总是带 `--offline`。开发机什么 crate 都缓存着；托管 runner 从空 registry 起步，于是死在 `aho-corasick` 上。现在这个开关取决于 `H_BENCH_OFFLINE=1`，所以网络策略归调用方管（Makefile 设它，工作流不设）。
 2. **构建被算进了测量预算。** `version_startup` 在冷 runner 上要付那次构建的钱；它花了大约六十秒，把测试台六十秒的运行预算耗尽，于是第二次运行六项指标只记了一项。`run_all` 现在在开始计时之前先构建一次，产物里六项齐全。
 
 `record macos-14` 最初是 `cancelled`，没有步骤也没有 runner 名字：那个标签无法分配给这个账号，而 `release.yml` 的 `macos-latest` 作业在 2026-11-20 确实跑过。所以 bench 矩阵现在要 `macos-latest`；能不能产出一份 `darwin/arm64` 记录，由下一次触发决定，而不是假定这两个标签可以互换。
@@ -122,9 +122,9 @@ cargo run --release -q -p agent-evolution-bench -- -out "baseline-<os>.json" -ba
 ## 演练过的，以及它仍然不能证明什么
 
 - **`release.yml` 现在已经真的跑过。** 一次 `workflow_dispatch` 干跑
-  （[44588872748](https://github.com/haijiawe/agent-evolution/actions/runs/44588872748)）
+  （[44588872748](https://github.com/haijiawe/h/actions/runs/44588872748)）
   构建、校验并上传了全部三个原生产物——
-  `agent-evolution-windows-amd64.exe` 4,183,350 B、`agent-evolution-linux-amd64` 4,584,901 B、
-  `agent-evolution-darwin-arm64` 3,985,780 B——并生成了过 `sha256sum --check` 的 `SHA256SUMS`。`Publish GitHub release` 那一步被跳过，因为 ref 不是标签。这证明了构建路径；它不证明 `gh release create` 本身，那需要真实的 `v*` 标签，而且撤不回来。
+  `h-windows-amd64.exe` 4,183,350 B、`h-linux-amd64` 4,584,901 B、
+  `h-darwin-arm64` 3,985,780 B——并生成了过 `sha256sum --check` 的 `SHA256SUMS`。`Publish GitHub release` 那一步被跳过，因为 ref 不是标签。这证明了构建路径；它不证明 `gh release create` 本身，那需要真实的 `v*` 标签，而且撤不回来。
 - **沙箱在三个家族上都被测到。** `test` 在 Windows 上跑共享套件、在真实 Ubuntu 内核上跑 `crates/sandbox/tests/linux.rs`；`sandbox-macos` 在 Apple Silicon 上跑 `crates/sandbox/tests/macos.rs`。仍然没覆盖的是 Ubuntu 之外的内核，或者比 `macos-latest` 镜像更老的 macOS。
 - **三份 bench 基线都在**，2026-11-19 记录：linux/amd64 在 17:58:45Z，windows/amd64 在 17:36:04Z，macos/arm64 在 21:44:26Z。没有记录的平台是跳过而不是失败，所以缺第四条是覆盖缺口，不是门禁坏了。

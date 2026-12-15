@@ -6,7 +6,7 @@
 //! outside this process (MCP servers, installed skills, subagent delegation,
 //! plugins, experts and teams).
 //!
-//! This lives in `agent-evolution-runtime`, not in `agent-evolution-tool`, because it is the
+//! This lives in `h-runtime`, not in `h-tool`, because it is the
 //! place that knows all three of "what the operator configured", "which
 //! process owns the MCP children" and "who is allowed to approve". The host
 //! supplies those as `BuildOptions`; the runtime owns the resulting registry,
@@ -35,20 +35,20 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 #[cfg(test)]
-use agent_evolution_config::Config;
-use agent_evolution_llm::ToolSpec;
+use h_config::Config;
+use h_llm::ToolSpec;
 #[cfg(test)]
-use agent_evolution_mcp::ToolDef;
+use h_mcp::ToolDef;
 #[cfg(test)]
-use agent_evolution_mcp::{CallResult, Content};
-use agent_evolution_mcp::{Client, Server as McpServer};
+use h_mcp::{CallResult, Content};
+use h_mcp::{Client, Server as McpServer};
 #[cfg(test)]
-use agent_evolution_skill::{Set as SkillSet, Skill};
-use agent_evolution_tool::{
+use h_skill::{Set as SkillSet, Skill};
+use h_tool::{
     Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, Tool, ACTION_ASK,
 };
 #[cfg(test)]
-use agent_evolution_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
+use h_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
 
 use serde_json::{json, Value};
 
@@ -78,7 +78,7 @@ pub const MCP_NAME_PREFIX: &str = "mcp__";
 /// The MCP call succeeded at the protocol level but the server said the tool
 /// failed. The model should read the text and decide.
 pub const CODE_MCP_TOOL_ERROR: &str = "mcp_tool_error";
-/// The server is gone for the rest of the session (sticky in `agent-evolution-mcp`).
+/// The server is gone for the rest of the session (sticky in `h-mcp`).
 pub const CODE_MCP_SERVER_GONE: &str = "mcp_server_gone";
 /// A transport or protocol failure that is the remote's fault.
 pub const CODE_MCP_CALL_FAILED: &str = "mcp_call_failed";
@@ -112,11 +112,11 @@ const SKILL_TOOL_SCHEMA: &str = r#"{
 pub type Notes = Vec<String>;
 
 /// Host-provided MCP OAuth lookup. The interactive browser/loopback login lives
-/// in the host (today, `agent-evolution-cli`); the reusable runtime only asks for a token.
+/// in the host (today, `h-cli`); the reusable runtime only asks for a token.
 pub trait McpAuth: Send + Sync {
     fn access_token(
         &self,
-        oauth: &agent_evolution_config::MCPOAuthConfig,
+        oauth: &h_config::MCPOAuthConfig,
         server: &str,
         data_dir: &str,
         ca_file: Option<&str>,
@@ -131,20 +131,17 @@ pub trait McpAuth: Send + Sync {
 /// wrapper lets new remote tools ask without losing the base mode.
 struct OverlayPolicy {
     base: Rules,
-    extra: Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    extra: Arc<RwLock<Vec<h_tool::Rule>>>,
 }
 
 impl OverlayPolicy {
-    fn new(base: Rules, extra: Arc<RwLock<Vec<agent_evolution_tool::Rule>>>) -> Self {
+    fn new(base: Rules, extra: Arc<RwLock<Vec<h_tool::Rule>>>) -> Self {
         Self { base, extra }
     }
 }
 
 /// Append one bridge rule unless the exact rule is already there.
-fn push_bridge_rule(
-    extra: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
-    rule: agent_evolution_tool::Rule,
-) {
+fn push_bridge_rule(extra: &Arc<RwLock<Vec<h_tool::Rule>>>, rule: h_tool::Rule) {
     let mut rules = extra
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -174,9 +171,9 @@ impl Policy for OverlayPolicy {
                 continue;
             }
             let decision = match rule.action.as_str() {
-                agent_evolution_tool::ACTION_ALLOW => Decision::Allow,
-                agent_evolution_tool::ACTION_ASK => Decision::Ask,
-                agent_evolution_tool::ACTION_DENY => Decision::Deny,
+                h_tool::ACTION_ALLOW => Decision::Allow,
+                h_tool::ACTION_ASK => Decision::Ask,
+                h_tool::ACTION_DENY => Decision::Deny,
                 _ => continue,
             };
             return (
@@ -202,23 +199,23 @@ pub struct WiredTools {
     pub registry: Arc<Registry>,
     pub policy: Arc<dyn Policy>,
     pub notes: Notes,
-    approver: Option<Arc<dyn agent_evolution_tool::Approver>>,
+    approver: Option<Arc<dyn h_tool::Approver>>,
     limits: Limits,
     workspace: String,
     clients: Vec<Arc<Mutex<Box<dyn Client>>>>,
     /// Kept alive for the life of the turn: dropping a `Host` unloads every
     /// plugin, and a plugin tool that outlived its host would fail on its first
     /// call with "not loaded".
-    plugins: Option<Arc<agent_evolution_plugin::Host>>,
+    plugins: Option<Arc<h_plugin::Host>>,
     /// The rewrite seams contributed by loaded plugins. Empty when no enabled
     /// plugin claims any hook phase, and empty is inert: the loop then never
     /// consults a hook and writes no `hook/rewrite`.
-    hooks: agent_evolution_agent::Hooks,
+    hooks: h_agent::Hooks,
     /// The seam `run_script` needs: a tool cannot hold the executor that runs
     /// it, because the executor holds the registry that holds the tool. Wiring
     /// builds both in this order, so the tool gets a slot and every executor
     /// built here installs itself into it. `None` when `ptc.enabled` is off.
-    script_slot: Option<agent_evolution_tool::ptc::Slot>,
+    script_slot: Option<h_tool::ptc::Slot>,
     /// `Some(only)` when the config asked for a verify after every file edit and
     /// this registry actually carries `verify`. Computed once at build so the
     /// loop-facing runner and the subagent adapters cannot disagree.
@@ -247,8 +244,8 @@ impl WiredTools {
                 approver: self.approver.clone(),
                 limits: self.limits,
                 workspace: self.workspace.clone(),
-                spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: h_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: h_tool::DEFAULT_BATCH_MAX,
             },
         );
         self.install_script(&executor);
@@ -263,7 +260,7 @@ impl WiredTools {
     /// and the tool was never registered to notice.
     fn install_script(&self, executor: &Executor) {
         if let Some(slot) = &self.script_slot {
-            agent_evolution_tool::ptc::install(slot, Arc::new(executor.clone()));
+            h_tool::ptc::install(slot, Arc::new(executor.clone()));
         }
         // `agent()` is not filled here: it starts a child through the same worker
         // path `team` uses, so it does not depend on which executor is running
@@ -286,16 +283,13 @@ impl WiredTools {
     /// off and every long-tail schema on every request — the same config, two
     /// behaviours, and the difference was invisible because the CLI never calls
     /// this function.
-    pub fn runner(&self) -> Arc<dyn agent_evolution_agent::ToolRunner> {
-        let base: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    pub fn runner(&self) -> Arc<dyn h_agent::ToolRunner> {
+        let base: Arc<dyn h_agent::ToolRunner> = Arc::new(ExecutorRunner {
             executor: self.executor(),
             auto_verify: self.auto_verify.clone(),
         });
         match &self.search_core {
-            Some(core) => Arc::new(agent_evolution_agent::search::SearchingRunner::new(
-                base,
-                core.clone(),
-            )),
+            Some(core) => Arc::new(h_agent::search::SearchingRunner::new(base, core.clone())),
             None => base,
         }
     }
@@ -367,13 +361,13 @@ impl WiredTools {
     /// (its `Drop` does that), and a `PluginTool` that outlived its host would
     /// fail on its first call. Reading it is therefore only for callers that want
     /// to ask a plugin something out of band — the tools hold their own `Arc`.
-    pub fn plugins(&self) -> Option<&Arc<agent_evolution_plugin::Host>> {
+    pub fn plugins(&self) -> Option<&Arc<h_plugin::Host>> {
         self.plugins.as_ref()
     }
 
     /// The hook seams a loaded plugin contributed. Empty means the loop runs
     /// with no extension point installed — the inert case.
-    pub fn hooks(&self) -> &agent_evolution_agent::Hooks {
+    pub fn hooks(&self) -> &h_agent::Hooks {
         &self.hooks
     }
 
@@ -408,7 +402,7 @@ impl Drop for WiredTools {
 /// Most callers want [`system_for_with_tools`]: a search workbench needs the
 /// registry's long-tail names in the prompt. This wrapper keeps the old
 /// signature for prompts that do not carry tools.
-pub fn system_for(pack: Option<&agent_evolution_workbench::Workbench>, base: &str) -> String {
+pub fn system_for(pack: Option<&h_workbench::Workbench>, base: &str) -> String {
     system_for_with_tools(pack, base, &[])
 }
 
@@ -424,7 +418,7 @@ pub fn system_for(pack: Option<&agent_evolution_workbench::Workbench>, base: &st
 /// base and tool list produce the same bytes, which is what makes the prompt
 /// fingerprint in `request/context` a stable identity.
 pub fn system_for_with_tools(
-    pack: Option<&agent_evolution_workbench::Workbench>,
+    pack: Option<&h_workbench::Workbench>,
     base: &str,
     tools: &[ToolSpec],
 ) -> String {
@@ -451,7 +445,7 @@ pub fn system_for_with_tools(
 /// not native tools the model should try to load. Everything else is listed
 /// with a one-line description; the model still has to load a schema before it
 /// can call one, because a name alone is not an argument contract.
-fn native_catalog(pack: &agent_evolution_workbench::Workbench, tools: &[ToolSpec]) -> String {
+fn native_catalog(pack: &h_workbench::Workbench, tools: &[ToolSpec]) -> String {
     if !pack.search {
         return String::new();
     }
@@ -526,11 +520,8 @@ fn one_line(text: &str, max: usize) -> String {
 // runtime only keeps the pure workbench composition in [`system_for`].
 
 /// Resolves platform capabilities once, before any tool is registered.
-fn platform_options(
-    options: &BuildOptions<'_>,
-    notes: &mut Notes,
-) -> agent_evolution_tool::Options {
-    let mut tool_options = agent_evolution_tool::Options::new(options.limits);
+fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_tool::Options {
+    let mut tool_options = h_tool::Options::new(options.limits);
     tool_options.data_dir = options.data_dir.clone();
     tool_options.goal = options.goal;
     tool_options.session_log = options.log.clone();
@@ -550,9 +541,8 @@ fn platform_options(
     // host must have Node 22 and a Chromium browser in its own PATH. Probe it
     // here so a host without either gets no tool instead of a failing one.
     if let Some(remote) = &options.remote_fs {
-        let remote_fs = agent_evolution_tool::builtin::RemoteFs::new(remote.clone());
-        tool_options.remote_browser =
-            agent_evolution_tool::builtin::RemoteBrowserCheck::available(&remote_fs);
+        let remote_fs = h_tool::builtin::RemoteFs::new(remote.clone());
+        tool_options.remote_browser = h_tool::builtin::RemoteBrowserCheck::available(&remote_fs);
         if !tool_options.remote_browser {
             notes.push(format!(
                 "remote browser_check disabled on {}: Node 22 and Edge/Chrome/Chromium are required there",
@@ -563,7 +553,7 @@ fn platform_options(
     // Browser verification is a platform capability: Node 22 supplies the CDP
     // client, a local Edge/Chrome supplies the browser. Detection happens once
     // here so an absent pair is a missing tool, not a call that always fails.
-    tool_options.browser = agent_evolution_tool::builtin::BrowserCheck::available();
+    tool_options.browser = h_tool::builtin::BrowserCheck::available();
     if !tool_options.browser {
         notes.push("browser_check disabled: Node 22 and Edge/Chrome/Chromium are required".into());
     }
@@ -583,11 +573,11 @@ fn platform_options(
         && options.remote.is_none();
     // Language servers are named by the operator, never discovered on the
     // model's behalf. An empty list means no `lsp` tool at all.
-    let lsp_servers: Vec<agent_evolution_tool::LspServer> = options
+    let lsp_servers: Vec<h_tool::LspServer> = options
         .cfg
         .usable_lsp_servers()
         .into_iter()
-        .map(|server| agent_evolution_tool::LspServer {
+        .map(|server| h_tool::LspServer {
             name: server.name.clone(),
             language: server.language.clone(),
             command: server.command.clone(),
@@ -601,16 +591,16 @@ fn platform_options(
         })
         .collect();
     if !lsp_servers.is_empty() {
-        tool_options.lsp = Some(agent_evolution_tool::LspOptions {
+        tool_options.lsp = Some(h_tool::LspOptions {
             servers: lsp_servers,
         });
     }
     for warning in options.cfg.lsp_warnings() {
         notes.push(warning);
     }
-    match agent_evolution_net::Client::new(agent_evolution_net::ClientOptions {
+    match h_net::Client::new(h_net::ClientOptions {
         ca_file: options.cfg.ca_file.as_deref().map(PathBuf::from),
-        ..agent_evolution_net::ClientOptions::default()
+        ..h_net::ClientOptions::default()
     }) {
         Ok(client) => {
             let client = Arc::new(client);
@@ -618,11 +608,11 @@ fn platform_options(
             let endpoint = options.cfg.search.endpoint.trim();
             let provider = options.cfg.search.provider.trim().to_ascii_lowercase();
             let kind = if provider == "duckduckgo" || provider == "ddg" {
-                Some(agent_evolution_tool::SearchKind::DuckDuckGo)
+                Some(h_tool::SearchKind::DuckDuckGo)
             } else if provider == "bing" {
-                Some(agent_evolution_tool::SearchKind::Bing)
+                Some(h_tool::SearchKind::Bing)
             } else if !endpoint.is_empty() {
-                Some(agent_evolution_tool::SearchKind::Json)
+                Some(h_tool::SearchKind::Json)
             } else {
                 None
             };
@@ -634,7 +624,7 @@ fn platform_options(
                 } else {
                     "https://html.duckduckgo.com/html/"
                 };
-                tool_options.search = Some(agent_evolution_tool::SearchConfig {
+                tool_options.search = Some(h_tool::SearchConfig {
                     kind,
                     endpoint: endpoint.to_string(),
                     key: options.cfg.search.key.clone(),
@@ -671,22 +661,19 @@ fn register_tool(registry: &Arc<Registry>, tool: Arc<dyn Tool>, notes: &mut Note
 fn register_plugins(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
-) -> (
-    Option<Arc<agent_evolution_plugin::Host>>,
-    agent_evolution_agent::Hooks,
-) {
+) -> (Option<Arc<h_plugin::Host>>, h_agent::Hooks) {
     // --- Plugins -----------------------------------------------------------
     // A plugin is a child process the operator named in `plugins.enabled`. The
     // host is started here but spawns nothing until a plugin is loaded, and a
     // plugin that fails to load is a note rather than a failed turn: one broken
     // third-party process must not cost the operator their session.
-    let mut plugin_host: Option<Arc<agent_evolution_plugin::Host>> = None;
-    let mut plugin_hooks = agent_evolution_agent::Hooks::none();
+    let mut plugin_host: Option<Arc<h_plugin::Host>> = None;
+    let mut plugin_hooks = h_agent::Hooks::none();
     if !options.cfg.plugins.enabled.is_empty() {
-        let mut host = agent_evolution_plugin::Host::start(options.cfg.plugin_root());
+        let mut host = h_plugin::Host::start(options.cfg.plugin_root());
         // Read market-installed bundles too, so a plugin enabled by name is found
         // whether it was hand-installed under plugins/ or installed by the market.
         host.add_root(
@@ -763,7 +750,7 @@ fn register_plugins(
                 // duplicate here means the same plugin was listed twice.
                 continue;
             }
-            // `agent_evolution_plugin::ToolSpec` is the plugin's own copy of the shape (the
+            // `h_plugin::ToolSpec` is the plugin's own copy of the shape (the
             // plugin crate does not depend on the LLM crate), so the host's answer
             // is translated here rather than made to share a type.
             let spec = ToolSpec {
@@ -786,7 +773,7 @@ fn register_plugins(
             if register_tool(registry, Arc::new(tool), notes) {
                 // Plugin tools ask every time, for the reason MCP tools do: the
                 // call leaves this process and the operator should see it first.
-                bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+                bridge_rules.push(h_tool::Rule::new(name, "", ACTION_ASK));
             }
         }
         plugin_host = Some(host);
@@ -803,14 +790,14 @@ fn register_plugins(
 struct PreparedMcp {
     name: String,
     handle: Arc<Mutex<Box<dyn Client>>>,
-    info: agent_evolution_mcp::ServerInfo,
-    defs: Vec<agent_evolution_mcp::ToolDef>,
-    resources: Vec<agent_evolution_mcp::ResourceDef>,
-    prompts: Vec<agent_evolution_mcp::PromptDef>,
+    info: h_mcp::ServerInfo,
+    defs: Vec<h_mcp::ToolDef>,
+    resources: Vec<h_mcp::ResourceDef>,
+    prompts: Vec<h_mcp::PromptDef>,
 }
 
 fn mcp_headers(
-    server: &agent_evolution_config::MCPServerConfig,
+    server: &h_config::MCPServerConfig,
     options: &BuildOptions<'_>,
     notes: &mut Notes,
 ) -> Option<Vec<String>> {
@@ -854,7 +841,7 @@ fn mcp_headers(
 
 fn connect_mcp_server(
     options: &BuildOptions<'_>,
-    server: &agent_evolution_config::MCPServerConfig,
+    server: &h_config::MCPServerConfig,
     logger: &NoteLogger,
     notes: &mut Notes,
 ) -> Option<PreparedMcp> {
@@ -879,7 +866,7 @@ fn connect_mcp_server(
         spec.name = server.name.clone();
     }
 
-    let mut client = match agent_evolution_mcp::dial(&spec, Arc::new(logger.clone())) {
+    let mut client = match h_mcp::dial(&spec, Arc::new(logger.clone())) {
         Ok(client) => client,
         Err(err) => {
             // One bad server must not cost the operator the other servers
@@ -948,11 +935,11 @@ fn register_remote_tools(
     options: &BuildOptions<'_>,
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
-    defs: Vec<agent_evolution_mcp::ToolDef>,
+    defs: Vec<h_mcp::ToolDef>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) -> BTreeSet<String> {
     let mut server_tools: BTreeSet<String> = BTreeSet::new();
     for def in defs {
@@ -985,7 +972,7 @@ fn register_remote_tools(
             // Every remote tool asks, whatever the sandbox mode says: the call
             // leaves this process and the operator should see it first. The
             // rule is prepended by `merge`, so it beats the mode defaults.
-            bridge_rules.push(agent_evolution_tool::Rule::new(name, "", ACTION_ASK));
+            bridge_rules.push(h_tool::Rule::new(name, "", ACTION_ASK));
         }
     }
     server_tools
@@ -995,14 +982,14 @@ fn register_mcp_lists(
     options: &BuildOptions<'_>,
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
-    resources: Vec<agent_evolution_mcp::ResourceDef>,
-    prompts: Vec<agent_evolution_mcp::PromptDef>,
+    resources: Vec<h_mcp::ResourceDef>,
+    prompts: Vec<h_mcp::PromptDef>,
     resource_name: &str,
     prompt_name: &str,
     owns_resource: bool,
     owns_prompt: bool,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     if owns_resource && !resources.is_empty() {
         registry.register_arc(Arc::new(McpResourceTool {
@@ -1011,11 +998,7 @@ fn register_mcp_lists(
             spec: mcp_resource_spec(resource_name, server_name, &resources),
             limits: options.limits,
         }));
-        bridge_rules.push(agent_evolution_tool::Rule::new(
-            resource_name,
-            "",
-            ACTION_ASK,
-        ));
+        bridge_rules.push(h_tool::Rule::new(resource_name, "", ACTION_ASK));
     }
     let resource_known: BTreeSet<String> = resources
         .iter()
@@ -1031,7 +1014,7 @@ fn register_mcp_lists(
             limits: options.limits,
             prompts: prompts.clone(),
         }));
-        bridge_rules.push(agent_evolution_tool::Rule::new(prompt_name, "", ACTION_ASK));
+        bridge_rules.push(h_tool::Rule::new(prompt_name, "", ACTION_ASK));
     }
     let prompt_known: BTreeSet<String> = prompts
         .iter()
@@ -1050,7 +1033,7 @@ fn register_mcp_changes(
     changes_name: &str,
     owns_changes: bool,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) {
     if owns_changes {
         let subscribable = capabilities
@@ -1085,7 +1068,7 @@ fn register_mcp_changes(
             hints.join(" ")
         };
         let description = format!(
-                "Read change notifications queued by the MCP server {:?}, or subscribe to one resource URI when the server declared `resources.subscribe`. A poll drains the queue; it does not replay. {hint_text} The server runs outside agent-evolution; every call asks for approval.",
+                "Read change notifications queued by the MCP server {:?}, or subscribe to one resource URI when the server declared `resources.subscribe`. A poll drains the queue; it does not replay. {hint_text} The server runs outside h; every call asks for approval.",
                 server_name
             );
         let schema = json!({
@@ -1107,11 +1090,7 @@ fn register_mcp_changes(
             },
             limits: options.limits,
         }));
-        bridge_rules.push(agent_evolution_tool::Rule::new(
-            changes_name,
-            "",
-            ACTION_ASK,
-        ));
+        bridge_rules.push(h_tool::Rule::new(changes_name, "", ACTION_ASK));
     }
 }
 
@@ -1206,7 +1185,7 @@ fn register_mcp_refresh(
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
     registry: &Arc<Registry>,
-    shared_bridge_rules: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    shared_bridge_rules: &Arc<RwLock<Vec<h_tool::Rule>>>,
     resource_name: &str,
     prompt_name: &str,
     changes_name: &str,
@@ -1219,7 +1198,7 @@ fn register_mcp_refresh(
     resource_known: BTreeSet<String>,
     prompt_known: BTreeSet<String>,
     surfaces: McpSurfaces,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) {
     if owns_refresh {
         let mut lists = Vec::new();
@@ -1233,7 +1212,7 @@ fn register_mcp_refresh(
             lists.push("prompt");
         }
         let description = format!(
-                "Re-read the {} list(s) of the MCP server {:?} and update this session. Use after a change notification from `{}`. New tools and list entries take effect on the next model request; removed tools disappear immediately. A surface the server did not declare as changeable is left alone. The server runs outside agent-evolution; every call asks for approval.",
+                "Re-read the {} list(s) of the MCP server {:?} and update this session. Use after a change notification from `{}`. New tools and list entries take effect on the next model request; removed tools disappear immediately. A surface the server did not declare as changeable is left alone. The server runs outside h; every call asks for approval.",
                 lists.join(" and "),
                 server_name,
                 changes_name
@@ -1264,11 +1243,7 @@ fn register_mcp_refresh(
             },
             limits: options.limits,
         }));
-        bridge_rules.push(agent_evolution_tool::Rule::new(
-            refresh_name,
-            "",
-            ACTION_ASK,
-        ));
+        bridge_rules.push(h_tool::Rule::new(refresh_name, "", ACTION_ASK));
     }
 }
 
@@ -1277,8 +1252,8 @@ fn register_mcp_servers(
     notes: &mut Notes,
     registry: &Arc<Registry>,
     clients: &mut Vec<Arc<Mutex<Box<dyn Client>>>>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
-    shared_bridge_rules: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
+    shared_bridge_rules: &Arc<RwLock<Vec<h_tool::Rule>>>,
     logger: &NoteLogger,
 ) -> BTreeSet<String> {
     // --- MCP ---------------------------------------------------------------
@@ -1380,8 +1355,8 @@ fn register_team(
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
     team_wanted: bool,
-    agents_slot: Option<&agent_evolution_tool::ptc::AgentSlot>,
-    expert_set: Option<&agent_evolution_experts::Set>,
+    agents_slot: Option<&h_tool::ptc::AgentSlot>,
+    expert_set: Option<&h_experts::Set>,
     allowed: Option<&BTreeSet<String>>,
     logger: &NoteLogger,
     notes: &mut Notes,
@@ -1411,14 +1386,14 @@ fn register_team(
     // Both bridges take the same runner behind the same trait object; the
     // concrete runner is dropped here so the two tools cannot drift to
     // different ones.
-    let shared: Arc<dyn agent_evolution_team::WorkerRunner> = workers.clone();
+    let shared: Arc<dyn h_team::WorkerRunner> = workers.clone();
 
     if let Some(slot) = agents_slot {
         // `agent()` inside a script is a worker, not a fourth kind of child:
         // same runner, same tool gate, same limits. A refusal here (a runner
         // that would not start) leaves the slot empty, which a script sees as
         // "no runner wired" rather than a silent no-op.
-        agent_evolution_tool::ptc::install_agents(
+        h_tool::ptc::install_agents(
             slot,
             Arc::new(bridges::WorkerAgents::new(
                 Arc::clone(&shared),
@@ -1472,9 +1447,9 @@ fn subagent_options(
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
     logger: &NoteLogger,
-) -> agent_evolution_subagent::Options {
+) -> h_subagent::Options {
     let auto_verify = auto_verify_group(registry, options.cfg);
-    let parent_runner: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    let parent_runner: Arc<dyn h_agent::ToolRunner> = Arc::new(ExecutorRunner {
         executor: Executor::new(
             Arc::clone(registry),
             ExecutorOptions {
@@ -1482,13 +1457,13 @@ fn subagent_options(
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
-                spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: h_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: h_tool::DEFAULT_BATCH_MAX,
             },
         ),
         auto_verify,
     });
-    let mut sub = agent_evolution_subagent::Options::new(
+    let mut sub = h_subagent::Options::new(
         Arc::clone(&options.provider),
         options.data_dir.clone(),
         options.workspace.clone(),
@@ -1506,7 +1481,7 @@ fn subagent_options(
 }
 
 fn configure_subagent_providers(
-    sub: &mut agent_evolution_subagent::Options,
+    sub: &mut h_subagent::Options,
     options: &BuildOptions<'_>,
     notes: &mut Notes,
 ) {
@@ -1519,12 +1494,10 @@ fn configure_subagent_providers(
         // Two dialects, two backends. An unknown spelling is refused here rather
         // than falling back to the other wire: a mismatched protocol would show up
         // as a mysterious timeout instead of a configuration error.
-        let backend: Arc<dyn agent_evolution_subagent::Backend> = match entry.protocol.trim() {
+        let backend: Arc<dyn h_subagent::Backend> = match entry.protocol.trim() {
             "" | "jsonl" => {
-                let mut process = agent_evolution_subagent::ProcessBackend::new(
-                    &entry.program,
-                    entry.args.clone(),
-                );
+                let mut process =
+                    h_subagent::ProcessBackend::new(&entry.program, entry.args.clone());
                 if let Some(timeout) = timeout {
                     process = process.with_timeout(timeout);
                 }
@@ -1532,8 +1505,8 @@ fn configure_subagent_providers(
             }
             "acp" => {
                 let permission = match entry.permission.trim() {
-                    "" | "reject" => agent_evolution_subagent::Permission::Reject,
-                    "allow" => agent_evolution_subagent::Permission::AllowOnce,
+                    "" | "reject" => h_subagent::Permission::Reject,
+                    "allow" => h_subagent::Permission::AllowOnce,
                     other => {
                         notes.push(format!(
                             "subagent provider {:?} skipped: unknown permission {other:?} \
@@ -1543,9 +1516,8 @@ fn configure_subagent_providers(
                         continue;
                     }
                 };
-                let mut acp =
-                    agent_evolution_subagent::AcpBackend::new(&entry.program, entry.args.clone())
-                        .with_permission(permission);
+                let mut acp = h_subagent::AcpBackend::new(&entry.program, entry.args.clone())
+                    .with_permission(permission);
                 if let Some(timeout) = timeout {
                     acp = acp.with_timeout(timeout);
                 }
@@ -1563,15 +1535,12 @@ fn configure_subagent_providers(
                         entry.name
                     ));
                 }
-                let vendor = match agent_evolution_subagent::Vendor::parse(entry.protocol.trim()) {
+                let vendor = match h_subagent::Vendor::parse(entry.protocol.trim()) {
                     Some(vendor) => vendor,
                     None => continue, // unreachable: the match arm already named it.
                 };
-                let mut backend = agent_evolution_subagent::VendorBackend::new(
-                    vendor,
-                    &entry.program,
-                    entry.args.clone(),
-                );
+                let mut backend =
+                    h_subagent::VendorBackend::new(vendor, &entry.program, entry.args.clone());
                 if let Some(timeout) = timeout {
                     backend = backend.with_timeout(timeout);
                 }
@@ -1601,9 +1570,9 @@ fn register_subagent(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
-    expert_set: Option<&agent_evolution_experts::Set>,
+    expert_set: Option<&h_experts::Set>,
     allowed: Option<&BTreeSet<String>>,
-    shared_bridge_rules: &Arc<RwLock<Vec<agent_evolution_tool::Rule>>>,
+    shared_bridge_rules: &Arc<RwLock<Vec<h_tool::Rule>>>,
     logger: &NoteLogger,
     notes: &mut Notes,
 ) {
@@ -1613,7 +1582,7 @@ fn register_subagent(
     if options.cfg.subagent.max_depth > 0
         && allowed
             .as_ref()
-            .is_none_or(|set| set.contains(agent_evolution_subagent::TOOL_NAME))
+            .is_none_or(|set| set.contains(h_subagent::TOOL_NAME))
     {
         let mut sub = subagent_options(options, registry, policy, logger);
         configure_subagent_providers(&mut sub, options, notes);
@@ -1634,7 +1603,7 @@ fn register_subagent(
         sub.policy = Some(Arc::clone(policy));
         sub.approver = options.child_approver.clone();
         sub.limits = options.limits;
-        match agent_evolution_subagent::Runner::new(sub) {
+        match h_subagent::Runner::new(sub) {
             Ok(runner) => {
                 let runner = Arc::new(runner);
                 let tool = runner.tool();
@@ -1658,26 +1627,15 @@ fn register_subagent(
                 // Gate it exactly like `team`: ask in every sandbox mode.
                 push_bridge_rule(
                     shared_bridge_rules,
-                    agent_evolution_tool::Rule::new(
-                        agent_evolution_subagent::TOOL_NAME,
-                        "",
-                        agent_evolution_tool::ACTION_ASK,
-                    ),
+                    h_tool::Rule::new(h_subagent::TOOL_NAME, "", h_tool::ACTION_ASK),
                 );
                 // Reading the children this process already started is not a new
                 // authority: both tools only fold logs under the data directory,
                 // and a child exists because a delegation was already approved.
-                for name in [
-                    agent_evolution_subagent::LIST_NAME,
-                    agent_evolution_subagent::WAIT_NAME,
-                ] {
+                for name in [h_subagent::LIST_NAME, h_subagent::WAIT_NAME] {
                     push_bridge_rule(
                         shared_bridge_rules,
-                        agent_evolution_tool::Rule::new(
-                            name,
-                            "",
-                            agent_evolution_tool::ACTION_ALLOW,
-                        ),
+                        h_tool::Rule::new(name, "", h_tool::ACTION_ALLOW),
                     );
                 }
             }
@@ -1689,7 +1647,7 @@ fn register_subagent(
 fn register_context_tools(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) {
     // --- Context (addressable compression) ---------------------------------
     // These three read and describe the session log, so they are registered only
@@ -1706,11 +1664,7 @@ fn register_context_tools(
             crate::context_tools::TOOL_DECOMPRESS,
             crate::context_tools::TOOL_SEARCH,
         ] {
-            bridge_rules.push(agent_evolution_tool::Rule::new(
-                name,
-                "",
-                agent_evolution_tool::ACTION_ALLOW,
-            ));
+            bridge_rules.push(h_tool::Rule::new(name, "", h_tool::ACTION_ALLOW));
         }
     }
 }
@@ -1718,23 +1672,19 @@ fn register_context_tools(
 fn register_memory_tool(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) {
     if let Some(memory) = options.memory.clone() {
         let memory_name = memory.spec().name;
         registry.register_arc(memory);
-        bridge_rules.push(agent_evolution_tool::Rule::new(
-            memory_name,
-            "",
-            agent_evolution_tool::ACTION_ALLOW,
-        ));
+        bridge_rules.push(h_tool::Rule::new(memory_name, "", h_tool::ACTION_ALLOW));
     }
 }
 
 fn register_extra_tools(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<agent_evolution_tool::Rule>,
+    bridge_rules: &mut Vec<h_tool::Rule>,
 ) {
     for (tool, class) in &options.extra {
         let name = tool.spec().name;
@@ -1743,13 +1693,13 @@ fn register_extra_tools(
         // mode's fallback decides — which is deny in every confined mode. An
         // extra therefore cannot turn a read-only session into a writer by
         // declaring itself something the mode would not hand a builtin.
-        if let Some(action) = agent_evolution_tool::action_for(&options.sandbox, *class) {
-            bridge_rules.push(agent_evolution_tool::Rule::new(name, "", action));
+        if let Some(action) = h_tool::action_for(&options.sandbox, *class) {
+            bridge_rules.push(h_tool::Rule::new(name, "", action));
         }
     }
 }
 
-pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredTools> {
+pub fn build(options: BuildOptions<'_>) -> h_core::Result<WiredTools> {
     let mut notes: Notes = Vec::new();
     let logger = NoteLogger::default();
 
@@ -1758,11 +1708,11 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     // expensive to assemble, and a bad CA file must be reported once rather than
     // surfacing as a failing `web_fetch` in the middle of a conversation.
     let tool_options = platform_options(&options, &mut notes);
-    let registry = Arc::new(Registry::new(agent_evolution_tool::all(&tool_options)));
+    let registry = Arc::new(Registry::new(h_tool::all(&tool_options)));
     // Memory is optional here: the CLI passes its server-backed tool, while a
     // host without memory simply does not offer the capability. It is still a
     // normal tool, so it gets an allow rule in every sandbox mode.
-    let mut bridge_rules: Vec<agent_evolution_tool::Rule> = Vec::new();
+    let mut bridge_rules: Vec<h_tool::Rule> = Vec::new();
     register_memory_tool(&options, &registry, &mut bridge_rules);
 
     // --- Host-contributed tools --------------------------------------------
@@ -1774,8 +1724,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
     // The live half of the policy. MCP refresh tools append a rule here when a
     // server reveals a tool after startup; the overlay reads it on every call.
-    let shared_bridge_rules: Arc<RwLock<Vec<agent_evolution_tool::Rule>>> =
-        Arc::new(RwLock::new(Vec::new()));
+    let shared_bridge_rules: Arc<RwLock<Vec<h_tool::Rule>>> = Arc::new(RwLock::new(Vec::new()));
 
     // --- Context (addressable compression) ---------------------------------
     register_context_tools(&options, &registry, &mut bridge_rules);
@@ -1784,12 +1733,10 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     // Opt-in (`ptc.enabled`). The tool is registered here but its executor is
     // installed by `WiredTools::executor`, because the executor is built from
     // this registry: the tool cannot hold the thing that holds it.
-    let mut agents_slot: Option<agent_evolution_tool::ptc::AgentSlot> = None;
+    let mut agents_slot: Option<h_tool::ptc::AgentSlot> = None;
     let script_slot = if options.cfg.ptc.enabled {
-        let tool = agent_evolution_tool::ptc::RunScriptTool::new(
-            options.cfg.ptc.memory_bytes(),
-            options.cfg.ptc.wall(),
-        );
+        let tool =
+            h_tool::ptc::RunScriptTool::new(options.cfg.ptc.memory_bytes(), options.cfg.ptc.wall());
         let slot = tool.slot();
         agents_slot = if options.cfg.ptc.agents {
             Some(tool.agents_slot())
@@ -1833,11 +1780,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         if let Some(set) = &expert_set {
             if !set.teams().is_empty() {
                 team_wanted = true;
-                bridge_rules.push(agent_evolution_tool::Rule::new(
-                    bridges::TEAM_TOOL_NAME,
-                    "",
-                    ACTION_ASK,
-                ));
+                bridge_rules.push(h_tool::Rule::new(bridges::TEAM_TOOL_NAME, "", ACTION_ASK));
             }
         }
     }
@@ -1853,7 +1796,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
         surfaces::apply_workbench(&options, registry, team_wanted, &mut notes)?;
 
     // --- Policy ------------------------------------------------------------
-    let base = agent_evolution_tool::default_rules(&options.sandbox);
+    let base = h_tool::default_rules(&options.sandbox);
     {
         let mut shared = shared_bridge_rules
             .write()
@@ -1891,8 +1834,8 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
     if let (Some(pack), Some(set)) = (options.workbench, allowed.as_ref()) {
         for name in set {
             if registry.lookup(name).is_none() {
-                return Err(agent_evolution_core::Error::new(
-                    agent_evolution_core::ErrorKind::Invalid,
+                return Err(h_core::Error::new(
+                    h_core::ErrorKind::Invalid,
                     format!(
                         "workbench {:?} requires tool {:?}, which this build does not provide",
                         pack.slug, name
@@ -1941,10 +1884,7 @@ pub fn build(options: BuildOptions<'_>) -> agent_evolution_core::Result<WiredToo
 /// Only a `search: true` pack has a hidden long tail, so only it needs a
 /// catalog. A pack that advertises every schema keeps the historical child
 /// behaviour: no duplicate list and no `tool_search` adapter.
-fn configure_child_search(
-    sub: &mut agent_evolution_subagent::Options,
-    pack: Option<&agent_evolution_workbench::Workbench>,
-) {
+fn configure_child_search(sub: &mut h_subagent::Options, pack: Option<&h_workbench::Workbench>) {
     let Some(pack) = pack.filter(|pack| pack.search) else {
         return;
     };
@@ -1967,10 +1907,10 @@ fn build_worker_runner(
     registry: Arc<Registry>,
     policy: Arc<dyn Policy>,
     logger: NoteLogger,
-) -> agent_evolution_core::Result<Arc<agent_evolution_subagent::Runner>> {
+) -> h_core::Result<Arc<h_subagent::Runner>> {
     let auto_verify = auto_verify_group(&registry, options.cfg);
     let child_approver = options.child_approver.clone();
-    let parent_runner: Arc<dyn agent_evolution_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    let parent_runner: Arc<dyn h_agent::ToolRunner> = Arc::new(ExecutorRunner {
         executor: Executor::new(
             registry,
             ExecutorOptions {
@@ -1978,13 +1918,13 @@ fn build_worker_runner(
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
-                spill_bytes: agent_evolution_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: agent_evolution_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: h_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: h_tool::DEFAULT_BATCH_MAX,
             },
         ),
         auto_verify,
     });
-    let mut sub = agent_evolution_subagent::Options::new(
+    let mut sub = h_subagent::Options::new(
         Arc::clone(&options.provider),
         options.data_dir.clone(),
         options.workspace.clone(),
@@ -2003,7 +1943,7 @@ fn build_worker_runner(
     sub.approver = child_approver;
     sub.logger = Arc::new(logger);
     sub.limits = options.limits;
-    Ok(Arc::new(agent_evolution_subagent::Runner::new(sub)?))
+    Ok(Arc::new(h_subagent::Runner::new(sub)?))
 }
 
 #[cfg(test)]

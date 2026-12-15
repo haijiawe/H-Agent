@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-use agent_evolution_server::WS_SUBPROTOCOL;
 use common::Fixture;
+use h_server::WS_SUBPROTOCOL;
 
 mod common;
 
@@ -27,7 +27,7 @@ fn upgrade(fixture: &Fixture, session: &str) -> TcpStream {
          Sec-WebSocket-Version: 13\r\n\
          Sec-WebSocket-Protocol: {WS_SUBPROTOCOL}\r\n\
          Origin: http://{}\r\n\
-         Cookie: agent_evolution_token={}\r\n\r\n",
+         Cookie: h_token={}\r\n\r\n",
         fixture.addr, fixture.addr, fixture.token
     );
     stream.write_all(request.as_bytes()).expect("send upgrade");
@@ -70,7 +70,7 @@ fn masked_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
 
 #[test]
 fn malformed_websocket_frames_do_not_take_the_server_down() {
-    let fixture = Fixture::start("agent-evolution-ws-fuzz", "ws", "ws-fuzz-test");
+    let fixture = Fixture::start("h-ws-fuzz", "ws", "ws-fuzz-test");
     let session = fixture.create();
     health(&fixture);
 

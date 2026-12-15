@@ -1,12 +1,12 @@
 {
-  "name": "agent-evolution-web",
+  "name": "h-web",
   "private": true,
   "version": "0.2.1",
   "type": "module",
   "engines": {
     "node": ">=26.14.0"
   },
-  "description": "Agent Evolution local Web UI (M3): session list, transcript, tool cards, approvals. No UI kit, no CSS framework, own virtualizer.",
+  "description": "H local Web UI (M3): session list, transcript, tool cards, approvals. No UI kit, no CSS framework, own virtualizer.",
   "license": "MIT",
   "scripts": {
     "dev": "vite",

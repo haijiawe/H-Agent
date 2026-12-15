@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use agent_evolution_core::{Error, EventType};
-use agent_evolution_llm::{Message, Request};
+use h_core::{Error, EventType};
+use h_llm::{Message, Request};
 use serde_json::{json, Map, Value};
 
 use crate::err::{cancelled_error, is_cancelled, refusal_error};
@@ -238,7 +238,7 @@ impl Agent {
     pub(super) fn context_fill(
         &self,
         messages: &[Message],
-        specs: &[agent_evolution_llm::ToolSpec],
+        specs: &[h_llm::ToolSpec],
     ) -> Option<usize> {
         let fill = if self.opt.context.compact_at_tokens > 0 {
             let used =
@@ -374,7 +374,7 @@ impl Agent {
             if let Some(limits) = self.opt.sources.as_ref() {
                 if flags.sources.is_none() {
                     let prompt = last_user_text(&messages);
-                    let need = agent_evolution_context::sources::Need {
+                    let need = h_context::sources::Need {
                         workspace: &self.opt.workspace,
                         prompt: &prompt,
                         now_ms: (self.opt.clock)(),
@@ -567,13 +567,13 @@ impl Agent {
             // that must be visible. `session/system` keeps reporting the configured
             // prompt, which is the other fact.
             let (system_bytes, system_fingerprint) = match req.messages.first() {
-                Some(message) if message.role == agent_evolution_llm::Role::System => (
+                Some(message) if message.role == h_llm::Role::System => (
                     message.content.len(),
-                    agent_evolution_core::fingerprint(message.content.as_bytes()),
+                    h_core::fingerprint(message.content.as_bytes()),
                 ),
                 // No system block above the prefix. Absence is one fact with one
                 // digest, not a missing measurement.
-                _ => (0, agent_evolution_core::fingerprint(b"")),
+                _ => (0, h_core::fingerprint(b"")),
             };
             //
             // The tool table gets its own digest because a name list cannot see an
@@ -582,7 +582,7 @@ impl Agent {
             let tools_fingerprint = if req.tools.is_empty() {
                 String::new()
             } else {
-                agent_evolution_llm::tools_fingerprint(&req.tools)
+                h_llm::tools_fingerprint(&req.tools)
             };
             let _ = self.emit(
                 turn,
