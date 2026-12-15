@@ -207,7 +207,7 @@ cargo test --offline -p agent-evolution-core --test contract
 1. 写包声明：`name`、`body`（提示词）、`tools`（白名单），按需 `search: true` + `core: [...]`（核心
    直出、长尾走 `tool_search` 按需加载），按需 `mcp` 白名单；
 2. 让 `missing_tools` 报一次错——拼错的名字会被指出来，而不是安静地少给一个工具；
-3. 工具仍要被 `crates/tool/src/safety/policy.rs` 的默认规则点名，否则兜底策略拒绝它。**包决定
+3. 工具仍要在 `crates/tool/src/safety/policy.rs` 的 `DECLARED` 表里有一行（一行＝名字、类别、路径），否则兜底策略拒绝它。**包决定
    “看得见”，策略决定“跑得动”**，这两层是故意分开的。
 
 形状的权威描述是 [`15 能力包`](15-workbenches.md)。
@@ -221,7 +221,7 @@ cargo test --offline -p agent-evolution-core --test contract
 |---|---|
 | `crates/tool/src/builtin/**` 里的 `name:` 字面量 | 名字的源头，其余全部派生自它 |
 | `crates/tool/src/builtin/mod.rs` 的注册与 `names(options)` | 测试和文档用的排序名单会对不上 |
-| `crates/tool/src/safety/policy.rs`：`default_rules` 的 `Rule::new("fs_write", …)` 与 `"fs_write" \| "fs_edit" => "write"` 这类 kind 映射 | 从“询问/拒绝”掉进兜底，或前端把写的风险画成读 |
+| `crates/tool/src/safety/policy.rs` 的 `DECLARED` 表（一行一个工具：名字、类别、路径模式） | 从“询问/拒绝”掉进兜底。类别决定三种模式的动作，一行改错会同时移动一批工具，所以决策由 `crates/tool/tests/policy_decisions.rs` 逐条钉住 |
 | `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（八个只读名） | 计划模式当场变成“什么都不给” |
 | `crates/agent/src/context/untrusted.rs` 的 `EXACT` | 该裹 untrusted 标记的输出不裹了，提示注入面变大。首选做法是在工具里覆盖 `Tool::untrusted`（见下），这张表只是兜底 |
 | `crates/agent/src/loop/search.rs` 的标签表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出 |
@@ -270,6 +270,14 @@ impl Tool for FsRead {
 只剩字符串的名字——加工具时该做的是写方法，不是改表。
 
 `crates/tool/tests/declarations.rs` 要求每个内置工具在这个问题上表态：新工具不进表就 panic，改错就断言失败。
+
+策略表也收成了一张。原来三种模式各写一遍工具名，加一个工具要改三处、还得想清楚哪一档该问；现在是
+`policy.rs` 里一行 `(名字, 类别, 路径模式)`，类别（`Read`/`Write`/`Exec`/`Bookkeeping`/`Todo`/`Verify`/
+`Script`/`Worktree`/`Network`/`Desktop`/`Lsp`）决定三种模式的动作，“某种模式干脆不给规则、交给兜底拒绝”
+与“显式拒绝”是两件事，代码里也分开写着。加工具＝加一行。
+
+代价是类别一改会同时挪动一批工具，而挪动安全默认值是无声的。所以 `crates/tool/tests/policy_decisions.rs`
+把三档模式的每条决策单独抄了一遍：改表导致决策变化，先红的是它。
 
 ## 共同门禁
 

@@ -315,171 +315,133 @@ impl Rules {
 }
 
 /// Built-in policy for a sandbox mode. Unknown modes become read-only.
+/// What the gate needs to know about a tool, in one word.
+///
+/// The three mode tables used to name every tool separately, so adding one
+/// meant editing three lists and remembering which modes should ask. A tool
+/// appears once now, with the class that decides what every mode does about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// Reads the workspace, the network's answer, or a file: changes nothing.
+    Read,
+    /// Writes the workspace.
+    Write,
+    /// Starts a process whose writes the sandbox confines.
+    Exec,
+    /// Writes only its own bookkeeping: a todo list, a checkpoint, a goal's end.
+    Bookkeeping,
+    /// Bookkeeping a read-only turn has no reason to want, because it could not
+    /// act on it. Absent from read-only rather than denied: the fallback says no.
+    Todo,
+    /// Runs commands the repository declared. In read-only those commands may
+    /// still write build output, so the prompt is the honest gate there.
+    Verify,
+    /// A script has no permission of its own: every inner call comes back
+    /// through this table under its own name and path. Allowing this class
+    /// decides only that the model may write a script here.
+    Script,
+    /// A git worktree writes and moves files, so a confined mode asks.
+    Worktree,
+    /// Runs in the harness, outside the shell sandbox, so a confined mode
+    /// cannot contain it: the prompt is the only gate there is.
+    Network,
+    /// Cannot be confined by the enforcer at all. Denied in every confined
+    /// mode, explicitly, so a hand-written pack cannot quietly re-enable it.
+    Desktop,
+    /// An operator-registered local process outside the sandbox: it reads
+    /// files, but it is also a new executable, so it is asked about.
+    Lsp,
+}
+
+/// One row per tool: name, class, and the path pattern its rule carries.
+///
+/// A rule's path is empty unless the decision is about a specific path;
+/// `fs_write` and `fs_edit` carry `PATH_ANY` because the sandbox, not the
+/// pattern, owns where a write may land. `fs_apply_patch` names several paths,
+/// so it has no single argument for a per-path rule to match and the tool
+/// itself refuses every path outside the workspace.
+const DECLARED: &[(&str, Class, &str)] = &[
+    ("fs_read", Class::Read, ""),
+    ("fs_glob", Class::Read, ""),
+    ("fs_grep", Class::Read, ""),
+    ("repo_map", Class::Read, ""),
+    ("read_image", Class::Read, ""),
+    ("read_pdf", Class::Read, ""),
+    ("read_media", Class::Read, ""),
+    ("present", Class::Bookkeeping, ""),
+    ("environment", Class::Bookkeeping, ""),
+    ("session_trace", Class::Bookkeeping, ""),
+    ("session_summary", Class::Bookkeeping, ""),
+    ("session_find", Class::Bookkeeping, ""),
+    ("ask_user_question", Class::Bookkeeping, ""),
+    ("goal_end", Class::Bookkeeping, ""),
+    ("progress", Class::Bookkeeping, ""),
+    ("final_answer", Class::Bookkeeping, ""),
+    // The subagent's structured result is a terminal answer, not a file or
+    // network action; it belongs to the child log only.
+    ("structured_output", Class::Bookkeeping, ""),
+    ("todo_write", Class::Todo, ""),
+    ("verify", Class::Verify, ""),
+    (crate::ptc::SCRIPT_TOOL, Class::Script, ""),
+    ("fs_write", Class::Write, PATH_ANY),
+    ("fs_edit", Class::Write, PATH_ANY),
+    ("fs_apply_patch", Class::Write, ""),
+    ("checkpoint", Class::Write, ""),
+    // The sandbox, not the prompt, owns this boundary. Asking for every command
+    // trains the operator to click allow and hides the one case worth seeing.
+    ("shell", Class::Exec, ""),
+    // A background command is still a command: same enforcer, same mode gate.
+    ("job", Class::Exec, ""),
+    ("worktree", Class::Worktree, ""),
+    ("web_fetch", Class::Network, ""),
+    ("web_search", Class::Network, ""),
+    ("browser_check", Class::Network, ""),
+    ("browser_session", Class::Network, ""),
+    ("pty", Class::Desktop, ""),
+    ("computer", Class::Desktop, ""),
+    ("lsp", Class::Lsp, ""),
+];
+
+/// What one mode does about one class, or `None` when the tool gets no rule at
+/// all — a confined mode that has no reason to offer it, where the fallback
+/// denies. Never returning a rule is not the same as denying one: only a class
+/// the enforcer cannot contain is denied by name.
+fn rule_for(read_only: bool, class: Class) -> Option<&'static str> {
+    match class {
+        Class::Read | Class::Bookkeeping | Class::Script => Some(ACTION_ALLOW),
+        Class::Todo => (!read_only).then_some(ACTION_ALLOW),
+        Class::Verify => Some(if read_only { ACTION_ASK } else { ACTION_ALLOW }),
+        Class::Write | Class::Exec => (!read_only).then_some(ACTION_ALLOW),
+        Class::Worktree => (!read_only).then_some(ACTION_ASK),
+        Class::Network => Some(ACTION_ASK),
+        Class::Desktop => Some(ACTION_DENY),
+        Class::Lsp => Some(ACTION_ASK),
+    }
+}
+
 pub fn default_rules(mode: &str) -> Rules {
     let mut rules = match mode {
-        "read-only" => Rules {
-            rules: vec![
-                Rule::new("fs_read", "", ACTION_ALLOW),
-                Rule::new("fs_glob", "", ACTION_ALLOW),
-                Rule::new("fs_grep", "", ACTION_ALLOW),
-                // The map reads the workspace and nothing else; it is as safe as
-                // a read, so every mode can use it.
-                Rule::new("repo_map", "", ACTION_ALLOW),
-                // Reading an image is reading a file: it changes nothing, and
-                // the model can only act on it by asking for it explicitly.
-                Rule::new("read_image", "", ACTION_ALLOW),
-                // A PDF's text layer is a read too; the tool refuses encrypted
-                // files and never writes to them.
-                Rule::new("read_pdf", "", ACTION_ALLOW),
-                // Container metadata is a read. Frame/transcript actions only run
-                // commands the operator configured; they are not a second shell.
-                Rule::new("read_media", "", ACTION_ALLOW),
-                Rule::new("present", "", ACTION_ALLOW),
-                // Reading the project's own declaration changes nothing; it is
-                // the same read `fs_read` would perform, with a fixed path.
-                Rule::new("environment", "", ACTION_ALLOW),
-                // Verification runs commands the repository declared. In
-                // read-only mode those commands may still write build output,
-                // so the prompt is the honest gate.
-                Rule::new("verify", "", ACTION_ASK),
-                // The trace tool reads the log this turn already owns; it can
-                // neither write nor compact it, so no mode needs a prompt.
-                Rule::new("session_trace", "", ACTION_ALLOW),
-                Rule::new("session_summary", "", ACTION_ALLOW),
-                Rule::new("session_find", "", ACTION_ALLOW),
-                // Asking a question changes nothing on disk. It is not a
-                // permission either — the approval prompt owns that — so no
-                // mode has a reason to gate it. The tool only exists where a
-                // person is reachable, which is the real constraint.
-                Rule::new("ask_user_question", "", ACTION_ALLOW),
-                // A goal's state is bookkeeping the operator already asked
-                // for by starting the goal; ending it cannot touch the
-                // filesystem, so no mode has a reason to ask.
-                Rule::new("goal_end", "", ACTION_ALLOW),
-                // A progress line writes one log row and touches nothing on
-                // disk; a confined mode has no reason to ask.
-                Rule::new("progress", "", ACTION_ALLOW),
-                // A final answer writes nothing; it only ends the turn and
-                // gives the evaluator a machine-readable value.
-                Rule::new("final_answer", "", ACTION_ALLOW),
-                // The subagent's structured result is a terminal answer, not a
-                // file or network action; it belongs to the child log only.
-                Rule::new("structured_output", "", ACTION_ALLOW),
-                // A script has no permission of its own: every call it makes
-                // comes back through this table with that tool's own name and
-                // path. Allowing the tool decides only that the model may write
-                // a script here; a script that asks to write in read-only mode
-                // is refused inside, by the rule that refuses `fs_write`.
-                Rule::new(crate::ptc::SCRIPT_TOOL, "", ACTION_ALLOW),
-                // The network tools run inside the harness, not inside the
-                // sandbox, so a confined mode cannot contain them by itself:
-                // the approval prompt is the only gate there is.
-                Rule::new("web_fetch", "", ACTION_ASK),
-                Rule::new("web_search", "", ACTION_ASK),
-                // A browser runs outside the shell sandbox and can open any
-                // loopback service; the URL check narrows where it may go, but
-                // the prompt is still the gate for starting it.
-                Rule::new("browser_check", "", ACTION_ASK),
-                // A persistent browser has the same URL confinement as the
-                // one-shot check, but it keeps state and can act repeatedly.
-                // The prompt is the gate in both confined modes.
-                Rule::new("browser_session", "", ACTION_ASK),
-                // A real terminal cannot be confined by the Windows enforcer.
-                // It is not registered in this mode; the explicit deny keeps a
-                // hand-written pack from accidentally re-enabling it.
-                Rule::new("pty", "", ACTION_DENY),
-                // Desktop input is just as unconfined; it is not registered in
-                // these modes, and the deny keeps a hand-written pack from adding it.
-                Rule::new("computer", "", ACTION_DENY),
-                // A language server is an operator-registered local process
-                // outside the shell sandbox. It reads files, but it is also
-                // a new executable; the prompt is the gate for starting it.
-                Rule::new("lsp", "", ACTION_ASK),
-            ],
-            fallback: Decision::Deny,
-            fallback_reason:
-                "no rule matched; read-only mode denies everything not explicitly allowed".into(),
-            note: String::new(),
-            mode: "read-only".into(),
-        },
-        "workspace-write" => Rules {
-            rules: vec![
-                Rule::new("fs_read", "", ACTION_ALLOW),
-                Rule::new("fs_glob", "", ACTION_ALLOW),
-                Rule::new("fs_grep", "", ACTION_ALLOW),
-                Rule::new("repo_map", "", ACTION_ALLOW),
-                Rule::new("read_image", "", ACTION_ALLOW),
-                Rule::new("read_pdf", "", ACTION_ALLOW),
-                // Container metadata is a read. Frame/transcript actions only run
-                // commands the operator configured; they are not a second shell.
-                Rule::new("read_media", "", ACTION_ALLOW),
-                Rule::new("todo_write", "", ACTION_ALLOW),
-                Rule::new("environment", "", ACTION_ALLOW),
-                Rule::new("verify", "", ACTION_ALLOW),
-                Rule::new("session_trace", "", ACTION_ALLOW),
-                Rule::new("session_summary", "", ACTION_ALLOW),
-                Rule::new("session_find", "", ACTION_ALLOW),
-                Rule::new("present", "", ACTION_ALLOW),
-                Rule::new("ask_user_question", "", ACTION_ALLOW),
-                // Ending a goal cannot touch anything outside the log.
-                Rule::new("goal_end", "", ACTION_ALLOW),
-                Rule::new("progress", "", ACTION_ALLOW),
-                Rule::new("final_answer", "", ACTION_ALLOW),
-                // The subagent's structured result is a terminal answer, not a
-                // file or network action; it belongs to the child log only.
-                Rule::new("structured_output", "", ACTION_ALLOW),
-                // Same reason as read-only: the script is not a capability, it
-                // is a second way to reach the capabilities already listed
-                // above. Each inner call is decided by its own name and path.
-                Rule::new(crate::ptc::SCRIPT_TOOL, "", ACTION_ALLOW),
-                Rule::new("fs_write", PATH_ANY, ACTION_ALLOW),
-                Rule::new("fs_edit", PATH_ANY, ACTION_ALLOW),
-                // A patch names several paths, so it has no single `path`
-                // argument for a per-path rule to match. The tool itself
-                // refuses every path outside the workspace; this rule only
-                // decides that the write family is available in this mode.
-                Rule::new("fs_apply_patch", "", ACTION_ALLOW),
-                // A checkpoint writes only under `.agent-evolution/checkpoints` and is
-                // the recovery point for the file tools above; read-only still
-                // has no reason to offer it.
-                Rule::new("checkpoint", "", ACTION_ALLOW),
-                // The sandbox, not the prompt, owns this boundary. `shell` runs
-                // inside the installed enforcer; workspace-write either confines
-                // writes to the workspace or refuses to start. Asking for every
-                // command trains the operator to click allow and hides the one
-                // case worth seeing. Network tools below are different: they
-                // run in the harness, outside that enclosure.
-                Rule::new("shell", "", ACTION_ALLOW),
-                // A background command is still a command. It gets the same
-                // enforcer as `shell`, and the same mode gate: read-only does
-                // not get a second way to start one.
-                Rule::new("job", "", ACTION_ALLOW),
-                Rule::new("worktree", "", ACTION_ASK),
-                Rule::new("web_fetch", "", ACTION_ASK),
-                Rule::new("web_search", "", ACTION_ASK),
-                Rule::new("browser_check", "", ACTION_ASK),
-                // A persistent browser has the same URL confinement as the
-                // one-shot check, but it keeps state and can act repeatedly.
-                // The prompt is the gate in both confined modes.
-                Rule::new("browser_session", "", ACTION_ASK),
-                // A real terminal cannot be confined by the Windows enforcer.
-                // It is not registered in this mode; the explicit deny keeps a
-                // hand-written pack from accidentally re-enabling it.
-                Rule::new("pty", "", ACTION_DENY),
-                // Desktop input is just as unconfined; it is not registered in
-                // these modes, and the deny keeps a hand-written pack from adding it.
-                Rule::new("computer", "", ACTION_DENY),
-                // A language server is an operator-registered local process
-                // outside the shell sandbox. It reads files, but it is also
-                // a new executable; the prompt is the gate for starting it.
-                Rule::new("lsp", "", ACTION_ASK),
-            ],
-            fallback: Decision::Deny,
-            fallback_reason:
-                "no rule matched; workspace-write mode denies tools with no matching rule".into(),
-            note: String::new(),
-            mode: "workspace-write".into(),
-        },
+        "read-only" | "workspace-write" => {
+            let read_only = mode == "read-only";
+            Rules {
+                rules: DECLARED
+                    .iter()
+                    .filter_map(|(name, class, path)| {
+                        rule_for(read_only, *class).map(|action| Rule::new(*name, *path, action))
+                    })
+                    .collect(),
+                fallback: Decision::Deny,
+                fallback_reason: if read_only {
+                    "no rule matched; read-only mode denies everything not explicitly allowed"
+                        .into()
+                } else {
+                    "no rule matched; workspace-write mode denies tools with no matching rule"
+                        .into()
+                },
+                note: String::new(),
+                mode: mode.into(),
+            }
+        }
         "full-access" => Rules {
             rules: Vec::new(),
             fallback: Decision::Allow,
