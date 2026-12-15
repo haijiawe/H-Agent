@@ -28,7 +28,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 
-use h_core::{Error, ErrorKind, Event, EventType, Result};
+use jw_core::{Error, ErrorKind, Event, EventType, Result};
 use serde_json::Value;
 
 use crate::child::{child_log_path, is_child_id};

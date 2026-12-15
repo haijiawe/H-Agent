@@ -1,6 +1,6 @@
 //! The CLI's half of the subagent and team control panel.
 //!
-//! Prompting a child and dispatching a team both mean starting `h`
+//! Prompting a child and dispatching a team both mean starting `jw`
 //! again, in the background. Doing it in this process would hold the HTTP
 //! handler for the length of a model turn and would put a provider inside the
 //! server crate. This module owns the process handles so `POST /api/teams`
@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use h_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
-use h_server::control_route::{
+use jw_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+use jw_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpInstallRequest, McpOAuthStatus, McpProbeReply,
     McpReport, McpUpdateRequest, MutationReply, PrPublishReply, PrPublishRequest, Problem,
@@ -24,7 +24,7 @@ use h_server::control_route::{
     TeamStopReply,
 };
 
-/// The binary to re-enter. `current_exe` is the CLI itself when `h web`
+/// The binary to re-enter. `current_exe` is the CLI itself when `jw web`
 /// is what started this server; a library embedder that points at another
 /// binary gets a 500 rather than a silently different program.
 pub struct Control {
@@ -59,7 +59,7 @@ fn map_capability_error(message: String) -> Problem {
     }
 }
 
-fn map_workbench_error(error: h_workbench::Error) -> Problem {
+fn map_workbench_error(error: jw_workbench::Error) -> Problem {
     let message = error.message().to_string();
     if message.contains("no user pack named") {
         Problem::NotFound
@@ -140,7 +140,7 @@ impl Control {
             .stderr(Stdio::from(log));
         #[cfg(windows)]
         {
-            // No console window per background turn: `h web` may be a
+            // No console window per background turn: `jw web` may be a
             // windowed process, and a flashing terminal is not a feature.
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
@@ -205,10 +205,10 @@ impl Control {
         })?;
         Ok(packs
             .root()
-            .unwrap_or_else(|| h_workbench::default_root(&self.data_dir)))
+            .unwrap_or_else(|| jw_workbench::default_root(&self.data_dir)))
     }
 
-    /// Run `h market ... --json` in this process and decode the
+    /// Run `jw market ... --json` in this process and decode the
     /// answer. Keeping market inside the CLI command means the server never
     /// learns the market library or its on-disk record format; it only sees the
     /// wire shape the CLI already publishes.
@@ -384,7 +384,7 @@ impl Admin for Control {
         if team.is_empty() {
             return Err(Problem::Invalid("a dispatch needs a team".into()));
         }
-        // A board name is `team-YYYYMMDD-HHMMSS`, because `h team view`
+        // A board name is `team-YYYYMMDD-HHMMSS`, because `jw team view`
         // and the server's board list read the stamp from that suffix. Two
         // dispatches inside one second wait for the clock instead of inventing
         // a suffix the reader would not understand.
@@ -450,7 +450,7 @@ impl Admin for Control {
 
     fn save_workbench(&self, draft: &WorkbenchDraft) -> Result<WorkbenchDetail, Problem> {
         let root = self.workbench_root()?;
-        let draft = h_workbench::Draft {
+        let draft = jw_workbench::Draft {
             slug: draft.slug.trim().to_string(),
             name: draft.name.trim().to_string(),
             description: draft.description.trim().to_string(),
@@ -467,7 +467,7 @@ impl Admin for Control {
             model: draft.model.trim().to_string(),
             prompt: draft.prompt.clone(),
         };
-        let saved = h_workbench::save(&root, &draft).map_err(map_workbench_error)?;
+        let saved = jw_workbench::save(&root, &draft).map_err(map_workbench_error)?;
         if let Some(packs) = self.packs.as_ref() {
             packs.reload();
         }
@@ -476,7 +476,7 @@ impl Admin for Control {
 
     fn delete_workbench(&self, slug: &str) -> Result<MutationReply, Problem> {
         let root = self.workbench_root()?;
-        h_workbench::remove(&root, slug).map_err(map_workbench_error)?;
+        jw_workbench::remove(&root, slug).map_err(map_workbench_error)?;
         if let Some(packs) = self.packs.as_ref() {
             packs.reload();
         }
@@ -992,7 +992,7 @@ mod tests {
 
     #[test]
     fn a_log_file_is_created_below_the_data_dir() {
-        let root = std::env::temp_dir().join(format!("h-control-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("jw-control-{}", std::process::id()));
         let control = Control {
             data_dir: root.clone(),
             program: PathBuf::from("h"),

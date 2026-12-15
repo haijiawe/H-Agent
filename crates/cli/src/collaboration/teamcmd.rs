@@ -1,4 +1,4 @@
-//! `h team`: run a team definition from the roster, or list the teams.
+//! `jw team`: run a team definition from the roster, or list the teams.
 //!
 //! A team in the roster is documentation — a coordinator, a list of members and
 //! each member's duty — and this command turns it into a dispatch: one worker
@@ -16,7 +16,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: h team <command> [flags]
+pub const USAGE: &str = "usage: jw team <command> [flags]
 
 Run a team of workers or list the teams the roster holds. A worker is one
 subagent session; the members share a task board under <dataDir>/teams so their
@@ -111,7 +111,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "list" => list(&sets, &roots, opt.json, stdout, stderr),
         "run" => run_team(&opt, &sets, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h team: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(stderr, "jw team: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -122,7 +122,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
-        // Positionals belong to the dispatch arm (`h team run <slug>`); reading
+        // Positionals belong to the dispatch arm (`jw team run <slug>`); reading
         // them as flags made every concrete invocation a usage error.
         if !arg.starts_with('-') {
             i += 1;
@@ -141,7 +141,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     match args.get(*index) {
                         Some(value) => Ok(value.clone()),
                         None => {
-                            let _ = writeln!(stderr, "h team: --{name} needs a value");
+                            let _ = writeln!(stderr, "jw team: --{name} needs a value");
                             Err(EXIT_USAGE)
                         }
                     }
@@ -163,7 +163,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                     _ => {
                         let _ = writeln!(
                             stderr,
-                            "h team: --max-parallel wants a positive number, got {raw:?}"
+                            "jw team: --max-parallel wants a positive number, got {raw:?}"
                         );
                         return Err(EXIT_USAGE);
                     }
@@ -171,7 +171,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             }
             "" => {}
             other => {
-                let _ = writeln!(stderr, "h team: unknown flag --{other}");
+                let _ = writeln!(stderr, "jw team: unknown flag --{other}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -202,13 +202,13 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
     vec![data_dir.join("experts")]
 }
 
-fn config_for(opt: &Options) -> h_config::Config {
-    let mut cfg = h_config::default_path()
+fn config_for(opt: &Options) -> jw_config::Config {
+    let mut cfg = jw_config::default_path()
         .ok()
-        .and_then(|path| h_config::Config::load(&path).ok())
+        .and_then(|path| jw_config::Config::load(&path).ok())
         .unwrap_or_default();
     // `--data-dir` overrides the config for this run, which is what makes
-    // `h team run --data-dir X` land its board under X rather than under
+    // `jw team run --data-dir X` land its board under X rather than under
     // whichever home the config names.
     if !opt.data_dir.trim().is_empty() {
         cfg.data_dir = opt.data_dir.trim().to_string();
@@ -229,13 +229,13 @@ fn data_dir(opt: &Options) -> PathBuf {
 fn scan_roots(
     roots: &[PathBuf],
     stderr: &mut dyn Write,
-) -> std::result::Result<Vec<h_experts::Set>, i32> {
+) -> std::result::Result<Vec<jw_experts::Set>, i32> {
     let mut sets = Vec::new();
     for root in roots {
-        match h_experts::scan(root) {
+        match jw_experts::scan(root) {
             Ok(set) => sets.push(set),
             Err(err) => {
-                let _ = writeln!(stderr, "h team: {}: {err}", root.display());
+                let _ = writeln!(stderr, "jw team: {}: {err}", root.display());
                 return Err(EXIT_FAILURE);
             }
         }
@@ -249,18 +249,18 @@ fn scan_roots(
 fn view(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let positionals = positional(args, "view");
     let Some(dir) = positionals.first().copied() else {
-        let _ = writeln!(stderr, "h team: view needs a board directory");
+        let _ = writeln!(stderr, "jw team: view needs a board directory");
         return EXIT_USAGE;
     };
     let path = std::path::Path::new(dir);
     if !path.is_dir() {
-        let _ = writeln!(stderr, "h team: no such board directory: {dir}");
+        let _ = writeln!(stderr, "jw team: no such board directory: {dir}");
         return EXIT_FAILURE;
     }
-    let view = match h_team::project(path) {
+    let view = match jw_team::project(path) {
         Ok(view) => view,
         Err(err) => {
-            let _ = writeln!(stderr, "h team: {}", err.message());
+            let _ = writeln!(stderr, "jw team: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -302,13 +302,13 @@ fn view(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
 }
 
 fn list(
-    sets: &[h_experts::Set],
+    sets: &[jw_experts::Set],
     roots: &[PathBuf],
     json: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let teams: Vec<&h_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
+    let teams: Vec<&jw_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
     if json {
         let entries: Vec<serde_json::Value> = teams
             .iter()
@@ -371,7 +371,7 @@ fn list(
 
 fn run_team(
     opt: &Options,
-    sets: &[h_experts::Set],
+    sets: &[jw_experts::Set],
     args: &[String],
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -383,7 +383,7 @@ fn run_team(
     let Some(team) = sets.iter().find_map(|set| set.team(slug)) else {
         let _ = writeln!(
             stderr,
-            "h team: no team named {slug:?}; known: {}",
+            "jw team: no team named {slug:?}; known: {}",
             known(sets)
         );
         return EXIT_FAILURE;
@@ -397,13 +397,13 @@ fn run_team(
     for member in &team.members {
         let mut brief = match sets
             .iter()
-            .find_map(|set| h_experts::prompt_for(set, &member.expert))
+            .find_map(|set| jw_experts::prompt_for(set, &member.expert))
         {
             Some(brief) => brief,
             None => {
                 let _ = writeln!(
                     stderr,
-                    "h team: member {:?} is not summonable (the roster names it, the scanner refused it)",
+                    "jw team: member {:?} is not summonable (the roster names it, the scanner refused it)",
                     member.expert
                 );
                 return EXIT_FAILURE;
@@ -424,7 +424,7 @@ fn run_team(
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "h team: no LLM provider: {}", err.message());
+            let _ = writeln!(stderr, "jw team: no LLM provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -440,21 +440,21 @@ fn run_team(
         // do while we still know we are the team command.
         let _ = writeln!(
             stderr,
-            "h team: no model configured: pass --model <name> or set \"model\" in config.json"
+            "jw team: no model configured: pass --model <name> or set \"model\" in config.json"
         );
         return EXIT_FAILURE;
     }
-    let mut sub = h_subagent::Options::new(
+    let mut sub = jw_subagent::Options::new(
         Arc::clone(&provider),
         data_dir(opt),
         workspace.clone(),
         model,
     );
     sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
-    let runner = match h_subagent::Runner::new(sub) {
+    let runner = match jw_subagent::Runner::new(sub) {
         Ok(runner) => Arc::new(runner),
         Err(err) => {
-            let _ = writeln!(stderr, "h team: subagent: {}", err.message());
+            let _ = writeln!(stderr, "jw team: subagent: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -468,16 +468,16 @@ fn run_team(
     let stamp = crate::epoch_stamp(now_secs());
     let board_name = if opt.board.trim().is_empty() {
         if opt.resume {
-            let _ = writeln!(stderr, "h team: --resume needs an existing --board");
+            let _ = writeln!(stderr, "jw team: --resume needs an existing --board");
             return EXIT_USAGE;
         }
         format!("{slug}-{stamp}")
     } else {
         let name = opt.board.trim();
-        if !h_team::valid_name(name) {
+        if !jw_team::valid_name(name) {
             let _ = writeln!(
                 stderr,
-                "h team: --board {name:?} is not a usable directory name"
+                "jw team: --board {name:?} is not a usable directory name"
             );
             return EXIT_USAGE;
         }
@@ -485,20 +485,24 @@ fn run_team(
             .join(name)
             .exists();
         if exists && !opt.resume {
-            let _ = writeln!(stderr, "h team: board {name:?} already exists");
+            let _ = writeln!(stderr, "jw team: board {name:?} already exists");
             return EXIT_FAILURE;
         }
         if !exists && opt.resume {
-            let _ = writeln!(stderr, "h team: board {name:?} does not exist");
+            let _ = writeln!(stderr, "jw team: board {name:?} does not exist");
             return EXIT_FAILURE;
         }
         name.to_string()
     };
     let board_root = crate::bridges::team_root(&data_dir(opt)).join(board_name);
-    let board = match h_team::Board::open(&board_root) {
+    let board = match jw_team::Board::open(&board_root) {
         Ok(board) => board,
         Err(err) => {
-            let _ = writeln!(stderr, "h team: open board {}: {err}", board_root.display());
+            let _ = writeln!(
+                stderr,
+                "jw team: open board {}: {err}",
+                board_root.display()
+            );
             return EXIT_FAILURE;
         }
     };
@@ -508,7 +512,7 @@ fn run_team(
     } else if cfg.team.max_parallel > 0 {
         cfg.team.max_parallel as usize
     } else {
-        h_team::DEFAULT_MAX_PARALLEL
+        jw_team::DEFAULT_MAX_PARALLEL
     };
 
     // A board task per member, named after the worker, so the report counts
@@ -524,12 +528,12 @@ fn run_team(
                 continue;
             }
         }
-        let mut task = h_team::NewTask::new(team.members[index].duty.clone());
+        let mut task = jw_team::NewTask::new(team.members[index].duty.clone());
         task.description = format!("{} on team {}", team.members[index].expert, team.slug);
         let task = match board.add_task(task.id(name)) {
             Ok(task) => task,
             Err(err) => {
-                let _ = writeln!(stderr, "h team: add task {name:?}: {err}");
+                let _ = writeln!(stderr, "jw team: add task {name:?}: {err}");
                 return EXIT_FAILURE;
             }
         };
@@ -539,18 +543,18 @@ fn run_team(
         board
             .tasks()
             .into_iter()
-            .filter(|task| task.status == h_team::Status::Completed)
+            .filter(|task| task.status == jw_team::Status::Completed)
             .map(|task| task.id)
             .collect()
     } else {
         std::collections::BTreeSet::new()
     };
-    let mut plan = h_team::Plan::new(&board_root).max_parallel(parallel);
+    let mut plan = jw_team::Plan::new(&board_root).max_parallel(parallel);
     for (name, prompt) in &prompts {
         if completed.contains(name) {
             continue;
         }
-        plan = plan.worker(h_team::WorkerSpec::new(name, prompt).task(name));
+        plan = plan.worker(jw_team::WorkerSpec::new(name, prompt).task(name));
     }
 
     // The cancel file is the cross-process half of the handle: a supervisor
@@ -572,7 +576,7 @@ fn run_team(
         });
     }
 
-    let report = h_team::run::run(&plan, &board, &workers);
+    let report = jw_team::run::run(&plan, &board, &workers);
     if opt.json {
         return crate::write_json(
             stdout,
@@ -636,14 +640,14 @@ fn workflow_run(
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            let _ = writeln!(stderr, "h team: cannot read {path}: {error}");
+            let _ = writeln!(stderr, "jw team: cannot read {path}: {error}");
             return EXIT_FAILURE;
         }
     };
-    let workflow = match h_team::Workflow::parse(&bytes) {
+    let workflow = match jw_team::Workflow::parse(&bytes) {
         Ok(workflow) => workflow,
         Err(error) => {
-            let _ = writeln!(stderr, "h team: {path}: {}", error.message());
+            let _ = writeln!(stderr, "jw team: {path}: {}", error.message());
             return EXIT_FAILURE;
         }
     };
@@ -653,26 +657,30 @@ fn workflow_run(
     } else {
         opt.board.trim().to_string()
     };
-    if !h_team::valid_name(&name) {
+    if !jw_team::valid_name(&name) {
         return usage(
             stderr,
             &format!("--board {name:?} is not a usable directory name"),
         );
     }
     let board_root = crate::bridges::team_root(&data_dir(opt)).join(&name);
-    let board = match h_team::Board::open(&board_root) {
+    let board = match jw_team::Board::open(&board_root) {
         Ok(board) => board,
         Err(err) => {
-            let _ = writeln!(stderr, "h team: open board {}: {err}", board_root.display());
+            let _ = writeln!(
+                stderr,
+                "jw team: open board {}: {err}",
+                board_root.display()
+            );
             return EXIT_FAILURE;
         }
     };
-    if board_root.join(h_team::BOARD_FILE).exists() {
+    if board_root.join(jw_team::BOARD_FILE).exists() {
         // Not an error and not silent: the point of a saved plan is that a second
         // run continues the first one, so say that is what is happening.
         let _ = writeln!(
             stderr,
-            "h team: continuing on the existing board {}; completed steps are not re-run",
+            "jw team: continuing on the existing board {}; completed steps are not re-run",
             board_root.display()
         );
     }
@@ -681,7 +689,7 @@ fn workflow_run(
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "h team: no LLM provider: {}", err.message());
+            let _ = writeln!(stderr, "jw team: no LLM provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -694,21 +702,21 @@ fn workflow_run(
     if model.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "h team: no model configured: pass --model <name> or set \"model\" in config.json"
+            "jw team: no model configured: pass --model <name> or set \"model\" in config.json"
         );
         return EXIT_FAILURE;
     }
-    let mut sub = h_subagent::Options::new(
+    let mut sub = jw_subagent::Options::new(
         Arc::clone(&provider),
         data_dir(opt),
         workspace.clone(),
         model,
     );
     sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
-    let runner = match h_subagent::Runner::new(sub) {
+    let runner = match jw_subagent::Runner::new(sub) {
         Ok(runner) => Arc::new(runner),
         Err(err) => {
-            let _ = writeln!(stderr, "h team: subagent: {}", err.message());
+            let _ = writeln!(stderr, "jw team: subagent: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -719,13 +727,13 @@ fn workflow_run(
     } else if cfg.team.max_parallel > 0 {
         cfg.team.max_parallel as usize
     } else {
-        h_team::DEFAULT_MAX_PARALLEL
+        jw_team::DEFAULT_MAX_PARALLEL
     };
 
-    let report = match h_team::run_workflow(&workflow, &board, &board_root, &workers, parallel) {
+    let report = match jw_team::run_workflow(&workflow, &board, &board_root, &workers, parallel) {
         Ok(report) => report,
         Err(err) => {
-            let _ = writeln!(stderr, "h team: {}", err.message());
+            let _ = writeln!(stderr, "jw team: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -803,13 +811,13 @@ fn worker_name(expert: &str, index: usize) -> String {
     if name.is_empty() {
         name = format!("worker-{index}");
     }
-    if !h_team::valid_name(&name) {
+    if !jw_team::valid_name(&name) {
         name = format!("worker-{index}");
     }
     name
 }
 
-fn known(sets: &[h_experts::Set]) -> String {
+fn known(sets: &[jw_experts::Set]) -> String {
     let mut names: Vec<String> = sets
         .iter()
         .flat_map(|set| set.teams().iter().map(|team| team.slug.clone()))
@@ -858,10 +866,10 @@ fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
 }
 
 fn now_secs() -> i64 {
-    h_core::now_millis() / 1000
+    jw_core::now_millis() / 1000
 }
 
-/// The workspace the workers see: the directory `h team run` was typed in.
+/// The workspace the workers see: the directory `jw team run` was typed in.
 fn workspace_dir() -> String {
     match std::env::current_dir() {
         Ok(path) => path.to_string_lossy().to_string(),
@@ -870,7 +878,7 @@ fn workspace_dir() -> String {
 }
 
 fn usage(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "h team: {message}\n\n{USAGE}");
+    let _ = writeln!(stderr, "jw team: {message}\n\n{USAGE}");
     EXIT_USAGE
 }
 
@@ -949,11 +957,11 @@ mod tests {
 
     #[test]
     fn listing_no_teams_is_success() {
-        let set = h_experts::Set::empty();
+        let set = jw_experts::Set::empty();
         let dir = std::env::temp_dir().join(format!(
-            "h-team-cmd-{}-{}",
+            "jw-team-cmd-{}-{}",
             std::process::id(),
-            h_core::new_id().unwrap_or_default()
+            jw_core::new_id().unwrap_or_default()
         ));
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -990,7 +998,7 @@ fn view_of_a_directory_that_does_not_exist_is_a_failure() {
 
 #[test]
 fn view_describes_an_empty_board() {
-    let dir = std::env::temp_dir().join(format!("h-team-view-cli-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jw-team-view-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create");
     let opt = Options::default();

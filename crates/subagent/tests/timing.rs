@@ -1,17 +1,17 @@
 //! Time projection tests: `subagentTiming` folded out of real child logs.
 //!
-//! Every fixture is a log written through [`h_session::Store`] with `ts` set
+//! Every fixture is a log written through [`jw_session::Store`] with `ts` set
 //! explicitly — `Store::append` only stamps a timestamp when the caller left it
 //! zero — so each duration asserted here is exact rather than measured, and the
 //! tests do not depend on how fast this box happens to run.
 
 use std::path::{Path, PathBuf};
 
-use h_core::{ErrorKind, Event, EventType};
-use h_session::{Options as StoreOptions, Store};
-use h_subagent::catalog::CatalogEntry;
-use h_subagent::descriptor::Mode;
-use h_subagent::timing::{children, of_child, of_log, Timing};
+use jw_core::{ErrorKind, Event, EventType};
+use jw_session::{Options as StoreOptions, Store};
+use jw_subagent::catalog::CatalogEntry;
+use jw_subagent::descriptor::Mode;
+use jw_subagent::timing::{children, of_child, of_log, Timing};
 use serde_json::json;
 
 /// A data dir with a `sessions/` child that is removed when the guard drops.
@@ -22,7 +22,7 @@ struct Scratch {
 impl Scratch {
     fn new(label: &str) -> Scratch {
         let root =
-            std::env::temp_dir().join(format!("h-subagent-timing-{label}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("jw-subagent-timing-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("sessions")).expect("create scratch sessions dir");
         Scratch { root }

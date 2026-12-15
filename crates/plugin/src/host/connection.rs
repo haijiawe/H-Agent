@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use h_mcp::Logger;
+use jw_mcp::Logger;
 
 use crate::error::{Error, Kind, Result};
 use crate::manifest::Manifest;
@@ -801,7 +801,7 @@ mod tests {
     fn a_busy_executable_is_retried_until_the_writer_closes() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = std::env::temp_dir().join(format!("h-busy-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jw-busy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create the scratch directory");
         let script = dir.join("busy.sh");

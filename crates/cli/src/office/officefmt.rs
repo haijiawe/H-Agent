@@ -985,7 +985,7 @@ fn write_zip(path: &Path, files: Vec<(String, String)>) -> OfficeResult<()> {
         .unwrap_or_else(|| "office".to_string());
     let counter = OFFICE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp = parent.join(format!(
-        ".{name}.h-office-{}-{counter}.tmp",
+        ".{name}.jw-office-{}-{counter}.tmp",
         std::process::id()
     ));
 
@@ -1235,7 +1235,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("h-office-{stamp}.{ext}"))
+        std::env::temp_dir().join(format!("jw-office-{stamp}.{ext}"))
     }
 
     fn slide(text: &str) -> String {

@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use h_llm::ToolSpec;
+use jw_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -134,7 +134,7 @@ impl Tool for PresentTool {
                 );
             }
         }
-        h_llm::ToolSpec {
+        jw_llm::ToolSpec {
             name: "present".to_string(),
             description,
             schema,
@@ -1018,7 +1018,7 @@ mod tests {
                 .map(|elapsed| elapsed.as_nanos())
                 .unwrap_or(0);
             let unique = format!(
-                "h-present-{tag}-{}-{nanos}-{}",
+                "jw-present-{tag}-{}-{nanos}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, Ordering::SeqCst)
             );
@@ -1417,7 +1417,7 @@ mod tests {
 
         assert!(result.is_ok(), "{}", result.output);
         assert!(
-            result.output.contains(".h"),
+            result.output.contains(".jw"),
             "the fallback location is named: {}",
             result.output
         );
@@ -1427,7 +1427,7 @@ mod tests {
             result.output
         );
         assert_eq!(result.meta.get("fallbackToWorkspace"), Some(&json!(true)));
-        let manifest = workspace.join(".h").join("presented.jsonl");
+        let manifest = workspace.join(".jw").join("presented.jsonl");
         assert!(manifest.is_file(), "manifest at {}", manifest.display());
         assert_eq!(manifest_records(&manifest).len(), 1);
     }

@@ -116,7 +116,7 @@ describe('SubagentPanel', () => {
     );
     const text = container.textContent ?? '';
     expect(text).toContain('无法读取子代理树');
-    expect(text).toContain('h subagent tree');
+    expect(text).toContain('jw subagent tree');
     unmount();
   });
 

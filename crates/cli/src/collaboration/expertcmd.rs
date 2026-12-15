@@ -1,4 +1,4 @@
-//! `h expert`: list the operators' expert roster and print one brief.
+//! `jw expert`: list the operators' expert roster and print one brief.
 //!
 //! A roster is documentation, not code: `scan` reads Markdown with frontmatter
 //! and validates the whole tree together. This command lists what the same
@@ -15,7 +15,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: h expert <command> [flags]
+pub const USAGE: &str = "usage: jw expert <command> [flags]
 
 Inspect the expert roster: Markdown files with frontmatter that describe a persona
 (an expert), or a team of personas. The same scanner the `expert` tool uses runs
@@ -68,10 +68,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     // lookup walks them in the order the operator listed them.
     let mut sets = Vec::new();
     for root in &roots {
-        match h_experts::scan(root) {
+        match jw_experts::scan(root) {
             Ok(set) => sets.push(set),
             Err(err) => {
-                let _ = writeln!(stderr, "h expert: {}: {err}", root.display());
+                let _ = writeln!(stderr, "jw expert: {}: {err}", root.display());
                 return EXIT_FAILURE;
             }
         }
@@ -81,7 +81,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "list" => list(&sets, &roots, opt.json, stdout, stderr),
         "show" => show(&sets, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h expert: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(stderr, "jw expert: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -89,7 +89,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut parser = FlagParser::new(args, "h expert", stderr);
+    let mut parser = FlagParser::new(args, "jw expert", stderr);
     while let Some(flag) = parser.next_flag()? {
         match flag.name.as_str() {
             "json" if flag.inline.is_none() => opt.json = true,
@@ -118,9 +118,9 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
     } else {
         PathBuf::from(opt.data_dir.trim())
     };
-    let cfg = h_config::default_path()
+    let cfg = jw_config::default_path()
         .ok()
-        .and_then(|path| h_config::Config::load(&path).ok())
+        .and_then(|path| jw_config::Config::load(&path).ok())
         .unwrap_or_default();
     let configured: Vec<PathBuf> = cfg
         .expert_roots()
@@ -135,14 +135,14 @@ fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
 }
 
 fn list(
-    sets: &[h_experts::Set],
+    sets: &[jw_experts::Set],
     roots: &[PathBuf],
     json: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let experts: Vec<&h_experts::Expert> = sets.iter().flat_map(|set| set.experts()).collect();
-    let teams: Vec<&h_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
+    let experts: Vec<&jw_experts::Expert> = sets.iter().flat_map(|set| set.experts()).collect();
+    let teams: Vec<&jw_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
 
     if json {
         let expert_entries: Vec<serde_json::Value> = experts
@@ -234,7 +234,7 @@ fn list(
 }
 
 fn show(
-    sets: &[h_experts::Set],
+    sets: &[jw_experts::Set],
     args: &[String],
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -246,13 +246,13 @@ fn show(
     // Experts first: a roster where a slug names both is a defect the scanner
     // refuses, so the order only decides which lookup reports a miss.
     for set in sets {
-        if let Some(brief) = h_experts::prompt_for(set, slug) {
+        if let Some(brief) = jw_experts::prompt_for(set, slug) {
             let _ = writeln!(stdout, "{brief}");
             return EXIT_OK;
         }
     }
     for set in sets {
-        if let Some(brief) = h_experts::team_prompt(set, slug) {
+        if let Some(brief) = jw_experts::team_prompt(set, slug) {
             let _ = writeln!(stdout, "{brief}");
             return EXIT_OK;
         }
@@ -263,7 +263,7 @@ fn show(
         if let Some(expert) = set.expert(slug) {
             let _ = writeln!(
                 stderr,
-                "h expert: {slug:?} is disabled (enabled: false in {})",
+                "jw expert: {slug:?} is disabled (enabled: false in {})",
                 expert.path.display()
             );
             return EXIT_FAILURE;
@@ -271,7 +271,7 @@ fn show(
     }
     let _ = writeln!(
         stderr,
-        "h expert: no expert or team named {slug:?}; known: {}",
+        "jw expert: no expert or team named {slug:?}; known: {}",
         known(sets)
     );
     EXIT_FAILURE
@@ -313,7 +313,7 @@ fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
     out
 }
 
-fn known(sets: &[h_experts::Set]) -> String {
+fn known(sets: &[jw_experts::Set]) -> String {
     let mut names: Vec<String> = sets
         .iter()
         .flat_map(|set| {
@@ -331,7 +331,7 @@ fn known(sets: &[h_experts::Set]) -> String {
 }
 
 fn usage(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "h expert: {message}\n\n{USAGE}");
+    let _ = writeln!(stderr, "jw expert: {message}\n\n{USAGE}");
     EXIT_USAGE
 }
 
@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_slug_is_not_a_flag() {
-        // `h expert show <slug>` is the ordinary invocation; the slug is a bare
+        // `jw expert show <slug>` is the ordinary invocation; the slug is a bare
         // word, and reading it as a flag turned it into "unknown flag --<slug>".
         let mut err = Vec::new();
         let outcome = parse(&args(&["show", "rust-reviewer"]), &mut err);
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn an_explicit_root_that_does_not_exist_lists_nothing() {
-        let dir = std::env::temp_dir().join("h-expert-cmd-empty");
+        let dir = std::env::temp_dir().join("jw-expert-cmd-empty");
         let mut out = Vec::new();
         let mut err = Vec::new();
         let code = run(
@@ -386,7 +386,7 @@ mod tests {
     fn show_without_a_slug_is_a_usage_error() {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let dir = std::env::temp_dir().join("h-expert-cmd-none");
+        let dir = std::env::temp_dir().join("jw-expert-cmd-none");
         let code = run(
             &args(&["show", "--root", &dir.to_string_lossy(), "--json"]),
             &mut out,

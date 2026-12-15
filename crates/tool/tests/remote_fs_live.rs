@@ -2,11 +2,11 @@
 //! server; run with:
 //!
 //! ```powershell
-//! $env:H_SSH_TEST_TARGET='h@127.0.0.1'
-//! $env:H_SSH_TEST_WORKSPACE='/workspace'
-//! $env:H_SSH_TEST_PORT='2222'
-//! $env:H_SSH_TEST_IDENTITY='C:\h-target\h-ssh-fs\id_ed25519'
-//! cargo test -p h-tool --test remote_fs_live -- --ignored
+//! $env:JW_SSH_TEST_TARGET='h@127.0.0.1'
+//! $env:JW_SSH_TEST_WORKSPACE='/workspace'
+//! $env:JW_SSH_TEST_PORT='2222'
+//! $env:JW_SSH_TEST_IDENTITY='C:\jw-target\jw-ssh-fs\id_ed25519'
+//! cargo test -p jw-tool --test remote_fs_live -- --ignored
 //! ```
 //!
 //! The test proves the operations run in the remote directory and refuse a
@@ -16,21 +16,21 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use h_exec::Pipe;
-use h_tool::builtin::{
+use jw_exec::Pipe;
+use jw_tool::builtin::{
     RemoteBrowserCheck, RemoteEnvironmentTool, RemoteFs, RemoteFsEdit, RemoteFsGlob, RemoteFsGrep,
     RemoteFsRead, RemoteFsReadImage, RemoteFsWrite, RemotePresentTool, RemoteWorktreeTool,
 };
-use h_tool::truncate::DefaultLimits;
-use h_tool::{Call, RemoteSandbox, RemoteShell, Tool};
+use jw_tool::truncate::DefaultLimits;
+use jw_tool::{Call, RemoteSandbox, RemoteShell, Tool};
 use serde_json::json;
 
 fn remote() -> (RemoteShell, String) {
-    let target = std::env::var("H_SSH_TEST_TARGET").expect("H_SSH_TEST_TARGET");
-    let workspace = std::env::var("H_SSH_TEST_WORKSPACE").expect("H_SSH_TEST_WORKSPACE");
-    let identity = std::env::var("H_SSH_TEST_IDENTITY").expect("H_SSH_TEST_IDENTITY");
-    let port: u16 = std::env::var("H_SSH_TEST_PORT")
-        .expect("H_SSH_TEST_PORT")
+    let target = std::env::var("JW_SSH_TEST_TARGET").expect("JW_SSH_TEST_TARGET");
+    let workspace = std::env::var("JW_SSH_TEST_WORKSPACE").expect("JW_SSH_TEST_WORKSPACE");
+    let identity = std::env::var("JW_SSH_TEST_IDENTITY").expect("JW_SSH_TEST_IDENTITY");
+    let port: u16 = std::env::var("JW_SSH_TEST_PORT")
+        .expect("JW_SSH_TEST_PORT")
         .parse()
         .expect("a numeric port");
     let shell = RemoteShell::new(target, workspace.clone())
@@ -59,7 +59,7 @@ fn reset(shell: &RemoteShell) {
 }
 
 #[test]
-#[ignore = "requires H_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
+#[ignore = "requires JW_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
 fn remote_file_tools_round_trip_and_refuse_an_escaping_symlink() {
     let _guard = WORKSPACE_LOCK.lock().expect("workspace lock");
     let (shell, workspace) = remote();
@@ -156,7 +156,7 @@ fn remote_file_tools_round_trip_and_refuse_an_escaping_symlink() {
 }
 
 #[test]
-#[ignore = "requires H_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
+#[ignore = "requires JW_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
 fn remote_image_environment_and_present_use_the_same_workspace() {
     let _guard = WORKSPACE_LOCK.lock().expect("workspace lock");
     let (shell, workspace) = remote();
@@ -178,7 +178,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
     assert_eq!(image.meta.get("imagePath").unwrap(), &json!("shot.png"));
     assert_eq!(image.parts.len(), 1);
     match &image.parts[0] {
-        h_llm::ContentPart::Image { media_type, data } => {
+        jw_llm::ContentPart::Image { media_type, data } => {
             assert_eq!(media_type, "image/png");
             assert!(data.starts_with(&[0x89, b'P', b'N', b'G']), "{data:?}");
         }
@@ -188,7 +188,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
     let environment = RemoteFsWrite::new(fs.clone()).call(call(
         "fs_write",
         json!({
-            "path": ".h/environment.json",
+            "path": ".jw/environment.json",
             "content": "{\"version\":1,\"verify\":{\"test\":[\"printf remote-ok\"]}}"
         }),
     ));
@@ -206,7 +206,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
         declared.output
     );
 
-    let data = std::env::temp_dir().join(format!("h-remote-live-present-{}", std::process::id()));
+    let data = std::env::temp_dir().join(format!("jw-remote-live-present-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     std::fs::create_dir_all(&data).expect("data dir");
     let artifact = RemoteFsWrite::new(fs.clone()).call(call(
@@ -236,7 +236,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
 }
 
 #[test]
-#[ignore = "requires H_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
+#[ignore = "requires JW_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
 fn remote_worktree_create_list_remove_runs_on_the_ssh_host() {
     let _guard = WORKSPACE_LOCK.lock().expect("workspace lock");
     let (shell, workspace) = remote();
@@ -258,7 +258,7 @@ fn remote_worktree_create_list_remove_runs_on_the_ssh_host() {
     assert!(!created.is_error, "{}", created.output);
     assert_eq!(
         created.meta.get("path").unwrap(),
-        &json!(format!("{workspace}/.h/worktrees/turn-1"))
+        &json!(format!("{workspace}/.jw/worktrees/turn-1"))
     );
     assert_eq!(created.meta.get("remote").unwrap(), &json!(true));
 
@@ -269,7 +269,7 @@ fn remote_worktree_create_list_remove_runs_on_the_ssh_host() {
 
     let removed = tool.call(call("worktree", json!({"action":"remove","name":"turn-1"})));
     assert!(!removed.is_error, "{}", removed.output);
-    let gone = shell.command("test ! -e .h/worktrees/turn-1", Duration::from_secs(10));
+    let gone = shell.command("test ! -e .jw/worktrees/turn-1", Duration::from_secs(10));
     let gone = Pipe.run(gone).expect("ssh");
     assert_eq!(gone.exit_code, 0, "{:?}", gone.stderr);
 
@@ -360,7 +360,7 @@ fn remote_sandbox_makes_the_host_read_only_and_bounds_the_command() {
             .expect("ssh")
     };
     let write_inside = run(
-        "printf 'sandboxed\\n' > .h-sandbox-check && cat .h-sandbox-check",
+        "printf 'sandboxed\\n' > .jw-sandbox-check && cat .jw-sandbox-check",
         10,
     );
     assert_eq!(write_inside.exit_code, 0, "{:?}", write_inside.stderr);

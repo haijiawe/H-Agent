@@ -1,6 +1,6 @@
 ---
 name: self-habit-review
-description: 把 H 当成自己的工作场所：先用自己的 session 日志复盘日常习惯，找反复浪费时间或反复被拒绝的摩擦，再提出并实现一个功能，最后用同一份日志证明摩擦下降。用户说“看看你平时哪里低效”“根据习惯自我进化”“给自己加功能”时加载。
+description: 把 JW 当成自己的工作场所：先用自己的 session 日志复盘日常习惯，找反复浪费时间或反复被拒绝的摩擦，再提出并实现一个功能，最后用同一份日志证明摩擦下降。用户说“看看你平时哪里低效”“根据习惯自我进化”“给自己加功能”时加载。
 ---
 
 # 习惯复盘：先看自己怎么工作
@@ -19,7 +19,7 @@ description: 把 H 当成自己的工作场所：先用自己的 session 日志�
 
 1. 先跑一次只读复盘，不要先改代码：
 
-       h self habit --days 14 --brief
+       jw self habit --days 14 --brief
 
    它读取 `<data-dir>/sessions/*.jsonl`，在 `<data-dir>/habit/habit-<id>/` 下写
    `report.json`、`report.md` 和 `brief.md`。终端摘要里的 `H1`…`H5` 就是按证据排过序的
@@ -51,9 +51,9 @@ description: 把 H 当成自己的工作场所：先用自己的 session 日志�
 
    想让机器把“选摩擦 → 写简报 → 隔离修复 → 门禁 → 合并 → 记账”走完，用：
 
-       h self habit --evolve --dry-run
-       h self habit --evolve --model <model-id> --recheck
-       h self habit --evolve --model <model-id> --apply --recheck
+       jw self habit --evolve --dry-run
+       jw self habit --evolve --model <model-id> --recheck
+       jw self habit --evolve --model <model-id> --apply --recheck
 
    不带 `--apply` 是 proposal；`--apply` 只在门禁全绿后合并，并写一条
    `baseline=habit/v2:<id>` 的账本记录。`preScore` 是原始计数，不是分数；同一批历史日志
@@ -66,17 +66,17 @@ description: 把 H 当成自己的工作场所：先用自己的 session 日志�
 
 5. 复跑同一份习惯复盘，比较改动前后：
 
-       h self habit --days 14 --brief
+       jw self habit --days 14 --brief
 
    看同一个 `H1` 的计数是否下降，或至少不再出现。计数没降也可以，但必须解释：是样本太少、
    摩擦被转移，还是这次改的不是原因。不要用“感觉更快了”代替数字。
 
 6. 把结果交给主人：`report.md` 路径、改了什么、哪条命令证明了它、还有什么没覆盖。
-   如果这次形成了一套稳定流程，再用 `h self skill` 固化；不要把所有一次性技巧都写成技能。
+   如果这次形成了一套稳定流程，再用 `jw self skill` 固化；不要把所有一次性技巧都写成技能。
 
 ## Verification
 
-- `h self habit --days 14 --brief` 能写出 `report.json` / `report.md` / `brief.md`，且
+- `jw self habit --days 14 --brief` 能写出 `report.json` / `report.md` / `brief.md`，且
   `unreadable` 计数为 0，或明确说明哪些日志读不了。
 - 选中的摩擦在 `report.md` 里有原文证据，不是凭印象。
 - 代码改动有聚焦测试；全量门禁通过，或明确列出没跑的部分。
@@ -92,7 +92,7 @@ description: 把 H 当成自己的工作场所：先用自己的 session 日志�
   `--apply --recheck` 时先复测再合并，只有 `better`/`flat` 才合并；`worse` 或读不出计数是
   `rejected`，不合并、不打标签。不能拿“模型写了补丁”当提升。
 - 不要把 `report.md` 当成新的评分表。它是工作日志的摘要，不是“比上一代强”的证明；代际比较仍看
-  `evolve/gen-NNNN` 和前后分数，用 `h self review` 把 tag、diff 和账本一起读；需要门禁时
+  `evolve/gen-NNNN` 和前后分数，用 `jw self review` 把 tag、diff 和账本一起读；需要门禁时
   加 `--fail-on-worse`，有 `worse` 就退出 1。
 - 尺子有版本。v2 的 H1 已排除 `s_self_*` 修复回合；要排除整份报告里的修复会话，用
   `--exclude-self` 或 `--exclude-session <id>`。v1 的 `H1=14 -> H1=15` 不能和 v2 的计数

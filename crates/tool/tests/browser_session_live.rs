@@ -2,18 +2,18 @@
 //! Node helper, so it is ignored by default. Run it on a machine with Node 22
 //! and a Chromium browser:
 //!
-//! `cargo test -p h-tool --offline --test browser_session_live -- --ignored --nocapture`
+//! `cargo test -p jw-tool --offline --test browser_session_live -- --ignored --nocapture`
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use h_tool::builtin::BrowserCheck;
-use h_tool::{BrowserSessionTool, Call, Limits, Tool};
+use jw_tool::builtin::BrowserCheck;
+use jw_tool::{BrowserSessionTool, Call, Limits, Tool};
 use serde_json::json;
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "h-browser-session-live-{}-{tag}",
+        "jw-browser-session-live-{}-{tag}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);

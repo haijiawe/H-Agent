@@ -5,12 +5,12 @@ mod common;
 
 use std::sync::Arc;
 
-use h_agent::{
+use jw_agent::{
     clip_summary, strip_thinking, ProviderSummarizer, ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL,
     ERR_SUMMARY_TRUNCATED,
 };
-use h_core::{Event, EventType};
-use h_llm::{Delta, Message, Role, ToolCallDelta, Usage};
+use jw_core::{Event, EventType};
+use jw_llm::{Delta, Message, Role, ToolCallDelta, Usage};
 use serde_json::json;
 
 use common::{Response, ScriptedProvider};

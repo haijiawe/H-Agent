@@ -154,7 +154,7 @@ describe('DSH 切片二 — 消息动作 / 压缩标记 / 运行时钟', () => {
   });
 
   it('用户行里的图片附件真的从 loader 取图，而不是只画一条附件名', async () => {
-    setImageLoader(() => Promise.resolve('blob:h-shot'));
+    setImageLoader(() => Promise.resolve('blob:jw-shot'));
     const row = rowFromEvent(envelope('user/message', {
       text: '看这张',
       attachments: [{ kind: 'image', id: 'a'.repeat(32), name: ' shot.png', bytes: 2048, mediaType: 'image/png' }],
@@ -164,7 +164,7 @@ describe('DSH 切片二 — 消息动作 / 压缩标记 / 运行时钟', () => {
     try {
       await waitFor(() => view.container.querySelector('.chat-user-image') !== null);
       const image = view.container.querySelector<HTMLImageElement>('.chat-user-image');
-      expect(image?.getAttribute('src')).toBe('blob:h-shot');
+      expect(image?.getAttribute('src')).toBe('blob:jw-shot');
       expect(image?.getAttribute('alt')).toBe(' shot.png');
     } finally {
       view.unmount();

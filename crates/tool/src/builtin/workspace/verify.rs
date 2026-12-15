@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use h_exec::{Runner, Sandbox};
+use jw_exec::{Runner, Sandbox};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -106,8 +106,8 @@ impl VerifyTool {
 }
 
 impl Tool for VerifyTool {
-    fn spec(&self) -> h_llm::ToolSpec {
-        h_llm::ToolSpec {
+    fn spec(&self) -> jw_llm::ToolSpec {
+        jw_llm::ToolSpec {
             name: "verify".into(),
             description: "Run declared test/lint/build. require:[...] fails on a missing group; no manifest is unavailable, never a pass.".into(),
             schema: json!({
@@ -163,7 +163,7 @@ impl Tool for VerifyTool {
             Ok(EnvironmentLoad::Present(manifest)) => manifest,
             Ok(EnvironmentLoad::Missing) => {
                 return Result::ok(
-                    "verify: no .h/environment.json; this repository declares no test, lint or build commands. Inspect it before guessing.",
+                    "verify: no .jw/environment.json; this repository declares no test, lint or build commands. Inspect it before guessing.",
                 )
                 .with_meta("present", json!(false))
                 .with_meta("verified", json!(false))
@@ -343,14 +343,15 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn workspace(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("h-verify-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("jw-verify-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".h")).unwrap();
+        fs::create_dir_all(dir.join(".jw")).unwrap();
         dir
     }
 
     fn write_manifest(dir: &Path, body: &str) {
-        fs::write(dir.join(".h/environment.json"), body).unwrap();
+        fs::write(dir.join(".jw/environment.json"), body).unwrap();
     }
 
     #[test]
@@ -465,13 +466,13 @@ mod tests {
         use std::collections::VecDeque;
         use std::sync::Mutex;
 
-        use h_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+        use jw_exec::{Command as ExecCommand, Result as ExecResult, Runner};
 
         struct ScriptedRunner {
             bodies: Mutex<VecDeque<Vec<u8>>>,
         }
         impl Runner for ScriptedRunner {
-            fn run(&self, command: ExecCommand) -> h_core::Result<ExecResult> {
+            fn run(&self, command: ExecCommand) -> jw_core::Result<ExecResult> {
                 let joined = command.args.join(" ");
                 let start = joined.find("__H_FS_").expect("script carries a marker");
                 let tail = &joined[start..];

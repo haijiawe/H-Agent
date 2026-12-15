@@ -17,7 +17,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use h_sandbox::{available, new, Enforcement, ErrorKind, Mode, Spec};
+use jw_sandbox::{available, new, Enforcement, ErrorKind, Mode, Spec};
 
 fn scratch(name: &str) -> PathBuf {
     scratch_at(std::env::temp_dir(), name)
@@ -31,21 +31,21 @@ fn scratch_outside(name: &str) -> PathBuf {
 }
 
 fn scratch_at(base: impl AsRef<Path>, name: &str) -> PathBuf {
-    let path = base.as_ref().join("h-sandbox-linux-it").join(name);
+    let path = base.as_ref().join("jw-sandbox-linux-it").join(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("create scratch directory");
     std::fs::canonicalize(path).expect("canonical scratch directory")
 }
 
 fn helper() -> &'static str {
-    env!("CARGO_BIN_EXE_h-sandbox-helper")
+    env!("CARGO_BIN_EXE_jw-sandbox-helper")
 }
 
 fn spec_in(mode: Mode, workspace: &Path) -> Spec {
     let mut spec = Spec::new(mode);
     spec.workspace = workspace.display().to_string();
     // The wrapper must be a program whose first statement is `maybe_exec_helper`;
-    // in production that is `h`, and here it is the helper child. The test
+    // in production that is `jw`, and here it is the helper child. The test
     // binary itself would answer its own argument parser instead.
     spec.wrapper = Some(helper().to_string());
     spec

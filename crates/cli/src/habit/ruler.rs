@@ -1,4 +1,4 @@
-//! Versioned rulers for `h self habit`.
+//! Versioned rulers for `jw self habit`.
 //!
 //! A ruler is data first: version, window, inclusion rule, and thresholds. The
 //! evaluator applies it to a `collect::Analysis` and returns frictions. Keeping

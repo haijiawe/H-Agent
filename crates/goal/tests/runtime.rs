@@ -5,8 +5,8 @@
 //! async state machine that reacts to agent events; here the same lifecycle is
 //! six assertions over a `Vec<Event>`.
 
-use h_core::{Event, EventType};
-use h_goal::{
+use jw_core::{Event, EventType};
+use jw_goal::{
     fold, goal_continued, goal_created, goal_ended, next, reservation_to_open, Goal, Next,
     Reservation, Snapshot, Status, StopReason,
 };

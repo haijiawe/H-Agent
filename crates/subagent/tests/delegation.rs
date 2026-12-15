@@ -12,10 +12,10 @@ use std::thread;
 use std::time::Duration;
 
 use common::*;
-use h_agent::provider_error;
-use h_llm::Role;
-use h_subagent::{CallContext, Options, Runner, CODE_DEPTH_EXCEEDED, CODE_FAILED};
-use h_tool::{Call, CODE_CANCELLED, ERR_BAD_ARGS};
+use jw_agent::provider_error;
+use jw_llm::Role;
+use jw_subagent::{CallContext, Options, Runner, CODE_DEPTH_EXCEEDED, CODE_FAILED};
+use jw_tool::{Call, CODE_CANCELLED, ERR_BAD_ARGS};
 use serde_json::{json, Value};
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
@@ -41,7 +41,7 @@ fn make_runner(dir: &TempDir, provider: Arc<ScriptedProvider>) -> Arc<Runner> {
     make_runner_with_capacity(dir, provider, 1)
 }
 
-fn call_tool(runner: &Arc<Runner>, id: &str, args: Value) -> h_tool::Result {
+fn call_tool(runner: &Arc<Runner>, id: &str, args: Value) -> jw_tool::Result {
     runner.tool().call(Call::new(id, "subagent", args, ""))
 }
 
@@ -51,7 +51,7 @@ fn only_child(dir: &TempDir) -> String {
     ids[0].clone()
 }
 
-fn child_events(dir: &TempDir, id: &str) -> Vec<h_core::Event> {
+fn child_events(dir: &TempDir, id: &str) -> Vec<jw_core::Event> {
     read_events_at(&dir.sessions().join(format!("{id}.jsonl")))
 }
 
@@ -59,8 +59,8 @@ fn child_events(dir: &TempDir, id: &str) -> Vec<h_core::Event> {
 
 #[test]
 fn a_search_child_advertises_core_and_writes_the_catalog_into_its_header() {
-    fn spec(name: &str) -> h_llm::ToolSpec {
-        h_llm::ToolSpec {
+    fn spec(name: &str) -> jw_llm::ToolSpec {
+        jw_llm::ToolSpec {
             name: name.into(),
             description: format!("{name} does a thing"),
             schema: json!({"type": "object"}),
@@ -71,7 +71,7 @@ fn a_search_child_advertises_core_and_writes_the_catalog_into_its_header() {
     let provider = Arc::new(ScriptedProvider::new(vec![text_response(
         "child says hello",
     )]));
-    let parent: Arc<dyn h_agent::ToolRunner> = Arc::new(RecordingTools::new(vec![
+    let parent: Arc<dyn jw_agent::ToolRunner> = Arc::new(RecordingTools::new(vec![
         spec("fs_read"),
         spec("repo_map"),
         spec("subagent"),
@@ -87,7 +87,7 @@ fn a_search_child_advertises_core_and_writes_the_catalog_into_its_header() {
     opt.tools = Some(parent);
     opt.search = true;
     opt.core = vec!["fs_read".into()];
-    opt.catalog = Some(Arc::new(|specs: &[h_llm::ToolSpec]| {
+    opt.catalog = Some(Arc::new(|specs: &[jw_llm::ToolSpec]| {
         format!(
             "CATALOG: {}",
             specs
@@ -236,7 +236,7 @@ fn final_text_is_the_last_non_empty_assistant_message_not_the_aggregate() {
         ]),
         text_response("final answer"),
     ]));
-    let tools: Arc<dyn h_agent::ToolRunner> =
+    let tools: Arc<dyn jw_agent::ToolRunner> =
         Arc::new(RecordingTools::new(vec![tool_spec("echo")]));
     let mut opt = Options::new(provider.clone(), dir.path(), "ws", "test-model");
     opt.now = Arc::new(|| FIXED_NOW_MS);
@@ -490,7 +490,7 @@ fn nested_delegation_chains_parents_and_increments_depth() {
         text_response("grandchild answer"),
         text_response("child answer"),
     ]));
-    let tools: Arc<dyn h_agent::ToolRunner> =
+    let tools: Arc<dyn jw_agent::ToolRunner> =
         Arc::new(RecordingTools::new(vec![tool_spec("echo")]));
     let mut opt = Options::new(provider.clone(), dir.path(), "ws", "test-model");
     opt.now = Arc::new(|| FIXED_NOW_MS);
@@ -536,7 +536,7 @@ fn child_inherits_policy_but_never_an_approver() {
     let tools: Arc<RecordingTools> = Arc::new(RecordingTools::new(vec![tool_spec("danger")]));
     let mut opt = Options::new(provider, dir.path(), "ws", "test-model");
     opt.now = Arc::new(|| FIXED_NOW_MS);
-    opt.tools = Some(tools.clone() as Arc<dyn h_agent::ToolRunner>);
+    opt.tools = Some(tools.clone() as Arc<dyn jw_agent::ToolRunner>);
     opt.policy = Some(Arc::new(AskDanger));
     let runner = Arc::new(Runner::new(opt).expect("runner"));
 
@@ -569,7 +569,7 @@ fn child_uses_the_host_supplied_standing_approver() {
     let approver = Arc::new(CountingApprover::default());
     let mut opt = Options::new(provider, dir.path(), "ws", "test-model");
     opt.now = Arc::new(|| FIXED_NOW_MS);
-    opt.tools = Some(tools.clone() as Arc<dyn h_agent::ToolRunner>);
+    opt.tools = Some(tools.clone() as Arc<dyn jw_agent::ToolRunner>);
     opt.policy = Some(Arc::new(AskDanger));
     opt.approver = Some(approver.clone());
     let runner = Arc::new(Runner::new(opt).expect("runner"));
@@ -600,7 +600,7 @@ fn system_prompt_reaches_the_header_clipped_at_the_byte_cap() {
     assert_eq!(head["systemTruncated"], json!(true));
     assert_eq!(head["systemBytes"], json!(expected_bytes));
     let kept = head["system"].as_str().unwrap();
-    assert!(kept.len() <= h_agent::MAX_SYSTEM_BYTES, "{}", kept.len());
+    assert!(kept.len() <= jw_agent::MAX_SYSTEM_BYTES, "{}", kept.len());
     assert!(std::str::from_utf8(kept.as_bytes()).is_ok());
 }
 

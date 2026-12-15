@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use h_core::{Error, ErrorKind, EventType, Result};
+use jw_core::{Error, ErrorKind, EventType, Result};
 
 use crate::authority;
 
@@ -103,11 +103,11 @@ pub fn payload(reason: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use h_core::{new_id, Event};
+    use jw_core::{new_id, Event};
     use std::path::PathBuf;
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("h-archive-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jw-archive-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sessions")).expect("sessions dir");
         dir

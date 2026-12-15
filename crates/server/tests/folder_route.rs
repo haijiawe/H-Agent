@@ -3,14 +3,14 @@
 //!
 //! The route is a job handle, not a dialog: the fixture's admin answers at once
 //! and the test checks the two shapes and the four statuses the page branches
-//! on. The part that actually opens a window lives in `h-cli`,
+//! on. The part that actually opens a window lives in `jw-cli`,
 //! where the desktop and the process are.
 
 mod common;
 
 use common::Fixture;
-use h_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
-use h_server::providers_route::AdminError;
+use jw_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
+use jw_server::providers_route::AdminError;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -49,14 +49,14 @@ impl Admin for FakeAdmin {
 }
 
 fn with_admin(name: &str, start: &str) -> Fixture {
-    Fixture::with("h-folder-pick", name, start, |options| {
+    Fixture::with("jw-folder-pick", name, start, |options| {
         options.folder_admin = Some(Arc::new(FakeAdmin));
     })
 }
 
 #[test]
 fn a_server_without_a_chooser_says_so_instead_of_pretending() {
-    let fixture = Fixture::start("h-folder-pick", "absent", "folder-pick-test");
+    let fixture = Fixture::start("jw-folder-pick", "absent", "folder-pick-test");
     let (status, body) = fixture.call("POST", "/api/workspaces/pick", Some(&serde_json::json!({})));
     assert_eq!(status, 501, "{body}");
     let value: Value = serde_json::from_str(&body).expect("json");

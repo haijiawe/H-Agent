@@ -2,7 +2,7 @@
 //!
 //! A fork should not have to learn which of twenty-six crates holds `Agent`,
 //! which holds the `Store`, and which one only exists to wire the other two.
-//! This crate is that answer: depend on it, `use h_kernel::*`,
+//! This crate is that answer: depend on it, `use jw_kernel::*`,
 //! and the surface below is the whole kernel.
 //!
 //! What is here is a promise: these names keep their meaning across minor
@@ -17,7 +17,7 @@
 //! crate that owns it is one `pub use` away, and the layer map in
 //! `architecture.yaml` says which way dependencies are allowed to point.
 
-pub use h_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
+pub use jw_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
 // The two seams a host uses to take part in a turn it does not own.
 //
 // `Dispatch`/`EventView`/`Listener` observe: every appended event is offered to
@@ -27,13 +27,13 @@ pub use h_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunn
 // these names on the façade a fork can start a turn and read its result, but
 // cannot show a spinner, redact a result, or refuse a call — which is most of
 // what a second-party UI does all day.
-pub use h_agent::{Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem};
-pub use h_config::Config;
-pub use h_core::{Error, ErrorKind, Event, EventType, Result};
+pub use jw_agent::{Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem};
+pub use jw_config::Config;
+pub use jw_core::{Error, ErrorKind, Event, EventType, Result};
 // `Message` and `Role` are here because a `pre-step` hook receives a
 // `&[Message]` and returns a replacement `Vec<Message>`: a seam whose subject
 // cannot be named from the façade is a seam a fork cannot use.
-pub use h_llm::{
+pub use jw_llm::{
     Delta, Message, Provider, Request, Role, Stream, ToolCall, ToolCallDelta, ToolSpec,
 };
 // The assembly door, not just the pieces. `build` is where a sandbox mode
@@ -41,15 +41,15 @@ pub use h_llm::{
 // registry, the policy that gates it, and the executor the loop runs through.
 // A fork that could name `Tool` but not `build` would have to copy the wiring,
 // which is the one thing this crate exists to prevent.
-pub use h_runtime::{build, BuildOptions, BuildOptionsBuilder};
-pub use h_runtime::{Host, Runtime, RuntimeOptions, WiredTools};
-pub use h_session::{Options as StoreOptions, Store};
+pub use jw_runtime::{build, BuildOptions, BuildOptionsBuilder};
+pub use jw_runtime::{Host, Runtime, RuntimeOptions, WiredTools};
+pub use jw_session::{Options as StoreOptions, Store};
 // `Class` is here because `BuildOptions::builder(..).tool(tool, class)` takes one:
 // a host adding its own tool cannot call that setter without naming the class,
 // and a class picked from a private table is how a tool ends up unrunnable.
 //
-// `CallResult` is `h_tool::Result` — what `Tool::call` returns —
+// `CallResult` is `jw_tool::Result` — what `Tool::call` returns —
 // renamed at this boundary so it does not collide with the `Result` a fallible
 // function returns. Without it a host can import `Tool` and still not write an
 // `impl Tool for MyTool`, which is the shortest path to a silent fork.
-pub use h_tool::{Call, Class, Executor, Registry, Result as CallResult, Rule, Rules, Tool};
+pub use jw_tool::{Call, Class, Executor, Registry, Result as CallResult, Rule, Rules, Tool};

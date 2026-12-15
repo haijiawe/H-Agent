@@ -7,7 +7,7 @@
 
 | 目录 | 是什么 |
 | --- | --- |
-| [`office/`](office/SKILL.md) | 用原生 `h office` 读写 docx / xlsx / pptx 的常用子集；只有格式转换才探测 LibreOffice |
+| [`office/`](office/SKILL.md) | 用原生 `jw office` 读写 docx / xlsx / pptx 的常用子集；只有格式转换才探测 LibreOffice |
 
 ## 一个技能长什么样
 

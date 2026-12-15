@@ -2,20 +2,20 @@
 //!
 //! Two sinks, both off until an environment variable names one:
 //!
-//! - `H_OTEL_FILE` writes JSON Lines to a file. A collector's
+//! - `JW_OTEL_FILE` writes JSON Lines to a file. A collector's
 //!   `filelog` receiver can read it, and a local operator can read it with `jq`.
-//! - `H_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
+//! - `JW_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
 //!   `http://127.0.0.1:4318/v1/traces`. This one used to be refused on the
 //!   grounds that it would grow a second network stack; that reason expired when
-//!   `h-net` arrived for the market client, so the sink now reuses
+//!   `jw-net` arrived for the market client, so the sink now reuses
 //!   it and there is still exactly one HTTP client in the tree.
 //!
 //! Both may be set at once. A failed export never fails a turn: it is reported
 //! on stderr once and then dropped, because a collector being down is not a
 //! reason to lose the answer the user already paid for.
 //!
-//! Prices are opt-in too: `H_PRICE_INPUT_PER_M`,
-//! `H_PRICE_OUTPUT_PER_M` and `H_PRICE_CACHED_PER_M` are USD per
+//! Prices are opt-in too: `JW_PRICE_INPUT_PER_M`,
+//! `JW_PRICE_OUTPUT_PER_M` and `JW_PRICE_CACHED_PER_M` are USD per
 //! million tokens. With no price set, the span says `priced: false` rather than
 //! inventing a zero-dollar cost.
 
@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use h_agent::{Dispatch, EventView};
+use jw_agent::{Dispatch, EventView};
 use serde_json::{json, Value};
 
 /// The `service.name` every span carries.
@@ -47,12 +47,12 @@ struct Usage {
 }
 
 pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
-    let file = std::env::var("H_OTEL_FILE")
+    let file = std::env::var("JW_OTEL_FILE")
         .ok()
         .map(|path| path.trim().to_string())
         .filter(|path| !path.is_empty())
         .map(PathBuf::from);
-    let otlp = match std::env::var("H_OTLP_ENDPOINT") {
+    let otlp = match std::env::var("JW_OTLP_ENDPOINT") {
         Ok(endpoint) if !endpoint.trim().is_empty() => {
             let endpoint = endpoint.trim().to_string();
             if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
@@ -62,7 +62,7 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 // neither http nor https would fail on every export later, and a
                 // warning nobody sees until then is not a warning.
                 eprintln!(
-                    "h otel: H_OTLP_ENDPOINT={endpoint:?} is not an \
+                    "h otel: JW_OTLP_ENDPOINT={endpoint:?} is not an \
                      http(s) URL; OTLP export is off"
                 );
                 None
@@ -124,14 +124,14 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 };
                 let cache_write = if split_known { usage.cache_write } else { 0 };
                 let cache_read = if split_known { usage.cache_read } else { 0 };
-                let priced = price("H_PRICE_INPUT_PER_M", billed_input)
-                    + price("H_PRICE_INPUT_PER_M", cache_write)
-                    + price("H_PRICE_OUTPUT_PER_M", usage.output)
-                    + price("H_PRICE_CACHED_PER_M", cache_read);
+                let priced = price("JW_PRICE_INPUT_PER_M", billed_input)
+                    + price("JW_PRICE_INPUT_PER_M", cache_write)
+                    + price("JW_PRICE_OUTPUT_PER_M", usage.output)
+                    + price("JW_PRICE_CACHED_PER_M", cache_read);
                 let priced_any = [
-                    "H_PRICE_INPUT_PER_M",
-                    "H_PRICE_OUTPUT_PER_M",
-                    "H_PRICE_CACHED_PER_M",
+                    "JW_PRICE_INPUT_PER_M",
+                    "JW_PRICE_OUTPUT_PER_M",
+                    "JW_PRICE_CACHED_PER_M",
                 ]
                 .iter()
                 .any(|name| {
@@ -147,22 +147,22 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 let span = json!({
                     "traceId": trace_id(&session),
                     "spanId": span_id(&session, event.turn),
-                    "name": "h.turn",
+                    "name": "jw.turn",
                     "kind": "internal",
                     "attributes": {
                         "session.id": session,
-                        "h.session.id": session,
+                        "jw.session.id": session,
                         "gen_ai.system": provider,
                         "gen_ai.request.model": model,
                         "gen_ai.usage.input_tokens": usage.input,
                         "gen_ai.usage.output_tokens": usage.output,
                         "gen_ai.usage.cache_read_tokens": usage.cache_read,
                         "gen_ai.usage.cache_write_tokens": usage.cache_write,
-                        "h.turn": event.turn,
-                        "h.turn.reason": payload.get("reason").cloned().unwrap_or(Value::Null),
-                        "h.turn.steps": payload.get("steps").cloned().unwrap_or(Value::Null),
-                        "h.cost.usd": priced,
-                        "h.cost.priced": priced_any,
+                        "jw.turn": event.turn,
+                        "jw.turn.reason": payload.get("reason").cloned().unwrap_or(Value::Null),
+                        "jw.turn.steps": payload.get("steps").cloned().unwrap_or(Value::Null),
+                        "jw.cost.usd": priced,
+                        "jw.cost.priced": priced_any,
                     }
                 });
                 if let Some(path) = &file {
@@ -198,7 +198,7 @@ fn int(usage: &Value, key: &str) -> i64 {
 fn export(endpoint: &str, span: &Value, warned: &AtomicBool) {
     let payload = otlp_payload(span);
     let body = payload.to_string();
-    let client = match h_net::Client::new(h_net::ClientOptions::default()) {
+    let client = match jw_net::Client::new(jw_net::ClientOptions::default()) {
         Ok(client) => client,
         Err(error) => {
             warn_once(
@@ -323,7 +323,7 @@ fn price(env: &str, tokens: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use h_core::EventType;
+    use jw_core::EventType;
 
     /// These tests read and write process-wide environment variables, and
     /// `cargo test` runs them on parallel threads. Serialising them is the only
@@ -338,13 +338,13 @@ mod tests {
         let span = json!({
             "traceId": "0123456789abcdef0123456789abcdef",
             "spanId": "0123456789abcdef",
-            "name": "h.turn",
+            "name": "jw.turn",
             "attributes": {
                 "gen_ai.usage.input_tokens": 12,
-                "h.cost.usd": 0.5,
-                "h.cost.priced": true,
+                "jw.cost.usd": 0.5,
+                "jw.cost.priced": true,
                 "gen_ai.system": "openai",
-                "h.turn.reason": Value::Null,
+                "jw.turn.reason": Value::Null,
             }
         });
         let payload = otlp_payload(&span);
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(resource[0]["value"]["stringValue"], SERVICE_NAME);
 
         let exported = &payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
-        assert_eq!(exported["name"], "h.turn");
+        assert_eq!(exported["name"], "jw.turn");
         assert_eq!(exported["traceId"], "0123456789abcdef0123456789abcdef");
         assert_eq!(exported["kind"], 1);
         let attributes = exported["attributes"].as_array().expect("attributes");
@@ -369,8 +369,8 @@ mod tests {
             by_key("gen_ai.usage.input_tokens").unwrap()["intValue"],
             "12"
         );
-        assert_eq!(by_key("h.cost.usd").unwrap()["doubleValue"], 0.5);
-        assert_eq!(by_key("h.cost.priced").unwrap()["boolValue"], true);
+        assert_eq!(by_key("jw.cost.usd").unwrap()["doubleValue"], 0.5);
+        assert_eq!(by_key("jw.cost.priced").unwrap()["boolValue"], true);
         assert_eq!(by_key("gen_ai.system").unwrap()["stringValue"], "openai");
     }
 
@@ -417,7 +417,7 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/traces");
-        std::env::set_var("H_OTLP_ENDPOINT", &endpoint);
+        std::env::set_var("JW_OTLP_ENDPOINT", &endpoint);
         let dispatch = dispatch("s_otlp", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         dispatch.emit(&EventView::new(
@@ -432,7 +432,7 @@ mod tests {
             1,
             Some(&json!({"reason": "completed", "steps": 1})),
         ));
-        std::env::remove_var("H_OTLP_ENDPOINT");
+        std::env::remove_var("JW_OTLP_ENDPOINT");
 
         let request = collector.join().expect("collector");
         let text = String::from_utf8_lossy(&request);
@@ -442,7 +442,7 @@ mod tests {
             text.lines().next().unwrap_or_default()
         );
         assert!(text.contains("\"resourceSpans\""), "body: {text}");
-        assert!(text.contains("\"h.turn\""), "body: {text}");
+        assert!(text.contains("\"jw.turn\""), "body: {text}");
         assert!(
             text.contains("\"gen_ai.usage.input_tokens\""),
             "body: {text}"
@@ -452,17 +452,17 @@ mod tests {
     #[test]
     fn price_is_per_million_and_never_negative() {
         let _env = env_guard();
-        std::env::set_var("H_TEST_PRICE", "10");
-        assert!((price("H_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
-        assert_eq!(price("H_TEST_PRICE", 0), 0.0);
-        std::env::remove_var("H_TEST_PRICE");
+        std::env::set_var("JW_TEST_PRICE", "10");
+        assert!((price("JW_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
+        assert_eq!(price("JW_TEST_PRICE", 0), 0.0);
+        std::env::remove_var("JW_TEST_PRICE");
     }
 
     #[test]
     fn a_turn_writes_one_span_with_usage_and_cost() {
         let _env = env_guard();
         let path = std::env::temp_dir().join(format!(
-            "h-telemetry-{}-{}.jsonl",
+            "jw-telemetry-{}-{}.jsonl",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -470,8 +470,8 @@ mod tests {
                 .unwrap_or(0)
         ));
         let _ = std::fs::remove_file(&path);
-        std::env::set_var("H_OTEL_FILE", &path);
-        std::env::set_var("H_PRICE_INPUT_PER_M", "1");
+        std::env::set_var("JW_OTEL_FILE", &path);
+        std::env::set_var("JW_PRICE_INPUT_PER_M", "1");
         let dispatch = dispatch("s_test", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         let usage = json!({
@@ -492,10 +492,10 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("span file");
         let span: Value = serde_json::from_str(text.trim()).expect("one JSON span");
         assert_eq!(span["attributes"]["gen_ai.usage.input_tokens"], 1_000_000);
-        assert_eq!(span["attributes"]["h.cost.priced"], true);
-        assert!((span["attributes"]["h.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
-        std::env::remove_var("H_OTEL_FILE");
-        std::env::remove_var("H_PRICE_INPUT_PER_M");
+        assert_eq!(span["attributes"]["jw.cost.priced"], true);
+        assert!((span["attributes"]["jw.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        std::env::remove_var("JW_OTEL_FILE");
+        std::env::remove_var("JW_PRICE_INPUT_PER_M");
         let _ = std::fs::remove_file(&path);
     }
 }

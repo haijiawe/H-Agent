@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use h_core::{Error, ErrorKind, Result};
+use jw_core::{Error, ErrorKind, Result};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection};
 
@@ -128,7 +128,7 @@ pub(crate) fn err_closed() -> Error {
     Error::new(ErrorKind::Refused, ERR_CLOSED)
 }
 
-/// Go used `errors.Is(err, ErrClosed)`; `h_core::Error` has no downcast, so
+/// Go used `errors.Is(err, ErrClosed)`; `jw_core::Error` has no downcast, so
 /// callers identify the sentinel by kind and message prefix instead.
 pub fn is_closed(error: &Error) -> bool {
     error.kind() == ErrorKind::Refused && error.message().starts_with(ERR_CLOSED)
@@ -258,7 +258,7 @@ impl Store {
 
     fn normalize(&self, mut value: Session) -> Session {
         if value.status.is_empty() {
-            value.status = h_protocol::status::IDLE.to_owned();
+            value.status = jw_protocol::status::IDLE.to_owned();
         }
         if value.created_at == 0 && value.updated_at == 0 {
             let now = self.now_ms();
@@ -274,7 +274,7 @@ impl Store {
         if value.turns < 0 {
             value.turns = 0;
         }
-        value.title = h_session::title_from_text(&value.title).unwrap_or_default();
+        value.title = jw_session::title_from_text(&value.title).unwrap_or_default();
         value
     }
 
@@ -554,11 +554,11 @@ mod tests {
     #[test]
     fn title_uses_the_session_wide_rule() {
         assert_eq!(
-            h_session::title_from_text(" a \n b\t c ").as_deref(),
+            jw_session::title_from_text(" a \n b\t c ").as_deref(),
             Some("a b c")
         );
         let long = "界".repeat(100);
-        let clipped = h_session::title_from_text(&long).expect("title");
+        let clipped = jw_session::title_from_text(&long).expect("title");
         assert_eq!(clipped.chars().count(), 61);
         assert!(clipped.ends_with('…'));
         assert_eq!(clipped.chars().filter(|c| *c == '界').count(), 60);

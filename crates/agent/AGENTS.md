@@ -1,6 +1,6 @@
 # Agent 目录规则
 
-`crates/agent` 是 L2 单轮 agent 循环：从只追加日志重建历史、驱动 provider、执行工具钩子、追加事件。它不依赖 `h-tool`，也不持有会话真相的第二份副本。
+`crates/agent` 是 L2 单轮 agent 循环：从只追加日志重建历史、驱动 provider、执行工具钩子、追加事件。它不依赖 `jw-tool`，也不持有会话真相的第二份副本。
 
 ## 放置
 
@@ -21,4 +21,4 @@
 - 事件日志是唯一真相；历史每次从日志重建，不在内存里保留第二份队列。
 - 不在第一个文本片段之后重试 provider；取消时仍要写 `turn/end`。
 - 观察者不能改变事件内容；改写只能走 `Hooks` 并留记录。
-- 门禁：`cargo test -p h-agent`、`cargo clippy -p h-agent -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p jw-agent`、`cargo clippy -p jw-agent -- -D warnings`、`cargo run -q -p archcheck --offline`。

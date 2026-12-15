@@ -29,8 +29,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use h_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
-use h_server::providers_route::AdminError;
+use jw_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
+use jw_server::providers_route::AdminError;
 
 /// Long enough for someone to browse a slow network drive and still short
 /// enough that a forgotten dialog does not hold a job forever.
@@ -462,7 +462,7 @@ mod tests {
             Err(error) => {
                 assert_eq!(
                     error.kind,
-                    h_server::providers_route::AdminErrorKind::Conflict
+                    jw_server::providers_route::AdminErrorKind::Conflict
                 )
             }
             Ok(_) => panic!("a second dialog was allowed while one was open"),
@@ -478,7 +478,7 @@ mod tests {
         let error = dialog.pick_status("nope").expect_err("no such job");
         assert_eq!(
             error.kind,
-            h_server::providers_route::AdminErrorKind::NotFound
+            jw_server::providers_route::AdminErrorKind::NotFound
         );
     }
 }

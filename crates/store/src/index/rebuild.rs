@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
-use h_core::{Error, ErrorKind, Event, Result};
-use h_session::{Projection, SessionView};
+use jw_core::{Error, ErrorKind, Event, Result};
+use jw_session::{Projection, SessionView};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Transaction};
 use serde_json::Value as JsonValue;
@@ -261,7 +261,7 @@ fn scan_session_log(id: &str, path: &Path) -> std::result::Result<Option<Scanned
     // Put's normalization rules also apply to Rebuild, so rows are identical
     // whichever path produced them.
     if session.status.is_empty() {
-        session.status = h_protocol::status::IDLE.to_owned();
+        session.status = jw_protocol::status::IDLE.to_owned();
     }
     for message in &mut state.messages {
         message.session_id = id.to_owned();
@@ -500,14 +500,14 @@ mod tests {
 
     #[test]
     fn abort_reasons_are_case_insensitive() {
-        assert!(h_session::projection::is_abort_reason("  Cancelled "));
-        assert!(h_session::projection::is_abort_reason("timeout"));
-        assert!(!h_session::projection::is_abort_reason("done"));
+        assert!(jw_session::projection::is_abort_reason("  Cancelled "));
+        assert!(jw_session::projection::is_abort_reason("timeout"));
+        assert!(!jw_session::projection::is_abort_reason("done"));
     }
 
     #[test]
     fn torn_final_line_is_dropped_without_touching_the_file() {
-        let dir = std::env::temp_dir().join(format!("h-rebuild-torn-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jw-rebuild-torn-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("s1.jsonl");
@@ -532,7 +532,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("h-rebuild-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jw-rebuild-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sessions")).expect("temp dir");
         dir

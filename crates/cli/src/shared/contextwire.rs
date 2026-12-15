@@ -4,8 +4,8 @@
 //! one place that decides what an operator's window means, so `chat`, `web` and
 //! `eval` cannot compact at different points.
 
-use h_agent::{ContextBudget, Options as AgentOptions};
-use h_config::Config;
+use jw_agent::{ContextBudget, Options as AgentOptions};
+use jw_config::Config;
 
 /// The budget for one agent loop.
 ///
@@ -35,18 +35,18 @@ pub fn budget(cfg: &Config) -> ContextBudget {
 /// `None` is not the same as an empty block: it keeps the loop from walking the
 /// message list at all, so an operator who has not opted in runs the loop this
 /// crate shipped before the seam existed.
-pub fn prompt_sources(cfg: &Config) -> Option<h_context::sources::Limits> {
+pub fn prompt_sources(cfg: &Config) -> Option<jw_context::sources::Limits> {
     if !cfg.context.prompt_time && !cfg.context.prompt_references && !cfg.context.session_references
     {
         return None;
     }
-    Some(h_context::sources::Limits {
+    Some(jw_context::sources::Limits {
         time: cfg.context.prompt_time,
         utc_offset_minutes: cfg.context.utc_offset_minutes,
         references: cfg.context.prompt_references,
         max_file_bytes: usize::try_from(cfg.context.reference_max_bytes).unwrap_or(usize::MAX),
         total_bytes: usize::try_from(cfg.context.reference_total_bytes).unwrap_or(usize::MAX),
-        max_count: h_context::sources::DEFAULT_MAX_COUNT,
+        max_count: jw_context::sources::DEFAULT_MAX_COUNT,
         session_refs: cfg.context.session_references,
         session_max_bytes: usize::try_from(cfg.context.session_max_bytes).unwrap_or(usize::MAX),
     })
@@ -129,9 +129,9 @@ mod tests {
         let limits = prompt_sources(&cfg).expect("sources");
         assert_eq!(
             limits.file_bytes(),
-            h_context::sources::DEFAULT_MAX_FILE_BYTES
+            jw_context::sources::DEFAULT_MAX_FILE_BYTES
         );
-        assert_eq!(limits.total(), h_context::sources::DEFAULT_TOTAL_BYTES);
+        assert_eq!(limits.total(), jw_context::sources::DEFAULT_TOTAL_BYTES);
     }
 
     #[test]
@@ -183,24 +183,24 @@ mod tests {
     }
 
     struct FakeProvider;
-    impl h_llm::Provider for FakeProvider {
-        fn stream(&self, _req: &h_llm::Request) -> h_core::Result<Box<dyn h_llm::Stream>> {
-            Err(h_core::Error::new(
-                h_core::ErrorKind::Invalid,
+    impl jw_llm::Provider for FakeProvider {
+        fn stream(&self, _req: &jw_llm::Request) -> jw_core::Result<Box<dyn jw_llm::Stream>> {
+            Err(jw_core::Error::new(
+                jw_core::ErrorKind::Invalid,
                 "test provider",
             ))
         }
     }
 
     struct FakeLog;
-    impl h_agent::EventLog for FakeLog {
-        fn append(&self, _event: &h_core::Event) -> h_core::Result<u64> {
+    impl jw_agent::EventLog for FakeLog {
+        fn append(&self, _event: &jw_core::Event) -> jw_core::Result<u64> {
             Ok(1)
         }
         fn last_seq(&self) -> u64 {
             0
         }
-        fn read_all(&self) -> h_core::Result<Vec<h_core::Event>> {
+        fn read_all(&self) -> jw_core::Result<Vec<jw_core::Event>> {
             Ok(Vec::new())
         }
     }

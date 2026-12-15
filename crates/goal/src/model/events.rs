@@ -6,7 +6,7 @@
 //! a caller that has not folded the goal does not know its revision, and a
 //! continuation written with a guessed revision is a broken fence.
 
-use h_core::{Event, EventType};
+use jw_core::{Event, EventType};
 use serde_json::{Map, Value};
 
 use crate::domain::{Goal, StopReason};

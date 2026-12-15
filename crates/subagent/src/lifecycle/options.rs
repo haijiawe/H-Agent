@@ -2,8 +2,8 @@
 //!
 //! Go's `Options` carries an `agent.ToolSet` (registry, policy, approver,
 //! limits) and receives a `context.Context` on every call. The frozen Rust
-//! `h_agent::ToolRunner` exposes only `specs`/`run`, and
-//! `h_tool::Tool::call` has no context parameter, so this port keeps the
+//! `jw_agent::ToolRunner` exposes only `specs`/`run`, and
+//! `jw_tool::Tool::call` has no context parameter, so this port keeps the
 //! policy and limits here, leaves the approver empty by default (a child that
 //! needs `Decision::Ask` fails closed), and carries cancellation in
 //! [`Canceller`]. A host that has an explicit standing grant — currently only
@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use h_agent::{Cancel, ToolRunner};
-use h_core::{Error, ErrorKind, Result};
-use h_llm::{Provider, ToolSpec};
-use h_tool::{Approver, Limits, Policy};
+use jw_agent::{Cancel, ToolRunner};
+use jw_core::{Error, ErrorKind, Result};
+use jw_llm::{Provider, ToolSpec};
+use jw_tool::{Approver, Limits, Policy};
 
 use crate::descriptor::ToolFilter;
 
-/// Epoch milliseconds, the same type `h_agent` uses for event timestamps.
+/// Epoch milliseconds, the same type `jw_agent` uses for event timestamps.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 /// Epoch milliseconds used only to mint a fresh child session id. Kept
@@ -95,7 +95,7 @@ impl Canceller {
         if let Ok(active) = self.active.lock() {
             for cancel in active.values() {
                 // The parent is going away; its children go with it.
-                cancel.cancel_with(h_agent::Cause::Parent);
+                cancel.cancel_with(jw_agent::Cause::Parent);
             }
         }
         Self::notify(&self.wake);

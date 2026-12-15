@@ -5,14 +5,14 @@
 //! publication). And a switch is a log row, so it must be idempotent, refused
 //! while a turn is running, and folded by the reader that answers `GET detail`.
 //!
-//! The packs here are literals rather than files: `h-server` may not depend
+//! The packs here are literals rather than files: `jw-server` may not depend
 //! on the crate that reads them, which is exactly why `Options` carries the
 //! catalog in from the CLI. A test that read real packs would be testing the
 //! wrong crate.
 
-use h_core::{Event, EventType};
-use h_server::api::Options;
-use h_server::{Server, TurnContext, TurnRunner};
+use jw_core::{Event, EventType};
+use jw_server::api::Options;
+use jw_server::{Server, TurnContext, TurnRunner};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -35,15 +35,15 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "h-workbench-route-{}-{}-{}",
+        "jw-workbench-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ))
 }
 
-fn pack(slug: &str, dock: &str, deny: &[&str]) -> h_protocol::WorkbenchInfo {
-    h_protocol::WorkbenchInfo {
+fn pack(slug: &str, dock: &str, deny: &[&str]) -> jw_protocol::WorkbenchInfo {
+    jw_protocol::WorkbenchInfo {
         slug: slug.to_string(),
         name: slug.to_string(),
         description: format!("the {slug} pack"),
@@ -61,7 +61,7 @@ fn pack(slug: &str, dock: &str, deny: &[&str]) -> h_protocol::WorkbenchInfo {
     }
 }
 
-fn catalog() -> Vec<h_protocol::WorkbenchInfo> {
+fn catalog() -> Vec<jw_protocol::WorkbenchInfo> {
     vec![
         pack("general", "none", &[]),
         pack("chat", "none", &[]),
@@ -80,7 +80,7 @@ struct HoldRunner {
 }
 
 impl TurnRunner for HoldRunner {
-    fn run_turn(&self, context: &TurnContext, session: &str, _text: &str) -> h_core::Result<()> {
+    fn run_turn(&self, context: &TurnContext, session: &str, _text: &str) -> jw_core::Result<()> {
         while !self.stop.load(Ordering::Relaxed) && !context.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
         }
@@ -97,7 +97,7 @@ impl TurnRunner for HoldRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> h_core::Result<()> {
+    fn cancel(&self) -> jw_core::Result<()> {
         Ok(())
     }
 }
@@ -152,7 +152,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-JW-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         for (key, value) in extra {
@@ -276,7 +276,7 @@ fn offered(data_dir: PathBuf) -> Options {
         poll_interval: Duration::from_millis(2),
         delta_interval: Duration::from_millis(2),
         workspace_write: true,
-        capabilities: h_server::capabilities::Report {
+        capabilities: jw_server::capabilities::Report {
             mode: "workspace-write".to_string(),
             ..Default::default()
         },

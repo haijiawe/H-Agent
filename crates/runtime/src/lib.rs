@@ -1,7 +1,7 @@
 //! Reusable agent runtime assembly.
 //!
 //! This crate owns the bridge tools, the context tools and the tool wiring that
-//! used to live in `h-cli`. The CLI keeps its command parsing, OAuth login
+//! used to live in `jw-cli`. The CLI keeps its command parsing, OAuth login
 //! and memory prompt wiring; those are product adapters, not runtime policy.
 //!
 //! A host that wants the stable surface should call [`Runtime::build`] with
@@ -23,7 +23,7 @@ pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
 
 use std::sync::Arc;
 
-use h_tool::{Policy, Registry};
+use jw_tool::{Policy, Registry};
 
 /// The stable name for the inputs needed to assemble one runtime.
 ///
@@ -43,7 +43,7 @@ pub struct Runtime {
 
 impl Runtime {
     /// Build the full tool set for one turn.
-    pub fn build(options: RuntimeOptions<'_>) -> h_core::Result<Self> {
+    pub fn build(options: RuntimeOptions<'_>) -> jw_core::Result<Self> {
         wiring::build(options).map(Self::from_wired)
     }
 
@@ -63,13 +63,13 @@ impl Runtime {
     }
 
     /// The executor the loop runs tools through.
-    pub fn executor(&self) -> h_tool::Executor {
+    pub fn executor(&self) -> jw_tool::Executor {
         self.inner.executor()
     }
 
     /// The executor as the agent loop's `ToolRunner`, for a host that wants to
-    /// hand it straight to [`h_agent::Options::tools`].
-    pub fn runner(&self) -> Arc<dyn h_agent::ToolRunner> {
+    /// hand it straight to [`jw_agent::Options::tools`].
+    pub fn runner(&self) -> Arc<dyn jw_agent::ToolRunner> {
         self.inner.runner()
     }
 
@@ -79,17 +79,17 @@ impl Runtime {
     }
 
     /// Every advertised tool with its description, sorted by name.
-    pub fn catalog(&self) -> Vec<h_llm::ToolSpec> {
+    pub fn catalog(&self) -> Vec<jw_llm::ToolSpec> {
         self.inner.catalog()
     }
 
     /// The plugin host, if any plugin was loaded.
-    pub fn plugins(&self) -> Option<&Arc<h_plugin::Host>> {
+    pub fn plugins(&self) -> Option<&Arc<jw_plugin::Host>> {
         self.inner.plugins()
     }
 
     /// The hook seams a loaded plugin contributed.
-    pub fn hooks(&self) -> &h_agent::Hooks {
+    pub fn hooks(&self) -> &jw_agent::Hooks {
         self.inner.hooks()
     }
 

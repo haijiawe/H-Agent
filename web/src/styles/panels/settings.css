@@ -637,18 +637,18 @@
 }
 
 .settings-font-sample {
-  font-size: var(--h-font-size-text, 14px);
+  font-size: var(--jw-font-size-text, 14px);
   color: var(--text-muted);
 }
 
 .settings-font-sample[data-role='code'] {
   font-family: var(--mono);
-  font-size: var(--h-font-size-code, 11px);
+  font-size: var(--jw-font-size-code, 11px);
 }
 
 .settings-font-sample[data-role='terminal'] {
   font-family: var(--mono);
-  font-size: var(--h-font-size-terminal, 13px);
+  font-size: var(--jw-font-size-terminal, 13px);
 }
 
 .settings-font-controls {
@@ -909,7 +909,7 @@
 
 .settings-pack-code {
   font-family: var(--mono);
-  font-size: var(--h-font-size-code, 11px);
+  font-size: var(--jw-font-size-code, 11px);
 }
 
 .settings-group-title {
@@ -1000,7 +1000,7 @@
 .settings-provider-id {
   margin: 2px 0 0;
   font-family: var(--mono);
-  font-size: var(--h-font-size-code, 11px);
+  font-size: var(--jw-font-size-code, 11px);
   color: var(--text-muted);
 }
 

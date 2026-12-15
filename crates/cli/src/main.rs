@@ -10,14 +10,14 @@ fn main() {
     // expects this call to apply the ruleset, replace the image, and never
     // return. Doing it before args are read is what makes the wrapper
     // indistinguishable from the real command; on Windows/macOS it is a no-op.
-    h_sandbox::maybe_exec_helper();
+    jw_sandbox::maybe_exec_helper();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let stdout = io::stdout();
     let stderr = io::stderr();
     let mut out = stdout.lock();
     let mut err = stderr.lock();
-    let code = h_cli::run(&args, &mut out, &mut err);
+    let code = jw_cli::run(&args, &mut out, &mut err);
     let _ = out.flush();
     let _ = err.flush();
     std::process::exit(code);

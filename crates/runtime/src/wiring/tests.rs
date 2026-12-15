@@ -1,40 +1,40 @@
 use super::*;
-use h_agent::{Agent, Options as AgentOptions};
-use h_config::SANDBOX_WORKSPACE_WRITE;
-use h_mcp::Error as McpError;
-use h_tool::DefaultLimits;
+use jw_agent::{Agent, Options as AgentOptions};
+use jw_config::SANDBOX_WORKSPACE_WRITE;
+use jw_mcp::Error as McpError;
+use jw_tool::DefaultLimits;
 
 use std::path::Path;
 
 /// A client stand-in that records the calls it received.
 struct FakeClient {
     tools: Arc<Mutex<Vec<ToolDef>>>,
-    resources: Arc<Mutex<Vec<h_mcp::ResourceDef>>>,
-    prompts: Arc<Mutex<Vec<h_mcp::PromptDef>>>,
+    resources: Arc<Mutex<Vec<jw_mcp::ResourceDef>>>,
+    prompts: Arc<Mutex<Vec<jw_mcp::PromptDef>>>,
     answer: std::result::Result<CallResult, String>,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
     closed: Arc<Mutex<bool>>,
-    notifications: Vec<h_mcp::Notification>,
+    notifications: Vec<jw_mcp::Notification>,
     subscriptions: Arc<Mutex<Vec<String>>>,
 }
 
 impl Client for FakeClient {
-    fn initialize(&mut self) -> std::result::Result<h_mcp::ServerInfo, McpError> {
-        Ok(h_mcp::ServerInfo {
+    fn initialize(&mut self) -> std::result::Result<jw_mcp::ServerInfo, McpError> {
+        Ok(jw_mcp::ServerInfo {
             name: "fake".into(),
             version: "1".into(),
             capabilities: json!({}),
         })
     }
 
-    fn resources(&mut self) -> std::result::Result<Vec<h_mcp::ResourceDef>, McpError> {
+    fn resources(&mut self) -> std::result::Result<Vec<jw_mcp::ResourceDef>, McpError> {
         Ok(self.resources.lock().expect("resources lock").clone())
     }
 
     fn read_resource(
         &mut self,
         uri: &str,
-    ) -> std::result::Result<Vec<h_mcp::ResourceContent>, McpError> {
+    ) -> std::result::Result<Vec<jw_mcp::ResourceContent>, McpError> {
         if self
             .resources
             .lock()
@@ -42,10 +42,10 @@ impl Client for FakeClient {
             .iter()
             .any(|resource| resource.uri == uri)
         {
-            Ok(vec![h_mcp::ResourceContent {
+            Ok(vec![jw_mcp::ResourceContent {
                 uri: uri.into(),
                 text: Some(format!("content of {uri}")),
-                ..h_mcp::ResourceContent::default()
+                ..jw_mcp::ResourceContent::default()
             }])
         } else {
             Err(McpError::protocol("no such resource"))
@@ -68,11 +68,11 @@ impl Client for FakeClient {
         Ok(())
     }
 
-    fn notifications(&mut self) -> Vec<h_mcp::Notification> {
+    fn notifications(&mut self) -> Vec<jw_mcp::Notification> {
         std::mem::take(&mut self.notifications)
     }
 
-    fn prompts(&mut self) -> std::result::Result<Vec<h_mcp::PromptDef>, McpError> {
+    fn prompts(&mut self) -> std::result::Result<Vec<jw_mcp::PromptDef>, McpError> {
         Ok(self.prompts.lock().expect("prompts lock").clone())
     }
 
@@ -80,7 +80,7 @@ impl Client for FakeClient {
         &mut self,
         name: &str,
         _arguments: Value,
-    ) -> std::result::Result<h_mcp::PromptResult, McpError> {
+    ) -> std::result::Result<jw_mcp::PromptResult, McpError> {
         if self
             .prompts
             .lock()
@@ -88,7 +88,7 @@ impl Client for FakeClient {
             .iter()
             .any(|prompt| prompt.name == name)
         {
-            Ok(h_mcp::PromptResult::default())
+            Ok(jw_mcp::PromptResult::default())
         } else {
             Err(McpError::protocol("no such prompt"))
         }
@@ -200,7 +200,7 @@ fn a_refresh_replaces_the_live_registry_and_adds_an_ask_rule() {
         name: old.clone(),
         limits: DefaultLimits,
     }));
-    let extra = Arc::new(RwLock::new(vec![h_tool::Rule::new(
+    let extra = Arc::new(RwLock::new(vec![jw_tool::Rule::new(
         old.clone(),
         "",
         ACTION_ASK,
@@ -243,7 +243,7 @@ fn a_refresh_replaces_the_live_registry_and_adds_an_ask_rule() {
     );
     assert!(registry.lookup(&new).is_some(), "the new tool must be live");
 
-    let policy = OverlayPolicy::new(h_tool::default_rules("read-only"), Arc::clone(&extra));
+    let policy = OverlayPolicy::new(jw_tool::default_rules("read-only"), Arc::clone(&extra));
     let (decision, reason) =
         policy.decide(&Call::new("c2", &new, json!({"path": "x"}), "/workspace"));
     assert_eq!(decision, Decision::Ask, "{reason}");
@@ -321,19 +321,19 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
         limits: DefaultLimits,
     };
 
-    *resources.lock().expect("resources lock") = vec![h_mcp::ResourceDef {
+    *resources.lock().expect("resources lock") = vec![jw_mcp::ResourceDef {
         uri: "file:///notes/a.md".into(),
         name: "a".into(),
-        ..h_mcp::ResourceDef::default()
+        ..jw_mcp::ResourceDef::default()
     }];
-    *prompts.lock().expect("prompts lock") = vec![h_mcp::PromptDef {
+    *prompts.lock().expect("prompts lock") = vec![jw_mcp::PromptDef {
         name: "review".into(),
-        arguments: vec![h_mcp::PromptArgument {
+        arguments: vec![jw_mcp::PromptArgument {
             name: "code".into(),
             required: true,
-            ..h_mcp::PromptArgument::default()
+            ..jw_mcp::PromptArgument::default()
         }],
-        ..h_mcp::PromptDef::default()
+        ..jw_mcp::PromptDef::default()
     }];
 
     let out = refresh.call(Call::new("c1", &refresh_name, json!({}), "/workspace"));
@@ -369,7 +369,7 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
     );
     assert_eq!(spec.schema["properties"]["name"]["enum"], json!(["review"]));
 
-    let policy = OverlayPolicy::new(h_tool::default_rules("read-only"), Arc::clone(&extra));
+    let policy = OverlayPolicy::new(jw_tool::default_rules("read-only"), Arc::clone(&extra));
     for name in [&resource_name, &prompt_name] {
         let (decision, reason) = policy.decide(&Call::new("c2", name, json!({}), "/workspace"));
         assert_eq!(decision, Decision::Ask, "{name}: {reason}");
@@ -517,7 +517,7 @@ fn change_notifications_are_polled_once_and_subscriptions_are_recorded() {
         answer: Ok(CallResult::default()),
         calls: Arc::new(Mutex::new(Vec::new())),
         closed: Arc::new(Mutex::new(false)),
-        notifications: vec![h_mcp::Notification {
+        notifications: vec![jw_mcp::Notification {
             method: "notifications/tools/list_changed".into(),
             params: Value::Null,
         }],
@@ -692,7 +692,7 @@ fn skill_list_is_an_explicit_action_not_a_missing_name() {
 
 #[test]
 fn skill_file_read_refuses_to_escape_the_skill_directory() {
-    let root = std::env::temp_dir().join(format!("h-skill-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("jw-skill-{}", std::process::id()));
     let dir = root.join("alpha");
     std::fs::create_dir_all(&dir).expect("create skill dir");
     std::fs::write(dir.join("SKILL.md"), "---\nname: alpha\n---\nbody\n").expect("write");
@@ -747,13 +747,13 @@ struct SilentStream {
     done: bool,
 }
 
-impl h_llm::Stream for SilentStream {
-    fn recv(&mut self) -> std::result::Result<Option<h_llm::Delta>, h_core::Error> {
+impl jw_llm::Stream for SilentStream {
+    fn recv(&mut self) -> std::result::Result<Option<jw_llm::Delta>, jw_core::Error> {
         if self.done {
             return Ok(None);
         }
         self.done = true;
-        Ok(Some(h_llm::Delta {
+        Ok(Some(jw_llm::Delta {
             stop_reason: Some("stop".to_string()),
             ..Default::default()
         }))
@@ -761,16 +761,16 @@ impl h_llm::Stream for SilentStream {
     fn close(&mut self) {}
 }
 
-impl h_llm::Provider for SilentProvider {
+impl jw_llm::Provider for SilentProvider {
     fn stream(
         &self,
-        _request: &h_llm::Request,
-    ) -> std::result::Result<Box<dyn h_llm::Stream>, h_core::Error> {
+        _request: &jw_llm::Request,
+    ) -> std::result::Result<Box<dyn jw_llm::Stream>, jw_core::Error> {
         Ok(Box::new(SilentStream { done: false }))
     }
 }
 
-fn provider() -> Arc<dyn h_llm::Provider> {
+fn provider() -> Arc<dyn jw_llm::Provider> {
     Arc::new(SilentProvider)
 }
 
@@ -831,11 +831,11 @@ fn runtime_facade_exposes_the_wired_registry() {
 /// does not have.
 #[test]
 fn every_search_label_names_a_tool_the_policy_knows() {
-    let classified: std::collections::BTreeSet<&str> = h_tool::policy::declared()
+    let classified: std::collections::BTreeSet<&str> = jw_tool::policy::declared()
         .iter()
         .map(|(name, _, _)| *name)
         .collect();
-    for (name, words) in h_agent::search::LABELS {
+    for (name, words) in jw_agent::search::LABELS {
         assert!(
             classified.contains(name),
             "tool_search carries an alias for {name:?}, which the policy table does not classify; \
@@ -866,7 +866,7 @@ fn the_hand_written_name_lists_name_tools_this_build_wires() {
     // fixture has none. Plan mode still names them: a mode says what may run,
     // not what one host happens to carry.
     let needs_network = ["web_fetch", "web_search"];
-    for name in h_agent::PLAN_TOOLS {
+    for name in jw_agent::PLAN_TOOLS {
         if needs_network.contains(&name) {
             continue;
         }
@@ -880,7 +880,7 @@ fn the_hand_written_name_lists_name_tools_this_build_wires() {
     // Only the readers every build has are asserted. The rest of `EXACT` names
     // tools that appear when their feature is on (`job`, `subagent`, `skill`,
     // `session_*`), which this minimal fixture leaves out on purpose.
-    for name in h_agent::untrusted::EXACT {
+    for name in jw_agent::untrusted::EXACT {
         if !(name.starts_with("fs_") || name.starts_with("read_")) {
             continue;
         }
@@ -913,7 +913,7 @@ fn run_script_exists_only_when_ptc_is_on_and_reaches_the_executor() {
     let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
     assert!(runtime.names().iter().any(|name| name == "run_script"));
 
-    let result = runtime.executor().run(h_tool::Call::new(
+    let result = runtime.executor().run(jw_tool::Call::new(
         "c1",
         "run_script",
         serde_json::json!({"script": "'ok'"}),
@@ -938,7 +938,7 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
     let mut cfg = Config::defaults();
     cfg.ptc.enabled = true;
     let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
-    let refused = runtime.executor().run(h_tool::Call::new(
+    let refused = runtime.executor().run(jw_tool::Call::new(
         "c1",
         "run_script",
         serde_json::json!({
@@ -956,7 +956,7 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
 
     cfg.ptc.agents = true;
     let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
-    let answered = runtime.executor().run(h_tool::Call::new(
+    let answered = runtime.executor().run(jw_tool::Call::new(
         "c1",
         "run_script",
         serde_json::json!({
@@ -976,7 +976,7 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
 }
 
 /// Copy the plugin crate's reference plugin into a scratch root, because
-/// `h-plugin` owns the fixture and the CLI must not link its test tree.
+/// `jw-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (
     "plugin.json",
     r#"{"name":"reference","version":"1.0.0","description":"a reference plugin","runtime":"node","entry":"index.js","permissions":["read_prompt","read_tool"]}"#,
@@ -993,7 +993,7 @@ const REFERENCE_ENTRY: &str = include_str!("../../../plugin/tests/reference-node
 /// `canonicalize` adds on Windows — gives the test and the child the same
 /// long path instead of two spellings of it.
 fn scratch(label: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("h-wiring-{}-{label}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("jw-wiring-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create the scratch root");
     let canonical = std::fs::canonicalize(&root).expect("canonicalise the scratch root");
@@ -1087,11 +1087,11 @@ fn decisions(wired: &WiredTools, names: &[&str]) -> Vec<(String, String, String)
 #[test]
 fn the_tool_set_is_built_with_the_sandbox_the_host_built() {
     struct Named;
-    impl h_exec::Sandbox for Named {
+    impl jw_exec::Sandbox for Named {
         fn name(&self) -> &str {
             "host-enforcer"
         }
-        fn apply(&self, _command: &mut std::process::Command) -> h_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> jw_core::Result<()> {
             Ok(())
         }
     }
@@ -1182,7 +1182,7 @@ fn a_loaded_plugin_contributes_namespaced_ask_tools() {
 /// A provider that records the last request it was handed, so a test can
 /// see the exact text the loop sent after the hook seam ran.
 struct RecordingProvider {
-    last: Mutex<Vec<h_llm::Message>>,
+    last: Mutex<Vec<jw_llm::Message>>,
 }
 
 /// One delta, then end. `SilentStream` above is for building a registry (no
@@ -1192,13 +1192,13 @@ struct OnceStream {
     sent: bool,
 }
 
-impl h_llm::Stream for OnceStream {
-    fn recv(&mut self) -> std::result::Result<Option<h_llm::Delta>, h_core::Error> {
+impl jw_llm::Stream for OnceStream {
+    fn recv(&mut self) -> std::result::Result<Option<jw_llm::Delta>, jw_core::Error> {
         if self.sent {
             return Ok(None);
         }
         self.sent = true;
-        Ok(Some(h_llm::Delta {
+        Ok(Some(jw_llm::Delta {
             text: "done".to_string(),
             stop_reason: Some("stop".to_string()),
             ..Default::default()
@@ -1219,23 +1219,23 @@ impl RecordingProvider {
         guard
             .iter()
             .rev()
-            .find(|m| m.role == h_llm::Role::User)
+            .find(|m| m.role == jw_llm::Role::User)
             .map(|m| m.content.clone())
             .unwrap_or_default()
     }
 }
 
-impl h_llm::Provider for RecordingProvider {
+impl jw_llm::Provider for RecordingProvider {
     fn stream(
         &self,
-        request: &h_llm::Request,
-    ) -> std::result::Result<Box<dyn h_llm::Stream>, h_core::Error> {
+        request: &jw_llm::Request,
+    ) -> std::result::Result<Box<dyn jw_llm::Stream>, jw_core::Error> {
         *self.last.lock().expect("recording provider lock") = request.messages.clone();
         Ok(Box::new(OnceStream { sent: false }))
     }
 }
 
-fn read_events(store: &h_session::Store) -> Vec<h_core::Event> {
+fn read_events(store: &jw_session::Store) -> Vec<jw_core::Event> {
     let mut events = Vec::new();
     store
         .read_from(0, |event| {
@@ -1278,12 +1278,13 @@ fn a_hook_plugin_without_permissions_sees_no_prompt_and_rewrites_nothing() {
 
     let log_path = base.join("s_noperm.jsonl");
     let store = Arc::new(
-        h_session::Store::open(&log_path, h_session::store::configured()).expect("open the store"),
+        jw_session::Store::open(&log_path, jw_session::store::configured())
+            .expect("open the store"),
     );
     let recorder = Arc::new(RecordingProvider::new());
     let mut opts = AgentOptions::new(
         recorder.clone(),
-        Arc::clone(&store) as Arc<dyn h_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn jw_agent::EventLog>,
         "fake-model".to_string(),
         "s_noperm".to_string(),
         ".".to_string(),
@@ -1296,7 +1297,7 @@ fn a_hook_plugin_without_permissions_sees_no_prompt_and_rewrites_nothing() {
         "run error: {}",
         err.expect("no error").message()
     );
-    assert_eq!(result.reason, h_agent::TURN_COMPLETED);
+    assert_eq!(result.reason, jw_agent::TURN_COMPLETED);
     assert_eq!(
         recorder.last_user_text(),
         "hello",
@@ -1328,12 +1329,13 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
 
     let log_path = data_dir.join("s_hook.jsonl");
     let store = Arc::new(
-        h_session::Store::open(&log_path, h_session::store::configured()).expect("open the store"),
+        jw_session::Store::open(&log_path, jw_session::store::configured())
+            .expect("open the store"),
     );
     let recorder = Arc::new(RecordingProvider::new());
     let mut opts = AgentOptions::new(
         recorder.clone(),
-        Arc::clone(&store) as Arc<dyn h_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn jw_agent::EventLog>,
         "fake-model".to_string(),
         "s_hook".to_string(),
         ".".to_string(),
@@ -1346,7 +1348,7 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
         "run error: {}",
         err.expect("no error").message()
     );
-    assert_eq!(result.reason, h_agent::TURN_COMPLETED);
+    assert_eq!(result.reason, jw_agent::TURN_COMPLETED);
 
     // The provider saw the rewritten text: the reference plugin's before_turn
     // appends one newline to the turn's text.
@@ -1360,7 +1362,7 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
     let events = read_events(&store);
     let rewrite = events
         .iter()
-        .find(|e| e.typ == h_core::EventType::HOOK_REWRITE.as_str())
+        .find(|e| e.typ == jw_core::EventType::HOOK_REWRITE.as_str())
         .unwrap_or_else(|| {
             panic!(
                 "expected a hook/rewrite row; got {:?}",
@@ -1395,12 +1397,13 @@ fn without_a_hook_plugin_the_log_has_no_rewrite_and_the_text_is_untouched() {
 
     let log_path = data_dir.join("s_plain.jsonl");
     let store = Arc::new(
-        h_session::Store::open(&log_path, h_session::store::configured()).expect("open the store"),
+        jw_session::Store::open(&log_path, jw_session::store::configured())
+            .expect("open the store"),
     );
     let recorder = Arc::new(RecordingProvider::new());
     let mut opts = AgentOptions::new(
         recorder.clone(),
-        Arc::clone(&store) as Arc<dyn h_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn jw_agent::EventLog>,
         "fake-model".to_string(),
         "s_plain".to_string(),
         ".".to_string(),
@@ -1409,14 +1412,14 @@ fn without_a_hook_plugin_the_log_has_no_rewrite_and_the_text_is_untouched() {
     let agent = Agent::new(opts).expect("build the agent");
     let (result, err) = agent.run("hello");
     assert!(err.is_none());
-    assert_eq!(result.reason, h_agent::TURN_COMPLETED);
+    assert_eq!(result.reason, jw_agent::TURN_COMPLETED);
 
     assert_eq!(recorder.last_user_text(), "hello");
     let events = read_events(&store);
     assert!(
         !events
             .iter()
-            .any(|e| e.typ == h_core::EventType::HOOK_REWRITE.as_str()),
+            .any(|e| e.typ == jw_core::EventType::HOOK_REWRITE.as_str()),
         "an inert loop writes no hook/rewrite"
     );
 
@@ -1485,7 +1488,7 @@ fn a_roster_with_experts_adds_one_expert_tool_that_answers_by_slug() {
     );
     assert!(out
         .output
-        .contains("[h-experts] Tool restriction: fs_read, fs_grep."));
+        .contains("[jw-experts] Tool restriction: fs_read, fs_grep."));
 
     // The description is the only place the model can learn which slugs
     // exist: if it does not name them, the tool is callable but unusable
@@ -1510,7 +1513,7 @@ fn a_roster_with_experts_adds_one_expert_tool_that_answers_by_slug() {
         json!({"name":"nobody"}),
         ".",
     ));
-    assert_eq!(out.code, h_tool::CODE_NOT_FOUND, "{}", out.output);
+    assert_eq!(out.code, jw_tool::CODE_NOT_FOUND, "{}", out.output);
 
     // No rule means the mode fallback decides, and in `read-only` and
     // `workspace-write` that fallback is `deny`. A roster lookup touches
@@ -1539,12 +1542,12 @@ fn a_workbench_expert_list_filters_the_roster_tool() {
     cfg.experts.roots = vec![root.to_str().expect("utf-8 path").to_string()];
     cfg.team.max_parallel = 0;
 
-    let pack = h_workbench::Workbench {
+    let pack = jw_workbench::Workbench {
         slug: "coding".into(),
         name: "Coding".into(),
         description: String::new(),
         emoji: String::new(),
-        dock: h_workbench::Dock::None,
+        dock: jw_workbench::Dock::None,
         tabs: Vec::new(),
         tools: vec!["*".into()],
         deny: Vec::new(),
@@ -1579,14 +1582,14 @@ fn a_workbench_expert_list_filters_the_roster_tool() {
         json!({"name":"rust-concurrency-review"}),
         ".",
     ));
-    assert_eq!(out.code, h_tool::CODE_NOT_FOUND, "{}", out.output);
+    assert_eq!(out.code, jw_tool::CODE_NOT_FOUND, "{}", out.output);
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[test]
 fn a_roster_without_experts_adds_no_expert_tool() {
-    let empty = std::env::temp_dir().join(format!("h-wiring-empty-{}", std::process::id()));
+    let empty = std::env::temp_dir().join(format!("jw-wiring-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&empty);
     std::fs::create_dir_all(&empty).expect("create");
     let mut cfg = Config::defaults();
@@ -1685,10 +1688,10 @@ fn a_subagent_is_registered_when_enabled_and_asks_before_spending() {
         options.sandbox = mode.to_string();
         let wired = build(options).expect("build");
         assert!(
-            wired.registry.lookup(h_subagent::TOOL_NAME).is_some(),
+            wired.registry.lookup(jw_subagent::TOOL_NAME).is_some(),
             "subagent.maxDepth = 1 must register the tool in {mode}"
         );
-        let got = decisions(&wired, &[h_subagent::TOOL_NAME]);
+        let got = decisions(&wired, &[jw_subagent::TOOL_NAME]);
         assert_eq!(
             got[0].1, "ask",
             "a child is a paid model call; enabling maxDepth is not a per-call approval, in {mode}: {}",
@@ -1707,17 +1710,17 @@ fn the_two_read_only_tools_over_children_ride_with_the_subagent_tool() {
 
     // Off: nothing about children is advertised, not even a listing.
     let off = build(build_options(&cfg, &dir, ".")).expect("build without subagents");
-    assert!(off.registry.lookup(h_subagent::LIST_NAME).is_none());
-    assert!(off.registry.lookup(h_subagent::WAIT_NAME).is_none());
+    assert!(off.registry.lookup(jw_subagent::LIST_NAME).is_none());
+    assert!(off.registry.lookup(jw_subagent::WAIT_NAME).is_none());
 
     // On: both, from the same runner, with no extra approval — they only read
     // logs this process's own delegation wrote.
     cfg.subagent.max_depth = 1;
     let wired = build(build_options(&cfg, &dir, ".")).expect("build with subagents");
-    for name in [h_subagent::LIST_NAME, h_subagent::WAIT_NAME] {
+    for name in [jw_subagent::LIST_NAME, jw_subagent::WAIT_NAME] {
         assert!(wired.registry.lookup(name).is_some(), "{name} is missing");
     }
-    let got = decisions(&wired, &[h_subagent::LIST_NAME, h_subagent::WAIT_NAME]);
+    let got = decisions(&wired, &[jw_subagent::LIST_NAME, jw_subagent::WAIT_NAME]);
     for (name, decision, why) in got {
         assert_eq!(decision, "allow", "{name} must not need approval: {why}");
     }
@@ -1830,7 +1833,7 @@ struct ToolHookRunner {
     calls: Mutex<Vec<String>>,
 }
 
-impl h_agent::ToolRunner for ToolHookRunner {
+impl jw_agent::ToolRunner for ToolHookRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
@@ -1846,7 +1849,7 @@ impl h_agent::ToolRunner for ToolHookRunner {
         ]
     }
 
-    fn run(&self, call: h_llm::ToolCall) -> h_core::Result<h_agent::ToolResult> {
+    fn run(&self, call: jw_llm::ToolCall) -> jw_core::Result<jw_agent::ToolResult> {
         self.calls
             .lock()
             .expect("calls lock")
@@ -1856,7 +1859,7 @@ impl h_agent::ToolRunner for ToolHookRunner {
         } else {
             "the fail tool ran".to_string()
         };
-        Ok(h_agent::ToolResult {
+        Ok(jw_agent::ToolResult {
             output,
             ..Default::default()
         })
@@ -1868,25 +1871,25 @@ struct OneStepProvider {
 }
 
 struct QueuedStream {
-    deltas: std::collections::VecDeque<h_llm::Delta>,
+    deltas: std::collections::VecDeque<jw_llm::Delta>,
 }
 
-impl h_llm::Stream for QueuedStream {
-    fn recv(&mut self) -> h_core::Result<Option<h_llm::Delta>> {
+impl jw_llm::Stream for QueuedStream {
+    fn recv(&mut self) -> jw_core::Result<Option<jw_llm::Delta>> {
         Ok(self.deltas.pop_front())
     }
     fn close(&mut self) {}
 }
 
-impl h_llm::Provider for OneStepProvider {
-    fn stream(&self, _request: &h_llm::Request) -> h_core::Result<Box<dyn h_llm::Stream>> {
+impl jw_llm::Provider for OneStepProvider {
+    fn stream(&self, _request: &jw_llm::Request) -> jw_core::Result<Box<dyn jw_llm::Stream>> {
         let mut step = self.step.lock().expect("step lock");
         let first = *step == 0;
         *step += 1;
         let deltas = if first {
             vec![
-                h_llm::Delta {
-                    tool_call: Some(h_llm::ToolCallDelta {
+                jw_llm::Delta {
+                    tool_call: Some(jw_llm::ToolCallDelta {
                         index: 0,
                         id: "d1".into(),
                         name: "reference.fail".into(),
@@ -1894,8 +1897,8 @@ impl h_llm::Provider for OneStepProvider {
                     }),
                     ..Default::default()
                 },
-                h_llm::Delta {
-                    tool_call: Some(h_llm::ToolCallDelta {
+                jw_llm::Delta {
+                    tool_call: Some(jw_llm::ToolCallDelta {
                         index: 1,
                         id: "e1".into(),
                         name: "echo".into(),
@@ -1903,13 +1906,13 @@ impl h_llm::Provider for OneStepProvider {
                     }),
                     ..Default::default()
                 },
-                h_llm::Delta {
+                jw_llm::Delta {
                     stop_reason: Some("tool_calls".into()),
                     ..Default::default()
                 },
             ]
         } else {
-            vec![h_llm::Delta {
+            vec![jw_llm::Delta {
                 text: "done".into(),
                 stop_reason: Some("stop".into()),
                 ..Default::default()
@@ -1947,7 +1950,8 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
 
     let log_path = data_dir.join("s_tool_hook.jsonl");
     let store = Arc::new(
-        h_session::Store::open(&log_path, h_session::store::configured()).expect("open the store"),
+        jw_session::Store::open(&log_path, jw_session::store::configured())
+            .expect("open the store"),
     );
     let runner = Arc::new(ToolHookRunner {
         calls: Mutex::new(Vec::new()),
@@ -1957,7 +1961,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     });
     let mut opts = AgentOptions::new(
         provider,
-        Arc::clone(&store) as Arc<dyn h_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn jw_agent::EventLog>,
         "fake-model".to_string(),
         "s_tool_hook".to_string(),
         ".".to_string(),
@@ -1976,7 +1980,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let denied = events
         .iter()
         .find(|e| {
-            e.typ == h_core::EventType::TOOL_RESULT.as_str()
+            e.typ == jw_core::EventType::TOOL_RESULT.as_str()
                 && e.payload
                     .as_ref()
                     .and_then(|p| p.get("callId"))
@@ -1987,7 +1991,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let denied = denied.payload.as_ref().expect("payload");
     assert_eq!(
         denied.get("code").and_then(Value::as_str),
-        Some(h_agent::CODE_HOOK_DENIED)
+        Some(jw_agent::CODE_HOOK_DENIED)
     );
     assert_eq!(
         denied.get("output").and_then(Value::as_str),
@@ -1997,7 +2001,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let decorated = events
         .iter()
         .find(|e| {
-            e.typ == h_core::EventType::TOOL_RESULT.as_str()
+            e.typ == jw_core::EventType::TOOL_RESULT.as_str()
                 && e.payload
                     .as_ref()
                     .and_then(|p| p.get("callId"))
@@ -2021,7 +2025,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let rewrite = events
         .iter()
         .find(|e| {
-            e.typ == h_core::EventType::HOOK_REWRITE.as_str()
+            e.typ == jw_core::EventType::HOOK_REWRITE.as_str()
                 && e.payload
                     .as_ref()
                     .and_then(|p| p.get("phase"))
@@ -2043,21 +2047,21 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
 
 #[test]
 fn required_prompt_arguments_are_named_before_the_server_is_called() {
-    let prompt = h_mcp::PromptDef {
+    let prompt = jw_mcp::PromptDef {
         name: "review".into(),
         arguments: vec![
-            h_mcp::PromptArgument {
+            jw_mcp::PromptArgument {
                 name: "subject".into(),
                 required: true,
-                ..h_mcp::PromptArgument::default()
+                ..jw_mcp::PromptArgument::default()
             },
-            h_mcp::PromptArgument {
+            jw_mcp::PromptArgument {
                 name: "tone".into(),
                 required: false,
-                ..h_mcp::PromptArgument::default()
+                ..jw_mcp::PromptArgument::default()
             },
         ],
-        ..h_mcp::PromptDef::default()
+        ..jw_mcp::PromptDef::default()
     };
     assert_eq!(
         missing_required_prompt_args(&prompt, &json!({})),
@@ -2080,7 +2084,7 @@ fn a_search_pack_lists_registry_long_tail_without_core_tools() {
         }
     }
 
-    let set = h_workbench::builtin().expect("builtin packs");
+    let set = jw_workbench::builtin().expect("builtin packs");
     let coding = set.get("coding").expect("coding");
     let tools = vec![
         spec("fs_read", "read a file"),
@@ -2171,7 +2175,7 @@ fn the_desktop_tool_exists_only_on_windows_full_access() {
     let mut options = build_options(&cfg, &data_dir, ".");
     options.sandbox = "full-access".to_string();
     options.remote_fs =
-        Some(h_tool::RemoteShell::new("example.invalid", "/ws").expect("remote shell"));
+        Some(jw_tool::RemoteShell::new("example.invalid", "/ws").expect("remote shell"));
     let wired = build(options).expect("build");
     assert!(
         !wired.registry.names().iter().any(|name| name == "computer"),
@@ -2220,8 +2224,8 @@ impl Tool for NamedTool {
         }
     }
 
-    fn call(&self, _call: Call) -> h_tool::Result {
-        h_tool::Result::ok("")
+    fn call(&self, _call: Call) -> jw_tool::Result {
+        jw_tool::Result::ok("")
     }
 }
 
@@ -2251,22 +2255,22 @@ struct HostTool {
     marker: &'static str,
 }
 
-impl h_tool::Tool for HostTool {
-    fn spec(&self) -> h_llm::ToolSpec {
-        h_llm::ToolSpec {
+impl jw_tool::Tool for HostTool {
+    fn spec(&self) -> jw_llm::ToolSpec {
+        jw_llm::ToolSpec {
             name: "host_tool".to_string(),
             description: "a tool the host added through BuildOptions::extra".to_string(),
             schema: json!({ "type": "object" }),
         }
     }
 
-    fn call(&self, _call: h_tool::Call) -> h_tool::Result {
-        h_tool::Result::ok(self.marker)
+    fn call(&self, _call: jw_tool::Call) -> jw_tool::Result {
+        jw_tool::Result::ok(self.marker)
     }
 }
 
-fn host_call() -> h_llm::ToolCall {
-    h_llm::ToolCall {
+fn host_call() -> jw_llm::ToolCall {
+    jw_llm::ToolCall {
         id: "call-host".to_string(),
         name: "host_tool".to_string(),
         args: json!({}),
@@ -2283,7 +2287,7 @@ fn a_host_can_add_a_tool_without_editing_build() {
         Arc::new(HostTool {
             marker: "the host tool ran",
         }),
-        h_tool::Class::Read,
+        jw_tool::Class::Read,
     ));
     let wired = build(options).expect("the extra tool must not break the build");
 
@@ -2321,7 +2325,7 @@ fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
         Arc::new(HostTool {
             marker: "must not run",
         }),
-        h_tool::Class::Write,
+        jw_tool::Class::Write,
     ));
     let wired = build(options).expect("the extra tool must not break the build");
 
@@ -2337,8 +2341,8 @@ fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
     assert_eq!(outcome.code, "denied");
 }
 
-fn search_fixture() -> h_workbench::Set {
-    h_workbench::builtin().expect("builtin workbenches")
+fn search_fixture() -> jw_workbench::Set {
+    jw_workbench::builtin().expect("builtin workbenches")
 }
 
 #[test]
@@ -2413,7 +2417,7 @@ fn a_search_loads_a_long_tail_tool_into_the_next_step() {
     );
 
     let answer = runner
-        .run(h_llm::ToolCall {
+        .run(jw_llm::ToolCall {
             id: "search-1".to_owned(),
             name: "tool_search".to_owned(),
             args: json!({"query": "代码地图"}),
@@ -2524,7 +2528,7 @@ fn the_runner_runs_verify_after_an_edit_and_says_when_it_did_not() {
     let runner = wired.runner();
 
     let answer = runner
-        .run(h_llm::ToolCall {
+        .run(jw_llm::ToolCall {
             id: "edit-1".to_owned(),
             name: "fs_write".to_owned(),
             args: json!({"path": "a.txt", "content": "x"}),
@@ -2548,7 +2552,7 @@ fn the_runner_runs_verify_after_an_edit_and_says_when_it_did_not() {
 
     // A read is not an edit: nothing to verify, and no meta to explain.
     let read = runner
-        .run(h_llm::ToolCall {
+        .run(jw_llm::ToolCall {
             id: "read-1".to_owned(),
             name: "fs_read".to_owned(),
             args: json!({"path": "a.txt"}),
@@ -2574,7 +2578,7 @@ fn a_turn_that_did_not_opt_in_does_not_verify_after_an_edit() {
 
     let answer = wired
         .runner()
-        .run(h_llm::ToolCall {
+        .run(jw_llm::ToolCall {
             id: "edit-2".to_owned(),
             name: "fs_write".to_owned(),
             args: json!({"path": "b.txt", "content": "y"}),
@@ -2596,13 +2600,13 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
     // The other half of auto verify: a workspace that *does* declare a check.
     // Moved here from `cli/chat/chat/tests.rs` along with the behaviour itself,
     // so the test and the code it covers live in the same crate.
-    use h_tool::builtin::verify::VerifyTool;
-    use h_tool::{Call, Executor, ExecutorOptions, Limits, Registry, Result as ToolOutcome, Tool};
+    use jw_tool::builtin::verify::VerifyTool;
+    use jw_tool::{Call, Executor, ExecutorOptions, Limits, Registry, Result as ToolOutcome, Tool};
 
     struct FakeWrite;
     impl Tool for FakeWrite {
-        fn spec(&self) -> h_llm::ToolSpec {
-            h_llm::ToolSpec {
+        fn spec(&self) -> jw_llm::ToolSpec {
+            jw_llm::ToolSpec {
                 name: "fs_write".to_owned(),
                 description: "test double".to_owned(),
                 schema: json!({"type": "object"}),
@@ -2614,9 +2618,9 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
     }
 
     let base = scratch("auto-verify-manifest");
-    std::fs::create_dir_all(base.join(".h")).expect("create manifest dir");
+    std::fs::create_dir_all(base.join(".jw")).expect("create manifest dir");
     std::fs::write(
-        base.join(".h/environment.json"),
+        base.join(".jw/environment.json"),
         r#"{"version":1,"verify":{"test":["echo auto-verify-ran"]}}"#,
     )
     .expect("write the manifest");
@@ -2637,9 +2641,9 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
         auto_verify: Some("test".to_owned()),
     };
 
-    let result = h_agent::ToolRunner::run(
+    let result = jw_agent::ToolRunner::run(
         &runner,
-        h_llm::ToolCall {
+        jw_llm::ToolCall {
             id: "call-1".to_owned(),
             name: "fs_write".to_owned(),
             args: json!({}),

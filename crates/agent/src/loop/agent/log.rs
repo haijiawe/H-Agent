@@ -2,9 +2,9 @@
 
 use std::sync::atomic::Ordering;
 
-use h_core::{Error, Event, EventType, Result};
-use h_llm::ToolCall;
-use h_session::{Projection, Snapshot};
+use jw_core::{Error, Event, EventType, Result};
+use jw_llm::ToolCall;
+use jw_session::{Projection, Snapshot};
 use serde_json::{json, Map, Value};
 
 use crate::err::{code_of, retryable_of};

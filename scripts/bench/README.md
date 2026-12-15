@@ -10,18 +10,18 @@
 只在构建稳定之后记录：
 
 ```powershell
-$env:H_BENCH_OFFLINE = "1"   # 工具会自己 shell 出去跑 `cargo build -p h-cli`
-cargo run --release -q -p h-bench --offline -- -out scripts/bench/baseline.json -baseline ""
+$env:JW_BENCH_OFFLINE = "1"   # 工具会自己 shell 出去跑 `cargo build -p jw-cli`
+cargo run --release -q -p jw-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 ```
 
-`H_BENCH_OFFLINE` 之所以存在，是因为工具要自己构建 `h-cli`。在托管 runner
+`JW_BENCH_OFFLINE` 之所以存在，是因为工具要自己构建 `jw-cli`。在托管 runner
 上 registry 是空的、必须允许下载，所以那个变量是刻意不设的（见
 `.github/workflows/bench.yml`）。
 
 拿记录下来的文档当门禁：
 
 ```powershell
-cargo run --release -q -p h-bench --offline -- -strict
+cargo run --release -q -p jw-bench --offline -- -strict
 ```
 
 两条命令都带 `--release`，因为六项指标里有四项是在本进程内测的；debug 构建慢 4–15

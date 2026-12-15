@@ -5,8 +5,8 @@
 //! session log is changed by the route; the session is created only so the
 //! route has something to ask about.
 
-use h_server::api::Options;
-use h_server::Server;
+use jw_server::api::Options;
+use jw_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -37,7 +37,7 @@ struct Fixture {
 impl Fixture {
     fn start(label: &str) -> Self {
         let data_dir = std::env::temp_dir().join(format!(
-            "h-delivery-route-{}-{}-{}",
+            "jw-delivery-route-{}-{}-{}",
             label,
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -76,7 +76,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-JW-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");
@@ -111,7 +111,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let request = format!(
-            "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
+            "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-JW-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
             self.addr,
             bytes.len()
         );
@@ -149,7 +149,7 @@ fn verify_wrapper() -> String {
         "recordedAt": 1_700_000_000_000_i64,
         "report": {
             "workspace": "/w",
-            "manifest": ".h/environment.json",
+            "manifest": ".jw/environment.json",
             "sandbox": "workspace-write",
             "dryRun": false,
             "passed": 1,

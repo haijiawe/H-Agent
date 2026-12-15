@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use h_core::{Error, ErrorKind, Result};
+use jw_core::{Error, ErrorKind, Result};
 
 use crate::child::is_child_id;
 
@@ -67,7 +67,7 @@ mod tests {
     use super::*;
 
     fn dir(label: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("h-cancel-{label}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("jw-cancel-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("temp dir");
         path

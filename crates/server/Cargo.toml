@@ -1,5 +1,5 @@
 [package]
-name = "h-server"
+name = "jw-server"
 description = "HTTP and WebSocket over the session log"
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-h-core = { path = "../core" }
-h-session = { path = "../session" }
-h-protocol = { path = "../protocol" }
-h-agent = { path = "../agent" }
-h-goal = { path = "../goal" }
-h-schedule = { path = "../schedule" }
-h-subagent = { path = "../subagent" }
+jw-core = { path = "../core" }
+jw-session = { path = "../session" }
+jw-protocol = { path = "../protocol" }
+jw-agent = { path = "../agent" }
+jw-goal = { path = "../goal" }
+jw-schedule = { path = "../schedule" }
+jw-subagent = { path = "../subagent" }
 serde.workspace = true
 serde_json.workspace = true
 # gzip for the embedded UI bundle. The standard library has no compressor, and

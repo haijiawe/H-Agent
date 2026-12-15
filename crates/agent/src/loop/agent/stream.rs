@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use h_core::Error;
-use h_llm::{Aggregator, Request, Stream, Usage};
+use jw_core::Error;
+use jw_llm::{Aggregator, Request, Stream, Usage};
 
 use crate::err::{
     cancelled_error, code_of, is_cancelled, refusal_error, retry_delay, retryable_of,
@@ -352,7 +352,7 @@ impl Agent {
     /// Consult a `request-error` hook for a retry the transport policy refused.
     /// Inert (`false`) when no hook is installed or the retry budget is spent, so
     /// the loop's behaviour with no hook is exactly the policy above.
-    pub(super) fn hooks_request_retry(&self, attempt: usize, err: &Error) -> h_core::Result<bool> {
+    pub(super) fn hooks_request_retry(&self, attempt: usize, err: &Error) -> jw_core::Result<bool> {
         if self.opt.hooks.is_empty() || attempt >= self.opt.max_retries {
             return Ok(false);
         }

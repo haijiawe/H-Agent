@@ -52,8 +52,8 @@ function PlatformNote({ sections }: { sections: readonly CapabilitySection[] }) 
 function Configured({ report, error }: { report: CapabilityReport | null; error: string | null }) {
   if (error !== null) {
     return (
-      <p className="muted capability-note">{ui('ui.805366a673')}<code>{error}</code>{ui('ui.fe96442643')}<code>h plugin list</code>、<code>h expert list</code>{ui('ui.9a3eb34097')}{' '}
-        <code>h team list</code>{ui('ui.1074b9d712')}</p>
+      <p className="muted capability-note">{ui('ui.805366a673')}<code>{error}</code>{ui('ui.fe96442643')}<code>jw plugin list</code>、<code>jw expert list</code>{ui('ui.9a3eb34097')}{' '}
+        <code>jw team list</code>{ui('ui.1074b9d712')}</p>
     );
   }
   if (report === null) {

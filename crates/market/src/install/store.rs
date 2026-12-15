@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use h_core::Result;
+use jw_core::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
@@ -280,8 +280,8 @@ impl Store {
                 return Ok(InstalledSet::default())
             }
             Err(err) => {
-                return Err(h_core::Error::new(
-                    h_core::ErrorKind::Io,
+                return Err(jw_core::Error::new(
+                    jw_core::ErrorKind::Io,
                     format!("market: cannot read {}: {err}", path.display()),
                 ))
             }
@@ -330,8 +330,8 @@ impl Store {
         // MOVEFILE_REPLACE_EXISTING), so the record is never half-written.
         fs::rename(&temporary, &path).map_err(|err| {
             let _ = fs::remove_file(&temporary);
-            h_core::Error::new(
-                h_core::ErrorKind::Io,
+            jw_core::Error::new(
+                jw_core::ErrorKind::Io,
                 format!("market: cannot replace {}: {err}", path.display()),
             )
         })?;
@@ -454,7 +454,7 @@ mod tests {
 
     fn scratch(label: &str) -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("h-market-store-{}-{label}", std::process::id()));
+            std::env::temp_dir().join(format!("jw-market-store-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         path
     }
@@ -508,7 +508,7 @@ mod tests {
         fs::write(root.join(RECORD_NAME), br#"{"version":2,"bundles":[]}"#).expect("write");
         let err = Store::new(&root).load().unwrap_err();
         assert!(err.to_string().starts_with(ERR_RECORD_VERSION), "{err}");
-        assert_eq!(err.kind(), h_core::ErrorKind::UnsupportedVersion);
+        assert_eq!(err.kind(), jw_core::ErrorKind::UnsupportedVersion);
         let _ = fs::remove_dir_all(&root);
     }
 

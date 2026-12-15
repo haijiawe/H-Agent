@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use h_core::Result as CoreResult;
+use jw_core::Result as CoreResult;
 
 use crate::Observer;
 
@@ -107,8 +107,8 @@ pub struct PtySession {
 #[cfg(not(windows))]
 impl PtySession {
     pub fn start(_options: PtyOptions) -> CoreResult<Self> {
-        Err(h_core::Error::new(
-            h_core::ErrorKind::Refused,
+        Err(jw_core::Error::new(
+            jw_core::ErrorKind::Refused,
             "exec: pty is only supported on Windows",
         ))
     }
@@ -147,9 +147,9 @@ impl PtySession {
 }
 
 #[cfg(not(windows))]
-fn unsupported() -> h_core::Error {
-    h_core::Error::new(
-        h_core::ErrorKind::Refused,
+fn unsupported() -> jw_core::Error {
+    jw_core::Error::new(
+        jw_core::ErrorKind::Refused,
         "exec: pty is only supported on Windows",
     )
 }

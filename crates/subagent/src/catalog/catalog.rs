@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use h_core::event::{Event, EventType};
+use jw_core::event::{Event, EventType};
 use serde_json::{json, Value};
 
 use crate::descriptor::Mode;

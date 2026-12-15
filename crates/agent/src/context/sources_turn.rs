@@ -1,6 +1,6 @@
 //! Resolving `session://` references, and the standing reminder.
 //!
-//! `h_context::sources` renders what it can read by itself: the
+//! `jw_context::sources` renders what it can read by itself: the
 //! clock and workspace files. A `session://` reference names a log, and the crate
 //! that owns a store handle is this one, so the reference is resolved here and
 //! merged into the same block via [`sources::assemble`]. One block, one header,
@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use h_context::sources::{self, Limits, Need, Refusal, Rendered, Segment};
+use jw_context::sources::{self, Limits, Need, Refusal, Rendered, Segment};
 
 /// `id`, optional `from`, optional `to`, byte cap -> the text of that range.
 ///

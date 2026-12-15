@@ -1,12 +1,12 @@
 // The client's two security-critical behaviours, and its wire headers:
 //   * ?token= is read once, kept in sessionStorage (never localStorage) and
 //     removed from the URL, so it cannot leak into history or a screenshot.
-//   * every request carries X-H-Protocol, and the Bearer header only when
+//   * every request carries X-JW-Protocol, and the Bearer header only when
 //     a token exists (the server also accepts an HttpOnly cookie).
 import { describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
-  HClient,
+  JwClient,
   TOKEN_STORAGE_KEY,
   captureToken,
   isTransientFailure,
@@ -35,7 +35,7 @@ describe('client events and fork', () => {
   it('adds before to the events query only when given', async () => {
     const page = { sessionId: 's', from: 1, to: 2, lastSeq: 5, events: [], nextAfter: 2 };
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(page));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
 
     await client.events('s', 0, 3, 6);
 
@@ -53,7 +53,7 @@ describe('client events and fork', () => {
       lastSeq: 4,
     };
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(created, { status: 201 }));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
 
     await client.forkSession('s');
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('/api/sessions/s/fork');
@@ -82,7 +82,7 @@ describe('capability snapshot', () => {
       events: ['turn/start'],
     };
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(snapshot));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
 
     await expect(client.capabilitySnapshot()).resolves.toEqual(snapshot);
     // The typed reader is still allowed to drop them; the panels that need all
@@ -151,10 +151,10 @@ describe('captureToken', () => {
   });
 });
 
-describe('HClient', () => {
+describe('JwClient', () => {
   it('sends the protocol header and the bearer token', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ sessions: [], nextCursor: undefined }));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
     await client.listSessions();
     const init = fetchImpl.mock.calls[0]?.[1] ?? {};
     const headers = init.headers as Record<string, string>;
@@ -164,7 +164,7 @@ describe('HClient', () => {
 
   it('omits the bearer header when there is no token (cookie auth)', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ sessions: [] }));
-    const client = new HClient({ token: '', fetchImpl });
+    const client = new JwClient({ token: '', fetchImpl });
     await client.listSessions();
     const init = fetchImpl.mock.calls[0]?.[1] ?? {};
     expect((init.headers as Record<string, string>)['Authorization']).toBeUndefined();
@@ -174,7 +174,7 @@ describe('HClient', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       jsonResponse({ error: { code: 'unauthorized', message: 'bad token' } }, { status: 401 }),
     );
-    const client = new HClient({ token: 'x', fetchImpl });
+    const client = new JwClient({ token: 'x', fetchImpl });
     await expect(client.getSession('s1')).rejects.toMatchObject({
       name: 'ApiError',
       code: 'unauthorized',
@@ -186,7 +186,7 @@ describe('HClient', () => {
 
   it('sends an Idempotency-Key with a posted message', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ seq: 4, accepted: true, deduplicated: false }));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
     await client.postMessage('s1', 'hello');
     const init = fetchImpl.mock.calls[0]?.[1] ?? {};
     const headers = init.headers as Record<string, string>;
@@ -199,7 +199,7 @@ describe('HClient', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       jsonResponse({ seq: 6, accepted: true, deduplicated: false }),
     );
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
     await client.retryLastTurn('s 1');
     const [url, init] = fetchImpl.mock.calls[0] ?? [];
     expect(String(url)).toContain('/api/sessions/s%201/retry');
@@ -211,7 +211,7 @@ describe('HClient', () => {
 
   it('posts a decision with and without a note', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ approvalId: 'a1', decision: 'allow', seq: 9 }));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
     await client.decide('s1', 'a1', 'allow');
     await client.decide('s1', 'a1', 'deny', '   ');
     const bodies = fetchImpl.mock.calls.map((call) => call[1]?.body);
@@ -254,17 +254,17 @@ describe('client route paths', () => {
   // endpoint below is flat under /api. A directory-shaped URL still compiles
   // and still gets mocked by a matching test, so pin the strings here.
   it.each([
-    ['capabilities', (client: HClient) => client.capabilities(), '/api/capabilities'],
-    ['providers', (client: HClient) => client.providers(), '/api/providers'],
-    ['doctor', (client: HClient) => client.doctor(), '/api/doctor'],
-    ['index', (client: HClient) => client.indexStats(), '/api/index'],
-    ['teams', (client: HClient) => client.teams(), '/api/teams'],
-    ['presents', (client: HClient) => client.presents(), '/api/presents'],
-    ['schedules', (client: HClient) => client.schedules(), '/api/schedules'],
-    ['workbenches', (client: HClient) => client.workbenches(), '/api/workbenches'],
+    ['capabilities', (client: JwClient) => client.capabilities(), '/api/capabilities'],
+    ['providers', (client: JwClient) => client.providers(), '/api/providers'],
+    ['doctor', (client: JwClient) => client.doctor(), '/api/doctor'],
+    ['index', (client: JwClient) => client.indexStats(), '/api/index'],
+    ['teams', (client: JwClient) => client.teams(), '/api/teams'],
+    ['presents', (client: JwClient) => client.presents(), '/api/presents'],
+    ['schedules', (client: JwClient) => client.schedules(), '/api/schedules'],
+    ['workbenches', (client: JwClient) => client.workbenches(), '/api/workbenches'],
   ])('reads %s from %s', async (_name, call, path) => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({}));
-    const client = new HClient({ token: 'tok', fetchImpl });
+    const client = new JwClient({ token: 'tok', fetchImpl });
 
     await Promise.resolve(call(client)).catch(() => undefined);
 

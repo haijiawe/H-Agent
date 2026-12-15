@@ -1,17 +1,17 @@
 //! Rebuilding the model's history from the event log.
 //!
 //! Invariant I1: there is exactly one copy of the truth — the append-only log.
-//! Every turn re-reads it and re-projects it through `h_session`; the agent
+//! Every turn re-reads it and re-projects it through `jw_session`; the agent
 //! never keeps its own history between turns.
 
 use std::collections::BTreeSet;
 
-use h_core::codec::base64_encoded_len;
-use h_llm::{ContentPart, Message, Role, ToolCall};
-use h_session::projection::{
+use jw_core::codec::base64_encoded_len;
+use jw_llm::{ContentPart, Message, Role, ToolCall};
+use jw_session::projection::{
     Message as ProjectedMessage, MESSAGE_ASSISTANT, MESSAGE_SUMMARY, MESSAGE_TOOL, MESSAGE_USER,
 };
-use h_session::Snapshot;
+use jw_session::Snapshot;
 use serde_json::Value;
 
 /// Caps on the images one request may carry. Zero on either member means that
@@ -110,7 +110,7 @@ struct ImageCandidate {
 
 /// Base64 length of `bytes` bytes, including padding. This is the value a route
 /// limit sees, and the one the budget is expressed in. The arithmetic lives
-/// with the encoder in `h_core::codec` so a limit and the bytes it
+/// with the encoder in `jw_core::codec` so a limit and the bytes it
 /// limits cannot drift.
 pub fn base64_wire_bytes(bytes: usize) -> usize {
     base64_encoded_len(bytes)

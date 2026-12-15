@@ -4,10 +4,10 @@
 //! opens a browser, or prints diagnostics. This module is where those product
 //! decisions stay.
 
-use h_config::MCPOAuthConfig;
-use h_runtime::McpAuth;
+use jw_config::MCPOAuthConfig;
+use jw_runtime::McpAuth;
 
-/// `h-cli`'s MCP OAuth implementation, injected into the runtime.
+/// `jw-cli`'s MCP OAuth implementation, injected into the runtime.
 pub struct HostMcpAuth;
 
 impl McpAuth for HostMcpAuth {

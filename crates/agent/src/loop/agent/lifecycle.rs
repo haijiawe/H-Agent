@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use h_core::{Error, ErrorKind, EventType, Result};
+use jw_core::{Error, ErrorKind, EventType, Result};
 use serde_json::json;
 
 use crate::cancel::Cancel;
@@ -30,7 +30,7 @@ impl Agent {
                 "agent: MaxSteps must be positive",
             ));
         }
-        let system_fingerprint = h_core::fingerprint(opt.system.as_bytes());
+        let system_fingerprint = jw_core::fingerprint(opt.system.as_bytes());
         Ok(Self {
             opt,
             cur_turn: AtomicU32::new(0),

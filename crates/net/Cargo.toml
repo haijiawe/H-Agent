@@ -1,5 +1,5 @@
 [package]
-name = "h-net"
+name = "jw-net"
 description = "blocking HTTP for tools: URLs, TLS connections, response framing, redirects"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-h-core = { path = "../core" }
+jw-core = { path = "../core" }
 rustls.workspace = true
 webpki-roots.workspace = true

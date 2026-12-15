@@ -17,7 +17,7 @@ fn main() {
     // Be the sandbox wrapper when h asks this process to be one: the Windows
     // enforcer re-execs itself with a spec in the environment, and whatever binary
     // hosts that must answer here before it parses its own arguments.
-    h_sandbox::maybe_exec_helper();
+    jw_sandbox::maybe_exec_helper();
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         std::process::exit(2);

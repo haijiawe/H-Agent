@@ -1,8 +1,8 @@
 //! The write half of the provider panel.
 //!
 //! This module owns the two files a provider switch touches: `config.json` and
-//! the OAuth token file. It is deliberately in `h-cli`; `h-server`
-//! only sees the [`h_server::providers_route::Admin`] trait.
+//! the OAuth token file. It is deliberately in `jw-cli`; `jw-server`
+//! only sees the [`jw_server::providers_route::Admin`] trait.
 //!
 //! The rule that shapes every method here: a token belongs to the line named in
 //! its `preset`. A switch refuses to point a new provider at a token file that
@@ -16,9 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use h_config::subscription::{self, SubscriptionLine};
-use h_config::{Config, CustomProviderConfig, ModelDefaultConfig};
-use h_server::providers_route::{
+use jw_config::subscription::{self, SubscriptionLine};
+use jw_config::{Config, CustomProviderConfig, ModelDefaultConfig};
+use jw_server::providers_route::{
     Admin, AdminError, CatalogModel, CatalogReply, CatalogRequest, CurrentModelReply, CustomModel,
     CustomProvider, CustomProviderRequest, CustomProvidersReply, DefaultsReply, DefaultsRequest,
     DraftCatalogRequest, EffortReply, EffortRequest, KeyRequest, ModelDefaults, ModelSwitchReply,
@@ -258,7 +258,7 @@ impl ProviderAdmin {
         {
             return "token-file";
         }
-        if std::env::var("H_API_KEY")
+        if std::env::var("JW_API_KEY")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false)
         {
@@ -319,7 +319,7 @@ impl ProviderAdmin {
             models: request
                 .models
                 .into_iter()
-                .map(|model| h_config::CustomModelConfig {
+                .map(|model| jw_config::CustomModelConfig {
                     id: model.id.trim().to_string(),
                     name: model.name.trim().to_string(),
                 })
@@ -340,7 +340,7 @@ impl ProviderAdmin {
                 "oauth.tokenFile 未启用分账号；请先清空 tokenFile 再使用账号名",
             ));
         }
-        if !h_config::valid_account_name(&account) {
+        if !jw_config::valid_account_name(&account) {
             return Err(AdminError::bad(
                 "账号名只能是 1..=32 位 ASCII 字母、数字、'_' 或 '-'",
             ));
@@ -355,7 +355,7 @@ impl ProviderAdmin {
             label: line.label.to_string(),
             model: cfg.model.clone(),
             restart_required: true,
-            message: "已写入 config.json；重启 h web 后才会使用新线路。".to_string(),
+            message: "已写入 config.json；重启 jw web 后才会使用新线路。".to_string(),
         }
     }
 }
@@ -416,7 +416,7 @@ impl Admin for ProviderAdmin {
         Ok(self.custom_mutation(
             &custom,
             &next,
-            "已写入 config.json；重启 h web 后才会使用新的自定义平台。",
+            "已写入 config.json；重启 jw web 后才会使用新的自定义平台。",
         ))
     }
 
@@ -490,7 +490,7 @@ impl Admin for ProviderAdmin {
         Ok(self.custom_mutation(
             &custom,
             &next,
-            "已写入凭据与 config.json；重启 h web 后才会使用新的自定义平台。",
+            "已写入凭据与 config.json；重启 jw web 后才会使用新的自定义平台。",
         ))
     }
 
@@ -576,7 +576,7 @@ impl Admin for ProviderAdmin {
                 Ok(token) => match inner.finish_oauth(&target_line, &token, &start) {
                     Ok(()) => (
                         "done",
-                        "已登录并写入 config.json；重启 h web 后生效。".to_string(),
+                        "已登录并写入 config.json；重启 jw web 后生效。".to_string(),
                     ),
                     Err(err) => ("failed", err),
                 },
@@ -619,7 +619,7 @@ impl Admin for ProviderAdmin {
                 .map(|custom| Self::custom_view(&cfg, custom))
                 .collect(),
             restart_required: true,
-            message: "自定义平台来自 config.json；切换后重启 h web 才会重建客户端。".to_string(),
+            message: "自定义平台来自 config.json；切换后重启 jw web 才会重建客户端。".to_string(),
         })
     }
 
@@ -651,7 +651,7 @@ impl Admin for ProviderAdmin {
                 .map(|provider| Self::custom_view(&next, provider))
                 .collect(),
             restart_required: true,
-            message: "自定义平台已写入 config.json；重启 h web 后生效。".to_string(),
+            message: "自定义平台已写入 config.json；重启 jw web 后生效。".to_string(),
         })
     }
 
@@ -756,11 +756,11 @@ impl Admin for ProviderAdmin {
         let started = std::time::Instant::now();
         let reply = match crate::build_provider(&target) {
             Ok((client, _label)) => {
-                let request = h_llm::Request {
+                let request = jw_llm::Request {
                     model: model.clone(),
-                    messages: vec![h_llm::Message::user("Reply with OK.")],
+                    messages: vec![jw_llm::Message::user("Reply with OK.")],
                     max_tokens: Some(1),
-                    ..h_llm::Request::default()
+                    ..jw_llm::Request::default()
                 };
                 match client.stream(&request) {
                     Ok(_) => ProbeReply {
@@ -835,7 +835,7 @@ impl Admin for ProviderAdmin {
         target.fallback.clear();
 
         let started = std::time::Instant::now();
-        let client = match h_llm::Client::new(crate::llm_options(&target)) {
+        let client = match jw_llm::Client::new(crate::llm_options(&target)) {
             Ok(client) => client,
             Err(error) => return Ok(catalog_failure(provider, account, started, error)),
         };
@@ -959,7 +959,7 @@ impl Admin for ProviderAdmin {
         if !key.is_empty() {
             options.api_key_provider = Some(Arc::new(move || Ok(key.clone())));
         }
-        let client = match h_llm::Client::new(options) {
+        let client = match jw_llm::Client::new(options) {
             Ok(client) => client,
             Err(error) => return Ok(catalog_failure(provider, String::new(), started, error)),
         };
@@ -998,7 +998,7 @@ impl Admin for ProviderAdmin {
             let api = crate::llm_options(&cfg).api;
             if !matches!(
                 api,
-                Some(h_llm::Api::OpenAi | h_llm::Api::Responses | h_llm::Api::Codex)
+                Some(jw_llm::Api::OpenAi | jw_llm::Api::Responses | jw_llm::Api::Codex)
             ) {
                 return Err(AdminError::bad(
                     "思考强度只对 OpenAI/Responses 协议生效；当前线路没有这个字段",
@@ -1084,7 +1084,7 @@ impl Admin for ProviderAdmin {
             let api = crate::llm_options(&cfg).api;
             if !matches!(
                 api,
-                Some(h_llm::Api::OpenAi | h_llm::Api::Responses | h_llm::Api::Codex)
+                Some(jw_llm::Api::OpenAi | jw_llm::Api::Responses | jw_llm::Api::Codex)
             ) {
                 return Err(AdminError::bad(
                     "思考强度只对 OpenAI/Responses 协议生效；当前线路没有这个字段",
@@ -1205,7 +1205,7 @@ fn elapsed_ms(started: std::time::Instant) -> u64 {
 /// prompt, a header or a key fragment; the status and the error kind are the
 /// only facts this panel needs.
 fn probe_failure(
-    error: h_core::Error,
+    error: jw_core::Error,
     provider: String,
     account: String,
     model: String,
@@ -1214,23 +1214,23 @@ fn probe_failure(
     // The public reply stays one line: a provider body can echo a prompt or a
     // key fragment. A maintainer chasing a transport failure on a hosted runner
     // can ask for the underlying error on stderr without changing the API.
-    if std::env::var_os("H_PROBE_DEBUG").is_some() {
+    if std::env::var_os("JW_PROBE_DEBUG").is_some() {
         eprintln!(
             "provider probe failed: provider={provider} model={model} kind={:?} message={}",
             error.kind(),
             first_line(error.message())
         );
     }
-    let status = h_llm::provider_error(&error)
+    let status = jw_llm::provider_error(&error)
         .map(|provider| provider.status)
         .unwrap_or(0);
     let message = if status > 0 {
         format!("上游返回 HTTP {status}")
     } else {
         match error.kind() {
-            h_core::ErrorKind::Io => "连接失败；检查端点与网络".to_string(),
-            h_core::ErrorKind::Invalid => "线路配置无效".to_string(),
-            h_core::ErrorKind::Json => "上游返回了无法解析的响应".to_string(),
+            jw_core::ErrorKind::Io => "连接失败；检查端点与网络".to_string(),
+            jw_core::ErrorKind::Invalid => "线路配置无效".to_string(),
+            jw_core::ErrorKind::Json => "上游返回了无法解析的响应".to_string(),
             _ => "请求失败".to_string(),
         }
     };
@@ -1257,7 +1257,7 @@ fn catalog_reply(
     account: String,
     configured: &str,
     started: std::time::Instant,
-    models: Vec<h_llm::ModelInfo>,
+    models: Vec<jw_llm::ModelInfo>,
 ) -> CatalogReply {
     let mut rows: Vec<CatalogModel> = models
         .into_iter()
@@ -1314,25 +1314,25 @@ fn catalog_failure(
     provider: String,
     account: String,
     started: std::time::Instant,
-    error: h_core::Error,
+    error: jw_core::Error,
 ) -> CatalogReply {
-    if std::env::var_os("H_PROBE_DEBUG").is_some() {
+    if std::env::var_os("JW_PROBE_DEBUG").is_some() {
         eprintln!(
             "provider catalogue failed: provider={provider} kind={:?} message={}",
             error.kind(),
             first_line(error.message())
         );
     }
-    let status = h_llm::provider_error(&error)
+    let status = jw_llm::provider_error(&error)
         .map(|provider| provider.status)
         .unwrap_or(0);
     let message = if status > 0 {
         format!("上游返回 HTTP {status}")
     } else {
         match error.kind() {
-            h_core::ErrorKind::Io => "连接失败；检查端点与网络".to_string(),
-            h_core::ErrorKind::Invalid => "线路配置无效".to_string(),
-            h_core::ErrorKind::Json => "上游返回了无法解析的模型目录".to_string(),
+            jw_core::ErrorKind::Io => "连接失败；检查端点与网络".to_string(),
+            jw_core::ErrorKind::Invalid => "线路配置无效".to_string(),
+            jw_core::ErrorKind::Json => "上游返回了无法解析的模型目录".to_string(),
             _ => "获取模型目录失败".to_string(),
         }
     };
@@ -1396,7 +1396,7 @@ impl Write for LineSink {
 
 /// Take the OS lock shared by every process that writes this `config.json`.
 ///
-/// The in-process `write_lock` only serialises threads in one `h` process.
+/// The in-process `write_lock` only serialises threads in one `jw` process.
 /// Two processes patching different fields used to read the same old JSON and
 /// let the later rename erase the earlier field. `File::lock` is advisory and
 /// released when the handle drops (including on a crash), which is the same
@@ -1643,7 +1643,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "h-provider-admin-{name}-{}-{}",
+            "jw-provider-admin-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1825,7 +1825,7 @@ mod tests {
                 .expect_err("bad key must be refused");
             assert_eq!(
                 error.kind,
-                h_server::providers_route::AdminErrorKind::BadRequest
+                jw_server::providers_route::AdminErrorKind::BadRequest
             );
         }
         let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -1857,7 +1857,7 @@ mod tests {
             .expect_err("path-like account");
         assert_eq!(
             error.kind,
-            h_server::providers_route::AdminErrorKind::BadRequest
+            jw_server::providers_route::AdminErrorKind::BadRequest
         );
         assert!(!shape_path.with_extension("json.bak").exists());
         assert!(!dir.join("oauth").join(format!("{line}.json")).exists());
@@ -1874,7 +1874,7 @@ mod tests {
             .expect_err("tokenFile cannot be combined with account");
         assert_eq!(
             error.kind,
-            h_server::providers_route::AdminErrorKind::BadRequest
+            jw_server::providers_route::AdminErrorKind::BadRequest
         );
         assert!(error.message.contains("tokenFile"), "{}", error.message);
         let _ = fs::remove_dir_all(dir);

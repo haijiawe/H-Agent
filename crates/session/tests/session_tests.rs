@@ -1,4 +1,4 @@
-//! Integration tests for `h-session`.
+//! Integration tests for `jw-session`.
 //!
 //! These tests use the shared oracle under `tests/`: the five event fixtures
 //! and the golden projection. Fixtures are copied to a temporary directory
@@ -11,15 +11,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use h_core::event::{parse_log, Event, EventType};
-use h_core::json::canonical;
-use h_core::ErrorKind;
+use jw_core::event::{parse_log, Event, EventType};
+use jw_core::json::canonical;
+use jw_core::ErrorKind;
 use serde_json::{json, Value};
 
-use h_session::decision::DecisionWatcher;
-use h_session::fork::{fork, ForkOptions};
-use h_session::projection::{Projection, TURN_ABORTED};
-use h_session::store::{read_values_after, read_values_before, visit_values, Options, Store, Tail};
+use jw_session::decision::DecisionWatcher;
+use jw_session::fork::{fork, ForkOptions};
+use jw_session::projection::{Projection, TURN_ABORTED};
+use jw_session::store::{
+    read_values_after, read_values_before, visit_values, Options, Store, Tail,
+};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -29,7 +31,7 @@ impl TempDir {
     fn new(name: &str) -> TempDir {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("h-session-{}-{}-{}", name, std::process::id(), id));
+            std::env::temp_dir().join(format!("jw-session-{}-{}-{}", name, std::process::id(), id));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create temp dir");
         TempDir(path)

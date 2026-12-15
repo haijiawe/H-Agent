@@ -1,6 +1,6 @@
-//! Executable contract tests for `h-exec`.
+//! Executable contract tests for `jw-exec`.
 //!
-//! The child is the `h-exec-helper` binary built from `src/bin/`, so argv,
+//! The child is the `jw-exec-helper` binary built from `src/bin/`, so argv,
 //! exit codes and environment assertions do not depend on a shell or on
 //! libtest's own argument parsing.
 
@@ -9,17 +9,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use h_core::ErrorKind;
-use h_exec::{Command, Pipe, Sandbox, Stream, ENV_INHERIT};
+use jw_core::ErrorKind;
+use jw_exec::{Command, Pipe, Sandbox, Stream, ENV_INHERIT};
 
 fn helper(mode: &str) -> Command {
-    Command::new(env!("CARGO_BIN_EXE_h-exec-helper")).arg(mode)
+    Command::new(env!("CARGO_BIN_EXE_jw-exec-helper")).arg(mode)
 }
 
 fn temp_dir(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "h-exec-test-{}-{}-{}",
+        "jw-exec-test-{}-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst),
         label
@@ -274,23 +274,23 @@ fn working_directory_is_respected() {
 
 #[test]
 fn default_env_is_the_minimal_whitelist() {
-    std::env::set_var("H_EXEC_LEAK_DEFAULT", "1");
+    std::env::set_var("JW_EXEC_LEAK_DEFAULT", "1");
     let result = Pipe.run(helper("printenv")).unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(output.contains("PATH="), "PATH missing:\n{output}");
     assert!(
-        !output.contains("H_EXEC_LEAK_DEFAULT"),
+        !output.contains("JW_EXEC_LEAK_DEFAULT"),
         "default env leaked a parent variable:\n{output}"
     );
 }
 
 #[test]
 fn empty_env_is_loader_minimum_only() {
-    std::env::set_var("H_EXEC_LEAK_EMPTY", "1");
+    std::env::set_var("JW_EXEC_LEAK_EMPTY", "1");
     let result = Pipe.run(helper("printenv").env(Vec::new())).unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
-        !output.contains("H_EXEC_LEAK_EMPTY"),
+        !output.contains("JW_EXEC_LEAK_EMPTY"),
         "empty env leaked a parent variable:\n{output}"
     );
     assert!(
@@ -301,17 +301,17 @@ fn empty_env_is_loader_minimum_only() {
 
 #[test]
 fn explicit_env_is_exactly_that() {
-    std::env::set_var("H_EXEC_LEAK_EXPLICIT", "1");
+    std::env::set_var("JW_EXEC_LEAK_EXPLICIT", "1");
     let result = Pipe
-        .run(helper("printenv").env(vec!["H_ONLY=42".to_string()]))
+        .run(helper("printenv").env(vec!["JW_ONLY=42".to_string()]))
         .unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
-        output.contains("H_ONLY=42"),
+        output.contains("JW_ONLY=42"),
         "explicit var missing:\n{output}"
     );
     assert!(
-        !output.contains("H_EXEC_LEAK_EXPLICIT"),
+        !output.contains("JW_EXEC_LEAK_EXPLICIT"),
         "explicit env leaked a parent variable:\n{output}"
     );
     assert!(
@@ -322,17 +322,17 @@ fn explicit_env_is_exactly_that() {
 
 #[test]
 fn env_inherit_is_the_only_opt_in() {
-    std::env::set_var("H_EXEC_LEAK_INHERIT", "1");
+    std::env::set_var("JW_EXEC_LEAK_INHERIT", "1");
     let result = Pipe
-        .run(helper("printenv").env(vec![ENV_INHERIT.to_string(), "H_ONLY=7".to_string()]))
+        .run(helper("printenv").env(vec![ENV_INHERIT.to_string(), "JW_ONLY=7".to_string()]))
         .unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
-        output.contains("H_EXEC_LEAK_INHERIT"),
+        output.contains("JW_EXEC_LEAK_INHERIT"),
         "EnvInherit did not inherit the parent:\n{output}"
     );
     assert!(
-        output.contains("H_ONLY=7"),
+        output.contains("JW_ONLY=7"),
         "explicit override missing:\n{output}"
     );
     assert!(
@@ -389,12 +389,12 @@ impl Sandbox for RebuildingSandbox {
         "rebuilding"
     }
 
-    fn apply(&self, command: &mut std::process::Command) -> h_core::Result<()> {
+    fn apply(&self, command: &mut std::process::Command) -> jw_core::Result<()> {
         use std::os::windows::process::CommandExt;
 
         let raw = command
             .get_envs()
-            .find(|(key, _)| *key == std::ffi::OsStr::new(h_exec::RAW_CMDLINE_ENV))
+            .find(|(key, _)| *key == std::ffi::OsStr::new(jw_exec::RAW_CMDLINE_ENV))
             .and_then(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()));
         let mut rebuilt = std::process::Command::new(command.get_program());
         for arg in command.get_args() {
@@ -404,7 +404,7 @@ impl Sandbox for RebuildingSandbox {
             rebuilt.current_dir(dir);
         }
         if let Some(raw) = &raw {
-            rebuilt.env_remove(h_exec::RAW_CMDLINE_ENV);
+            rebuilt.env_remove(jw_exec::RAW_CMDLINE_ENV);
             rebuilt.raw_arg(raw);
         }
         *command = rebuilt;
@@ -483,7 +483,7 @@ impl Sandbox for FakeSandbox {
         &self.name
     }
 
-    fn apply(&self, command: &mut std::process::Command) -> h_core::Result<()> {
+    fn apply(&self, command: &mut std::process::Command) -> jw_core::Result<()> {
         self.applied.fetch_add(1, Ordering::SeqCst);
         *self.seen_program.lock().unwrap() = command.get_program().to_string_lossy().into_owned();
         *self.seen_dir.lock().unwrap() = command
@@ -492,7 +492,7 @@ impl Sandbox for FakeSandbox {
         self.seen_env_count
             .store(command.get_envs().count(), Ordering::SeqCst);
         if let Some(message) = &self.apply_error {
-            return Err(h_core::Error::new(ErrorKind::Refused, message.clone()));
+            return Err(jw_core::Error::new(ErrorKind::Refused, message.clone()));
         }
         Ok(())
     }
@@ -501,10 +501,10 @@ impl Sandbox for FakeSandbox {
         self.aborted.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn after_start(&self, _pid: u32) -> h_core::Result<()> {
+    fn after_start(&self, _pid: u32) -> jw_core::Result<()> {
         self.started.fetch_add(1, Ordering::SeqCst);
         if let Some(message) = &self.hook_error {
-            return Err(h_core::Error::new(ErrorKind::Refused, message.clone()));
+            return Err(jw_core::Error::new(ErrorKind::Refused, message.clone()));
         }
         Ok(())
     }
@@ -541,7 +541,7 @@ fn sandbox_apply_sees_the_configured_command_before_start() {
         .seen_program
         .lock()
         .unwrap()
-        .contains("h-exec-helper"));
+        .contains("jw-exec-helper"));
     assert_eq!(
         sandbox.seen_dir.lock().unwrap().as_deref(),
         Some(dir.to_string_lossy().as_ref())

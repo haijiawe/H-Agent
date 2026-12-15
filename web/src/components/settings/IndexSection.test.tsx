@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HClient } from '../../api/core/client';
+import type { JwClient } from '../../api/core/client';
 import type { IndexReport } from '../../api/core/index';
 import { interact, mount, waitFor, type Mounted } from '../../test/render';
 import { IndexSection } from './IndexSection';
@@ -14,7 +14,7 @@ afterEach(() => {
 function report(overrides: Partial<IndexReport> = {}): IndexReport {
   return {
     available: true,
-    db: 'C:\\Users\\test\\.h\\index.db',
+    db: 'C:\\Users\\test\\.jw\\index.db',
     mode: 'read-only',
     stats: { sessions: 7, events: 91, bytes: 4096 },
     message: '',
@@ -27,7 +27,7 @@ describe('IndexSection', () => {
     const client = {
       indexStats: vi.fn(() => Promise.resolve(report())),
       rebuildIndex: vi.fn(),
-    } as unknown as HClient;
+    } as unknown as JwClient;
     live = mount(<IndexSection client={client} />);
     await waitFor(() => live!.container.querySelector('[data-testid="settings-index-summary"]') !== null);
 
@@ -45,7 +45,7 @@ describe('IndexSection', () => {
       rebuildIndex: vi.fn(() =>
         Promise.resolve(report({ mode: 'rebuilt', stats: { sessions: 8, events: 100, bytes: 8192 } })),
       ),
-    } as unknown as HClient;
+    } as unknown as JwClient;
     live = mount(<IndexSection client={client} />);
     await waitFor(() => live!.container.querySelector('[data-testid="settings-index-missing"]') !== null);
 
@@ -62,9 +62,9 @@ describe('IndexSection', () => {
 
   it('does not paint a read failure as a missing index', async () => {
     const client = {
-      indexStats: vi.fn<HClient['indexStats']>().mockRejectedValue(new Error('connection reset')),
+      indexStats: vi.fn<JwClient['indexStats']>().mockRejectedValue(new Error('connection reset')),
       rebuildIndex: vi.fn(),
-    } as unknown as HClient;
+    } as unknown as JwClient;
     live = mount(<IndexSection client={client} />);
     await waitFor(() => live!.container.querySelector('[data-testid="settings-index-error"]') !== null);
 
@@ -75,11 +75,11 @@ describe('IndexSection', () => {
   });
 
   it('keeps the last totals visible when a rebuild fails', async () => {
-    const rebuild = vi.fn<HClient['rebuildIndex']>().mockRejectedValue(new Error('database is locked'));
+    const rebuild = vi.fn<JwClient['rebuildIndex']>().mockRejectedValue(new Error('database is locked'));
     const client = {
       indexStats: vi.fn(() => Promise.resolve(report())),
       rebuildIndex: rebuild,
-    } as unknown as HClient;
+    } as unknown as JwClient;
     live = mount(<IndexSection client={client} />);
     await waitFor(() => live!.container.querySelector('[data-testid="settings-index-summary"]') !== null);
 

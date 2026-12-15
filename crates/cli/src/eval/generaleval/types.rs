@@ -112,7 +112,7 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
-    /// Run the current `h` binary with these arguments in the workspace.
+    /// Run the current `jw` binary with these arguments in the workspace.
     /// This is the only check the agent cannot satisfy by writing a file: a
     /// command that the binary does not implement fails even if the agent
     /// fabricates the expected output file.

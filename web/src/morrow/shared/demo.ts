@@ -1,6 +1,6 @@
 // Derived from youyuwangzi0001/Morrow@1cc508d (MIT). See ../LICENSE.
 //
-// 参考图的静态 fixture。它只产出 MorrowShellModel，和将来的 hAdapter.ts
+// 参考图的静态 fixture。它只产出 MorrowShellModel，和将来的 jwAdapter.ts
 // 完全同形——组件里因此不出现「这份数据是不是 demo」的判断（docs/18 §6）。
 //
 // 内容刻意写成「正在把 shell 移植进 H」本身：字长、条目数、工具组和计划条
@@ -238,7 +238,7 @@ export function demoModel(sessionId?: string | null): MorrowShellModel {
       ];
   return {
     source: 'demo',
-    workspace: 'h-master',
+    workspace: 'jw-master',
     version: '0.4.0',
     sessions: demoSessions,
     activeSessionId: spec.id,

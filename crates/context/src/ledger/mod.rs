@@ -7,8 +7,8 @@
 
 use crate::block::{Block, ERR_BAD_BLOCK, ERR_OVERLAP};
 use crate::wire;
-use h_core::event::Event;
-use h_core::{Error, ErrorKind, Result};
+use jw_core::event::Event;
+use jw_core::{Error, ErrorKind, Result};
 
 /// One match from [`Ledger::search`]. The block is cloned because the caller
 /// usually outlives the borrow (it is formatting a tool result), and a block is

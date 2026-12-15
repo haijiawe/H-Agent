@@ -12,13 +12,13 @@ use std::io::Write;
 use std::path::Path;
 
 use common::TempDir;
-use h_core::event::{Event, EventType};
-use h_core::ErrorKind;
-use h_session::{Options as StoreOptions, Store};
-use h_subagent::catalog::CatalogEntry;
-use h_subagent::child::child_log_path;
-use h_subagent::descriptor::{Descriptor, Mode};
-use h_subagent::list::{self, Diagnostic};
+use jw_core::event::{Event, EventType};
+use jw_core::ErrorKind;
+use jw_session::{Options as StoreOptions, Store};
+use jw_subagent::catalog::CatalogEntry;
+use jw_subagent::child::child_log_path;
+use jw_subagent::descriptor::{Descriptor, Mode};
+use jw_subagent::list::{self, Diagnostic};
 use serde_json::json;
 
 /// A data dir with the `sessions/` directory the store writes into.

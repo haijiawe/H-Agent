@@ -1,13 +1,13 @@
-# h web 界面
+# jw web 界面
 
-一个 `h` 会话的浏览器界面：会话列表、虚拟化转录、工具卡片、审批弹窗和输入框。
-它通过 HTTP 加上每会话一个 WebSocket 跟 `h web` 说话。没有 UI 套件、没有 CSS
+一个 `jw` 会话的浏览器界面：会话列表、虚拟化转录、工具卡片、审批弹窗和输入框。
+它通过 HTTP 加上每会话一个 WebSocket 跟 `jw web` 说话。没有 UI 套件、没有 CSS
 框架、没有虚拟化库——虚拟滚动与流式 reducer 就在这个目录里，因为它们才是有意思的
 部分。
 
 ## 跑起来
 
-界面在编译期从 `web/dist` 内嵌进 `h` 二进制，并从 `/` 提供。开发时把 API 与
+界面在编译期从 `web/dist` 内嵌进 `jw` 二进制，并从 `/` 提供。开发时把 API 与
 Vite 并行跑：
 
 ```powershell
@@ -81,9 +81,9 @@ gzip 是承诺，也是浏览器实际收到的传输量**：`crates/server/src/
 的读数，只在说明「搬字节而不是调尺子」时保留；它们不是当前值，也不该拿来算余量。当前
 首屏构成与 sourcemap 归属需要重新跑构建后测，旧归属不再引用。
 
-`npm run build` 写出 `web/dist`，`h-cli` 在编译期用 `include_dir!` 把它内嵌——
+`npm run build` 写出 `web/dist`，`jw-cli` 在编译期用 `include_dir!` 把它内嵌——
 跑起来的二进制不读这个目录，所以重建了 bundle 就得重建二进制
-（`cargo build --release -p h-cli`，再把产物复制成 `bin/h.exe`）。
+（`cargo build --release -p jw-cli`，再把产物复制成 `bin/jw.exe`）。
 source map 保持关闭（它们会把源码也打进二进制）。
 
 ## 每样东西在哪
@@ -138,7 +138,7 @@ source map 保持关闭（它们会把源码也打进二进制）。
 
 - 目标与定时任务是这一版新增的两条写路径。目标只往会话日志追加 `goal/created` /
   `goal/ended`，不会自动开一轮；定时任务只改 `<dataDir>/schedule/tasks.json`，
-  触发仍由 `h schedule run` 负责，界面不提供「立即运行」。
+  触发仍由 `jw schedule run` 负责，界面不提供「立即运行」。
 - 交付物预览是只读的：Markdown、JSON、CSV/TSV、HTML（空沙箱，脚本不运行）与纯文本
   可以就地读；二进制、被截断的文件、以及远端工作区里的交付物仍交给右栏工作台。
 - 审批卡解释的是一条调用，不是一份权限。批准只对这一次生效，界面不提供会话中途

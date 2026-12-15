@@ -9,7 +9,7 @@
 // 点了只会报「未接线」的按钮。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { HClient, captureToken } from '../../api/core/client';
+import { JwClient, captureToken } from '../../api/core/client';
 import type { CapabilityReport } from '../../api/control/capabilities';
 import type { SubagentTree } from '../../api/collaboration/subagents';
 import type { DeliveryReport } from '../../api/delivery/delivery';
@@ -30,13 +30,13 @@ export interface MorrowHostDetailsProps {
 
 /** 只读数据源；测试可以注入一份，不碰网络。 */
 export type HostDetailsSource = Pick<
-  HClient,
+  JwClient,
   'capabilities' | 'subagents' | 'delivery' | 'usage' | 'teams'
 >;
 
-let sharedClient: HClient | null = null;
+let sharedClient: JwClient | null = null;
 function defaultSource(): HostDetailsSource {
-  sharedClient ??= new HClient({ token: captureToken() });
+  sharedClient ??= new JwClient({ token: captureToken() });
   return sharedClient;
 }
 

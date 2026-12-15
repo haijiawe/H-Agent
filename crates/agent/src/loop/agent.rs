@@ -12,9 +12,9 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8};
 use std::sync::{Arc, Mutex};
 
-use h_core::{truncate_utf8, Error, Result};
-use h_llm::{CachePolicy, ContentPart, Message, Provider, Stream, ToolCall, Usage, UNKNOWN};
-use h_session::Projection;
+use jw_core::{truncate_utf8, Error, Result};
+use jw_llm::{CachePolicy, ContentPart, Message, Provider, Stream, ToolCall, Usage, UNKNOWN};
+use jw_session::Projection;
 use serde_json::{json, Map, Value};
 
 use crate::cancel::Cancel;
@@ -39,7 +39,7 @@ pub type SteeringHook = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 /// no bytes for it. Named rather than inlined: a closure type written twice is a
 /// type written twice, and the option around it reads as noise either way.
 pub type AttachmentHook =
-    Arc<dyn Fn(&h_session::projection::Message) -> Vec<ContentPart> + Send + Sync>;
+    Arc<dyn Fn(&jw_session::projection::Message) -> Vec<ContentPart> + Send + Sync>;
 /// Answers whether a projected message's seq sits behind a compressed block.
 ///
 /// The ledger that knows lives with the surface owning the log, so the loop is
@@ -272,7 +272,7 @@ pub struct Options {
     /// to the request that carried it, never folded into history. It is not part
     /// of `Options::system` because the message it derives from does not exist
     /// when that string is built.
-    pub sources: Option<h_context::sources::Limits>,
+    pub sources: Option<jw_context::sources::Limits>,
     /// How a `session://` reference becomes text. Supplied by whoever holds the
     /// store; the loop never learns a path format. `None` means every session
     /// reference in the prompt is refused with `session_unavailable` — an honest
@@ -375,14 +375,14 @@ pub struct RunResult {
 /// none (a resumed or kick-driven turn may only have tool results in flight).
 ///
 /// `@path` references are read out of this string by
-/// [`h_context::sources`]. Looking at the folded request instead of a
+/// [`jw_context::sources`]. Looking at the folded request instead of a
 /// stored copy is what keeps the block reproducible: whichever message the
 /// request carries is the message that was scanned.
 fn last_user_text(messages: &[Message]) -> String {
     messages
         .iter()
         .rev()
-        .find(|message| matches!(message.role, h_llm::Role::User))
+        .find(|message| matches!(message.role, jw_llm::Role::User))
         .map(|message| message.content.clone())
         .unwrap_or_default()
 }
@@ -470,7 +470,7 @@ pub const CODE_REPEAT_REFUSED: &str = "repeat_refused";
 /// have.
 pub const CODE_BATCH_WITH_HOOKS: &str = "hook_batch_unavailable";
 
-/// The executor's batch tool name. The agent does not import `h-tool`; this
+/// The executor's batch tool name. The agent does not import `jw-tool`; this
 /// is the one name both layers have to agree on.
 const BATCH_TOOL: &str = "batch";
 
@@ -522,7 +522,7 @@ struct TurnFlags {
     /// The whole rendering is kept, not just the text, because `request/context`
     /// names each segment and its digest — the row is what makes the block
     /// checkable after the clock has moved.
-    sources: Option<h_context::sources::Rendered>,
+    sources: Option<jw_context::sources::Rendered>,
 }
 
 /// Phase values for [`Agent::phase`]. Kept as `u8` in an atomic because the

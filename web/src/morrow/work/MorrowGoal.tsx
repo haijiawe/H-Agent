@@ -20,7 +20,7 @@
 //      直接用 rounds 会让每个目标早一轮，而标题栏徽记用的是同一个 currentRound()。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, HClient } from '../../api/core/client';
+import { captureToken, JwClient } from '../../api/core/client';
 import { currentRound, type Goal, type GoalStatus } from '../../api/delivery/goal';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -29,7 +29,7 @@ import './morrow-goal.css';
 /**
  * 面板用到的那一个调用。
  *
- * 不收整张 HApi：它要求二十多个方法，而这里只碰一个。收窄之后 MorrowShell 继续
+ * 不收整张 JwApi：它要求二十多个方法，而这里只碰一个。收窄之后 MorrowShell 继续
  * 按 <MorrowGoal model={model} onClose={...} /> 调用（数据源缺省由面板自己拿页面的
  * token 现建），测试也不用为了一个方法伪造整张接口。
  */
@@ -38,9 +38,9 @@ export interface GoalApi {
 }
 
 /** 缺省数据源：和 MorrowSearch / MorrowGit 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: HClient | null = null;
+let sharedClient: JwClient | null = null;
 function defaultSource(): GoalApi {
-  sharedClient ??= new HClient({ token: captureToken() });
+  sharedClient ??= new JwClient({ token: captureToken() });
   return sharedClient;
 }
 

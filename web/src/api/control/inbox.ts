@@ -1,7 +1,7 @@
 // `GET /api/sessions/{id}/inbox`: the two durable input queues.
 //
 // The queue is not server state. It is folded from `agent/inbox` splice rows by
-// `h_agent::inbox`, the same fold the turn loop uses. A message that has
+// `jw_agent::inbox`, the same fold the turn loop uses. A message that has
 // already been claimed is gone from this snapshot, which is why the panel says
 // "pending" and not "sent".
 //

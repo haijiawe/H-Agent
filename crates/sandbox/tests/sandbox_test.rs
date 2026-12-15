@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use h_sandbox::available;
-use h_sandbox::{new, ErrorKind, Mode, Spec};
+use jw_sandbox::available;
+use jw_sandbox::{new, ErrorKind, Mode, Spec};
 
 // Only the Windows job-object tests start a child process, so these helpers would
 // be dead code when the test binary is cross-compiled to Linux or macOS.
@@ -39,7 +39,7 @@ fn scratch(name: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let path = base.join("h-sandbox-it").join(name);
+    let path = base.join("jw-sandbox-it").join(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("create scratch directory");
     std::fs::canonicalize(path).expect("canonical scratch directory")
@@ -50,14 +50,14 @@ fn spec_in(mode: Mode, workspace: &Path) -> Spec {
     let mut spec = Spec::new(mode);
     spec.workspace = workspace.display().to_string();
     // The wrapper must be a program whose first statement is `maybe_exec_helper`;
-    // in production that is `h`, and in these tests it is the helper child.
+    // in production that is `jw`, and in these tests it is the helper child.
     spec.wrapper = Some(helper().to_string());
     spec
 }
 
 #[cfg(windows)]
 fn helper() -> &'static str {
-    env!("CARGO_BIN_EXE_h-sandbox-helper")
+    env!("CARGO_BIN_EXE_jw-sandbox-helper")
 }
 
 /// The helper as the *sandbox* sees it: a copy inside the workspace, because the
@@ -123,14 +123,14 @@ fn windows_mode_matrix_on_this_host() {
     // available; the restricted token is the fallback. A host with neither has
     // to say filesystem=false rather than claim a boundary.
     let support = available();
-    let backend = h_sandbox::appcontainer_available() || h_sandbox::windows_acl_available();
+    let backend = jw_sandbox::appcontainer_available() || jw_sandbox::windows_acl_available();
     assert_eq!(
         support.filesystem, backend,
         "filesystem containment must be claimed exactly when a container or restricted token can be built"
     );
     assert!(support.process_tree, "job objects always contain the tree");
     assert!(
-        h_sandbox::appcontainer_available() == support.network,
+        jw_sandbox::appcontainer_available() == support.network,
         "network containment must be claimed exactly when AppContainer is available"
     );
 
@@ -155,14 +155,14 @@ fn windows_mode_matrix_on_this_host() {
     assert!(installed.enforced);
     assert!(installed.filesystem);
     assert!(installed.process_tree);
-    if h_sandbox::appcontainer_available() {
+    if jw_sandbox::appcontainer_available() {
         assert!(installed.network);
         assert!(installed.detail.contains("AppContainer"));
-        assert_eq!(enforcer.enforcement(), h_sandbox::Enforcement::Full);
+        assert_eq!(enforcer.enforcement(), jw_sandbox::Enforcement::Full);
     } else {
         assert!(!installed.network);
         assert!(installed.detail.contains("NOT confined"));
-        assert_eq!(enforcer.enforcement(), h_sandbox::Enforcement::Partial);
+        assert_eq!(enforcer.enforcement(), jw_sandbox::Enforcement::Partial);
     }
     assert!(enforcer.close().is_ok());
 
@@ -325,7 +325,7 @@ fn windows_abort_apply_releases_the_queued_job() {
 #[cfg(windows)]
 #[test]
 fn windows_reads_are_confined_by_default() {
-    if !h_sandbox::appcontainer_available() {
+    if !jw_sandbox::appcontainer_available() {
         return;
     }
     // AppContainer starts with no read grant outside the workspace and the
@@ -365,7 +365,7 @@ fn windows_reads_are_confined_by_default() {
 #[cfg(windows)]
 #[test]
 fn windows_extra_read_grants_are_readable() {
-    if !h_sandbox::appcontainer_available() {
+    if !jw_sandbox::appcontainer_available() {
         return;
     }
     // The read set is a real grant, not a no-op: a path named in `extra_read`
@@ -480,7 +480,7 @@ fn windows_net_allowlist_is_not_silently_widened() {
     // Windows has no host-level allowlist. Rather than attach the all-or-nothing
     // `internetClient` capability and call it an allowlist, the enforcer must
     // fall back to the write-only backend and say that network stayed open.
-    if !h_sandbox::appcontainer_available() {
+    if !jw_sandbox::appcontainer_available() {
         return;
     }
     let workspace = scratch("net-allowlist");
@@ -496,7 +496,7 @@ fn windows_net_allowlist_is_not_silently_widened() {
         "the fallback must explain the host allowlist: {}",
         support.detail
     );
-    assert_eq!(enforcer.enforcement(), h_sandbox::Enforcement::Partial);
+    assert_eq!(enforcer.enforcement(), jw_sandbox::Enforcement::Partial);
     assert!(enforcer.close().is_ok());
 }
 
@@ -506,7 +506,7 @@ fn windows_network_is_denied_without_allow_net() {
     // AppContainer has no outbound socket capability unless `allow_net` adds
     // `internetClient`. A process that can otherwise start must still fail to
     // connect; that is the network half of the Windows boundary.
-    if !h_sandbox::appcontainer_available() {
+    if !jw_sandbox::appcontainer_available() {
         return;
     }
     let workspace = scratch("net-deny");
@@ -558,7 +558,7 @@ fn windows_temp_is_private_and_writable() {
     );
     let outcome = std::fs::read_to_string(&marker).expect("read marker");
     assert!(
-        outcome.contains("h-scratch") || outcome.contains(r"Packages\h.sandbox"),
+        outcome.contains("jw-scratch") || outcome.contains(r"Packages\jw.sandbox"),
         "the child did not get a private TEMP: {outcome}"
     );
     assert!(

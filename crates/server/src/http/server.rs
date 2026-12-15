@@ -1,4 +1,4 @@
-//! HTTP/1.1 and WebSocket surface for the h session log.
+//! HTTP/1.1 and WebSocket surface for the jw session log.
 //!
 //! Layer L3. This module is the Rust half of `forge-go/internal/server`. The
 //! event log is the only state that survives a restart: every list, detail and
@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use h_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
-use h_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
-use h_protocol::*;
-use h_session::fork::{fork, ForkOptions};
-use h_session::{
+use jw_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
+use jw_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
+use jw_protocol::*;
+use jw_session::fork::{fork, ForkOptions};
+use jw_session::{
     read_values_after, read_values_before, status as session_status, title_from_text, visit_values,
     Blobs, Store, Tail,
 };
@@ -68,13 +68,13 @@ use self::http::*;
 #[path = "server/session_state.rs"]
 mod session_state;
 use self::session_state::*;
-const TOKEN_COOKIE: &str = "h_token";
+const TOKEN_COOKIE: &str = "jw_token";
 /// The subprotocol a browser offers on the upgrade, and the one this server
 /// selects. It exists because `new WebSocket(url, protocols)` is the only field
-/// a page can set on a handshake: no `Authorization`, no `X-H-Protocol`.
+/// a page can set on a handshake: no `Authorization`, no `X-JW-Protocol`.
 /// A real browser proved it — the UI's stream answered `401` forever, and would
 /// have answered `400 protocol_required` even with a cookie.
-pub const WS_SUBPROTOCOL: &str = "h.v1";
+pub const WS_SUBPROTOCOL: &str = "jw.v1";
 const TOKEN_FILE: &str = "token";
 const SESSIONS_DIR: &str = "sessions";
 /// Attachment bodies, beside the log rather than inside it.
@@ -108,7 +108,7 @@ const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const B32_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 // ---------------------------------------------------------------------------
-// Small encoders. Base64 lives in `h_core::codec` because the server and
+// Small encoders. Base64 lives in `jw_core::codec` because the server and
 // the provider client both need a byte-for-byte identical implementation; the
 // old local copies disagreed about padding and only the WebSocket handshake
 // test noticed.
@@ -138,7 +138,7 @@ fn random_bytes(count: usize) -> Result<Vec<u8>> {
     // `new_id` is the workspace CSPRNG boundary; each call yields 16 bytes.
     let mut out = Vec::with_capacity(count);
     while out.len() < count {
-        let id = h_core::new_id()?;
+        let id = jw_core::new_id()?;
         let mut bytes = hex_to_bytes(&id).ok_or_else(|| {
             Error::new(
                 ErrorKind::Invalid,
@@ -449,7 +449,7 @@ struct Shared {
     session_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// One open append handle per session, guarded by that session's write lock.
     /// The store itself serialises and refreshes its sequence from the file, so
-    /// a cached handle still notices writes from `h goal` or a fork.
+    /// a cached handle still notices writes from `jw goal` or a fork.
     writers: Mutex<HashMap<String, Arc<Store>>>,
     /// Folded views keyed by session id. A hit is only valid while the file's
     /// length and mtime still match the values captured before the fold; any
@@ -692,7 +692,7 @@ struct SessionState {
     /// The two durable input queues, folded from `agent/inbox` rows. Kept in the
     /// same projection as the rest of the session so a read-only route and a
     /// write route see the same queue snapshot under the same lock.
-    inbox: h_agent::Inbox,
+    inbox: jw_agent::Inbox,
 }
 
 #[derive(Debug)]
@@ -713,7 +713,7 @@ impl std::fmt::Display for FoldError {
 }
 
 /// A failure the caller cannot fix: the server's own storage broke.
-fn internal(error: h_core::Error) -> ApiFailure {
+fn internal(error: jw_core::Error) -> ApiFailure {
     ApiFailure::new(500, code::INTERNAL, format!("storage: {}", error.message()))
 }
 
@@ -800,7 +800,7 @@ fn payload_number(payload: Option<&Value>, keys: &[&str]) -> i64 {
 
 /// 标题按字符而不是字节截断：一个汉字占三个字节，按字节截会画出半个字，
 /// 而左栏的读者看到乱码只会以为日志坏了。60 是契约口径（api.md §4.2）。
-/// 规则本体在 `h_session::view`，这里保留函数名只是为了调用点可读。
+/// 规则本体在 `jw_session::view`，这里保留函数名只是为了调用点可读。
 pub(crate) fn session_title(text: &str) -> String {
     title_from_text(text).unwrap_or_default()
 }
@@ -824,7 +824,7 @@ impl Server {
                 Some(store) => Arc::clone(store),
                 None => {
                     let store =
-                        Arc::new(Store::open(path.clone(), h_session::store::configured())?);
+                        Arc::new(Store::open(path.clone(), jw_session::store::configured())?);
                     writers.insert(session_id.to_string(), Arc::clone(&store));
                     store
                 }
@@ -923,7 +923,7 @@ impl EventWriter for Server {
 /// A newest turn that has a `turn/start` but no `turn/end` in its log.
 ///
 /// This is a fact about the log, not a claim that the turn is still running:
-/// the host may be alive, crashed, or gone. `h web` pairs it with a lease
+/// the host may be alive, crashed, or gone. `jw web` pairs it with a lease
 /// probe before it writes anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTurn {
@@ -963,7 +963,7 @@ impl Server {
     /// The session that makes `POST /sessions` answer `409` for this workspace,
     /// if one exists.
     ///
-    /// `h web` uses this after a `409` to find the crashed session whose
+    /// `jw web` uses this after a `409` to find the crashed session whose
     /// open turn must be closed before a new session can start. The same path
     /// comparison as session creation is used, so a caller cannot get a
     /// different answer from the two lookups.
@@ -1012,7 +1012,7 @@ impl Server {
     /// under the same session write lock, making "is this range already
     /// summarized?" and "write the summary" one critical section. `Ok(false)`
     /// means another summary already covers the range and nothing was written;
-    /// that is the same best-effort outcome [`h_session::compact_log`]
+    /// that is the same best-effort outcome [`jw_session::compact_log`]
     /// reports, not an error.
     pub fn append_compaction_summary(
         &self,
@@ -1037,7 +1037,7 @@ impl Server {
         let _slot = self.session_lock(session_id);
         let _guard = lock_slot(&_slot);
         let path = self.session_path(session_id);
-        let store = Store::open(path, h_session::store::configured())?;
+        let store = Store::open(path, jw_session::store::configured())?;
         let mut last_seq = 0u64;
         let mut log_session = String::new();
         let mut covered = false;
@@ -1046,7 +1046,7 @@ impl Server {
                 log_session = event.session.clone();
             }
             last_seq = last_seq.max(event.seq);
-            if let Some((span_from, span_to)) = h_session::summary_range(event) {
+            if let Some((span_from, span_to)) = jw_session::summary_range(event) {
                 if from <= span_to && span_from <= to {
                     covered = true;
                 }

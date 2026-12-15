@@ -1,4 +1,4 @@
-//! The frozen surface between `h-server` and whoever runs a turn.
+//! The frozen surface between `jw-server` and whoever runs a turn.
 //!
 //! Layer L3. The HTTP layer owns sessions, the event log's seq counter and the
 //! WebSocket fan-out; the runner owns a model call and its tool loop. Keeping
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use h_core::{Event, Result};
+use jw_core::{Event, Result};
 
 use crate::ratelimit::RateLimit;
 
@@ -94,8 +94,8 @@ pub trait TurnRunner: Send + Sync {
     /// nothing worth compacting; the default refuses because a runner that
     /// cannot build a summarizer must not pretend it compacted anything.
     fn compact(&self, _session_id: &str) -> Result<bool> {
-        Err(h_core::Error::new(
-            h_core::ErrorKind::Invalid,
+        Err(jw_core::Error::new(
+            jw_core::ErrorKind::Invalid,
             "compact is not supported by this runner",
         ))
     }
@@ -105,7 +105,7 @@ pub trait TurnRunner: Send + Sync {
 ///
 /// This is the second half of the frozen seam: the server owns the socket, the
 /// frames and the two log lines, the runner owns the process. Splitting it that
-/// way keeps `h-server` free of `h-exec` and `h-sandbox`, so the
+/// way keeps `jw-server` free of `jw-exec` and `jw-sandbox`, so the
 /// HTTP layer still cannot start a process on its own.
 pub struct TerminalRequest {
     /// The line exactly as typed. Shell parsing is the runner's job, because
@@ -232,7 +232,7 @@ pub struct Options {
     /// crate this one must not depend on. The default is empty, which means this
     /// server offers no workbench and refuses every named one — a caller that
     /// forgot the wire fails closed instead of accepting a slug it cannot run.
-    pub workbenches: Vec<h_protocol::WorkbenchInfo>,
+    pub workbenches: Vec<jw_protocol::WorkbenchInfo>,
     /// The slug a create request that names no workbench starts in. Empty means
     /// the server records none and a reader reports empty (events-v1 §4.0.14):
     /// the default belongs to the process, not to the log.
@@ -256,8 +256,8 @@ pub struct Options {
     /// The filesystem behind `/files`, `/file`, `/file/revert`, `/diff` and
     /// `/search`.
     ///
-    /// `None` means the local checkout, which is what `h web` does by
-    /// default and what ADR-0006's shared tree requires. `h web --ssh-fs`
+    /// `None` means the local checkout, which is what `jw web` does by
+    /// default and what ADR-0006's shared tree requires. `jw web --ssh-fs`
     /// supplies a remote implementation so the file panel and the model's
     /// `fs_*` tools describe the same tree.
     pub workspace_backend: Option<crate::workspace_route::SharedBackend>,

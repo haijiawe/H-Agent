@@ -2,7 +2,7 @@
 
 **状态：** 部分执行（2026-12-07）：`#/morrow` 预览壳已接（85 个文件；真实会话已接、画布仍为空态）；生产 `AppFrame` 未替换。
 **早期状态（保留作记录）：** 可开工，尚未改业务代码。
-**执行对象：** H 的 `web/` 前端，不碰 Rust crate、Tauri 宿主和事件协议
+**执行对象：** JW 的 `web/` 前端，不碰 Rust crate、Tauri 宿主和事件协议
 **源码基线：** `youyuwangzi0001/Morrow@1cc508d`（`release: Morrow v0.2.0`，MIT）
 **本地参考树：** `E:\GitHub\Morrow-src`，68 个文件，约 5.28 MB（含 renderer 源码、品牌图与 LICENSE）
 **视觉规格：** 见 `docs/17-morrow-shell-port.md`；本单只定义顺序、文件、命令和验收
@@ -12,11 +12,11 @@
 ```text
 goal:       web 里出现一个可运行的 #/morrow 预览壳：
             标题栏 44、左栏 240/264、中列 800、右画布 360/420，
-            视觉接近 Morrow，数据仍来自 H。
+            视觉接近 Morrow，数据仍来自 JW。
 scope:      web/src/morrow/**、web/src/App.tsx、web/src/main.tsx、
             web/package.json（只加字体）；不改 crates/**、apps/desktop/**。
 accept:     npm run typecheck、npm test、npm run build 通过；
-            cargo build -p h-cli 通过；
+            cargo build -p jw-cli 通过；
             http://127.0.0.1:9400/#/morrow 可打开；
             1280×800 与 2560×1440 无横向滚动，关键尺寸符合 §8。
 unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
@@ -27,7 +27,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 
 只搬“看得见的壳”：设计 token、几何、CSS、纯展示 React 组件。**不搬** Morrow 的 Electron 主进程、`window.morrow` IPC、Zustand store、`pdfjs-dist` 和 Office 预览。
 
-先做 `#/morrow` 静态预览，用 `demo.ts` 跑出参考图的状态；预览验收通过后，再写 `hAdapter.ts` 接真实会话。生产壳替换是另一个决定，不在本单默认范围。
+先做 `#/morrow` 静态预览，用 `demo.ts` 跑出参考图的状态；预览验收通过后，再写 `jwAdapter.ts` 接真实会话。生产壳替换是另一个决定，不在本单默认范围。
 
 ## 1. 输入基线
 
@@ -40,7 +40,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 | `src/renderer/components.css` | 1725 | 上者的样式，含 `.resize-handle` 一节 | 用到的选择器加 `.morrow-root` 前缀 |
 | `src/renderer/features/shell.tsx` | 1044 | TitleBar、Sidebar、Toasts、Welcome | 取 TitleBar/Sidebar 的 JSX 与 class，去 store/IPC |
 | `src/renderer/features/chat.tsx` | 1642 | 对话流、消息、工具组、计划条 | 取展示结构与状态色，去 store |
-| `src/renderer/features/composer.tsx` | 2024 | 输入区、附件、slash、发送/停止 | 只取外壳；状态逻辑复用 H |
+| `src/renderer/features/composer.tsx` | 2024 | 输入区、附件、slash、发送/停止 | 只取外壳；状态逻辑复用 JW |
 | `src/renderer/features/artifacts.tsx` | 4236 | 右画布、文档页、PDF、版本历史 | 第一版只取画布头与文档页壳 |
 | `src/renderer/store.ts` | 2887 | Zustand store、IPC 调用 | **完全不搬** |
 
@@ -51,7 +51,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 那是更早一版的数字；下面那段"上一版文档记的是…旧值作废"当时也写反了顺序。以本表为准，
 判据是上面这组行数，逐文件用 `Get-Content <file>).Count` 数出来的。
 
-### 1.2 当前 H 基线
+### 1.2 当前 JW 基线
 
 - React 19.3.1、Vite 8.3.8、TypeScript 7.0.2；无 UI 框架、无 CSS 框架。
 - `web/src/App.tsx` 已有 `#/new`、`#/s/<id>`、`#/settings` 三条路由和 `AppFrame` 三栏。
@@ -62,10 +62,10 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 ### 1.3 已知缺口
 
 - 参考截图 `1866×993` 不在本机；没有它，只能做“源码近似版”，不能声称 1:1。
-- 当前 `h web` 使用 `--model local-dev` 占位；界面能开不等于真实 agent 可对话。
+- 当前 `jw web` 使用 `--model local-dev` 占位；界面能开不等于真实 agent 可对话。
 
   **2026-11-26 端到端实测（不是推断）：** 用真实 token 建了一个会话
-  `s_w6e8c99vze8x2vxjp5vp7vxrjr`（workspace `E:\h-target\e2e-workspace`），发出一条消息，
+  `s_w6e8c99vze8x2vxjp5vp7vxrjr`（workspace `E:\jw-target\e2e-workspace`），发出一条消息，
   事件日志完整落了 13 条：
 
   ```
@@ -80,24 +80,24 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 
   所以：**发送链路、幂等键、事件投影、错误进日志都是真的通的**；挡住的只是
   `api.openai.com` 不可达（这台机器没有 `OPENAI_API_KEY`，也没有 `config.json`）。
-  浏览器侧对着这个真实会话开 `#/morrow?source=h&session=...` 的实测：
+  浏览器侧对着这个真实会话开 `#/morrow?source=jw&session=...` 的实测：
   用户气泡渲染出来了（"你好，这是一条端到端验证消息。"）、标题栏取到了 workspace 与标题、
   状态显示"已连接"、assistant 与工具组为空（因为模型没有回答）、画布是
   "HTML 预览尚未接入"空态、画布 360px、无横向滚动。
 
   **这一步当场抓到一个真缺陷并修掉：** 左栏当时写着"还没有会话"，而服务端明明有 5 个——
-  `useHModel` 把 `sessions` 硬编码成了 `[]`，把"没接"渲染成了"没有"。现在它调
+  `useJwModel` 把 `sessions` 硬编码成了 `[]`，把"没接"渲染成了"没有"。现在它调
   `api.listSessions()` 并按 workspace 分组；分组标签取 workspace 的最后一段目录名
   （`workspaceLabel`，Windows 的 `\\?\` 扩展长度前缀要剥掉，否则左栏一行变三行）。
-  修后实测：`h-master` 组 4 条、`e2e-workspace` 组 1 条且高亮为当前会话。
+  修后实测：`jw-master` 组 4 条、`e2e-workspace` 组 1 条且高亮为当前会话。
 - 当前项目没有 `.git`，`node scripts/check-links.cjs` 无法运行；这不是文档链接错误。
 
 ## 2. 不能越过的线
 
 1. 不新增 Zustand、Electron、`pdfjs-dist`、Office 预览依赖。
-2. 不把 `features/*.tsx` 整文件复制进 H；只抽展示结构与 class。
-3. 不全局改 H 的 `:root`；Morrow token 只作用于 `.morrow-root`。
-4. 不复制 Morrow 的 `store.ts`；H 的 `SessionStore` 仍然是唯一会话状态来源。
+2. 不把 `features/*.tsx` 整文件复制进 JW；只抽展示结构与 class。
+3. 不全局改 JW 的 `:root`；Morrow token 只作用于 `.morrow-root`。
+4. 不复制 Morrow 的 `store.ts`；JW 的 `SessionStore` 仍然是唯一会话状态来源。
 5. 不用 demo 数据冒充真实会话；demo 只存在于 `web/src/morrow/shared/demo.ts`。
 6. 不在预览验收前替换生产 `AppFrame`。
 7. 不为了让检查通过去改 `tests/conformance/**`。
@@ -109,7 +109,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 
 ```text
 web/src/morrow/
-  MorrowPreviewPage.tsx      # #/morrow 入口；demo / h 两路数据
+  MorrowPreviewPage.tsx      # #/morrow 入口；demo / jw 两路数据
   MorrowShell.tsx            # 三栏 grid + 标题栏 + 画布轨道
   MorrowTitlebar.tsx         # 44px；工作区、标题、状态、画布开关
   MorrowSidebar.tsx          # 240/264；新建、搜索、分组、会话行、设置
@@ -120,7 +120,7 @@ web/src/morrow/
   MorrowPrimitives.tsx       # Button、IconButton、StatusDot、KeyCap
   types.ts                   # MorrowShellModel / MorrowMessage / Canvas
   demo.ts                    # 与参考图同构的静态 fixture
-  hAdapter.ts           # SessionStore rows -> MorrowShellModel
+  jwAdapter.ts           # SessionStore rows -> MorrowShellModel
   morrow-tokens.css          # token、字体、glow/vignette/grain
   morrow-shell.css           # 三栏、标题栏、左栏
   morrow-chat.css            # 对话流、消息、工具组、计划条
@@ -137,7 +137,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
   shell/                   # 入口与三栏壳：PreviewPage、Shell、Sidebar、Titlebar、
                            # ShellRightRail、ResizeHandle、canvasWidth、Find、Palette
                            # morrow.css / shell / tokens / primitives / find
-  shared/                  # types、icons、inline、fonts、demo、hAdapter
+  shared/                  # types、icons、inline、fonts、demo、jwAdapter
   conversation/            # MorrowConversation、MorrowComposer + chat/composer CSS
   workspace/               # Projects、FileTree、Git、Terminal、Search、Checkpoints、
                            # Canvas、DocPage + 各自 CSS
@@ -176,14 +176,14 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 
 `MorrowResizeHandle.tsx` 与 `canvasWidth.ts` 还有 Morrow 对应：前者据 §5 Wave 5 记的出处搬自 `components.tsx` 的 ResizeHandle（本次没有回查 Morrow 源码），后者搬自 `store.ts:345-362` 的四个宽度常量与两个钳位函数（写在 `web/src/morrow/shell/canvasWidth.ts` 的文件头）。
 
-剩下五个没有对应源码，是接 H 真实路由长出来的：`MorrowBoards.tsx`（`GET /api/collaboration/teams.ts`）、`MorrowPresents.tsx`（`GET /api/delivery/presents.ts`）、`MorrowSchedules.tsx`（`GET /api/delivery/schedules.ts`）、`MorrowPalette.tsx`（命令面板，数据来源本文未核实）、`icons.tsx`（图标，来源本文未核实）。
+剩下五个没有对应源码，是接 JW 真实路由长出来的：`MorrowBoards.tsx`（`GET /api/collaboration/teams.ts`）、`MorrowPresents.tsx`（`GET /api/delivery/presents.ts`）、`MorrowSchedules.tsx`（`GET /api/delivery/schedules.ts`）、`MorrowPalette.tsx`（命令面板，数据来源本文未核实）、`icons.tsx`（图标，来源本文未核实）。
 
 还有两类是原表里没有的：`MorrowConversation.tsx` 一个文件承担了原计划的 `MorrowConversation.tsx` 与 `MorrowMessage.tsx` 两份活；原计划的 `MorrowPrimitives.tsx` 没有建，基元只剩 `morrow-primitives.css` 里那批样式规则。
 | `demo.ts`（新写） | `demo.ts` | 参考图同构：左栏 240、右画布 360、计划 5/5 | 任何假后端调用 |
 
 ### CSS 的拷贝规则
 
-不直接 `import` Morrow 的整份 CSS。它包含 `html`、`body`、`#root`、`*`、`::selection` 等全局选择器，直接进 H 会污染登录页、设置页和亮色主题。
+不直接 `import` Morrow 的整份 CSS。它包含 `html`、`body`、`#root`、`*`、`::selection` 等全局选择器，直接进 JW 会污染登录页、设置页和亮色主题。
 
 第一批只搬被组件用到的选择器，统一加 `.morrow-root` 前缀：
 
@@ -195,7 +195,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 .morrow-root .app { ... }
 ```
 
-`.app` 与 H 现有 class 重名，必须前缀；`.titlebar`、`.sidebar`、`.composer-shell` 等同理。选择器清单以 `shell.css`、`chat.css`、`composer.css`、`artifacts.css` 中实际被 JSX 引用的 class 为准，不整文件照搬。
+`.app` 与 JW 现有 class 重名，必须前缀；`.titlebar`、`.sidebar`、`.composer-shell` 等同理。选择器清单以 `shell.css`、`chat.css`、`composer.css`、`artifacts.css` 中实际被 JSX 引用的 class 为准，不整文件照搬。
 
 ## 5. 实施波次
 
@@ -209,7 +209,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 | 3 对话流 | 已做 | 五种消息都在 `MorrowConversation.tsx` 里；`MorrowMessage` 已长到七支（多 `error`、`turn`） |
 | 4 Composer | 已做 | `web/src/state/composer/composerDraft.ts` 的 `useComposerDraft` 由 `web/src/components/session/Composer.tsx` 与 `web/src/morrow/conversation/MorrowComposer.tsx` 共用 |
 | 5 右画布 | 已做 | `MorrowCanvas.tsx` + `MorrowResizeHandle.tsx` + `canvasWidth.ts`；真机读数见本节 Wave 5 |
-| 6 接真实 H | 已做（画布那一路仍是空态） | `hAdapter.ts` 与 `useHModel` 在；状态词抽到 `web/src/state/session/sessionStatus.ts` 共用 |
+| 6 接真实 JW | 已做（画布那一路仍是空态） | `jwAdapter.ts` 与 `useJwModel` 在；状态词抽到 `web/src/state/session/sessionStatus.ts` 共用 |
 | 7 替换生产壳 | 不做 | 见 §10 D |
 
 ### Wave 0 —— 固源与基线（0.5 天）
@@ -281,7 +281,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 做什么：
 
 1. 先从 `Composer.tsx` 抽出 `useComposerDraft`：草稿、附件、slash、计划模式、发送/停止的纯状态与回调，不包含 DOM。
-2. `Composer.tsx` 改为调用这个 hook，再渲染现有 H 外观；行为保持不变。
+2. `Composer.tsx` 改为调用这个 hook，再渲染现有 JW 外观；行为保持不变。
 3. `MorrowComposer.tsx` 只做受控外壳：`value`、`onChange`、`onSend`、`onStop`、`disabled`、`running`。
 4. 发送按钮三态：空输入 disabled、有内容金色渐变、运行中 rust 停止。
 5. 附件入口第一版隐藏；不做一个点了没反应的按钮。
@@ -317,7 +317,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 
 1. 写一个最小的 OpenAI 兼容 SSE 端点（`stream-stub.mjs`，本机 9411），把一句话切成
    6 个 delta、每 120ms 发一个，最后发 `[DONE]`。
-2. H 认 `H_BASE_URL` / `H_API_KEY`（`crates/llm/src/providers/openai.rs:33-34`），
+2. JW 认 `JW_BASE_URL` / `JW_API_KEY`（`crates/llm/src/providers/openai.rs:33-34`），
    所以把它指向这个端点，模型名 `local-stream`。
 3. 建真实会话、发真实消息，从三个角度看证据：
 
@@ -339,7 +339,7 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 
 **2026-11-26 新增：`GET /api/delivery/schedules.ts`（本轮改了 `crates/**`，已获批准）。**
 
-`h-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due 计算、
+`jw-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due 计算、
 表驱动测试），但 `crates/server` 从来没有暴露过它——所以界面上「定时任务」这一块一直是空的。
 本轮补上：
 
@@ -350,11 +350,11 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 - `crates/server/src/http/server.rs`：`GET /api/delivery/schedules.ts`，与 `teams`、`presents` 并排。
   **只读，不触发**：一个会开启回合的 GET 是没人要求的调度器。
 - `crates/server/src/http/routes.rs`：路由表加一行（`crates/server/tests/routes_table.rs` 会真的去请求它）。
-- `crates/server/README.md`：`may_import` 加 `h-schedule`，否则 `archcheck` 会红。
+- `crates/server/README.md`：`may_import` 加 `jw-schedule`，否则 `archcheck` 会红。
 - 前端：`web/src/api/delivery/schedules.ts`（防御式解析）、`MorrowSchedules.tsx` 面板、
   左栏「定时任务」入口。
 
-真机验证：`h schedule add` 写一条真实任务 → `GET /api/delivery/schedules.ts` 返回
+真机验证：`jw schedule add` 写一条真实任务 → `GET /api/delivery/schedules.ts` 返回
 `nextMs: 1795683600000` → 浏览器面板显示「下一次 2026-11-26 17:00 / 已跑 0 次」。
 
 **2026-11-26 补齐记录（字体 + 标题栏 + CSS 细节状态，两个子代理 + 主线）：**
@@ -386,15 +386,15 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 > 判据是 `web/src/morrow/shell/canvasWidth.test.ts` 里 `maxCanvasWidth(1280, 240) === 480`。
 > 如果确实要 600，那是**否决源码行为**的产品决定，要改的是 `CANVAS_CHAT_MIN`，不是这条注释。
 
-### Wave 6 —— 接真实 H（2 天）
+### Wave 6 —— 接真实 JW（2 天）
 
 做什么：
 
-1. 新建 `hAdapter.ts`，把 `SessionStore` 的 `rows` 映射为 `MorrowMessage`。
-2. 状态语义复用 `SessionView.tsx` 的 `headerStatus`：**已提到 `web/src/state/session/sessionStatus.ts`**，`SessionView` 与 `hAdapter` 共用同一个 `sessionStatus()`，不复制第二份；判据是 `web/src/state/session/sessionStatus.test.ts` 钉住四个状态词的优先级。
+1. 新建 `jwAdapter.ts`，把 `SessionStore` 的 `rows` 映射为 `MorrowMessage`。
+2. 状态语义复用 `SessionView.tsx` 的 `headerStatus`：**已提到 `web/src/state/session/sessionStatus.ts`**，`SessionView` 与 `jwAdapter` 共用同一个 `sessionStatus()`，不复制第二份；判据是 `web/src/state/session/sessionStatus.test.ts` 钉住四个状态词的优先级。
 3. 审批仍用现有 `ApprovalDialog`，不塞进 Morrow 消息流。
-4. 真实入口用 `#/morrow?source=h&session=<id>` 或独立预览开关；默认 `#/morrow` 仍是 demo。
-5. `demo.ts` 与 `hAdapter.ts` 必须输出同一个 `MorrowShellModel`，组件不区分数据源。
+4. 真实入口用 `#/morrow?source=jw&session=<id>` 或独立预览开关；默认 `#/morrow` 仍是 demo。
+5. `demo.ts` 与 `jwAdapter.ts` 必须输出同一个 `MorrowShellModel`，组件不区分数据源。
 
 **画布那一路（`DockStore` → `canvas.open/width/tabs`）只做到「明确的空态」，没有接真实文档。**
 原因不是缺代码，是这个状态没有可用的入口：文档页要显示「当前打开的那份文件」，而那个状态属于
@@ -402,12 +402,12 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 入口**（`new WorkbenchStore` 除测试外只有那一处）。预览壳要拿到它，只有两条路：改造
 `Workbench` 把这个 store 提出来共用，或者让预览自己再建一个——后者会和右栏各读各的，
 出现两份互不一致的「当前文件」。两条都越过「只搬视觉层」的边界，所以本单不做，留作独立单。
-判据是 `hAdapter.ts` 的 `canvasFor()`：它给的是 `{ kind: 'html', title: '画布' }` 空态，
+判据是 `jwAdapter.ts` 的 `canvasFor()`：它给的是 `{ kind: 'html', title: '画布' }` 空态，
 不拿 demo 文档冒充真实内容。
 
 第一版 adapter 只需覆盖：
 
-| H 来源 | Morrow 形状 | 备注 |
+| JW 来源 | Morrow 形状 | 备注 |
 | --- | --- | --- |
 | `rows` 里的 user 行 | `{ kind: 'user', text }` | 附件先显示文件名 |
 | `rows` 里的 assistant 行 | `{ kind: 'assistant', text, streaming }` | 流式按现有 store 版本驱动 |
@@ -437,7 +437,7 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 
 ```ts
 export interface MorrowShellModel {
-  source: 'demo' | 'h';
+  source: 'demo' | 'jw';
   workspace: string;
   version: string;
   sessions: NavSession[];
@@ -480,22 +480,22 @@ export type MorrowMessage =
 
 三条规则：
 
-1. `MorrowShell` 只决定布局，不直接读 H store。
-2. `demo.ts` 与 `hAdapter.ts` 输出同一个模型；组件内不出现 `if (demo)`。
-3. 真实 adapter 不依赖 `window.morrow`；所有访问走 `HClient` / `SessionStore`。
+1. `MorrowShell` 只决定布局，不直接读 JW store。
+2. `demo.ts` 与 `jwAdapter.ts` 输出同一个模型；组件内不出现 `if (demo)`。
+3. 真实 adapter 不依赖 `window.morrow`；所有访问走 `JwClient` / `SessionStore`。
 
 ## 7. 命令与证据
 
 ```powershell
-cd E:\GitHub\我的项目\h-master\web
+cd E:\GitHub\我的项目\jw-master\web
 npm run typecheck
 npm test
 npm run build
 npm run budget
 
-cd E:\GitHub\我的项目\h-master
-$env:CARGO_TARGET_DIR = 'E:\h-target'
-cargo build -p h-cli
+cd E:\GitHub\我的项目\jw-master
+$env:CARGO_TARGET_DIR = 'E:\jw-target'
+cargo build -p jw-cli
 ```
 
 每波至少记录：
@@ -569,7 +569,7 @@ raw 这条线）仍然没做。
 出现以下任一情况，停下来报告，不继续往下堆：
 
 1. `npm run typecheck` 或 `npm test` 在 Wave 0/1 就红，先修基线，不带着红走。
-2. Morrow CSS 前缀化后仍与 H 的 `.app`、`.sidebar`、`.composer` 冲突，且 30 分钟内无法收敛。
+2. Morrow CSS 前缀化后仍与 JW 的 `.app`、`.sidebar`、`.composer` 冲突，且 30 分钟内无法收敛。
 3. `Composer` 抽 hook 后现有测试需要改测试才能过——这说明抽象改变了行为，回退到“先只做受控外壳”。
 4. 字体依赖被拒绝，视觉验收只能按系统字体近似；在报告里写明“不是 1:1”。
 5. 右画布拖拽导致中列宽度抖动或横向滚动，先关掉拖拽，保留固定 360/420。
@@ -577,7 +577,7 @@ raw 这条线）仍然没做。
 
 风险排序：
 
-- **CSS 冲突**：Morrow 的全局选择器和 H 重名，前缀化是硬要求。
+- **CSS 冲突**：Morrow 的全局选择器和 JW 重名，前缀化是硬要求。
 - **Composer 分叉**：最容易被“先复制一份”诱惑，必须走 hook 复用。
 - **范围膨胀**：`artifacts.tsx` 4017 行，PDF/Office/版本历史会把第一波拖死。
 - **视觉基准缺失**：没有 1866×993 截图，只能源码近似，不能声称 1:1。
@@ -601,7 +601,7 @@ raw 这条线）仍然没做。
 **D. 最终是否替换生产 `AppFrame`？ —— 不做。**
 `web/src/App.tsx` 里 `#/morrow` 走自己的懒加载页并自绘整页，不进 `AppFrame` 的三栏；其余路由仍由 `AppFrame` 承担。两条路并存，预览不是通往生产的路由——真要换，是另开一单的产品决定。
 
-**2026-11-27 复审补充：** 生产壳在批次 3–5 后补了会话重命名（`SessionHeader` 直接走 `HClient.renameSession`，`web/src/api/rename.ts` 已删除）。**2026-11-28：跨会话搜索、记忆、定时任务三个面板已在生产会话壳里有入口**——`SessionHeader` 的三个文字按钮打开 `SessionUtilities` 抽屉，抽屉用一次懒加载把 `MorrowSearch` / `MorrowMemory` / `MorrowSchedules` 接上真实 `HApi`：搜索按当前 `sessionId` 搜工作区，记忆默认 `project` 作用域并用当前会话 `workspace`，定时任务读 `GET /api/delivery/schedules.ts` 并把 registry 级 `diagnostics` 放在列表上方而不是抄进每一行。整页 Morrow 仍只在 `#/morrow` 预览里，**没有把 Morrow 整页提升成默认路由**；这一条与「替换生产壳」是两件事。
+**2026-11-27 复审补充：** 生产壳在批次 3–5 后补了会话重命名（`SessionHeader` 直接走 `JwClient.renameSession`，`web/src/api/rename.ts` 已删除）。**2026-11-28：跨会话搜索、记忆、定时任务三个面板已在生产会话壳里有入口**——`SessionHeader` 的三个文字按钮打开 `SessionUtilities` 抽屉，抽屉用一次懒加载把 `MorrowSearch` / `MorrowMemory` / `MorrowSchedules` 接上真实 `JwApi`：搜索按当前 `sessionId` 搜工作区，记忆默认 `project` 作用域并用当前会话 `workspace`，定时任务读 `GET /api/delivery/schedules.ts` 并把 registry 级 `diagnostics` 放在列表上方而不是抄进每一行。整页 Morrow 仍只在 `#/morrow` 预览里，**没有把 Morrow 整页提升成默认路由**；这一条与「替换生产壳」是两件事。
 
 **2026-11-28 真实浏览器复验补充：** 在 629px 窄视口下，`morrow-canvas.css` 的 `@media (max-width:1279px)` 会隐藏 `.mo-canvas-track`，导致生产抽屉只剩暗色底板。`session-utilities.css` 已用 `.morrow-root.hs-utility .mo-canvas-track { display:flex; }` 覆盖，三个抽屉在窄屏真实浏览器里均可见；详见当时的修复日志 §20（归档已移除）。抽屉仍是 Morrow 暗色 token，浅色主题下的强对比是已知视觉边界，不是遮挡缺陷。
 
@@ -610,9 +610,9 @@ raw 这条线）仍然没做。
 这一单做完时，应当同时满足：
 
 - `#/morrow` 不依赖后端也能显示与参考图同构的静态壳。
-- `#/morrow?source=h` 能显示真实会话的用户气泡、assistant 文本、工具组、计划条。
+- `#/morrow?source=jw` 能显示真实会话的用户气泡、assistant 文本、工具组、计划条。
 - 现有 `#/s/<id>`、`#/settings`、`#/new` 三条路由行为不变。
-- `npm run typecheck`、`npm test`、`npm run build`、`cargo build -p h-cli` 全绿。
+- `npm run typecheck`、`npm test`、`npm run build`、`cargo build -p jw-cli` 全绿。
 - 每波都有命令输出和截图/尺寸记录；没有跑过的门禁不写“通过”。
 - 报告按 `done / evidence / open / risk` 四段写，未接入的 PDF/Office 明确写“未接入”。
 
@@ -628,7 +628,7 @@ raw 这条线）仍然没做。
 
 ### 12.1 定时任务：`GET /api/delivery/schedules.ts`（动了 `crates/**`）
 
-`h-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due
+`jw-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due
 计算、表驱动测试），但 `crates/server` 从来没有暴露过它，所以界面上「定时任务」
 这一块一直是空的——不是没做，是**读不到**。
 
@@ -637,7 +637,7 @@ raw 这条线）仍然没做。
 | 只读路由模块 | `crates/server/src/session/schedule_route.rs` |
 | `GET /api/delivery/schedules.ts` | `crates/server/src/http/server.rs`，与 `teams`、`presents` 并排 |
 | 路由表一行 | `crates/server/src/http/routes.rs`（`crates/server/tests/routes_table.rs` 会真的请求它） |
-| 架构面声明 | `crates/server/README.md` 的 `may_import` 加 `h-schedule` |
+| 架构面声明 | `crates/server/README.md` 的 `may_import` 加 `jw-schedule` |
 | 集成测试 | `crates/server/tests/schedule_route.rs`，3 条 |
 | 前端 | `web/src/api/delivery/schedules.ts`（防御式解析）、`MorrowSchedules.tsx` |
 
@@ -706,7 +706,7 @@ GitHub `haijiawe/h` 返回 404（同接口 `yoyuwangzi0001/Morrow` 是 200，说
 
 最后按 `events-v1.zh.md`（未受损）重建：代码围栏、标题层级、表格行数都能精确复原，
 **散文是我按中文意思重写的**。文件里有一条 `Provenance note` 标明这一点。
-`check-translations.cjs` 与 `cargo test -p h-core --test contract` 都通过，
+`check-translations.cjs` 与 `cargo test -p jw-core --test contract` 都通过，
 但 §5 之后的英文不再是原文。
 
 **教训：** 改已有文件用 `edit` 定点替换，绝不用 `read`+`write`；而且在没有 `.git`
@@ -731,8 +731,8 @@ GitHub `haijiawe/h` 返回 404（同接口 `yoyuwangzi0001/Morrow` 是 200，说
   「删一个不会带走另一个」这条独立性。
 - **不级联子会话。** 唯一的父子链接是子会话 `session/start` 里的 `parent` 成员，
   子会话有自己的日志。删父会毁掉没人要求删的工作。
-- **没有索引要清。** `crates/server` 根本不依赖 `h-store`，
-  `GET /api/sessions` 直接折叠磁盘上的日志。但跑 `h index` 的用户得自己重建，
+- **没有索引要清。** `crates/server` 根本不依赖 `jw-store`，
+  `GET /api/sessions` 直接折叠磁盘上的日志。但跑 `jw index` 的用户得自己重建，
   这一点写在 `handle_delete` 的注释里。
 
 ### 12.6 三个环境陷阱（都实测踩过）
@@ -751,7 +751,7 @@ GBK 字节，而文件前面是 UTF-8。结果：`morrow-shell.css` 在 75 字�
 所以改完前端只重启进程是没用的——页面还是旧的那份。必须 `cargo build` 重新嵌入。
 这一点在排查「CSS 改了但页面没变」时最容易误判成缓存问题。
 
-**三、服务进程锁着 `h.exe`，`cargo test --workspace` 会以 `os error 5` 失败。**
+**三、服务进程锁着 `jw.exe`，`cargo test --workspace` 会以 `os error 5` 失败。**
 这不是代码问题。先 `Stop-Process` 再跑测试。
 
 ### 12.7 连接器 / 记忆 / 项目三个面板，以及契约的补记
@@ -797,7 +797,7 @@ GBK 字节，而文件前面是 UTF-8。结果：`morrow-shell.css` 在 75 字�
 
 > **2026-12-07 注：** 这张表是 2026-11-26 的缺口快照；`checkpoints`、`memory`、`skills`、`superagent`、`terminal` 等后来已经补上面板，当前文件清单以 `web/src/morrow/` 与顶部状态为准，不要拿这张表当待办。
 
-不是凭印象，是按「Morrow 的每个功能模块 → H 有没有对应」逐个数行数。参考实现在
+不是凭印象，是按「Morrow 的每个功能模块 → JW 有没有对应」逐个数行数。参考实现在
 `E:/GitHub/Morrow-src`（MIT），29 个 `features/*.tsx` 合计 44,421 行。
 
 | | 模块 | 行数 |
@@ -807,12 +807,12 @@ GBK 字节，而文件前面是 UTF-8。结果：`morrow-shell.css` 在 75 字�
 | 未做 | 9 | 16,821 |
 
 **未做的九个里，`studio` 一个就占 11,497 行**——Morrow 作为 AI 创作产品的工作台。
-H 没有这个概念，照着画就是编。其余：`superagent` 1433、`progress` 794、
+JW 没有这个概念，照着画就是编。其余：`superagent` 1433、`progress` 794、
 `browser` 785、`onboarding` 519、`island` 456、`pairing` 353、`sidechat` 348、
 `checkpoints` 324、`research` 312。
 
 **其中真正「该做但没做」的只有 `checkpoints`**：参考实现是「回滚到某个检查点」，
-H 有 `fork`（复制到新会话）但没有回滚，这是能力缺口不是界面缺口。其余八个要么是
+JW 有 `fork`（复制到新会话）但没有回滚，这是能力缺口不是界面缺口。其余八个要么是
 别的产品能力（`studio`/`superagent`/`browser`/`research`），要么是桌面壳特有
 （`onboarding`/`pairing`/`island`），Web 版没有安装流程和配对。
 

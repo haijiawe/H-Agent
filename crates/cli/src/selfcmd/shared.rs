@@ -72,9 +72,9 @@ pub(super) fn run_eval(
             .arg("run")
             .arg("--target-dir")
             .arg(target)
-            .args(["-q", "-p", "h-cli", "--"]);
+            .args(["-q", "-p", "jw-cli", "--"]);
         format!(
-            "cargo run --target-dir {} -q -p h-cli -- ",
+            "cargo run --target-dir {} -q -p jw-cli -- ",
             target.display()
         )
     } else {
@@ -242,7 +242,7 @@ pub(super) fn ledger_entries_for_rounds(
             .clone()
             .or_else(|| row.eval_passed.then(|| row.score.clone()));
         entries.push(EvolveLedgerEntry {
-            recorded_at: h_market::store::now_rfc3339(),
+            recorded_at: jw_market::store::now_rfc3339(),
             repo: repo.to_string(),
             baseline: baseline.to_string(),
             model: model.to_string(),
@@ -312,7 +312,7 @@ pub(super) fn run_cycle_eval(round_root: &Path, task: &str, model: &str, repo: &
     // In the H checkout, run the source rather than whatever binary is
     // currently installed: after --apply, the next round must compile the
     // merged code, not reuse the pre-repair executable. A dedicated target
-    // directory also avoids trying to replace the running h.exe on
+    // directory also avoids trying to replace the running jw.exe on
     // Windows.
     let mut command = Command::new("cargo");
     command.current_dir(repo);
@@ -325,9 +325,9 @@ pub(super) fn run_cycle_eval(round_root: &Path, task: &str, model: &str, repo: &
             .arg("run")
             .arg("--target-dir")
             .arg(&target)
-            .args(["-q", "-p", "h-cli", "--"]);
+            .args(["-q", "-p", "jw-cli", "--"]);
         format!(
-            "cargo run --target-dir {} -q -p h-cli -- ",
+            "cargo run --target-dir {} -q -p jw-cli -- ",
             target.display()
         )
     } else {
@@ -535,7 +535,7 @@ pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: 
 
 pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: &Path) -> Check {
     let command = format!(
-        "cargo run --target-dir {} -q -p h-cli -- eval --general --task {task}",
+        "cargo run --target-dir {} -q -p jw-cli -- eval --general --task {task}",
         target.display()
     );
     let mut process = Command::new("cargo");
@@ -544,7 +544,7 @@ pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: 
     process.args([
         "-q",
         "-p",
-        "h-cli",
+        "jw-cli",
         "--",
         "eval",
         "--general",
@@ -589,7 +589,7 @@ pub(super) fn run_eval_card_with_brief(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "cargo run --target-dir {} -q -p h-cli -- eval --general --live --task {task} --model {model} --brief {} --keep --json",
+        "cargo run --target-dir {} -q -p jw-cli -- eval --general --live --task {task} --model {model} --brief {} --keep --json",
         target.display(),
         brief_dir.display()
     );
@@ -599,7 +599,7 @@ pub(super) fn run_eval_card_with_brief(
     process.args([
         "-q",
         "-p",
-        "h-cli",
+        "jw-cli",
         "--",
         "eval",
         "--general",
@@ -651,7 +651,7 @@ pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path)
     process.args([
         "-q",
         "-p",
-        "h-cli",
+        "jw-cli",
         "--",
         "eval",
         "--general",
@@ -671,7 +671,7 @@ pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path)
         Ok(output) => {
             let _ = fs::write(&json_path, &output.stdout);
             let log = format!(
-                "$ h eval --general --live (all cards)\nexit: {}\n\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                "$ jw eval --general --live (all cards)\nexit: {}\n\n--- stdout ---\n{}\n--- stderr ---\n{}",
                 output.status.code().unwrap_or(-1),
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
@@ -843,7 +843,7 @@ pub(super) fn prepare_skill_home(
     name: &str,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(home).map_err(|err| format!("create {}: {err}", home.display()))?;
-    let config_path = h_config::default_path().map_err(|err| err.message().to_string())?;
+    let config_path = jw_config::default_path().map_err(|err| err.message().to_string())?;
     let config_text = fs::read_to_string(&config_path)
         .map_err(|err| format!("read {}: {err}", config_path.display()))?;
     let mut config: Value = serde_json::from_str(&config_text)
@@ -885,7 +885,7 @@ pub(super) fn run_eval_card_with_home(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "H_HOME={} cargo run --target-dir {} -q -p h-cli -- eval --general --live --task {task} --model {model} --json",
+        "JW_HOME={} cargo run --target-dir {} -q -p jw-cli -- eval --general --live --task {task} --model {model} --json",
         home.display(),
         target.display()
     );
@@ -896,7 +896,7 @@ pub(super) fn run_eval_card_with_home(
         .args([
             "-q",
             "-p",
-            "h-cli",
+            "jw-cli",
             "--",
             "eval",
             "--general",
@@ -908,7 +908,7 @@ pub(super) fn run_eval_card_with_home(
             "--json",
         ])
         .current_dir(worktree)
-        .env("H_HOME", home)
+        .env("JW_HOME", home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

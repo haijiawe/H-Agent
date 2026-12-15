@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use h_llm::{ToolCall, ToolSpec};
+use jw_llm::{ToolCall, ToolSpec};
 use serde_json::{json, Value};
 
 use crate::tool::{ToolResult, ToolRunner};
@@ -125,7 +125,7 @@ impl SearchingRunner {
             || self.loaded().iter().any(|loaded| loaded == name)
     }
 
-    fn list(&self) -> h_core::Result<ToolResult> {
+    fn list(&self) -> jw_core::Result<ToolResult> {
         let mut rows: Vec<Value> = self
             .catalog
             .iter()
@@ -152,7 +152,7 @@ impl SearchingRunner {
         })
     }
 
-    fn search(&self, call: &ToolCall) -> h_core::Result<ToolResult> {
+    fn search(&self, call: &ToolCall) -> jw_core::Result<ToolResult> {
         if call
             .args
             .get("list")
@@ -295,7 +295,7 @@ impl ToolRunner for SearchingRunner {
         out
     }
 
-    fn run(&self, call: ToolCall) -> h_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> jw_core::Result<ToolResult> {
         if call.name == SEARCH_TOOL {
             return self.search(&call);
         }
@@ -311,7 +311,7 @@ impl ToolRunner for SearchingRunner {
         self.inner.run(call)
     }
 
-    fn run_in(&self, call: ToolCall, workspace: &str) -> h_core::Result<ToolResult> {
+    fn run_in(&self, call: ToolCall, workspace: &str) -> jw_core::Result<ToolResult> {
         if call.name == SEARCH_TOOL {
             return self.search(&call);
         }
@@ -405,7 +405,7 @@ mod tests {
             self.specs.clone()
         }
 
-        fn run(&self, call: ToolCall) -> h_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> jw_core::Result<ToolResult> {
             self.calls
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())

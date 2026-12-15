@@ -19,20 +19,20 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 | 缺口 | 现在有什么 | 本批 | 为什么 |
 | --- | --- | --- | --- |
-| 目标创建 / 结束 | `GET /api/sessions/{id}/goal` 只读；`h goal start/end` 能写日志 | **做** | 目标本来就是 `goal/*` 事件，写路径可以复用日志锁与现有折叠，不需要新的信任边界 |
-| 定时任务创建 / 修改 / 删 / 暂停 / 排队运行 | `GET /api/delivery/schedules.ts` 只读；`h schedule add/remove` 能写注册表；面板已能创建、编辑、暂停/恢复、删除、为下一 tick 排队一次运行 | **已做** | 注册表仍是 `h-schedule` 的 `tasks.json`；浏览器只排队，不自己开回合，触发仍归 `h schedule run` |
-| Provider / 模型账号管理 | CLI 有登录、密钥、OAuth；`GET /api/providers/providers.ts` 读快照；设置页可切换已有线路/账号、写 API key、启动浏览器登录；`POST /api/providers/probe` 发一次最小真实请求 | **读写与探测都已做** | 写路径复用按线路与账号的受保护令牌文件与 `h auth` 的 OAuth 流程；切换前核对 token 的 `preset`，请求时再核对一次，避免把上一条线路的 bearer 发给新 host；探测只打当前或内置线路，失败仍是 200，只回状态与固定说明 |
-| Provider 已见模型 | `GET /api/providers/models` 扫会话日志头部，按模型数不同会话 | **已做（工作区口径）** | `h_llm` 没有 `/models` 列表 API，内置线路目录也没有模型字段；因此只报告本机真正用过的模型，不联网、不冒充供应商目录 |
+| 目标创建 / 结束 | `GET /api/sessions/{id}/goal` 只读；`jw goal start/end` 能写日志 | **做** | 目标本来就是 `goal/*` 事件，写路径可以复用日志锁与现有折叠，不需要新的信任边界 |
+| 定时任务创建 / 修改 / 删 / 暂停 / 排队运行 | `GET /api/delivery/schedules.ts` 只读；`jw schedule add/remove` 能写注册表；面板已能创建、编辑、暂停/恢复、删除、为下一 tick 排队一次运行 | **已做** | 注册表仍是 `jw-schedule` 的 `tasks.json`；浏览器只排队，不自己开回合，触发仍归 `jw schedule run` |
+| Provider / 模型账号管理 | CLI 有登录、密钥、OAuth；`GET /api/providers/providers.ts` 读快照；设置页可切换已有线路/账号、写 API key、启动浏览器登录；`POST /api/providers/probe` 发一次最小真实请求 | **读写与探测都已做** | 写路径复用按线路与账号的受保护令牌文件与 `jw auth` 的 OAuth 流程；切换前核对 token 的 `preset`，请求时再核对一次，避免把上一条线路的 bearer 发给新 host；探测只打当前或内置线路，失败仍是 200，只回状态与固定说明 |
+| Provider 已见模型 | `GET /api/providers/models` 扫会话日志头部，按模型数不同会话 | **已做（工作区口径）** | `jw_llm` 没有 `/models` 列表 API，内置线路目录也没有模型字段；因此只报告本机真正用过的模型，不联网、不冒充供应商目录 |
 | 成本 / 上下文视图 | `GET /api/sessions/{id}/usage` 折出上游回报的 token 与最后一次上下文；会话头「详情」打开右栏后，在「成本」分面查看 | **已做（只报已知）** | 没有价格表就不算钱；`reportedMessages` 为零时明确显示“不可知”，不是 0 元 |
 | 会话详情右栏 | 工具、子代理、交付、成本、团队五个分面收进右栏「详情」页；页内一行小页签，只有访问过的分面挂载 | **已做** | 不再占对话底部五行；交付表单和成本刷新在切页签后仍保留；没有计划或团队时各自说“没有”，不画空板 |
 | Skills / MCP 安装与启停 | `GET /api/skills`、`GET /api/mcp`；技能改名为 `SKILL.md.disabled`，MCP 写 `config.json` 的 `disabled`；安装复制本地技能目录或写 MCP 条目 | **已做（最小真实）** | 没有市场协议就不假装有：技能安装只接受本地目录，复制后必须被扫描器接受；MCP 写入加 `config.json.lock`、整份校验、`.json.bak`；不下载、不解析版本、不做签名 |
 | 工作台 `skills:` / `experts:` | 包字段早已解析并上报，但装配层不过滤 | **已做** | 装配层按非空列表裁剪 `skill` / `expert` 工具；空列表表示不限制；缺失 slug 进启动诊断；团队只在全员保留时留下 |
-| PR / CI / review queue | CLI 的 `h pr`/`verify` 把结果写进 `<dataDir>/reports/sessions/<id>/`；`GET …/delivery` 只读；会话页有结果面板与创建 PR 表单；`POST …/pr/publish` 启动写入进程，令牌可随请求走 stdin，也可用系统凭据 | **已做** | 令牌不进 argv、环境变量、日志或回执；spawn 后的结果归 `reports/pull-requests/<session>.log`。`GET/POST/DELETE /api/github/credential` 把**一个**令牌存进 Windows Credential Manager（`h:github:token`），状态路由只回 `available/saved/backend/note`，永不回 token；没有内置 GitHub App，也没有仓库级审批队列 |
+| PR / CI / review queue | CLI 的 `jw pr`/`verify` 把结果写进 `<dataDir>/reports/sessions/<id>/`；`GET …/delivery` 只读；会话页有结果面板与创建 PR 表单；`POST …/pr/publish` 启动写入进程，令牌可随请求走 stdin，也可用系统凭据 | **已做** | 令牌不进 argv、环境变量、日志或回执；spawn 后的结果归 `reports/pull-requests/<session>.log`。`GET/POST/DELETE /api/github/credential` 把**一个**令牌存进 Windows Credential Manager（`jw:github:token`），状态路由只回 `available/saved/backend/note`，永不回 token；没有内置 GitHub App，也没有仓库级审批队列 |
 | 每会话 worktree | `worktree` 工具可由 agent 调用；会话级路由与面板已接 | **已做** | 路由复用同一 `WorktreeTool`，工作区来自 `session/start`；写动作受 `workspace_write` 约束 |
 | Team 控制 | `GET /api/collaboration/teams.ts`、`GET /api/teams/{board}` 只读；`GET /api/teams/roster` 名册、`GET /api/teams/{board}/log` 后台日志；`POST /api/collaboration/teams.ts` 派工、`POST /api/teams/{board}/stop` 停止、`POST /api/teams/{board}/retry` 重跑；板 JSON 带 `blockedBy`，前端有“依赖”列与“重试待办” | **已做（runner 级）** | 派工进程带 `--cancel-file`，停止先写取消文件，运行器在下一个 worker 边界停住并把未开始 worker 的任务退回 pending；3 秒内没退出才杀进程树。重跑复用同一板，跳过 `completed`，重新认领 `pending`/`failed`。旧板停止只写取消文件并回 `requested:true`，服务不猜 pid |
-| Team 名册与日志 | CLI 的 `h team list --json` 被同步调用，日志来自 `<dataDir>/reports/teams/<board>.log` | **已做** | 名册只读 Markdown 扫描；日志最多 1 MiB，超长标 `truncated`，缺失 404，板名拒绝路径穿越 |
-| Checkpoint / 文件级回滚 | `checkpoint` 工具写 `.h/checkpoints`；会话级 `/fork` 已有；列出/恢复/丢弃已接 | **已做** | 复用 `checkpoint::list/restore/discard`，不另写一套快照规则；部分恢复如实返回 `partial` |
-| Memory / 子代理控制 | 记忆读写路由已有；子代理只读树、追加一轮、取消标记；`POST /api/sessions/{id}/subagents` 新建纯对话子代理，服务端先写目录行 | **已做** | 派工对 `continuable` 子代理启动 `h subagent prompt` 进程；停止写 `<child>.cancel`，运行器在下一次轮询时停；新建的 child 是 one-shot 且没有工具，浏览器不伪造 runner 协议 |
+| Team 名册与日志 | CLI 的 `jw team list --json` 被同步调用，日志来自 `<dataDir>/reports/teams/<board>.log` | **已做** | 名册只读 Markdown 扫描；日志最多 1 MiB，超长标 `truncated`，缺失 404，板名拒绝路径穿越 |
+| Checkpoint / 文件级回滚 | `checkpoint` 工具写 `.jw/checkpoints`；会话级 `/fork` 已有；列出/恢复/丢弃已接 | **已做** | 复用 `checkpoint::list/restore/discard`，不另写一套快照规则；部分恢复如实返回 `partial` |
+| Memory / 子代理控制 | 记忆读写路由已有；子代理只读树、追加一轮、取消标记；`POST /api/sessions/{id}/subagents` 新建纯对话子代理，服务端先写目录行 | **已做** | 派工对 `continuable` 子代理启动 `jw subagent prompt` 进程；停止写 `<child>.cancel`，运行器在下一次轮询时停；新建的 child 是 one-shot 且没有工具，浏览器不伪造 runner 协议 |
 | 消息队列界面 | 持久 inbox 与 `agent/inbox` 折叠已在后端；面板可查看、单条撤回、在队列内上移/下移、暂停/恢复投递 | **已做** | 全部只读日志再追加一行；暂停是一行控制行，只阻止下一次领取，不取消已运行回合 |
 
 ## 2. 第一批：目标与定时任务
@@ -65,7 +65,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 定时任务注册表是 `<dataDir>/schedule/tasks.json`，CLI 与 HTTP 读写同一份文件。
 触发记录是旁边的 `<dataDir>/schedule/deliveries.jsonl`，一行一次触发
 （`{taskId, atMs, firedMs, session, ok, code}`，`session` 是会话日志的 join key），
-上限 200 行、超限丢最旧；`h schedule history [--id] [--limit] [--json]` 读它。
+上限 200 行、超限丢最旧；`jw schedule history [--id] [--limit] [--json]` 读它。
 `tasks.json` 的格式不变：`runs` 与 `lastRunMs` 只回答“跑过几次、上次何时”，
 回答不了“昨天 09:00 这一次到底跑没跑”，那份历史才放在旁挂文件里。
 本批新增：
@@ -79,14 +79,14 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 规则：
 
-1. **先解析，再落盘。** 与 `h schedule add` 一样，规则解析失败时一个字节都不写；
+1. **先解析，再落盘。** 与 `jw schedule add` 一样，规则解析失败时一个字节都不写；
    一条永远无法触发的规则比没有规则更糟。
 2. **写后返回完整报告。** 创建/删除都复用只读路由的 `report()`，客户端不需要再发
    一次 GET，也不会看到“写成功但列表还是旧的”的中间态。
 3. **`nextMs: null` 是事实。** 规则没有下一次触发时仍然是 `null`，不是错误；报告
    里的诊断行原样显示，不解析成 UI 状态。
 4. **Web 管理计划，不直接开回合。** 暂停/恢复与修改只写注册表；“立即运行”只把
-   `runRequestedMs` 排队，真正投递仍由 `h schedule run`（或外部定时器）完成。
+   `runRequestedMs` 排队，真正投递仍由 `jw schedule run`（或外部定时器）完成。
    这样浏览器不需要一条自己启动模型回合的权限。
 5. **目标是可选的。** 界面默认把新任务指向当前会话；注册表本身允许没有 target，
    由 CLI 的 tick 决定新建会话还是继续已有会话。
@@ -126,7 +126,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 设置页的“模型与线路”分成两半：读的是进程快照，写的是磁盘配置。五条路由都只
 面对 loopback，并复用现有 `prepare_post` 的 Origin、协议头与 JSON Content-Type
 检查；服务端只看到 `Admin` trait，读 `config.json` 与令牌文件的代码仍全部在
-`h-cli`。
+`jw-cli`。
 
 | 方法 | 路径 | 请求 | 成功 | 失败 |
 | --- | --- | --- | --- | --- |
@@ -138,7 +138,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 规则：
 
-1. **快照不是实时查询。** `GET` 的数据在 `h web` 启动时由 CLI 组装；写路由
+1. **快照不是实时查询。** `GET` 的数据在 `jw web` 启动时由 CLI 组装；写路由
    只改磁盘，当前进程的 provider 仍是启动时建好的，所以每条成功响应都带
    `restartRequired:true`，页面明说“重启后生效”。
 2. **不发布秘密。** 读快照的 `credential` 只写 `token-file` / `environment` /
@@ -146,7 +146,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
    一致时出现，空文件、别的线路的令牌或读不出的文件都写 `missing`。写响应没有
    key 或 token 字段；OAuth 轮询只返回授权 URL、用户码与状态。配置路径、令牌路径
    与环境变量名都不进响应。
-3. **HTTP crate 不读配置。** `h-server` 只调用 `AdminHandle`；`ProviderAdmin`
+3. **HTTP crate 不读配置。** `jw-server` 只调用 `AdminHandle`；`ProviderAdmin`
    是唯一读写 `config.json` 与令牌文件的地方。内嵌服务器没有 admin 时返回
    `501 not_implemented`，不伪装成写成功。
 4. **切换不借令牌。** `select` 只接受内置线路；它先用目标线路的配置探测令牌文件，
@@ -161,7 +161,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
    写入现有受保护令牌文件，`preset` 记为目标线路；它不写入 `config.json`、不进
    日志、不回显。若令牌已写而配置失败，错误会明说“key 已写入但 config 未更新”。
 7. **OAuth 在后台线程，页面轮询。** `begin_oauth` 只接受 OAuth / WorkBuddy 线路；
-   同一线路已有 `starting` / `waiting` 登录时是 409。登录复用 `h auth` 的
+   同一线路已有 `starting` / `waiting` 登录时是 409。登录复用 `jw auth` 的
    流程但不自动打开浏览器；`LineSink` 只保留 `open:` 与 `code:` 两行，token 即使
    被上游误打印也不会经状态路由回显。登录完成时在配置锁内再确认当前线路仍是目标；
    如果操作者已经切走，令牌不写入，状态返回失败，避免登录结果覆盖新的选择。
@@ -181,7 +181,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
    账号并行。改造前的 `<dataDir>/oauth.json` 只在记录着当前线路同一个 `preset` 时
    作为默认账号的只读回退；别的线路的旧 token 不会被借用，`logout` 也只删除匹配
    当前线路/账号的文件。设置页显示每个线路已发现的账号；输入新账号名后写 key 或
-   登录即建立该账号。`h auth login|status|logout --account <name>` 用同一条
+   登录即建立该账号。`jw auth login|status|logout --account <name>` 用同一条
    路径，只对本次调用选择账号，不改 `config.json`。
 10. **目录不是承诺。** `lines` 只列内置线路；自定义网关仍出现在 `provider` /
     `label`，但 `select` 不接受它，客户端不得假定每个 id 都能切换。
@@ -217,7 +217,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 这一批把上一版列的三项都做成了最小真实路径；再往前需要新协议而不是新按钮：
 
-1. **市场级安装。** 来源、版本、签名、卸载与回滚，接 `h market`，不再复制目录。
+1. **市场级安装。** 来源、版本、签名、卸载与回滚，接 `jw market`，不再复制目录。
 2. **系统钥匙串里的 Provider 凭据。** GitHub 那一条已经进了 Windows Credential Manager；下一步是把按线路/账号的 Provider 令牌也迁进去，并保留旧文件回退。
 3. **按线路的模型清单。** 需要供应商提供列表 API 或一份带来源与日期的目录；没有
    来源就不编。
@@ -265,11 +265,11 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 | 译文结构 | `node scripts/check-translations.cjs` | 3 对译文结构一致 |
 | 格式 | `cargo fmt --all --check` | 通过 |
 | Clippy | `cargo clippy --offline --workspace --all-targets -- -D warnings` | 通过；本机需先设 `RUSTC_STAGE=1`，见下 |
-| 服务端测试 | `cargo test --offline -p h-server --tests` | 24 个测试二进制、245 条测试，0 失败 |
-| 新增路由测试 | `cargo test --offline -p h-server --test goal_route --test schedule_route --test routes_table --test http_conformance` | goal 12、schedule 8、routes 3、conformance 3 全过 |
+| 服务端测试 | `cargo test --offline -p jw-server --tests` | 24 个测试二进制、245 条测试，0 失败 |
+| 新增路由测试 | `cargo test --offline -p jw-server --test goal_route --test schedule_route --test routes_table --test http_conformance` | goal 12、schedule 8、routes 3、conformance 3 全过 |
 | 前端测试 | `cd web; npx vitest run` | 118 个文件、1141 条测试全绿 |
 | 前端类型与构建 | `npm run typecheck`、`npm run build`、`npm run audit:i18n` | 通过；eager 682819 raw / 213105 gzip，未超预算 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target-p1\debug\h.exe` | 13/13 PASS，含 `goal panel open close` |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target-p1\debug\jw.exe` | 13/13 PASS，含 `goal panel open close` |
 
 浏览器证据已随旧审计归档移除
 与 `...-700.png`；门禁在关闭目标面板之后截图，所以截图证明的是外壳与窄屏，
@@ -279,11 +279,11 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 服务端全量测试 | `cargo test --offline -p h-server --tests -- --test-threads=1` | 25 个测试二进制、245 条测试，0 失败；`inbox_route` 3 条 |
-| 格式与静态检查 | `cargo fmt --all --check`、`cargo run -q -p archcheck --`、`cargo clippy --offline -p h-agent -p h-server -p h-cli --all-targets -- -D warnings` | 通过；本机仍需 `RUSTC_STAGE=1` |
+| 服务端全量测试 | `cargo test --offline -p jw-server --tests -- --test-threads=1` | 25 个测试二进制、245 条测试，0 失败；`inbox_route` 3 条 |
+| 格式与静态检查 | `cargo fmt --all --check`、`cargo run -q -p archcheck --`、`cargo clippy --offline -p jw-agent -p jw-server -p jw-cli --all-targets -- -D warnings` | 通过；本机仍需 `RUSTC_STAGE=1` |
 | 前端测试 | `cd web; npx vitest run` | 119 个文件、1144 条测试全绿；`InboxPanel.test.tsx` 3 条 |
 | 前端类型与构建 | `npm run typecheck`、`npm run build`、`npm run budget`、`npm run audit:i18n` | 通过；eager 683951 raw / 213310 gzip，total 1479083 gzip，未超预算；unknown 键为空 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 14/14 PASS，新增 `inbox panel open close` |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 14/14 PASS，新增 `inbox panel open close` |
 | 文档计数 | `node scripts/check-doc-counts.cjs` | `26 crates, 32 docs, 40 event types, 39/57/8 conformance files` |
 | 文档链接与译文 | `node scripts/check-links.cjs`、`node scripts/check-translations.cjs` | 425 条相对链接、1160 条反引号路径、3 对译文结构全部通过 |
 
@@ -296,13 +296,13 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 服务端全量测试 | `cargo test --offline -p h-server --tests` | 26 个测试二进制、253 条测试，0 失败；`providers_route` 3 条、`routes_table` 3 条、`http_conformance` 3 条 |
-| Agent 全量测试 | `cargo test --offline -p h-agent` | 142 条测试，0 失败 |
-| 核心契约 | `cargo test --offline -p h-core --test contract` | 3 条通过；事件目录与语料计数未漂移 |
+| 服务端全量测试 | `cargo test --offline -p jw-server --tests` | 26 个测试二进制、253 条测试，0 失败；`providers_route` 3 条、`routes_table` 3 条、`http_conformance` 3 条 |
+| Agent 全量测试 | `cargo test --offline -p jw-agent` | 142 条测试，0 失败 |
+| 核心契约 | `cargo test --offline -p jw-core --test contract` | 3 条通过；事件目录与语料计数未漂移 |
 | 格式与静态检查 | `cargo fmt --all`、`cargo run --offline -q -p archcheck --`、`cargo clippy --offline --workspace --all-targets -- -D warnings` | 通过；本机仍需 `RUSTC_STAGE=1` |
 | 前端测试 | `cd web; npx vitest run` | 121 个文件、1153 条测试全绿；`ProviderSection.test.tsx` 4 条、`providers.test.ts` 4 条、`SettingsPage.test.tsx` 26 条 |
 | 前端类型与构建 | `npm run typecheck`、`npm run build`、`npm run budget`、`npm run audit:i18n` | 通过；eager 686705 raw / 214077 gzip，total 1481374 gzip，未超预算；`missingEn: []`、`unknown: []` |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 15/15 PASS，新增 `provider panel open close` |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 15/15 PASS，新增 `provider panel open close` |
 | 文档计数 | `node scripts/check-doc-counts.cjs` | `26 crates, 32 docs, 40 event types, 39/57/8 conformance files` |
 | 文档链接与译文 | `node scripts/check-links.cjs`、`node scripts/check-translations.cjs` | 425 条相对链接、1160 条反引号路径、3 对译文结构全部通过 |
 
@@ -315,13 +315,13 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 服务端全量测试 | `cargo test --offline -p h-server --tests` | 26 个测试二进制、257 条测试，0 失败；`providers_route` 7 条、`routes_table` 3 条、`http_conformance` 3 条 |
-| CLI 全量测试 | `cargo test --offline -p h-cli` | 432 条测试，0 失败；`provideradmin` 9 条、OAuth token 隔离 1 条、API-key 写 1 条 |
+| 服务端全量测试 | `cargo test --offline -p jw-server --tests` | 26 个测试二进制、257 条测试，0 失败；`providers_route` 7 条、`routes_table` 3 条、`http_conformance` 3 条 |
+| CLI 全量测试 | `cargo test --offline -p jw-cli` | 432 条测试，0 失败；`provideradmin` 9 条、OAuth token 隔离 1 条、API-key 写 1 条 |
 | 格式与静态检查 | `cargo fmt --all --check`、`cargo run --offline -q -p archcheck --`、`cargo clippy --offline --workspace --all-targets -- -D warnings` | 通过；本机仍需 `RUSTC_STAGE=1` |
 | 前端全量测试 | `cd web; npx vitest run` | 121 个文件、1158 条测试全绿；`ProviderSection.test.tsx` 6 条、`providers.test.ts` 7 条 |
 | 前端类型与构建 | `npm run typecheck`、`npm run build`、`npm run budget`、`npm run audit:i18n` | 通过；eager 689172 raw / 214633 gzip，total 1483997 gzip，未超预算；`missingEn: []`、`unknown: []` |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 15/15 PASS；`provider panel open key write close` 真实提交了一个临时 key，观察到“已写入”并确认输入框清空 |
-| e2e acceptance | `cargo test --offline -p h-e2e --test acceptance` | 12 条通过；`run_chat` 的 20s 超时把卡住的子进程变成普通失败，不再挂住整个 workspace 门禁 |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 15/15 PASS；`provider panel open key write close` 真实提交了一个临时 key，观察到“已写入”并确认输入框清空 |
+| e2e acceptance | `cargo test --offline -p jw-e2e --test acceptance` | 12 条通过；`run_chat` 的 20s 超时把卡住的子进程变成普通失败，不再挂住整个 workspace 门禁 |
 | 文档计数 | `node scripts/check-doc-counts.cjs` | `26 crates, 32 docs, 40 event types, 39/57/8 conformance files` |
 | 文档链接与译文 | `node scripts/check-links.cjs`、`node scripts/check-translations.cjs` | 425 条相对链接、1160 条反引号路径、140 个文件；3 对译文结构全部通过 |
 
@@ -348,15 +348,15 @@ API-key 写入与页面状态；真实外部 OAuth 授权（Anthropic/Codex/Work
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| CLI 全量测试 | `cargo test --offline -p h-cli` | 437 条测试，0 失败（lib 388、CLI 集成 48、store_policy 1）；`oauth::tests` 37 条、`provideradmin` 10 条、`providers::tests` 7 条 |
-| 服务端全量测试 | `cargo test --offline -p h-server --tests` | 257 条测试，0 失败 |
-| workspace（不含 sandbox） | `cargo test --workspace --offline --exclude h-sandbox` | 2369 条测试，0 失败；`h-sandbox` 的 AppContainer 用例未包含，原因见下方环境注记 |
-| e2e acceptance | `cargo test --offline -p h-e2e --test acceptance` | 12 条通过 |
+| CLI 全量测试 | `cargo test --offline -p jw-cli` | 437 条测试，0 失败（lib 388、CLI 集成 48、store_policy 1）；`oauth::tests` 37 条、`provideradmin` 10 条、`providers::tests` 7 条 |
+| 服务端全量测试 | `cargo test --offline -p jw-server --tests` | 257 条测试，0 失败 |
+| workspace（不含 sandbox） | `cargo test --workspace --offline --exclude jw-sandbox` | 2369 条测试，0 失败；`jw-sandbox` 的 AppContainer 用例未包含，原因见下方环境注记 |
+| e2e acceptance | `cargo test --offline -p jw-e2e --test acceptance` | 12 条通过 |
 | 前端全量测试 | `cd web; npx vitest run` | 121 个文件、1158 条测试全绿 |
 | 前端类型与构建 | `npm run typecheck`、`npm run build`、`npm run budget`、`npm run audit:i18n` | 通过；eager 689172 raw / 214633 gzip，total 1483997 gzip，未超预算 |
 | 格式与静态检查 | `cargo fmt --all --check`、`cargo run --offline -q -p archcheck --`、`cargo clippy --offline --workspace --all-targets -- -D warnings` | 通过；构建仍出现 `os error 145` 的增量目录清理警告，不是 lint 失败 |
 | 文档门禁 | `node scripts/check-links.cjs`、`node scripts/check-translations.cjs`、`node scripts/check-doc-counts.cjs`、`node scripts/check-protocol.cjs` | 425 条相对链接、1160 条反引号路径、3 对译文结构、57 个协议形状全部通过 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 第二次 15/15 PASS；第一次在等待审批对话框时超时，未改代码，重跑通过 |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 第二次 15/15 PASS；第一次在等待审批对话框时超时，未改代码，重跑通过 |
 | 浏览器证据 | 旧审计归档已移除；当时还截了 `...-700.png` | 15 项全过；Provider 面板真实提交临时 key，看到“已写入”并确认输入框清空 |
 
 **这一轮验证了什么。** `oauth::tests` 覆盖：每条内置线路默认写自己的
@@ -372,9 +372,9 @@ API-key 写入与页面状态；真实外部 OAuth 授权（Anthropic/Codex/Work
 这不是仓库改动，也不改变 lint 或测试的判据。不设该变量时，不能把这两项写成通过。
 
 **全量 workspace 注记。** 一次 `cargo test --workspace --offline` 在本机 10 分钟窗口
-内没有跑完，停在 `h-sandbox` 的三个 AppContainer 用例（都显示 running over
+内没有跑完，停在 `jw-sandbox` 的三个 AppContainer 用例（都显示 running over
 60 seconds）；这不是断言失败。`cargo test --workspace --offline --exclude
-h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发生；AppContainer
+jw-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发生；AppContainer
 在真实用户目录上分配 ACE 的耗时是这台机器的环境边界。
 
 ### 2026-12-03 控制面补齐：工作台过滤、定时任务、队列排序/暂停、工作树/恢复点
@@ -382,13 +382,13 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok`；fmt、clippy、links、doc-counts、protocol、translations、arch、workspace test、eval、web typecheck/test/build/budget 全部通过 |
-| 服务端 inbox 路由 | `cargo test --offline -p h-server --test inbox_route -- --test-threads=1` | 8 条通过；上移/下移/跨队列隔离/拒绝不落行，加暂停保持可见、二次暂停不落行、缺 flag 与未知会话不落行 |
-| Agent inbox 折叠 | `cargo test --offline -p h-agent inbox -- --test-threads=1` | 12 条通过；新增 `a_pause_row_is_folded_and_does_not_touch_either_queue`、`move_reorders_in_one_splice_without_losing_or_duplicating_a_message` |
-| Agent kick 暂停 | `cargo test --offline -p h-agent --test agent a_paused_queue -- --test-threads=1` | 1 条通过；暂停时 kick 不领取、不落 `turn/start`，恢复后从队头跑一次 |
-| 路由表 | `cargo test --offline -p h-server --test routes_table -- --test-threads=1` | 3 条通过；`/inbox/move`、`/inbox/pause` 都可被 `GET /api/control/capabilities.ts` 问到 |
+| 服务端 inbox 路由 | `cargo test --offline -p jw-server --test inbox_route -- --test-threads=1` | 8 条通过；上移/下移/跨队列隔离/拒绝不落行，加暂停保持可见、二次暂停不落行、缺 flag 与未知会话不落行 |
+| Agent inbox 折叠 | `cargo test --offline -p jw-agent inbox -- --test-threads=1` | 12 条通过；新增 `a_pause_row_is_folded_and_does_not_touch_either_queue`、`move_reorders_in_one_splice_without_losing_or_duplicating_a_message` |
+| Agent kick 暂停 | `cargo test --offline -p jw-agent --test agent a_paused_queue -- --test-threads=1` | 1 条通过；暂停时 kick 不领取、不落 `turn/start`，恢复后从队头跑一次 |
+| 路由表 | `cargo test --offline -p jw-server --test routes_table -- --test-threads=1` | 3 条通过；`/inbox/move`、`/inbox/pause` 都可被 `GET /api/control/capabilities.ts` 问到 |
 | 前端 | `cd web; npx vitest run` | 122 个文件、1165 条测试全绿；`InboxPanel.test.tsx` 5 条 |
 | 前端类型与构建 | `npm run typecheck`、`npm run build`、`npm run budget` | 通过；eager 693341 raw / 215383 gzip，total 1487568 gzip，未超预算 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 15/15 PASS；`inbox panel open close` 内包含暂停、横幅、恢复三段断言 |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 15/15 PASS；`inbox panel open close` 内包含暂停、横幅、恢复三段断言 |
 
 浏览器证据已随旧审计归档移除
 与 `...-700.png`。
@@ -426,10 +426,10 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok` |
-| Agent inbox 折叠 | `cargo test --offline -p h-agent inbox -- --test-threads=1` | 13 条通过；新增来源/时间在移动后保留、旧行不补值 |
-| 服务端 inbox 路由 | `cargo test --offline -p h-server --test inbox_route -- --test-threads=1` | 8 条通过；暂停测试同时断言 `source` 与 `at` |
+| Agent inbox 折叠 | `cargo test --offline -p jw-agent inbox -- --test-threads=1` | 13 条通过；新增来源/时间在移动后保留、旧行不补值 |
+| 服务端 inbox 路由 | `cargo test --offline -p jw-server --test inbox_route -- --test-threads=1` | 8 条通过；暂停测试同时断言 `source` 与 `at` |
 | 前端 | `cd web; npx vitest run` | 122 个文件、1165 条测试全绿；`InboxPanel.test.tsx` 5 条 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 15/15 PASS |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 15/15 PASS |
 
 浏览器证据已随旧审计归档移除
 与 `...-700.png`。
@@ -438,8 +438,8 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 
 这一批只补已经能证明的读写边界，不给界面增加它不能兑现的按钮。
 
-**交付报告缓存。** `h verify --session <id>` 写
-`<dataDir>/reports/sessions/<id>/verify.json`，`h pr --session <id>` 写同目录的
+**交付报告缓存。** `jw verify --session <id>` 写
+`<dataDir>/reports/sessions/<id>/verify.json`，`jw pr --session <id>` 写同目录的
 `pr.json`；两者都是 `{version:1, recordedAt, report}` 的缓存，命令的 stdout 与退出码
 仍是权威。`GET /api/sessions/{id}/delivery` 只读这两个文件：不存在时两个字段都省略，
 未知版本、坏 JSON 或缺字段返回 500，不把损坏缓存说成“没跑过”。会话页的“交付检查”
@@ -449,7 +449,7 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 **Team 与子代理控制。** `POST /api/collaboration/teams.ts` 用 `--board` 把名册里的队伍派到一块新板，
 `POST /api/teams/{board}/stop` 只停止这个服务进程启动且尚未结束的团队；已结束或不是
 本进程启动的板返回 409，绝不猜 pid。子代理侧，`POST …/subagents/{child}/prompt` 对
-父会话目录里的 `continuable` 子代理启动 `h subagent prompt`，
+父会话目录里的 `continuable` 子代理启动 `jw subagent prompt`，
 `POST …/interrupt` 写 `<dataDir>/sessions/<child>.cancel` 供运行器轮询。所有四条
 控制路由都在解析请求前检查 `Origin`/`Content-Type`；没有 CLI 进程宿主时返回 501，
 而不是假装已经派工。
@@ -457,24 +457,24 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok` |
-| 控制路由 | `cargo test --offline -p h-server --test control_route` | 6 条通过；含 Origin 拒绝、202/409/422/501、真实取消标记 |
-| 交付路由 | `cargo test --offline -p h-server --test delivery_route` | 5 条通过；含无记录、未知版本、路径式 id、只读方法 |
-| CLI 记录 | `cargo test --offline -p h-cli --lib` | 407 条通过；报告写入的包装、覆盖与路径校验有 3 条单测 |
+| 控制路由 | `cargo test --offline -p jw-server --test control_route` | 6 条通过；含 Origin 拒绝、202/409/422/501、真实取消标记 |
+| 交付路由 | `cargo test --offline -p jw-server --test delivery_route` | 5 条通过；含无记录、未知版本、路径式 id、只读方法 |
+| CLI 记录 | `cargo test --offline -p jw-cli --lib` | 407 条通过；报告写入的包装、覆盖与路径校验有 3 条单测 |
 | 前端 | `cd web; npm test` | 124 个文件、1180 条测试全绿 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 16/16 PASS；新增交付空面板与团队派工表单断言 |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 16/16 PASS；新增交付空面板与团队派工表单断言 |
 
 浏览器证据已随旧审计归档移除
 与 `...-700.png`。
 
 ### 2026-12-03 名册与日志、真实子代理回合、Provider 探测、Team runner 取消
 
-**Team 名册与日志。** `GET /api/teams/roster` 同步调用 `h team list --json`，
+**Team 名册与日志。** `GET /api/teams/roster` 同步调用 `jw team list --json`，
 把 `roots/teams/members` 原样交给派工下拉；`GET /api/teams/{board}/log` 读
 `<dataDir>/reports/teams/<board>.log`，最多 1 MiB，缺失 404，板名不是单个路径段也
 404。前端在派工输入上挂 `datalist`，每个板增加“日志”展开区；截断时显示 `truncated`
 提示，不把截断日志说成完整日志。
 
-**子代理 prompt 的真实端到端。** CLI 集成测试启动真实 `h web`，父会话写一份
+**子代理 prompt 的真实端到端。** CLI 集成测试启动真实 `jw web`，父会话写一份
 `subagent/catalog`（version 3、`continuable`），子日志写 `session/start`、
 `subagent/descriptor` 和一轮已完成的 turn；POST
 `/api/sessions/{id}/subagents/{child}/prompt` 返回 202 后，子日志确实追加了第二轮
@@ -494,23 +494,23 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 因为快照里显示的名字不一定等于 CLI 配置里的 canonical alias；把显示名当请求参数会
 在 `fake`/`openai` 这类运行期别名上误报“unknown provider line”。
 
-**Team runner 级取消。** `h_team::Plan` 增加共享 `Arc<AtomicBool>`；worker
+**Team runner 级取消。** `jw_team::Plan` 增加共享 `Arc<AtomicBool>`；worker
 在拿到并行许可后先看标志，已取消就不进入 runner，写
 `worker/end note="cancelled before start"`，并把已认领任务 `reopen` 到 pending。
-`h team run --cancel-file <path>` 用 100 ms 轮询文件；控制面的 stop 先写
+`jw team run --cancel-file <path>` 用 100 ms 轮询文件；控制面的 stop 先写
 `<dataDir>/reports/teams/<board>.cancel`，等 3 秒让未开始的 worker 收尾，超时才杀
 进程树。已在 runner 中开始的那一个 worker 不会被从背后杀掉，这是这条取消承诺的边界。
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok`（日志 `D:\h-target\check-all-final.log`） |
-| Team 取消 | `cargo test --offline -p h-team --test run` | 22 条通过；新增取消后 runner 0 次、任务回 pending、transcript 有记录 |
-| Team 解析 | `cargo test --offline -p h-cli --lib teamcmd` | 9 条通过；`--cancel-file` 被保留 |
-| 控制路由 | `cargo test --offline -p h-server --test control_route` | 8 条通过；含名册与日志 |
-| Provider 路由 | `cargo test --offline -p h-server --test providers_route` | 8 条通过；含无正文探测与不回显 key |
-| CLI 集成 | `cargo test --offline -p h-cli --test cli` | 50 条通过；含真实子代理第二轮、真实探测、PR 缓存 |
+| 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok`（日志 `D:\jw-target\check-all-final.log`） |
+| Team 取消 | `cargo test --offline -p jw-team --test run` | 22 条通过；新增取消后 runner 0 次、任务回 pending、transcript 有记录 |
+| Team 解析 | `cargo test --offline -p jw-cli --lib teamcmd` | 9 条通过；`--cancel-file` 被保留 |
+| 控制路由 | `cargo test --offline -p jw-server --test control_route` | 8 条通过；含名册与日志 |
+| Provider 路由 | `cargo test --offline -p jw-server --test providers_route` | 8 条通过；含无正文探测与不回显 key |
+| CLI 集成 | `cargo test --offline -p jw-cli --test cli` | 50 条通过；含真实子代理第二轮、真实探测、PR 缓存 |
 | 前端 | `cd web; npm test` | 124 个文件、1188 条测试全绿 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 16/16 PASS；新增名册 datalist 与真实探测断言 |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 16/16 PASS；新增名册 datalist 与真实探测断言 |
 
 浏览器证据已随旧审计归档移除
 与 `...-700.png`。
@@ -518,24 +518,24 @@ h-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成已发�
 ### 2026-12-03 系统 GitHub 凭据
 
 系统钥匙串里的 GitHub 令牌落地为**一个可复用身份**：Windows Credential Manager 的
-`h:github:token`。`h github status|save --token-stdin|remove` 负责保存与撤销；
+`jw:github:token`。`jw github status|save --token-stdin|remove` 负责保存与撤销；
 `GET/POST/DELETE /api/github/credential` 供控制台读写状态，所有响应只含
 `available/saved/backend/note`；`pr --publish` 在请求没带令牌时按
-`--token-stdin` → 环境变量 → `H_CREDENTIALS` → 系统凭据的顺序取用。非 Windows
+`--token-stdin` → 环境变量 → `JW_CREDENTIALS` → 系统凭据的顺序取用。非 Windows
 只有 `available:false` 的显式拒绝，没有文件兜底。
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok`（日志 `D:\h-target\check-github-cred2.log`）；fmt、clippy、links、doc-counts、protocol、translations、arch、workspace test、eval、web typecheck/test/build/budget 全过 |
-| 凭据模块 | `cargo test --offline -p h-cli --lib github_credential` | 2 条通过；真实 Windows Credential Manager 用唯一 target 做读不存在 → 写 → 读回 → 状态 saved → 删除 → 读回 None |
-| CLI 集成 | `cargo test --offline -p h-cli --test cli` | 51 条通过；新增 help、缺命令、`save` 缺 `--token-stdin`、`status` 误带 `--token-stdin` |
-| 控制路由 | `cargo test --offline -p h-server --test control_route` | 16 条通过；凭据路由保存/读取/删除且不回显令牌、无 CLI 501 |
-| 路由表 | `cargo test --offline -p h-server --test routes_table` | 3 条通过；三条凭据路由都能被 `GET /api/control/capabilities.ts` 问到 |
-| 真实 CLI A/B | `h github save --token-stdin --json` 后 `status`、`remove` | 保存后 `saved:true`，`cmdkey /list:h:github:token` 能看到目标；删除后回到 `saved:false`；测试令牌用完即删 |
-| 真实 Web A/B | 临时 `H_HOME` 启动 `h web`，GET/POST/GET/DELETE 凭据路由 | `before=False saved=True after=True removed=False`；响应正文 `token_leaked=False`，说明服务端确实落到同一个系统凭据；过短令牌返回 422 且 `saved` 仍为 false |
+| 完整门禁 | `pwsh -NoProfile -File check.ps1` | `check: ok`（日志 `D:\jw-target\check-github-cred2.log`）；fmt、clippy、links、doc-counts、protocol、translations、arch、workspace test、eval、web typecheck/test/build/budget 全过 |
+| 凭据模块 | `cargo test --offline -p jw-cli --lib github_credential` | 2 条通过；真实 Windows Credential Manager 用唯一 target 做读不存在 → 写 → 读回 → 状态 saved → 删除 → 读回 None |
+| CLI 集成 | `cargo test --offline -p jw-cli --test cli` | 51 条通过；新增 help、缺命令、`save` 缺 `--token-stdin`、`status` 误带 `--token-stdin` |
+| 控制路由 | `cargo test --offline -p jw-server --test control_route` | 16 条通过；凭据路由保存/读取/删除且不回显令牌、无 CLI 501 |
+| 路由表 | `cargo test --offline -p jw-server --test routes_table` | 3 条通过；三条凭据路由都能被 `GET /api/control/capabilities.ts` 问到 |
+| 真实 CLI A/B | `jw github save --token-stdin --json` 后 `status`、`remove` | 保存后 `saved:true`，`cmdkey /list:jw:github:token` 能看到目标；删除后回到 `saved:false`；测试令牌用完即删 |
+| 真实 Web A/B | 临时 `JW_HOME` 启动 `jw web`，GET/POST/GET/DELETE 凭据路由 | `before=False saved=True after=True removed=False`；响应正文 `token_leaked=False`，说明服务端确实落到同一个系统凭据；过短令牌返回 422 且 `saved` 仍为 false |
 | 前端 | `cd web; npm run typecheck`、`npx vitest run DeliveryPanel/SessionView` | typecheck 通过；两文件 17 条通过（DeliveryPanel 7、SessionView 10） |
 | 全量前端 | `check.ps1` 内的 `npm test` | 124 个文件、1193 条测试全绿 |
-| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\h-target\debug\h.exe` | 16/16 PASS；交付面板新增 `GitHub 系统凭据`、状态行与 token 输入框断言 |
+| 浏览器门禁 | `node tests/browser/check.mjs --binary D:\jw-target\debug\jw.exe` | 16/16 PASS；交付面板新增 `GitHub 系统凭据`、状态行与 token 输入框断言 |
 
 **门禁里修掉的真实问题。** 第一次完整 `check.ps1` 在
 `delivery::tests::a_report_is_wrapped_with_a_version_and_a_time` 失败：同一进程内两个

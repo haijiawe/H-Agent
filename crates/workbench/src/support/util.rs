@@ -1,6 +1,6 @@
 //! Small, dependency-free helpers so every diagnostic is byte-stable.
 //!
-//! Why this file exists instead of a `h-core` import: this crate is L1 with
+//! Why this file exists instead of a `jw-core` import: this crate is L1 with
 //! an empty "may import" column, and a loader for one Markdown format is not a
 //! reason to start importing L0 vocabulary it does not need. The helpers below
 //! are thirty lines; an edge is forever.

@@ -19,17 +19,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use h_exec::Sandbox;
-use h_llm::ToolSpec;
-use h_tool::builtin::{
+use jw_exec::Sandbox;
+use jw_llm::ToolSpec;
+use jw_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, CheckpointTool, EnvironmentTool, FsApplyPatch,
     FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool, LspTool, PresentTool,
     ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig,
     SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
 };
-use h_tool::lsp::LspServer;
-use h_tool::truncate::Limits;
-use h_tool::{AskRequest, Asker, Tool};
+use jw_tool::lsp::LspServer;
+use jw_tool::truncate::Limits;
+use jw_tool::{AskRequest, Asker, Tool};
 
 /// Ceiling for the whole default surface, in estimated tokens.
 ///
@@ -104,7 +104,7 @@ impl Sandbox for NamedSandbox {
         "budget"
     }
 
-    fn apply(&self, _command: &mut std::process::Command) -> h_core::Result<()> {
+    fn apply(&self, _command: &mut std::process::Command) -> jw_core::Result<()> {
         Ok(())
     }
 }
@@ -120,14 +120,14 @@ fn surface() -> Vec<Arc<dyn Tool>> {
     let data_dir = PathBuf::from("target").join("tool-surface-budget");
     let sandbox: Arc<dyn Sandbox> = Arc::new(NamedSandbox);
     let client = Arc::new(
-        h_net::Client::new(h_net::ClientOptions {
+        jw_net::Client::new(jw_net::ClientOptions {
             timeout: Duration::from_secs(1),
-            ..h_net::ClientOptions::default()
+            ..jw_net::ClientOptions::default()
         })
         .expect("a client with default roots"),
     );
     let search = SearchConfig {
-        kind: h_tool::SearchKind::Json,
+        kind: jw_tool::SearchKind::Json,
         endpoint: "http://127.0.0.1/search".to_string(),
         key: "budget".to_string(),
     };

@@ -17,8 +17,8 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use h_core::Event;
-use h_session::{Options, Store};
+use jw_core::Event;
+use jw_session::{Options, Store};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -36,16 +36,16 @@ Flags:
   --json               print one JSON object instead of the human table
 
 Price env (USD per million tokens; same names as the OTel span):
-  H_PRICE_INPUT_PER_M
-  H_PRICE_OUTPUT_PER_M
-  H_PRICE_CACHED_PER_M
+  JW_PRICE_INPUT_PER_M
+  JW_PRICE_OUTPUT_PER_M
+  JW_PRICE_CACHED_PER_M
 
 exit: 0 report written, 1 a session log is unreadable, 2 usage error
 ";
 
-const PRICE_INPUT: &str = "H_PRICE_INPUT_PER_M";
-const PRICE_OUTPUT: &str = "H_PRICE_OUTPUT_PER_M";
-const PRICE_CACHED: &str = "H_PRICE_CACHED_PER_M";
+const PRICE_INPUT: &str = "JW_PRICE_INPUT_PER_M";
+const PRICE_OUTPUT: &str = "JW_PRICE_OUTPUT_PER_M";
+const PRICE_CACHED: &str = "JW_PRICE_CACHED_PER_M";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupBy {
@@ -587,11 +587,11 @@ fn check_log(path: &Path) -> Result<(), String> {
             format!("{} is not a readable session log: {error}", path.display())
         })?;
         let version = value.get("v").and_then(Value::as_u64);
-        if !value.is_object() || version != Some(h_core::event::FORMAT_VERSION as u64) {
+        if !value.is_object() || version != Some(jw_core::event::FORMAT_VERSION as u64) {
             return Err(format!(
                 "{} has an unknown event version (expected v{})",
                 path.display(),
-                h_core::event::FORMAT_VERSION
+                jw_core::event::FORMAT_VERSION
             ));
         }
     }
@@ -686,12 +686,12 @@ fn clip(value: &str, chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use h_core::{Event, EventType};
+    use jw_core::{Event, EventType};
     use serde_json::json;
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "h-cost-{tag}-{}-{}",
+            "jw-cost-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

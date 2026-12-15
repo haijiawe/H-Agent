@@ -1,5 +1,5 @@
 [package]
-name = "h-tool"
+name = "jw-tool"
 description = "registry, executor, policy, approvals, builtin tools"
 version.workspace = true
 edition.workspace = true
@@ -7,15 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-h-core = { path = "../core" }
-h-exec = { path = "../exec" }
-h-llm = { path = "../llm" }
-h-net = { path = "../net" }
+jw-core = { path = "../core" }
+jw-exec = { path = "../exec" }
+jw-llm = { path = "../llm" }
+jw-net = { path = "../net" }
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
 # PDF text is usually inside FlateDecode streams. std has no inflate, and this
-# is already in the lock file as a dependency of `h-server`, so it adds no
+# is already in the lock file as a dependency of `jw-server`, so it adds no
 # new crate to the graph. It is used only by `read_pdf`.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Statement-level tool binding needs a real script engine; there is nothing in

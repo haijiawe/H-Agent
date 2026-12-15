@@ -65,7 +65,7 @@ impl PickStatus {
 }
 
 /// The dialog half of the workspace route. Implemented by
-/// `h-cli`, which is the only crate allowed to spawn a process
+/// `jw-cli`, which is the only crate allowed to spawn a process
 /// for this; the server validates HTTP shape and maps errors.
 pub trait Admin: Send + Sync {
     /// Ask for a chooser and return at once. The dialog lives in the CLI's

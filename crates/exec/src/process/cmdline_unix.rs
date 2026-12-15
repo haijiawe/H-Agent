@@ -8,6 +8,6 @@
 pub(crate) fn apply(
     _command: &mut std::process::Command,
     _line: Option<&str>,
-) -> h_core::Result<()> {
+) -> jw_core::Result<()> {
     Ok(())
 }

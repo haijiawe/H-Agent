@@ -23,8 +23,8 @@
 
 use std::sync::Arc;
 
-use h_core::{Error, ErrorKind};
-use h_llm::{Delta, Message, Provider, Request, Stream, Usage};
+use jw_core::{Error, ErrorKind};
+use jw_llm::{Delta, Message, Provider, Request, Stream, Usage};
 use serde_json::{json, Map, Value};
 
 use crate::cancel::Cancel;
@@ -351,18 +351,18 @@ pub struct DistillReport {
 /// cancelled before it answered has a prompt and no answer, and a title over
 /// the prompt alone is still a reading of something the log holds; claiming
 /// seq 0 was involved would be a reading of nothing.
-fn source_seqs(messages: &[h_session::Message], turn: u32) -> Vec<u64> {
+fn source_seqs(messages: &[jw_session::Message], turn: u32) -> Vec<u64> {
     let mut from = Vec::new();
     if let Some(first) = messages
         .iter()
-        .find(|m| m.turn == turn && m.kind == h_session::projection::MESSAGE_USER)
+        .find(|m| m.turn == turn && m.kind == jw_session::projection::MESSAGE_USER)
     {
         from.push(first.seq);
     }
     if let Some(last) = messages
         .iter()
         .rev()
-        .find(|m| m.turn == turn && m.kind == h_session::projection::MESSAGE_ASSISTANT)
+        .find(|m| m.turn == turn && m.kind == jw_session::projection::MESSAGE_ASSISTANT)
     {
         from.push(last.seq);
     }
@@ -424,8 +424,12 @@ impl Agent {
         asked.insert("tools".into(), json!(Vec::<String>::new()));
         asked.insert("maxTokens".into(), json!(DISTILL_MAX_TOKENS));
         asked.insert("purpose".into(), json!(PURPOSE));
-        self.emit(turn, 0, (h_core::EventType::LLM_CALL, Value::Object(asked)))
-            .map_err(DistillError::Provider)?;
+        self.emit(
+            turn,
+            0,
+            (jw_core::EventType::LLM_CALL, Value::Object(asked)),
+        )
+        .map_err(DistillError::Provider)?;
 
         let distilled = distiller.ask(question, answer, wanted)?;
 
@@ -448,7 +452,7 @@ impl Agent {
         if let Some(title) = &distilled.title {
             let payload = titled_payload(title, &meta, &from);
             let seq = self
-                .emit(turn, 0, (h_core::EventType::SESSION_TITLED, payload))
+                .emit(turn, 0, (jw_core::EventType::SESSION_TITLED, payload))
                 .map_err(DistillError::Provider)?;
             report.titled = Some(seq);
             report.title = Some(title.clone());
@@ -461,7 +465,7 @@ impl Agent {
                 .emit(
                     turn,
                     0,
-                    (h_core::EventType::TURN_OUTLINE, Value::Object(payload)),
+                    (jw_core::EventType::TURN_OUTLINE, Value::Object(payload)),
                 )
                 .map_err(DistillError::Provider)?;
             report.outlined = Some(seq);
@@ -524,7 +528,7 @@ mod tests {
         assert!(only_title.contains("\"points\": []"));
     }
 
-    fn message(value: Value) -> h_session::Message {
+    fn message(value: Value) -> jw_session::Message {
         serde_json::from_value(value).expect("message")
     }
 

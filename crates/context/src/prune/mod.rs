@@ -86,6 +86,6 @@ fn truncate_at_boundary(text: &str, max: usize) -> (&str, usize) {
     if text.len() <= max {
         return (text, 0);
     }
-    let kept = h_core::text::truncate_utf8(text, max);
+    let kept = jw_core::text::truncate_utf8(text, max);
     (kept, text.len() - kept.len())
 }

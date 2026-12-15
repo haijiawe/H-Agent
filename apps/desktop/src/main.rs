@@ -1,6 +1,6 @@
 //! The desktop shell: a window around the local server.
 //!
-//! This crate is a launcher, not an application. It starts `h web` as a
+//! This crate is a launcher, not an application. It starts `jw web` as a
 //! child process, waits for the server to print the URL it is serving (the
 //! server picks the port, so the shell must not choose one), and then opens a
 //! window at that URL. Everything in the window is the same web UI a browser
@@ -14,7 +14,7 @@
 //! * The server owns the sandbox, the approval prompt and the event log. A shell
 //!   that linked it would have to be trusted with all three, and a window frame
 //!   has no business being trusted with anything.
-//! * `h` stays one binary that runs anywhere; the shell is an extra, and a
+//! * `jw` stays one binary that runs anywhere; the shell is an extra, and a
 //!   machine without a desktop is not made worse by it.
 //!
 //! The window is created *after* the URL is known, and on the main thread, both
@@ -43,10 +43,10 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 /// start ends with a sentence instead of a process that never shows anything.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The line `h web` writes once it is listening. The prefix, not the whole
+/// The line `jw web` writes once it is listening. The prefix, not the whole
 /// line, because the URL after it is what the shell needs and the server owns
 /// its own spelling of the rest.
-const READY_PREFIX: &str = "h web: open ";
+const READY_PREFIX: &str = "jw web: open ";
 
 /// Holds the server child so it can be stopped when the window closes.
 struct ServerProcess(Mutex<Option<Child>>);
@@ -86,18 +86,18 @@ fn main() {
                             // A URL the server itself printed that will not parse
                             // is a defect worth showing, not swallowing.
                             let problem = format!("the server said it was serving {url}, which is not a URL: {error}");
-                            eprintln!("h-desktop: {problem}");
+                            eprintln!("jw-desktop: {problem}");
                             show_error(&handle, &problem);
                             return;
                         }
                     },
                     Err(problem) => {
-                        eprintln!("h-desktop: {problem}");
+                        eprintln!("jw-desktop: {problem}");
                         show_error(&handle, &problem);
                         return;
                     }
                 };
-                eprintln!("h-desktop: serving {target}");
+                eprintln!("jw-desktop: serving {target}");
                 show(&handle, target);
             });
             Ok(())
@@ -127,12 +127,12 @@ fn show(handle: &tauri::AppHandle, url: tauri::Url) {
     let caller = handle.clone();
     let result = caller.run_on_main_thread(move || {
         if let Err(error) = open_window(&inside, url) {
-            eprintln!("h-desktop: could not open a window: {error}");
+            eprintln!("jw-desktop: could not open a window: {error}");
             failed.exit(1);
         }
     });
     if let Err(error) = result {
-        eprintln!("h-desktop: could not reach the main thread: {error}");
+        eprintln!("jw-desktop: could not reach the main thread: {error}");
     }
 }
 
@@ -147,7 +147,7 @@ fn open_window(handle: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> 
     Ok(())
 }
 
-/// Start `h web`, forwarding the shell's own arguments, and return the URL
+/// Start `jw web`, forwarding the shell's own arguments, and return the URL
 /// it printed.
 ///
 /// `--no-browser` is appended rather than left to the caller: the whole point of
@@ -168,7 +168,7 @@ fn start_server(args: &[String]) -> (Result<String, String>, Option<Child>) {
         Err(error) => {
             return (
                 Err(format!(
-                    "could not start {program}: {error}. Set H_BIN to the path of the h binary."
+                    "could not start {program}: {error}. Set JW_BIN to the path of the h binary."
                 )),
                 None,
             )
@@ -251,12 +251,12 @@ fn wait_for_url(lines: &Receiver<String>) -> Result<String, String> {
 
 /// Where the h binary is.
 ///
-/// `H_BIN` wins, then a sibling of this executable (the layout `h
+/// `JW_BIN` wins, then a sibling of this executable (the layout `h
 /// install` produces), then whatever is on `PATH`. A shell that guessed wrong
 /// silently would start a *different* build than the one beside it, which is the
 /// kind of bug that makes a fixed defect look unfixed.
 fn server_program() -> String {
-    if let Ok(explicit) = std::env::var("H_BIN") {
+    if let Ok(explicit) = std::env::var("JW_BIN") {
         if !explicit.trim().is_empty() {
             return explicit;
         }
@@ -264,7 +264,7 @@ fn server_program() -> String {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let name = if cfg!(windows) {
-                "h.exe"
+                "jw.exe"
             } else {
                 "h"
             };
@@ -293,12 +293,12 @@ fn show_error(handle: &tauri::AppHandle, problem: &str) {
     let message = problem.to_string();
     let result = caller.run_on_main_thread(move || {
         if let Err(error) = open_error_window(&inside, &message) {
-            eprintln!("h-desktop: could not show the failure: {error}");
+            eprintln!("jw-desktop: could not show the failure: {error}");
             failed.exit(1);
         }
     });
     if let Err(error) = result {
-        eprintln!("h-desktop: could not reach the main thread: {error}");
+        eprintln!("jw-desktop: could not reach the main thread: {error}");
     }
 }
 
@@ -329,8 +329,8 @@ fn error_script(problem: &str) -> String {
          <h1 style=\"font-size:16px;margin:0 0 12px\">h 没能启动</h1>\
          <p style=\"color:#ff8a3d\">{escaped}</p>\
          <p style=\"color:#8b8f98\">把窗口该用的参数传给它，例如<br>\
-         <code>h-desktop --model deepseek-chat</code><br>\
-         或者把 H_BIN 指向 h 可执行文件。</p></div>"
+         <code>jw-desktop --model deepseek-chat</code><br>\
+         或者把 JW_BIN 指向 h 可执行文件。</p></div>"
     );
     let literal = js_string(&html);
     format!(

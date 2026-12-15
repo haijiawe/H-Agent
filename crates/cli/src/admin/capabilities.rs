@@ -1,7 +1,7 @@
 //! Fill the browser's capability snapshot from what is actually on disk.
 //!
-//! This lives in the CLI rather than in `h-server` for the reason stated in
-//! `h_server::capabilities`: only this crate is allowed to know about
+//! This lives in the CLI rather than in `jw-server` for the reason stated in
+//! `jw_server::capabilities`: only this crate is allowed to know about
 //! plugins, rosters, markets and skills. Everything here is a *read*: no child
 //! process is started, no plugin is loaded, and a root that does not exist is
 //! not an error — it just contributes no rows.
@@ -13,8 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
-use h_config::Config;
-use h_server::{Entry, Report};
+use jw_config::Config;
+use jw_server::{Entry, Report};
 
 /// What the report needs to know about the session being served.
 pub struct Facts<'a> {
@@ -33,9 +33,9 @@ pub struct Facts<'a> {
 /// it builds the tool objects — so it is called once, at startup, while the
 /// report is being assembled.
 fn builtin_tools() -> Vec<Entry> {
-    let mut default = h_tool::Options::new(h_tool::DefaultLimits);
-    default.browser = h_tool::builtin::BrowserCheck::available();
-    h_tool::names(&default)
+    let mut default = jw_tool::Options::new(jw_tool::DefaultLimits);
+    default.browser = jw_tool::builtin::BrowserCheck::available();
+    jw_tool::names(&default)
         .into_iter()
         .map(|name| Entry::new(name.clone(), describe_tool(&name).to_string(), true))
         .collect()
@@ -70,10 +70,10 @@ fn describe_tool(name: &str) -> &'static str {
         "present" => "把一个文件交给操作者（登记路径，不改内容）",
         "todo_write" => "维护本轮的任务清单",
         "progress" => "向操作者报告长任务的阶段进度；它不是一条对话消息",
-        "environment" => "读 .h/environment.json 的 setup / verify 声明（只读，不执行）",
-        "verify" => "跑 .h/environment.json 声明的 test/lint/build；没有声明就是 unavailable，不是通过",
+        "environment" => "读 .jw/environment.json 的 setup / verify 声明（只读，不执行）",
+        "verify" => "跑 .jw/environment.json 声明的 test/lint/build；没有声明就是 unavailable，不是通过",
         "session_trace" => "按序号、类型或轮次读取当前会话的事件日志（只读）",
-        "checkpoint" => "在 .h/checkpoints/ 里建、列、恢复或丢弃工作区快照；写盘前自动快照",
+        "checkpoint" => "在 .jw/checkpoints/ 里建、列、恢复或丢弃工作区快照；写盘前自动快照",
         "repo_map" => "只读地把工作区的定义与文件排成一张有预算的结构图",
         "job" => "启动、观察或停止后台命令；有 `h job daemon` 时跨 harness 存活，否则随进程结束而失效",
         "browser_check" => {
@@ -107,8 +107,8 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
     };
 
     // The tool list first, because it is the part no one else can fill: building
-    // the tool objects is this crate's job, and `h-server` sits a layer
-    // below `h-tool`. The event types and the route table are *not* set
+    // the tool objects is this crate's job, and `jw-server` sits a layer
+    // below `jw-tool`. The event types and the route table are *not* set
     // here -- `Server::capability_report` fills those two from the build itself,
     // so there is one place that can be wrong instead of two.
     report.tools = builtin_tools();
@@ -122,7 +122,7 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    let mut host = h_plugin::Host::start(Path::new(&cfg.plugin_root()));
+    let mut host = jw_plugin::Host::start(Path::new(&cfg.plugin_root()));
     let bundles = facts.data_dir.join("market").join("bundles");
     if bundles.is_dir() {
         host.add_root(&bundles);
@@ -156,9 +156,9 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .collect();
-    let mut roster = h_experts::Set::empty();
+    let mut roster = jw_experts::Set::empty();
     for root in &roots {
-        match h_experts::scan(root) {
+        match jw_experts::scan(root) {
             Ok(found) if !found.is_empty() => {
                 roster = found;
                 break;
@@ -197,7 +197,7 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
 
     // Bundles: a market install is a plugin the host already knows how to find,
     // so these rows say *where* it came from rather than duplicating the plugin.
-    let store = h_market::Store::new(facts.data_dir.join("market"));
+    let store = jw_market::Store::new(facts.data_dir.join("market"));
     match store.list() {
         Ok(installed) => {
             for record in installed {
@@ -223,7 +223,7 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .collect();
-    match h_skill::scan(&skill_roots) {
+    match jw_skill::scan(&skill_roots) {
         Ok(set) => {
             for skill in set.skills.iter() {
                 report.skills.push(Entry::new(
@@ -249,11 +249,11 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         let transport = if !server.transport.trim().is_empty() {
             server.transport.trim().to_string()
         } else if !server.url.trim().is_empty() {
-            h_config::MCP_TRANSPORT_HTTP.to_string()
+            jw_config::MCP_TRANSPORT_HTTP.to_string()
         } else {
-            h_config::MCP_TRANSPORT_STDIO.to_string()
+            jw_config::MCP_TRANSPORT_STDIO.to_string()
         };
-        let detail = if transport == h_config::MCP_TRANSPORT_HTTP {
+        let detail = if transport == jw_config::MCP_TRANSPORT_HTTP {
             server.url.clone()
         } else {
             server.command.join(" ")
@@ -280,7 +280,7 @@ mod tests {
     }
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("h-caps-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jw-caps-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         dir
@@ -361,9 +361,9 @@ mod tests {
 
     #[test]
     fn every_builtin_tool_has_its_own_description() {
-        let mut default = h_tool::Options::new(h_tool::DefaultLimits);
-        default.browser = h_tool::builtin::BrowserCheck::available();
-        for name in h_tool::names(&default) {
+        let mut default = jw_tool::Options::new(jw_tool::DefaultLimits);
+        default.browser = jw_tool::builtin::BrowserCheck::available();
+        for name in jw_tool::names(&default) {
             assert_ne!(
                 describe_tool(&name),
                 UNDESCRIBED,

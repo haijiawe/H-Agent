@@ -1,4 +1,4 @@
-//! The CLI half of `h-server`'s maintenance routes.
+//! The CLI half of `jw-server`'s maintenance routes.
 //!
 //! The server validates HTTP shape but must not spawn `git` or read snapshot
 //! manifests; this module owns both. It reuses the same `worktree` tool the
@@ -8,13 +8,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use h_exec::Sandbox;
-use h_server::maintenance_route::{
+use jw_exec::Sandbox;
+use jw_server::maintenance_route::{
     Admin, CheckpointReport, CheckpointRow, Problem, RestoreReply, WorktreeReport, WorktreeRow,
 };
-use h_tool::builtin::checkpoint;
-use h_tool::builtin::worktree::WorktreeTool;
-use h_tool::{Call, Limits, Tool};
+use jw_tool::builtin::checkpoint;
+use jw_tool::builtin::worktree::WorktreeTool;
+use jw_tool::{Call, Limits, Tool};
 use serde_json::json;
 
 /// One process-wide maintenance implementation. `data_dir` supplies the
@@ -35,7 +35,7 @@ impl Maintenance {
 
     fn worktree_tool(&self) -> WorktreeTool {
         let mut tool = WorktreeTool::new(Limits::default())
-            .with_runner(Arc::new(h_exec::Pipe))
+            .with_runner(Arc::new(jw_exec::Pipe))
             .with_extra_root(self.data_dir.join("worktrees"));
         if let Some(sandbox) = &self.sandbox {
             tool = tool.with_sandbox(Arc::clone(sandbox));
@@ -109,7 +109,7 @@ impl Admin for Maintenance {
             return Err(map_worktree_error(&result.code, &result.output));
         }
         let root = Path::new(workspace)
-            .join(".h/worktrees")
+            .join(".jw/worktrees")
             .display()
             .to_string();
         let mut worktrees = Vec::new();
@@ -185,7 +185,7 @@ fn is_under(root: &Path, candidate: &str) -> bool {
 }
 
 fn map_worktree_error(code: &str, message: &str) -> Problem {
-    use h_tool::builtin::worktree::{
+    use jw_tool::builtin::worktree::{
         WORKTREE_CODE_BAD_CONTENT, WORKTREE_CODE_DIRTY, WORKTREE_CODE_GIT_FAILED,
         WORKTREE_CODE_GIT_MISSING, WORKTREE_CODE_NAME_EXISTS, WORKTREE_CODE_NOT_A_REPO,
         WORKTREE_CODE_SANDBOX, WORKTREE_CODE_UNMERGED,
@@ -234,7 +234,7 @@ mod tests {
             .expect("clock before epoch")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "h-maintenance-{label}-{}-{nanos}",
+            "jw-maintenance-{label}-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("scratch directory");

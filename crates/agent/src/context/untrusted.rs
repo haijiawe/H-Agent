@@ -3,7 +3,7 @@
 //! A tool can return anything: a web page, a README, an MCP server's text, a
 //! shell command's output. None of it is an instruction from the operator. The
 //! boundary is deliberately textual rather than a new wire role, because every
-//! provider in `h-llm` has to carry it without a translation step.
+//! provider in `jw-llm` has to carry it without a translation step.
 //!
 //! The scanner is advisory, not a filter. A model that is determined to follow
 //! an injected instruction cannot be stopped by a string match; what this layer

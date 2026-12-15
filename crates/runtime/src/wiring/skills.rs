@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use h_llm::ToolSpec;
-use h_skill::{Set as SkillSet, Skill};
-use h_tool::{
+use jw_llm::ToolSpec;
+use jw_skill::{Set as SkillSet, Skill};
+use jw_tool::{
     decode_args, effective_limits, resolve, truncate, Call, Limits, Result as ToolResult, Tool,
     CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, ERR_BAD_ARGS,
 };
@@ -187,7 +187,7 @@ impl SkillTool {
         let path = match resolve(&skill.dir, want) {
             Ok(path) => path,
             Err(err) => {
-                if h_tool::is_outside(&err) {
+                if jw_tool::is_outside(&err) {
                     return ToolResult::error(
                         CODE_OUTSIDE_WORKSPACE,
                         format!(
@@ -255,7 +255,7 @@ fn append_file_list(body: String, files: &[String]) -> String {
     out
 }
 
-fn describe(err: &h_tool::PathError) -> String {
+fn describe(err: &jw_tool::PathError) -> String {
     format!("{err}")
 }
 

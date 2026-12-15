@@ -5,7 +5,7 @@
 //! call this module before their first write; if a snapshot cannot be made the
 //! write is refused rather than becoming an un-undoable change.
 //!
-//! A snapshot is a directory under `.h/checkpoints/<id>` with a manifest
+//! A snapshot is a directory under `.jw/checkpoints/<id>` with a manifest
 //! and one content file per path. It is deliberately outside the event log:
 //! bodies can be large, and the log is not a file store. The tool call/result
 //! around the snapshot names the id, so a reader can still find it.
@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use h_core::{new_id, sha256_hex};
+use jw_core::{new_id, sha256_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -27,7 +27,7 @@ use crate::contract::{decode_args, Call as ToolCall, Result as ToolResult, ERR_B
 use crate::path;
 use crate::Tool;
 
-pub const CHECKPOINT_DIR: &str = ".h/checkpoints";
+pub const CHECKPOINT_DIR: &str = ".jw/checkpoints";
 pub const MAX_FILES: usize = 64;
 pub const MAX_FILE_BYTES: u64 = 32 << 20;
 pub const MAX_TOTAL_BYTES: u64 = 128 << 20;
@@ -674,8 +674,8 @@ fn failure(prefix: &str, error: CheckpointError) -> ToolResult {
 }
 
 impl Tool for CheckpointTool {
-    fn spec(&self) -> h_llm::ToolSpec {
-        h_llm::ToolSpec {
+    fn spec(&self) -> jw_llm::ToolSpec {
+        jw_llm::ToolSpec {
             name: "checkpoint".into(),
             description: "Create, list, restore, or discard a pre-edit checkpoint in the workspace. Every fs_write, fs_edit, and fs_apply_patch call creates one automatically. A checkpoint stores the bytes that were on disk before the write, so checkpoint restore {id} puts them back; a path that did not exist is removed on restore. Covers file tools, not arbitrary shell commands. Example: {\"action\":\"list\"} or {\"action\":\"restore\",\"id\":\"...\"}.".into(),
             schema: json!({
@@ -799,11 +799,13 @@ mod tests {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
     fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join("h-checkpoint-test").join(format!(
-            "{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = std::env::temp_dir()
+            .join("jw-checkpoint-test")
+            .join(format!(
+                "{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("scratch");
         path

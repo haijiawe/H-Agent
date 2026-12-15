@@ -18,7 +18,7 @@
 //!   error, cancelled or interrupted, or an `error` event inside the band; `open`
 //!   is a band with no `turn/end` at all. Nothing is inferred from the text.
 
-use h_core::{Event, EventType};
+use jw_core::{Event, EventType};
 
 /// One band of a folded range.
 #[derive(Debug, Clone, PartialEq, Eq)]

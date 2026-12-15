@@ -1,6 +1,6 @@
 //! The browser's file routes, backed by the SSH filesystem.
 //!
-//! `h web --ssh-fs` does not start a second, web-only notion of "remote":
+//! `jw web --ssh-fs` does not start a second, web-only notion of "remote":
 //! it hands the server a `WorkspaceBackend` implemented here, on top of the
 //! same [`RemoteFs`] the model's `fs_*` tools use. The tree in the file panel,
 //! the buffer in the editor, the diff the reviewer reads and the lines the
@@ -13,14 +13,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use h_core::sha256_hex;
-use h_server::workspace_route::{
+use jw_core::sha256_hex;
+use jw_server::workspace_route::{
     components, Change, DiffBody, Entry, FileBody, Found, Hit, Listing, Problem, SharedBackend,
     WorkspaceBackend, Written, MAX_MATCHES, MAX_TEXT_BYTES, MAX_WRITE_BYTES,
 };
-use h_tool::builtin::remote_fs::{RemoteFs, RemoteFsError, RemoteKind};
+use jw_tool::builtin::remote_fs::{RemoteFs, RemoteFsError, RemoteKind};
 
-pub fn remote_backend(shell: h_tool::RemoteShell) -> SharedBackend {
+pub fn remote_backend(shell: jw_tool::RemoteShell) -> SharedBackend {
     Arc::new(RemoteWorkspace::new(RemoteFs::new(shell)))
 }
 
@@ -439,7 +439,7 @@ fn status_word(code: &str) -> &'static str {
 
 fn cut(text: String, already: bool) -> (String, bool) {
     if already || text.len() as u64 > MAX_TEXT_BYTES {
-        let end = h_core::text::truncate_utf8(&text, MAX_TEXT_BYTES as usize).len();
+        let end = jw_core::text::truncate_utf8(&text, MAX_TEXT_BYTES as usize).len();
         return (text[..end].to_string(), true);
     }
     (text, false)

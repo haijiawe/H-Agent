@@ -2,12 +2,12 @@
 //!
 //! Two actions cross a process boundary:
 //!
-//! * prompting an existing continuable child (`h subagent prompt`), and
-//! * dispatching or stopping `h team run`.
+//! * prompting an existing continuable child (`jw subagent prompt`), and
+//! * dispatching or stopping `jw team run`.
 //!
 //! The server owns the HTTP shape and the policy checks it can make from the
 //! logs; the CLI owns the process runner because this crate must not depend on
-//! the provider or on `h-exec`. A server embedded without a CLI answers
+//! the provider or on `jw-exec`. A server embedded without a CLI answers
 //! `501` rather than pretending it can start a model.
 //!
 //! Interrupt is the exception: the cancel file is written directly in
@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use h_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+use jw_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
 
 /// A prompt for an existing continuable child.
 #[derive(Debug, Clone, Deserialize)]
@@ -192,7 +192,7 @@ pub struct PrPublishReply {
 
 /// `POST /api/sessions/{id}/subagents`: create one new child session.
 ///
-/// The child runs without tools (`h subagent start`), because this process
+/// The child runs without tools (`jw subagent start`), because this process
 /// cannot assemble a per-session executor for another process. The reply says
 /// what was started; the tree route shows the child and its own log.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -559,7 +559,7 @@ pub struct MarketMutationReply {
     pub message: String,
 }
 
-/// The process-spawning half of the control routes. Implemented by `h-cli`.
+/// The process-spawning half of the control routes. Implemented by `jw-cli`.
 pub trait Admin: Send + Sync {
     /// Append one turn to an existing continuable child. The call returns once
     /// the child process has been started, not when the model answers.
@@ -567,7 +567,7 @@ pub trait Admin: Send + Sync {
 
     /// Start one new child of `parent`. The caller has already chosen and
     /// recorded the child id and name; the implementation must use both. The
-    /// child has no tool runner: `h subagent start` builds a conversation
+    /// child has no tool runner: `jw subagent start` builds a conversation
     /// child, not a second coding agent.
     fn spawn_subagent(
         &self,
@@ -582,7 +582,7 @@ pub trait Admin: Send + Sync {
     /// exposing a half roster.
     fn team_roster(&self) -> Result<TeamRoster, Problem>;
 
-    /// Start `h team run` on a fresh board and return before it finishes.
+    /// Start `jw team run` on a fresh board and return before it finishes.
     fn dispatch_team(&self, request: &TeamDispatchRequest) -> Result<TeamDispatchReply, Problem>;
 
     /// Retry the pending tasks of an existing board with the same team. The
@@ -796,8 +796,8 @@ pub fn child_mode(
     data_dir: &std::path::Path,
     parent: &str,
     child: &str,
-) -> Result<Option<h_subagent::Mode>, Problem> {
-    let nodes = h_subagent::list::descendants(data_dir, parent)
+) -> Result<Option<jw_subagent::Mode>, Problem> {
+    let nodes = jw_subagent::list::descendants(data_dir, parent)
         .map_err(|error| Problem::Io(error.message().to_string()))?;
     let mut stack = nodes;
     while let Some(node) = stack.pop() {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { HApi } from '../../api/core/client';
+import type { JwApi } from '../../api/core/client';
 import type { Goal } from '../../api/delivery/goal';
 import { GoalPanel } from './GoalPanel';
 import { interact, mount, typeInto, waitFor } from '../../test/render';
@@ -16,12 +16,12 @@ function goal(overrides: Partial<Goal> = {}): Goal {
   };
 }
 
-function fakeApi(overrides: Partial<HApi> = {}): HApi {
+function fakeApi(overrides: Partial<JwApi> = {}): JwApi {
   return {
     startGoal: vi.fn(async () => goal()),
     endGoal: vi.fn(async () => goal({ status: 'complete' })),
     ...overrides,
-  } as unknown as HApi;
+  } as unknown as JwApi;
 }
 
 describe('GoalPanel', () => {

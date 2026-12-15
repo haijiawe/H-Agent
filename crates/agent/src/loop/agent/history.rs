@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use h_core::{Event, EventType, Result};
-use h_llm::Message;
-use h_session::Snapshot;
+use jw_core::{Event, EventType, Result};
+use jw_llm::Message;
+use jw_session::Snapshot;
 use serde_json::{json, Map, Value};
 
 use crate::history::{to_llm_messages_with_image_budget, ImageBudget, OffloadedImage};
@@ -193,7 +193,7 @@ impl Agent {
         // Planning is a streaming fold: the selector needs turn spans and
         // call/result pairs, not payloads. This is the one reader that cannot
         // avoid touching the whole log, but it no longer has to keep it alive.
-        let mut planner = h_session::CompactionPlanner::new(0);
+        let mut planner = jw_session::CompactionPlanner::new(0);
         self.opt.log.read_after(0, &mut |event| {
             planner.push(event)?;
             Ok(())
@@ -296,11 +296,11 @@ impl Agent {
                 ..Pruned::default()
             });
         }
-        let outputs: Vec<h_context::ToolOutput> = snap
+        let outputs: Vec<jw_context::ToolOutput> = snap
             .messages
             .iter()
-            .filter(|m| m.kind == h_session::projection::MESSAGE_TOOL && !m.call_id.is_empty())
-            .map(|m| h_context::ToolOutput {
+            .filter(|m| m.kind == jw_session::projection::MESSAGE_TOOL && !m.call_id.is_empty())
+            .map(|m| jw_context::ToolOutput {
                 seq: m.seq,
                 call_id: m.call_id.clone(),
                 output: m.text.clone(),
@@ -311,13 +311,13 @@ impl Agent {
         // builder builds it so the two cannot drift.
         let mut paired: BTreeSet<String> = BTreeSet::new();
         for m in &snap.messages {
-            if m.kind == h_session::projection::MESSAGE_ASSISTANT {
+            if m.kind == jw_session::projection::MESSAGE_ASSISTANT {
                 for call in &m.tool_calls {
                     paired.insert(call.id.clone());
                 }
             }
         }
-        let trims = h_context::prune_tool_outputs(
+        let trims = jw_context::prune_tool_outputs(
             &outputs,
             &paired,
             opts.keep_recent,

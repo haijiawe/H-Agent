@@ -167,7 +167,7 @@ function verifyReport(value: unknown): VerifyReport | undefined {
   const report: VerifyReport = {
     recordedAt,
     workspace: text(item['workspace']),
-    manifest: text(item['manifest'], '.h/environment.json'),
+    manifest: text(item['manifest'], '.jw/environment.json'),
     sandbox: text(item['sandbox']),
     dryRun: item['dryRun'] === true,
     passed,

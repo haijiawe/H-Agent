@@ -9,7 +9,7 @@
 //! and whatever it leaves open is closed in the child before the child is
 //! handed to a reader.
 
-use h_core::{new_id, Event, EventType, Result};
+use jw_core::{new_id, Event, EventType, Result};
 use serde_json::Value;
 
 use crate::log::store::Store;

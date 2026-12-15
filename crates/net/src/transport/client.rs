@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use h_core::{Error, ErrorKind, Result};
+use jw_core::{Error, ErrorKind, Result};
 
 use crate::http::{parse_retry_after, read_head, status_slug, Body};
 use crate::proxy::{is_loopback, no_proxy_matches, Proxy};

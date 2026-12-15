@@ -3,16 +3,16 @@ dir: crates/exec
 layer: L1
 role: process spawn, stdio capture, timeout, process-tree kill, sandbox hook, liveness probe, desktop capture/input
 public: [Command, Result, Runner, Pipe, Sandbox, DEFAULT_MAX_OUTPUT_BYTES, ENV_INHERIT, decode_console_bytes, decode_console_text, PtyOptions, PtySession, PtyStatus, computer, process_alive]
-may_import: [h-core]
-must_not: [h-sandbox, h-session, h-llm, h-tool, h-protocol, h-server, h-cli]
+may_import: [jw-core]
+must_not: [jw-sandbox, jw-session, jw-llm, jw-tool, jw-protocol, jw-server, jw-cli]
 gate: make arch
 ---
 
-# h-exec
+# jw-exec
 
 ## 做什么
 
-`h-exec` 只做一件事：把一条命令变成一个可观察、可终止的进程树。它负责
+`jw-exec` 只做一件事：把一条命令变成一个可观察、可终止的进程树。它负责
 启动子进程、把 stdin 送进去、按上限收集 stdout/stderr、在超时或取消时杀掉整棵
 进程树，并把结果（退出码、输出、耗时、是否截断）作为数据返回。
 
@@ -75,10 +75,10 @@ gate: make arch
 
 ## 依赖与边界
 
-只依赖 `h-core`（错误类型）、标准库，以及 Windows 上的 `windows-sys`（控制台代码页
+只依赖 `jw-core`（错误类型）、标准库，以及 Windows 上的 `windows-sys`（控制台代码页
 查询、`MultiByteToWideChar`，以及 ConPTY 需要的进程/管道/IO/安全特征）。`computer` 不需要
 新 crate，直接声明 `user32`/`gdi32` 的外部函数。不得依赖
-`h-sandbox`：沙箱通过 `Sandbox` trait 注入，exec 不需要知道 job object、Landlock 或
+`jw-sandbox`：沙箱通过 `Sandbox` trait 注入，exec 不需要知道 job object、Landlock 或
 Seatbelt 的存在。不得知道会话、LLM、工具策略或 HTTP。进程树终止由本 crate 自己负责（Windows
 Job Object，Unix 进程组），沙箱的 job object 是额外一层，不是替代品。
 

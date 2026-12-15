@@ -1,5 +1,5 @@
 [package]
-name = "h-runtime"
+name = "jw-runtime"
 description = "reusable agent runtime assembly: bridges, context tools, and the tool wiring facade"
 version.workspace = true
 edition.workspace = true
@@ -7,22 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-h-agent = { path = "../agent" }
-h-config = { path = "../config" }
-h-context = { path = "../context" }
-h-core = { path = "../core" }
-h-exec = { path = "../exec" }
-h-experts = { path = "../experts" }
-h-llm = { path = "../llm" }
-h-mcp = { path = "../mcp" }
-h-net = { path = "../net" }
-h-plugin = { path = "../plugin" }
-h-sandbox = { path = "../sandbox" }
-h-session = { path = "../session" }
-h-skill = { path = "../skill" }
-h-subagent = { path = "../subagent" }
-h-team = { path = "../team" }
-h-tool = { path = "../tool" }
-h-workbench = { path = "../workbench" }
+jw-agent = { path = "../agent" }
+jw-config = { path = "../config" }
+jw-context = { path = "../context" }
+jw-core = { path = "../core" }
+jw-exec = { path = "../exec" }
+jw-experts = { path = "../experts" }
+jw-llm = { path = "../llm" }
+jw-mcp = { path = "../mcp" }
+jw-net = { path = "../net" }
+jw-plugin = { path = "../plugin" }
+jw-sandbox = { path = "../sandbox" }
+jw-session = { path = "../session" }
+jw-skill = { path = "../skill" }
+jw-subagent = { path = "../subagent" }
+jw-team = { path = "../team" }
+jw-tool = { path = "../tool" }
+jw-workbench = { path = "../workbench" }
 serde.workspace = true
 serde_json.workspace = true

@@ -2,9 +2,9 @@
 //! server must make the overlap check and the append one critical section, or
 //! both summaries land and the log claims the same history twice.
 
-use h_core::{Event, EventType};
-use h_server::api::Options;
-use h_server::Server;
+use jw_core::{Event, EventType};
+use jw_server::api::Options;
+use jw_server::Server;
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ impl Drop for TempGuard {
 #[test]
 fn concurrent_summaries_for_one_range_land_once() {
     let dir = std::env::temp_dir().join(format!(
-        "h-compaction-race-{}-{}",
+        "jw-compaction-race-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ));

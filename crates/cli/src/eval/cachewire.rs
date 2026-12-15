@@ -1,14 +1,14 @@
 //! Turning `[cache]` in `config.json` into the two facts the loop reads.
 //!
-//! The loop (`h-agent`) deliberately takes a resolved [`CachePolicy`] and a
+//! The loop (`jw-agent`) deliberately takes a resolved [`CachePolicy`] and a
 //! [`PruneOptions`], not a config file: a library that parses an operator's JSON
 //! would have to decide policy, and policy belongs where the operator can see
 //! it. This module is that decision, in one place, so `chat`, `web` and `eval`
 //! cannot disagree about what a line promises.
 
-use h_agent::{Options as AgentOptions, PruneOptions};
-use h_config::Config;
-use h_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
+use jw_agent::{Options as AgentOptions, PruneOptions};
+use jw_config::Config;
+use jw_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
 
 /// The policy for one request target.
 ///
@@ -18,7 +18,7 @@ use h_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
 /// built-in table says, and an unknown host stays [`UNKNOWN`], which denies the
 /// history rewrite.
 pub fn policy(cfg: &Config, provider: &str) -> CachePolicy {
-    let key = h_llm::host_key(provider);
+    let key = jw_llm::host_key(provider);
     if key.is_empty() {
         return UNKNOWN;
     }
@@ -26,22 +26,22 @@ pub fn policy(cfg: &Config, provider: &str) -> CachePolicy {
         .cache
         .providers
         .iter()
-        .find(|decl| h_llm::host_key(&decl.host) == key)
+        .find(|decl| jw_llm::host_key(&decl.host) == key)
     else {
-        return h_llm::policy_for(provider);
+        return jw_llm::policy_for(provider);
     };
     // `Config::validate` rejects other spellings at load time; reaching this
     // fallback means someone built a `Config` in code and skipped validation,
     // and "unknown" is the safe answer there too.
     CachePolicy {
         mode: match decl.mode.as_str() {
-            h_config::CACHE_MODE_AUTOMATIC => CacheMode::Automatic,
-            h_config::CACHE_MODE_EXPLICIT => CacheMode::Explicit,
+            jw_config::CACHE_MODE_AUTOMATIC => CacheMode::Automatic,
+            jw_config::CACHE_MODE_EXPLICIT => CacheMode::Explicit,
             _ => CacheMode::Unknown,
         },
         scope: match decl.scope.as_str() {
-            h_config::CACHE_SCOPE_SHARED => CacheScope::Shared,
-            h_config::CACHE_SCOPE_ACCOUNT => CacheScope::Account,
+            jw_config::CACHE_SCOPE_SHARED => CacheScope::Shared,
+            jw_config::CACHE_SCOPE_ACCOUNT => CacheScope::Account,
             _ => CacheScope::Unknown,
         },
         ttl_ms: decl.ttl_ms,
@@ -76,13 +76,13 @@ pub fn apply(opts: &mut AgentOptions, cfg: &Config, provider: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use h_config::CacheProviderConfig;
+    use jw_config::CacheProviderConfig;
 
     fn declared(host: &str, allows: bool) -> CacheProviderConfig {
         CacheProviderConfig {
             host: host.into(),
-            mode: h_config::CACHE_MODE_EXPLICIT.to_string(),
-            scope: h_config::CACHE_SCOPE_ACCOUNT.to_string(),
+            mode: jw_config::CACHE_MODE_EXPLICIT.to_string(),
+            scope: jw_config::CACHE_SCOPE_ACCOUNT.to_string(),
             ttl_ms: Some(300_000),
             static_prefix: true,
             allows_history_rewrite: allows,

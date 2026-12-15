@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use h_agent::Cancel;
-use h_core::Error;
-use h_llm::ToolSpec;
-use h_tool::{Call, Result as ToolResult, Tool, CODE_CANCELLED, ERR_BAD_ARGS};
+use jw_agent::Cancel;
+use jw_core::Error;
+use jw_llm::ToolSpec;
+use jw_tool::{Call, Result as ToolResult, Tool, CODE_CANCELLED, ERR_BAD_ARGS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -218,7 +218,7 @@ impl Tool for DelegateTool {
             return match run {
                 Ok(out) => result(out, None, false),
                 Err(e) => {
-                    if h_agent::is_cancelled(&e) {
+                    if jw_agent::is_cancelled(&e) {
                         cancelled_result("")
                     } else {
                         result(ChildRun::default(), Some(e), false)
@@ -350,7 +350,7 @@ impl Tool for DelegateTool {
         let out = match run {
             Ok(out) => out,
             Err(e) => {
-                if h_agent::is_cancelled(&e) {
+                if jw_agent::is_cancelled(&e) {
                     return cancelled_result("");
                 }
                 return result(ChildRun::default(), Some(e), schema.is_some());

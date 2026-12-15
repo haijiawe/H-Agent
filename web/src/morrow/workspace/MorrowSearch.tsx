@@ -21,7 +21,7 @@
 //      贵得多：文件名下面直接给整条相对路径，读者可以自己去盘上找。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, HClient, type WorkspaceHit, type WorkspaceSearch } from '../../api/core/client';
+import { captureToken, JwClient, type WorkspaceHit, type WorkspaceSearch } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { SearchIcon } from '../shared/icons';
 import { t as ui } from '../../i18n';
@@ -30,7 +30,7 @@ import './morrow-search.css';
 /**
  * 面板用到的那一个调用。
  *
- * 不直接收 `HApi`：它要求二十多个方法，而这里只碰一个。收窄之后 MorrowShell
+ * 不直接收 `JwApi`：它要求二十多个方法，而这里只碰一个。收窄之后 MorrowShell
  * 继续按原样 `<MorrowSearch model={...} onClose={...} />` 调用（数据源缺省由面板
  * 自己拿页面的 token 现建），测试也不用为了一个方法伪造整张接口。
  */
@@ -61,9 +61,9 @@ export interface MorrowSearchProps {
 const DEBOUNCE_MS = 150;
 
 /** 缺省数据源：和 MorrowConnectors / MorrowMemory 一样，用页面的 token 现建一个。 */
-let sharedClient: HClient | null = null;
+let sharedClient: JwClient | null = null;
 function defaultSource(): SearchApi {
-  sharedClient ??= new HClient({ token: captureToken() });
+  sharedClient ??= new JwClient({ token: captureToken() });
   return sharedClient;
 }
 

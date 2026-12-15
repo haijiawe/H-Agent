@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use h_core::{Error, ErrorKind, Result};
+use jw_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -69,7 +69,7 @@ fn image_block(media_type: &str, data: &[u8]) -> Value {
         "source": {
             "type": "base64",
             "media_type": media_type,
-            "data": h_core::codec::base64_encode_padded(data),
+            "data": jw_core::codec::base64_encode_padded(data),
         }
     })
 }

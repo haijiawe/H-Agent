@@ -292,19 +292,19 @@ export function MarketSection({
           <button
             type="button"
             className="settings-market-command"
-            onClick={() => void copyCommand('h plugin new hello')}
+            onClick={() => void copyCommand('jw plugin new hello')}
           >
-            <code>h plugin new hello</code>
-            <span>{copied === 'h plugin new hello' ? ui('market.dev.copied') : ui('market.dev.copy')}</span>
+            <code>jw plugin new hello</code>
+            <span>{copied === 'jw plugin new hello' ? ui('market.dev.copied') : ui('market.dev.copy')}</span>
           </button>
           <button
             type="button"
             className="settings-market-command"
-            onClick={() => void copyCommand(`h plugin call hello hello --args '{"name":"world"}'`)}
+            onClick={() => void copyCommand(`jw plugin call hello hello --args '{"name":"world"}'`)}
           >
-            <code>{`h plugin call hello hello --args '{"name":"world"}'`}</code>
+            <code>{`jw plugin call hello hello --args '{"name":"world"}'`}</code>
             <span>
-              {copied === `h plugin call hello hello --args '{"name":"world"}'`
+              {copied === `jw plugin call hello hello --args '{"name":"world"}'`
                 ? ui('market.dev.copied')
                 : ui('market.dev.copy')}
             </span>

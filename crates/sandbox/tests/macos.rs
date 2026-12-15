@@ -19,17 +19,17 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use h_sandbox::{available, new, Mode, Spec};
+use jw_sandbox::{available, new, Mode, Spec};
 
 fn scratch(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join("h-sandbox-macos-it").join(name);
+    let path = std::env::temp_dir().join("jw-sandbox-macos-it").join(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("create scratch directory");
     std::fs::canonicalize(path).expect("canonical scratch directory")
 }
 
 fn helper() -> &'static str {
-    env!("CARGO_BIN_EXE_h-sandbox-helper")
+    env!("CARGO_BIN_EXE_jw-sandbox-helper")
 }
 
 fn spec_in(mode: Mode, workspace: &Path) -> Spec {

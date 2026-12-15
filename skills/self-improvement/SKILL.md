@@ -1,6 +1,6 @@
 ---
 name: self-improvement
-description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --brief` 的简报，复现、改原因（必要时重构）、补检查、再用同一张卡和 gate 复测；把重复两次的流程固化成新技能。任何“我变强了”的结论必须有前后证据，不能只凭一次跑通或口头声称。
+description: 用 JW 自己的评测失败驱动下一轮改进：读 `jw eval --brief` 的简报，复现、改原因（必要时重构）、补检查、再用同一张卡和 gate 复测；把重复两次的流程固化成新技能。任何“我变强了”的结论必须有前后证据，不能只凭一次跑通或口头声称。
 ---
 
 # 自我改进循环
@@ -18,21 +18,21 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 在改动任何东西之前，先跑只读探测，确认自己不是在猜：
 
-    h eval --general
-    h eval --general --live --list
-    h skill list
-    h doctor
+    jw eval --general
+    jw eval --general --live --list
+    jw skill list
+    jw doctor
 
-- 离线 `h eval --general` 只证明卡、fixture 和检查器一致，不证明模型会做。
+- 离线 `jw eval --general` 只证明卡、fixture 和检查器一致，不证明模型会做。
 - `--live` 需要真实 provider；没有模型或额度时，停在离线层，明确说“没跑真实模型”，不要伪造通过。
-- `h skill list` 显示模型实际被提供的技能；`h doctor` 显示环境能力。两者都可能为空，为空就说为空。
+- `jw skill list` 显示模型实际被提供的技能；`jw doctor` 显示环境能力。两者都可能为空，为空就说为空。
 
 ## 0.5 先读自己的日常，再决定改什么
 
 评测卡回答“这组任务过不过”，不回答“我平时把时间花在哪”。在给自己加功能之前，先让
-`h self habit` 读一遍自己的 session 日志：
+`jw self habit` 读一遍自己的 session 日志：
 
-    h self habit --days 14 --brief
+    jw self habit --days 14 --brief
 
 它把 `<data-dir>/sessions` 里真实发生的工具调用、失败、长回合、压缩和审批拒绝聚合成
 `report.md` / `report.json` / `brief.md`，按证据给出 `H1`…`H5` 的摩擦提案。`errors` 是
@@ -43,9 +43,9 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 要把“选摩擦 → 写简报 → 隔离修复 → 门禁 → 合并 → 记账”也交给机器，用：
 
-    h self habit --evolve --dry-run
-    h self habit --evolve --model <model-id> --recheck
-    h self habit --evolve --model <model-id> --apply --recheck
+    jw self habit --evolve --dry-run
+    jw self habit --evolve --model <model-id> --recheck
+    jw self habit --evolve --model <model-id> --apply --recheck
 
 不带 `--apply` 是 proposal，补丁留在工作树；带 `--apply --recheck` 时，复测发生在
 合并之前：只有 `better` 或 `flat` 才合并并创建 `evolve/gen-NNNN`、追加一条 `baseline`
@@ -68,10 +68,10 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 用 `--brief` 把失败变成可带走的证据，而不是终端里滚掉的一行：
 
-    h eval --general --live --repeat 3 \
+    jw eval --general --live --repeat 3 \
       --model <model-id> \
-      --history .h/eval-history \
-      --brief .h/improvements \
+      --history .jw/eval-history \
+      --brief .jw/improvements \
       --keep
 
 每次命令会在 `--brief` 下建一个独立运行目录，里面有 `index.md` 和每张失败卡一份 Markdown。卡简报含：失败检查、最终答复、token/工具计数、保留的工作区（带 `--keep` 时）、复现命令，以及“不要改期望值”的约束。没有失败也会写索引，空结果同样留痕。
@@ -82,7 +82,7 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 同一张卡、同一个模型，按简报里的命令原样复现：
 
-    h eval --general --live --task <id> --model <model-id> --keep
+    jw eval --general --live --task <id> --model <model-id> --keep
 
 - 如果稳定失败：这是产品/卡的问题，继续第 3 步。
 - 如果时好时坏：先按抖动处理。用 `--repeat 3` 再跑，找超时、临时目录、进程回收、网络重试一类原因；不要把检查改严来“消灭”抖动。
@@ -104,10 +104,10 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 ## 4. 修完必须复测
 
 如果想让机器把“读简报 → 在工作树里改 → 跑门禁 → 复测同一张卡”走完，先用
-`h self repair`：
+`jw self repair`：
 
-    h self repair <brief-dir> --dry-run
-    h self repair <brief-dir> --model <model-id> --task <id>
+    jw self repair <brief-dir> --dry-run
+    jw self repair <brief-dir> --model <model-id> --task <id>
 
 它从当前 `HEAD` 开一个临时工作树，模型只改工作树；`repair.patch`、`verify.log` 和
 `eval.log` 都留在运行目录。默认不合并，先人工读 patch 和日志；确认后才加 `--apply`。
@@ -116,22 +116,22 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 自动修复不替代判据：`eval: PASS` 才是同一张卡复测通过，`verify: PASS` 才是仓库门禁通过。
 两者都绿之前，仍然只能叫“尝试”。
 
-如果连“跑评测 → 生成失败简报 → 修复”的编排也要机器走，用 `h self cycle`：
+如果连“跑评测 → 生成失败简报 → 修复”的编排也要机器走，用 `jw self cycle`：
 
-    h self cycle --task <id> --model <model-id> --dry-run
-    h self cycle --task <id> --model <model-id> --rounds 1
-    h self cycle --task <id> --model <model-id> --rounds 2 --apply
+    jw self cycle --task <id> --model <model-id> --dry-run
+    jw self cycle --task <id> --model <model-id> --rounds 1
+    jw self cycle --task <id> --model <model-id> --rounds 2 --apply
 
 它先跑一张 live 卡；通过就结束，不调用修复。失败时读取该轮最新的 `index.md`，交给
 `self repair --task <id>`。默认不合并，结果是 `proposal`：补丁和验证日志留在工作树里。
 只有显式 `--apply` 才会合并，然后下一轮从合并后的 checkout 复测。没有简报的评测失败
 直接退出 1，不会凭猜测改代码。
 
-如果要求“别的卡也不能退步”，用全量版 `h self evolve`：
+如果要求“别的卡也不能退步”，用全量版 `jw self evolve`：
 
-    h self evolve --baseline <baseline.json> --model <model-id> --dry-run
-    h self evolve --baseline <baseline.json> --model <model-id> --rounds 1
-    h self evolve --baseline <baseline.json> --model <model-id> --rounds 1 --apply
+    jw self evolve --baseline <baseline.json> --model <model-id> --dry-run
+    jw self evolve --baseline <baseline.json> --model <model-id> --rounds 1
+    jw self evolve --baseline <baseline.json> --model <model-id> --rounds 1 --apply
 
 它先跑完整 general-live 卡集并过 baseline gate，取第一张失败卡交给 repair，然后在修复
 工作树里重跑全部卡。只有卡总数不变、通过数严格增加、且 gate 通过才允许 `--apply`；
@@ -149,11 +149,11 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 成功 `--apply` 会打本地 lightweight 标签 `evolve/gen-NNNN`（`--no-tag` 关闭）。用
 
-    h self history
-    h self history --json
-    h self review
-    h self review --from evolve/gen-0001 --to evolve/gen-0002
-    h self review --json
+    jw self history
+    jw self history --json
+    jw self review
+    jw self review --from evolve/gen-0001 --to evolve/gen-0002
+    jw self review --json
     git diff evolve/gen-0001..evolve/gen-0002
 
 对照每一代的分数与代码差异。`self history` 只列账本；`self review` 才把两个 tag 的
@@ -161,11 +161,11 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 `flat`：习惯摩擦计数是越低越好，评测通过数是越高越好。它不会把 `H1=14 -> H1=15` 说成
 提升。标签创建失败是 `tag-failed` 并退出 1，不要把它当成一次干净提升。
 
-要从零造一张更难的卡，用 `h self grow`：
+要从零造一张更难的卡，用 `jw self grow`：
 
-    h self grow --from G6 --model <model-id> --dry-run
-    h self grow --from G6 --model <model-id>
-    h self grow --from G6 --model <model-id> --apply
+    jw self grow --from G6 --model <model-id> --dry-run
+    jw self grow --from G6 --model <model-id>
+    jw self grow --from G6 --model <model-id> --apply
 
 它让模型在隔离工作树里只新增一张卡，先要求新卡在当前 checkout 上真实失败，再交给
 `self repair`；修复前后都要求旧卡集完整通过，最终 `旧卡 + 新卡` 全绿才合并。新卡直接
@@ -174,39 +174,39 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 要回放一张自己写的卡，而不是让模型出卡，加 `--card <file>`：
 
-    h self grow --from G6 --card .\g10.json --model <model-id> --dry-run
-    h self grow --from G6 --card .\g10.json --model <model-id> --apply
+    jw self grow --from G6 --card .\g10.json --model <model-id> --dry-run
+    jw self grow --from G6 --card .\g10.json --model <model-id> --apply
 
 `--card` 仍然要求 `--from` 作为名义来源；卡会被复制成
 `tests/golden/general/<id 小写>-harder.json`，之后走同一套“先失败、再修复、旧卡不退步、
 全量通过”的门禁。它不是跳过门禁的捷径。
 
 卡里的检查可以写 `{"kind":"command","argv":[...],"stdoutContains":[...],"liveOnly":true}`。
-命令检查会用当前 H 二进制在卡工作区里真的执行，能挡住“模型提前拼好产物文件”这种
+命令检查会用当前 JW 二进制在卡工作区里真的执行，能挡住“模型提前拼好产物文件”这种
 绕过；`path` 只是报告标签，不是文件路径。它没有超时，命令挂起会拖住评测。
 
-要把已验证的流程固化成技能，用 `h self skill`：
+要把已验证的流程固化成技能，用 `jw self skill`：
 
-    h self skill --from G9 --name <slug> --smoke-card G9 --dry-run
-    h self skill --from G9 --name <slug> --smoke-card G9
-    h self skill --from G9 --name <slug> --smoke-card G9 --apply
+    jw self skill --from G9 --name <slug> --smoke-card G9 --dry-run
+    jw self skill --from G9 --name <slug> --smoke-card G9
+    jw self skill --from G9 --name <slug> --smoke-card G9 --apply
 
 它只允许写 `skills/<name>/SKILL.md`，检查 frontmatter 和四段正文，先装到临时 root，
-再跑仓库门禁；`--smoke-card` 用临时 `H_HOME` 复测该卡。`codified` 才表示安装、
+再跑仓库门禁；`--smoke-card` 用临时 `JW_HOME` 复测该卡。`codified` 才表示安装、
 门禁和 smoke 都过了；任何一步失败都不合并。
 
 手工路径仍然是：
 
 先单卡：
 
-    h eval --general --live --task <id> --model <model-id> --keep
+    jw eval --general --live --task <id> --model <model-id> --keep
 
 再全量：
 
-    h eval --general
-    h eval --general --live --gate --baseline <baseline.json>
+    jw eval --general
+    jw eval --general --live --gate --baseline <baseline.json>
 
-再代码门禁（在 H 仓库里）：
+再代码门禁（在 JW 仓库里）：
 
     powershell -File check.ps1
 
@@ -227,14 +227,14 @@ description: 用 H 自己的评测失败驱动下一轮改进：读 `h eval --br
 
 写完先装到临时 root 让同一个 scanner 验一遍：
 
-    h skill install --from skills/<name> --root <tmp-skill-root>
-    h skill list --root <tmp-skill-root>
+    jw skill install --from skills/<name> --root <tmp-skill-root>
+    jw skill list --root <tmp-skill-root>
 
 扫描器拒绝时，按它给的原话修 frontmatter 或正文，不要绕过。确认可用后，再装到真实 root：
 
-    h skill install --from skills/<name>
+    jw skill install --from skills/<name>
 
-装完用 `h skill show <name>` 读回正文，确认模型看到的是你写的那份。
+装完用 `jw skill show <name>` 读回正文，确认模型看到的是你写的那份。
 
 ## 6. 停止条件
 

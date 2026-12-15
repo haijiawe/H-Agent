@@ -8,9 +8,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use h_core::{Error, ErrorKind, Event, Result};
-use h_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
-use h_session::{Projection, Snapshot};
+use jw_core::{Error, ErrorKind, Event, Result};
+use jw_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
+use jw_session::{Projection, Snapshot};
 use serde_json::{Map, Value};
 
 use crate::cancel::Cancel;
@@ -434,11 +434,11 @@ impl Drop for SummarizerClose {
     }
 }
 
-/// `h-session` owns the compaction writer and declares `Summarizer` in the
+/// `jw-session` owns the compaction writer and declares `Summarizer` in the
 /// consumer, exactly as Go's `session.Summarizer` interface does. This impl is
 /// the bridge: the provider-backed summary is one implementation of that trait,
 /// not a dependency of the session crate (which must not know a model exists).
-impl h_session::Summarizer for ProviderSummarizer {
+impl jw_session::Summarizer for ProviderSummarizer {
     fn summarize(&self, events: &[Event]) -> Result<String> {
         ProviderSummarizer::summarize(self, events)
     }

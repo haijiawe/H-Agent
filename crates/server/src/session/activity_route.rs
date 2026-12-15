@@ -26,7 +26,7 @@
 //!    skipped, so one bad byte never hides a good plan.
 //!
 //! Nothing here writes: no append, no file creation, no lock.
-//! `h_session::Store::open` would create the log it cannot find, so these
+//! `jw_session::Store::open` would create the log it cannot find, so these
 //! routes read the bytes themselves, the way `goal_route` does.
 
 use std::collections::HashMap;
@@ -34,9 +34,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use h_core::{Event, EventType};
-use h_protocol::{activity_state, plan_status, Activity, ActivityCall, Plan, PlanItem};
-use h_session::visit_values;
+use jw_core::{Event, EventType};
+use jw_protocol::{activity_state, plan_status, Activity, ActivityCall, Plan, PlanItem};
+use jw_session::visit_values;
 use serde_json::Value;
 
 /// Why a fold could not answer.
@@ -634,7 +634,7 @@ mod tests {
     impl TempLog {
         fn new(label: &str) -> TempLog {
             TempLog(std::env::temp_dir().join(format!(
-                "h-activity-route-{}-{}-{}.jsonl",
+                "jw-activity-route-{}-{}-{}.jsonl",
                 label,
                 std::process::id(),
                 NEXT_FILE.fetch_add(1, Ordering::Relaxed)

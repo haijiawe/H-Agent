@@ -1,5 +1,5 @@
 [package]
-name = "h-e2e"
+name = "jw-e2e"
 description = "language-neutral end-to-end acceptance suite against the Rust h binary"
 version.workspace = true
 edition.workspace = true

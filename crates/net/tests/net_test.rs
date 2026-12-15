@@ -13,7 +13,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use h_net::{Client, ClientOptions, Proxy};
+use jw_net::{Client, ClientOptions, Proxy};
 
 /// A one-shot HTTP server: each accepted connection is answered by `handler`,
 /// which receives the request head and returns the raw bytes to write.
@@ -389,7 +389,7 @@ fn a_cross_origin_redirect_drops_credentials_but_keeps_browser_headers() {
         if head.to_ascii_lowercase().contains("authorization:") {
             flag.fetch_add(1, Ordering::SeqCst);
         }
-        if head.to_ascii_lowercase().contains("user-agent: h-test") {
+        if head.to_ascii_lowercase().contains("user-agent: jw-test") {
             ua_flag.fetch_add(1, Ordering::SeqCst);
         }
         let _ = stream.write_all(&response("200 OK", &[], "other"));
@@ -408,7 +408,7 @@ fn a_cross_origin_redirect_drops_credentials_but_keeps_browser_headers() {
             &format!("{base}/start"),
             &[
                 ("Authorization".to_string(), "Bearer secret".to_string()),
-                ("User-Agent".to_string(), "h-test".to_string()),
+                ("User-Agent".to_string(), "jw-test".to_string()),
             ],
             b"{}",
         )

@@ -34,7 +34,7 @@ export interface TerminalLink {
 export type TerminalConnect = (sessionId: string) => TerminalLink;
 
 /**
- * The production link: a WebSocket on the terminal route with the `h.v1`
+ * The production link: a WebSocket on the terminal route with the `jw.v1`
  * subprotocol. The token is not sent here — the server set the HttpOnly cookie
  * when it served the shell, exactly as for the event stream.
  */

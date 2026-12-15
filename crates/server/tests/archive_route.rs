@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 #[test]
 fn archiving_appends_one_row_and_reports_the_state() {
-    let fixture = Fixture::start("h-archive-route", "ok", "archive-route-test");
+    let fixture = Fixture::start("jw-archive-route", "ok", "archive-route-test");
     let id = fixture.create();
     let path = format!("/api/sessions/{id}/archive");
     let (status, body) = fixture.call(
@@ -32,7 +32,7 @@ fn archiving_appends_one_row_and_reports_the_state() {
 
 #[test]
 fn a_second_archive_answers_two_hundred_and_appends_nothing() {
-    let fixture = Fixture::start("h-archive-route", "again", "archive-route-test");
+    let fixture = Fixture::start("jw-archive-route", "again", "archive-route-test");
     let id = fixture.create();
     let path = format!("/api/sessions/{id}/archive");
     let (first, _) = fixture.call("POST", &path, Some(&json!({})));
@@ -43,7 +43,7 @@ fn a_second_archive_answers_two_hundred_and_appends_nothing() {
 
 #[test]
 fn an_archived_session_stays_in_the_list() {
-    let fixture = Fixture::start("h-archive-route", "listed", "archive-route-test");
+    let fixture = Fixture::start("jw-archive-route", "listed", "archive-route-test");
     let id = fixture.create();
     let (status, _) = fixture.call(
         "POST",

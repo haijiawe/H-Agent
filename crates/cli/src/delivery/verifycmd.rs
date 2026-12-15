@@ -1,7 +1,7 @@
 //! `h verify` — run the commands a repository declares.
 //!
 //! This is the executing counterpart of the `environment` tool. The tool
-//! reports `.h/environment.json` as data and never starts a process; this
+//! reports `.jw/environment.json` as data and never starts a process; this
 //! command is the operator's explicit request to run the `verify.test`,
 //! `verify.lint` and `verify.build` sections, in that order.
 //!
@@ -15,9 +15,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use h_config::Config;
-use h_sandbox::{mode_from_str, Mode, Spec as SandboxSpec};
-use h_tool::{
+use jw_config::Config;
+use jw_sandbox::{mode_from_str, Mode, Spec as SandboxSpec};
+use jw_tool::{
     truncate, Call, DefaultLimits, EnvironmentLoad, EnvironmentManifest, Limits, ShellTool, Tool,
 };
 use serde::Serialize;
@@ -27,7 +27,7 @@ use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
 pub const USAGE: &str = "usage: h verify [flags]
 
-Reads .h/environment.json in the workspace and runs its verify.test,
+Reads .jw/environment.json in the workspace and runs its verify.test,
 verify.lint and verify.build commands in order, inside the sandbox. A missing
 manifest, or a section with no commands, is a failure: \"nothing to run\" is not
 \"verified\".
@@ -52,7 +52,7 @@ exit: 0 every selected command passed, 1 a command failed or nothing could be
       run, 2 usage error
 ";
 
-const MANIFEST: &str = ".h/environment.json";
+const MANIFEST: &str = ".jw/environment.json";
 const HUMAN_OUTPUT_BYTES: i64 = 4096;
 const HUMAN_OUTPUT_LINES: i64 = 80;
 
@@ -334,7 +334,7 @@ fn value(
 }
 
 fn load_config(stderr: &mut dyn Write) -> Result<Config, i32> {
-    let path = h_config::default_path().map_err(|err| {
+    let path = jw_config::default_path().map_err(|err| {
         let _ = writeln!(stderr, "h verify: config: {err}");
         EXIT_FAILURE
     })?;
@@ -391,14 +391,14 @@ fn build_shell(
     cfg: &Config,
     workspace: &str,
     mode: Mode,
-    remote: Option<&h_tool::RemoteShell>,
+    remote: Option<&jw_tool::RemoteShell>,
 ) -> Result<ShellTool, String> {
     let mut spec = SandboxSpec::new(mode);
     spec.workspace = workspace.to_string();
     let grants = crate::grants::effective(cfg);
     crate::grants::apply_to_spec(&mut spec, &grants);
-    let enforcer: Arc<dyn h_sandbox::Enforcer> = Arc::from(
-        h_sandbox::new(spec.clone(), None).map_err(|err| format!("sandbox: {}", err.message()))?,
+    let enforcer: Arc<dyn jw_sandbox::Enforcer> = Arc::from(
+        jw_sandbox::new(spec.clone(), None).map_err(|err| format!("sandbox: {}", err.message()))?,
     );
     let mut shell = ShellTool::new(DefaultLimits)
         .with_sandbox(crate::exec_sandbox::tool_sandbox_with_spec(enforcer, spec));
@@ -469,7 +469,7 @@ fn run_command(
     }
 }
 
-fn remote_report(remote: Option<&h_tool::RemoteShell>) -> Option<RemoteReport> {
+fn remote_report(remote: Option<&jw_tool::RemoteShell>) -> Option<RemoteReport> {
     remote.map(|remote| RemoteReport {
         target: remote.target().to_string(),
         workspace: remote.workspace().to_string(),
@@ -482,7 +482,7 @@ fn error_report(
     sandbox: String,
     dry_run: bool,
     error: String,
-    remote: Option<&h_tool::RemoteShell>,
+    remote: Option<&jw_tool::RemoteShell>,
 ) -> VerifyReport {
     VerifyReport {
         workspace,
@@ -499,7 +499,7 @@ fn error_report(
 
 fn finish_remote_check(
     workspace: &str,
-    remote: Option<&h_tool::RemoteShell>,
+    remote: Option<&jw_tool::RemoteShell>,
     result: Result<(), String>,
     json: bool,
     stdout: &mut dyn Write,
@@ -893,11 +893,11 @@ mod tests {
                 .expect("clock")
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "h-verify-test-{}-{tag}-{unique}-{}",
+                "jw-verify-test-{}-{tag}-{unique}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::SeqCst)
             ));
-            fs::create_dir_all(path.join(".h")).expect("workspace");
+            fs::create_dir_all(path.join(".jw")).expect("workspace");
             Self { path }
         }
 
@@ -1130,7 +1130,7 @@ mod tests {
 
     #[test]
     fn remote_check_json_is_one_fact_not_a_verify_report() {
-        let remote = h_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
+        let remote = jw_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let code = finish_remote_check(
@@ -1153,7 +1153,7 @@ mod tests {
 
     #[test]
     fn remote_check_failure_is_json_and_sets_exit_one() {
-        let remote = h_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
+        let remote = jw_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let code = finish_remote_check(
@@ -1182,7 +1182,7 @@ mod tests {
 
     #[test]
     fn remote_check_human_success_names_both_sides() {
-        let remote = h_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
+        let remote = jw_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let code = finish_remote_check(
@@ -1329,7 +1329,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(stdout.is_empty(), "{stdout}");
         assert!(
-            stderr.contains("no environment manifest at .h/environment.json"),
+            stderr.contains("no environment manifest at .jw/environment.json"),
             "{stderr}"
         );
     }

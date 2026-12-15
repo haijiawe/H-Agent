@@ -13,12 +13,12 @@
 //!    error means the call was never attempted.
 //! 4. `shutdown` is answered and flushed before the process exits.
 //!
-//! Build it with `cargo build -p h-plugin --bin h-plugin-native`, then
+//! Build it with `cargo build -p jw-plugin --bin jw-plugin-native`, then
 //! point a `plugin.json` at the produced executable with `"runtime": "exec"`.
 
 use std::io::{BufRead, Write};
 
-use h_plugin::protocol::code;
+use jw_plugin::protocol::code;
 use serde_json::{json, Value};
 
 const NAME: &str = "native";

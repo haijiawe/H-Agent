@@ -30,14 +30,14 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use h_core::{Error, ErrorKind, Result as CoreResult};
+use jw_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
 
 /// The channel the harness uses to tell its own re-executed self what to confine.
 /// Mirrors `linux.rs`'s `HELPER_ENV`; the environment is the only thing that
 /// survives a spawn without a second binary.
-pub(crate) const HELPER_ENV: &str = "H_SANDBOX_APPCONTAINER_SPEC";
+pub(crate) const HELPER_ENV: &str = "JW_SANDBOX_APPCONTAINER_SPEC";
 
 type Sid = *mut c_void;
 type Acl = *mut c_void;
@@ -78,10 +78,10 @@ const ERROR_PATH_NOT_FOUND: u32 = 3;
 const PROFILE_ATTEMPTS: usize = 8;
 /// One identity for the whole user, used only when the profile service refuses to
 /// create new names. See `package_sid`.
-const SHARED_PROFILE: &str = "h.sandbox";
+const SHARED_PROFILE: &str = "jw.sandbox";
 /// Every profile this crate creates starts with this, which is what makes pruning
 /// possible: the profile service cannot enumerate its own profiles.
-const PROFILE_PREFIX: &str = "h.sandbox.";
+const PROFILE_PREFIX: &str = "jw.sandbox.";
 /// What `GetStdHandle` returns for a stream the parent does not have.
 const INVALID_HANDLE_VALUE: isize = -1;
 
@@ -463,7 +463,7 @@ fn profile_name(workspace: &str) -> String {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    format!("h.sandbox.{hash:016x}")
+    format!("jw.sandbox.{hash:016x}")
 }
 
 /// Create the package profile (or adopt the existing one) and return its SID.
@@ -488,7 +488,7 @@ fn package_sid(workspace: &str) -> CoreResult<Sid> {
     }
     // Fallback: a single identity for this user. This exists because the profile
     // service on a busy host starts refusing *new* names outright — measured here
-    // after roughly ninety `h.sandbox.*` profiles had accumulated: fresh
+    // after roughly ninety `jw.sandbox.*` profiles had accumulated: fresh
     // workspaces were denied for minutes at a time while the ones whose profile
     // already existed kept working. A shared identity still confines the command to
     // the directories granted to it; what it gives up is the guarantee that two
@@ -590,7 +590,7 @@ fn sid_for(profile: &str) -> CoreResult<Sid> {
     }
     let display = wide(OsStr::new("h sandbox"));
     let description = wide(OsStr::new(
-        "Filesystem and network containment for h tool processes",
+        "Filesystem and network containment for jw tool processes",
     ));
     let mut last: i32 = 0;
     for attempt in 0..PROFILE_ATTEMPTS {
@@ -686,7 +686,7 @@ fn capability_sid(text: &str) -> CoreResult<Sid> {
 fn scratch_dir(workspace: &str) -> PathBuf {
     let name = profile_name(workspace);
     let hash = name.strip_prefix(PROFILE_PREFIX).unwrap_or(&name);
-    std::env::temp_dir().join("h-scratch").join(hash)
+    std::env::temp_dir().join("jw-scratch").join(hash)
 }
 
 fn is_temp_dir(path: &Path) -> bool {
@@ -755,7 +755,7 @@ fn grant_path(
             );
         }
         if let Err(error) = step {
-            if std::env::var_os("H_SANDBOX_DEBUG").is_some() {
+            if std::env::var_os("JW_SANDBOX_DEBUG").is_some() {
                 eprintln!(
                     "sandbox: appcontainer: traverse on {} skipped: {}",
                     directory.display(),
@@ -1453,7 +1453,7 @@ pub(crate) fn helper_code() -> Option<i32> {
             return Some(1);
         }
     };
-    // Not inherited by the tool: a `h` spawned inside the sandbox must not
+    // Not inherited by the tool: a `jw` spawned inside the sandbox must not
     // think it is a wrapper too.
     std::env::remove_var(HELPER_ENV);
 
@@ -1495,18 +1495,18 @@ pub(crate) fn helper_code() -> Option<i32> {
     }
 }
 
-/// Append one line to `%TEMP%/h-sandbox-wrapper.log` when `H_SANDBOX_DEBUG`
+/// Append one line to `%TEMP%/jw-sandbox-wrapper.log` when `JW_SANDBOX_DEBUG`
 /// is set, and do nothing otherwise.
 ///
 /// The wrapper's stderr is not always a place a message survives: a test harness, a
 /// service manager or a closed pipe discards it, and all that remains is a command
 /// that never ran. A file is the one channel that works in every one of those cases.
 fn debug_log(line: &str) {
-    if std::env::var_os("H_SANDBOX_DEBUG").is_none() {
+    if std::env::var_os("JW_SANDBOX_DEBUG").is_none() {
         return;
     }
     eprintln!("h: sandbox debug: {line}");
-    let path = std::env::temp_dir().join("h-sandbox-wrapper.log");
+    let path = std::env::temp_dir().join("jw-sandbox-wrapper.log");
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -1522,7 +1522,7 @@ fn debug_log(line: &str) {
 }
 
 /// Whether this machine can create an AppContainer at all. Used by the enforcer
-/// so `support()` describes the host instead of a constant, and by `h doctor`.
+/// so `support()` describes the host instead of a constant, and by `jw doctor`.
 ///
 /// Deriving is a capability probe, not a state change: it answers "does this
 /// Windows know what an AppContainer is" without leaving a profile behind, and it
@@ -1539,7 +1539,7 @@ pub fn available() -> bool {
     if integrity_rid().is_some_and(|rid| rid < MEDIUM_INTEGRITY_RID) {
         return false;
     }
-    let probe = wide(OsStr::new("h.sandbox.probe"));
+    let probe = wide(OsStr::new("jw.sandbox.probe"));
     let mut sid: Sid = std::ptr::null_mut();
     let derived = unsafe { DeriveAppContainerSidFromAppContainerName(probe.as_ptr(), &mut sid) };
     if derived < 0 || sid.is_null() {
@@ -1688,13 +1688,13 @@ mod tests {
         let stopped = PruneReport {
             found: 57,
             removed: Vec::new(),
-            failed: vec![("h.sandbox.aa".to_string(), -2147024891)],
+            failed: vec![("jw.sandbox.aa".to_string(), -2147024891)],
             stopped_early: true,
         };
         assert!(!stopped.clean());
         let finished = PruneReport {
             found: 1,
-            removed: vec!["h.sandbox.aa".to_string()],
+            removed: vec!["jw.sandbox.aa".to_string()],
             failed: Vec::new(),
             stopped_early: false,
         };
@@ -1944,7 +1944,7 @@ mod tests {
         let root = scratch(&format!("temp-write-{nonce}"));
         let temp = std::env::temp_dir();
         let scratch = scratch_dir(&root.display().to_string());
-        let target = scratch.join(format!("h-temp-write-{nonce}.txt"));
+        let target = scratch.join(format!("jw-temp-write-{nonce}.txt"));
         let _ = std::fs::remove_file(&target);
 
         let mut container = spec(&root);

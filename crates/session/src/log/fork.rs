@@ -14,7 +14,7 @@
 //! Each carries `synthetic:true`, so a reader can tell a repair from something
 //! a model or tool actually produced. The parent is never touched.
 
-use h_core::{new_id, now_millis, Error, ErrorKind, Event, EventType, Result};
+use jw_core::{new_id, now_millis, Error, ErrorKind, Event, EventType, Result};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};

@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use h_config::Config;
-use h_core::{Error, ErrorKind};
+use jw_config::Config;
+use jw_core::{Error, ErrorKind};
 use serde::Serialize;
 
 /// A check verdict, lowercase on the wire as the Go report had it.
@@ -67,7 +67,7 @@ impl Check {
     }
 }
 
-/// The stable JSON object printed by `h doctor --json`.
+/// The stable JSON object printed by `jw doctor --json`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -223,10 +223,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return prune_profiles(json, stdout, stderr);
     }
 
-    let config_path = match h_config::default_path() {
+    let config_path = match jw_config::default_path() {
         Ok(path) => path.to_string_lossy().into_owned(),
         Err(err) => {
-            let _ = writeln!(stderr, "h doctor: {err}");
+            let _ = writeln!(stderr, "jw doctor: {err}");
             return 1;
         }
     };
@@ -299,12 +299,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 let _ = writeln!(stdout, "{text}");
             }
             Err(err) => {
-                let _ = writeln!(stderr, "h doctor: {err}");
+                let _ = writeln!(stderr, "jw doctor: {err}");
                 return 1;
             }
         }
     } else if let Err(err) = report.print(stdout) {
-        let _ = writeln!(stderr, "h doctor: {err}");
+        let _ = writeln!(stderr, "jw doctor: {err}");
         return 1;
     }
 
@@ -319,10 +319,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// a timestamped copy kept beside it, so a `--fix` run can fall back to the
 /// defaults without destroying what the operator wrote.
 fn repair_config_if_needed(
-    loaded: h_core::Result<Config>,
+    loaded: jw_core::Result<Config>,
     config_path: &str,
     stderr: &mut dyn Write,
-) -> (h_core::Result<Config>, Vec<String>) {
+) -> (jw_core::Result<Config>, Vec<String>) {
     let broken = match &loaded {
         Err(err) => err.is(ErrorKind::Json) || err.is(ErrorKind::Invalid),
         Ok(config) => config
@@ -336,7 +336,11 @@ fn repair_config_if_needed(
     let backup = match backup_config(Path::new(config_path)) {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "h doctor: cannot move aside {}: {err}", config_path);
+            let _ = writeln!(
+                stderr,
+                "jw doctor: cannot move aside {}: {err}",
+                config_path
+            );
             return (loaded, Vec::new());
         }
     };
@@ -345,7 +349,7 @@ fn repair_config_if_needed(
         config_path,
         backup.display()
     );
-    let _ = writeln!(stderr, "h doctor: fixed {note}");
+    let _ = writeln!(stderr, "jw doctor: fixed {note}");
     (Config::load(Path::new(config_path)), vec![note])
 }
 
@@ -385,10 +389,10 @@ fn backup_config(path: &Path) -> std::io::Result<PathBuf> {
 fn prune_profiles(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     #[cfg(target_os = "windows")]
     {
-        let report = match h_sandbox::prune_appcontainer_profiles() {
+        let report = match jw_sandbox::prune_appcontainer_profiles() {
             Ok(report) => report,
             Err(error) => {
-                let _ = writeln!(stderr, "h doctor: {}", error.message());
+                let _ = writeln!(stderr, "jw doctor: {}", error.message());
                 return 1;
             }
         };
@@ -408,7 +412,7 @@ fn prune_profiles(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) ->
                     let _ = writeln!(stdout, "{text}");
                 }
                 Err(error) => {
-                    let _ = writeln!(stderr, "h doctor: {error}");
+                    let _ = writeln!(stderr, "jw doctor: {error}");
                     return 1;
                 }
             }
@@ -428,7 +432,7 @@ fn prune_profiles(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) ->
                 // found would otherwise read as "the tool gave up after one try".
                 let _ = writeln!(
                     stderr,
-                    "h doctor: the profile service is refusing deletes right now; \
+                    "jw doctor: the profile service is refusing deletes right now; \
                      the rest were not attempted — retrying in a few minutes is the fix"
                 );
             }
@@ -482,7 +486,7 @@ fn check_config(options: &DoctorOptions<'_>) -> Check {
     match config.validate() {
         Ok(()) => Check::new("config", Status::Ok, "valid"),
         Err(err) => {
-            Check::new("config", Status::Fail, err.to_string()).with_hint("run: h doctor --fix")
+            Check::new("config", Status::Fail, err.to_string()).with_hint("run: jw doctor --fix")
         }
     }
 }
@@ -552,7 +556,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             "no config: nothing says which sandbox mode to check",
         );
     };
-    let Some(mode) = h_sandbox::mode_from_str(&config.sandbox) else {
+    let Some(mode) = jw_sandbox::mode_from_str(&config.sandbox) else {
         return Check::new(
             "sandbox",
             Status::Skip,
@@ -562,7 +566,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             ),
         );
     };
-    let mut spec = h_sandbox::Spec::new(mode);
+    let mut spec = jw_sandbox::Spec::new(mode);
     spec.workspace = options.workspace.clone();
     // Ask about the spec a turn would actually build: a report on a layout the
     // product never uses would describe a sandbox nobody runs.
@@ -570,7 +574,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
     spec.extra_read = grants.read;
     spec.extra_write = grants.write;
     spec.allow_net = grants.allow_net;
-    match h_sandbox::new(spec, None) {
+    match jw_sandbox::new(spec, None) {
         Ok(enforcer) => {
             let support = enforcer.support();
             let detail = if support.detail.is_empty() {
@@ -578,7 +582,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             } else {
                 format!("{}: {}", enforcer.name(), support.detail)
             };
-            if mode.as_str() == h_config::SANDBOX_FULL_ACCESS {
+            if mode.as_str() == jw_config::SANDBOX_FULL_ACCESS {
                 Check::new("sandbox", Status::Skip, detail)
             } else if !support.filesystem {
                 Check::new("sandbox", Status::Warn, detail).with_hint(
@@ -594,7 +598,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             // `err.message()` would repeat the `sandbox: mode ...` wrapper the
             // Go report did not show in the detail column.
             let detail = std::error::Error::source(&err)
-                .and_then(|source| source.downcast_ref::<h_sandbox::UnavailableError>())
+                .and_then(|source| source.downcast_ref::<jw_sandbox::UnavailableError>())
                 .map(|unavailable| unavailable.support.detail.clone())
                 .unwrap_or_else(|| err.message().to_string());
             Check::new("sandbox", Status::Fail, detail).with_hint(format!(
@@ -674,13 +678,13 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
     let base = if !options.base_url.trim().is_empty() {
         options.base_url
     } else {
-        std::env::var("H_BASE_URL")
+        std::env::var("JW_BASE_URL")
             .ok()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "https://api.openai.com/v1".to_string())
     };
     let url = format!("{}/models", base.trim_end_matches('/'));
-    match http_head(&url, std::env::var("H_API_KEY").ok().as_deref()) {
+    match http_head(&url, std::env::var("JW_API_KEY").ok().as_deref()) {
         Err(HeadError::Build(err)) => Check::new(
             "model",
             Status::Warn,
@@ -690,7 +694,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
             ),
         )
         .with_hint(
-            "check baseUrl in config.json (or H_BASE_URL): it must be an http(s) base URL \
+            "check baseUrl in config.json (or JW_BASE_URL): it must be an http(s) base URL \
              such as https://api.openai.com/v1",
         ),
         Err(HeadError::Transport(err)) => Check::new(
@@ -700,7 +704,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
         )
         .with_hint(
             "offline is supported; start the endpoint (or fix baseUrl in config.json / \
-             H_BASE_URL) before the first turn",
+             JW_BASE_URL) before the first turn",
         ),
         Ok(status) if (200..300).contains(&status) => Check::new(
             "model",
@@ -716,7 +720,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
             ),
         )
         .with_hint(
-            "set H_API_KEY to a key the endpoint accepts; the request either had no key \
+            "set JW_API_KEY to a key the endpoint accepts; the request either had no key \
              or a rejected one",
         ),
         Ok(status) => Check::new(
@@ -726,7 +730,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
         )
         .with_hint(format!(
             "the endpoint is reachable but {url} did not succeed; check baseUrl in config.json \
-             (or H_BASE_URL) points at an OpenAI-compatible API"
+             (or JW_BASE_URL) points at an OpenAI-compatible API"
         )),
     }
 }
@@ -911,7 +915,7 @@ fn check_general_office(availability: &crate::office::Availability) -> Check {
 
 /// Whether a Chromium-family browser the browser tools can drive is installed.
 fn check_general_browser() -> Check {
-    if h_tool::builtin::BrowserCheck::available() {
+    if jw_tool::builtin::BrowserCheck::available() {
         Check::new(
             "general.browser",
             Status::Ok,
@@ -943,9 +947,9 @@ fn check_general_search(options: &DoctorOptions<'_>) -> Check {
         );
     };
     let kind = match search.kind {
-        h_tool::SearchKind::Json => "json",
-        h_tool::SearchKind::DuckDuckGo => "duckduckgo",
-        h_tool::SearchKind::Bing => "bing",
+        jw_tool::SearchKind::Json => "json",
+        jw_tool::SearchKind::DuckDuckGo => "duckduckgo",
+        jw_tool::SearchKind::Bing => "bing",
     };
     Check::new(
         "general.search",
@@ -964,16 +968,16 @@ fn check_general_search(options: &DoctorOptions<'_>) -> Check {
 
 /// Whether `read_media` can transcribe: it needs an operator command.
 fn check_general_asr() -> Check {
-    match std::env::var("H_ASR_CMD") {
+    match std::env::var("JW_ASR_CMD") {
         Ok(value) if !value.trim().is_empty() => Check::new(
             "general.asr",
             Status::Ok,
-            "H_ASR_CMD is set; read_media transcript can run",
+            "JW_ASR_CMD is set; read_media transcript can run",
         ),
         _ => Check::new(
             "general.asr",
             Status::Skip,
-            "no H_ASR_CMD; read_media transcript is unavailable",
+            "no JW_ASR_CMD; read_media transcript is unavailable",
         ),
     }
 }

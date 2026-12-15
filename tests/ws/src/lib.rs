@@ -8,7 +8,7 @@
 //! frozen contract the assertion fails, and the disagreement is reported to the
 //! lead rather than weakened here.
 //!
-//! Only `std::net` and `serde_json` are used for the client. `h-server` is a
+//! Only `std::net` and `serde_json` are used for the client. `jw-server` is a
 //! path dependency on the crate under test, not a new external dependency; the
 //! runner needs it to set `ping_interval`/`delta_interval` without wall-clock
 //! flake.
@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use h_core::Result as HResult;
-use h_server::{Options, Server, TurnContext, TurnRunner};
+use jw_core::Result as JwResult;
+use jw_server::{Options, Server, TurnContext, TurnRunner};
 use serde_json::Value;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -45,7 +45,7 @@ struct Runner {
 }
 
 impl TurnRunner for Runner {
-    fn run_turn(&self, ctx: &TurnContext, _session_id: &str, _text: &str) -> HResult<()> {
+    fn run_turn(&self, ctx: &TurnContext, _session_id: &str, _text: &str) -> JwResult<()> {
         let receiver = self.release.lock().expect("release lock");
         let _ = receiver.recv();
         if let Some(delta) = &self.delta {
@@ -54,7 +54,7 @@ impl TurnRunner for Runner {
         Ok(())
     }
 
-    fn cancel(&self) -> HResult<()> {
+    fn cancel(&self) -> JwResult<()> {
         Ok(())
     }
 }
@@ -197,8 +197,8 @@ fn canonical_bytes(bytes: &[u8]) -> String {
 fn temp_root() -> PathBuf {
     env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| env::temp_dir().join("h-target"))
-        .join("h-ws-tmp")
+        .unwrap_or_else(|| env::temp_dir().join("jw-target"))
+        .join("jw-ws-tmp")
 }
 
 struct TempDir(PathBuf);
@@ -319,7 +319,7 @@ impl Harness {
     fn post_message(&self, session_id: &str, text: &str) {
         let body = format!("{{\"text\":{}}}", serde_json::to_string(text).unwrap());
         let request = format!(
-            "POST /api/sessions/{session_id}/messages HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-H-Protocol: 1\r\nOrigin: http://{addr}\r\nIdempotency-Key: ws-golden-{session_id}\r\nConnection: close\r\n\r\n{body}",
+            "POST /api/sessions/{session_id}/messages HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-JW-Protocol: 1\r\nOrigin: http://{addr}\r\nIdempotency-Key: ws-golden-{session_id}\r\nConnection: close\r\n\r\n{body}",
             self.addr,
             body.len(),
             addr = self.addr
@@ -396,7 +396,7 @@ fn dial(addr: &str, session_id: &str, after: u64, token: &str) -> (Option<WsClie
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let key = format!("ws-golden-{session_id}-{after}");
     let request = format!(
-        "GET /api/sessions/{session_id}/stream?after={after} HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nX-H-Protocol: 1\r\nOrigin: http://{addr}\r\nAuthorization: Bearer {token}\r\n\r\n"
+        "GET /api/sessions/{session_id}/stream?after={after} HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nX-JW-Protocol: 1\r\nOrigin: http://{addr}\r\nAuthorization: Bearer {token}\r\n\r\n"
     );
     stream
         .write_all(request.as_bytes())
@@ -406,7 +406,7 @@ fn dial(addr: &str, session_id: &str, after: u64, token: &str) -> (Option<WsClie
         return (None, response);
     }
     assert_eq!(
-        response.headers.get("x-h-protocol").map(String::as_str),
+        response.headers.get("x-jw-protocol").map(String::as_str),
         Some("1")
     );
     let accept = response
@@ -799,7 +799,7 @@ fn snapshot_session_stays_frozen_while_http_gains_title() {
     );
 
     let request = format!(
-        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-H-Protocol: 1\r\nConnection: close\r\n\r\n",
+        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-JW-Protocol: 1\r\nConnection: close\r\n\r\n",
         harness.addr
     );
     let mut stream = TcpStream::connect(&harness.addr).expect("connect GET");

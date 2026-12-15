@@ -1,4 +1,4 @@
-//! `h market`: search an index, install a bundle, and take it back out.
+//! `jw market`: search an index, install a bundle, and take it back out.
 //!
 //! A bundle is a gzipped tarball whose digest is published in the index. The
 //! crate does the verifying (`crates/market`); this command is the part that
@@ -12,7 +12,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use h_market::{Bundle, Removed, Store};
+use jw_market::{Bundle, Removed, Store};
 
 use crate::flags::FlagParser;
 
@@ -20,7 +20,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: h market <command> [flags]
+pub const USAGE: &str = "usage: jw market <command> [flags]
 
 Install plugin bundles from an index into <dataDir>/market. A bundle is a gzipped
 tarball; the index publishes its SHA-256 and the install refuses any tarball that
@@ -98,7 +98,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     };
     let store = match store_of(&opt) {
         Ok(store) => store,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
 
     let positional = positional(&reordered, &command);
@@ -110,7 +110,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "verify" => verify(&store, &opt, &positional, stdout, stderr),
         "pack" => pack(&opt, &positional, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h market: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(stderr, "jw market: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
@@ -118,7 +118,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut parser = FlagParser::new(args, "h market", stderr);
+    let mut parser = FlagParser::new(args, "jw market", stderr);
     while let Some(flag) = parser.next_flag()? {
         match flag.name.as_str() {
             "json" if flag.inline.is_none() => opt.json = true,
@@ -142,7 +142,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
     Ok(opt)
 }
 
-fn store_of(opt: &Options) -> h_core::Result<Store> {
+fn store_of(opt: &Options) -> jw_core::Result<Store> {
     if !opt.root.trim().is_empty() {
         return Ok(Store::new(PathBuf::from(opt.root.trim())));
     }
@@ -159,21 +159,21 @@ fn store_of(opt: &Options) -> h_core::Result<Store> {
 /// `--trusted-keys` names a file explicitly; otherwise the market root's own
 /// `trusted-keys.json` is read, and its absence is not an error — an operator who
 /// has configured no trust installs unsigned bundles and is refused signed ones.
-fn trusted_keys(store: &Store, opt: &Options) -> h_core::Result<Option<h_market::TrustedKeys>> {
+fn trusted_keys(store: &Store, opt: &Options) -> jw_core::Result<Option<jw_market::TrustedKeys>> {
     if opt.trusted_keys.trim().is_empty() {
-        return h_market::TrustedKeys::load(store);
+        return jw_market::TrustedKeys::load(store);
     }
     let path = PathBuf::from(opt.trusted_keys.trim());
     let bytes = std::fs::read(&path).map_err(|error| {
-        h_core::Error::new(
-            h_core::ErrorKind::NotFound,
+        jw_core::Error::new(
+            jw_core::ErrorKind::NotFound,
             format!(
                 "market: cannot read trusted keys {}: {error}",
                 path.display()
             ),
         )
     })?;
-    h_market::TrustedKeys::parse(&bytes).map(Some)
+    jw_market::TrustedKeys::parse(&bytes).map(Some)
 }
 
 fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
@@ -214,15 +214,15 @@ fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
     out
 }
 
-fn fail(stderr: &mut dyn Write, command: &str, err: &h_core::Error) -> i32 {
+fn fail(stderr: &mut dyn Write, command: &str, err: &jw_core::Error) -> i32 {
     let _ = writeln!(stderr, "{command}: {}", err.message());
     EXIT_FAILURE
 }
 
 fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let records = match h_market::list(store) {
+    let records = match jw_market::list(store) {
         Ok(records) => records,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
     if opt.json {
         let rows: Vec<serde_json::Value> = records
@@ -242,7 +242,7 @@ fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn W
         return crate::write_json(
             stdout,
             stderr,
-            "h market",
+            "jw market",
             &serde_json::json!({
                 "root": store.root().display().to_string(),
                 "bundles": rows,
@@ -282,7 +282,7 @@ fn search(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(needle) = positional.first() else {
-        let _ = writeln!(stderr, "h market: search needs a word to look for");
+        let _ = writeln!(stderr, "jw market: search needs a word to look for");
         return EXIT_USAGE;
     };
     let index = match fetch_index(opt, stdout, stderr) {
@@ -301,7 +301,7 @@ fn search(
     // The host platform is reported alongside the rows, because "is there a
     // build for me" is the first question a native bundle raises and the answer
     // is not visible in a name and a version.
-    let here = h_market::host_platform();
+    let here = jw_market::host_platform();
     if opt.json {
         let rows: Vec<serde_json::Value> = hits
             .iter()
@@ -320,7 +320,7 @@ fn search(
         return crate::write_json(
             stdout,
             stderr,
-            "h market",
+            "jw market",
             &serde_json::json!({
                 "query": needle,
                 "host": here.label(),
@@ -353,7 +353,7 @@ fn search(
     if unusable > 0 {
         let _ = writeln!(
             stderr,
-            "h market: {unusable} of {} row(s) have no build for {}; install would refuse them",
+            "jw market: {unusable} of {} row(s) have no build for {}; install would refuse them",
             hits.len(),
             here.label()
         );
@@ -369,7 +369,7 @@ fn install(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(spec) = positional.first() else {
-        let _ = writeln!(stderr, "h market: install needs a bundle name");
+        let _ = writeln!(stderr, "jw market: install needs a bundle name");
         return EXIT_USAGE;
     };
     let (name, requirement) = match spec.split_once('@') {
@@ -377,7 +377,7 @@ fn install(
         None => (*spec, "*"),
     };
     if name.trim().is_empty() {
-        let _ = writeln!(stderr, "h market: install needs a bundle name");
+        let _ = writeln!(stderr, "jw market: install needs a bundle name");
         return EXIT_USAGE;
     }
     let index = match fetch_index(opt, stdout, stderr) {
@@ -386,31 +386,31 @@ fn install(
     };
     let bundle = match index.resolve(name, requirement) {
         Ok(bundle) => bundle.clone(),
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
     if opt.force {
         // `install` refuses an existing directory outright, and it is right to:
         // deleting a directory no record describes is the loss the crate exists
         // to prevent. So `--force` is an explicit uninstall first, not an
         // overwrite — and the uninstall keeps its own tamper check.
-        match h_market::uninstall(store, &bundle.name) {
+        match jw_market::uninstall(store, &bundle.name) {
             Ok(removed) => report_removed(stdout, &removed),
-            Err(err) if err.kind() == h_core::ErrorKind::NotFound => {}
-            Err(err) => return fail(stderr, "h market", &err),
+            Err(err) if err.kind() == jw_core::ErrorKind::NotFound => {}
+            Err(err) => return fail(stderr, "jw market", &err),
         }
     }
     let client = match market_client() {
         Ok(client) => client,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
     // Trust before downloading: a bundle signed by a key this root does not know
     // is a refusal about the index, and answering it after the transfer would
     // make an untrusted publisher cost bandwidth.
     let keys = match trusted_keys(store, opt) {
         Ok(keys) => keys,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
-    let policy = h_market::SignaturePolicy {
+    let policy = jw_market::SignaturePolicy {
         keys: keys.as_ref(),
         require: opt.require_signature,
     };
@@ -418,18 +418,18 @@ fn install(
     if let Err(err) = std::fs::create_dir_all(&downloads) {
         let _ = writeln!(
             stderr,
-            "h market: cannot create {}: {err}",
+            "jw market: cannot create {}: {err}",
             downloads.display()
         );
         return EXIT_FAILURE;
     }
-    let tarball = match h_market::download(&client, &bundle, &downloads) {
+    let tarball = match jw_market::download(&client, &bundle, &downloads) {
         Ok(path) => path,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
-    let installed = match h_market::install_with(store, &bundle, &tarball, &policy) {
+    let installed = match jw_market::install_with(store, &bundle, &tarball, &policy) {
         Ok(installed) => installed,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
     // The tarball has done its job: keeping it would double the disk cost of
     // every install and give a stale copy a chance to be reinstalled later.
@@ -438,7 +438,7 @@ fn install(
         return crate::write_json(
             stdout,
             stderr,
-            "h market",
+            "jw market",
             &serde_json::json!({
                 "name": installed.name,
                 "version": installed.version,
@@ -467,18 +467,18 @@ fn remove(
     stderr: &mut dyn Write,
 ) -> i32 {
     let Some(name) = positional.first() else {
-        let _ = writeln!(stderr, "h market: remove needs a bundle name");
+        let _ = writeln!(stderr, "jw market: remove needs a bundle name");
         return EXIT_USAGE;
     };
-    let removed = match h_market::uninstall(store, name) {
+    let removed = match jw_market::uninstall(store, name) {
         Ok(removed) => removed,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
     if opt.json {
         return crate::write_json(
             stdout,
             stderr,
-            "h market",
+            "jw market",
             &serde_json::json!({
                 "name": removed.name,
                 "version": removed.version,
@@ -510,9 +510,9 @@ fn verify(
 ) -> i32 {
     let names: Vec<String> = match positional.first() {
         Some(name) => vec![(*name).to_string()],
-        None => match h_market::list(store) {
+        None => match jw_market::list(store) {
             Ok(records) => records.into_iter().map(|record| record.name).collect(),
-            Err(err) => return fail(stderr, "h market", &err),
+            Err(err) => return fail(stderr, "jw market", &err),
         },
     };
     if names.is_empty() {
@@ -525,10 +525,10 @@ fn verify(
     }
     let mut drifted: Vec<(String, Vec<String>)> = Vec::new();
     for name in &names {
-        match h_market::modified_files(store, name) {
+        match jw_market::modified_files(store, name) {
             Ok(files) if !files.is_empty() => drifted.push((name.clone(), files)),
             Ok(_) => {}
-            Err(err) => return fail(stderr, "h market", &err),
+            Err(err) => return fail(stderr, "jw market", &err),
         }
     }
     if opt.json {
@@ -549,7 +549,7 @@ fn verify(
         }
         let _ = writeln!(
             stderr,
-            "h market: drift is not an error this command can fix; `remove` refuses too"
+            "jw market: drift is not an error this command can fix; `remove` refuses too"
         );
     }
     // Drift is reported, not repaired, so a clean run is the only zero. A caller
@@ -569,14 +569,14 @@ fn verify(
 /// implementation agreeing with the first.
 fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(dir) = positional.first() else {
-        let _ = writeln!(stderr, "h market: pack needs a plugin directory");
+        let _ = writeln!(stderr, "jw market: pack needs a plugin directory");
         return EXIT_USAGE;
     };
     let dir = PathBuf::from(dir);
-    let manifest = match h_plugin::manifest::read(&dir) {
+    let manifest = match jw_plugin::manifest::read(&dir) {
         Ok(manifest) => manifest,
         Err(err) => {
-            let _ = writeln!(stderr, "h market: {}", err.message());
+            let _ = writeln!(stderr, "jw market: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -587,19 +587,19 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
     let platform = match (os.is_empty(), arch.is_empty()) {
         (true, true) => None,
         (false, false) => {
-            if !h_market::KNOWN_OS.contains(&os) {
+            if !jw_market::KNOWN_OS.contains(&os) {
                 let _ = writeln!(
                     stderr,
-                    "h market: --os {os:?} is not one of {}",
-                    h_market::KNOWN_OS.join(", ")
+                    "jw market: --os {os:?} is not one of {}",
+                    jw_market::KNOWN_OS.join(", ")
                 );
                 return EXIT_USAGE;
             }
-            if !h_market::KNOWN_ARCH.contains(&arch) {
+            if !jw_market::KNOWN_ARCH.contains(&arch) {
                 let _ = writeln!(
                     stderr,
-                    "h market: --arch {arch:?} is not one of {}",
-                    h_market::KNOWN_ARCH.join(", ")
+                    "jw market: --arch {arch:?} is not one of {}",
+                    jw_market::KNOWN_ARCH.join(", ")
                 );
                 return EXIT_USAGE;
             }
@@ -608,15 +608,15 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         _ => {
             let _ = writeln!(
                 stderr,
-                "h market: --os and --arch must be given together, or not at all"
+                "jw market: --os and --arch must be given together, or not at all"
             );
             return EXIT_USAGE;
         }
     };
 
-    let packed = match h_market::pack_dir(&dir) {
+    let packed = match jw_market::pack_dir(&dir) {
         Ok(packed) => packed,
-        Err(err) => return fail(stderr, "h market", &err),
+        Err(err) => return fail(stderr, "jw market", &err),
     };
 
     let out = if opt.out.trim().is_empty() {
@@ -625,7 +625,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         PathBuf::from(opt.out.trim())
     };
     if let Err(err) = std::fs::create_dir_all(&out) {
-        let _ = writeln!(stderr, "h market: cannot create {}: {err}", out.display());
+        let _ = writeln!(stderr, "jw market: cannot create {}: {err}", out.display());
         return EXIT_FAILURE;
     }
     let suffix = match &platform {
@@ -637,7 +637,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
     if let Err(err) = std::fs::write(&tarball_path, &packed.tarball) {
         let _ = writeln!(
             stderr,
-            "h market: cannot write {}: {err}",
+            "jw market: cannot write {}: {err}",
             tarball_path.display()
         );
         return EXIT_FAILURE;
@@ -669,7 +669,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         };
         match merge_index_entry(&out, bundle) {
             Ok(path) => Some(path),
-            Err(err) => return fail(stderr, "h market", &err),
+            Err(err) => return fail(stderr, "jw market", &err),
         }
     };
 
@@ -677,7 +677,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         return crate::write_json(
             stdout,
             stderr,
-            "h market",
+            "jw market",
             &serde_json::json!({
                 "name": manifest.name,
                 "version": manifest.version,
@@ -707,7 +707,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         None => {
             let _ = writeln!(
                 stderr,
-                "h market: no --base-url, so no index was written; host the tarball and add an entry with this sha256 and size"
+                "jw market: no --base-url, so no index was written; host the tarball and add an entry with this sha256 and size"
             );
         }
     }
@@ -719,16 +719,16 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
 /// The merged document is re-validated before it is written, so a pack cannot
 /// leave behind an index the consumer would refuse. The key is name + version +
 /// os + arch, the same one the index enforces.
-fn merge_index_entry(out: &Path, bundle: Bundle) -> h_core::Result<PathBuf> {
+fn merge_index_entry(out: &Path, bundle: Bundle) -> jw_core::Result<PathBuf> {
     let index_path = out.join("index.json");
     let mut bundles: Vec<Bundle> = if index_path.exists() {
         let bytes = std::fs::read(&index_path).map_err(|err| {
-            h_core::Error::new(
-                h_core::ErrorKind::Io,
+            jw_core::Error::new(
+                jw_core::ErrorKind::Io,
                 format!("cannot read {}: {err}", index_path.display()),
             )
         })?;
-        h_market::Index::parse(&bytes)?.bundles
+        jw_market::Index::parse(&bytes)?.bundles
     } else {
         Vec::new()
     };
@@ -745,31 +745,31 @@ fn merge_index_entry(out: &Path, bundle: Bundle) -> h_core::Result<PathBuf> {
     } else {
         bundles.push(bundle);
     }
-    let mut index = h_market::Index { bundles };
+    let mut index = jw_market::Index { bundles };
     index.validate()?;
     let doc = serde_json::json!({
-        "version": h_market::INDEX_VERSION,
+        "version": jw_market::INDEX_VERSION,
         "bundles": index.bundles,
     });
     let text = serde_json::to_string_pretty(&doc).map_err(|err| {
-        h_core::Error::new(
-            h_core::ErrorKind::Json,
+        jw_core::Error::new(
+            jw_core::ErrorKind::Json,
             format!("cannot encode index: {err}"),
         )
     })?;
     std::fs::write(&index_path, text).map_err(|err| {
-        h_core::Error::new(
-            h_core::ErrorKind::Io,
+        jw_core::Error::new(
+            jw_core::ErrorKind::Io,
             format!("cannot write {}: {err}", index_path.display()),
         )
     })?;
     Ok(index_path)
 }
 
-fn market_client() -> h_core::Result<h_net::Client> {
+fn market_client() -> jw_core::Result<jw_net::Client> {
     // The default 2 MiB body cap is right for an index and wrong for a tarball,
     // so the download client is the one place that raises it.
-    h_net::Client::new(h_net::ClientOptions {
+    jw_net::Client::new(jw_net::ClientOptions {
         max_bytes: 64 << 20,
         user_agent: format!("h/{} (market)", crate::VERSION),
         ..Default::default()
@@ -780,41 +780,41 @@ fn fetch_index(
     opt: &Options,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
-) -> std::result::Result<h_market::Index, i32> {
+) -> std::result::Result<jw_market::Index, i32> {
     let _ = stdout;
     if opt.index.trim().is_empty() {
         let _ = writeln!(
             stderr,
-            "h market: no index configured; pass --index <url> (there is no default: an index this tool invented would be an index nobody published)"
+            "jw market: no index configured; pass --index <url> (there is no default: an index this tool invented would be an index nobody published)"
         );
         return Err(EXIT_USAGE);
     }
     let client = match market_client() {
         Ok(client) => client,
         Err(err) => {
-            let _ = writeln!(stderr, "h market: {}", err.message());
+            let _ = writeln!(stderr, "jw market: {}", err.message());
             return Err(EXIT_FAILURE);
         }
     };
     let response = match client.get(opt.index.trim()) {
         Ok(response) => response,
         Err(err) => {
-            let _ = writeln!(stderr, "h market: {}", err.message());
+            let _ = writeln!(stderr, "jw market: {}", err.message());
             return Err(EXIT_FAILURE);
         }
     };
     if !response.is_success() {
         let _ = writeln!(
             stderr,
-            "h market: the index answered {}",
+            "jw market: the index answered {}",
             response.error_summary()
         );
         return Err(EXIT_FAILURE);
     }
-    match h_market::Index::parse(&response.body) {
+    match jw_market::Index::parse(&response.body) {
         Ok(index) => Ok(index),
         Err(err) => {
-            let _ = writeln!(stderr, "h market: {}", err.message());
+            let _ = writeln!(stderr, "jw market: {}", err.message());
             Err(EXIT_FAILURE)
         }
     }
@@ -842,7 +842,7 @@ mod tests {
             .expect("clock before epoch")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "h-market-cli-{}-{tag}-{unique}",
+            "jw-market-cli-{}-{tag}-{unique}",
             std::process::id()
         ));
         std::fs::create_dir_all(&path).expect("create scratch");
@@ -892,7 +892,7 @@ mod tests {
 
         // The index the packer wrote must parse and resolve to the bundle.
         let index_bytes = std::fs::read(out.join("index.json")).expect("index written");
-        let index = h_market::Index::parse(&index_bytes).expect("index parses");
+        let index = jw_market::Index::parse(&index_bytes).expect("index parses");
         let bundle = index.resolve("hello", "1.0.0").expect("resolve");
         assert_eq!(
             bundle.tarball,
@@ -902,11 +902,11 @@ mod tests {
         // The tarball on disk must match the digest the index declares, and the
         // consumer must install it — the whole producer/consumer loop, in process.
         let tarball = std::fs::read(out.join("hello-1.0.0.tar.gz")).expect("tarball");
-        assert_eq!(h_market::sha256_hex(&tarball), bundle.sha256);
+        assert_eq!(jw_market::sha256_hex(&tarball), bundle.sha256);
         assert_eq!(tarball.len() as u64, bundle.size);
-        let store = h_market::Store::new(root.join("market"));
+        let store = jw_market::Store::new(root.join("market"));
         let installed =
-            h_market::install_bytes(&store, bundle, &tarball).expect("install the packed bundle");
+            jw_market::install_bytes(&store, bundle, &tarball).expect("install the packed bundle");
         assert_eq!(installed.name, "hello");
         assert!(installed.files.iter().any(|f| f == "plugin.json"));
         assert!(installed.files.iter().any(|f| f == "index.js"));
@@ -962,7 +962,7 @@ mod tests {
         std::fs::write(dir.join("index.js"), "// changed\n").expect("edit");
         let (second, _, _) = run_market(&["pack", &dir_str, "--out", &out_str, "--base-url", base]);
         assert_eq!(second, 0);
-        let index = h_market::Index::parse(&std::fs::read(out.join("index.json")).expect("index"))
+        let index = jw_market::Index::parse(&std::fs::read(out.join("index.json")).expect("index"))
             .expect("parse");
         assert_eq!(
             index.bundles.len(),
@@ -970,7 +970,7 @@ mod tests {
             "the entry was replaced, not duplicated"
         );
         let tarball = std::fs::read(out.join("dup-1.0.0.tar.gz")).expect("tarball");
-        assert_eq!(index.bundles[0].sha256, h_market::sha256_hex(&tarball));
+        assert_eq!(index.bundles[0].sha256, jw_market::sha256_hex(&tarball));
         let _ = std::fs::remove_dir_all(&root);
     }
 

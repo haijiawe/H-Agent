@@ -20,14 +20,14 @@
 //      token 现建一个客户端，测试直接给一个假的。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, HClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryScope } from '../../api/core/client';
+import { captureToken, JwClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryScope } from '../../api/core/client';
 import { t as ui } from '../../i18n';
 import './morrow-memory.css';
 
 /**
  * 面板用到的那三个调用。
  *
- * 不直接收 `HApi`：它要求二十多个方法，而这个面板只碰三个。收窄之后
+ * 不直接收 `JwApi`：它要求二十多个方法，而这个面板只碰三个。收窄之后
  * MorrowShell 继续按原样 `<MorrowMemory onClose={...} />` 调用（数据源缺省由面板
  * 自己拿），测试也只需要伪造这三个。
  */
@@ -56,9 +56,9 @@ export interface MorrowMemoryProps {
 }
 
 /** 缺省数据源：和 MorrowConnectors 一样，用页面的 token 现建一个客户端，只建一次。 */
-let sharedClient: HClient | null = null;
+let sharedClient: JwClient | null = null;
 function defaultSource(): MemoryApi {
-  sharedClient ??= new HClient({ token: captureToken() });
+  sharedClient ??= new JwClient({ token: captureToken() });
   return sharedClient;
 }
 

@@ -16,14 +16,14 @@ public:
   - ERROR_CODES
 may_import: []
 must_not:
-  - depend on any h crate or any external crate
+  - depend on any jw crate or any external crate
   - resolve YAML that is not the documented scalar / flow-list / block-list subset
   - normalise, trim or re-encode a definition body
   - decide which expert a turn should summon
-gate: cargo test -p h-experts --offline
+gate: cargo test -p jw-experts --offline
 ---
 
-# h-experts
+# jw-experts
 
 ## 做什么
 
@@ -62,9 +62,9 @@ gate: cargo test -p h-experts --offline
 
 ## 依赖与边界
 
-只用标准库。没有 h 内部依赖，没有外部 crate，没有 `anyhow`，没有 async 运行时。这份名册就是文本：加一个依赖只会多出版本要争论，而任务书里的第三条法则不允许这么做。
+只用标准库。没有 jw 内部依赖，没有外部 crate，没有 `anyhow`，没有 async 运行时。这份名册就是文本：加一个依赖只会多出版本要争论，而任务书里的第三条法则不允许这么做。
 
-为什么不复用 `h-skill` 的读取器——尽管那是一条同层边，而且从三个角度看都合法：
+为什么不复用 `jw-skill` 的读取器——尽管那是一条同层边，而且从三个角度看都合法：
 
 - 它的 frontmatter 解析器和它的遍历器都是 `pub(crate)`，复用意味着为了拿到一个 `BTreeMap` 而把另一个 crate 的隐私面撕开；
 - 它只扫 `root/*/SKILL.md` 且从不递归，而一份名册是真正嵌套的树；
@@ -80,4 +80,4 @@ gate: cargo test -p h-experts --offline
 - 不要排序、去重或重排成员，也不要给提示行排序。文件里的顺序就是被审阅过的顺序。
 - 不要把未知字段当警告。把 `tool:` 误写成 `tools:` 会悄悄丢掉一条工具限制，所以认不出的字段就是一次拒绝。
 - 不要无界递归。深度上限 32 层，一个目录被第二次遇到时只走一次，这样一条错根或一个符号链接环不可能把加载器挂死。
-- 明确说清楚**没有**实现的：没有写入器（`scan` 从不创建或修改文件，这里没有 `h expert new`）；没有监视或缓存（每次 `scan` 重新读那棵树）；expert 之间没有继承；也不校验 `tools:` 里的名字是不是 `h-tool` 真的注册了的工具——本 crate 不导入 L2，无从知道，所以那里的拼写错误由注册表在调用时抓到，而不是在这里。
+- 明确说清楚**没有**实现的：没有写入器（`scan` 从不创建或修改文件，这里没有 `jw expert new`）；没有监视或缓存（每次 `scan` 重新读那棵树）；expert 之间没有继承；也不校验 `tools:` 里的名字是不是 `jw-tool` 真的注册了的工具——本 crate 不导入 L2，无从知道，所以那里的拼写错误由注册表在调用时抓到，而不是在这里。

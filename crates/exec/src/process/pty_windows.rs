@@ -10,7 +10,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::thread::{self, JoinHandle};
 
-use h_core::{Error, ErrorKind, Result as CoreResult};
+use jw_core::{Error, ErrorKind, Result as CoreResult};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -145,7 +145,7 @@ impl PtySession {
 
         let observer = options.observe.clone();
         let reader = thread::Builder::new()
-            .name(format!("h-pty-{}", process_info.dwProcessId))
+            .name(format!("jw-pty-{}", process_info.dwProcessId))
             .spawn(move || read_loop(output_read, observer))
             .map_err(|error| {
                 unsafe { TerminateProcess(process_info.hProcess, 1) };

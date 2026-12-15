@@ -37,13 +37,13 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     } = options;
     if gate {
         let Some(path) = baseline else {
-            let _ = writeln!(stderr, "h eval: --gate requires --baseline <file>");
+            let _ = writeln!(stderr, "jw eval: --gate requires --baseline <file>");
             return EXIT_USAGE;
         };
         if !path.exists() {
             let _ = writeln!(
                 stderr,
-                "h eval: --gate requires an existing baseline; record one first with --baseline"
+                "jw eval: --gate requires an existing baseline; record one first with --baseline"
             );
             return EXIT_USAGE;
         }
@@ -51,7 +51,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(stderr, "h eval: {} cards: {message}", suite.name);
+            let _ = writeln!(stderr, "jw eval: {} cards: {message}", suite.name);
             return EXIT_FAILURE;
         }
     };
@@ -59,7 +59,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "h eval: --{} --list cannot be combined with --task",
+                "jw eval: --{} --list cannot be combined with --task",
                 suite.flag
             );
             return EXIT_USAGE;
@@ -70,17 +70,17 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         Ok(selected) => selected,
         Err(code) => return code,
     };
-    let path = match h_config::default_path() {
+    let path = match jw_config::default_path() {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "h eval: config: {}", err.message());
+            let _ = writeln!(stderr, "jw eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
-    let cfg = match h_config::Config::load(&path) {
+    let cfg = match jw_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "h eval: config: {}", err.message());
+            let _ = writeln!(stderr, "jw eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -92,14 +92,14 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     if model.is_empty() {
         let _ = writeln!(
             stderr,
-            "h eval: no model configured; pass --model or set config.json model"
+            "jw eval: no model configured; pass --model or set config.json model"
         );
         return EXIT_USAGE;
     }
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "h eval: provider: {}", err.message());
+            let _ = writeln!(stderr, "jw eval: provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -127,7 +127,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                         mode: suite.live_mode,
                         agent_ran: true,
                         model: &model,
-                        recorded_at: Some(h_market::store::now_rfc3339()),
+                        recorded_at: Some(jw_market::store::now_rfc3339()),
                         repeat,
                         passed,
                         total,
@@ -138,18 +138,18 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                     };
                     if let Some(dir) = history {
                         if let Err(history_message) = write_history(dir, &doc) {
-                            let _ = writeln!(stderr, "h eval: history: {history_message}");
+                            let _ = writeln!(stderr, "jw eval: history: {history_message}");
                             return EXIT_FAILURE;
                         }
                     }
                     if let Some(brief_dir) = brief {
                         if let Err(brief_message) = write_briefs(brief_dir, &doc) {
-                            let _ = writeln!(stderr, "h eval: brief: {brief_message}");
+                            let _ = writeln!(stderr, "jw eval: brief: {brief_message}");
                             return EXIT_FAILURE;
                         }
                     }
                 }
-                let _ = writeln!(stderr, "h eval: baseline: {message}");
+                let _ = writeln!(stderr, "jw eval: baseline: {message}");
                 return EXIT_USAGE;
             }
         },
@@ -164,7 +164,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         mode: suite.live_mode,
         agent_ran: true,
         model: &model,
-        recorded_at: Some(h_market::store::now_rfc3339()),
+        recorded_at: Some(jw_market::store::now_rfc3339()),
         repeat,
         passed,
         total,
@@ -175,21 +175,21 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     };
     if let Some(dir) = history {
         if let Err(message) = write_history(dir, &doc) {
-            let _ = writeln!(stderr, "h eval: history: {message}");
+            let _ = writeln!(stderr, "jw eval: history: {message}");
             return EXIT_FAILURE;
         }
     }
     if let Some(record) = &doc.baseline {
         if record.recorded {
             if let Err(message) = write_baseline(&record.path, &doc) {
-                let _ = writeln!(stderr, "h eval: baseline: {message}");
+                let _ = writeln!(stderr, "jw eval: baseline: {message}");
                 return EXIT_FAILURE;
             }
         }
     }
     if let Some(dir) = brief {
         if let Err(message) = write_briefs(dir, &doc) {
-            let _ = writeln!(stderr, "h eval: brief: {message}");
+            let _ = writeln!(stderr, "jw eval: brief: {message}");
             return EXIT_FAILURE;
         }
     }
@@ -431,7 +431,7 @@ pub(super) fn install_h_shim(workspace: &Path) -> Result<(), String> {
         .map_err(|err| format!("resolve current executable for the h shim: {err}"))?;
     let exe = exe.to_string_lossy();
     #[cfg(windows)]
-    let (name, body) = ("h.cmd", format!("@echo off\r\n\"{exe}\" %*\r\n"));
+    let (name, body) = ("jw.cmd", format!("@echo off\r\n\"{exe}\" %*\r\n"));
     #[cfg(not(windows))]
     let (name, body) = ("h", format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"));
     let path = workspace.join(name);
@@ -499,7 +499,7 @@ impl CardTools {
         }
     }
 
-    fn run_guarded(&self, call: LlmCall, workspace: Option<&str>) -> h_core::Result<ToolResult> {
+    fn run_guarded(&self, call: LlmCall, workspace: Option<&str>) -> jw_core::Result<ToolResult> {
         let name = call.name.clone();
         {
             let mut calls = self
@@ -543,11 +543,11 @@ impl ToolRunner for CardTools {
             .collect()
     }
 
-    fn run(&self, call: LlmCall) -> h_core::Result<ToolResult> {
+    fn run(&self, call: LlmCall) -> jw_core::Result<ToolResult> {
         self.run_guarded(call, None)
     }
 
-    fn run_in(&self, call: LlmCall, workspace: &str) -> h_core::Result<ToolResult> {
+    fn run_in(&self, call: LlmCall, workspace: &str) -> jw_core::Result<ToolResult> {
         self.run_guarded(call, Some(workspace))
     }
 

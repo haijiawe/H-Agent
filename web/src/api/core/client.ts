@@ -458,7 +458,7 @@ export function parseWorkspaceSearch(value: unknown): WorkspaceSearch {
 }
 
 /** The subset of the client the session screen needs, so tests can fake it. */
-export interface HApi {
+export interface JwApi {
   listSessions(options?: ListSessionsOptions): Promise<SessionList>;
   getSession(id: string): Promise<SessionDetail>;
   events(id: string, after: number, limit?: number, before?: number): Promise<EventsPage>;
@@ -505,7 +505,7 @@ export interface HApi {
   capabilities(): Promise<CapabilityReport>;
   /** The model line this process started with; a read-only snapshot. */
   providers(): Promise<ProviderReport>;
-  /** The same read-only environment report as `h doctor`. */
+  /** The same read-only environment report as `jw doctor`. */
   doctor(): Promise<DoctorReport>;
   /** Totals from the derived session index; `available:false` before the first rebuild. */
   indexStats(): Promise<IndexReport>;
@@ -536,7 +536,7 @@ export interface HApi {
   providerOAuthStatus(id: string): Promise<ProviderOAuthStatus>;
   /** Make one minimal real request to a line; a failed probe is still a 200. */
   probeProvider(provider: string, model: string, account: string): Promise<ProviderProbe>;
-  /** Team boards `h team run` left in the data dir; one GET, no session. */
+  /** Team boards `jw team run` left in the data dir; one GET, no session. */
   teams(): Promise<TeamBoardReport>;
   /** The goal a session pursues, or null when it pursues none. */
   getGoal(id: string): Promise<Goal | null>;
@@ -759,7 +759,7 @@ function newIdempotencyKey(): string {
     : `${String(Date.now())}-${Math.random().toString(36).slice(2)}`;
 }
 
-export class HClient implements HApi {
+export class JwClient implements JwApi {
   readonly baseUrl: string;
   readonly token: string;
   readonly protocolVersion: number;
@@ -936,7 +936,7 @@ export class HClient implements HApi {
   /**
    * Save an edited buffer into a session's workspace (§4.20).
    *
-   * Deliberately not part of `HApi`: that interface is what a session view
+   * Deliberately not part of `JwApi`: that interface is what a session view
    * needs, and every one of its fakes would have to grow a method none of them
    * call. The workbench has its own seam (`WorkbenchApi`), and this is behind
    * it.
@@ -1984,12 +1984,12 @@ export class HClient implements HApi {
 
 /**
  * The WebSocket subprotocol that carries the protocol version. A page cannot
- * set `X-H-Protocol` on a handshake, so the version rides here and the
+ * set `X-JW-Protocol` on a handshake, so the version rides here and the
  * server echoes the choice in the 101 (RFC 6455 §4.2.2). The token cannot ride
- * here too: the server sets the HttpOnly `h_token` cookie when it serves the
+ * here too: the server sets the HttpOnly `jw_token` cookie when it serves the
  * shell for the printed URL.
  */
-export const WS_SUBPROTOCOL = 'h.v1';
+export const WS_SUBPROTOCOL = 'jw.v1';
 
 /**
  * WebSocket origin for a session socket, same origin unless baseUrl overrides.
@@ -2027,7 +2027,7 @@ export function terminalUrl(baseUrl: string, sessionId: string): string {
   return `${wsOrigin(baseUrl)}/api/sessions/${encodeURIComponent(sessionId)}/terminal`;
 }
 
-export const TOKEN_STORAGE_KEY = 'h.token';
+export const TOKEN_STORAGE_KEY = 'jw.token';
 
 export interface TokenCaptureSources {
   /** Location-like object; defaults to the real window.location. */

@@ -169,331 +169,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "h-agent"
-version = "0.2.1"
-dependencies = [
- "h-context",
- "h-core",
- "h-llm",
- "h-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-bench"
-version = "0.2.1"
-dependencies = [
- "h-agent",
- "h-core",
- "h-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-cli"
-version = "0.2.1"
-dependencies = [
- "ctrlc",
- "getrandom 0.3.4",
- "h-agent",
- "h-config",
- "h-context",
- "h-core",
- "h-exec",
- "h-experts",
- "h-goal",
- "h-llm",
- "h-market",
- "h-mcp",
- "h-net",
- "h-plugin",
- "h-protocol",
- "h-runtime",
- "h-sandbox",
- "h-schedule",
- "h-server",
- "h-session",
- "h-skill",
- "h-store",
- "h-subagent",
- "h-team",
- "h-tool",
- "h-workbench",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "windows-sys 0.52.0",
- "zip",
-]
-
-[[package]]
-name = "h-config"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-context"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "serde_json",
-]
-
-[[package]]
-name = "h-core"
-version = "0.2.1"
-dependencies = [
- "base64",
- "getrandom 0.3.4",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-e2e"
-version = "0.2.1"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "h-exec"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "h-experts"
-version = "0.2.1"
-
-[[package]]
-name = "h-goal"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "serde_json",
-]
-
-[[package]]
-name = "h-kernel"
-version = "0.2.1"
-dependencies = [
- "h-agent",
- "h-config",
- "h-core",
- "h-llm",
- "h-runtime",
- "h-session",
- "h-tool",
-]
-
-[[package]]
-name = "h-llm"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "h-market"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "h-net",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-mcp"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "h-net"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "h-plugin"
-version = "0.2.1"
-dependencies = [
- "h-mcp",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-protocol"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-runtime"
-version = "0.2.1"
-dependencies = [
- "h-agent",
- "h-config",
- "h-context",
- "h-core",
- "h-exec",
- "h-experts",
- "h-llm",
- "h-mcp",
- "h-net",
- "h-plugin",
- "h-sandbox",
- "h-session",
- "h-skill",
- "h-subagent",
- "h-team",
- "h-tool",
- "h-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-sandbox"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-schedule"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-server"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "h-agent",
- "h-core",
- "h-goal",
- "h-protocol",
- "h-schedule",
- "h-session",
- "h-subagent",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-session"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-skill"
-version = "0.2.1"
-
-[[package]]
-name = "h-store"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "h-protocol",
- "h-session",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-subagent"
-version = "0.2.1"
-dependencies = [
- "h-agent",
- "h-core",
- "h-llm",
- "h-session",
- "h-tool",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-team"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "h-exec",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-tool"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "h-core",
- "h-exec",
- "h-llm",
- "h-net",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "h-workbench"
-version = "0.2.1"
-
-[[package]]
-name = "h-ws"
-version = "0.2.1"
-dependencies = [
- "h-core",
- "h-server",
- "serde_json",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -528,6 +203,331 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jw-agent"
+version = "0.2.1"
+dependencies = [
+ "jw-context",
+ "jw-core",
+ "jw-llm",
+ "jw-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-bench"
+version = "0.2.1"
+dependencies = [
+ "jw-agent",
+ "jw-core",
+ "jw-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-cli"
+version = "0.2.1"
+dependencies = [
+ "ctrlc",
+ "getrandom 0.3.4",
+ "jw-agent",
+ "jw-config",
+ "jw-context",
+ "jw-core",
+ "jw-exec",
+ "jw-experts",
+ "jw-goal",
+ "jw-llm",
+ "jw-market",
+ "jw-mcp",
+ "jw-net",
+ "jw-plugin",
+ "jw-protocol",
+ "jw-runtime",
+ "jw-sandbox",
+ "jw-schedule",
+ "jw-server",
+ "jw-session",
+ "jw-skill",
+ "jw-store",
+ "jw-subagent",
+ "jw-team",
+ "jw-tool",
+ "jw-workbench",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "windows-sys 0.52.0",
+ "zip",
+]
+
+[[package]]
+name = "jw-config"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-context"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-core"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-e2e"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "jw-exec"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "jw-experts"
+version = "0.2.1"
+
+[[package]]
+name = "jw-goal"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-kernel"
+version = "0.2.1"
+dependencies = [
+ "jw-agent",
+ "jw-config",
+ "jw-core",
+ "jw-llm",
+ "jw-runtime",
+ "jw-session",
+ "jw-tool",
+]
+
+[[package]]
+name = "jw-llm"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "jw-market"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "jw-net",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-mcp"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "jw-net"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "jw-plugin"
+version = "0.2.1"
+dependencies = [
+ "jw-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-protocol"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-runtime"
+version = "0.2.1"
+dependencies = [
+ "jw-agent",
+ "jw-config",
+ "jw-context",
+ "jw-core",
+ "jw-exec",
+ "jw-experts",
+ "jw-llm",
+ "jw-mcp",
+ "jw-net",
+ "jw-plugin",
+ "jw-sandbox",
+ "jw-session",
+ "jw-skill",
+ "jw-subagent",
+ "jw-team",
+ "jw-tool",
+ "jw-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-sandbox"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-schedule"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-server"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "jw-agent",
+ "jw-core",
+ "jw-goal",
+ "jw-protocol",
+ "jw-schedule",
+ "jw-session",
+ "jw-subagent",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-session"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-skill"
+version = "0.2.1"
+
+[[package]]
+name = "jw-store"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "jw-protocol",
+ "jw-session",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-subagent"
+version = "0.2.1"
+dependencies = [
+ "jw-agent",
+ "jw-core",
+ "jw-llm",
+ "jw-session",
+ "jw-tool",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-team"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "jw-exec",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-tool"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "jw-core",
+ "jw-exec",
+ "jw-llm",
+ "jw-net",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jw-workbench"
+version = "0.2.1"
+
+[[package]]
+name = "jw-ws"
+version = "0.2.1"
+dependencies = [
+ "jw-core",
+ "jw-server",
+ "serde_json",
+]
 
 [[package]]
 name = "libc"

@@ -25,7 +25,7 @@ pub(crate) fn run_suite(
     let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(stderr, "h eval: {} cards: {message}", suite.name);
+            let _ = writeln!(stderr, "jw eval: {} cards: {message}", suite.name);
             return EXIT_FAILURE;
         }
     };
@@ -33,7 +33,7 @@ pub(crate) fn run_suite(
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "h eval: --{} --list cannot be combined with --task",
+                "jw eval: --{} --list cannot be combined with --task",
                 suite.flag
             );
             return EXIT_USAGE;
@@ -433,7 +433,7 @@ fn relative_path<'a>(relative: &'a str, phrase: &str) -> Result<&'a Path, String
 
 pub(super) fn unique_base() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "h-general-{}-{}",
+        "jw-general-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ))

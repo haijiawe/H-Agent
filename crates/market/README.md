@@ -3,7 +3,7 @@ dir: crates/market
 layer: L2
 role: plugin market — index fetch, resolve, checksummed download, tar/tar.gz pack and unpack, install record
 public: [Index, Bundle, Engines, Platform, host_platform, KNOWN_OS, KNOWN_ARCH, INDEX_VERSION, Store, InstalledSet, InstalledRecord, InstalledFile, install, install_bytes, uninstall, list, modified_files, extract_to, Installed, Removed, download, verify_file, open_tarball, pack_dir, Packed, parse_tar, Archive, Entry, MAX_ENTRIES, unpack, Unpacked, gunzip, gunzip_limited, is_gzip, inflate, inflate_from, sha256_hex, is_sha256_hex, digest_of_file, crc32, crc16_from_crc32, is_safe_name, is_safe_version, is_safe_relative_path, is_absolute_http_url, now_rfc3339, rfc3339_from_epoch, BUNDLES_DIR, RECORD_NAME, RECORD_VERSION, STAGING_DIR, DEFAULT_MAX_OUTPUT, DEFAULT_MAX_GZIP_OUTPUT]
-may_import: [h-core, h-net]
+may_import: [jw-core, jw-net]
 must_not:
   - import any crate above L2
   - add flate2, tar or sha2; the budget answers to "why can the standard library not do this"
@@ -11,7 +11,7 @@ must_not:
   - write outside the destination directory during an unpack
   - keep an install that failed verification
   - let pack and unpack disagree about the format; pack writes what parse_tar reads
-gate: cargo test -p h-market --offline
+gate: cargo test -p jw-market --offline
 ---
 
 ## 做什么
@@ -65,11 +65,11 @@ gate: cargo test -p h-market --offline
 
 ## 依赖与边界
 
-`h-core` 提供 `Error`/`ErrorKind`/`Result`，`h-net` 提供 HTTP 客户端，`ring` 提供 SHA-256——三者都已在预算内，没有哪个是为这个 crate 新加的。`serde` 与 `serde_json` 在这里，是因为索引和记录都是 JSON。
+`jw-core` 提供 `Error`/`ErrorKind`/`Result`，`jw-net` 提供 HTTP 客户端，`ring` 提供 SHA-256——三者都已在预算内，没有哪个是为这个 crate 新加的。`serde` 与 `serde_json` 在这里，是因为索引和记录都是 JSON。
 
 刻意没有 `flate2`、没有 `tar`、没有 `sha2`。`inflate` 里的 DEFLATE 解码器覆盖 RFC 1951 的全部三种块类型（stored、fixed Huffman、dynamic Huffman）、全部 29 个长度码与 30 个距离码、码长字母表里的重复码 16/17/18，以及一个有界输出缓冲区；它不接受预置字典（gzip 没有这个字段），也不接受最后一个块之后的尾随字节。它对着参考编码器产出的向量做校验，其中一个是本机 `tar -czf` 出来的真实 blob，其摘要在测试里钉死，于是那条容易悄悄出错的 dynamic-Huffman 路径，是用没人编造的输出来验证的。tar 读者出于同样的理由是手写的：512 字节头、八进制与 GNU base-256 数字、GNU `L` 与 pax `x` 长文件名、ustar `prefix`，以及头校验和的两种写法。
 
-HTTP 不在这里重新实现。`h_net::Client` 拥有重定向、TLS 信任根、deadline 和响应体上限；本 crate 只决定一个状态码、一个长度和一份摘要意味着什么。非 2xx 响应被报成点名状态码的拒绝，从不重试，也从不被当成传输失败。
+HTTP 不在这里重新实现。`jw_net::Client` 拥有重定向、TLS 信任根、deadline 和响应体上限；本 crate 只决定一个状态码、一个长度和一份摘要意味着什么。非 2xx 响应被报成点名状态码的拒绝，从不重试，也从不被当成传输失败。
 
 这个窗口故意很窄：本 crate 不签任何东西，也不运行它装进来的东西。`engines` 是被记录，不是被强制。`pack_dir` 产出字节；它不托管这些字节，也不写索引——写索引是 CLI 的事，因为一个 URL 是发布者的决定，而本 crate 对 URL 没有意见。
 

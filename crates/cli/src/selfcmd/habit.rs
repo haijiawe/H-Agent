@@ -95,7 +95,7 @@ pub(super) fn parse_habit_evolve(
                 options.days = Some(value.parse().map_err(|_| {
                     let _ = writeln!(
                         stderr,
-                        "h self habit --evolve: --days needs a non-negative integer"
+                        "jw self habit --evolve: --days needs a non-negative integer"
                     );
                     EXIT_USAGE
                 })?);
@@ -108,7 +108,7 @@ pub(super) fn parse_habit_evolve(
                 let limit: usize = value.parse().map_err(|_| {
                     let _ = writeln!(
                         stderr,
-                        "h self habit --evolve: --limit needs a positive integer"
+                        "jw self habit --evolve: --limit needs a positive integer"
                     );
                     EXIT_USAGE
                 })?;
@@ -194,7 +194,7 @@ pub(super) fn habit_evolve_usage(
     stderr: &mut dyn Write,
     message: &str,
 ) -> Result<HabitEvolveOptions, i32> {
-    let _ = writeln!(stderr, "h self habit --evolve: {message}\n");
+    let _ = writeln!(stderr, "jw self habit --evolve: {message}\n");
     let _ = stderr.write_all(HABIT_EVOLVE_USAGE.as_bytes());
     Err(EXIT_USAGE)
 }
@@ -243,7 +243,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "h self habit --evolve: habit JSON is not usable: {err}"
+                "jw self habit --evolve: habit JSON is not usable: {err}"
             );
             return EXIT_FAILURE;
         }
@@ -317,7 +317,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
     let Some(brief_path) = brief.as_deref() else {
         let _ = writeln!(
             stderr,
-            "h self habit --evolve: the habit run wrote no brief; refusing to repair nothing"
+            "jw self habit --evolve: the habit run wrote no brief; refusing to repair nothing"
         );
         return EXIT_FAILURE;
     };
@@ -326,7 +326,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
         Err(message) => {
             let _ = writeln!(
                 stderr,
-                "h self habit --evolve: not inside a git repository: {message}"
+                "jw self habit --evolve: not inside a git repository: {message}"
             );
             return EXIT_FAILURE;
         }
@@ -343,7 +343,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
                 Err(err) => {
                     let _ = writeln!(
                         stderr,
-                        "h self habit --evolve: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
+                        "jw self habit --evolve: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
                         err.message()
                     );
                     return EXIT_FAILURE;
@@ -362,7 +362,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
         Some(path) => match read_ledger(path) {
             Ok(entries) => entries,
             Err(message) => {
-                let _ = writeln!(stderr, "h self habit --evolve: ledger: {message}");
+                let _ = writeln!(stderr, "jw self habit --evolve: ledger: {message}");
                 return EXIT_FAILURE;
             }
         },
@@ -476,7 +476,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
                         &report,
                         &friction_id,
                     ) {
-                        let _ = writeln!(stderr, "h self habit --evolve: ledger: {message}");
+                        let _ = writeln!(stderr, "jw self habit --evolve: ledger: {message}");
                         report.result = "ledger-failed".to_string();
                     }
                 }
@@ -487,19 +487,22 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
         let Some(worktree) = repair_json["worktree"].as_str() else {
             report.ok = false;
             report.result = "apply-failed".to_string();
-            let _ = writeln!(stderr, "h self habit --evolve: repair reported no worktree");
+            let _ = writeln!(
+                stderr,
+                "jw self habit --evolve: repair reported no worktree"
+            );
             return render_habit_evolve(options.json, &report, stdout, stderr);
         };
         let Some(branch) = repair_json["branch"].as_str() else {
             report.ok = false;
             report.result = "apply-failed".to_string();
-            let _ = writeln!(stderr, "h self habit --evolve: repair reported no branch");
+            let _ = writeln!(stderr, "jw self habit --evolve: repair reported no branch");
             return render_habit_evolve(options.json, &report, stdout, stderr);
         };
         let Some(base) = repair_json["base"].as_str() else {
             report.ok = false;
             report.result = "apply-failed".to_string();
-            let _ = writeln!(stderr, "h self habit --evolve: repair reported no base");
+            let _ = writeln!(stderr, "jw self habit --evolve: repair reported no base");
             return render_habit_evolve(options.json, &report, stdout, stderr);
         };
         match apply_repair(&repo, Path::new(worktree), branch, base) {
@@ -521,7 +524,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
                 report.ok = false;
                 report.result = "apply-failed".to_string();
                 report.repair = Some(repair_json.clone());
-                let _ = writeln!(stderr, "h self: apply: {message}");
+                let _ = writeln!(stderr, "jw self: apply: {message}");
                 return render_habit_evolve(options.json, &report, stdout, stderr);
             }
         }
@@ -537,7 +540,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
                     Err(message) => {
                         report.ok = false;
                         report.result = "tag-failed".to_string();
-                        let _ = writeln!(stderr, "h self: tag: {message}");
+                        let _ = writeln!(stderr, "jw self: tag: {message}");
                     }
                 }
             }
@@ -553,7 +556,7 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
                 &report,
                 &friction_id,
             ) {
-                let _ = writeln!(stderr, "h self habit --evolve: ledger: {message}");
+                let _ = writeln!(stderr, "jw self habit --evolve: ledger: {message}");
                 report.ok = false;
                 report.result = "ledger-failed".to_string();
             }
@@ -653,7 +656,7 @@ pub(super) fn write_habit_ledger(
         .filter(|path| !path.is_empty())
         .unwrap_or(&report.habit_report);
     let entry = EvolveLedgerEntry {
-        recorded_at: h_market::store::now_rfc3339(),
+        recorded_at: jw_market::store::now_rfc3339(),
         repo: repo_key.to_string(),
         baseline: baseline_key.to_string(),
         model: model.to_string(),
@@ -692,7 +695,7 @@ pub(super) fn render_habit_evolve(
                 let _ = writeln!(stdout, "{text}");
             }
             Err(err) => {
-                let _ = writeln!(stderr, "h self habit --evolve: encode: {err}");
+                let _ = writeln!(stderr, "jw self habit --evolve: encode: {err}");
                 return EXIT_FAILURE;
             }
         }
@@ -744,7 +747,7 @@ pub(super) fn render_habit_evolve(
         }
         if let Some(tag) = &report.tag {
             text.push_str(&format!("  tag:      {tag}\n"));
-            text.push_str(&format!("  review:   h self review --to {tag}\n"));
+            text.push_str(&format!("  review:   jw self review --to {tag}\n"));
         }
         if report.dry_run {
             text.push_str("  model:    not run (--dry-run)\n");

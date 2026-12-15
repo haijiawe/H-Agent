@@ -10,17 +10,17 @@
 version: 1
 
 layers:
-  L0: [h-core, h-config]
-  L1: [h-exec, h-sandbox, h-mcp, h-skill, h-net, h-experts, h-workbench]
-  L2: [h-session, h-llm, h-tool, h-protocol, h-agent, h-store, h-subagent, h-goal, h-schedule, h-market, h-plugin, h-team, h-context]
-  L3: [h-server, h-runtime, h-kernel, h-cli]
+  L0: [jw-core, jw-config]
+  L1: [jw-exec, jw-sandbox, jw-mcp, jw-skill, jw-net, jw-experts, jw-workbench]
+  L2: [jw-session, jw-llm, jw-tool, jw-protocol, jw-agent, jw-store, jw-subagent, jw-goal, jw-schedule, jw-market, jw-plugin, jw-team, jw-context]
+  L3: [jw-server, jw-runtime, jw-kernel, jw-cli]
 
 # Same-layer edges the layer rule cannot judge but §2 forbids outright.
-# h-core is the vocabulary every crate shares, so it may import no other
-# h crate; h-llm must not know that sessions exist.
+# jw-core is the vocabulary every crate shares, so it may import no other
+# h crate; jw-llm must not know that sessions exist.
 forbidden_edges:
-  - [h-core, h-config]
-  - [h-llm, h-session]
+  - [jw-core, jw-config]
+  - [jw-llm, jw-session]
 
 # Tooling artifacts, never crates.
 ignore_dirs: [.git, target, node_modules]

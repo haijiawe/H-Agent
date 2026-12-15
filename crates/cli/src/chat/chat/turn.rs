@@ -9,7 +9,7 @@ pub(super) struct DeltaState {
 }
 
 /// The JSON shape the chat surface has always reported. The fold itself lives
-/// in `h_agent`; this type only names its fields for the wire.
+/// in `jw_agent`; this type only names its fields for the wire.
 #[derive(serde::Serialize)]
 pub(super) struct ChatApproval {
     #[serde(rename = "callId")]
@@ -20,8 +20,8 @@ pub(super) struct ChatApproval {
     pub(super) reason: String,
 }
 
-impl From<h_agent::TurnApproval> for ChatApproval {
-    fn from(value: h_agent::TurnApproval) -> Self {
+impl From<jw_agent::TurnApproval> for ChatApproval {
+    fn from(value: jw_agent::TurnApproval) -> Self {
         Self {
             call_id: value.call_id,
             tool: value.tool,
@@ -73,7 +73,7 @@ impl TurnBudget {
         }
     }
 
-    pub(super) fn observe(&mut self, view: &h_agent::EventView<'_>) {
+    pub(super) fn observe(&mut self, view: &jw_agent::EventView<'_>) {
         if view.turn > 0 {
             self.turn = view.turn;
         }
@@ -120,7 +120,7 @@ impl TurnBudget {
             (true, _) => (
                 BudgetNotice::Landing,
                 format!(
-                    "h chat: LANDING elapsed={seconds}s turn={} step={} tool={tool}: this turn already counts as a long turn (>= {}s); stop starting new steps and report, or end the turn now (no deadline will cancel it)",
+                    "jw chat: LANDING elapsed={seconds}s turn={} step={} tool={tool}: this turn already counts as a long turn (>= {}s); stop starting new steps and report, or end the turn now (no deadline will cancel it)",
                     self.turn,
                     self.step,
                     TURN_LANDING_MS / 1000
@@ -129,14 +129,14 @@ impl TurnBudget {
             (false, true) => (
                 BudgetNotice::Checkpoint,
                 format!(
-                    "h chat: CHECKPOINT elapsed={seconds}s turn={} step={} tool={tool}: land the work before starting another step (no deadline will cancel the turn)",
+                    "jw chat: CHECKPOINT elapsed={seconds}s turn={} step={} tool={tool}: land the work before starting another step (no deadline will cancel the turn)",
                     self.turn, self.step
                 ),
             ),
             (false, false) => (
                 BudgetNotice::Heartbeat,
                 format!(
-                    "h chat: elapsed={seconds}s turn={} step={} tool={tool} (checkpoint at {}s)",
+                    "jw chat: elapsed={seconds}s turn={} step={} tool={tool} (checkpoint at {}s)",
                     self.turn,
                     self.step,
                     TURN_CHECKPOINT_MS / 1000
@@ -212,12 +212,12 @@ impl TurnWatch {
         self.enabled
     }
 
-    pub(super) fn listener(&self) -> Option<h_agent::dispatch::Listener> {
+    pub(super) fn listener(&self) -> Option<jw_agent::dispatch::Listener> {
         if !self.enabled {
             return None;
         }
         let state = Arc::clone(&self.state);
-        Some(Arc::new(move |view: &h_agent::EventView<'_>| {
+        Some(Arc::new(move |view: &jw_agent::EventView<'_>| {
             let mut budget = state.lock().unwrap_or_else(|e| e.into_inner());
             budget.observe(view);
         }))
@@ -239,7 +239,7 @@ impl TurnWatch {
         };
         let _ = writeln!(
             std::io::stderr(),
-            "h chat: elapsed={}s total checkpoint={} landing={}",
+            "jw chat: elapsed={}s total checkpoint={} landing={}",
             self.started.elapsed().as_secs(),
             if checkpointed { "yes" } else { "no" },
             if landed { "yes" } else { "no" }
@@ -259,24 +259,24 @@ struct TurnInputs<'a> {
     workspace: &'a str,
     approve: ApproveMode,
     goal_open: bool,
-    cancel: h_agent::Cancel,
-    fence: Option<h_goal::Reservation>,
+    cancel: jw_agent::Cancel,
+    fence: Option<jw_goal::Reservation>,
     turn_attempt: u32,
     retry_of: u32,
 }
 
 /// What the remote flag pair becomes before a turn starts.
-type TurnRemote = (Option<h_tool::RemoteShell>, Option<h_tool::RemoteSandbox>);
+type TurnRemote = (Option<jw_tool::RemoteShell>, Option<jw_tool::RemoteSandbox>);
 
 /// The approval and question surfaces a turn installs, if any.
-type TurnApprovers = (Option<Arc<dyn Approver>>, Option<Arc<dyn h_tool::Asker>>);
+type TurnApprovers = (Option<Arc<dyn Approver>>, Option<Arc<dyn jw_tool::Asker>>);
 
 /// Everything the output half of a turn reports. Keeping it one value stops
 /// the renderer from growing a parameter per wire field.
 struct TurnReport<'a> {
     json: bool,
-    result: &'a h_agent::RunResult,
-    facts: &'a h_agent::TurnFacts,
+    result: &'a jw_agent::RunResult,
+    facts: &'a jw_agent::TurnFacts,
     approvals: &'a [ChatApproval],
     appended: u64,
     tool_names: &'a [String],
@@ -286,12 +286,12 @@ struct TurnReport<'a> {
 /// What a turn has resolved before an agent can be built.
 struct TurnSetup {
     packs: crate::workbenches::Packs,
-    remote: Option<h_tool::RemoteShell>,
-    remote_sandbox: Option<h_tool::RemoteSandbox>,
-    provider: Arc<dyn h_llm::Provider>,
+    remote: Option<jw_tool::RemoteShell>,
+    remote_sandbox: Option<jw_tool::RemoteSandbox>,
+    provider: Arc<dyn jw_llm::Provider>,
     provider_name: String,
     spec: SandboxSpec,
-    enforcer: Arc<dyn h_sandbox::Enforcer>,
+    enforcer: Arc<dyn jw_sandbox::Enforcer>,
     data_dir: PathBuf,
     log_path: PathBuf,
     store: Arc<Store>,
@@ -301,7 +301,7 @@ struct TurnSetup {
     model: String,
     system: String,
     approver: Option<Arc<dyn Approver>>,
-    asker: Option<Arc<dyn h_tool::Asker>>,
+    asker: Option<Arc<dyn jw_tool::Asker>>,
 }
 
 /// Execute one agent turn over the real provider and log, then report it.
@@ -318,8 +318,8 @@ pub(super) fn execute_turn(
     workspace: &str,
     approve: ApproveMode,
     goal_open: bool,
-    cancel: h_agent::Cancel,
-    fence: Option<h_goal::Reservation>,
+    cancel: jw_agent::Cancel,
+    fence: Option<jw_goal::Reservation>,
     turn_attempt: u32,
     retry_of: u32,
     stdout: &mut dyn Write,
@@ -396,7 +396,7 @@ fn prepare_packs(
     // known, because a pack recorded there wins over the flag.
     let packs = crate::workbenches::load(inputs.cfg);
     for note in packs.notes() {
-        let _ = writeln!(stderr, "h chat: {note}");
+        let _ = writeln!(stderr, "jw chat: {note}");
     }
     let asked = inputs.opts.workbench.trim();
     let set = packs.set();
@@ -408,7 +408,7 @@ fn prepare_packs(
             .collect();
         let _ = writeln!(
             stderr,
-            "h chat: unknown --workbench {asked:?}: this build offers {}",
+            "jw chat: unknown --workbench {asked:?}: this build offers {}",
             known.join(", ")
         );
         return Err(EXIT_USAGE);
@@ -436,14 +436,14 @@ fn prepare_remote(
     ) {
         Ok(remote) => remote,
         Err(err) => {
-            let _ = writeln!(stderr, "h chat: {err}");
+            let _ = writeln!(stderr, "jw chat: {err}");
             return Err(EXIT_USAGE);
         }
     };
     if let Some(remote) = &remote {
         let _ = writeln!(
             stderr,
-            "h chat: remote shell on {} at {}; {}",
+            "jw chat: remote shell on {} at {}; {}",
             remote.target(),
             remote.workspace(),
             if inputs.opts.ssh_fs {
@@ -457,17 +457,17 @@ fn prepare_remote(
         remote.as_ref().map(|remote| {
             let sandbox = remote.probe_sandbox();
             match &sandbox {
-                h_tool::RemoteSandbox::Bubblewrap { .. } => {
+                jw_tool::RemoteSandbox::Bubblewrap { .. } => {
                     let _ = writeln!(
                         stderr,
-                        "h chat: remote sandbox on {}: bubblewrap, workspace-write",
+                        "jw chat: remote sandbox on {}: bubblewrap, workspace-write",
                         remote.target()
                     );
                 }
-                h_tool::RemoteSandbox::Unavailable { reason } => {
+                jw_tool::RemoteSandbox::Unavailable { reason } => {
                     let _ = writeln!(
                         stderr,
-                        "h chat: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
+                        "jw chat: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
                         remote.target()
                     );
                 }
@@ -483,7 +483,7 @@ fn prepare_remote(
 fn prepare_sandbox(
     inputs: &TurnInputs<'_>,
     stderr: &mut dyn Write,
-) -> std::result::Result<(SandboxSpec, Arc<dyn h_sandbox::Enforcer>), i32> {
+) -> std::result::Result<(SandboxSpec, Arc<dyn jw_sandbox::Enforcer>), i32> {
     let mut spec = SandboxSpec::new(inputs.sandbox);
     spec.workspace = inputs.workspace.to_string();
     // Tools need their own configuration (`~/.gitconfig`, `%APPDATA%`) and a scratch
@@ -495,8 +495,8 @@ fn prepare_sandbox(
     // handed to the tool set below as well, so every child process the `shell`
     // tool starts is submitted to it — without that, `--sandbox` only decided
     // which calls were asked about.
-    let enforcer: Arc<dyn h_sandbox::Enforcer> = Arc::from(
-        h_sandbox::new(spec.clone(), None)
+    let enforcer: Arc<dyn jw_sandbox::Enforcer> = Arc::from(
+        jw_sandbox::new(spec.clone(), None)
             .map_err(|e| runtime_error_str(stderr, &format!("sandbox: {}", e.message())))?,
     );
     Ok((spec, enforcer))
@@ -530,17 +530,17 @@ fn open_turn_log(
                 ),
             ));
         }
-        let fork_opts = h_session::fork::ForkOptions {
+        let fork_opts = jw_session::fork::ForkOptions {
             parent_path: parent,
             target_path: log_path.clone(),
             target_id: inputs.session_id.to_string(),
             at: 0,
         };
-        match h_session::fork::fork(fork_opts) {
+        match jw_session::fork::fork(fork_opts) {
             Ok(result) => {
                 let _ = writeln!(
                     stderr,
-                    "h chat: forked {} at seq {} into session {} ({} events)",
+                    "jw chat: forked {} at seq {} into session {} ({} events)",
                     inputs.opts.fork, result.forked_at_seq, inputs.session_id, result.events
                 );
             }
@@ -562,7 +562,7 @@ fn open_turn_log(
     }
 
     let store = Arc::new(
-        Store::open(&log_path, h_session::store::configured())
+        Store::open(&log_path, jw_session::store::configured())
             .map_err(|e| runtime_error_str(stderr, &format!("open session: {}", e.message())))?,
     );
     Ok((data_dir, log_path, store))
@@ -571,7 +571,7 @@ fn open_turn_log(
 fn resume_before_turn(
     inputs: &TurnInputs<'_>,
     store: &Arc<Store>,
-    provider: &Arc<dyn h_llm::Provider>,
+    provider: &Arc<dyn jw_llm::Provider>,
     stderr: &mut dyn Write,
 ) -> std::result::Result<u64, i32> {
     if !inputs.opts.resume.is_empty() {
@@ -581,20 +581,21 @@ fn resume_before_turn(
             return Err(runtime_error_str(
                 stderr,
                 &format!(
-                    "session {:?} is waiting for approval {:?}: answer it in `h web`, or continue from a copy with `h chat --fork {}`",
+                    "session {:?} is waiting for approval {:?}: answer it in `jw web`, or continue from a copy with `jw chat --fork {}`",
                     inputs.session_id, pending.id, inputs.session_id
                 ),
             ));
         }
         if let Some(last) = snapshot.turns.last() {
             if last.end_seq == 0 {
-                let tail = h_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
-                    runtime_error_str(stderr, &format!("read open turn: {}", e.message()))
-                })?;
+                let tail =
+                    jw_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
+                        runtime_error_str(stderr, &format!("read open turn: {}", e.message()))
+                    })?;
                 if !tail.is_empty() && tail.turn() == last.number {
-                    let repairs = h_session::log::repair::close_open_tail(
+                    let repairs = jw_session::log::repair::close_open_tail(
                         inputs.session_id,
-                        h_core::now_millis(),
+                        jw_core::now_millis(),
                         &tail,
                     )
                     .map_err(|e| {
@@ -614,7 +615,7 @@ fn resume_before_turn(
                         0,
                         EventType::TURN_END,
                         json!({
-                            "reason": h_agent::TURN_INTERRUPTED,
+                            "reason": jw_agent::TURN_INTERRUPTED,
                             "steps": last.steps,
                         }),
                     );
@@ -624,7 +625,7 @@ fn resume_before_turn(
                 }
                 let _ = writeln!(
                     stderr,
-                    "h chat: recovered session {}: closed turn {}, which a dead process left open",
+                    "jw chat: recovered session {}: closed turn {}, which a dead process left open",
                     inputs.session_id, last.number
                 );
             }
@@ -636,15 +637,15 @@ fn resume_before_turn(
     // reported and the turn continues: the log is already correct either way.
     if !inputs.opts.no_compact && !inputs.opts.cache_friendly {
         let summarizer = ProviderSummarizer::new(Some(Arc::clone(provider)), inputs.model);
-        match h_session::compact_log(store, &summarizer, 0, COMPACT_MESSAGE_EVENTS) {
+        match jw_session::compact_log(store, &summarizer, 0, COMPACT_MESSAGE_EVENTS) {
             Ok(true) => {
-                if let Some((from, to)) = h_session::last_compacted_span(store) {
-                    let _ = writeln!(stderr, "h chat: compacted seq {from}..{to} into a summary");
+                if let Some((from, to)) = jw_session::last_compacted_span(store) {
+                    let _ = writeln!(stderr, "jw chat: compacted seq {from}..{to} into a summary");
                 }
             }
             Ok(false) => {}
             Err(e) => {
-                let _ = writeln!(stderr, "h chat: compaction skipped: {}", e.message());
+                let _ = writeln!(stderr, "jw chat: compaction skipped: {}", e.message());
             }
         }
     }
@@ -674,7 +675,7 @@ fn prepare_approvers(inputs: &TurnInputs<'_>, store: &Arc<Store>) -> TurnApprove
     // A question needs a person on the other end of stdin. When stdin is a pipe,
     // the ask_user tool is not registered at all: a question nobody can answer
     // must be a missing tool, not a failing one.
-    let asker: Option<Arc<dyn h_tool::Asker>> = if std::io::stdin().is_terminal() {
+    let asker: Option<Arc<dyn jw_tool::Asker>> = if std::io::stdin().is_terminal() {
         Some(Arc::new(StdinAsker::new(
             Arc::clone(&store_log),
             inputs.session_id.to_string(),
@@ -721,13 +722,13 @@ fn resolve_turn_system(
 fn build_provider(
     inputs: &TurnInputs<'_>,
     stderr: &mut dyn Write,
-) -> std::result::Result<(Arc<dyn h_llm::Provider>, String), i32> {
+) -> std::result::Result<(Arc<dyn jw_llm::Provider>, String), i32> {
     crate::build_provider(inputs.cfg)
         .map_err(|e| runtime_error_str(stderr, &format!("no LLM provider: {}", e.message())))
 }
 
 struct PreparedTurn {
-    host: h_runtime::Host,
+    host: jw_runtime::Host,
     tool_names: Vec<String>,
     delta: Arc<Mutex<DeltaState>>,
     watch: TurnWatch,
@@ -743,10 +744,10 @@ fn run_prepared_turn(
     let (result, run_err) = prepared.host.run(inputs.prompt);
     prepared.watch.finish();
     distill_turn(inputs, &prepared.host, &result, run_err.is_none(), stderr);
-    let facts = h_agent::turn_facts(
+    let facts = jw_agent::turn_facts(
         setup.store.as_ref(),
         result.turn,
-        h_tool::executor::CODE_NO_APPROVER,
+        jw_tool::executor::CODE_NO_APPROVER,
     );
     let approvals: Vec<ChatApproval> = facts.approvals.iter().cloned().map(Into::into).collect();
     let appended = setup.store.last_seq().saturating_sub(setup.before_seq);
@@ -779,7 +780,7 @@ fn build_agent(
     })?;
     let runtime = build_runtime(inputs, setup, pack, stderr)?;
     for note in runtime.notes() {
-        let _ = writeln!(stderr, "h chat: {note}");
+        let _ = writeln!(stderr, "jw chat: {note}");
     }
     // A workbench that asks for no tools is a conversation pack. The executor
     // would still advertise its `batch` wrapper, so the adapter must not be
@@ -804,7 +805,7 @@ fn build_agent(
         &catalog,
         !tool_less,
     );
-    let tools: Option<Arc<dyn h_agent::ToolRunner>> = if tool_less {
+    let tools: Option<Arc<dyn jw_agent::ToolRunner>> = if tool_less {
         None
     } else {
         // One runner, built by the layer that knows the pack and the config: it
@@ -829,7 +830,7 @@ fn build_agent(
     if watch.enabled() {
         let _ = writeln!(
             stderr,
-            "h chat: budget: elapsed every {}s, checkpoint at {}s, landing at {}s (advisory; nothing is cancelled)",
+            "jw chat: budget: elapsed every {}s, checkpoint at {}s, landing at {}s (advisory; nothing is cancelled)",
             TURN_HEARTBEAT_MS / 1000,
             TURN_CHECKPOINT_MS / 1000,
             TURN_LANDING_MS / 1000
@@ -846,9 +847,9 @@ fn build_agent(
     // 31-tool schema back on the wire after the prompt had already stopped
     // advertising it.
     let host = if tool_less {
-        h_runtime::Host::from_runtime_without_default_runner(runtime, options)
+        jw_runtime::Host::from_runtime_without_default_runner(runtime, options)
     } else {
-        h_runtime::Host::from_runtime(runtime, options)
+        jw_runtime::Host::from_runtime(runtime, options)
     }
     .map_err(|e| runtime_error_str(stderr, &format!("agent: {}", e.message())))?;
     Ok(PreparedTurn {
@@ -862,18 +863,18 @@ fn build_agent(
 fn build_runtime(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    pack: &h_workbench::Workbench,
+    pack: &jw_workbench::Workbench,
     stderr: &mut dyn Write,
-) -> std::result::Result<h_runtime::Runtime, i32> {
+) -> std::result::Result<jw_runtime::Runtime, i32> {
     // The registry, the policy and the external bridges (MCP servers, skills,
-    // subagent) are assembled in one place so `h chat` and `h web` cannot
+    // subagent) are assembled in one place so `jw chat` and `jw web` cannot
     // drift about which tools exist or which of them ask first.
     let child_approver = if inputs.approve == ApproveMode::Always {
         setup.approver.clone()
     } else {
         None
     };
-    let runtime = h_runtime::RuntimeOptions::builder(
+    let runtime = jw_runtime::RuntimeOptions::builder(
         inputs.cfg,
         Arc::clone(&setup.provider),
         setup.model.clone(),
@@ -908,7 +909,7 @@ fn build_runtime(
     .workbench(Some(pack))
     .asker(setup.asker.clone())
     .build();
-    let runtime = h_runtime::Runtime::build(runtime)
+    let runtime = jw_runtime::Runtime::build(runtime)
         .map_err(|e| runtime_error_str(stderr, &format!("wiring: {}", e.message())))?;
     Ok(runtime)
 }
@@ -921,7 +922,7 @@ fn write_turn_header(
 ) {
     let _ = writeln!(
         stderr,
-        "h chat: model={} sandbox={} tools={} approve={}",
+        "jw chat: model={} sandbox={} tools={} approve={}",
         setup.model,
         inputs.sandbox.as_str(),
         tool_names.len(),
@@ -931,14 +932,14 @@ fn write_turn_header(
             ApproveMode::Prompt => "prompt",
         }
     );
-    let _ = writeln!(stderr, "h chat: session={}", inputs.session_id);
-    let _ = writeln!(stderr, "h chat: log={}", setup.log_path.display());
+    let _ = writeln!(stderr, "jw chat: session={}", inputs.session_id);
+    let _ = writeln!(stderr, "jw chat: log={}", setup.log_path.display());
 }
 
 fn build_agent_options(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    tools: Option<Arc<dyn h_agent::ToolRunner>>,
+    tools: Option<Arc<dyn jw_agent::ToolRunner>>,
     system: String,
     delta: &Arc<Mutex<DeltaState>>,
     watch: &TurnWatch,
@@ -979,7 +980,7 @@ fn build_agent_options(
             setup
                 .remote
                 .clone()
-                .map(h_tool::builtin::remote_fs::RemoteFs::new)
+                .map(jw_tool::builtin::remote_fs::RemoteFs::new)
         } else {
             None
         },
@@ -1031,15 +1032,18 @@ fn report_turn(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
     report: TurnReport<'_>,
-    run_err: Option<h_core::Error>,
+    run_err: Option<jw_core::Error>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> std::result::Result<i32, i32> {
     let result = report.result;
     let facts = report.facts;
-    let cancelled = run_err.as_ref().map(h_agent::is_cancelled).unwrap_or(false)
-        || result.reason == h_agent::TURN_CANCELLED
-        || result.reason == h_agent::STOP_CANCELLED;
+    let cancelled = run_err
+        .as_ref()
+        .map(jw_agent::is_cancelled)
+        .unwrap_or(false)
+        || result.reason == jw_agent::TURN_CANCELLED
+        || result.reason == jw_agent::STOP_CANCELLED;
     emit_turn_output(&report, stdout);
     emit_turn_diagnostics(inputs, result, facts, stderr);
     extract_turn_memory(
@@ -1054,7 +1058,7 @@ fn report_turn(
         return Ok(EXIT_INTERRUPTED);
     }
     if let Some(err) = run_err {
-        let _ = writeln!(stderr, "h chat: {}", err.message());
+        let _ = writeln!(stderr, "jw chat: {}", err.message());
         return Ok(EXIT_FAILURE);
     }
     Ok(EXIT_OK)
@@ -1124,13 +1128,13 @@ fn emit_turn_output(report: &TurnReport<'_>, stdout: &mut dyn Write) {
 
 fn emit_turn_diagnostics(
     inputs: &TurnInputs<'_>,
-    result: &h_agent::RunResult,
-    facts: &h_agent::TurnFacts,
+    result: &jw_agent::RunResult,
+    facts: &jw_agent::TurnFacts,
     stderr: &mut dyn Write,
 ) {
     let _ = writeln!(
         stderr,
-        "h chat: turn={} steps={} reason={} usage in={} out={} total={}",
+        "jw chat: turn={} steps={} reason={} usage in={} out={} total={}",
         result.turn,
         result.steps,
         result.reason,
@@ -1143,7 +1147,7 @@ fn emit_turn_diagnostics(
             Some(denied) => {
                 let _ = writeln!(
                     stderr,
-                    "h chat: {} needed approval for {} but --approve=never refused it: rerun with --approve=prompt to answer it, or --approve=always to allow every call (the turn itself succeeded)",
+                    "jw chat: {} needed approval for {} but --approve=never refused it: rerun with --approve=prompt to answer it, or --approve=always to allow every call (the turn itself succeeded)",
                     denied.tool, denied.target
                 );
             }
@@ -1155,7 +1159,7 @@ fn emit_turn_diagnostics(
     for error in &facts.errors {
         let _ = writeln!(
             stderr,
-            "h chat: error category={} code={} retryable={} next={}",
+            "jw chat: error category={} code={} retryable={} next={}",
             error.category,
             if error.code.is_empty() {
                 "-"
@@ -1177,19 +1181,19 @@ fn emit_turn_diagnostics(
 /// its answer.
 fn distill_turn(
     inputs: &TurnInputs<'_>,
-    host: &h_runtime::Host,
-    result: &h_agent::RunResult,
+    host: &jw_runtime::Host,
+    result: &jw_agent::RunResult,
     ok: bool,
     stderr: &mut dyn Write,
 ) {
-    let wanted = h_agent::Wanted {
+    let wanted = jw_agent::Wanted {
         title: inputs.cfg.session.titles,
         outline: inputs.cfg.session.outlines,
     };
     if !ok || !wanted.title && !wanted.outline {
         return;
     }
-    if result.reason != h_agent::TURN_COMPLETED {
+    if result.reason != jw_agent::TURN_COMPLETED {
         return;
     }
     let answer = result
@@ -1204,20 +1208,24 @@ fn distill_turn(
             if let Some(seq) = report.titled {
                 let _ = writeln!(
                     stderr,
-                    "h chat: session title {:?} recorded at seq {seq}",
+                    "jw chat: session title {:?} recorded at seq {seq}",
                     report.title.unwrap_or_default()
                 );
             }
             if let Some(seq) = report.outlined {
                 let _ = writeln!(
                     stderr,
-                    "h chat: turn outline ({} point(s)) recorded at seq {seq}",
+                    "jw chat: turn outline ({} point(s)) recorded at seq {seq}",
                     report.points
                 );
             }
         }
         Err(error) => {
-            let _ = writeln!(stderr, "h chat: title/outline skipped: {}", error.message());
+            let _ = writeln!(
+                stderr,
+                "jw chat: title/outline skipped: {}",
+                error.message()
+            );
         }
     }
 }
@@ -1225,7 +1233,7 @@ fn distill_turn(
 fn extract_turn_memory(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    result: &h_agent::RunResult,
+    result: &jw_agent::RunResult,
     completed: bool,
     stderr: &mut dyn Write,
 ) {
@@ -1233,7 +1241,7 @@ fn extract_turn_memory(
     // does not. This second, tool-free call is the safety net that makes
     // memory independent of the model remembering to use memory. It runs only
     // after a completed turn, and a failure is a note, never a failed turn.
-    if !completed || result.reason != h_agent::TURN_COMPLETED {
+    if !completed || result.reason != jw_agent::TURN_COMPLETED {
         return;
     }
     if let Some(extractor) = crate::memory_extract::MemoryExtractor::from_config(
@@ -1253,7 +1261,7 @@ fn extract_turn_memory(
             Ok(entries) if !entries.is_empty() => {
                 let _ = writeln!(
                     stderr,
-                    "h chat: memory auto-extract stored {} entr{}",
+                    "jw chat: memory auto-extract stored {} entr{}",
                     entries.len(),
                     if entries.len() == 1 { "y" } else { "ies" }
                 );
@@ -1262,7 +1270,7 @@ fn extract_turn_memory(
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "h chat: memory auto-extract skipped: {}",
+                    "jw chat: memory auto-extract skipped: {}",
                     error.message()
                 );
             }

@@ -1,5 +1,5 @@
 [package]
-name = "h-agent"
+name = "jw-agent"
 description = "the one-turn loop: history from the log, tool calls on the record"
 version.workspace = true
 edition.workspace = true
@@ -7,9 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-h-core = { path = "../core" }
-h-session = { path = "../session" }
-h-llm = { path = "../llm" }
-h-context = { path = "../context" }
+jw-core = { path = "../core" }
+jw-session = { path = "../session" }
+jw-llm = { path = "../llm" }
+jw-context = { path = "../context" }
 serde.workspace = true
 serde_json.workspace = true

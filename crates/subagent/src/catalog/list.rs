@@ -1,6 +1,6 @@
 //! Reading a parent's children back out of its log.
 //!
-//! A read, never a start: `h subagent list` must not spawn a child, resume a
+//! A read, never a start: `jw subagent list` must not spawn a child, resume a
 //! child, or open a child log — it answers from the parent's own rows. That is
 //! the whole reason the catalog is on the parent log rather than only in memory.
 
@@ -9,9 +9,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use h_core::event::{Event, EventType};
-use h_core::{Error, ErrorKind, Result as CoreResult};
-use h_session::Store;
+use jw_core::event::{Event, EventType};
+use jw_core::{Error, ErrorKind, Result as CoreResult};
+use jw_session::Store;
 
 use crate::catalog::{self, CatalogEntry};
 use crate::child::{child_log_path, is_child_id};
@@ -23,7 +23,7 @@ pub fn children_in_log(path: &Path) -> CoreResult<Vec<CatalogEntry>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let store = Store::open(path, h_session::Options::default())?;
+    let store = Store::open(path, jw_session::Options::default())?;
     children(&store)
 }
 
@@ -37,7 +37,7 @@ pub fn children(store: &Store) -> CoreResult<Vec<CatalogEntry>> {
     Ok(fold.finish())
 }
 
-/// A one-line-per-child rendering for `h subagent list`.
+/// A one-line-per-child rendering for `jw subagent list`.
 pub fn render(entries: &[CatalogEntry]) -> String {
     if entries.is_empty() {
         return "no subagents in this session\n".to_string();
@@ -223,7 +223,7 @@ fn render_node(node: &Node, text: &mut String) {
     }
 }
 
-/// Parse a log one line at a time, enforcing what [`h_core::event::parse_log`]
+/// Parse a log one line at a time, enforcing what [`jw_core::event::parse_log`]
 /// enforces across the whole file: dense `seq` from 1, unique ids, a known
 /// record version. Returns `false` when there is no file.
 ///
@@ -438,7 +438,7 @@ mod tests {
 
     fn scratch(label: &str) -> std::path::PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("h-subagent-list-{label}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("jw-subagent-list-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         dir.join("parent.jsonl")
@@ -453,7 +453,7 @@ mod tests {
     #[test]
     fn rows_written_to_a_log_read_back() {
         let path = scratch("rows");
-        let store = Store::open(&path, h_session::Options::default()).expect("open");
+        let store = Store::open(&path, jw_session::Options::default()).expect("open");
         store
             .append(
                 &CatalogEntry::new("s_a", Mode::Continuable)

@@ -4,8 +4,8 @@
 //! compatibility break. Every builder here returns a `serde_json::Value` whose
 //! object has exactly the members the contract lists.
 
-use h_core::EventType;
-use h_llm::{CachePolicy, Request, Usage};
+use jw_core::EventType;
+use jw_llm::{CachePolicy, Request, Usage};
 use serde_json::{json, Map, Value};
 
 use crate::stream::StreamRecord;
@@ -107,7 +107,7 @@ pub fn clip_system(s: &str, cap: usize) -> (String, bool) {
     if s.len() <= cap {
         return (s.to_string(), false);
     }
-    let end = h_core::text::truncate_utf8(s, cap).len();
+    let end = jw_core::text::truncate_utf8(s, cap).len();
     (s[..end].to_string(), true)
 }
 
@@ -277,7 +277,7 @@ pub(crate) struct RequestFacts<'a> {
     pub policy: &'a CachePolicy,
     /// The prompt-side context block this request carried, as one row per
     /// segment. Empty when the turn had no block.
-    pub context_parts: &'a [h_context::sources::Segment],
+    pub context_parts: &'a [jw_context::sources::Segment],
     /// How many references the block refused. Zero omits the member.
     pub context_refused: usize,
 }

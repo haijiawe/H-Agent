@@ -6,18 +6,18 @@ crates implement, and the language-neutral conformance corpora under
 tests/conformance/cases/ are what proves it. Read Go signatures as history:
 the Rust signatures live in the crates' README.md files.
 -->
-# h CLI contract
+# jw CLI contract
 
 > 中文全文：[cli.zh.md](cli.zh.md)（命令行契约的完整翻译）。英文原文是规范；两者冲突时以本文件为准，并回去修译文。
 
-> **中文导读。** 这份契约管一件事：`h` 这个二进制的命令行面——哪些命令存在、每个命令输出什么、
+> **中文导读。** 这份契约管一件事：`jw` 这个二进制的命令行面——哪些命令存在、每个命令输出什么、
 > 退出码是什么。它**逐字**约束输出，因为脚本和 agent 会按字节比对。
 >
-> 怎么读：§1 是调用模型（`h [命令] [参数]`、`--flag` 可以后置、`--` 结束选项）；
+> 怎么读：§1 是调用模型（`jw [命令] [参数]`、`--flag` 可以后置、`--` 结束选项）；
 > §2 是**今天存在的**命令，一条一节，给用法、输出、退出码；§3 是保留但**没实现**的名字
 > （写了也不许出现在 `help` 里）；§4 给实现者的兼容说明；§5–§10 是几个子命令族的细节。
 >
-> 几个术语：**usage 文本**指 `h help` 打出的那段，它被测试逐字节比对；
+> 几个术语：**usage 文本**指 `jw help` 打出的那段，它被测试逐字节比对；
 > **退出码** 0 成功、1 失败、2 用法错误——三者都是契约的一部分；
 > **`--json`** 出现时输出稳定的键集而不是给人看的排版，脚本应该只用这种形态。
 >
@@ -39,24 +39,24 @@ non-conforming.
 ## 1. Invocation model
 
 ```text
-h <command> [flags]
+jw <command> [flags]
 ```
 
 - Exactly one command per invocation. One command has a subcommand:
-  `h session fork` (§2.6). Everything else is a leaf.
-- Global flags come after the command (`h doctor --json`), never before it.
+  `jw session fork` (§2.6). Everything else is a leaf.
+- Global flags come after the command (`jw doctor --json`), never before it.
   A command's own flags and its positional arguments may appear in either
   order, because `cmd/forge/flags.go` moves flags ahead of positionals before
   `flag` parses them (§2.3 "Prompt"). `--` still ends flag parsing.
-- Output goes to **stdout** unless a rule below says stderr. `h chat` splits
+- Output goes to **stdout** unless a rule below says stderr. `jw chat` splits
   the two: the answer is stdout, diagnostics are stderr (§2.3).
-- `h` never prompts for input of its own accord. Two invocations read stdin:
-  `h chat` with no prompt argument, which reads it to EOF (§2.3), and
-  `h chat --approve=prompt`, which reads one line per tool approval
+- `jw` never prompts for input of its own accord. Two invocations read stdin:
+  `jw chat` with no prompt argument, which reads it to EOF (§2.3), and
+  `jw chat --approve=prompt`, which reads one line per tool approval
   (§2.3, "Tools and approvals").
   Every other command ignores stdin and never blocks waiting for input.
 - Version string: `0.2.1` (from the workspace package version). Commit: the
-  short git SHA injected by the release build (`H_BUILD_COMMIT`), or
+  short git SHA injected by the release build (`JW_BUILD_COMMIT`), or
   `unknown` for a working-tree build. Both are printed; the version follows the
   source tree, the release commit is stamped at build time.
 
@@ -66,11 +66,11 @@ h <command> [flags]
 | --- | --- | --- |
 | `0` | success | Command completed. Includes `--version`, `help`, `doctor` where no check has status `fail`, and a `chat` turn that ended `completed`. |
 | `1` | failure | `doctor` completed but at least one check reported `fail`; also used when the config path cannot be determined. For `chat`: the turn could not run or ended in `error` (§2.3), plus the three ways a `--resume`/`--fork` can be refused — the session id does not exist, the log has a turn waiting for an approval, or another process holds the session (§2.3 "Resume and fork"). Not a crash. |
-| `2` | usage error | Unknown command, unknown flag, flag parse failure, invalid `--session`, `--resume` or `--fork`, `--resume` together with `--fork`, `--resume` together with `--session`, empty prompt, unknown `--approve` value, `--no-tools` together with a non-default `--approve`, `--approve=prompt` with a stdin that is not a terminal, an unknown `--sandbox` value, an unknown `--workbench` value, `--ssh` without `--ssh-workspace` (or the reverse), `--ssh` with a `--sandbox` other than `full-access`, an invalid SSH target or remote workspace, `--ssh-port` outside `1..65535` or without `--ssh`, `--ssh-identity` without `--ssh`, `--ssh-fs` without `--ssh`/`--ssh-workspace`, `--ssh-sandbox` without `--ssh`/`--ssh-workspace`, and `h web --approve=prompt` (the web approver is `web`, not a terminal). Always accompanied by a message on stderr. |
-| `130` | cancelled | `h chat` interrupted by Ctrl+C. The turn is closed in the log with reason `cancelled` before the process exits (§2.3). |
+| `2` | usage error | Unknown command, unknown flag, flag parse failure, invalid `--session`, `--resume` or `--fork`, `--resume` together with `--fork`, `--resume` together with `--session`, empty prompt, unknown `--approve` value, `--no-tools` together with a non-default `--approve`, `--approve=prompt` with a stdin that is not a terminal, an unknown `--sandbox` value, an unknown `--workbench` value, `--ssh` without `--ssh-workspace` (or the reverse), `--ssh` with a `--sandbox` other than `full-access`, an invalid SSH target or remote workspace, `--ssh-port` outside `1..65535` or without `--ssh`, `--ssh-identity` without `--ssh`, `--ssh-fs` without `--ssh`/`--ssh-workspace`, `--ssh-sandbox` without `--ssh`/`--ssh-workspace`, and `jw web --approve=prompt` (the web approver is `web`, not a terminal). Always accompanied by a message on stderr. |
+| `130` | cancelled | `jw chat` interrupted by Ctrl+C. The turn is closed in the log with reason `cancelled` before the process exits (§2.3). |
 
 Any exit code outside this table (including a Go panic's `2` from the runtime) is
-a bug, not contract. `h` does not use exit code `1` for "unknown command".
+a bug, not contract. `jw` does not use exit code `1` for "unknown command".
 
 ---
 
@@ -78,108 +78,108 @@ a bug, not contract. `h` does not use exit code `1` for "unknown command".
 
 | Command | Aliases | Output | Exit |
 | --- | --- | --- | --- |
-| `h --version` | `-v`, `version` | one version line on stdout | `0` |
-| `h chat [flags] [prompt]` | `h "<prompt>"` | streamed answer on stdout, diagnostics on stderr | `0`, `1`, `2` or `130` |
-| `h web [flags]` | — | `serving <baseURL>` and `session=…` on stderr, plus a credential handoff: an interactive terminal gets `open <url with token>`, a redirected stderr gets `open-url-file <path>` to a 0600 file instead — and the UI in the browser it opens | `0`, `1`, `2` or `130` |
-| `h daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `h session list [--json] [--no-index]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
-| `h session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
-| `h session format <id> [--json]` | — | the log's version, event count and per-class counts, or one JSON object, on stdout; read-only | `0`, `1` or `2` |
-| `h session migrate <old-dir> [flags]` | — | alias for `import`: one new session id and path, or one JSON object | `0`, `1` or `2` |
-| `h session export <id> [--out <path>]` | — | raw JSONL on stdout, or the `--out` file (stdout stays empty) | `0`, `1` or `2` |
-| `h session fork <parentId> [flags]` | — | the new session id (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `h session archive <sessionId> [flags]` | — | one sentence (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `h config get [key] [--json]` | — | the effective value, or the whole effective config, on stdout | `0`, `1` or `2` |
-| `h config set <key> <value>` | — | one `key = value` line on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `h trace <sessionId> [flags]` | — | a summary and timeline (or one JSON object) on stdout | `0`, `1` or `2` |
-| `h eval [flags]` | — | one line per task, or one JSON object, on stdout | `0`, `1` or `2` |
-| `h verify [flags]` | — | one line per command, or one JSON object, on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `h pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
-| `h github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
-| `h index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
-| `h memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
-| `h cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
-| `h goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
-| `h schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
-| `h job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
-| `h job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
-| `h plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
-| `h expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
-| `h skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
-| `h subagent <command>` | — | children of a session, the tree below one, name resolution, timing, resume, interrupt, backends, or the worker | `0`, `1` or `2` |
-| `h team <command>` | — | team listings, a worker report, or a board description on stdout | `0`, `1` or `2` |
-| `h market <command>` | — | installed bundles, search hits, an install result or drift on stdout | `0`, `1` or `2` |
-| `h office <command>` | — | a document summary, a write report, or JSON on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `h auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `h mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `h help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
-| `h doctor` | — | human-readable check report on stdout | `0` or `1` |
-| `h doctor --json` | — | JSON report on stdout | `0` or `1` |
-| `h doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
-| `h doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
+| `jw --version` | `-v`, `version` | one version line on stdout | `0` |
+| `jw chat [flags] [prompt]` | `jw "<prompt>"` | streamed answer on stdout, diagnostics on stderr | `0`, `1`, `2` or `130` |
+| `jw web [flags]` | — | `serving <baseURL>` and `session=…` on stderr, plus a credential handoff: an interactive terminal gets `open <url with token>`, a redirected stderr gets `open-url-file <path>` to a 0600 file instead — and the UI in the browser it opens | `0`, `1`, `2` or `130` |
+| `jw daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `jw session list [--json] [--no-index]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
+| `jw session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
+| `jw session format <id> [--json]` | — | the log's version, event count and per-class counts, or one JSON object, on stdout; read-only | `0`, `1` or `2` |
+| `jw session migrate <old-dir> [flags]` | — | alias for `import`: one new session id and path, or one JSON object | `0`, `1` or `2` |
+| `jw session export <id> [--out <path>]` | — | raw JSONL on stdout, or the `--out` file (stdout stays empty) | `0`, `1` or `2` |
+| `jw session fork <parentId> [flags]` | — | the new session id (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `jw session archive <sessionId> [flags]` | — | one sentence (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `jw config get [key] [--json]` | — | the effective value, or the whole effective config, on stdout | `0`, `1` or `2` |
+| `jw config set <key> <value>` | — | one `key = value` line on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `jw trace <sessionId> [flags]` | — | a summary and timeline (or one JSON object) on stdout | `0`, `1` or `2` |
+| `jw eval [flags]` | — | one line per task, or one JSON object, on stdout | `0`, `1` or `2` |
+| `jw verify [flags]` | — | one line per command, or one JSON object, on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `jw pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
+| `jw github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
+| `jw index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
+| `jw memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
+| `jw cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
+| `jw goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
+| `jw schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
+| `jw job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
+| `jw job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
+| `jw plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
+| `jw expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
+| `jw skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
+| `jw subagent <command>` | — | children of a session, the tree below one, name resolution, timing, resume, interrupt, backends, or the worker | `0`, `1` or `2` |
+| `jw team <command>` | — | team listings, a worker report, or a board description on stdout | `0`, `1` or `2` |
+| `jw market <command>` | — | installed bundles, search hits, an install result or drift on stdout | `0`, `1` or `2` |
+| `jw office <command>` | — | a document summary, a write report, or JSON on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `jw auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `jw mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `jw help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
+| `jw doctor` | — | human-readable check report on stdout | `0` or `1` |
+| `jw doctor --json` | — | JSON report on stdout | `0` or `1` |
+| `jw doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
+| `jw doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
 
-`h session` has five implemented subcommands today: `list`, `show`, `export`,
+`jw session` has five implemented subcommands today: `list`, `show`, `export`,
 `fork` and `archive`. `resume` is not a subcommand: resuming is
-`h chat --resume <id>` (§2.3), because a resume is a chat turn on an existing
+`jw chat --resume <id>` (§2.3), because a resume is a chat turn on an existing
 log, not a separate operation.
 
 `--version` is a fast path: it does not touch the config file, the data
 directory, the workspace or the network, so it works in a broken environment.
 
-### 2.1 `h --version`
+### 2.1 `jw --version`
 
 stdout, exactly one line:
 
 ```text
-h 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
+jw 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
 ```
 
-Format: `h {version} ({commit}) {os}/{arch} {rustVersion}` followed by
+Format: `jw {version} ({commit}) {os}/{arch} {rustVersion}` followed by
 `\n`. `{rustVersion}` is the Rust compiler version the binary was built with;
 a reimplementation should print its own runtime version in that slot, or
 `unknown` if it has none. Nothing is written to stderr.
 Exit `0`.
 
-### 2.2 `h help`
+### 2.2 `jw help`
 
-`h` with no arguments, `h help`, `h -h` and `h --help` all print
+`jw` with no arguments, `jw help`, `jw -h` and `jw --help` all print
 the same text to **stdout** and exit `0`. The text is:
 
 ```text
-h — an agent harness
+jw — an agent harness
 
 usage:
-  h --version              print version (fast path, no config)
-  h chat [flags] [prompt]  run one turn and stream the answer to stdout
-  h "<prompt>"             shorthand for h chat
-  h web [flags]            serve the browser UI on loopback
-  h daemon <command>       start, stop or inspect a resident host
-  h session <command>      operate on a session log without running a turn
-  h config <command>       read or write one config key
-  h trace <sessionId>      summarize one session log for debugging
-  h cost [flags]           aggregate tokens and optional cost across sessions
-  h cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  h auth <command>         log in to an OAuth provider (login|status|logout)
-  h mcp <command>          log in to an HTTP MCP server (login|status|logout)
-  h eval [flags]           run the deterministic agent-loop eval
-  h verify [flags]         run the repository's declared verify commands
-  h pr [flags]             render a PR draft from a session log
-  h github <command>       save or remove the GitHub token for PR publish
-  h index [flags]          rebuild or query the search index
-  h memory <command>       list, forget, or compact the memory notebook
-  h goal <command>         record, inspect or close a goal
-  h schedule <command>     record recurring prompts and run the ones due
-  h job daemon [flags]     run the background-job host for a workspace
-  h job stop [flags]       ask that host to stop and wait for it
-  h plugin <command>       inspect the installed plugin set
-  h expert <command>       list or show the expert roster
-  h skill <command>        list or show the skills the model was offered
-  h subagent <command>     list, walk, resume, stop, or run a child
-  h team <command>         list teams, or run one over a shared board
-  h market <command>       install or remove plugin bundles
-  h office <command>       read or write Office documents natively
-  h doctor [flags]         check the environment
-  h help                   this message
+  jw --version              print version (fast path, no config)
+  jw chat [flags] [prompt]  run one turn and stream the answer to stdout
+  jw "<prompt>"             shorthand for jw chat
+  jw web [flags]            serve the browser UI on loopback
+  jw daemon <command>       start, stop or inspect a resident host
+  jw session <command>      operate on a session log without running a turn
+  jw config <command>       read or write one config key
+  jw trace <sessionId>      summarize one session log for debugging
+  jw cost [flags]           aggregate tokens and optional cost across sessions
+  jw cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
+  jw auth <command>         log in to an OAuth provider (login|status|logout)
+  jw mcp <command>          log in to an HTTP MCP server (login|status|logout)
+  jw eval [flags]           run the deterministic agent-loop eval
+  jw verify [flags]         run the repository's declared verify commands
+  jw pr [flags]             render a PR draft from a session log
+  jw github <command>       save or remove the GitHub token for PR publish
+  jw index [flags]          rebuild or query the search index
+  jw memory <command>       list, forget, or compact the memory notebook
+  jw goal <command>         record, inspect or close a goal
+  jw schedule <command>     record recurring prompts and run the ones due
+  jw job daemon [flags]     run the background-job host for a workspace
+  jw job stop [flags]       ask that host to stop and wait for it
+  jw plugin <command>       inspect the installed plugin set
+  jw expert <command>       list or show the expert roster
+  jw skill <command>        list or show the skills the model was offered
+  jw subagent <command>     list, walk, resume, stop, or run a child
+  jw team <command>         list teams, or run one over a shared board
+  jw market <command>       install or remove plugin bundles
+  jw office <command>       read or write Office documents natively
+  jw doctor [flags]         check the environment
+  jw help                   this message
 
 docs: docs/README.md
 ```
@@ -193,19 +193,19 @@ Nothing is written to stderr, and no config or filesystem access happens.
 binary prints, so the two cannot drift: adding a command means editing the
 constant, this block and that test in one change.
 
-### 2.3 `h chat [flags] [prompt]`
+### 2.3 `jw chat [flags] [prompt]`
 
 Runs one agent turn against the workspace and streams the model's answer to
-stdout. `h "<prompt>"` is a shorthand for the same command (§2.5 explains
+stdout. `jw "<prompt>"` is a shorthand for the same command (§2.5 explains
 when a first argument is a prompt instead of a mistyped subcommand).
 
 ```text
-$ h chat "summarize internal/session"
+$ jw chat "summarize internal/session"
 The session package owns the append-only event log…
-h chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
-h chat: session=20260101-120000-a1b2c3
-h chat: log=C:\Users\Administrator\.h\sessions\20260101-120000-a1b2c3.jsonl
-h chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
+jw chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
+jw chat: session=20260101-120000-a1b2c3
+jw chat: log=C:\Users\Administrator\.jw\sessions\20260101-120000-a1b2c3.jsonl
+jw chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
 ```
 
 The stdout/stderr split is contract:
@@ -219,7 +219,7 @@ The stdout/stderr split is contract:
   `fs_read` result, a `shell` command's stdout and an approval question are
   diagnostics, not answers.
 - **stderr** carries every diagnostic, one line each, all prefixed
-  `h chat: `. When `--ssh` is given, `remote shell on <target> at <workspace>; the fs.* tools still use the local workspace` comes first (with `--ssh-fs` the sentence ends `fs_* tools operate on that host`). In order: `model={id} sandbox={mode} tools={n} approve={mode}`,
+  `jw chat: `. When `--ssh` is given, `remote shell on <target> at <workspace>; the fs.* tools still use the local workspace` comes first (with `--ssh-fs` the sentence ends `fs_* tools operate on that host`). In order: `model={id} sandbox={mode} tools={n} approve={mode}`,
   `session=`, `log=`, then — only when stderr is a terminal and `--json` is absent —
   `budget: elapsed every 15s, checkpoint at 60s, landing at 120s (advisory; nothing is cancelled)`,
   then `turn={n} steps={n} reason={r} usage in={n} out={n} total={n}`, then a one-line
@@ -228,15 +228,15 @@ The stdout/stderr split is contract:
   refused because `--approve=never` left nobody to ask — one hint line naming the tool
   and target and pointing at `--approve=prompt` / `--approve=always`. The summary line is printed for
   every turn that started, including failures and Ctrl+C. A long interactive turn also
-  prints `h chat: elapsed=15s turn=… step=… tool=…` every 15 seconds,
-  `h chat: CHECKPOINT elapsed=60s …` once, and `h chat: LANDING elapsed=120s …`
+  prints `jw chat: elapsed=15s turn=… step=… tool=…` every 15 seconds,
+  `jw chat: CHECKPOINT elapsed=60s …` once, and `jw chat: LANDING elapsed=120s …`
   once; the checkpoint and the landing notice are advisory and never cancel a call. The
   final line reports both:
-  `h chat: elapsed=…s total checkpoint=yes|no landing=yes|no`. Approvals asked and
+  `jw chat: elapsed=…s total checkpoint=yes|no landing=yes|no`. Approvals asked and
   answered under `--approve=prompt` also go to stderr,
-  each followed by `h chat: approval: allow`, `h chat: approval: allow (session)`,
-  or `h chat: approval: deny`.
-- `h chat "q" > answer.txt` therefore captures only the answer, and
+  each followed by `jw chat: approval: allow`, `jw chat: approval: allow (session)`,
+  or `jw chat: approval: deny`.
+- `jw chat "q" > answer.txt` therefore captures only the answer, and
   `2> err.txt` captures only the diagnostics (plus any tool or approval text).
 
 `usage` counts tokens summed over the turn: `in` is prompt tokens, `out` is
@@ -245,7 +245,7 @@ completion tokens, `total` is their sum (cache tokens are not included).
 #### Prompt
 
 - Positional arguments after the flags are joined with single spaces:
-  `h chat --model m fix the bug` has prompt `fix the bug`. Flags may come
+  `jw chat --model m fix the bug` has prompt `fix the bug`. Flags may come
   **before or after** the prompt: `cmd/forge/flags.go` (`reorderFlags`) moves
   flags ahead of the positionals before `flag` parses them, keeping each
   value-flag next to its value and honouring a `--` terminator (everything after
@@ -254,39 +254,39 @@ completion tokens, `total` is their sum (cache tokens are not included).
   `--approve`, `--sandbox`, `--ssh`, `--ssh-workspace` and `--daemon`; an unknown flag is still an error wherever it
   appears.
 - With no positional argument, stdin is read to EOF and trailing `\r`/`\n` are
-  removed: `echo hi | h chat` and `h chat < prompt.txt` both work. This
+  removed: `echo hi | jw chat` and `jw chat < prompt.txt` both work. This
   and the approval questions of `--approve=prompt` are the only paths on which
-  `h` reads stdin.
+  `jw` reads stdin.
 - An empty or whitespace-only prompt is a usage error: exit `2`, stderr
-  `h chat: empty prompt: pass it as an argument or pipe it on stdin`, and no
+  `jw chat: empty prompt: pass it as an argument or pipe it on stdin`, and no
   session file is created.
 - `-h` / `--help` anywhere before `--` prints this command's usage text
-  (`usage: h chat [flags] [prompt]` …) to stdout and exits `0`.
+  (`usage: jw chat [flags] [prompt]` …) to stdout and exits `0`.
 
 #### Flags
 
 | Flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--model` | string | config `model` | Model id sent to the provider as-is. With neither flag nor config: exit `1`, `h chat: no model configured: …`, before any network call. |
-| `--session` | string | generated | Session id, which is also the log file name. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; otherwise exit `2`, `h chat: invalid --session "…": …`, decided before the config, stdin or any file access. An existing id appends to that session's log. |
+| `--model` | string | config `model` | Model id sent to the provider as-is. With neither flag nor config: exit `1`, `jw chat: no model configured: …`, before any network call. |
+| `--session` | string | generated | Session id, which is also the log file name. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; otherwise exit `2`, `jw chat: invalid --session "…": …`, decided before the config, stdin or any file access. An existing id appends to that session's log. |
 | `--system` | string | empty | Extra instructions for this turn, appended to the workbench prompt below a `---` rule. The composed prompt is sent as the first model message and recorded in `session/start` (`system`, clipped, with `systemTruncated` and `systemBytes` when it had to be cut). With an empty workbench prompt and no `--system` there is no system message at all. |
-| `--workbench` | string | `general` | Capability pack this session runs under: it supplies the system prompt and filters the tool registry (`docs/15-workbenches.md`). The pack recorded in the log wins over this flag, so `--resume` keeps a pack that was switched through the API. An unknown slug is a usage error: exit `2`, `h chat: unknown --workbench "…": this build offers general, chat, coding, writing`. A pack naming a tool this build does not provide, or a log naming a pack this build does not offer, exits `1` before the turn. |
-| `--approve` | string enum | `never` | Consent for tool calls the sandbox policy marks as `ask`: `never` (deny, nobody is asked), `always` (allow every call, recorded as `flag:--approve=always`), `prompt` (ask on stderr, read one line from stdin). Any other value is a usage error: exit `2`, `h chat: invalid --approve "…": use never, always or prompt`. |
+| `--workbench` | string | `general` | Capability pack this session runs under: it supplies the system prompt and filters the tool registry (`docs/15-workbenches.md`). The pack recorded in the log wins over this flag, so `--resume` keeps a pack that was switched through the API. An unknown slug is a usage error: exit `2`, `jw chat: unknown --workbench "…": this build offers general, chat, coding, writing`. A pack naming a tool this build does not provide, or a log naming a pack this build does not offer, exits `1` before the turn. |
+| `--approve` | string enum | `never` | Consent for tool calls the sandbox policy marks as `ask`: `never` (deny, nobody is asked), `always` (allow every call, recorded as `flag:--approve=always`), `prompt` (ask on stderr, read one line from stdin). Any other value is a usage error: exit `2`, `jw chat: invalid --approve "…": use never, always or prompt`. |
 | `--no-tools` | bool | `false` | Start the session with no tools at all: the request advertises none ("Tools and approvals", below). Combining it with any `--approve` value other than `never` is a usage error, exit `2`. |
 | `--json` | bool | `false` | Write one report object on stdout instead of streaming (below). Diagnostics still go to stderr. |
 | `--resume <id>` | string | — | Continue the existing session `<id>` instead of starting a new one: the next turn number is one greater than the highest turn in the log, and the model sees the prior conversation. Refused (exit `1`) for an unknown id, a log waiting for an approval, or a session another process is writing. Mutually exclusive with `--fork` and `--session`. |
-| `--continue` | bool | `false` | Resume the newest session whose `session/start.workspace` names the current working directory. The lookup reads only the first record of each `sessions/*.jsonl`; malformed logs and logs from other trees are skipped. No match is exit `1`: `h chat: --continue found no session in this workspace`. Mutually exclusive with `--session`, `--resume` and `--fork`. |
+| `--continue` | bool | `false` | Resume the newest session whose `session/start.workspace` names the current working directory. The lookup reads only the first record of each `sessions/*.jsonl`; malformed logs and logs from other trees are skipped. No match is exit `1`: `jw chat: --continue found no session in this workspace`. Mutually exclusive with `--session`, `--resume` and `--fork`. |
 | `--retry-last` | bool | `false` | Re-run the last turn when it ended in `error`, was `cancelled`, was `interrupted`, or is still open; requires `--resume` or `--continue`, takes no prompt, and is mutually exclusive with `--goal`, `--fork` and `--session`. The prompt is the last user message of that turn. The new turn keeps its own number and records `attempt` (one more than the retried turn) and `retryOf`; the failed turn is never edited. An open turn is first closed as `interrupted`, the same rule used by `--resume`, then retried. A completed turn, or a turn with no user message, is refused with exit `1` before any model call. |
-| `--cache-friendly` | bool | `false` | Cache-hygiene preset: it skips the compaction pass like `--no-compact`, and before the first request it compares the current `systemFingerprint` / `toolsFingerprint` with the newest `request/context` row of the session, printing `h chat: cache: prefix unchanged (…)` or `h chat: cache: prefix drift: …`. It does not choose or continue a session — pair it with `--continue` or `--resume` for that — does not change the provider's declared cache mode, and sends no extra requests. |
-| `--daemon <url\|auto>` | string | — | Run the turn on an existing `h web` host instead of building a local host. `auto` means `http://127.0.0.1:8420`; only an `http://` URL naming `127.0.0.1` or `localhost` is accepted. The token is read from `<dataDir>/token`, so a missing token or host exits `1`. The session and its log live on the host; this process opens no local log and takes no local session lock. `--model` selects the model only when a new host session is created; an existing session keeps its model, and `--model` with `--resume`, `--session` or `--continue` is a usage error. `--session` must name a session that already exists on the host, because the host assigns ids to new sessions. `--approve`, `--workbench` and `--json` are also honored. `--approve=never` puts the session under `never`; `prompt` and `always` use the host's `web` mode — `prompt` asks on stderr and needs a terminal, `always` answers allow without asking. `Ctrl+C` sends a cancel request to the host and exits `130`. `--goal`, `--fork`, `--retry-last`, `--system`, `--no-tools`, `--sandbox`, every `--ssh*` flag, `--max-steps`, `--max-rounds`, `--no-compact` and `--cache-friendly` are usage errors, because the host fixed those when it started. |
+| `--cache-friendly` | bool | `false` | Cache-hygiene preset: it skips the compaction pass like `--no-compact`, and before the first request it compares the current `systemFingerprint` / `toolsFingerprint` with the newest `request/context` row of the session, printing `jw chat: cache: prefix unchanged (…)` or `jw chat: cache: prefix drift: …`. It does not choose or continue a session — pair it with `--continue` or `--resume` for that — does not change the provider's declared cache mode, and sends no extra requests. |
+| `--daemon <url\|auto>` | string | — | Run the turn on an existing `jw web` host instead of building a local host. `auto` means `http://127.0.0.1:8420`; only an `http://` URL naming `127.0.0.1` or `localhost` is accepted. The token is read from `<dataDir>/token`, so a missing token or host exits `1`. The session and its log live on the host; this process opens no local log and takes no local session lock. `--model` selects the model only when a new host session is created; an existing session keeps its model, and `--model` with `--resume`, `--session` or `--continue` is a usage error. `--session` must name a session that already exists on the host, because the host assigns ids to new sessions. `--approve`, `--workbench` and `--json` are also honored. `--approve=never` puts the session under `never`; `prompt` and `always` use the host's `web` mode — `prompt` asks on stderr and needs a terminal, `always` answers allow without asking. `Ctrl+C` sends a cancel request to the host and exits `130`. `--goal`, `--fork`, `--retry-last`, `--system`, `--no-tools`, `--sandbox`, every `--ssh*` flag, `--max-steps`, `--max-rounds`, `--no-compact` and `--cache-friendly` are usage errors, because the host fixed those when it started. |
 | `--fork <id>` | string | — | Copy the session `<id>` up to its last `turn/end` into a new session and run the turn there; the parent log is never modified. `--session` names the copy (default: a generated id). Mutually exclusive with `--resume`. |
-| `--sandbox` | string enum | config `sandbox` | Containment mode for this process: `read-only`, `workspace-write` or `full-access`. Any other value is a usage error: exit `2`, `h chat: invalid --sandbox "…": use read-only, workspace-write or full-access`, decided before any file access. A mode this host cannot enforce exits `1` before the turn with `sandbox: mode "…" cannot be enforced on this host: …`. A mode that is only partly enforced prints one warning line (§2.8). |
-| `--ssh <target>` | string | — | Send `shell` commands to an OpenSSH destination (`user@host` or an alias from `~/.ssh/config`) instead of starting them locally. Requires `--ssh-workspace` and `--sandbox full-access`: the remote process is outside H's local sandbox, so a contained mode would overstate what is enforced (exit `2`). OpenSSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`; a missing host key or key is an error, never a prompt. By default `fs_*`, `read_image`, `read_media` and `read_pdf` still use the local workspace. Before the first turn, a two-way marker probe under `.h` checks that both sides see the same tree; a mismatch exits `1` rather than pretending the trees are shared. Both sides must be writable: a read-only remote tree exits `1` with `remote workspace is not writable` and is not supported. With `--ssh-fs` the five `fs_*` tools operate on the remote host instead; see that row. |
+| `--sandbox` | string enum | config `sandbox` | Containment mode for this process: `read-only`, `workspace-write` or `full-access`. Any other value is a usage error: exit `2`, `jw chat: invalid --sandbox "…": use read-only, workspace-write or full-access`, decided before any file access. A mode this host cannot enforce exits `1` before the turn with `sandbox: mode "…" cannot be enforced on this host: …`. A mode that is only partly enforced prints one warning line (§2.8). |
+| `--ssh <target>` | string | — | Send `shell` commands to an OpenSSH destination (`user@host` or an alias from `~/.ssh/config`) instead of starting them locally. Requires `--ssh-workspace` and `--sandbox full-access`: the remote process is outside JW's local sandbox, so a contained mode would overstate what is enforced (exit `2`). OpenSSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`; a missing host key or key is an error, never a prompt. By default `fs_*`, `read_image`, `read_media` and `read_pdf` still use the local workspace. Before the first turn, a two-way marker probe under `.jw` checks that both sides see the same tree; a mismatch exits `1` rather than pretending the trees are shared. Both sides must be writable: a read-only remote tree exits `1` with `remote workspace is not writable` and is not supported. With `--ssh-fs` the five `fs_*` tools operate on the remote host instead; see that row. |
 | `--ssh-workspace <dir>` | string | — | Absolute POSIX directory on the SSH host where each command runs (`cd <dir> && /bin/sh -lc <command>`). Must be given together with `--ssh`; without `--ssh-fs`, the remote tree must be the same live, writable tree as the local workspace by a shared mount or an operator-managed bidirectional sync. A one-time clone or a one-way sync is not enough. |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | Non-default OpenSSH port, `1..65535`; requires `--ssh` and `--ssh-workspace`. OpenSSH receives `-p <n>`. |
-| `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file for OpenSSH (`-i <path>`); requires `--ssh` and `--ssh-workspace`. The path is read by OpenSSH, not by H. |
-| `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.h/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` is local-only and is not registered in this mode, so there is no remote PDF reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
-| `--ssh-sandbox` | bool | `false` | Ask for a real remote command sandbox, separate from `--sandbox` (which must still be `full-access` because it governs local tools). Probes the SSH host for `bubblewrap` and runs each `shell` command under `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`, with `HOME=<workspace>/.h/sandbox-home` and `TMPDIR=/tmp`. A command deadline becomes a remote `/usr/bin/timeout -k 2 <seconds>`; the local SSH deadline is three seconds later only as a disconnected-client backstop. `remoteSandbox:"bubblewrap"` and `remoteSandboxFilesystem`/`remoteSandboxProcessTree` are recorded in tool meta. If the probe fails, `shell` returns `remote_sandbox_unavailable` and does not start the command; it never silently falls back to the unconfined remote account. Requires `--ssh` and `--ssh-workspace`. It does not isolate the network and does not constrain the browser terminal or the `fs_*` path checks. |
+| `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file for OpenSSH (`-i <path>`); requires `--ssh` and `--ssh-workspace`. The path is read by OpenSSH, not by JW. |
+| `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.jw/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` is local-only and is not registered in this mode, so there is no remote PDF reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
+| `--ssh-sandbox` | bool | `false` | Ask for a real remote command sandbox, separate from `--sandbox` (which must still be `full-access` because it governs local tools). Probes the SSH host for `bubblewrap` and runs each `shell` command under `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`, with `HOME=<workspace>/.jw/sandbox-home` and `TMPDIR=/tmp`. A command deadline becomes a remote `/usr/bin/timeout -k 2 <seconds>`; the local SSH deadline is three seconds later only as a disconnected-client backstop. `remoteSandbox:"bubblewrap"` and `remoteSandboxFilesystem`/`remoteSandboxProcessTree` are recorded in tool meta. If the probe fails, `shell` returns `remote_sandbox_unavailable` and does not start the command; it never silently falls back to the unconfined remote account. Requires `--ssh` and `--ssh-workspace`. It does not isolate the network and does not constrain the browser terminal or the `fs_*` path checks. |
 | `--no-compact` | bool | `false` | Skip the compaction pass that runs before the turn (§2.3 "Compaction"). |
 
 Both `-flag` and `--flag` spellings are accepted (`flag` package). An undefined
@@ -297,12 +297,12 @@ The generated session id is `YYYYMMDD-HHMMSS-xxxxxx`: local time formatted
 `20060102-150405`, a hyphen, then six lowercase hex digits from three random
 bytes. Two runs in the same second differ. The log path is
 `<dataDir>/sessions/<id>.jsonl`, where `<dataDir>` comes from the config
-(default: `$H_HOME`, else `~/.h`) — the path printed on stderr.
+(default: `$JW_HOME`, else `~/.jw`) — the path printed on stderr.
 
 Every turn appends to that log, which follows [`events-v1`](events-v1.md):
 `turn/start` … `turn/end` with `reason` equal to the value reported on stderr,
 and the assistant text in `assistant/message`. The log is append-only;
-`h chat` never rewrites or deletes it.
+`jw chat` never rewrites or deletes it.
 
 #### Resume and fork
 
@@ -317,7 +317,7 @@ the normal reason to resume:
 
 - A torn final record — a crash in the middle of `write` — is dropped: the file is
   truncated back to its last complete record, and stderr says
-  `h chat: recovered session <id>: dropped <n> bytes of a torn final record`.
+  `jw chat: recovered session <id>: dropped <n> bytes of a torn final record`.
   Every byte before that point is untouched.
 - A `turn/start` with no `turn/end` (the process died mid-turn) is closed by
   appending repair records: a failed `tool/result` for every unanswered call
@@ -326,21 +326,21 @@ the normal reason to resume:
   is a corrective event, never a rewrite. The next turn is then the one after
   it. Older logs may carry `reason="cancelled"` and `cancelledBy="cli:recovery"`
   for the same situation; both mean the host died with the turn open. stderr
-  says `h chat: recovered session <id>: closed turn <n>, which a dead process left open`.
+  says `jw chat: recovered session <id>: closed turn <n>, which a dead process left open`.
   No model output is invented: an assistant message that was never written stays
   absent, and the synthetic result says the real tool outcome is unknown.
 
 #### Compaction
 
-Before the turn starts, `h chat` runs one compaction pass over the log
+Before the turn starts, `jw chat` runs one compaction pass over the log
 (`session.CompactLog`) when a provider is configured and the log holds at least
 200 events (`compactMinEvents`; below that floor nothing is planned). It appends
 at most one `compaction/summary` event ([`events-v1`](events-v1.md) §5.1) and
 never rewrites a record. When the log has a summary span afterwards, stderr says
-`h chat: compacted <n> events into a summary`, or
-`h chat: compaction skipped: <err>` when the pass returned an error. A skip
+`jw chat: compacted <n> events into a summary`, or
+`jw chat: compaction skipped: <err>` when the pass returned an error. A skip
 is not a turn failure and does not change the exit code. `--no-compact` skips
-the pass entirely, and so does a run with no provider configured. `h web`
+the pass entirely, and so does a run with no provider configured. `jw web`
 does not compact.
 
 `--resume` refuses rather than interleaves two writers into one log. Each of these
@@ -348,15 +348,15 @@ exits `1` and creates, truncates or appends nothing:
 
 | Situation | stderr | What the operator does |
 | --- | --- | --- |
-| `<id>.jsonl` does not exist | `h chat: no such session "<id>": <path> does not exist` | Check the id, or start a new session. |
-| the newest turn is waiting for an approval | ``h chat: session "<id>" is waiting for approval "<approvalId>": answer it in `h web`, or continue from a copy that stops before that turn with `h chat --fork <id>` `` | Answer it in the web UI, or fork past it. |
-| `<id>.lock` names a live pid | `h chat: session is being written by another process: pid <n> is writing session "<id>": let that turn finish (or stop that process), then retry` | Wait for that turn, or stop that process. |
+| `<id>.jsonl` does not exist | `jw chat: no such session "<id>": <path> does not exist` | Check the id, or start a new session. |
+| the newest turn is waiting for an approval | ``jw chat: session "<id>" is waiting for approval "<approvalId>": answer it in `jw web`, or continue from a copy that stops before that turn with `jw chat --fork <id>` `` | Answer it in the web UI, or fork past it. |
+| `<id>.lock` names a live pid | `jw chat: session is being written by another process: pid <n> is writing session "<id>": let that turn finish (or stop that process), then retry` | Wait for that turn, or stop that process. |
 
 The lock is a sidecar file `<dataDir>/sessions/<id>.lock` holding the writer's
 pid, created with `O_CREATE|O_EXCL` and removed when the turn ends. A lock whose
 pid is dead, unparsable or this very process is stale and is taken over. It is
-advisory: it covers `h chat --resume` against another `h chat --resume`,
-not against `h web`, whose turns live in the server's memory — a live web turn
+advisory: it covers `jw chat --resume` against another `jw chat --resume`,
+not against `jw web`, whose turns live in the server's memory — a live web turn
 looks like a stale lock to a separate CLI process. Nothing else in the data
 directory is touched, and the lock is not part of the log.
 
@@ -373,16 +373,16 @@ parent's torn tail.
 
 `--fork` refuses (exit `1`, nothing created) a parent that does not exist or a
 `--session` id whose log already exists — a copy never overwrites a log, so pick
-another id. `h chat --fork` also prints
-`h chat: forked <parent> at seq <n> into session <new> (<events> events)` on
+another id. `jw chat --fork` also prints
+`jw chat: forked <parent> at seq <n> into session <new> (<events> events)` on
 stderr before the turn's own lines.
 
 #### Tools and approvals
 
-`h chat` builds the tool pipeline and advertises it on every model call. The
+`jw chat` builds the tool pipeline and advertises it on every model call. The
 workspace is the process's current directory, resolved with `os.Getwd` before
 the session log is opened; if that fails the command exits `1` with
-`h chat: working directory: …` rather than falling back to an empty path.
+`jw chat: working directory: …` rather than falling back to an empty path.
 The same value is passed to the agent (recorded in `session/start`) and to the
 tool executor.
 
@@ -402,7 +402,7 @@ the SSH host probes positive for Node 22 and `/usr/bin/google-chrome`, and the
 startup notes say why when it does not. `checkpoint`, `repo_map`, `lsp`,
 `browser_session`, `pty`, and local `read_media`/`read_pdf` do not join that set; `job` is absent too, because
 there is no local enforcer for it. The remote `worktree` creates a checkout under
-the remote `.h/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
+the remote `.jw/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
 so the model enters the checkout with `shell`. The remote `present` still
 appends to the local data directory's manifest; its recorded path is
 `host:/workspace/...`, with `remote {target, workspace}` so the delivered-files
@@ -413,8 +413,8 @@ capabilities contribute. `tools={n}` on stderr is the count of everything in the
 registry, bridges included, so it grows with configuration; the advertised tool
 list, not a memorised number, is the authority on what this turn can do.
 
-- four more on any surface that writes a session log — which is `h chat`
-  and `h web`: `session_trace` reads the same append-only log, while
+- four more on any surface that writes a session log — which is `jw chat`
+  and `jw web`: `session_trace` reads the same append-only log, while
   `compress`, `decompress`, and `search_context` answer questions about the log
   being written and never edit it (§4.0.3 of [`events-v1`](events-v1.md)). A
   caller that hands wiring no log gets none of them, because a block is an
@@ -494,7 +494,7 @@ enforcer; its children get the same confinement as `shell`. `worktree` still ask
 files the shell can reach.
 
 `job` has no event type of its own. Each job writes a manifest at
-`.h/jobs/<id>.json` and a log at `.h/jobs/<id>.log`; `list`, `status`
+`.jw/jobs/<id>.json` and a log at `.jw/jobs/<id>.log`; `list`, `status`
 and `output` read those manifests after a restart. A record owned by an earlier
 process is reported as `orphaned`, never as `running` or `exited`; a child that
 outlived the old process is not adoptable, resumable or killable by the new one.
@@ -578,7 +578,7 @@ stderr is discarded, not logged.
 
 `pty` is a real Windows ConPTY, not a pipe pretending to be a terminal:
 `start`/`read`/`write`/`resize`/`kill`/`status`/`list`, at most four sessions,
-output in `.h/pty/<id>.log` capped at 8 MiB and read by byte offset. It is
+output in `.jw/pty/<id>.log` capped at 8 MiB and read by byte offset. It is
 registered only under `full-access` because the current Windows enforcer cannot
 be installed around the pseudoconsole `CreateProcessW`; `read-only` and
 `workspace-write` deny it explicitly. Unix returns a typed unsupported error
@@ -650,7 +650,7 @@ call, without asking; the file tools then follow `shell` instead of keeping a
 second containment boundary.
 
 One more tool, `goal_end`, is registered only when the turn belongs to a goal
-loop (`h chat --goal`): it records the verdict the loop reads to decide
+loop (`jw chat --goal`): it records the verdict the loop reads to decide
 whether to open another round. Its policy is `allow` in every mode, because
 ending a goal touches no file — gating it would make a confined turn unable to
 stop the thing it was asked to finish.
@@ -678,16 +678,16 @@ on `--approve`:
 | --- | --- | --- |
 | `never` (default) | none | The ask is refused without asking anybody. `tool/result` has `ok=false`, `code="no_approver"`, and **no** `approval/request` or `approval/decision` is recorded — nobody was asked, so there is nothing to record. One stderr hint line (`--approve=always` / `--approve=prompt`) is printed after the summary line. |
 | `always` | allows everything | `approval/request` then `approval/decision` with `decidedBy="flag:--approve=always"` and `decision="allow"`. |
-| `prompt` | the human | One block per ask on stderr: `h chat: approval needed`, then `tool:`, `target:`, `workspace:`, `reason:`, then `answer [y] once, [a] this target for the session, [N] deny: `. One line is read from stdin: `y` or `yes` allows once, `a` or `always` allows that tool+target for the rest of this process, anything else — including EOF — denies and prints a concrete substitute. `decidedBy="user"`. A refusal is `code="denied_refused"`. |
+| `prompt` | the human | One block per ask on stderr: `jw chat: approval needed`, then `tool:`, `target:`, `workspace:`, `reason:`, then `answer [y] once, [a] this target for the session, [N] deny: `. One line is read from stdin: `y` or `yes` allows once, `a` or `always` allows that tool+target for the rest of this process, anything else — including EOF — denies and prints a concrete substitute. `decidedBy="user"`. A refusal is `code="denied_refused"`. |
 
 `--approve=prompt` requires a terminal on stdin. Under a pipe, a redirection, or
 `go test` it is a usage error: exit `2`, stderr carries
 
 ```text
-h chat: --approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run h chat in a terminal
+jw chat: --approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run jw chat in a terminal
 ```
 
-and no session file is created. It never blocks on a pipe. Because `h chat`
+and no session file is created. It never blocks on a pipe. Because `jw chat`
 with no prompt argument reads stdin to EOF, `--approve=prompt` needs the prompt as
 an argument; otherwise the approvals see EOF and deny.
 
@@ -700,20 +700,20 @@ tools there is nothing to approve — and that combination is a usage error.
 
 | Variable | Effect |
 | --- | --- |
-| `H_BASE_URL` | Provider base URL. Default `https://api.openai.com/v1`. |
-| `H_API_KEY` | Provider API key, sent as `Authorization: Bearer …`. Unset means no `Authorization` header; it is not a usage error. |
-| `H_HOME` | H home, as for `doctor`; the data directory defaults to it, so it also decides where `sessions/` lands. |
+| `JW_BASE_URL` | Provider base URL. Default `https://api.openai.com/v1`. |
+| `JW_API_KEY` | Provider API key, sent as `Authorization: Bearer …`. Unset means no `Authorization` header; it is not a usage error. |
+| `JW_HOME` | JW home, as for `doctor`; the data directory defaults to it, so it also decides where `sessions/` lands. |
 
 Endpoint and key precedence is: explicit adapter option, then the environment
 variable, then the default. The CLI passes no explicit option, so these
-variables are the only way to point `h chat` at a non-default endpoint.
+variables are the only way to point `jw chat` at a non-default endpoint.
 
 #### `--json`
 
 One JSON object on stdout, compact (no indentation), followed by one `\n`:
 
 ```json
-{"turn":1,"reason":"completed","steps":2,"text":"Hello, h","usage":{"inputTokens":7,"outputTokens":3},"events":11,"tools":["fs_edit","fs_glob","fs_grep","fs_read","fs_write","shell","todo_write"],"approvals":[{"callId":"call-1","tool":"shell","decision":"allow"}]}
+{"turn":1,"reason":"completed","steps":2,"text":"Hello, jw","usage":{"inputTokens":7,"outputTokens":3},"events":11,"tools":["fs_edit","fs_glob","fs_grep","fs_read","fs_write","shell","todo_write"],"approvals":[{"callId":"call-1","tool":"shell","decision":"allow"}]}
 ```
 
 | Member | Type | Meaning |
@@ -762,7 +762,7 @@ below.
 | `2` | Usage error: unknown flag, invalid `--session`, empty prompt, unknown `--approve` value, unknown `--workbench` value, `--no-tools` combined with `--approve=always`/`--approve=prompt`, or `--approve=prompt` with a stdin that is not a terminal. No session file is created. |
 | `130` | Ctrl+C: the first signal cancels the turn, closes it in the log with reason `cancelled`, prints the summary line and exits `130`; a second Ctrl+C exits immediately without unwinding. |
 
-### 2.4 `h doctor [flags]`
+### 2.4 `jw doctor [flags]`
 
 Runs environment checks and reports them. The checks are read-only except for the
 data-directory probe, which creates and deletes `.write-probe` inside the data
@@ -773,7 +773,7 @@ Flags:
 | Flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `-json` / `--json` | bool | `false` | Emit the JSON report instead of the text report. Both spellings are accepted (`flag` package). |
-| `-prune-profiles` / `--prune-profiles` | bool | `false` | Windows only: delete every `h.sandbox.*` package profile this tool created, then print a one-line summary (or a JSON object with `--json`). Runs *instead of* the checks, because it changes the machine and the checks must stay read-only. Exit `1` if any profile could not be deleted. |
+| `-prune-profiles` / `--prune-profiles` | bool | `false` | Windows only: delete every `jw.sandbox.*` package profile this tool created, then print a one-line summary (or a JSON object with `--json`). Runs *instead of* the checks, because it changes the machine and the checks must stay read-only. Exit `1` if any profile could not be deleted. |
 | `-fix` / `--fix` | bool | `false` | Repair what can be repaired safely, then run the checks and report the post-repair state. One repair exists today: when the config file cannot be parsed (bad JSON) or fails `validate()`, rename it to `config.json.invalid-<epoch>` in the same directory (with `-1`, `-2` suffixes if needed) and reload the defaults. The bytes of the original file are never changed; the backup stays put. Read I/O errors and errors a schema cannot decide automatically are not guessed at, so the `fail` stays a `fail`. |
 
 What `--fix` repaired: the human report prints one `fixed  {message}` line after the
@@ -793,16 +793,16 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 4 | `git` | A `git` executable is on `PATH`. |
 | 5 | `sandbox` | The verifier constructs the real enforcer for the configured mode and reports its capabilities. `skip` under `full-access` (nothing is enforced by design) or an invalid spec; `fail` when the host cannot enforce the mode; `warn` when the mode is only partly enforced. |
 | 6 | `disk` | Free space on the data directory's volume: `fail` below 512 MiB, `warn` below 2 GiB. |
-| 7 | `model` | One `HEAD` request against the provider base URL, 2 s timeout. Never `fail`: `warn` on 401/403 (pointing at `H_API_KEY`), `warn` on transport trouble, `skip` when no model is configured. |
+| 7 | `model` | One `HEAD` request against the provider base URL, 2 s timeout. Never `fail`: `warn` on 401/403 (pointing at `JW_API_KEY`), `warn` on transport trouble, `skip` when no model is configured. |
 | 8 | `mcp` | The MCP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped or duplicated (the reasons are in the hint), `ok` listing the accepted names. |
 | 9 | `lsp` | The LSP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped, `ok` listing the accepted names. |
 | 10 | `proxy` | HTTP(S) proxy environment variables, if any. |
 | 11 | `pty` | PTY availability. `skip` on windows/linux/darwin with the detail `shell runs on pipes, not a pty: interactive programs will not render` (the shell tool deliberately uses pipes; the M0 spike proved ConPTY works but no PTY is wired into the product); `warn` on any other platform. |
-| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write and read and PPTX title-and-bullet write/text read are compiled into `h office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
+| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write and read and PPTX title-and-bullet write/text read are compiled into `jw office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
-| 16 | `general.asr` | Whether `H_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (`read_media` transcript is unavailable). |
+| 16 | `general.asr` | Whether `JW_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (`read_media` transcript is unavailable). |
 | 17 | `general.ocr` | Whether `tesseract` is on `PATH`: `ok` with its path (reachable through the shell; there is no first-class OCR tool), `skip` otherwise. |
 | 18 | `general.data` | Whether `sqlite3` is on `PATH`: `ok` with its path, `skip` otherwise. CSV/JSON are readable through `fs_read` plus the shell in either case; this row reports the SQLite gap, it is not a harness failure. |
 
@@ -812,18 +812,18 @@ the exit code**; `warn` and `skip` do not.
 #### Text output
 
 ```text
-h 0.2.1 (unknown)  windows/amd64  go1.27.0
-config     C:\Users\Administrator\.h\config.json
+jw 0.2.1 (unknown)  windows/amd64  go1.27.0
+config     C:\Users\Administrator\.jw\config.json
 workspace  D:\魔改版Agent框架\h
 
 OK    config     using defaults (no config file)
-FAIL  data dir   config: data dir C:\Users\Administrator\.h is not writable: open C:\Users\Administrator\.h\.write-probe: Access is denied.
-                 -> pick a writable dataDir in C:\Users\Administrator\.h\config.json
+FAIL  data dir   config: data dir C:\Users\Administrator\.jw is not writable: open C:\Users\Administrator\.jw\.write-probe: Access is denied.
+                 -> pick a writable dataDir in C:\Users\Administrator\.jw\config.json
 OK    workspace  D:\魔改版Agent框架\h (git repo)
 OK    git        E:\Tools\PortableGit\cmd\git.exe
 WARN  sandbox    windows-job-object: windows job object: process tree (KILL_ON_JOB_CLOSE), process memory 1 GiB, job memory 2 GiB, active processes 64 — filesystem and network are NOT confined
                  -> the enforcer installed, but filesystem writes are not confined on this host; the detail is its own account of what it does enforce
-OK    disk       38.5 GiB free of 149.1 GiB on the volume holding C:\Users\Administrator\.h
+OK    disk       38.5 GiB free of 149.1 GiB on the volume holding C:\Users\Administrator\.jw
 SKIP  model      no model configured
 SKIP  mcp        no MCP servers configured
 SKIP  lsp        no LSP servers configured
@@ -835,7 +835,7 @@ WARN  office     docx=native xlsx=native pptx=native convert=missing
 OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
-SKIP  general.asr      no H_ASR_CMD; read_media transcript is unavailable
+SKIP  general.asr      no JW_ASR_CMD; read_media transcript is unavailable
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 
@@ -844,7 +844,7 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
 
 Structure, line by line:
 
-1. `h {version} ({commit})  {os}/{arch}  {rustVersion}` — two spaces
+1. `jw {version} ({commit})  {os}/{arch}  {rustVersion}` — two spaces
    between the three groups.
 2. `config     {configPath}` — the label is left-justified in an 11-column field,
    then the path. When no config file exists the path is the one that *would* be
@@ -877,7 +877,7 @@ A single JSON object, 2-space indented, followed by one `\n`:
   "os": "windows",
   "arch": "amd64",
   "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-  "configPath": "C:\\Users\\Administrator\\.h\\config.json",
+  "configPath": "C:\\Users\\Administrator\\.jw\\config.json",
   "workspace": "D:\\魔改版Agent框架\\h",
   "durationMs": 16,
   "checks": [
@@ -889,8 +889,8 @@ A single JSON object, 2-space indented, followed by one `\n`:
     {
       "name": "data dir",
       "status": "fail",
-      "detail": "config: data dir C:\\Users\\Administrator\\.h is not writable: open C:\\Users\\Administrator\\.h\\.write-probe: Access is denied.",
-      "hint": "pick a writable dataDir in C:\\Users\\Administrator\\.h\\config.json"
+      "detail": "config: data dir C:\\Users\\Administrator\\.jw is not writable: open C:\\Users\\Administrator\\.jw\\.write-probe: Access is denied.",
+      "hint": "pick a writable dataDir in C:\\Users\\Administrator\\.jw\\config.json"
     }
   ]
 }
@@ -925,8 +925,8 @@ members. Exit code is the same as the text mode: `1` iff some check has status
 
 | Variable | Effect |
 | --- | --- |
-| `H_HOME` | Overrides the h home directory. Config path becomes `$H_HOME/config.json`; the default data directory is `$H_HOME`. |
-| *(unset)* | Home is `~/.h`; config path `~/.h/config.json`. |
+| `JW_HOME` | Overrides the jw home directory. Config path becomes `$JW_HOME/config.json`; the default data directory is `$JW_HOME`. |
+| *(unset)* | Home is `~/.jw`; config path `~/.jw/config.json`. |
 
 If the config path cannot be determined (no home directory at all), `doctor`
 exits `1`. The filesystem sandbox this project is developed under allows writes
@@ -950,7 +950,7 @@ Usage of doctor:
         move an unreadable config aside and use defaults
 ```
 
-`doctor` ignores positional arguments after its flags today: `h doctor
+`doctor` ignores positional arguments after its flags today: `jw doctor
 junk` is **not** a usage error (never exit `2`) and the exit code follows the
 checks like any other `doctor` run — verified `1` with an unwritable data
 directory and `0` with a writable one. Do not rely on that: it is unspecified
@@ -959,33 +959,33 @@ and may become a usage error.
 ### 2.5 Unknown commands
 
 ```text
-$ h nope
-h: unknown command "nope"
+$ jw nope
+jw: unknown command "nope"
 
 <usage text>
 ```
 
-The `h: unknown command "nope"` line, a blank line and the full usage text go
+The `jw: unknown command "nope"` line, a blank line and the full usage text go
 to **stderr**, and the exit code is `2`. The usage text is byte-identical to
-`h help` (which goes to stdout). The command name is quoted with `%q`
+`jw help` (which goes to stdout). The command name is quoted with `%q`
 semantics (JSON-style escaping for non-printable characters).
 
 Only a *single bare ASCII word* is treated as a mistyped subcommand this way.
 Anything containing whitespace or a non-ASCII character, or starting with `-`,
-is sent to `h chat` instead (§2.3), so `h fix the bug` and
-`h 总结这个仓库` are chat turns while `h fix` is exit `2`. A one-word
-prompt therefore needs the explicit form: `h chat fix`.
+is sent to `jw chat` instead (§2.3), so `jw fix the bug` and
+`jw 总结这个仓库` are chat turns while `jw fix` is exit `2`. A one-word
+prompt therefore needs the explicit form: `jw chat fix`.
 
 ---
 
-### 2.6 `h session fork <parentId> [flags]`
+### 2.6 `jw session fork <parentId> [flags]`
 
 Copies a session into a new one without running a turn, for scripts that want a
-branch point and will run the turn later (or through `h chat --resume`).
-It is the same operation as `h chat --fork`, minus the turn.
+branch point and will run the turn later (or through `jw chat --resume`).
+It is the same operation as `jw chat --fork`, minus the turn.
 
 ```text
-h session fork <parentId> [--at <seq>] [--id <newId>] [--json]
+jw session fork <parentId> [--at <seq>] [--id <newId>] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1000,8 +1000,8 @@ h session fork <parentId> [--at <seq>] [--id <newId>] [--json]
   is the cut in the parent, `events` the number of copied records, `bytes` the
   size of the new log. Nothing else is written to stdout.
 - **stderr**: one summary line
-  `h session fork: forked <parent> at seq <n> into <new> (<events> events, <bytes> bytes)`,
-  or one diagnosis line, always prefixed `h session fork: `.
+  `jw session fork: forked <parent> at seq <n> into <new> (<events> events, <bytes> bytes)`,
+  or one diagnosis line, always prefixed `jw session fork: `.
 - **Exit `0`**: the new log was written and synced. **`1`**: the parent does not
   exist, the target id is taken, or the write failed — in every case the target
   log is not left behind. **`2`**: usage error — no parent or more than one,
@@ -1014,14 +1014,14 @@ bytes. The copy follows [`events-v1`](events-v1.md) §4.1: identical records,
 parent.
 
 ```text
-$ h session fork 20260101-120000-a1b2c3 --id branch-1
+$ jw session fork 20260101-120000-a1b2c3 --id branch-1
 branch-1
-h session fork: forked 20260101-120000-a1b2c3 at seq 12 into branch-1 (12 events, 3072 bytes)
+jw session fork: forked 20260101-120000-a1b2c3 at seq 12 into branch-1 (12 events, 3072 bytes)
 ```
 
 ---
 
-### 2.7 `h session archive <sessionId> [flags]`
+### 2.7 `jw session archive <sessionId> [flags]`
 
 Records that a session starts no new work. This is the only writer of the
 `session/archived` event documented in [`events-v1.md`](events-v1.md), and it is
@@ -1029,7 +1029,7 @@ the mechanism behind "an archived session, or anything below it, starts no new
 subagent".
 
 ```text
-h session archive <sessionId> [--reason <text>] [--json]
+jw session archive <sessionId> [--reason <text>] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1044,7 +1044,7 @@ an operator who re-ran after a failure asked for the same state.
 
 - **stdout**: `archived <id>`, or `archived <id> (already archived)`, or with
   `--json` one object `{"session":…,"archived":true,"already":bool,"reason":…}`.
-- **stderr**, always prefixed `h session archive: `: `no such session log: <path>`
+- **stderr**, always prefixed `jw session archive: `: `no such session log: <path>`
   when the id names nothing (a named failure, not silence — otherwise a typo
   becomes a confident claim), or the storage error.
 - **Exit codes**: `0` archived or already archived; `1` the log is missing or
@@ -1052,16 +1052,16 @@ an operator who re-ran after a failure asked for the same state.
   time`, `unknown flag`, `--reason` with no value).
 
 ```console
-$ h session archive 20260101-120000-a1b2c3 --reason "branch finished"
+$ jw session archive 20260101-120000-a1b2c3 --reason "branch finished"
 archived 20260101-120000-a1b2c3
 
-$ h session archive 20260101-120000-a1b2c3
+$ jw session archive 20260101-120000-a1b2c3
 archived 20260101-120000-a1b2c3 (already archived)
 ```
 
 ---
 
-### 2.8 `h web [flags]`
+### 2.8 `jw web [flags]`
 
 Starts the loopback HTTP + WebSocket server specified by
 [`api.md`](api.md) and serves the browser UI from the same origin: `/api/*` and
@@ -1069,7 +1069,7 @@ Starts the loopback HTTP + WebSocket server specified by
 until Ctrl+C and then shuts down with a 5 s grace period for in-flight work.
 
 ```text
-h web [--addr host:port] [--model <name>] [--workspace <dir>]
+jw web [--addr host:port] [--model <name>] [--workspace <dir>]
           [--approve web|never|always] [--sandbox <mode>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--ssh-fs] [--ssh-sandbox] [--no-browser]
@@ -1078,9 +1078,9 @@ h web [--addr host:port] [--model <name>] [--workspace <dir>]
 | Flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--addr` | string | `127.0.0.1:8420` | Listen address. Protocol 1 is loopback-only: a non-loopback host is refused with exit `1` (`server: refusing to bind "<addr>": protocol 1 is loopback only`). Port `0` picks a free port and prints it. |
-| `--model` | string | config `model` | Model id for the turns this server runs. With neither flag nor config: exit `1`, `h web: no model configured: pass --model <name> or set "model" in config.json`. |
+| `--model` | string | config `model` | Model id for the turns this server runs. With neither flag nor config: exit `1`, `jw web: no model configured: pass --model <name> or set "model" in config.json`. |
 | `--workspace` | string | current directory | Workspace for the session the server opens. Must be an existing directory; otherwise exit `1`. |
-| `--approve` | string enum | `web` | Who answers tool asks: `web` (in the browser, `decidedBy` is `user`), `never` (deny, recorded as `no_approver` on the tool result), `always` (allow, `decidedBy="flag:--approve=always"`). `prompt` is a usage error — exit `2`, `h web: --approve=prompt reads stdin, which `h web` does not ask on: use --approve=web to answer in the browser`; any other value is exit `2`, `h web: unknown --approve value "…": use web, never or always`. |
+| `--approve` | string enum | `web` | Who answers tool asks: `web` (in the browser, `decidedBy` is `user`), `never` (deny, recorded as `no_approver` on the tool result), `always` (allow, `decidedBy="flag:--approve=always"`). `prompt` is a usage error — exit `2`, `jw web: --approve=prompt reads stdin, which `jw web` does not ask on: use --approve=web to answer in the browser`; any other value is exit `2`, `jw web: unknown --approve value "…": use web, never or always`. |
 | `--sandbox` | string enum | config `sandbox` | As for `chat` (§2.3): `read-only`, `workspace-write` or `full-access`; an unknown value exits `2` and an unenforceable mode exits `1`, both before the listener opens. |
 | `--ssh <target>` | string | — | As for `chat` (§2.3): route `shell` to an OpenSSH host; requires `--ssh-workspace` and `--sandbox full-access`. Without `--ssh-fs`, the browser's file tree, editor, diff, search and terminal remain local and the two-way shared-tree marker probe runs before the listener opens; a mismatch or a non-writable side exits `1`, and a read-only remote tree is unsupported. |
 | `--ssh-workspace <dir>` | string | — | Absolute POSIX directory on the SSH host; must be given with `--ssh`. |
@@ -1091,27 +1091,27 @@ h web [--addr host:port] [--model <name>] [--workspace <dir>]
 | `--no-browser` | bool | `false` | Print the URL instead of opening a browser. |
 | `-h`, `--help` | flag | — | Print usage on stdout, exit `0`. |
 
-`h web` takes **no positional argument**: anything left over is a usage error,
-exit `2`, `h web: unexpected argument "<arg>": the command takes flags only`.
+`jw web` takes **no positional argument**: anything left over is a usage error,
+exit `2`, `jw web: unexpected argument "<arg>": the command takes flags only`.
 
 - **stdout**: nothing.
 - **stderr**, in this order, once the listener is up and one session exists:
-  1. `h web: serving <baseURL>`
-  2. `h web: session=<id> model=<model> workspace=<workspace> sandbox=<mode> approve=<mode>`
+  1. `jw web: serving <baseURL>`
+  2. `jw web: session=<id> model=<model> workspace=<workspace> sandbox=<mode> approve=<mode>`
   3. A credential handoff. On an interactive terminal this is
-     `h web: open <url>` — the URL carries the bearer token as a
+     `jw web: open <url>` — the URL carries the bearer token as a
      query parameter in front of the hash route
      (`<baseURL>/?token=<token>#/s/<sessionId>`). When stderr is redirected, the
      token must not enter a log: the URL is written to
      `<dataDir>/web-open-<sessionId>.url` with owner-only permissions, and stderr
-     prints `h web: open-url-file <path>` instead.
+     prints `jw web: open-url-file <path>` instead.
 
-  With `--ssh` and without `--ssh-fs`, one `h web: remote shell on <target> at
+  With `--ssh` and without `--ssh-fs`, one `jw web: remote shell on <target> at
   <workspace>; the fs.* tools and the browser terminal still use the local
   workspace` line precedes all three. With `--ssh-fs`, the line is
-  `h web: remote workspace on <target> at <workspace>; the file panel, editor,
+  `jw web: remote workspace on <target> at <workspace>; the file panel, editor,
   diff, search, terminal and fs.* tools use it`.
-- **stderr**, only on failure: `h web: <message>`, single line, prefixed.
+- **stderr**, only on failure: `jw web: <message>`, single line, prefixed.
 - **Exit `0`**: the listener closed cleanly (one Ctrl+C). **`1`**: the server could
   not start — config, workspace, model, sandbox, token file, bind, or the
   end-to-end session call. **`2`**: usage error. **`130`**: a second Ctrl+C while
@@ -1128,14 +1128,14 @@ HTTP API the browser uses, and it reuses an existing session whose workspace
 matches and whose status is `idle` or `running`; otherwise it creates one. The
 command therefore fails before printing the URL if routing, auth or the token file
 is broken. Closing a browser tab does not end anything: the server runs until it
-is interrupted, one turn per accepted message. Like `h chat`, it makes one
+is interrupted, one turn per accepted message. Like `jw chat`, it makes one
 best-effort compaction pass before a turn when the log has at least 200 events; a
 failed or empty summary does not fail the turn.
 
 **One host per session.** Every resident host claims
 `<dataDir>/leases/<sessionId>.lease` before it builds an agent, runs compaction or
 calls a model. The claim is an OS file lock plus a monotonic `epoch` written inside
-the file. A second `h web` process that asks to advance a live session gets
+the file. A second `jw web` process that asks to advance a live session gets
 `lease: session <id> is already owned by another host; close that host or wait for
 it to exit` and builds no agent, MCP client or plugin. When the owner exits, is
 evicted, or its process dies, the kernel releases the lock; the next host takes
@@ -1143,12 +1143,12 @@ over and increments the epoch. Before a turn the host re-reads the epoch and
 refuses to continue if it changed, so an old host cannot write into a session that
 has moved on. The lease is coordination state, not a conversation event: it is
 never appended to the JSONL log, and deleting it does not change history.
-`h chat` claims the same lease for the lifetime of the command, including
+`jw chat` claims the same lease for the lifetime of the command, including
 `--resume`, `--continue` and every round of a goal, so a chat and a web host (or
 two chats) cannot advance one session at the same time.
 
 **Recovering after a crash.** A crash leaves its session `running`. Before it
-creates the session the browser opens, `h web` folds every log and closes
+creates the session the browser opens, `jw web` folds every log and closes
 every newest turn that has no `turn/end` — not only the one for its workspace.
 Recovering just the 409 conflict left every other crashed session reading
 `running` in the sidebar forever. For each candidate it takes that session's
@@ -1158,8 +1158,8 @@ first look and the lock must not get a second ending), and appends
 including the workspace, then a count:
 
 ```
-h web: recovered session <id>: closed turn <n> (<steps> step(s)) a dead process left open (workspace <dir>)
-h web: recovered <k> unfinished turn(s); each session can retry it from the browser
+jw web: recovered session <id>: closed turn <n> (<steps> step(s)) a dead process left open (workspace <dir>)
+jw web: recovered <k> unfinished turn(s); each session can retry it from the browser
 ```
 
 A live host still owns the lease, so that session answers `Conflict` and is
@@ -1167,7 +1167,7 @@ skipped — start-up neither writes to it nor fails because of it. The workspace
 being opened is the exception: if its conflicting session is live, or is active
 with no open turn, start-up still fails instead of opening a second UI over it.
 After the sweep, session creation runs normally. If a `409` still appears
-because a host claimed a session in between, `h web` finds the active
+because a host claimed a session in between, `jw web` finds the active
 session by workspace, recovers it the same way once, and retries the create.
 The new session is the one the browser opens; recovered sessions are idle in the
 sidebar and their page offers "retry the last turn". A second start cannot close
@@ -1206,14 +1206,14 @@ the same reason `file/write` is not one (see §4.0.11 of
   own: it issues one save per tab, in order, and keeps going after a failure so
   that one stale buffer does not strand the rest.
 
-### 2.9 `h trace <sessionId> [flags]`
+### 2.9 `jw trace <sessionId> [flags]`
 
 Reads `<dataDir>/sessions/<sessionId>.jsonl` and reports what the log records.
 It is strictly read-only: no event is appended, no lock is taken, and a running
 session may be traced while its writer is still appending.
 
 ```text
-h trace <sessionId> [--json] [--summary] [--data-dir <dir>]
+jw trace <sessionId> [--json] [--summary] [--data-dir <dir>]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1252,12 +1252,12 @@ writer can be between the record and its terminator); `partialTail` is `true`
 instead.
 
 - **stdout**: the report only.
-- **stderr**: `h trace: <message>`, single line, prefixed.
+- **stderr**: `jw trace: <message>`, single line, prefixed.
 - **Exit `0`**: report written, including an empty log. **`1`**: the session log
   is missing or unreadable, or a record is invalid. **`2`**: usage error
   (missing or invalid session id, unknown flag, missing `--data-dir` value).
 
-### 2.10 `h eval [flags]`
+### 2.10 `jw eval [flags]`
 
 Runs the deterministic agent-loop eval. By default the provider is scripted,
 not a real model: it exercises the real turn loop, append-only session log, tool
@@ -1333,7 +1333,7 @@ file shape:
  "stderrContains":[],"liveOnly":true}
 ```
 
-The runner starts this H executable with `current_dir` set to the card
+The runner starts this JW executable with `current_dir` set to the card
 workspace, then checks the exit code and the requested substrings. `path` is a
 report label, not a file path. A command check is normally `liveOnly: true`,
 because it proves the live binary did the work; an offline fixture run skips it.
@@ -1390,7 +1390,7 @@ prints the regression and exits `1`; equal or better rates pass. Without
 success.
 
 ```text
-h eval [flags]
+jw eval [flags]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1511,7 +1511,7 @@ run, not a stable latency distribution.
 `--trend` prints the newest ten archived runs without calling a model:
 
 ```text
-history: .h/eval-history (2 runs)
+history: .jw/eval-history (2 runs)
   2026-12-04T09:00:00Z  auto/deepseek-v4.1-flash  repeat=1  8/8
   2026-12-04T10:30:00Z  auto/deepseek-v4.1-flash  repeat=3  23/24
 ```
@@ -1589,7 +1589,7 @@ readable runs; `skipped` counts files that were not readable or had no tasks.
 the web client could not be built).
 
 - **stdout**: the human report, the task list, or one JSON document.
-- **stderr**: `h eval: <message>`, one line, prefixed.
+- **stderr**: `jw eval: <message>`, one line, prefixed.
 - **Exit `0`**: every selected correctness task or GAIA row passed; a selected
   latency probe does not change this unless no correctness task was selected.
   **`1`**: at least one correctness task or the only selected latency probe
@@ -1609,9 +1609,9 @@ the web client could not be built).
   and `--baseline` or with a baseline file that does not exist, or `--list`
   together with `--task`).
 
-### 2.11 `h verify [flags]`
+### 2.11 `jw verify [flags]`
 
-Reads `.h/environment.json` from the workspace and runs the commands under
+Reads `.jw/environment.json` from the workspace and runs the commands under
 `verify.test`, then `verify.lint`, then `verify.build`, in that order. This is
 the executing counterpart of the `environment` tool: the tool reports the
 declarations and starts nothing; this command is the operator's explicit request
@@ -1619,7 +1619,7 @@ to run them. A missing manifest, or a section with no commands, is exit `1`,
 because "nothing to run" is not "verified".
 
 ```text
-h verify [--workspace <dir>] [--sandbox <mode>] [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>] [--only <kind>] [--timeout-ms <n>] [--dry-run] [--remote-check] [--json]
+jw verify [--workspace <dir>] [--sandbox <mode>] [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>] [--only <kind>] [--timeout-ms <n>] [--dry-run] [--remote-check] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1649,7 +1649,7 @@ command runs even after a failure, so the report covers the whole section rather
 than stopping at the first red line. There is no approval prompt and no
 escalation: the operator typed the command, and `--sandbox` is the boundary.
 Nothing is appended to a session log. With `--ssh`, before the first command
-(and not on `--dry-run`), H writes one marker under `.h/` on each
+(and not on `--dry-run`), JW writes one marker under `.jw/` on each
 side and reads it from the other side; if either direction is invisible it
 prints `remote workspace check: …` and exits `1`, because the manifest and the
 commands would otherwise describe different trees. A side that cannot be
@@ -1658,10 +1658,10 @@ written (a read-only mount or a permission failure) also exits `1` with
 not treated as read-only mode.
 
 `--remote-check` stops after that probe. It requires `--ssh` and
-`--ssh-workspace`, does not read `.h/environment.json`, starts no command, and
+`--ssh-workspace`, does not read `.jw/environment.json`, starts no command, and
 cannot be combined with `--dry-run`. The human form prints one line:
 `remote workspace check: ok (target=<target>, workspace=<remote>, local=<local>)`
-on stdout, or `h verify: remote workspace check: <reason>` on stderr and
+on stdout, or `jw verify: remote workspace check: <reason>` on stderr and
 exit `1`. With `--json` the object is a single fact rather than a verify report:
 `{"ok": true, "workspace": "...", "remote": {target, workspace, port?}}` on
 success, and the same object with `"ok": false` and `"error"` on failure. A
@@ -1680,7 +1680,7 @@ planned.
 ```json
 {
   "workspace": "E:\\work",
-  "manifest": ".h/environment.json",
+  "manifest": ".jw/environment.json",
   "sandbox": "workspace-write",
   "dryRun": false,
   "passed": 2,
@@ -1711,7 +1711,7 @@ config and sandbox setup errors are diagnostics on stderr instead, because no
 report can be named yet.
 
 - **stdout**: the human report or one JSON document.
-- **stderr**: `h verify: <message>`, single line, prefixed.
+- **stderr**: `jw verify: <message>`, single line, prefixed.
 - **Exit `0`**: every selected command passed, `--remote-check` found one writable
   shared tree, or `--dry-run` planned at least one command. **`1`**: any selected
   command did not pass, the manifest is missing or invalid, the selection is
@@ -1721,13 +1721,13 @@ report can be named yet.
   `--ssh`/`--ssh-workspace`, `--remote-check` with `--dry-run`, or an
   unexpected positional).
 
-### 2.12 `h pr [flags]`
+### 2.12 `jw pr [flags]`
 
 Renders a pull-request draft from one session. It is read-only by default: it
 reads `<dataDir>/sessions/<id>.jsonl`, asks git for the workspace state, and
 prints Markdown. It never creates a branch, commit or pull request, and never
 calls GitHub. `--verify` is the only flag that starts processes; it runs
-the same `.h/environment.json` sections and the same sandbox as `h
+the same `.jw/environment.json` sections and the same sandbox as `jw
 verify`, or the same OpenSSH path when `--ssh` is given.
 
 `--publish` is the explicit write path. It refuses a dirty working tree, and it
@@ -1739,7 +1739,7 @@ already point at `HEAD`. `--publish` requires an explicit `--base` branch other
 than `HEAD`.
 
 ```text
-h pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
+jw pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
           [--title <text>] [--verify] [--sandbox <mode>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--timeout-ms <n>] [--diff]
@@ -1753,7 +1753,7 @@ h pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--data-dir <dir>` | string | config `dataDir` | Read sessions from this directory instead of the configured one. |
 | `--workspace <dir>` | string | session's recorded workspace, else current directory | Workspace to inspect. It must exist and be a directory; the git root may be a parent. |
 | `--base <ref>` | string | `HEAD` | Commit-ish to diff against. With `--publish` it is the base branch and is required; a value beginning with `-` or `HEAD` is a usage error there. |
-| `--title <text>` | string | session title, then goal text, then `H session <id>` | Override the Markdown title. |
+| `--title <text>` | string | session title, then goal text, then `JW session <id>` | Override the Markdown title. |
 | `--verify` | bool | `false` | Run `verify.test`, `verify.lint` and `verify.build`, in that order. |
 | `--sandbox <mode>` | string | config `sandbox` | `read-only`, `workspace-write` or `full-access`; only meaningful with `--verify`. |
 | `--ssh <target>` | string | — | Run the verify commands on an OpenSSH host; requires `--verify`, `--ssh-workspace`, and `--sandbox full-access`. Runs the same two-way workspace probe as `verify`; both sides must be writable. |
@@ -1771,7 +1771,7 @@ h pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--json` | bool | `false` | One JSON object on stdout instead of the Markdown draft. |
 | `-h`, `--help` | flag | — | Print usage on stdout, exit `0`. |
 
-The session log is parsed with the same strict reader as `h trace`: records
+The session log is parsed with the same strict reader as `jw trace`: records
 are checked against `FORMAT_VERSION` and the requested session id. A final
 record without a newline is reported as `partialTail` and ignored, not repaired.
 An unknown event type is data and does not fail the draft. A missing log, an
@@ -1797,7 +1797,7 @@ Publish preflight is fail closed:
 
 - The token comes from `--token-stdin`, else `GITHUB_PAT`, `GITHUB_TOKEN` or
   `GH_TOKEN`, else `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` in the file named by
-  `H_CREDENTIALS`, else the one token saved by `h github save`
+  `JW_CREDENTIALS`, else the one token saved by `jw github save`
   (§2.17). The token is sent only in the `Authorization` header and
   is never printed. For an HTTPS remote, the same token is supplied to the push
   as a scoped Git `http.extraheader` through the child environment, so it never
@@ -1890,9 +1890,9 @@ invented. Usage errors never produce JSON.
 
 - **stdout**: the Markdown draft, or one JSON object. On a successful human
   `--publish`, stdout is still only the Markdown body.
-- **stderr**: `h pr: <message>`, single line, prefixed. A successful human
-  publish adds `h pr: published #<n> <url>`; a publish failure adds
-  `h pr: publish: <message>`.
+- **stderr**: `jw pr: <message>`, single line, prefixed. A successful human
+  publish adds `jw pr: published #<n> <url>`; a publish failure adds
+  `jw pr: publish: <message>`.
 - **Exit `0`**: the draft was written, every selected verification command
   passed and, with `--publish`, the pull request was created. **`1`**: the
   session, git, verification or publish failed; the draft is still printed when
@@ -1902,7 +1902,7 @@ invented. Usage errors never produce JSON.
   a base branch, invalid `--repo`/`--api`, SSH flags without `--verify` or
   without their pair, an invalid `--ssh-port`, or an unexpected positional).
 
-### 2.13 `h auth <command>`
+### 2.13 `jw auth <command>`
 
 OAuth 2.0 login for a provider that accepts bearer access tokens. A preset may
 supply the public client registration; otherwise the operator supplies it in
@@ -1910,7 +1910,7 @@ supply the public client registration; otherwise the operator supplies it in
 
 | Subcommand | Behaviour | Exit |
 | --- | --- | --- |
-| `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | Runs RFC 8628 device authorization, or the loopback authorization-code + PKCE flow when only `authorizeUrl` is set. `--manual-code` uses the provider's copy-code redirect and reads `code#state` from stdin instead of binding a loopback port. Prints the URL (and user code) before waiting; `--no-browser` never tries to open one. The `workbuddy` and `glm-coding-plan` presets use browser flows of their own; API-key lines store `H_API_KEY`. `--account <name>` selects one stored account inside a built-in line; an empty name is the default account. | `0` logged in, `1` provider/IO failure, `2` bad flags |
+| `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | Runs RFC 8628 device authorization, or the loopback authorization-code + PKCE flow when only `authorizeUrl` is set. `--manual-code` uses the provider's copy-code redirect and reads `code#state` from stdin instead of binding a loopback port. Prints the URL (and user code) before waiting; `--no-browser` never tries to open one. The `workbuddy` and `glm-coding-plan` presets use browser flows of their own; API-key lines store `JW_API_KEY`. `--account <name>` selects one stored account inside a built-in line; an empty name is the default account. | `0` logged in, `1` provider/IO failure, `2` bad flags |
 | `status [--account <name>]` | Prints `not logged in`, or the token's expiry/scope and file path. No network. | `0`, or `1` for an unreadable token file |
 | `logout [--account <name>]` | Removes this line and account's token file(s); a legacy file that belongs to another line is untouched. An absent file is still `0`. | `0` or `1` |
 
@@ -1933,7 +1933,7 @@ digits, `_` or `-`; empty is the default account). A named account writes
 `<dataDir>/oauth/<canonical-line>.<account>.json` and has no legacy fallback;
 the default account keeps the path above. `oauth.account` and `oauth.tokenFile`
 are mutually exclusive, because an explicit file is one shared override.
-`h auth login|status|logout --account <name>` selects the account for that
+`jw auth login|status|logout --account <name>` selects the account for that
 invocation without editing `config.json`. The pre-multi-line `<dataDir>/oauth.json`
 is still read as a fallback for the default account when it records the same
 preset as the active line; it is never used for another line or a named account.
@@ -1944,7 +1944,7 @@ The token file holds the refresh token. It is written atomically and, on Unix,
 mode `0600`; on Windows it is encrypted with the current user's DPAPI key. The
 access token is resolved once per LLM request, not once per process, so an
 expired token is refreshed by the request that needs it. Refresh is serialized
-by an in-process mutex and a `<token>.lock` file lock, so two `h web`
+by an in-process mutex and a `<token>.lock` file lock, so two `jw web`
 processes cannot rotate the same refresh token twice. Only `accessToken` is sent
 to the provider; no command prints it. A provider that expects
 `Authorization: Bearer` gets one even on the Anthropic or Gemini dialect; a
@@ -1952,7 +1952,7 @@ static API key keeps `x-api-key`/`x-goog-api-key`.
 
 The `anthropic` preset adds the Claude Code identity system prefix and the
 `anthropic-beta`/`user-agent`/`x-app` headers its subscription endpoint checks.
-`h auth login --manual-code` uses Anthropic's copy-code redirect
+`jw auth login --manual-code` uses Anthropic's copy-code redirect
 (`https://platform.claude.com/oauth/code/callback`), prints the URL, and reads
 the pasted `code#state` from stdin, so a remote shell never needs a loopback
 port. The `openai-codex` preset uses ChatGPT's `/backend-api/codex/responses`,
@@ -1964,7 +1964,7 @@ catalog (`relayone`, `opencode-zen`, `claude-api`, `cline-pass`, `command-code`,
 `glm-coding-plan-key`, `glm-coding-plan-key-intl`, `xiaomi-mimo`,
 `volcengine-ark`, `qianfan-token-plan`, `longcat`, `opencode-go`,
 `ollama`, `step-code`, plus their regional variants) work the same way:
-`h auth login` reads `H_API_KEY` once and stores it in the token file,
+`jw auth login` reads `JW_API_KEY` once and stores it in the token file,
 and later requests use that file before the environment variable. `claude-api`
 speaks Anthropic Messages without the Claude Code OAuth identity headers;
 `opencode-zen` speaks Responses; the rest speak OpenAI Chat Completions. The
@@ -1979,16 +1979,16 @@ identity headers; the international deployment additionally needs the
 conversation-id header group, generated when the client is built.
 
 The `glm-coding-plan` and `glm-coding-plan-intl` presets also have no RFC 6749
-endpoints. `h auth login` posts `{provider: "bigmodel"|"zai"}` to
+endpoints. `jw auth login` posts `{provider: "bigmodel"|"zai"}` to
 `https://zcode.z.ai/api/v1/oauth/cli/init`, prints the returned `authorize_url`,
 polls `GET .../oauth/cli/poll/{flow_id}` with the same 64-hex bearer, then
 exchanges the returned OAuth access token for a Coding Plan key
 (`{apiKeyId}.{secretKey}`) through the business plane. The CN business plane
 uses the raw access token; the international one first exchanges it at
 `/api/auth/z/login`. The key is created under the name
-`h-glm-coding-plan` and stored as the token file's `accessToken`; its
+`jw-glm-coding-plan` and stored as the token file's `accessToken`; its
 `expiresAt` is zero because the key has no expiry field. The `-key` and
-`-key-intl` variants skip the browser flow and store `H_API_KEY`.
+`-key-intl` variants skip the browser flow and store `JW_API_KEY`.
 
 The `minimax-code` and `minimax-code-global` presets use RFC 8628 device
 authorization against `account.minimax.cn` / `account.minimax.io` with the
@@ -2006,12 +2006,12 @@ kept as the refresh token; expiry uses `expires_at` (Unix seconds), not
 `expires_in`. The Copilot response's `proxy-ep` selects the API host
 (`proxy.` becomes `api.`), falling back to
 `https://api.individual.githubcopilot.com`. Requests carry the published editor
-and integration headers. An explicit `baseUrl`/`H_BASE_URL` pins the host
+and integration headers. An explicit `baseUrl`/`JW_BASE_URL` pins the host
 and disables the token-provided one.
 
 ---
 
-### 2.14 `h mcp <command>`
+### 2.14 `jw mcp <command>`
 
 Two jobs share one name. `list`/`enable`/`disable`/`install`/`update`/`remove`
 edit the servers in `config.json`; `login`/`status`/`logout` manage OAuth 2.0 for
@@ -2019,21 +2019,21 @@ one HTTP server. The first bare word picks the owner, so an existing script keep
 its spelling.
 
 ```text
-h mcp list [--json]
-h mcp enable <name>
-h mcp disable <name>
-h mcp install --name <name> [--transport stdio|http]
+jw mcp list [--json]
+jw mcp enable <name>
+jw mcp disable <name>
+jw mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
-h mcp update <name> [--new-name <name>] [--transport stdio|http]
+jw mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
                            [--timeout-ms <n>]
-h mcp remove <name>
-h mcp login <server> [--no-browser] [--manual]
-h mcp status <server>
-h mcp logout <server>
+jw mcp remove <name>
+jw mcp login <server> [--no-browser] [--manual]
+jw mcp status <server>
+jw mcp logout <server>
 ```
 
 **The roster.** `list` reports every configured entry, including disabled ones,
@@ -2106,7 +2106,7 @@ config validation error.
 - **stdout**: the human list or mutation line, or one JSON object after
   `--json`; for OAuth, the authorization URL and a login/status/logout line. The
   access token is never printed.
-- **stderr**: `h mcp: <message>`, one line, prefixed.
+- **stderr**: `jw mcp: <message>`, one line, prefixed.
 - **Exit `0`**: the command completed. **`1`**: no such server, no OAuth section,
   discovery/registration/exchange failed, a duplicate name, an incomplete entry,
   or the token/config cannot be read or validated. **`2`**: usage error (unknown
@@ -2115,19 +2115,19 @@ config validation error.
 
 ---
 
-### 2.15 `h job daemon [flags]`, `h job stop [flags]`
+### 2.15 `jw job daemon [flags]`, `jw job stop [flags]`
 
 Runs or stops the workspace-scoped owner for background jobs. It is explicit:
 no tool call starts it, and without it the `job` tool remains process-local.
 
 ```text
-h job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
-h job stop [--workspace <dir>] [--json]
+jw job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
+jw job stop [--workspace <dir>] [--json]
 ```
 
-The daemon writes `<workspace>/.h/jobs/daemon.json` with its pid, canonical
+The daemon writes `<workspace>/.jw/jobs/daemon.json` with its pid, canonical
 workspace, sandbox name and a heartbeat every second, and consumes request files
-under `<workspace>/.h/jobs/requests`. While its pid is alive and the
+under `<workspace>/.jw/jobs/requests`. While its pid is alive and the
 heartbeat is at most five seconds old, a `job` start or kill from any harness
 process for the same workspace and the same sandbox name is submitted to it
 instead of being owned by that harness. A stale heartbeat or a different
@@ -2141,7 +2141,7 @@ same `grants` paths as `chat`, so a daemon started in one mode is not reused by
 a tool set in another. Stopping the daemon cancels the jobs it owns but cannot
 promise their children are gone; the manifests keep the last observed state.
 
-`h job stop` reads the existing manifest and writes one `stop` request; it
+`jw job stop` reads the existing manifest and writes one `stop` request; it
 accepts only `--workspace` and `--json`, because the daemon's sandbox was fixed
 when it started. It waits up to five seconds for the manifest's pid to exit. A
 timeout is exit `1` and says the request may still be acted on later; it never
@@ -2150,7 +2150,7 @@ claims a daemon stopped.
 - **stdout**: the daemon startup line, or one JSON object after `--detach
   --json` with `pid`, `workspace` and `sandbox`; `stop` prints a stopped line or
   `{"stopped":true,"workspace":"..."}`.
-- **stderr**: `h job daemon: <message>` for its own lifecycle and request
+- **stderr**: `jw job daemon: <message>` for its own lifecycle and request
   handling. Request files are deleted after handling; an unreadable request is
   deleted and logged.
 - **Exit `0`**: the daemon stopped cleanly, or a detached child was confirmed.
@@ -2159,14 +2159,14 @@ claims a daemon stopped.
   out. **`2`**: usage error (unknown flag, missing value, unknown sandbox mode,
   or a `stop` with `--sandbox`/`--detach`).
 
-### 2.16 `h office <command>`
+### 2.16 `jw office <command>`
 
 Reads and writes OOXML packages natively. It does not invoke Python,
 LibreOffice, or an Office installation, and it does not shell out to one.
 
 ```text
-h office read <path> [--sheet <name>] [--json]
-h office write <path> --spec <file|-> [--json]
+jw office read <path> [--sheet <name>] [--json]
+jw office write <path> --spec <file|-> [--json]
 ```
 
 Supported today:
@@ -2244,24 +2244,24 @@ created.
 
 - **stdout**: the human summary, or one JSON object after `--json`. A write
   report always has `path`, `format` and `bytes`.
-- **stderr**: `h office: <code>: <message>` for a format or I/O failure;
-  `h office: <message>` plus the usage text for a usage error.
+- **stderr**: `jw office: <code>: <message>` for a format or I/O failure;
+  `jw office: <message>` plus the usage text for a usage error.
 - **Exit `0`**: the file was read or written and the summary was emitted.
   **`1`**: `office_format`, `office_spec`, `office_malformed` or `office_io`;
   the file is not claimed as written. **`2`**: missing path,
   missing `--spec`/its value, unknown flag, or more than one path.
 
-### 2.17 `h github <command>`
+### 2.17 `jw github <command>`
 
 The one GitHub token that PR publishing can reuse. It lives in the operating
 system's credential store — Windows Credential Manager under the current Windows
-account in this build, target `h:github:token` — not in `config.json`, not
+account in this build, target `jw:github:token` — not in `config.json`, not
 in a file this crate writes, and never in argv.
 
 ```text
-h github status [--json]
-h github save --token-stdin [--json]
-h github remove [--json]
+jw github status [--json]
+jw github save --token-stdin [--json]
+jw github remove [--json]
 ```
 
 `save` reads **one line from stdin**; `--token-stdin` is mandatory there, because
@@ -2278,23 +2278,23 @@ after the environment variables and the credentials file (§2.12).
 
 - **stdout**: one status line, or one JSON object with `available`, `saved`,
   `backend` and `note` after `--json`. The token is never on stdout.
-- **stderr**: `h github: <message>`, one line, prefixed.
+- **stderr**: `jw github: <message>`, one line, prefixed.
 - **Exit `0`**: the status was read, the token was saved, or remove completed
   (including "nothing was saved"). **`1`**: the credential store is unavailable
   or failed, the token failed validation, or stdin was empty. **`2`**: unknown
   command/flag, `save` without `--token-stdin`, or `--token-stdin` outside
   `save`.
 
-### 2.18 `h memory <command>`
+### 2.18 `jw memory <command>`
 
 The operator's door to the same `<dataDir>/memory/memory.jsonl` the model-facing
 `memory` tool writes. It never rewrites a row and never deletes a byte; every
 change is a new append.
 
 ```text
-h memory list [--scope global|project] [--workspace <path>] [--json]
-h memory forget <id> [--json]
-h memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
+jw memory list [--scope global|project] [--workspace <path>] [--json]
+jw memory forget <id> [--json]
+jw memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
 ```
 
 `list` folds the live entries on one side. `forget` appends one forget row; an
@@ -2326,7 +2326,7 @@ reader never fabricates a source.
   the `MemoryForgetRow`, and `compact` returns `{dryRun, considered, kept,
   forgotten, path}`; each forgotten item is `{id, seq, text, keptId, keptSeq,
   keptText}`.
-- **stderr**: `h memory <command>: <message>`; a usage mistake also prints
+- **stderr**: `jw memory <command>: <message>`; a usage mistake also prints
   this command's usage.
 - **Exit `0`**: the read, forget, or compact completed (including a dry run and
   a compact with nothing to do). **`1`**: unknown id, or an I/O/corrupt/encode
@@ -2335,7 +2335,7 @@ reader never fabricates a source.
   success. **`2`**: unknown command/flag, missing
   flag value, unexpected positional, or a project scope without a workspace.
 
-### 2.19 `h session list|show|export`
+### 2.19 `jw session list|show|export`
 
 All three read `<dataDir>/sessions/<id>.jsonl`; none runs a model or writes a log.
 `list` sorts by `updatedAt`, newest first; `show` and `export` accept one id. An id
@@ -2363,11 +2363,11 @@ digits, `.`, `_`, `-`; at most 128 bytes), otherwise exit `2`.
   existing snake_case field names). Unknown id or a read failure exits `1`.
 - **`session export <id> [--out <path>]`**: by default writes the exact JSONL
   bytes to stdout, with no reordering. With `--out`, stdout stays empty and stderr
-  prints `h session export: exported <id> to <path> (<bytes> bytes)`.
+  prints `jw session export: exported <id> to <path> (<bytes> bytes)`.
   An `--out` that names the source log itself is refused with exit `2`; an unknown
   id exits `1`. Export never appends, repairs, or deletes a log.
 
-### 2.20 `h config get|set`
+### 2.20 `jw config get|set`
 
 `config get` reads the **effective** configuration: `Config::load` fills defaults,
 so it is not limited to keys written in the file. `config set` patches the on-disk
@@ -2389,10 +2389,10 @@ atomically renamed over `config.json`, leaving the old file as `config.json.bak`
   and exits `1`; a missing key/value exits `2`. After `--`, the first word may be a
   value that starts with `-`.
 
-### 2.21 `h daemon <command>`
+### 2.21 `jw daemon <command>`
 
 Owns the lifecycle of the resident host, never a second runtime. `start` runs the
-same `h web` binary in the background, writes
+same `jw web` binary in the background, writes
 `<dataDir>/daemon.json` only after `/healthz` answers, and appends the child's
 stderr to `<dataDir>/daemon.log`. `status` trusts `/healthz`, not the pid file:
 a state file left behind by a crash reports `running=false`. `stop` sends
@@ -2424,7 +2424,7 @@ and removes the state file; it never guesses a stale pid.
   host, and they are not proxied through the daemon. Only commands that need a
   running agent loop (`chat --daemon`) use HTTP.
 
-### 2.22 `h cost [flags]`
+### 2.22 `jw cost [flags]`
 
 Reads every `<dataDir>/sessions/*.jsonl`, folds `request/header`,
 `request/context`, `assistant/message.usage`, `turn/start` and `turn/end`, and
@@ -2432,7 +2432,7 @@ reports tokens. It never opens the store for repair, so a malformed line or an
 unknown event version fails the command instead of silently being rewritten.
 
 ```text
-h cost [--data-dir <dir>] [--group-by session|model|provider|day]
+jw cost [--data-dir <dir>] [--group-by session|model|provider|day]
                       [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--json]
 ```
 
@@ -2440,7 +2440,7 @@ h cost [--data-dir <dir>] [--group-by session|model|provider|day]
   request header/context of the turn, `day` is the UTC date of `turn/start`.
   `--since`/`--until` are UTC dates and inclusive.
 - **Pricing**: the same three environment variables as the OTel span
-  (`H_PRICE_INPUT_PER_M`, `_OUTPUT_PER_M`, `_CACHED_PER_M`,
+  (`JW_PRICE_INPUT_PER_M`, `_OUTPUT_PER_M`, `_CACHED_PER_M`,
   USD per million tokens). If none is set, `priced=false` and `costUsd` is
   absent. If some turns are priced and others are not, `pricedTurns` and
   `unpricedTurns` say so; a partial sum is never presented as the whole bill.
@@ -2466,17 +2466,17 @@ h cost [--data-dir <dir>] [--group-by session|model|provider|day]
 
 There are no reserved commands today. `session list`, `session show`, `session export`,
 `config get`, `config set` (§2.19, §2.20) and `doctor --fix` (§2.4) all shipped;
-`h session resume <id>` is covered by `h chat --resume <id>`
-(§2.3), so it is not planned as a separate subcommand. `h "<prompt>"` is
-not reserved either: like `h chat`, it shipped in M1 (§2.3), including
+`jw session resume <id>` is covered by `jw chat --resume <id>`
+(§2.3), so it is not planned as a separate subcommand. `jw "<prompt>"` is
+not reserved either: like `jw chat`, it shipped in M1 (§2.3), including
 the bare-prompt rule above.
 
-There is deliberately **no** `h serve`: M3 shipped the local HTTP + WebSocket
-server as `h web` (§2.8), which also serves the UI from the same origin, so a
+There is deliberately **no** `jw serve`: M3 shipped the local HTTP + WebSocket
+server as `jw web` (§2.8), which also serves the UI from the same origin, so a
 separate serve-only command is not planned and the name stays an unknown command.
 
 Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
-(performance harness). It may become `h bench`.
+(performance harness). It may become `jw bench`.
 
 ---
 
@@ -2487,7 +2487,7 @@ Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
    Keep these stable.
 2. **stdout is for machines as well as humans.** `--version` prints one line and
    nothing else. `--json` prints one JSON document and nothing else. Diagnostics,
-   including usage errors, go to stderr. `h chat` streams human-readable
+   including usage errors, go to stderr. `jw chat` streams human-readable
    text; pass `--json` when the answer must be machine-parsed.
 3. **No colour, no ANSI, no progress spinners** in current output. Any future
    spinner must not appear when stdout is not a terminal, and must never pollute
@@ -2502,9 +2502,9 @@ Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
 
 ---
 
-## 5. `h index [flags]`
+## 5. `jw index [flags]`
 
-Builds, refreshes or reads the SQLite session index under the h home. The
+Builds, refreshes or reads the SQLite session index under the jw home. The
 index is derived data: `--rebuild` drops it and re-derives every session from
 `<dataDir>/sessions/*.jsonl`. It can be deleted at any time and rebuilt — the
 logs stay the only truth (law 1), and nothing here writes to a log.
@@ -2512,7 +2512,7 @@ logs stay the only truth (law 1), and nothing here writes to a log.
 ### Usage
 
 ```text
-h index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
+jw index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -2530,13 +2530,13 @@ h index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 
 | Invocation | Effect | `mode` printed |
 | --- | --- | --- |
-| `h index` | Read-only: totals plus the first 20 sessions. Writes nothing. | `read-only` |
-| `h index --rebuild` | Rebuild, then print the same summary. | `rebuilt` |
-| `h index --stats` | Totals only. | — |
-| `h index --search TEXT` | Hits only. | — |
+| `jw index` | Read-only: totals plus the first 20 sessions. Writes nothing. | `read-only` |
+| `jw index --rebuild` | Rebuild, then print the same summary. | `rebuilt` |
+| `jw index --stats` | Totals only. | — |
+| `jw index --search TEXT` | Hits only. | — |
 
 Without `--rebuild`, a missing index is a failure, not an empty answer: exit
-`1` with a one-line hint to run `h index --rebuild`. Asking about a data
+`1` with a one-line hint to run `jw index --rebuild`. Asking about a data
 directory must never create an index that claims it holds no sessions.
 
 ### stdout / stderr
@@ -2546,12 +2546,12 @@ directory must never create an index that claims it holds no sessions.
   `--search` prints `sessionId:seq  [type]  snippet` per hit; `--json` prints
   the document instead. Columns use a tabwriter: a two-space gap, no line ends
   in padding spaces.
-- **stderr**: diagnostics only, prefixed `h index: `. Nothing else is
+- **stderr**: diagnostics only, prefixed `jw index: `. Nothing else is
   written there, so a clean run has empty stderr.
 
 ```text
-$ h index --rebuild
-index       C:\Users\Administrator\.h\index.db
+$ jw index --rebuild
+index       C:\Users\Administrator\.jw\index.db
 mode        rebuilt
 sessions    3
 events      7
@@ -2579,7 +2579,7 @@ the default mode reports its `mode`.
 ### Example
 
 ```text
-$ h index --search hello --json
+$ jw index --search hello --json
 [
   {
     "sessionId": "s1",
@@ -2601,12 +2601,12 @@ $ h index --search hello --json
 A search that matches nothing prints nothing (text) or `[]` (JSON) and still
 exits `0`: an empty result is an answer, not a failure.
 
-## 6. `h plugin <command>`
+## 6. `jw plugin <command>`
 
 ### Usage
 
 ```text
-usage: h plugin <command> [flags]
+usage: jw plugin <command> [flags]
 
 commands:
   new <name>           write a working plugin skeleton under the plugin root
@@ -2636,7 +2636,7 @@ as it does on `list`.
 
 `list`, `doctor`, `start` and `call` read **two** roots: the plugin root
 (`<dataDir>/plugins`, or `--dir`) and the market's bundle directory
-(`<dataDir>/market/bundles`). A plugin installed by `h market install` is
+(`<dataDir>/market/bundles`). A plugin installed by `jw market install` is
 therefore visible to `plugin list` and loadable by name without any extra step —
 the market's install promise does not end at a directory nothing loads. `new`
 writes only to the plugin root; it never writes into the market's store.
@@ -2675,7 +2675,7 @@ plugins:   <n>
 broken:    <n>
 runtime:   node     found | missing (<plugin names>) cannot start
 entry:     <plugin>  <entry> found | MISSING (this plugin cannot start)
-note:      this command starts nothing; `h plugin start <name>` does.
+note:      this command starts nothing; `jw plugin start <name>` does.
 ```
 
 `--json` emits `{root, exists, plugins, broken, runtimes, entries}` where
@@ -2745,25 +2745,25 @@ distinction is the protocol's (`crates/plugin/PROTOCOL.md`), not this command's.
 ### Example
 
 ```text
-$ h plugin new greeter --description "says hello to a name"
+$ jw plugin new greeter --description "says hello to a name"
 created node plugin greeter in <dataDir>/plugins/greeter
   README.md
   index.js
   plugin.json
 
-next: h plugin call greeter hello --args '{"name":"world"}'
+next: jw plugin call greeter hello --args '{"name":"world"}'
       add "greeter" to plugins.enabled in config.json to let chat use it
 
-$ h plugin call greeter hello --args '{"name":"world"}'
+$ jw plugin call greeter hello --args '{"name":"world"}'
 hello, world
 ```
 
-## 7. `h market <command>`
+## 7. `jw market <command>`
 
 ### Usage
 
 ```text
-usage: h market <command> [flags]
+usage: jw market <command> [flags]
 
 commands:
   list                 show the installed bundles and their versions
@@ -2775,7 +2775,7 @@ commands:
 
 flags:
   --json               machine-readable output
-  --data-dir <dir>     data directory (default: the h home's configured one)
+  --data-dir <dir>     data directory (default: the jw home's configured one)
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              uninstall before installing (refuses edits either way)
@@ -2816,7 +2816,7 @@ tarball is written with the market's own encoder, so the digest `pack` prints is
 the digest `install` verifies — the same codec, not a second implementation.
 
 ```text
-$ h market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
+$ jw market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 packed hello 1.0.0 (3 file(s))
   dist/hello-1.0.0.tar.gz
   sha256 4070399c89c8…
@@ -2850,9 +2850,9 @@ bundle and a native build both fit the host, install refuses rather than guessin
 
 ### Installed bundles are plugins
 
-`install` unpacks into `<root>/bundles/<name>/`, and `h plugin` reads that
+`install` unpacks into `<root>/bundles/<name>/`, and `jw plugin` reads that
 directory as a second root (§7). So an installed bundle is immediately visible to
-`h plugin list` and loadable by name; no copy or link step is needed. `remove`
+`jw plugin list` and loadable by name; no copy or link step is needed. `remove`
 deletes only the files the install record lists, and refuses if any was edited.
 
 ### Exit codes
@@ -2863,9 +2863,9 @@ deletes only the files the install record lists, and refuses if any was edited.
 | `1` | A digest mismatch, a truncated/oversized body, no build for this platform, an ambiguous resolution, an edited file blocking remove, a failed download, or a `pack` whose source is missing/empty/unreadable. |
 | `2` | Usage error: unknown command or flag, a missing name, `search`/`install` without `--index`, `pack` without a directory, `--os` without `--arch` (or vice versa), or an os/arch outside the accepted sets. |
 
-## 8. `h skill <command>`
+## 8. `jw skill <command>`
 
-The roster the scanner already reads, made visible. `h_skill::scan` is the
+The roster the scanner already reads, made visible. `jw_skill::scan` is the
 source of truth for the `skill` tool, so this command runs the same scan and
 prints what it found: a `SKILL.md` with broken frontmatter is named on stderr
 instead of vanishing, and every listed skill carries the root it came from.
@@ -2873,7 +2873,7 @@ instead of vanishing, and every listed skill carries the root it came from.
 ### Usage
 
 ```text
-usage: h skill <command> [flags]
+usage: jw skill <command> [flags]
 
 commands:
   list                 every skill the scanner accepted, with the root it came from
@@ -2881,7 +2881,7 @@ commands:
 
 flags:
   --json               machine-readable output
-  --data-dir <dir>     data directory (default: the h home's configured dataDir)
+  --data-dir <dir>     data directory (default: the jw home's configured dataDir)
   --root <dir>         skill root; may be repeated (default: the configured skill
                        roots, then <dataDir>/skills)
   -h, --help           this message
@@ -2903,7 +2903,7 @@ to stderr in that case.
 The one case that looks like success and is not: files were there and none
 parsed. Then `list` still prints `no skills under <root>`, still names every
 skipped entry on stderr, and exits `1` with
-`h skill: nothing parsed; <n> entries were skipped (see above)` — the model
+`jw skill: nothing parsed; <n> entries were skipped (see above)` — the model
 was offered nothing while the operator believes otherwise. A roster where at
 least one skill parsed exits `0`; the skipped siblings are diagnostics.
 
@@ -2922,7 +2922,7 @@ string. `show` prints `skill: <name>`, `path:  <path>`, a blank line, then the
 body verbatim.
 
 stderr carries the scanner's own diagnostics — skipped entries and warnings —
-verbatim, each prefixed with `h skill: ` and nothing else, because those
+verbatim, each prefixed with `jw skill: ` and nothing else, because those
 strings are the only record of *why* a skill is missing. They are not
 paraphrased. With `--json` the same strings also appear in the payload, under
 `skipped` and `warnings`.
@@ -2961,24 +2961,24 @@ file's text after the frontmatter.
 ### Example
 
 ```text
-$ h skill list
+$ jw skill list
 skill                    description                                                      root
-office                   Write DOCX/XLSX and title-and-bullet PPTX with the native… D:/h-target/skill-evidence/populated-home/skills
-h skill: D:/h-target/skill-evidence/populated-home/skills/broken: frontmatter is not closed by a second --- line
+office                   Write DOCX/XLSX and title-and-bullet PPTX with the native… D:/jw-target/skill-evidence/populated-home/skills
+jw skill: D:/jw-target/skill-evidence/populated-home/skills/broken: frontmatter is not closed by a second --- line
 
-$ h skill show nope
-h skill: no skill named "nope"; known: office
+$ jw skill show nope
+jw skill: no skill named "nope"; known: office
 $ echo $?
 1
 ```
 
-## 9. `h subagent <command>`
+## 9. `jw subagent <command>`
 
 ```text
-usage: h subagent <command> [flags]
+usage: jw subagent <command> [flags]
 ```
 
-`h subagent` has eight commands. `list` reads the **direct children** a
+`jw subagent` has eight commands. `list` reads the **direct children** a
 session started, from the `subagent/catalog` events on that session's log
 (events-v1 §4.0.5) — the durable identity a later turn would use to name the
 same child again. `tree` walks the same rows recursively below one root, one
@@ -2996,7 +2996,7 @@ a child that already exists; `interrupt` checks who is asking and then writes a
 marker file that a `Runner` running that child honours; `worker` is normally
 spawned by the harness, not typed by a person.
 
-### `h subagent list --session <id> [--json] [--data-dir <dir>]`
+### `jw subagent list --session <id> [--json] [--data-dir <dir>]`
 
 `--session <id>` is required: a child belongs to one parent log, and listing
 "all children anywhere" is a different (and unscoped) question. The log is
@@ -3016,7 +3016,7 @@ The columns are `name` (durable sibling name), `child` (child session id, and th
 `--json` prints a JSON array of catalog payloads, each `{version, childId, mode,
 label?, name?}` — the row shape from events-v1 §4.0.5.
 
-### `h subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
+### `jw subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
 
 Appends one turn to a **continuable** child and prints its answer. This is the
 same cold resume the `subagent` tool's `resume` argument performs (a child is
@@ -3024,7 +3024,7 @@ driven entirely by its durable log, so a different process can continue it). A
 `one-shot` child, a child that already wrote `session/end`, or an id that is not
 a child id all fail before a single event is written. `--text` is required.
 
-### `h subagent tree <root> [--json] [--data-dir <dir>]`
+### `jw subagent tree <root> [--json] [--data-dir <dir>]`
 
 Walks every descendant below `<root>` in pre-order, one indented line per node,
 each carrying the child's durable name, session id and mode. A root that is not a
@@ -3051,7 +3051,7 @@ The three diagnostics are `corrupt` (a torn or unparsable line), `unsupported`
 payload plus `path`, `depth`, `children`, and an optional `diagnostic` of
 `{kind, detail}`.
 
-### `h subagent resolve <root> <name> [--json] [--data-dir <dir>]`
+### `jw subagent resolve <root> <name> [--json] [--data-dir <dir>]`
 
 Resolves a lead-relative name path (for example `agent-1/agent-2`, optionally
 prefixed with `lead/`) to the session id it names, printing the id alone. The
@@ -3059,7 +3059,7 @@ lookup walks the catalog rows of each session on the path, so it works without
 loading any child. An unknown segment fails with the name that could not be
 resolved.
 
-### `h subagent timing <child> [--json] [--data-dir <dir>]`
+### `jw subagent timing <child> [--json] [--data-dir <dir>]`
 
 Projects one child's timing from its own log: `settledMs` (the sum of closed
 `turn/end - turn/start` spans), `active` (a turn is open right now, always false
@@ -3069,21 +3069,21 @@ after `session/end`), `lastTurnCompleted`, and `turns`.
 20261120-143012-ab12cd34 idle, 2 turn(s), settled 4210 ms, last closed at 1763643012000
 ```
 
-`h subagent timing --session <parent>` prints one line per child of that
+`jw subagent timing --session <parent>` prints one line per child of that
 parent instead. Nothing here writes: the projection is derived from rows the loop
 already appended.
 
-### `h subagent interrupt <child> [--as <id|user>] [--data-dir <dir>]`
+### `jw subagent interrupt <child> [--as <id|user>] [--data-dir <dir>]`
 
 Asks a **running** child to stop. `Runner::interrupt` cancels a child running in
-the same process by tripping its cancel token; a `h subagent interrupt`
+the same process by tripping its cancel token; a `jw subagent interrupt`
 invocation is a different process and cannot see that token, so it drops a marker
 file at `<dataDir>/sessions/<child>.cancel` instead. A `Runner` that is running
 that child polls for the marker and trips its own token — the same path the
 in-process interrupt takes — then removes the marker, so it cannot cancel a later
 run of the same child. The command prints the marker path and exits 0. It cannot
 reach a child running in a `worker` process (that process is short-lived); it is
-for a long-lived local `Runner`, such as the one a `h chat` turn drives.
+for a long-lived local `Runner`, such as the one a `jw chat` turn drives.
 
 `--as` names who is asking. The default is `user` — a person typing this command
 is the operator, who may stop anything. `--as <session-id>` asks as that session,
@@ -3093,7 +3093,7 @@ another tree. Every refusal names both sides. A caller whose own chain cannot be
 read is refused rather than trusted. The check runs **before** the marker is
 written, so a denied request leaves no transport behind.
 
-### `h subagent providers`
+### `jw subagent providers`
 
 Lists `subagent.providers` from `config.json` — the named backends a child can be
 sent to — plus which one `subagent.backend` selects by default, and whether each
@@ -3102,7 +3102,7 @@ installed looks exactly like one that is until the first delegation fails.
 
 ```text
 name	program	found	default
-sandboxed	h	yes	yes
+sandboxed	jw	yes	yes
 default backend: sandboxed
 ```
 
@@ -3110,7 +3110,7 @@ With no providers configured it prints one line saying every child runs in this
 process and exits 0: an empty list is a configuration, not an error. Nothing is
 started, so the command is safe to run at any time.
 
-### `h subagent worker`
+### `jw subagent worker`
 
 The worker half of the process backend. It reads one JSON request line on stdin:
 
@@ -3142,20 +3142,20 @@ this worker's process is gone the moment the line is written.
 ### Example
 
 ```text
-$ h subagent list --session 20261120-142900-9f3c1a2b
+$ jw subagent list --session 20261120-142900-9f3c1a2b
 name     child                       session   mode       label
 agent-1  20261120-143012-ab12cd34    —         one-shot   —
-$ h subagent list --session nope
-h subagent: no such session log: …\sessions\nope.jsonl
+$ jw subagent list --session nope
+jw subagent: no such session log: …\sessions\nope.jsonl
 $ echo $?
 1
 ```
 
 
-## 10. `h self <command>`
+## 10. `jw self <command>`
 
-`h self repair` turns one evaluation-failure brief into an isolated proposal.
-It exists because `h eval --brief` writes down what failed but deliberately
+`jw self repair` turns one evaluation-failure brief into an isolated proposal.
+It exists because `jw eval --brief` writes down what failed but deliberately
 does not edit the checkout: the repair is a separate step with its own worktree,
 gate, and opt-in merge. Every `self` command resolves the primary worktree root
 through `git --git-common-dir`, so running one from a linked repair worktree
@@ -3165,53 +3165,53 @@ be stranded on a side branch.
 ### Usage
 
 ```text
-h self repair <brief-dir> [--model <id>] [--task <id>]
+jw self repair <brief-dir> [--model <id>] [--task <id>]
                    [--verify <command> | --no-verify]
                    [--apply] [--dry-run] [--json]
 
-h self cycle --task <id> [--model <id>] [--rounds <n>]
+jw self cycle --task <id> [--model <id>] [--rounds <n>]
                    [--verify <command> | --no-verify]
                    [--apply] [--out <dir>] [--dry-run] [--json]
 
-h self evolve [--baseline <file>] [--model <id>] [--rounds <n>]
+jw self evolve [--baseline <file>] [--model <id>] [--rounds <n>]
                    [--verify <command> | --no-verify]
                    [--apply] [--restore] [--no-tag] [--out <dir>]
                    [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-h self grow --from <card> [--card <file>] [--model <id>]
+jw self grow --from <card> [--card <file>] [--model <id>]
                 [--verify <command> | --no-verify]
                 [--apply] [--no-tag] [--out <dir>]
                 [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-h self skill --from <card> --name <slug> [--model <id>]
+jw self skill --from <card> --name <slug> [--model <id>]
                   [--smoke-card <card>] [--verify <command> | --no-verify]
                   [--apply] [--no-tag] [--out <dir>]
                   [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-h self history [--ledger <file>] [--all] [--json]
+jw self history [--ledger <file>] [--all] [--json]
 
-h self review [--from <ref>] [--to <ref>] [--ledger <file>] [--lang <zh|en>]
+jw self review [--from <ref>] [--to <ref>] [--ledger <file>] [--lang <zh|en>]
                    [--fail-on-worse] [--json]
 
-h self habit [--sessions <dir>] [--days <n>] [--limit <n>]
+jw self habit [--sessions <dir>] [--days <n>] [--limit <n>]
                   [--out <dir>] [--brief] [--friction <id>] [--ruler <n>]
                   [--exclude-self] [--exclude-session <id>] [--json]
 
-h self habit --evolve [--sessions <dir>] [--days <n>] [--limit <n>]
+jw self habit --evolve [--sessions <dir>] [--days <n>] [--limit <n>]
                   [--out <dir>] [--friction <id>]
                   [--model <id>] [--verify <command> | --no-verify]
                   [--apply] [--recheck] [--ledger <file> | --no-ledger]
                   [--no-tag] [--dry-run] [--json]
 
-h self --help
-h self repair --help
-h self cycle --help
-h self evolve --help
-h self grow --help
-h self skill --help
-h self history --help
-h self review --help
-h self habit --help
+jw self --help
+jw self repair --help
+jw self cycle --help
+jw self evolve --help
+jw self grow --help
+jw self skill --help
+jw self history --help
+jw self review --help
+jw self habit --help
 ```
 
 `<brief-dir>` is either one Markdown brief or a directory. A directory is read
@@ -3226,13 +3226,13 @@ the repository is touched.
    and refuses to start unless every **tracked** file is clean. Untracked files
    are ignored because a brief written under the checkout is commonly untracked.
 2. Records `HEAD` as the base and creates a temporary git worktree at
-   `<temp>/h-repair/<run-id>/worktree`, on branch
-   `h-repair-<run-id>`. The current checkout is never the place the model
-   edits. The worktree's local git exclude also hides `.h/` and `target/`,
+   `<temp>/jw-repair/<run-id>/worktree`, on branch
+   `jw-repair-<run-id>`. The current checkout is never the place the model
+   edits. The worktree's local git exclude also hides `.jw/` and `target/`,
    so checkpoint or build data written by the agent's tools cannot appear in
    `git status`, the patch, or an `--apply` commit.
 3. Runs one repair turn there by spawning this same executable:
-   `h chat --json --sandbox workspace-write --approve never --session
+   `jw chat --json --sandbox workspace-write --approve never --session
    s_self_<run-id>`. The prompt is written to stdin, which avoids the Windows
    command-line length limit. The prompt treats the brief as **data**, not
    instructions: it must not edit expected values, task cards, contracts, or the
@@ -3249,13 +3249,13 @@ the repository is touched.
    -File`; everything else runs through `powershell -Command`.
 7. If `--task <id>` was given, or exactly one card can be inferred from the
    brief's `[G6 attempt 1]` links, reruns that card in the worktree with
-   `cargo run --target-dir <run-root>/eval-target -q -p h-cli -- eval
+   `cargo run --target-dir <run-root>/eval-target -q -p jw-cli -- eval
    --general --live --task <id> --model <id> --keep`. The separate target
-   directory keeps the retest from replacing the running `h` executable on
+   directory keeps the retest from replacing the running `jw` executable on
    Windows; it also builds the worktree source instead of running the stale
    binary from the main checkout. Ambiguous briefs with two different card ids
    infer no task. A worktree without `crates/cli/Cargo.toml` skips the card
-   retest with a reason instead of failing the repair: the retest is H's
+   retest with a reason instead of failing the repair: the retest is JW's
    eval, not a generic test runner.
 8. Reports `ok` only when the repair turn exited 0, the worktree changed, and
    every check that actually ran passed. A skipped check is `SKIP`, never `OK`.
@@ -3293,8 +3293,8 @@ The human report goes to stdout:
 self repair: ok
   brief:    …\brief-2026-12-05
   task:     G6
-  worktree: …\h-repair\…\worktree
-  branch:   h-repair-…
+  worktree: …\jw-repair\…\worktree
+  branch:   jw-repair-…
   session:  s_self_…
   agent:    exit=0 reason=completed steps=6
   change:
@@ -3327,7 +3327,7 @@ One object:
   "model": "auto/hy4flash-free",
   "repo": "…",
   "worktree": "…",
-  "branch": "h-repair-…",
+  "branch": "jw-repair-…",
   "base": "…",
   "session": "s_self_…",
   "agentExit": 0,
@@ -3352,9 +3352,9 @@ The repair turn's own final report is kept as `agentSummary` and written to
 moves a module boundary, interface, data flow, storage format, or execution
 model must say so explicitly instead of leaving only `evolved` and a diffstat.
 
-### `h self cycle`
+### `jw self cycle`
 
-`h self cycle --task <id>` is the orchestration half of the loop: run one
+`jw self cycle --task <id>` is the orchestration half of the loop: run one
 live card, turn a failure into a brief, call `self repair`, and optionally
 repeat after a verified repair is merged. It never repairs without a brief and
 never invents a second failure when the first round already passed.
@@ -3362,12 +3362,12 @@ never invents a second failure when the first round already passed.
 The command runs the card from the checkout's source, not from a stale binary:
 
 ```text
-cargo run --target-dir <out>\eval-target -q -p h-cli -- eval --general --live --task <id> --brief <out>\round-NN --keep --json
+cargo run --target-dir <out>\eval-target -q -p jw-cli -- eval --general --live --task <id> --brief <out>\round-NN --keep --json
 ```
 
-Outside a H checkout it falls back to this executable with the same `eval`
+Outside a JW checkout it falls back to this executable with the same `eval`
 arguments. The separate target directory keeps the eval from replacing the
-running `h` executable on Windows and is reused across rounds.
+running `jw` executable on Windows and is reused across rounds.
 
 An `eval` exit of 0 ends the cycle as `passed`; no repair turn is started. A
 non-zero exit must leave an `index.md` somewhere under the round directory (normally a
@@ -3392,7 +3392,7 @@ exit 1; the last round's log is the evidence.
   "maxRounds": 1,
   "result": "proposal",
   "applied": false,
-  "runRoot": "…\\h-cycle\\…",
+  "runRoot": "…\\jw-cycle\\…",
   "rounds": [
     {
       "round": 1,
@@ -3413,9 +3413,9 @@ That object carries `agentSummary`; the human report prints it as `change:`
 under the round, so a generation that alters architecture says so in the same
 output that says `evolved`.
 
-### `h self evolve`
+### `jw self evolve`
 
-`h self evolve` is the full-set version of the loop. It runs every
+`jw self evolve` is the full-set version of the loop. It runs every
 general-live card against a baseline, takes the first failed card from the JSON
 report, calls `self repair` for that card, and then reruns **all** the cards in
 the repair worktree. A repair is not merged just because its own card passed;
@@ -3429,7 +3429,7 @@ report sets `baselineRecorded` and keeps the recording run's log in
 `baselineLog`.
 
 ```text
-cargo run --target-dir <target> -q -p h-cli -- eval --general --live --baseline <file> --gate --history <out>\round-NN\history --brief <out>\round-NN --keep --json
+cargo run --target-dir <target> -q -p jw-cli -- eval --general --live --baseline <file> --gate --history <out>\round-NN\history --brief <out>\round-NN --keep --json
 ```
 
 The initial run must leave `eval.json`; the first failed `tasks[].id` is the
@@ -3468,12 +3468,12 @@ show exactly what one generation changed; `generation` and `tag` are also in
 the report and ledger entry. A tag failure after a successful merge is
 `tag-failed`, with exit 1, so it cannot be mistaken for a clean generation.
 
-`h self history` reads the same ledger for the current repository (or the
+`jw self history` reads the same ledger for the current repository (or the
 whole file with `--all`) and prints one row per run: time, result, pre → post
 score, generation, tag, and whether it was applied. `--json` prints an object
 with `repo`, `ledger`, and the selected `entries` for tooling.
 
-### `h self review`
+### `jw self review`
 
 `self review` is the read-only audit between two generations. With no refs it
 compares the two newest `evolve/gen-NNNN` tags that are ancestors of `HEAD`, so
@@ -3503,11 +3503,11 @@ makes the exit code 1. Without the flag the audit remains informational and
 exits 0. When the gate is active, the human report says `门禁: 失败` or
 `gate: failed`; a clean pair says it passed.
 
-Human output defaults to Chinese. `H_LANG` overrides the default, and
+Human output defaults to Chinese. `JW_LANG` overrides the default, and
 `--lang <zh|en>` selects it for one run; `--help` follows the same choice. The
 JSON keys stay English so tooling does not depend on the display language.
 
-### `h self habit`
+### `jw self habit`
 
 `habit` reads the logs the agent actually wrote, not a benchmark set. It counts
 tool calls, infrastructure errors, validation outcomes (`verify_failed`,
@@ -3520,7 +3520,7 @@ one feature brief for the owner.
   `--days` filters by session-file modification time; `--days 0` reads every
   session; `--limit` must be at least 1.
 - `--brief` additionally writes `brief.md`, which can be handed to
-  `h self repair` as an implementation brief. `--friction H1`…`H5` selects
+  `jw self repair` as an implementation brief. `--friction H1`…`H5` selects
   which friction the brief describes; without it the first one is used. The
   flag requires `--brief`, because it selects the brief rather than the report.
 - `--exclude-self` drops every `s_self_*` repair session from the whole report.
@@ -3544,7 +3544,7 @@ one feature brief for the owner.
 - The command never invents a feature when no friction crosses the threshold;
   an empty friction list is a valid result.
 
-### `h self habit --evolve`
+### `jw self habit --evolve`
 
 `habit --evolve` closes the loop between the review and the repair engine. It
 runs `habit --brief --json`, selects the first friction (or `--friction <id>`),
@@ -3581,7 +3581,7 @@ Exit is 0 for a dry run, an honest empty review, a proposal, or a verified
 merge; 1 for a failed repair, a rejected generation, or a bookkeeping step; 2
 for bad flags.
 
-### `h self grow`
+### `jw self grow`
 
 `grow` adds a new card instead of repairing an existing one. It authors a harder
 variant of `--from <card>` in an isolated worktree, proves the variant fails on
@@ -3606,20 +3606,20 @@ is still required as the nominal provenance for the report; the replay card is
 the one that must go from failing to passing. Replay does not relax any gate:
 if the new card already passes, the result is still `already-capable`.
 
-### `h self skill`
+### `jw self skill`
 
 `skill` codifies a proven card into a reusable `SKILL.md`. The authoring turn
 may only write `skills/<name>/SKILL.md`, which must have `name` and
 `description` frontmatter plus `## When to use`, `## Procedure`,
 `## Verification`, and `## Pitfalls`. The command installs the directory into a
-temporary root with `h skill install --force`, runs the repository gate,
-and optionally reruns `--smoke-card` under a temporary `H_HOME` whose
+temporary root with `jw skill install --force`, runs the repository gate,
+and optionally reruns `--smoke-card` under a temporary `JW_HOME` whose
 `skills.roots` points at the new skill. `--apply` commits the skill, creates
 the next `evolve/gen-NNNN` tag, and appends a `baseline="skill"` ledger entry
 with result `codified`. A failed install, gate, or smoke run is not merged.
 
 ```text
-$ h self skill --from G9 --name xlsx-two-sheets --smoke-card G9 --apply
+$ jw self skill --from G9 --name xlsx-two-sheets --smoke-card G9 --apply
 self skill: ok
   result:   codified
   skill:    skills/xlsx-two-sheets/SKILL.md
@@ -3639,8 +3639,8 @@ self skill: ok
   "maxRounds": 1,
   "result": "evolved",
   "applied": true,
-  "runRoot": "…\\h-evolve\\…",
-  "ledger": "…\\.h\\evolve\\ledger.jsonl",
+  "runRoot": "…\\jw-evolve\\…",
+  "ledger": "…\\.jw\\evolve\\ledger.jsonl",
   "bestBefore": "6/8",
   "generation": 2,
   "tag": "evolve/gen-0002",
@@ -3674,15 +3674,15 @@ self skill: ok
 ### Example
 
 ```text
-$ h self repair --dry-run --task G6 ..\brief-live\2026-12-05T03-54-11Z
+$ jw self repair --dry-run --task G6 ..\brief-live\2026-12-05T03-54-11Z
 self repair: ok
   brief:    …\brief-live\2026-12-05T03-54-11Z
   task:     G6
-  worktree: …\h-repair\2026-12-05T04-10-46Z-7656-000\worktree
+  worktree: …\jw-repair\2026-12-05T04-10-46Z-7656-000\worktree
   …
-$ h self repair ..\brief-live\2026-12-05T03-54-11Z --model auto/hy4flash-free
+$ jw self repair ..\brief-live\2026-12-05T03-54-11Z --model auto/hy4flash-free
 self repair: ok
   …
   applied:  no
-$ h self repair ..\brief-live\2026-12-05T03-54-11Z --task G6 --model auto/hy4flash-free --apply
+$ jw self repair ..\brief-live\2026-12-05T03-54-11Z --task G6 --model auto/hy4flash-free --apply
 ```

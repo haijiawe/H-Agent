@@ -1,5 +1,5 @@
 [package]
-name = "h-protocol"
+name = "jw-protocol"
 description = "the wire types shared by the server and the UI"
 version.workspace = true
 edition.workspace = true

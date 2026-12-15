@@ -205,7 +205,7 @@ aconfig.Configa 增加（集成者改）：
 aaajson
 {
   "mcp": { "servers": [ { "name": "fs", "transport": "stdio", "command": ["npx","-y","@modelcontextprotocol/server-filesystem","."] } ] },
-  "skills": { "roots": ["~/.h/skills", "./.h/skills"] },
+  "skills": { "roots": ["~/.jw/skills", "./.jw/skills"] },
   "subagent": { "maxDepth": 1 }
 }
 aaa

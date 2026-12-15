@@ -7,13 +7,13 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use h_exec::{Command as ExecCommand, Result as ExecResult, Runner};
-use h_tool::builtin::environment::RemoteEnvironmentTool;
-use h_tool::builtin::present::RemotePresentTool;
-use h_tool::builtin::remote_fs::{RemoteFs, RemoteFsReadImage};
-use h_tool::builtin::RemoteBrowserCheck;
-use h_tool::truncate::DefaultLimits;
-use h_tool::{Call, Tool};
+use jw_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+use jw_tool::builtin::environment::RemoteEnvironmentTool;
+use jw_tool::builtin::present::RemotePresentTool;
+use jw_tool::builtin::remote_fs::{RemoteFs, RemoteFsReadImage};
+use jw_tool::builtin::RemoteBrowserCheck;
+use jw_tool::truncate::DefaultLimits;
+use jw_tool::{Call, Tool};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -41,7 +41,7 @@ impl ScriptedRunner {
 }
 
 impl Runner for ScriptedRunner {
-    fn run(&self, command: ExecCommand) -> h_core::Result<ExecResult> {
+    fn run(&self, command: ExecCommand) -> jw_core::Result<ExecResult> {
         let joined = command.args.join(" ");
         let marker = Regex::new(r"__H_FS_[0-9]+_[0-9]+__")
             .expect("marker regex")
@@ -70,7 +70,7 @@ impl Runner for ScriptedRunner {
 }
 
 fn remote(replies: Vec<Reply>) -> RemoteFs {
-    let shell = h_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
+    let shell = jw_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
     RemoteFs::new(shell).with_runner(Arc::new(ScriptedRunner::new(replies)))
 }
 
@@ -96,7 +96,7 @@ fn a_remote_png_arrives_as_an_image_part() {
     );
     assert_eq!(result.meta.get("remoteTarget"), Some(&json!("deploy@host")));
     match &result.parts[0] {
-        h_llm::ContentPart::Image { media_type, data } => {
+        jw_llm::ContentPart::Image { media_type, data } => {
             assert_eq!(media_type, "image/png");
             assert_eq!(data.as_slice(), PNG);
         }
@@ -127,12 +127,12 @@ fn a_remote_environment_is_read_with_the_local_version_gate() {
     ]));
     let refused = bad.call(Call::new("c2", "environment", json!({}), "."));
     assert!(refused.is_error, "{}", refused.output);
-    assert_eq!(refused.code, h_tool::CODE_UNSUPPORTED_ENVIRONMENT);
+    assert_eq!(refused.code, jw_tool::CODE_UNSUPPORTED_ENVIRONMENT);
 }
 
 #[test]
 fn a_remote_handoff_records_a_remote_path_in_the_local_manifest() {
-    let data = std::env::temp_dir().join(format!("h-remote-present-{}", std::process::id()));
+    let data = std::env::temp_dir().join(format!("jw-remote-present-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     std::fs::create_dir_all(&data).expect("data dir");
     let tool = RemotePresentTool::new(
@@ -168,7 +168,7 @@ struct BrowserRunner {
 }
 
 impl Runner for BrowserRunner {
-    fn run(&self, command: ExecCommand) -> h_core::Result<ExecResult> {
+    fn run(&self, command: ExecCommand) -> jw_core::Result<ExecResult> {
         let joined = command.args.join(" ");
         let stdout = if joined.contains("node ") {
             serde_json::to_vec(&self.report).expect("report json")
@@ -192,7 +192,7 @@ impl Runner for BrowserRunner {
 }
 
 fn browser_tool(report: Value) -> RemoteBrowserCheck {
-    let shell = h_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
+    let shell = jw_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
     let fs = RemoteFs::new(shell).with_runner(Arc::new(BrowserRunner { report }));
     RemoteBrowserCheck::new(fs)
 }
@@ -265,6 +265,6 @@ fn a_remote_browser_check_refuses_an_outside_file_url_before_ssh() {
         ".",
     ));
     assert!(result.is_error);
-    assert_eq!(result.code, h_tool::builtin::CODE_BAD_URL);
+    assert_eq!(result.code, jw_tool::builtin::CODE_BAD_URL);
     assert!(result.output.contains("outside the remote workspace"));
 }

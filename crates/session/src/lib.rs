@@ -1,4 +1,4 @@
-//! `h-session`: the append-only log and the views built from it.
+//! `jw-session`: the append-only log and the views built from it.
 //!
 //! The log is the only truth. Everything else in this crate is a pure function
 //! of a prefix of that log: [`history::projection`] folds it into a snapshot,
@@ -14,7 +14,7 @@
 pub mod history;
 pub mod log;
 
-// Flat aliases keep the old `h_session::<module>` paths working;
+// Flat aliases keep the old `jw_session::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
 pub use history::{decision, projection, regions, view};
 pub use log::{blobs, compact, fork, store};
@@ -41,4 +41,4 @@ pub use log::store::{
 
 // The envelope is shared vocabulary, not this crate's type: re-export it so a
 // caller can use one import for the store and the records it reads.
-pub use h_core::{Error, ErrorKind, Event, EventType, Result, SessionId};
+pub use jw_core::{Error, ErrorKind, Event, EventType, Result, SessionId};

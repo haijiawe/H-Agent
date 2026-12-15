@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use h_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+use jw_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
 
 use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
@@ -27,7 +27,7 @@ harness process, so a later harness can still read the log and stop the child.
 reports a timeout instead of claiming the daemon stopped.
 
 Flags:
-  --workspace <dir>   workspace whose .h/jobs this command owns (default: .)
+  --workspace <dir>   workspace whose .jw/jobs this command owns (default: .)
   --sandbox <mode>    read-only | workspace-write | full-access (default: config)
   --detach            start a detached copy and return (Windows)
   --json              print one JSON object after a detached start or a stop
@@ -124,7 +124,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
 /// The mode the daemon will enforce. It is the same resolution `chat` and `web`
 /// use: an explicit flag wins, then `config.json`, and an unknown value is a
 /// usage error rather than a silent fallback.
-fn resolve_mode(flag: Option<&str>, cfg: &h_config::Config) -> Result<SandboxMode, i32> {
+fn resolve_mode(flag: Option<&str>, cfg: &jw_config::Config) -> Result<SandboxMode, i32> {
     let raw = flag.unwrap_or(cfg.sandbox.as_str());
     mode_from_str(raw).ok_or(EXIT_USAGE)
 }
@@ -137,14 +137,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if options.command == Command::Stop {
         return stop(options.workspace.as_path(), options.json, stdout, stderr);
     }
-    let path = match h_config::default_path() {
+    let path = match jw_config::default_path() {
         Ok(path) => path,
         Err(err) => {
             let _ = writeln!(stderr, "h job: config path: {}", one_line(&err.to_string()));
             return EXIT_FAILURE;
         }
     };
-    let cfg = match h_config::Config::load(&path) {
+    let cfg = match jw_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
             let _ = writeln!(stderr, "h job: config: {}", one_line(&err.to_string()));
@@ -177,7 +177,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     spec.workspace = options.workspace.to_string_lossy().into_owned();
     let grants = crate::grants::effective(&cfg);
     crate::grants::apply_to_spec(&mut spec, &grants);
-    let enforcer: Arc<dyn h_sandbox::Enforcer> = match h_sandbox::new(spec.clone(), None) {
+    let enforcer: Arc<dyn jw_sandbox::Enforcer> = match jw_sandbox::new(spec.clone(), None) {
         Ok(enforcer) => Arc::from(enforcer),
         Err(err) => {
             let _ = writeln!(stderr, "h job: sandbox: {}", one_line(err.message()));
@@ -186,7 +186,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     };
     let sandbox = crate::exec_sandbox::tool_sandbox_with_spec(enforcer, spec);
     let stop = Arc::new(AtomicBool::new(false));
-    match h_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr) {
+    match jw_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr) {
         Ok(()) => EXIT_OK,
         Err(err) => {
             let _ = writeln!(stderr, "h job: {}", one_line(&err));
@@ -202,7 +202,7 @@ fn stop(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    match h_tool::stop_job_daemon(workspace, Duration::from_secs(5)) {
+    match jw_tool::stop_job_daemon(workspace, Duration::from_secs(5)) {
         Ok(()) => {
             if json {
                 let body = serde_json::json!({
@@ -284,13 +284,13 @@ fn detach(
                 return EXIT_FAILURE;
             }
         };
-        let manifest = workspace.join(".h").join("jobs").join("daemon.json");
+        let manifest = workspace.join(".jw").join("jobs").join("daemon.json");
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
             if let Ok(bytes) = std::fs::read(&manifest) {
                 if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                     let pid = value.get("pid").and_then(|pid| pid.as_u64()).unwrap_or(0) as u32;
-                    if pid != 0 && h_exec::process_alive(pid) {
+                    if pid != 0 && jw_exec::process_alive(pid) {
                         if json {
                             let body = serde_json::json!({
                                 "pid": pid,
@@ -389,7 +389,7 @@ mod tests {
         let mut err = Vec::new();
         let parsed = parse(&args(&["daemon", "--sandbox", "wide-open"]), &mut err)
             .expect("parse accepts any value");
-        let cfg = h_config::Config::default();
+        let cfg = jw_config::Config::default();
         assert_eq!(
             resolve_mode(parsed.sandbox.as_deref(), &cfg),
             Err(EXIT_USAGE)

@@ -1,6 +1,6 @@
 //! JSON-RPC 2.0 framing: one object per line.
 //!
-//! This is the same framing `h-mcp` uses. A length-prefixed binary
+//! This is the same framing `jw-mcp` uses. A length-prefixed binary
 //! format would make Python and Node plugins harder to write without changing
 //! the round-trip cost (`docs/09-platform-tier.md` §2.3).
 //!

@@ -1,20 +1,20 @@
 //! SHA-256 in the one form this crate needs: a lowercase hex string.
 //!
-//! The function itself lives in `h-core` now, because it is no longer only
+//! The function itself lives in `jw-core` now, because it is no longer only
 //! a market concern: a `file/write` record states the digest of the bytes it
 //! saved, and a reader anywhere is invited to check it against the file. Two
 //! implementations of the same wire-format value is exactly the second truth
-//! `h-core` exists to prevent, so this module keeps only the parts that are
+//! `jw-core` exists to prevent, so this module keeps only the parts that are
 //! specific to how a market compares digests.
 
-pub use h_core::digest::sha256_hex;
+pub use jw_core::digest::sha256_hex;
 
 /// A streaming digest, for a file too large to hold twice in memory.
 ///
 /// Why not just read the file: the caller that digests a recorded file also
 /// wants its length, and reading a 200 MB file into a `Vec` to hash it is the
 /// kind of allocation a market should not need.
-pub type Sha256 = h_core::Sha256;
+pub type Sha256 = jw_core::Sha256;
 
 /// Is this 64 lowercase hex characters? The index's `sha256` is compared as
 /// text, so its shape is checked as text.

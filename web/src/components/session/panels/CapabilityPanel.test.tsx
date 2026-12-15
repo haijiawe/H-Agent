@@ -177,7 +177,7 @@ describe('CapabilityPanel', () => {
     const { container, unmount } = render(['expert'], null, 'connection refused');
     expand(container);
     expect(container.textContent).toContain('connection refused');
-    expect(container.textContent).toContain('h plugin list');
+    expect(container.textContent).toContain('jw plugin list');
     unmount();
   });
 

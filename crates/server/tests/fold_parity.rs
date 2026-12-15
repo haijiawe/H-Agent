@@ -1,4 +1,4 @@
-//! The server's own fold and `h_session::SessionView` must answer the
+//! The server's own fold and `jw_session::SessionView` must answer the
 //! same title, status, turns, workspace and model for one log.
 //!
 //! The store's rebuild was moved onto `SessionView`; the server still keeps an
@@ -12,8 +12,8 @@ use std::fs;
 use std::path::Path;
 
 use common::Fixture;
-use h_core::Event;
-use h_session::{Projection, SessionView};
+use jw_core::Event;
+use jw_session::{Projection, SessionView};
 use serde_json::{json, Value};
 
 mod common;
@@ -69,7 +69,7 @@ fn write_log(data_dir: &Path) {
 
 #[test]
 fn the_server_and_the_shared_view_agree_on_one_log() {
-    let data_dir = common::temp_dir("h-fold-parity");
+    let data_dir = common::temp_dir("jw-fold-parity");
     write_log(&data_dir);
 
     let lines: Vec<String> = fs::read_to_string(data_dir.join("sessions").join("s1.jsonl"))

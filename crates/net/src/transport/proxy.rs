@@ -7,8 +7,8 @@
 
 use std::fmt;
 
-use h_core::codec::base64_encode_padded;
-use h_core::{Error, ErrorKind, Result};
+use jw_core::codec::base64_encode_padded;
+use jw_core::{Error, ErrorKind, Result};
 
 use crate::url::{host_without_port, port_from_authority};
 

@@ -22,7 +22,7 @@ pub(super) fn evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     if let Err(err) = fs::create_dir_all(&prep.run_root) {
         let _ = writeln!(
             stderr,
-            "h self: cannot create {}: {err}",
+            "jw self: cannot create {}: {err}",
             prep.run_root.display()
         );
         return EXIT_FAILURE;
@@ -104,22 +104,22 @@ fn prepare_evolve(options: EvolveOptions, stderr: &mut dyn Write) -> Result<Evol
     let run_root = options
         .out
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join("h-evolve").join(run_id()));
+        .unwrap_or_else(|| std::env::temp_dir().join("jw-evolve").join(run_id()));
     let repo = match primary_repo_root() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "h self: repository: {message}");
+            let _ = writeln!(stderr, "jw self: repository: {message}");
             return Err(EXIT_FAILURE);
         }
     };
     if let Err(message) = require_clean(&repo) {
-        let _ = writeln!(stderr, "h self: {message}");
+        let _ = writeln!(stderr, "jw self: {message}");
         return Err(EXIT_FAILURE);
     }
     let baseline = match resolve_baseline(&options, &repo) {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "h self: baseline: {message}");
+            let _ = writeln!(stderr, "jw self: baseline: {message}");
             return Err(EXIT_FAILURE);
         }
     };
@@ -130,7 +130,7 @@ fn prepare_evolve(options: EvolveOptions, stderr: &mut dyn Write) -> Result<Evol
         Some(path) => match read_ledger(path) {
             Ok(entries) => entries,
             Err(message) => {
-                let _ = writeln!(stderr, "h self: ledger: {message}");
+                let _ = writeln!(stderr, "jw self: ledger: {message}");
                 return Err(EXIT_FAILURE);
             }
         },
@@ -174,7 +174,7 @@ fn resolve_ledger(options: &EvolveOptions, stderr: &mut dyn Write) -> Result<Opt
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "h self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
+                    "jw self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
                     err.message()
                 );
                 return Err(EXIT_FAILURE);
@@ -221,7 +221,7 @@ impl EvolvePrep {
         }
         if let Some(parent) = self.baseline.parent() {
             if let Err(err) = fs::create_dir_all(parent) {
-                let _ = writeln!(stderr, "h self: cannot create {}: {err}", parent.display());
+                let _ = writeln!(stderr, "jw self: cannot create {}: {err}", parent.display());
                 return Err(BaselineFailure::Exit(EXIT_FAILURE));
             }
         }
@@ -229,7 +229,7 @@ impl EvolvePrep {
         if let Err(err) = fs::create_dir_all(&baseline_root) {
             let _ = writeln!(
                 stderr,
-                "h self: cannot create {}: {err}",
+                "jw self: cannot create {}: {err}",
                 baseline_root.display()
             );
             return Err(BaselineFailure::Exit(EXIT_FAILURE));
@@ -269,7 +269,7 @@ impl EvolvePrep {
             &report.run_root,
         ) {
             if let Err(message) = append_ledger(path, &entry) {
-                let _ = writeln!(stderr, "h self: ledger: {message}");
+                let _ = writeln!(stderr, "jw self: ledger: {message}");
                 report.ok = false;
                 report.result = "ledger-failed".to_string();
                 break;
@@ -284,7 +284,7 @@ impl EvolveRun<'_> {
         if let Err(err) = fs::create_dir_all(&round_root) {
             let _ = writeln!(
                 std::io::stderr(),
-                "h self: cannot create {}: {err}",
+                "jw self: cannot create {}: {err}",
                 round_root.display()
             );
             report.result = "eval-error".to_string();
@@ -442,7 +442,7 @@ impl EvolveRun<'_> {
         if let Err(err) = fs::create_dir_all(&post_root) {
             let _ = writeln!(
                 std::io::stderr(),
-                "h self: cannot create {}: {err}",
+                "jw self: cannot create {}: {err}",
                 post_root.display()
             );
             fail_round(report, "eval-error", std::mem::take(&mut state.row));
@@ -525,7 +525,7 @@ impl EvolveRun<'_> {
                         Err(message) => {
                             state.row.result = "tag-failed".to_string();
                             state.row.commit = git_text(self.repo, &["rev-parse", "HEAD"]).ok();
-                            let _ = writeln!(std::io::stderr(), "h self: tag: {message}");
+                            let _ = writeln!(std::io::stderr(), "jw self: tag: {message}");
                             fail_round(report, "tag-failed", std::mem::take(&mut state.row));
                             return false;
                         }
@@ -546,7 +546,7 @@ impl EvolveRun<'_> {
                 report.ok
             }
             Err(message) => {
-                let _ = writeln!(std::io::stderr(), "h self: apply: {message}");
+                let _ = writeln!(std::io::stderr(), "jw self: apply: {message}");
                 fail_round(report, "apply-failed", std::mem::take(&mut state.row));
                 false
             }
@@ -580,7 +580,7 @@ fn render_evolve(
                 let _ = writeln!(stdout, "{text}");
             }
             Err(err) => {
-                let _ = writeln!(stderr, "h self: json: {err}");
+                let _ = writeln!(stderr, "jw self: json: {err}");
                 return EXIT_FAILURE;
             }
         }
@@ -635,7 +635,7 @@ fn render_evolve_text(report: &EvolveReport, stdout: &mut dyn Write) {
     }
     if let Some(tag) = &report.tag {
         let _ = writeln!(stdout, "  tag:      {tag}");
-        let _ = writeln!(stdout, "  review:   h self review --to {tag}");
+        let _ = writeln!(stdout, "  review:   jw self review --to {tag}");
     }
     for row in &report.rounds {
         render_evolve_round(row, stdout);

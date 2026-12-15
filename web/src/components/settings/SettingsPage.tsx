@@ -10,7 +10,7 @@
 // 三条设计约束，写在源代码里因为它们会被读者质疑：
 //
 //   1. 字号现在真的改像素：改一个角色就调 themeStore().setFontSize，store 落盘并
-//      把 --h-font-size-* 写到 <html>；web/src/styles/base/typography.css 里有选择器
+//      把 --jw-font-size-* 写到 <html>；web/src/styles/base/typography.css 里有选择器
 //      读这些变量。typography.css 的覆盖范围由它自己的文件头列清单——它没有覆盖的
 //      表面（大多数 11px 的次要标签）仍然写死像素，这一点在那一节里也说了出来。
 //   2. 沙箱与审批这一节一个可写的控件都没有，理由画在屏幕上：一个能在界面上放宽
@@ -22,7 +22,7 @@
 // 未选中的节不挂载子组件：这是从成熟设置外壳学来的。以前九节全留在 DOM 里，
 // 打开设置会同时发 capabilities、doctor、index 三条读；现在只有当前节发请求。
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { HClient, captureToken } from '../../api/core/client';
+import { JwClient, captureToken } from '../../api/core/client';
 import { fetchHealth } from '../../api/control/health';
 import type { Health, WorkbenchInfo } from '../../api/core/types';
 import type { CapabilityReport } from '../../api/control/capabilities';
@@ -278,9 +278,9 @@ export function SettingsPage({
   // 一个客户端给两种读（工作台、能力）用，整个页面生命周期只建一次——token 来自地址栏，
   // 这个页面里它不会变，所以不需要「重建」。过期应答由各处的 live 标志与序号拦掉：
   // 连点两次「重试」时，先发后到的那一份不能盖掉后发的。
-  const client = useRef<HClient | null>(null);
-  const clientFor = (): HClient => {
-    client.current ??= new HClient({ token: readToken() });
+  const client = useRef<JwClient | null>(null);
+  const clientFor = (): JwClient => {
+    client.current ??= new JwClient({ token: readToken() });
     return client.current;
   };
 
@@ -517,7 +517,7 @@ export function SettingsPage({
       >
         <header className="settings-dialog-head">
           <div className="settings-dialog-title">
-            <span className="settings-dialog-eyebrow" aria-hidden="true">H</span>
+            <span className="settings-dialog-eyebrow" aria-hidden="true">JW</span>
             <h1 id="settings-dialog-title">{ui('ui.7debf9cb03')}</h1>
           </div>
           <div className="settings-dialog-head-actions">
@@ -705,7 +705,7 @@ export function SettingsPage({
                   ))}
                 </div>
 
-                <p className="settings-note" role="note" data-testid="settings-font-coverage">{ui('ui.99b77f39be')}<code className="settings-pack-code">--h-font-size-*</code>{ui('ui.5141ce6edb')}{' '}
+                <p className="settings-note" role="note" data-testid="settings-font-coverage">{ui('ui.99b77f39be')}<code className="settings-pack-code">--jw-font-size-*</code>{ui('ui.5141ce6edb')}{' '}
                   <code className="settings-pack-code">web/src/styles/base/typography.css</code>{ui('ui.15611b7e19')}</p>
               </section>
 

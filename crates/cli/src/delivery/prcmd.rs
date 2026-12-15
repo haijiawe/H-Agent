@@ -28,12 +28,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use h_core::truncate_utf8;
-use h_goal::Goal;
-use h_net::{Client, ClientOptions, Url};
-use h_sandbox::mode_from_str;
-use h_session::{Projection, SessionView, Snapshot};
-use h_tool::{truncate, Limits};
+use jw_core::truncate_utf8;
+use jw_goal::Goal;
+use jw_net::{Client, ClientOptions, Url};
+use jw_sandbox::mode_from_str;
+use jw_session::{Projection, SessionView, Snapshot};
+use jw_tool::{truncate, Limits};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -1146,7 +1146,7 @@ fn create_pull(
     })
 }
 
-fn github_error(response: &h_net::Response) -> String {
+fn github_error(response: &jw_net::Response) -> String {
     let body = response.text();
     let message = serde_json::from_str::<Value>(&body)
         .ok()
@@ -1170,7 +1170,7 @@ fn stored_github_token() -> Result<String, String> {
     match crate::github_credential::load() {
         Ok(Some(token)) => crate::github_credential::validate(&token).map(str::to_string),
         Ok(None) => Err(
-            "no GitHub token; run `h github save --token-stdin`, set GITHUB_PAT, GITHUB_TOKEN or GH_TOKEN, or point H_CREDENTIALS at a credentials file"
+            "no GitHub token; run `h github save --token-stdin`, set GITHUB_PAT, GITHUB_TOKEN or GH_TOKEN, or point JW_CREDENTIALS at a credentials file"
                 .to_string(),
         ),
         Err(error) => Err(error),
@@ -1204,7 +1204,7 @@ fn github_token(from_stdin: bool) -> Result<String, String> {
         }
         return Ok(value.to_string());
     }
-    let Ok(path) = std::env::var("H_CREDENTIALS") else {
+    let Ok(path) = std::env::var("JW_CREDENTIALS") else {
         // Last resort: the one token saved in the OS credential store. An
         // explicit environment variable or credentials file still wins, so a
         // script that sets a token for one run is not silently overridden.
@@ -1268,7 +1268,7 @@ fn repo_from_remote(remote: &str) -> Option<String> {
 fn read_session(path: &Path, expected_session: &str) -> Result<SessionData, String> {
     let mut stream = crate::tracecmd::RecordStream::open(path, expected_session)?;
     let mut projection = Projection::new();
-    let mut goal = h_goal::GoalFold::new();
+    let mut goal = jw_goal::GoalFold::new();
     let mut count = 0usize;
     let mut first_seq = None;
     let mut last_seq = None;
@@ -1283,7 +1283,7 @@ fn read_session(path: &Path, expected_session: &str) -> Result<SessionData, Stri
         last_seq = Some(event.seq);
         last_ts = event.ts;
         count += 1;
-        archived |= event.typ == h_core::EventType::SESSION_ARCHIVED.as_str();
+        archived |= event.typ == jw_core::EventType::SESSION_ARCHIVED.as_str();
         projection
             .apply(&event)
             .map_err(|err| one_line(err.message()))?;
@@ -1346,7 +1346,7 @@ fn first_user_text(snapshot: &Snapshot) -> String {
     snapshot
         .messages
         .iter()
-        .find(|message| message.kind == h_session::projection::MESSAGE_USER)
+        .find(|message| message.kind == jw_session::projection::MESSAGE_USER)
         .map(|message| clip_chars(&message.text, SESSION_TEXT_CHARS))
         .unwrap_or_default()
 }
@@ -1357,7 +1357,7 @@ fn last_assistant_text(snapshot: &Snapshot) -> String {
         .iter()
         .rev()
         .find(|message| {
-            message.kind == h_session::projection::MESSAGE_ASSISTANT
+            message.kind == jw_session::projection::MESSAGE_ASSISTANT
                 && !message.text.trim().is_empty()
         })
         .map(|message| clip_chars(&message.text, SESSION_TEXT_CHARS))

@@ -1,10 +1,10 @@
 [package]
-name = "h-goal"
+name = "jw-goal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-h-core = { path = "../core" }
+jw-core = { path = "../core" }
 serde_json.workspace = true

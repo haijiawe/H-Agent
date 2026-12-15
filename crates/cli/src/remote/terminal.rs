@@ -1,7 +1,7 @@
 //! The browser terminal's process runner.
 //!
-//! Layer L3. `h-server` owns the socket, the frames and the two log lines;
-//! this module owns the process, because starting one needs `h-exec` and a
+//! Layer L3. `jw-server` owns the socket, the frames and the two log lines;
+//! this module owns the process, because starting one needs `jw-exec` and a
 //! sandbox, and the HTTP layer must not be able to do that on its own.
 //!
 //! Two decisions live here rather than in the server:
@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use h_core::Result;
-use h_exec::{Command, Pipe, Stream as ExecStream};
-use h_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
+use jw_core::Result;
+use jw_exec::{Command, Pipe, Stream as ExecStream};
+use jw_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
 
 /// How much of each stream `terminal/end` keeps.
 ///
@@ -38,11 +38,11 @@ const CANCEL_POLL: Duration = Duration::from_millis(10);
 
 /// Runs terminal commands for one session.
 pub struct Terminal {
-    enforcer: Arc<dyn h_sandbox::Enforcer>,
+    enforcer: Arc<dyn jw_sandbox::Enforcer>,
 }
 
 impl Terminal {
-    pub fn new(enforcer: Arc<dyn h_sandbox::Enforcer>) -> Self {
+    pub fn new(enforcer: Arc<dyn jw_sandbox::Enforcer>) -> Self {
         Self { enforcer }
     }
 }
@@ -61,10 +61,10 @@ impl TerminalRunner for Terminal {
         // The same list the `shell` tool refuses. A person can still run these
         // by hand in their own terminal; what this surface must not do is run
         // them with the workspace's blessing and no second thought.
-        if let Some(reason) = h_tool::builtin::dangerous(&line) {
+        if let Some(reason) = jw_tool::builtin::dangerous(&line) {
             return Ok(refused(&reason));
         }
-        let (path, argv, cmd_line) = h_tool::builtin::shell_invocation(&line);
+        let (path, argv, cmd_line) = jw_tool::builtin::shell_invocation(&line);
         let mut command = Command::new(path)
             .args(argv)
             .dir(request.cwd.to_string_lossy().to_string())
@@ -85,11 +85,11 @@ impl TerminalRunner for Terminal {
 /// kills the client; the remote command may outlive it. That is the same limit
 /// the `shell` tool has, and it is stated rather than hidden.
 pub struct RemoteTerminal {
-    remote: h_tool::RemoteShell,
+    remote: jw_tool::RemoteShell,
 }
 
 impl RemoteTerminal {
-    pub fn new(remote: h_tool::RemoteShell) -> Self {
+    pub fn new(remote: jw_tool::RemoteShell) -> Self {
         Self { remote }
     }
 }
@@ -105,7 +105,7 @@ impl TerminalRunner for RemoteTerminal {
         if line.is_empty() {
             return Ok(refused("the command is empty"));
         }
-        if let Some(reason) = h_tool::builtin::dangerous(&line) {
+        if let Some(reason) = jw_tool::builtin::dangerous(&line) {
             return Ok(refused(&reason));
         }
         let command = self.remote.command_unbounded(&line);

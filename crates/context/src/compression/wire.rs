@@ -13,8 +13,8 @@
 //! state a reader could catch.
 
 use crate::block::Block;
-use h_core::event::{Event, EventType};
-use h_core::{Error, ErrorKind, Result};
+use jw_core::event::{Event, EventType};
+use jw_core::{Error, ErrorKind, Result};
 use serde_json::{Map, Value};
 
 /// The event type, spelled once. `EventType::CONTEXT_COMPRESSED` must equal

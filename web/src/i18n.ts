@@ -261,7 +261,7 @@ const ZH: Record<string, string> = {
   "market.dev.copyFailed": "无法写入剪贴板，请手动选中命令。",
 
   "settings.maintenance.lead": "环境的只读诊断与搜索索引维护；这些操作不会改会话日志。",
-  "settings.doctor.lead": "与 `h doctor` 同一份只读检查；不会改配置、不会写工作区。",
+  "settings.doctor.lead": "与 `jw doctor` 同一份只读检查；不会改配置、不会写工作区。",
   "settings.doctor.run": "重新检查",
   "settings.doctor.loading": "正在检查…",
   "settings.doctor.error": "检查没有跑完。",
@@ -359,7 +359,7 @@ const ZH: Record<string, string> = {
   "settings.provider.oauth.failed": "登录失败",
   "settings.provider.oauth.open": "打开授权页",
   "settings.provider.oauth.code": "用户码",
-  "settings.provider.write.note": "切换、写 key 或登录只改磁盘；当前进程仍用启动时的线路，重启 `h web` 后生效。",
+  "settings.provider.write.note": "切换、写 key 或登录只改磁盘；当前进程仍用启动时的线路，重启 `jw web` 后生效。",
   "settings.provider.line.configure": "配置",
   "settings.provider.line.initialize": "初始化",
   "settings.provider.setup.title": "初始化 {v1}",
@@ -432,7 +432,7 @@ const ZH: Record<string, string> = {
   "settings.custom.protocol.anthropic": "Anthropic Messages",
   "settings.custom.baseUrl": "API 地址",
   "settings.custom.apiKeyEnv": "凭据环境变量",
-  "settings.custom.apiKeyEnvHint": "可选。填写后从该变量读取 key，缺失时回退到已保存的令牌或全局 H_API_KEY。",
+  "settings.custom.apiKeyEnvHint": "可选。填写后从该变量读取 key，缺失时回退到已保存的令牌或全局 JW_API_KEY。",
   "settings.custom.key": "API 密钥",
   "settings.custom.keyPlaceholder": "sk-…（留空则稍后单独设置）",
   "settings.custom.keyKeepPlaceholder": "留空则保留现有凭据",
@@ -448,7 +448,7 @@ const ZH: Record<string, string> = {
   "settings.custom.save": "保存平台",
   "settings.custom.activate": "设为当前",
   "settings.custom.saving": "正在保存…",
-  "settings.custom.restartHint": "保存只改磁盘；重启 `h web` 后新平台才会进入客户端。",
+  "settings.custom.restartHint": "保存只改磁盘；重启 `jw web` 后新平台才会进入客户端。",
   "settings.custom.saved": "{v1} 已保存；重启后生效。",
   "settings.custom.savedWithKey": "{v1} 已保存并写入 key，且设为当前线路；重启后生效。",
   "settings.custom.activated": "{v1} 已写入当前线路；重启后生效。",
@@ -1930,8 +1930,8 @@ const ZH: Record<string, string> = {
   "记录不会自动开启下一轮；发消息或由 CLI 的 goal 回合继续。": "记录不会自动开启下一轮；发消息或由 CLI 的 goal 回合继续。",
   "不再触发": "不再触发",
   "还没有定时任务": "还没有定时任务",
-  "用 h schedule add 排一条；这里显示的是它写下的注册表。": "用 h schedule add 排一条；这里显示的是它写下的注册表。",
-  "用上面的表单排一条；它写进注册表，触发器仍由 h schedule run 负责。": "用上面的表单排一条；它写进注册表，触发器仍由 h schedule run 负责。",
+  "用 jw schedule add 排一条；这里显示的是它写下的注册表。": "用 jw schedule add 排一条；这里显示的是它写下的注册表。",
+  "用上面的表单排一条；它写进注册表，触发器仍由 jw schedule run 负责。": "用上面的表单排一条；它写进注册表，触发器仍由 jw schedule run 负责。",
   "下一次 {v1}": "下一次 {v1}",
   "已跑 {v1} 次": "已跑 {v1} 次",
   "来源 {v1}": "来源 {v1}",
@@ -2284,7 +2284,7 @@ const ZH: Record<string, string> = {
   "morrow.sidebar.paletteAria": "打开命令面板",
   "morrow.sidebar.searchPlaceholder": "搜索或筛选会话",
   "morrow.sidebar.searchAria": "搜索或筛选会话标题",
-  "morrow.sidebar.teamsTitle": "团队工作板：h team run 留下的记录",
+  "morrow.sidebar.teamsTitle": "团队工作板：jw team run 留下的记录",
   "morrow.sidebar.teams": "团队",
   "morrow.sidebar.teams.none": "没跑过",
   "morrow.sidebar.teams.one": "{v1} 块",
@@ -2777,7 +2777,7 @@ const ZH: Record<string, string> = {
   "morrow.boards.title": "团队工作板",
   "morrow.boards.collapse": "收起",
   "morrow.boards.emptyTitle": "还没有工作板",
-  "morrow.boards.emptyHint": "这台机器上还没有跑过 h team run，所以没有可读的记录。",
+  "morrow.boards.emptyHint": "这台机器上还没有跑过 jw team run，所以没有可读的记录。",
   "morrow.boards.noTimestamp": "无时间戳",
   "morrow.boards.tasks": "任务",
   "morrow.boards.workers": "协作者",
@@ -2799,8 +2799,8 @@ const ZH: Record<string, string> = {
   "morrow.schedules.collapse": "收起",
   "morrow.schedules.noNext": "不再触发",
   "morrow.schedules.emptyTitle": "还没有定时任务",
-  "morrow.schedules.emptyHintReadonly": "用 h schedule add 排一条；这里显示的是它写下的注册表。",
-  "morrow.schedules.emptyHintForm": "用上面的表单排一条；它写进注册表，触发器仍由 h schedule run 负责。",
+  "morrow.schedules.emptyHintReadonly": "用 jw schedule add 排一条；这里显示的是它写下的注册表。",
+  "morrow.schedules.emptyHintForm": "用上面的表单排一条；它写进注册表，触发器仍由 jw schedule run 负责。",
   "morrow.schedules.next": "下一次 {v1}",
   "morrow.schedules.runs": "已跑 {v1} 次",
   "morrow.schedules.diagJoin": "；",
@@ -2951,7 +2951,7 @@ const listeners = new Set<() => void>();
 
 function readLocale(): Locale {
   try {
-    const stored = globalThis.localStorage?.getItem('h.ui-locale');
+    const stored = globalThis.localStorage?.getItem('jw.ui-locale');
     return stored === 'en' ? 'en' : 'zh';
   } catch {
     return 'zh';
@@ -2969,7 +2969,7 @@ export async function setLocale(next: Locale): Promise<void> {
   if (next === 'en' && english === null) await loadEnglish();
   locale = next;
   try {
-    globalThis.localStorage?.setItem('h.ui-locale', next);
+    globalThis.localStorage?.setItem('jw.ui-locale', next);
   } catch {
     // A browser that refuses storage still gets the in-memory switch.
   }

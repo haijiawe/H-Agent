@@ -22,7 +22,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use h_core::sha256_hex;
+use jw_core::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 use crate::contract::Result as ToolResult;
@@ -312,7 +312,7 @@ mod tests {
 
     fn scratch(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "h-receipt-{label}-{}-{}",
+            "jw-receipt-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

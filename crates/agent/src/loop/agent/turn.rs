@@ -2,8 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
-use h_core::{Error, EventType};
-use h_llm::Message;
+use jw_core::{Error, EventType};
+use jw_llm::Message;
 use serde_json::json;
 
 use crate::history::{next_turn, open_turn};

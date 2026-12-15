@@ -1,7 +1,7 @@
 //! Tool admission, the hook seams around it, and the shape of what comes back.
 
-use h_core::{Error, ErrorKind, EventType, Result};
-use h_llm::{ContentPart, Message, ToolCall};
+use jw_core::{Error, ErrorKind, EventType, Result};
+use jw_llm::{ContentPart, Message, ToolCall};
 use serde_json::{json, Map, Value};
 
 use crate::err::cancelled_error;

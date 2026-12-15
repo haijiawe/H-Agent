@@ -1,5 +1,5 @@
-//! The ten measurements. All session work goes through h-core and
-//! h-session; everything else is std plus the workspace's JSON door.
+//! The ten measurements. All session work goes through jw-core and
+//! jw-session; everything else is std plus the workspace's JSON door.
 //!
 //! A "phase" is one timing sample. `value` is the fastest phase, and
 //! `p50`/`p95` are computed over all phases (see `stats`).
@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use h_core::{Error, ErrorKind, Event, EventType};
-use h_session::{Options, Projection, Store};
+use jw_core::{Error, ErrorKind, Event, EventType};
+use jw_session::{Options, Projection, Store};
 use serde_json::json;
 
 use crate::baseline::MetricRow;
@@ -53,37 +53,43 @@ fn temp_dir(tag: &str) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("h-bench-{tag}-{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jw-bencjw-{tag}-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&dir)
         .map_err(|e| format!("bench: cannot create temp dir {}: {e}", dir.display()))?;
     Ok(dir)
 }
 
-/// Build `h-cli` and return the exact executable path cargo reports.
+/// Build `jw-cli` and return the exact executable path cargo reports.
 /// Guessing `target/release/h` would break under a custom CARGO_TARGET_DIR
 /// (this repository uses an ASCII target dir outside the source tree).
-pub fn find_h_binary(root: &Path) -> Result<PathBuf, String> {
+pub fn find_jw_binary(root: &Path) -> Result<PathBuf, String> {
     let mut command = Command::new("cargo");
     command
-        .args(["build", "--release", "-p", "h-cli", "--message-format=json"])
+        .args([
+            "build",
+            "--release",
+            "-p",
+            "jw-cli",
+            "--message-format=json",
+        ])
         .current_dir(root);
     // Network policy belongs to the caller, not to the harness: a hosted
     // runner starts with an empty registry and must be allowed to download,
-    // while the offline development box sets `H_BENCH_OFFLINE=1`. Passing
+    // while the offline development box sets `JW_BENCH_OFFLINE=1`. Passing
     // `--offline` unconditionally is how the first bench workflow died with
     // "failed to download aho-corasick ... --offline was specified".
     if matches!(
-        std::env::var("H_BENCH_OFFLINE").as_deref(),
+        std::env::var("JW_BENCH_OFFLINE").as_deref(),
         Ok("1") | Ok("true")
     ) {
         command.arg("--offline");
     }
     let output = command
         .output()
-        .map_err(|e| format!("bench: cannot run cargo build h-cli: {e}"))?;
+        .map_err(|e| format!("bench: cannot run cargo build jw-cli: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "bench: cargo build h-cli failed: {}",
+            "bench: cargo build jw-cli failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
@@ -145,7 +151,7 @@ fn append_throughput(
     no_fsync: bool,
 ) -> Result<Stat, String> {
     let dir = temp_dir(tag)?;
-    let session = format!("bench-{tag}");
+    let session = format!("bencjw-{tag}");
     let mut samples = Vec::with_capacity(PHASES);
     for phase in 0..PHASES {
         let path = dir.join(format!("{tag}-{phase}.jsonl"));
@@ -197,7 +203,7 @@ pub fn session_append_batch() -> Result<Stat, String> {
 /// stay near the batched one, and the gate fails if it drifts back toward the
 /// per-event rate.
 pub fn session_append_shipped() -> Result<Stat, String> {
-    let options = h_session::Options::default();
+    let options = jw_session::Options::default();
     append_throughput(
         "shipped",
         options.sync_every,
@@ -370,7 +376,7 @@ fn make_turn_facts_log(path: &Path, session: &str, turn: u32) -> Result<(), Stri
 }
 
 /// 10,000 events folded into one turn's usage, approvals and no-approver flag
-/// by the shipped `h_agent::turn_facts` path. Unit: events/sec.
+/// by the shipped `jw_agent::turn_facts` path. Unit: events/sec.
 pub fn session_turn_facts_10k() -> Result<Stat, String> {
     let dir = temp_dir("turn-facts")?;
     let path = dir.join("log.jsonl");
@@ -386,7 +392,7 @@ pub fn session_turn_facts_10k() -> Result<Stat, String> {
     let mut samples = Vec::with_capacity(PHASES);
     for _ in 0..PHASES {
         let elapsed_ms = stats::measure_phase(|| {
-            let facts = h_agent::turn_facts(&store, 1, "no_approver");
+            let facts = jw_agent::turn_facts(&store, 1, "no_approver");
             if facts.usage.input_tokens != 200
                 || facts.usage.output_tokens != 100
                 || facts.approvals.len() != 100
@@ -408,7 +414,7 @@ pub fn session_turn_facts_10k() -> Result<Stat, String> {
     Ok(stats::make_stat(&samples, "events/sec"))
 }
 
-/// 10,000 events read back through h-session in phase. Unit: events/sec.
+/// 10,000 events read back through jw-session in phase. Unit: events/sec.
 pub fn session_replay_10k() -> Result<Stat, String> {
     let dir = temp_dir("replay")?;
     let path = dir.join("log.jsonl");
@@ -511,7 +517,7 @@ pub fn session_inbox_10k() -> Result<Stat, String> {
     let mut samples = Vec::with_capacity(PHASES);
     for _ in 0..PHASES {
         let elapsed_ms = stats::measure_phase(|| {
-            let inbox = h_agent::InboxCursor::new()
+            let inbox = jw_agent::InboxCursor::new()
                 .pending(&store)
                 .map_err(|e| format!("bench: fold pending: {e}"))?;
             if !inbox.is_empty() {
@@ -581,10 +587,10 @@ pub const METRICS: [(&str, &str); 10] = [
 ];
 
 /// Measure exactly one metric. This is the child half of process isolation:
-/// each metric runs in a fresh `h-bench`, so a previous metric's writes,
+/// each metric runs in a fresh `jw-bench`, so a previous metric's writes,
 /// page cache or disk queue cannot decide this one's number.
 ///
-/// `H_BENCH_BINARY` is set by the parent to the path it already built;
+/// `JW_BENCJW_BINARY` is set by the parent to the path it already built;
 /// when run by hand, `version_startup` falls back to building it.
 pub fn run_metric(name: &str, root: &Path) -> Result<MetricRow, String> {
     let unit = METRICS
@@ -603,9 +609,9 @@ pub fn run_metric(name: &str, root: &Path) -> Result<MetricRow, String> {
         })?;
     let stat = match name {
         "version_startup" => {
-            let binary = match std::env::var_os("H_BENCH_BINARY") {
+            let binary = match std::env::var_os("JW_BENCJW_BINARY") {
                 Some(path) if Path::new(&path).is_file() => PathBuf::from(path),
-                _ => find_h_binary(root)?,
+                _ => find_jw_binary(root)?,
             };
             version_startup(&binary)?
         }
@@ -634,7 +640,7 @@ pub fn run_metric(name: &str, root: &Path) -> Result<MetricRow, String> {
 pub fn run_all(root: &Path) -> Result<Vec<MetricRow>, String> {
     // Build once here, outside every metric's clock; the children inherit the
     // path and never pay for `cargo build` inside a measurement.
-    let binary = find_h_binary(root)?;
+    let binary = find_jw_binary(root)?;
     let executable = std::env::current_exe()
         .map_err(|e| format!("bench: cannot resolve the bench executable: {e}"))?;
     let started = Instant::now();
@@ -673,7 +679,7 @@ fn run_metric_child(
     let output = Command::new(executable)
         .arg("-metric")
         .arg(name)
-        .env("H_BENCH_BINARY", binary)
+        .env("JW_BENCJW_BINARY", binary)
         .current_dir(root)
         .output()
         .map_err(|e| format!("bench: cannot launch the {name} child: {e}"))?;
