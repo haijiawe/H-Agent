@@ -31,6 +31,7 @@ mod receipt;
 pub mod registry;
 #[path = "execution/remote.rs"]
 pub mod remote;
+pub mod state;
 #[path = "execution/truncate.rs"]
 pub mod truncate;
 #[path = "execution/world.rs"]

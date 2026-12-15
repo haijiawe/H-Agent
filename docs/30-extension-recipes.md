@@ -279,6 +279,40 @@ impl Tool for FsRead {
 代价是类别一改会同时挪动一批工具，而挪动安全默认值是无声的。所以 `crates/tool/tests/policy_decisions.rs`
 把三档模式的每条决策单独抄了一遍：改表导致决策变化，先红的是它。
 
+还有一处名字现在只有一个定义：工作区里的 `.agent-evolution/`。jobs、pty 日志、截图、checkpoint、worktree、
+spill 文件全挂在它下面，路径会出现在工具输出里，`worktree` 还按这个前缀过滤 `git status` 的噪音。`crates/tool/src/state.rs` 的 `DIR` 是唯一定义，拼路径走 `state::dir(workspace)`。多段常量（`CHECKPOINT_DIR`、
+`ENVIRONMENT_PATH`、`SPILL_DIR`、`WORKTREE_DIR`）没法从常量 `concat!` 出来，所以由同文件的测试钉住：
+改了 `DIR` 而漏了它们，测试先红，而不是把一个工作区的状态劈成两个目录。
+
+`config::home_dir()` 里的 `~/.agent-evolution` 是另一件事：产品自己的根目录，`AGENT_EVOLUTION_HOME` 可以覆盖它，
+改名是破坏性的——仓库自己的说法是“这是改名，不是兼容层”，既有本地会话按测试数据处理。
+
+## 9. 换一个索引后端
+
+会话索引（`agent-evolution index` 背后的那张表）原来只有一种形态：`Store`，绑在 SQLite 上。它现在是
+`agent_evolution_store::Index` 的一个实现，其余同等——接缝只有一处：
+
+```rust
+let store: Box<dyn Index> = Box::new(Store::open(options)?);
+// 下面全部走 Index::list / stats / search / rebuild / ...
+```
+
+`crates/cli/src/admin/indexcmd.rs` 就是这么拿的，它是这个 crate 目前唯一的消费者。换后端＝实现 `Index`
+的十个方法，再改上面那一行，其余代码不动。
+
+两件必须先想清楚的事，不是实现细节：
+
+- **分页令牌归后端所有。** `list` 返回 `(rows, cursor)`，游标是后端自己的 token，调用方不许拆开算偏移。
+  SQLite 那版是 keyset（`updated_at` + `id`），内存版可以直接用“上一页最后一行的 id”。
+- **新鲜度是对日志目录说的，不是对自己的存储说的。** `recorded` / `is_stale` 回答“相对 `data_dir` 里的日志，
+  这份投影旧不旧”。一个不读日志的后端只能诚实地说 `is_stale == true`、`recorded == None`，不能假装跟上了。
+
+`crates/store/tests/index_contract.rs` 是模板：里面有一个 90 行的内存后端，和一段两个后端共用的断言
+（新建为空 → 写入与覆盖 → 新的在前 → 翻页 → 删除 → 关闭后拒绝）。它同时钉住三件事：契约是对象安全的
+（`dyn Index` 能过）、一个不碰 SQLite 的实现能过、以及关闭后的错误仍走 `is_closed` 那个哨兵。改契约时先红的是它。
+
+索引可以整个删掉重建（`Index::rebuild`），所以换后端不需要数据迁移：旧库丢掉，新实现从日志重扫一遍。
+
 ## 共同门禁
 
 ```text

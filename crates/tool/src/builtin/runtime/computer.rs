@@ -44,7 +44,7 @@ impl ComputerTool {
             call.workspace.as_str()
         };
         let directory = Path::new(workspace)
-            .join(".agent-evolution")
+            .join(crate::state::DIR)
             .join("screenshots");
         if let Err(err) = fs::create_dir_all(&directory) {
             return ToolResult::error(

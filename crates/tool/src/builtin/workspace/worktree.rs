@@ -58,7 +58,7 @@ pub const WORKTREE_CODE_SANDBOX: &str = "sandbox_refused";
 /// `PATH`, so this is the same git a terminal would run.
 const GIT_PROGRAM: &str = "git";
 /// Fixed location: `<workspace>/.agent-evolution/worktrees/<name>`.
-const WORKTREE_DIR: [&str; 2] = [".agent-evolution", "worktrees"];
+pub(crate) const WORKTREE_DIR: [&str; 2] = [crate::state::DIR, "worktrees"];
 /// The name becomes one path component and one branch name. ASCII-only, and
 /// short enough for every filesystem this runs on to keep the full path usable.
 const MAX_NAME_LEN: usize = 64;

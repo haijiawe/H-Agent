@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use agent_evolution_config::Config;
 use agent_evolution_core::{Error, ErrorKind};
-use agent_evolution_store::{Hit, Query, Session, Stats, Store};
+use agent_evolution_store::{Hit, Index, Query, Session, Stats, Store};
 
 use crate::{one_line, reorder_flags, write_json};
 
@@ -123,6 +123,13 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             return EXIT_FAILURE;
         }
     };
+
+    // Everything below reaches the index through the contract
+    // (`agent_evolution_store::Index`), not through the SQLite type that
+    // happens to implement it. This command is the store's only consumer, so
+    // this is also the seam where a second backend would be dropped in: change
+    // the line above, and nothing below needs to know.
+    let store: Box<dyn Index> = Box::new(store);
 
     let mode = if opt.rebuild {
         if let Err(err) = store.rebuild(&data_dir) {

@@ -39,7 +39,7 @@ const MAX_PRESENT_BYTES: u64 = 8 << 20;
 /// The manifest the user interface reads. One JSON object per line, appended.
 const MANIFEST_NAME: &str = "presented.jsonl";
 /// Where the manifest goes when no data directory was configured.
-const FALLBACK_MANIFEST_DIR: &str = ".agent-evolution";
+const FALLBACK_MANIFEST_DIR: &str = crate::state::DIR;
 /// The description is one line by contract. Cap it so a runaway model cannot
 /// write a multi-megabyte line into the manifest.
 const MAX_DESCRIPTION_CHARS: usize = 500;

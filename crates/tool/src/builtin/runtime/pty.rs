@@ -139,7 +139,7 @@ impl PtyTool {
             NEXT_SESSION.fetch_add(1, Ordering::Relaxed)
         );
         let log_dir = PathBuf::from(&call.workspace)
-            .join(".agent-evolution")
+            .join(crate::state::DIR)
             .join("pty");
         if let Err(err) = fs::create_dir_all(&log_dir) {
             return ToolResult::error(
@@ -209,7 +209,7 @@ impl PtyTool {
             }
         };
         let pid = session.pid();
-        let relative = format!(".agent-evolution/pty/{id}.log");
+        let relative = format!("{}/pty/{id}.log", crate::state::DIR);
         sessions.insert(
             id.clone(),
             SessionRecord {
@@ -580,7 +580,7 @@ fn row(record: &SessionRecord) -> Value {
         "exitCode": status.exit_code,
         "cols": record.cols,
         "rows": record.rows,
-        "log": format!(".agent-evolution/pty/{}.log", record.id),
+        "log": format!("{}/pty/{}.log", crate::state::DIR, record.id),
         "logBytes": record.log_bytes.load(Ordering::Relaxed),
         "logTruncated": record.log_truncated.load(Ordering::Relaxed),
         "killed": record.killed,

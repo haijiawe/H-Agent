@@ -161,7 +161,7 @@ fn next_job_id() -> String {
 }
 
 fn jobs_dir(workspace: &Path) -> PathBuf {
-    workspace.join(".agent-evolution").join("jobs")
+    crate::state::dir(workspace).join("jobs")
 }
 
 fn requests_dir(workspace: &Path) -> PathBuf {
@@ -370,7 +370,7 @@ impl JobManager {
                     out.meta.insert("command".into(), json!(command));
                     out.meta.insert(
                         "log".into(),
-                        json!(format!(".agent-evolution/jobs/{id}.log")),
+                        json!(format!("{}/jobs/{id}.log", crate::state::DIR)),
                     );
                     out.meta.insert("status".into(), json!(status));
                     out.meta.insert("daemon".into(), json!(true));
@@ -823,7 +823,7 @@ impl JobManager {
             );
         }
 
-        let relative = format!(".agent-evolution/jobs/{id}.log");
+        let relative = format!("{}/jobs/{id}.log", crate::state::DIR);
         let mut output = format!(
             "job started: {id}\ncommand: {command}\nlog: {relative}\n{JOB_SCOPE_NOTE}\nuse action=status or action=output with id={id}"
         );
@@ -1118,7 +1118,7 @@ fn job_row(job: &JobRecord, _workspace: &Path) -> Value {
         "exitCode": job.exit_code,
         "error": job.error,
         "daemon": !job.owned,
-        "log": format!(".agent-evolution/jobs/{}.log", job.id),
+        "log": format!("{}/jobs/{}.log", crate::state::DIR, job.id),
         "logBytes": job.log_bytes.load(Ordering::Relaxed),
         "logTruncated": job.log_truncated.load(Ordering::Relaxed),
         "logDropped": job.log_dropped.load(Ordering::Relaxed),

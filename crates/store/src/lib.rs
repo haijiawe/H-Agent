@@ -17,6 +17,7 @@ mod search;
 pub(crate) use index::{schema, store};
 pub(crate) use search::cursor;
 
+pub use index::contract::Index;
 pub use store::{
     is_bad_cursor, is_closed, Fingerprint, Hit, Options, Query, Session, Stats, Store,
 };

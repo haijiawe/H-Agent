@@ -3,6 +3,7 @@ dir: crates/store
 layer: L2
 role: the rebuildable session index — SQLite rows, WAL readers, FTS5 over boundary messages
 public:
+  - Index
   - Store
   - Options
   - Session
@@ -28,7 +29,7 @@ gate: cargo test -p agent-evolution-store --offline
 
 | 目录 | 放什么 |
 | --- | --- |
-| `index/` | SQLite 索引本身：`store` 是连接与查询入口，`schema` 是表与触发器，`rebuild` 是从日志重建 |
+| `index/` | SQLite 索引本身：`contract` 是后端无关的 `Index` 契约，`store` 是连接与查询入口（`Index` 的实现），`schema` 是表与触发器，`rebuild` 是从日志重建 |
 | `search/` | 边界消息的全文检索：`search` 是 FTS5 查询与片段，`cursor` 是游标编解码 |
 
 `src/lib.rs` 只放模块清单和 re-export；`store`、`schema`、`rebuild`、`cursor` 仍以 crate 内部模块名被引用。
