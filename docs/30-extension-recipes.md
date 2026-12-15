@@ -35,10 +35,18 @@ cargo run -p agent-evolution-tool --example echo_tool
 宿主还要两步：
 
 1. 在 `crates/tool/src/builtin/mod.rs` 注册；
-2. 在 `crates/tool/src/safety/policy.rs` 点名允许/审批规则。
+2. 在 `crates/tool/src/safety/policy.rs` 的 `DECLARED` 表中给它一个 `Class`；
+3. 在 `crates/tool/tests/policy_decisions.rs` 为每个受约束的模式钉一行决策。
 
 没被点名的工具会被兜底策略拒绝。写文件、起进程或问人的工具必须
 `parallel_safe() == false`；只读工具才可以并行。
+
+**第 2 步漏了会怎样**：这份代码里真出过一次。`data_inspect` 在默认 19 个工具里，也在
+能力包和 CLI 清单里，唯独不在 `DECLARED` 表上——于是 read-only 和 workspace-write 两种
+模式下它没有规则、每次调用被兜底 deny：模型看得见、点了永远失败，而没有任何测试报错。
+现在 `every_wired_builtin_has_a_class_and_a_pinned_decision` 把三张表绑在一起：
+`builtin::all` 的名单 × `policy::declared()` 的分类 × 两个模式的决策表，期望值由
+`action_for(mode, class)` 推出而不是抄一遍。改分类就会在这里红。
 
 **不想住进本仓的 builtin 清单？** 那是 fork 的常态，所以装配处有一个口子：
 

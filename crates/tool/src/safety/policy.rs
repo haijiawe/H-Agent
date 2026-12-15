@@ -368,6 +368,11 @@ const DECLARED: &[(&str, Class, &str)] = &[
     ("read_image", Class::Read, ""),
     ("read_pdf", Class::Read, ""),
     ("read_media", Class::Read, ""),
+    // Reads a table in the workspace and reports its shape. It was wired for
+    // months without a row here, which meant every confined mode denied it by
+    // fallback: the tool was advertised and never ran. The table is the gate,
+    // so a builtin that is not on it is not a tool yet.
+    ("data_inspect", Class::Read, ""),
     ("present", Class::Bookkeeping, ""),
     ("environment", Class::Bookkeeping, ""),
     ("session_trace", Class::Bookkeeping, ""),

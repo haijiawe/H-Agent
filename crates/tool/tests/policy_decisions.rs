@@ -16,6 +16,7 @@ const READ_ONLY: &[(&str, &str)] = &[
     ("browser_check", ACTION_ASK),
     ("browser_session", ACTION_ASK),
     ("computer", ACTION_DENY),
+    ("data_inspect", ACTION_ALLOW),
     ("environment", ACTION_ALLOW),
     ("final_answer", ACTION_ALLOW),
     ("fs_glob", ACTION_ALLOW),
@@ -46,6 +47,7 @@ const WORKSPACE_WRITE: &[(&str, &str)] = &[
     ("browser_session", ACTION_ASK),
     ("checkpoint", ACTION_ALLOW),
     ("computer", ACTION_DENY),
+    ("data_inspect", ACTION_ALLOW),
     ("environment", ACTION_ALLOW),
     ("final_answer", ACTION_ALLOW),
     ("fs_apply_patch", ACTION_ALLOW),
@@ -138,4 +140,68 @@ fn the_write_rules_carry_the_any_path() {
             .unwrap_or_else(|| panic!("{name} must have a rule"));
         assert_eq!(rule.path, "**", "{name} needs a path that matches");
     }
+}
+
+/// The tables above are hand-written; `builtin::all` is not.
+///
+/// This test is the link between three lists that must agree: the tools a
+/// default build wires, the class `policy.rs` gives each one, and the decision
+/// this file pins for each mode. They disagreed once — `data_inspect` was wired,
+/// documented as read-only, and absent from the class table, so `read-only` and
+/// `workspace-write` denied it by fallback: advertised to the model, impossible
+/// to run, and nothing failed. A tool in that state looks broken rather than
+/// ungated, which is why it went unnoticed.
+///
+/// The check derives the expected decision from the class (`action_for`) instead
+/// of restating it, so a class edit that moves a decision fails here — and a
+/// mode that withholds a class is allowed to be absent from its table, because
+/// that absence *is* the decision.
+#[test]
+fn every_wired_builtin_has_a_class_and_a_pinned_decision() {
+    use agent_evolution_tool::builtin::{all, Options};
+    use agent_evolution_tool::{action_for, Class};
+    use std::collections::BTreeMap;
+
+    let classes: BTreeMap<&str, Class> = agent_evolution_tool::policy::declared()
+        .iter()
+        .map(|(name, class, _)| (*name, *class))
+        .collect();
+    let read_only: BTreeMap<&str, &str> = READ_ONLY.iter().copied().collect();
+    let workspace_write: BTreeMap<&str, &str> = WORKSPACE_WRITE.iter().copied().collect();
+
+    let mut problems: Vec<String> = Vec::new();
+    for tool in all(&Options::default()) {
+        let name = tool.spec().name;
+        let Some(class) = classes.get(name.as_str()) else {
+            problems.push(format!(
+                "{name}: no class in policy.rs, so every confined mode denies every call"
+            ));
+            continue;
+        };
+        for (mode, pinned) in [
+            ("read-only", &read_only),
+            ("workspace-write", &workspace_write),
+        ] {
+            match (action_for(mode, *class), pinned.get(name.as_str())) {
+                (Some(expected), Some(actual)) if expected == *actual => {}
+                (Some(expected), Some(actual)) => problems.push(format!(
+                    "{name} in {mode}: the table pins {actual:?}, the class {class:?} gives {expected:?}"
+                )),
+                (Some(expected), None) => problems.push(format!(
+                    "{name} in {mode}: no pinned decision, the class {class:?} gives {expected:?}"
+                )),
+                (None, Some(actual)) => problems.push(format!(
+                    "{name} in {mode}: the table pins {actual:?}, but the class {class:?} gets no rule there"
+                )),
+                // No rule and no pinned row: the fallback denies, and both
+                // halves say so. That is a decision, not a gap.
+                (None, None) => {}
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "the wired tools, the class table and the pinned decisions disagree:\n  {}",
+        problems.join("\n  ")
+    );
 }
