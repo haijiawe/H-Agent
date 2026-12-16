@@ -4,12 +4,15 @@
 > 产品必须做，做不做由本树自己的需求和代价决定。产品完成标准以 `README.md` 与
 > `docs/manual/` 为准，不以“和参考实现一样”为准。
 >
-> **这份文档要回答的问题**：拿原版 DSH（本机安装版 `@deepseek-ai/dsh-desktop-runtime` 0.3.0-rc.1；
-> 早期对照的 0.2.2-rc.5 已过时）当参照，逐项检查 `agent` 的 agent 执行层**少了哪些能力**、
+> **这份文档要回答的问题**：拿原版 DSH（2026-12-16 起对照源码 0.3.0-rc.2；此前是 0.3.0-rc.1 与 0.2.2-rc.5）
+> 当参照，逐项检查 `agent` 的 agent 执行层**少了哪些能力**、
 > 现在到哪一步、缺的代价是什么。
 >
 > **谱系（先读这段，否则会误读全文）**：
-> 对标对象是 DSH（TypeScript）。**2026-12-14 起对照版本为 0.3.0-rc.1**，此前用的是 0.2.2-rc.5。
+> 对标对象是 DSH（TypeScript）。**2026-12-16 起对照版本为 0.3.0-rc.2**，此前依次是 0.3.0-rc.1（2026-12-14）
+> 与 0.2.2-rc.5。rc.2 对内核最相关的变更是 `ctx.agents` 的工厂/句柄语义与测试注册接口
+> （`create`/`resume`/`createFromData` + `AgentHandle.dispose()`，测试改用 `registerTestAgent`），
+> 其余升级项属于模型适配层或桌面产品；逐项结论见文末「2026-12-16 DSH 0.3.0-rc.2 复核」。
 > 两版差在结构，不在凭空长功能：0.3.0 把 `dsh-session/src/index.ts`（1465 行）拆成
 > `session.ts`(211) + `store.ts`(81) + `validation.ts`(523) + `surface.ts`(349)，首次有了写入校验；
 > `dsh-tools` 用 `registry.ts`/`entries.ts`/`step.ts`/`agent-tools.ts` 换掉了 `executor.ts`
@@ -510,4 +513,42 @@ token、`approval/request` 计数、P50/P95 延迟（nearest-rank）。它是这
 
 **边界**：六项都不改变「事件日志是唯一真相」。成本账本与子代理 usage 是读取投影，不是第二份
 持久账；记忆来源写在既有 memory 行上，不新增事件类型。事件契约仍是 45 项。
+
+## 2026-12-16 DSH 0.3.0-rc.2 复核
+
+这次直接对照 DSH 0.3.0-rc.2 的源码包，而不是只看旧文档或安装包表面行为。DSH 有 56 个包组、
+443 个 `package.json`（不含 `node_modules`）；本树 26 个 crate。范围限定在两边的 **agent 执行层**，
+DSH 的桌面产品与外围包（连接器、客户端 UI、文档/Office、语音、浏览器/电脑使用、共享纹理等）不计入
+内核缺口，只在最后单独点出。
+
+**rc.2 升级项里与内核相关的只有一项**：`ctx.agents.create()` / `resume()` / `createFromData()` 返回
+`AgentHandle`，生产路径不再用 `ctx.agents.register()`，测试改用 `registerTestAgent`。另外三项
+`pi-image-dimensions`、`cua-native-cleanup`、`cua-bundle-retired` 分别属于 pi-ai 模型适配层的图片
+尺寸默认值（模型目录未声明时每维默认 2000 px）、桌面 CUA 清理与安装包退场；本树 provider 层不走
+pi-ai 模型目录，桌面 CUA 也不在内核范围，不构成内核缺口。
+
+### 仍存在的实质差异
+
+| 能力 | DSH 0.3.0-rc.2 语义与符号 | 本树现状 | 判断 |
+|---|---|---|---|
+| Agent 工厂 / 生命周期 | `core/agent` 的 `AgentFactory`、`CreateAgentOptions`、`ResumeAgentOptions`、`CreateAgentFromDataOptions`、`AgentHandle.dispose()`：按 owner/factory 创建，支持 `setup` 提交与初始化取消清理、发布前装配、显式 `createFromData(data,{mode:'create'\|'restore'})`，恢复时自动还原记录的模型选择 | `crates/agent/src/registry.rs` 只有 `HashMap<String, Arc<Agent>>` + `insert/create/get/remove/dispose/ids`；`dispose` 只是移除并取消，没有 owner-scoped 句柄、`createFromData` 工厂入口、初始化失败/取消的提交语义 | **结构差异，未对齐**。本树 CLI/web 通过直接构造与会话日志恢复覆盖了功能路径，但公共生命周期契约不等价 |
+| JS 工作流编排 | `packages/workflow/workflow`、`workflow-ptc`、`tool-workflow`：模型提交 JS 脚本体（顶层 `await`、`meta`/`args`），钩子 `agent()/parallel()/pipeline()/phase()/log()`，子结果可带 schema，前台等待全部完成，`run_in_background` 返回受管 `workflow` job 并流式暴露 phase/log，单次运行 `maxTotalAgents` 默认 1000，取消时终止进程并清理子代理 | 两条分开的路径：`crates/tool/src/ptc/tool.rs` 的 `run_script` 支持 JS、逐工具调用、`agent()` 与 `agents([...])`（最多 4 个并发、默认 20 秒墙钟，不能起后台代理，返回前等完所有子代理）；`crates/runtime/src/bridges/mod.rs` 的 `workflow` 工具执行工作区里的 JSON 工作流文档（走 task board）。没有 `parallel/pipeline/phase/log` 钩子契约、结构化 schema 结果、后台 workflow job 与实时 phase/log、per-run 总代理上限 | **部分实现 / 语义不同**。旧文 §AGENT 说「对齐 DSH 的 workflow 编排」只成立于「脚本里能起子代理扇出」这一核心，不等于 DSH 的完整 workflow 引擎 |
+| 计划模式 | `packages/plan/plan-mode`：**不限制工具**（每个工具仍可调用），用 guidance + `/plan`、`/plan off` 与 `exit_plan_mode` 审核流（Approve / Keep planning），激活状态可跨恢复与 fork 保留 | `crates/agent/src/loop/agent.rs` 的 `Options::plan_mode` + `PLAN_TOOLS`：开启回合只广告、只执行只读工具，其它调用落 `plan_read_only`；`PLAN_BRIEF` 是临时 system 消息不落盘；开关随消息走，不做 `exit_plan_mode` 审核 | **语义不同（本树刻意更严格）**。能力有，但不是 DSH 的「不限制工具 + 计划审核」模型 |
+| 子代理 fork 后端 | `packages/subagent/subagent-fork-in-process`：`fork` provider 把父会话**已完成轮次**的对话快照作为子代理初始上下文，之后父会话新增内容不再进入子代理 | `crates/subagent` 的进程内路径从空对话开始；`crates/session/src/log/fork.rs` 的会话 fork 只用于复制会话，不能作为子代理 provider 使用 | **未实现**（本树没有 `fork` 子代理后端） |
+| DSH SDK 子代理后端 | `packages/subagent/subagent-dsh-sdk`：每次委派新起一个完整 DSH 子进程，带自己的 profile/session/model/tools | 本树提供通用 `ProcessBackend`、ACP、`claude-code`、`codex`；没有内置 `dsh-sdk` provider | **未实现**（可理解为 DSH 自身产品的委派后端；若要做可用新 `agent` 子进程作为外部 provider 近似，但不是同一协议） |
+| 已消费工作投影 | `core/agent/src/consumed-work.ts` 的 `foldConsumedWork` / `foldConsumedWorkForEvent`：区分「进入过模型步骤或认领过 inbox 的轮次」「没有任何步骤的空转完成」与「inbox 中被取消、从未运行的输入」，供子代理生命周期计算 `stopReason` | 本树 `agent/inbox` 行有 `removed`/`inserted` 与 `outcome:"canceled"`，日志素材在；但 `crates/agent` 与 `crates/session` 没有对应 `foldConsumedWork` 投影/辅助函数 | **未实现（小组件）**。不影响主循环，但读取方需要自己重写同一套折叠才能得到等价结论 |
+
+### 复核后仍成立的对齐
+
+除上表外，主链路与旧文已点名的符号在 rc.2 对照下仍成立：事件日志与四态投影、常驻循环与 durable
+inbox（followup/steer/inject、pre-step 前置拒绝、cancel `keepInbox`）、retry/attempt/stream 记账、
+压缩事务与图片/工具结果裁剪、PTC `run_script` 的逐调用事件记录、子代理的容量槽/冷恢复/控制面/
+树遍历/ACP 与厂商 CLI/结构化结果、目标续跑 fence、团队任务板 CAS 与事务 journal、MCP 的 OAuth/
+resources/prompts/变更刷新、provider fallback 与提示注入信任层。它们不是「逐行移植」，但语义与
+可验证面已覆盖。
+
+**此轮未改代码**：只把 rc.2 复核结论写入本台账；上表四项未对齐能力保持「如实记录、未实现」，
+不做未经确认的抽象扩张。如果把 DSH 整个产品都算进来，差距更大且明确超出本树范围：`connector`、
+`client/ui-*`、`document`、语音、`browser-use`/`computer-use` 全套 CUA、`shared-texture` 等产品包
+本树都只有零散子集或没有对应实现。
 
