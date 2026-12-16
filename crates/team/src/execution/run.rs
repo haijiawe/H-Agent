@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::Board;
 use crate::mailbox::Mailbox;
-use crate::worker::{clip, Call, WorkerResult, WorkerRunner, WorkerSpec};
+use crate::worker::{clip, Call, TaskBoard, TaskTracker, WorkerResult, WorkerRunner, WorkerSpec};
 use crate::{lock, now_millis, write_atomic};
 
 /// Directory under the team root holding each worker's transcript.
@@ -308,12 +308,14 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
 
     let permits = Permits::new(plan.parallelism());
     let stop = Arc::clone(&plan.cancelled);
+    let tracker = TaskTracker::new();
     let mut outcomes: Vec<WorkerOutcome> = refusals;
     let dispatch = Dispatch {
         root: plan.root(),
         workers_dir: workers_dir.as_path(),
         mailbox: plan.mailbox.as_ref(),
         stop: &stop,
+        tracker: &tracker,
     };
     std::thread::scope(|scope| {
         let mut jobs = Vec::with_capacity(runnable.len());
@@ -362,6 +364,10 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
             problems.insert(problem.clone());
         }
     }
+    let dynamic = tracker.counts();
+    tasks.claimed += dynamic.claimed;
+    tasks.completed += dynamic.completed;
+    tasks.failed += dynamic.failed;
 
     Report {
         tasks,
@@ -476,6 +482,7 @@ struct Dispatch<'a> {
     workers_dir: &'a Path,
     mailbox: Option<&'a Mailbox>,
     stop: &'a Arc<AtomicBool>,
+    tracker: &'a TaskTracker,
 }
 
 fn dispatch_one(
@@ -502,6 +509,7 @@ fn dispatch_one(
         }
     }
 
+    let task_board = TaskBoard::new(board, shared.tracker, &name);
     let call = Call {
         spec: worker,
         task: claim.map(|claim| claim.task.clone()),
@@ -510,6 +518,7 @@ fn dispatch_one(
         mail,
         mailbox: shared.mailbox.cloned(),
         cancel: Arc::clone(shared.stop),
+        tasks: Some(task_board),
     };
     write_start(&transcript, worker, &mut problems);
 
@@ -536,6 +545,10 @@ fn dispatch_one(
         &result.text,
         &mut problems,
     );
+
+    // Dynamic claims the runner did not close follow the same verdict as its
+    // assigned task: completed when the runner said ok, reopened otherwise.
+    let dynamic_failed = task_board.close_open(result.ok, &mut problems);
 
     let mut completed = false;
     let mut failed_task = false;
@@ -573,7 +586,7 @@ fn dispatch_one(
     WorkerOutcome {
         report: WorkerReport {
             name,
-            ok: result.ok && !failed_task,
+            ok: result.ok && !failed_task && !dynamic_failed,
             exit: result.exit,
             note,
         },

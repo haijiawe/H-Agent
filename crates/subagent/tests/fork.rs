@@ -1,0 +1,301 @@
+//! Forked children: an opt-in copy of the parent's completed turns.
+//!
+//! Every assertion reads the child log back (the log is the truth) and checks
+//! the request the scripted provider actually received.
+
+mod common;
+
+use std::sync::Arc;
+
+use agent_core::{Event, EventType};
+use agent_subagent::{CallContext, Inherit, Options, Runner};
+use common::*;
+use serde_json::json;
+
+const FIXED_NOW_MS: i64 = 1_777_863_721_000;
+
+fn runner(dir: &TempDir, provider: Arc<ScriptedProvider>) -> Arc<Runner> {
+    let mut opt = Options::new(
+        provider,
+        dir.path(),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+        "test-model",
+    );
+    opt.now = Arc::new(|| FIXED_NOW_MS);
+    opt.clock = Arc::new(|| FIXED_NOW_MS);
+    Arc::new(Runner::new(opt).expect("runner"))
+}
+
+fn ctx(inherit: Inherit) -> CallContext {
+    CallContext {
+        cancel: Default::default(),
+        parent_session_id: "parent".into(),
+        workspace: String::new(),
+        inherit,
+        ..CallContext::default()
+    }
+}
+
+fn parent_log(dir: &TempDir) -> agent_core::Event {
+    let path = dir.sessions().join("parent.jsonl");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("sessions dir");
+    }
+    let store = open_store(&path);
+    let events = vec![
+        Event::new(
+            "parent",
+            EventType::SESSION_START,
+            Some(json!({"workspace": dir.path().join("workspace"), "model": "test-model"})),
+        ),
+        Event::new("parent", EventType::TURN_START, Some(json!({"number": 1}))),
+        Event::new(
+            "parent",
+            EventType::USER_MESSAGE,
+            Some(json!({"text": "parent question"})),
+        ),
+        Event::new(
+            "parent",
+            EventType::ASSISTANT_MESSAGE,
+            Some(json!({"text": "parent answer", "usage": {"inputTokens": 42, "outputTokens": 7}})),
+        ),
+        Event::new(
+            "parent",
+            EventType::TOOL_CALL,
+            Some(json!({"callId": "c1", "name": "echo", "args": {"x": 1}})),
+        ),
+        Event::new(
+            "parent",
+            EventType::TOOL_RESULT,
+            Some(json!({"callId": "c1", "ok": true, "output": "echo ok"})),
+        ),
+        Event::new(
+            "parent",
+            EventType::ASSISTANT_MESSAGE,
+            Some(json!({"text": "parent final"})),
+        ),
+        Event::new(
+            "parent",
+            EventType::TOOL_CALL,
+            Some(json!({"callId": "s1", "name": "structured_output", "args": {"answer": "from parent"}})),
+        ),
+        Event::new(
+            "parent",
+            EventType::TOOL_RESULT,
+            Some(json!({"callId": "s1", "ok": true, "output": "submitted"})),
+        ),
+        Event::new(
+            "parent",
+            EventType::TURN_END,
+            Some(json!({"reason": "completed"})),
+        ),
+        // Current, unfinished parent turn: must not cross into the child.
+        Event::new("parent", EventType::TURN_START, Some(json!({"number": 2}))),
+        Event::new(
+            "parent",
+            EventType::USER_MESSAGE,
+            Some(json!({"text": "unfinished parent message"})),
+        ),
+    ];
+    for event in &events {
+        store.append(event).expect("append parent event");
+    }
+    // Return the turn/end event with the seq the store assigned.
+    read_events(&store)
+        .into_iter()
+        .find(|event| event.typ.as_str() == EventType::TURN_END.as_str())
+        .expect("stored turn/end")
+}
+
+#[test]
+fn fresh_is_still_the_default_and_does_not_copy_parent_history() {
+    let dir = TempDir::new("fork-fresh-default");
+    parent_log(&dir);
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("fresh answer")]));
+    let runner = runner(&dir, provider.clone());
+
+    let out = runner
+        .run(&ctx(Inherit::Fresh), "child task", "", "")
+        .expect("child runs");
+    let events = read_events_at(&dir.sessions().join(format!("{}.jsonl", out.id)));
+    assert_dense(&events, &out.id);
+    let descriptor = payload(first(&events, "subagent/descriptor").expect("descriptor"));
+    assert!(descriptor.get("forkedFrom").is_none());
+    assert_eq!(count(&events, "user/message"), 1);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        !requests[0]
+            .messages
+            .iter()
+            .any(|message| message.content.contains("parent question")),
+        "fresh child must not see parent history: {:?}",
+        requests[0].messages
+    );
+}
+
+#[test]
+fn fork_copies_only_completed_parent_turns_and_records_provenance() {
+    let dir = TempDir::new("fork-copy");
+    let turn_end = parent_log(&dir);
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("forked answer")]));
+    let runner = runner(&dir, provider.clone());
+
+    let child = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect("forked child runs");
+    let events = read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id)));
+    assert_dense(&events, &child.id);
+
+    // Descriptor comes before copied history and carries the fork point.
+    assert_eq!(events[1].typ, "subagent/descriptor");
+    let descriptor = payload(&events[1]);
+    assert_eq!(descriptor["forkedFrom"], json!("parent"));
+    assert_eq!(descriptor["forkedAtSeq"], json!(turn_end.seq));
+
+    let texts: Vec<String> = events
+        .iter()
+        .filter(|event| {
+            event.typ.as_str() == "user/message" || event.typ.as_str() == "assistant/message"
+        })
+        .filter_map(|event| {
+            payload(event)
+                .get("text")
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "parent question".to_string(),
+            "parent answer".to_string(),
+            "parent final".to_string(),
+            "child task".to_string(),
+            "forked answer".to_string(),
+        ]
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("unfinished parent")),
+        "an in-progress parent turn must not be copied: {texts:?}"
+    );
+
+    // Parent usage must not be charged to the child, and the parent's
+    // structured_output submission must not be mistaken for the child's own.
+    assert_eq!(child.usage.input_tokens, 0);
+    assert_eq!(child.usage.output_tokens, 0);
+    assert!(child.structured.is_none());
+    assert_eq!(count(&events, "tool/call"), 1, "only the ordinary parent tool call survives");
+    assert_eq!(count(&events, "tool/result"), 1);
+    assert_eq!(
+        payload(first(&events, "tool/call").expect("tool call"))["name"],
+        json!("echo")
+    );
+
+    // The model request starts with the copied parent transcript, then the
+    // child's own prompt.
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let contents: Vec<&str> = requests[0]
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect();
+    assert!(contents.contains(&"parent question"), "{contents:?}");
+    assert!(contents.contains(&"parent answer"), "{contents:?}");
+    assert!(contents.contains(&"child task"), "{contents:?}");
+    assert!(!contents.iter().any(|c| c.contains("unfinished parent")));
+}
+
+#[test]
+fn fork_with_no_completed_parent_turn_starts_empty_and_still_records_the_source() {
+    let dir = TempDir::new("fork-empty");
+    let path = dir.sessions().join("parent.jsonl");
+    std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
+    let store = open_store(&path);
+    store
+        .append(&Event::new(
+            "parent",
+            EventType::TURN_START,
+            Some(json!({"number": 1})),
+        ))
+        .expect("append open turn");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("child answer")]));
+    let runner = runner(&dir, provider.clone());
+
+    let out = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect("child runs");
+    let events = read_events_at(&dir.sessions().join(format!("{}.jsonl", out.id)));
+    let descriptor = payload(first(&events, "subagent/descriptor").expect("descriptor"));
+    assert_eq!(descriptor["forkedFrom"], json!("parent"));
+    assert_eq!(descriptor["forkedAtSeq"], json!(0));
+    assert_eq!(count(&events, "user/message"), 1);
+    assert_eq!(payload(first(&events, "user/message").unwrap())["text"], json!("child task"));
+}
+
+#[test]
+fn fork_with_a_missing_parent_log_fails_closed() {
+    let dir = TempDir::new("fork-missing");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("never")]));
+    let runner = runner(&dir, provider.clone());
+    let err = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect_err("missing parent must refuse");
+    assert!(
+        err.message().contains("parent session log does not exist"),
+        "{}",
+        err.message()
+    );
+    assert!(provider.requests().is_empty(), "no model request may run");
+    assert!(child_ids(dir.path()).is_empty(), "no child log may be created");
+}
+
+#[test]
+fn fork_is_a_one_time_snapshot_not_a_live_link() {
+    let dir = TempDir::new("fork-snapshot");
+    let turn_end = parent_log(&dir);
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("first")]));
+    let runner = runner(&dir, provider.clone());
+    let child = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect("child runs");
+    let before = read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id)));
+
+    // Append a new completed turn to the parent after the fork.
+    let parent_store = open_store(&dir.sessions().join("parent.jsonl"));
+    parent_store
+        .append(&Event::new(
+            "parent",
+            EventType::ASSISTANT_MESSAGE,
+            Some(json!({"text": "later parent answer"})),
+        ))
+        .expect("append");
+    parent_store
+        .append(&Event::new(
+            "parent",
+            EventType::TURN_END,
+            Some(json!({"reason": "completed"})),
+        ))
+        .expect("append");
+
+    let after = read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id)));
+    assert_eq!(before.len(), after.len(), "child log must not follow the parent");
+    assert!(
+        !after.iter().any(|event| payload(event).to_string().contains("later parent answer")),
+        "later parent turns must not enter an existing fork"
+    );
+    assert_eq!(
+        payload(first(&after, "subagent/descriptor").unwrap())["forkedAtSeq"],
+        json!(turn_end.seq)
+    );
+}
+
+#[test]
+fn tool_schema_advertises_inherit_and_decode_keeps_it() {
+    let schema = agent_subagent::tool_schema();
+    assert_eq!(schema["properties"]["inherit"]["enum"], json!(["fresh", "fork"]));
+    let parsed: agent_subagent::DelegateArgs =
+        serde_json::from_value(json!({"prompt": "x", "inherit": "fork"})).expect("args");
+    assert_eq!(parsed.inherit.as_deref(), Some("fork"));
+}

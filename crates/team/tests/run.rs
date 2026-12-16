@@ -7,7 +7,7 @@
 //! assertion is a flaky test wearing a concurrency costume.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
 use agent_core::ErrorKind;
@@ -798,4 +798,162 @@ fn the_command_runner_refuses_a_tool_filter_it_cannot_enforce() {
         "note: {}",
         report.workers[0].note
     );
+}
+
+#[test]
+fn a_running_worker_can_claim_and_complete_ready_tasks_from_the_board() {
+    let (dir, board) = board("dynamic-claim");
+    board
+        .add_task(NewTask::new("first").id("t1"))
+        .expect("add t1");
+    board
+        .add_task(NewTask::new("second").id("t2"))
+        .expect("add t2");
+    board
+        .add_task(NewTask::new("third").id("t3").blocked_by(["t2"]))
+        .expect("add t3");
+
+    let claimed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&claimed);
+    let runner = RecordingRunner::from_fn(move |call| {
+        let tasks = call.tasks.expect("dispatcher supplies the live board");
+        assert_eq!(call.task.as_ref().map(|task| task.id.as_str()), Some("t1"));
+        // `t2` is ready; `t3` only becomes ready after `t2` completes.
+        let t2 = tasks.claim_next().expect("claim t2").expect("t2 is ready");
+        assert_eq!(t2.id, "t2");
+        seen.lock().expect("lock").push(t2.id.clone());
+        tasks.complete(&t2).expect("complete t2");
+        let t3 = tasks.claim_next().expect("claim t3").expect("t3 is ready");
+        assert_eq!(t3.id, "t3");
+        seen.lock().expect("lock").push(t3.id.clone());
+        tasks.complete(&t3).expect("complete t3");
+        assert!(
+            tasks.claim_next().expect("claim none").is_none(),
+            "a completed worker cannot claim its own completed tasks again"
+        );
+        Ok(WorkerResult::ok("finished all three"))
+    });
+
+    let plan = Plan::new(&dir).worker(WorkerSpec::new("alpha", "work").task("t1"));
+    let report = run(&plan, &board, &runner);
+
+    assert!(report.ok(), "report: {report:?}");
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 3,
+            completed: 3,
+            failed: 0
+        }
+    );
+    assert_eq!(*claimed.lock().expect("lock"), vec!["t2".to_string(), "t3".to_string()]);
+    for id in ["t1", "t2", "t3"] {
+        assert_eq!(
+            board.task(id).expect("task").status,
+            agent_team::Status::Completed,
+            "{id} should be completed"
+        );
+    }
+}
+
+#[test]
+fn two_workers_racing_for_one_ready_task_only_one_claims_it() {
+    let (dir, board) = board("dynamic-race");
+    board
+        .add_task(NewTask::new("only one").id("t1"))
+        .expect("add t1");
+
+    let gate = Arc::new(Barrier::new(2));
+    let winner = Arc::new(Mutex::new(Vec::new()));
+    let runner = RecordingRunner::from_fn({
+        let gate = Arc::clone(&gate);
+        let winner = Arc::clone(&winner);
+        move |call| {
+            let tasks = call.tasks.expect("board");
+            gate.wait();
+            if let Some(task) = tasks.claim_next().expect("claim") {
+                assert_eq!(task.id, "t1");
+                winner.lock().expect("lock").push(call.name().to_string());
+                tasks.complete(&task).expect("complete");
+            }
+            Ok(WorkerResult::ok("done"))
+        }
+    });
+
+    let plan = Plan::new(&dir)
+        .max_parallel(2)
+        .member("alpha", "work")
+        .member("beta", "work");
+    let report = run(&plan, &board, &runner);
+
+    assert!(report.ok(), "report: {report:?}");
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 1,
+            completed: 1,
+            failed: 0
+        },
+        "the compare-and-set must let exactly one worker win"
+    );
+    assert_eq!(winner.lock().expect("lock").len(), 1);
+    assert_eq!(
+        board.task("t1").expect("task").status,
+        agent_team::Status::Completed
+    );
+}
+
+#[test]
+fn an_open_dynamic_claim_follows_the_workers_verdict() {
+    let (dir, ok_board) = board("dynamic-open");
+    ok_board
+        .add_task(NewTask::new("work").id("t1"))
+        .expect("add t1");
+
+    let ok_runner = RecordingRunner::from_fn(|call| {
+        let tasks = call.tasks.expect("board");
+        let task = tasks.claim_next().expect("claim").expect("ready");
+        assert_eq!(task.id, "t1");
+        // Leave it open on purpose: the dispatcher closes it from the verdict.
+        Ok(WorkerResult::ok("claimed and returned"))
+    });
+    let report = run(&Plan::new(&dir).member("alpha", "work"), &ok_board, &ok_runner);
+    assert!(report.ok(), "report: {report:?}");
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 1,
+            completed: 1,
+            failed: 0
+        }
+    );
+    assert_eq!(ok_board.task("t1").expect("task").status, agent_team::Status::Completed);
+
+    let (fail_dir, fail_board) = board("dynamic-open-fail");
+    fail_board
+        .add_task(NewTask::new("work").id("t1"))
+        .expect("add t1");
+    let fail_runner = RecordingRunner::from_fn(|call| {
+        let tasks = call.tasks.expect("board");
+        let task = tasks.claim_next().expect("claim").expect("ready");
+        assert_eq!(task.id, "t1");
+        Ok(WorkerResult::failed("could not finish"))
+    });
+    let report = run(
+        &Plan::new(&fail_dir).member("beta", "work"),
+        &fail_board,
+        &fail_runner,
+    );
+    assert!(!report.ok());
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 1,
+            completed: 0,
+            failed: 1
+        }
+    );
+    let reopened = fail_board.task("t1").expect("task");
+    assert_eq!(reopened.status, agent_team::Status::Pending);
+    assert!(reopened.owner.is_none(), "a failed worker must release ownership");
 }

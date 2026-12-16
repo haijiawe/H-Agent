@@ -167,6 +167,7 @@ pub(crate) fn open_child_log(
     label: Option<&str>,
     tool_filter: Option<&ToolFilter>,
     persona: Option<&str>,
+    forked_from: Option<(&str, u64)>,
 ) -> Result<(ChildRun, Store)> {
     let sessions = opt.data_dir.join("sessions");
     std::fs::create_dir_all(&sessions).map_err(|e| {
@@ -231,6 +232,10 @@ pub(crate) fn open_child_log(
         let descriptor = match persona {
             Some(persona) if !persona.trim().is_empty() => descriptor.with_persona(persona.trim()),
             _ => descriptor,
+        };
+        let descriptor = match forked_from {
+            Some((parent, at_seq)) => descriptor.with_forked_from(parent, at_seq),
+            None => descriptor,
         };
         store.append(&descriptor.event(&id))?;
         return Ok((

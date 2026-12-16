@@ -29,6 +29,8 @@ pub mod names;
 pub mod cancel_file;
 #[path = "lifecycle/child.rs"]
 pub mod child;
+#[path = "lifecycle/fork.rs"]
+pub(crate) mod fork;
 #[path = "lifecycle/continuation.rs"]
 pub mod continuation;
 #[path = "lifecycle/lock.rs"]
@@ -76,7 +78,7 @@ pub use control::{
     control_tools, CODE_BUSY, CODE_NO_CHILD, CODE_NOT_AUTHORIZED, CODE_WAIT_TIMEOUT,
     INTERRUPT_NAME, LIST_NAME, SEND_NAME, WAIT_NAME,
 };
-pub use descriptor::{Descriptor, Mode, ToolFilter, SUBAGENT_DESCRIPTOR_VERSION};
+pub use descriptor::{Descriptor, Inherit, Mode, ToolFilter, SUBAGENT_DESCRIPTOR_VERSION};
 pub use error_code::{from_error, from_kind, Code, ALL as ERROR_CODES};
 pub use list::{descendants, render_tree, resolve_name, Diagnostic, Node};
 pub use lock::ChildLock;

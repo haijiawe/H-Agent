@@ -44,6 +44,9 @@ pub struct WorkerSpec {
     pub tools: Option<Vec<String>>,
     /// The expert/persona slug recorded on the child, when one was named.
     pub persona: Option<String>,
+    /// When true the runner may claim further ready tasks from [`Call::tasks`]
+    /// while it is running, not only the task assigned before dispatch.
+    pub pull: bool,
 }
 
 impl WorkerSpec {
@@ -56,6 +59,7 @@ impl WorkerSpec {
             isolate: false,
             tools: None,
             persona: None,
+            pull: false,
         }
     }
 
@@ -81,6 +85,12 @@ impl WorkerSpec {
     /// Bind the worker to a task it must claim on the board before it starts.
     pub fn task(mut self, id: impl Into<String>) -> Self {
         self.task = Some(id.into());
+        self
+    }
+
+    /// Allow this worker to pull further ready tasks while it runs.
+    pub fn pull(mut self, yes: bool) -> Self {
+        self.pull = yes;
         self
     }
 
@@ -123,6 +133,211 @@ impl WorkerSpec {
     }
 }
 
+/// Live access to the shared task board for one running worker.
+///
+/// The board is the same file-backed [`crate::Board`] the dispatcher claimed
+/// from, so a worker that finishes its assigned task can pull another ready
+/// task through the same compare-and-set instead of waiting for the next
+/// dispatch. Every claim, completion and reopen through this handle is counted
+/// in the dispatch's [`crate::TaskCounts`], and a claim left open when the
+/// runner returns is closed by the dispatcher from the runner's verdict:
+/// completed on `ok`, reopened on failure, exactly like an assigned task.
+#[derive(Clone, Copy)]
+pub struct TaskBoard<'a> {
+    board: &'a crate::Board,
+    tracker: &'a TaskTracker,
+    owner: &'a str,
+}
+
+impl<'a> TaskBoard<'a> {
+    pub(crate) fn new(
+        board: &'a crate::Board,
+        tracker: &'a TaskTracker,
+        owner: &'a str,
+    ) -> Self {
+        Self {
+            board,
+            tracker,
+            owner,
+        }
+    }
+
+    /// The underlying board, for reads that do not change ownership.
+    pub fn board(&self) -> &'a crate::Board {
+        self.board
+    }
+
+    /// Pending tasks whose dependencies are all completed, ordered by id.
+    pub fn ready(&self) -> Vec<crate::Task> {
+        self.board.ready()
+    }
+
+    /// Claim one specific task for this worker. The board's compare-and-set
+    /// still applies; a conflict is returned, never hidden.
+    pub fn try_claim(&self, id: &str) -> Result<crate::Task> {
+        let task = self.board.try_claim(id, self.owner)?;
+        self.tracker.claimed(self.owner, &task.id, task.revision);
+        Ok(task)
+    }
+
+    /// Claim the first ready task this worker can win. A task another worker
+    /// claimed between `ready` and `try_claim` is skipped; `Ok(None)` means no
+    /// ready task is left.
+    pub fn claim_next(&self) -> Result<Option<crate::Task>> {
+        for task in self.board.ready() {
+            match self.try_claim(&task.id) {
+                Ok(task) => return Ok(Some(task)),
+                Err(error) if error.kind() == ErrorKind::Conflict => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Mark a task this worker owns completed at its current revision.
+    pub fn complete(&self, task: &crate::Task) -> Result<crate::Task> {
+        let done = self.board.complete(&task.id, task.revision)?;
+        self.tracker.completed(self.owner, &done.id);
+        Ok(done)
+    }
+
+    /// Complete a task by id and expected revision.
+    pub fn complete_at(&self, id: &str, expected_revision: u32) -> Result<crate::Task> {
+        let done = self.board.complete(id, expected_revision)?;
+        self.tracker.completed(self.owner, &done.id);
+        Ok(done)
+    }
+
+    /// Put a task back to pending when this worker cannot finish it.
+    pub fn reopen(&self, task: &crate::Task) -> Result<crate::Task> {
+        let reopened = self.board.reopen(&task.id, task.revision)?;
+        self.tracker.failed(self.owner, &reopened.id);
+        Ok(reopened)
+    }
+
+    pub(crate) fn close_open(&self, ok: bool, problems: &mut Vec<String>) -> bool {
+        self.tracker
+            .close_open(self.board, self.owner, ok, problems)
+    }
+}
+
+#[derive(Debug, Default)]
+struct DynamicState {
+    claimed: usize,
+    completed: usize,
+    failed: usize,
+    /// `(owner, task id, revision)` for claims a runner has not closed yet.
+    open: Vec<(String, String, u32)>,
+}
+
+/// Per-dispatch bookkeeping for tasks claimed through [`TaskBoard`].
+#[derive(Debug, Default)]
+pub(crate) struct TaskTracker {
+    state: Mutex<DynamicState>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DynamicCounts {
+    pub claimed: usize,
+    pub completed: usize,
+    pub failed: usize,
+}
+
+impl TaskTracker {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    fn claimed(&self, owner: &str, id: &str, revision: u32) {
+        let mut state = lock(&self.state);
+        state.claimed += 1;
+        state.open.push((owner.to_string(), id.to_string(), revision));
+    }
+
+    fn completed(&self, owner: &str, id: &str) {
+        let mut state = lock(&self.state);
+        state.completed += 1;
+        remove_open(&mut state.open, owner, id);
+    }
+
+    fn failed(&self, owner: &str, id: &str) {
+        let mut state = lock(&self.state);
+        state.failed += 1;
+        remove_open(&mut state.open, owner, id);
+    }
+
+    pub(crate) fn counts(&self) -> DynamicCounts {
+        let state = lock(&self.state);
+        DynamicCounts {
+            claimed: state.claimed,
+            completed: state.completed,
+            failed: state.failed,
+        }
+    }
+
+    /// Close claims the runner did not finish itself. Returns true when a
+    /// completion was refused by the board (a worker that claimed success for
+    /// a task it no longer owns).
+    pub(crate) fn close_open(
+        &self,
+        board: &crate::Board,
+        owner: &str,
+        ok: bool,
+        problems: &mut Vec<String>,
+    ) -> bool {
+        let open: Vec<(String, u32)> = {
+            let mut state = lock(&self.state);
+            let mut mine = Vec::new();
+            let mut others = Vec::new();
+            for (entry_owner, id, revision) in state.open.drain(..) {
+                if entry_owner == owner {
+                    mine.push((id, revision));
+                } else {
+                    others.push((entry_owner, id, revision));
+                }
+            }
+            state.open = others;
+            mine
+        };
+        let mut completion_failed = false;
+        for (id, revision) in open {
+            if ok {
+                match board.complete(&id, revision) {
+                    Ok(_) => {
+                        lock(&self.state).completed += 1;
+                    }
+                    Err(error) => {
+                        completion_failed = true;
+                        lock(&self.state).failed += 1;
+                        problems.push(format!(
+                            "worker {owner:?} finished task {id:?} but the board refused the completion: {}",
+                            error.message()
+                        ));
+                    }
+                }
+            } else {
+                lock(&self.state).failed += 1;
+                if let Err(error) = board.reopen(&id, revision) {
+                    problems.push(format!(
+                        "worker {owner:?} failed and task {id:?} could not be reopened: {}",
+                        error.message()
+                    ));
+                }
+            }
+        }
+        completion_failed
+    }
+}
+
+fn remove_open(open: &mut Vec<(String, String, u32)>, owner: &str, id: &str) {
+    if let Some(index) = open
+        .iter()
+        .position(|(entry_owner, entry_id, _)| entry_owner == owner && entry_id == id)
+    {
+        open.remove(index);
+    }
+}
+
 /// Everything a runner is given about one worker.
 ///
 /// A struct rather than several parameters: adding a field later (the
@@ -159,9 +374,13 @@ pub struct Call<'a> {
     /// this still works; the message stays in the inbox until the next dispatch.
     pub mailbox: Option<crate::Mailbox>,
     /// The plan's cancellation flag. A runner that can stop an in-flight worker
-    /// should poll it (and cancel its child when it flips); a runner that cannot
-    /// still lets the dispatcher stop work that has not begun.
+/// should poll it (and cancel its child when it flips); a runner that cannot
+/// still lets the dispatcher stop work that has not begun.
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Live board handle for claiming more ready tasks while the worker runs.
+    /// `None` for calls outside a dispatch (for example a script-spawned
+    /// agent): such a call has no board to claim from.
+    pub tasks: Option<TaskBoard<'a>>,
 }
 
 impl Call<'_> {
@@ -441,6 +660,15 @@ impl WorkerRunner for CommandRunner {
                 ErrorKind::Invalid,
                 format!(
                     "team: CommandRunner cannot enforce a tool filter for worker {:?}; use the subagent runner or remove the restriction",
+                    call.spec.name
+                ),
+            ));
+        }
+        if call.spec.pull {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "team: CommandRunner cannot pull further tasks for worker {:?}; use a runner that handles Call::tasks or disable pull",
                     call.spec.name
                 ),
             ));

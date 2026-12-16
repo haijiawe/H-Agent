@@ -818,50 +818,16 @@ impl SubagentWorkers {
     }
 }
 
-impl agent_team::WorkerRunner for SubagentWorkers {
-    fn run(&self, call: &agent_team::Call<'_>) -> agent_core::Result<agent_team::WorkerResult> {
-        // Mail that arrived before the run is part of the prompt, which is what
-        // makes a worker's starting state reproducible from its transcript.
-        let mut prompt = call.prompt().to_string();
-        if let Some(task) = &call.task {
-            prompt.push_str(&format!(
-                "\n\nYour task on the board ({id}): {subject}",
-                id = task.id,
-                subject = task.subject
-            ));
-        }
-        if !call.mail.is_empty() {
-            prompt.push_str("\n\nMail from the team:\n");
-            for message in &call.mail {
-                prompt.push_str(&format!("- {}: {}\n", message.from, message.text));
-            }
-        }
-
-        // Messages arriving while the worker runs are polled from the same
-        // Mailbox clone whose in-memory cursor already sits past the pre-run
-        // drain. The agent's steering hook turns them into user messages before
-        // the next model call, so a teammate can redirect a running worker
-        // instead of waiting for the next dispatch.
-        let steering: Option<agent_agent::SteeringHook> = call.mailbox.clone().map(|mailbox| {
-            let worker = call.spec.name.clone();
-            Arc::new(move || match mailbox.drain(&worker) {
-                Ok(messages) => messages
-                    .into_iter()
-                    .map(|message| {
-                        if message.from.trim().is_empty() {
-                            format!("[team message] {}", message.text)
-                        } else {
-                            format!("[team message from {}] {}", message.from, message.text)
-                        }
-                    })
-                    .collect(),
-                Err(_) => Vec::new(),
-            }) as agent_agent::SteeringHook
-        });
-
-        // A worker that is already cancelled before it enters the runner should
-        // not spend a model call. Once inside, a watcher trips the child token
-        // when the plan's shared cancel flag flips.
+impl SubagentWorkers {
+    /// Run one child for one prompt, with the plan's cancel flag wired to a
+    /// watcher. Pull workers call this once for their starting prompt and again
+    /// for each task claimed off the board while they run.
+    fn run_one(
+        &self,
+        call: &agent_team::Call<'_>,
+        prompt: &str,
+        steering: Option<agent_agent::SteeringHook>,
+    ) -> agent_core::Result<agent_team::WorkerResult> {
         if call.cancel.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(agent_team::WorkerResult::failed(
                 "the worker was cancelled before start",
@@ -896,9 +862,10 @@ impl agent_team::WorkerRunner for SubagentWorkers {
                     deny: None,
                 }),
             persona: call.spec.persona.clone(),
+            inherit: agent_subagent::Inherit::Fresh,
             steering,
         };
-        let ran = self.runner.run(&ctx, &prompt, "", "");
+        let ran = self.runner.run(&ctx, prompt, "", "");
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
         match ran {
@@ -927,6 +894,107 @@ impl agent_team::WorkerRunner for SubagentWorkers {
             // names who to blame.
             Err(err) => Ok(agent_team::WorkerResult::failed(err.message().to_string())),
         }
+    }
+}
+
+impl agent_team::WorkerRunner for SubagentWorkers {
+    fn run(&self, call: &agent_team::Call<'_>) -> agent_core::Result<agent_team::WorkerResult> {
+        // Mail that arrived before the run is part of the prompt, which is what
+        // makes a worker's starting state reproducible from its transcript.
+        let mut prompt = call.prompt().to_string();
+        if let Some(task) = &call.task {
+            append_task(&mut prompt, task);
+        }
+        if !call.mail.is_empty() {
+            prompt.push_str("\n\nMail from the team:\n");
+            for message in &call.mail {
+                prompt.push_str(&format!("- {}: {}\n", message.from, message.text));
+            }
+        }
+
+        // Messages arriving while the worker runs are polled from the same
+        // Mailbox clone whose in-memory cursor already sits past the pre-run
+        // drain. The agent's steering hook turns them into user messages before
+        // the next model call, so a teammate can redirect a running worker
+        // instead of waiting for the next dispatch.
+        let steering: Option<agent_agent::SteeringHook> = call.mailbox.clone().map(|mailbox| {
+            let worker = call.spec.name.clone();
+            Arc::new(move || match mailbox.drain(&worker) {
+                Ok(messages) => messages
+                    .into_iter()
+                    .map(|message| {
+                        if message.from.trim().is_empty() {
+                            format!("[team message] {}", message.text)
+                        } else {
+                            format!("[team message from {}] {}", message.from, message.text)
+                        }
+                    })
+                    .collect(),
+                Err(_) => Vec::new(),
+            }) as agent_agent::SteeringHook
+        });
+
+        let mut total = self.run_one(call, &prompt, steering.clone())?;
+        let Some(tasks) = call.tasks.filter(|_| call.spec.pull) else {
+            return Ok(total);
+        };
+        if !total.ok {
+            return Ok(total);
+        }
+
+        loop {
+            if call.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            let task = match tasks.claim_next() {
+                Ok(Some(task)) => task,
+                Ok(None) => break,
+                Err(error) => {
+                    total.ok = false;
+                    total.note = format!("could not claim the next board task: {}", error.message());
+                    return Ok(total);
+                }
+            };
+            let mut task_prompt = call.prompt().to_string();
+            append_task(&mut task_prompt, &task);
+            let result = self.run_one(call, &task_prompt, steering.clone())?;
+            if !result.ok {
+                // Leave the claim open: the dispatcher reopens it from the
+                // failed verdict, exactly like an assigned task.
+                return Ok(agent_team::WorkerResult::failed(format!(
+                    "task {} failed: {}",
+                    task.id, result.note
+                )));
+            }
+            if let Err(error) = tasks.complete(&task) {
+                total.ok = false;
+                total.note = format!(
+                    "task {} finished but the board refused completion: {}",
+                    task.id,
+                    error.message()
+                );
+                return Ok(total);
+            }
+            total.note.push_str(&format!("; task {}: {}", task.id, result.note));
+            if !result.text.is_empty() {
+                if !total.text.is_empty() {
+                    total.text.push_str("\n\n");
+                }
+                total.text.push_str(&result.text);
+            }
+        }
+        Ok(total)
+    }
+}
+
+fn append_task(prompt: &mut String, task: &agent_team::Task) {
+    prompt.push_str(&format!(
+        "\n\nYour task on the board ({id}): {subject}",
+        id = task.id,
+        subject = task.subject
+    ));
+    if !task.description.trim().is_empty() {
+        prompt.push_str(&format!("\n{}", task.description.trim()));
     }
 }
 
@@ -987,6 +1055,7 @@ impl agent_tool::ptc::ScriptAgents for WorkerAgents {
             mail: Vec::new(),
             mailbox: None,
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            tasks: None,
         };
         // A runner that cannot start anything at all is a refusal, not a failed
         // agent: the script may catch it and do something else, and no row is
@@ -1722,6 +1791,111 @@ mod tests {
 
         let missing = tool.call(workflow_call(json!({"path": "flows/none.json"})));
         assert_eq!(missing.code, CODE_NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_pull_worker_claims_and_runs_further_ready_board_tasks() {
+        use agent_llm::{Delta, Provider, Request, Stream};
+        use std::collections::VecDeque;
+
+        struct ScriptedProvider {
+            replies: Mutex<VecDeque<String>>,
+            requests: Mutex<Vec<Request>>,
+        }
+        struct ReplyStream {
+            delta: Option<Delta>,
+        }
+        impl Stream for ReplyStream {
+            fn recv(&mut self) -> agent_core::Result<Option<Delta>> {
+                Ok(self.delta.take())
+            }
+            fn close(&mut self) {}
+        }
+        impl Provider for ScriptedProvider {
+            fn stream(&self, req: &Request) -> agent_core::Result<Box<dyn Stream>> {
+                self.requests.lock().expect("requests").push(req.clone());
+                let text = self
+                    .replies
+                    .lock()
+                    .expect("replies")
+                    .pop_front()
+                    .ok_or_else(|| {
+                        agent_core::Error::new(agent_core::ErrorKind::Invalid, "no reply")
+                    })?;
+                Ok(Box::new(ReplyStream {
+                    delta: Some(Delta {
+                        text,
+                        stop_reason: Some("stop".into()),
+                        ..Default::default()
+                    }),
+                }))
+            }
+        }
+
+        let base = scratch("pull-worker");
+        let provider = Arc::new(ScriptedProvider {
+            replies: Mutex::new(VecDeque::from([
+                "first answer".to_string(),
+                "second answer".to_string(),
+            ])),
+            requests: Mutex::new(Vec::new()),
+        });
+        let mut opt = agent_subagent::Options::new(
+            provider.clone(),
+            &base,
+            base.to_string_lossy().into_owned(),
+            "test-model",
+        );
+        opt.now = Arc::new(|| 1_777_863_721_000);
+        opt.clock = Arc::new(|| 1_777_863_721_000);
+        let subagent = Arc::new(agent_subagent::Runner::new(opt).expect("subagent runner"));
+        let workers = SubagentWorkers::new(subagent, base.to_string_lossy().into_owned());
+
+        let team_root = base.join("team");
+        let board = agent_team::Board::open(&team_root).expect("board");
+        board
+            .add_task(agent_team::NewTask::new("task one").id("t1"))
+            .expect("add t1");
+        board
+            .add_task(agent_team::NewTask::new("task two").id("t2"))
+            .expect("add t2");
+        let plan = agent_team::Plan::new(&team_root).worker(
+            agent_team::WorkerSpec::new("alpha", "do the work")
+                .task("t1")
+                .pull(true),
+        );
+        let report = agent_team::run::run(&plan, &board, &workers);
+        assert!(report.ok(), "report: {report:?}");
+        assert_eq!(
+            report.tasks,
+            agent_team::TaskCounts {
+                claimed: 2,
+                completed: 2,
+                failed: 0
+            }
+        );
+        for id in ["t1", "t2"] {
+            assert_eq!(
+                board.task(id).expect("task").status,
+                agent_team::Status::Completed,
+                "{id} should be completed"
+            );
+        }
+        let requests = provider.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 2, "one child per claimed task");
+        let prompts: Vec<String> = requests
+            .iter()
+            .map(|req| {
+                req.messages
+                    .iter()
+                    .map(|message| message.content.clone())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .collect();
+        assert!(prompts[0].contains("task one"), "{}", prompts[0]);
+        assert!(prompts[1].contains("task two"), "{}", prompts[1]);
         let _ = std::fs::remove_dir_all(&base);
     }
 

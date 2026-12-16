@@ -73,7 +73,9 @@ pub use task_graph::{
     validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
 };
 pub use view::{project, Counts, TaskView, View};
-pub use worker::{Call, CommandRunner, RecordingRunner, WorkerResult, WorkerRunner, WorkerSpec};
+pub use worker::{
+    Call, CommandRunner, RecordingRunner, TaskBoard, WorkerResult, WorkerRunner, WorkerSpec,
+};
 pub use workflow::{
     run_workflow, Skipped, Step, StepReport, Workflow, WorkflowReport, MAX_STEPS, WORKFLOW_VERSION,
 };

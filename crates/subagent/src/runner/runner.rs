@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::backend::Backend;
 use crate::child::{open_child_log, read_child_facts, reopen_child_log, write_end, ChildRun};
-use crate::descriptor::{Mode, ToolFilter};
+use crate::descriptor::{Inherit, Mode, ToolFilter};
 use crate::lock::ChildLock;
 use crate::options::{Options, DEFAULT_MAX_ACTIVE, DEFAULT_MAX_DEPTH};
 use crate::structured::{GuardedTool, StructuredOutputTool, STRUCTURED_OUTPUT_TOOL};
@@ -66,6 +66,9 @@ pub struct CallContext {
     /// Run this child in a fresh git worktree. The parent tree must be clean;
     /// setup fails closed rather than silently sharing a writable tree.
     pub isolate: bool,
+    /// Fresh context (default) or a one-time snapshot of the parent's completed
+    /// turns copied into the child log before the child starts.
+    pub inherit: Inherit,
     /// In-memory steering text polled before every model step after the first.
     /// Team workers use this to surface mailbox messages that arrive while the
     /// worker is running. Durable inbox rows remain the normal subagent path;
@@ -620,14 +623,6 @@ impl Runner {
         } else {
             ctx.workspace.clone()
         };
-        let worktree = if ctx.isolate {
-            let name = format!("{}-{}", std::process::id(), (self.options.now)());
-            let tree = crate::worktree::create(&self.options.data_dir, &workspace, &name)?;
-            workspace = tree.path.to_string_lossy().into_owned();
-            Some(tree)
-        } else {
-            None
-        };
         let tool_filter = ctx
             .tool_filter
             .clone()
@@ -638,20 +633,46 @@ impl Runner {
         } else {
             ctx.parent_session_id.clone()
         };
+        let depth = self.options.depth + 1;
+        let schema = structured_schema.or_else(|| self.options.structured_schema.clone());
+        let backend = self.resolve_backend()?;
+        if backend.is_some() && ctx.inherit == Inherit::Fork {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "subagent: inherit:fork is only supported by the local in-process child; the configured backend cannot receive the parent snapshot",
+            ));
+        }
+        let fork_history = if ctx.inherit == Inherit::Fork {
+            if parent.trim().is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    "subagent: inherit:fork needs a parent session id to copy completed turns from",
+                ));
+            }
+            Some(crate::fork::read_completed(&self.options, &parent)?)
+        } else {
+            None
+        };
+        let worktree = if ctx.isolate {
+            let name = format!("{}-{}", std::process::id(), (self.options.now)());
+            let tree = crate::worktree::create(&self.options.data_dir, &workspace, &name)?;
+            workspace = tree.path.to_string_lossy().into_owned();
+            Some(tree)
+        } else {
+            None
+        };
         // Door one: a session that was archived starts no new children. The
         // check is on the parent, not on the child, because the child has no
         // log yet — this is the only moment the decision can be made.
         if !self.options.parent_session_id.is_empty() {
             crate::archive::admit(&self.options.data_dir, &self.options.parent_session_id)?;
         }
-        let depth = self.options.depth + 1;
-        let schema = structured_schema.or_else(|| self.options.structured_schema.clone());
 
         // A configured backend runs the child somewhere else. We do not open a
         // local child log for it: the worker owns that transcript. We still
         // reserve the sibling name and hand back the catalog row, because those
         // belong to the parent log, which is ours to read and the loop's to write.
-        if let Some(backend) = self.resolve_backend()? {
+        if let Some(backend) = backend {
             let mut request = crate::backend::BackendRequest::run(prompt, mode, workspace.clone())
                 .with_system(system.clone())
                 .with_model(model.clone());
@@ -683,6 +704,9 @@ impl Runner {
         // catalog in its system prompt would name tools it may not have.
         let system = self.system_with_catalog(system, tool_filter.as_ref());
 
+        let fork_point = fork_history
+            .as_ref()
+            .map(|history| (parent.as_str(), history.at_seq));
         let opened = open_child_log(
             &self.options,
             &workspace,
@@ -694,6 +718,7 @@ impl Runner {
             label,
             tool_filter.as_ref(),
             persona.as_deref(),
+            fork_point,
         );
         let (mut out, store) = match opened {
             Ok(opened) => opened,
@@ -708,6 +733,13 @@ impl Runner {
             .as_ref()
             .map(|tree| tree.path.to_string_lossy().into_owned());
         out.worktree_branch = worktree.as_ref().map(|tree| tree.branch.clone());
+
+        // The fork snapshot goes in after the child's own head and descriptor
+        // and before the agent starts, in one atomic batch. It is copied, not
+        // linked: later parent turns never reach this child log.
+        if let Some(history) = fork_history {
+            crate::fork::append_to_child(&store, &out.id, history)?;
+        }
 
         // Reserve a sibling name against the parent catalog and prepare the row
         // the parent loop will append. This is a read of the parent log plus a

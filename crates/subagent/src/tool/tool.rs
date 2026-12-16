@@ -30,7 +30,7 @@ pub const CODE_DEPTH_EXCEEDED: &str = "depth_exceeded";
 /// calling `structured_output`. This is a failure, never a success.
 pub const CODE_BAD_OUTPUT: &str = "bad_output";
 
-const DESCRIPTION: &str = "Delegate a self-contained, small task to a fresh child agent that does not see this conversation. Use only for independent research you can specify from scratch; do NOT delegate tasks that need this conversation's context, tasks you can do directly, or tasks requiring approval (children fail closed and cannot ask).";
+const DESCRIPTION: &str = "Delegate a self-contained, small task to a child agent. By default the child starts with a fresh context and does not see this conversation; set inherit:\"fork\" only when the child must continue from this conversation's completed turns (a one-time snapshot, not a live link). Use only for independent research you can specify from scratch or work that genuinely needs the existing context; do NOT delegate tasks you can do directly, or tasks requiring approval (children fail closed and cannot ask).";
 
 /// The tool's JSON Schema. A fresh tree on every call so a caller cannot
 /// mutate a cached schema and poison later requests.
@@ -82,6 +82,11 @@ pub fn tool_schema() -> Value {
             "isolate": {
                 "type": "boolean",
                 "description": "Run the child in a fresh git worktree and branch, for a child that may write. The parent tree must be clean; otherwise the call fails before the child starts. Use this whenever two children could write the same files."
+            },
+            "inherit": {
+                "type": "string",
+                "enum": ["fresh", "fork"],
+                "description": "What the child starts with. fresh (default): a new context that sees only `prompt`. fork: copy this conversation's completed turns up to the last turn/end into the child as a one-time initial snapshot; later parent turns do not enter the child, and the child keeps its own tools and limits."
             }
         },
         "required": ["prompt"],
@@ -137,6 +142,9 @@ pub struct DelegateArgs {
     /// Run in a fresh worktree; fails on a dirty parent tree.
     #[serde(default)]
     pub isolate: bool,
+    /// Starting context: `fresh` (default) or `fork` from the parent log.
+    #[serde(default)]
+    pub inherit: Option<String>,
 }
 
 impl DelegateArgs {
@@ -194,6 +202,12 @@ impl Tool for DelegateTool {
                     "subagent: resume cannot change tools or persona; both are fixed when the child is created",
                 );
             }
+            if args.inherit.is_some() {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    "subagent: resume cannot set inherit; the child's starting history is fixed when it is created",
+                );
+            }
             let canceller = &self.runner.options().canceller;
             if canceller.is_cancelled() {
                 return cancelled_result("");
@@ -240,6 +254,21 @@ impl Tool for DelegateTool {
             return cancelled_result("");
         }
 
+        let inherit = match args.inherit.as_deref() {
+            None => crate::descriptor::Inherit::Fresh,
+            Some(text) => match crate::descriptor::Inherit::parse(text.trim()) {
+                Some(value) => value,
+                None => {
+                    return ToolResult::error(
+                        ERR_BAD_ARGS,
+                        format!(
+                            "subagent: inherit must be \"fresh\" or \"fork\", got {text:?}"
+                        ),
+                    )
+                }
+            },
+        };
+
         let ctx = crate::runner::CallContext {
             cancel: Cancel::default(),
             parent_session_id: String::new(),
@@ -261,6 +290,7 @@ impl Tool for DelegateTool {
                 Some(args.persona.trim().to_string())
             },
             isolate: args.isolate,
+            inherit,
             steering: None,
         };
 
@@ -327,6 +357,7 @@ impl Tool for DelegateTool {
                 Some(args.persona.trim().to_string())
             },
             isolate: args.isolate,
+            inherit,
             steering: None,
         };
 

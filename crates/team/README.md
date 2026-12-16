@@ -2,7 +2,7 @@
 dir: crates/team
 layer: L2
 role: parallel workers over a shared task board with a per-worker mailbox
-public: [Board, NewTask, Task, TaskPatch, Status, Problem, ProblemKind, ScopeWarning, Message, Drain, Mailbox, Plan, Report, TaskCounts, WorkerReport, WorkerSpec, WorkerResult, WorkerRunner, Call, RecordingRunner, CommandRunner, run, valid_name, MAX_NAME_LEN, BOARD_FILE, BOARD_VERSION, INBOX_DIR, WORKERS_DIR, DEFAULT_MAX_PARALLEL, Journal, Entry, JournalRead, LeadTxn, JOURNAL_DIR, TeamTaskGraphError, TeamTaskGraphViolation, validate_tasks, validate_board, validate_plan]
+public: [Board, NewTask, Task, TaskPatch, Status, Problem, ProblemKind, ScopeWarning, Message, Drain, Mailbox, Plan, Report, TaskCounts, WorkerReport, WorkerSpec, WorkerResult, WorkerRunner, Call, TaskBoard, RecordingRunner, CommandRunner, run, valid_name, MAX_NAME_LEN, BOARD_FILE, BOARD_VERSION, INBOX_DIR, WORKERS_DIR, DEFAULT_MAX_PARALLEL, Journal, Entry, JournalRead, LeadTxn, JOURNAL_DIR, TeamTaskGraphError, TeamTaskGraphViolation, validate_tasks, validate_board, validate_plan]
 may_import: [agent-core, agent-exec]
 must_not:
   - write session events or open a session log for writing
@@ -21,6 +21,7 @@ gate: cargo test -p agent-team --offline
 - **任务板** `<root>/board.json`。每次状态迁移（`claim`/`complete`/`reopen`/`edit`/`set_dependencies`/`reassign`）都要求调用方带上 `expected_revision`，不匹配就是 `conflict`。比较并交换（CAS）才是重点：两个 worker 认领同一件任务，是本 crate 存在的理由，而单靠一把锁只会让后到的认领覆盖先到的。
 - **邮箱** `<root>/inbox/<worker>.jsonl`，只追加，每行一条 JSON 消息，按 worker 各有一个游标。worker 没在跑也有邮箱，所以"先发消息、稍后启动"是正常的，不是特例。调度器在启动前 drain 一次交给 `Call.mail`，并把同一个 `Mailbox` 克隆放进 `Call.mailbox`；能轮询的 runner 在运行中继续 `drain` 只会看到启动后新到的消息。`CommandRunner` 不轮询，运行中到达的消息留在 inbox，下一次 dispatch 才投递。
 - **调度** `run(&Plan, &Board, &dyn WorkerRunner) -> Report`：`std::thread` 作用域线程（没有 async 运行时，没有线程池 crate），在飞数量有上界（`max_parallel`，默认 4），每个 worker 有自己的转录文件 `<root>/workers/<name>.jsonl`，最后按名字排序的确定性报告。
+- **运行中动态认领**：`Call.tasks: Option<TaskBoard>` 把同一个 CAS 任务板交给正在跑的 runner。`TaskBoard::ready`/`try_claim`/`claim_next`/`complete`/`reopen` 都走任务板本身；`WorkerSpec::pull(true)` 允许 runner 在完成起始任务后继续 `claim_next()`，`SubagentWorkers` 会为每个认领到的任务各跑一个子代理并 `complete`。认领/完成/失败计数并进 `Report.tasks`；runner 返回时仍开着的动态认领按同一 verdict 收尾（成功完成、失败重开），按 worker 名字隔离，不会把别的 worker 的认领关掉。默认 `pull=false`，原有预认领的确定性顺序不变。
 
 三件东西分开的原因：任务板不关心谁在跑，邮箱不关心任务板，调度不关心模型。`WorkerRunner` 是唯一的接缝，因此并发上界、CAS、邮箱投递都能在没有 provider、没有网络、没有 token 预算的情况下被断言。
 
@@ -47,8 +48,8 @@ gate: cargo test -p agent-team --offline
 
 - 任务板：`Board`（`open`/`add_task`/`task`/`tasks`/`revision`/`claim`/`try_claim`/`complete`/`reopen`/`edit`/`set_dependencies`/`reassign`/`ready`/`in_progress`/`warned_scopes`/`board_problems`），`NewTask`、`TaskPatch`、`Task`、`Status`（`pending`/`in_progress`/`completed`）、`Problem`/`ProblemKind`（`dangling_dependency`/`self_dependency`/`dependency_cycle`）、`ScopeWarning`，常量 `BOARD_FILE`、`BOARD_VERSION`。
 - 邮箱：`Mailbox`（`open`/`send`/`drain`/`drain_from`/`path`），`Message { from, to, text, ts }`，`Drain { messages, cursor, skipped, torn_tail }`，常量 `INBOX_DIR`。
-- 调度：`run`、`Plan`（`worker`/`member`/`max_parallel`/`mailbox`/`parallelism`）、`WorkerSpec`（`new`/`task`/`validate`）、`Report { tasks, workers, scopes, problems }`、`TaskCounts { claimed, completed, failed }`、`WorkerReport { name, ok, exit, note }`，常量 `WORKERS_DIR`、`DEFAULT_MAX_PARALLEL`。
-- runner 接缝：`trait WorkerRunner`、`Call`（`spec`/`task`/`root`/`transcript`/`mail`/`mailbox`/`cancel`）、`WorkerResult`（`ok`/`failed`/`exit`/`text`）。`Call.cancel` 是 `Plan::cancel_handle` 的同一标志：能停止在飞工作的 runner 应轮询它；不能的仍在 worker 边界生效。随包两个实现：`RecordingRunner`（测试替身，用计数器测量真实并发重叠）与 `CommandRunner`（经 `agent-exec` 起一个进程，提示词走 stdin，不轮询实时邮箱或取消标志）。
+- 调度：`run`、`Plan`（`worker`/`member`/`max_parallel`/`mailbox`/`parallelism`）、`WorkerSpec`（`new`/`task`/`pull`/`validate`）、`Report { tasks, workers, scopes, problems }`、`TaskCounts { claimed, completed, failed }`、`WorkerReport { name, ok, exit, note }`，常量 `WORKERS_DIR`、`DEFAULT_MAX_PARALLEL`。
+- runner 接缝：`trait WorkerRunner`、`Call`（`spec`/`task`/`root`/`transcript`/`mail`/`mailbox`/`cancel`/`tasks`）、`TaskBoard`（`board`/`ready`/`try_claim`/`claim_next`/`complete`/`complete_at`/`reopen`）、`WorkerResult`（`ok`/`failed`/`exit`/`text`）。`Call.cancel` 是 `Plan::cancel_handle` 的同一标志：能停止在飞工作的 runner 应轮询它；不能的仍在 worker 边界生效。`Call.tasks` 在 `run` 调度中总是 `Some`，在 `WorkerAgents` 等没有任务板的调用里是 `None`。随包两个实现：`RecordingRunner`（测试替身，用计数器测量真实并发重叠）与 `CommandRunner`（经 `agent-exec` 起一个进程，提示词走 stdin，不轮询实时邮箱、取消标志或动态认领；`pull=true` 时明确拒绝）。
 - 名字校验：`valid_name`、`MAX_NAME_LEN`。名字会变成文件名，所以这是安全边界而不是格式偏好：`..`、分隔符、盘符、Windows 设备名一律拒绝，不静默清洗（清洗会让两个不同的 plan 撞进同一个邮箱）。
 - 依赖校验：`validate_tasks`（`&[Task]`）、`validate_board`（`&Board`）、`validate_plan`（`&Plan`，会打开 plan 根下的 board）。错误枚举 `TeamTaskGraphError`（`Missing`/`Duplicate`/`Cycle`）带 `violation()`/`dependent()`/`dependency()`/`tasks()`/`message()`，分类枚举 `TeamTaskGraphViolation`（`missing`/`duplicate`/`cycle`）。每个错误都带两个任务 id；`validate_plan` 把图缺陷映射成 `ErrorKind::Invalid`。
 - journal：`Journal`（`open`/`record`/`transact`/`entries`/`read`/`last_seq`/`path`），`Entry { lead, seq, op, detail, ts }`，`JournalRead { entries, skipped, torn_tail }`，事务体 `LeadTxn`（`record`/`next_seq`），常量 `JOURNAL_DIR`。`transact` 在同一个 Lead 的锁内缓冲条目，`Ok` 才一次 `write_all` 落盘，`Err` 则整笔丢弃。
@@ -69,7 +70,7 @@ gate: cargo test -p agent-team --offline
 - **不要用 `warned_scopes` 当"并发安全"的证明。** 它是前缀比较的**提示**：`crates/team/src` 与 `crates/team/src/board/board.rs` 会命中，`src/a` 与 `src/ab` 不会（按路径分量比较，不是字符串前缀）；非 Windows 上大小写敏感，Windows 上不敏感。它读不懂真正的文件、也不做任何解析。
 - **不要指望任务板是跨机器的。** 它靠"临时文件 + rename"原子替换，加上进程内的 `Mutex`；对同一台机器上的多个进程成立（CAS 在每次迁移里重新读文件），对网络共享不承诺。
 - **不要把 journal 当锁，也不要拿它当状态源。** journal 只回答"某个 Lead 的操作按什么顺序发生"，它不排他、不阻止并发写、也不是任务当前状态的真相（真相在 board）。同理，**不要指望 journal 的 `seq` 在跨进程时唯一**：同一进程内每个 Lead 一把锁，`seq` 严格递增；两个进程同时给同一 Lead 记录可能挑到同一个 `seq`——这与任务板对跨进程不做仲裁是同一个诚实边界。
-- **不要以为认领发生在 worker 线程里。** `run` 在起线程**之前**按名字顺序替整个 roster 认领，然后才并发跑；否则同一份 plan 每次会给不同的 worker 拿到那件任务，团队结果就依赖线程调度了。CAS 的竞态在它该被测的地方测——`Board::claim` 上两个线程抢同一 revision，恰好一个 `Ok` 一个 `conflict`。跨进程同时 `run` 仍然会撞在 CAS 上，`conflict` 会进报告，但没有任何退避或重试。
+- **不要以为认领只发生在 worker 线程里。** 分配好的任务仍由 `run` 在起线程**之前**按名字顺序替整个 roster 预认领，然后才并发跑；否则同一份 plan 每次会给不同的 worker 拿到那件任务，团队结果就依赖线程调度了。只有显式 `pull(true)` 且 runner 自己调用 `Call.tasks.claim_next()` 的 worker 才会在运行中额外认领，仍走 `Board` 的 CAS；同一件 ready 任务在两个 worker 之间仍然只有一个能成功。CAS 的竞态在它该被测的地方测——`Board::claim` 与 `TaskBoard::claim_next`。
 - **不要以为空 roster 是成功。** `Report::ok()` 对"一个 worker 都没跑"返回 `false`：没发生的事不能被读成做完了。
 - **不要指望 `Report::problems` 做结构化判断。** 它是给人读的、已排序去重的字符串；要分支就读 `Board::board_problems()` 的 `Problem`。
-- **没有做的**：跨进程的认领顺序仲裁（本 crate 只在进程内调度；多个进程同时 `run` 会在 CAS 上互相拒绝，`conflict` 会出现在报告里，但没有任何退避或重试）；任务板的租约/超时回收（一个 crash 掉的进程留下的 `in_progress` 任务要靠人 `reopen`）；以及任何形式的预算、计费或速率限制。实时投递和取消是**合作式**的：本 crate 只把共享 `Mailbox` 和 `Call.cancel` 交给 runner，`SubagentWorkers` 已接入（运行中把新邮件作为 steer 注入下一次模型调用，并在取消标志翻转时撤销子代理 token），`CommandRunner` 仍只在启动前投递且不中断已起进程。`Report::scopes` 是**认领完成后、worker 开跑前**的快照——等 `run` 返回时被认领的任务都已 `completed`，那时再去读活动任务只会得到空列表，而空列表会被误读成"没有冲突"。
+- **没有做的**：跨进程的认领顺序仲裁（本 crate 只在进程内调度；多个进程同时 `run` 会在 CAS 上互相拒绝，`conflict` 会出现在报告里，但没有任何退避或重试）；任务板的租约/超时回收（一个 crash 掉的进程留下的 `in_progress` 任务要靠人 `reopen`）；以及任何形式的预算、计费或速率限制。实时投递和取消是**合作式**的：本 crate 只把共享 `Mailbox`、`Call.cancel` 与 `Call.tasks` 交给 runner，`SubagentWorkers` 已接入（运行中把新邮件作为 steer 注入下一次模型调用、在取消标志翻转时撤销子代理 token、`pull=true` 时把后续 ready 任务逐个跑成子代理并完成/重开），`CommandRunner` 仍只在启动前投递、不中断已起进程，也不支持动态认领。`Report::scopes` 是**预认领完成后、worker 开跑前**的快照——它不覆盖运行中后续认领带来的写作用域重叠。

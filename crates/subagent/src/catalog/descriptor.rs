@@ -42,6 +42,33 @@ impl Mode {
     }
 }
 
+/// What a child starts with. `Fresh` (the default) is a new context that sees
+/// only the prompt it was given; `Fork` copies the parent's completed turns
+/// into the child log as a one-time snapshot before the child starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Inherit {
+    #[default]
+    Fresh,
+    Fork,
+}
+
+impl Inherit {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Inherit::Fresh => "fresh",
+            Inherit::Fork => "fork",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Inherit> {
+        match text {
+            "fresh" => Some(Inherit::Fresh),
+            "fork" => Some(Inherit::Fork),
+            _ => None,
+        }
+    }
+}
+
 /// A tool allow/deny filter, the way a persona narrows a child's tools.
 ///
 /// The filter is applied by `crate::runner::Runner::child_tools`, not merely
@@ -83,6 +110,11 @@ pub struct Descriptor {
     pub agent_reasoning_effort: Option<String>,
     pub persona: Option<String>,
     pub tool_filter: Option<ToolFilter>,
+    /// When this child was forked from a parent, that parent's session id.
+    pub forked_from: Option<String>,
+    /// The parent event seq included in the fork snapshot (0 when the parent
+    /// had no completed turn).
+    pub forked_at_seq: Option<u64>,
 }
 
 impl Descriptor {
@@ -97,6 +129,8 @@ impl Descriptor {
             agent_reasoning_effort: None,
             persona: None,
             tool_filter: None,
+            forked_from: None,
+            forked_at_seq: None,
         }
     }
 
@@ -111,6 +145,8 @@ impl Descriptor {
             agent_reasoning_effort: None,
             persona: None,
             tool_filter: None,
+            forked_from: None,
+            forked_at_seq: None,
         }
     }
 
@@ -128,6 +164,13 @@ impl Descriptor {
     /// Record the tool allow/deny filter that the runner applies to this child.
     pub fn with_tool_filter(mut self, filter: ToolFilter) -> Self {
         self.tool_filter = Some(filter);
+        self
+    }
+
+    /// Record that this child started from a snapshot of `parent`.
+    pub fn with_forked_from(mut self, parent: impl Into<String>, at_seq: u64) -> Self {
+        self.forked_from = Some(parent.into());
+        self.forked_at_seq = Some(at_seq);
         self
     }
 
@@ -161,6 +204,12 @@ impl Descriptor {
                 object.insert("deny".into(), json!(deny));
             }
             payload.insert("toolFilter".into(), Value::Object(object));
+        }
+        if let Some(parent) = &self.forked_from {
+            payload.insert("forkedFrom".into(), json!(parent));
+            if let Some(seq) = self.forked_at_seq {
+                payload.insert("forkedAtSeq".into(), json!(seq));
+            }
         }
         Value::Object(payload)
     }
@@ -214,6 +263,8 @@ impl Descriptor {
             agent_reasoning_effort: string("agentReasoningEffort"),
             persona: string("persona"),
             tool_filter,
+            forked_from: string("forkedFrom"),
+            forked_at_seq: object.get("forkedAtSeq").and_then(Value::as_u64),
         })
     }
 }

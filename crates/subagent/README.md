@@ -16,7 +16,7 @@ public:
   - TOOL_NAME / CODE_FAILED / CODE_DEPTH_EXCEEDED / CODE_BAD_OUTPUT
   - structured_spec / STRUCTURED_OUTPUT_TOOL / CODE_TERMINATED
   - CatalogEntry / CATALOG_META / SUBAGENT_CATALOG_VERSION
-  - Descriptor / Mode / ToolFilter / SUBAGENT_DESCRIPTOR_VERSION
+  - Descriptor / Mode / Inherit / ToolFilter / SUBAGENT_DESCRIPTOR_VERSION
   - is_agent_name / join_agent_path / parent_agent_path / NameError / ROOT_AGENT_NAME
   - is_child_id / new_child_id / child_log_path / format_stamp
   - Backend / ProcessBackend / BackendRequest / BackendOutcome / BACKEND_PROTOCOL_VERSION / DEFAULT_BACKEND_TIMEOUT
@@ -36,7 +36,7 @@ may_import:
   - serde_json
 must_not:
   - tokio or any async runtime
-  - the parent conversation transcript (children see only their prompt)
+  - the parent conversation transcript by default (children see only their prompt; `inherit:"fork"` is an explicit one-time copy of the parent's completed turns)
   - an approver for children by default (Decision::Ask must fail closed; only an explicit host-injected child approver may answer, and the Web one posts into the parent's card)
   - editing an event log after append
 gate: cargo test -p agent-subagent --offline
@@ -52,7 +52,8 @@ gate: cargo test -p agent-subagent --offline
 - 并发：一个计数信号量，容量由 `Options::max_active` 决定（0 取默认 **1**，即 Go oracle 钉住的串行行为；对齐 DSH 的 8 就把它设大）。同时最多 N 个 child 在跑，其余排队；排队期间被取消会立刻醒来返回 `cancelled`，不占用 slot，也不创建日志。**与 DSH 的差别**：DSH 在超限时抛 `ACTIVATION_LIMIT_REACHED`，这里改为排队——本工具是同步的，模型已经要求了这份工作，排队比拒绝更诚实。
 - 深度：`depth >= max_depth`（`max_depth=0` 视为 1）时工具**仍然注册**，但每次调用都返回 `Code="depth_exceeded"`、`Meta{depth,maxDepth}`，让模型读到原因。
 - 取消：父会话用 `Canceller::cancel_all`，单个 `callId` 用 `Canceller::cancel_call`。child 写 `turn/end{cancelled}` 和终态 `session/end`，工具返回 `Code="cancelled"`。
-- 参数：`prompt` 必填，`system`/`model`/`schema`/`continuable`/`label`/`resume` 可选，未知字段一律 `bad_args`；任何参数错误都在写日志之前被拒绝。`resume:<childId>` 让这次调用去续跑那个 continuable child（见下），此时 `schema` 不可再设（创建时已定）。
+- 参数：`prompt` 必填，`system`/`model`/`schema`/`continuable`/`label`/`resume`/`inherit` 可选，未知字段一律 `bad_args`；任何参数错误都在写日志之前被拒绝。`resume:<childId>` 让这次调用去续跑那个 continuable child（见下），此时 `schema` 不可再设（创建时已定）。`inherit` 默认 `fresh`，只有显式 `fork` 才复制父会话历史（见下）；`resume` 时拒绝设置 `inherit`。
+- **可选 fork 上下文**：`inherit:"fork"` 走本地进程内路径，在 child 自己的 `session/start` 与 `subagent/descriptor`（带 `forkedFrom`/`forkedAtSeq`）之后，把父日志截至最后一条 `turn/end` 的已完成轮次白名单事件一次写入 child 日志：`turn/start`、`turn/end`、`user/message`、`assistant/message`、`tool/call`、`tool/result`。进行中的父轮次、父 descriptor/session 头/收件箱/状态/压缩行、父 `structured_output` 调用与结果都不复制；`assistant/message` 的 `usage` 去掉，避免把父用量算进 child。快照是一次性的：fork 之后父日志新增内容不会进入 child。父日志不存在或没有父会话 id 时在起 child 前失败；外部后端不支持 fork，会 fail closed。`CallContext::inherit` 默认 `Inherit::Fresh`，直接调用 `Runner` 的宿主也可显式选择。
 - 结构化结果：`schema`（或 `Options::structured_schema`）存在时，child 注册 `structured_output` 终结工具，必须靠调用它交回结果；调用即视为完成，其后任何工具调用都由“已终结”守卫拒绝（`Code="already_terminated"`）。父侧从 child 日志的 `tool/call.args` 取回该对象放进 `ChildRun::structured`；若 child 结束时从未调用 `structured_output`，工具结果以 `Code="bad_output"` 失败（不是成功）。
 - child 继承 policy/limits，默认**没有 approver**：需要 `Decision::Ask` 的工具直接以 `no_approver` 失败，不会挂起等待人工批准。宿主可显式注入 `Options::approver`：CLI 只在 `--approve=always` 下注入常驻自动批准器；Web 注入 `WebChildApprover`，它把请求写进**父会话**日志的 `approval/request`（`from:"subagent"`）并等待同一张浏览器审批卡；`prompt` 仍不继承。父执行器不再对 child 已批准的同一次调用二次询问。
 - **编辑后自动 verify**：child 的 `AdaptedTool` 在 `fs_write`/`fs_edit`/`fs_apply_patch` 成功后读取父 `ToolRunner::auto_verify()`；只有 child 自己过滤后的工具表里仍有 `verify` 时才跑，descriptor 不允许 `verify` 就不会绕过过滤。折叠是 `agent_tool::Result::with_auto_verify`（门面 runner 与 team worker 用的是同一个），`is_edit_tool` 也在那里——child 只决定“何时跑”：验证输出附在编辑结果后，`meta.autoVerify` 记录 `ran/isError/code`；验证失败不改写编辑成功的事实，缺清单只记 `ran=false`。
@@ -102,7 +103,7 @@ impl Runner {
     pub fn max_depth(&self) -> usize;
 }
 pub struct CallContext { cancel, parent_session_id, workspace, tool_filter,
-                         persona, isolate, steering: Option<SteeringHook> }
+                         persona, isolate, inherit: Inherit, steering: Option<SteeringHook> }
 pub struct ChildRun { id, path, model, steps, turns, text, structured,
                        error, cancelled, name: Option<String>,
                        catalog: Option<serde_json::Value>, mode: Mode }
@@ -132,7 +133,7 @@ pub const CODE_BAD_OUTPUT: &str = "bad_output";
 
 ## 不要做
 
-- 不要在 child 里复用父会话的 transcript、事件 id；child 只看得到自己的 prompt。approver 只在宿主显式注入时存在：CLI 的常驻授权，或 Web 写进父会话审批卡的转发器；不能把交互式终端直接带进 child。
+- 不要在 child 里默认复用父会话的 transcript、事件 id；child 默认只看得到自己的 prompt，只有父代理显式要求 `inherit:"fork"` 时才获得截至最后一条 `turn/end` 的一次性历史快照。approver 只在宿主显式注入时存在：CLI 的常驻授权，或 Web 写进父会话审批卡的转发器；不能把交互式终端直接带进 child。
 - 不要在深度到顶时注销 `subagent` 工具；模型必须能读到 `depth_exceeded` 和 `Meta`。
 - 不要用 async runtime 或 sleep 实现超时/取消；等待信号量用 Condvar 通知，取消在流边界轮询。
 - 不要在库代码里对 I/O/解析结果 `unwrap()`；测试可以。
