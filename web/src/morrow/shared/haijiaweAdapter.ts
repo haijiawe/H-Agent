@@ -9,7 +9,7 @@
 // 只映射日志已经写下的事实：用户行、assistant 行、工具行、todo_write 折出来的计划。
 // 审批不进消息流（继续用现有 ApprovalDialog），错误横幅仍由 SessionView 负责。
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { HaijiaweClient, captureToken } from '../../api/core/client';
+import { HaijiaweClient, captureToken, type HaijiaweApi } from '../../api/core/client';
 import type { OutgoingAttachment } from '../../api/core/client';
 import { t } from '../../i18n';
 import { latestPlan, planCounts } from '../../state/session/plan';
@@ -537,6 +537,16 @@ export interface LiveModel extends MorrowShellModel {
     attachments: readonly OutgoingAttachment[],
     plan: boolean,
   ): Promise<boolean>;
+  /** POST a message into the durable next-turn queue (mode=queue). */
+  queueMessage(
+    text: string,
+    attachments: readonly OutgoingAttachment[],
+    plan: boolean,
+  ): Promise<boolean>;
+  /** Latest `agent/inbox` sequence, so the composer queue reloads on stream rows. */
+  inboxSeq: number;
+  /** Client for the durable inbox endpoints (read/edit/cancel/steer/pause). */
+  inboxApi: HaijiaweApi;
   /** Append text to the running turn; false when nothing is running. */
   steer(text: string): Promise<boolean>;
   stop(): Promise<boolean>;
@@ -806,6 +816,10 @@ export function useHaijiaweModel(sessionId: string | null, version = ''): LiveMo
     send: (text: string) => store.sendMessage(text, [], false),
     sendMessage: (text: string, attachments: readonly OutgoingAttachment[], plan: boolean) =>
       store.sendMessage(text, attachments, plan),
+    queueMessage: (text: string, attachments: readonly OutgoingAttachment[], plan: boolean) =>
+      store.queueMessage(text, attachments, plan),
+    inboxSeq: state.inboxSeq,
+    inboxApi: api,
     steer: (text: string) => store.steerTurn(text),
     stop: () => store.cancelTurn(),
     retryLastTurn: () => store.retryLastTurn(),

@@ -196,6 +196,16 @@ export interface MorrowHostShellProps {
   ) => Promise<boolean>;
   /** Append text to the running turn; Ctrl/Cmd+Enter uses it. */
   onSteer?: (text: string) => Promise<boolean>;
+  /** Live only: POST a message into the durable next-turn queue. */
+  onQueueMessage?: (
+    text: string,
+    attachments: readonly import('../../api/core/client').OutgoingAttachment[],
+    plan: boolean,
+  ) => Promise<boolean>;
+  /** Live only: durable inbox API + current session/stream cursor. */
+  inboxApi?: import('../../api/core/client').HaijiaweApi;
+  inboxSessionId?: string;
+  inboxSeq?: number;
   /** Live upstream catalogue for the composer's model picker. Omitted in demo. */
   modelOptions?: () => Promise<ProviderCatalog>;
   /** Switch the running model; the next turn uses it without a restart. */
@@ -526,6 +536,10 @@ export function MorrowHostShell({
   onLeave,
   onSend,
   onSendRich,
+  onQueueMessage,
+  inboxApi,
+  inboxSessionId,
+  inboxSeq = 0,
   onSteer,
   modelOptions,
   onSelectModel,
@@ -1297,6 +1311,10 @@ export function MorrowHostShell({
                   onChange={setDraft}
                   onSend={onSend}
                   onSendRich={onSendRich}
+                  onQueueMessage={onQueueMessage}
+                  inboxApi={inboxApi}
+                  inboxSessionId={inboxSessionId}
+                  inboxSeq={inboxSeq}
                   onSteer={onSteer}
                   onLoadModels={modelOptions}
                   onSelectModel={onSelectModel}

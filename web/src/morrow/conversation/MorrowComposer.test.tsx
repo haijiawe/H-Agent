@@ -7,6 +7,7 @@ import { useState } from 'react';
 import type { JSX } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { MorrowComposer, type MorrowComposerProps } from './MorrowComposer';
+import type { InboxReport } from '../../api/control/inbox';
 import { interact, mount, typeInto, waitFor } from '../../test/render';
 
 function Harness(props: Omit<MorrowComposerProps, 'value' | 'onChange'>): JSX.Element {
@@ -608,6 +609,89 @@ describe('MorrowComposer', () => {
     interact(() => steer.click());
     await waitFor(() => onSteer.mock.calls.length > 0);
     expect(onSteer).toHaveBeenCalledWith('改过的第一条');
+    view.unmount();
+  });
+
+  it('backs the live queue dock with the durable inbox rather than local state', async () => {
+    let report: InboxReport = {
+      nextTurn: [{ id: 'q1', text: '第一条', source: 'web' }],
+      nextStep: [],
+      lastSeq: 1,
+      paused: false,
+    };
+    const api = {
+      inbox: vi.fn(async () => report),
+      editInbox: vi.fn(async (_sessionId: string, id: string, text: string) => {
+        report = {
+          ...report,
+          nextTurn: report.nextTurn.map((item) => (item.id === id ? { ...item, text } : item)),
+        };
+        return { id, seq: 2 };
+      }),
+      cancelInbox: vi.fn(async (_sessionId: string, id: string) => {
+        report = { ...report, nextTurn: report.nextTurn.filter((item) => item.id !== id) };
+        return { id, cancelled: true, seq: 3 };
+      }),
+      steerInbox: vi.fn(async (_sessionId: string, id: string) => {
+        const moved = report.nextTurn.filter((item) => item.id === id);
+        report = {
+          ...report,
+          nextTurn: report.nextTurn.filter((item) => item.id !== id),
+          nextStep: [...report.nextStep, ...moved],
+        };
+        return { id, seq: 4 };
+      }),
+    };
+    const onQueueMessage = vi.fn(async (text: string) => {
+      report = {
+        ...report,
+        nextTurn: [...report.nextTurn, { id: 'q2', text, source: 'web' }],
+      };
+      return true;
+    });
+    const view = mount(
+      <Harness
+        {...base({
+          running: true,
+          onQueueMessage,
+          inboxApi: api as unknown as import('../../api/core/client').HaijiaweApi,
+          inboxSessionId: 's1',
+        })}
+      />,
+    );
+    await waitFor(() => (view.container.querySelector('[data-testid="morrow-composer-queue"]')?.textContent ?? '').includes('第一条'));
+
+    const input = view.container.querySelector<HTMLTextAreaElement>('.composer-input');
+    if (input === null) throw new Error('missing input');
+    typeInto(input, '第二条');
+    interact(() => view.container.querySelector('form')?.requestSubmit());
+    await waitFor(() => onQueueMessage.mock.calls.length > 0);
+    await waitFor(() => (view.container.querySelector('[data-testid="morrow-composer-queue"]')?.textContent ?? '').includes('2 条排队消息'));
+
+    const dock = view.container.querySelector('[data-testid="morrow-composer-queue"]');
+    if (dock === null) throw new Error('missing queue dock');
+    interact(() => dock.querySelector<HTMLButtonElement>('.mo-queue-head')?.click());
+    interact(() => dock.querySelector<HTMLButtonElement>('[aria-label="编辑排队消息"]')?.click());
+    const editor = dock.querySelector<HTMLInputElement>('.mo-queue-editor-input');
+    if (editor === null) throw new Error('missing queue editor');
+    interact(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(editor, '改过的第一条');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    interact(() => dock.querySelector<HTMLButtonElement>('[aria-label="保存排队消息"]')?.click());
+    await waitFor(() => api.editInbox.mock.calls.length > 0);
+    await waitFor(() => (dock.textContent ?? '').includes('改过的第一条'));
+
+    interact(() => dock.querySelector<HTMLButtonElement>('[aria-label="插话发送"]')?.click());
+    await waitFor(() => api.steerInbox.mock.calls.length > 0);
+    expect(api.steerInbox).toHaveBeenCalledWith('s1', 'q1');
+    await waitFor(() => api.inbox.mock.calls.length >= 3);
+
+    const remove = dock.querySelector<HTMLButtonElement>('[aria-label="删除排队消息"]');
+    if (remove === null) throw new Error('missing queue remove');
+    interact(() => remove.click());
+    await waitFor(() => api.cancelInbox.mock.calls.length > 0);
     view.unmount();
   });
 });

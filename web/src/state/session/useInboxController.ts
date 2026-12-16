@@ -37,8 +37,8 @@ type BusyKind = 'busy' | 'moving' | 'pausing';
  *   fallback interval.
  */
 export function useInboxController(
-  api: HaijiaweApi,
-  sessionId: string,
+  api: HaijiaweApi | null,
+  sessionId: string | null,
   refreshKey = 0,
   pollMs = 4000,
 ): InboxController {
@@ -49,8 +49,10 @@ export function useInboxController(
   const [movingId, setMovingId] = useState<string | null>(null);
   const [pausing, setPausing] = useState(false);
   const live = useRef(true);
+  const active = api !== null && sessionId !== null;
 
   const load = useCallback(async (): Promise<void> => {
+    if (api === null || sessionId === null) return;
     try {
       const next = await api.inbox(sessionId);
       if (!live.current) return;
@@ -69,6 +71,7 @@ export function useInboxController(
     setBusyId(null);
     setMovingId(null);
     setPausing(false);
+    if (!active) return () => { live.current = false; };
     void load();
     // The stream bumps refreshKey for live rows; this interval only covers a
     // disconnected stream or a missed frame.
@@ -77,11 +80,11 @@ export function useInboxController(
       live.current = false;
       window.clearInterval(timer);
     };
-  }, [load, pollMs, sessionId]);
+  }, [active, load, pollMs, sessionId]);
 
   useEffect(() => {
-    if (refreshKey !== 0) void load();
-  }, [load, refreshKey]);
+    if (active && refreshKey !== 0) void load();
+  }, [active, load, refreshKey]);
 
   const perform = useCallback(
     async (
@@ -89,6 +92,7 @@ export function useInboxController(
       id: string | null,
       action: () => Promise<unknown>,
     ): Promise<boolean> => {
+      if (api === null || sessionId === null) return false;
       if (kind === 'busy') setBusyId(id);
       else if (kind === 'moving') setMovingId(id);
       else setPausing(true);
@@ -110,32 +114,42 @@ export function useInboxController(
       }
       return ok;
     },
-    [load],
+    [api, load, sessionId],
   );
 
   const cancel = useCallback(
     (id: string) =>
-      perform('busy', id, () => api.cancelInbox(sessionId, id)),
+      api === null || sessionId === null
+        ? Promise.resolve(false)
+        : perform('busy', id, () => api.cancelInbox(sessionId, id)),
     [api, perform, sessionId],
   );
   const move = useCallback(
     (id: string, toIndex: number) =>
-      perform('moving', id, () => api.moveInbox(sessionId, id, toIndex)),
+      api === null || sessionId === null
+        ? Promise.resolve(false)
+        : perform('moving', id, () => api.moveInbox(sessionId, id, toIndex)),
     [api, perform, sessionId],
   );
   const edit = useCallback(
     (id: string, text: string) =>
-      perform('busy', id, () => api.editInbox(sessionId, id, text)),
+      api === null || sessionId === null
+        ? Promise.resolve(false)
+        : perform('busy', id, () => api.editInbox(sessionId, id, text)),
     [api, perform, sessionId],
   );
   const steer = useCallback(
     (id: string) =>
-      perform('busy', id, () => api.steerInbox(sessionId, id)),
+      api === null || sessionId === null
+        ? Promise.resolve(false)
+        : perform('busy', id, () => api.steerInbox(sessionId, id)),
     [api, perform, sessionId],
   );
   const pause = useCallback(
     (next: boolean) =>
-      perform('pausing', null, () => api.pauseInbox(sessionId, next)),
+      api === null || sessionId === null
+        ? Promise.resolve(false)
+        : perform('pausing', null, () => api.pauseInbox(sessionId, next)),
     [api, perform, sessionId],
   );
 

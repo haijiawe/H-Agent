@@ -304,6 +304,10 @@ export function MorrowHostPage({
       onLeave={onLeave}
       onSend={onSend}
       onSendRich={query.source === 'h' ? onSendRich : undefined}
+      onQueueMessage={live?.queueMessage}
+      inboxApi={live?.inboxApi}
+      inboxSessionId={activeSessionId ?? undefined}
+      inboxSeq={live?.inboxSeq ?? 0}
       onSteer={live?.steer}
       modelOptions={live?.modelCatalog}
       onSelectModel={live?.selectModel}

@@ -18,11 +18,12 @@ import type {
   JSX,
   KeyboardEvent,
 } from 'react';
-import type { OutgoingAttachment } from '../../api/core/client';
+import type { HaijiaweApi, OutgoingAttachment } from '../../api/core/client';
 import type { PathHit, PathSearchResult } from '../../api/workspace/workbench';
 import { formatBytes, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '../../state/composer/attachments';
 import type { DraftAttachment } from '../../state/composer/attachments';
 import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraft';
+import { useInboxController } from '../../state/session/useInboxController';
 import type { SlashCommand } from '../../state/composer/slash';
 import { t as ui } from '../../i18n';
 import { MorrowModelPicker } from './MorrowModelPicker';
@@ -47,6 +48,20 @@ export interface MorrowComposerProps {
   ) => Promise<boolean>;
   /** Host only: append text to the running turn (Ctrl/Cmd+Enter). */
   onSteer?: (text: string) => Promise<boolean>;
+  /** Live host only: durable next-turn queue write (`mode=queue`). */
+  onQueueMessage?: (
+    text: string,
+    attachments: readonly OutgoingAttachment[],
+    plan: boolean,
+  ) => Promise<boolean>;
+  /**
+   * Live host only: durable inbox client + session identity. When present the
+   * dock is backed by `GET /inbox`, not composer-local state, so rows survive a
+   * reload and can be edited, withdrawn, reordered or steered from the log.
+   */
+  inboxApi?: HaijiaweApi;
+  inboxSessionId?: string;
+  inboxSeq?: number;
   /** 运行中才有停止；没有回调就不画停止按钮。 */
   onStop?: () => Promise<boolean>;
   /** Host only: live catalogue for the model picker. Omitted in preview. */
@@ -91,6 +106,14 @@ interface QueuedMessage {
   text: string;
   attachments: readonly OutgoingAttachment[];
   plan: boolean;
+}
+
+interface QueueViewRow {
+  key: string;
+  id: number | string;
+  text: string;
+  queueKind: 'nextTurn' | 'nextStep';
+  attachments: readonly OutgoingAttachment[];
 }
 
 interface CommandRow {
@@ -314,6 +337,10 @@ export function MorrowComposer({
   onSend,
   onSendRich,
   onSteer,
+  onQueueMessage,
+  inboxApi,
+  inboxSessionId,
+  inboxSeq = 0,
   onStop,
   onLoadModels,
   onSelectModel,
@@ -345,8 +372,15 @@ export function MorrowComposer({
   const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
   const [queueError, setQueueError] = useState('');
   const [queueCollapsed, setQueueCollapsed] = useState(true);
-  const [editingQueue, setEditingQueue] = useState<{ id: number; text: string } | null>(null);
+  const [editingQueue, setEditingQueue] = useState<{ id: number | string; text: string } | null>(null);
   const [queueBusy, setQueueBusy] = useState<number | null>(null);
+  const durable =
+    inboxApi !== undefined && inboxSessionId !== undefined && onQueueMessage !== undefined;
+  const inbox = useInboxController(
+    inboxApi ?? null,
+    durable ? inboxSessionId : null,
+    inboxSeq,
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const [permissionPending, setPermissionPending] = useState(false);
@@ -371,11 +405,16 @@ export function MorrowComposer({
   });
   const canAttach = onSendRich !== undefined;
 
-  // A queued line is local and survives the turn: the composer owns it, so
-  // switching models or opening the workspace does not lose what was typed
-  // while the agent was busy. It is cleared only when the host accepts it.
+  // Live host: the durable queue is the log. POST mode=queue, then re-read the
+  // folded inbox so the dock reflects the stored row (not a local splice).
+  // Demo/preview keeps its local queue because it has no session to write to.
   const queueSend = useCallback(
     async (text: string, files: readonly OutgoingAttachment[], planMode: boolean): Promise<boolean> => {
+      if (durable && onQueueMessage !== undefined) {
+        const accepted = await onQueueMessage(text, files, planMode);
+        if (accepted) await inbox.load();
+        return accepted;
+      }
       queueSeq.current += 1;
       const item: QueuedMessage = {
         id: queueSeq.current,
@@ -387,7 +426,7 @@ export function MorrowComposer({
       setQueueError('');
       return true;
     },
-    [],
+    [durable, inbox, onQueueMessage],
   );
 
   const {
@@ -443,24 +482,62 @@ export function MorrowComposer({
     resize();
   }, [draft, resize]);
 
+  // Compute the visible rows from one source: the durable log fold on a live
+  // host, or the local queue in the demo preview.
+  const rows: readonly QueueViewRow[] = durable
+    ? [
+        ...(inbox.report?.nextTurn ?? []).map((item) => ({
+          key: `turn:${item.id}`,
+          id: item.id,
+          text: item.text,
+          queueKind: 'nextTurn' as const,
+          attachments: [],
+        })),
+        ...(inbox.report?.nextStep ?? []).map((item) => ({
+          key: `step:${item.id}`,
+          id: item.id,
+          text: item.text,
+          queueKind: 'nextStep' as const,
+          attachments: [],
+        })),
+      ]
+    : queue.map((item) => ({
+        key: `local:${String(item.id)}`,
+        id: item.id,
+        text: item.text,
+        queueKind: 'nextTurn' as const,
+        attachments: item.attachments,
+      }));
+  const queueCount = rows.length;
+  const queueErrorText = durable
+    ? (inbox.actionError ?? inbox.loadError ?? '')
+    : queueError;
+  const queuePaused = durable && inbox.report?.paused === true;
+  const busyKey = (item: QueueViewRow): boolean =>
+    durable ? inbox.busyId === String(item.id) : queueBusy === item.id;
+
   // A queue that emptied leaves no dock behind, and an edit that lost its row
   // (sent by the flush below) must not keep an orphan editor open.
   useEffect(() => {
-    if (queue.length === 0) {
+    if (queueCount === 0) {
       setQueueCollapsed(true);
       setEditingQueue(null);
       setQueueError('');
       return;
     }
-    if (editingQueue !== null && !queue.some((item) => item.id === editingQueue.id)) {
+    if (
+      editingQueue !== null &&
+      !rows.some((item) => item.id === editingQueue.id)
+    ) {
       setEditingQueue(null);
     }
-  }, [queue, editingQueue]);
+  }, [queueCount, rows, editingQueue]);
 
   // Flush the local queue when the turn ends. One item at a time; a failed
   // send leaves the item in place and offers a retry instead of dropping it.
+  // The live host never reaches this: its queue is claimed by the server loop.
   useEffect(() => {
-    if (running || queue.length === 0 || queueFlushing.current || editingQueue !== null || queueBusy !== null) return;
+    if (durable || running || queue.length === 0 || queueFlushing.current || editingQueue !== null || queueBusy !== null) return;
     const head = queue[0];
     if (head === undefined) return;
     queueFlushing.current = true;
@@ -852,14 +929,27 @@ export function MorrowComposer({
     togglePlan();
   };
 
-  const removeQueued = (id: number): void => {
-    if (queueBusy !== null) return;
+  const removeQueued = (item: QueueViewRow): void => {
+    if (durable) {
+      if (inbox.busyId !== null || inbox.movingId !== null) return;
+      void inbox.cancel(String(item.id));
+      return;
+    }
+    if (queueBusy !== null || typeof item.id !== 'number') return;
     setQueueError('');
-    setQueue((current) => current.filter((item) => item.id !== id));
+    setQueue((current) => current.filter((row) => row.id !== item.id));
   };
 
   const saveQueued = (): void => {
-    if (editingQueue === null || editingQueue.text.trim() === '' || queueBusy !== null) return;
+    if (editingQueue === null || editingQueue.text.trim() === '') return;
+    if (durable) {
+      if (inbox.busyId !== null) return;
+      void inbox.edit(String(editingQueue.id), editingQueue.text.trim()).then((ok) => {
+        if (ok) setEditingQueue(null);
+      });
+      return;
+    }
+    if (queueBusy !== null) return;
     setQueue((current) => current.map((item) => (
       item.id === editingQueue.id ? { ...item, text: editingQueue.text } : item
     )));
@@ -867,8 +957,14 @@ export function MorrowComposer({
     setQueueError('');
   };
 
-  const steerQueued = (item: QueuedMessage): void => {
-    if (!running || onSteer === undefined || queueBusy !== null) return;
+  const steerQueued = (item: QueueViewRow): void => {
+    if (!running) return;
+    if (durable) {
+      if (item.queueKind !== 'nextTurn' || inbox.busyId !== null) return;
+      void inbox.steer(String(item.id));
+      return;
+    }
+    if (onSteer === undefined || queueBusy !== null || typeof item.id !== 'number') return;
     if (item.attachments.length > 0) {
       setQueueError(ui('composer.queueSteerAttachment'));
       return;
@@ -889,7 +985,7 @@ export function MorrowComposer({
   return (
     <div className="mo-composer-stack">
       <form
-        className={`composer-shell mo-composer${dragging ? ' is-dragging' : ''}${queue.length > 0 ? ' mo-composer--queued' : ''}`}
+        className={`composer-shell mo-composer${dragging ? ' is-dragging' : ''}${queueCount > 0 ? ' mo-composer--queued' : ''}`}
         data-testid="morrow-composer"
         onSubmit={(event) => {
           event.preventDefault();
@@ -1358,22 +1454,25 @@ export function MorrowComposer({
       )}
       </form>
 
-      {queue.length > 0 ? (
+      {queueCount > 0 ? (
         <div className="mo-queue-dock" data-testid="morrow-composer-queue">
           <div className="mo-queue-panel">
-            {queue.length > 1 ? (
+            {queueCount > 1 ? (
               <button
                 type="button"
                 className="mo-queue-head"
                 aria-controls={queueListId}
                 aria-expanded={!queueCollapsed || editingQueue !== null}
-                disabled={queueBusy !== null || editingQueue !== null}
+                disabled={(durable ? inbox.busyId !== null || inbox.movingId !== null : queueBusy !== null) || editingQueue !== null}
                 onClick={() => { setQueueCollapsed((collapsed) => !collapsed); }}
               >
                 <span className="mo-queue-head-icon"><QueueIcon /></span>
                 <span className="mo-queue-head-count">
-                  {ui('composer.queueCount', { count: String(queue.length) })}
+                  {ui('composer.queueCount', { count: String(queueCount) })}
                 </span>
+                {queuePaused ? (
+                  <span className="mo-queue-head-paused">{ui('已暂停投递')}</span>
+                ) : null}
                 <span className="mo-queue-head-chevron">
                   {queueCollapsed ? <ChevronUp /> : <ChevronDown />}
                 </span>
@@ -1382,14 +1481,17 @@ export function MorrowComposer({
             <ul
               id={queueListId}
               className="mo-queue-list"
-              hidden={queue.length > 1 && (queueCollapsed && editingQueue === null)}
+              hidden={queueCount > 1 && (queueCollapsed && editingQueue === null)}
             >
-              {(queue.length === 1 || !queueCollapsed || editingQueue !== null ? queue : []).map((item) => {
+              {(queueCount === 1 || !queueCollapsed || editingQueue !== null ? rows : []).map((item) => {
                 const editing = editingQueue?.id === item.id;
-                const busy = queueBusy === item.id;
+                const busy = busyKey(item);
+                const actionBusy = durable
+                  ? inbox.busyId !== null || inbox.movingId !== null
+                  : queueBusy !== null;
                 return (
-                  <li key={item.id} className={`mo-queue-row${busy ? ' is-busy' : ''}`}>
-                    {queue.length === 1 && !editing ? (
+                  <li key={item.key} className={`mo-queue-row${busy ? ' is-busy' : ''}`}>
+                    {queueCount === 1 && !editing ? (
                       <span className="mo-queue-lead"><QueueIcon /></span>
                     ) : null}
                     {editing ? (
@@ -1417,7 +1519,7 @@ export function MorrowComposer({
                           className="mo-queue-action"
                           aria-label={ui('composer.queueSave')}
                           title={ui('composer.queueSave')}
-                          disabled={(editingQueue?.text ?? '').trim() === ''}
+                          disabled={(editingQueue?.text ?? '').trim() === '' || actionBusy}
                           onClick={saveQueued}
                         >
                           <CheckIcon />
@@ -1442,7 +1544,7 @@ export function MorrowComposer({
                           className="mo-queue-action"
                           aria-label={ui('composer.queueEdit')}
                           title={item.attachments.length > 0 ? ui('composer.queueEditUnsupported') : ui('composer.queueEdit')}
-                          disabled={item.attachments.length > 0 || queueBusy !== null}
+                          disabled={item.attachments.length > 0 || actionBusy}
                           onClick={() => { setEditingQueue({ id: item.id, text: item.text }); }}
                         >
                           <EditIcon />
@@ -1452,8 +1554,8 @@ export function MorrowComposer({
                           className="mo-queue-action"
                           aria-label={ui('composer.queueRemove')}
                           title={ui('composer.queueRemove')}
-                          disabled={queueBusy !== null}
-                          onClick={() => { removeQueued(item.id); }}
+                          disabled={actionBusy}
+                          onClick={() => { removeQueued(item); }}
                         >
                           <TrashIcon />
                         </button>
@@ -1464,11 +1566,17 @@ export function MorrowComposer({
                           title={
                             !running
                               ? ui('composer.queueSteerUnavailable')
-                              : item.attachments.length > 0
-                                ? ui('composer.queueSteerAttachment')
-                                : ui('composer.queueSteer')
+                              : durable && item.queueKind !== 'nextTurn'
+                                ? ui('composer.queueSteerUnavailable')
+                                : item.attachments.length > 0
+                                  ? ui('composer.queueSteerAttachment')
+                                  : ui('composer.queueSteer')
                           }
-                          disabled={!running || onSteer === undefined || queueBusy !== null}
+                          disabled={
+                            !running ||
+                            (durable ? item.queueKind !== 'nextTurn' : onSteer === undefined) ||
+                            actionBusy
+                          }
                           onClick={() => { steerQueued(item); }}
                         >
                           {busy ? <SpinnerIcon /> : <SendNowIcon />}
@@ -1479,16 +1587,18 @@ export function MorrowComposer({
                 );
               })}
             </ul>
-            {queueError !== '' ? (
+            {queueErrorText !== '' ? (
               <p className="mo-queue-error" role="alert">
-                {queueError}
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => { setQueueError(''); }}
-                >
-                  {ui('ui.6c14bd7f6f')}
-                </button>
+                {queueErrorText}
+                {durable ? null : (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => { setQueueError(''); }}
+                  >
+                    {ui('ui.6c14bd7f6f')}
+                  </button>
+                )}
               </p>
             ) : null}
           </div>
