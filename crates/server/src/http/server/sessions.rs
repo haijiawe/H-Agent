@@ -1344,45 +1344,68 @@ impl Server {
     /// cancels could both read the same queue and the second splice would
     /// address a row the first one already moved; the event fold would skip it
     /// and the operator would be told a message was gone when it was not.
-    pub(super) fn handle_inbox_cancel(&self, request: &Request, id: &str) -> ApiResult<Response> {
+    /// Shared preflight for the inbox POST routes: auth/origin, a session id,
+    /// and one JSON body with a route-specific 422 sentence when it is missing.
+    fn prepare_inbox_post<T: serde::de::DeserializeOwned>(
+        &self,
+        request: &Request,
+        id: &str,
+        missing: &str,
+    ) -> ApiResult<T> {
         self.prepare_post(request)?;
         if !valid_session_id(id) {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
         }
-        let body: crate::inbox_route::CancelRequest =
-            self.parse_json(request)?.ok_or_else(|| {
-                ApiFailure::new(
-                    422,
-                    code::UNPROCESSABLE,
-                    "a queue cancel needs the id of a pending message",
-                )
-            })?;
-        let message_id = body.id.trim();
+        self.parse_json(request)?
+            .ok_or_else(|| ApiFailure::new(422, code::UNPROCESSABLE, missing))
+    }
+
+    /// Append one inbox move while the session lock is held, mapping store
+    /// failures to the route's 500 sentence.
+    fn append_inbox_rows(
+        &self,
+        id: &str,
+        events: &[haijiawe_core::Event],
+        what: &str,
+    ) -> ApiResult<u64> {
+        let seqs = self.append_batch_locked(id, events).map_err(|error| {
+            ApiFailure::new(
+                500,
+                code::INTERNAL,
+                format!("could not append the queue {what}: {error}"),
+            )
+        })?;
+        Ok(seqs.last().copied().unwrap_or(0))
+    }
+
+    fn inbox_message_id(raw: &str, missing: &str) -> ApiResult<String> {
+        let message_id = raw.trim();
         if message_id.is_empty() {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a queue cancel needs the id of a pending message",
-            ));
+            return Err(ApiFailure::new(422, code::UNPROCESSABLE, missing));
         }
+        Ok(message_id.to_string())
+    }
+
+    pub(super) fn handle_inbox_cancel(&self, request: &Request, id: &str) -> ApiResult<Response> {
+        let body: crate::inbox_route::CancelRequest = self.prepare_inbox_post(
+            request,
+            id,
+            "a queue cancel needs the id of a pending message",
+        )?;
+        let message_id =
+            Self::inbox_message_id(&body.id, "a queue cancel needs the id of a pending message")?;
 
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        let Some(event) = haijiawe_agent::inbox::remove(id, &state.inbox, message_id) else {
+        let Some(event) = haijiawe_agent::inbox::remove(id, &state.inbox, &message_id) else {
             return Err(ApiFailure::new(
                 404,
                 code::NOT_FOUND,
                 "no such pending message",
             ));
         };
-        let seq = self.append_locked(id, &event).map_err(|error| {
-            ApiFailure::new(
-                500,
-                code::INTERNAL,
-                format!("could not append the queue cancel: {error}"),
-            )
-        })?;
+        let seq = self.append_inbox_rows(id, std::slice::from_ref(&event), "cancel")?;
         drop(_guard);
         drop(_slot);
         Ok(Response::json(
@@ -1403,30 +1426,20 @@ impl Server {
     /// `next-step` message to `next-turn` would change when the model sees it,
     /// and that is a different promise than reordering.
     pub(super) fn handle_inbox_move(&self, request: &Request, id: &str) -> ApiResult<Response> {
-        self.prepare_post(request)?;
-        if !valid_session_id(id) {
-            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
-        }
-        let body: crate::inbox_route::MoveRequest = self.parse_json(request)?.ok_or_else(|| {
-            ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a queue move needs a message id and a destination index",
-            )
-        })?;
-        let message_id = body.id.trim();
-        if message_id.is_empty() {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a queue move needs a message id and a destination index",
-            ));
-        }
+        let body: crate::inbox_route::MoveRequest = self.prepare_inbox_post(
+            request,
+            id,
+            "a queue move needs a message id and a destination index",
+        )?;
+        let message_id = Self::inbox_message_id(
+            &body.id,
+            "a queue move needs a message id and a destination index",
+        )?;
 
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        let Some((target, from)) = state.inbox.find(message_id) else {
+        let Some((target, from)) = state.inbox.find(&message_id) else {
             return Err(ApiFailure::new(
                 404,
                 code::NOT_FOUND,
@@ -1449,7 +1462,7 @@ impl Server {
             ));
         }
         let Some(event) =
-            haijiawe_agent::inbox::move_item(id, &state.inbox, message_id, body.to_index)
+            haijiawe_agent::inbox::move_item(id, &state.inbox, &message_id, body.to_index)
         else {
             return Err(ApiFailure::new(
                 404,
@@ -1457,13 +1470,7 @@ impl Server {
                 "no such pending message",
             ));
         };
-        let seq = self.append_locked(id, &event).map_err(|error| {
-            ApiFailure::new(
-                500,
-                code::INTERNAL,
-                format!("could not append the queue move: {error}"),
-            )
-        })?;
+        let seq = self.append_inbox_rows(id, std::slice::from_ref(&event), "move")?;
         drop(_guard);
         drop(_slot);
         Ok(Response::json(
@@ -1479,30 +1486,15 @@ impl Server {
     /// Edit one still-pending message's text without removing it from its
     /// queue. Id, source, timestamp and order stay put.
     pub(super) fn handle_inbox_edit(&self, request: &Request, id: &str) -> ApiResult<Response> {
-        self.prepare_post(request)?;
-        if !valid_session_id(id) {
-            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
-        }
-        let body: crate::inbox_route::EditRequest = self.parse_json(request)?.ok_or_else(|| {
-            ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a queue edit needs a message id and new text",
-            )
-        })?;
-        let message_id = body.id.trim();
-        if message_id.is_empty() {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a queue edit needs a message id and new text",
-            ));
-        }
+        let body: crate::inbox_route::EditRequest =
+            self.prepare_inbox_post(request, id, "a queue edit needs a message id and new text")?;
+        let message_id =
+            Self::inbox_message_id(&body.id, "a queue edit needs a message id and new text")?;
         validate_text(&body.text)?;
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        let Some(event) = haijiawe_agent::inbox::edit(id, &state.inbox, message_id, &body.text)
+        let Some(event) = haijiawe_agent::inbox::edit(id, &state.inbox, &message_id, &body.text)
         else {
             return Err(ApiFailure::new(
                 404,
@@ -1510,13 +1502,7 @@ impl Server {
                 "no such pending message",
             ));
         };
-        let seq = self.append_locked(id, &event).map_err(|error| {
-            ApiFailure::new(
-                500,
-                code::INTERNAL,
-                format!("could not append the queue edit: {error}"),
-            )
-        })?;
+        let seq = self.append_inbox_rows(id, std::slice::from_ref(&event), "edit")?;
         drop(_guard);
         drop(_slot);
         Ok(Response::json(
@@ -1532,26 +1518,13 @@ impl Server {
     /// queue dock). Only while a turn is running: there is no running step to
     /// steer otherwise.
     pub(super) fn handle_inbox_steer(&self, request: &Request, id: &str) -> ApiResult<Response> {
-        self.prepare_post(request)?;
-        if !valid_session_id(id) {
-            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
-        }
-        let body: crate::inbox_route::SteerRequest =
-            self.parse_json(request)?.ok_or_else(|| {
-                ApiFailure::new(
-                    422,
-                    code::UNPROCESSABLE,
-                    "a queue steer needs the id of a pending message",
-                )
-            })?;
-        let message_id = body.id.trim();
-        if message_id.is_empty() {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a queue steer needs the id of a pending message",
-            ));
-        }
+        let body: crate::inbox_route::SteerRequest = self.prepare_inbox_post(
+            request,
+            id,
+            "a queue steer needs the id of a pending message",
+        )?;
+        let message_id =
+            Self::inbox_message_id(&body.id, "a queue steer needs the id of a pending message")?;
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
@@ -1562,7 +1535,7 @@ impl Server {
                 "steer is unavailable when no turn is running",
             ));
         }
-        let Some((target, _)) = state.inbox.find(message_id) else {
+        let Some((target, _)) = state.inbox.find(&message_id) else {
             return Err(ApiFailure::new(
                 404,
                 code::NOT_FOUND,
@@ -1576,7 +1549,7 @@ impl Server {
                 "only a queued next-turn message can be steered",
             ));
         }
-        let Some(events) = haijiawe_agent::inbox::steer_to_next_step(id, &state.inbox, message_id)
+        let Some(events) = haijiawe_agent::inbox::steer_to_next_step(id, &state.inbox, &message_id)
         else {
             return Err(ApiFailure::new(
                 404,
@@ -1584,18 +1557,7 @@ impl Server {
                 "no such pending message",
             ));
         };
-        let seq = self
-            .append_batch_locked(id, &events)
-            .map_err(|error| {
-                ApiFailure::new(
-                    500,
-                    code::INTERNAL,
-                    format!("could not append the queue steer: {error}"),
-                )
-            })?
-            .last()
-            .copied()
-            .unwrap_or(0);
+        let seq = self.append_inbox_rows(id, &events, "steer")?;
         drop(_guard);
         drop(_slot);
         Ok(Response::json(
@@ -1615,18 +1577,8 @@ impl Server {
     /// which the log never assigns. Pausing never cancels a turn that is already
     /// running; it stops the next claim.
     pub(super) fn handle_inbox_pause(&self, request: &Request, id: &str) -> ApiResult<Response> {
-        self.prepare_post(request)?;
-        if !valid_session_id(id) {
-            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
-        }
         let body: crate::inbox_route::PauseRequest =
-            self.parse_json(request)?.ok_or_else(|| {
-                ApiFailure::new(
-                    422,
-                    code::UNPROCESSABLE,
-                    "a queue pause needs a paused boolean",
-                )
-            })?;
+            self.prepare_inbox_post(request, id, "a queue pause needs a paused boolean")?;
 
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
@@ -1641,13 +1593,7 @@ impl Server {
             ));
         }
         let event = haijiawe_agent::inbox::set_paused(id, body.paused);
-        let seq = self.append_locked(id, &event).map_err(|error| {
-            ApiFailure::new(
-                500,
-                code::INTERNAL,
-                format!("could not append the queue pause: {error}"),
-            )
-        })?;
+        let seq = self.append_inbox_rows(id, std::slice::from_ref(&event), "pause")?;
         drop(_guard);
         drop(_slot);
         Ok(Response::json(

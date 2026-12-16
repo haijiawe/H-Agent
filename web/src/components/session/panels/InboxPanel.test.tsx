@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HaijiaweApi } from '../../../api/core/client';
 import type { InboxReport } from '../../../api/control/inbox';
 import { InboxPanel } from './InboxPanel';
-import { interact, mount, waitFor } from '../../../test/render';
+import { interact, mount, typeInto, waitFor } from '../../../test/render';
 
 function report(overrides: Partial<InboxReport> = {}): InboxReport {
   return {
@@ -196,6 +196,51 @@ describe('InboxPanel', () => {
     );
     await waitFor(() => view.container.textContent?.includes('刚刚排队的消息') === true);
     expect(inbox).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('saves an edited message, re-reads the fold and leaves edit mode', async () => {
+    const inbox = vi
+      .fn<HaijiaweApi['inbox']>()
+      .mockResolvedValueOnce(report())
+      .mockResolvedValue(
+        report({
+          nextTurn: [
+            { id: 'turn-1', text: '改好的内容', source: 'web', at: 1_700_000_000_000 },
+          ],
+          nextStep: [],
+        }),
+      );
+    const editInbox = vi.fn(async (_id: string, messageId: string) => ({
+      id: messageId,
+      seq: 43,
+    }));
+    const view = mount(
+      <InboxPanel
+        api={{ inbox, editInbox } as unknown as HaijiaweApi}
+        sessionId="s-1"
+        onClose={() => {}}
+      />,
+    );
+    await waitFor(() => view.container.querySelectorAll('.hs-inbox-row').length === 2);
+    const editButton = Array.from(view.container.querySelectorAll('button')).find(
+      (button) => button.textContent === '编辑',
+    );
+    if (editButton === undefined) throw new Error('missing edit button');
+    interact(() => editButton.click());
+    const input = view.container.querySelector<HTMLInputElement>('.hs-inbox-edit');
+    if (input === null) throw new Error('missing edit input');
+    typeInto(input, '改好的内容');
+    const save = Array.from(view.container.querySelectorAll('button')).find(
+      (button) => button.textContent === '保存',
+    );
+    if (save === undefined) throw new Error('missing save button');
+    interact(() => save.click());
+
+    await waitFor(() => editInbox.mock.calls.length === 1);
+    expect(editInbox).toHaveBeenCalledWith('s-1', 'turn-1', '改好的内容');
+    await waitFor(() => view.container.querySelector('.hs-inbox-edit') === null);
+    expect(view.container.textContent).toContain('改好的内容');
     view.unmount();
   });
 });

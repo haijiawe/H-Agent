@@ -5,18 +5,14 @@
 // one back before the loop claims it. Sending a new prompt stays in the normal
 // composer, where the idempotency key and the turn boundary live.
 //
-// The panel polls while it is open. A queue changes as the loop consumes rows,
-// often with no event addressed to this component, so a one-shot read would
-// show a stale list right after the operator queued a second message.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// The shared controller reloads on `agent/inbox` stream frames and keeps a
+// fallback poll for a disconnected stream or a missed event.
+import { useState } from 'react';
 import type { JSX } from 'react';
 import type { HaijiaweApi } from '../../../api/core/client';
-import type { InboxItem, InboxReport } from '../../../api/control/inbox';
+import type { InboxItem } from '../../../api/control/inbox';
+import { useInboxController } from '../../../state/session/useInboxController';
 import { t as ui } from '../../../i18n';
-
-function failureText(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
-}
 
 function short(text: string): string {
   const trimmed = text.trim();
@@ -59,11 +55,18 @@ function Queue({
   movingId: string | null;
   onCancel(id: string): void;
   onMove(id: string, toIndex: number): void;
-  onEdit(id: string, text: string): void;
+  onEdit(id: string, text: string): Promise<boolean>;
   onSteer(id: string): void;
 }): JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+
+  async function save(id: string): Promise<void> {
+    const text = editText.trim();
+    if (text === '') return;
+    if (await onEdit(id, text)) setEditingId(null);
+  }
+
   return (
     <section className="hs-inbox-queue" aria-label={label}>
       <header className="hs-inbox-queue-head">
@@ -87,7 +90,7 @@ function Queue({
                     onChange={(event) => setEditText(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' && editText.trim() !== '') {
-                        onEdit(row.id, editText.trim());
+                        void save(row.id);
                       }
                       if (event.key === 'Escape') setEditingId(null);
                     }}
@@ -106,7 +109,7 @@ function Queue({
                       type="button"
                       className="hs-inbox-cancel"
                       disabled={busyId === row.id || editText.trim() === ''}
-                      onClick={() => onEdit(row.id, editText.trim())}
+                      onClick={() => void save(row.id)}
                     >
                       {ui('保存')}
                     </button>
@@ -203,120 +206,20 @@ export function InboxPanel({
   refreshKey?: number;
   onClose(): void;
 }): JSX.Element {
-  const [report, setReport] = useState<InboxReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [movingId, setMovingId] = useState<string | null>(null);
-  const [pausing, setPausing] = useState(false);
-  const live = useRef(true);
-
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const next = await api.inbox(sessionId);
-      if (!live.current) return;
-      setReport(next);
-      setError(null);
-    } catch (failure: unknown) {
-      if (live.current) setError(failureText(failure));
-    }
-  }, [api, sessionId]);
-
-  useEffect(() => {
-    live.current = true;
-    setReport(null);
-    setError(null);
-    void load();
-    const timer = window.setInterval(() => void load(), 4000);
-    return () => {
-      live.current = false;
-      window.clearInterval(timer);
-    };
-  }, [load]);
-
-  // `agent/inbox` arrives over the session WebSocket and bumps refreshKey;
-  // reload immediately instead of waiting for the fallback poll. The interval
-  // above only covers a disconnected stream or a missed frame.
-  useEffect(() => {
-    if (refreshKey !== 0) void load();
-  }, [load, refreshKey]);
-
-  async function cancel(id: string): Promise<void> {
-    setBusyId(id);
-    setActionError(null);
-    try {
-      await api.cancelInbox(sessionId, id);
-      // Re-read instead of splicing locally: another process may have claimed a
-      // different row while this request was in flight, and the log is the only
-      // thing that says what is still pending.
-      await load();
-    } catch (failure: unknown) {
-      setActionError(failureText(failure));
-      await load();
-    } finally {
-      if (live.current) setBusyId(null);
-    }
-  }
-
-  async function move(id: string, toIndex: number): Promise<void> {
-    setMovingId(id);
-    setActionError(null);
-    try {
-      await api.moveInbox(sessionId, id, toIndex);
-      // The new order is a log fold, so read it back rather than trusting the
-      // local array: a claim on either neighbour would invalidate the index.
-      await load();
-    } catch (failure: unknown) {
-      setActionError(failureText(failure));
-      await load();
-    } finally {
-      if (live.current) setMovingId(null);
-    }
-  }
-
-  async function edit(id: string, text: string): Promise<void> {
-    setBusyId(id);
-    setActionError(null);
-    try {
-      await api.editInbox(sessionId, id, text);
-      await load();
-    } catch (failure: unknown) {
-      setActionError(failureText(failure));
-      await load();
-    } finally {
-      if (live.current) setBusyId(null);
-    }
-  }
-
-  async function steer(id: string): Promise<void> {
-    setBusyId(id);
-    setActionError(null);
-    try {
-      await api.steerInbox(sessionId, id);
-      await load();
-    } catch (failure: unknown) {
-      setActionError(failureText(failure));
-      await load();
-    } finally {
-      if (live.current) setBusyId(null);
-    }
-  }
-
-  async function pause(next: boolean): Promise<void> {
-    setPausing(true);
-    setActionError(null);
-    try {
-      await api.pauseInbox(sessionId, next);
-      // The toggle is a log row; re-read so the banner reflects the fold, not
-      // the button that was just clicked.
-      await load();
-    } catch (failure: unknown) {
-      setActionError(failureText(failure));
-      await load();
-    } finally {
-      if (live.current) setPausing(false);
-    }
-  }
+  const {
+    report,
+    loadError: error,
+    actionError,
+    busyId,
+    movingId,
+    pausing,
+    load,
+    cancel,
+    move,
+    edit,
+    steer,
+    pause,
+  } = useInboxController(api, sessionId, refreshKey);
 
   const total = report === null ? 0 : report.nextTurn.length + report.nextStep.length;
 
@@ -382,7 +285,7 @@ export function InboxPanel({
               movingId={movingId}
               onCancel={(id) => void cancel(id)}
               onMove={(id, to) => void move(id, to)}
-              onEdit={(id, text) => void edit(id, text)}
+              onEdit={(id, text) => edit(id, text)}
               onSteer={(id) => void steer(id)}
             />
             <Queue
@@ -395,7 +298,7 @@ export function InboxPanel({
               movingId={movingId}
               onCancel={(id) => void cancel(id)}
               onMove={(id, to) => void move(id, to)}
-              onEdit={(id, text) => void edit(id, text)}
+              onEdit={(id, text) => edit(id, text)}
               onSteer={(id) => void steer(id)}
             />
           </>

@@ -4,15 +4,12 @@
 // The queue belongs to the log, not this component: every action re-reads the
 // inbox snapshot instead of splicing a local array, so another process claiming
 // the head cannot leave a stale row on screen.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { JSX } from 'react';
 import type { HaijiaweApi } from '../../api/core/client';
-import type { InboxItem, InboxReport } from '../../api/control/inbox';
+import type { InboxItem } from '../../api/control/inbox';
+import { useInboxController } from '../../state/session/useInboxController';
 import { t as ui } from '../../i18n';
-
-function failureText(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
-}
 
 function short(text: string): string {
   const trimmed = text.trim();
@@ -31,56 +28,14 @@ export function QueueDock({
   /** `inboxSeq` from the session store: an `agent/inbox` frame just arrived. */
   refreshKey: number;
 }): JSX.Element | null {
-  const [report, setReport] = useState<InboxReport | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const { report, loadError, actionError, busyId, edit, steer, cancel } =
+    useInboxController(api, sessionId, refreshKey);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const live = useRef(true);
 
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const next = await api.inbox(sessionId);
-      if (!live.current) return;
-      setReport(next);
-      setError(null);
-    } catch (failure: unknown) {
-      if (live.current) setError(failureText(failure));
-    }
-  }, [api, sessionId]);
-
-  useEffect(() => {
-    live.current = true;
-    setReport(null);
-    setError(null);
-    setEditingId(null);
-    void load();
-    const timer = window.setInterval(() => void load(), 4000);
-    return () => {
-      live.current = false;
-      window.clearInterval(timer);
-    };
-  }, [load, sessionId]);
-
-  // Every `agent/inbox` log row bumps refreshKey; the dock follows the stream
-  // without waiting for the fallback poll when connected.
-  useEffect(() => {
-    if (refreshKey !== 0) void load();
-  }, [load, refreshKey]);
-
-  async function run(id: string, action: () => Promise<unknown>): Promise<void> {
-    setBusyId(id);
-    setError(null);
-    try {
-      await action();
-      await load();
-      setEditingId(null);
-    } catch (failure: unknown) {
-      setError(failureText(failure));
-      await load();
-    } finally {
-      if (live.current) setBusyId(null);
-    }
+  async function run(action: () => Promise<boolean>): Promise<void> {
+    const ok = await action();
+    if (ok) setEditingId(null);
   }
 
   const nextTurn = report?.nextTurn ?? [];
@@ -101,7 +56,7 @@ export function QueueDock({
             onChange={(event) => setEditText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && editText.trim() !== '') {
-                void run(item.id, () => api.editInbox(sessionId, item.id, editText.trim()));
+                void run(() => edit(item.id, editText.trim()));
               }
               if (event.key === 'Escape') setEditingId(null);
             }}
@@ -116,7 +71,7 @@ export function QueueDock({
                 type="button"
                 className="link-button"
                 disabled={busy || editText.trim() === ''}
-                onClick={() => void run(item.id, () => api.editInbox(sessionId, item.id, editText.trim()))}
+                onClick={() => void run(() => edit(item.id, editText.trim()))}
               >
                 {ui('保存')}
               </button>
@@ -143,7 +98,7 @@ export function QueueDock({
                   className="link-button"
                   disabled={busy || !running}
                   title={running ? ui('把这条排队消息转成当前回合的插话') : ui('只有回合运行时才能插话')}
-                  onClick={() => void run(item.id, () => api.steerInbox(sessionId, item.id))}
+                  onClick={() => void run(() => steer(item.id))}
                 >
                   {ui('插话')}
                 </button>
@@ -153,7 +108,7 @@ export function QueueDock({
                 className="link-button composer-queue-withdraw"
                 disabled={busy}
                 title={ui('在 agent 领取之前撤回这条消息')}
-                onClick={() => void run(item.id, () => api.cancelInbox(sessionId, item.id))}
+                onClick={() => void run(() => cancel(item.id))}
               >
                 {busy ? ui('处理中…') : ui('撤回')}
               </button>
@@ -164,6 +119,7 @@ export function QueueDock({
     );
   };
 
+  const error = actionError ?? loadError;
   return (
     <section className="composer-queue-dock" data-testid="queue-dock" aria-label={ui('排队消息')}>
       <header className="composer-queue-head">
