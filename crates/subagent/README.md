@@ -6,6 +6,8 @@ public:
   - Options
   - Runner
   - CallContext
+  - Delivery / SendReceipt
+  - control_tools / LIST_NAME / WAIT_NAME / SEND_NAME / INTERRUPT_NAME / CODE_WAIT_TIMEOUT / CODE_NO_CHILD / CODE_NOT_AUTHORIZED / CODE_BUSY
   - Canceller
   - Logger / NoopLogger
   - ChildRun
@@ -57,6 +59,7 @@ gate: cargo test -p agent-subagent --offline
 - **搜索外壳（可选）**：`Options::search/core/catalog` 让 child 也走主 agent 的 `SearchingRunner`：只广告 `core` + `tool_search`，长尾 schema 搜索后才出现。目录由宿主用 `CatalogRender` 渲染，且必须基于 `ToolFilter` 过滤后的 specs；`catalog: None` 时宁可退回“全量 schema”，也不会藏掉工具却不给名字。嵌套 `subagent` 与结构化输出的 `structured_output` 固定留在 core；进程外后端不追加目录，因为它的工具面由 worker 自己决定。
 - **持久身份（S1）**：child 起跑时，它自己的日志在 `session/start` 之后写一条 `subagent/descriptor`（`version:3`，`mode:"one-shot"`，`provider:"local"`），log-only、永不进模型历史、survive compaction。父日志一侧的 `subagent/catalog` **由父会话的 agent loop 写，不由本 crate 写**：`Runner` 只是从 `Options::parent_log`（只读）里 fold 已用的同名、用 `names::reserve` 分配一个 `agent-N`、把 `CatalogEntry` 放进 `ChildRun::catalog`，`tool.rs` 再把它塞进 `ToolResult.meta["subagentCatalog"]`，loop 看到这个 meta 才追加事件（同 `contextBlock` 的通道）。没有父日志（例如 team worker）就没有名字、没有 catalog 行——它的 transcript 属于 board，不属于某个 session。
 - **冷恢复（S3）**：`continuable:true` 时 child 的 descriptor 写 `mode:"continuable"`，且**不写终态 `session/end`**——它的最后一个 `turn/end` 就是休息态。此后 `Runner::resume(childId, prompt, system, model)` 打开**同一个**子日志、追加一个新 turn，全程只靠 durable 日志、不依赖任何内存中的 activation，所以换一个进程也能续跑。one-shot child、已写 `session/end` 的 child、形态不是 child id 的字符串（`is_child_id`：≤64 字节、仅 ASCII 字母数字与 `-`、非 `.`/`..`）都在写任何事件之前被拒并说明原因。这就是 child 能跨重启活下来的原因：承载它的是日志，不是活着的进程。
+- **实时控制（四个控制工具）**：`Runner::control_tools` 在父会话已知时注册 `list_agents`、`wait_agent`、`send_message`、`interrupt_agent`。`send_message` 用同一个 `Runner::send_message(child_id, text, Delivery)`：在子日志的排他锁内重新 fold inbox 并追加 `agent/inbox` 行（`steer`→`next-step`，`queue`→`next-turn`），避免与正在写的子代理交错；运行中的子代理在下一步前 claim steer，或在当前回合后由 `drain_queued`/`kick` 消费 queue；空闲的 continuable child 会起 detached 线程 `wake`，结算再写入父日志。已结束的子代理返回 `input_closed`，别进程持有日志锁返回 `child_busy`。`interrupt_agent` 先按子 id 撤销进程内 cancel token，找不到时写 `.cancel` marker 交给跨进程 watcher；对 idle/finished 如实报 `interrupted:false`。`CallContext::steering` 是给团队 worker 之类的调用方在每一步模型调用前注入内存 steering 的钩子。
 - **多后端（G7）**：`Providers` 是具名注册表，`Options.backend_name` 选默认那一个；`config.json` 的 `subagent.providers[]` 让操作员把任意讲这套单行协议的程序注册成后端，`agent subagent worker` 只是默认的那一个。重名注册被拒（`Conflict`）——「哪份代码跑了我」不该取决于注册顺序。
 - **进程外后端（S5）**：`Options::backend: Option<Arc<dyn Backend>>` 决定 child **在哪**跑。`None`（默认）就是上面这套进程内路径；`Some(ProcessBackend)` 则把 child 交给另一个进程——目前唯一实现是 `spawn` **我们自己的二进制**的 `agent subagent worker`，一行请求 JSON 进、一行响应 JSON 出（`BackendRequest`/`BackendOutcome`，`v=1`，op=`run`/`resume`）。它不调用任何 DSH/DS 服务，是一个真正独立的第二进程（自己的内存、崩溃域、环境）。选后端时**不写本地 child log**——那份 transcript 归 worker 所有；父侧仍照旧预留 sibling 名并回填 catalog 行，因为那是父日志的事。并发池与深度上限仍在这一侧生效，后端只决定合法的 child 跑在哪。嵌套 child 强制 `backend: None`（不自我递归）。
 
@@ -91,9 +94,15 @@ impl Runner {
                      Mode, Option<&str>) -> agent_core::Result<ChildRun>;
     pub fn resume(&self, child_id: &str, prompt, system_override, model_override)
         -> agent_core::Result<ChildRun>;
+    pub fn send_message(self: &Arc<Self>, child_id: &str, text: &str, Delivery)
+        -> agent_core::Result<SendReceipt>;
+    pub fn wake(&self, child_id: &str) -> agent_core::Result<Option<ChildRun>>;
+    pub fn interrupt(&self, child_id: &str) -> bool;
+    pub fn control_tools(self: &Arc<Self>) -> Vec<Arc<dyn agent_tool::Tool>>;
     pub fn max_depth(&self) -> usize;
 }
-pub struct CallContext { cancel, parent_session_id, workspace }
+pub struct CallContext { cancel, parent_session_id, workspace, tool_filter,
+                         persona, isolate, steering: Option<SteeringHook> }
 pub struct ChildRun { id, path, model, steps, turns, text, structured,
                        error, cancelled, name: Option<String>,
                        catalog: Option<serde_json::Value>, mode: Mode }

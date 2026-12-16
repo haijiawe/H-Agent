@@ -26,20 +26,31 @@ use crate::options::{Options, DEFAULT_MAX_ACTIVE, DEFAULT_MAX_DEPTH};
 use crate::structured::{GuardedTool, StructuredOutputTool, STRUCTURED_OUTPUT_TOOL};
 use crate::tool::{DelegateTool, DepthExceeded, TOOL_NAME};
 
-/// How a prompt reaches a child. In an asynchronous runtime these differ (queue
-/// waits for the next turn, steer interrupts the current step). h runs a
-/// child synchronously, so there is no in-flight step to interrupt: both append
-/// a turn. The distinction is kept because the tools and callers already speak
-/// it, and a future async backend can honour it.
+/// How a message reaches a child. [`Runner::send_message`] maps `Steer` to the
+/// durable `next-step` queue (seen before the next model step) and `Queue` to
+/// `next-turn` (a fresh turn after the current one). The older synchronous
+/// [`Runner::deliver`] still appends a turn directly for callers that drive a
+/// child outside the inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
     Queue,
     Steer,
 }
 
+/// What `Runner::send_message` accepted. The durable message is already in the
+/// child's log when this returns; `started` says a detached wake thread was
+/// launched because the child was idle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendReceipt {
+    pub child_id: String,
+    pub message_id: String,
+    pub delivery: Delivery,
+    pub started: bool,
+}
+
 /// What a direct `Runner::run` call needs from its caller. The tool builds one
 /// of these internally; there is no context parameter on `agent_tool::Tool`.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct CallContext {
     /// Polled by the child agent at every stream boundary.
     pub cancel: Cancel,
@@ -55,6 +66,11 @@ pub struct CallContext {
     /// Run this child in a fresh git worktree. The parent tree must be clean;
     /// setup fails closed rather than silently sharing a writable tree.
     pub isolate: bool,
+    /// In-memory steering text polled before every model step after the first.
+    /// Team workers use this to surface mailbox messages that arrive while the
+    /// worker is running. Durable inbox rows remain the normal subagent path;
+    /// this seam is for callers whose live channel lives outside the session log.
+    pub steering: Option<agent_agent::SteeringHook>,
 }
 
 /// A counting semaphore with a cancellable wait: up to `capacity` children run
@@ -155,9 +171,10 @@ impl Runner {
         self.max_depth
     }
 
-    /// The read-only tools over this runner's children: `list_agents` and
-    /// `wait_agent`. Empty when the parent session is unknown — a listing that
-    /// cannot say whose children it lists would be guessing.
+    /// The list/wait/message/interrupt tools over this runner's children.
+    /// When the parent session is unknown the tree tools still register but
+    /// refuse each call — a listing that cannot say whose children it lists
+    /// would be guessing.
     pub fn control_tools(self: &Arc<Self>) -> Vec<Arc<dyn Tool>> {
         crate::control::control_tools(self)
     }
@@ -235,6 +252,173 @@ impl Runner {
     /// control entry point a UI or a tool uses so the intent is on the record.
     pub fn deliver(&self, child_id: &str, prompt: &str, _delivery: Delivery) -> Result<ChildRun> {
         self.resume(child_id, prompt, "", "")
+    }
+
+    /// Put a message in a child's durable inbox and, when the child is idle,
+    /// wake it on a detached thread.
+    ///
+    /// A running child receives `Steer` as `next-step` (before its next model
+    /// call) and `Queue` as `next-turn` (a fresh turn after the current one; the
+    /// runner drains it before settling). An idle continuable child is woken via
+    /// [`Runner::wake`], and its settlement is written to the parent inbox.
+    /// A finished child is refused: there is no loop left to read the message.
+    ///
+    /// The enqueue is a normal `agent/inbox` row on the child log, so the fact
+    /// survives a restart and readers fold it without a second ledger. A child
+    /// owned by another process holds that log's lifetime write lock, so live
+    /// injection fails with `Conflict` instead of corrupting the log.
+    pub fn send_message(
+        self: &Arc<Self>,
+        child_id: &str,
+        text: &str,
+        delivery: Delivery,
+    ) -> Result<SendReceipt> {
+        if !crate::child::is_child_id(child_id) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("subagent: not a child id: {child_id:?}"),
+            ));
+        }
+        if text.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "subagent: message must not be empty",
+            ));
+        }
+        let path = crate::child::child_log_path(&self.options.data_dir, child_id);
+        if !path.is_file() {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("subagent: no such child session: {}", path.display()),
+            ));
+        }
+        let store = agent_session::Store::open(
+            &path,
+            agent_session::Options {
+                no_fsync: true,
+                ..agent_session::Options::default()
+            },
+        )?;
+        // Read-decide-append must be one transaction: another thread in this
+        // process (the running child) may claim or enqueue between our fold and
+        // append, and the splice index is relative to that snapshot. The
+        // exclusive lock serialises both same-process handles and other
+        // processes; try_lock refuses a child owned elsewhere immediately.
+        let guard = store.try_lock_exclusive().map_err(|error| {
+            if error.kind() == ErrorKind::Conflict {
+                Error::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "subagent: child {child_id} is being written by another process; \
+                         live inbox delivery needs a child owned by this process"
+                    ),
+                )
+            } else {
+                error
+            }
+        })?;
+        let mut events = Vec::new();
+        store.read_from(0, |event| {
+            events.push(event.clone());
+            Ok(())
+        })?;
+        let status = crate::control::status_of(&events);
+        if status == "finished" {
+            return Err(Error::new(
+                ErrorKind::Refused,
+                format!("subagent: child {child_id} already ended and cannot receive messages"),
+            ));
+        }
+        if status != "running" && status != "idle" {
+            return Err(Error::new(
+                ErrorKind::Refused,
+                format!("subagent: child {child_id} is not ready to receive messages ({status})"),
+            ));
+        }
+        let pending = agent_agent::inbox::fold(&events);
+        let mut msg = agent_agent::inbox::Msg::new(text)?;
+        if !self.options.parent_session_id.trim().is_empty() {
+            msg = msg.with_source(format!("agent:{}", self.options.parent_session_id));
+        }
+        let target = match delivery {
+            Delivery::Steer => agent_agent::inbox::Target::NextStep,
+            Delivery::Queue => agent_agent::inbox::Target::NextTurn,
+        };
+        let event = agent_agent::inbox::enqueue(child_id, target, &pending, &msg);
+        store.append(&event)?;
+        let message_id = msg.id.clone();
+        let started = status == "idle";
+        drop(guard);
+        if started {
+            let runner = Arc::clone(self);
+            let id = child_id.to_string();
+            std::thread::spawn(move || match runner.wake(&id) {
+                Ok(Some(out)) => {
+                    let _ = runner.leave_settlement(&Ok(out));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = runner.leave_settlement(&Err(error));
+                }
+            });
+        }
+        Ok(SendReceipt {
+            child_id: child_id.to_string(),
+            message_id,
+            delivery,
+            started,
+        })
+    }
+
+    /// Wake a continuable child to drain its durable inbox. Returns `None` when
+    /// another waker already consumed the messages, so two racing wake threads
+    /// never produce two settlement notices.
+    pub fn wake(&self, child_id: &str) -> Result<Option<ChildRun>> {
+        self.lock.run(child_id, || self.wake_locked(child_id))
+    }
+
+    fn wake_locked(&self, child_id: &str) -> Result<Option<ChildRun>> {
+        if self.options.canceller.is_cancelled() {
+            return Err(agent_agent::cancelled_error());
+        }
+        if self.resolve_backend()?.is_some() {
+            return Err(Error::new(
+                ErrorKind::Refused,
+                "subagent: an external backend child has no local inbox to wake",
+            ));
+        }
+        let (mut out, store, agent, cancel, _model) =
+            self.open_continuable_agent(child_id, "", "")?;
+        self.options
+            .canceller
+            .register(out.id.clone(), cancel.clone());
+        let (watch_done, watcher) = self.watch_cancel(&out.id);
+        let (results, loop_error) = agent.kick();
+        self.options.canceller.unregister(&out.id);
+        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = watcher.join();
+        if results.is_empty() {
+            if let Some(error) = loop_error {
+                return Err(error);
+            }
+            return Ok(None);
+        }
+        let last = results.last().cloned().unwrap_or_default();
+        out.steps = results.iter().map(|run| run.steps).sum();
+        out.error = loop_error;
+        out.cancelled = cancel.is_cancelled()
+            || last.reason == agent_agent::TURN_CANCELLED
+            || out
+                .error
+                .as_ref()
+                .map(agent_agent::is_cancelled)
+                .unwrap_or(false);
+        let (turns, text, usage) = read_child_facts(&store);
+        out.turns = turns;
+        out.usage = usage;
+        out.text = text;
+        out.structured = read_structured(&store);
+        Ok(Some(out))
     }
 
     pub(crate) fn semaphore(&self) -> &Semaphore {
@@ -567,6 +751,9 @@ impl Runner {
         agent_opt.max_steps = self.options.effective_max_steps();
         agent_opt.clock = Arc::clone(&self.options.clock);
         agent_opt.cancel = ctx.cancel.clone();
+        if let Some(steering) = &ctx.steering {
+            agent_opt.steering = Some(Arc::clone(steering));
+        }
 
         let agent = agent_agent::Agent::new(agent_opt)?;
         self.options
@@ -574,6 +761,8 @@ impl Runner {
             .register(out.id.clone(), ctx.cancel.clone());
         let (watch_done, watcher) = self.watch_cancel(&out.id);
         let (run_result, loop_error) = agent.run(prompt);
+        let (run_result, loop_error) =
+            self.drain_queued(&agent, run_result, loop_error, ctx.cancel.is_cancelled());
         self.options.canceller.unregister(&out.id);
         watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
@@ -656,7 +845,53 @@ impl Runner {
         // the id's shape is validated: an id that is not a child id must be
         // reported as such, not as an archive problem. Reopening writes nothing,
         // so no work has been admitted when the archive check runs.
-        let (mut out, store) = reopen_child_log(&self.options, child_id)?;
+        let (mut out, store, agent, cancel, model) =
+            self.open_continuable_agent(child_id, system_override, model_override)?;
+        self.options
+            .canceller
+            .register(out.id.clone(), cancel.clone());
+        let (watch_done, watcher) = self.watch_cancel(&out.id);
+        let (run_result, loop_error) = agent.run(prompt);
+        let (run_result, loop_error) =
+            self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
+        self.options.canceller.unregister(&out.id);
+        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = watcher.join();
+
+        out.model = model;
+        out.steps = run_result.steps;
+        out.error = loop_error;
+        out.cancelled = cancel.is_cancelled()
+            || run_result.reason == agent_agent::TURN_CANCELLED
+            || out
+                .error
+                .as_ref()
+                .map(agent_agent::is_cancelled)
+                .unwrap_or(false);
+        let (turns, text, usage) = read_child_facts(&store);
+        out.turns = turns;
+        out.usage = usage;
+        out.text = text;
+        out.structured = read_structured(&store);
+        Ok(out)
+    }
+
+    /// Reopen a continuable child and build its agent for another turn or a
+    /// wake drain. Both resume and wake share this so their model, tools,
+    /// workspace and depth cannot drift apart.
+    fn open_continuable_agent(
+        &self,
+        child_id: &str,
+        system_override: &str,
+        model_override: &str,
+    ) -> Result<(
+        ChildRun,
+        Arc<agent_session::Store>,
+        agent_agent::Agent,
+        Cancel,
+        String,
+    )> {
+        let (out, store) = reopen_child_log(&self.options, child_id)?;
         crate::archive::admit(&self.options.data_dir, child_id)?;
 
         let model = if model_override.trim().is_empty() {
@@ -704,25 +939,38 @@ impl Runner {
         agent_opt.cancel = cancel.clone();
 
         let agent = agent_agent::Agent::new(agent_opt)?;
-        self.options
-            .canceller
-            .register(out.id.clone(), cancel.clone());
-        let (watch_done, watcher) = self.watch_cancel(&out.id);
-        let (run_result, loop_error) = agent.run(prompt);
-        self.options.canceller.unregister(&out.id);
-        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = watcher.join();
+        Ok((out, store, agent, cancel, model))
+    }
 
-        out.model = model;
-        out.steps = run_result.steps;
-        out.error = loop_error;
-        out.cancelled = run_result.reason == agent_agent::TURN_CANCELLED;
-        let (turns, text, usage) = read_child_facts(&store);
-        out.turns = turns;
-        out.usage = usage;
-        out.text = text;
-        out.structured = read_structured(&store);
-        Ok(out)
+    /// After a child's turn ends, drain durable `next-step`/`next-turn` rows
+    /// that arrived while it was running. Without this a `Queue` message would
+    /// sit in the log until someone resumed the child; with it, a queued
+    /// message extends the same live run before a one-shot child writes
+    /// `session/end`. `agent.kick()` is the same claim loop the resident host
+    /// uses, so claim/steer/empty-turn semantics have one implementation.
+    fn drain_queued(
+        &self,
+        agent: &agent_agent::Agent,
+        mut run_result: agent_agent::RunResult,
+        mut loop_error: Option<Error>,
+        cancelled: bool,
+    ) -> (agent_agent::RunResult, Option<Error>) {
+        if cancelled {
+            return (run_result, loop_error);
+        }
+        let (more, more_error) = agent.kick();
+        if let Some(error) = more_error {
+            if loop_error.is_none() {
+                loop_error = Some(error);
+            }
+        }
+        if let Some(last) = more.last() {
+            let steps = run_result.steps + more.iter().map(|run| run.steps).sum::<usize>();
+            let mut merged = last.clone();
+            merged.steps = steps;
+            run_result = merged;
+        }
+        (run_result, loop_error)
     }
 
     /// The parent tools a child may actually call, after the per-child filter

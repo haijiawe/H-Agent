@@ -739,6 +739,18 @@ impl Store {
     /// read-decide-write transaction, not for a long-lived writer: a normal
     /// `Store` holds the lock for its lifetime after its first append.
     pub fn lock_exclusive(&self) -> Result<StoreLock<'_>> {
+        self.exclusive(true)
+    }
+
+    /// Like [`Store::lock_exclusive`], but refuses immediately with `Conflict`
+    /// when another process holds the writer, instead of waiting for it to
+    /// finish. Used for short read-decide-write transactions that have a live
+    /// alternative (for example, steering a running child's inbox).
+    pub fn try_lock_exclusive(&self) -> Result<StoreLock<'_>> {
+        self.exclusive(false)
+    }
+
+    fn exclusive(&self, wait: bool) -> Result<StoreLock<'_>> {
         let mut state = self
             .writer
             .state
@@ -746,15 +758,39 @@ impl Store {
             .unwrap_or_else(|poison| poison.into_inner());
         // Writer state first, handle mutex second — the same order `append` uses.
         if !state.held {
-            self.writer.file.lock().map_err(|error| {
-                Error::new(
-                    ErrorKind::Conflict,
-                    format!(
-                        "store: could not lock {}: {error}; another process may be writing this session",
-                        sidecar_path(&self.path()).display()
-                    ),
-                )
-            })?;
+            if wait {
+                self.writer.file.lock().map_err(|error| {
+                    Error::new(
+                        ErrorKind::Conflict,
+                        format!(
+                            "store: could not lock {}: {error}; another process may be writing this session",
+                            sidecar_path(&self.path()).display()
+                        ),
+                    )
+                })?;
+            } else {
+                match self.writer.file.try_lock() {
+                    Ok(()) => {}
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        return Err(Error::new(
+                            ErrorKind::Conflict,
+                            format!(
+                                "store: {} is being written by another process",
+                                sidecar_path(&self.path()).display()
+                            ),
+                        ))
+                    }
+                    Err(std::fs::TryLockError::Error(error)) => {
+                        return Err(Error::new(
+                            ErrorKind::Conflict,
+                            format!(
+                                "store: could not lock {}: {error}; another process may be writing this session",
+                                sidecar_path(&self.path()).display()
+                            ),
+                        ))
+                    }
+                }
+            }
             state.held = true;
         }
         let mut inner = self.lock();

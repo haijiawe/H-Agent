@@ -72,7 +72,10 @@ pub use child::{child_log_path, format_stamp, is_child_id, new_child_id, ChildRu
 pub use continuation::{
     agent_message, settlement_notice, settlement_summary, with_result_guidance, RESULT_GUIDANCE,
 };
-pub use control::{control_tools, CODE_NO_CHILD, CODE_WAIT_TIMEOUT, LIST_NAME, WAIT_NAME};
+pub use control::{
+    control_tools, CODE_BUSY, CODE_NO_CHILD, CODE_NOT_AUTHORIZED, CODE_WAIT_TIMEOUT,
+    INTERRUPT_NAME, LIST_NAME, SEND_NAME, WAIT_NAME,
+};
 pub use descriptor::{Descriptor, Mode, ToolFilter, SUBAGENT_DESCRIPTOR_VERSION};
 pub use error_code::{from_error, from_kind, Code, ALL as ERROR_CODES};
 pub use list::{descendants, render_tree, resolve_name, Diagnostic, Node};
@@ -86,7 +89,7 @@ pub use options::{
     DEFAULT_MAX_DEPTH, DEFAULT_MAX_STEPS,
 };
 pub use providers::Providers;
-pub use runner::{CallContext, Delivery, Runner};
+pub use runner::{CallContext, Delivery, Runner, SendReceipt};
 pub use structured::{spec as structured_spec, CODE_TERMINATED, STRUCTURED_OUTPUT_TOOL};
 pub use timing::{of_child, of_log, Timing};
 pub use tool::{

@@ -147,10 +147,21 @@ pub struct Call<'a> {
     /// Messages drained from this worker's inbox just before the run started.
     ///
     /// Handed over here rather than left in the file so the runner does not have
-    /// to know the mailbox exists. A message that arrives *during* the run is not
-    /// in this list; it is delivered by the next dispatch, which is what makes a
-    /// worker's starting state reproducible from the transcript.
+    /// to know the mailbox exists. A message that arrives *during* the run is
+    /// available through [`Call::mailbox`] while the worker is live, and remains
+    /// in the durable inbox for a runner that cannot poll it mid-run.
     pub mail: Vec<crate::Message>,
+    /// Shared live view of the team's mailbox, if this plan has one.
+    ///
+    /// Cloned from the dispatcher's [`crate::Mailbox`], so its in-memory cursor
+    /// continues after the pre-run drain: calling `drain` inside a runner returns
+    /// only messages sent since the worker started. A runner that does not poll
+    /// this still works; the message stays in the inbox until the next dispatch.
+    pub mailbox: Option<crate::Mailbox>,
+    /// The plan's cancellation flag. A runner that can stop an in-flight worker
+    /// should poll it (and cancel its child when it flips); a runner that cannot
+    /// still lets the dispatcher stop work that has not begun.
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Call<'_> {

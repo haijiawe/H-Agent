@@ -1703,27 +1703,31 @@ fn a_subagent_is_registered_when_enabled_and_asks_before_spending() {
 }
 
 #[test]
-fn the_two_read_only_tools_over_children_ride_with_the_subagent_tool() {
+fn the_four_child_tools_ride_with_the_subagent_tool() {
     let dir = scratch("subagent-control");
     let mut cfg = Config::defaults();
     cfg.model = "fake-model".to_string();
+    let names = [
+        agent_subagent::LIST_NAME,
+        agent_subagent::WAIT_NAME,
+        agent_subagent::SEND_NAME,
+        agent_subagent::INTERRUPT_NAME,
+    ];
 
     // Off: nothing about children is advertised, not even a listing.
     let off = build(build_options(&cfg, &dir, ".")).expect("build without subagents");
-    assert!(off.registry.lookup(agent_subagent::LIST_NAME).is_none());
-    assert!(off.registry.lookup(agent_subagent::WAIT_NAME).is_none());
+    for name in names {
+        assert!(off.registry.lookup(name).is_none(), "{name} leaked while off");
+    }
 
-    // On: both, from the same runner, with no extra approval — they only read
-    // logs this process's own delegation wrote.
+    // On: all four, from the same runner, with no extra approval — they act on
+    // descendants this process's own delegation created and refuse strangers.
     cfg.subagent.max_depth = 1;
     let wired = build(build_options(&cfg, &dir, ".")).expect("build with subagents");
-    for name in [agent_subagent::LIST_NAME, agent_subagent::WAIT_NAME] {
+    for name in names {
         assert!(wired.registry.lookup(name).is_some(), "{name} is missing");
     }
-    let got = decisions(
-        &wired,
-        &[agent_subagent::LIST_NAME, agent_subagent::WAIT_NAME],
-    );
+    let got = decisions(&wired, &names);
     for (name, decision, why) in got {
         assert_eq!(decision, "allow", "{name} must not need approval: {why}");
     }

@@ -521,6 +521,96 @@ fn mail_sent_before_the_worker_starts_is_handed_to_the_runner() {
 }
 
 #[test]
+fn a_running_worker_can_drain_mail_that_arrives_after_start() {
+    let (dir, board) = board("mail-live");
+    let mailbox = Mailbox::open(&dir).expect("open mailbox");
+    mailbox
+        .send("lead", "alpha", "first note")
+        .expect("send before start");
+    let sender = mailbox.clone();
+    let live_seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&live_seen);
+    let runner = RecordingRunner::from_fn(move |call: &Call<'_>| {
+        let live = call
+            .mailbox
+            .as_ref()
+            .expect("the dispatcher hands the shared mailbox to the runner");
+        assert!(
+            live.drain(call.name()).expect("drain new").is_empty(),
+            "the pre-run drain already moved the cursor past the starting mail"
+        );
+        sender
+            .send("lead", call.name(), "steer while running")
+            .expect("send live");
+        let arrived = live.drain(call.name()).expect("drain live");
+        sink.lock()
+            .expect("lock sink")
+            .extend(arrived.into_iter().map(|message| message.text));
+        Ok(WorkerResult::ok("done"))
+    });
+    let plan = Plan::new(&dir)
+        .member("alpha", "work")
+        .mailbox(mailbox.clone());
+    let report = run(&plan, &board, &runner);
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(
+        *live_seen.lock().expect("live seen"),
+        vec!["steer while running".to_string()],
+        "mail sent during the run is reachable through the shared mailbox"
+    );
+    // The runner consumed the live message from the durable inbox too.
+    assert!(mailbox.drain("alpha").expect("drain").is_empty());
+}
+
+#[test]
+fn a_running_worker_sees_the_team_cancel_flag() {
+    let (dir, board) = board("cancel-live");
+    let started = Arc::new(AtomicUsize::new(0));
+    let saw_cancel = Arc::new(AtomicUsize::new(0));
+    let runner_started = Arc::clone(&started);
+    let runner_saw = Arc::clone(&saw_cancel);
+    let runner = RecordingRunner::from_fn(move |call: &Call<'_>| {
+        runner_started.fetch_add(1, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if call.cancel.load(Ordering::SeqCst) {
+                runner_saw.fetch_add(1, Ordering::SeqCst);
+                return Ok(WorkerResult::failed("cancelled while running"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(WorkerResult::ok("finished without noticing"))
+    });
+    let plan = Plan::new(&dir).member("alpha", "long work");
+    let cancel = plan.cancel_handle();
+    let wait_started = Arc::clone(&started);
+    let trigger = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while wait_started.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the worker never started"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cancel.store(true, Ordering::SeqCst);
+    });
+    let report = run(&plan, &board, &runner);
+    trigger.join().expect("cancel thread");
+
+    assert_eq!(saw_cancel.load(Ordering::SeqCst), 1, "runner saw the flag");
+    assert!(!report.ok(), "a cancelled worker is not a success");
+    assert_eq!(report.workers.len(), 1);
+    assert_eq!(report.workers[0].name, "alpha");
+    assert!(!report.workers[0].ok);
+    assert!(
+        report.workers[0].note.contains("cancelled while running"),
+        "note: {}",
+        report.workers[0].note
+    );
+}
+
+#[test]
 fn a_mailbox_that_cannot_be_read_is_reported_and_the_worker_still_runs() {
     let (dir, board) = board("mail-broken");
     let mailbox = Mailbox::open(&dir).expect("open mailbox");

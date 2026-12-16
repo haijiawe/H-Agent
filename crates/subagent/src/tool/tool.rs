@@ -261,6 +261,7 @@ impl Tool for DelegateTool {
                 Some(args.persona.trim().to_string())
             },
             isolate: args.isolate,
+            steering: None,
         };
 
         // A background delegation returns before the child has said anything.
@@ -326,6 +327,7 @@ impl Tool for DelegateTool {
                 Some(args.persona.trim().to_string())
             },
             isolate: args.isolate,
+            steering: None,
         };
 
         let mode = if args.continuable {

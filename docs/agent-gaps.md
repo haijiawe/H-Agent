@@ -552,3 +552,17 @@ resources/prompts/变更刷新、provider fallback 与提示注入信任层。�
 `client/ui-*`、`document`、语音、`browser-use`/`computer-use` 全套 CUA、`shared-texture` 等产品包
 本树都只有零散子集或没有对应实现。
 
+
+## 2026-12-16 团队协同内核
+
+不按 DSH 逐项对齐，先把自己内核的团队协同缺口补齐。
+
+| 能力 | 承载符号 | 状态与边界 |
+|---|---|---|
+| 子代理模型侧实时控制 | `subagent/src/tool/control.rs` `SEND_NAME`/`INTERRUPT_NAME`、`runner.rs` `send_message`/`wake`/`interrupt`、`runtime/src/wiring` | 已实现四个控制工具：`list_agents`/`wait_agent`/`send_message`/`interrupt_agent`。`send_message` 在子日志排他锁内 fold+append `agent/inbox`（`steer`→next-step，`queue`→next-turn），运行中由 agent 的 step claim 或 `drain_queued`/`kick` 消费，空闲 continuable 子代理起 wake 线程并把结算写回父队列；已结束返回 `input_closed`，别进程持锁返回 `child_busy`。`interrupt_agent` 先撤销进程内 token，找不到写 `.cancel` marker。边界：跨进程 live inbox 仍拒绝（`Store::try_lock_exclusive` 不做跨进程轮询）；外部后端子代理不参与本地 wake |
+| 子代理状态判定 | `control.rs` `status_of` / `peek` | 已修复：按 `turn/start`、`turn/end`、`session/end` 折叠状态，不再被尾随的 `agent/status` 等记账行误导；运行中/空闲 continuable 子代理的可写判定与 wait 一致 |
+| 团队运行中实时信箱 | `team/src/execution/worker.rs` `Call.mailbox`、`bridges/mod.rs` `SubagentWorkers`、`agent/src/loop/agent/step.rs` steering hook | 已实现：调度器把同一 `Mailbox` 克隆交给 runner，游标已越过启动前 drain；`SubagentWorkers` 每次下一次模型调用前增量 drain 新邮件，转成 `[team message from …]` steering 注入。边界：`CommandRunner` 不轮询，运行中消息留待下一次 dispatch；steering hook 从第二个模型步开始轮询（首次模型调用前的邮件仍由启动前 drain 投递） |
+| 团队活动 worker 取消 | `team/src/execution/run.rs` `Plan::cancel_handle`、`Call.cancel`、`SubagentWorkers` watcher | 已实现合作式取消：`Plan` 把同一 `AtomicBool` 交给在飞 worker，`SubagentWorkers` 监听并撤销子代理 cancel token。边界：不杀任意外部进程，`CommandRunner` 不轮询；未启动 worker 仍按原逻辑拒绝并重开任务 |
+| 测试 | `crates/subagent/tests/control_live.rs`、`crates/team/tests/run.rs` | 已覆盖：运行中子代理 steer/queue、空闲 continuable wake、已结束拒绝、运行中 interrupt 与 idle interrupt；团队运行中邮箱增量 drain 与取消标志可见性 |
+
+**仍待做（未在本轮实现）**：子代理 fork 父会话上下文后端；团队动态任务认领（worker 在运行中通过共享 board 认领新任务）；`subagent.maxDepth`/`team.maxParallel` 默认开关与默认 `maxActive=1` 的产品取值。本轮未新增事件类型、未改契约用例。

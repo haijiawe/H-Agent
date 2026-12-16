@@ -837,8 +837,53 @@ impl agent_team::WorkerRunner for SubagentWorkers {
             }
         }
 
+        // Messages arriving while the worker runs are polled from the same
+        // Mailbox clone whose in-memory cursor already sits past the pre-run
+        // drain. The agent's steering hook turns them into user messages before
+        // the next model call, so a teammate can redirect a running worker
+        // instead of waiting for the next dispatch.
+        let steering: Option<agent_agent::SteeringHook> = call.mailbox.clone().map(|mailbox| {
+            let worker = call.spec.name.clone();
+            Arc::new(move || match mailbox.drain(&worker) {
+                Ok(messages) => messages
+                    .into_iter()
+                    .map(|message| {
+                        if message.from.trim().is_empty() {
+                            format!("[team message] {}", message.text)
+                        } else {
+                            format!("[team message from {}] {}", message.from, message.text)
+                        }
+                    })
+                    .collect(),
+                Err(_) => Vec::new(),
+            }) as agent_agent::SteeringHook
+        });
+
+        // A worker that is already cancelled before it enters the runner should
+        // not spend a model call. Once inside, a watcher trips the child token
+        // when the plan's shared cancel flag flips.
+        if call.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(agent_team::WorkerResult::failed(
+                "the worker was cancelled before start",
+            ));
+        }
+        let child_cancel = agent_agent::Cancel::default();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher_done = Arc::clone(&done);
+        let team_cancel = Arc::clone(&call.cancel);
+        let watched_cancel = child_cancel.clone();
+        let watcher = std::thread::spawn(move || {
+            while !watcher_done.load(std::sync::atomic::Ordering::SeqCst) {
+                if team_cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    watched_cancel.cancel();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        });
+
         let ctx = agent_subagent::CallContext {
-            cancel: agent_agent::Cancel::default(),
+            cancel: child_cancel,
             parent_session_id: String::new(),
             workspace: self.workspace.clone(),
             isolate: call.spec.isolate,
@@ -851,8 +896,12 @@ impl agent_team::WorkerRunner for SubagentWorkers {
                     deny: None,
                 }),
             persona: call.spec.persona.clone(),
+            steering,
         };
-        match self.runner.run(&ctx, &prompt, "", "") {
+        let ran = self.runner.run(&ctx, &prompt, "", "");
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = watcher.join();
+        match ran {
             Ok(run) => {
                 let mut result = if let Some(err) = &run.error {
                     agent_team::WorkerResult::failed(err.message().to_string())
@@ -936,6 +985,8 @@ impl agent_tool::ptc::ScriptAgents for WorkerAgents {
             root: self.root.as_path(),
             transcript: transcript.as_path(),
             mail: Vec::new(),
+            mailbox: None,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         // A runner that cannot start anything at all is a refusal, not a failed
         // agent: the script may catch it and do something else, and no row is

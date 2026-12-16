@@ -1,12 +1,16 @@
-//! Two read-only tools over children: `list_agents` and `wait_agent`.
+//! Control tools over children: `list_agents`, `wait_agent`, `send_message`,
+//! and `interrupt_agent`.
 //!
-//! Neither is a control plane. A child is a session log, and the log already
-//! says everything a parent needs: `session/start` carries `parent` and
-//! `depth`, `turn/end` means it settled, `session/end` means it is done. So
-//! `list_agents` scans `<data_dir>/sessions` for logs whose head names this
-//! parent, and `wait_agent` polls one log's tail. No registry to keep in sync,
-//! nothing to resurrect after a restart, and a row that disagrees with the log
-//! cannot exist because there is no other place to read it from.
+//! The first two are read-only; the second two are the live collaboration
+//! actions. A child is a session log, and the log already says everything a
+//! parent needs: `session/start` carries `parent` and `depth`, `turn/end` means
+//! it settled, `session/end` means it is done. `list_agents` scans logs whose
+//! head names this parent, `wait_agent` polls one log's tail, `send_message`
+//! appends an `agent/inbox` row (and wakes an idle continuable child through the
+//! runner), and `interrupt_agent` trips the live cancel token or drops the
+//! cross-process marker. No registry keeps a second copy of the tree, and a row
+//! that disagrees with the log cannot exist because there is no other place to
+//! read it from.
 //!
 //! `wait_agent` spends its budget where the executor put it: `Call::deadline`
 //! when the caller has one, the call's own `timeoutMs` otherwise. A wait that
@@ -23,16 +27,27 @@ use agent_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::authority::{self, Caller, Verdict};
 use crate::child::{child_log_path, is_child_id};
+use crate::runner::{Delivery, Runner};
 
 /// Wire name of the listing tool.
 pub const LIST_NAME: &str = "list_agents";
 /// Wire name of the waiting tool.
 pub const WAIT_NAME: &str = "wait_agent";
+/// Wire name of the live message tool.
+pub const SEND_NAME: &str = "send_message";
+/// Wire name of the live interrupt tool.
+pub const INTERRUPT_NAME: &str = "interrupt_agent";
 /// The wait ran out of budget before the child said anything terminal.
 pub const CODE_WAIT_TIMEOUT: &str = "wait_timeout";
 /// No log for that id under this data directory.
 pub const CODE_NO_CHILD: &str = "no_such_child";
+/// The caller is not a live ancestor of the target child.
+pub const CODE_NOT_AUTHORIZED: &str = "not_authorized";
+/// The child log is held by another process, so live inbox injection cannot
+/// append safely.
+pub const CODE_BUSY: &str = "child_busy";
 
 /// How much of a log's head the parent check reads. A `session/start` line with
 /// the full head is a few hundred bytes; 4 KiB is two orders of magnitude of
@@ -70,11 +85,11 @@ impl Control {
     }
 }
 
-/// Both tools, ready to register.
+/// All four tools, ready to register.
 ///
 /// `wait_agent` needs only a child id and the data directory, so it is always
-/// useful. `list_agents` needs to know whose children it lists; with no parent
-/// session it says so instead of listing the data directory's strangers.
+/// useful. The three tree tools need to know whose children they read or steer;
+/// with no parent session they refuse instead of listing or waking a stranger.
 pub fn control_tools(runner: &Arc<crate::runner::Runner>) -> Vec<Arc<dyn Tool>> {
     let control = Control::new(
         runner.options().data_dir.clone(),
@@ -85,7 +100,77 @@ pub fn control_tools(runner: &Arc<crate::runner::Runner>) -> Vec<Arc<dyn Tool>> 
             control: control.clone(),
         }),
         Arc::new(WaitAgent { control }),
+        Arc::new(SendMessage {
+            control: Control::new(
+                runner.options().data_dir.clone(),
+                runner.options().parent_session_id.clone(),
+            ),
+            runner: Arc::clone(runner),
+        }),
+        Arc::new(InterruptAgent {
+            control: Control::new(
+                runner.options().data_dir.clone(),
+                runner.options().parent_session_id.clone(),
+            ),
+            runner: Arc::clone(runner),
+        }),
     ]
+}
+
+impl Control {
+    /// Resolve a caller-supplied agent name or session id to a child of this
+    /// parent, then enforce the same ancestor authority the interrupt CLI uses.
+    fn resolve_live(&self, tool: &str, raw: &str) -> std::result::Result<String, ToolResult> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err(ToolResult::error(
+                ERR_BAD_ARGS,
+                format!("{tool}: `agent` must not be empty"),
+            ));
+        }
+        if self.parent.trim().is_empty() {
+            return Err(ToolResult::error(
+                CODE_NO_CHILD,
+                format!("{tool}: this run has no session id, so it has no children to control"),
+            ));
+        }
+        if !is_child_id(raw) && !crate::names::is_agent_path(raw) {
+            return Err(ToolResult::error(
+                ERR_BAD_ARGS,
+                format!(
+                    "{tool}: `{raw}` is neither a child session id nor an agent name/path"
+                ),
+            ));
+        }
+        let id = if is_child_id(raw) && child_log_path(&self.data_dir, raw).is_file() {
+            // A session id is opaque; it is not an agent name and must not be
+            // passed through the name grammar (generated ids start with a digit).
+            raw.to_string()
+        } else {
+            match crate::list::resolve_name(&self.data_dir, &self.parent, raw) {
+                Ok(id) => id,
+                Err(error) if error.kind() == agent_core::ErrorKind::Invalid => {
+                    return Err(ToolResult::error(
+                        ERR_BAD_ARGS,
+                        format!("{tool}: invalid target {raw:?}: {}", error.message()),
+                    ))
+                }
+                Err(error) => {
+                    return Err(ToolResult::error(
+                        CODE_NO_CHILD,
+                        format!("{tool}: cannot resolve {raw:?}: {}", error.message()),
+                    ))
+                }
+            }
+        };
+        match authority::check(&self.data_dir, &Caller::Session(self.parent.clone()), &id) {
+            Verdict::Allow => Ok(id),
+            Verdict::Deny(reason) => Err(ToolResult::error(
+                CODE_NOT_AUTHORIZED,
+                format!("{tool}: {reason}"),
+            )),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- list_agents
@@ -431,14 +516,243 @@ impl Tool for WaitAgent {
     }
 }
 
+// ----------------------------------------------------------------- send_message
+
+fn send_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "agent": {
+                "type": "string",
+                "description": "The child's name/path as `list_agents` or the tree shows it (for example `agent-1` or `lead/agent-1`), or its session id."
+            },
+            "message": {
+                "type": "string",
+                "description": "The message to hand to the child."
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["steer", "queue"],
+                "description": "`steer` (default) asks the child to see the message before its next model call; `queue` delivers it as a fresh turn after the current one. An idle continuable child is woken either way."
+            }
+        },
+        "required": ["agent", "message"],
+        "additionalProperties": false
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendArgs {
+    agent: String,
+    message: String,
+    #[serde(default)]
+    mode: String,
+}
+
+struct SendMessage {
+    control: Control,
+    runner: Arc<Runner>,
+}
+
+impl Tool for SendMessage {
+    /// Reads what an outsider wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: SEND_NAME.to_string(),
+            description: "Send a message to a child agent this session started. A running child gets it through its durable inbox at the next step (`steer`) or after its current turn (`queue`); an idle continuable child is woken and its settlement comes back to you as a later message. Returns acceptance, not the child's answer."
+                .to_string(),
+            schema: send_schema(),
+        }
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let args: SendArgs = match serde_json::from_value(if call.args.is_null() {
+            json!({})
+        } else {
+            call.args.clone()
+        }) {
+            Ok(args) => args,
+            Err(error) => {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    format!("{SEND_NAME}: invalid arguments: {error}"),
+                )
+            }
+        };
+        if args.message.trim().is_empty() {
+            return ToolResult::error(ERR_BAD_ARGS, format!("{SEND_NAME}: message must not be empty"));
+        }
+        let delivery = match args.mode.trim() {
+            "" | "steer" => Delivery::Steer,
+            "queue" => Delivery::Queue,
+            other => {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    format!("{SEND_NAME}: mode must be `steer` or `queue`, got {other:?}"),
+                )
+            }
+        };
+        let id = match self.control.resolve_live(SEND_NAME, &args.agent) {
+            Ok(id) => id,
+            Err(failed) => return failed,
+        };
+        match self.runner.send_message(&id, &args.message, delivery) {
+            Ok(receipt) => {
+                let mode = match receipt.delivery {
+                    Delivery::Steer => "steer",
+                    Delivery::Queue => "queue",
+                };
+                let state = if receipt.started { "woke" } else { "queued" };
+                let text = if receipt.started {
+                    format!(
+                        "message {} accepted for child {}; the child was idle, so a turn was started and its settlement will arrive as a later message",
+                        receipt.message_id, receipt.child_id
+                    )
+                } else {
+                    format!(
+                        "message {} accepted for child {} ({mode}); it will be delivered to the running child",
+                        receipt.message_id, receipt.child_id
+                    )
+                };
+                ToolResult::ok(text)
+                    .with_meta("sessionId", json!(receipt.child_id))
+                    .with_meta("messageId", json!(receipt.message_id))
+                    .with_meta("mode", json!(mode))
+                    .with_meta("state", json!(state))
+            }
+            Err(error) if error.kind() == agent_core::ErrorKind::Conflict => ToolResult::error(
+                CODE_BUSY,
+                format!("{SEND_NAME}: {}", error.message()),
+            ),
+            Err(error) if error.kind() == agent_core::ErrorKind::NotFound => ToolResult::error(
+                CODE_NO_CHILD,
+                format!("{SEND_NAME}: {}", error.message()),
+            ),
+            Err(error) if error.kind() == agent_core::ErrorKind::Refused => ToolResult::error(
+                crate::error_code::Code::InputClosed.as_str(),
+                format!("{SEND_NAME}: {}", error.message()),
+            ),
+            Err(error) => ToolResult::error(
+                ERR_BAD_ARGS,
+                format!("{SEND_NAME}: {}", error.message()),
+            ),
+        }
+    }
+}
+
+// -------------------------------------------------------------- interrupt_agent
+
+fn interrupt_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "agent": {
+                "type": "string",
+                "description": "The child's name/path as `list_agents` or the tree shows it, or its session id."
+            }
+        },
+        "required": ["agent"],
+        "additionalProperties": false
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InterruptArgs {
+    agent: String,
+}
+
+struct InterruptAgent {
+    control: Control,
+    runner: Arc<Runner>,
+}
+
+impl Tool for InterruptAgent {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: INTERRUPT_NAME.to_string(),
+            description: "Stop a running child agent this session started (a descendant). In this process the child's live cancel token is tripped; a child running in another process gets a cancel marker. An idle or finished child is reported as not interrupted rather than pretending a stop happened."
+                .to_string(),
+            schema: interrupt_schema(),
+        }
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let args: InterruptArgs = match serde_json::from_value(if call.args.is_null() {
+            json!({})
+        } else {
+            call.args.clone()
+        }) {
+            Ok(args) => args,
+            Err(error) => {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    format!("{INTERRUPT_NAME}: invalid arguments: {error}"),
+                )
+            }
+        };
+        let id = match self.control.resolve_live(INTERRUPT_NAME, &args.agent) {
+            Ok(id) => id,
+            Err(failed) => return failed,
+        };
+        let path = child_log_path(&self.control.data_dir, &id);
+        let status = peek(&path).status;
+        if status == "finished" || status == "idle" {
+            return ToolResult::ok(format!(
+                "child {id} is already {status}; nothing was interrupted"
+            ))
+            .with_meta("sessionId", json!(id))
+            .with_meta("interrupted", json!(false))
+            .with_meta("status", json!(status));
+        }
+        if status != "running" {
+            return ToolResult::error(
+                CODE_NO_CHILD,
+                format!("{INTERRUPT_NAME}: child {id} has no running turn to interrupt ({status})"),
+            );
+        }
+        let (method, text) = if self.runner.interrupt(&id) {
+            (
+                "in_process",
+                format!("interrupt delivered to running child {id}"),
+            )
+        } else {
+            match crate::cancel_file::request(&self.control.data_dir, &id) {
+                Ok(marker) => (
+                    "marker",
+                    format!(
+                        "interrupt requested for child {id} via {} (the child is owned by another process)",
+                        marker.display()
+                    ),
+                ),
+                Err(error) => {
+                    return ToolResult::error(
+                        ERR_BAD_ARGS,
+                        format!("{INTERRUPT_NAME}: {}", error.message()),
+                    )
+                }
+            }
+        };
+        ToolResult::ok(text)
+            .with_meta("sessionId", json!(id))
+            .with_meta("interrupted", json!(true))
+            .with_meta("method", json!(method))
+    }
+}
+
 // ------------------------------------------------------------------- reading
 
 /// What the tail of a child log says. A view, not a state machine: the tools
 /// render it and never write it back.
 #[derive(Default)]
-struct View {
+pub(crate) struct View {
     /// `running`, `idle`, `finished`, or `empty`.
-    status: &'static str,
+    pub(crate) status: &'static str,
     turns: usize,
     steps: usize,
     last_text: Option<String>,
@@ -447,7 +761,27 @@ struct View {
     last_line: String,
 }
 
-fn peek(path: &Path) -> View {
+/// The status a log's events report, independent of which bookkeeping rows
+/// (`agent/status`, inbox rows, …) happen to trail the last turn boundary.
+/// A child writes `agent/status` after `turn/end`, so "last event type" alone
+/// would call a settled continuable child running forever.
+pub(crate) fn status_of(events: &[Event]) -> &'static str {
+    if events.is_empty() {
+        return "empty";
+    }
+    let mut status = "running";
+    for event in events {
+        match event.typ.as_str() {
+            "turn/start" => status = "running",
+            "turn/end" => status = "idle",
+            "session/end" => status = "finished",
+            _ => {}
+        }
+    }
+    status
+}
+
+pub(crate) fn peek(path: &Path) -> View {
     let mut view = View {
         status: "empty",
         last_line: "(no events yet)".to_string(),
@@ -457,9 +791,13 @@ fn peek(path: &Path) -> View {
     if events.is_empty() {
         return view;
     }
+    let mut boundary: Option<&Event> = None;
     for event in &events {
         match event.typ.as_str() {
-            "turn/start" => view.turns += 1,
+            "turn/start" => {
+                view.turns += 1;
+                boundary = None;
+            }
             "step/start" => view.steps += 1,
             "assistant/message" => {
                 if let Some(text) = event
@@ -473,24 +811,23 @@ fn peek(path: &Path) -> View {
                     }
                 }
             }
+            "turn/end" | "session/end" => boundary = Some(event),
             _ => {}
         }
     }
+    view.status = status_of(&events);
     let last = events.last().expect("checked non-empty");
-    // A child whose log does not end on a turn boundary is not settled: either
-    // it is running or it died mid-turn, and both mean "wait or look again".
-    match last.typ.as_str() {
-        "session/end" => {
-            view.status = "finished";
-            view.terminal = Some(format!("session/end: {}", reason_of(last)));
+    match view.status {
+        "finished" => {
+            let end = boundary.unwrap_or(last);
+            view.terminal = Some(format!("session/end: {}", reason_of(end)));
         }
-        "turn/end" => {
-            view.status = "idle";
-            view.terminal = Some(format!("turn/end: {}", reason_of(last)));
+        "idle" => {
+            let end = boundary.unwrap_or(last);
+            view.terminal = Some(format!("turn/end: {}", reason_of(end)));
         }
-        other => {
-            view.status = "running";
-            view.last_line = format!("last event: {other}");
+        _ => {
+            view.last_line = format!("last event: {}", last.typ);
             if let Some(text) = &view.last_text {
                 view.last_line = format!("last: {}", clip(text, 80));
             }
@@ -499,7 +836,7 @@ fn peek(path: &Path) -> View {
     }
     view.last_line = match &view.last_text {
         Some(text) => format!("last: {}", clip(text, 80)),
-        None => format!("last event: {}", last.typ),
+        None => format!("last event: {}", boundary.unwrap_or(last).typ),
     };
     view
 }

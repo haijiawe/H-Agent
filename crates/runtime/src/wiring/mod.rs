@@ -1613,9 +1613,12 @@ fn register_subagent(
             Ok(runner) => {
                 let runner = Arc::new(runner);
                 let tool = runner.tool();
-                // The two read-only tools over children. They fold logs, so they
-                // cost nothing to keep registered, but an operator's allow-list
-                // still decides: a name outside it must not appear.
+                // The two read-only tools over children and the two live
+                // controls only act on descendants this process already started:
+                // `list_agents`/`wait_agent` fold logs, `send_message` appends
+                // an inbox row after an ancestor check, and `interrupt_agent`
+                // uses the same authority as the CLI. An operator allow-list
+                // still decides whether each name is registered.
                 for extra in runner.control_tools() {
                     let name = extra.spec().name;
                     if allowed.as_ref().is_none_or(|set| set.contains(&name)) {
@@ -1638,7 +1641,12 @@ fn register_subagent(
                 // Reading the children this process already started is not a new
                 // authority: both tools only fold logs under the data directory,
                 // and a child exists because a delegation was already approved.
-                for name in [agent_subagent::LIST_NAME, agent_subagent::WAIT_NAME] {
+                for name in [
+                    agent_subagent::LIST_NAME,
+                    agent_subagent::WAIT_NAME,
+                    agent_subagent::SEND_NAME,
+                    agent_subagent::INTERRUPT_NAME,
+                ] {
                     push_bridge_rule(
                         shared_bridge_rules,
                         agent_tool::Rule::new(name, "", agent_tool::ACTION_ALLOW),

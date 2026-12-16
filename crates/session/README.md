@@ -38,9 +38,10 @@ gate: make arch
 - `Store`：`open(path, Options)`, `append(&Event) -> Result<u64>`, `read_from(after_seq, f)`,
   `last_seq()`, `path()`, `sync()`, `close()`。`append` 补齐 `v/seq/ts/id` 并按
   `Options::sync_every` 落盘；并发追加只会得到连续序号。
-- `Store::lock_exclusive()` / `StoreLock`：在 `locks/<name>.jsonl.lock` 的旁路文件上取跨进程
+- `Store::lock_exclusive()` / `Store::try_lock_exclusive()` / `StoreLock`：在 `locks/<name>.jsonl.lock` 的旁路文件上取跨进程
   排它锁，`append` 与 `open` 的修复/扫描都走同一把锁；同一进程内的不同句柄也
-  会被它串行化。锁不会锁日志本身，读线程不受影响。
+  会被它串行化。`try_lock_exclusive` 遇到别的进程持锁时立刻 `Conflict`，不等待。
+  锁不会锁日志本身，读线程不受影响。
 - `Tail::open(path)` / `read_after(offset) -> (Vec<Value>, next_offset)`：按字节偏移
   增量读取，只消费完整行；WebSocket 轮询用它避免每帧重读整份日志。
   `visit_values(path, f)` 逐条回放完整记录，`read_values_after` / `read_values_before`

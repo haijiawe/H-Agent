@@ -179,6 +179,8 @@ pub(super) fn apply_workbench(
         // known: a pack that names `wait_agent` must not be told it is missing.
         available.push(agent_subagent::LIST_NAME.to_string());
         available.push(agent_subagent::WAIT_NAME.to_string());
+        available.push(agent_subagent::SEND_NAME.to_string());
+        available.push(agent_subagent::INTERRUPT_NAME.to_string());
     }
     available.sort();
     available.dedup();

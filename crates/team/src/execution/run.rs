@@ -102,11 +102,12 @@ impl Plan {
         self
     }
 
-    /// A handle another thread can set to stop the team at the next worker
-    /// boundary. A worker already inside its runner is not interrupted: the
-    /// runner owns that process, and killing it from here would be a different
-    /// promise than the one this flag makes. Every worker that has not started
-    /// yet is reported as cancelled and its claimed task is reopened.
+    /// A handle another thread can set to stop the team. Every worker that has
+    /// not started yet is reported as cancelled and its claimed task is
+    /// reopened. The same flag is also handed to in-flight workers as
+    /// [`crate::Call::cancel`]: a cooperative runner can stop its work when it
+    /// flips (the subagent-backed runner cancels its child token); a runner
+    /// that ignores it still finishes normally.
     pub fn cancel_handle(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancelled)
     }
@@ -308,31 +309,26 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
     let permits = Permits::new(plan.parallelism());
     let stop = Arc::clone(&plan.cancelled);
     let mut outcomes: Vec<WorkerOutcome> = refusals;
+    let dispatch = Dispatch {
+        root: plan.root(),
+        workers_dir: workers_dir.as_path(),
+        mailbox: plan.mailbox.as_ref(),
+        stop: &stop,
+    };
     std::thread::scope(|scope| {
         let mut jobs = Vec::with_capacity(runnable.len());
         for (worker, claim) in &runnable {
             let name = worker.name.clone();
             let guard_name = name.clone();
             let permits = &permits;
-            let root = plan.root();
-            let workers_dir = workers_dir.as_path();
-            let mailbox = plan.mailbox.as_ref();
-            let stop = Arc::clone(&stop);
+            let dispatch = &dispatch;
             let handle = scope.spawn(move || {
                 permits.acquire();
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if stop.load(Ordering::SeqCst) {
-                        cancelled(worker, claim.as_ref(), board, workers_dir)
+                    if dispatch.stop.load(Ordering::SeqCst) {
+                        cancelled(worker, claim.as_ref(), board, dispatch.workers_dir)
                     } else {
-                        dispatch_one(
-                            worker,
-                            claim.as_ref(),
-                            board,
-                            runner,
-                            root,
-                            workers_dir,
-                            mailbox,
-                        )
+                        dispatch_one(worker, claim.as_ref(), board, runner, dispatch)
                     }
                 }));
                 permits.release();
@@ -474,23 +470,29 @@ fn cancelled(
 /// it was asked; the board transition comes after the runner returned, and a
 /// failed worker's task is reopened rather than left `in_progress` — an owned task
 /// nobody is working on blocks the board forever.
+/// Shared dispatch context handed to each worker thread.
+struct Dispatch<'a> {
+    root: &'a Path,
+    workers_dir: &'a Path,
+    mailbox: Option<&'a Mailbox>,
+    stop: &'a Arc<AtomicBool>,
+}
+
 fn dispatch_one(
     worker: &WorkerSpec,
     claim: Option<&Claimed>,
     board: &Board,
     runner: &dyn WorkerRunner,
-    root: &Path,
-    workers_dir: &Path,
-    mailbox: Option<&Mailbox>,
+    shared: &Dispatch<'_>,
 ) -> WorkerOutcome {
     let name = worker.name.clone();
-    let transcript = workers_dir.join(format!("{name}.jsonl"));
+    let transcript = shared.workers_dir.join(format!("{name}.jsonl"));
     let mut problems: Vec<String> = Vec::new();
 
     // Mail is drained before the runner so a message that arrived while the
     // worker did not exist is delivered on its first run.
     let mut mail = Vec::new();
-    if let Some(mailbox) = mailbox {
+    if let Some(mailbox) = shared.mailbox {
         match mailbox.drain(&name) {
             Ok(messages) => mail = messages,
             Err(error) => problems.push(format!(
@@ -503,9 +505,11 @@ fn dispatch_one(
     let call = Call {
         spec: worker,
         task: claim.map(|claim| claim.task.clone()),
-        root,
+        root: shared.root,
         transcript: &transcript,
         mail,
+        mailbox: shared.mailbox.cloned(),
+        cancel: Arc::clone(shared.stop),
     };
     write_start(&transcript, worker, &mut problems);
 
