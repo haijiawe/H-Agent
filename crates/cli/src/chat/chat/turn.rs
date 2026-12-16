@@ -830,12 +830,15 @@ fn build_agent(
         last_step: 0,
     }));
     let mut options = build_agent_options(inputs, setup, tools, system, &delta, &watch);
-    // The runtime captured `[context]`/`[cache]` defaults when it was built,
-    // including the session reader seam that needs the data directory.
+    // Every production runtime is built through `Runtime::build`, which
+    // captures `[context]`/`[cache]` defaults and the session reader seam.
+    // A runtime without them is a host wiring bug, not a reason to silently
+    // fall back to a second resolution path.
     if !runtime.apply_agent_defaults(&mut options) {
-        crate::cachewire::apply(&mut options, inputs.cfg, &setup.provider_name);
-        crate::contextwire::apply(&mut options, inputs.cfg);
-        crate::contextwire::attach(&mut options, inputs.cfg, &setup.data_dir);
+        return Err(runtime_error_str(
+            stderr,
+            "agent: runtime carries no captured defaults",
+        ));
     }
     // `Host::from_runtime` treats `None` as "install the runtime executor";
     // a tool-less turn means the opposite. Using the default here would put the

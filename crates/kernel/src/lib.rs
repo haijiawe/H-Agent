@@ -18,7 +18,8 @@
 //! `architecture.yaml` says which way dependencies are allowed to point.
 
 pub use agent_agent::{
-    fold_consumed_work, is_empty_completion, Agent, AgentRegistry, AttachmentHook, Cancel, Cause,
+    fold_consumed_work, is_empty_completion, Agent, AgentData, AgentFactory, AgentHandle,
+    AgentRegistry, AttachmentHook, Cancel, Cause,
     Clock, ConsumedWork, ContextBudget, DeltaHook, EventLog, Inbox, ModelSelection, Msg, Options as AgentOptions,
     PromptSections, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, Target, TextHook,
     ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult, ToolRunner,

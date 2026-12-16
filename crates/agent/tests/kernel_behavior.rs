@@ -840,3 +840,131 @@ fn a_disposed_agent_never_wakes_for_later_input() {
     assert!(provider.requests().is_empty());
     assert_eq!(agent.phase(), "idle");
 }
+
+#[test]
+fn factory_publishes_only_after_setup_and_is_owner_scoped() {
+    use agent_agent::{AgentData, AgentFactory, AgentRegistry, CreateMode};
+    use std::sync::Arc;
+
+    let path = temp_log("factory-owner");
+    let store = open_store(&path);
+    let _ = read_all(&open_store(&path));
+    let registry = Arc::new(AgentRegistry::new());
+    let factory = AgentFactory::new("owner-a", Arc::clone(&registry));
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let store = Arc::new(store);
+
+    let handle = factory
+        .create_with_cancel("factory_session", Cancel::default(), |_cancel| {
+            let mut opt = Options::new(
+                Arc::clone(&provider) as Arc<dyn agent_llm::Provider>,
+                Arc::clone(&store) as Arc<dyn agent_agent::EventLog>,
+                MODEL,
+                "factory_session",
+                WORKSPACE,
+            );
+            opt.system = "system".into();
+            Agent::new(opt)
+        })
+        .expect("handle published");
+    assert_eq!(handle.owner(), "owner-a");
+    assert_eq!(handle.session_id(), "factory_session");
+    assert!(factory.get("factory_session").is_some());
+    assert!(registry.get("factory_session").is_some());
+
+    // A second owner sees nothing and cannot dispose the first owner's entry.
+    let other = AgentFactory::new("owner-b", Arc::clone(&registry));
+    assert!(other.get("factory_session").is_none());
+    let refused = match other.dispose("factory_session") {
+        Err(error) => error,
+        Ok(_) => panic!("owner mismatch must be refused"),
+    };
+    assert_eq!(refused.kind(), ErrorKind::Conflict);
+    assert!(registry.get("factory_session").is_some());
+
+    // Creating the same live id is a conflict rather than replacing it.
+    let duplicate = factory
+        .create("factory_session", |_| panic!("setup must not run for a live id"))
+        .expect_err("duplicate id");
+    assert_eq!(duplicate.kind(), ErrorKind::Conflict);
+
+    let removed = handle.dispose().expect("dispose").expect("removed");
+    assert_eq!(Arc::as_ptr(&removed), Arc::as_ptr(handle.agent()));
+    assert!(handle.is_disposed());
+    assert!(registry.get("factory_session").is_none());
+    assert!(handle.dispose().expect("idempotent").is_none());
+    assert!(factory.get("factory_session").is_none());
+
+    // Setup failure publishes nothing.
+    let failed = factory
+        .create("factory_failed", |_| {
+            Err(Error::new(ErrorKind::Invalid, "setup failed"))
+        })
+        .expect_err("setup error");
+    assert_eq!(failed.kind(), ErrorKind::Invalid);
+    assert!(registry.get("factory_failed").is_none());
+
+    // Cancellation observed during setup never publishes the built agent.
+    let token = Cancel::default();
+    let cancelled = factory
+        .create_with_cancel("factory_cancelled", token.clone(), |cancel| {
+            cancel.cancel_with(Cause::User);
+            let opt = Options::new(
+                Arc::clone(&provider) as Arc<dyn agent_llm::Provider>,
+                Arc::clone(&store) as Arc<dyn agent_agent::EventLog>,
+                MODEL,
+                "factory_cancelled",
+                WORKSPACE,
+            );
+            Agent::new(opt)
+        })
+        .expect_err("cancelled setup");
+    assert_eq!(cancelled.kind(), ErrorKind::Refused);
+    assert!(registry.get("factory_cancelled").is_none());
+
+    // Restore reapplies the logged model selection without another event.
+    let restore_path = temp_log("factory-restore");
+    let restore_store = Arc::new(open_store(&restore_path));
+    restore_store
+        .append(&agent_core::Event::new(
+            "restore_session",
+            agent_core::EventType::SESSION_START,
+            Some(json!({"workspace": WORKSPACE, "model": MODEL})),
+        ))
+        .expect("session start");
+    restore_store
+        .append(&agent_core::Event::new(
+            "restore_session",
+            agent_core::EventType::MODEL_SELECTION,
+            Some(json!({"model": "model-b", "provider": "capable"})),
+        ))
+        .expect("selection");
+    let data = AgentData::from_log(restore_store.as_ref(), "restore_session").expect("data");
+    assert_eq!(data.model, "model-b");
+    assert_eq!(data.provider.as_deref(), Some("capable"));
+    let mut data = data;
+    data.session_id = "restore_session".into();
+    let restored = factory
+        .create_from_data(data, CreateMode::Restore, Cancel::default(), |_cancel| {
+            let opt = Options::new(
+                Arc::clone(&provider) as Arc<dyn agent_llm::Provider>,
+                Arc::clone(&restore_store) as Arc<dyn agent_agent::EventLog>,
+                MODEL,
+                "restore_session",
+                WORKSPACE,
+            );
+            Agent::new(opt)
+        })
+        .expect("restore");
+    let selection = restored.agent().selection();
+    assert_eq!(selection.model, "model-b");
+    assert_eq!(selection.provider.as_deref(), Some("capable"));
+    let selection_rows = read_all(&open_store(&restore_path))
+        .into_iter()
+        .filter(|event| event.typ == "model/selection")
+        .count();
+    assert_eq!(selection_rows, 1, "restore must not append a duplicate row");
+
+    restored.dispose().expect("dispose restored");
+    handle.dispose().expect("already disposed");
+}

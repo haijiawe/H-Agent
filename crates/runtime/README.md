@@ -41,6 +41,14 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
 `session::SessionProjection` 是 CLI 与 HTTP 共用的会话读模型，只从事件日志折叠，不另存一份状态。
+会话头/模型/计划模式/标题/工作台/审批/沙箱/结束等公共折叠统一复用 `agent_session::SessionMeta`；
+`SessionProjection` 只叠加宿主读模型额外需要的状态、幂等键、重试回合与收件箱，不要再复制一份公共折叠规则。
+默认值解析统一走 `Runtime::defaults` / `apply_agent_defaults`；生产 `Runtime` 都从 `Runtime::build` 构建，
+缺失默认值按宿主接线错误失败，不再在 CLI 里保留第二套回退解析。
+
+`workflow` 工具默认同步返回报告，也支持 `{"background": true}` 在后台线程运行（状态写入
+`<workflows>/<jobId>/job.json`），随后用 `{"job": "<jobId>"}` 轮询 `running`/`completed`/`incomplete`/`failed`
+和最终步骤报告；后台任务沿用同一个 board，因此进程重启后仍可读取结果。
 
 `Host` 是客户端最小入口：`Host::from_options(runtime_options, agent_options)` 或
 `Host::from_runtime(runtime, agent_options)` 会填好 tool runner、把插件 hooks 安装在调用方 hooks

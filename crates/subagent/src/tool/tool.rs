@@ -435,6 +435,10 @@ pub(crate) fn result(
     let mut meta = serde_json::Map::new();
     meta.insert("steps".into(), json!(out.steps));
     meta.insert("turns".into(), json!(out.turns));
+    meta.insert("stopReason".into(), json!(out.stop_reason()));
+    if out.canceled_inputs > 0 {
+        meta.insert("canceledInputs".into(), json!(out.canceled_inputs));
+    }
     if !out.usage.is_empty() {
         meta.insert("usage".into(), json!(out.usage));
     }

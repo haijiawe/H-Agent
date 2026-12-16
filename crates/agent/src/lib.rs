@@ -82,7 +82,7 @@ pub use payload::{
     STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE, TURN_BLOCKED,
     TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
 };
-pub use registry::AgentRegistry;
+pub use registry::{AgentData, AgentFactory, AgentHandle, AgentRegistry, CreateMode};
 pub use run_coordinator::RunCoordinator;
 pub use summarizer::{
     clip_summary, strip_thinking, ProviderSummarizer, Summary, DEFAULT_SUMMARY_BYTES,

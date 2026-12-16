@@ -102,6 +102,54 @@ pub struct ChildRun {
     pub worktree_branch: Option<String>,
     /// A capped `git status` + `git diff HEAD` review report.
     pub worktree_diff: Option<String>,
+    /// Harness stop reason derived from the child's own `ConsumedWork` fold,
+    /// cancellation and loop error (`completed`, `empty`, `aborted`).
+    pub stop_reason: String,
+    /// Inbox inputs removed with `outcome:"canceled"` that never ran.
+    pub canceled_inputs: usize,
+}
+
+impl ChildRun {
+    /// The stop reason a settlement or tool result reports. An empty value on a
+    /// backend-built run means the worker reported success, so it is completed.
+    pub fn stop_reason(&self) -> &str {
+        if self.cancelled || self.error.is_some() {
+            "aborted"
+        } else if self.stop_reason.is_empty() {
+            "completed"
+        } else {
+            self.stop_reason.as_str()
+        }
+    }
+
+    /// Apply facts folded from the child's log, including the consumed-work
+    /// projection that distinguishes a real turn from an empty completion.
+    pub(crate) fn apply_facts(&mut self, facts: ChildFacts) {
+        self.turns = facts.turns;
+        self.text = facts.text;
+        self.usage = facts.usage;
+        self.canceled_inputs = facts.canceled_inputs;
+        self.stop_reason = if self.cancelled || self.error.is_some() {
+            "aborted".to_string()
+        } else {
+            match facts.last_work {
+                Some(agent_agent::TurnWork::Empty) => "empty",
+                Some(agent_agent::TurnWork::Unfinished) => "aborted",
+                _ => "completed",
+            }
+            .to_string()
+        };
+    }
+}
+
+/// Log-derived facts for one child, read after the fork boundary.
+#[derive(Debug, Default)]
+pub(crate) struct ChildFacts {
+    pub turns: usize,
+    pub text: String,
+    pub usage: Usage,
+    pub last_work: Option<agent_agent::TurnWork>,
+    pub canceled_inputs: usize,
 }
 
 /// `<data_dir>/sessions/<child_id>.jsonl`.
@@ -316,10 +364,9 @@ pub(crate) fn write_end(store: &Store, child_id: &str, reason: &str, turns: usiz
 /// Unknown event types are data and are skipped; a read failure is non-fatal
 /// here (the head/tail are already in the log and the caller still reports
 /// the run) — mirrored from Go's `readChildFacts`.
-pub(crate) fn read_child_facts(store: &Store) -> (usize, String, Usage) {
-    let mut turns = 0usize;
-    let mut text = String::new();
-    let mut usage = Usage::default();
+pub(crate) fn read_child_facts(store: &Store) -> ChildFacts {
+    let mut facts = ChildFacts::default();
+    let mut events = Vec::new();
     let mut boundary: Option<u64> = None;
     let read = store.read_from(0, |event: &Event| {
         if let Some(end) = crate::fork::fork_boundary(event) {
@@ -330,17 +377,18 @@ pub(crate) fn read_child_facts(store: &Store) -> (usize, String, Usage) {
         if boundary.is_some_and(|end| event.seq <= end) {
             return Ok(());
         }
+        events.push(event.clone());
         match event.typ.as_str() {
-            t if t == EventType::TURN_END.as_str() => turns += 1,
+            t if t == EventType::TURN_END.as_str() => facts.turns += 1,
             t if t == EventType::ASSISTANT_MESSAGE.as_str() => {
                 if let Some(payload) = &event.payload {
                     if let Some(t) = payload.get("text").and_then(Value::as_str) {
                         if !t.trim().is_empty() {
-                            text = t.to_string();
+                            facts.text = t.to_string();
                         }
                     }
                     if let Some(raw) = payload.get("usage") {
-                        usage.add_from(raw);
+                        facts.usage.add_from(raw);
                     }
                 }
             }
@@ -349,9 +397,12 @@ pub(crate) fn read_child_facts(store: &Store) -> (usize, String, Usage) {
         Ok(())
     });
     if read.is_err() {
-        return (turns, text, usage);
+        return facts;
     }
-    (turns, text, usage)
+    let consumed = agent_agent::fold_consumed_work(&events);
+    facts.last_work = consumed.last_turn().map(|turn| turn.status);
+    facts.canceled_inputs = consumed.canceled_inputs.len();
+    facts
 }
 
 /// True when `id` is shaped like a child id (`<stamp>-<hex>`) and is safe to
@@ -465,15 +516,16 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
         }
     }
 
-    let (turns, text, usage) = read_child_facts(&store);
+    let facts = read_child_facts(&store);
+    let turns = facts.turns;
     Ok((
         ChildRun {
             id: child_id.to_string(),
             path,
             model,
             turns,
-            usage,
-            text,
+            usage: facts.usage,
+            text: facts.text,
             mode: Mode::Continuable,
             depth,
             workspace,
@@ -503,9 +555,13 @@ mod tests {
         let path = dir.join("child.jsonl");
         let store = Store::open(&path, Options::default()).expect("store");
         let child = "20260101-000000-abcdef";
-        store
-            .append(&Event::new(child, EventType::TURN_START, None))
-            .expect("turn");
+        let mut turn_start = Event::new(
+            child,
+            EventType::TURN_START,
+            Some(json!({"number": 1})),
+        );
+        turn_start.turn = 1;
+        store.append(&turn_start).expect("turn");
         store
             .append(&Event::new(
                 child,
@@ -516,16 +572,66 @@ mod tests {
                 })),
             ))
             .expect("message");
-        store
-            .append(&Event::new(child, EventType::TURN_END, None))
-            .expect("end");
-        let (turns, text, usage) = read_child_facts(&store);
-        assert_eq!(turns, 1);
-        assert_eq!(text, "done");
-        assert_eq!(usage.input_tokens, 10);
-        assert_eq!(usage.output_tokens, 5);
-        assert_eq!(usage.cache_read_tokens, 2);
-        assert_eq!(usage.cache_write_tokens, 1);
+        let mut turn_end = Event::new(child, EventType::TURN_END, Some(json!({"reason": "completed"})));
+        turn_end.turn = 1;
+        store.append(&turn_end).expect("end");
+        let facts = read_child_facts(&store);
+        assert_eq!(facts.turns, 1);
+        assert_eq!(facts.text, "done");
+        assert_eq!(facts.usage.input_tokens, 10);
+        assert_eq!(facts.usage.output_tokens, 5);
+        assert_eq!(facts.usage.cache_read_tokens, 2);
+        assert_eq!(facts.usage.cache_write_tokens, 1);
+        assert_eq!(facts.last_work, Some(agent_agent::TurnWork::Empty));
+        assert_eq!(facts.canceled_inputs, 0);
+
+        let mut run = ChildRun::default();
+        run.apply_facts(facts);
+        assert_eq!(run.stop_reason(), "empty");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn child_facts_count_consumed_work_and_canceled_inputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-child-consumed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let store = Store::open(dir.join("child.jsonl"), Options::default()).expect("store");
+        let child = "20260101-000000-abcdef";
+        let msg = agent_agent::Msg::new("never run").expect("msg");
+        let inbox = agent_agent::Inbox::default();
+        let enqueue = agent_agent::inbox::enqueue(
+            child,
+            agent_agent::Target::NextTurn,
+            &inbox,
+            &msg,
+        );
+        store.append(&enqueue).expect("enqueue");
+        let cleared = agent_agent::inbox::clear(child, &agent_agent::inbox::fold(&[enqueue]));
+        store.append(&cleared[0]).expect("clear");
+        let mut turn_start = Event::new(child, EventType::TURN_START, Some(json!({"number": 1})));
+        turn_start.turn = 1;
+        store.append(&turn_start).expect("turn start");
+        let mut step_start = Event::new(child, EventType::STEP_START, None);
+        step_start.turn = 1;
+        store.append(&step_start).expect("step start");
+        let mut turn_end = Event::new(child, EventType::TURN_END, Some(json!({"reason": "completed"})));
+        turn_end.turn = 1;
+        store.append(&turn_end).expect("turn end");
+        let mut run = ChildRun::default();
+        run.apply_facts(read_child_facts(&store));
+        assert_eq!(run.canceled_inputs, 1);
+        assert_eq!(run.stop_reason(), "completed");
+
+        let mut aborted = run;
+        aborted.cancelled = true;
+        assert_eq!(aborted.stop_reason(), "aborted");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

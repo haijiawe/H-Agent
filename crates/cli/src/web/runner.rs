@@ -1005,13 +1005,14 @@ impl WebRunner {
         opts.on_reasoning = Some(on_reasoning);
         opts.steering = Some(steering);
         opts.cancel = cancel.clone();
-        // Same section, same resolution as the CLI turn: the runtime captured
-        // the `[context]`/`[cache]` defaults from the same config and provider
-        // label used to build it, so every surface shares one resolution.
+        // Every production runtime is built through `Runtime::build`, which
+        // captures the `[context]`/`[cache]` defaults from the same config and
+        // provider label. No second resolution path lives here.
         if !runtime.apply_agent_defaults(&mut opts) {
-            crate::cachewire::apply(&mut opts, self.env.cfg.as_ref(), &self.provider_name);
-            crate::contextwire::apply(&mut opts, self.env.cfg.as_ref());
-            crate::contextwire::attach(&mut opts, self.env.cfg.as_ref(), &self.env.data_dir);
+            return Err(agent_core::Error::new(
+                agent_core::ErrorKind::Invalid,
+                "web: runtime carries no captured defaults",
+            ));
         }
         // A level picked in the composer wins over the startup snapshot of
         // `config.json`. The chip writes both, but only this copy is live: the

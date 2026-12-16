@@ -416,10 +416,8 @@ impl Runner {
                 .as_ref()
                 .map(agent_agent::is_cancelled)
                 .unwrap_or(false);
-        let (turns, text, usage) = read_child_facts(&store);
-        out.turns = turns;
-        out.usage = usage;
-        out.text = text;
+        let facts = read_child_facts(&store);
+        out.apply_facts(facts);
         out.structured = read_structured(&store);
         Ok(Some(out))
     }
@@ -495,7 +493,7 @@ impl Runner {
                 let name = run.name.clone().unwrap_or_else(|| run.id.clone());
                 crate::continuation::settlement_notice(
                     &name,
-                    "completed",
+                    run.stop_reason(),
                     run.mode,
                     &run.text,
                     run.structured.as_ref(),
@@ -809,10 +807,8 @@ impl Runner {
                 .map(agent_agent::is_cancelled)
                 .unwrap_or(false);
 
-        let (turns, text, usage) = read_child_facts(&store);
-        out.turns = turns;
-        out.usage = usage;
-        out.text = text;
+        let facts = read_child_facts(&store);
+        out.apply_facts(facts);
         out.structured = read_structured(&store);
 
         out.mode = mode;
@@ -900,10 +896,8 @@ impl Runner {
                 .as_ref()
                 .map(agent_agent::is_cancelled)
                 .unwrap_or(false);
-        let (turns, text, usage) = read_child_facts(&store);
-        out.turns = turns;
-        out.usage = usage;
-        out.text = text;
+        let facts = read_child_facts(&store);
+        out.apply_facts(facts);
         out.structured = read_structured(&store);
         Ok(out)
     }

@@ -18,6 +18,7 @@
 //!    are lazy; a team member is only started when a `team` call arrives.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use agent_llm::ToolSpec;
@@ -25,7 +26,7 @@ use agent_tool::{
     decode_args, effective_limits, truncate, Call, Limits, Meta, Result as ToolResult, Tool,
     CODE_IO_ERROR, CODE_NOT_FOUND, ERR_BAD_ARGS,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Separator between a plugin name and its tool name.
@@ -1403,6 +1404,62 @@ pub struct WorkflowTool {
 struct WorkflowArgs {
     #[serde(default)]
     path: String,
+    /// Start the run on a background thread and return a pollable job id.
+    #[serde(default)]
+    background: bool,
+    /// Poll a background job started by an earlier call.
+    #[serde(default)]
+    job: String,
+}
+
+/// On-disk state of one background workflow run. The board itself stays the
+/// source of truth for step progress; this record is the host's handle for
+/// polling across calls and across a restart of the resident tool.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowJob {
+    job_id: String,
+    workflow: String,
+    /// `running`, `completed`, `incomplete`, or `failed`.
+    status: String,
+    started_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finished_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<agent_team::WorkflowReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+static JOB_TMP: AtomicU64 = AtomicU64::new(0);
+
+fn write_workflow_job(path: &Path, job: &WorkflowJob) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let bytes = serde_json::to_vec_pretty(job)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let tmp = path.with_extension(format!(
+        "json.tmp-{}-{}",
+        std::process::id(),
+        JOB_TMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+fn read_workflow_job(path: &Path) -> std::result::Result<WorkflowJob, String> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("no workflow job at {}", path.display())
+        } else {
+            format!("read {}: {error}", path.display())
+        }
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| format!("parse workflow job {}: {error}", path.display()))
 }
 
 impl WorkflowTool {
@@ -1449,6 +1506,190 @@ impl WorkflowTool {
         }
         Ok(self.workspace.join(candidate))
     }
+
+    fn job_path(&self, job_id: &str) -> PathBuf {
+        self.root.join(sanitise(job_id)).join("job.json")
+    }
+
+    fn run_blocking(
+        &self,
+        workflow: &agent_team::Workflow,
+        job_id: &str,
+    ) -> std::result::Result<agent_team::WorkflowReport, String> {
+        let board_root = self.root.join(sanitise(job_id));
+        let board = agent_team::Board::open(&board_root)
+            .map_err(|err| format!("open board {}: {err}", board_root.display()))?;
+        agent_team::run_workflow(
+            workflow,
+            &board,
+            &board_root,
+            self.runner.as_ref(),
+            self.parallel,
+        )
+        .map_err(|err| format!("run {}: {}", workflow.name, err.message()))
+    }
+
+    fn status(&self, job_id: &str) -> ToolResult {
+        if job_id.trim().is_empty() {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!("{WORKFLOW_TOOL_NAME}: \"job\" must not be empty"),
+            );
+        }
+        let path = self.job_path(job_id);
+        let job = match read_workflow_job(&path) {
+            Ok(job) => job,
+            Err(why) if !path.exists() => {
+                return ToolResult::error(
+                    CODE_NOT_FOUND,
+                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
+                )
+            }
+            Err(why) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
+                )
+            }
+        };
+        let mut out = ToolResult::ok(render_job(&job));
+        out.meta.insert("jobId".into(), json!(job.job_id));
+        out.meta.insert("status".into(), json!(job.status));
+        out.meta.insert("workflow".into(), json!(job.workflow));
+        if let Some(report) = &job.report {
+            attach_report_meta(&mut out, report);
+        }
+        if let Some(error) = &job.error {
+            out.meta.insert("error".into(), json!(error));
+        }
+        if job.status == "incomplete" {
+            out.is_error = true;
+            out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
+        } else if job.status == "failed" {
+            out.is_error = true;
+            out.code = CODE_IO_ERROR.to_string();
+        }
+        out
+    }
+
+    fn start_background(&self, call_id: &str, workflow: agent_team::Workflow) -> ToolResult {
+        let job_id = sanitise(call_id);
+        let board_root = self.root.join(&job_id);
+        let board = match agent_team::Board::open(&board_root) {
+            Ok(board) => board,
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: open board {}: {err}",
+                        board_root.display()
+                    ),
+                )
+            }
+        };
+        drop(board);
+        let job_path = board_root.join("job.json");
+        let job = WorkflowJob {
+            job_id: job_id.clone(),
+            workflow: workflow.name.clone(),
+            status: "running".into(),
+            started_at: agent_core::now_millis(),
+            finished_at: None,
+            report: None,
+            error: None,
+        };
+        if let Err(err) = write_workflow_job(&job_path, &job) {
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!("{WORKFLOW_TOOL_NAME}: write job {}: {err}", job_path.display()),
+            );
+        }
+        let runner = Arc::clone(&self.runner);
+        let parallel = self.parallel;
+        let thread_job = job.clone();
+        let thread_path = job_path.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("workflow-{job_id}"))
+            .spawn(move || {
+                let result: agent_core::Result<agent_team::WorkflowReport> = (|| {
+                    let board = agent_team::Board::open(&board_root)?;
+                    agent_team::run_workflow(
+                        &workflow,
+                        &board,
+                        &board_root,
+                        runner.as_ref(),
+                        parallel,
+                    )
+                })();
+                let mut finished = thread_job;
+                finished.finished_at = Some(agent_core::now_millis());
+                match result {
+                    Ok(report) => {
+                        finished.status = if report.ok() {
+                            "completed".into()
+                        } else {
+                            "incomplete".into()
+                        };
+                        finished.report = Some(report);
+                    }
+                    Err(err) => {
+                        finished.status = "failed".into();
+                        finished.error = Some(err.message().to_string());
+                    }
+                }
+                let _ = write_workflow_job(&thread_path, &finished);
+            });
+        if let Err(err) = spawned {
+            let mut failed = job;
+            failed.status = "failed".into();
+            failed.finished_at = Some(agent_core::now_millis());
+            failed.error = Some(format!("spawn workflow job: {err}"));
+            let _ = write_workflow_job(&job_path, &failed);
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!("{WORKFLOW_TOOL_NAME}: spawn job {job_id}: {err}"),
+            );
+        }
+
+        let mut out = ToolResult::ok(format!(
+            "workflow {:?} started in background as job {job_id}; poll with \
+             {{\"{WORKFLOW_TOOL_NAME}\": {{\"job\": \"{job_id}\"}}}}",
+            job.workflow
+        ));
+        out.meta.insert("jobId".into(), json!(job_id));
+        out.meta.insert("status".into(), json!("running"));
+        out.meta.insert("background".into(), json!(true));
+        out.meta.insert("workflow".into(), json!(job.workflow));
+        out
+    }
+}
+
+fn attach_report_meta(out: &mut ToolResult, report: &agent_team::WorkflowReport) {
+    out.meta.insert("steps".into(), json!(report.steps.len()));
+    out.meta.insert("levels".into(), json!(report.levels));
+    out.meta.insert(
+        "failed".into(),
+        json!(report.steps.iter().filter(|step| !step.ok).count()),
+    );
+    out.meta
+        .insert("skipped".into(), json!(report.skipped.len()));
+    if !report.problems.is_empty() {
+        out.meta.insert("problems".into(), json!(report.problems));
+    }
+}
+
+fn render_job(job: &WorkflowJob) -> String {
+    let mut out = format!(
+        "workflow job {} ({}): {}\n",
+        job.job_id, job.workflow, job.status
+    );
+    if let Some(report) = &job.report {
+        out.push_str(&render_workflow(report));
+    } else if let Some(error) = &job.error {
+        out.push_str(error);
+        out.push('\n');
+    }
+    out
 }
 
 impl Tool for WorkflowTool {
@@ -1464,7 +1705,9 @@ impl Tool for WorkflowTool {
                 "Run a workflow document: a JSON file naming steps, each with a prompt and the \
                  steps it depends on. Steps at the same level run in parallel (at most {} at \
                  once); a failed step skips everything that needed it. The report lists every \
-                 step and why it did or did not run. Use this when the plan is known before the \
+                 step and why it did or did not run. Pass \"background\": true to start it as a \
+                 pollable job (returns a jobId; call again with \"job\": \"<jobId>\" to read \
+                 progress and the final report). Use this when the plan is known before the \
                  work starts; use `team` when the split is decided per call.",
                 self.parallel
             ),
@@ -1473,10 +1716,21 @@ impl Tool for WorkflowTool {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Workflow document, relative to the workspace (for example \"workflows/review.json\"). Absolute paths and \"..\" are refused."
+                        "description": "Workflow document, relative to the workspace (for example \"workflows/review.json\"). Required for a run; absolute paths and \"..\" are refused."
+                    },
+                    "background": {
+                        "type": "boolean",
+                        "description": "Start the workflow on a background job and return its jobId immediately. Poll with {\"job\": \"<jobId>\"}."
+                    },
+                    "job": {
+                        "type": "string",
+                        "description": "Return the status and report of a background workflow job started by an earlier call."
                     }
                 },
-                "required": ["path"]
+                "anyOf": [
+                    {"required": ["path"]},
+                    {"required": ["job"]}
+                ]
             }),
         }
     }
@@ -1486,6 +1740,9 @@ impl Tool for WorkflowTool {
             Ok(args) => args,
             Err(fail) => return fail,
         };
+        if !args.job.trim().is_empty() {
+            return self.status(&args.job);
+        }
         let path = match self.resolve(&args.path) {
             Ok(path) => path,
             Err(why) => {
@@ -1525,37 +1782,16 @@ impl Tool for WorkflowTool {
                 );
             }
         };
+        if args.background {
+            return self.start_background(&call.id, workflow);
+        }
 
-        let board_root = self.root.join(sanitise(&call.id));
-        let board = match agent_team::Board::open(&board_root) {
-            Ok(board) => board,
-            Err(err) => {
-                return ToolResult::error(
-                    CODE_IO_ERROR,
-                    format!(
-                        "{WORKFLOW_TOOL_NAME}: open board {}: {err}",
-                        board_root.display()
-                    ),
-                )
-            }
-        };
-
-        let report = match agent_team::run_workflow(
-            &workflow,
-            &board,
-            &board_root,
-            self.runner.as_ref(),
-            self.parallel,
-        ) {
+        let report = match self.run_blocking(&workflow, &call.id) {
             Ok(report) => report,
-            Err(err) => {
+            Err(why) => {
                 return ToolResult::error(
                     CODE_IO_ERROR,
-                    format!(
-                        "{WORKFLOW_TOOL_NAME}: run {}: {}",
-                        workflow.name,
-                        err.message()
-                    ),
+                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
                 )
             }
         };
@@ -1563,17 +1799,7 @@ impl Tool for WorkflowTool {
         let (text, cut) = truncate(&render_workflow(&report), effective_limits(self.limits));
         let mut out = ToolResult::ok(text);
         out.truncated = cut;
-        out.meta.insert("steps".into(), json!(report.steps.len()));
-        out.meta.insert("levels".into(), json!(report.levels));
-        out.meta.insert(
-            "failed".into(),
-            json!(report.steps.iter().filter(|step| !step.ok).count()),
-        );
-        out.meta
-            .insert("skipped".into(), json!(report.skipped.len()));
-        if !report.problems.is_empty() {
-            out.meta.insert("problems".into(), json!(report.problems));
-        }
+        attach_report_meta(&mut out, &report);
         if !report.ok() {
             // A run where a step failed is still an answer: the report says
             // which step, and the caller can fix the prompt rather than guess.
@@ -1793,6 +2019,68 @@ mod tests {
         assert_eq!(out.meta.get("levels"), Some(&json!(2)));
         assert!(out.output.contains("read (ok)"), "{}", out.output);
         assert!(out.output.contains("test (ok)"), "{}", out.output);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_background_workflow_job_is_pollable_and_survives_later_calls() {
+        let base = scratch("workflow-background");
+        std::fs::create_dir_all(base.join("flows")).expect("dir");
+        let doc = json!({
+            "v": 1,
+            "name": "review",
+            "steps": [
+                {"id": "read", "prompt": "read the diff"},
+                {"id": "test", "prompt": "run the tests", "needs": ["read"]}
+            ]
+        });
+        std::fs::write(base.join("flows/review.json"), doc.to_string()).expect("write");
+        let tool = WorkflowTool::new(
+            Arc::new(agent_team::RecordingRunner::succeeding()),
+            base.join("boards"),
+            base.clone(),
+            2,
+            Limits::default(),
+        );
+
+        let started = tool.call(workflow_call(
+            json!({"path": "flows/review.json", "background": true}),
+        ));
+        assert!(!started.is_error, "{}", started.output);
+        let job_id = started
+            .meta
+            .get("jobId")
+            .and_then(Value::as_str)
+            .expect("jobId")
+            .to_string();
+        assert_eq!(started.meta.get("status"), Some(&json!("running")));
+        assert!(started.output.contains("started in background"));
+        assert!(base.join("boards").join(&job_id).join("job.json").exists());
+
+        let mut finished = None;
+        for _ in 0..200 {
+            let polled = tool.call(workflow_call(json!({"job": job_id})));
+            assert!(!polled.is_error, "{}", polled.output);
+            let status = polled
+                .meta
+                .get("status")
+                .and_then(Value::as_str)
+                .expect("status")
+                .to_string();
+            if status != "running" {
+                finished = Some(polled);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let finished = finished.expect("background workflow finishes");
+        assert_eq!(finished.meta.get("status"), Some(&json!("completed")));
+        assert!(finished.output.contains("read (ok)"), "{}", finished.output);
+        assert!(finished.output.contains("test (ok)"), "{}", finished.output);
+
+        let missing = tool.call(workflow_call(json!({"job": "wf-missing"})));
+        assert!(missing.is_error);
+        assert_eq!(missing.code, CODE_NOT_FOUND);
         let _ = std::fs::remove_dir_all(&base);
     }
 

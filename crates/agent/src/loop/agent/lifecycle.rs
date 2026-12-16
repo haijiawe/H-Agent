@@ -201,6 +201,20 @@ impl Agent {
         Ok(self.selection())
     }
 
+    /// Reapply a selection restored from the log without appending another
+    /// `model/selection` row. Used by `AgentFactory` when resuming a session.
+    pub(crate) fn restore_selection(&self, selection: ModelSelection) -> Result<()> {
+        if selection.model.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "agent: Model is required when restoring a model selection",
+            ));
+        }
+        let mut guard = self.selection.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = selection;
+        Ok(())
+    }
+
     /// Switch to a named provider registered in [`Options::providers`] (or the
     /// main `provider` when the name matches `Options::provider_name`) and
     /// select its model. The switch is visible from the next unprepared step.
