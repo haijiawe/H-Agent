@@ -43,17 +43,19 @@ impl Agent {
                 Ok(s) => s,
                 Err(e) => {
                     if is_cancelled(&e) {
-                        self.record_attempt(
-                            attempt,
-                            "cancelled",
-                            &e,
-                            AttemptAccounting {
-                                usage: attempt_usage,
-                                duration_ms: (self.opt.clock)() - attempt_started,
-                                first_token_ms: *first_token_ms,
-                            },
-                            &[],
-                        );
+                        if text.is_empty() && reasoning.is_empty() {
+                            self.record_attempt(
+                                attempt,
+                                "cancelled",
+                                &e,
+                                AttemptAccounting {
+                                    usage: attempt_usage,
+                                    duration_ms: (self.opt.clock)() - attempt_started,
+                                    first_token_ms: *first_token_ms,
+                                },
+                                &[],
+                            );
+                        }
                         return StreamOut {
                             text,
                             reasoning,
@@ -163,18 +165,20 @@ impl Agent {
             reasoning.push_str(&consumed.reasoning);
             if consumed.cancelled {
                 let err = cancelled_error();
-                self.record_attempt(
-                    attempt,
-                    "cancelled",
-                    &err,
-                    AttemptAccounting {
-                        usage: attempt_usage,
-                        duration_ms: (self.opt.clock)() - attempt_started,
-                        first_token_ms: *first_token_ms,
-                    },
-                    &consumed.stream,
-                );
                 let calls = agg.finish_lossy();
+                if text.is_empty() && reasoning.is_empty() && calls.is_empty() {
+                    self.record_attempt(
+                        attempt,
+                        "cancelled",
+                        &err,
+                        AttemptAccounting {
+                            usage: attempt_usage,
+                            duration_ms: (self.opt.clock)() - attempt_started,
+                            first_token_ms: *first_token_ms,
+                        },
+                        &consumed.stream,
+                    );
+                }
                 *out_stream = consumed.stream;
                 return StreamOut {
                     text,

@@ -175,13 +175,13 @@ The v1 type catalogue is **open**. These fifty-three types have producers in `ha
 | `session/renamed` | the operator renamed the session | `title` (§4.0.18) |
 | `session/titled` | the model proposed a title for the session, after a completed turn | `title`, optional `model`, optional `usage` (§4.0.28) |
 | `turn/start` | a user turn begins | `number` (the 1 based turn number; absent in older logs, where a reader falls back to arrival order), optional `attempt` (1 based; absent means the first attempt), optional `retryOf` (the earlier turn this one repeats) |
-| `turn/end` | a turn finishes | `reason` (`completed` \| `cancelled` \| `error` \| `interrupted`), `steps`, optional `cancelledBy` (free form; the loop writes a cause word, imported logs carry the old implementation's words) |
+| `turn/end` | a turn finishes | `reason` (`completed` \| `cancelled` \| `blocked` \| `error` \| `interrupted`), `steps`, optional `cancelledBy` (free form; the loop writes a cause word, imported logs carry the old implementation's words) |
 | `turn/outline` | the model said what a finished turn amounted to | `turn`, `points` (one to three strings), optional `model`, optional `usage` (§4.0.29) |
 | `step/start` | one model call begins inside a turn | `index` (0 based within the turn), `model` |
 | `step/end` | one model call finished | `index`, `reason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`) |
 | `llm/call` | a request is about to be sent | `model`, `messages` (count), `tools` (names), optional `temperature`, `maxTokens`, optional `purpose` (`turn-labels` when the request is the label call, §4.0.28) |
 | `user/message` | user input is accepted (at turn start, or mid turn by a surface that supports steering — the surface writes this row when it takes the input in, and the loop only puts the text in front of the model at the next step boundary, never a second row) | `text`, `attachments` (array), optional `steering` (`true` for a mid-turn row), optional `idempotencyKey` (the HTTP key that accepted this prompt), optional `plan` (`true`; a retry reads it and stays read-only), optional `quoteSeq` (the seq this message answers, §4.0.30) |
-| `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
+| `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `interrupted` (`true` when a cancelled stream left partial content), optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
 | `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object), optional `parent` (the `run_script` call whose script made this one — §4.0.27) |
 | `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2), optional `parent` (§4.0.27) |
 | `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs`, optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`) |
@@ -202,7 +202,7 @@ The v1 type catalogue is **open**. These fifty-three types have producers in `ha
 | `request/header` | the loop names a request it is about to send (§4.0.7) | `reason` (`initial` \| `series` \| `change` \| `resume`), `model`, `messages` (count), `tools` (names) |
 | `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `estimatedTokens`, optional `compactAtTokens`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `contextParts`, optional `contextRefused`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
 | `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage`, optional `stream` (§4.0.25) |
-| `agent/inbox` | one change to the durable input queues (§4.0.8) | `target` (`next turn` \| `next step`), `start`, `removed`, `inserted` (`[{id,text}]`) |
+| `agent/inbox` | one change to the durable input queues (§4.0.8) | `target` (`next turn` \| `next step`), `start`, `removed`, `inserted` (`[{id,text}]`), optional `outcome` (`canceled` when the removal is a discard rather than a claim) |
 | `agent/status` | a resident loop entered or left a phase (§4.0.8) | `phase` (`running` \| `maintenance` \| `idle`) |
 | `file/write` | a person saved a buffer through the editor (§4.0.10) | `path` (workspace relative), `bytes`, `sha256` |
 | `file/revert` | a person put a file back to its committed bytes (§4.0.11) | `path` (workspace relative), `bytes`, `sha256` |
@@ -380,7 +380,9 @@ would leave the one row that explains the turn short a field.
 A turn and a step answer different questions, so they do not share a word list:
 
   **`turn/end.reason` — what became of the whole turn:** `completed` \|
-  `cancelled` \| `error` \| `interrupted`. A step that ran out of tokens
+  `cancelled` \| `blocked` \| `error` \| `interrupted`. `blocked` is written when
+  a pre-step hook rejects the turn before any step opens; the claimed input is
+  consumed and no error row is written. A step that ran out of tokens
   (`max_tokens`) or ended because the model asked for tools (`tool_use`) is part
   of a turn that **completed**: the model did what it could and the turn was not
   a failure. `interrupted` is written only by a recovery or fork that closes a

@@ -825,14 +825,15 @@ fn no_retry_after_text() {
         .iter()
         .filter(|e| e.typ == haijiawe_core::EventType::ASSISTANT_MESSAGE.as_str())
         .collect();
-    assert_eq!(replies.len(), 1, "text duplicated in the log");
-    let payload = replies[0].payload.as_ref().expect("assistant payload");
-    assert_eq!(payload["text"], json!("par"));
-    assert_eq!(payload["stopReason"], json!("error"));
-    assert_eq!(
-        payload["partial"],
-        json!(true),
-        "a failed stream that emitted text must say it is partial"
+    assert!(
+        replies.is_empty(),
+        "DSH writes only assistant/attempt on provider error, never a message row"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.typ == haijiawe_core::EventType::ASSISTANT_ATTEMPT.as_str()),
+        "the failed attempt must be recorded"
     );
     assert!(
         events
@@ -1481,8 +1482,8 @@ fn dispatch_observes_every_event_and_survives_a_panicking_listener() {
     assert!(observed.contains(&"turn/end".to_string()), "{observed:?}");
     assert_eq!(
         *serial_hits.lock().unwrap(),
-        vec!["turn/end".to_string()],
-        "the serial surface runs once, at the turn boundary"
+        vec!["agent/turn-stopping".to_string()],
+        "the serial surface runs once, at the DSH turn-stopping boundary"
     );
 }
 
@@ -1823,12 +1824,19 @@ fn a_next_step_message_is_taken_before_a_next_turn_one() {
 
     let (results, error) = agent.kick();
     assert!(error.is_none(), "kick failed: {error:?}");
-    assert_eq!(results.len(), 2);
     assert_eq!(
-        results[0].text, "answered the step",
-        "next-step is the more urgent of the two and drains first"
+        results.len(),
+        1,
+        "one claim batch (all next-step + one next-turn) is one turn"
     );
-    assert_eq!(results[1].text, "answered the turn");
+    assert_eq!(results[0].text, "answered the step");
+    let prompts: Vec<String> = read_all(&open_store(&path))
+        .iter()
+        .filter(|e| e.typ == "user/message")
+        .filter_map(|e| e.payload.as_ref())
+        .filter_map(|p| p["text"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(prompts, vec!["for the next step", "for the next turn"]);
 }
 
 #[test]

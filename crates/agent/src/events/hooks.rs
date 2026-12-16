@@ -331,14 +331,13 @@ impl Hooks {
             match (hook.run)(&call).map_err(|e| hook_failed(&hook.name, e))? {
                 HookOutcome::Unchanged => {}
                 HookOutcome::Request { messages, tools } => {
-                    // Rebuild from the request the loop built so every field a hook
-                    // may not touch (model, and any future field) is preserved.
-                    let mut next = Request {
-                        model: model.clone(),
-                        messages,
-                        tools,
-                        ..Request::default()
-                    };
+                    // Replace only the two fields a request hook owns. Sampling
+                    // controls, max tokens, stop and reasoning effort stay exactly
+                    // what the loop built: rebuilding with ..Default would wipe
+                    // them and silently change the request.
+                    let mut next = current.clone();
+                    next.messages = messages;
+                    next.tools = tools;
                     next.model = model.clone();
                     current = next;
                     changed.push(hook.name.clone());

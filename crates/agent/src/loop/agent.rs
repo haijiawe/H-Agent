@@ -600,6 +600,13 @@ const CONTEXT_BRIEF: &str = "Context pressure: this session's history is close t
 struct TurnFlags {
     repeats: crate::repeat::RepeatGuard,
     plan: bool,
+    /// User-message payloads (initial prompt or claimed steer) that belong to
+    /// this step but are only written once `pre-step` admits it. A rejected
+    /// pre-step must leave no user/message row behind.
+    pending_user: Vec<(u32, Value)>,
+    /// The resident driver already claimed the first step's next-step batch and
+    /// next-turn head; the first `steps` call must not claim them twice.
+    preclaimed_first: bool,
     /// Whether this turn already carried [`CONTEXT_BRIEF`]. The notice is sent
     /// once, on the first request that reaches the warning line: a long turn
     /// grows through its own tool results, so waiting for the next turn would
@@ -659,6 +666,9 @@ pub struct Agent {
     last_route: Mutex<Option<(String, String)>>,
     /// One background wake drainer at a time for followup/steer.
     driver_running: AtomicBool,
+    /// Set by `clear_inbox`; a later error path must not return the claim that
+    /// the clear already discarded. Reset by the next claim, like DSH.
+    claim_discarded: AtomicBool,
     /// The resident phase. `run` moves it to `running` for its duration and back
     /// to `idle`; `kick` drives many `run`s. Nothing else touches it.
     phase: AtomicU8,

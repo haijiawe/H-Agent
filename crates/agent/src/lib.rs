@@ -72,8 +72,8 @@ pub use payload::{
     clip_system, error_class, error_event, llm_call, normalize_stop, step_end, step_start,
     stop_with_calls, turn_end, turn_reason, turn_start, turn_start_attempt, usage_payload,
     user_message, CODE_CANCELLED, CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META, MAX_SYSTEM_BYTES,
-    STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE, TURN_CANCELLED,
-    TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
+    STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE, TURN_BLOCKED,
+    TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
 };
 pub use registry::AgentRegistry;
 pub use summarizer::{

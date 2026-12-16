@@ -11,7 +11,7 @@ use crate::history::{next_turn, open_turn};
 use crate::payload::{clip_system, MAX_SYSTEM_BYTES};
 use crate::payload::{
     model_selection, plan_mode, system_message, turn_end, turn_reason, turn_start_attempt,
-    user_message_with_quote, STOP_END_TURN, STOP_ERROR,
+    user_message_with_quote, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS,
 };
 
 use super::*;
@@ -45,17 +45,45 @@ impl Agent {
         }
         let previous = self.phase.load(Ordering::SeqCst);
         let _ = self.set_phase(PHASE_RUNNING, true);
-        let out = self.run_adopted(text, system_override);
+        let initial = vec![(
+            text.to_string(),
+            user_message_with_quote(text, self.opt.quote).1,
+        )];
+        let out = self.run_adopted(initial, system_override, false);
         let _ = self.set_phase(previous, true);
         out
     }
 
+    /// One turn whose opening user messages were claimed from the resident
+    /// inbox (next-step batch followed by the next-turn head). The caller owns
+    /// the running phase for the whole driver.
+    pub(super) fn run_claimed(
+        &self,
+        claimed: &[(crate::inbox::Target, crate::inbox::Msg)],
+    ) -> (RunResult, Option<Error>) {
+        let initial: Vec<(String, serde_json::Value)> = claimed
+            .iter()
+            .map(|(target, msg)| {
+                let payload = match target {
+                    crate::inbox::Target::NextStep => json!({
+                        "text": msg.text,
+                        "steering": true,
+                    }),
+                    crate::inbox::Target::NextTurn => user_message_with_quote(&msg.text, None).1,
+                };
+                (msg.text.clone(), payload)
+            })
+            .collect();
+        self.run_adopted(initial, None, true)
+    }
+
     /// The body of one turn. Split out so the phase is restored at exactly one
     /// place instead of at every early return.
-    pub(super) fn run_adopted(
+    fn run_adopted(
         &self,
-        text: &str,
+        initial: Vec<(String, serde_json::Value)>,
         system_override: Option<&str>,
+        from_resident: bool,
     ) -> (RunResult, Option<Error>) {
         let composed = self.system_prompt();
         let system = system_override.unwrap_or(&composed);
@@ -95,7 +123,7 @@ impl Agent {
         // PromptRecorded: adopt the turn the HTTP layer already opened instead
         // of writing turn/start + user/message a second time.
         let mut adopted = false;
-        if self.opt.prompt_recorded {
+        if !from_resident && self.opt.prompt_recorded {
             let open = open_turn(&snap);
             if open != 0 {
                 turn = open;
@@ -110,9 +138,9 @@ impl Agent {
             ) {
                 return (RunResult::default(), Some(e));
             }
-            if let Err(e) = self.emit(turn, 0, user_message_with_quote(text, self.opt.quote)) {
-                return (RunResult::default(), Some(e));
-            }
+            // user/message is deferred until pre-step admits the first step: a
+            // rejected pre-step closes the turn blocked without leaving a user
+            // row for a prompt the model never saw.
         }
 
         // The prompt this run actually leads with, when the caller passed one
@@ -153,18 +181,14 @@ impl Agent {
             Err(e) => return (RunResult::default(), Some(e)),
         };
         if !adopted {
-            history.push(Message::user(text));
+            for (text, _) in &initial {
+                history.push(Message::user(text));
+            }
         }
 
-        // Auto-compaction normally happens at a turn boundary: the summary
-        // clears the projection's message list, so it is safe only while the
-        // history in hand is about to be rebuilt anyway. A request that overflows
-        // after the turn started gets one retry inside `step`, after the previous
-        // tool round has closed and before any request is sent; no call is in
-        // flight there. The step loop never compacts while a tool call is running.
-        if let Err(e) = self.compact_if_needed(&mut history, &mut pruned, system) {
-            return (RunResult::default(), Some(e));
-        }
+        // Auto-compaction runs in the first step after pre-step admits it and the
+        // user message is on the log, so rebuilding history from the snapshot
+        // keeps the prompt that triggered compaction in the request.
 
         // The repetition reminder is derived here rather than recorded: the log
         // already says which calls happened, in what order, so the same scan over
@@ -177,12 +201,24 @@ impl Agent {
         let mut flags = TurnFlags {
             repeats: crate::repeat::annotate(&mut history),
             plan: self.plan_mode(),
+            pending_user: if adopted {
+                Vec::new()
+            } else {
+                initial
+                    .iter()
+                    .map(|(_, payload)| (0, payload.clone()))
+                    .collect()
+            },
+            preclaimed_first: from_resident,
             context_warned: false,
             sources: None,
         };
         let mut steps = self.steps(turn, 0, &mut history, &mut flags, &mut pruned, system);
+        let mut max_tokens_sticky = steps.stop == STOP_MAX_TOKENS;
         loop {
-            if steps.stop != STOP_END_TURN || steps.error.is_some() {
+            if steps.error.is_some()
+                || (steps.stop != STOP_END_TURN && steps.stop != STOP_MAX_TOKENS)
+            {
                 break;
             }
             // A next-step message that arrived while the model was finishing
@@ -202,25 +238,68 @@ impl Agent {
                     &mut pruned,
                     system,
                 );
+                if next.stop == STOP_MAX_TOKENS {
+                    max_tokens_sticky = true;
+                }
                 merge_steps(&mut steps, next);
+                if max_tokens_sticky && steps.stop == STOP_END_TURN {
+                    steps.stop = STOP_MAX_TOKENS;
+                }
                 continue;
+            }
+            if !self.opt.dispatch.is_empty() {
+                let payload = json!({
+                    "turn": turn,
+                    "steps": steps.count,
+                    "reason": turn_reason(steps.stop),
+                });
+                let view = crate::dispatch::EventView::named(
+                    "agent/turn-stopping",
+                    turn,
+                    0,
+                    Some(&payload),
+                );
+                self.opt.dispatch.serial(&view);
+                let queued_after = self
+                    .pending()
+                    .map(|pending| !pending.next_step.is_empty())
+                    .unwrap_or(false);
+                if queued_after {
+                    let next = self.steps(
+                        turn,
+                        steps.count,
+                        &mut history,
+                        &mut flags,
+                        &mut pruned,
+                        system,
+                    );
+                    if next.stop == STOP_MAX_TOKENS {
+                        max_tokens_sticky = true;
+                    }
+                    merge_steps(&mut steps, next);
+                    if max_tokens_sticky && steps.stop == STOP_END_TURN {
+                        steps.stop = STOP_MAX_TOKENS;
+                    }
+                    continue;
+                }
             }
             if self.opt.hooks.is_empty() {
                 break;
             }
-            let steers = match self.opt.hooks.run_turn_stopping(
-                turn,
-                steps.count,
-                turn_reason(STOP_END_TURN),
-            ) {
-                Ok(steers) => steers,
-                Err(e) => {
-                    self.record_error(e.message(), crate::hooks::CODE_HOOK_FAILED, false);
-                    steps.error = Some(e);
-                    steps.stop = STOP_ERROR;
-                    break;
-                }
-            };
+            let steers =
+                match self
+                    .opt
+                    .hooks
+                    .run_turn_stopping(turn, steps.count, turn_reason(steps.stop))
+                {
+                    Ok(steers) => steers,
+                    Err(e) => {
+                        self.record_error(e.message(), crate::hooks::CODE_HOOK_FAILED, false);
+                        steps.error = Some(e);
+                        steps.stop = STOP_ERROR;
+                        break;
+                    }
+                };
             if steers.is_empty() {
                 break;
             }
@@ -254,7 +333,13 @@ impl Agent {
                 &mut pruned,
                 system,
             );
+            if next.stop == STOP_MAX_TOKENS {
+                max_tokens_sticky = true;
+            }
             merge_steps(&mut steps, next);
+            if max_tokens_sticky && steps.stop == STOP_END_TURN {
+                steps.stop = STOP_MAX_TOKENS;
+            }
         }
         let final_answer = steps.final_answer.clone();
         // `steps.text` is the accumulated transcript of every assistant message,
@@ -264,14 +349,10 @@ impl Agent {
         // so `StepsOut` tracks that text as the steps run instead of slicing here.
         let last_text = steps.last_text.clone();
         let reason = turn_reason(steps.stop);
-        // Serial listeners run at the boundary between the last step and the
-        // turn's own close: this is the one place a listener may need to finish
-        // something that must happen before the turn is over.
-        if !self.opt.dispatch.is_empty() {
-            let stopping = json!({"reason": reason, "steps": steps.count});
-            let view =
-                crate::dispatch::EventView::new(&EventType::TURN_END, turn, 0, Some(&stopping));
-            self.opt.dispatch.serial(&view);
+        // Before `turn/end` settles a claim, an error/cancel path returns the
+        // batch it never opened. A blocked pre-step does not return it.
+        if reason == crate::payload::TURN_ERROR || reason == crate::payload::TURN_CANCELLED {
+            let _ = self.return_claims();
         }
         // A cancelled turn records why, when the token knows. The operator
         // stopping a turn and an owner being disposed are both `cancelled`, and

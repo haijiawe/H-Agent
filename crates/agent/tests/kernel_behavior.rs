@@ -10,7 +10,7 @@ use haijiawe_agent::CODE_ABORTED_BEFORE_DISPATCH;
 use haijiawe_agent::CODE_TOOL_OUTCOME_UNKNOWN;
 use haijiawe_agent::{
     Agent, Cancel, Cause, Hook, HookCall, HookOutcome, Hooks, Options, Target, ToolResult,
-    ToolRunner, TURN_COMPLETED, TURN_ERROR,
+    ToolRunner, TURN_BLOCKED, TURN_COMPLETED, TURN_ERROR,
 };
 use haijiawe_core::{Error, ErrorKind, Result};
 use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
@@ -80,40 +80,39 @@ fn pre_step_reject_opens_no_step_and_returns_the_input_to_the_front() {
         .enqueue("queued prompt", Target::NextTurn)
         .expect("enqueue");
     let (results, error) = agent.kick();
-    let error = error.expect("a rejected pre-step is an error");
+    assert!(
+        error.is_none(),
+        "DSH: a rejected pre-step is blocked, not an error"
+    );
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].steps, 0, "no step opened, so no budget spent");
-    assert_eq!(
-        haijiawe_agent::code_of(&error),
-        "policy_refused",
-        "the kick error carries the hook code"
-    );
+    assert_eq!(results[0].reason, TURN_BLOCKED);
     let pending = agent.pending().expect("pending");
-    assert_eq!(pending.next_turn.len(), 1, "the claimed input went back");
-    assert_eq!(pending.next_turn[0].text, "queued prompt");
+    assert!(
+        pending.is_empty(),
+        "the claimed prompt is consumed; only newly staged input survives"
+    );
 
     let events = read_all(&open_store(&path));
     assert!(
-        events
-            .iter()
-            .all(|e| e.typ != "step/start" && e.typ != "step/end"),
-        "a rejected pre-step must not open or close a step"
+        events.iter().all(|e| e.typ != "step/start"
+            && e.typ != "step/end"
+            && e.typ != "user/message"
+            && e.typ != "error"),
+        "a rejected pre-step leaves only turn/start + turn/end blocked"
     );
-    let codes: Vec<&str> = events
-        .iter()
-        .filter(|e| e.typ == "error")
-        .filter_map(|e| e.payload.as_ref())
-        .filter_map(|p| p.get("code").and_then(|v| v.as_str()))
-        .collect();
-    assert_eq!(
-        codes,
-        vec!["policy_refused"],
-        "the hook code is recorded once"
+    assert!(
+        events.iter().any(|e| e.typ == "turn/end"
+            && e.payload.as_ref().and_then(|p| p.get("reason")) == Some(&json!(TURN_BLOCKED))),
+        "the turn ends blocked"
     );
 
-    // Retrying the same message with the gate open consumes the scripted
-    // response and leaves the queue empty.
+    // Retrying after the gate opens needs a fresh prompt: the rejected one was
+    // claimed and consumed, matching DSH.
     rejecting.store(false, Ordering::SeqCst);
+    agent
+        .enqueue("queued prompt", Target::NextTurn)
+        .expect("enqueue");
     let (results, error) = agent.kick();
     assert!(error.is_none(), "second kick failed: {error:?}");
     assert_eq!(results.len(), 1);
@@ -215,6 +214,58 @@ fn selecting_a_model_during_a_tool_takes_effect_on_the_next_step() {
     assert_eq!(requests[1].max_tokens, Some(2048));
     assert_eq!(requests[1].reasoning_effort.as_deref(), Some("high"));
     assert_eq!(agent.selection().model, "model-b");
+}
+
+struct ContextTool;
+
+impl ToolRunner for ContextTool {
+    fn specs(&self) -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "echo".into(),
+            description: "echo".into(),
+            schema: json!({"type": "object"}),
+        }]
+    }
+
+    fn run(&self, _call: ToolCall) -> Result<ToolResult> {
+        Ok(ToolResult {
+            output: "ran".into(),
+            meta: Some(json!({"additionalContexts": ["extra one", {"text": "extra two"}]})),
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn tool_additional_contexts_reach_the_next_step() {
+    let path = temp_log("tool-contexts");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(tool_step()),
+        Response::Deltas(final_step("done")),
+    ]));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    opt.max_steps = 4;
+    opt.tools = Some(Arc::new(ContextTool));
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (result, error) = agent.run("go");
+    assert!(error.is_none(), "turn failed: {error:?}");
+    assert_eq!(result.steps, 2);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let second = format!("{:?}", requests[1].messages);
+    assert!(second.contains("extra one"), "{second}");
+    assert!(second.contains("extra two"), "{second}");
+    let events = read_all(&open_store(&path));
+    let rows: Vec<String> = events
+        .iter()
+        .filter(|e| e.typ == "agent/inbox")
+        .map(|e| e.payload.as_ref().expect("payload").to_string())
+        .collect();
+    assert!(rows.iter().any(|row| row.contains("extra one")), "{rows:?}");
+    assert!(rows.iter().any(|row| row.contains("extra two")), "{rows:?}");
 }
 
 struct FailingRunner;
@@ -479,6 +530,36 @@ fn cancelling_a_stream_pairs_every_visible_tool_call_as_aborted() {
     );
 }
 
+#[test]
+fn a_request_hook_rewrite_keeps_sampling_controls_and_token_cap() {
+    let path = temp_log("request-hook-controls");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "ok",
+    ))]));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    opt.temperature = Some(0.3);
+    opt.top_p = Some(0.9);
+    opt.max_tokens = Some(128);
+    let mut hooks = Hooks::none();
+    hooks.push(Hook::new("rewrite", |call| match call {
+        HookCall::Request { request, .. } => Ok(HookOutcome::Request {
+            messages: request.messages.to_vec(),
+            tools: request.tools.clone(),
+        }),
+        _ => Ok(HookOutcome::Unchanged),
+    }));
+    opt.hooks = hooks;
+    let agent = Agent::new(opt).expect("new agent");
+    let (_result, error) = agent.run("ping");
+    assert!(error.is_none(), "turn failed: {error:?}");
+    let sent = &provider.requests()[0];
+    assert_eq!(sent.temperature, Some(0.3));
+    assert_eq!(sent.top_p, Some(0.9));
+    assert_eq!(sent.max_tokens, Some(128));
+}
+
 fn wait_for_turns(path: &std::path::PathBuf, n: usize) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -521,9 +602,9 @@ fn inject_does_not_wake_but_followup_and_steer_do() {
     );
 
     agent.followup("follow me").expect("followup");
-    wait_for_turns(&path, 2);
+    wait_for_turns(&path, 1);
     agent.steer("steer now").expect("steer");
-    wait_for_turns(&path, 3);
+    wait_for_turns(&path, 2);
 
     let events = read_all(&open_store(&path));
     let prompts: Vec<String> = events

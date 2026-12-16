@@ -160,13 +160,13 @@ v1 的类型目录是**开放的**。今天 `haijiawe` 里这五十三种类型�
 | `session/renamed` | 操作者给会话改了名 | `title`（§4.0.18） |
 | `session/titled` | 模型在一个已完成的回合之后为会话提出了标题 | `title`，可选 `model`，可选 `usage`（§4.0.28） |
 | `turn/start` | 用户轮次开始时 | `number`（从 1 开始的轮次号；旧日志里没有，此时读者回退到到达顺序）、可选 `attempt`（从 1 开始；缺失表示第一次尝试）、可选 `retryOf`（本次重试的较早轮次号） |
-| `turn/end` | 轮次结束时 | `reason`（`completed` \| `cancelled` \| `error` \| `interrupted`）、`steps`，可选的 `cancelledBy`（自由形式；循环写一个原因词，导入的日志带旧实现的词） |
+| `turn/end` | 轮次结束时 | `reason`（`completed` \| `cancelled` \| `blocked` \| `error` \| `interrupted`）、`steps`，可选的 `cancelledBy`（自由形式；循环写一个原因词，导入的日志带旧实现的词） |
 | `turn/outline` | 模型说出了这个已结束的回合做出了什么 | `turn`、`points`（一到三条字符串），可选 `model`，可选 `usage`（§4.0.29） |
 | `step/start` | 轮次内一次模型调用开始时 | `index`（轮次内从 0 开始）、`model` |
 | `step/end` | 一次模型调用结束时 | `index`、`reason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`） |
 | `llm/call` | 一个请求即将发出时 | `model`、`messages`（数量）、`tools`（名字），可选的 `temperature`、`maxTokens`，可选的 `purpose`（请求是标签调用时为 `turn-labels`，§4.0.28） |
 | `user/message` | 用户输入被接受时（在轮次开始时，或在支持转向的界面上于轮次中途——该界面在收下输入时写这一行，而循环只会在下一个步边界把文本放到模型面前，绝不会写第二行） | `text`、`attachments`（数组），可选的 `steering`（轮次中途的行为 `true`）、可选的 `idempotencyKey`（接受这条提示词的 HTTP 键）、可选的 `plan`（`true`；重试读到它并保持只读）、可选的 `quoteSeq`（这条消息回应的 seq，§4.0.30） |
-| `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
+| `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `interrupted`（取消的流留下了部分内容时为 `true`）、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
 | `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象），可选的 `parent`（发起它的那次 `run_script` 调用的 `callId`——§4.0.27） |
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2），可选的 `parent`（§4.0.27） |
 | `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`，可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
@@ -187,7 +187,7 @@ v1 的类型目录是**开放的**。今天 `haijiawe` 里这五十三种类型�
 | `request/header` | 循环为它即将发出的请求命名（§4.0.7） | `reason`（`initial` \| `series` \| `change` \| `resume`）、`model`、`messages`（数量）、`tools`（名字） |
 | `request/context` | 循环记录一个请求实际携带了什么（§4.0.9） | 可选的 `provider`、`model`、`messages`（数量）、`tools`（数量）、可选的 `temperature`、可选的 `maxTokens`、可选的 `contextWindow`、可选的 `estimatedTokens`、可选的 `compactAtTokens`、可选的 `stop`、`systemBytes`、`systemFingerprint`、可选的 `toolsFingerprint`、可选的 `pruned`、可选的 `prunedBytes`、可选的 `pruneBlocked`、可选的 `contextParts`、可选的 `contextRefused`、可选的 `cacheMode`、可选的 `cacheScope`、可选的 `cacheRewrite` |
 | `assistant/attempt` | 一次**没有**成为可见答案的 provider 尝试（§4.0.7） | `attempt`（从 0 开始）、`outcome`（`retry` \| `error` \| `cancelled`）、`retryable`（布尔），可选的 `message`，可选的 `code`，可选的 `durationMs`，可选的 `firstTokenMs`，可选的 `usage`，可选的 `stream`（§4.0.25） |
-| `agent/inbox` | 对持久输入队列的一次改动（§4.0.8） | `target`（`next turn` \| `next step`）、`start`、`removed`、`inserted`（`[{id,text}]`） |
+| `agent/inbox` | 对持久输入队列的一次改动（§4.0.8） | `target`（`next turn` \| `next step`）、`start`、`removed`、`inserted`（`[{id,text}]`），可选的 `outcome`（移除是丢弃而非认领时为 `canceled`） |
 | `agent/status` | 一个常驻循环进入或离开某个阶段（§4.0.8） | `phase`（`running` \| `maintenance` \| `idle`） |
 | `file/write` | 一个人通过编辑器保存了缓冲区（§4.0.10） | `path`（工作区相对路径）、`bytes`、`sha256` |
 | `file/revert` | 一个人把文件恢复到它已提交的字节（§4.0.11） | `path`（工作区相对路径）、`bytes`、`sha256` |
@@ -386,7 +386,8 @@ runner 已经不在的轮次做同样的事；runner 还活着时它用 `409` �
 回答的是不同的问题，所以它们不共享词表：
 
   **`turn/end.reason`——整个轮次怎么样了：** `completed` |
-  `cancelled` | `error` | `interrupted`。一个用光了 token（`max_tokens`）或因为
+  `cancelled` | `blocked` | `error` | `interrupted`。`blocked` 写在 pre-step 钩子于
+  任何步打开前拒绝轮次时；被认领的输入被消费，且不写 error 行。一个用光了 token（`max_tokens`）或因为
   模型索要工具（`tool_use`）而结束的步，属于一个**完成了**的轮次：模型做了它能做的，
   这个轮次不算失败。`interrupted` 只由恢复或 fork 关闭一个死宿主（或被中途切开的轮次）
   留下的开放轮次时写下；循环从不写它。写者 MUST NOT 把步级别的 reason 抄进 `turn/end`。

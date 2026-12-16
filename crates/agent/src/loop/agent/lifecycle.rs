@@ -49,6 +49,7 @@ impl Agent {
             last_tools: Mutex::new(Vec::new()),
             last_route: Mutex::new(None),
             driver_running: AtomicBool::new(false),
+            claim_discarded: AtomicBool::new(false),
             phase: AtomicU8::new(PHASE_IDLE),
             folded: Mutex::new(None),
             inbox: Mutex::new(InboxCursor::new()),
@@ -386,18 +387,74 @@ impl Agent {
         Ok(())
     }
 
-    /// Take the head of a queue out of the log.
-    pub(super) fn claim(&self, target: Target) -> Result<Option<Msg>> {
+    /// Claim the complete batch for one step boundary: every queued next-step
+    /// message, plus the head of next-turn when `include_turn` is true.
+    pub(super) fn claim_batch(&self, include_turn: bool) -> Result<Vec<(Target, Msg)>> {
         let pending = self.pending()?;
         if pending.paused {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let Some(head) = pending.queue(target).first().cloned() else {
-            return Ok(None);
+        self.claim_discarded.store(false, Ordering::SeqCst);
+        let mut claimed = Vec::new();
+        let steps = pending.next_step.clone();
+        if !steps.is_empty() {
+            let ev =
+                crate::inbox::splice(&self.opt.session_id, Target::NextStep, 0, steps.len(), &[]);
+            self.opt.log.append(&ev)?;
+            claimed.extend(steps.into_iter().map(|m| (Target::NextStep, m)));
+        }
+        if include_turn {
+            if let Some(head) = pending.next_turn.first().cloned() {
+                let ev = crate::inbox::splice(&self.opt.session_id, Target::NextTurn, 0, 1, &[]);
+                self.opt.log.append(&ev)?;
+                claimed.push((Target::NextTurn, head));
+            }
+        }
+        Ok(claimed)
+    }
+
+    /// Return the not-yet-opened claim to the next-turn head, skipping ids that
+    /// are already queued in either list.
+    fn return_claim(&self, interrupted: bool) -> Result<()> {
+        let pending = self.pending()?;
+        let claims = if interrupted {
+            pending.claim_interrupted.clone()
+        } else {
+            pending.claim_pending.clone()
         };
-        let ev = crate::inbox::splice(&self.opt.session_id, target, 0, 1, &[]);
+        if claims.is_empty() {
+            return Ok(());
+        }
+        let queued: std::collections::HashSet<String> = pending
+            .next_turn
+            .iter()
+            .chain(pending.next_step.iter())
+            .map(|m| m.id.clone())
+            .collect();
+        let missing: Vec<Msg> = claims
+            .into_iter()
+            .filter(|m| !queued.contains(&m.id))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let ev = crate::inbox::splice(&self.opt.session_id, Target::NextTurn, 0, 0, &missing);
         self.opt.log.append(&ev)?;
-        Ok(Some(head))
+        Ok(())
+    }
+
+    /// Called before `turn/end` on an error/cancel path. A clear already
+    /// discarded the claim, so nothing is returned.
+    pub(super) fn return_claims(&self) -> Result<()> {
+        if self.claim_discarded.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.return_claim(false)
+    }
+
+    /// Return claims left by an interrupted turn, once per driver start.
+    pub(super) fn restore_interrupted(&self) -> Result<()> {
+        self.return_claim(true)
     }
 
     /// Run turns until both queues are empty.
@@ -411,86 +468,69 @@ impl Agent {
     /// see `kick` for why that is honest here rather than a stub.
     pub fn kick(&self) -> (Vec<RunResult>, Option<Error>) {
         let mut out = Vec::new();
-        loop {
-            let target = match self.claim(Target::NextStep) {
-                Ok(Some(msg)) => {
-                    let (result, err) = self.run(&msg.text);
-                    let rejected = result.steps == 0 && err.is_some();
-                    if rejected {
-                        if let Err(requeue) = self.requeue_front(Target::NextStep, &msg) {
-                            out.push(result);
-                            return (out, Some(requeue));
-                        }
-                    }
-                    out.push(result);
-                    if let Some(e) = err {
-                        return (out, Some(e));
-                    }
-                    continue;
-                }
-                Ok(None) => Target::NextTurn,
-                Err(e) => return (out, Some(e)),
-            };
-            match self.claim(target) {
-                Ok(Some(msg)) => {
-                    let (result, err) = self.run(&msg.text);
-                    let rejected = result.steps == 0 && err.is_some();
-                    if rejected {
-                        if let Err(requeue) = self.requeue_front(target, &msg) {
-                            out.push(result);
-                            return (out, Some(requeue));
-                        }
-                    }
-                    out.push(result);
-                    if let Some(e) = err {
-                        return (out, Some(e));
-                    }
-                }
-                Ok(None) => return (out, None),
-                Err(e) => return (out, Some(e)),
-            }
+        if let Err(e) = self.restore_interrupted() {
+            return (out, Some(e));
         }
+        if let Err(e) = self.ensure_session() {
+            return (out, Some(e));
+        }
+        let previous = self.phase.load(Ordering::SeqCst);
+        let _ = self.set_phase(PHASE_RUNNING, true);
+        let outcome = loop {
+            let claimed = match self.claim_batch(true) {
+                Ok(claimed) => claimed,
+                Err(e) => break Some(e),
+            };
+            if claimed.is_empty() {
+                break None;
+            }
+            let (result, err) = self.run_claimed(&claimed);
+            let blocked = result.reason == crate::payload::TURN_BLOCKED;
+            let empty_turn = result.steps == 0 && result.reason == crate::payload::TURN_COMPLETED;
+            out.push(result);
+            if let Some(e) = err {
+                break Some(e);
+            }
+            // DSH's `turn()` returns false for a blocked rejection or an empty
+            // initial turn, which ends this driver rather than spinning.
+            if blocked || empty_turn {
+                break None;
+            }
+        };
+        let _ = self.set_phase(previous, true);
+        (out, outcome)
     }
 
     /// Run one maintenance job while the loop is between turns.
     ///
-    /// DSH's maintenance phase exists so background work (compaction, indexing)
-    /// can happen without a model turn in flight. Here the job is a plain
-    /// closure, and the phase is recorded on the log because unlike a turn, a
-    /// maintenance window is something a reader has no other way to see: without
-    /// agent/status an unexplained gap between two turns is indistinguishable
-    /// from a slow provider.
+    /// DSH refuses maintenance while a turn is running; so do we. The status
+    /// rows stay because haijiawe's contract records them (unlike DSH, whose
+    /// public status folds maintenance into idle).
     pub fn run_maintenance<F>(&self, job: F) -> Result<()>
     where
         F: FnOnce() -> Result<()>,
     {
         self.ensure_session()?;
+        if self.phase.load(Ordering::SeqCst) != PHASE_IDLE {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "agent: phase is {}; maintenance requires idle",
+                    self.phase()
+                ),
+            ));
+        }
         self.set_phase(PHASE_MAINTENANCE, true)?;
         let out = job();
         let _ = self.set_phase(PHASE_IDLE, true);
         out
     }
 
-    /// Reinsert a claimed message at the head of its queue. Used when a step
-    /// never opened because `pre-step` rejected the turn.
-    pub(super) fn requeue_front(&self, target: Target, msg: &Msg) -> Result<()> {
-        self.ensure_session()?;
-        let _pending = self.pending()?;
-        let ev = crate::inbox::splice(
-            &self.opt.session_id,
-            target,
-            0,
-            0,
-            std::slice::from_ref(msg),
-        );
-        self.opt.log.append(&ev)?;
-        Ok(())
-    }
-
     /// Remove every pending message from both queues by appending one clear
-    /// splice per non-empty queue. Pausing is not disturbed.
+    /// splice per non-empty queue, next-step first. Pausing is not disturbed.
     pub fn clear_inbox(&self) -> Result<usize> {
         self.ensure_session()?;
+        self.claim_discarded.store(true, Ordering::SeqCst);
         let pending = self.pending()?;
         let total = pending.next_turn.len() + pending.next_step.len();
         for ev in crate::inbox::clear(&self.opt.session_id, &pending) {
@@ -499,16 +539,19 @@ impl Agent {
         Ok(total)
     }
 
-    /// Stop the in-flight turn. By default this also clears the pending inbox,
-    /// matching DSH's `cancel(cause, { keepInbox: false })`; pass
-    /// `keep_inbox = true` to preserve queued work.
+    /// Stop the in-flight turn. By default this also clears the pending inbox
+    /// first, matching DSH's `cancel(cause, { keepInbox: false })`; pass
+    /// `keep_inbox = true` to preserve queued work. Clearing runs before the
+    /// abort so an error path inside the aborted turn cannot put discarded
+    /// input back.
     pub fn cancel(&self, cause: Cause, keep_inbox: bool) -> Result<usize> {
-        self.opt.cancel.cancel_with(cause);
-        if keep_inbox {
+        let cleared = if keep_inbox {
             Ok(0)
         } else {
             self.clear_inbox()
-        }
+        };
+        self.opt.cancel.cancel_with(cause);
+        cleared
     }
 
     /// True when nothing is running.

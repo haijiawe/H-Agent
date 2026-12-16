@@ -17,10 +17,15 @@ pub const STOP_TOOL_USE: &str = "tool_use";
 pub const STOP_CANCELLED: &str = "cancelled";
 pub const STOP_MAX_TOKENS: &str = "max_tokens";
 pub const STOP_ERROR: &str = "error";
+pub const STOP_BLOCKED: &str = "blocked";
+/// Internal decision for a pre-step that left no message at all. It is not a
+/// step end reason: no step is opened, and the turn closes completed.
+pub const STOP_EMPTY: &str = "empty";
 
 pub const TURN_COMPLETED: &str = "completed";
 pub const TURN_CANCELLED: &str = "cancelled";
 pub const TURN_ERROR: &str = "error";
+pub const TURN_BLOCKED: &str = "blocked";
 /// A host died while the turn was open, and a later writer closed it. This is
 /// not a person's cancellation: recovery and retry write it, never the loop.
 pub const TURN_INTERRUPTED: &str = "interrupted";
@@ -70,8 +75,9 @@ pub fn stop_with_calls(stop: &'static str, call_count: usize) -> &'static str {
 
 pub fn turn_reason(stop: &str) -> &'static str {
     match stop {
-        STOP_END_TURN | STOP_MAX_TOKENS => TURN_COMPLETED,
+        STOP_END_TURN | STOP_MAX_TOKENS | STOP_EMPTY => TURN_COMPLETED,
         STOP_CANCELLED => TURN_CANCELLED,
+        STOP_BLOCKED => TURN_BLOCKED,
         _ => TURN_ERROR,
     }
 }

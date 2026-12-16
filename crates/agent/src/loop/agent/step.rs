@@ -9,11 +9,10 @@ use serde_json::{json, Map, Value};
 
 use crate::err::{cancelled_error, code_of, is_cancelled, refusal_error};
 use crate::hooks::CODE_HOOK_DENIED;
-use crate::inbox::Target;
 use crate::payload::{
     developer_message, llm_call, request_context, request_header, step_end, step_start,
-    usage_payload, RequestFacts, CODE_CONTEXT_OVERFLOW, STOP_CANCELLED, STOP_END_TURN, STOP_ERROR,
-    STOP_MAX_TOKENS, STOP_TOOL_USE,
+    usage_payload, RequestFacts, CODE_CONTEXT_OVERFLOW, STOP_BLOCKED, STOP_CANCELLED, STOP_EMPTY,
+    STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE,
 };
 use crate::tool::{ToolAdmission, ToolCatalog};
 
@@ -56,42 +55,33 @@ impl Agent {
             // Then the in-memory hook, kept for callers that push text they
             // already recorded themselves (the HTTP layer does this). It stays
             // history-only, as it always was.
-            if index > 0 {
-                loop {
-                    match self.claim(Target::NextStep) {
-                        Ok(Some(msg)) => {
-                            if msg.text.trim().is_empty() {
-                                continue;
-                            }
-                            let payload = json!({"text": msg.text, "steering": true});
-                            if let Err(e) =
-                                self.emit(turn, index as u32, (EventType::USER_MESSAGE, payload))
-                            {
-                                return StepsOut {
-                                    count: index,
-                                    stop: STOP_ERROR,
-                                    text,
-                                    last_text,
-                                    final_answer: None,
-                                    error: Some(e),
-                                };
-                            }
-                            history.push(Message::user(&msg.text));
-                            flags.repeats.reset();
-                        }
-                        Ok(None) => break,
-                        Err(e) => {
-                            return StepsOut {
-                                count: index,
-                                stop: STOP_ERROR,
-                                text,
-                                last_text,
-                                final_answer: None,
-                                error: Some(e),
-                            }
+            if index > 0 || !flags.preclaimed_first {
+                let claimed = match self.claim_batch(false) {
+                    Ok(claimed) => claimed,
+                    Err(e) => {
+                        return StepsOut {
+                            count: index,
+                            stop: STOP_ERROR,
+                            text,
+                            last_text,
+                            final_answer: None,
+                            error: Some(e),
                         }
                     }
+                };
+                for (_, msg) in claimed {
+                    if msg.text.trim().is_empty() {
+                        continue;
+                    }
+                    flags.pending_user.push((
+                        if index == 0 { 0 } else { index as u32 },
+                        json!({"text": msg.text, "steering": true}),
+                    ));
+                    history.push(Message::user(&msg.text));
+                    flags.repeats.reset();
                 }
+            }
+            if index > 0 {
                 if let Some(steer) = &self.opt.steering {
                     for s in steer() {
                         if !s.trim().is_empty() {
@@ -107,6 +97,26 @@ impl Agent {
             let step_no = index as u32; // 0-based payload index, same as step()
             let out = self.step(turn, step_no, history, flags, pruned, system);
             if !out.opened_step {
+                if out.stop == STOP_BLOCKED {
+                    return StepsOut {
+                        count: index,
+                        stop: STOP_BLOCKED,
+                        text,
+                        last_text,
+                        final_answer: None,
+                        error: None,
+                    };
+                }
+                if out.stop == STOP_EMPTY {
+                    return StepsOut {
+                        count: index,
+                        stop: STOP_END_TURN,
+                        text,
+                        last_text,
+                        final_answer: None,
+                        error: None,
+                    };
+                }
                 return StepsOut {
                     count: index,
                     stop: STOP_ERROR,
@@ -421,32 +431,29 @@ impl Agent {
                     messages.push(Message::system(line));
                 }
             }
+            let mut hook_rewrite: Option<Vec<String>> = None;
             if !self.opt.hooks.is_empty() {
                 match self.opt.hooks.run_pre_step_series(turn, index, messages) {
                     Ok((next, changed, series)) => {
                         messages = next;
                         starts_series |= series;
-                        if !step_started {
-                            let _ = self.emit(turn, step_no, step_start(index, &selection.model));
-                            step_started = true;
-                        }
-                        self.record_hook_rewrite(turn, step_no, "pre-step", &changed);
+                        hook_rewrite = Some(changed);
                     }
                     Err(e) => {
                         if code_of(&e) == CODE_HOOK_DENIED
                             || matches!(e.kind(), haijiawe_core::ErrorKind::Refused)
                         {
-                            self.record_error(e.message(), code_of(&e), false);
-                            if step_started {
-                                let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
-                            }
+                            // DSH: a rejected pre-step closes the turn `blocked`
+                            // without an error row, step/start, user/message or
+                            // model call. The claimed batch is consumed by
+                            // turn/end (non-interrupted clears it).
                             return StepOut {
                                 text: String::new(),
-                                stop: STOP_ERROR,
+                                stop: STOP_BLOCKED,
                                 calls: Vec::new(),
-                                error: Some(e),
+                                error: None,
                                 admission: None,
-                                opened_step: step_started,
+                                opened_step: false,
                             };
                         }
                         self.record_error(e.message(), "hook_failed", false);
@@ -464,9 +471,62 @@ impl Agent {
                     }
                 }
             }
+            // DSH checks the decision list before opening the step: an empty
+            // list spends no model call and leaves no user/message row.
+            if messages.is_empty() {
+                flags.pending_user.clear();
+                return StepOut {
+                    text: String::new(),
+                    stop: STOP_EMPTY,
+                    calls: Vec::new(),
+                    error: None,
+                    admission: None,
+                    opened_step: false,
+                };
+            }
+            for (pending_step, payload) in flags.pending_user.drain(..) {
+                if let Err(e) = self.emit(turn, pending_step, (EventType::USER_MESSAGE, payload)) {
+                    self.record_error(e.message(), code_of(&e), false);
+                    return StepOut {
+                        text: String::new(),
+                        stop: STOP_ERROR,
+                        calls: Vec::new(),
+                        error: Some(e),
+                        admission: None,
+                        opened_step: step_started,
+                    };
+                }
+            }
+            if index == 0 {
+                let old_history = history.clone();
+                if let Err(e) = self.compact_if_needed(history, pruned, system) {
+                    self.record_error(e.message(), code_of(&e), false);
+                    return StepOut {
+                        text: String::new(),
+                        stop: STOP_ERROR,
+                        calls: Vec::new(),
+                        error: Some(e),
+                        admission: None,
+                        opened_step: step_started,
+                    };
+                }
+                if history.len() != old_history.len() && messages.len() >= old_history.len() {
+                    // `messages` was cloned before compaction. Splice the rebuilt
+                    // prefix in so the request carries the summary and keeps any
+                    // transient notices already appended to the tail.
+                    let tail = messages.split_off(old_history.len());
+                    let mut rebuilt = history.clone();
+                    rebuilt.extend(tail);
+                    messages = rebuilt;
+                }
+                flags.repeats = crate::repeat::annotate(history);
+            }
             if !step_started {
                 let _ = self.emit(turn, step_no, step_start(index, &selection.model));
                 step_started = true;
+            }
+            if let Some(changed) = hook_rewrite.take() {
+                self.record_hook_rewrite(turn, step_no, "pre-step", &changed);
             }
             self.record_model_notice(turn, step_no, history, &mut messages);
 
@@ -677,47 +737,47 @@ impl Agent {
             let streamed = self.stream(&provider, &req, &mut first_token_ms, &mut streamed_stream);
             let duration_ms = (self.opt.clock)() - started;
 
-            let mut payload = Map::new();
-            payload.insert("text".into(), json!(streamed.text));
-            payload.insert("stopReason".into(), json!(streamed.stop));
-            payload.insert("durationMs".into(), json!(duration_ms));
-            // Zero is not a measurement here: the clock's resolution is one
-            // millisecond, so an unmeasurable first token leaves the member out.
-            if let Some(first) = first_token_ms {
-                if first > 0 && first <= duration_ms {
-                    payload.insert("firstTokenMs".into(), json!(first));
+            let has_content = !streamed.text.is_empty()
+                || !streamed.reasoning.is_empty()
+                || !streamed.calls.is_empty();
+            let cancelled_with_content = streamed.stop == STOP_CANCELLED && has_content;
+            let cancelled_empty = streamed.stop == STOP_CANCELLED && !has_content;
+            // DSH settlement: a provider error leaves only `assistant/attempt`;
+            // only a normal stop (end_turn/tool_use/max_tokens) or an aborted
+            // stream with partial content leaves `assistant/message`. An aborted
+            // stream with nothing in it leaves only the attempt row.
+            if streamed.stop != STOP_ERROR && !cancelled_empty {
+                let mut payload = Map::new();
+                payload.insert("text".into(), json!(streamed.text));
+                payload.insert("stopReason".into(), json!(streamed.stop));
+                payload.insert("durationMs".into(), json!(duration_ms));
+                if let Some(first) = first_token_ms {
+                    if first > 0 && first <= duration_ms {
+                        payload.insert("firstTokenMs".into(), json!(first));
+                    }
                 }
+                if streamed.usage.total() > 0 {
+                    payload.insert("usage".into(), usage_payload(&streamed.usage));
+                }
+                if !streamed.reasoning.is_empty() {
+                    payload.insert("reasoning".into(), json!(streamed.reasoning));
+                }
+                if cancelled_with_content {
+                    payload.insert("partial".into(), json!(true));
+                    payload.insert("interrupted".into(), json!(true));
+                }
+                if !streamed_stream.is_empty() {
+                    payload.insert("stream".into(), json!(&streamed_stream));
+                }
+                let _ = self.emit(
+                    turn,
+                    step_no,
+                    (EventType::ASSISTANT_MESSAGE, Value::Object(payload)),
+                );
             }
-            if streamed.usage.total() > 0 {
-                payload.insert("usage".into(), usage_payload(&streamed.usage));
-            }
-            // Only when there was any: an absent member means the provider did
-            // not think out loud, which is the common case and needs no row weight.
-            if !streamed.reasoning.is_empty() {
-                payload.insert("reasoning".into(), json!(streamed.reasoning));
-            }
-            // `cancelled` always leaves partial output if any arrived; a provider
-            // error does the same. Both must say so, or a replay reads the half
-            // answer as a completed message.
-            if streamed.stop == STOP_CANCELLED
-                || (streamed.stop == STOP_ERROR && !streamed.text.is_empty())
-            {
-                payload.insert("partial".into(), json!(true));
-            }
-            // Absent means the provider sent no timed fragment (non-streaming
-            // replay or an empty response); an empty array would be a second way
-            // to say the same thing.
-            if !streamed_stream.is_empty() {
-                payload.insert("stream".into(), json!(&streamed_stream));
-            }
-            let _ = self.emit(
-                turn,
-                step_no,
-                (EventType::ASSISTANT_MESSAGE, Value::Object(payload)),
-            );
             if streamed.stop == STOP_TOOL_USE {
                 self.record_tool_calls(turn, step_no, &streamed.calls);
-            } else if streamed.stop == STOP_CANCELLED && !streamed.calls.is_empty() {
+            } else if cancelled_with_content && !streamed.calls.is_empty() {
                 self.record_tool_calls(turn, step_no, &streamed.calls);
                 for call in &streamed.calls {
                     let _ = self.emit(

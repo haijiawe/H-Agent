@@ -27,6 +27,7 @@
 
 use haijiawe_core::{new_id, Event, EventType, Result};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 /// Which queue a message goes into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,12 @@ pub struct Inbox {
     /// Pausing does not hide messages and does not stop a turn that is already
     /// running; it only stops the next claim.
     pub paused: bool,
+    /// Removed from a queue without `outcome:"canceled"`: claimed for a step
+    /// that has not opened yet. `step/start` settles this list.
+    pub claim_pending: Vec<Msg>,
+    /// A turn that ended `interrupted` while a claim was still pending. A later
+    /// driver returns these to the next-turn head.
+    pub claim_interrupted: Vec<Msg>,
 }
 
 impl Inbox {
@@ -151,17 +158,31 @@ pub fn splice(
     removed: usize,
     inserted: &[Msg],
 ) -> Event {
+    splice_with_outcome(session, target, start, removed, inserted, None)
+}
+
+/// A splice that carries an optional outcome. `outcome:"canceled"` marks the
+/// removal as a discard rather than a claim, so the fold removes those ids from
+/// the claim ledger instead of recording them as pending.
+pub fn splice_with_outcome(
+    session: &str,
+    target: Target,
+    start: usize,
+    removed: usize,
+    inserted: &[Msg],
+    outcome: Option<&str>,
+) -> Event {
     let inserted: Vec<Value> = inserted.iter().map(Msg::to_payload).collect();
-    let mut ev = Event::new(
-        session,
-        EventType::AGENT_INBOX,
-        Some(json!({
-            "target": target.as_str(),
-            "start": start,
-            "removed": removed,
-            "inserted": inserted,
-        })),
-    );
+    let mut payload = json!({
+        "target": target.as_str(),
+        "start": start,
+        "removed": removed,
+        "inserted": inserted,
+    });
+    if let Some(outcome) = outcome {
+        payload["outcome"] = json!(outcome);
+    }
+    let mut ev = Event::new(session, EventType::AGENT_INBOX, Some(payload));
     // The queue belongs to no turn or step, so the envelope leaves both zero.
     ev.turn = 0;
     ev.step = 0;
@@ -205,7 +226,14 @@ pub fn set_paused(session: &str, paused: bool) -> Event {
 /// `None`, never a guess at a queue or a clear.
 pub fn remove(session: &str, existing: &Inbox, id: &str) -> Option<Event> {
     let (target, start) = existing.find(id)?;
-    Some(splice(session, target, start, 1, &[]))
+    Some(splice_with_outcome(
+        session,
+        target,
+        start,
+        1,
+        &[],
+        Some("canceled"),
+    ))
 }
 
 /// Move one still-pending message to another position in its own queue.
@@ -225,31 +253,42 @@ pub fn move_item(session: &str, existing: &Inbox, id: &str, to: usize) -> Option
     let moved = ordered.remove(from);
     ordered.insert(to, moved);
     if to < from {
-        Some(splice(
+        Some(splice_with_outcome(
             session,
             target,
             to,
             from - to + 1,
             &ordered[to..=from],
+            Some("canceled"),
         ))
     } else {
-        Some(splice(
+        Some(splice_with_outcome(
             session,
             target,
             from,
             to - from + 1,
             &ordered[from..=to],
+            Some("canceled"),
         ))
     }
 }
 
-/// Drop everything pending in both queues.
+/// Drop everything pending in both queues, next-step first (matching DSH).
+/// Removals are marked `outcome:"canceled"` so a claim the clear discards is
+/// not returned to the queue by a later error path.
 pub fn clear(session: &str, existing: &Inbox) -> Vec<Event> {
     let mut out = Vec::new();
-    for target in [Target::NextTurn, Target::NextStep] {
+    for target in [Target::NextStep, Target::NextTurn] {
         let len = existing.queue(target).len();
         if len > 0 {
-            out.push(splice(session, target, 0, len, &[]));
+            out.push(splice_with_outcome(
+                session,
+                target,
+                0,
+                len,
+                &[],
+                Some("canceled"),
+            ));
         }
     }
     out
@@ -262,6 +301,24 @@ pub fn clear(session: &str, existing: &Inbox) -> Vec<Event> {
 /// silently delete a message the writer did not mean to delete, and a queue that
 /// loses prompts is worse than a queue that misses one update.
 pub fn apply(inbox: &mut Inbox, ev: &Event) {
+    if ev.typ == EventType::STEP_START.as_str() {
+        inbox.claim_pending.clear();
+        return;
+    }
+    if ev.typ == EventType::TURN_END.as_str() {
+        let interrupted = ev
+            .payload
+            .as_ref()
+            .and_then(|p| p.get("reason"))
+            .and_then(Value::as_str)
+            == Some("interrupted");
+        let pending = std::mem::take(&mut inbox.claim_pending);
+        inbox.claim_interrupted = if interrupted { pending } else { Vec::new() };
+        if !interrupted {
+            inbox.claim_interrupted.clear();
+        }
+        return;
+    }
     if ev.typ != EventType::AGENT_INBOX.as_str() {
         return;
     }
@@ -328,19 +385,52 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
         })
         .unwrap_or_default();
 
-    let queue = match target {
-        Target::NextTurn => &mut inbox.next_turn,
-        Target::NextStep => &mut inbox.next_step,
+    // Validate the splice against the current queue, then check that no message
+    // id appears twice across both queues after the edit. A damaged dup is
+    // skipped as a whole, never clamped into a half-applied edit.
+    let old_queue = match target {
+        Target::NextTurn => inbox.next_turn.clone(),
+        Target::NextStep => inbox.next_step.clone(),
     };
     let Some(end) = start.checked_add(removed) else {
-        // A damaged/imported `removed` value is a bad row, not a reason to
-        // panic the reader (and, in a release build, abort the process).
         return;
     };
-    if start > queue.len() || end > queue.len() {
+    if start > old_queue.len() || end > old_queue.len() {
         return;
     }
-    queue.splice(start..end, inserted);
+    let mut new_queue = old_queue.clone();
+    let removed_msgs: Vec<Msg> = new_queue.splice(start..end, inserted.clone()).collect();
+    let other = match target {
+        Target::NextTurn => &inbox.next_step,
+        Target::NextStep => &inbox.next_turn,
+    };
+    let mut seen: HashSet<&str> = HashSet::new();
+    for msg in other.iter().chain(new_queue.iter()) {
+        if !seen.insert(msg.id.as_str()) {
+            return;
+        }
+    }
+    match target {
+        Target::NextTurn => inbox.next_turn = new_queue,
+        Target::NextStep => inbox.next_step = new_queue,
+    }
+
+    if removed_msgs.is_empty() {
+        return;
+    }
+    let outcome = payload.get("outcome").and_then(Value::as_str);
+    if outcome != Some("canceled") {
+        inbox.claim_pending.extend(removed_msgs);
+        return;
+    }
+    let mut discarded: HashSet<String> = removed_msgs.into_iter().map(|m| m.id).collect();
+    for msg in &inserted {
+        discarded.remove(&msg.id);
+    }
+    inbox.claim_pending.retain(|m| !discarded.contains(&m.id));
+    inbox
+        .claim_interrupted
+        .retain(|m| !discarded.contains(&m.id));
 }
 
 /// Fold the queue back out of an in-memory log slice.
@@ -662,5 +752,117 @@ mod tests {
         assert!(!resumed.paused);
         assert_eq!(resumed.next_turn.len(), 1);
         assert_eq!(resumed.next_step.len(), 1);
+    }
+
+    #[test]
+    fn a_claim_is_pending_until_step_start_and_interrupted_turns_survive_for_restore() {
+        let inbox = Inbox::default();
+        let turn = Msg::new("turn").expect("id");
+        let step = Msg::new("step").expect("id");
+        let mut events = vec![
+            enqueue("s", Target::NextTurn, &inbox, &turn),
+            enqueue("s", Target::NextStep, &inbox, &step),
+        ];
+        let seeded = fold(&events);
+        events.push(splice("s", Target::NextStep, 0, 1, &[]));
+        events.push(splice("s", Target::NextTurn, 0, 1, &[]));
+        assert_eq!(seeded.next_step.len(), 1);
+        let claimed = fold(&events);
+        assert!(claimed.next_turn.is_empty() && claimed.next_step.is_empty());
+        assert_eq!(claimed.claim_pending.len(), 2, "both removals are claims");
+
+        let mut events = vec![
+            enqueue(
+                "s",
+                Target::NextTurn,
+                &Inbox::default(),
+                &Msg::new("turn").expect("id"),
+            ),
+            enqueue(
+                "s",
+                Target::NextStep,
+                &Inbox::default(),
+                &Msg::new("step").expect("id"),
+            ),
+            splice("s", Target::NextStep, 0, 1, &[]),
+            splice("s", Target::NextTurn, 0, 1, &[]),
+        ];
+        assert_eq!(fold(&events).claim_pending.len(), 2);
+        events.push(Event::new(
+            "s",
+            EventType::STEP_START,
+            Some(json!({"index": 0, "model": "m"})),
+        ));
+        assert!(fold(&events).claim_pending.is_empty(), "step/start settles");
+
+        let mut events = vec![
+            enqueue(
+                "s",
+                Target::NextTurn,
+                &Inbox::default(),
+                &Msg::new("turn").expect("id"),
+            ),
+            enqueue(
+                "s",
+                Target::NextStep,
+                &Inbox::default(),
+                &Msg::new("step").expect("id"),
+            ),
+            splice("s", Target::NextStep, 0, 1, &[]),
+            splice("s", Target::NextTurn, 0, 1, &[]),
+            Event::new(
+                "s",
+                EventType::TURN_END,
+                Some(json!({"reason": "interrupted", "steps": 0})),
+            ),
+        ];
+        let interrupted = fold(&events);
+        assert!(interrupted.claim_pending.is_empty());
+        assert_eq!(
+            interrupted.claim_interrupted.len(),
+            2,
+            "an interrupted turn parks the unopened claim for restore"
+        );
+
+        events.push(Event::new(
+            "s",
+            EventType::TURN_END,
+            Some(json!({"reason": "completed", "steps": 1})),
+        ));
+        assert!(fold(&events).claim_interrupted.is_empty());
+    }
+
+    #[test]
+    fn clear_emits_next_step_before_next_turn_with_outcome_canceled() {
+        let mut inbox = Inbox::default();
+        inbox.next_turn.push(Msg::new("turn").expect("id"));
+        inbox.next_step.push(Msg::new("step").expect("id"));
+        let cleared = clear("s", &inbox);
+        assert_eq!(cleared.len(), 2);
+        let first = cleared[0].payload.as_ref().expect("payload");
+        assert_eq!(first["target"], json!("next-step"));
+        assert_eq!(first["outcome"], json!("canceled"));
+        let second = cleared[1].payload.as_ref().expect("payload");
+        assert_eq!(second["target"], json!("next-turn"));
+        assert_eq!(second["outcome"], json!("canceled"));
+    }
+
+    #[test]
+    fn a_duplicate_id_across_queues_is_skipped_instead_of_corrupting_the_fold() {
+        let mut events = vec![enqueue(
+            "s",
+            Target::NextTurn,
+            &Inbox::default(),
+            &Msg::new("same").expect("id"),
+        )];
+        let inbox = fold(&events);
+        let dup = inbox.next_turn[0].clone();
+        events.push(splice("s", Target::NextStep, 0, 0, &[dup]));
+        let after = fold(&events);
+        assert_eq!(after.next_turn.len(), 1);
+        assert!(
+            after.next_step.is_empty(),
+            "the duplicate insert is ignored"
+        );
     }
 }

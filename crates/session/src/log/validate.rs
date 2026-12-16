@@ -38,7 +38,14 @@ const STEP_REASONS: &[&str] = &[
 // `complete` is the spelling older logs and the Go oracle wrote; the v1
 // contract says `completed`, and both are readable by the projection. A writer
 // that emits one of them is not malformed, so the shape check accepts both.
-const TURN_REASONS: &[&str] = &["completed", "complete", "cancelled", "error", "interrupted"];
+const TURN_REASONS: &[&str] = &[
+    "completed",
+    "complete",
+    "cancelled",
+    "blocked",
+    "error",
+    "interrupted",
+];
 
 /// Refuse a known event whose payload cannot be projected.
 pub fn event(event: &Event) -> Result<()> {

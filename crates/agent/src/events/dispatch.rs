@@ -54,6 +54,17 @@ impl<'a> EventView<'a> {
         }
     }
 
+    /// A live-only event that is not one of the durable/frozen EventType rows
+    /// (for example `agent/turn-stopping`).
+    pub fn named(typ: &'a str, turn: u32, step: u32, payload: Option<&'a Value>) -> Self {
+        Self {
+            typ,
+            turn,
+            step,
+            payload,
+        }
+    }
+
     /// True when this row is the given type.
     pub fn is(&self, typ: &EventType) -> bool {
         self.typ == typ.as_str()

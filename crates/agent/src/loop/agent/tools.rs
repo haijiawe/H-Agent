@@ -419,6 +419,7 @@ impl Agent {
 
         let mut msgs = Vec::with_capacity(calls.len());
         let mut parts: Vec<ContentPart> = Vec::new();
+        let mut additional: Vec<String> = Vec::new();
         let mut first_failure: Option<Error> = None;
         for (index, (call, slot)) in calls.iter().zip(outcomes).enumerate() {
             let res = match slot {
@@ -577,8 +578,39 @@ impl Agent {
             if !res.parts.is_empty() {
                 parts.extend(res.parts);
             }
+            if let Some(meta) = &res.meta {
+                if let Some(rows) = meta.get("additionalContexts").and_then(Value::as_array) {
+                    for row in rows {
+                        if let Some(text) = row
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| row.get("text").and_then(Value::as_str).map(str::to_string))
+                        {
+                            if !text.trim().is_empty() {
+                                additional.push(text);
+                            }
+                        }
+                    }
+                }
+            }
         }
         history.extend(msgs);
+        // Tool-supplied extra context joins the next-step queue before any
+        // batch failure is returned, so a partial batch does not lose it.
+        if !additional.is_empty() {
+            let mut pending = self.pending()?;
+            for text in additional {
+                let msg = crate::inbox::Msg::new(text)?;
+                let ev = crate::inbox::enqueue(
+                    &self.opt.session_id,
+                    crate::inbox::Target::NextStep,
+                    &pending,
+                    &msg,
+                );
+                self.opt.log.append(&ev)?;
+                pending.next_step.push(msg);
+            }
+        }
         if let Some(err) = first_failure {
             return Err(err);
         }

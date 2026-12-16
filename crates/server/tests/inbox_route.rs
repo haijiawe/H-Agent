@@ -230,6 +230,7 @@ fn a_queued_message_is_visible_and_cancel_removes_only_it() {
         next_turn: vec![first.clone()],
         next_step: Vec::new(),
         paused: false,
+        ..Inbox::default()
     };
     fixture.append(
         &session,
@@ -295,6 +296,7 @@ fn a_move_reorders_one_queue_and_leaves_the_other_alone() {
             },
             next_step: inbox.next_step.clone(),
             paused: inbox.paused,
+            ..Inbox::default()
         };
     }
     fixture.append(&session, enqueue(&session, Target::NextStep, &inbox, &step));
