@@ -115,6 +115,10 @@ pub struct Descriptor {
     /// The parent event seq included in the fork snapshot (0 when the parent
     /// had no completed turn).
     pub forked_at_seq: Option<u64>,
+    /// How many copied parent events follow the descriptor in the child log.
+    /// Readers that count the child's own turns use this boundary to skip the
+    /// snapshot; absent on logs written before this field existed.
+    pub forked_events: Option<u64>,
 }
 
 impl Descriptor {
@@ -131,6 +135,7 @@ impl Descriptor {
             tool_filter: None,
             forked_from: None,
             forked_at_seq: None,
+            forked_events: None,
         }
     }
 
@@ -147,6 +152,7 @@ impl Descriptor {
             tool_filter: None,
             forked_from: None,
             forked_at_seq: None,
+            forked_events: None,
         }
     }
 
@@ -171,6 +177,12 @@ impl Descriptor {
     pub fn with_forked_from(mut self, parent: impl Into<String>, at_seq: u64) -> Self {
         self.forked_from = Some(parent.into());
         self.forked_at_seq = Some(at_seq);
+        self
+    }
+
+    /// Record how many copied parent events follow this descriptor.
+    pub fn with_forked_events(mut self, count: usize) -> Self {
+        self.forked_events = Some(count as u64);
         self
     }
 
@@ -209,6 +221,9 @@ impl Descriptor {
             payload.insert("forkedFrom".into(), json!(parent));
             if let Some(seq) = self.forked_at_seq {
                 payload.insert("forkedAtSeq".into(), json!(seq));
+            }
+            if let Some(events) = self.forked_events {
+                payload.insert("forkedEvents".into(), json!(events));
             }
         }
         Value::Object(payload)
@@ -265,6 +280,7 @@ impl Descriptor {
             tool_filter,
             forked_from: string("forkedFrom"),
             forked_at_seq: object.get("forkedAtSeq").and_then(Value::as_u64),
+            forked_events: object.get("forkedEvents").and_then(Value::as_u64),
         })
     }
 }

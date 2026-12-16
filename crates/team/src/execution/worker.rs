@@ -177,6 +177,9 @@ impl<'a> TaskBoard<'a> {
     pub fn try_claim(&self, id: &str) -> Result<crate::Task> {
         let task = self.board.try_claim(id, self.owner)?;
         self.tracker.claimed(self.owner, &task.id, task.revision);
+        // A dynamic claim can create a scope overlap that did not exist when the
+        // dispatch took its pre-run snapshot; record it while it is current.
+        self.tracker.note_scopes(self.board.warned_scopes());
         Ok(task)
     }
 
@@ -228,6 +231,8 @@ struct DynamicState {
     failed: usize,
     /// `(owner, task id, revision)` for claims a runner has not closed yet.
     open: Vec<(String, String, u32)>,
+    /// Scope overlaps observed when a dynamic claim was made.
+    scopes: Vec<crate::ScopeWarning>,
 }
 
 /// Per-dispatch bookkeeping for tasks claimed through [`TaskBoard`].
@@ -254,6 +259,14 @@ impl TaskTracker {
         state.open.push((owner.to_string(), id.to_string(), revision));
     }
 
+    fn note_scopes(&self, warnings: Vec<crate::ScopeWarning>) {
+        if warnings.is_empty() {
+            return;
+        }
+        let mut state = lock(&self.state);
+        state.scopes.extend(warnings);
+    }
+
     fn completed(&self, owner: &str, id: &str) {
         let mut state = lock(&self.state);
         state.completed += 1;
@@ -273,6 +286,10 @@ impl TaskTracker {
             completed: state.completed,
             failed: state.failed,
         }
+    }
+
+    pub(crate) fn scopes(&self) -> Vec<crate::ScopeWarning> {
+        lock(&self.state).scopes.clone()
     }
 
     /// Close claims the runner did not finish itself. Returns true when a

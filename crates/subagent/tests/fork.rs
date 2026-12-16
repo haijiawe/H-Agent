@@ -152,6 +152,7 @@ fn fork_copies_only_completed_parent_turns_and_records_provenance() {
     let descriptor = payload(&events[1]);
     assert_eq!(descriptor["forkedFrom"], json!("parent"));
     assert_eq!(descriptor["forkedAtSeq"], json!(turn_end.seq));
+    assert_eq!(descriptor["forkedEvents"], json!(7));
 
     let texts: Vec<String> = events
         .iter()
@@ -184,6 +185,10 @@ fn fork_copies_only_completed_parent_turns_and_records_provenance() {
     // structured_output submission must not be mistaken for the child's own.
     assert_eq!(child.usage.input_tokens, 0);
     assert_eq!(child.usage.output_tokens, 0);
+    assert_eq!(child.turns, 1, "copied parent turns are context, not child turns");
+    assert_eq!(child.text, "forked answer");
+    let timing = agent_subagent::of_child(dir.path(), &child.id).expect("child timing");
+    assert_eq!(timing.turns, 1, "timing counts only the child's own turns");
     assert!(child.structured.is_none());
     assert_eq!(count(&events, "tool/call"), 1, "only the ordinary parent tool call survives");
     assert_eq!(count(&events, "tool/result"), 1);

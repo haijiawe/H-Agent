@@ -99,6 +99,8 @@ struct TimingFold {
     last_turn_completed: Option<i64>,
     turns: usize,
     ended: bool,
+    descriptor_seen: bool,
+    boundary: Option<u64>,
 }
 
 impl TimingFold {
@@ -106,6 +108,13 @@ impl TimingFold {
         // A record with no usable timestamp cannot contribute a duration. Zero
         // and negative values are how an unwritten clock shows up here.
         if event.ts <= 0 {
+            return;
+        }
+        if !self.descriptor_seen && event.typ.as_str() == EventType::SUBAGENT_DESCRIPTOR.as_str() {
+            self.descriptor_seen = true;
+            self.boundary = crate::fork::fork_boundary(event);
+        }
+        if self.boundary.is_some_and(|end| event.seq <= end) {
             return;
         }
         let typ = event.typ.as_str();

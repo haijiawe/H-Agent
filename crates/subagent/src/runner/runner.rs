@@ -706,7 +706,7 @@ impl Runner {
 
         let fork_point = fork_history
             .as_ref()
-            .map(|history| (parent.as_str(), history.at_seq));
+            .map(|history| (parent.as_str(), history.at_seq, history.events.len()));
         let opened = open_child_log(
             &self.options,
             &workspace,

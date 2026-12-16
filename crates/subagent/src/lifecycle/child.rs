@@ -167,7 +167,7 @@ pub(crate) fn open_child_log(
     label: Option<&str>,
     tool_filter: Option<&ToolFilter>,
     persona: Option<&str>,
-    forked_from: Option<(&str, u64)>,
+    forked_from: Option<(&str, u64, usize)>,
 ) -> Result<(ChildRun, Store)> {
     let sessions = opt.data_dir.join("sessions");
     std::fs::create_dir_all(&sessions).map_err(|e| {
@@ -234,7 +234,9 @@ pub(crate) fn open_child_log(
             _ => descriptor,
         };
         let descriptor = match forked_from {
-            Some((parent, at_seq)) => descriptor.with_forked_from(parent, at_seq),
+            Some((parent, at_seq, events)) => descriptor
+                .with_forked_from(parent, at_seq)
+                .with_forked_events(events),
             None => descriptor,
         };
         store.append(&descriptor.event(&id))?;
@@ -318,7 +320,16 @@ pub(crate) fn read_child_facts(store: &Store) -> (usize, String, Usage) {
     let mut turns = 0usize;
     let mut text = String::new();
     let mut usage = Usage::default();
+    let mut boundary: Option<u64> = None;
     let read = store.read_from(0, |event: &Event| {
+        if let Some(end) = crate::fork::fork_boundary(event) {
+            boundary = Some(end);
+        }
+        // The copied parent snapshot carries its own turn/end rows and final
+        // assistant text. It is context for the child, not work the child did.
+        if boundary.is_some_and(|end| event.seq <= end) {
+            return Ok(());
+        }
         match event.typ.as_str() {
             t if t == EventType::TURN_END.as_str() => turns += 1,
             t if t == EventType::ASSISTANT_MESSAGE.as_str() => {

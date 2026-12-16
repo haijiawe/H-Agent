@@ -486,6 +486,10 @@ struct TeamArgs {
     /// Isolate every member unless a member overrides it.
     #[serde(default)]
     isolate: bool,
+    /// Let members claim further ready board tasks while they run, unless a
+    /// member overrides it.
+    #[serde(default)]
+    pull: bool,
 }
 
 #[derive(Deserialize)]
@@ -499,6 +503,9 @@ struct TeamMemberArg {
     /// Override the call-level `isolate` for this member.
     #[serde(default)]
     isolate: Option<bool>,
+    /// Override the call-level `pull` for this member.
+    #[serde(default)]
+    pull: Option<bool>,
     /// Internal: written by `ExpertAwareTeam`, not advertised in the schema.
     #[serde(default)]
     tools: Option<Vec<String>>,
@@ -573,6 +580,10 @@ fn team_schema(advertise_expert: bool) -> Value {
                         "isolate": {
                             "type": "boolean",
                             "description": "Run this member in its own git worktree"
+                        },
+                        "pull": {
+                            "type": "boolean",
+                            "description": "Let this member claim and run further ready board tasks while it runs"
                         }
                     },
                     "required": ["name", "prompt"]
@@ -585,6 +596,10 @@ fn team_schema(advertise_expert: bool) -> Value {
             "isolate": {
                 "type": "boolean",
                 "description": "Run every worker in its own git worktree; requires a clean parent tree."
+            },
+            "pull": {
+                "type": "boolean",
+                "description": "Let workers claim further ready board tasks while they run, after finishing their assigned task."
             }
         },
         "required": ["members"]
@@ -667,9 +682,11 @@ impl Tool for TeamTool {
                 );
             }
             let isolate = member.isolate.unwrap_or(args.isolate);
+            let pull = member.pull.unwrap_or(args.pull);
             plan = plan.worker(
                 agent_team::WorkerSpec::new(&name, prompt)
                     .isolate(isolate)
+                    .pull(pull)
                     .tools(member.tools.clone())
                     .persona(member.persona.clone()),
             );
@@ -1915,5 +1932,41 @@ mod tests {
             json!("string")
         );
         assert_eq!(aware["required"], json!(["members"]));
+        for schema in [&plain, &aware] {
+            assert_eq!(schema["properties"]["pull"]["type"], json!("boolean"));
+            assert_eq!(
+                schema["properties"]["members"]["items"]["properties"]["pull"]["type"],
+                json!("boolean")
+            );
+        }
+    }
+
+    #[test]
+    fn the_team_tool_passes_pull_defaults_and_member_overrides_to_workers() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let runner: Arc<dyn agent_team::WorkerRunner> =
+            Arc::new(agent_team::RecordingRunner::from_fn(move |call: &agent_team::Call<'_>| {
+                sink.lock()
+                    .expect("seen")
+                    .push((call.name().to_string(), call.spec.pull));
+                Ok(agent_team::WorkerResult::ok("done"))
+            }));
+        let base = scratch("team-tool-pull");
+        let tool = TeamTool::new(runner, base.join("teams"), 2, Limits::default());
+        let mut request = call(json!({
+            "pull": true,
+            "members": [
+                {"name": "alpha", "prompt": "do alpha", "task": "alpha"},
+                {"name": "beta", "prompt": "do beta", "task": "beta", "pull": false}
+            ]
+        }));
+        request.name = TEAM_TOOL_NAME.to_string();
+        let out = tool.call(request);
+        assert!(!out.is_error, "{}", out.output);
+        let mut seen = seen.lock().expect("seen").clone();
+        seen.sort();
+        assert_eq!(seen, vec![("alpha".to_string(), true), ("beta".to_string(), false)]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -40,6 +40,7 @@ flags:
   --cancel-file <path> stop before starting further workers once this file exists;
                        a running worker is allowed to finish
   --resume             run into an existing --board, skipping completed tasks
+  --pull               for run: let workers claim further ready board tasks while they run
   -h, --help           this message
 
 stdout: the listing or the report. Diagnostics go to stderr.
@@ -73,6 +74,7 @@ struct Options {
     model: String,
     cancel_file: String,
     resume: bool,
+    pull: bool,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -151,6 +153,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
         match name.as_str() {
             "json" if inline.is_none() => opt.json = true,
             "resume" if inline.is_none() => opt.resume = true,
+            "pull" if inline.is_none() => opt.pull = true,
             "data-dir" => opt.data_dir = take(&mut i)?,
             "root" => opt.roots.push(take(&mut i)?),
             "model" => opt.model = take(&mut i)?,
@@ -554,7 +557,7 @@ fn run_team(
         if completed.contains(name) {
             continue;
         }
-        plan = plan.worker(agent_team::WorkerSpec::new(name, prompt).task(name));
+        plan = plan.worker(agent_team::WorkerSpec::new(name, prompt).task(name).pull(opt.pull));
     }
 
     // The cancel file is the cross-process half of the handle: a supervisor
@@ -937,6 +940,13 @@ mod tests {
         .expect("parse");
         assert!(opt.resume);
         assert_eq!(opt.board, "reviewers-20261203-120000");
+    }
+
+    #[test]
+    fn a_pull_flag_is_kept_for_the_dispatch() {
+        let mut err = Vec::new();
+        let opt = parse(&args(&["run", "reviewers", "--pull"]), &mut err).expect("parse");
+        assert!(opt.pull);
     }
 
     #[test]

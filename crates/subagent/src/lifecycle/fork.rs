@@ -28,7 +28,20 @@ pub(crate) struct ParentHistory {
     /// The seq of the last parent `turn/end` included, or 0 when there was no
     /// completed turn.
     pub at_seq: u64,
-    events: Vec<Event>,
+    pub(crate) events: Vec<Event>,
+}
+
+/// The last child-log seq that belongs to the copied parent snapshot, when the
+/// descriptor records how many copied events follow it. `None` for fresh
+/// children and for logs written before `forkedEvents` existed.
+pub(crate) fn fork_boundary(event: &Event) -> Option<u64> {
+    if event.typ.as_str() != EventType::SUBAGENT_DESCRIPTOR.as_str() {
+        return None;
+    }
+    let payload = event.payload.as_ref()?;
+    payload.get("forkedFrom").and_then(Value::as_str)?;
+    let count = payload.get("forkedEvents").and_then(Value::as_u64)?;
+    event.seq.checked_add(count)
 }
 
 fn is_history_type(typ: &str) -> bool {

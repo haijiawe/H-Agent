@@ -369,6 +369,10 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
     tasks.completed += dynamic.completed;
     tasks.failed += dynamic.failed;
 
+    let mut scopes = scopes;
+    scopes.extend(tracker.scopes());
+    scopes.sort();
+    scopes.dedup();
     Report {
         tasks,
         workers: outcomes.into_iter().map(|outcome| outcome.report).collect(),

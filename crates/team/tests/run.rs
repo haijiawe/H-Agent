@@ -662,6 +662,41 @@ fn overlapping_write_scopes_are_reported_without_stopping_the_run() {
 }
 
 #[test]
+fn a_dynamic_claim_that_overlaps_a_running_task_is_reported_in_scopes() {
+    let (dir, board) = board("dynamic-scopes");
+    board
+        .add_task(NewTask::new("one").id("t1").scope("src/a"))
+        .expect("add task");
+    board
+        .add_task(NewTask::new("two").id("t2").scope("src/b"))
+        .expect("add task");
+    board
+        .add_task(NewTask::new("three").id("t3").scope("src/a"))
+        .expect("add task");
+    let runner = RecordingRunner::from_fn(|call: &Call<'_>| {
+        if call.name() == "alpha" {
+            let tasks = call.tasks.expect("live board");
+            let claimed = tasks.claim_next()?.expect("t3 is ready");
+            assert_eq!(claimed.id, "t3");
+            tasks.complete(&claimed)?;
+        }
+        Ok(WorkerResult::ok("done"))
+    });
+    let plan = Plan::new(&dir)
+        .worker(WorkerSpec::new("alpha", "one").task("t1").pull(true))
+        .worker(WorkerSpec::new("beta", "two").task("t2"))
+        .max_parallel(2);
+    let report = run(&plan, &board, &runner);
+
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.tasks.claimed, 3);
+    assert_eq!(report.tasks.completed, 3);
+    assert_eq!(report.scopes.len(), 1, "scopes: {:?}", report.scopes);
+    assert_eq!(report.scopes[0].tasks, ["t1", "t3"]);
+    assert_eq!(report.scopes[0].scopes, ["src/a", "src/a"]);
+}
+
+#[test]
 fn board_defects_appear_in_the_report_before_anything_runs() {
     let (dir, board) = board("dangling");
     board
