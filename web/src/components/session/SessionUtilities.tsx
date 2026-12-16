@@ -38,6 +38,8 @@ export interface SessionUtilitiesProps {
   workspace: string;
   /** Whether the session turn is running (enables queue-to-steer). */
   running?: boolean;
+  /** Latest `agent/inbox` sequence from the session stream (live inbox refresh). */
+  inboxSeq?: number;
   panel: SessionUtilityPanel;
   /** The folded goal already loaded by the session view. */
   goal: Goal | null;
@@ -378,6 +380,7 @@ export function SessionUtilities({
   sessionId,
   workspace,
   running = false,
+  inboxSeq = 0,
   panel,
   goal,
   onGoalChanged,
@@ -426,7 +429,13 @@ export function SessionUtilities({
           />
         ) : null}
         {panel === 'inbox' ? (
-          <InboxPanel api={api} sessionId={sessionId} running={running} onClose={onClose} />
+          <InboxPanel
+            api={api}
+            sessionId={sessionId}
+            running={running}
+            refreshKey={inboxSeq}
+            onClose={onClose}
+          />
         ) : null}
         {panel === 'maintenance' ? (
           <MaintenancePanel api={api} sessionId={sessionId} onClose={onClose} />

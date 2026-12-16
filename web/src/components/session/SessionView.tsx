@@ -24,6 +24,7 @@ import { CapabilityPanel } from './panels/CapabilityPanel';
 import { Composer } from './Composer';
 import { QueueDock } from './QueueDock';
 import type { PendingSubmission } from '../../vendor/chat/shims/session-controller';
+import { echoAttachmentsOf } from './echoAttachments';
 import { ModelChip } from '../ui/ModelChip';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { RetryTurnBanner, CONTINUE_TURN_PROMPT_KEY } from './RetryTurnBanner';
@@ -383,14 +384,16 @@ export function SessionView({
   const withEcho = useCallback(
     async <T,>(
       text: string,
+      attachments: readonly OutgoingAttachment[],
       placement: PendingSubmission['placement'],
       run: () => Promise<T>,
     ): Promise<T> => {
       pendingSeq.current += 1;
       const requestId = `local-${String(pendingSeq.current)}-${String(Date.now())}`;
+      const echoAttachments = echoAttachmentsOf(attachments);
       setPendingSubmissions((previous) => [
         ...previous,
-        { requestId, text, attachments: [], placement, time: Date.now() },
+        { requestId, text, attachments: echoAttachments, placement, time: Date.now() },
       ]);
       try {
         return await run();
@@ -404,11 +407,13 @@ export function SessionView({
   );
   const send = useCallback(
     (text: string, attachments: readonly OutgoingAttachment[], plan: boolean) =>
-      withEcho(text, 'transcript', () => store.sendMessage(text, attachments, plan)),
+      withEcho(text, attachments, 'transcript', () =>
+        store.sendMessage(text, attachments, plan),
+      ),
     [store, withEcho],
   );
   const steer = useCallback(
-    (text: string) => withEcho(text, 'steering', () => store.steerTurn(text)),
+    (text: string) => withEcho(text, [], 'steering', () => store.steerTurn(text)),
     [store, withEcho],
   );
   const stop = useCallback(() => store.cancelTurn(), [store]);
@@ -417,7 +422,9 @@ export function SessionView({
   // 刷新、切页、其他客户端都能看到，也能编辑、撤回、转插话。
   const queueSend = useCallback(
     (text: string, attachments: OutgoingAttachment[], plan: boolean) =>
-      withEcho(text, 'queue', () => store.queueMessage(text, attachments, plan)),
+      withEcho(text, attachments, 'queue', () =>
+        store.queueMessage(text, attachments, plan),
+      ),
     [store, withEcho],
   );
   const retryTarget = useMemo(() => lastFailedTurn(state.rows), [state.rows]);
@@ -964,6 +971,7 @@ export function SessionView({
             sessionId={sessionId}
             workspace={state.session?.workspace ?? ''}
             running={running}
+            inboxSeq={state.inboxSeq}
             panel={utility}
             goal={goal}
             onGoalChanged={setGoal}

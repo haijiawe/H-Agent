@@ -1584,16 +1584,18 @@ impl Server {
                 "no such pending message",
             ));
         };
-        let mut seq = 0;
-        for event in &events {
-            seq = self.append_locked(id, event).map_err(|error| {
+        let seq = self
+            .append_batch_locked(id, &events)
+            .map_err(|error| {
                 ApiFailure::new(
                     500,
                     code::INTERNAL,
                     format!("could not append the queue steer: {error}"),
                 )
-            })?;
-        }
+            })?
+            .last()
+            .copied()
+            .unwrap_or(0);
         drop(_guard);
         drop(_slot);
         Ok(Response::json(

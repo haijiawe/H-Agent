@@ -96,8 +96,15 @@ impl Agent {
             self.set_plan_mode(plan);
         }
         let out = self.run_adopted(initial, None, true, &messages);
-        if queued_plan.is_some() {
+        if let Some(plan) = queued_plan {
             self.set_plan_mode(previous_plan);
+            // The turn boundary wrote `plan_mode(plan)` into the log so a
+            // restart during the turn reads the right mode. Put the log back
+            // when the one-message override ends; otherwise a later reader
+            // would keep showing a plan session nobody asked to keep.
+            if plan != previous_plan {
+                let _ = self.emit(0, 0, plan_mode(previous_plan, Some(plan)));
+            }
         }
         out
     }

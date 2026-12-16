@@ -364,6 +364,141 @@ impl Store {
         result
     }
 
+    /// Append several records as one encoded write: either every line reaches
+    /// the file in one `write_all`, or none of them is exposed as a complete
+    /// record (a failed write is truncated back to the previous length).
+    ///
+    /// Used for log moves that need two rows to mean one operation (for
+    /// example moving a queued message from `next-turn` to `next-step`).
+    pub fn append_many(&self, events: &[Event]) -> Result<Vec<u64>> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.external_lock.load(Ordering::Acquire) {
+            // `lock_exclusive` already holds the process-wide writer state and
+            // the sidecar lock. Re-taking either here would deadlock.
+            let mut inner = self.lock();
+            return self.append_many_to(&mut inner, events);
+        }
+
+        let mut state = self
+            .writer
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut inner = self.lock();
+        let mut just_acquired = false;
+        if !state.held {
+            self.writer.file.try_lock().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => Error::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "store: {} is being written by another process; \
+                         close that writer before appending",
+                        inner.path.display()
+                    ),
+                ),
+                std::fs::TryLockError::Error(error) => Error::new(
+                    ErrorKind::Io,
+                    format!("store: could not acquire write lock: {error}"),
+                ),
+            })?;
+            state.held = true;
+            just_acquired = true;
+        }
+        if just_acquired || inner.seen_generation != state.generation {
+            refresh_locked(&mut inner)?;
+        }
+        let result = self.append_many_to(&mut inner, events);
+        state.generation = state.generation.wrapping_add(1);
+        inner.seen_generation = state.generation;
+        result
+    }
+
+    fn append_many_to(&self, inner: &mut Inner, events: &[Event]) -> Result<Vec<u64>> {
+        if inner.broken {
+            return Err(Error::new(
+                ErrorKind::Conflict,
+                format!(
+                    "store: {} has an incomplete append; reopen it before writing more",
+                    inner.path.display()
+                ),
+            ));
+        }
+        let path = inner.path.clone();
+        let Inner {
+            file,
+            seq,
+            known_len,
+            pending,
+            options,
+            last_sync,
+            broken,
+            ..
+        } = inner;
+        let file = file
+            .as_mut()
+            .ok_or_else(|| Error::new(ErrorKind::Conflict, "store: append after close"))?;
+
+        let mut batch = Vec::new();
+        let mut encoded = Vec::new();
+        let mut seqs = Vec::with_capacity(events.len());
+        let mut cursor = *seq;
+        for event in events {
+            let assigned_seq = cursor + 1;
+            let ts = if event.ts == 0 {
+                now_millis()?
+            } else {
+                event.ts
+            };
+            let generated;
+            let id = if event.id.is_empty() {
+                generated = haijiawe_core::new_id()?;
+                generated.as_str()
+            } else {
+                event.id.as_str()
+            };
+            crate::log::validate::event(event)?;
+            let record = haijiawe_core::event::RecordRef {
+                v: FORMAT_VERSION,
+                seq: assigned_seq,
+                id,
+                ts,
+                session: &event.session,
+                turn: event.turn,
+                step: event.step,
+                typ: &event.typ,
+                payload: event.payload.as_ref(),
+            };
+            record.validate()?;
+            record.write_into(&mut encoded)?;
+            batch.extend_from_slice(&encoded);
+            batch.push(b'\n');
+            seqs.push(assigned_seq);
+            cursor = assigned_seq;
+        }
+        if let Err(error) = file.write_all(&batch) {
+            *broken = true;
+            let _ = file.set_len(*known_len);
+            let _ = truncate_log(&path, *known_len);
+            return Err(error.into());
+        }
+        *seq = cursor;
+        *known_len += batch.len() as u64;
+        *pending += events.len();
+
+        let due_by_count = options.sync_every <= 1 || *pending >= options.sync_every;
+        let due_by_time = options.sync_every > 1
+            && *pending > 0
+            && last_sync.elapsed() >= Duration::from_millis(SYNC_INTERVAL_MS);
+        if !options.no_fsync && (due_by_count || due_by_time) {
+            file.sync_data()?;
+            *pending = 0;
+            *last_sync = Instant::now();
+        }
+        Ok(seqs)
+    }
+
     fn append_to(&self, inner: &mut Inner, event: &Event) -> Result<u64> {
         if inner.broken {
             return Err(Error::new(
@@ -1354,6 +1489,57 @@ mod tests {
             .try_lock()
             .expect("the failed open leaked the sidecar lock");
         let _ = probe.unlock();
+        drop(path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_many_writes_dense_rows_in_order_and_keeps_one_batch_on_disk() {
+        let dir = std::env::temp_dir().join(format!(
+            "haijiawe-store-batch-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        let writer = Store::open(&path, Options::default()).expect("open writer");
+
+        let events = vec![
+            Event::new(
+                "s1",
+                haijiawe_core::EventType::AGENT_INBOX,
+                Some(serde_json::json!({"target": "next-turn"})),
+            ),
+            Event::new(
+                "s1",
+                haijiawe_core::EventType::AGENT_INBOX,
+                Some(serde_json::json!({"target": "next-step"})),
+            ),
+        ];
+        let seqs = writer.append_many(&events).expect("batch append");
+        assert_eq!(seqs, vec![1, 2]);
+        assert!(writer.append_many(&[]).expect("empty batch").is_empty());
+
+        let next = writer
+            .append(&Event::new(
+                "s1",
+                haijiawe_core::EventType::TURN_START,
+                None,
+            ))
+            .expect("next append");
+        assert_eq!(next, 3, "a batch advances the dense sequence counter");
+        drop(writer);
+
+        let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+            .expect("read log")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json row"))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["seq"], 1);
+        assert_eq!(rows[1]["seq"], 2);
+        assert_eq!(rows[1]["payload"]["target"], "next-step");
+        assert_eq!(rows[2]["seq"], 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

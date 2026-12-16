@@ -192,12 +192,15 @@ export function InboxPanel({
   api,
   sessionId,
   running = false,
+  refreshKey = 0,
   onClose,
 }: {
   api: HaijiaweApi;
   sessionId: string;
   /** Whether a turn is running; queue-to-steer is offered only then. */
   running?: boolean;
+  /** Bumped by every `agent/inbox` frame; a change re-reads the fold at once. */
+  refreshKey?: number;
   onClose(): void;
 }): JSX.Element {
   const [report, setReport] = useState<InboxReport | null>(null);
@@ -230,6 +233,13 @@ export function InboxPanel({
       window.clearInterval(timer);
     };
   }, [load]);
+
+  // `agent/inbox` arrives over the session WebSocket and bumps refreshKey;
+  // reload immediately instead of waiting for the fallback poll. The interval
+  // above only covers a disconnected stream or a missed frame.
+  useEffect(() => {
+    if (refreshKey !== 0) void load();
+  }, [load, refreshKey]);
 
   async function cancel(id: string): Promise<void> {
     setBusyId(id);

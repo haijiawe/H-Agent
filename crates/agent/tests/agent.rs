@@ -1632,6 +1632,55 @@ fn a_paused_queue_keeps_the_message_until_resume() {
 }
 
 #[test]
+fn a_queued_message_plan_flag_is_restored_after_its_turn() {
+    let path = temp_log("inbox-plan-restore");
+    let store: Arc<dyn EventLog> = Arc::new(open_store(&path));
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "planned answer",
+    ))]));
+    let mut opt = Options::new(provider, Arc::clone(&store), MODEL, SESSION, WORKSPACE);
+    opt.system = SYSTEM.into();
+    opt.max_steps = 2;
+    let agent = Agent::new(opt).expect("new agent");
+    agent.enqueue("discard me", Target::NextTurn).expect("seed");
+    agent.clear_inbox().expect("clear seed");
+
+    let pending = agent.pending().expect("pending");
+    let mut msg = Msg::new("plan this turn").expect("msg");
+    msg.plan = Some(true);
+    let event = inbox::enqueue(SESSION, Target::NextTurn, &pending, &msg);
+    store.append(&event).expect("append plan msg");
+
+    let (results, error) = agent.kick();
+    assert!(error.is_none(), "kick failed: {error:?}");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].text, "planned answer");
+    assert!(
+        !agent.plan_mode(),
+        "the one-message override must not stick"
+    );
+
+    let events = store.read_all().expect("read log");
+    let plan_rows: Vec<&Event> = events
+        .iter()
+        .filter(|event| event.typ == "plan/mode")
+        .collect();
+    assert_eq!(plan_rows.len(), 2, "on for the turn, off after it");
+    assert_eq!(
+        plan_rows[0].payload.as_ref().expect("payload")["active"],
+        json!(true)
+    );
+    assert_eq!(
+        plan_rows[1].payload.as_ref().expect("payload")["active"],
+        json!(false)
+    );
+    assert_eq!(
+        plan_rows[1].payload.as_ref().expect("payload")["from"],
+        json!(true)
+    );
+}
+
+#[test]
 fn a_pending_fold_sees_a_row_appended_after_the_first_call() {
     let path = temp_log("inbox-cursor");
     let store: Arc<dyn haijiawe_agent::EventLog> = Arc::new(open_store(&path));

@@ -810,11 +810,26 @@ impl Server {
     /// out so a mutation that folds and appends under one guard cannot re-enter
     /// the non-reentrant mutex.
     fn append_locked(&self, session_id: &str, event: &Event) -> Result<u64> {
-        if !event.session.is_empty() && !event.session.eq_ignore_ascii_case(session_id) {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                "server: event session does not match the log path",
-            ));
+        let mut seqs = self.append_batch_locked(session_id, std::slice::from_ref(event))?;
+        seqs.pop().ok_or_else(|| {
+            Error::new(
+                ErrorKind::Io,
+                "server: appending one event returned no sequence",
+            )
+        })
+    }
+
+    /// Append a group while the caller already holds this session's write lock.
+    /// The store writes every row in one encoded batch, so a failed second row
+    /// cannot leave half of a move on disk.
+    fn append_batch_locked(&self, session_id: &str, events: &[Event]) -> Result<Vec<u64>> {
+        for event in events {
+            if !event.session.is_empty() && !event.session.eq_ignore_ascii_case(session_id) {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    "server: event session does not match the log path",
+                ));
+            }
         }
         let path = self.session_path(session_id);
         let cached = lock_states(&self.shared.states).get(session_id).cloned();
@@ -832,21 +847,21 @@ impl Server {
                 }
             }
         };
-        let seq = store.append(event)?;
+        let seqs = store.append_many(events)?;
         // The store groups its flushes (`Options::default`), so an append here
         // is in the file but not yet on the device. This is the point where the
-        // row is about to be reported to a client as accepted, so it is the
-        // point that has to pay for durability: one flush per HTTP append, not
-        // one per turn event.
+        // rows are about to be reported to a client as accepted, so it is the
+        // point that has to pay for durability: one flush per HTTP batch, not
+        // one per event inside a turn.
         store.sync()?;
-        // The folded view now predates this row. If it exists, extend it by
-        // reading only the bytes this append added; a cache miss stays a miss
+        // The folded view now predates these rows. If it exists, extend it by
+        // reading only the bytes this batch added; a cache miss stays a miss
         // and the next reader folds from disk. On any uncertainty, drop the
         // entry rather than let it disagree with a re-fold.
         if let Some(cached) = cached {
             self.extend_cache_after_append(session_id, &path, &store, cached);
         }
-        Ok(seq)
+        Ok(seqs)
     }
 
     fn extend_cache_after_append(
@@ -1000,11 +1015,8 @@ impl Server {
     pub fn append_events(&self, session_id: &str, events: &[Event]) -> Result<u64> {
         let _slot = self.session_lock(session_id);
         let _guard = lock_slot(&_slot);
-        let mut last = 0;
-        for event in events {
-            last = self.append_locked(session_id, event)?;
-        }
-        Ok(last)
+        let seqs = self.append_batch_locked(session_id, events)?;
+        Ok(seqs.last().copied().unwrap_or(0))
     }
 
     /// Append one compaction summary only when its range is still uncovered.

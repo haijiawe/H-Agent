@@ -173,4 +173,29 @@ describe('InboxPanel', () => {
     expect(view.container.textContent).toContain('恢复投递');
     view.unmount();
   });
+
+  it('reloads at once when an inbox frame bumps refreshKey', async () => {
+    const inbox = vi
+      .fn<HaijiaweApi['inbox']>()
+      .mockResolvedValueOnce(report())
+      .mockResolvedValue(
+        report({
+          nextTurn: [{ id: 'turn-2', text: '刚刚排队的消息', source: 'web', at: 2 }],
+          nextStep: [],
+        }),
+      );
+    const api = { inbox } as unknown as HaijiaweApi;
+    const view = mount(
+      <InboxPanel api={api} sessionId="s-1" refreshKey={0} onClose={() => {}} />,
+    );
+    await waitFor(() => view.container.querySelectorAll('.hs-inbox-row').length === 2);
+    expect(inbox).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <InboxPanel api={api} sessionId="s-1" refreshKey={7} onClose={() => {}} />,
+    );
+    await waitFor(() => view.container.textContent?.includes('刚刚排队的消息') === true);
+    expect(inbox).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
 });
