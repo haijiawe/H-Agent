@@ -49,7 +49,7 @@ impl Agent {
             text.to_string(),
             user_message_with_quote(text, self.opt.quote).1,
         )];
-        let out = self.run_adopted(initial, system_override, false);
+        let out = self.run_adopted(initial, system_override, false, &[]);
         let _ = self.set_phase(previous, true);
         out
     }
@@ -74,7 +74,8 @@ impl Agent {
                 (msg.text.clone(), payload)
             })
             .collect();
-        self.run_adopted(initial, None, true)
+        let messages: Vec<crate::inbox::Msg> = claimed.iter().map(|(_, msg)| msg.clone()).collect();
+        self.run_adopted(initial, None, true, &messages)
     }
 
     /// The body of one turn. Split out so the phase is restored at exactly one
@@ -84,6 +85,7 @@ impl Agent {
         initial: Vec<(String, serde_json::Value)>,
         system_override: Option<&str>,
         from_resident: bool,
+        claimed: &[crate::inbox::Msg],
     ) -> (RunResult, Option<Error>) {
         let composed = self.system_prompt();
         let system = system_override.unwrap_or(&composed);
@@ -137,6 +139,11 @@ impl Agent {
                 turn_start_attempt(turn, self.opt.turn_attempt, self.opt.retry_of),
             ) {
                 return (RunResult::default(), Some(e));
+            }
+            // DSH announces the claimed inbox batch after opening the turn and
+            // before the step starts; the payload carries the owning turn.
+            for msg in claimed {
+                self.emit_inbox_claimed(msg, turn);
             }
             // user/message is deferred until pre-step admits the first step: a
             // rejected pre-step closes the turn blocked without leaving a user

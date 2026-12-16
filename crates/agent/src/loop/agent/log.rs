@@ -151,6 +151,44 @@ impl Agent {
         Ok(seq)
     }
 
+    /// Emit a live-only event that is not a durable log row. DSH's inbox
+    /// notifications and `agent/turn-stopping` are observers of an action, not
+    /// session facts, so they go only to live listeners.
+    pub(super) fn emit_live(&self, typ: &'static str, turn: u32, step: u32, payload: Value) {
+        if self.opt.dispatch.is_empty() {
+            return;
+        }
+        let view = crate::dispatch::EventView::named(typ, turn, step, Some(&payload));
+        self.opt.dispatch.emit(&view);
+    }
+
+    pub(super) fn emit_inbox_inserted(&self, msg: &crate::inbox::Msg) {
+        self.emit_live(
+            "agent/inbox/inserted",
+            self.cur_turn.load(Ordering::SeqCst),
+            self.cur_step.load(Ordering::SeqCst),
+            json!({"message": msg.payload()}),
+        );
+    }
+
+    pub(super) fn emit_inbox_discarded(&self, msg: &crate::inbox::Msg) {
+        self.emit_live(
+            "agent/inbox/discarded",
+            self.cur_turn.load(Ordering::SeqCst),
+            self.cur_step.load(Ordering::SeqCst),
+            json!({"message": msg.payload()}),
+        );
+    }
+
+    pub(super) fn emit_inbox_claimed(&self, msg: &crate::inbox::Msg, turn: u32) {
+        self.emit_live(
+            "agent/inbox/claimed",
+            turn,
+            self.cur_step.load(Ordering::SeqCst),
+            json!({"message": msg.payload(), "turn": turn}),
+        );
+    }
+
     pub(super) fn record_error(&self, message: &str, code: &str, retryable: bool) {
         // Append failures on the diagnostic channel are deliberately ignored;
         // the primary outcome is carried by the turn's own events.

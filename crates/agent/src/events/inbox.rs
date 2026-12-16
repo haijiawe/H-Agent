@@ -89,6 +89,11 @@ impl Msg {
         self
     }
 
+    /// The row as it goes into a splice or a live inbox dispatch event.
+    pub(crate) fn payload(&self) -> Value {
+        self.to_payload()
+    }
+
     /// The row as it goes into a splice. `at` is omitted before the log has
     /// assigned a timestamp; the fold then uses the event's own `ts`.
     fn to_payload(&self) -> Value {

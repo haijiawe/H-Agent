@@ -49,6 +49,9 @@ impl Agent {
             last_tools: Mutex::new(Vec::new()),
             last_route: Mutex::new(None),
             driver_running: AtomicBool::new(false),
+            wake_requested: AtomicBool::new(false),
+            disposed: AtomicBool::new(false),
+            maintenance_cancel: Mutex::new(None),
             claim_discarded: AtomicBool::new(false),
             phase: AtomicU8::new(PHASE_IDLE),
             folded: Mutex::new(None),
@@ -280,16 +283,30 @@ impl Agent {
     /// Queue a follow-up turn and wake a drainer if this agent is idle. This is
     /// the async counterpart of `enqueue(..., Target::NextTurn)`.
     pub fn followup(self: &std::sync::Arc<Self>, text: &str) -> Result<Msg> {
+        let waking_after_abort = self.waking_after_abort();
         let msg = self.enqueue(text, Target::NextTurn)?;
-        self.wake();
+        self.wake_after(waking_after_abort);
         Ok(msg)
     }
 
     /// Queue a next-step steering message and wake the drainer if idle.
+    ///
+    /// Waking input cannot join an aborted activity, so when the active phase
+    /// is already cancelled it goes to `next-turn` instead, matching DSH.
     pub fn steer(self: &std::sync::Arc<Self>, text: &str) -> Result<Msg> {
-        let msg = self.enqueue(text, Target::NextStep)?;
-        self.wake();
+        let waking_after_abort = self.waking_after_abort();
+        let target = if waking_after_abort {
+            Target::NextTurn
+        } else {
+            Target::NextStep
+        };
+        let msg = self.enqueue(text, target)?;
+        self.wake_after(waking_after_abort);
         Ok(msg)
+    }
+
+    fn waking_after_abort(&self) -> bool {
+        self.phase.load(Ordering::SeqCst) != PHASE_IDLE && self.opt.cancel.is_cancelled()
     }
 
     /// Queue a next-step injection without waking an idle agent.
@@ -300,6 +317,25 @@ impl Agent {
     /// Ensure one background drainer will run queued input once the agent is
     /// idle. Cheap to call repeatedly; only one thread drains at a time.
     pub fn wake(self: &std::sync::Arc<Self>) {
+        self.wake_after(false);
+    }
+
+    fn wake_after(self: &std::sync::Arc<Self>, wake_after_abort: bool) {
+        if self.disposed.load(Ordering::SeqCst) {
+            return;
+        }
+        let phase = self.phase.load(Ordering::SeqCst);
+        if phase == PHASE_MAINTENANCE {
+            // Maintenance owns the loop until its job returns; replay this
+            // wake at convergence instead of starting a driver underneath it.
+            self.wake_requested.store(true, Ordering::SeqCst);
+            return;
+        }
+        if phase != PHASE_IDLE && wake_after_abort {
+            // A wake aimed at an aborted activity is latched for the driver
+            // boundary; the aborted turn cannot deliver it.
+            self.wake_requested.store(true, Ordering::SeqCst);
+        }
         if self.driver_running.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -315,11 +351,18 @@ impl Agent {
     fn drain_queue(&self) {
         loop {
             self.wait_idle();
+            if self.disposed.load(Ordering::SeqCst) {
+                self.driver_running.store(false, Ordering::SeqCst);
+                return;
+            }
             let has_pending = self
                 .pending()
                 .map(|pending| !pending.is_empty())
                 .unwrap_or(false);
             if has_pending {
+                // A fresh driver phase starts without a stale latch; wakeups
+                // arriving during kick latch on this phase and replay below.
+                self.wake_requested.store(false, Ordering::SeqCst);
                 let _ = self.kick();
             }
             let still_pending = self
@@ -332,11 +375,11 @@ impl Agent {
                     .pending()
                     .map(|pending| !pending.is_empty())
                     .unwrap_or(false);
-                if !raced {
-                    break;
+                if !raced || self.disposed.load(Ordering::SeqCst) {
+                    return;
                 }
                 if self.driver_running.swap(true, Ordering::SeqCst) {
-                    break;
+                    return;
                 }
             }
         }
@@ -367,6 +410,7 @@ impl Agent {
         }
         let ev = crate::inbox::enqueue(&self.opt.session_id, target, &pending, &msg);
         self.opt.log.append(&ev)?;
+        self.emit_inbox_inserted(&msg);
         Ok(msg)
     }
 
@@ -440,6 +484,9 @@ impl Agent {
         }
         let ev = crate::inbox::splice(&self.opt.session_id, Target::NextTurn, 0, 0, &missing);
         self.opt.log.append(&ev)?;
+        for msg in &missing {
+            self.emit_inbox_inserted(msg);
+        }
         Ok(())
     }
 
@@ -510,6 +557,17 @@ impl Agent {
     where
         F: FnOnce() -> Result<()>,
     {
+        self.run_maintenance_with_cancel(|_| job())
+    }
+
+    /// Run one maintenance job with a fresh cancellation token, mirroring
+    /// DSH's `runMaintenance(signal => ...)`. [`Agent::cancel`] aborts this
+    /// token; a wake that arrives during the window is replayed after the loop
+    /// returns to idle, unless the job was disposed or the wake was cleared.
+    pub fn run_maintenance_with_cancel<F>(&self, job: F) -> Result<()>
+    where
+        F: FnOnce(&Cancel) -> Result<()>,
+    {
         self.ensure_session()?;
         if self.phase.load(Ordering::SeqCst) != PHASE_IDLE {
             return Err(Error::new(
@@ -520,9 +578,35 @@ impl Agent {
                 ),
             ));
         }
-        self.set_phase(PHASE_MAINTENANCE, true)?;
-        let out = job();
+        let token = Cancel::default();
+        *self
+            .maintenance_cancel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
+        self.wake_requested.store(false, Ordering::SeqCst);
+        if let Err(e) = self.set_phase(PHASE_MAINTENANCE, true) {
+            *self
+                .maintenance_cancel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            return Err(e);
+        }
+        let out = job(&token);
+        *self
+            .maintenance_cancel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let _ = self.set_phase(PHASE_IDLE, true);
+        let has_pending = self
+            .pending()
+            .map(|pending| !pending.is_empty())
+            .unwrap_or(false);
+        if !self.disposed.load(Ordering::SeqCst)
+            && self.wake_requested.swap(false, Ordering::SeqCst)
+            && has_pending
+        {
+            let _ = self.kick();
+        }
         out
     }
 
@@ -533,8 +617,23 @@ impl Agent {
         self.claim_discarded.store(true, Ordering::SeqCst);
         let pending = self.pending()?;
         let total = pending.next_turn.len() + pending.next_step.len();
-        for ev in crate::inbox::clear(&self.opt.session_id, &pending) {
+        for target in [Target::NextStep, Target::NextTurn] {
+            let rows = pending.queue(target);
+            if rows.is_empty() {
+                continue;
+            }
+            let ev = crate::inbox::splice_with_outcome(
+                &self.opt.session_id,
+                target,
+                0,
+                rows.len(),
+                &[],
+                Some("canceled"),
+            );
             self.opt.log.append(&ev)?;
+            for msg in rows {
+                self.emit_inbox_discarded(msg);
+            }
         }
         Ok(total)
     }
@@ -550,7 +649,21 @@ impl Agent {
         } else {
             self.clear_inbox()
         };
+        if !keep_inbox {
+            self.wake_requested.store(false, Ordering::SeqCst);
+        }
+        if cause == Cause::Disposed {
+            self.disposed.store(true, Ordering::SeqCst);
+        }
         self.opt.cancel.cancel_with(cause);
+        if let Some(token) = self
+            .maintenance_cancel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            token.cancel_with(cause);
+        }
         cleared
     }
 

@@ -69,6 +69,9 @@ impl Agent {
                         }
                     }
                 };
+                for (_, msg) in &claimed {
+                    self.emit_inbox_claimed(msg, turn);
+                }
                 for (_, msg) in claimed {
                     if msg.text.trim().is_empty() {
                         continue;

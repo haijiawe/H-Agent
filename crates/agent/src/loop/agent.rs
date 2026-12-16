@@ -666,6 +666,15 @@ pub struct Agent {
     last_route: Mutex<Option<(String, String)>>,
     /// One background wake drainer at a time for followup/steer.
     driver_running: AtomicBool,
+    /// A wake that arrived while maintenance or an aborted activity owned the
+    /// loop, replayed once the loop converges back to idle.
+    wake_requested: AtomicBool,
+    /// The owner was disposed: no wake may start a new driver, even if input is
+    /// queued later.
+    disposed: AtomicBool,
+    /// The cancel token handed to the active maintenance job, aborted by
+    /// [`Agent::cancel`] alongside an in-flight turn.
+    maintenance_cancel: Mutex<Option<Cancel>>,
     /// Set by `clear_inbox`; a later error path must not return the claim that
     /// the clear already discarded. Reset by the next claim, like DSH.
     claim_discarded: AtomicBool,

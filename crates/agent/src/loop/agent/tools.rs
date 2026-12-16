@@ -608,6 +608,7 @@ impl Agent {
                     &msg,
                 );
                 self.opt.log.append(&ev)?;
+                self.emit_inbox_inserted(&msg);
                 pending.next_step.push(msg);
             }
         }

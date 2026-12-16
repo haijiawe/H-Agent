@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use haijiawe_agent::CODE_ABORTED_BEFORE_DISPATCH;
 use haijiawe_agent::CODE_TOOL_OUTCOME_UNKNOWN;
 use haijiawe_agent::{
-    Agent, Cancel, Cause, Hook, HookCall, HookOutcome, Hooks, Options, Target, ToolResult,
-    ToolRunner, TURN_BLOCKED, TURN_COMPLETED, TURN_ERROR,
+    Agent, Cancel, Cause, Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Options, Target,
+    ToolResult, ToolRunner, TURN_BLOCKED, TURN_COMPLETED, TURN_ERROR,
 };
 use haijiawe_core::{Error, ErrorKind, Result};
 use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
@@ -687,4 +687,156 @@ fn provider_switch_routes_requests_and_notices_the_model_change() {
         4,
         "two ordinary turns record running and idle each"
     );
+}
+
+#[test]
+fn inbox_lifecycle_emits_live_inserted_claimed_and_discarded() {
+    let path = temp_log("live-inbox");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "done",
+    ))]));
+    let seen: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let dispatch = Dispatch::none().on_emit(Arc::new(move |view: &EventView<'_>| {
+        if view.typ.starts_with("agent/inbox/") {
+            sink.lock().expect("seen").push((
+                view.typ.to_string(),
+                view.payload.cloned().unwrap_or(serde_json::Value::Null),
+            ));
+        }
+    }));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    opt.max_steps = 2;
+    opt.dispatch = dispatch;
+    let agent = Agent::new(opt).expect("new agent");
+
+    agent
+        .enqueue("queued prompt", Target::NextTurn)
+        .expect("enqueue");
+    let (results, error) = agent.kick();
+    assert!(error.is_none(), "kick failed: {error:?}");
+    assert_eq!(results.len(), 1);
+
+    agent
+        .enqueue("discard me", Target::NextTurn)
+        .expect("enqueue");
+    assert_eq!(agent.clear_inbox().expect("clear"), 1);
+
+    let seen = seen.lock().expect("seen");
+    let inserted: Vec<_> = seen
+        .iter()
+        .filter(|(typ, p)| typ == "agent/inbox/inserted" && p["message"]["text"] == "queued prompt")
+        .collect();
+    assert_eq!(inserted.len(), 1, "{seen:?}");
+    assert!(seen
+        .iter()
+        .any(|(typ, p)| typ == "agent/inbox/inserted" && p["message"]["text"] == "discard me"));
+    let claimed: Vec<_> = seen
+        .iter()
+        .filter(|(typ, _)| typ == "agent/inbox/claimed")
+        .collect();
+    assert_eq!(claimed.len(), 1, "{seen:?}");
+    assert_eq!(claimed[0].1["message"]["text"], json!("queued prompt"));
+    assert_eq!(claimed[0].1["turn"], json!(1));
+    let discarded: Vec<_> = seen
+        .iter()
+        .filter(|(typ, p)| typ == "agent/inbox/discarded" && p["message"]["text"] == "discard me")
+        .collect();
+    assert_eq!(discarded.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn maintenance_latches_wake_and_replays_after_it_returns() {
+    let path = temp_log("maintenance-wake");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "after maintenance",
+    ))]));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    let agent = Arc::new(Agent::new(opt).expect("new agent"));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let worker = Arc::clone(&agent);
+    let handle = std::thread::spawn(move || {
+        worker.run_maintenance_with_cancel(move |_| {
+            started_tx.send(()).expect("started");
+            release_rx.recv().expect("release");
+            Ok(())
+        })
+    });
+    started_rx.recv().expect("maintenance started");
+    agent
+        .followup("queued during maintenance")
+        .expect("followup");
+    assert_eq!(agent.phase(), "maintenance");
+    assert_eq!(agent.pending().expect("pending").next_turn.len(), 1);
+    release_tx.send(()).expect("release maintenance");
+    handle.join().expect("join").expect("maintenance result");
+    agent.wait_idle();
+    assert_eq!(provider.requests().len(), 1);
+    assert!(agent.pending().expect("pending").is_empty());
+    let events = read_all(&open_store(&path));
+    assert!(events.iter().any(|e| e.typ == "user/message"
+        && e.payload.as_ref().unwrap()["text"] == "queued during maintenance"));
+}
+
+#[test]
+fn cancel_aborts_maintenance_signal_and_clears_latched_wake() {
+    let path = temp_log("maintenance-cancel");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    let agent = Arc::new(Agent::new(opt).expect("new agent"));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (token_tx, token_rx) = std::sync::mpsc::channel();
+    let worker = Arc::clone(&agent);
+    let handle = std::thread::spawn(move || {
+        worker.run_maintenance_with_cancel(move |token| {
+            token_tx.send(token.clone()).expect("token");
+            started_tx.send(()).expect("started");
+            while !token.is_cancelled() {
+                std::thread::yield_now();
+            }
+            Ok(())
+        })
+    });
+    started_rx.recv().expect("maintenance started");
+    let token = token_rx.recv().expect("token");
+    agent
+        .followup("discarded during maintenance")
+        .expect("followup");
+    assert_eq!(agent.cancel(Cause::User, false).expect("cancel"), 1);
+    handle.join().expect("join").expect("maintenance result");
+    assert!(
+        token.is_cancelled(),
+        "the maintenance job sees its signal abort"
+    );
+    assert!(agent.pending().expect("pending").is_empty());
+    assert_eq!(agent.phase(), "idle");
+    assert!(
+        provider.requests().is_empty(),
+        "a cleared wake must not start a turn after maintenance"
+    );
+}
+
+#[test]
+fn a_disposed_agent_never_wakes_for_later_input() {
+    let path = temp_log("disposed-no-wake");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    let agent = Arc::new(Agent::new(opt).expect("new agent"));
+    agent
+        .cancel(Cause::Disposed, true)
+        .expect("dispose keeps the inbox");
+    agent.followup("after dispose").expect("followup");
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(agent.pending().expect("pending").next_turn.len(), 1);
+    assert!(provider.requests().is_empty());
+    assert_eq!(agent.phase(), "idle");
 }
