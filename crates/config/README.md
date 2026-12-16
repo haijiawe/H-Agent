@@ -23,8 +23,11 @@ MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记�
   `mcp_warnings()`, `usable_mcp_servers()`, `skill_roots()`, `sandbox_allow_net()`；字段
   `profile`, `model`, `provider`, `ca_file`, `data_dir`, `sandbox`, `sandbox_access`, `debug`, `mcp`, `skills`,
   `subagent`, `verify`, `fallback`。
-- `MCPServerConfig` / `MCPOAuthConfig` / `MCPConfig` / `SkillsConfig` / `SubagentConfig`：与 Go 配置相同的
-  JSON 形状（`servers`, `roots`, `maxDepth`, `timeoutMs` 等）。`MCPOAuthConfig` 的
+- `MCPServerConfig` / `MCPOAuthConfig` / `MCPConfig` / `SkillsConfig` / `SubagentConfig` / `TeamConfig`：与 Go 配置相同的
+  JSON 形状（`servers`, `roots`, `maxDepth`, `timeoutMs` 等）。产品默认值：`subagent.maxDepth=2`、
+  `subagent.maxActive=1`、`team.maxParallel=4`，因此新安装无需改配置就能委派子代理与跑团队；显式写 0 分别关闭
+  `subagent` 工具、退回子代理包默认（一次一个）和关闭 `team` 工具。三个字段都始终参与序列化，显式 0 不会在保存后
+  被读成默认值。`MCPOAuthConfig` 的
   `oauth` 为空对象时表示让 CLI 做发现；它只放端点、client 和 scope，token 不在配置里。
 - `SandboxAccessConfig`：`sandboxAccess` 对象，成员 `read`、`write`、`network`、
   `memoryMaxMb`、`pidsMax`、`cpuMax`、`netAllowlist`。

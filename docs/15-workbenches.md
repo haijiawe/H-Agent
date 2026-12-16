@@ -65,7 +65,7 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 - **包只减工具，从不授权。** 沙箱与审批仍是进程级的两个开关，deny 不是沙箱：写作包收走 shell 之后，agent 仍然能写文件，那是策略与审批管的事。
 - `--no-tools` 与过滤不冲突：它给 agent 传一个空的执行器，注册表照常装配。
 - **`search: true` + `core: [...]` 是第二层收窄**：只把 `core` 里的工具和 `tool_search` 直接广告给模型；其余工具由模型搜索命中后，在下一步追加到工具列表。`core` 必须是 `tools` 的子集，`search: true` 时不能为空；`batch` 不进入核心，也不进入搜索结果。这样工具定义的前缀在未搜索时保持稳定，搜索只增加本轮后面的工具，不会每轮按用户问题重排整个工具数组。
-- **`coding` 与 `general` 是这条规则的使用者**：`coding` 的核心是文件读写、`fs_glob`/`fs_grep`、`shell`、`environment`、`verify`、`todo_write`、`present`，再加上 `subagent`；`general` 的核心是跨行业常用的文件、Shell、网页、图片/PDF/媒体、数据检查与交付工具，`repo_map`/`worktree`/`verify`/`lsp` 这类编码长尾仍走 `tool_search`。`subagent` 只在配置真的启用 `subagent.maxDepth` 时才注册，所以没启用时核心名单里虽然有它、工具数组里也不会多出 schema；启用时它直接可见，省掉主 agent 每次派工前先 `tool_search` 的一轮。
+- **`coding` 与 `general` 是这条规则的使用者**：`coding` 的核心是文件读写、`fs_glob`/`fs_grep`、`shell`、`environment`、`verify`、`todo_write`、`present`，再加上 `subagent`；`general` 的核心是跨行业常用的文件、Shell、网页、图片/PDF/媒体、数据检查与交付工具，`repo_map`/`worktree`/`verify`/`lsp` 这类编码长尾仍走 `tool_search`。`subagent` 只在配置真的启用 `subagent.maxDepth` 时才注册（默认 `subagent.maxDepth=2`，设为 0 即关闭），所以关闭时核心名单里虽然有它、工具数组里也不会多出 schema；启用时它直接可见，省掉主 agent 每次派工前先 `tool_search` 的一轮。
 - **search 也下沉到子代理**：`subagent` 与 team worker 继承当前包的 `search`/`core`。子代理仍先按自己的 `ToolFilter` 过滤父工具，再只广告 core + `tool_search`；系统提示里的目录在同一份过滤结果上生成，因此不会列出一个它调用不到的工具。嵌套的 `subagent` 与结构化输出的 `structured_output` 始终留在 core，避免收窄工具时把派工或收尾能力一起藏掉。
 - **审批只在宿主显式注入时下沉**：子代理默认没有 approver，遇到 `Decision::Ask` 仍然 fail closed（`no_approver`），不会替操作者点头。CLI 仅在 `--approve=always` 下通过 `BuildOptions::child_approver` 注入常驻自动批准器；Web 注入 `WebChildApprover`，它把 child 的请求写进父会话日志（`from:"subagent"`，归属父回合），浏览器批准后子代理继续。父执行器对 child 已批准的同一调用不再二次询问（`run_in_preapproved`），但保留 `Deny` 复核。`prompt` 仍不继承审批。
 

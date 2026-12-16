@@ -307,17 +307,16 @@ impl SubagentProviderConfig {
 }
 
 /// The `"subagent"` object.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SubagentConfig {
     /// Nesting depth. Zero leaves the `subagent` tool unregistered; a positive
-    /// value is the maximum delegation depth.
-    #[serde(skip_serializing_if = "is_zero_i32")]
+    /// value is the maximum delegation depth. Defaults to 2 so a fresh install
+    /// can delegate without editing config, while still bounded.
     pub max_depth: i32,
     /// How many children may run at once. Zero means the subagent package's own
     /// default (one, the historical serial behaviour); a higher number lets the
-    /// model fan out. Excess children queue rather than fail.
-    #[serde(skip_serializing_if = "is_zero_i32")]
+    /// model fan out. Excess children queue rather than fail. Defaults to 1.
     pub max_active: i32,
     /// Named out-of-process backends. Empty means every child runs in this
     /// process, which is the historical behaviour.
@@ -328,6 +327,17 @@ pub struct SubagentConfig {
     /// somewhere else.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub backend: String,
+}
+
+impl Default for SubagentConfig {
+    fn default() -> Self {
+        Self {
+            max_depth: 2,
+            max_active: 1,
+            providers: Vec::new(),
+            backend: String::new(),
+        }
+    }
 }
 
 /// The `"sandboxAccess"` object: what the sandboxed child may touch outside its
@@ -424,14 +434,19 @@ pub struct WorkbenchConfig {
 }
 
 /// The `"team"` object: parallel workers over a shared board.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TeamConfig {
     /// Workers allowed to run at once. Zero means the `team` tool is not
     /// registered at all, because a team that cannot overlap is a subagent with
-    /// extra steps.
-    #[serde(skip_serializing_if = "is_zero_i32")]
+    /// extra steps. Defaults to 4.
     pub max_parallel: i32,
+}
+
+impl Default for TeamConfig {
+    fn default() -> Self {
+        Self { max_parallel: 4 }
+    }
 }
 
 /// The `"web"` object: how many resident agents the HTTP surface keeps.
@@ -2155,7 +2170,7 @@ impl Config {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 format!(
-                    "config: subagent.maxDepth {} is negative (0 means the subagent package default)",
+                    "config: subagent.maxDepth {} is negative (0 disables the subagent tool)",
                     self.subagent.max_depth
                 ),
             ));
@@ -2164,7 +2179,7 @@ impl Config {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 format!(
-                    "config: subagent.maxActive {} is negative (0 means the subagent package default)",
+                    "config: subagent.maxActive {} is negative (0 means the subagent package default, one child at a time)",
                     self.subagent.max_active
                 ),
             ));

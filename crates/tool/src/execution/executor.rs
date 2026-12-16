@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use agent_llm::ToolSpec;
@@ -128,9 +128,28 @@ pub struct ExecutorOptions {
     pub middleware: Option<Arc<dyn ToolMiddleware>>,
 }
 
+/// How an executor refers to its registry. Tool registries may contain tools
+/// that hold an executor (subagent and team runners do), so those child-facing
+/// executors take a `Weak` handle to avoid a reference cycle that would keep
+/// the whole host, its event log and its session lease alive.
+#[derive(Clone)]
+enum RegistryHandle {
+    Owned(Arc<Registry>),
+    Weak(Weak<Registry>),
+}
+
+impl RegistryHandle {
+    fn strong(&self) -> Option<Arc<Registry>> {
+        match self {
+            Self::Owned(registry) => Some(Arc::clone(registry)),
+            Self::Weak(registry) => registry.upgrade(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Executor {
-    registry: Option<Arc<Registry>>,
+    registry: Option<RegistryHandle>,
     options: ExecutorOptions,
     /// Set only by [`Self::with_preapproved_asks_and_escalation`]: the outer
     /// gate already approved an explicit `escalate:true` for this exact call.
@@ -233,7 +252,18 @@ fn head(text: &str, limit: usize) -> &str {
 impl Executor {
     pub fn new(registry: Arc<Registry>, options: ExecutorOptions) -> Self {
         Self {
-            registry: Some(registry),
+            registry: Some(RegistryHandle::Owned(registry)),
+            options,
+            preapproved_escalation: false,
+        }
+    }
+
+    /// Build an executor that looks its registry up weakly. Use this when the
+    /// executor is reachable from a tool stored *in* that registry, where a
+    /// strong handle would form an `Arc` cycle and leak the registry's owner.
+    pub fn new_weak(registry: Weak<Registry>, options: ExecutorOptions) -> Self {
+        Self {
+            registry: Some(RegistryHandle::Weak(registry)),
             options,
             preapproved_escalation: false,
         }
@@ -444,6 +474,7 @@ impl Executor {
         let mut specs = self
             .registry
             .as_ref()
+            .and_then(|registry| registry.strong())
             .map(|registry| registry.specs())
             .unwrap_or_default();
         if self.options.batch_max > 0 {
@@ -517,6 +548,7 @@ impl Executor {
     pub fn parallel_safe(&self, name: &str) -> bool {
         self.registry
             .as_ref()
+            .and_then(|registry| registry.strong())
             .map(|registry| registry.parallel_safe(name))
             .unwrap_or(false)
     }
@@ -528,12 +560,12 @@ impl Executor {
         policy_ran: &mut bool,
         policy_reason: &mut String,
     ) -> Result {
-        let registry = match &self.registry {
+        let registry = match self.registry.as_ref().and_then(|registry| registry.strong()) {
             Some(registry) => registry,
             None => return unknown_tool(call, &Registry::default()),
         };
         let Some(tool) = registry.lookup(&call.name) else {
-            return unknown_tool(call, registry);
+            return unknown_tool(call, &registry);
         };
 
         *policy_ran = true;
@@ -1176,6 +1208,39 @@ mod tests {
             result.output = format!("{} [hooked]", result.output);
             result
         }
+    }
+
+    #[test]
+    fn weak_registry_handle_breaks_the_cycle_and_refuses_after_drop() {
+        struct Echo;
+        impl Tool for Echo {
+            fn spec(&self) -> ToolSpec {
+                ToolSpec {
+                    name: "echo".into(),
+                    description: "echo".into(),
+                    schema: json!({"type": "object"}),
+                }
+            }
+            fn call(&self, _call: Call) -> Result {
+                Result::ok("ok")
+            }
+        }
+
+        let registry = Arc::new(Registry::new(vec![Arc::new(Echo) as Arc<dyn Tool>]));
+        let executor = Executor::new_weak(
+            Arc::downgrade(&registry),
+            ExecutorOptions {
+                workspace: "/ws".into(),
+                ..ExecutorOptions::default()
+            },
+        );
+        assert_eq!(executor.specs().len(), 1);
+        assert!(executor.run(Call::new("c1", "echo", json!({}), "/ws")).is_ok());
+
+        drop(registry);
+        assert!(executor.specs().is_empty());
+        let after = executor.run(Call::new("c2", "echo", json!({}), "/ws"));
+        assert!(!after.is_ok());
     }
 
     #[test]

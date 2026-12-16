@@ -1374,7 +1374,7 @@ fn register_team(
     }
     let runner = match build_worker_runner(
         options,
-        Arc::clone(registry),
+        registry,
         Arc::clone(policy),
         logger.clone(),
     ) {
@@ -1455,8 +1455,8 @@ fn subagent_options(
 ) -> agent_subagent::Options {
     let auto_verify = auto_verify_group(registry, options.cfg);
     let parent_runner: Arc<dyn agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
-        executor: Executor::new(
-            Arc::clone(registry),
+        executor: Executor::new_weak(
+            Arc::downgrade(registry),
             ExecutorOptions {
                 policy: Some(Arc::clone(policy)),
                 approver: None,
@@ -1931,15 +1931,15 @@ fn configure_child_search(
 /// the difference and agree on everything else.
 fn build_worker_runner(
     options: &BuildOptions<'_>,
-    registry: Arc<Registry>,
+    registry: &Arc<Registry>,
     policy: Arc<dyn Policy>,
     logger: NoteLogger,
 ) -> agent_core::Result<Arc<agent_subagent::Runner>> {
-    let auto_verify = auto_verify_group(&registry, options.cfg);
+    let auto_verify = auto_verify_group(registry, options.cfg);
     let child_approver = options.child_approver.clone();
     let parent_runner: Arc<dyn agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
-        executor: Executor::new(
-            registry,
+        executor: Executor::new_weak(
+            Arc::downgrade(registry),
             ExecutorOptions {
                 policy: Some(policy),
                 approver: None,

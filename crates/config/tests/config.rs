@@ -575,20 +575,44 @@ fn a_net_allowlist_without_the_network_switch_is_refused() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn subagent_max_active_defaults_to_zero_and_is_omitted_from_json() {
-    // Zero is the package default (one child at a time, the Go oracle's serial
-    // behaviour). It must not serialize, so an untouched file stays untouched.
+fn subagent_and_team_defaults_are_the_conservative_product_limits() {
     let config = Config::defaults();
-    assert_eq!(config.subagent.max_active, 0);
+    assert_eq!(config.subagent.max_depth, 2);
+    assert_eq!(config.subagent.max_active, 1);
+    assert_eq!(config.team.max_parallel, 4);
+    config.validate().expect("product defaults validate");
+
+    // Non-zero defaults are written out, while explicit zero remains as zero
+    // so a saved config cannot turn "off" back into "default" on reload.
     let value = serde_json::to_value(&config).expect("config serializes");
-    let subagent = value
-        .get("subagent")
-        .and_then(|inner| inner.as_object())
-        .expect("subagent object");
-    assert!(
-        !subagent.contains_key("maxActive"),
-        "an unset maxActive must not serialize: {value}"
+    assert_eq!(value["subagent"]["maxDepth"], 2);
+    assert_eq!(value["subagent"]["maxActive"], 1);
+    assert_eq!(value["team"]["maxParallel"], 4);
+}
+
+#[test]
+fn explicit_zero_for_subagent_and_team_round_trips() {
+    let dir = TempDir::new("subagent-team-zero");
+    let path = dir.file(
+        "config.json",
+        r#"{"subagent": {"maxDepth": 0, "maxActive": 0}, "team": {"maxParallel": 0}}"#,
     );
+    let config = load(&path);
+    assert_eq!(config.subagent.max_depth, 0);
+    assert_eq!(config.subagent.max_active, 0);
+    assert_eq!(config.team.max_parallel, 0);
+    config.validate().expect("zero is allowed");
+
+    let value = serde_json::to_value(&config).expect("config serializes");
+    assert_eq!(value["subagent"]["maxDepth"], 0);
+    assert_eq!(value["subagent"]["maxActive"], 0);
+    assert_eq!(value["team"]["maxParallel"], 0);
+
+    let again = dir.file("again.json", &value.to_string());
+    let reloaded = load(&again);
+    assert_eq!(reloaded.subagent.max_depth, 0);
+    assert_eq!(reloaded.subagent.max_active, 0);
+    assert_eq!(reloaded.team.max_parallel, 0);
 }
 
 #[test]

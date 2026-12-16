@@ -1715,6 +1715,7 @@ fn the_four_child_tools_ride_with_the_subagent_tool() {
     ];
 
     // Off: nothing about children is advertised, not even a listing.
+    cfg.subagent.max_depth = 0;
     let off = build(build_options(&cfg, &dir, ".")).expect("build without subagents");
     for name in names {
         assert!(off.registry.lookup(name).is_none(), "{name} leaked while off");
