@@ -5,10 +5,11 @@ mod common;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+use haijiawe_agent::CODE_TOOL_OUTCOME_UNKNOWN;
 use haijiawe_agent::{
     Agent, Cause, Hook, HookCall, HookOutcome, Hooks, Options, Target, ToolResult, ToolRunner,
 };
-use haijiawe_core::Result;
+use haijiawe_core::{Error, ErrorKind, Result};
 use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
@@ -211,6 +212,71 @@ fn selecting_a_model_during_a_tool_takes_effect_on_the_next_step() {
     assert_eq!(requests[1].max_tokens, Some(2048));
     assert_eq!(requests[1].reasoning_effort.as_deref(), Some("high"));
     assert_eq!(agent.selection().model, "model-b");
+}
+
+struct FailingRunner;
+
+impl ToolRunner for FailingRunner {
+    fn specs(&self) -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "echo".into(),
+            description: "echo".into(),
+            schema: json!({"type": "object"}),
+        }]
+    }
+
+    fn run(&self, _call: ToolCall) -> Result<ToolResult> {
+        Err(Error::new(ErrorKind::Io, "runner crashed"))
+    }
+}
+
+#[test]
+fn a_runner_error_still_leaves_a_paired_tool_result() {
+    let path = temp_log("tool-unknown");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(tool_step())]));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    opt.max_steps = 2;
+    opt.tools = Some(Arc::new(FailingRunner));
+    let agent = Agent::new(opt).expect("new agent");
+    let (_result, error) = agent.run("go");
+    assert!(error.is_some(), "the runner error must still fail the turn");
+    let events = read_all(&open_store(&path));
+    let calls = events.iter().filter(|e| e.typ == "tool/call").count();
+    let results = events.iter().filter(|e| e.typ == "tool/result").count();
+    assert_eq!(calls, 1, "the dispatched call is recorded");
+    assert_eq!(results, 1, "a tool/call without a tool/result is an orphan");
+    let payload = events
+        .iter()
+        .find(|e| e.typ == "tool/result")
+        .and_then(|e| e.payload.as_ref())
+        .expect("tool/result payload");
+    assert_eq!(
+        payload.get("code").and_then(|v| v.as_str()),
+        Some(CODE_TOOL_OUTCOME_UNKNOWN)
+    );
+    assert_eq!(payload.get("ok").and_then(|v| v.as_bool()), Some(false));
+}
+
+#[test]
+fn prompt_sections_keep_registration_order_and_update_in_place() {
+    use haijiawe_agent::PromptSections;
+
+    let sections = PromptSections::new();
+    sections.set("zeta", "first");
+    sections.set("alpha", "second");
+    assert_eq!(sections.ids(), vec!["zeta", "alpha"]);
+    assert_eq!(sections.render(), "first\n\nsecond");
+    sections.set("zeta", "updated");
+    assert_eq!(
+        sections.ids(),
+        vec!["zeta", "alpha"],
+        "update keeps position"
+    );
+    assert_eq!(sections.render(), "updated\n\nsecond");
+    assert!(sections.remove("alpha"));
+    assert_eq!(sections.render(), "updated");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
-public: [Agent, AgentOptions, EventLog, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, Store, StoreOptions, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
+public: [Agent, AgentOptions, AgentRegistry, EventLog, Cancel, Cause, ModelSelection, PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolRunner, ToolResult, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, AgentScope, ScopeRegistry, ScopedTool, Store, StoreOptions, SqliteLog, Migration, MigrationReport, MIGRATIONS, migrate_file, migrate_value, open_migrated, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, ToolMiddleware, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
 may_import: [haijiawe-agent, haijiawe-config, haijiawe-core, haijiawe-llm, haijiawe-runtime, haijiawe-session, haijiawe-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else

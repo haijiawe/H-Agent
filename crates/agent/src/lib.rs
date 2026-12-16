@@ -82,4 +82,5 @@ pub use summarizer::{
 };
 pub use tool::{
     EventLog, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult, ToolRunner,
+    CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN,
 };

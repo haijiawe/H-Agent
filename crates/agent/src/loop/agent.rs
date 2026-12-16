@@ -364,51 +364,62 @@ pub struct ModelSelection {
 /// the next turn sees the new composition and records a `system/message` row
 /// when the body changed.
 #[derive(Clone, Default)]
-pub struct PromptSections(
-    std::sync::Arc<std::sync::RwLock<std::collections::BTreeMap<String, String>>>,
-);
+pub struct PromptSections(std::sync::Arc<std::sync::RwLock<Vec<(String, String)>>>);
 
 impl PromptSections {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Insert or replace a section. New sections append in call order and an
+    /// update keeps its original position, so a host controls the prompt order
+    /// by the order it registers sections rather than by section name.
     pub fn set(&self, id: impl Into<String>, text: impl Into<String>) {
         let id = id.into();
         let text = text.into();
-        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let mut sections = self.0.write().unwrap_or_else(|e| e.into_inner());
         if text.is_empty() {
-            map.remove(&id);
+            sections.retain(|(key, _)| key != &id);
+            return;
+        }
+        if let Some((_, existing)) = sections.iter_mut().find(|(key, _)| key == &id) {
+            *existing = text;
         } else {
-            map.insert(id, text);
+            sections.push((id, text));
         }
     }
 
     pub fn remove(&self, id: &str) -> bool {
-        let mut map = self.0.write().unwrap_or_else(|e| e.into_inner());
-        map.remove(id).is_some()
+        let mut sections = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let before = sections.len();
+        sections.retain(|(key, _)| key != id);
+        sections.len() != before
     }
 
     pub fn get(&self, id: &str) -> Option<String> {
-        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
-        map.get(id).cloned()
+        let sections = self.0.read().unwrap_or_else(|e| e.into_inner());
+        sections
+            .iter()
+            .find(|(key, _)| key == id)
+            .map(|(_, text)| text.clone())
     }
 
     pub fn ids(&self) -> Vec<String> {
-        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
-        map.keys().cloned().collect()
+        let sections = self.0.read().unwrap_or_else(|e| e.into_inner());
+        sections.iter().map(|(key, _)| key.clone()).collect()
     }
 
     pub fn is_empty(&self) -> bool {
-        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
-        map.is_empty()
+        let sections = self.0.read().unwrap_or_else(|e| e.into_inner());
+        sections.is_empty()
     }
 
-    /// Sections in id order, separated by a blank line.
+    /// Sections in registration order, separated by a blank line.
     pub fn render(&self) -> String {
-        let map = self.0.read().unwrap_or_else(|e| e.into_inner());
-        map.values()
-            .map(String::as_str)
+        let sections = self.0.read().unwrap_or_else(|e| e.into_inner());
+        sections
+            .iter()
+            .map(|(_, text)| text.as_str())
             .filter(|text| !text.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n\n")

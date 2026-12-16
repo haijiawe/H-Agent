@@ -9,7 +9,10 @@ use crate::err::cancelled_error;
 use crate::hooks::{Hooks, CODE_HOOK_FAILED};
 use crate::payload::{CODE_CANCELLED, CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META};
 use crate::repeat::Decision;
-use crate::tool::{EventLog, ToolAdmission, ToolInterceptor, ToolResult};
+use crate::tool::{
+    EventLog, ToolAdmission, ToolInterceptor, ToolResult, CODE_TOOL_NOT_STARTED,
+    CODE_TOOL_OUTCOME_UNKNOWN,
+};
 
 use super::*;
 
@@ -416,17 +419,46 @@ impl Agent {
 
         let mut msgs = Vec::with_capacity(calls.len());
         let mut parts: Vec<ContentPart> = Vec::new();
+        let mut first_failure: Option<Error> = None;
         for (index, (call, slot)) in calls.iter().zip(outcomes).enumerate() {
             let res = match slot {
-                Some(result) => result?,
-                // Unreachable by construction: every slot is either filled by a
-                // run or by the skip pass above. Refusing loudly beats writing a
-                // result for a call nobody can explain.
+                Some(Ok(result)) => result,
+                Some(Err(err)) => {
+                    // The call was dispatched, but the runner failed before
+                    // returning a result. Write a paired result so later
+                    // history is not left with an orphan; the turn still ends
+                    // with the original error below.
+                    if first_failure.is_none() {
+                        first_failure = Some(err);
+                    }
+                    ToolResult {
+                        output: format!(
+                            "tool call outcome is unknown: {}. Verify any side effects before retrying.",
+                            first_failure
+                                .as_ref()
+                                .map(|e| e.message())
+                                .unwrap_or("runner error")
+                        ),
+                        is_error: true,
+                        code: CODE_TOOL_OUTCOME_UNKNOWN.to_string(),
+                        ..ToolResult::default()
+                    }
+                }
                 None => {
-                    return Err(Error::new(
+                    let err = Error::new(
                         ErrorKind::Refused,
-                        format!("no result was recorded for tool call {}", call.id),
-                    ))
+                        format!("tool call {} was not dispatched", call.id),
+                    );
+                    if first_failure.is_none() {
+                        first_failure = Some(err);
+                    }
+                    ToolResult {
+                        output: "tool call was not started; retry it if it is still needed."
+                            .to_string(),
+                        is_error: true,
+                        code: CODE_TOOL_NOT_STARTED.to_string(),
+                        ..ToolResult::default()
+                    }
                 }
             };
             // One question, two answers. The tool says whether its output can
@@ -547,6 +579,9 @@ impl Agent {
             }
         }
         history.extend(msgs);
+        if let Some(err) = first_failure {
+            return Err(err);
+        }
         // A tool result can only be text in the chat-completions protocol, so
         // the bytes a tool hands back ride in on the next user turn. The log
         // recorded the path and the size; the bytes were never written there,

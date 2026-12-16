@@ -10,6 +10,16 @@ use std::sync::Arc;
 use haijiawe_core::{Error, ErrorKind, Event, Result};
 use haijiawe_llm::{ContentPart, ToolCall, ToolSpec};
 
+/// A tool call whose execution errored without a trustworthy outcome. A
+/// result pair is still written so later history stays well-formed, and the
+/// model is told to verify side effects before retrying.
+pub const CODE_TOOL_OUTCOME_UNKNOWN: &str = "tool_outcome_unknown";
+
+/// A tool call the loop never dispatched (for example after an earlier call
+/// in the same step failed before the batch could finish). The pair is written
+/// so the model can retry it safely.
+pub const CODE_TOOL_NOT_STARTED: &str = "tool_not_started";
+
 /// The tools a step is allowed to show and run.
 ///
 /// `ToolCatalog` is evidence, not a claim: every spec in it is a tool the

@@ -17,7 +17,12 @@
 //! crate that owns it is one `pub use` away, and the layer map in
 //! `architecture.yaml` says which way dependencies are allowed to point.
 
-pub use haijiawe_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
+pub use haijiawe_agent::{
+    Agent, AgentRegistry, Cancel, Cause, EventLog, ModelSelection, Options as AgentOptions,
+    PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult,
+    ToolRunner, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED,
+    CODE_TOOL_OUTCOME_UNKNOWN,
+};
 // The two seams a host uses to take part in a turn it does not own.
 //
 // `Dispatch`/`EventView`/`Listener` observe: every appended event is offered to
@@ -43,9 +48,14 @@ pub use haijiawe_llm::{
 // registry, the policy that gates it, and the executor the loop runs through.
 // A fork that could name `Tool` but not `build` would have to copy the wiring,
 // which is the one thing this crate exists to prevent.
-pub use haijiawe_runtime::{build, BuildOptions, BuildOptionsBuilder};
-pub use haijiawe_runtime::{Host, Runtime, RuntimeOptions, WiredTools};
-pub use haijiawe_session::{Options as StoreOptions, Store};
+pub use haijiawe_runtime::{
+    build, AgentScope, BuildOptions, BuildOptionsBuilder, Host, Runtime, RuntimeOptions,
+    ScopeRegistry, ScopedTool, WiredTools,
+};
+pub use haijiawe_session::{
+    migrate_file, migrate_value, open_migrated, Migration, MigrationReport,
+    Options as StoreOptions, SqliteLog, Store, MIGRATIONS,
+};
 // `Class` is here because `BuildOptions::builder(..).tool(tool, class)` takes one:
 // a host adding its own tool cannot call that setter without naming the class,
 // and a class picked from a private table is how a tool ends up unrunnable.
@@ -54,4 +64,6 @@ pub use haijiawe_session::{Options as StoreOptions, Store};
 // renamed at this boundary so it does not collide with the `Result` a fallible
 // function returns. Without it a host can import `Tool` and still not write an
 // `impl Tool for MyTool`, which is the shortest path to a silent fork.
-pub use haijiawe_tool::{Call, Class, Executor, Registry, Result as CallResult, Rule, Rules, Tool};
+pub use haijiawe_tool::{
+    Call, Class, Executor, Registry, Result as CallResult, Rule, Rules, Tool, ToolMiddleware,
+};
