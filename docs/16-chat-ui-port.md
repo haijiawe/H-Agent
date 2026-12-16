@@ -19,27 +19,27 @@
 
 ## 2. 搬了什么（逐件，含差异）
 
-| haijiawe 文件 | DSH 源包 | 搬的是 | 刻意改的 |
+| agent 文件 | DSH 源包 | 搬的是 | 刻意改的 |
 | --- | --- | --- | --- |
 | `web/src/components/frame/columns.ts` | dsh-client-ui-layout 的 columns.ts | 11 个常量与 `computeColumns`/`clampWidth` 两个签名逐字保留 | 无。让位顺序照搬：右栏先缩到 RIGHTBAR_MIN，再让占用者自己关（rightbar 变 0），最后才允许中列低于 CENTER_MIN；左栏不在这里让位 |
-| `web/src/components/frame/AppFrame.tsx`、`web/src/components/frame/frame.css` | dsh-client-ui-layout 的 AppFrame.tsx（344 行）与 AppFrame.module.css（373 行） | 三列 grid、56px rail、<768 模态抽屉（点 a/button 自动关）、<1024 自动收起、拖拽时 `transition: none`、prefers-reduced-motion 关过渡 | haijiawe 版是**受控组件**：collapsed 与两个宽度由 App 持有，因为切会话/切路由要复位；DSH 版自己管 store。没有 shell.bottom / shell.overlay / shell.leading 三个插槽（还没有占用者，不留空接口）。右列加 `data-right-open`，0px 轨道不画那条 1px 边线 |
+| `web/src/components/frame/AppFrame.tsx`、`web/src/components/frame/frame.css` | dsh-client-ui-layout 的 AppFrame.tsx（344 行）与 AppFrame.module.css（373 行） | 三列 grid、56px rail、<768 模态抽屉（点 a/button 自动关）、<1024 自动收起、拖拽时 `transition: none`、prefers-reduced-motion 关过渡 | agent 版是**受控组件**：collapsed 与两个宽度由 App 持有，因为切会话/切路由要复位；DSH 版自己管 store。没有 shell.bottom / shell.overlay / shell.leading 三个插槽（还没有占用者，不留空接口）。右列加 `data-right-open`，0px 轨道不画那条 1px 边线 |
 | `web/src/styles/base/tokens.css` | dsh-client-ui-theme 的 design-platform.css（512 行）与 base.css（40 行） | 只搬用得到的子集：静态色板 → 语义别名 → 亮/暗两块，外加 `@media (prefers-color-scheme)` 兜底；圆角阶梯 4/8/12/16/20/28px、动效 0.2s/0.1s/0.3s、ease `cubic-bezier(0.4,0,0.2,1)`、字体三族 | 不照抄 512 行；没有属性时跟随系统并同步 `color-scheme`，原生控件才不会串色 |
 | `web/src/styles.css` | 同上 | `:root` 的 12 个应用变量改指别名（--bg→bg-base、--bg-raised→bg-layer-2、--bg-sunken→bg-layer-1、--border/--border-strong→border-l2/l3、--text/--text-muted→label-primary/secondary、--mono→代码字体族） | **旧类名与布局一行未动**；原来散在 `:root` 之外的 14 处硬编码颜色收编成 --on-accent/--scrim/--shadow-*/--overlay-*/--hl-*/--diff-* |
-| `web/src/state/preferences/theme.ts` | dsh-client-ui-theme 的 theme-settings.ts（179 行） | light/dark/system 默认 system、字号 10..22 默认 14、三角色 text/code/terminal | DSH 走带 schema 校验的偏好传输（namespace ui-theme），haijiawe 没有插件偏好层，存 localStorage 键 `haijiawe.ui-theme`；单例 `themeStore()` 让启动与设置页共用一个实例——两个实例会在系统亮暗变化时按各自旧状态覆盖 DOM |
-| `web/src/components/nav/Sidebar.tsx`、`web/src/components/nav/NewSessionPage.tsx`、`web/src/styles/shell/nav.css` | dsh-client-ui-sidebar 的 README 与 locales.ts 键集 | 品牌 + 新建会话 + 工作区/会话分组 + 底部固定设置与版本号；zh 键集是真相 | 没有 seats（功能插件位）、没有 pin/unpin、没有会话搜索框（haijiawe 的搜索在工作区文件层） |
-| `web/src/components/session/SessionHeader.tsx`、`web/src/components/session/WorkbenchPicker.tsx`、`web/src/styles/shell/header.css` | dsh-client-ui-agent-preset 的选择语义 + dsh-client-ui-sidebar-right 的「展开按钮放在会话头部」 | 头部 44px：状态点与词、标题、包切换器、模型、右栏开关；listbox 键盘导航（上下环形、Home/End、Enter/Space、Escape 还焦点） | haijiawe 的包是 Markdown 能力包，不是 Cordis YAML 子插件；没有「查看配置」的插件清单页；**日志没记录工作台时显示「未记录」，即使清单里有 general 也不选**——缺失不是默认值 |
-| `web/src/components/settings/SettingsPage.tsx`、`web/src/components/settings/SectionShell.tsx`、`web/src/styles/panels/settings.css` | dsh-client-ui-settings 的分节形状；Morrow `SettingsModal` 的窗口级 dialog 组件壳（只借 DOM 结构与交互，不借命名与视觉） | 设置是覆盖在当前路由上的 dialog：1080×860 窗口壳、标题栏 + 关闭、184px 图标分类栏、单滚动面板、面板页头、设置卡、底栏说明 + 完成。按 DSH 的通用/模型/插件/智能体预设分组收成六节：通用设置（外观、语言、字号、对话显示、权限与沙箱、关于）、模型与线路、智能体预设（本地「工作台 + 模型」组合）、工作台、插件（技能与 MCP）、诊断与维护；`App` 保留最后一个非设置路由，所以底下会话继续挂着，关闭回到打开前的 hash | DSH 的 settings 包只管偏好传输与扩展点、自己不渲染界面；haijiawe 没有插件偏好层，所以这一页自己渲染。DSH 的实际导航是账号/通用/模型/插件/智能体预设，其中账号、更新渠道、会话日志上传、快捷键编辑、链接打开方式这些能力 haijiawe 没有对应后端，不画假开关。智能体预设没有做成 DSH 那种子插件列表：这里存的是 `workbench + model`，提示词与工具仍由工作台拥有；列表与默认项只写本机 `localStorage`，不新增 session 事件。未选中的节不挂载子组件（DSH `SettingsRoot` 的渲染方式），打开设置不再同时发能力/诊断/索引三条读。不引入 Morrow 的 21 个 tab、`st-*` 类名、黑金配色、serif 标题、lucide 图标、Zustand/Electron 依赖；左栏字形用 HAIJIWE 自己的单字符线标 |
+| `web/src/state/preferences/theme.ts` | dsh-client-ui-theme 的 theme-settings.ts（179 行） | light/dark/system 默认 system、字号 10..22 默认 14、三角色 text/code/terminal | DSH 走带 schema 校验的偏好传输（namespace ui-theme），agent 没有插件偏好层，存 localStorage 键 `agent.ui-theme`；单例 `themeStore()` 让启动与设置页共用一个实例——两个实例会在系统亮暗变化时按各自旧状态覆盖 DOM |
+| `web/src/components/nav/Sidebar.tsx`、`web/src/components/nav/NewSessionPage.tsx`、`web/src/styles/shell/nav.css` | dsh-client-ui-sidebar 的 README 与 locales.ts 键集 | 品牌 + 新建会话 + 工作区/会话分组 + 底部固定设置与版本号；zh 键集是真相 | 没有 seats（功能插件位）、没有 pin/unpin、没有会话搜索框（agent 的搜索在工作区文件层） |
+| `web/src/components/session/SessionHeader.tsx`、`web/src/components/session/WorkbenchPicker.tsx`、`web/src/styles/shell/header.css` | dsh-client-ui-agent-preset 的选择语义 + dsh-client-ui-sidebar-right 的「展开按钮放在会话头部」 | 头部 44px：状态点与词、标题、包切换器、模型、右栏开关；listbox 键盘导航（上下环形、Home/End、Enter/Space、Escape 还焦点） | agent 的包是 Markdown 能力包，不是 Cordis YAML 子插件；没有「查看配置」的插件清单页；**日志没记录工作台时显示「未记录」，即使清单里有 general 也不选**——缺失不是默认值 |
+| `web/src/components/settings/SettingsPage.tsx`、`web/src/components/settings/SectionShell.tsx`、`web/src/styles/panels/settings.css` | dsh-client-ui-settings 的分节形状；Morrow `SettingsModal` 的窗口级 dialog 组件壳（只借 DOM 结构与交互，不借命名与视觉） | 设置是覆盖在当前路由上的 dialog：1080×860 窗口壳、标题栏 + 关闭、184px 图标分类栏、单滚动面板、面板页头、设置卡、底栏说明 + 完成。按 DSH 的通用/模型/插件/智能体预设分组收成六节：通用设置（外观、语言、字号、对话显示、权限与沙箱、关于）、模型与线路、智能体预设（本地「工作台 + 模型」组合）、工作台、插件（技能与 MCP）、诊断与维护；`App` 保留最后一个非设置路由，所以底下会话继续挂着，关闭回到打开前的 hash | DSH 的 settings 包只管偏好传输与扩展点、自己不渲染界面；agent 没有插件偏好层，所以这一页自己渲染。DSH 的实际导航是账号/通用/模型/插件/智能体预设，其中账号、更新渠道、会话日志上传、快捷键编辑、链接打开方式这些能力 agent 没有对应后端，不画假开关。智能体预设没有做成 DSH 那种子插件列表：这里存的是 `workbench + model`，提示词与工具仍由工作台拥有；列表与默认项只写本机 `localStorage`，不新增 session 事件。未选中的节不挂载子组件（DSH `SettingsRoot` 的渲染方式），打开设置不再同时发能力/诊断/索引三条读。不引入 Morrow 的 21 个 tab、`st-*` 类名、黑金配色、serif 标题、lucide 图标、Zustand/Electron 依赖；左栏字形用 AGENT 自己的单字符线标 |
 
 常量表（`web/src/components/frame/columns.ts`，与 DSH 同值）：CENTER_MIN 400、SIDEBAR_MIN 264、SIDEBAR_MAX 420、SIDEBAR_DEFAULT 280、SIDEBAR_COLLAPSED 56、SIDEBAR_DRAWER_BREAKPOINT 768、SIDEBAR_AUTO_COLLAPSE 1024、RIGHTBAR_MIN 300、RIGHTBAR_MAX_RATIO 0.7、RIGHTBAR_DEFAULT_RATIO 0.45。
 
-**中列对话这一阶段没有重写。** DSH 的 dsh-client-ui-chat 有约 30 个组件（MessageItem、ReasoningRow、TurnProcessNodeView、StatsPills、TurnNavigator、flow-motion 等）与 work-details 三档过程可见性；haijiawe 现有的 Transcript / ToolCard / Composer / StatusBar 保持原样，只换了头部。过程可见性三档、轮页脚、token 用量、滚动归属都在阶段四。
+**中列对话这一阶段没有重写。** DSH 的 dsh-client-ui-chat 有约 30 个组件（MessageItem、ReasoningRow、TurnProcessNodeView、StatsPills、TurnNavigator、flow-motion 等）与 work-details 三档过程可见性；agent 现有的 Transcript / ToolCard / Composer / StatusBar 保持原样，只换了头部。过程可见性三档、轮页脚、token 用量、滚动归属都在阶段四。
 
 ## 3. 刻意没搬
 
 - **品牌资产**：running-whale@2x.png、Montserrat woff2 三个、DSH 名称与徽标。搬布局规则不等于搬品牌。
-- **Cordis 插件运行时与 Loader**：haijiawe 的界面依赖为零（`web/package.json` 未动），搬运行时等于把整个插件系统一起搬进来。
-- sidebar-browser、settings 的 schema 传输层、七语词条（haijiawe 先 zh，en 在阶段四）。
-- **DSH 的每会话停靠面 + Tab 域**：haijiawe 右栏现在是一个常驻 portal 目标，关闭只把 grid 轨道收成 0，所以标签与草稿不丢；tab 条与多占用者在阶段二。
+- **Cordis 插件运行时与 Loader**：agent 的界面依赖为零（`web/package.json` 未动），搬运行时等于把整个插件系统一起搬进来。
+- sidebar-browser、settings 的 schema 传输层、七语词条（agent 先 zh，en 在阶段四）。
+- **DSH 的每会话停靠面 + Tab 域**：agent 右栏现在是一个常驻 portal 目标，关闭只把 grid 轨道收成 0，所以标签与草稿不丢；tab 条与多占用者在阶段二。
 
 ## 4. 一处照搬会错的地方（已修）
 
@@ -100,11 +100,11 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 
 真机上这两条探针现在全过：停靠与手稿 **31 PASS / 0 FAIL**，设置页与过程三档 **22 PASS / 0 FAIL**。第一轮各有一次失败，都是探针自己的问题：退出全屏后立刻量中列，读到 180ms 过渡中的 0 宽（改成等中列有宽度）；`data-fullscreen` 为假时属性是被**移除**而不是写成 `'false'`（改成判断不等于 `'true'`）。
 
-探针读数（都是实测，不是描述）：编程包自动开右栏且 tab 条是 `files,terminal`；全屏后网格从 `280px 490px 630px` 变成 `280px 0px 1120px`，中列 0 宽但内容仍然挂着（关掉全屏不丢滚动与草稿）；关右栏后 `dock-panel` 还是同一个 DOM 节点；写作包自动开到 `manuscript`；手稿字数显示「16 字 · 3 行」，保存后磁盘字节与编辑器逐字相同；切回编程包 tab 条换成 `files,terminal` 而手动开着的右栏不被撤销。设置页：六节 `appearance,process,workbenches,capabilities,sandbox,about` 都在；字号填 18 之后 `html` 上是 `--haijiawe-font-size-text=18px`、localStorage `haijiawe.ui-theme` 记 `{text:18,code:11,terminal:13}`、会话页 `body` 与 `.composer-input` 的计算字号都是 18px，恢复默认回 14px；过程三档默认 `standard`，点 `brief` 翻转；**沙箱节可用控件计数 0**（`input,select,textarea,[contenteditable],button` 全无）；版本从 `/healthz` 读到 `0.0.0-dev`。
+探针读数（都是实测，不是描述）：编程包自动开右栏且 tab 条是 `files,terminal`；全屏后网格从 `280px 490px 630px` 变成 `280px 0px 1120px`，中列 0 宽但内容仍然挂着（关掉全屏不丢滚动与草稿）；关右栏后 `dock-panel` 还是同一个 DOM 节点；写作包自动开到 `manuscript`；手稿字数显示「16 字 · 3 行」，保存后磁盘字节与编辑器逐字相同；切回编程包 tab 条换成 `files,terminal` 而手动开着的右栏不被撤销。设置页：六节 `appearance,process,workbenches,capabilities,sandbox,about` 都在；字号填 18 之后 `html` 上是 `--agent-font-size-text=18px`、localStorage `agent.ui-theme` 记 `{text:18,code:11,terminal:13}`、会话页 `body` 与 `.composer-input` 的计算字号都是 18px，恢复默认回 14px；过程三档默认 `standard`，点 `brief` 翻转；**沙箱节可用控件计数 0**（`input,select,textarea,[contenteditable],button` 全无）；版本从 `/healthz` 读到 `0.0.0-dev`。
 
 ### 4.5 用户指着截图说「UI 做的不对」——判明的是六处，不是观感（已修）
 
-前面几轮搬的是 DSH 的**骨架**：列宽常量与 `computeColumns`、三层令牌、三列外壳与右栏轨道。但中列、左栏、composer 的**内容与排版**沿用了 haijiawe 原来那份「事件日志调试视图」，DSH 的 chat 呈现层没有搬。所以框架像 DSH、里面不像——这就是「做的不对」的准确说法。对着 1400×900、右栏开着的真机截图逐处对到源码，六处都有根因：
+前面几轮搬的是 DSH 的**骨架**：列宽常量与 `computeColumns`、三层令牌、三列外壳与右栏轨道。但中列、左栏、composer 的**内容与排版**沿用了 agent 原来那份「事件日志调试视图」，DSH 的 chat 呈现层没有搬。所以框架像 DSH、里面不像——这就是「做的不对」的准确说法。对着 1400×900、右栏开着的真机截图逐处对到源码，六处都有根因：
 
 | 看到的 | 根因 | 修法 |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 
 顺带修掉一个既有 bug：`StatusBar.tsx` 原来拼 `conn-在线` 这种中文类名，`styles.css` 的 `.conn-live/.conn-connecting/.conn-resyncing` 一条都匹配不上——连接颜色从未生效。改用英文键后那三条规则第一次真正起作用。
 
-两个刻意的取舍要说清：行距落在 `.row-wrap` 的 inline `paddingTop` 而不是 `.transcript` 容器的 padding，因为 `maxScrollTop()=totalHeight−viewportHeight`，容器 padding 在 totalHeight 之外会把贴底与锚定算错；DSH 的 steering 批次 44px 间距**没有挂点**——haijiawe 的 row kind 里没有这个概念，要做得先在投影层引入，属后续。
+两个刻意的取舍要说清：行距落在 `.row-wrap` 的 inline `paddingTop` 而不是 `.transcript` 容器的 padding，因为 `maxScrollTop()=totalHeight−viewportHeight`，容器 padding 在 totalHeight 之外会把贴底与锚定算错；DSH 的 steering 批次 44px 间距**没有挂点**——agent 的 row kind 里没有这个概念，要做得先在投影层引入，属后续。
 
 还有一处是修标题时撞出来的契约问题：WS 快照与 HTTP 列表原本共用 `SessionSummary`，加 `title` 会让 `tests/conformance/cases/ws/` 八份冻结语料的逐字节比对全红。语料按法则是只读的，所以**不重录语料**，而是把快照的会话对象单独冻成 `StreamSession`（id/createdAt/updatedAt/status/lastSeq/turns/workspace/model 八键，`crates/protocol/src/protocol.rs`），HTTP 面继续用带 title 的 `SessionSummary`/`SessionDetail`。代价是两个面两种形状，收益是冻结判据继续冻着它该冻的东西；新判据 `tests/ws/src/lib.rs` 的 `snapshot_session_stays_frozen_while_http_gains_title` 同时断言快照无 title 而 HTTP 列表有。客户端因此必须**合并**快照而不是整体替换（`web/src/api/core/stream.ts` 的 `applySnapshot`），否则会把 HTTP 读到的 title/workbench 冲掉；标题的新鲜度靠 `sessionStore` 见到首条 `user/message` 且当前无标题时补读一次 detail。
 
@@ -128,13 +128,13 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 
 逐字搬进 `web/src/vendor/chat/`（MIT，LICENSE 随目录）：`chat/AssistantMarkdown.tsx`、`chat/ReasoningRow.tsx`、`chat/UserContent.tsx` 与它们的 `*.module.css`、`chat/MessageItem.module.css`、`chat/accessibility.module.css`、`markdown-labels.ts`、`reasoning-text.ts`。只重写 import specifier，组件逻辑一行没改。
 
-重写的缝（都在 `web/src/vendor/chat/` 下，文件头写明是 shim 不是原版）：`shims/primitives.tsx`（MarkdownText 复用 haijiawe 自己的零依赖 markdown 解析器、JsonBlock、TextShimmer、DisclosureRow、FileTypeIcon、fileSizeText、UserMessageBubble——最后一个是 `display:contents` 的空壳，因为气泡的 chrome 归 haijiawe 的 `.user-bubble`）、`shims/slots-types.ts`、`shims/workspace-path.ts`（`fileMediaUrl` 只认 http(s)/data/blob，本地路径返回 undefined，不假装能取）、`contract/nodes.ts`/`contract/slots.ts`/`contract/snapshot.ts`（裁到切片用得到的子集；DSH 原版 snapshot 是 observable store 中心，搬不动也没必要）。haijiawe 侧的接线在 `web/src/components/transcript/chatSeats.tsx`（稳定的 `t` 中文字典、`useDisclosure`、`usePresentation`、`renderSlot`、`renderFactorySlot`、`loadImage`）与 `web/src/state/transcript/chatNodes.ts`（row → DSH 节点形状的适配器）。
+重写的缝（都在 `web/src/vendor/chat/` 下，文件头写明是 shim 不是原版）：`shims/primitives.tsx`（MarkdownText 复用 agent 自己的零依赖 markdown 解析器、JsonBlock、TextShimmer、DisclosureRow、FileTypeIcon、fileSizeText、UserMessageBubble——最后一个是 `display:contents` 的空壳，因为气泡的 chrome 归 agent 的 `.user-bubble`）、`shims/slots-types.ts`、`shims/workspace-path.ts`（`fileMediaUrl` 只认 http(s)/data/blob，本地路径返回 undefined，不假装能取）、`contract/nodes.ts`/`contract/slots.ts`/`contract/snapshot.ts`（裁到切片用得到的子集；DSH 原版 snapshot 是 observable store 中心，搬不动也没必要）。agent 侧的接线在 `web/src/components/transcript/chatSeats.tsx`（稳定的 `t` 中文字典、`useDisclosure`、`usePresentation`、`renderSlot`、`renderFactorySlot`、`loadImage`）与 `web/src/state/transcript/chatNodes.ts`（row → DSH 节点形状的适配器）。
 
-刻意没搬：`ChatView`、`use-chat-viewport.ts`（51KB）、`@tanstack/react-virtual`。haijiawe 已有手写虚拟化与滚动锚定且被测试钉住，换容器层风险大收益小；切片的组件是纯 props 驱动，正好能坐在 haijiawe 现有的 `.row` 外壳里。集成点只有 `TranscriptRow.tsx` 的 user/assistant 两个分支。
+刻意没搬：`ChatView`、`use-chat-viewport.ts`（51KB）、`@tanstack/react-virtual`。agent 已有手写虚拟化与滚动锚定且被测试钉住，换容器层风险大收益小；切片的组件是纯 props 驱动，正好能坐在 agent 现有的 `.row` 外壳里。集成点只有 `TranscriptRow.tsx` 的 user/assistant 两个分支。
 
-顺带给 haijiawe 的 `Markdown.tsx` 加了**可选** `fenceLabels` prop：代码块工具条（语言标签 / 换行 / 复制），不给时行为逐字不变——DSH 的 MarkdownText 要靠它画工具条，而 haijiawe 原来的 fence 没有。零新增 npm 依赖。
+顺带给 agent 的 `Markdown.tsx` 加了**可选** `fenceLabels` prop：代码块工具条（语言标签 / 换行 / 复制），不给时行为逐字不变——DSH 的 MarkdownText 要靠它画工具条，而 agent 原来的 fence 没有。零新增 npm 依赖。
 
-适配器的诚实限制：haijiawe 的日志投影里**没有 reasoning 行**，所以 `ReasoningRow` 这一轮只有单测直渲、真机暂无挂点；附件在 `rows.ts` 里只折成 label 字符串，所以 `UserContent` 的文件卡/图片卡路径同样只有单测覆盖，真机附件事实仍画在 row-meta。两条都写进 §5 与 §7，不假装接上了。
+适配器的诚实限制：agent 的日志投影里**没有 reasoning 行**，所以 `ReasoningRow` 这一轮只有单测直渲、真机暂无挂点；附件在 `rows.ts` 里只折成 label 字符串，所以 `UserContent` 的文件卡/图片卡路径同样只有单测覆盖，真机附件事实仍画在 row-meta。两条都写进 §5 与 §7，不假装接上了。
 
 ### 4.7 第二批切片：消息动作、压缩标记、运行时钟（已修）
 
@@ -156,12 +156,12 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 
 ### 4.8 第三切片：回合结构、过程折叠与回合尾（已修）
 
-用户问「dsh 的都搬过来了吗」之后又补一句「把 dsh 先搬过来吧」——前面两批搬的是消息级别的三种呈现与动作条，聊天列本身的**结构**还是 haijiawe 自己的事件日志排版：一行一条记录、工具调用与 `llm/call` 平铺。DSH 的形状是「一轮 = 一条可折叠的过程 + 回答 + 一行回合尾」，这一轮把结构搬过来，仍不搬平台（`ChatView` 的滚动与折叠动画依赖 `use-chat-viewport` 51KB 与 `flow-motion` 22.9KB，见 §7）。
+用户问「dsh 的都搬过来了吗」之后又补一句「把 dsh 先搬过来吧」——前面两批搬的是消息级别的三种呈现与动作条，聊天列本身的**结构**还是 agent 自己的事件日志排版：一行一条记录、工具调用与 `llm/call` 平铺。DSH 的形状是「一轮 = 一条可折叠的过程 + 回答 + 一行回合尾」，这一轮把结构搬过来，仍不搬平台（`ChatView` 的滚动与折叠动画依赖 `use-chat-viewport` 51KB 与 `flow-motion` 22.9KB，见 §7）。
 
 | 文件 | 是什么 | 做的决定 |
 | --- | --- | --- |
 | `web/src/state/transcript/chatEntries.ts`（新） | 把行投影成条目：`row` 或 `process`，附带该轮的回合尾 | 纯函数，无 DOM；`turn/start`、`turn/end` 只作结构，非详细档不画；同一轮的 `tool`、`event` 行折成一个 `process`，key 取该组第一行的 key（追加工具不换 key，虚拟化不会重挂）；回合尾只挂在该轮最后一条上 |
-| `web/src/components/transcript/ChatFlow.tsx`（新） | 按条目渲染 | 过程头按工具动词去重（`读取文件、编辑文件 · 3 次`），动词表收 haijiawe 真实工具名（`fs_*`）与 DSH 风格别名；未收录的工具露原名，不猜；展开体 `max-height: min(400px, 50vh)` 可滚 |
+| `web/src/components/transcript/ChatFlow.tsx`（新） | 按条目渲染 | 过程头按工具动词去重（`读取文件、编辑文件 · 3 次`），动词表收 agent 真实工具名（`fs_*`）与 DSH 风格别名；未收录的工具露原名，不猜；展开体 `max-height: min(400px, 50vh)` 可滚 |
 | `web/src/state/transcript/rows.ts` | `AssistantRow` 加 `usage`、`durationMs` | 从 `assistant/message` 的 payload 解析，缺失就不写字段——不编 0 |
 | `web/src/components/transcript/Transcript.tsx` | 虚拟化单位从「行」改成「条目」 | `chatFlow(rows, detail)` 的结果进虚拟化器；行距仍由条目的首/末行算，所以 4/12/16 分级不变 |
 | `web/src/components/transcript/TranscriptRow.tsx` | 非详细档不再画「你/助手 + 时间」那行 | DSH 的用户气泡没有标签也没有时间戳；附件名改挂在气泡下方（详细档仍在 meta 里）；助手非详细档只在 `stopReason` 不是 `end_turn` 或流式未完成时画备注 |
@@ -170,7 +170,7 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 真机探针（`verify-slice3.mjs`，Edge headless + CDP，端口 9487）按「先跑起来再断言」的顺序抓到三处真缺陷，每一处都是先读到数字才判明的：
 
 1. **直播中的会话一行都不画**。日志已经 17 行、界面 `rows:0`，而空态那句还能报出「共 17 行事件」——两条线索对不上。根因是 `sessionStore` 发布的 `rows` 是累加器内部那个数组（`push` 进去，身份不变），`useMemo([rows, detail])` 于是永远命中第一次渲染的空结果。修法是把 `rowKeys` 也放进依赖并在注释里写明它是新鲜度信号、不是数据。补了一条回归测试：`accumulator.rows` 身份不变、`rerender` 之后用户行必须出现。
-2. **过程头露出 `fs_write`**。动词表只收了 DSH 风格的 `read/write/edit`，而 haijiawe 的内置工具是 `fs_` 前缀。补齐之后同一个会话读作「写入文件 · 1 次」。
+2. **过程头露出 `fs_write`**。动词表只收了 DSH 风格的 `read/write/edit`，而 agent 的内置工具是 `fs_` 前缀。补齐之后同一个会话读作「写入文件 · 1 次」。
 3. **「2 条回复」配一句回答**。模型「决定调用工具」的那一步是一条正文为空的 `assistant/message`（`stopReason: tool_use`），它被画成一个空气泡、还被算进回复数。现在在投影阶段跳过：同一件事工具卡已经说清楚，DSH 也不把它画成消息。
 
 另有两条是噪声而不是功能，同样只凭读数判明：
@@ -201,8 +201,8 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 三处只能是我们写的适配，写清理由：
 
 1. **收起状态的替身**。DSH 用 `flow-motion` 的高度动画把 body 折掉；我们没搬那个引擎，所以用一条 CSS：`[data-step-process]:has(> div > button[aria-expanded=true]) > [data-step-process-body] { display: block }`，其余情况 `display: none`。**代价**：收起的组 body 仍在 DOM 里（真机读数 `bodyRows:1` 而 `bodyVisible:false` 就是这个组合）。这与 DSH 一致（它也不卸载 body），但意味着「DOM 里有」不再等于「读者看得见」——`Transcript.test.tsx` 因此改成顺 `aria-expanded` 判可见性，不能再拿 `querySelector(.row-tool) === null` 当收起判据。
-2. **详细档改成 DSH 的 flat**。DSH 的 `stepGrouping` 有 `collapsed`/`history`/`flat` 三态，flat 就是「不折、成员直接铺开」。haijiawe 的详细档承诺「画出日志里每一行」，再折一层与承诺相反，所以 `ChatFlow` 在 verbose 下不走 `ChatProcessGroup`。标准档仍是 `collapsed`。
-3. **整回合折叠不接**。DSH 的 `foldCompletedTurns` 与过程折叠是两套机制，haijiawe 的档位在 `state/transcript/rows.ts` 里已经做完，两层同时生效会互相打架。适配层把 `useChatNodeProcess` 恒返回 `undefined`，让 `ChatNodeSeat` 的 `processWindowReady` 为 false、成员永远渲染——这正是「只借它的过程组，不借它的回合折叠」。
+2. **详细档改成 DSH 的 flat**。DSH 的 `stepGrouping` 有 `collapsed`/`history`/`flat` 三态，flat 就是「不折、成员直接铺开」。agent 的详细档承诺「画出日志里每一行」，再折一层与承诺相反，所以 `ChatFlow` 在 verbose 下不走 `ChatProcessGroup`。标准档仍是 `collapsed`。
+3. **整回合折叠不接**。DSH 的 `foldCompletedTurns` 与过程折叠是两套机制，agent 的档位在 `state/transcript/rows.ts` 里已经做完，两层同时生效会互相打架。适配层把 `useChatNodeProcess` 恒返回 `undefined`，让 `ChatNodeSeat` 的 `processWindowReady` 为 false、成员永远渲染——这正是「只借它的过程组，不借它的回合折叠」。
 
 标题措辞也随之换成 DSH 的 `processTitle`：它只报**活动**（读/写/编辑/命令/搜索等），不报次数。§4.8 里「写入文件 · 1 次」那个「· 1 次」是我们自己加的，DSH 没有，这一轮去掉了。
 
@@ -323,11 +323,11 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 
 **ChatView 试过，退回来了。** 按同样的规矩把 `ChatView.tsx`（351 行）连同它拖的四个 hook（`use-chat-scroll`、`use-chat-navigation`、`use-chat-reading`、`use-chat-viewport`，合计约 82KB）逐字复制进 `web/src/vendor/chat/chat/`，tsc 立刻报 **114 行**。逐条看下去，不是零散的类型缺口，而是整块数据面不存在：
 
-| ChatView 要的 | haijiawe 有的 | 结论 |
+| ChatView 要的 | agent 有的 | 结论 |
 | --- | --- | --- |
 | `useSession` 的 `openState` / `hasMore` / `loadingOlder` / `historyLoadStatus` / `historyWasPartial` | 没有 | 服务端没有分页接口，日志是一次性全量推的 |
 | `loadOlder` / `consumeOlder` / `loadThrough(seq)` | 没有 | 同上；没有「按 seq 回补窗口」的通路 |
-| `useConversation` 的分组视图 `views.grouped('chat')` | 没有 | haijiawe 的投影是 `state/transcript/rows.ts` 的行数组，没有 DSH 的 Conversation 分组树 |
+| `useConversation` 的分组视图 `views.grouped('chat')` | 没有 | agent 的投影是 `state/transcript/rows.ts` 的行数组，没有 DSH 的 Conversation 分组树 |
 | `useProjection('turnOutline')` / `('inbox')` | 没有 | 没有整日志投影服务，也没有 Inbox |
 | `useInteractionIds` / `dispatchInteraction`（划词交互） | 没有 | 没有 Conversation 插件注册表 |
 | `chatScroll.save/read`（跨重挂载的阅读位置） | 没有 | 没有会话级滚动位置存储 |
@@ -412,7 +412,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `web/src/state/transcript/chatSnapshot.ts` | `chatSnapshotOf(entries)` 把一个 `ChatEntry` 折成一个节点（`kind:'entry'`、`data.entryKey` 指回条目、`anchorSeq` 取条目首行）；`navigation.items()` 由既有的 `railItemsOf` 生成；`locations`/`timeline`/`legacy` 给空。同文件的 `ChatSnapshotSource` 是广播源：座位是 memo 的、props 全是稳定引用，没有 `useSyncExternalStore` 新内容进不去；`sameSession`/`sameList` 逐字段比，避免每个事件都广播成整列重渲 |
 | `web/src/components/transcript/ChatViewHost.tsx` | 把 23 个 props 喂满，并实现两级插槽：`conversation.chat.flow`（`display:contents` 的锚点包住真 `vendor/chat/chat/ChatFlow`）与 `conversation.chat.node`（按 `entryKey` 回查条目，渲染我们自己的行）。空态按三种事实分开说；档位条沿用 `transcript-detail-{brief,standard,verbose}` 同一批 testid，所以既有用例与探针不用改选择器 |
 
-4. **默认换过来了**：`SessionView` 的 `chatViewEnabled()` 默认真，只有 `localStorage['haijiawe.chatView'] === 'off'` 才回到老的虚拟化 `Transcript`。ChatView 自带运行时钟（`ChatFlow` 在 `running` 时插 `RunningStatus`），所以新路径不再另画一遍。
+4. **默认换过来了**：`SessionView` 的 `chatViewEnabled()` 默认真，只有 `localStorage['agent.chatView'] === 'off'` 才回到老的虚拟化 `Transcript`。ChatView 自带运行时钟（`ChatFlow` 在 `running` 时插 `RunningStatus`），所以新路径不再另画一遍。
 
 **如实回答「没有」的地方**：`hasMore=false`、`loadingOlder=false`、`historyLoadStatus='complete'`、`pendingSubmissions=[]`、`useChatNodeProcess=()=>undefined`（关掉 DSH 的整回合折叠，避免与我们的三档双折）、`useConnectionState` 只区分 connecting/connected。
 
@@ -421,13 +421,13 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 通道 | 落点 | 为什么原来不通 |
 | --- | --- | --- |
 | 正文里的路径 → 右栏文件 | `web/src/state/workspace/openInWorkbench.ts`（会话内广播）+ `ide/Workbench.tsx` 的订阅（有 `line` 走 `store.openHit`，否则 `openFile`）+ `Markdown.tsx` 的 `setFileLinkOpener`/`looksLikeFilePath` | `openFile` 在 ChatView 里只有两个调用方（打开失败重试、回合尾的 `fileMentions`），而我们的助手行没传 `fileMentions`，所以那条通道没有可见入口。于是给 Markdown 加了文件链接：过不了 `SAFE_URL` 但像路径的 `href` 渲染成 `a.md-file-link`。**踩到的坑**：`BlockView` 是 memo 的，opener 是挂载后 effect 才注册，只在渲染时读模块变量会让首屏段落永远停在纯文本——必须 `useSyncExternalStore` 订阅 |
-| 阅读位置 → 刷新后还在 | `web/src/state/transcript/chatScroll.ts`（`haijiawe.chatScroll.<sessionId>`）+ 宿主实现 `chatScroll.save/read` | 原先是模块级 Map，刷新即丢；DSH 存会话设置，我们存浏览器本地存储。**踩到的真缺陷**：宿主原来只在 `useLayoutEffect` 里 `source.update(...)`，而子组件的 layout effect 先跑 ⇒ ChatView 首帧读到空快照 ⇒ 列表一行都没有 ⇒ `restore()` 的兜底把 raw `scrollTop` 写回、被 clamp、`nearBottom` 恒真 ⇒ `commit` 执行 `store.save(null)`，把读者存的位置当成「按了回到底部」抹掉。修法三处：`source.update` 移到渲染期、新增 `announce()` 在 `useLayoutEffect` 里只广播、`use-chat-reading.restore()` 里「兜底落点一律不算贴底」 |
+| 阅读位置 → 刷新后还在 | `web/src/state/transcript/chatScroll.ts`（`agent.chatScroll.<sessionId>`）+ 宿主实现 `chatScroll.save/read` | 原先是模块级 Map，刷新即丢；DSH 存会话设置，我们存浏览器本地存储。**踩到的真缺陷**：宿主原来只在 `useLayoutEffect` 里 `source.update(...)`，而子组件的 layout effect 先跑 ⇒ ChatView 首帧读到空快照 ⇒ 列表一行都没有 ⇒ `restore()` 的兜底把 raw `scrollTop` 写回、被 clamp、`nearBottom` 恒真 ⇒ `commit` 执行 `store.save(null)`，把读者存的位置当成「按了回到底部」抹掉。修法三处：`source.update` 移到渲染期、新增 `announce()` 在 `useLayoutEffect` 里只广播、`use-chat-reading.restore()` 里「兜底落点一律不算贴底」 |
 
 两处都另有一个「点了看不见」的坑：右栏收起时是 **0px 宽的轨道**（`App.tsx` 的 `effectiveRight = dockVisible ? rightWidth : 0`），文件面板 portal 在里面、标签也确实开了，只是宽 0。所以 `SessionView` 在 `wide && filesSlot !== null` 时订阅同一个广播，`!rightOpen` 就 `onToggleRight()` 把右栏展开；窄窗口不订阅，于是 ChatViewHost 照旧如实拒绝并说「右栏的文件面板没打开，跳不过去。」
 
-**代价，写在这里而不是留给下一个人发现**：ChatView 不分页也不虚拟化，长会话是整列渲染；老的 `Transcript` 有虚拟化。真要撑不住的会话，`haijiawe.chatView=off` 一键退回去，不用重新构建。
+**代价，写在这里而不是留给下一个人发现**：ChatView 不分页也不虚拟化，长会话是整列渲染；老的 `Transcript` 有虚拟化。真要撑不住的会话，`agent.chatView=off` 一键退回去，不用重新构建。
 
-**本轮踩到的真坑**：`bin/haijiawe.exe` 在服务器进程运行时被占用，`Copy-Item` 失败而命令序列继续往下走；我一度以为「内嵌资源没更新」，连着重构三次、还 touch 了 `crates/server/build.rs`。判据不是时间戳：搜二进制里有没有新的 `index-<hash>.js` 名字。以后拷 `bin/` 之前先停进程。
+**本轮踩到的真坑**：`bin/agent.exe` 在服务器进程运行时被占用，`Copy-Item` 失败而命令序列继续往下走；我一度以为「内嵌资源没更新」，连着重构三次、还 touch 了 `crates/server/build.rs`。判据不是时间戳：搜二进制里有没有新的 `index-<hash>.js` 名字。以后拷 `bin/` 之前先停进程。
 
 ### 4.19 用户说「UI 好像跟 dsh 的界面 UI 不一样」——对的是实测的颜色与左栏形状（已修）
 
@@ -447,20 +447,20 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 
 左栏同时补了三处形状差异，都是照 DSH 真界面对出来的：
 
-- **分组标题写项目名，不写路径**：原来 `shortWorkspace` 给的是 `…/D:/haijiawe-ui-link`，一列会话里每行都在重复同一串前缀。新增 `workspaceName`（`web/src/components/nav/format.ts`）只取最后一段，完整路径退到 `title`；只有盘符（`D:`）这种说不出项目名的情况才回退 `shortWorkspace`。中列 `session-meta` 那一行同样处理——它原来画的是 `\\?\D:\haijiawe-ui-link`，那串前缀在 1936 宽的窗口里横着占掉半行。
+- **分组标题写项目名，不写路径**：原来 `shortWorkspace` 给的是 `…/D:/agent-ui-link`，一列会话里每行都在重复同一串前缀。新增 `workspaceName`（`web/src/components/nav/format.ts`）只取最后一段，完整路径退到 `title`；只有盘符（`D:`）这种说不出项目名的情况才回退 `shortWorkspace`。中列 `session-meta` 那一行同样处理——它原来画的是 `\\?\D:\agent-ui-link`，那串前缀在 1936 宽的窗口里横着占掉半行。
 - **文件夹图标是纯 CSS 线框**：`.nav-folder` 是一个 13×10 的方框加顶上 7×4 的小标签，跟 DSH 的线条图标同一套语言；用 emoji 会在深色底上冒出彩色，和这一列不是一套。
 - **分组标题不再挂计数**：DSH 的工作区行只有图标和名字。计数本来也不提供信息——下面就是那几行。
 
 会话行还改了三处：`.nav-session-title` 去掉等宽字体（13px），只有「没有标题退回 id」那一档用新增的 `.nav-session-id`（等宽 12px、次要色）——id 是编号，不该长得像标题；`.nav-session-active` 去描边改实心圆角块；`.nav-dot` 从 7px 实心改成 8px 空心环，颜色只留给「等待审批 / 正在跑」这两种需要喊的状态。
 
-改完的读数（Edge headless + CDP，`D:\tmp-shots\shot-chat-v2.mjs`，端口 9571，1936×1048）：`nav` 的背景 `rgb(27, 27, 28)`、composer 盒 `rgb(44, 44, 46)` 且 `{x:729, y:903, w:748, haijiawe:102}`、`.hs-head` `{x:280, y:8, w:1646, haijiawe:44}`、工具面板宽 748。分组标题文本 `haijiawe-ui-link`、`title` 属性仍是完整路径、`.nav-folder` 在 DOM 里但不是文字。
+改完的读数（Edge headless + CDP，`D:\tmp-shots\shot-chat-v2.mjs`，端口 9571，1936×1048）：`nav` 的背景 `rgb(27, 27, 28)`、composer 盒 `rgb(44, 44, 46)` 且 `{x:729, y:903, w:748, agent:102}`、`.hs-head` `{x:280, y:8, w:1646, agent:44}`、工具面板宽 748。分组标题文本 `agent-ui-link`、`title` 属性仍是完整路径、`.nav-folder` 在 DOM 里但不是文字。
 
 ### 4.20 停靠状态持久化与左栏版本号（已修）
 
 刷新原本会把右栏的开合、页签和宽度一起丢掉，左栏版本号也一直画 `—`；这两件事都属于「每次回来都要重新找位置」，不是功能本身。
 
-- `web/src/state/workspace/dock.ts` 的 `DockStore` 新增可选 `DockStorage`（默认真实 `localStorage`，测试可注入内存实现）。每个会话一个 `haijiawe.dock.<sessionId>`，存 `{v:1, open, active}`；读回后把该会话记成已初始化，能力包不能再把它盖回默认页。全屏**不持久化**：刷新后回到普通网格，避免一次刷新把整窗让给右栏；收起右栏时也会显式退出全屏，否则下一次打开会直接占满窗口。包详情还没回来时，App 会把恢复出来的当前页临时并进可见页签；否则写作包的手稿会在包到达前被 DockPanel 的纠偏改成工作区，刷新一次就丢掉。
-- `web/src/state/app/frame.ts` 存右栏宽度 `haijiawe.frame.rightWidth`。App 初始化时读一次，拖拽期间不落盘，停 250ms 再写；读回只按右栏下限和一个硬上限收窄，实际轨道仍由 `AppFrame` 按视口封顶——不能在窄窗口打开一次就把 800 的偏好改写成 717 并保存。这个宽度是窗口偏好，不分会话；开合和页签才分会话。
+- `web/src/state/workspace/dock.ts` 的 `DockStore` 新增可选 `DockStorage`（默认真实 `localStorage`，测试可注入内存实现）。每个会话一个 `agent.dock.<sessionId>`，存 `{v:1, open, active}`；读回后把该会话记成已初始化，能力包不能再把它盖回默认页。全屏**不持久化**：刷新后回到普通网格，避免一次刷新把整窗让给右栏；收起右栏时也会显式退出全屏，否则下一次打开会直接占满窗口。包详情还没回来时，App 会把恢复出来的当前页临时并进可见页签；否则写作包的手稿会在包到达前被 DockPanel 的纠偏改成工作区，刷新一次就丢掉。
+- `web/src/state/app/frame.ts` 存右栏宽度 `agent.frame.rightWidth`。App 初始化时读一次，拖拽期间不落盘，停 250ms 再写；读回只按右栏下限和一个硬上限收窄，实际轨道仍由 `AppFrame` 按视口封顶——不能在窄窗口打开一次就把 800 的偏好改写成 717 并保存。这个宽度是窗口偏好，不分会话；开合和页签才分会话。
 - `web/src/api/control/health.ts` 把 `/healthz` 的收窄逻辑从设置页抽出来，App 启动时读一次版本，传给左栏；设置页继续共用同一个 `readHealth`。读不到时保持空串，Sidebar 仍画 `—`，不编版本，也不阻塞路由。
 - 验证：右栏切到「终端」、宽度从 800 调到 776、刷新后仍是终端且 776；再收起右栏、刷新后仍关着；左栏版本从 `v0.0.0-dev` 显示，和 `/healthz` 一致。
 
@@ -468,7 +468,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 
 这一轮没有搬 DSH 的 `@deepseek-ai/dsh-client-ui-sidebar-browser`。那个包的产品行为可以保留，代码不必成为我们的依赖：右栏网页的核心是 iframe、应用自己记的历史、地址归一化与「站点拒绝嵌入时在系统浏览器打开」，这些在本树都能独立实现；搬一个带插件运行时假设的包反而要多解释一层。
 
-- `web/src/state/workspace/browser.ts` 只认 `http(s)`。裸地址按本机/局域网站点补 `http://`（`localhost`、`127.*`、`10.*`、`192.168.*`、`172.16..31.*`、`[::1]`、`.local`），其余补 `https://`；`javascript:`、`data:`、`file:`、`blob:`、`about:`、`mailto:`、`tel:` 以及带用户名/密码的 URL 一律拒绝。历史最多 40 条，每会话一个 `haijiawe.browser.<encoded sessionId>`；地址栏只显示最后一次由本页提交的地址，不假装知道跨源页面内部的重定向。
+- `web/src/state/workspace/browser.ts` 只认 `http(s)`。裸地址按本机/局域网站点补 `http://`（`localhost`、`127.*`、`10.*`、`192.168.*`、`172.16..31.*`、`[::1]`、`.local`），其余补 `https://`；`javascript:`、`data:`、`file:`、`blob:`、`about:`、`mailto:`、`tel:` 以及带用户名/密码的 URL 一律拒绝。历史最多 40 条，每会话一个 `agent.browser.<encoded sessionId>`；地址栏只显示最后一次由本页提交的地址，不假装知道跨源页面内部的重定向。
 - `web/src/components/dock/BrowserPanel.tsx` 默认 `sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"`、`referrerPolicy="no-referrer"`。关沙箱只对当前页临时生效并显示警告；刷新时用 `key={current + reloadKey}` 重新挂载 iframe，因为跨源后读不到 iframe 的 location。站点返回 `X-Frame-Options` / CSP 拒绝嵌入时，界面说「用『在浏览器打开』」而不是假装加载成功。
 - 浏览器是**全局页签**，不来自能力包声明：`withGlobalDockTabs` 把跨包的计划插在工作区之后、把浏览器追加在最后；后端 pack 的 `tabs` 白名单仍只允许 files / terminal / manuscript，界面不因为加了一个页签去放宽它。
 - `ToolCard` 不再在标准/精简档露内部工具名与调用 id：`toolLabel` 仍把 `fs_write` 说成「写入文件」，`tool-name` 与 `tool-call-id` 只在 `detail='verbose'` 出现。展开参数与输出不受档位影响。
@@ -478,22 +478,22 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 
 ### 4.22 长会话分页与回合尾分叉（已修）
 
-这两件原来被写进诚实清单的缺口，现在都接上了；没有另起一套服务，改的是 `haijiawe web` 这个本地进程自己的 HTTP 面。
+这两件原来被写进诚实清单的缺口，现在都接上了；没有另起一套服务，改的是 `agent web` 这个本地进程自己的 HTTP 面。
 
-- **首屏不再读完整日志**。`GET /api/sessions/{id}/events?after=0&limit=N&before=lastSeq+1` 取最后 N 条，`EventsPage.from > 1` 就是「还有更早」。`web/src/state/session/sessionStore.ts` 用 `initialHistory: 'tail'` 走这条；老 `Transcript` 回退路径（`haijiawe.chatView='off'`）仍用 `initialHistory: 'all'`，因为它没有「加载更早」的入口，不能只给它一截。
+- **首屏不再读完整日志**。`GET /api/sessions/{id}/events?after=0&limit=N&before=lastSeq+1` 取最后 N 条，`EventsPage.from > 1` 就是「还有更早」。`web/src/state/session/sessionStore.ts` 用 `initialHistory: 'tail'` 走这条；老 `Transcript` 回退路径（`agent.chatView='off'`）仍用 `initialHistory: 'all'`，因为它没有「加载更早」的入口，不能只给它一截。
 - **向前翻页是契约的一部分，不是前端假按钮**。`crates/server/src/http/server.rs::handle_events` 增加 `before`（与 `after>0` 互斥），`read_raw_events_before` 取 `seq < before` 的最后 `limit` 条；客户端 `events(id, after, limit, before)` 只在这一个参数存在时拼进查询。新页 `from/to` 保持升序，`before` 用当前第一条的 seq 自然接着往前翻。
 - **投影层能 prepend**。`web/src/api/core/stream.ts` 新增 `initial-page` / `older-page`：首屏替换事件并把游标落在尾页，旧页只在 `page.to + 1 === 当前第一条` 时前插；不满足就报 `streamError`，不硬拼一份时间线。`SessionStore.loadOlder()` 成功后重建 `RowAccumulator` / `blockScan` 重放一次，这是为了不让每个行遍历器都学「前插」；代价是加载那一页时整列重投影一次。
 - **UI 用的是 DSH 原件自己的翻页口**。`ChatViewHost` 把 `hasOlder/loadingOlder/historyError` 映射成 `SessionSnapshot.hasMore/loadingOlder/historyLoadStatus`，`onLoadOlder` 接到 `ChatView` 的 `loadOlder`；`historyLoadStatus` 只有 `idle|complete|error` 三态，所以「还有更早」是 `idle + hasMore`，不是编一个不存在的 `more` 枚举。
-- **回合尾的分叉按钮真的有路由**。`POST /api/sessions/{id}/fork` 接收 `{atSeq}`，调用已有的 `haijiawe_session::fork::fork`，返回 201 和新会话；`atSeq=0` 表示最后一个完整回合。`ChatTurnTail` 原来把 `data.seq` 填成时间戳、把 `branchUnavailable` 恒 true，所以按钮要么不在、要么切在日志里不存在的 seq；现在 `state/transcript/chatEntries.ts` 的 `TurnTail.endSeq` 来自 `turn/end`，`ChatTurnTail` 用它做切点，`useAccess('session/fork')` 只在 `onForkAt` 存在时放行。
+- **回合尾的分叉按钮真的有路由**。`POST /api/sessions/{id}/fork` 接收 `{atSeq}`，调用已有的 `agent_session::fork::fork`，返回 201 和新会话；`atSeq=0` 表示最后一个完整回合。`ChatTurnTail` 原来把 `data.seq` 填成时间戳、把 `branchUnavailable` 恒 true，所以按钮要么不在、要么切在日志里不存在的 seq；现在 `state/transcript/chatEntries.ts` 的 `TurnTail.endSeq` 来自 `turn/end`，`ChatTurnTail` 用它做切点，`useAccess('session/fork')` 只在 `onForkAt` 存在时放行。
 - **分叉后由 App 换路由**：`SessionStore.forkAt(seq)` 调 `api.forkSession`，成功后 `SessionView` 的 `onForked` 调 App 的 `open`，地址切到 `#/s/<child>`；失败走既有 `actionError`，不吞。
-- 验证：`npx tsc --noEmit` exit 0；`npx vitest run` **77 files / 820 passed**（本刀新增 3 条：`client` 的 `before`/fork 请求 2 条、`sessionStore` 的尾页 + prepend 1 条；`chatEntries` 补了 `endSeq` 断言）；`cargo test -p haijiawe-server --test session_title` 6/6（含新加的向后读页与 fork 路由）；`npm run build` 1385 modules；`cargo build --bin haijiawe` 通过。真机 560 事件会话首屏 500 条、第一条是 `history message 61`，点「加载更早」后变成 559 条用户消息、第一条变成 `history message 2`；真机点回合尾分支后地址从父会话切到子会话，子会话只保留被点的完整回合。
+- 验证：`npx tsc --noEmit` exit 0；`npx vitest run` **77 files / 820 passed**（本刀新增 3 条：`client` 的 `before`/fork 请求 2 条、`sessionStore` 的尾页 + prepend 1 条；`chatEntries` 补了 `endSeq` 断言）；`cargo test -p agent-server --test session_title` 6/6（含新加的向后读页与 fork 路由）；`npm run build` 1385 modules；`cargo build --bin agent` 通过。真机 560 事件会话首屏 500 条、第一条是 `history message 61`，点「加载更早」后变成 559 条用户消息、第一条变成 `history message 2`；真机点回合尾分支后地址从父会话切到子会话，子会话只保留被点的完整回合。
 
 ### 4.23 助手消息级分叉、压缩摘要卡与词条补齐（已修）
 
 - **分叉不再只在回合尾**：`ChatFlowEntry` 拿到本轮最后一个完整 `turn/end` 的 `endSeq` 后传给 `TranscriptRow`；`AssistantRowView` 的 `MessageIconActions` 多一颗「从这里分支」，点击走同一个 `onForkAt`。流式中的助手行没有切点，不画这颗按钮；没有 `onForkAt` 的旧回退路径仍只画复制。
 - **压缩摘要有自己的卡**：`compaction/summary` 的 `SummaryRowView` 改成 `CompactionItem`，默认收起，点开才读摘要；`context/compressed` 继续用同一张卡，两种压缩事件现在共享同一种披露形态。标题写「上下文压缩」，不把旧式摘要假装成新的 `context/compressed` 块。
 - **词条**：渲染路径里 `t('…')` 用到的 117 个键全部能在 `web/src/components/transcript/chatSeats.tsx` 找到；补上原先漏掉的 `chat.loadingHistory`、`chat.loadError`、`chat.loadOlder`、`chat.loadingOlder`、`chat.processingOlder`、`chat.retryOlder`、`chat.historyStart`、`image.open/loading/failed/dialog/close`。审计脚本 `D:\tmp-shots\audit-i18n.mjs` 输出 `missing: []`。
-- 验证：`npx tsc --noEmit` exit 0；`npx vitest run` **77 files / 822 passed**（本刀新增 `ChatFlow` 助手分叉 1 条、`TranscriptRow` 压缩卡 1 条）；真机暗色点第一颗助手分叉，父会话 `s_7e6…` 切到子会话 `fb1c…`，子会话 1 个助手、1 个回合尾；亮色同一会话 4 颗分叉按钮（2 助手 + 2 回合尾），截图 `studio-message-fork-light-1600.png`。测试子会话日志已从 `C:\Users\Administrator\.haijiawe\sessions` 删除。
+- 验证：`npx tsc --noEmit` exit 0；`npx vitest run` **77 files / 822 passed**（本刀新增 `ChatFlow` 助手分叉 1 条、`TranscriptRow` 压缩卡 1 条）；真机暗色点第一颗助手分叉，父会话 `s_7e6…` 切到子会话 `fb1c…`，子会话 1 个助手、1 个回合尾；亮色同一会话 4 颗分叉按钮（2 助手 + 2 回合尾），截图 `studio-message-fork-light-1600.png`。测试子会话日志已从 `C:\Users\Administrator\.agent\sessions` 删除。
 
 ### 4.24 命令与上下文八件接真实事件面（不再只是能编译）
 
@@ -502,8 +502,8 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 - **请求上下文只报日志里有的事实，正文另有真实来源**：`request/context` 的 payload 只有 `provider/model/messages/tools/temperature/maxTokens/stop/systemBytes/systemFingerprint`，正文不进每条请求；HTTP 创建的 `session/start` 也不知道下一轮用哪个能力包，所以 resident loop 在首条 `request/context` 前写一次 `session/system`（`system`、完整字节数、指纹、截断标记）。`ContextInjectionRow` 报 provider/model/messages/tools/bytes/fingerprint；`SystemPromptRow` 展开的是 `session/system.system` 或 CLI 日志 `session/start.system` 的真实正文，两者都没有时才写「正文未写入日志」，不伪造正文。
 - **命令节点来自命令日志**：`command/run` 的 payload 是 `{command,name,outcome,idempotencyKey}`，只接受 `/plan`、`/help`，`outcome` 为 `handled`，只进日志、不进模型历史。`POST /api/sessions/{id}/command` 要求 `Idempotency-Key`（201 新建、200 重放、422 未知命令、428 缺键），Composer 先等日志写入成功再清草稿；`CommandRunRow` 只渲染真实 `command/run`。
 - **审批行用真实工具参数**：审批卡的命令从 `tool args` 的 `commandOf` 提取，不再从摘要或标题猜。
-- **QuotaNoticeHost 接到帧级**：`web/src/state/app/notice.ts` 是全局一份通知；`HaijiaweClient` 的 `onError` 只在 429/402 或错误码含 `QUOTA` 时抬提示，其他失败仍归调用点。`App.tsx` 根节点渲染宿主，离开聊天页不会丢掉这条账号级事实。
-- 真机：IDE 终端在 `s_2jnxzc5fzym8xc6mb4pesdwasw` 执行 `echo haijiawe-terminal-probe`，日志写入 `terminal/run` seq 45、`terminal/end` seq 46，界面显示回显与退出码 0（`D:\tmp-shots\studio-terminal-run-light-1600.png`）。现有日志没有 compaction 事务与真实 429/402，因此这两条只有组件/投影测试，没有假装有真机截图。
+- **QuotaNoticeHost 接到帧级**：`web/src/state/app/notice.ts` 是全局一份通知；`AgentClient` 的 `onError` 只在 429/402 或错误码含 `QUOTA` 时抬提示，其他失败仍归调用点。`App.tsx` 根节点渲染宿主，离开聊天页不会丢掉这条账号级事实。
+- 真机：IDE 终端在 `s_2jnxzc5fzym8xc6mb4pesdwasw` 执行 `echo agent-terminal-probe`，日志写入 `terminal/run` seq 45、`terminal/end` seq 46，界面显示回显与退出码 0（`D:\tmp-shots\studio-terminal-run-light-1600.png`）。现有日志没有 compaction 事务与真实 429/402，因此这两条只有组件/投影测试，没有假装有真机截图。
 
 ### 4.25 全站文案外置与中英双语（源码级，不是只补渲染词条）
 
@@ -511,7 +511,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 - **运行时语法也有测试**：`web/src/i18n.test.ts` 断言中英 key 集合一致、所有含 CJK 的中文值都有英文值、非空 key 都有英文 label；`statsCountText` 的单复数用例钉住 `1 turn · 1 step` / `2 turns · 3 steps`，不再出现 `1 turns · 1 steps`；回合尾的 `row.turn.number` / `row.turn.reason` 也进词条表，英文为 `Turn {turn}` / ` ({reason})`，真机不再把中文全角括号漏进英文界面（实测 `turn 1 ended (error)`，首字母小写来自既有 `text-transform: lowercase` 版式）。
 - **模块级 `t()` 冻结语言已清**：设置页主题/字号/过程档位/节导航、计划与状态词、工具标签、能力分组、附件提示、停靠页签、斜杠命令帮助等都改成「存 key，渲染时 `t(key)`」或函数；`web/scripts/audit-module-t.mjs` 结果为空，不存在“切了语言但某些标签还停在旧语言”的假双语。
 - **英文不是中文的逐字影子**：`t` 支持插值；计数词按语法数分 singular/plural（`1 file` / `3 files`、`1 reply` / `3 replies`、`32 process rows collapsed`），回合尾写 `Turn 3 · Changes`，不出现 `1 replies` / `Turn 3 changes` 这种拼接病。内置四个包的名字与说明也按 slug 翻译，自定义包仍显示服务端原文，界面不改写用户数据。
-- **语言开关**：设置页「界面语言」有中文/English 两档，写 `haijiawe.ui-locale`；`App.tsx` 用 `useLocale()` 并在 `<AppFrame key={locale}>` 上强制换语言重挂载，已存的中文界面在同一页点回中文立即恢复，不需要刷新。`document.title` 也跟随语言（`haijiawe local UI` / `haijiawe 本地界面`）。
+- **语言开关**：设置页「界面语言」有中文/English 两档，写 `agent.ui-locale`；`App.tsx` 用 `useLocale()` 并在 `<AppFrame key={locale}>` 上强制换语言重挂载，已存的中文界面在同一页点回中文立即恢复，不需要刷新。`document.title` 也跟随语言（`agent local UI` / `agent 本地界面`）。
 - **原生文件控件的语言洞补掉**：原生 `<input type=file>` 的「选择文件 / 未选择文件」跟浏览器语言走，不跟界面语言走；现在可见入口是应用自己的「选择文件 / Attach」按钮，原生 input 只留在 DOM 里接收 `change`，按钮保留 tab 序与键盘可达性。
 
 ### 4.26 亮色与暗色的全页对比度审计（修复后复跑为 0）
@@ -541,12 +541,12 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 - **侧栏 tooltip 先给完整标题**：折叠轨道和宽栏都把标题放第一行；折叠态第二行是相对时间与状态，第三行保留 id；宽栏第二行是工作区，第三行 id。1280/768 下被省略号截断的会话名现在 hover 能看全，id 仍可追溯。`Sidebar.test.tsx` 保留「id 仍可达」的断言，并新增折叠态 tooltip 必须含完整标题。
 - **验收截图**：`polish-final-settings-1280.png`、`polish-final-new-1280.png`、`polish-final-session-1280.png`、`polish-final-settings-768.png`、`polish-final-new-768.png`、`polish-final-session-768.png`、`polish-final-session-768-collapsed.png`、`polish-final-settings-560-stacked2.png`、`polish-final-settings-560-process2.png`、`polish-final-new-560.png`。560px 的字号行与过程卡另有 DevTools 注入预览图，作为改源码前的对照。
 
-### 4.29 设置页改成 Morrow 式 Modal 组件壳：结构照搬，命名与视觉换回 HAIJIWE
+### 4.29 设置页改成 Morrow 式 Modal 组件壳：结构照搬，命名与视觉换回 AGENT
 
-- **为什么重做**：上一版只借了 Morrow 的「左栏 + 单面板 + tablist」信息架构，仍然把设置做成 `#/settings` 全页表单，标题、关闭、图标分类、底栏与覆盖层都没了；用户对着 560px 截图指出「没用到这个组件 UI」。这一版把 `SettingsModal` 的壳真正落成 HAIJIWE 的 `settings-dialog`：窗口级 `settings-layer` + `role="dialog"` 面板，标题栏（设置 + 关闭）、左侧分类栏（图标 + 名称）、右侧唯一滚动面板、面板页头、设置卡、底栏说明 + 「完成」。桌面 1080×820；900px 以下整屏，不把 1080 的固定宽塞进 560。
+- **为什么重做**：上一版只借了 Morrow 的「左栏 + 单面板 + tablist」信息架构，仍然把设置做成 `#/settings` 全页表单，标题、关闭、图标分类、底栏与覆盖层都没了；用户对着 560px 截图指出「没用到这个组件 UI」。这一版把 `SettingsModal` 的壳真正落成 AGENT 的 `settings-dialog`：窗口级 `settings-layer` + `role="dialog"` 面板，标题栏（设置 + 关闭）、左侧分类栏（图标 + 名称）、右侧唯一滚动面板、面板页头、设置卡、底栏说明 + 「完成」。桌面 1080×820；900px 以下整屏，不把 1080 的固定宽塞进 560。
 - **打开与关闭**：设置不再是替换主内容的路由。`App` 记录最后一个非设置路由 `viewRoute`；`#/settings` 只负责挂覆盖层，`AppFrame` 继续按 `viewRoute` 渲染会话或新会话页，因此底下的会话不会被卸载、右栏与终端不会被掐断。关闭（X / 完成 / Escape / 点遮罩）回到打开设置前的 hash；直接以 `#/settings` 冷启动时背景回落到新会话页。`SettingsPage` 的 `role="dialog"`、`aria-modal`、`aria-labelledby` 与打开时焦点落在当前 tab 都已接上；关闭后焦点回到打开它的那个按钮，Tab 被圈在 dialog 内，四个关闭入口走同一个 `onBack`。
 - **组件层级**：`SectionShell` 现在把页头（h2 + 说明）放在卡外，内容放进 `.settings-section-card`。这是 Morrow 设置中心与普通表单最明显的差别：读者先看见「这一节是什么」，再看见「这一节能改什么」，不会每节都变成一张从头包到尾的大白纸。每个节仍是 `role="tabpanel"`、`hidden={!active}`、`tabIndex={active ? 0 : -1}`；tab 按钮带 `aria-selected`、`aria-controls`、`tabIndex`，方向键（上下左右）、Home、End 会同步切换面板并把焦点放到新 tab。
-- **视觉边界**：只使用 HAIJIWE 的类名与令牌：`settings-dialog`、`settings-nav`、`settings-panel`、`settings-section`、`settings-section-card`、`settings-row`、`settings-choice`；选中项是 2px `--accent` 左线 + `--bg-raised` 底，面板头与卡是 `--bg` / `--bg-raised` 两层纸；图标是 HAIJIWE 的单字符线标（`◐ ≡ ▦ ✦ ⚿ ⓘ`），不是 Morrow 的 lucide。没有 `st-*`、黑金、serif、Zustand 或 Electron 依赖。
+- **视觉边界**：只使用 AGENT 的类名与令牌：`settings-dialog`、`settings-nav`、`settings-panel`、`settings-section`、`settings-section-card`、`settings-row`、`settings-choice`；选中项是 2px `--accent` 左线 + `--bg-raised` 底，面板头与卡是 `--bg` / `--bg-raised` 两层纸；图标是 AGENT 的单字符线标（`◐ ≡ ▦ ✦ ⚿ ⓘ`），不是 Morrow 的 lucide。没有 `st-*`、黑金、serif、Zustand 或 Electron 依赖。
 - **层叠与窄屏**：设置层 `z-index: 80`，高于 AppFrame 的移动抽屉（sidebar 71、mask 70），否则 560px 打开侧栏时设置会被抽屉切成左右两半。`settings-panel` 在移动端 `flex: 1 1 auto` 填满剩余高度，短节不会把底栏顶到中间。900px 以下左栏变横向分类条；≤620px 让分类条换行，英文的六项不再被横向滚动条藏掉最后两节。`scrollbar-gutter: stable` 仍保留，从高的「外观」切到矮的「关于」时卡片不横跳。
 - **一处真实的层叠缺陷（保留）**：`studio.css` 里曾留着一整段旧设置页样式，与 `settings.css` 抢同一批选择器。第一次 768px 截图因此左栏消失、卡片占满整行；已从 `studio.css` 删掉整段设置样式与 1100/900px 下的设置规则，设置页布局只由 `settings.css` 定义。
 - **选中 chip 的 hover 层叠（保留）**：主题/语言按钮同时是 `.button`、`.button-ghost` 与 `.settings-choice`；`.button-ghost:hover:not(:disabled)` 的特异性高于 `.settings-choice[aria-checked='true']`，鼠标停在选中项上时会把选中边框改成透明。现在选中规则提到 `.button.settings-choice[aria-checked='true']` 并显式覆盖 `:hover` 的边框、底色与文字色，选中态在 hover 下仍然可见。
@@ -556,10 +556,10 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 ## 5. 与 DSH 的行为差异（诚实清单）
 
 - 停靠的开合、页签和右栏宽度会存在本机浏览器里，刷新后恢复；DSH 刷新重置。全屏仍是一次性的，不恢复。
-- **左栏的分组标题只写项目名**（路径最后一段），完整路径在 title 属性上；`D:` 这种只有盘符的情况退回 shortWorkspace 的「…/前一段/末段」。DSH 的分组是用户可命名的工作区，haijiawe 的工作区是启动参数里的一个路径，所以这一格只能是推导出来的名字，不是读者自己起的。
-- **颜色是照 DSH 实测值对上的，不是照设计规范推的**：侧栏 rgb(27, 27, 28)、卡片 rgb(21, 21, 23)、composer rgb(44, 44, 46) 三个值来自 DSH 真窗口的像素取样。DSH 换主题时这三个值不必跟着变——haijiawe 有自己的三层令牌，--bg-nav 在亮色主题下走 bluish-100。`web/src/styles.css` 当前 2647 行，没有逐行读完；这一轮做的是静态声明级颜色审计（16 个文件 / 1038 条声明，`lowContrast` 与 `hardcoded` 都为空，§4.26），加上运行时六面可见文本对比度审计。静态审计覆盖 token 与真实 tint，但不等于逐条阅读布局规则：隐藏态、未进入截图的错误态与极端窄屏仍需后续按需补。
+- **左栏的分组标题只写项目名**（路径最后一段），完整路径在 title 属性上；`D:` 这种只有盘符的情况退回 shortWorkspace 的「…/前一段/末段」。DSH 的分组是用户可命名的工作区，agent 的工作区是启动参数里的一个路径，所以这一格只能是推导出来的名字，不是读者自己起的。
+- **颜色是照 DSH 实测值对上的，不是照设计规范推的**：侧栏 rgb(27, 27, 28)、卡片 rgb(21, 21, 23)、composer rgb(44, 44, 46) 三个值来自 DSH 真窗口的像素取样。DSH 换主题时这三个值不必跟着变——agent 有自己的三层令牌，--bg-nav 在亮色主题下走 bluish-100。`web/src/styles.css` 当前 2647 行，没有逐行读完；这一轮做的是静态声明级颜色审计（16 个文件 / 1038 条声明，`lowContrast` 与 `hardcoded` 都为空，§4.26），加上运行时六面可见文本对比度审计。静态审计覆盖 token 与真实 tint，但不等于逐条阅读布局规则：隐藏态、未进入截图的错误态与极端窄屏仍需后续按需补。
 - 左栏版本号现在和设置页共用 `/healthz` 的 `version`；读不到仍画 `—`，不按协议版本编一个。它显示的是构建版本（本机为 `v0.0.0-dev`），不用于开关特性。
-- 字号已接线，但**只覆盖主要文字表面**：`web/src/styles/base/typography.css` 让正文、composer、工具参数与输出、代码块、编辑器文本、终端与错误码跟着 `--haijiawe-font-size-*` 变（真机实测设为 18 后 `body` 与 `.composer-input` 的计算字号都是 18px）。侧栏的 13/12/11px、状态栏、设置页自身、按钮与头部标题仍写死 px——它们是次要标签，不是读书的地方；文件头列明了这张清单，没有假装全站都跟着变。
+- 字号已接线，但**只覆盖主要文字表面**：`web/src/styles/base/typography.css` 让正文、composer、工具参数与输出、代码块、编辑器文本、终端与错误码跟着 `--agent-font-size-*` 变（真机实测设为 18 后 `body` 与 `.composer-input` 的计算字号都是 18px）。侧栏的 13/12/11px、状态栏、设置页自身、按钮与头部标题仍写死 px——它们是次要标签，不是读书的地方；文件头列明了这张清单，没有假装全站都跟着变。
 - 新建会话快捷键是 **Alt+N** 不是 Ctrl+N：Chrome/Edge 保留 Ctrl+N，页面抢不回来；DSH 是桌面壳所以能用 Mod+N。左栏提示与 App 的 keydown 都已按 Alt+N 落实。
 - 沙箱与审批在设置页只读：它们由启动参数决定，界面上能放宽沙箱的开关是后门。
 - **dock 与 tabs 现在生效；四个包声明页之外另有跨包计划页与全局浏览器页**：`dock` 决定进会话时右栏默认开哪一页（none 不开、files、terminal、manuscript），`tabs` 决定 tab 条上有哪些包声明页。文件、终端、手稿三页已接；包里写这三个以外的东西仍会被过滤掉，tab 条退回「至少文件」而不是画一个点不开的页。「计划」不来自包声明：它读会话日志里最新一次成功的 `todo_write`，任何工作台都能看到；页签由前端插在工作区之后，空计划也如实写「还没有计划」。浏览器页同样不来自包声明，`withGlobalDockTabs` 把它追加在所有包页签之后，任何会话都能用；它不改变后端的 `tabs` 白名单。工作区与终端页上方另有一条计划摘要：完成数 / 总数、当前步和进度，换页签时不消失；点它打开整页计划，计划页自己激活时摘要让位，不重复两块同样的数字。停靠状态的开合与当前页按会话存在本机浏览器里，右栏宽度按窗口存在本机浏览器里；刷新后恢复。全屏仍是瞬态，刷新回到普通网格——把整窗让给右栏不该成为默认。`skills` 与 `experts` 字段已生效：非空时装配层只把列出的技能/专家交给对应工具（见 [15-workbenches.md](15-workbenches.md) §8）。
@@ -575,9 +575,9 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 - **过程组的活动词表是本地维护的**：过程头由 DSH 的 `processTitle` 生成，词表在 `web/src/components/transcript/ChatProcessGroup.tsx` 的 `TOOL_ACTIVITY`，收 `fs_*` 与 DSH 风格别名，未收录的工具归到 `tools`（显示「调用工具」）而不是露出 `fs_xxx`。它不会自动跟着新工具走：加内置工具时顺手补一行，否则读者看到的是「调用工具」。
 - **过程组的收起是 CSS 替身，body 留在 DOM 里**：DSH 用 `flow-motion.ts`（22.9KB）的高度动画折 body；我们只用 `[data-step-process]:has(> div > button[aria-expanded=true]) > [data-step-process-body]` 控显隐。代价是收起的组里那些行仍然在 DOM 中（真机读数 `bodyRows:1` / `bodyVisible:false`），所以「DOM 里有」不等于「读者看得见」——测试判可见性要顺 `aria-expanded`，不能拿 `querySelector` 是否为空当判据。
 - **标准档的过程头不带次数**：DSH 只报活动（「写入文件」），§4.8 里那个「· 1 次」是自己加的，已去掉。
-- **整回合折叠没有接**：`foldCompletedTurns` 与 haijiawe 自己的三档是两套机制，同时生效会打架；适配层让 `useChatNodeProcess` 恒返回 `undefined`，`ChatNodeSeat` 因此永远渲染成员。
+- **整回合折叠没有接**：`foldCompletedTurns` 与 agent 自己的三档是两套机制，同时生效会打架；适配层让 `useChatNodeProcess` 恒返回 `undefined`，`ChatNodeSeat` 因此永远渲染成员。
 - **过程组没有 DSH 的展开动画**：`flow-motion.ts`（22.9KB）与 `use-chat-viewport.ts`（51KB）没有搬，展开是瞬时的高度变化；虚拟化仍按条目算，滚动锚定沿用原有实现。
-- **容器换成了 DSH 的，长会话的代价也说清楚**：默认路径现在是 `ChatView`（§4.18），它按 DSH 的假设工作——服务端有 older 分页、滚动位置可持久化、划词交互有 `dispatchInteraction`。分页现在接上了（§4.22：首屏只读尾页、`before` 向前翻、旧页 prepend），但老 `Transcript` 仍全量读取；划词面板也不会弹（没有 `dispatchInteraction` 的接收方）。滚动位置已经改成按会话存浏览器本地存储（§4.18 第 5 条），但**它记的是锚点行 + 偏移，不是像素**：锚点行不在（被压缩挡住、换了档位）时会重锚到第一行并如实改写存档，而不是假装回到原处。换来的是 DSH 的贴底跟随、反向滚动、回合轨与「回到最新」。老的虚拟化转录留在 `localStorage['haijiawe.chatView']='off'`，长会话撑不住时一个键退回去。
+- **容器换成了 DSH 的，长会话的代价也说清楚**：默认路径现在是 `ChatView`（§4.18），它按 DSH 的假设工作——服务端有 older 分页、滚动位置可持久化、划词交互有 `dispatchInteraction`。分页现在接上了（§4.22：首屏只读尾页、`before` 向前翻、旧页 prepend），但老 `Transcript` 仍全量读取；划词面板也不会弹（没有 `dispatchInteraction` 的接收方）。滚动位置已经改成按会话存浏览器本地存储（§4.18 第 5 条），但**它记的是锚点行 + 偏移，不是像素**：锚点行不在（被压缩挡住、换了档位）时会重锚到第一行并如实改写存档，而不是假装回到原处。换来的是 DSH 的贴底跟随、反向滚动、回合轨与「回到最新」。老的虚拟化转录留在 `localStorage['agent.chatView']='off'`，长会话撑不住时一个键退回去。
 - **新容器的文件通路依赖「右栏能展开」这一个前提**：助手正文里像路径的片段现在是可点的（`a.md-file-link`），点了会开右栏的文件面板并跳到那一行（给了 `line` 时）。窄窗口（`< 900px`，没有右栏）里这条通路如实失败并说「右栏的文件面板没打开，跳不过去。」——不是静默什么都没发生。老的 `Transcript` 路径里没有这条通路（它不经过 ChatViewHost 的 `openFile`），也不经过 Markdown 的 opener 注册。
 - **WS 快照与 HTTP detail 是两种形状（刻意）**：快照 session 是 protocol-1 冻结的八键 `StreamSession`，不带 title/workbench/pendingApproval；客户端把快照合并进 HTTP detail 而不是替换，首条用户消息后补读一次 detail 取标题。判据与理由见 §4.5 与契约 §4.8。
 
@@ -592,7 +592,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `node scripts/bundle-budget.cjs` | exit 0；eager 4 file 685170 raw / 208480 gzip（上限 2019227 raw / 614400 gzip）；total 96 files 1440184 gzip（上限 1638400）；lazy 92 files 是 Monaco 与语法，开文件才取。**raw 上限已于 2026-11-26 重新推导**：它是 gzip 承诺（614400）除以实测压缩比（0.3043），不是当年那个「写下来就没再算过」的 700000；推导过程写在 `web/scripts/bundle-budget.cjs` 的文件头，`--print-ratio` 可以随时重算 |
 | `npx vitest run`（web 全量） | **57 files / 626 passed**（阶段一之前是 42 / 413，阶段一是 52 / 531） |
 | 真机探针（Edge headless + CDP，1400×900 与 700×900） | 外壳 58 PASS / 0 FAIL；停靠与手稿 31 PASS / 0 FAIL；设置页与过程三档 22 PASS / 0 FAIL。脚本是一次性验收工具，在树外不入库 |
-| `cargo build --release -p haijiawe-cli --offline` + 拷进 `bin/haijiawe.exe` | exit 0，38.25s；两份 SHA-256 同为 `29CA775BC9B91E8F4F81146B14739C132D26474EA7253B92AA4DF8F39A3ABB63` |
+| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，38.25s；两份 SHA-256 同为 `29CA775BC9B91E8F4F81146B14739C132D26474EA7253B92AA4DF8F39A3ABB63` |
 | `pwsh .\check.ps1` | exit 0，69.3s，`check: ok`；Rust 聚合 **1621 passed / 0 failed / 117 套件**（本轮没有改 Rust）；links 287 相对链接 + 521 反引号路径 / 112 文件 |
 
 新增或重写的测试（按文件）：columns 13、AppFrame 25、Sidebar 9、NewSessionPage 9、SessionHeader 12、WorkbenchPicker 17、theme 14、api/workspace/workbenches.ts 12、state/workspace/workbenches.ts 15、state/workspace/dock.ts 12、DockPanel 7、state/manuscript/manuscript.ts 20、ManuscriptPage 13、state/preferences/preferences.ts 8、state/transcript/rows.ts 28、Transcript 13、SettingsPage 20、App 4（重写）、state/workspace/workbench.ts 46。后端判据见 [15-workbenches.md](15-workbenches.md) §9（1621 passed / 117 套件，check.ps1 ok）。
@@ -606,7 +606,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（web） | exit 0 |
 | `npx vitest run`（web 全量） | **59 files / 669 passed**（上一轮 57 / 626） |
 | `pwsh .\check.ps1` | exit 0，80.2s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**；links 287 相对链接 + 529 反引号路径；translations 3 对结构一致 |
-| `cargo build --release -p haijiawe-cli --offline` + 拷进 `bin/haijiawe.exe` | exit 0；两份 SHA-256 同为 `57669A401CC2A0CC1CF2DA4ED3896977C46DBB86A1467CBE621492D731A8F135` |
+| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0；两份 SHA-256 同为 `57669A401CC2A0CC1CF2DA4ED3896977C46DBB86A1467CBE621492D731A8F135` |
 | 真机探针 `verify-uifix.mjs`（Edge headless + CDP，1400×900 与 1000×900） | **19 PASS / 0 FAIL** |
 
 一次没复现的瞬时失败要记下来：第一轮探针的 02/03 截图里出现过一条「读取这个会话失败：http_400: Bad Request」横幅（带重试入口），而同一次运行里 WebSocket 仍把对话送齐、头部标题也补读成功；随后三次复跑（包括把每个 fetch 的状态与响应体都记下来的整轮探针）零失败请求、横幅不再出现。`http_400` 是客户端在响应体不是契约信封时的合成码，所以这一次失败的理由没有被服务端说出来；未复现就不编根因，记为待观察。
@@ -621,10 +621,10 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（web） | exit 0 |
 | `npx vitest run`（web 全量） | **61 files / 678 passed**（上一轮 59 / 669；新增 ChatSlice 7 条 + chatNodes 2 条） |
 | `pwsh .\check.ps1` | exit 0，83.4s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p haijiawe-cli --offline` + 拷进 `bin/haijiawe.exe` | exit 0，37.86s；两份 SHA-256 同为 `9E0A8B0ED94A1D60ACA391F57194E4D1428E00390750BB6A9EE4FE5FA4F3662B` |
+| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，37.86s；两份 SHA-256 同为 `9E0A8B0ED94A1D60ACA391F57194E4D1428E00390750BB6A9EE4FE5FA4F3662B` |
 | 真机探针 `verify-dshslice.mjs`（Edge headless + CDP，1400×900） | **13 PASS / 0 FAIL** |
 
-探针读数：助手回复里的 fenced code 画出工具条（语言标签 `rs` + 换行 + 复制），复制按钮点完变「已复制」且 `clipboard.readText()` 以 `let needle = 42;` 开头（真剪贴板，不是只改 label）；换行点完 `pre` 带上 `md-pre-wrap` 且按钮变「不换行」；`**加粗**` 画成 strong、行内 code 画成 code、列表两条 li；用户气泡文字与发送原文逐字相同；思考行 **0**（haijiawe 日志没有 reasoning 事件，这条断言是诚实的「暂无挂点」而不是假装有）；标准档序号/事件类型行 0；关右栏后中列行宽 **748px**。截图 `dshslice-01-fence.png`、`dshslice-02-wrap.png` 落在树外临时目录。
+探针读数：助手回复里的 fenced code 画出工具条（语言标签 `rs` + 换行 + 复制），复制按钮点完变「已复制」且 `clipboard.readText()` 以 `let needle = 42;` 开头（真剪贴板，不是只改 label）；换行点完 `pre` 带上 `md-pre-wrap` 且按钮变「不换行」；`**加粗**` 画成 strong、行内 code 画成 code、列表两条 li；用户气泡文字与发送原文逐字相同；思考行 **0**（agent 日志没有 reasoning 事件，这条断言是诚实的「暂无挂点」而不是假装有）；标准档序号/事件类型行 0；关右栏后中列行宽 **748px**。截图 `dshslice-01-fence.png`、`dshslice-02-wrap.png` 落在树外临时目录。
 
 探针自己踩的两个坑记下来免得下次再踩：CDP 的剪贴板权限名是 `clipboardReadWrite`/`clipboardSanitizedWrite`（写 `clipboard-read` 会 -32602）；click 之后同步读 DOM 读到的是旧值，要等一帧。另有一次端口 9490 的运行在「new-session page renders」上瞬时失败随后崩在 null 查询，换端口复跑全绿——记为探针启动竞态，未编根因。
 
@@ -636,7 +636,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run`（web 全量） | **61 files / 682 passed**（上一轮 61 / 678；新增 ChatSlice 4 条） |
 | `npx vite build`（web） | exit 0，655ms |
 | `pwsh .\check.ps1` | exit 0，53s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p haijiawe-cli --offline` + 拷进 `bin/haijiawe.exe` | exit 0，30.23s；两份 SHA-256 同为 `F100B2CE747E92CE5824C06AA6C2764D65412C417C7DCEB3AA7E114FA7434601` |
+| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，30.23s；两份 SHA-256 同为 `F100B2CE747E92CE5824C06AA6C2764D65412C417C7DCEB3AA7E114FA7434601` |
 | 真机探针 `verify-slice2.mjs`（Edge headless + CDP，1400×900） | **17 PASS / 0 FAIL** |
 
 探针先把假 provider 的 `GET /__delay?ms=6000` 打开，再发一条消息，才抓得到运行时钟：时钟出现时盒子与列同宽同左（490×40 @ x=280）、里面只有一个可见标签「正在思考 1秒」、`role=status` 的隐藏标签实测 1×1（读 `textContent` 会看到「正在思考正在思考 1秒」，那是给读屏器的那一份，屏上不重复）、分隔线宽 490；回合落地后时钟立刻消失。每行消息**只有一条**动作条（用户 1、助手 1，不是在每个事件行上都长一颗），点复制后标签变「已复制」且 `clipboard.readText()` 逐字等于发送原文。压缩标记这一轮**没有挂点**：这个会话的日志里没有压缩事件，断言写的是「本会话没有压缩标记」——诚实的空缺，不是假装接上了。截图 `slice2-01-running.png`、`slice2-02-actions.png` 落在树外临时目录。
@@ -649,10 +649,10 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run`（web 全量） | **63 files / 698 passed**（上一轮 61 / 682；新增 chatEntries 9、ChatFlow 6、Transcript 1 条直播回归，其余为既有用例改到新语义） |
 | `npx vite build`（web） | exit 0，548ms |
 | `pwsh .\check.ps1` | exit 0，46.4s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p haijiawe-cli --offline` + 拷进 `bin/haijiawe.exe` | exit 0，32.36s；两份 SHA-256 同为 `8CC12ADFAA43FD673FF7CCCE342DE04BE377602187A5F175D448B550DC1DC41B` |
+| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，32.36s；两份 SHA-256 同为 `8CC12ADFAA43FD673FF7CCCE342DE04BE377602187A5F175D448B550DC1DC41B` |
 | 真机探针 `verify-slice3.mjs`（Edge headless + CDP，1400×900） | **23 PASS / 0 FAIL** |
 
-探针读数的过程本身就是证据链：第一次跑 **16 PASS / 5 FAIL**（其中三条是产品缺陷：直播不画行、`fs_write` 文案、「2 条回复」），修完复跑 **20 PASS / 1 FAIL**（剩下那条是分隔线，A/B 查明是 CSS 引入顺序），删掉组件内 import 后复跑 **23 PASS / 0 FAIL**。三次运行用的是同一个假 provider（`node:http` 8895：先回一次 `fs_write src/main.rs` 的工具调用，再回正文「写好了。」并带 `usage{prompt_tokens:1200,completion_tokens:45}`）与同一个演示工作区 `D:\haijiawe-ui-refresh`。
+探针读数的过程本身就是证据链：第一次跑 **16 PASS / 5 FAIL**（其中三条是产品缺陷：直播不画行、`fs_write` 文案、「2 条回复」），修完复跑 **20 PASS / 1 FAIL**（剩下那条是分隔线，A/B 查明是 CSS 引入顺序），删掉组件内 import 后复跑 **23 PASS / 0 FAIL**。三次运行用的是同一个假 provider（`node:http` 8895：先回一次 `fs_write src/main.rs` 的工具调用，再回正文「写好了。」并带 `usage{prompt_tokens:1200,completion_tokens:45}`）与同一个演示工作区 `D:\agent-ui-refresh`。
 
 ### 6.5 DSH 第四切片（过程组换成原件）这一轮（本机实测）
 
@@ -662,7 +662,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run`（web 全量） | **63 files / 697 passed**（上一轮 63 / 698；净 −1：删 `processLabel` 1 条、加详细档 flat 1 条） |
 | `npx vite build`（web） | exit 0，678ms |
 | `pwsh .\check.ps1` | exit 0，60s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p haijiawe-cli --offline` + 拷进 `bin/haijiawe.exe` | exit 0，39.46s；两份 SHA-256 同为 `3723F9D52F2A83D3BF1D6292535208CAF2DF50048C4E66674A9D4E3DF8DA23BF` |
+| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，39.46s；两份 SHA-256 同为 `3723F9D52F2A83D3BF1D6292535208CAF2DF50048C4E66674A9D4E3DF8DA23BF` |
 | 真机探针 `verify-slice3.mjs`（同一脚本，端口换 9492） | **23 PASS / 0 FAIL** |
 
 读数：标准档过程头文本「写入文件」（既没有「· 1 次」，也没有 `fs_` 前缀）、`aria-expanded=false`、`bodyVisible=false` 而 `bodyRows=1`（CSS 替身把 body 留在 DOM 里，见 §4.9 与 §5）；回合尾「1 条回复 · 1 次工具调用 · 119 毫秒 · 1.2k tokens」；你/助手 chrome 计数 0；列 x=280 宽 490（`max-width:748px` 是上限，右栏开着只有这么多可用宽）；行分隔线 `border-style:none`。点开过程头得 `aria-expanded=true`、`bodyVisible=true`、展开体 1 行工具卡；再点收起。切详细档得 `[data-step-process]` 计数 **0**、`.row-tool` 直接平铺 1 条、事件行 11 条、你/助手 chrome 回来。截图 `slice3-01-collapsed.png`、`slice3-02-expanded.png`、`slice3-03-verbose.png` 落在树外临时目录。
@@ -676,7 +676,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **63 files / 698 passed**（上一轮 697，新增回合尾接线 1 条） |
 | `pwsh .\check.ps1` | exit 0，`check: ok` |
 | `node scripts/check-links.cjs` / `check-translations.cjs` | 288 链接 + 558 反引号路径全解析；3 对译文结构一致 |
-| `bin/haijiawe.exe` SHA-256 | `33A059CC38DDE1CDD22CE9DB6ECE05DDE6947403CCCD19093FEA31B7F2B7A0D7`（vite 643ms + cargo 33.74s） |
+| `bin/agent.exe` SHA-256 | `33A059CC38DDE1CDD22CE9DB6ECE05DDE6947403CCCD19093FEA31B7F2B7A0D7`（vite 643ms + cargo 33.74s） |
 
 **测试锁住的东西**：`ChatFlow.test.tsx` 新用例断言回合尾容器带 `data-turn-tail`、里面含我们的中文小结、且至少有一个按钮（原件的动作条）。收起/展开与用量面板的可见性由文件的 `aria-expanded` 与`详细档`决定，真机复验留到批次全部搬完之后统一做。
 
@@ -700,7 +700,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 前端测试 | `npx vitest run`（`web/`） | **63 files / 699 passed**（+1：过程组不被不可见行切碎） |
 | 前端构建 | `npx vite build`（`web/`） | exit 0（648ms） |
 | 全量门禁 | `pwsh ./check.ps1` | exit 0，`check: ok`（Rust 1627 passed / 118 套件） |
-| 二进制 | `cargo build --release -p haijiawe-cli --offline` + 拷贝 | 37.95s；`bin/haijiawe.exe` SHA-256 `3426E186AEBA3AC68C25F68F0B7B01FBEBF9C36446EDA5E78FE8D54DE00EEA1` |
+| 二进制 | `cargo build --release -p agent-cli --offline` + 拷贝 | 37.95s；`bin/agent.exe` SHA-256 `3426E186AEBA3AC68C25F68F0B7B01FBEBF9C36446EDA5E78FE8D54DE00EEA1` |
 
 真机读数（`D:\tmp-shots\shot-agent.mjs`，Edge headless + CDP，会话 `s_604wm8cyjkf6apqj9125w7yfsg`）：过程头一组「运行命令、读取文件、编辑文件」；回合尾「1 条回复 · 12 次工具调用 · 46.8 秒 · 7.9k tokens」；21 行；两条用户消息都是气泡形态。截图 `D:\tmp-shots\shell\agent-01-top.png`、`agent-02-bottom.png`、`agent-03-expanded.png`。
 
@@ -714,15 +714,15 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 前端测试 | `npx vitest run`（`web/`） | **63 files / 702 passed**（+3：`railItemsOf` 每轮一刻度、锚 key 真实存在、预览压平并按 160 字符截断） |
 | 前端构建 | `npx vite build`（`web/`） | exit 0（625ms） |
 | 全量门禁 | `pwsh ./check.ps1` | exit 0，`check: ok`（47s）；Rust 聚合 **1627 passed / 0 failed / 118 套件**；links 290 相对链接 + 586 反引号路径 / 112 文件；translations 3 对结构一致 |
-| 二进制 | `cargo build --release -p haijiawe-cli --offline` + 拷贝 | 35.95s；`bin/haijiawe.exe` SHA-256 `E0175EF6DEBEF2693F8FA1F472DADE8972FC6241239855ABFF3E88A4F4B32AE8`（与 `target/release/haijiawe.exe` 逐字相同） |
+| 二进制 | `cargo build --release -p agent-cli --offline` + 拷贝 | 35.95s；`bin/agent.exe` SHA-256 `E0175EF6DEBEF2693F8FA1F472DADE8972FC6241239855ABFF3E88A4F4B32AE8`（与 `target/release/agent.exe` 逐字相同） |
 
-真机读数（`D:\tmp-shots\verify-rail.mjs`，Edge headless + CDP，1400×1000，会话 `s_604wm8cyjkf6apqj9125w7yfsg` 两轮）：`innerHeight 912px`（修前 288px）、`scrollHeight 912`、`clientHeight 727`、贴底 `scrollTop 185`；两个刻度 `{x:1360, w:28, haijiawe:10}`，`aria-label` 为「跳到第 1 轮」「跳到第 2 轮」；点第 1 → `scrollTop 0`，点第 2 → `scrollTop 185`；悬停出预览浮层。截图 `D:\tmp-shots\shell\rail-03-scrolled.png`。
+真机读数（`D:\tmp-shots\verify-rail.mjs`，Edge headless + CDP，1400×1000，会话 `s_604wm8cyjkf6apqj9125w7yfsg` 两轮）：`innerHeight 912px`（修前 288px）、`scrollHeight 912`、`clientHeight 727`、贴底 `scrollTop 185`；两个刻度 `{x:1360, w:28, agent:10}`，`aria-label` 为「跳到第 1 轮」「跳到第 2 轮」；点第 1 → `scrollTop 0`，点第 2 → `scrollTop 185`；悬停出预览浮层。截图 `D:\tmp-shots\shell\rail-03-scrolled.png`。
 
-必须如实说的又一次波动：第一次 `check.ps1` 在 test 阶段 FAILED，`tests/ws/src/lib.rs` 的 `golden_ws_transcripts` 报 `connection 0 close: 远程主机强迫关闭了一个现有的连接。 (os error 10054)`。那一次是我刚跑完 CDP 截图探针就紧接着跑门禁；单独重跑 `cargo test -p haijiawe-ws` → 2 passed，空载重跑全量 → `check: ok`。与 §6.8 记的是同一类并行抖动（`docs/13-handover.md` 第 3 条），没有改断言。
+必须如实说的又一次波动：第一次 `check.ps1` 在 test 阶段 FAILED，`tests/ws/src/lib.rs` 的 `golden_ws_transcripts` 报 `connection 0 close: 远程主机强迫关闭了一个现有的连接。 (os error 10054)`。那一次是我刚跑完 CDP 截图探针就紧接着跑门禁；单独重跑 `cargo test -p agent-ws` → 2 passed，空载重跑全量 → `check: ok`。与 §6.8 记的是同一类并行抖动（`docs/13-handover.md` 第 3 条），没有改断言。
 
 **两条操作教训（都会让下一次排查走错路）：**
 
-1. **Windows 上不能覆盖正在运行的 exe。** `Copy-Item` 会失败，而那一行 stdout 只打出旧文件的哈希——我因此一度以为「编译没生效」，白查了一轮 `build.rs`。停进程、确认 `bin/haijiawe.exe` 与 `target/release/haijiawe.exe` 哈希一致、再启动，这三步不能省；`Copy-Item` 要带 `-ErrorAction Stop`。
+1. **Windows 上不能覆盖正在运行的 exe。** `Copy-Item` 会失败，而那一行 stdout 只打出旧文件的哈希——我因此一度以为「编译没生效」，白查了一轮 `build.rs`。停进程、确认 `bin/agent.exe` 与 `target/release/agent.exe` 哈希一致、再启动，这三步不能省；`Copy-Item` 要带 `-ErrorAction Stop`。
 2. **前端改了必须重建 exe 才看得到。** 界面是编进二进制的（`crates/server/build.rs` 把 `web/dist` 写进 `OUT_DIR`），所以顺序是 `vite build` → 触碰 `crates/server/build.rs` 强制重跑 build script → `cargo build --release` → 重启服务。只跑 `vite build` 再刷新页面，看到的还是旧包。
 
 ### 6.10 剩下两件这一轮（本机实测）
@@ -741,7 +741,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0 |
 | `npx vitest run` | **65 files / 711 passed**（+9：`sessionStats.test.ts` 6 条、`ChatStatsBar.test.tsx` 3 条） |
 | `pwsh .\check.ps1` | exit 0，`check: ok`（57.3s），Rust 聚合 **1627 passed / 0 failed**，日志 `D:\tmp-shots\check-stats2.log` |
-| `bin/haijiawe.exe` 与 `target/release/haijiawe.exe` | SHA-256 同为 `54CAC07D21D63339374E70362678D4CB44D6E30DC97436B51CA694058BAE8E44` |
+| `bin/agent.exe` 与 `target/release/agent.exe` | SHA-256 同为 `54CAC07D21D63339374E70362678D4CB44D6E30DC97436B51CA694058BAE8E44` |
 | 真机（Edge headless + CDP，端口 9520） | 统计条 `present:true / text:"2 轮 · 17 步" / isButton:true`；点开 `role=dialog` aria-label「会话活动」，两行「模型用时 35.2 秒」「工具用时 25.1 秒」 |
 | 独立核算（脚本读 jsonl） | `turns=2, steps=17, llmMs=35193, toolMs=25063` —— 与界面逐项一致 |
 
@@ -753,11 +753,11 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **65 files / 727 passed**（+16：思考 6 条、用量拆分 10 条） |
 | `pwsh .\check.ps1` | exit 0，`check: ok`（68.8s），Rust 聚合 **1633 passed / 0 failed / 118 套**，日志 `D:\tmp-shots\check-reasoning2.log` |
 | 首轮 `check.ps1` | **红**：`cargo fmt` 有差异 + clippy `clone_on_copy`（`crates/cli/src/chat/chat/turn.rs:1474`）。`cargo fmt --all`、去掉 `reported.clone()` 后重跑才绿 |
-| `bin/haijiawe.exe` 与 `target/release/haijiawe.exe` | SHA-256 同为 `41E8B1CD28BDAFD8E591459D07710A8A4478316F71B880190280C56B65A21063` |
+| `bin/agent.exe` 与 `target/release/agent.exe` | SHA-256 同为 `41E8B1CD28BDAFD8E591459D07710A8A4478316F71B880190280C56B65A21063` |
 | 真机（Edge headless + CDP，端口 9530，**14 PASS / 0 FAIL**） | 思考披露 `[data-variant="think"]` 1 处、默认收起、`data-state=ok`；点开后 `data-expanded=true` 且正文含「再决定要不要重排」 |
 | 真机用量条 | `[data-composer-stat="usage"]` 文本 `120 tokens·缓存命中 40%`；点开 `role=dialog`「用量」四行：`输入（未命中缓存） 60 tokens` / `缓存读取 40 tokens` / `输出 20 tokens` / `缓存命中 40%` |
 | 真机回合尾 | 一条回复的尾巴写 `1 条回复 · 36 毫秒 · 120 tokens`（60+40+20，不是 inputTokens+output 的 120+20） |
-| 日志实证（`D:\haijiawe-ui-reasoning-home\sessions\s_6bcfteyf9g792xy7qrhczwm6hm.jsonl` seq 8） | `{"reasoning":"先看一眼日志里有没有这一行，再决定要不要重排。","usage":{"cacheReadTokens":40,"inputTokens":100,"outputTokens":20,"uncachedInputTokens":60}}` |
+| 日志实证（`D:\agent-ui-reasoning-home\sessions\s_6bcfteyf9g792xy7qrhczwm6hm.jsonl` seq 8） | `{"reasoning":"先看一眼日志里有没有这一行，再决定要不要重排。","usage":{"cacheReadTokens":40,"inputTokens":100,"outputTokens":20,"uncachedInputTokens":60}}` |
 | 假 provider | `D:\tmp-shots\fake-reasoning.mjs`（8895）：`prompt_tokens=100` + `cached_tokens=40`，即 OpenAI 口径的**含命中**计数 —— 界面上的 60 是按 §4.17 的减法拆出来的 |
 
 真机踩到的一件事：思考只有一行时，收起态摘要与展开态正文**是同一句话**，所以「展开后能看到更多」这条断言不能只看文本包含，改用 `data-expanded` 属性判断，正文内容另行断言含第二句。这不是缺陷，是 DSH 原件的摘要规则（收起态取第一行）在这一段恰好等于全文。
@@ -769,10 +769,10 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **67 files / 736 passed**（上一轮 727，+9：`chatSnapshot` 5 条、`ChatViewHost` 4 条） |
 | `npx vite build` | exit 0，633ms |
 | `pwsh .\check.ps1` | exit 0，102.2s，`check: ok`；Rust 聚合 **118 套 / 1633 passed / 0 failed**（本轮没改 Rust）；links 293 相对链接 + 604 反引号路径 / 112 文件；archcheck ok；日志 `D:\tmp-shots\check-chatview.log` |
-| `bin/haijiawe.exe` | SHA-256 `F2177E7668101198898FF7D40D7978372D4AF085CF480E3293AA62DEDBC5026E`，14,598,656 B（与 `target/release/haijiawe.exe` 同） |
+| `bin/agent.exe` | SHA-256 `F2177E7668101198898FF7D40D7978372D4AF085CF480E3293AA62DEDBC5026E`，14,598,656 B（与 `target/release/agent.exe` 同） |
 | 真机探针 `verify-chatview.mjs`（Edge headless + CDP，端口 9540–9544，1400×1000） | **15 PASS / 0 FAIL** |
 
-探针读数（都是实测）：默认就是新容器（老的 `.transcript-shell` 不在），`localStorage['haijiawe.chatView']='off'` 后回到老容器、新容器不在；节点 4 个 = 日志 4 条消息（2 用户 2 助手）；`[data-slot="conversation.chat.flow"]` 在；列宽 **748**、x=459（滚动区 1120 宽、padding 16），`--chat-content-width` 读出来就是 `748px`；滚动区 671 高、内容 2462；初始 `[data-chat-following-tail]` 存在、`scrollTop=1791=2462−671`；把 `scrollTop` 设 0 后标记消失并出现「回到最新」；点它之后 `scrollTop` 回到 1791 且标记回来；回合轨 nav 的 aria-label 是「回合导航」，里面有 2 个 `button[data-index]`（两轮各一个）。
+探针读数（都是实测）：默认就是新容器（老的 `.transcript-shell` 不在），`localStorage['agent.chatView']='off'` 后回到老容器、新容器不在；节点 4 个 = 日志 4 条消息（2 用户 2 助手）；`[data-slot="conversation.chat.flow"]` 在；列宽 **748**、x=459（滚动区 1120 宽、padding 16），`--chat-content-width` 读出来就是 `748px`；滚动区 671 高、内容 2462；初始 `[data-chat-following-tail]` 存在、`scrollTop=1791=2462−671`；把 `scrollTop` 设 0 后标记消失并出现「回到最新」；点它之后 `scrollTop` 回到 1791 且标记回来；回合轨 nav 的 aria-label 是「回合导航」，里面有 2 个 `button[data-index]`（两轮各一个）。
 
 运行时钟另测一轮（把假 provider 的块间隔从 5ms 放到 60ms）：发一条消息后 `[role=status]` 1 个、文本「正在思考」，回合结束后 0 个、行数 4→6。截图：`cv-01-old-container.png`、`cv-02-chatview.png`、`cv-03-scrolled-up.png`、`cv-04-back-to-bottom.png`、`cv-05-top.png`、`cv-06-running.png`、`cv-07-finished.png`（`D:\tmp-shots\shell\`）。
 
@@ -784,7 +784,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **69 files / 751 passed**（上一轮 736；本轮 +15：`openInWorkbench` 5 条、`chatScroll` 3 条、`Workbench` 1 条、`ChatViewHost` 2 条、`SessionView` 2 条，另有 `ChatViewHost` 的 2 条由旧语义改写） |
 | `npx vite build` | exit 0，1.58s |
 | `pwsh .\check.ps1` | exit 0，81s，`check: ok`；Rust 聚合 **118 套 / 1633 passed / 0 failed**（本轮没改 Rust）；日志 `D:\tmp-shots\check-link2.log`。首轮曾在 test 阶段以 `STATUS_STACK_BUFFER_OVERRUN` + `regex_syntax ... not available in rlib format` 失败，单跑同一条测试 6/6 通过、重跑门禁即绿——是构建环境的偶发，不是代码 |
-| `bin/haijiawe.exe` | SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，14,598,656 B（与 `target/release/haijiawe.exe` 同） |
+| `bin/agent.exe` | SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，14,598,656 B（与 `target/release/agent.exe` 同） |
 | 真机探针 `verify-link6.mjs`（端口 9558） | **8 PASS / 0 FAIL** |
 | 真机探针 `verify-link7.mjs`（端口 9560） | **6 PASS / 0 FAIL** |
 
@@ -802,11 +802,11 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **69 files / 752 passed**（上一轮 751；本轮 +1：`Sidebar.test.tsx` 的「分组标题写最后一段、完整路径留在 title」） |
 | `npx vite build` | exit 0，812ms |
 | `pwsh .\check.ps1` | exit 0，97s，`check: ok`（本轮源码上跑的；日志 `D:\tmp-shots\check-ui.log`） |
-| `bin/haijiawe.exe` | SHA-256 `456B775A9443CC6EC458A45164C335F51D03432F94AE442F4DDA212B700FE37D`（与 `target/release/haijiawe.exe` 同） |
-| 真机截图 | `D:\tmp-shots\haijiawe-chat-v2.png`（1936×1048，新外壳） |
+| `bin/agent.exe` | SHA-256 `456B775A9443CC6EC458A45164C335F51D03432F94AE442F4DDA212B700FE37D`（与 `target/release/agent.exe` 同） |
+| 真机截图 | `D:\tmp-shots\agent-chat-v2.png`（1936×1048，新外壳） |
 | 对照图 | `D:\tmp-shots\cmp-left2.png`（DSH 左栏与我们的并排） |
 
-读数（Edge headless + CDP，`D:\tmp-shots\shot-chat-v2.mjs` 与 `D:\tmp-shots\measure-meta.mjs`，端口 9581）：`.nav` 背景 `rgb(27, 27, 28)`；composer 盒 `rgb(44, 44, 46)` 且 `{x:729, y:903, w:748, haijiawe:102}`；`.hs-head` `{x:280, y:8, w:1646, haijiawe:44}`；工具面板宽 748。分组标题 `textContent` 是 `haijiawe-ui-link`、`title` 属性是 `\\?\D:\haijiawe-ui-link`；`.nav-folder` 在 DOM 里而标题文字里没有任何图标字符。状态栏五项依次是 `status-dot`、`空闲`、`demo-model`、`序号 10`、`在线`。
+读数（Edge headless + CDP，`D:\tmp-shots\shot-chat-v2.mjs` 与 `D:\tmp-shots\measure-meta.mjs`，端口 9581）：`.nav` 背景 `rgb(27, 27, 28)`；composer 盒 `rgb(44, 44, 46)` 且 `{x:729, y:903, w:748, agent:102}`；`.hs-head` `{x:280, y:8, w:1646, agent:44}`；工具面板宽 748。分组标题 `textContent` 是 `agent-ui-link`、`title` 属性是 `\\?\D:\agent-ui-link`；`.nav-folder` 在 DOM 里而标题文字里没有任何图标字符。状态栏五项依次是 `status-dot`、`空闲`、`demo-model`、`序号 10`、`在线`。
 
 两张对照截图：DSH 与我们的窗口都在 1936×1048 下取，左栏 0..300px 裁出来并排放大 1.4 倍（`cmp-left2.png`）。逐像素取样用的是同一台机器上的 PIL（`D:\tmp-shots\cmp2.py`、`zoom.py`）。
 
@@ -819,7 +819,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0（`D:\tmp-shots\web-tsc-frame-final.log`） |
 | `npx vitest run` | **74 files / 796 passed**（上一轮 73 / 789；新增 `state/app/frame.test.ts` 3 条、`DockStore` 持久化 4 条、App 版本 1 条） |
 | `npm run build` | exit 0，**1380 modules**，`D:\tmp-shots\web-build-frame2.log` |
-| `cargo build --bin haijiawe` | exit 0，`D:\tmp-shots\haijiawe-build-frame2.log` |
+| `cargo build --bin agent` | exit 0，`D:\tmp-shots\agent-build-frame2.log` |
 | 编程包持久化 | 初始 `files / 800`；切终端并把宽度调到 `776` 后刷新，仍是 `terminal / 776`；再收起右栏刷新，仍关着（`open:false`） |
 | 写作包刷新 | 手稿页在包详情回来前不被纠偏成工作区；刷新后仍是「手稿」激活、`open:true` |
 | 左栏版本 | `/healthz` 的 `0.0.0-dev` 显示为 `v0.0.0-dev`，与设置页同源 |
@@ -833,10 +833,10 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0（`D:\tmp-shots\web-tsc-all2.log`） |
 | `npx vitest run` | **77 files / 817 passed**（`D:\tmp-shots\web-vitest-all2.log`） |
 | `npm run build` | exit 0，**1385 modules**（`D:\tmp-shots\web-build-all1.log`） |
-| `cargo build --bin haijiawe` | exit 0（`D:\tmp-shots\haijiawe-build-all1.log`） |
+| `cargo build --bin agent` | exit 0（`D:\tmp-shots\agent-build-all1.log`） |
 | 浏览器页签 | 编程包下 `dock-tab-browser` 可点；地址 `127.0.0.1:9711/browser-a.html` 打开后 iframe `src` 为该地址；再开 `browser-b.html`，后退回 A、前进回 B |
 | 刷新恢复 | 刷新后仍是 `dock-tab-browser`，地址与 iframe 仍是 `browser-b.html`；说明页签与地址记忆都按会话生效 |
-| 亮色 | `haijiawe.ui-theme` 设为 `light` 后重绘为白底；浏览器工具栏、iframe 边框与警告/状态行没有出现暗底残留 |
+| 亮色 | `agent.ui-theme` 设为 `light` 后重绘为白底；浏览器工具栏、iframe 边框与警告/状态行没有出现暗底残留 |
 | 工具卡档位 | 标准档真机 DOM 中 `.tool-name` 与 `.tool-call-id` 计数都是 `0`；内部工具名只留给详细档 |
 | 写作包 | 写作会话的 tab 条是 `手稿 / 计划 / 工作区 / 浏览器`，默认仍激活「手稿」；浏览器作为全局页出现，没有被包声明过滤 |
 | 附件图片 | 向 `s_7e6ypp2r4qy744vjb8eyvkawrr` 发一张 26,566B 的 PNG，日志记录 `id=35eb40ce72431621023af5611045739c`；界面里 `.chat-user-image` 的 `src` 是 `blob:http://127.0.0.1:9642/…`，`naturalWidth=420`，同一条消息的文字气泡在图片下方 |
@@ -851,14 +851,14 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0 |
 | `npx vitest run` | **77 files / 820 passed**（上一轮 77 / 817；新增 `client` 2 条、`sessionStore` 1 条，`chatEntries` 补 `endSeq` 断言） |
 | `npm run build` | exit 0，**1385 modules** |
-| `cargo build --bin haijiawe` | exit 0 |
-| `cargo test -p haijiawe-server --test session_title` | **6 passed**（新增向后读页与 fork 路由两条） |
+| `cargo build --bin agent` | exit 0 |
+| `cargo test -p agent-server --test session_title` | **6 passed**（新增向后读页与 fork 路由两条） |
 | 向后读页 | 会话 `s_7e6ypp2r4qy744vjb8eyvkawrr`：`after=0&limit=10&before=36` 返回 `from=26,to=35`、10 条；再 `before=26` 返回 `from=16,to=25`，顺序升序 |
 | 560 事件会话首屏 | 真机首屏 500 条，第一条 `history message 61`；`[data-chat-history]` 可用，按钮可点 |
 | 加载更早 | 点一次后变成 559 条用户消息，第一条 `history message 2`；`[data-chat-history]` 消失（`from=1`），没有错误横幅 |
 | 回合尾分叉 | 真机点第一颗「从这里分支」后地址从 `#/s/s_7e…` 切到 `#/s/3dd…`，子会话只剩被点的那一轮，无错误横幅；服务端 `POST /fork` 真机返回 `201`、`lastSeq=35`、`turns=2` |
 
-真机脚本 `D:\tmp-shots\verify-fork.mjs`（端口 9662）与 `verify-paging.mjs`（端口 9663）；截图 `studio-fork-before-1600.png`、`studio-fork-after-1600.png`、`studio-paging-tail-1400.png`、`studio-paging-loaded-1400.png`。560 事件会话与分叉子会话是临时验证数据，验证完已从 `C:\Users\Administrator\.haijiawe\sessions` 删除。
+真机脚本 `D:\tmp-shots\verify-fork.mjs`（端口 9662）与 `verify-paging.mjs`（端口 9663）；截图 `studio-fork-before-1600.png`、`studio-fork-after-1600.png`、`studio-paging-tail-1400.png`、`studio-paging-loaded-1400.png`。560 事件会话与分叉子会话是临时验证数据，验证完已从 `C:\Users\Administrator\.agent\sessions` 删除。
 
 ### 6.19 消息级分叉、压缩卡与词条这一轮（本机实测）
 
@@ -867,12 +867,12 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0 |
 | `npx vitest run` | **77 files / 822 passed**（上一轮 77 / 820；新增 `ChatFlow` 助手分叉与 `TranscriptRow` 压缩卡各 1 条） |
 | `npm run build` | exit 0，**1385 modules** |
-| `cargo build --bin haijiawe` | exit 0（只改前端后重建，确保内嵌资源更新） |
+| `cargo build --bin agent` | exit 0（只改前端后重建，确保内嵌资源更新） |
 | 暗色助手分叉 | 会话 `s_7e6ypp2r4qy744vjb8eyvkawrr` 的 2 个助手行各有 1 颗可用分支按钮，另 2 颗在回合尾；点第一颗助手按钮后地址切到 `#/s/fb1cba5b01b77d730ed6702f8d315082`，子会话 `assistantRows=1`、`turnTails=1`、无错误横幅 |
-| 亮色分叉 | `haijiawe.ui-theme` 设为 `light` 后同一路径 `branchButtons=4`、`assistantRows=2`、`turnTails=2`；按钮与复制图标没有暗底残留 |
+| 亮色分叉 | `agent.ui-theme` 设为 `light` 后同一路径 `branchButtons=4`、`assistantRows=2`、`turnTails=2`；按钮与复制图标没有暗底残留 |
 | 词条审计 | `node D:\tmp-shots\audit-i18n.mjs` 输出 `known=149, used=117, missing=[]` |
 
-真机脚本 `D:\tmp-shots\verify-message-fork.mjs`（端口 9664）与 `verify-message-fork-light.mjs`（端口 9665）；截图 `studio-message-fork-before-1600.png`、`studio-message-fork-after-1600.png`、`studio-message-fork-light-1600.png`。临时子会话与 560 事件会话均已从 `C:\Users\Administrator\.haijiawe\sessions` 删除。
+真机脚本 `D:\tmp-shots\verify-message-fork.mjs`（端口 9664）与 `verify-message-fork-light.mjs`（端口 9665）；截图 `studio-message-fork-before-1600.png`、`studio-message-fork-after-1600.png`、`studio-message-fork-light-1600.png`。临时子会话与 560 事件会话均已从 `C:\Users\Administrator\.agent\sessions` 删除。
 
 ### 6.20 命令与上下文、全站双语、双主题审计这一轮（本机实测）
 
@@ -881,11 +881,11 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0 |
 | `npx vitest run` | **77 files / 827 passed**（新增 rows 的 terminal 合并、拒绝二次合并、request/context 不伪造正文、compaction 合并与可见性） |
 | `npm run build` | exit 0（约 0.7s，1385 modules） |
-| `cargo build --bin haijiawe` | exit 0，服务重启后 `/healthz` 200（当前 PID 51892） |
-| 终端真机 | 会话 `s_2jnxzc5fzym8xc6mb4pesdwasw` 跑 `echo haijiawe-terminal-probe`，日志 `terminal/run` seq 45、`terminal/end` seq 46；界面显示命令、耗时 253ms、回显、`Done`，退出码 0 |
+| `cargo build --bin agent` | exit 0，服务重启后 `/healthz` 200（当前 PID 51892） |
+| 终端真机 | 会话 `s_2jnxzc5fzym8xc6mb4pesdwasw` 跑 `echo agent-terminal-probe`，日志 `terminal/run` seq 45、`terminal/end` seq 46；界面显示命令、耗时 253ms、回显、`Done`，退出码 0 |
 | 请求上下文 / 详细档 | 详细档出现 `Context injection` 与 `System prompt` 行；没有正文，只报字节与指纹，没有编正文；`request/header` 等过程行按详细档展开 |
-| 英文界面 | `verify-i18n3.mjs`（端口 9676）强制 `haijiawe.ui-locale=en` 后逐页截图；页面标题为 `haijiawe local UI`，设置/新会话/标准会话/详细会话/终端/浏览器六面除会话标题、消息正文等用户数据外，界面文案无 CJK 残留 |
-| 中文切回 | 设置页点「中文」后 `locale=zh`、标题回 `haijiawe 本地界面`，同一页立即重挂载，不刷新 |
+| 英文界面 | `verify-i18n3.mjs`（端口 9676）强制 `agent.ui-locale=en` 后逐页截图；页面标题为 `agent local UI`，设置/新会话/标准会话/详细会话/终端/浏览器六面除会话标题、消息正文等用户数据外，界面文案无 CJK 残留 |
+| 中文切回 | 设置页点「中文」后 `locale=zh`、标题回 `agent 本地界面`，同一页立即重挂载，不刷新 |
 | 英文语法 | 回合尾为 `1 reply` / `1 file` / `Turn 3 · Changes`，过程行为 `32 process rows collapsed`；不再出现 `1 replies` / `1 files` |
 | 附件入口 | 英文 composer 的按钮为 `Attach`，原生 file input 的「选择文件 / 未选择文件」不再显示；中文为「选择文件」 |
 | 亮色审计 | 六面 `issueCount` 全 0，`darkBlocks` 全空；选中包卡改为浅绿纸面 + 森林边框 |
@@ -926,7 +926,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 词条审计 | `node scripts/audit-i18n.cjs` | `zhKeys 861 / cjkValues 809 / enValues 826 / missingEn [] / usedKeys 722 / unknown []` |
 | 亮色静态声明审计 | `node scripts/audit-light-css.mjs` | `declarations 1038 / files 16 / lowContrast [] / hardcoded [] / hardcodedCount 0` |
 | 前端构建 | `npx vite build` | exit 0，686ms（最终构建） |
-| 二进制 | `cargo build --bin haijiawe --offline` | exit 0，3.12s；由最终构建重启 9400 服务 |
+| 二进制 | `cargo build --bin agent --offline` | exit 0，3.12s；由最终构建重启 9400 服务 |
 | 真机 1280×960 | 英文亮色，实际 9400 页面 | 设置导航竖列、包卡三列 271px、过程卡三列 240px；composer 占位 `rgb(100,105,97)` / 13px；正文 `1 turn · 1 step` |
 | 真机 768×900 | 同一页面 | 设置导航横向 chips、正文从首屏开始；包卡三列 222px；过程卡三列 217px；字号行仍两列且文字列 335px |
 | 真机 560×900 | 同一页面 | 设置字号行单列 465px，说明不再竖排成 7 字宽；过程卡单列；包卡单列；设置导航两行 chips |
@@ -943,7 +943,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 词条审计 | `node web/scripts/audit-i18n.cjs` | `zhKeys 863 / cjkValues 810 / enValues 827 / missingEn [] / usedKeys 724 / unknown []` |
 | 亮色静态声明审计 | `node web/scripts/audit-light-css.mjs` | `declarations 1041 / files 16 / lowContrast [] / hardcoded [] / hardcodedCount 0` |
 | 前端构建 | `npx vite build` | exit 0，683ms；`index-*.css 141.12 kB`、`index-*.js 733.51 kB` |
-| 二进制 | `cargo build --bin haijiawe --offline` | **未完成**：正在运行的 9400 进程锁住 `D:\h\target\debug\haijiawe.exe`，cargo 报 `拒绝访问。 (os error 5)`。没有为了重编去杀进程或换 token。 |
+| 二进制 | `cargo build --bin agent --offline` | **未完成**：正在运行的 9400 进程锁住 `D:\h\target\debug\agent.exe`，cargo 报 `拒绝访问。 (os error 5)`。没有为了重编去杀进程或换 token。 |
 | 文档链接 | `node scripts/check-links.cjs` | 325 相对链接 / 712 反引号路径 / 113 文件，全部解析 |
 | 契约译文 | `node scripts/check-translations.cjs` | 3 组，结构一致 |
 | 真机 1280×960 | 亮色中文，5173 新前端 | dialog `1080×820`（x=100、y=70）；左栏 `184×693` 竖排；面板 client 879；外观卡 `819×486`；底栏 `1078×59`；六节 `scrollWidth ≤ clientWidth + 2` |
@@ -951,7 +951,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 真机 560×900 | 同一页面 | 整屏 `560×900`；左栏中文一行 49px、英文两行 83px；面板 client 545、外观卡 521；底栏 51px（英文 54px），说明与「完成」均在视口内；恢复按钮保持内容宽 |
 | 覆盖层 | 从会话打开设置 | `AppFrame` 继续渲染 `viewRoute` 的会话，dialog 之上压暗；关闭回到打开前的 `#/sessions/<id>`，会话没有被卸载 |
 
-截图：`settings-dialog-1280-zh-final.png`（1280×960 亮色中文，dialog 覆盖当前会话）、`settings-dialog-1280-dark-final.png`（1280×960 暗色中文）、`settings-dialog-768-light-final.png`（768×900 亮色中文，整屏）、`settings-dialog-560-zh-final.png`（560×900 亮色中文，整屏、左栏一行）、`settings-dialog-560-en-final.png`（560×900 亮色英文，左栏两行）、`settings-dialog-1280-process-v1.png`（过程节）、`settings-dialog-1280-workbenches-v1.png`（工作台节）、`settings-dialog-560-process-v1.png`（560 英文过程节，面板填满）、`settings-dialog-over-session-v1.png`（从真实会话打开）。限制：最终验收在 5173 的 Vite dev server 上完成，9400 里的二进制仍是旧 build；因此这些截图只能证明前端源码，不代表已嵌入发布二进制。Rust 未改；`cargo build` 尝试过，但被运行中的 9400 锁住 `haijiawe.exe`。
+截图：`settings-dialog-1280-zh-final.png`（1280×960 亮色中文，dialog 覆盖当前会话）、`settings-dialog-1280-dark-final.png`（1280×960 暗色中文）、`settings-dialog-768-light-final.png`（768×900 亮色中文，整屏）、`settings-dialog-560-zh-final.png`（560×900 亮色中文，整屏、左栏一行）、`settings-dialog-560-en-final.png`（560×900 亮色英文，左栏两行）、`settings-dialog-1280-process-v1.png`（过程节）、`settings-dialog-1280-workbenches-v1.png`（工作台节）、`settings-dialog-560-process-v1.png`（560 英文过程节，面板填满）、`settings-dialog-over-session-v1.png`（从真实会话打开）。限制：最终验收在 5173 的 Vite dev server 上完成，9400 里的二进制仍是旧 build；因此这些截图只能证明前端源码，不代表已嵌入发布二进制。Rust 未改；`cargo build` 尝试过，但被运行中的 9400 锁住 `agent.exe`。
 
 ## 7. 还没做
 

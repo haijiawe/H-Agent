@@ -31,8 +31,8 @@
 [`crates/runtime/examples/headless_host.rs`](../crates/runtime/examples/headless_host.rs)：
 
 ```text
-cargo run -p haijiawe-runtime --example headless_host -- --check
-cargo run -p haijiawe-runtime --example headless_host -- "回答这个问题"
+cargo run -p agent-runtime --example headless_host -- --check
+cargo run -p agent-runtime --example headless_host -- "回答这个问题"
 ```
 
 它按下面的顺序装配，任何一步失败都应在自己的适配器里给出可操作错误：
@@ -52,9 +52,9 @@ cargo run -p haijiawe-runtime --example headless_host -- "回答这个问题"
 
 - `auto_verify`：`cfg.verify.after_edit` 为真、registry 里又有 `verify` 时，改完文件会跑一次
   `verify`。结果挂在 `[auto verify]` 下、`meta.autoVerify` 记 `ran/isError/code`；工作区没有
-  `.haijiawe/environment.json` 时报 `ran:false, reason:"no environment manifest"`，不会把
+  `.agent/environment.json` 时报 `ran:false, reason:"no environment manifest"`，不会把
   “没跑”写成“跑过”。什么时候跑（这轮开了、调用是编辑、编辑没失败）由 `ExecutorRunner` 决定；
-  折叠本身是 `haijiawe_tool::Result::with_auto_verify`，因为门面、子代理、team worker
+  折叠本身是 `agent_tool::Result::with_auto_verify`，因为门面、子代理、team worker
   三个 runner 都要用同一份——它们此前各有一份拷贝，已经漂了（一份把 verify 的 `truncated`
   传上去，一份没传）。
 - `search: true` 工作台的形状：只广告 `core` + `tool_search`，长尾按需加载。
@@ -88,8 +88,8 @@ config，两种行为，差别只在宿主那一侧出现。现在 CLI 也改成
 - **不保证并发安全。** `Host` 没有内部 turn 队列；两个线程同时 `run` 是调用方的错误，
   不是 `Host` 会替你串行化的事情。
 - **不保证跨进程复用。** 关掉进程，MCP 连接和插件宿主就结束；要跨命令复用，走
-  `haijiawe daemon start`，再用 `chat --daemon` 连它。`Host` 本身不负责 daemon 的
-  生命周期，`haijiawe daemon start/stop/status` 才是那层。
+  `agent daemon start`，再用 `chat --daemon` 连它。`Host` 本身不负责 daemon 的
+  生命周期，`agent daemon start/stop/status` 才是那层。
 - **不替你决定权限。** `Host` 会使用传入的 `exec_sandbox` 与 approver；`None` 就是
   “没有约束/没有人”，不是“自动安全”。
 - **不把 `into_parts()` 当普通拆分。** 拆开后 runtime 先 drop 会让 agent 持有失效工具句柄；
@@ -107,7 +107,7 @@ config，两种行为，差别只在宿主那一侧出现。现在 CLI 也改成
 | 入口 | 它是什么 | 谁拥有 |
 | --- | --- | --- |
 | `Host` | 库级门面：一轮、一个 runtime、一个 agent | 库宿主 |
-| `haijiawe daemon` + HTTP/WS | 跨进程常驻宿主 | CLI/server |
+| `agent daemon` + HTTP/WS | 跨进程常驻宿主 | CLI/server |
 | Tauri、脚本、第三方的 ACP 壳 | 调用 `Host` 或现有 HTTP API 的适配器 | 树外代码 |
 
 理由：ACP 在 [09-platform-tier.md](09-platform-tier.md) §6 与
@@ -124,5 +124,5 @@ config，两种行为，差别只在宿主那一侧出现。现在 CLI 也改成
 - `crates/runtime/src/host.rs` 的 `host_owns_the_runtime_for_the_whole_turn` 证明一轮内
   runtime 与 agent 同生共死。
 - `headless_host --check` 证明不依赖 CLI 的装配路径能建立 host 并看到工具目录。
-- `cargo test -p haijiawe-runtime --lib --offline` 与 `pwsh -File check.ps1` 是合并门禁；
+- `cargo test -p agent-runtime --lib --offline` 与 `pwsh -File check.ps1` 是合并门禁；
   后者还覆盖 Web 的常驻宿主路径。

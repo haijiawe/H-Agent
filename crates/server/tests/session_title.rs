@@ -5,9 +5,9 @@
 //! 用户消息用 Server::append_event 直接写进日志：这恰好证明标题来自日志本身，
 //! 而不是来自某条只有跑过 runner 才会有的旁路。
 
-use haijiawe_core::{Event, EventType};
-use haijiawe_server::api::Options;
-use haijiawe_server::Server;
+use agent_core::{Event, EventType};
+use agent_server::api::Options;
+use agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -30,7 +30,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "haijiawe-session-title-{label}-{}-{}",
+        "agent-session-title-{label}-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ))
@@ -106,7 +106,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n             X-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n             X-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         for (name, value) in extra {

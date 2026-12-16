@@ -1,4 +1,4 @@
-//! `haijiawe config`: read the effective config and write one key.
+//! `agent config`: read the effective config and write one key.
 //!
 //! The file is JSON, but the command is deliberately smaller than a JSON editor:
 //! `get` reads the value the process would actually use (defaults included),
@@ -19,7 +19,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: haijiawe config <command> [flags]
+pub const USAGE: &str = "usage: agent config <command> [flags]
 
 Commands:
   get [key]           print the effective config, or one dotted key
@@ -49,17 +49,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "get" => run_get(&args[1..], stdout, stderr),
         "set" => run_set(&args[1..], stdout, stderr),
         other => {
-            let _ = writeln!(
-                stderr,
-                "haijiawe config: unknown command {other:?}\n\n{USAGE}"
-            );
+            let _ = writeln!(stderr, "agent config: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
         }
     }
 }
 
 fn config_path() -> Result<PathBuf, String> {
-    haijiawe_config::default_path()
+    agent_config::default_path()
         .map_err(|err| format!("resolve config path: {}", one_line(err.message())))
 }
 
@@ -76,7 +73,7 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe config get: unknown flag {other:?}\n\n{USAGE}"
+                    "agent config get: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -84,7 +81,7 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 if key.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe config get: expected at most one key\n\n{USAGE}"
+                        "agent config get: expected at most one key\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -95,14 +92,14 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let path = match config_path() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe config get: {message}");
+            let _ = writeln!(stderr, "agent config get: {message}");
             return EXIT_FAILURE;
         }
     };
-    let cfg = match haijiawe_config::Config::load(&path) {
+    let cfg = match agent_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "haijiawe config get: {}", one_line(err.message()));
+            let _ = writeln!(stderr, "agent config get: {}", one_line(err.message()));
             return EXIT_FAILURE;
         }
     };
@@ -111,7 +108,7 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe config get: encode: {}",
+                "agent config get: encode: {}",
                 one_line(&err.to_string())
             );
             return EXIT_FAILURE;
@@ -129,7 +126,7 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe config get: encode: {}",
+                    "agent config get: encode: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -139,12 +136,12 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let segments = match split_key(&key) {
         Ok(segments) => segments,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe config get: {message}\n\n{USAGE}");
+            let _ = writeln!(stderr, "agent config get: {message}\n\n{USAGE}");
             return EXIT_USAGE;
         }
     };
     let Some(value) = lookup(&root, &segments) else {
-        let _ = writeln!(stderr, "haijiawe config get: no such key {key:?}");
+        let _ = writeln!(stderr, "agent config get: no such key {key:?}");
         return EXIT_FAILURE;
     };
     if !json {
@@ -162,7 +159,7 @@ fn run_get(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe config get: encode: {}",
+                "agent config get: encode: {}",
                 one_line(&err.to_string())
             );
             EXIT_FAILURE
@@ -187,7 +184,7 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             } else {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe config set: expected a key and one value\n\n{USAGE}"
+                    "agent config set: expected a key and one value\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -198,7 +195,7 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe config set: unknown flag {other:?}\n\n{USAGE}"
+                    "agent config set: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -210,7 +207,7 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 } else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe config set: expected a key and one value\n\n{USAGE}"
+                        "agent config set: expected a key and one value\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -220,14 +217,14 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let (Some(key), Some(raw)) = (key, value) else {
         let _ = writeln!(
             stderr,
-            "haijiawe config set: needs a key and a value\n\n{USAGE}"
+            "agent config set: needs a key and a value\n\n{USAGE}"
         );
         return EXIT_USAGE;
     };
     let segments = match split_key(&key) {
         Ok(segments) => segments,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe config set: {message}\n\n{USAGE}");
+            let _ = writeln!(stderr, "agent config set: {message}\n\n{USAGE}");
             return EXIT_USAGE;
         }
     };
@@ -235,31 +232,31 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let path = match config_path() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe config set: {message}");
+            let _ = writeln!(stderr, "agent config set: {message}");
             return EXIT_FAILURE;
         }
     };
     let mut root = match read_root(&path) {
         Ok(root) => root,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe config set: {message}");
+            let _ = writeln!(stderr, "agent config set: {message}");
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = assign(&mut root, &segments, value.clone()) {
-        let _ = writeln!(stderr, "haijiawe config set: {message}\n\n{USAGE}");
+        let _ = writeln!(stderr, "agent config set: {message}\n\n{USAGE}");
         return EXIT_USAGE;
     }
     // Validate the document before the rename: an unknown key must not be
     // written and then reported as a failure, because the file would already
     // have changed. The typed config ignores unknown keys, so compare the key
     // against what it actually serializes back.
-    let candidate = match serde_json::from_value::<haijiawe_config::Config>(root.clone()) {
+    let candidate = match serde_json::from_value::<agent_config::Config>(root.clone()) {
         Ok(cfg) => cfg,
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe config set: validate: {}",
+                "agent config set: validate: {}",
                 one_line(&err.to_string())
             );
             return EXIT_FAILURE;
@@ -268,7 +265,7 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if let Err(err) = candidate.validate() {
         let _ = writeln!(
             stderr,
-            "haijiawe config set: validate: {}",
+            "agent config set: validate: {}",
             one_line(err.message())
         );
         return EXIT_FAILURE;
@@ -278,7 +275,7 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe config set: encode: {}",
+                "agent config set: encode: {}",
                 one_line(&err.to_string())
             );
             return EXIT_FAILURE;
@@ -287,14 +284,14 @@ fn run_set(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if lookup(&effective, &segments).is_none() {
         let _ = writeln!(
             stderr,
-            "haijiawe config set: {key:?} is not a key the runtime reads; nothing was written"
+            "agent config set: {key:?} is not a key the runtime reads; nothing was written"
         );
         return EXIT_FAILURE;
     }
     let loaded = match commit(&path, &root) {
         Ok(cfg) => cfg,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe config set: {message}");
+            let _ = writeln!(stderr, "agent config set: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -309,7 +306,7 @@ fn write_line(stdout: &mut dyn Write, stderr: &mut dyn Write, command: &str, tex
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe config {command}: write: {}",
+                "agent config {command}: write: {}",
                 one_line(&err.to_string())
             );
             EXIT_FAILURE
@@ -402,7 +399,7 @@ fn read_root(path: &Path) -> Result<Value, String> {
 /// Validate the patched document through the typed config, then rename it into
 /// place. The temporary file is the only thing a crash can leave behind; the
 /// real path is either the old document or the new one.
-fn commit(path: &Path, root: &Value) -> Result<haijiawe_config::Config, String> {
+fn commit(path: &Path, root: &Value) -> Result<agent_config::Config, String> {
     let encoded = serde_json::to_vec_pretty(root).map_err(|err| format!("encode config: {err}"))?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
@@ -419,7 +416,7 @@ fn commit(path: &Path, root: &Value) -> Result<haijiawe_config::Config, String> 
         file.sync_all()
             .map_err(|err| format!("sync {}: {err}", temp.display()))?;
     }
-    let loaded = haijiawe_config::Config::load(&temp).map_err(|err| {
+    let loaded = agent_config::Config::load(&temp).map_err(|err| {
         let _ = fs::remove_file(&temp);
         format!("validate {}: {}", temp.display(), one_line(err.message()))
     })?;
@@ -439,7 +436,7 @@ fn commit(path: &Path, root: &Value) -> Result<haijiawe_config::Config, String> 
         let _ = fs::remove_file(&temp);
         format!("replace {}: {err}", path.display())
     })?;
-    haijiawe_config::Config::load(path)
+    agent_config::Config::load(path)
         .map_err(|err| format!("reload {}: {}", path.display(), one_line(err.message())))
 }
 

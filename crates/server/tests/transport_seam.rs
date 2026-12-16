@@ -6,9 +6,9 @@
 //! checks are not skipped by walking through it (so it is not a back door).
 //! A route that genuinely needs the connection says so by name.
 
-use haijiawe_protocol::{HEADER_VERSION, VERSION};
-use haijiawe_server::api::{Call, Options};
-use haijiawe_server::Server;
+use agent_protocol::{HEADER_VERSION, VERSION};
+use agent_server::api::{Call, Options};
+use agent_server::Server;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +27,7 @@ const TOKEN: &str = "seam-token";
 
 fn server() -> (Server, TempGuard) {
     let data_dir = std::env::temp_dir().join(format!(
-        "haijiawe-seam-{}-{}",
+        "agent-seam-{}-{}",
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ));

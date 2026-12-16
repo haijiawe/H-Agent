@@ -11,14 +11,14 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
+use agent_core::event::{Event, EventType};
+use agent_core::ErrorKind;
+use agent_session::{Options as StoreOptions, Store};
+use agent_subagent::catalog::CatalogEntry;
+use agent_subagent::child::child_log_path;
+use agent_subagent::descriptor::{Descriptor, Mode};
+use agent_subagent::list::{self, Diagnostic};
 use common::TempDir;
-use haijiawe_core::event::{Event, EventType};
-use haijiawe_core::ErrorKind;
-use haijiawe_session::{Options as StoreOptions, Store};
-use haijiawe_subagent::catalog::CatalogEntry;
-use haijiawe_subagent::child::child_log_path;
-use haijiawe_subagent::descriptor::{Descriptor, Mode};
-use haijiawe_subagent::list::{self, Diagnostic};
 use serde_json::json;
 
 /// A data dir with the `sessions/` directory the store writes into.

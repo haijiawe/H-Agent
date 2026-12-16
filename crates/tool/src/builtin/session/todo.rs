@@ -48,8 +48,8 @@ impl Default for TodoWriteTool {
 }
 
 impl Tool for TodoWriteTool {
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "todo_write".into(),
             description: "State the plan for a multi-step task and say where you are in it.\n\nWhen to use: three or more distinct steps, a plan the user asked for, or work handed between sub-tasks. Skip it for one obvious step — a one-item list is noise.\n\nSend the whole list every call: it replaces the plan, never appends. Keep at most one item in_progress, and mark an item completed as soon as it is done rather than in a batch at the end; an item that became unnecessary still gets completed, with the reason in its text.\n\nNothing is persisted here: the session log records the call, and the plan lives in the conversation. An empty list or an unknown status is rejected.".into(),
             schema: json!({

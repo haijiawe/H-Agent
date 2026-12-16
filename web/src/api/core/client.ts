@@ -461,7 +461,7 @@ export function parseWorkspaceSearch(value: unknown): WorkspaceSearch {
 }
 
 /** The subset of the client the session screen needs, so tests can fake it. */
-export interface HaijiaweApi {
+export interface AgentApi {
   listSessions(options?: ListSessionsOptions): Promise<SessionList>;
   getSession(id: string): Promise<SessionDetail>;
   events(id: string, after: number, limit?: number, before?: number): Promise<EventsPage>;
@@ -509,7 +509,7 @@ export interface HaijiaweApi {
   capabilities(): Promise<CapabilityReport>;
   /** The model line this process started with; a read-only snapshot. */
   providers(): Promise<ProviderReport>;
-  /** The same read-only environment report as `haijiawe doctor`. */
+  /** The same read-only environment report as `agent doctor`. */
   doctor(): Promise<DoctorReport>;
   /** Totals from the derived session index; `available:false` before the first rebuild. */
   indexStats(): Promise<IndexReport>;
@@ -540,7 +540,7 @@ export interface HaijiaweApi {
   providerOAuthStatus(id: string): Promise<ProviderOAuthStatus>;
   /** Make one minimal real request to a line; a failed probe is still a 200. */
   probeProvider(provider: string, model: string, account: string): Promise<ProviderProbe>;
-  /** Team boards `haijiawe team run` left in the data dir; one GET, no session. */
+  /** Team boards `agent team run` left in the data dir; one GET, no session. */
   teams(): Promise<TeamBoardReport>;
   /** The goal a session pursues, or null when it pursues none. */
   getGoal(id: string): Promise<Goal | null>;
@@ -603,7 +603,7 @@ export interface HaijiaweApi {
 
   /**
    * The last CLI-recorded verify and pull-request reports for one session.
-   * Read-only: this never starts `haijiawe verify` or `haijiawe pr`.
+   * Read-only: this never starts `agent verify` or `agent pr`.
    */
   delivery(id: string): Promise<DeliveryReport>;
   publishPr(id: string, request: PublishRequest): Promise<PublishAccepted>;
@@ -767,7 +767,7 @@ function newIdempotencyKey(): string {
     : `${String(Date.now())}-${Math.random().toString(36).slice(2)}`;
 }
 
-export class HaijiaweClient implements HaijiaweApi {
+export class AgentClient implements AgentApi {
   readonly baseUrl: string;
   readonly token: string;
   readonly protocolVersion: number;
@@ -948,7 +948,7 @@ export class HaijiaweClient implements HaijiaweApi {
   /**
    * Save an edited buffer into a session's workspace (§4.20).
    *
-   * Deliberately not part of `HaijiaweApi`: that interface is what a session view
+   * Deliberately not part of `AgentApi`: that interface is what a session view
    * needs, and every one of its fakes would have to grow a method none of them
    * call. The workbench has its own seam (`WorkbenchApi`), and this is behind
    * it.
@@ -2016,12 +2016,12 @@ export class HaijiaweClient implements HaijiaweApi {
 
 /**
  * The WebSocket subprotocol that carries the protocol version. A page cannot
- * set `X-HAIJIWE-Protocol` on a handshake, so the version rides here and the
+ * set `X-AGENT-Protocol` on a handshake, so the version rides here and the
  * server echoes the choice in the 101 (RFC 6455 §4.2.2). The token cannot ride
- * here too: the server sets the HttpOnly `haijiawe_token` cookie when it serves the
+ * here too: the server sets the HttpOnly `agent_token` cookie when it serves the
  * shell for the printed URL.
  */
-export const WS_SUBPROTOCOL = 'haijiawe.v1';
+export const WS_SUBPROTOCOL = 'agent.v1';
 
 /**
  * WebSocket origin for a session socket, same origin unless baseUrl overrides.
@@ -2059,7 +2059,7 @@ export function terminalUrl(baseUrl: string, sessionId: string): string {
   return `${wsOrigin(baseUrl)}/api/sessions/${encodeURIComponent(sessionId)}/terminal`;
 }
 
-export const TOKEN_STORAGE_KEY = 'haijiawe.token';
+export const TOKEN_STORAGE_KEY = 'agent.token';
 
 export interface TokenCaptureSources {
   /** Location-like object; defaults to the real window.location. */

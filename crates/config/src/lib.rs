@@ -18,7 +18,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use haijiawe_core::{Error, ErrorKind, Result};
+use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
 pub mod subscription;
@@ -44,7 +44,7 @@ pub const MCP_TRANSPORT_STDIO: &str = "stdio";
 /// HTTP MCP transport.
 pub const MCP_TRANSPORT_HTTP: &str = "http";
 
-/// `cache.providers[].mode` names. They mirror `haijiawe_llm::CacheMode`, which
+/// `cache.providers[].mode` names. They mirror `agent_llm::CacheMode`, which
 /// this crate cannot import (L0 must not know the LLM crate).
 pub const CACHE_MODE_AUTOMATIC: &str = "automatic";
 /// The client marks the break points itself.
@@ -52,7 +52,7 @@ pub const CACHE_MODE_EXPLICIT: &str = "explicit";
 /// Nothing was measured; the conservative answer.
 pub const CACHE_MODE_UNKNOWN: &str = "unknown";
 
-/// `cache.providers[].scope` names, mirroring `haijiawe_llm::CacheScope`.
+/// `cache.providers[].scope` names, mirroring `agent_llm::CacheScope`.
 pub const CACHE_SCOPE_SHARED: &str = "shared";
 /// One cache per credential: a second account over the same bytes misses.
 pub const CACHE_SCOPE_ACCOUNT: &str = "account";
@@ -62,10 +62,10 @@ pub const CACHE_SCOPE_UNKNOWN: &str = "unknown";
 /// Unusable `mcp.servers` entries, reported by [`Config::validate`] as a
 /// distinct type.
 ///
-/// The distinction is load-bearing: `haijiawe doctor` must fail on a typo in an
+/// The distinction is load-bearing: `agent doctor` must fail on a typo in an
 /// MCP server so the operator sees it, while the runtime starts anyway and
 /// drops exactly those servers. A caller that cannot tell this error apart
-/// would turn one typo into "haijiawe does not start".
+/// would turn one typo into "agent does not start".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MCPConfigError {
     /// One operator-facing line per bad entry, in declaration order.
@@ -577,7 +577,7 @@ impl Default for ContextConfig {
     }
 }
 
-/// One operator declaration. Field names mirror `haijiawe_llm::CachePolicy`, and
+/// One operator declaration. Field names mirror `agent_llm::CachePolicy`, and
 /// the strings mirror its enums; this crate is L0 and must not import the LLM
 /// crate to reuse its types.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -709,7 +709,7 @@ pub struct CustomProviderConfig {
     pub models: Vec<CustomModelConfig>,
 }
 
-/// User-level configuration stored in `$HAIJIWE_HOME/config.json`.
+/// User-level configuration stored in `$AGENT_HOME/config.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -719,10 +719,10 @@ pub struct Config {
     pub model: String,
     /// Wire dialect the LLM client speaks: `openai`, `anthropic`, `gemini`,
     /// `responses` or `codex`. Empty keeps the historical behaviour
-    /// (`HAIJIWE_PROVIDER`, then OpenAI-compatible). This names a protocol, not a
+    /// (`AGENT_PROVIDER`, then OpenAI-compatible). This names a protocol, not a
     /// vendor: a gateway can expose any of them.
     pub provider: String,
-    /// Provider base URL. Empty falls back to `HAIJIWE_BASE_URL`, then a
+    /// Provider base URL. Empty falls back to `AGENT_BASE_URL`, then a
     /// preset's endpoint, then the OpenAI default.
     pub base_url: String,
     /// Operator-defined platforms. Built-in subscription lines stay compiled in;
@@ -926,7 +926,7 @@ pub struct SearchConfig {
 
 /// Cross-session memory recall.
 ///
-/// The notebook itself is a host concern (`haijiawe-server` owns the file); this
+/// The notebook itself is a host concern (`agent-server` owns the file); this
 /// section only decides how an explicit `memory` recall with a `query` ranks
 /// entries. The default is the lexical scorer, which is offline and
 /// deterministic. An embedding endpoint is opt-in because it leaves the
@@ -1034,7 +1034,7 @@ pub struct SessionConfig {
 pub struct OAuthConfig {
     /// Built-in subscription preset from [`subscription::LINES`]. OAuth lines
     /// fill their public endpoints; API-key lines only record the line and let
-    /// `haijiawe auth login` store `HAIJIWE_API_KEY`. Empty means a custom
+    /// `agent auth login` store `AGENT_API_KEY`. Empty means a custom
     /// registration.
     pub preset: String,
     /// Account name inside a built-in line. Empty is the historical default
@@ -1326,7 +1326,7 @@ impl OAuthConfig {
             }
             "relayone" => {
                 // An API-key line. Selecting the preset only gives the token
-                // store a name; `haijiawe auth login` reads HAIJIWE_API_KEY once
+                // store a name; `agent auth login` reads AGENT_API_KEY once
                 // and keeps it beside the OAuth tokens.
                 out.preset = "relayone".to_string();
             }
@@ -2958,17 +2958,17 @@ pub fn load(path: &Path) -> Result<Config> {
     Config::load(path)
 }
 
-/// `$HAIJIWE_HOME` when set, else `~/.haijiawe`.
+/// `$AGENT_HOME` when set, else `~/.agent`.
 ///
 /// There is no fallback to the retired name: 0.2.0 is a rename, not a
 /// compatibility layer. Existing local sessions are test data, not a migration
 /// obligation.
 pub fn home_dir() -> Result<PathBuf> {
-    if let Some(value) = nonempty_var("HAIJIWE_HOME") {
+    if let Some(value) = nonempty_var("AGENT_HOME") {
         return Ok(PathBuf::from(value));
     }
     match user_home_dir() {
-        Some(home) => Ok(home.join(".haijiawe")),
+        Some(home) => Ok(home.join(".agent")),
         None => Err(Error::new(
             ErrorKind::NotFound,
             "config: locate home directory: no home directory in the environment",
@@ -2976,10 +2976,10 @@ pub fn home_dir() -> Result<PathBuf> {
     }
 }
 
-/// The operating system's user home, independent of `HAIJIWE_HOME`.
+/// The operating system's user home, independent of `AGENT_HOME`.
 ///
 /// `~` in a skill root means the user's home as the shell means it; using
-/// `home_dir()` there would expand it to `$HAIJIWE_HOME`, which is a different
+/// `home_dir()` there would expand it to `$AGENT_HOME`, which is a different
 /// directory when an operator points H at a custom home.
 fn user_home_dir() -> Option<PathBuf> {
     if cfg!(windows) {

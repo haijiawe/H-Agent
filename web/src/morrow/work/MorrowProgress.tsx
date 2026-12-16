@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import {
   captureToken,
-  HaijiaweClient,
+  AgentClient,
   type Activity,
   type ActivityCall,
   type Plan,
@@ -20,7 +20,7 @@ import type { SubagentTree } from '../../api/collaboration/subagents';
 import { t as ui } from '../../i18n';
 import './morrow-progress.css';
 
-/** 面板只碰四个 GET；测试用这个窄接口，不必伪造整张 HaijiaweApi。 */
+/** 面板只碰四个 GET；测试用这个窄接口，不必伪造整张 AgentApi。 */
 export interface ProgressApi {
   todos(id: string): Promise<Plan>;
   activity(id: string, limit?: number): Promise<Activity>;
@@ -35,9 +35,9 @@ export interface MorrowProgressProps {
 }
 
 /** 缺省数据源：沿用其它 Morrow 面板，用页面 token 建一次客户端。 */
-let sharedClient: HaijiaweClient | null = null;
+let sharedClient: AgentClient | null = null;
 function defaultSource(): ProgressApi {
-  sharedClient ??= new HaijiaweClient({ token: captureToken() });
+  sharedClient ??= new AgentClient({ token: captureToken() });
   return sharedClient;
 }
 

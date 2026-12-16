@@ -1,11 +1,11 @@
 # 概述与快速开始
 
-> 本页说明 haijiawe 的定位、技术栈与版本基线，并给出第一次构建和运行的路径。
+> 本页说明 agent 的定位、技术栈与版本基线，并给出第一次构建和运行的路径。
 > 返回 [手册总览](../manual.md)｜下一篇 [使用与能力](using.md)
 
 ## 1. 概述
 
-`haijiawe` 是一个本地通用的 Agent 宿主：一个可执行文件、一条只追加的事件日志、一个只监听
+`agent` 是一个本地通用的 Agent 宿主：一个可执行文件、一条只追加的事件日志、一个只监听
 loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具跑在沙箱里，每个动作先过策略、
 需要时过审批；会话可以中断、恢复、分叉、压缩、导入和检索，也可以派生子代理。默认工作台是
 `general`；`coding`、`writing`、`chat` 和用户自己的 workbench 只是可切换的 profile。
@@ -24,7 +24,7 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 | 核心语言 | Rust 2021，MSRV 1.100.1，MSVC，离线构建 | 同步阻塞模型；不引入 async runtime |
 | 服务端 | 内置 HTTP/1.1 + WebSocket 服务 | 只监听 loopback；每连接一个线程 |
 | 数据层 | 只追加 JSONL 事件日志；可重建 SQLite 索引（FTS5） | 日志是唯一真相；索引删除后可重建 |
-| 模型接入 | OpenAI-compatible、Anthropic Messages、Gemini、Responses；SSE 流式 | provider 契约集中在 `haijiawe-llm` |
+| 模型接入 | OpenAI-compatible、Anthropic Messages、Gemini、Responses；SSE 流式 | provider 契约集中在 `agent-llm` |
 | Web 前端 | React 19.3.1、TypeScript 7.0.2、Vite 8.3.8、Vitest 5.1.0 | 不使用 UI/CSS 框架；自研虚拟列表；Monaco 编辑器 |
 | 桌面壳 | Tauri 2 | 独立 Cargo workspace；不进入 `check.ps1` |
 | 沙箱 | Windows Job Object + `WRITE_RESTRICTED` 受限令牌 + Low 完整性标签；Linux bubblewrap 优先、Landlock 回退；macOS `sandbox-exec` | 约束不足时 fail closed |
@@ -41,16 +41,16 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 ### 2.1 构建
 
 ```powershell
-cargo build --release -p haijiawe-cli --offline
+cargo build --release -p agent-cli --offline
 ```
 
-- `bin/haijiawe.exe` **不是** cargo 产物，是手工重建的发布件（内嵌 `web/dist`），见 [bin/README.md](../../bin/README.md)。
+- `bin/agent.exe` **不是** cargo 产物，是手工重建的发布件（内嵌 `web/dist`），见 [bin/README.md](../../bin/README.md)。
 - 重新出一次发布件：
 
   ```powershell
   cd web; npx vite build; cd ..
-  cargo build --release -p haijiawe-cli --offline
-  Copy-Item target\release\haijiawe.exe bin\haijiawe.exe
+  cargo build --release -p agent-cli --offline
+  Copy-Item target\release\agent.exe bin\agent.exe
   ```
 
   完成后核对两个文件的 SHA-256 一致，再拿它做任何真机验证。
@@ -60,7 +60,7 @@ cargo build --release -p haijiawe-cli --offline
 ### 2.2 检查环境
 
 ```powershell
-haijiawe doctor
+agent doctor
 ```
 
 11 项检查，每项给 `OK` / `WARN` / `SKIP` 和一句解释。**`SKIP` 不是 `OK`**：它说的是
@@ -74,19 +74,19 @@ haijiawe doctor
 | git | 找到的 git 可执行文件 |
 | sandbox | 这台机器上的遏制由什么提供（Windows 是 job object + write-restricted token） |
 | disk | 数据目录所在卷的剩余空间 |
-| model | 有没有配置模型（没配会 `SKIP`，并且 `haijiawe web` 会因此拒绝启动） |
+| model | 有没有配置模型（没配会 `SKIP`，并且 `agent web` 会因此拒绝启动） |
 | mcp | 配了哪些 MCP 服务器 |
-| proxy | 有没有走代理（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`；`haijiawe_net` 会自动读取） |
+| proxy | 有没有走代理（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`；`agent_net` 会自动读取） |
 | pty | shell 走管道还是 pty（当前是管道：交互式程序不会渲染） |
 | office | docx/xlsx/pptx/转换各自可用不可用 |
 
 ### 2.3 跑一轮
 
 ```powershell
-haijiawe "解释一下工作区里策略默认拒绝的那条规则"
+agent "解释一下工作区里策略默认拒绝的那条规则"
 ```
 
-`haijiawe "<prompt>"` 是 `haijiawe chat` 的简写。常用旗标：
+`agent "<prompt>"` 是 `agent chat` 的简写。常用旗标：
 
 | 旗标 | 作用 |
 | --- | --- |
@@ -102,19 +102,19 @@ haijiawe "解释一下工作区里策略默认拒绝的那条规则"
 | `--json` | 输出一份结构化报告而不是正文 |
 | `--no-compact` | 不在 200 事件处压缩日志 |
 
-`--cache-friendly` 不会改变上游的缓存模式，也不会替你选会话；它只做两件本地事：跳过会重写历史的日志压缩，在请求发出前把 `systemFingerprint` 和 `toolsFingerprint` 与上一条 `request/context` 对比并报告漂移。要复用同一会话，和 `--continue` 或 `--resume` 连用。缓存 TTL 仍由线路决定，`haijiawe cache probe` 测到的才是这一条线路的真实下界。
+`--cache-friendly` 不会改变上游的缓存模式，也不会替你选会话；它只做两件本地事：跳过会重写历史的日志压缩，在请求发出前把 `systemFingerprint` 和 `toolsFingerprint` 与上一条 `request/context` 对比并报告漂移。要复用同一会话，和 `--continue` 或 `--resume` 连用。缓存 TTL 仍由线路决定，`agent cache probe` 测到的才是这一条线路的真实下界。
 
-不带 prompt 时从 stdin 读到 EOF，所以 `echo hi | haijiawe chat` 可用。
+不带 prompt 时从 stdin 读到 EOF，所以 `echo hi | agent chat` 可用。
 退出码：0 完成、1 错误、2 用法、130 取消。
 
 ### 2.4 开界面
 
 ```powershell
-haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --approve web
+agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve web
 ```
 
 - **必须给 `--model`**，否则进程打印
-  `haijiawe web: no model configured: pass --model <name> or set "model" in config.json` 并退出 1。
+  `agent web: no model configured: pass --model <name> or set "model" in config.json` 并退出 1。
 - 只监听 loopback（默认 `127.0.0.1:8420`）；启动后打印一个带 token 的 URL，
   打开之后 token 被应用收进内存，地址栏里就看不到了。
 - 其它旗标：`--addr`、`--workbench`、`--no-browser`。`--ssh <target> --ssh-workspace <dir>
@@ -124,16 +124,16 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
 
 ### 2.5 配置与数据目录
 
-- home 目录：`$HAIJIWE_HOME`，没设就是 `~/.haijiawe`。
-- 线路：`HAIJIWE_BASE_URL`（默认 OpenAI 官方地址）、`HAIJIWE_API_KEY`；
-  `HAIJIWE_PROVIDER` 把同一个客户端切到别的线格式：
+- home 目录：`$AGENT_HOME`，没设就是 `~/.agent`。
+- 线路：`AGENT_BASE_URL`（默认 OpenAI 官方地址）、`AGENT_API_KEY`；
+  `AGENT_PROVIDER` 把同一个客户端切到别的线格式：
   `anthropic`（或 `claude`）→ `POST <base>/messages`，`x-api-key` + `anthropic-version: 2023-06-01`；
   `gemini`（或 `google`）→ `POST <base>/models/{model}:streamGenerateContent?alt=sse`，`x-goog-api-key`；
   `responses`（或 `openai-responses`）→ `POST <base>/responses`，Bearer。
   不设就是 OpenAI 兼容 `/chat/completions`。四条线路共用同一套传输、取消、缓存读数与日志字段。
   同一个选择也能写进 `config.json` 的 `provider`（`openai`、`anthropic`、`gemini`、
   `responses`、`codex`，或订阅目录里的任意 id）；配置里非空时优先于
-  `HAIJIWE_PROVIDER`。`baseUrl` 非空时覆盖预设与默认端点，否则 `HAIJIWE_BASE_URL` 仍优先于预设。
+  `AGENT_PROVIDER`。`baseUrl` 非空时覆盖预设与默认端点，否则 `AGENT_BASE_URL` 仍优先于预设。
   `caFile` 现在同时作用于 LLM 客户端与工具 HTTP 客户端，私有 CA 前置的端点不再需要关闭校验。
 - 配置里的 `fallback` 是一串有序线路：`chat`、`web`、`team`、`subagent` 都走它。下一条会在两种情况接手：
   当前线路的流**打开失败**，或流已打开但**还没有发出任何 delta** 就失败；一旦已经发出内容，中途失败不会重放，
@@ -142,17 +142,17 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
   primary 的 OAuth 与 primary base URL，避免把 A 的 token 或端点当成 B 的。换 provider 的路由
   要用 `apiKeyEnv` 提供自己的凭据（或端点本身不要求认证），否则请求会失败，而不是偷用 primary
   的 token。`provider_name` 仍只标 primary，不把实际切换过的线路说成 primary。
-- 可观测性默认关闭。设 `HAIJIWE_OTEL_FILE=<path>` 后，每个回合结束追加一行
-  OpenTelemetry 形状的 JSON（`haijiawe.turn`，含 `gen_ai.*` token 与 `haijiawe.turn.*`）；
+- 可观测性默认关闭。设 `AGENT_OTEL_FILE=<path>` 后，每个回合结束追加一行
+  OpenTelemetry 形状的 JSON（`agent.turn`，含 `gen_ai.*` token 与 `agent.turn.*`）；
   collector 的 filelog receiver 或 `jq` 都能读。也可以直接设
-  `HAIJIWE_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces`，同一个 span 会以 OTLP/JSON
+  `AGENT_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces`，同一个 span 会以 OTLP/JSON
   POST 给 collector（两个 sink 可同时开；导出失败只报一次、不影响回合）。要成本数字再设
-  `HAIJIWE_PRICE_INPUT_PER_M`、`HAIJIWE_PRICE_OUTPUT_PER_M`、`HAIJIWE_PRICE_CACHED_PER_M`
-  （USD/百万 token）；没设价格时 span 写 `haijiawe.cost.priced=false`，不编一个 0 美元。
+  `AGENT_PRICE_INPUT_PER_M`、`AGENT_PRICE_OUTPUT_PER_M`、`AGENT_PRICE_CACHED_PER_M`
+  （USD/百万 token）；没设价格时 span 写 `agent.cost.priced=false`，不编一个 0 美元。
 - 订阅线路由 `crates/config/src/subscription.rs` 的目录驱动：`provider` 或
   `oauth.preset` 都可以直接写线路 id，目录同时决定 wire 协议、默认 `baseUrl` 和认证方式。
   已有 OAuth 预置：`anthropic`（Claude 订阅）、`openai-codex`（ChatGPT/Codex）、`kimi`、
-  `xai`、`openrouter`、`github-copilot`。已经迁进 haijiawe 的订阅：`workbuddy`；以及
+  `xai`、`openrouter`、`github-copilot`。已经迁进 agent 的订阅：`workbuddy`；以及
   API-key 线路 `relayone`、`opencode-zen`、`claude-api`、`cline-pass`、`command-code`、
   `opendesign`、`qianwen-token-plan`、`alibaba-token-plan`、`tencent-tokenhub`、
   `xiaomi-mimo`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`opencode-go`、
@@ -160,26 +160,26 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
   `alibaba-token-plan-intl`、`xiaomi-mimo-sgp`、`volcengine-ark-agent`、
   `step-code-oversea`。别名（`qwen-token-plan`、`bailian-token-plan`、`ark`、
   `step-plan`、`opencode`、`codex-chatgpt` 等）会归一到目录里的规范 id。
-- API-key 线路：key 先放 `HAIJIWE_API_KEY`，在 `oauth.preset` 选同名预置后执行
-  `haijiawe auth login`，key 会写入 haijiawe 自己的 token 文件（Windows 上是 DPAPI），
+- API-key 线路：key 先放 `AGENT_API_KEY`，在 `oauth.preset` 选同名预置后执行
+  `agent auth login`，key 会写入 agent 自己的 token 文件（Windows 上是 DPAPI），
   之后启动不再需要这个环境变量。同一线路要并存多个账号时，登录/查状态/登出都加
   `--account <name>`，写的是该账号自己的文件；默认账号不加这个旗标。`--account`
   只对本次命令生效，不改 `config.json`。`claude-api` 走 Anthropic Messages；其余 API-key
   线路走 OpenAI Chat，`opencode-zen` 走 Responses。`workbuddy` 走 OpenAI Chat，
-  默认 CN 端点是 `https://copilot.tencent.com/v2`；`haijiawe auth login` 会打开它的
-  浏览器授权页并轮询插件端点，token 与刷新都在 haijiawe 内完成。WorkBuddy 的 chat
+  默认 CN 端点是 `https://copilot.tencent.com/v2`；`agent auth login` 会打开它的
+  浏览器授权页并轮询插件端点，token 与刷新都在 agent 内完成。WorkBuddy 的 chat
   路径是 `<backend>/v2/chat/completions`，不是 `/v1`。GLM Coding Plan 用
   `glm-coding-plan`（国区）/`glm-coding-plan-intl`（国际区）：登录先向
   `https://zcode.z.ai/api/v1/oauth/cli/init` 开一个 flow，打开返回的授权页，轮询
   `.../poll/{flow_id}` 拿到 OAuth token，再在业务面换出一把
-  `haijiawe-glm-coding-plan` 的 Coding Plan key，全部写入 haijiawe 的 token 文件。
+  `agent-glm-coding-plan` 的 Coding Plan key，全部写入 agent 的 token 文件。
   不想走浏览器时可用 `glm-coding-plan-key`/`-key-intl`，把 BigModel/Z.ai 的
-  Coding Plan key 放进 `HAIJIWE_API_KEY`。MiniMax Code 用 `minimax-code`（CN）/
+  Coding Plan key 放进 `AGENT_API_KEY`。MiniMax Code 用 `minimax-code`（CN）/
   `minimax-code-global` 的 RFC 8628 设备码，客户端是公开的 `mcode-public`，
   设备请求带 PKCE S256；模型面是 Anthropic Messages，base 为
   `https://agent.minimax.cn/mavis/api/v1/llm/v1`。Qoder、Antigravity、AWS Quick
   仍依赖各自的浏览器授权或本机登录态：Qoder 的推理面是 COSY 签名私有协议，
-  haijiawe 目前没有对应的 wire 客户端，不能只靠 `HAIJIWE_API_KEY` 启动。
+  agent 目前没有对应的 wire 客户端，不能只靠 `AGENT_API_KEY` 启动。
 - 配置：`<home>/config.json`。顶层键：
   `profile`、`model`、`provider`、`baseUrl`、`caFile`、`dataDir`、`sandbox`、`debug`、`mcp`、`skills`、
   `subagent`、`sandboxAccess`、`search`、`memory`、`plugins`、`experts`、`workbench`、`team`、
@@ -212,10 +212,10 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
   追加 forget 旧条目。面板会把新条目标成“已合并旧记忆”。比较不调用 embedding，没
   有共享词的两个事实仍可能并存。
 - 历史重复不会在读取时消失，但可以显式整理：
-  `haijiawe memory compact --dry-run` 先看会忘记哪些；去掉 `--dry-run` 才追加 forget
+  `agent memory compact --dry-run` 先看会忘记哪些；去掉 `--dry-run` 才追加 forget
   行，原条目一个字节都不改。它默认整理 `global`，项目记忆要带
-  `--scope project --workspace <path>`；`haijiawe memory list` 看当前活条目，
-  `haijiawe memory forget <id>` 手动忘一条。Web 记忆面板的“整理重复”也先 dry-run
+  `--scope project --workspace <path>`；`agent memory list` 看当前活条目，
+  `agent memory forget <id>` 手动忘一条。Web 记忆面板的“整理重复”也先 dry-run
   列出“旧 #seq → 保留 #seq”，确认后才追加 forget 行。`compact` 只在没有近义重复时
   什么都不写。
 - `oauth`：`preset` 可选订阅目录里的任意 id；OAuth 预置会填入该订阅登录的公开端点
@@ -229,7 +229,7 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
   填写 `tokenFile` 就是单文件覆盖，不享有按账号分离，账号名不能与它同时使用。
   预置只负责协议，
   不包含任何账号凭据；登录仍要操作者在浏览器里完成。显式字段覆盖预置，方便把
-  预置指向本地测试服务。API-key 预置：先设 `HAIJIWE_API_KEY`，`haijiawe auth login`
+  预置指向本地测试服务。API-key 预置：先设 `AGENT_API_KEY`，`agent auth login`
   只把它写入 token 文件，不发起 OAuth；之后请求优先用 token 文件里的 key，
   没有配置预置时才回退到环境变量。`claude-api` 不会带 Claude Code 的 OAuth
   身份头，只有 `anthropic` 订阅预置才带。
@@ -242,15 +242,15 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
   `x-ide-name: CodeBuddyIDE`、`x-requested-with` 和 CodeBuddy CLI 的 user-agent。
   `intl` 端点还要求 `x-conversation-id`、`x-conversation-request-id`、
   `x-conversation-message-id`、`x-request-id`、`acp-connection-id` 这一组请求头，
-  haijiawe 会在构造客户端时生成。
+  agent 会在构造客户端时生成。
   `glm-coding-plan` 也不是 RFC 6749：`region` 只用来选 `zai`（国际区）或
-  `bigmodel`（国区）provider；`haijiawe auth login` 自己开 flow、打印授权页、
+  `bigmodel`（国区）provider；`agent auth login` 自己开 flow、打印授权页、
   轮询 flow、换 Coding Plan key，token 文件的 access token 是换出来的
   `{apiKeyId}.{secretKey}`。`minimax-code` 用标准设备码，但设备请求额外带
   PKCE S256 challenge，轮询带同一个 verifier；两个预置都不需要客户自己注册应用。
-  `haijiawe auth login --manual-code` 为 Anthropic 这类使用远程 copy-code 回调的提供方
+  `agent auth login --manual-code` 为 Anthropic 这类使用远程 copy-code 回调的提供方
   提供手动路径：打印授权 URL，然后从 stdin 读浏览器给出的 `code#state`，不绑回环端口。
-  `haijiawe auth login` 写入 token，`haijiawe auth status/logout` 查看或删除；访问 token
+  `agent auth login` 写入 token，`agent auth status/logout` 查看或删除；访问 token
   在每次 LLM 请求前按需刷新，同一进程内用互斥锁、跨进程用 `<token>.lock` 文件锁
   串行化。Windows 上 token 文件用当前用户的 DPAPI 加密（文件前缀
   `AGENT_EVOLUTION-DPAPI-1`），Unix 上是 `0600`；旧明文 JSON 仍可读。
@@ -262,7 +262,7 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
   用浏览器 state/poll 登录并按 `x-refresh-token` 刷新；其余 OAuth 预置按 refresh token 刷新。
   `github-copilot` 先用 GitHub 设备码拿
   GitHub access token，再换短期 Copilot token；GitHub token 作为 refresh token 保存，
-  `proxy-ep` 决定动态 API host，显式 `baseUrl`/`HAIJIWE_BASE_URL` 会覆盖它。
+  `proxy-ep` 决定动态 API host，显式 `baseUrl`/`AGENT_BASE_URL` 会覆盖它。
   设备码流程要求 `github.com:443` 可达；如果 `api.github.com` 能通而 `github.com`
   超时，`auth login` 会在设备码轮询处报连接超时，这不是 token 交换代码的问题。
   需要走代理时设置 `HTTPS_PROXY=http://host:port`（也认 `HTTP_PROXY`/`ALL_PROXY`）；
@@ -286,7 +286,7 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
 - `cache.prune`：`{"enabled":false,"keepRecent":3,"maxOutputBytes":2048}`。开了以后
   每次请求会把**较旧**的工具结果截到 `maxOutputBytes` 字节，**只影响发出去的字节**，
   日志与 `tool/result` 一个字符都不改。线路声明 `allowsHistoryRewrite:false` 时它
-  拒绝执行，并在 `request/context.pruneBlocked` 上写明；`haijiawe trace` 会出一条
+  拒绝执行，并在 `request/context.pruneBlocked` 上写明；`agent trace` 会出一条
   `prune blocked on N requests (policy forbids history rewrite)`。
 - `context`：`{"contextWindowTokens":0,"compactAtTokens":0,"reserveOutputTokens":4096,
   "maxOutputTokens":0,"imageTokens":2048,"maxImages":20,"maxImageBytes":20971520}`。
@@ -321,16 +321,16 @@ haijiawe web --workspace D:\proj --model <name> --sandbox workspace-write --appr
 - **target 目录必须是全 ASCII 路径，而且它由环境决定，不写在树里。** 当 target 落在
   `D:\魔改版Agent框架\...` 这类路径里时，每个要编 C 的 crate 都会死在 `cl.exe` 的
   `D8050 ... 未能将命令行放入调试记录中`。曾经提交过一个
-  `target-dir = "D:/haijiawe-target/h"`，看起来是修法，结果弄坏了第一个 Linux CI job——
+  `target-dir = "D:/agent-target/h"`，看起来是修法，结果弄坏了第一个 Linux CI job——
   在那台机器上 `D:/...` 是一个**含冒号的路径段**。所以 `.cargo/config.toml` 什么都不钉：
   `check.ps1` 在发现本 checkout 路径不是全 ASCII 时会推导 `CARGO_TARGET_DIR`，CI 每个 job 自己设，
   而裸 `cargo build` 需要你自己 export。它必须是环境变量而不能只是 `build.target-dir`，
-  因为 e2e 会 spawn 真的 `haijiawe` 二进制、并通过 `CARGO_TARGET_DIR` 找到它。
+  因为 e2e 会 spawn 真的 `agent` 二进制、并通过 `CARGO_TARGET_DIR` 找到它。
 - **只能用 MSVC。** GNU 工具链装了但是坏的：
   `error calling dlltool 'dlltool.exe': program not found`。构建失败不许靠「换成 GNU」来「修」。
 - **只能离线。** crate 来自 `D:\Rust\.cargo\config.toml` 里的 rsproxy 镜像，本机连不上 `crates.io`。
   用 `--offline`。加一个不在本地缓存里的依赖会报一个看起来像证书错误的失败。
 - **交叉目标是编译检查，仅此而已。** 装了 `x86_64-unknown-linux-gnu` 与 `aarch64-apple-darwin`，
   本机没有这两个 triple 的链接器。`aarch64-unknown-linux-gnu` 与 `aarch64-pc-windows-msvc` 没装。
-  `make release` 检查除 `haijiawe-cli` 之外的每个 crate；排除它是因为 `rustls`/`ring` 需要本机没有的
+  `make release` 检查除 `agent-cli` 之外的每个 crate；排除它是因为 `rustls`/`ring` 需要本机没有的
   目标 C 编译器（`cc`）。原生 CLI 由 `cargo build --release --offline` 覆盖。

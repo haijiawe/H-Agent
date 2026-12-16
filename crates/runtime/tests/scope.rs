@@ -3,10 +3,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use haijiawe_agent::{PromptSections, ToolResult, ToolRunner};
-use haijiawe_core::Result;
-use haijiawe_llm::{ToolCall, ToolSpec};
-use haijiawe_runtime::{AgentScope, ScopeRegistry, ScopedTool};
+use agent_agent::{PromptSections, ToolResult, ToolRunner};
+use agent_core::Result;
+use agent_llm::{ToolCall, ToolSpec};
+use agent_runtime::{AgentScope, ScopeRegistry, ScopedTool};
 use serde_json::json;
 
 struct BaseRunner;

@@ -6,10 +6,10 @@
 //! are appended through `Server::append_event`, which assigns the same `seq`
 //! and `ts` a running turn would.
 
-use haijiawe_agent::inbox::{enqueue, Inbox, Msg, Target};
-use haijiawe_core::{Event, EventType, Result};
-use haijiawe_server::api::{Options, TurnContext, TurnRunner};
-use haijiawe_server::Server;
+use agent_agent::inbox::{enqueue, Inbox, Msg, Target};
+use agent_core::{Event, EventType, Result};
+use agent_server::api::{Options, TurnContext, TurnRunner};
+use agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -43,7 +43,7 @@ impl TurnRunner for IdleRunner {
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "haijiawe-inbox-route-{}-{}-{}",
+        "agent-inbox-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -99,7 +99,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode body"));
@@ -244,7 +244,7 @@ impl Fixture {
         let origin = format!("http://{}", self.addr);
         let path = format!("/api/sessions/{session}/messages");
         let mut request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = serde_json::to_vec(body).expect("encode body");

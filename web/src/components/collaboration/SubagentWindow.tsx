@@ -14,7 +14,7 @@
 // Unknown event versions fail closed (decodeEvent throws) instead of being
 // half-rendered as a conversation that looks complete.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { HaijiaweApi } from '../../api/core/client';
+import type { AgentApi } from '../../api/core/client';
 import { decodeEvent, type Event } from '../../api/core/events';
 import { describeState, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
@@ -38,7 +38,7 @@ interface LogBatch {
  * Read from `after` to the head, one page at a time. The server's `after` is a
  * seq, not an offset, so a page boundary cannot duplicate a row.
  */
-async function readLog(api: HaijiaweApi, child: string, after: number): Promise<LogBatch> {
+async function readLog(api: AgentApi, child: string, after: number): Promise<LogBatch> {
   const events: Event[] = [];
   let cursor = after;
   let truncated = false;
@@ -64,7 +64,7 @@ async function readLog(api: HaijiaweApi, child: string, after: number): Promise<
 }
 
 export interface SubagentWindowProps {
-  api: HaijiaweApi;
+  api: AgentApi;
   child: SubagentRow;
   /** True while the child reports itself running: poll for new events. */
   live: boolean;

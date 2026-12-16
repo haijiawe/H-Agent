@@ -1,5 +1,5 @@
 # Build output is not committed. `target/` is cargo's; `bin/` holds the release
-# binary rebuilt by hand (`npx vite build` → `cargo build --release -p haijiawe-cli`
+# binary rebuilt by hand (`npx vite build` → `cargo build --release -p agent-cli`
 # → copy), because the binary embeds web/dist and cargo knows nothing about that.
 # See docs/13-handover.md "Rebuilding the binary".
 #
@@ -47,18 +47,18 @@ web/debug.log
 /apps/desktop/target
 /apps/desktop/gen
 
-# Agent runtime spill is per-machine and not source; `.haijiawe/environment.json`
+# Agent runtime spill is per-machine and not source; `.agent/environment.json`
 # still belongs to the project when it exists.
-/.haijiawe/spill/
+/.agent/spill/
 # Tests run inside crate directories create the same spill under their own
-# `.haijiawe`; it is test output, not source.
-**/.haijiawe/spill/
+# `.agent`; it is test output, not source.
+**/.agent/spill/
 # Background job logs are process-local runtime output, not project source.
-/.haijiawe/jobs/
+/.agent/jobs/
 # Pre-edit checkpoints are local recovery data for this machine, not source.
-/.haijiawe/checkpoints/
+/.agent/checkpoints/
 # PTY transcripts are process-local runtime output, not project source.
-/.haijiawe/pty/
+/.agent/pty/
 # The state directory under its retired name. A machine that ran 0.1 still has
 # one (spill, eval history); it is local data, never source — and the rename did
 # not carry a migration, so this line is the only thing that keeps it out of a

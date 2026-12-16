@@ -1,6 +1,6 @@
 # Market 目录规则
 
-`crates/market` 是 L2 插件市场：索引解析、校验和下载、tar/tar.gz 编解码、安装/卸载记录。它只依赖 `haijiawe-core` 和 `haijiawe-net`。
+`crates/market` 是 L2 插件市场：索引解析、校验和下载、tar/tar.gz 编解码、安装/卸载记录。它只依赖 `agent-core` 和 `agent-net`。
 
 ## 放置
 
@@ -20,4 +20,4 @@
 - 摘要必须在字节落盘后按实际内容校验；不匹配是拒绝，不是警告。
 - 解包路径必须落在目标目录内；符号链接和 `..` 都要在读者和写者两侧拒绝。
 - 安装全有或全无；失败不能留下半份记录或半棵目录。
-- 门禁：`cargo test -p haijiawe-market`、`cargo clippy -p haijiawe-market -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p agent-market`、`cargo clippy -p agent-market -- -D warnings`、`cargo run -q -p archcheck --offline`。

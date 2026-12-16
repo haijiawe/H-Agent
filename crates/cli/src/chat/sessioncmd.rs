@@ -1,4 +1,4 @@
-//! `haijiawe session`: commands that operate on a session log without running a
+//! `agent session`: commands that operate on a session log without running a
 //! turn. `fork` is a rewrite-free copy and says nothing about a provider, a model
 //! or stdin; `list`/`show`/`export` read the same logs without a provider either.
 
@@ -7,8 +7,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use haijiawe_core::{Error, ErrorKind, EventType, SessionId};
-use haijiawe_session::{fork, ForkOptions, Projection, SessionView, Snapshot};
+use agent_core::{Error, ErrorKind, EventType, SessionId};
+use agent_session::{fork, ForkOptions, Projection, SessionView, Snapshot};
 
 use crate::{one_line, reorder_flags};
 
@@ -16,8 +16,8 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "usage: haijiawe session <command> [flags]
-Try 'haijiawe session <command> --help' for one command.
+pub const USAGE: &str = "usage: agent session <command> [flags]
+Try 'agent session <command> --help' for one command.
 
 Commands:
   list [--json] [--no-index]
@@ -87,7 +87,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             // guessing which of their words was wrong.
             let _ = writeln!(
                 stderr,
-                "haijiawe session: unknown command {other:?}\n\n{USAGE}"
+                "agent session: unknown command {other:?}\n\n{USAGE}"
             );
             EXIT_USAGE
         }
@@ -101,7 +101,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// index is a cache, not a truth: a missing, stale or unusable one is rebuilt
 /// from the logs (or skipped, with `--no-index`), and the answer is then the
 /// same rows the projection would have produced — `SessionView` is built once in
-/// `haijiawe_session`, and both paths go through it.
+/// `agent_session`, and both paths go through it.
 fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if crate::wants_help(args) {
         let _ = stdout.write_all(USAGE.as_bytes());
@@ -116,7 +116,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             other => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session list: unknown argument {other:?}\n\n{USAGE}"
+                    "agent session list: unknown argument {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -127,7 +127,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session list: read config: {}",
+                "agent session list: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -148,7 +148,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(reason) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session list: {reason}; reading the logs instead"
+                    "agent session list: {reason}; reading the logs instead"
                 );
             }
         }
@@ -183,7 +183,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session list: report: {}",
+                    "agent session list: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -194,7 +194,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     if let Err(err) = writeln!(stdout, "id\tupdated\tstatus\ttitle") {
         let _ = writeln!(
             stderr,
-            "haijiawe session list: write: {}",
+            "agent session list: write: {}",
             one_line(&err.to_string())
         );
         return EXIT_FAILURE;
@@ -210,7 +210,7 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         ) {
             let _ = writeln!(
                 stderr,
-                "haijiawe session list: write: {}",
+                "agent session list: write: {}",
                 one_line(&err.to_string())
             );
             return EXIT_FAILURE;
@@ -232,13 +232,13 @@ fn run_list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
 /// omission). Every one of those falls back to reading the logs, which is the
 /// truth, so nothing is lost but speed.
 fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
-    use haijiawe_store::Store;
+    use agent_store::Store;
 
     let db = data_dir.join("index.db");
     if !db.exists() {
         // Build it once, here, rather than making the operator remember a second
         // command before the first one gets fast.
-        let store = Store::open(haijiawe_store::Options {
+        let store = Store::open(agent_store::Options {
             path: db.clone(),
             now: None,
         })
@@ -249,7 +249,7 @@ fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
         return page_through(&store);
     }
 
-    let store = Store::open(haijiawe_store::Options {
+    let store = Store::open(agent_store::Options {
         path: db.clone(),
         now: None,
     })
@@ -285,8 +285,8 @@ fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
 }
 
 /// Every row in the index, following the keyset cursor to the end.
-fn page_through(store: &haijiawe_store::Store) -> Result<Vec<SessionView>, String> {
-    use haijiawe_store::Query;
+fn page_through(store: &agent_store::Store) -> Result<Vec<SessionView>, String> {
+    use agent_store::Query;
 
     let mut rows = Vec::new();
     let mut cursor = String::new();
@@ -337,7 +337,7 @@ fn list_from_logs(
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session list: read {}: {err}",
+                "agent session list: read {}: {err}",
                 sessions.display()
             );
             return Err(EXIT_FAILURE);
@@ -359,7 +359,7 @@ fn list_from_logs(
             Err(message) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session list: {}: {}",
+                    "agent session list: {}: {}",
                     path.display(),
                     one_line(&message)
                 );
@@ -385,7 +385,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             if id.is_some() {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session show: one session id at a time\n\n{USAGE}"
+                    "agent session show: one session id at a time\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -398,7 +398,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session show: unknown flag {other:?}\n\n{USAGE}"
+                    "agent session show: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -406,7 +406,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session show: one session id at a time\n\n{USAGE}"
+                        "agent session show: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -415,10 +415,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         }
     }
     let Some(raw_id) = id else {
-        let _ = writeln!(
-            stderr,
-            "haijiawe session show: needs a session id\n\n{USAGE}"
-        );
+        let _ = writeln!(stderr, "agent session show: needs a session id\n\n{USAGE}");
         return EXIT_USAGE;
     };
     let id = match SessionId::parse(raw_id.clone()) {
@@ -426,7 +423,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session show: {raw_id:?} is not a usable session id\n\n{USAGE}"
+                "agent session show: {raw_id:?} is not a usable session id\n\n{USAGE}"
             );
             return EXIT_USAGE;
         }
@@ -436,7 +433,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session show: read config: {}",
+                "agent session show: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -445,7 +442,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     let (view, snapshot) = match read_session(&data_dir, &id) {
         Ok(pair) => pair,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe session show: {}", one_line(&message));
+            let _ = writeln!(stderr, "agent session show: {}", one_line(&message));
             return EXIT_FAILURE;
         }
     };
@@ -469,7 +466,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session show: report: {}",
+                    "agent session show: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -516,7 +513,7 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session show: write: {}",
+                "agent session show: write: {}",
                 one_line(&err.to_string())
             );
             EXIT_FAILURE
@@ -542,7 +539,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session format: unknown flag {other:?}\n\n{USAGE}"
+                    "agent session format: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -550,7 +547,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session format: one session id at a time\n\n{USAGE}"
+                        "agent session format: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -561,7 +558,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let Some(raw_id) = id else {
         let _ = writeln!(
             stderr,
-            "haijiawe session format: needs a session id\n\n{USAGE}"
+            "agent session format: needs a session id\n\n{USAGE}"
         );
         return EXIT_USAGE;
     };
@@ -570,7 +567,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session format: {raw_id:?} is not a usable session id\n\n{USAGE}"
+                "agent session format: {raw_id:?} is not a usable session id\n\n{USAGE}"
             );
             return EXIT_USAGE;
         }
@@ -580,7 +577,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session format: read config: {}",
+                "agent session format: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -592,7 +589,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session format: read {}: {}",
+                "agent session format: read {}: {}",
                 path.display(),
                 one_line(&err.to_string())
             );
@@ -612,7 +609,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session format: line {}: {}",
+                    "agent session format: line {}: {}",
                     line_number + 1,
                     one_line(&err.to_string())
                 );
@@ -622,7 +619,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         let Some(v) = value.get("v").and_then(serde_json::Value::as_u64) else {
             let _ = writeln!(
                 stderr,
-                "haijiawe session format: line {}: no \"v\" member",
+                "agent session format: line {}: no \"v\" member",
                 line_number + 1
             );
             return EXIT_FAILURE;
@@ -631,7 +628,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             if expected != v {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session format: line {}: version {v} after version {expected}",
+                    "agent session format: line {}: version {v} after version {expected}",
                     line_number + 1
                 );
                 return EXIT_FAILURE;
@@ -646,7 +643,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         if typ.is_empty() {
             let _ = writeln!(
                 stderr,
-                "haijiawe session format: line {}: no \"type\" member",
+                "agent session format: line {}: no \"type\" member",
                 line_number + 1
             );
             return EXIT_FAILURE;
@@ -659,7 +656,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let Some(version) = version else {
         let _ = writeln!(
             stderr,
-            "haijiawe session format: {} has no records",
+            "agent session format: {} has no records",
             path.display()
         );
         return EXIT_FAILURE;
@@ -714,7 +711,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session format: report: {}",
+                    "agent session format: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -741,7 +738,7 @@ fn run_format(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session format: write: {}",
+                "agent session format: write: {}",
                 one_line(&err.to_string())
             );
             EXIT_FAILURE
@@ -765,7 +762,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session export: --out needs a value\n\n{USAGE}"
+                        "agent session export: --out needs a value\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 };
@@ -778,7 +775,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session export: unknown flag {other:?}\n\n{USAGE}"
+                    "agent session export: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -786,7 +783,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session export: one session id at a time\n\n{USAGE}"
+                        "agent session export: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -797,7 +794,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let Some(raw_id) = id else {
         let _ = writeln!(
             stderr,
-            "haijiawe session export: needs a session id\n\n{USAGE}"
+            "agent session export: needs a session id\n\n{USAGE}"
         );
         return EXIT_USAGE;
     };
@@ -806,7 +803,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(_) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session export: {raw_id:?} is not a usable session id\n\n{USAGE}"
+                "agent session export: {raw_id:?} is not a usable session id\n\n{USAGE}"
             );
             return EXIT_USAGE;
         }
@@ -816,7 +813,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session export: read config: {}",
+                "agent session export: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -826,7 +823,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if !source.is_file() {
         let _ = writeln!(
             stderr,
-            "haijiawe session export: no such session log: {}",
+            "agent session export: no such session log: {}",
             source.display()
         );
         return EXIT_FAILURE;
@@ -841,7 +838,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                     Err(err) => {
                         let _ = writeln!(
                             stderr,
-                            "haijiawe session export: write: {}",
+                            "agent session export: write: {}",
                             one_line(&err.to_string())
                         );
                         EXIT_FAILURE
@@ -850,7 +847,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
                 Err(err) => {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session export: read {}: {err}",
+                        "agent session export: read {}: {err}",
                         source.display()
                     );
                     EXIT_FAILURE
@@ -861,7 +858,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     if same_file(&source, &target) {
         let _ = writeln!(
             stderr,
-            "haijiawe session export: refusing to overwrite the source log\n\n{USAGE}"
+            "agent session export: refusing to overwrite the source log\n\n{USAGE}"
         );
         return EXIT_USAGE;
     }
@@ -869,7 +866,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Ok(bytes) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session export: exported {id} to {} ({bytes} bytes)",
+                "agent session export: exported {id} to {} ({bytes} bytes)",
                 target.display()
             );
             EXIT_OK
@@ -877,7 +874,7 @@ fn run_export(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session export: copy to {}: {err}",
+                "agent session export: copy to {}: {err}",
                 target.display()
             );
             EXIT_FAILURE
@@ -892,7 +889,7 @@ fn read_session(data_dir: &Path, id: &str) -> Result<(SessionView, Snapshot), St
     if !path.is_file() {
         return Err(format!("no such session log: {}", path.display()));
     }
-    let store = haijiawe_session::Store::open(&path, haijiawe_session::store::configured())
+    let store = agent_session::Store::open(&path, agent_session::store::configured())
         .map_err(|err| format!("open {}: {}", path.display(), one_line(err.message())))?;
     let snapshot = Projection::from_store(&store)
         .map_err(|err| format!("read {}: {}", path.display(), one_line(err.message())))?;
@@ -909,7 +906,7 @@ fn read_session(data_dir: &Path, id: &str) -> Result<(SessionView, Snapshot), St
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(updated);
-    let archived = haijiawe_subagent::archive::is_archived(data_dir, id).unwrap_or(false);
+    let archived = agent_subagent::archive::is_archived(data_dir, id).unwrap_or(false);
     let view = SessionView::from_snapshot(&snapshot, created, updated, archived);
     Ok((view, snapshot))
 }
@@ -982,7 +979,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session archive: --reason needs a value\n\n{USAGE}"
+                        "agent session archive: --reason needs a value\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 };
@@ -995,7 +992,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session archive: unknown flag {other:?}\n\n{USAGE}"
+                    "agent session archive: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return EXIT_USAGE;
             }
@@ -1003,7 +1000,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                 if id.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe session archive: one session id at a time\n\n{USAGE}"
+                        "agent session archive: one session id at a time\n\n{USAGE}"
                     );
                     return EXIT_USAGE;
                 }
@@ -1014,7 +1011,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
     let Some(id) = id else {
         let _ = writeln!(
             stderr,
-            "haijiawe session archive: needs a session id\n\n{USAGE}"
+            "agent session archive: needs a session id\n\n{USAGE}"
         );
         return EXIT_USAGE;
     };
@@ -1024,7 +1021,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session archive: read config: {}",
+                "agent session archive: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -1036,34 +1033,34 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         // let a typo turn into a confident claim.
         let _ = writeln!(
             stderr,
-            "haijiawe session archive: no such session log: {}",
+            "agent session archive: no such session log: {}",
             path.display()
         );
         return EXIT_FAILURE;
     }
-    let store = match haijiawe_session::Store::open(&path, haijiawe_session::store::configured()) {
+    let store = match agent_session::Store::open(&path, agent_session::store::configured()) {
         Ok(store) => store,
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session archive: open {}: {}",
+                "agent session archive: open {}: {}",
                 path.display(),
                 one_line(err.message())
             );
             return EXIT_FAILURE;
         }
     };
-    let already = haijiawe_subagent::archive::is_archived(&data_dir, &id).unwrap_or(false);
+    let already = agent_subagent::archive::is_archived(&data_dir, &id).unwrap_or(false);
     if !already {
-        let event = haijiawe_core::Event::new(
+        let event = agent_core::Event::new(
             &id,
-            haijiawe_core::EventType::SESSION_ARCHIVED,
-            Some(haijiawe_subagent::archive::payload(&reason)),
+            agent_core::EventType::SESSION_ARCHIVED,
+            Some(agent_subagent::archive::payload(&reason)),
         );
         if let Err(err) = store.append(&event) {
             let _ = writeln!(
                 stderr,
-                "haijiawe session archive: append: {}",
+                "agent session archive: append: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -1085,7 +1082,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session archive: report: {}",
+                    "agent session archive: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -1096,7 +1093,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
     if let Err(err) = writeln!(stdout, "archived {id}{note}") {
         let _ = writeln!(
             stderr,
-            "haijiawe session archive: write: {}",
+            "agent session archive: write: {}",
             one_line(&err.to_string())
         );
         return EXIT_FAILURE;
@@ -1105,7 +1102,7 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
 }
 
 /// Copies a parent log into a new session id and prints that id, so a shell can
-/// do `child=$(haijiawe session fork "$parent")`. Every diagnostic, including the
+/// do `child=$(agent session fork "$parent")`. Every diagnostic, including the
 /// summary of what was copied, goes to stderr.
 fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     if crate::wants_help(args) {
@@ -1121,7 +1118,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         match crate::new_session_id() {
             Ok(id) => id,
             Err(err) => {
-                let _ = writeln!(stderr, "haijiawe session fork: {}", one_line(err.message()));
+                let _ = writeln!(stderr, "agent session fork: {}", one_line(err.message()));
                 return EXIT_FAILURE;
             }
         }
@@ -1134,7 +1131,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session fork: read config: {}",
+                "agent session fork: read config: {}",
                 one_line(err.message())
             );
             return EXIT_FAILURE;
@@ -1155,7 +1152,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         Ok(result) => result,
         Err(err) => {
             let message = describe_fork_error(&err, &parent, &new_id);
-            let _ = writeln!(stderr, "haijiawe session fork: {}", one_line(&message));
+            let _ = writeln!(stderr, "agent session fork: {}", one_line(&message));
             // A missing parent or a bad cut is the caller's mistake, not a
             // runtime failure: exit 2 tells a script not to retry it as-is.
             return if is_usage_error(&err) {
@@ -1182,7 +1179,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
             Err(err) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session fork: report: {}",
+                    "agent session fork: report: {}",
                     one_line(&err.to_string())
                 );
                 EXIT_FAILURE
@@ -1193,7 +1190,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     if let Err(err) = writeln!(stdout, "{}", result.session_id) {
         let _ = writeln!(
             stderr,
-            "haijiawe session fork: write session id: {}",
+            "agent session fork: write session id: {}",
             one_line(&err.to_string())
         );
         return EXIT_FAILURE;
@@ -1203,7 +1200,7 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     // that makes the fork reproducible.
     let _ = writeln!(
         stderr,
-        "haijiawe session fork: forked {} at seq {} into {} ({} events, {} bytes)",
+        "agent session fork: forked {} at seq {} into {} ({} events, {} bytes)",
         result.parent_id, result.forked_at_seq, result.session_id, result.events, result.bytes
     );
     EXIT_OK
@@ -1246,7 +1243,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
                         None => {
                             let _ = writeln!(
                                 stderr,
-                                "haijiawe session fork: {name} needs a value\n\n{USAGE}"
+                                "agent session fork: {name} needs a value\n\n{USAGE}"
                             );
                             return Err(EXIT_USAGE);
                         }
@@ -1261,7 +1258,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
                         Err(_) => {
                             let _ = writeln!(
                                 stderr,
-                                "haijiawe session fork: --at {value:?} is not a record number\n"
+                                "agent session fork: --at {value:?} is not a record number\n"
                             );
                             return Err(EXIT_USAGE);
                         }
@@ -1273,7 +1270,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
             other => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe session fork: unknown flag {other:?}\n\n{USAGE}"
+                    "agent session fork: unknown flag {other:?}\n\n{USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
@@ -1286,14 +1283,14 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
     if opt.at_set && opt.at == 0 {
         let _ = writeln!(
             stderr,
-            "haijiawe session fork: --at 0 names no record: seqs are dense from 1\n"
+            "agent session fork: --at 0 names no record: seqs are dense from 1\n"
         );
         return Err(EXIT_USAGE);
     }
     if !opt.new_id.trim().is_empty() && !valid_session_id(opt.new_id.trim()) {
         let _ = writeln!(
             stderr,
-            "haijiawe session fork: --id {:?} is not a usable session id\n",
+            "agent session fork: --id {:?} is not a usable session id\n",
             opt.new_id.trim()
         );
         return Err(EXIT_USAGE);
@@ -1303,7 +1300,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
         many => {
             let _ = writeln!(
                 stderr,
-                "haijiawe session fork: expected exactly one parent session id, got {many}\n\n{USAGE}"
+                "agent session fork: expected exactly one parent session id, got {many}\n\n{USAGE}"
             );
             Err(EXIT_USAGE)
         }
@@ -1327,7 +1324,7 @@ fn valid_session_id(value: &str) -> bool {
 /// "not found" is never ambiguous about *what* was not found.
 fn describe_fork_error(err: &Error, parent: &str, new_id: &str) -> String {
     let text = err.message();
-    // `haijiawe_session::fork` reports a missing parent as "fork parent log does not
+    // `agent_session::fork` reports a missing parent as "fork parent log does not
     // exist"; naming the id turns that into something an operator can act on.
     if text.contains("does not exist") || text.contains("no session log at") {
         return format!("no session {parent} in this data directory ({text})");
@@ -1384,7 +1381,7 @@ mod tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
         assert_eq!(run(&args(&["--help"]), &mut out, &mut err), EXIT_OK);
-        assert!(String::from_utf8_lossy(&out).contains("haijiawe session <command>"));
+        assert!(String::from_utf8_lossy(&out).contains("agent session <command>"));
         assert!(err.is_empty());
     }
 
@@ -1479,7 +1476,7 @@ mod tests {
 
     #[test]
     fn a_missing_parent_is_a_usage_error() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-fork-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-fork-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sessions")).expect("temp dir");
         let sessions = dir.join("sessions");

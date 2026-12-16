@@ -1,12 +1,12 @@
 //! `GET /api/sessions/{id}/delivery` against a real loopback listener.
 //!
-//! The fixture writes the same wrapper `haijiawe verify --session` and `haijiawe pr`
+//! The fixture writes the same wrapper `agent verify --session` and `agent pr`
 //! write under `<dataDir>/reports/sessions/<id>/`. No command is started and no
 //! session log is changed by the route; the session is created only so the
 //! route has something to ask about.
 
-use haijiawe_server::api::Options;
-use haijiawe_server::Server;
+use agent_server::api::Options;
+use agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -37,7 +37,7 @@ struct Fixture {
 impl Fixture {
     fn start(label: &str) -> Self {
         let data_dir = std::env::temp_dir().join(format!(
-            "haijiawe-delivery-route-{}-{}-{}",
+            "agent-delivery-route-{}-{}-{}",
             label,
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -76,7 +76,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");
@@ -111,7 +111,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let request = format!(
-            "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
+            "POST /api/sessions HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n",
             self.addr,
             bytes.len()
         );
@@ -149,7 +149,7 @@ fn verify_wrapper() -> String {
         "recordedAt": 1_700_000_000_000_i64,
         "report": {
             "workspace": "/w",
-            "manifest": ".haijiawe/environment.json",
+            "manifest": ".agent/environment.json",
             "sandbox": "workspace-write",
             "dryRun": false,
             "passed": 1,

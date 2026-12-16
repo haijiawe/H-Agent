@@ -4,8 +4,8 @@
 //! one place that decides what an operator's window means, so `chat`, `web` and
 //! `eval` cannot compact at different points.
 
-use haijiawe_agent::{ContextBudget, Options as AgentOptions};
-use haijiawe_config::Config;
+use agent_agent::{ContextBudget, Options as AgentOptions};
+use agent_config::Config;
 
 /// The budget for one agent loop.
 ///
@@ -35,18 +35,18 @@ pub fn budget(cfg: &Config) -> ContextBudget {
 /// `None` is not the same as an empty block: it keeps the loop from walking the
 /// message list at all, so an operator who has not opted in runs the loop this
 /// crate shipped before the seam existed.
-pub fn prompt_sources(cfg: &Config) -> Option<haijiawe_context::sources::Limits> {
+pub fn prompt_sources(cfg: &Config) -> Option<agent_context::sources::Limits> {
     if !cfg.context.prompt_time && !cfg.context.prompt_references && !cfg.context.session_references
     {
         return None;
     }
-    Some(haijiawe_context::sources::Limits {
+    Some(agent_context::sources::Limits {
         time: cfg.context.prompt_time,
         utc_offset_minutes: cfg.context.utc_offset_minutes,
         references: cfg.context.prompt_references,
         max_file_bytes: usize::try_from(cfg.context.reference_max_bytes).unwrap_or(usize::MAX),
         total_bytes: usize::try_from(cfg.context.reference_total_bytes).unwrap_or(usize::MAX),
-        max_count: haijiawe_context::sources::DEFAULT_MAX_COUNT,
+        max_count: agent_context::sources::DEFAULT_MAX_COUNT,
         session_refs: cfg.context.session_references,
         session_max_bytes: usize::try_from(cfg.context.session_max_bytes).unwrap_or(usize::MAX),
     })
@@ -129,12 +129,9 @@ mod tests {
         let limits = prompt_sources(&cfg).expect("sources");
         assert_eq!(
             limits.file_bytes(),
-            haijiawe_context::sources::DEFAULT_MAX_FILE_BYTES
+            agent_context::sources::DEFAULT_MAX_FILE_BYTES
         );
-        assert_eq!(
-            limits.total(),
-            haijiawe_context::sources::DEFAULT_TOTAL_BYTES
-        );
+        assert_eq!(limits.total(), agent_context::sources::DEFAULT_TOTAL_BYTES);
     }
 
     #[test]
@@ -186,27 +183,27 @@ mod tests {
     }
 
     struct FakeProvider;
-    impl haijiawe_llm::Provider for FakeProvider {
+    impl agent_llm::Provider for FakeProvider {
         fn stream(
             &self,
-            _req: &haijiawe_llm::Request,
-        ) -> haijiawe_core::Result<Box<dyn haijiawe_llm::Stream>> {
-            Err(haijiawe_core::Error::new(
-                haijiawe_core::ErrorKind::Invalid,
+            _req: &agent_llm::Request,
+        ) -> agent_core::Result<Box<dyn agent_llm::Stream>> {
+            Err(agent_core::Error::new(
+                agent_core::ErrorKind::Invalid,
                 "test provider",
             ))
         }
     }
 
     struct FakeLog;
-    impl haijiawe_agent::EventLog for FakeLog {
-        fn append(&self, _event: &haijiawe_core::Event) -> haijiawe_core::Result<u64> {
+    impl agent_agent::EventLog for FakeLog {
+        fn append(&self, _event: &agent_core::Event) -> agent_core::Result<u64> {
             Ok(1)
         }
         fn last_seq(&self) -> u64 {
             0
         }
-        fn read_all(&self) -> haijiawe_core::Result<Vec<haijiawe_core::Event>> {
+        fn read_all(&self) -> agent_core::Result<Vec<agent_core::Event>> {
             Ok(Vec::new())
         }
     }

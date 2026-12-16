@@ -10,9 +10,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
-use haijiawe_agent::{PromptSections, ToolResult, ToolRunner};
-use haijiawe_core::{Error, ErrorKind, Result};
-use haijiawe_llm::{ToolCall, ToolSpec};
+use agent_agent::{PromptSections, ToolResult, ToolRunner};
+use agent_core::{Error, ErrorKind, Result};
+use agent_llm::{ToolCall, ToolSpec};
 
 /// A tool registered in one scope (or shadowing a base tool of the same name).
 pub struct ScopedTool {
@@ -159,7 +159,7 @@ impl AgentScope {
 
     /// Share this scope's prompt sections with a resident agent. Tool changes
     /// still need `scope.runner()` to have been passed as the agent's tools.
-    pub fn attach(&self, agent: &haijiawe_agent::Agent) {
+    pub fn attach(&self, agent: &agent_agent::Agent) {
         agent.attach_prompt_sections(self.prompt_sections());
     }
 
@@ -247,7 +247,7 @@ impl ToolRunner for AgentScope {
 
     fn with_tool_interceptor(
         &self,
-        interceptor: Arc<dyn haijiawe_agent::ToolInterceptor>,
+        interceptor: Arc<dyn agent_agent::ToolInterceptor>,
     ) -> Option<Arc<dyn ToolRunner>> {
         let inner = self.inner.with_tool_interceptor(interceptor)?;
         Some(Arc::new(Self {

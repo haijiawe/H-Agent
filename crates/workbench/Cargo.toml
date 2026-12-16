@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-workbench"
+name = "agent-workbench"
 description = "workbench capability packs parsed from Markdown plus YAML frontmatter"
 version.workspace = true
 edition.workspace = true

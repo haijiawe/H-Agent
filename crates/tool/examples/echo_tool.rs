@@ -3,7 +3,7 @@
 //! Run it with:
 //!
 //! ```text
-//! cargo run -p haijiawe-tool --example echo_tool
+//! cargo run -p agent-tool --example echo_tool
 //! ```
 //!
 //! This example deliberately stops at the registry. A real builtin is wired in
@@ -14,8 +14,8 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use haijiawe_llm::ToolSpec;
-use haijiawe_tool::{decode_args, Call, Registry, Result as ToolResult, Tool};
+use agent_llm::ToolSpec;
+use agent_tool::{decode_args, Call, Registry, Result as ToolResult, Tool};
 use serde::Deserialize;
 use serde_json::json;
 

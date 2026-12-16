@@ -8,11 +8,11 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex};
 
-use haijiawe_agent::search::SearchingRunner;
-use haijiawe_agent::{Cancel, EventLog, ToolResult, ToolRunner};
-use haijiawe_core::{Error, ErrorKind, EventType, Result};
-use haijiawe_llm::{ToolCall, ToolSpec};
-use haijiawe_tool::{
+use agent_agent::search::SearchingRunner;
+use agent_agent::{Cancel, EventLog, ToolResult, ToolRunner};
+use agent_core::{Error, ErrorKind, EventType, Result};
+use agent_llm::{ToolCall, ToolSpec};
+use agent_tool::{
     Call as ToolCallInput, Executor, ExecutorOptions, Limits, Policy, Registry, Tool,
     CODE_CANCELLED, CODE_IO_ERROR,
 };
@@ -38,7 +38,7 @@ pub enum Delivery {
 }
 
 /// What a direct `Runner::run` call needs from its caller. The tool builds one
-/// of these internally; there is no context parameter on `haijiawe_tool::Tool`.
+/// of these internally; there is no context parameter on `agent_tool::Tool`.
 #[derive(Debug, Clone, Default)]
 pub struct CallContext {
     /// Polled by the child agent at every stream boundary.
@@ -274,7 +274,7 @@ impl Runner {
             // for. Queueing here means a background delegation waits its turn
             // like a foreground one.
             if !runner.acquire(&ctx.cancel) {
-                let _ = runner.leave_settlement(&Err(haijiawe_core::Error::new(
+                let _ = runner.leave_settlement(&Err(agent_core::Error::new(
                     ErrorKind::Refused,
                     "subagent: the child was cancelled before it started",
                 )));
@@ -321,17 +321,17 @@ impl Runner {
                 e.message()
             ),
         };
-        let store = haijiawe_session::Store::open(path, haijiawe_session::Options::default())?;
+        let store = agent_session::Store::open(path, agent_session::Options::default())?;
         let mut events = Vec::new();
         store.read_from(0, |ev| {
             events.push(ev.clone());
             Ok(())
         })?;
-        let pending = haijiawe_agent::inbox::fold(&events);
-        let msg = haijiawe_agent::inbox::Msg::new(notice)?.with_source("subagent");
-        let event = haijiawe_agent::inbox::enqueue(
+        let pending = agent_agent::inbox::fold(&events);
+        let msg = agent_agent::inbox::Msg::new(notice)?.with_source("subagent");
+        let event = agent_agent::inbox::enqueue(
             &self.options.parent_session_id,
-            haijiawe_agent::inbox::Target::NextTurn,
+            agent_agent::inbox::Target::NextTurn,
             &pending,
             &msg,
         );
@@ -418,7 +418,7 @@ impl Runner {
         label: Option<&str>,
     ) -> Result<ChildRun> {
         if ctx.cancel.is_cancelled() || self.options.canceller.is_cancelled() {
-            return Err(haijiawe_agent::cancelled_error());
+            return Err(agent_agent::cancelled_error());
         }
 
         let model = if model_override.trim().is_empty() {
@@ -555,7 +555,7 @@ impl Runner {
 
         let store = Arc::new(store);
         let log: Arc<dyn EventLog> = store.clone();
-        let mut agent_opt = haijiawe_agent::Options::new(
+        let mut agent_opt = agent_agent::Options::new(
             Arc::clone(&self.options.provider),
             log,
             model,
@@ -568,7 +568,7 @@ impl Runner {
         agent_opt.clock = Arc::clone(&self.options.clock);
         agent_opt.cancel = ctx.cancel.clone();
 
-        let agent = haijiawe_agent::Agent::new(agent_opt)?;
+        let agent = agent_agent::Agent::new(agent_opt)?;
         self.options
             .canceller
             .register(out.id.clone(), ctx.cancel.clone());
@@ -581,11 +581,11 @@ impl Runner {
         out.steps = run_result.steps;
         out.error = loop_error;
         out.cancelled = ctx.cancel.is_cancelled()
-            || run_result.reason == haijiawe_agent::TURN_CANCELLED
+            || run_result.reason == agent_agent::TURN_CANCELLED
             || out
                 .error
                 .as_ref()
-                .map(haijiawe_agent::is_cancelled)
+                .map(agent_agent::is_cancelled)
                 .unwrap_or(false);
 
         let (turns, text, usage) = read_child_facts(&store);
@@ -639,7 +639,7 @@ impl Runner {
         model_override: &str,
     ) -> Result<ChildRun> {
         if self.options.canceller.is_cancelled() {
-            return Err(haijiawe_agent::cancelled_error());
+            return Err(agent_agent::cancelled_error());
         }
         // A backend resumes in the place the child actually ran. The local log
         // is only the truth for local children; a worker child's transcript is
@@ -689,7 +689,7 @@ impl Runner {
         let tools = self.child_tools(&out.id, &workspace, None, out.depth, tool_filter.as_ref())?;
         let store = Arc::new(store);
         let log: Arc<dyn EventLog> = store.clone();
-        let mut agent_opt = haijiawe_agent::Options::new(
+        let mut agent_opt = agent_agent::Options::new(
             Arc::clone(&self.options.provider),
             log,
             model.clone(),
@@ -703,7 +703,7 @@ impl Runner {
         let cancel = Cancel::default();
         agent_opt.cancel = cancel.clone();
 
-        let agent = haijiawe_agent::Agent::new(agent_opt)?;
+        let agent = agent_agent::Agent::new(agent_opt)?;
         self.options
             .canceller
             .register(out.id.clone(), cancel.clone());
@@ -716,7 +716,7 @@ impl Runner {
         out.model = model;
         out.steps = run_result.steps;
         out.error = loop_error;
-        out.cancelled = run_result.reason == haijiawe_agent::TURN_CANCELLED;
+        out.cancelled = run_result.reason == agent_agent::TURN_CANCELLED;
         let (turns, text, usage) = read_child_facts(&store);
         out.turns = turns;
         out.usage = usage;
@@ -902,24 +902,21 @@ impl Runner {
 #[cfg(test)]
 mod filter_tests {
     use super::*;
-    use haijiawe_agent::ToolResult;
-    use haijiawe_llm::Request;
+    use agent_agent::ToolResult;
+    use agent_llm::Request;
     use serde_json::json;
 
     struct NoProvider;
 
-    impl haijiawe_llm::Provider for NoProvider {
-        fn stream(
-            &self,
-            _request: &Request,
-        ) -> haijiawe_core::Result<Box<dyn haijiawe_llm::Stream>> {
+    impl agent_llm::Provider for NoProvider {
+        fn stream(&self, _request: &Request) -> agent_core::Result<Box<dyn agent_llm::Stream>> {
             Err(Error::new(ErrorKind::Refused, "no model in this test"))
         }
     }
 
     struct ParentTools;
 
-    impl haijiawe_agent::ToolRunner for ParentTools {
+    impl agent_agent::ToolRunner for ParentTools {
         fn specs(&self) -> Vec<ToolSpec> {
             ["fs_read", "fs_write", TOOL_NAME]
                 .into_iter()
@@ -931,7 +928,7 @@ mod filter_tests {
                 .collect()
         }
 
-        fn run(&self, call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: call.name,
                 is_error: false,
@@ -943,11 +940,11 @@ mod filter_tests {
         }
     }
 
-    fn runner(tools: Arc<dyn haijiawe_agent::ToolRunner>) -> Arc<Runner> {
+    fn runner(tools: Arc<dyn agent_agent::ToolRunner>) -> Arc<Runner> {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-subagent-filter-{}-{}",
+            "agent-subagent-filter-{}-{}",
             std::process::id(),
-            haijiawe_core::now_millis()
+            agent_core::now_millis()
         ));
         let mut options = Options::new(
             Arc::new(NoProvider),
@@ -961,7 +958,7 @@ mod filter_tests {
 
     #[test]
     fn a_child_tool_filter_removes_tools_the_persona_did_not_allow() {
-        let parent: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(ParentTools);
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ParentTools);
         let runner = runner(parent);
         let filter = ToolFilter {
             allow: Some(vec!["fs_read".into()]),
@@ -981,7 +978,7 @@ mod filter_tests {
 
     #[test]
     fn no_filter_keeps_the_old_inherit_everything_behaviour() {
-        let parent: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(ParentTools);
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ParentTools);
         let runner = runner(parent);
         let child = runner
             .child_tools("child", "ws", None, 1, None)
@@ -995,11 +992,11 @@ mod filter_tests {
 
     #[test]
     fn search_mode_keeps_core_and_loads_the_hidden_long_tail() {
-        let parent: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(ParentTools);
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ParentTools);
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-subagent-search-{}-{}",
+            "agent-subagent-search-{}-{}",
             std::process::id(),
-            haijiawe_core::now_millis()
+            agent_core::now_millis()
         ));
         let mut options = Options::new(
             Arc::new(NoProvider),
@@ -1046,7 +1043,7 @@ mod filter_tests {
         struct WorkspaceParent {
             seen: Arc<Mutex<String>>,
         }
-        impl haijiawe_agent::ToolRunner for WorkspaceParent {
+        impl agent_agent::ToolRunner for WorkspaceParent {
             fn specs(&self) -> Vec<ToolSpec> {
                 vec![ToolSpec {
                     name: "fs_write".to_string(),
@@ -1054,14 +1051,10 @@ mod filter_tests {
                     schema: json!({"type":"object"}),
                 }]
             }
-            fn run(&self, _call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+            fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
                 panic!("the child must retarget the workspace, not reuse the parent root")
             }
-            fn run_in(
-                &self,
-                _call: ToolCall,
-                workspace: &str,
-            ) -> haijiawe_core::Result<ToolResult> {
+            fn run_in(&self, _call: ToolCall, workspace: &str) -> agent_core::Result<ToolResult> {
                 *self.seen.lock().expect("seen") = workspace.to_string();
                 Ok(ToolResult {
                     output: "written".to_string(),
@@ -1071,7 +1064,7 @@ mod filter_tests {
         }
 
         let seen = Arc::new(Mutex::new(String::new()));
-        let parent: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(WorkspaceParent {
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(WorkspaceParent {
             seen: Arc::clone(&seen),
         });
         let runner = runner(parent);
@@ -1101,7 +1094,7 @@ mod filter_tests {
         struct VerifyingParent {
             calls: Arc<Mutex<Vec<(String, String)>>>,
         }
-        impl haijiawe_agent::ToolRunner for VerifyingParent {
+        impl agent_agent::ToolRunner for VerifyingParent {
             fn specs(&self) -> Vec<ToolSpec> {
                 ["fs_write", "verify"]
                     .into_iter()
@@ -1112,10 +1105,10 @@ mod filter_tests {
                     })
                     .collect()
             }
-            fn run(&self, _call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+            fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
                 panic!("a child must go through run_in")
             }
-            fn run_in(&self, call: ToolCall, workspace: &str) -> haijiawe_core::Result<ToolResult> {
+            fn run_in(&self, call: ToolCall, workspace: &str) -> agent_core::Result<ToolResult> {
                 self.calls
                     .lock()
                     .expect("calls")
@@ -1137,7 +1130,7 @@ mod filter_tests {
         }
 
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let parent: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(VerifyingParent {
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(VerifyingParent {
             calls: Arc::clone(&calls),
         });
         let runner = runner(parent);
@@ -1221,10 +1214,10 @@ fn guard(inner: Arc<dyn Tool>, terminated: Option<&Arc<AtomicBool>>) -> Arc<dyn 
 /// successful `structured_output` result, then read `args` from the `tool/call`
 /// with that same `callId`. Only the last successful submission can exist
 /// because the guard rejects every later call.
-fn read_structured(store: &haijiawe_session::Store) -> Option<Value> {
+fn read_structured(store: &agent_session::Store) -> Option<Value> {
     let mut accepted: std::collections::HashSet<String> = std::collections::HashSet::new();
     if store
-        .read_from(0, |event: &haijiawe_core::Event| {
+        .read_from(0, |event: &agent_core::Event| {
             if event.typ.as_str() != EventType::TOOL_RESULT.as_str() {
                 return Ok(());
             }
@@ -1250,7 +1243,7 @@ fn read_structured(store: &haijiawe_session::Store) -> Option<Value> {
 
     let mut structured = None;
     if store
-        .read_from(0, |event: &haijiawe_core::Event| {
+        .read_from(0, |event: &agent_core::Event| {
             if event.typ.as_str() != EventType::TOOL_CALL.as_str() {
                 return Ok(());
             }
@@ -1273,7 +1266,7 @@ fn read_structured(store: &haijiawe_session::Store) -> Option<Value> {
     structured
 }
 
-/// Adapt a parent `ToolRunner` tool into a `haijiawe_tool::Tool` so it can sit in
+/// Adapt a parent `ToolRunner` tool into a `agent_tool::Tool` so it can sit in
 /// the child registry. The parent's own policy stays with the parent; the
 /// child executor applies its own policy around this call, using the same
 /// optional standing approver the host gave the runner.
@@ -1291,7 +1284,7 @@ impl Tool for AdaptedTool {
         self.spec.clone()
     }
 
-    fn call(&self, call: ToolCallInput) -> haijiawe_tool::Result {
+    fn call(&self, call: ToolCallInput) -> agent_tool::Result {
         let call_id = call.id.clone();
         let tool_name = call.name.clone();
         let tc = ToolCall {
@@ -1304,7 +1297,7 @@ impl Tool for AdaptedTool {
                 .runner
                 .run_in_preapproved(tc, &self.workspace, call.approved_escalation)
             {
-                Ok(r) => haijiawe_tool::Result {
+                Ok(r) => agent_tool::Result {
                     output: r.output,
                     truncated: r.truncated,
                     is_error: r.is_error,
@@ -1318,15 +1311,15 @@ impl Tool for AdaptedTool {
                     parts: r.parts,
                 },
                 Err(e) => {
-                    let code = if haijiawe_agent::is_cancelled(&e) {
+                    let code = if agent_agent::is_cancelled(&e) {
                         CODE_CANCELLED
                     } else {
                         CODE_IO_ERROR
                     };
-                    haijiawe_tool::Result::error(code, e.message())
+                    agent_tool::Result::error(code, e.message())
                 }
             };
-        if !result.is_error && self.verify_allowed && haijiawe_tool::is_edit_tool(&tool_name) {
+        if !result.is_error && self.verify_allowed && agent_tool::is_edit_tool(&tool_name) {
             if let Some(only) = self.runner.auto_verify() {
                 let verify = ToolCall {
                     id: format!("{call_id}#verify"),
@@ -1338,7 +1331,7 @@ impl Tool for AdaptedTool {
                     .run_in_preapproved(verify, &self.workspace, false)
                 {
                     Ok(v) => {
-                        let verify = haijiawe_tool::Result {
+                        let verify = agent_tool::Result {
                             output: v.output,
                             truncated: v.truncated,
                             is_error: v.is_error,
@@ -1366,14 +1359,14 @@ impl Tool for AdaptedTool {
     }
 }
 
-/// A `haijiawe_tool::Executor` wrapped as the agent's `ToolRunner`. Executor owns
+/// A `agent_tool::Executor` wrapped as the agent's `ToolRunner`. Executor owns
 /// policy, limits and the optional host-supplied approver; it also records the
 /// tool decision and duration in the event payload via `tool/result` meta.
 struct ChildToolRunner {
     registry: Arc<Registry>,
     policy: Option<Arc<dyn Policy>>,
     /// `None` unless the host gave a standing grant. The child cannot prompt.
-    approver: Option<Arc<dyn haijiawe_tool::Approver>>,
+    approver: Option<Arc<dyn agent_tool::Approver>>,
     limits: Limits,
     workspace: String,
 }
@@ -1387,14 +1380,14 @@ impl ChildToolRunner {
                 approver: self.approver.clone(),
                 limits: self.limits,
                 workspace: self.workspace.clone(),
-                spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: agent_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },
         )
     }
 
-    fn adapt(result: haijiawe_tool::Result) -> ToolResult {
+    fn adapt(result: agent_tool::Result) -> ToolResult {
         ToolResult {
             output: result.output,
             is_error: result.is_error,

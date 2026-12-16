@@ -19,7 +19,7 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
         match arg.as_str() {
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "haijiawe self: --model needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "agent self: --model needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -27,17 +27,17 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
             }
             "--task" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "haijiawe self: --task needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "agent self: --task needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(stderr, "haijiawe self: --task needs a value\n\n{USAGE}");
+                    let _ = writeln!(stderr, "agent self: --task needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 if task.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: only one --task may be given\n\n{USAGE}"
+                        "agent self: only one --task may be given\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -46,11 +46,11 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
             }
             "--verify" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "haijiawe self: --verify needs a command\n\n{USAGE}");
+                    let _ = writeln!(stderr, "agent self: --verify needs a command\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(stderr, "haijiawe self: --verify needs a command\n\n{USAGE}");
+                    let _ = writeln!(stderr, "agent self: --verify needs a command\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 verify = Some(value.clone());
@@ -66,14 +66,14 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(stderr, "haijiawe self: unknown flag {other:?}\n\n{USAGE}");
+                let _ = writeln!(stderr, "agent self: unknown flag {other:?}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 if brief.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: unexpected argument {:?}\n\n{USAGE}",
+                        "agent self: unexpected argument {:?}\n\n{USAGE}",
                         one_line(other)
                     );
                     return Err(EXIT_USAGE);
@@ -85,14 +85,14 @@ pub(super) fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, 
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-verify and --verify cannot be combined\n\n{USAGE}"
+            "agent self: --no-verify and --verify cannot be combined\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let Some(brief) = brief else {
         let _ = writeln!(
             stderr,
-            "haijiawe self: repair needs a brief directory\n\n{USAGE}"
+            "agent self: repair needs a brief directory\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -126,16 +126,13 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
         match arg.as_str() {
             "--task" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --task needs a value\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --task needs a value\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || task.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: exactly one non-empty --task is required\n\n{CYCLE_USAGE}"
+                        "agent self: exactly one non-empty --task is required\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -144,10 +141,7 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --model needs a value\n\n{CYCLE_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --model needs a value\n\n{CYCLE_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -157,21 +151,21 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --rounds needs a value\n\n{CYCLE_USAGE}"
+                        "agent self: --rounds needs a value\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 let Ok(parsed) = value.parse::<usize>() else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --rounds must be an integer from 1 to 5\n\n{CYCLE_USAGE}"
+                        "agent self: --rounds must be an integer from 1 to 5\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if !(1..=5).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --rounds must be from 1 to 5\n\n{CYCLE_USAGE}"
+                        "agent self: --rounds must be from 1 to 5\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -182,14 +176,14 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{CYCLE_USAGE}"
+                        "agent self: --verify needs a command\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{CYCLE_USAGE}"
+                        "agent self: --verify needs a command\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -200,14 +194,14 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{CYCLE_USAGE}"
+                        "agent self: --out needs a directory\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{CYCLE_USAGE}"
+                        "agent self: --out needs a directory\n\n{CYCLE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -225,14 +219,14 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unknown flag {other:?}\n\n{CYCLE_USAGE}"
+                    "agent self: unknown flag {other:?}\n\n{CYCLE_USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unexpected argument {:?}\n\n{CYCLE_USAGE}",
+                    "agent self: unexpected argument {:?}\n\n{CYCLE_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -242,14 +236,14 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-verify and --verify cannot be combined\n\n{CYCLE_USAGE}"
+            "agent self: --no-verify and --verify cannot be combined\n\n{CYCLE_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let Some(task) = task else {
         let _ = writeln!(
             stderr,
-            "haijiawe self: cycle needs --task <id>, for example --task G6\n\n{CYCLE_USAGE}"
+            "agent self: cycle needs --task <id>, for example --task G6\n\n{CYCLE_USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -289,14 +283,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --baseline needs a file\n\n{EVOLVE_USAGE}"
+                        "agent self: --baseline needs a file\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || baseline.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: exactly one non-empty --baseline is required\n\n{EVOLVE_USAGE}"
+                        "agent self: exactly one non-empty --baseline is required\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -307,7 +301,7 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --model needs a value\n\n{EVOLVE_USAGE}"
+                        "agent self: --model needs a value\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
@@ -318,21 +312,21 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --rounds needs a value\n\n{EVOLVE_USAGE}"
+                        "agent self: --rounds needs a value\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 let Ok(parsed) = value.parse::<usize>() else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --rounds must be an integer from 1 to 5\n\n{EVOLVE_USAGE}"
+                        "agent self: --rounds must be an integer from 1 to 5\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if !(1..=5).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --rounds must be from 1 to 5\n\n{EVOLVE_USAGE}"
+                        "agent self: --rounds must be from 1 to 5\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -343,14 +337,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{EVOLVE_USAGE}"
+                        "agent self: --verify needs a command\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{EVOLVE_USAGE}"
+                        "agent self: --verify needs a command\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -361,14 +355,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{EVOLVE_USAGE}"
+                        "agent self: --out needs a directory\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{EVOLVE_USAGE}"
+                        "agent self: --out needs a directory\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -379,14 +373,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --ledger needs a file\n\n{EVOLVE_USAGE}"
+                        "agent self: --ledger needs a file\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --ledger needs a file\n\n{EVOLVE_USAGE}"
+                        "agent self: --ledger needs a file\n\n{EVOLVE_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -407,14 +401,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unknown flag {other:?}\n\n{EVOLVE_USAGE}"
+                    "agent self: unknown flag {other:?}\n\n{EVOLVE_USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unexpected argument {:?}\n\n{EVOLVE_USAGE}",
+                    "agent self: unexpected argument {:?}\n\n{EVOLVE_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -424,14 +418,14 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-verify and --verify cannot be combined\n\n{EVOLVE_USAGE}"
+            "agent self: --no-verify and --verify cannot be combined\n\n{EVOLVE_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if no_ledger && ledger.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-ledger and --ledger cannot be combined\n\n{EVOLVE_USAGE}"
+            "agent self: --no-ledger and --ledger cannot be combined\n\n{EVOLVE_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -475,16 +469,13 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
         match arg.as_str() {
             "--from" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --from needs a card id\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --from needs a card id\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || from.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: exactly one non-empty --from is required\n\n{GROW_USAGE}"
+                        "agent self: exactly one non-empty --from is required\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -495,14 +486,14 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --card needs a JSON card file\n\n{GROW_USAGE}"
+                        "agent self: --card needs a JSON card file\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || card.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: exactly one non-empty --card is allowed\n\n{GROW_USAGE}"
+                        "agent self: exactly one non-empty --card is allowed\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -511,10 +502,7 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --model needs a value\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --model needs a value\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -524,14 +512,14 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{GROW_USAGE}"
+                        "agent self: --verify needs a command\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{GROW_USAGE}"
+                        "agent self: --verify needs a command\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -542,14 +530,14 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{GROW_USAGE}"
+                        "agent self: --out needs a directory\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{GROW_USAGE}"
+                        "agent self: --out needs a directory\n\n{GROW_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -558,17 +546,11 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--ledger" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --ledger needs a file\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --ledger needs a file\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --ledger needs a file\n\n{GROW_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --ledger needs a file\n\n{GROW_USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 ledger = Some(PathBuf::from(value));
@@ -585,16 +567,13 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(
-                    stderr,
-                    "haijiawe self: unknown flag {other:?}\n\n{GROW_USAGE}"
-                );
+                let _ = writeln!(stderr, "agent self: unknown flag {other:?}\n\n{GROW_USAGE}");
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unexpected argument {:?}\n\n{GROW_USAGE}",
+                    "agent self: unexpected argument {:?}\n\n{GROW_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -604,21 +583,21 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-verify and --verify cannot be combined\n\n{GROW_USAGE}"
+            "agent self: --no-verify and --verify cannot be combined\n\n{GROW_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if no_ledger && ledger.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-ledger and --ledger cannot be combined\n\n{GROW_USAGE}"
+            "agent self: --no-ledger and --ledger cannot be combined\n\n{GROW_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let Some(from) = from else {
         let _ = writeln!(
             stderr,
-            "haijiawe self: grow needs --from <card>\n\n{GROW_USAGE}"
+            "agent self: grow needs --from <card>\n\n{GROW_USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -661,14 +640,14 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --from needs a card id\n\n{CODIFY_USAGE}"
+                        "agent self: --from needs a card id\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || from.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: exactly one non-empty --from is required\n\n{CODIFY_USAGE}"
+                        "agent self: exactly one non-empty --from is required\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -677,16 +656,13 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--name" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe self: --name needs a value\n\n{CODIFY_USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent self: --name needs a value\n\n{CODIFY_USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || name.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: exactly one non-empty --name is required\n\n{CODIFY_USAGE}"
+                        "agent self: exactly one non-empty --name is required\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -697,7 +673,7 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --model needs a value\n\n{CODIFY_USAGE}"
+                        "agent self: --model needs a value\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
@@ -708,7 +684,7 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --smoke-card needs a card id\n\n{CODIFY_USAGE}"
+                        "agent self: --smoke-card needs a card id\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
@@ -719,14 +695,14 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{CODIFY_USAGE}"
+                        "agent self: --verify needs a command\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --verify needs a command\n\n{CODIFY_USAGE}"
+                        "agent self: --verify needs a command\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -737,14 +713,14 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{CODIFY_USAGE}"
+                        "agent self: --out needs a directory\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --out needs a directory\n\n{CODIFY_USAGE}"
+                        "agent self: --out needs a directory\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -755,14 +731,14 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --ledger needs a file\n\n{CODIFY_USAGE}"
+                        "agent self: --ledger needs a file\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe self: --ledger needs a file\n\n{CODIFY_USAGE}"
+                        "agent self: --ledger needs a file\n\n{CODIFY_USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -782,14 +758,14 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unknown flag {other:?}\n\n{CODIFY_USAGE}"
+                    "agent self: unknown flag {other:?}\n\n{CODIFY_USAGE}"
                 );
                 return Err(EXIT_USAGE);
             }
             other => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe self: unexpected argument {:?}\n\n{CODIFY_USAGE}",
+                    "agent self: unexpected argument {:?}\n\n{CODIFY_USAGE}",
                     one_line(other)
                 );
                 return Err(EXIT_USAGE);
@@ -799,21 +775,21 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
     if no_verify && verify.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-verify and --verify cannot be combined\n\n{CODIFY_USAGE}"
+            "agent self: --no-verify and --verify cannot be combined\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     if no_ledger && ledger.is_some() {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --no-ledger and --ledger cannot be combined\n\n{CODIFY_USAGE}"
+            "agent self: --no-ledger and --ledger cannot be combined\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     }
     let (Some(from), Some(name)) = (from, name) else {
         let _ = writeln!(
             stderr,
-            "haijiawe self: skill needs --from <card> and --name <name>\n\n{CODIFY_USAGE}"
+            "agent self: skill needs --from <card> and --name <name>\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -823,7 +799,7 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
     {
         let _ = writeln!(
             stderr,
-            "haijiawe self: --name must be a lowercase ASCII slug\n\n{CODIFY_USAGE}"
+            "agent self: --name must be a lowercase ASCII slug\n\n{CODIFY_USAGE}"
         );
         return Err(EXIT_USAGE);
     }

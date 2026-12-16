@@ -9,6 +9,332 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agent-agent"
+version = "0.2.1"
+dependencies = [
+ "agent-context",
+ "agent-core",
+ "agent-llm",
+ "agent-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-bench"
+version = "0.2.1"
+dependencies = [
+ "agent-agent",
+ "agent-core",
+ "agent-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-cli"
+version = "0.2.1"
+dependencies = [
+ "agent-agent",
+ "agent-config",
+ "agent-context",
+ "agent-core",
+ "agent-exec",
+ "agent-experts",
+ "agent-goal",
+ "agent-llm",
+ "agent-market",
+ "agent-mcp",
+ "agent-net",
+ "agent-plugin",
+ "agent-protocol",
+ "agent-runtime",
+ "agent-sandbox",
+ "agent-schedule",
+ "agent-server",
+ "agent-session",
+ "agent-skill",
+ "agent-store",
+ "agent-subagent",
+ "agent-team",
+ "agent-tool",
+ "agent-workbench",
+ "ctrlc",
+ "getrandom 0.3.4",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "windows-sys 0.52.0",
+ "zip",
+]
+
+[[package]]
+name = "agent-config"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-context"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-core"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-e2e"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "agent-exec"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "agent-experts"
+version = "0.2.1"
+
+[[package]]
+name = "agent-goal"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-kernel"
+version = "0.2.1"
+dependencies = [
+ "agent-agent",
+ "agent-config",
+ "agent-core",
+ "agent-llm",
+ "agent-runtime",
+ "agent-session",
+ "agent-tool",
+]
+
+[[package]]
+name = "agent-llm"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "agent-market"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "agent-net",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-mcp"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "agent-net"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "agent-plugin"
+version = "0.2.1"
+dependencies = [
+ "agent-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-protocol"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-runtime"
+version = "0.2.1"
+dependencies = [
+ "agent-agent",
+ "agent-config",
+ "agent-context",
+ "agent-core",
+ "agent-exec",
+ "agent-experts",
+ "agent-llm",
+ "agent-mcp",
+ "agent-net",
+ "agent-plugin",
+ "agent-sandbox",
+ "agent-session",
+ "agent-skill",
+ "agent-subagent",
+ "agent-team",
+ "agent-tool",
+ "agent-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-sandbox"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-schedule"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-server"
+version = "0.2.1"
+dependencies = [
+ "agent-agent",
+ "agent-core",
+ "agent-goal",
+ "agent-protocol",
+ "agent-schedule",
+ "agent-session",
+ "agent-subagent",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-session"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-skill"
+version = "0.2.1"
+
+[[package]]
+name = "agent-store"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "agent-protocol",
+ "agent-session",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-subagent"
+version = "0.2.1"
+dependencies = [
+ "agent-agent",
+ "agent-core",
+ "agent-llm",
+ "agent-session",
+ "agent-tool",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-team"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "agent-exec",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-tool"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "agent-exec",
+ "agent-llm",
+ "agent-net",
+ "flate2",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-workbench"
+version = "0.2.1"
+
+[[package]]
+name = "agent-ws"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "agent-server",
+ "serde_json",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,332 +492,6 @@ dependencies = [
  "libc",
  "r-efi",
  "wasip2",
-]
-
-[[package]]
-name = "haijiawe-agent"
-version = "0.2.1"
-dependencies = [
- "haijiawe-context",
- "haijiawe-core",
- "haijiawe-llm",
- "haijiawe-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-bench"
-version = "0.2.1"
-dependencies = [
- "haijiawe-agent",
- "haijiawe-core",
- "haijiawe-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-cli"
-version = "0.2.1"
-dependencies = [
- "ctrlc",
- "getrandom 0.3.4",
- "haijiawe-agent",
- "haijiawe-config",
- "haijiawe-context",
- "haijiawe-core",
- "haijiawe-exec",
- "haijiawe-experts",
- "haijiawe-goal",
- "haijiawe-llm",
- "haijiawe-market",
- "haijiawe-mcp",
- "haijiawe-net",
- "haijiawe-plugin",
- "haijiawe-protocol",
- "haijiawe-runtime",
- "haijiawe-sandbox",
- "haijiawe-schedule",
- "haijiawe-server",
- "haijiawe-session",
- "haijiawe-skill",
- "haijiawe-store",
- "haijiawe-subagent",
- "haijiawe-team",
- "haijiawe-tool",
- "haijiawe-workbench",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "windows-sys 0.52.0",
- "zip",
-]
-
-[[package]]
-name = "haijiawe-config"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-context"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-core"
-version = "0.2.1"
-dependencies = [
- "base64",
- "getrandom 0.3.4",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-e2e"
-version = "0.2.1"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-exec"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "haijiawe-experts"
-version = "0.2.1"
-
-[[package]]
-name = "haijiawe-goal"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-kernel"
-version = "0.2.1"
-dependencies = [
- "haijiawe-agent",
- "haijiawe-config",
- "haijiawe-core",
- "haijiawe-llm",
- "haijiawe-runtime",
- "haijiawe-session",
- "haijiawe-tool",
-]
-
-[[package]]
-name = "haijiawe-llm"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "haijiawe-market"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "haijiawe-net",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-mcp"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "haijiawe-net"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "haijiawe-plugin"
-version = "0.2.1"
-dependencies = [
- "haijiawe-mcp",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-protocol"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-runtime"
-version = "0.2.1"
-dependencies = [
- "haijiawe-agent",
- "haijiawe-config",
- "haijiawe-context",
- "haijiawe-core",
- "haijiawe-exec",
- "haijiawe-experts",
- "haijiawe-llm",
- "haijiawe-mcp",
- "haijiawe-net",
- "haijiawe-plugin",
- "haijiawe-sandbox",
- "haijiawe-session",
- "haijiawe-skill",
- "haijiawe-subagent",
- "haijiawe-team",
- "haijiawe-tool",
- "haijiawe-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-sandbox"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-schedule"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-server"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "haijiawe-agent",
- "haijiawe-core",
- "haijiawe-goal",
- "haijiawe-protocol",
- "haijiawe-schedule",
- "haijiawe-session",
- "haijiawe-subagent",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-session"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-skill"
-version = "0.2.1"
-
-[[package]]
-name = "haijiawe-store"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "haijiawe-protocol",
- "haijiawe-session",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-subagent"
-version = "0.2.1"
-dependencies = [
- "haijiawe-agent",
- "haijiawe-core",
- "haijiawe-llm",
- "haijiawe-session",
- "haijiawe-tool",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-team"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "haijiawe-exec",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-tool"
-version = "0.2.1"
-dependencies = [
- "flate2",
- "haijiawe-core",
- "haijiawe-exec",
- "haijiawe-llm",
- "haijiawe-net",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "haijiawe-workbench"
-version = "0.2.1"
-
-[[package]]
-name = "haijiawe-ws"
-version = "0.2.1"
-dependencies = [
- "haijiawe-core",
- "haijiawe-server",
- "serde_json",
 ]
 
 [[package]]

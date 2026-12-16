@@ -55,8 +55,8 @@ impl Default for GoalEndTool {
 }
 
 impl Tool for GoalEndTool {
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "goal_end".into(),
             description: "Declare the current goal finished, or say what blocks it.\n\nWhen to use: a goal is active and the harness keeps opening rounds. Call it as soon as the condition is met, or with reason \"blocked\" when no further round can help — a missing credential, a decision only a human can make, a failing external service.\n\ncomplete means done and checkable: say in the note what proves it. blocked means say precisely what stops you and what a human must do. Do not call it to escape difficulty; being unsure how to continue is what the next round is for.\n\nThe harness records the reason and stops opening rounds. Nothing here writes files.".into(),
             schema: json!({

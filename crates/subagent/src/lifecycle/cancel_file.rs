@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use haijiawe_core::{Error, ErrorKind, Result};
+use agent_core::{Error, ErrorKind, Result};
 
 use crate::child::is_child_id;
 
@@ -68,7 +68,7 @@ mod tests {
 
     fn dir(label: &str) -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("haijiawe-cancel-{label}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("agent-cancel-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("temp dir");
         path

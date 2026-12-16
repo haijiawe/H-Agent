@@ -7,7 +7,7 @@
 //! pinned here, independently of how it is produced: this file says what the
 //! gate decides, the table says why.
 
-use haijiawe_tool::{default_rules, Call, ACTION_ALLOW, ACTION_ASK, ACTION_DENY};
+use agent_tool::{default_rules, Call, ACTION_ALLOW, ACTION_ASK, ACTION_DENY};
 use serde_json::json;
 
 /// Sorted by name; `pairs` sorts before comparing.
@@ -158,11 +158,11 @@ fn the_write_rules_carry_the_any_path() {
 /// that absence *is* the decision.
 #[test]
 fn every_wired_builtin_has_a_class_and_a_pinned_decision() {
-    use haijiawe_tool::builtin::{all, Options};
-    use haijiawe_tool::{action_for, Class};
+    use agent_tool::builtin::{all, Options};
+    use agent_tool::{action_for, Class};
     use std::collections::BTreeMap;
 
-    let classes: BTreeMap<&str, Class> = haijiawe_tool::policy::declared()
+    let classes: BTreeMap<&str, Class> = agent_tool::policy::declared()
         .iter()
         .map(|(name, class, _)| (*name, *class))
         .collect();

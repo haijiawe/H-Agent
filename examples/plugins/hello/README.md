@@ -5,20 +5,20 @@
 ## 试一下
 
 ```text
-haijiawe plugin call hello greet --args '{"name":"world"}'
+agent plugin call hello greet --args '{"name":"world"}'
 # hello, world
 ```
 
 想让它出现在 `plugin list` 里，把目录放到 `<dataDir>/plugins/` 下：
 
 ```text
-haijiawe plugin doctor                    # 打印 root: <dataDir>/plugins
+agent plugin doctor                    # 打印 root: <dataDir>/plugins
 ```
 
-或者从市场安装，`haijiawe market pack` 产出的就是这个形状：
+或者从市场安装，`agent market pack` 产出的就是这个形状：
 
 ```text
-haijiawe market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
+agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 # packed hello 1.0.0 (2 file(s)) + dist/index.json
 ```
 

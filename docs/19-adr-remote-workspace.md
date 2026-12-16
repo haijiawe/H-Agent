@@ -8,29 +8,29 @@
 
 SSH 远端模式（没有 `--ssh-fs` 时）只支持一种工作区拓扑：**本地工作区与 `--ssh-workspace` 是同一棵活树，并且两边都可写。** 显式的 `--ssh-fs` 是另一种拓扑：文件工具直接在远端写，不需要共享树；它由 ADR-0007 定义，本文其余部分描述默认模式。
 
-HAIJIWE 不创建、不挂载、不同步这棵树。操作者用共享挂载（SMB/NFS/SSHFS 或 Docker bind）或一个**正在运行的双向同步**把它接起来。启动时（`verify --dry-run` 除外）HAIJIWE 在两边 `.haijiawe/` 各写一个一次性标记并互相读回；任一方向看不见、或远端不能写，都在第一轮/第一条命令之前退 `1`。
+AGENT 不创建、不挂载、不同步这棵树。操作者用共享挂载（SMB/NFS/SSHFS 或 Docker bind）或一个**正在运行的双向同步**把它接起来。启动时（`verify --dry-run` 除外）AGENT 在两边 `.agent/` 各写一个一次性标记并互相读回；任一方向看不见、或远端不能写，都在第一轮/第一条命令之前退 `1`。
 
 这里的“同一棵”是**同一时刻的同一份内容**，不是“有相同文件的一次性拷贝”。一次性 `git clone`、单向 `rsync`、或只在开会话前同步一次，都不满足；它们会在 agent 运行期间分叉，而 `fs_*` 仍然只写本地那一侧。
 
 ## 2. 为什么默认模式不是远端 FS 代理
 
-在 ADR-0006 写下时，`fs_*`、`read_image`、`worktree` 和 `haijiawe web` 的文件面板仍然调用本地文件系统。如果只把其中一两个工具改成远端代理，另外几个仍是本地，那么一次会话里“模型读到的是远端、编辑器看到的是本地、`fs_write` 写回本地”会比现在的分叉更隐蔽。要做远端 FS，必须一次把整套文件工具换到一个工作区后端，并同时处理二进制、glob/grep、spill、图片和 Web 编辑器；那是另一个决定，不是远端 shell 的补丁。
+在 ADR-0006 写下时，`fs_*`、`read_image`、`worktree` 和 `agent web` 的文件面板仍然调用本地文件系统。如果只把其中一两个工具改成远端代理，另外几个仍是本地，那么一次会话里“模型读到的是远端、编辑器看到的是本地、`fs_write` 写回本地”会比现在的分叉更隐蔽。要做远端 FS，必须一次把整套文件工具换到一个工作区后端，并同时处理二进制、glob/grep、spill、图片和 Web 编辑器；那是另一个决定，不是远端 shell 的补丁。
 
-ADR-0007 后来做了这个决定：`--ssh-fs` 把五个 `fs_*` 工具整体换成远端后端，并让 `read_image`、`environment`、`present`、`worktree` 与远端运行时可用时的 `browser_check` 走远端实现；`haijiawe web --ssh-fs` 的文件树、打开/保存/还原、diff、搜索、终端也走同一棵远端树，交付面板还能借它直接打开远端 `present` 的文件。显式 `--ssh-fs` 不要求共享树，但也不假装自己支持它。`--ssh-sandbox` 是独立的显式远端写/超时约束，默认模式仍以远端账户为边界。
+ADR-0007 后来做了这个决定：`--ssh-fs` 把五个 `fs_*` 工具整体换成远端后端，并让 `read_image`、`environment`、`present`、`worktree` 与远端运行时可用时的 `browser_check` 走远端实现；`agent web --ssh-fs` 的文件树、打开/保存/还原、diff、搜索、终端也走同一棵远端树，交付面板还能借它直接打开远端 `present` 的文件。显式 `--ssh-fs` 不要求共享树，但也不假装自己支持它。`--ssh-sandbox` 是独立的显式远端写/超时约束，默认模式仍以远端账户为边界。
 
 ## 3. 操作者怎么接这棵树
 
-以下只是常见接法；HAIJIWE 不会替你执行其中任何一条。
+以下只是常见接法；AGENT 不会替你执行其中任何一条。
 
 - **Docker / 容器**：`docker run -v <本地绝对路径>:/workspace ...`，再把 SSH 端口映射出来，`--ssh-workspace /workspace`。这是本树真实验收用过的方式。
 - **Linux / macOS**：用 SMB/NFS 挂载，或 `sshfs user@host:/srv/repo /local/repo`；挂载点必须可写。
 - **Windows**：用 `net use` 挂 SMB，或用 SSHFS-Win 挂到盘符；Docker Desktop 的 bind mount 也可以。
-- **双向同步**：`unison`、`rsync` 双向循环、Syncthing 等必须**持续运行**，并且冲突策略可解释；HAIJIWE 只负责探测，不负责替你解决冲突。
+- **双向同步**：`unison`、`rsync` 双向循环、Syncthing 等必须**持续运行**，并且冲突策略可解释；AGENT 只负责探测，不负责替你解决冲突。
 
 接好后先跑一次只读探测：
 
 ```text
-haijiawe verify --workspace <本地目录> --sandbox full-access \
+agent verify --workspace <本地目录> --sandbox full-access \
   --ssh <target> --ssh-workspace <远端绝对路径> \
   --remote-check
 ```
@@ -58,7 +58,7 @@ because fs_* tools still write through the local tree; a read-only remote tree i
 
 - 一条命令和它的文件副作用在同一棵树上；`fs_*` 的本地写会立刻被远端 `shell` 看到。
 - 树不对、远端只读、本地只读时在第一轮之前失败，而不是跑完一轮再解释。
-- 操作者不需要学习新的 HAIJIWE 配置；挂载和 SSH 认证仍由操作系统与 `~/.ssh/config` 负责。
+- 操作者不需要学习新的 AGENT 配置；挂载和 SSH 认证仍由操作系统与 `~/.ssh/config` 负责。
 
 **不买：**
 

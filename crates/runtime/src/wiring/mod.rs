@@ -6,7 +6,7 @@
 //! outside this process (MCP servers, installed skills, subagent delegation,
 //! plugins, experts and teams).
 //!
-//! This lives in `haijiawe-runtime`, not in `haijiawe-tool`, because it is the
+//! This lives in `agent-runtime`, not in `agent-tool`, because it is the
 //! place that knows all three of "what the operator configured", "which
 //! process owns the MCP children" and "who is allowed to approve". The host
 //! supplies those as `BuildOptions`; the runtime owns the resulting registry,
@@ -35,20 +35,20 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 #[cfg(test)]
-use haijiawe_config::Config;
-use haijiawe_llm::ToolSpec;
+use agent_config::Config;
+use agent_llm::ToolSpec;
 #[cfg(test)]
-use haijiawe_mcp::ToolDef;
+use agent_mcp::ToolDef;
 #[cfg(test)]
-use haijiawe_mcp::{CallResult, Content};
-use haijiawe_mcp::{Client, Server as McpServer};
+use agent_mcp::{CallResult, Content};
+use agent_mcp::{Client, Server as McpServer};
 #[cfg(test)]
-use haijiawe_skill::{Set as SkillSet, Skill};
-use haijiawe_tool::{
+use agent_skill::{Set as SkillSet, Skill};
+use agent_tool::{
     Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, Tool, ACTION_ASK,
 };
 #[cfg(test)]
-use haijiawe_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
+use agent_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
 
 use serde_json::{json, Value};
 
@@ -78,7 +78,7 @@ pub const MCP_NAME_PREFIX: &str = "mcp__";
 /// The MCP call succeeded at the protocol level but the server said the tool
 /// failed. The model should read the text and decide.
 pub const CODE_MCP_TOOL_ERROR: &str = "mcp_tool_error";
-/// The server is gone for the rest of the session (sticky in `haijiawe-mcp`).
+/// The server is gone for the rest of the session (sticky in `agent-mcp`).
 pub const CODE_MCP_SERVER_GONE: &str = "mcp_server_gone";
 /// A transport or protocol failure that is the remote's fault.
 pub const CODE_MCP_CALL_FAILED: &str = "mcp_call_failed";
@@ -112,11 +112,11 @@ const SKILL_TOOL_SCHEMA: &str = r#"{
 pub type Notes = Vec<String>;
 
 /// Host-provided MCP OAuth lookup. The interactive browser/loopback login lives
-/// in the host (today, `haijiawe-cli`); the reusable runtime only asks for a token.
+/// in the host (today, `agent-cli`); the reusable runtime only asks for a token.
 pub trait McpAuth: Send + Sync {
     fn access_token(
         &self,
-        oauth: &haijiawe_config::MCPOAuthConfig,
+        oauth: &agent_config::MCPOAuthConfig,
         server: &str,
         data_dir: &str,
         ca_file: Option<&str>,
@@ -131,17 +131,17 @@ pub trait McpAuth: Send + Sync {
 /// wrapper lets new remote tools ask without losing the base mode.
 struct OverlayPolicy {
     base: Rules,
-    extra: Arc<RwLock<Vec<haijiawe_tool::Rule>>>,
+    extra: Arc<RwLock<Vec<agent_tool::Rule>>>,
 }
 
 impl OverlayPolicy {
-    fn new(base: Rules, extra: Arc<RwLock<Vec<haijiawe_tool::Rule>>>) -> Self {
+    fn new(base: Rules, extra: Arc<RwLock<Vec<agent_tool::Rule>>>) -> Self {
         Self { base, extra }
     }
 }
 
 /// Append one bridge rule unless the exact rule is already there.
-fn push_bridge_rule(extra: &Arc<RwLock<Vec<haijiawe_tool::Rule>>>, rule: haijiawe_tool::Rule) {
+fn push_bridge_rule(extra: &Arc<RwLock<Vec<agent_tool::Rule>>>, rule: agent_tool::Rule) {
     let mut rules = extra
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -171,9 +171,9 @@ impl Policy for OverlayPolicy {
                 continue;
             }
             let decision = match rule.action.as_str() {
-                haijiawe_tool::ACTION_ALLOW => Decision::Allow,
-                haijiawe_tool::ACTION_ASK => Decision::Ask,
-                haijiawe_tool::ACTION_DENY => Decision::Deny,
+                agent_tool::ACTION_ALLOW => Decision::Allow,
+                agent_tool::ACTION_ASK => Decision::Ask,
+                agent_tool::ACTION_DENY => Decision::Deny,
                 _ => continue,
             };
             return (
@@ -199,23 +199,23 @@ pub struct WiredTools {
     pub registry: Arc<Registry>,
     pub policy: Arc<dyn Policy>,
     pub notes: Notes,
-    approver: Option<Arc<dyn haijiawe_tool::Approver>>,
+    approver: Option<Arc<dyn agent_tool::Approver>>,
     limits: Limits,
     workspace: String,
     clients: Vec<Arc<Mutex<Box<dyn Client>>>>,
     /// Kept alive for the life of the turn: dropping a `Host` unloads every
     /// plugin, and a plugin tool that outlived its host would fail on its first
     /// call with "not loaded".
-    plugins: Option<Arc<haijiawe_plugin::Host>>,
+    plugins: Option<Arc<agent_plugin::Host>>,
     /// The rewrite seams contributed by loaded plugins. Empty when no enabled
     /// plugin claims any hook phase, and empty is inert: the loop then never
     /// consults a hook and writes no `hook/rewrite`.
-    hooks: haijiawe_agent::Hooks,
+    hooks: agent_agent::Hooks,
     /// The seam `run_script` needs: a tool cannot hold the executor that runs
     /// it, because the executor holds the registry that holds the tool. Wiring
     /// builds both in this order, so the tool gets a slot and every executor
     /// built here installs itself into it. `None` when `ptc.enabled` is off.
-    script_slot: Option<haijiawe_tool::ptc::Slot>,
+    script_slot: Option<agent_tool::ptc::Slot>,
     /// `Some(only)` when the config asked for a verify after every file edit and
     /// this registry actually carries `verify`. Computed once at build so the
     /// loop-facing runner and the subagent adapters cannot disagree.
@@ -244,8 +244,8 @@ impl WiredTools {
                 approver: self.approver.clone(),
                 limits: self.limits,
                 workspace: self.workspace.clone(),
-                spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: agent_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },
         );
@@ -261,7 +261,7 @@ impl WiredTools {
     /// and the tool was never registered to notice.
     fn install_script(&self, executor: &Executor) {
         if let Some(slot) = &self.script_slot {
-            haijiawe_tool::ptc::install(slot, Arc::new(executor.clone()));
+            agent_tool::ptc::install(slot, Arc::new(executor.clone()));
         }
         // `agent()` is not filled here: it starts a child through the same worker
         // path `team` uses, so it does not depend on which executor is running
@@ -284,13 +284,13 @@ impl WiredTools {
     /// off and every long-tail schema on every request — the same config, two
     /// behaviours, and the difference was invisible because the CLI never calls
     /// this function.
-    pub fn runner(&self) -> Arc<dyn haijiawe_agent::ToolRunner> {
-        let base: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    pub fn runner(&self) -> Arc<dyn agent_agent::ToolRunner> {
+        let base: Arc<dyn agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
             executor: self.executor(),
             auto_verify: self.auto_verify.clone(),
         });
         match &self.search_core {
-            Some(core) => Arc::new(haijiawe_agent::search::SearchingRunner::new(
+            Some(core) => Arc::new(agent_agent::search::SearchingRunner::new(
                 base,
                 core.clone(),
             )),
@@ -365,13 +365,13 @@ impl WiredTools {
     /// (its `Drop` does that), and a `PluginTool` that outlived its host would
     /// fail on its first call. Reading it is therefore only for callers that want
     /// to ask a plugin something out of band — the tools hold their own `Arc`.
-    pub fn plugins(&self) -> Option<&Arc<haijiawe_plugin::Host>> {
+    pub fn plugins(&self) -> Option<&Arc<agent_plugin::Host>> {
         self.plugins.as_ref()
     }
 
     /// The hook seams a loaded plugin contributed. Empty means the loop runs
     /// with no extension point installed — the inert case.
-    pub fn hooks(&self) -> &haijiawe_agent::Hooks {
+    pub fn hooks(&self) -> &agent_agent::Hooks {
         &self.hooks
     }
 
@@ -406,7 +406,7 @@ impl Drop for WiredTools {
 /// Most callers want [`system_for_with_tools`]: a search workbench needs the
 /// registry's long-tail names in the prompt. This wrapper keeps the old
 /// signature for prompts that do not carry tools.
-pub fn system_for(pack: Option<&haijiawe_workbench::Workbench>, base: &str) -> String {
+pub fn system_for(pack: Option<&agent_workbench::Workbench>, base: &str) -> String {
     system_for_with_tools(pack, base, &[])
 }
 
@@ -422,7 +422,7 @@ pub fn system_for(pack: Option<&haijiawe_workbench::Workbench>, base: &str) -> S
 /// base and tool list produce the same bytes, which is what makes the prompt
 /// fingerprint in `request/context` a stable identity.
 pub fn system_for_with_tools(
-    pack: Option<&haijiawe_workbench::Workbench>,
+    pack: Option<&agent_workbench::Workbench>,
     base: &str,
     tools: &[ToolSpec],
 ) -> String {
@@ -449,7 +449,7 @@ pub fn system_for_with_tools(
 /// not native tools the model should try to load. Everything else is listed
 /// with a one-line description; the model still has to load a schema before it
 /// can call one, because a name alone is not an argument contract.
-fn native_catalog(pack: &haijiawe_workbench::Workbench, tools: &[ToolSpec]) -> String {
+fn native_catalog(pack: &agent_workbench::Workbench, tools: &[ToolSpec]) -> String {
     if !pack.search {
         return String::new();
     }
@@ -524,8 +524,8 @@ fn one_line(text: &str, max: usize) -> String {
 // runtime only keeps the pure workbench composition in [`system_for`].
 
 /// Resolves platform capabilities once, before any tool is registered.
-fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_tool::Options {
-    let mut tool_options = haijiawe_tool::Options::new(options.limits);
+fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> agent_tool::Options {
+    let mut tool_options = agent_tool::Options::new(options.limits);
     tool_options.data_dir = options.data_dir.clone();
     tool_options.goal = options.goal;
     tool_options.session_log = options.log.clone();
@@ -545,9 +545,9 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_t
     // host must have Node 22 and a Chromium browser in its own PATH. Probe it
     // here so a host without either gets no tool instead of a failing one.
     if let Some(remote) = &options.remote_fs {
-        let remote_fs = haijiawe_tool::builtin::RemoteFs::new(remote.clone());
+        let remote_fs = agent_tool::builtin::RemoteFs::new(remote.clone());
         tool_options.remote_browser =
-            haijiawe_tool::builtin::RemoteBrowserCheck::available(&remote_fs);
+            agent_tool::builtin::RemoteBrowserCheck::available(&remote_fs);
         if !tool_options.remote_browser {
             notes.push(format!(
                 "remote browser_check disabled on {}: Node 22 and Edge/Chrome/Chromium are required there",
@@ -558,7 +558,7 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_t
     // Browser verification is a platform capability: Node 22 supplies the CDP
     // client, a local Edge/Chrome supplies the browser. Detection happens once
     // here so an absent pair is a missing tool, not a call that always fails.
-    tool_options.browser = haijiawe_tool::builtin::BrowserCheck::available();
+    tool_options.browser = agent_tool::builtin::BrowserCheck::available();
     if !tool_options.browser {
         notes.push("browser_check disabled: Node 22 and Edge/Chrome/Chromium are required".into());
     }
@@ -578,11 +578,11 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_t
         && options.remote.is_none();
     // Language servers are named by the operator, never discovered on the
     // model's behalf. An empty list means no `lsp` tool at all.
-    let lsp_servers: Vec<haijiawe_tool::LspServer> = options
+    let lsp_servers: Vec<agent_tool::LspServer> = options
         .cfg
         .usable_lsp_servers()
         .into_iter()
-        .map(|server| haijiawe_tool::LspServer {
+        .map(|server| agent_tool::LspServer {
             name: server.name.clone(),
             language: server.language.clone(),
             command: server.command.clone(),
@@ -596,16 +596,16 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_t
         })
         .collect();
     if !lsp_servers.is_empty() {
-        tool_options.lsp = Some(haijiawe_tool::LspOptions {
+        tool_options.lsp = Some(agent_tool::LspOptions {
             servers: lsp_servers,
         });
     }
     for warning in options.cfg.lsp_warnings() {
         notes.push(warning);
     }
-    match haijiawe_net::Client::new(haijiawe_net::ClientOptions {
+    match agent_net::Client::new(agent_net::ClientOptions {
         ca_file: options.cfg.ca_file.as_deref().map(PathBuf::from),
-        ..haijiawe_net::ClientOptions::default()
+        ..agent_net::ClientOptions::default()
     }) {
         Ok(client) => {
             let client = Arc::new(client);
@@ -613,11 +613,11 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_t
             let endpoint = options.cfg.search.endpoint.trim();
             let provider = options.cfg.search.provider.trim().to_ascii_lowercase();
             let kind = if provider == "duckduckgo" || provider == "ddg" {
-                Some(haijiawe_tool::SearchKind::DuckDuckGo)
+                Some(agent_tool::SearchKind::DuckDuckGo)
             } else if provider == "bing" {
-                Some(haijiawe_tool::SearchKind::Bing)
+                Some(agent_tool::SearchKind::Bing)
             } else if !endpoint.is_empty() {
-                Some(haijiawe_tool::SearchKind::Json)
+                Some(agent_tool::SearchKind::Json)
             } else {
                 None
             };
@@ -629,7 +629,7 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> haijiawe_t
                 } else {
                     "https://html.duckduckgo.com/html/"
                 };
-                tool_options.search = Some(haijiawe_tool::SearchConfig {
+                tool_options.search = Some(agent_tool::SearchConfig {
                     kind,
                     endpoint: endpoint.to_string(),
                     key: options.cfg.search.key.clone(),
@@ -666,19 +666,19 @@ fn register_tool(registry: &Arc<Registry>, tool: Arc<dyn Tool>, notes: &mut Note
 fn register_plugins(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
-) -> (Option<Arc<haijiawe_plugin::Host>>, haijiawe_agent::Hooks) {
+) -> (Option<Arc<agent_plugin::Host>>, agent_agent::Hooks) {
     // --- Plugins -----------------------------------------------------------
     // A plugin is a child process the operator named in `plugins.enabled`. The
     // host is started here but spawns nothing until a plugin is loaded, and a
     // plugin that fails to load is a note rather than a failed turn: one broken
     // third-party process must not cost the operator their session.
-    let mut plugin_host: Option<Arc<haijiawe_plugin::Host>> = None;
-    let mut plugin_hooks = haijiawe_agent::Hooks::none();
+    let mut plugin_host: Option<Arc<agent_plugin::Host>> = None;
+    let mut plugin_hooks = agent_agent::Hooks::none();
     if !options.cfg.plugins.enabled.is_empty() {
-        let mut host = haijiawe_plugin::Host::start(options.cfg.plugin_root());
+        let mut host = agent_plugin::Host::start(options.cfg.plugin_root());
         // Read market-installed bundles too, so a plugin enabled by name is found
         // whether it was hand-installed under plugins/ or installed by the market.
         host.add_root(
@@ -755,7 +755,7 @@ fn register_plugins(
                 // duplicate here means the same plugin was listed twice.
                 continue;
             }
-            // `haijiawe_plugin::ToolSpec` is the plugin's own copy of the shape (the
+            // `agent_plugin::ToolSpec` is the plugin's own copy of the shape (the
             // plugin crate does not depend on the LLM crate), so the host's answer
             // is translated here rather than made to share a type.
             let spec = ToolSpec {
@@ -778,7 +778,7 @@ fn register_plugins(
             if register_tool(registry, Arc::new(tool), notes) {
                 // Plugin tools ask every time, for the reason MCP tools do: the
                 // call leaves this process and the operator should see it first.
-                bridge_rules.push(haijiawe_tool::Rule::new(name, "", ACTION_ASK));
+                bridge_rules.push(agent_tool::Rule::new(name, "", ACTION_ASK));
             }
         }
         plugin_host = Some(host);
@@ -795,14 +795,14 @@ fn register_plugins(
 struct PreparedMcp {
     name: String,
     handle: Arc<Mutex<Box<dyn Client>>>,
-    info: haijiawe_mcp::ServerInfo,
-    defs: Vec<haijiawe_mcp::ToolDef>,
-    resources: Vec<haijiawe_mcp::ResourceDef>,
-    prompts: Vec<haijiawe_mcp::PromptDef>,
+    info: agent_mcp::ServerInfo,
+    defs: Vec<agent_mcp::ToolDef>,
+    resources: Vec<agent_mcp::ResourceDef>,
+    prompts: Vec<agent_mcp::PromptDef>,
 }
 
 fn mcp_headers(
-    server: &haijiawe_config::MCPServerConfig,
+    server: &agent_config::MCPServerConfig,
     options: &BuildOptions<'_>,
     notes: &mut Notes,
 ) -> Option<Vec<String>> {
@@ -846,7 +846,7 @@ fn mcp_headers(
 
 fn connect_mcp_server(
     options: &BuildOptions<'_>,
-    server: &haijiawe_config::MCPServerConfig,
+    server: &agent_config::MCPServerConfig,
     logger: &NoteLogger,
     notes: &mut Notes,
 ) -> Option<PreparedMcp> {
@@ -871,7 +871,7 @@ fn connect_mcp_server(
         spec.name = server.name.clone();
     }
 
-    let mut client = match haijiawe_mcp::dial(&spec, Arc::new(logger.clone())) {
+    let mut client = match agent_mcp::dial(&spec, Arc::new(logger.clone())) {
         Ok(client) => client,
         Err(err) => {
             // One bad server must not cost the operator the other servers
@@ -940,11 +940,11 @@ fn register_remote_tools(
     options: &BuildOptions<'_>,
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
-    defs: Vec<haijiawe_mcp::ToolDef>,
+    defs: Vec<agent_mcp::ToolDef>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) -> BTreeSet<String> {
     let mut server_tools: BTreeSet<String> = BTreeSet::new();
     for def in defs {
@@ -977,7 +977,7 @@ fn register_remote_tools(
             // Every remote tool asks, whatever the sandbox mode says: the call
             // leaves this process and the operator should see it first. The
             // rule is prepended by `merge`, so it beats the mode defaults.
-            bridge_rules.push(haijiawe_tool::Rule::new(name, "", ACTION_ASK));
+            bridge_rules.push(agent_tool::Rule::new(name, "", ACTION_ASK));
         }
     }
     server_tools
@@ -987,14 +987,14 @@ fn register_mcp_lists(
     options: &BuildOptions<'_>,
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
-    resources: Vec<haijiawe_mcp::ResourceDef>,
-    prompts: Vec<haijiawe_mcp::PromptDef>,
+    resources: Vec<agent_mcp::ResourceDef>,
+    prompts: Vec<agent_mcp::PromptDef>,
     resource_name: &str,
     prompt_name: &str,
     owns_resource: bool,
     owns_prompt: bool,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     if owns_resource && !resources.is_empty() {
         registry.register_arc(Arc::new(McpResourceTool {
@@ -1003,7 +1003,7 @@ fn register_mcp_lists(
             spec: mcp_resource_spec(resource_name, server_name, &resources),
             limits: options.limits,
         }));
-        bridge_rules.push(haijiawe_tool::Rule::new(resource_name, "", ACTION_ASK));
+        bridge_rules.push(agent_tool::Rule::new(resource_name, "", ACTION_ASK));
     }
     let resource_known: BTreeSet<String> = resources
         .iter()
@@ -1019,7 +1019,7 @@ fn register_mcp_lists(
             limits: options.limits,
             prompts: prompts.clone(),
         }));
-        bridge_rules.push(haijiawe_tool::Rule::new(prompt_name, "", ACTION_ASK));
+        bridge_rules.push(agent_tool::Rule::new(prompt_name, "", ACTION_ASK));
     }
     let prompt_known: BTreeSet<String> = prompts
         .iter()
@@ -1038,7 +1038,7 @@ fn register_mcp_changes(
     changes_name: &str,
     owns_changes: bool,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     if owns_changes {
         let subscribable = capabilities
@@ -1095,7 +1095,7 @@ fn register_mcp_changes(
             },
             limits: options.limits,
         }));
-        bridge_rules.push(haijiawe_tool::Rule::new(changes_name, "", ACTION_ASK));
+        bridge_rules.push(agent_tool::Rule::new(changes_name, "", ACTION_ASK));
     }
 }
 
@@ -1190,7 +1190,7 @@ fn register_mcp_refresh(
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
     registry: &Arc<Registry>,
-    shared_bridge_rules: &Arc<RwLock<Vec<haijiawe_tool::Rule>>>,
+    shared_bridge_rules: &Arc<RwLock<Vec<agent_tool::Rule>>>,
     resource_name: &str,
     prompt_name: &str,
     changes_name: &str,
@@ -1203,7 +1203,7 @@ fn register_mcp_refresh(
     resource_known: BTreeSet<String>,
     prompt_known: BTreeSet<String>,
     surfaces: McpSurfaces,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     if owns_refresh {
         let mut lists = Vec::new();
@@ -1248,7 +1248,7 @@ fn register_mcp_refresh(
             },
             limits: options.limits,
         }));
-        bridge_rules.push(haijiawe_tool::Rule::new(refresh_name, "", ACTION_ASK));
+        bridge_rules.push(agent_tool::Rule::new(refresh_name, "", ACTION_ASK));
     }
 }
 
@@ -1257,8 +1257,8 @@ fn register_mcp_servers(
     notes: &mut Notes,
     registry: &Arc<Registry>,
     clients: &mut Vec<Arc<Mutex<Box<dyn Client>>>>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
-    shared_bridge_rules: &Arc<RwLock<Vec<haijiawe_tool::Rule>>>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
+    shared_bridge_rules: &Arc<RwLock<Vec<agent_tool::Rule>>>,
     logger: &NoteLogger,
 ) -> BTreeSet<String> {
     // --- MCP ---------------------------------------------------------------
@@ -1360,8 +1360,8 @@ fn register_team(
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
     team_wanted: bool,
-    agents_slot: Option<&haijiawe_tool::ptc::AgentSlot>,
-    expert_set: Option<&haijiawe_experts::Set>,
+    agents_slot: Option<&agent_tool::ptc::AgentSlot>,
+    expert_set: Option<&agent_experts::Set>,
     allowed: Option<&BTreeSet<String>>,
     logger: &NoteLogger,
     notes: &mut Notes,
@@ -1391,14 +1391,14 @@ fn register_team(
     // Both bridges take the same runner behind the same trait object; the
     // concrete runner is dropped here so the two tools cannot drift to
     // different ones.
-    let shared: Arc<dyn haijiawe_team::WorkerRunner> = workers.clone();
+    let shared: Arc<dyn agent_team::WorkerRunner> = workers.clone();
 
     if let Some(slot) = agents_slot {
         // `agent()` inside a script is a worker, not a fourth kind of child:
         // same runner, same tool gate, same limits. A refusal here (a runner
         // that would not start) leaves the slot empty, which a script sees as
         // "no runner wired" rather than a silent no-op.
-        haijiawe_tool::ptc::install_agents(
+        agent_tool::ptc::install_agents(
             slot,
             Arc::new(bridges::WorkerAgents::new(
                 Arc::clone(&shared),
@@ -1452,9 +1452,9 @@ fn subagent_options(
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
     logger: &NoteLogger,
-) -> haijiawe_subagent::Options {
+) -> agent_subagent::Options {
     let auto_verify = auto_verify_group(registry, options.cfg);
-    let parent_runner: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    let parent_runner: Arc<dyn agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
         executor: Executor::new(
             Arc::clone(registry),
             ExecutorOptions {
@@ -1462,14 +1462,14 @@ fn subagent_options(
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
-                spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: agent_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },
         ),
         auto_verify,
     });
-    let mut sub = haijiawe_subagent::Options::new(
+    let mut sub = agent_subagent::Options::new(
         Arc::clone(&options.provider),
         options.data_dir.clone(),
         options.workspace.clone(),
@@ -1487,7 +1487,7 @@ fn subagent_options(
 }
 
 fn configure_subagent_providers(
-    sub: &mut haijiawe_subagent::Options,
+    sub: &mut agent_subagent::Options,
     options: &BuildOptions<'_>,
     notes: &mut Notes,
 ) {
@@ -1500,10 +1500,10 @@ fn configure_subagent_providers(
         // Two dialects, two backends. An unknown spelling is refused here rather
         // than falling back to the other wire: a mismatched protocol would show up
         // as a mysterious timeout instead of a configuration error.
-        let backend: Arc<dyn haijiawe_subagent::Backend> = match entry.protocol.trim() {
+        let backend: Arc<dyn agent_subagent::Backend> = match entry.protocol.trim() {
             "" | "jsonl" => {
                 let mut process =
-                    haijiawe_subagent::ProcessBackend::new(&entry.program, entry.args.clone());
+                    agent_subagent::ProcessBackend::new(&entry.program, entry.args.clone());
                 if let Some(timeout) = timeout {
                     process = process.with_timeout(timeout);
                 }
@@ -1511,8 +1511,8 @@ fn configure_subagent_providers(
             }
             "acp" => {
                 let permission = match entry.permission.trim() {
-                    "" | "reject" => haijiawe_subagent::Permission::Reject,
-                    "allow" => haijiawe_subagent::Permission::AllowOnce,
+                    "" | "reject" => agent_subagent::Permission::Reject,
+                    "allow" => agent_subagent::Permission::AllowOnce,
                     other => {
                         notes.push(format!(
                             "subagent provider {:?} skipped: unknown permission {other:?} \
@@ -1522,9 +1522,8 @@ fn configure_subagent_providers(
                         continue;
                     }
                 };
-                let mut acp =
-                    haijiawe_subagent::AcpBackend::new(&entry.program, entry.args.clone())
-                        .with_permission(permission);
+                let mut acp = agent_subagent::AcpBackend::new(&entry.program, entry.args.clone())
+                    .with_permission(permission);
                 if let Some(timeout) = timeout {
                     acp = acp.with_timeout(timeout);
                 }
@@ -1542,15 +1541,12 @@ fn configure_subagent_providers(
                         entry.name
                     ));
                 }
-                let vendor = match haijiawe_subagent::Vendor::parse(entry.protocol.trim()) {
+                let vendor = match agent_subagent::Vendor::parse(entry.protocol.trim()) {
                     Some(vendor) => vendor,
                     None => continue, // unreachable: the match arm already named it.
                 };
-                let mut backend = haijiawe_subagent::VendorBackend::new(
-                    vendor,
-                    &entry.program,
-                    entry.args.clone(),
-                );
+                let mut backend =
+                    agent_subagent::VendorBackend::new(vendor, &entry.program, entry.args.clone());
                 if let Some(timeout) = timeout {
                     backend = backend.with_timeout(timeout);
                 }
@@ -1580,9 +1576,9 @@ fn register_subagent(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
     policy: &Arc<dyn Policy>,
-    expert_set: Option<&haijiawe_experts::Set>,
+    expert_set: Option<&agent_experts::Set>,
     allowed: Option<&BTreeSet<String>>,
-    shared_bridge_rules: &Arc<RwLock<Vec<haijiawe_tool::Rule>>>,
+    shared_bridge_rules: &Arc<RwLock<Vec<agent_tool::Rule>>>,
     logger: &NoteLogger,
     notes: &mut Notes,
 ) {
@@ -1592,7 +1588,7 @@ fn register_subagent(
     if options.cfg.subagent.max_depth > 0
         && allowed
             .as_ref()
-            .is_none_or(|set| set.contains(haijiawe_subagent::TOOL_NAME))
+            .is_none_or(|set| set.contains(agent_subagent::TOOL_NAME))
     {
         let mut sub = subagent_options(options, registry, policy, logger);
         configure_subagent_providers(&mut sub, options, notes);
@@ -1613,7 +1609,7 @@ fn register_subagent(
         sub.policy = Some(Arc::clone(policy));
         sub.approver = options.child_approver.clone();
         sub.limits = options.limits;
-        match haijiawe_subagent::Runner::new(sub) {
+        match agent_subagent::Runner::new(sub) {
             Ok(runner) => {
                 let runner = Arc::new(runner);
                 let tool = runner.tool();
@@ -1637,19 +1633,15 @@ fn register_subagent(
                 // Gate it exactly like `team`: ask in every sandbox mode.
                 push_bridge_rule(
                     shared_bridge_rules,
-                    haijiawe_tool::Rule::new(
-                        haijiawe_subagent::TOOL_NAME,
-                        "",
-                        haijiawe_tool::ACTION_ASK,
-                    ),
+                    agent_tool::Rule::new(agent_subagent::TOOL_NAME, "", agent_tool::ACTION_ASK),
                 );
                 // Reading the children this process already started is not a new
                 // authority: both tools only fold logs under the data directory,
                 // and a child exists because a delegation was already approved.
-                for name in [haijiawe_subagent::LIST_NAME, haijiawe_subagent::WAIT_NAME] {
+                for name in [agent_subagent::LIST_NAME, agent_subagent::WAIT_NAME] {
                     push_bridge_rule(
                         shared_bridge_rules,
-                        haijiawe_tool::Rule::new(name, "", haijiawe_tool::ACTION_ALLOW),
+                        agent_tool::Rule::new(name, "", agent_tool::ACTION_ALLOW),
                     );
                 }
             }
@@ -1661,7 +1653,7 @@ fn register_subagent(
 fn register_context_tools(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     // --- Context (addressable compression) ---------------------------------
     // These three read and describe the session log, so they are registered only
@@ -1678,11 +1670,7 @@ fn register_context_tools(
             crate::context_tools::TOOL_DECOMPRESS,
             crate::context_tools::TOOL_SEARCH,
         ] {
-            bridge_rules.push(haijiawe_tool::Rule::new(
-                name,
-                "",
-                haijiawe_tool::ACTION_ALLOW,
-            ));
+            bridge_rules.push(agent_tool::Rule::new(name, "", agent_tool::ACTION_ALLOW));
         }
     }
 }
@@ -1690,15 +1678,15 @@ fn register_context_tools(
 fn register_memory_tool(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     if let Some(memory) = options.memory.clone() {
         let memory_name = memory.spec().name;
         registry.register_arc(memory);
-        bridge_rules.push(haijiawe_tool::Rule::new(
+        bridge_rules.push(agent_tool::Rule::new(
             memory_name,
             "",
-            haijiawe_tool::ACTION_ALLOW,
+            agent_tool::ACTION_ALLOW,
         ));
     }
 }
@@ -1706,7 +1694,7 @@ fn register_memory_tool(
 fn register_extra_tools(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    bridge_rules: &mut Vec<haijiawe_tool::Rule>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     for (tool, class) in &options.extra {
         let name = tool.spec().name;
@@ -1715,13 +1703,13 @@ fn register_extra_tools(
         // mode's fallback decides — which is deny in every confined mode. An
         // extra therefore cannot turn a read-only session into a writer by
         // declaring itself something the mode would not hand a builtin.
-        if let Some(action) = haijiawe_tool::action_for(&options.sandbox, *class) {
-            bridge_rules.push(haijiawe_tool::Rule::new(name, "", action));
+        if let Some(action) = agent_tool::action_for(&options.sandbox, *class) {
+            bridge_rules.push(agent_tool::Rule::new(name, "", action));
         }
     }
 }
 
-pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
+pub fn build(options: BuildOptions<'_>) -> agent_core::Result<WiredTools> {
     let mut notes: Notes = Vec::new();
     let logger = NoteLogger::default();
 
@@ -1730,11 +1718,11 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
     // expensive to assemble, and a bad CA file must be reported once rather than
     // surfacing as a failing `web_fetch` in the middle of a conversation.
     let tool_options = platform_options(&options, &mut notes);
-    let registry = Arc::new(Registry::new(haijiawe_tool::all(&tool_options)));
+    let registry = Arc::new(Registry::new(agent_tool::all(&tool_options)));
     // Memory is optional here: the CLI passes its server-backed tool, while a
     // host without memory simply does not offer the capability. It is still a
     // normal tool, so it gets an allow rule in every sandbox mode.
-    let mut bridge_rules: Vec<haijiawe_tool::Rule> = Vec::new();
+    let mut bridge_rules: Vec<agent_tool::Rule> = Vec::new();
     register_memory_tool(&options, &registry, &mut bridge_rules);
 
     // --- Host-contributed tools --------------------------------------------
@@ -1746,8 +1734,7 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
     let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
     // The live half of the policy. MCP refresh tools append a rule here when a
     // server reveals a tool after startup; the overlay reads it on every call.
-    let shared_bridge_rules: Arc<RwLock<Vec<haijiawe_tool::Rule>>> =
-        Arc::new(RwLock::new(Vec::new()));
+    let shared_bridge_rules: Arc<RwLock<Vec<agent_tool::Rule>>> = Arc::new(RwLock::new(Vec::new()));
 
     // --- Context (addressable compression) ---------------------------------
     register_context_tools(&options, &registry, &mut bridge_rules);
@@ -1756,9 +1743,9 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
     // Opt-in (`ptc.enabled`). The tool is registered here but its executor is
     // installed by `WiredTools::executor`, because the executor is built from
     // this registry: the tool cannot hold the thing that holds it.
-    let mut agents_slot: Option<haijiawe_tool::ptc::AgentSlot> = None;
+    let mut agents_slot: Option<agent_tool::ptc::AgentSlot> = None;
     let script_slot = if options.cfg.ptc.enabled {
-        let tool = haijiawe_tool::ptc::RunScriptTool::new(
+        let tool = agent_tool::ptc::RunScriptTool::new(
             options.cfg.ptc.memory_bytes(),
             options.cfg.ptc.wall(),
         );
@@ -1805,7 +1792,7 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
         if let Some(set) = &expert_set {
             if !set.teams().is_empty() {
                 team_wanted = true;
-                bridge_rules.push(haijiawe_tool::Rule::new(
+                bridge_rules.push(agent_tool::Rule::new(
                     bridges::TEAM_TOOL_NAME,
                     "",
                     ACTION_ASK,
@@ -1825,7 +1812,7 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
         surfaces::apply_workbench(&options, registry, team_wanted, &mut notes)?;
 
     // --- Policy ------------------------------------------------------------
-    let base = haijiawe_tool::default_rules(&options.sandbox);
+    let base = agent_tool::default_rules(&options.sandbox);
     {
         let mut shared = shared_bridge_rules
             .write()
@@ -1863,8 +1850,8 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
     if let (Some(pack), Some(set)) = (options.workbench, allowed.as_ref()) {
         for name in set {
             if registry.lookup(name).is_none() {
-                return Err(haijiawe_core::Error::new(
-                    haijiawe_core::ErrorKind::Invalid,
+                return Err(agent_core::Error::new(
+                    agent_core::ErrorKind::Invalid,
                     format!(
                         "workbench {:?} requires tool {:?}, which this build does not provide",
                         pack.slug, name
@@ -1914,8 +1901,8 @@ pub fn build(options: BuildOptions<'_>) -> haijiawe_core::Result<WiredTools> {
 /// catalog. A pack that advertises every schema keeps the historical child
 /// behaviour: no duplicate list and no `tool_search` adapter.
 fn configure_child_search(
-    sub: &mut haijiawe_subagent::Options,
-    pack: Option<&haijiawe_workbench::Workbench>,
+    sub: &mut agent_subagent::Options,
+    pack: Option<&agent_workbench::Workbench>,
 ) {
     let Some(pack) = pack.filter(|pack| pack.search) else {
         return;
@@ -1939,10 +1926,10 @@ fn build_worker_runner(
     registry: Arc<Registry>,
     policy: Arc<dyn Policy>,
     logger: NoteLogger,
-) -> haijiawe_core::Result<Arc<haijiawe_subagent::Runner>> {
+) -> agent_core::Result<Arc<agent_subagent::Runner>> {
     let auto_verify = auto_verify_group(&registry, options.cfg);
     let child_approver = options.child_approver.clone();
-    let parent_runner: Arc<dyn haijiawe_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    let parent_runner: Arc<dyn agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
         executor: Executor::new(
             registry,
             ExecutorOptions {
@@ -1950,14 +1937,14 @@ fn build_worker_runner(
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
-                spill_bytes: haijiawe_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: haijiawe_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: agent_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },
         ),
         auto_verify,
     });
-    let mut sub = haijiawe_subagent::Options::new(
+    let mut sub = agent_subagent::Options::new(
         Arc::clone(&options.provider),
         options.data_dir.clone(),
         options.workspace.clone(),
@@ -1976,7 +1963,7 @@ fn build_worker_runner(
     sub.approver = child_approver;
     sub.logger = Arc::new(logger);
     sub.limits = options.limits;
-    Ok(Arc::new(haijiawe_subagent::Runner::new(sub)?))
+    Ok(Arc::new(agent_subagent::Runner::new(sub)?))
 }
 
 #[cfg(test)]

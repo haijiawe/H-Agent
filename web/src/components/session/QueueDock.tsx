@@ -6,7 +6,7 @@
 // the head cannot leave a stale row on screen.
 import { useState } from 'react';
 import type { JSX } from 'react';
-import type { HaijiaweApi } from '../../api/core/client';
+import type { AgentApi } from '../../api/core/client';
 import type { InboxItem } from '../../api/control/inbox';
 import { useInboxController } from '../../state/session/useInboxController';
 import { t as ui } from '../../i18n';
@@ -22,7 +22,7 @@ export function QueueDock({
   running,
   refreshKey,
 }: {
-  api: HaijiaweApi;
+  api: AgentApi;
   sessionId: string;
   running: boolean;
   /** `inboxSeq` from the session store: an `agent/inbox` frame just arrived. */

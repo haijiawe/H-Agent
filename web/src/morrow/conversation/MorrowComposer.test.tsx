@@ -654,7 +654,7 @@ describe('MorrowComposer', () => {
         {...base({
           running: true,
           onQueueMessage,
-          inboxApi: api as unknown as import('../../api/core/client').HaijiaweApi,
+          inboxApi: api as unknown as import('../../api/core/client').AgentApi,
           inboxSessionId: 's1',
         })}
       />,

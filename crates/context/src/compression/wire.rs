@@ -13,8 +13,8 @@
 //! state a reader could catch.
 
 use crate::block::Block;
-use haijiawe_core::event::{Event, EventType};
-use haijiawe_core::{Error, ErrorKind, Result};
+use agent_core::event::{Event, EventType};
+use agent_core::{Error, ErrorKind, Result};
 use serde_json::{Map, Value};
 
 /// The event type, spelled once. `EventType::CONTEXT_COMPRESSED` must equal

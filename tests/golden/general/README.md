@@ -20,13 +20,13 @@ live 基线还没重录。
 
 ## 离线跑什么
 
-`haijiawe eval --general` 默认只做离线自检：把 `seeds` 和 `fixture` 写进临时工作区，
+`agent eval --general` 默认只做离线自检：把 `seeds` 和 `fixture` 写进临时工作区，
 再逐条执行 `checks`，跳过 `liveOnly`。它验证的是**卡、fixture 和检查器彼此一致**，不是
 模型能力。输出会明确写 `agent=not-run`；不要把离线 `PASS` 读成“任务完成”。
 
 ## live 跑什么
 
-`haijiawe eval --general --live` 用配置里的真实 provider 跑同一批卡：
+`agent eval --general --live` 用配置里的真实 provider 跑同一批卡：
 
 - 工作区里只写 `seeds`，不写 `fixture`；`fixture` 是离线答案，写进去就成了作弊。
 - 工具面收窄到 `allowedTools`；调用名单外的工具会得到一个 `tool_not_allowed` 工具错误，
@@ -34,11 +34,11 @@ live 基线还没重录。
 - `budget.toolCalls` 是硬上限；超出的调用得到 `tool_budget_exhausted` 错误，并让这张卡
   失败。
 - 所有 `checks` 都执行，包括 `liveOnly`。
-- G2 的 `liveOnly` 检查是 `kind: "docx"`：它用 `haijiawe office read` 的同一套 reader 读回
+- G2 的 `liveOnly` 检查是 `kind: "docx"`：它用 `agent office read` 的同一套 reader 读回
   `letter.docx`，断言 3 个正文段落、1 张表、3 行和关键文本都在文件里。`document.json`
   只是模型自报，不能替代这个检查。
 - G5 的两轮在同一个工作区、同一份会话日志上跑；第二轮能从日志读到第一轮的历史。
-- G6 的 `liveOnly` 检查是 `kind: "xlsx"`：它用 `haijiawe office read` 的同一套 reader 读回
+- G6 的 `liveOnly` 检查是 `kind: "xlsx"`：它用 `agent office read` 的同一套 reader 读回
   `budget.xlsx`，断言 1 个 sheet、首个 sheet 4 行，并且 `Budget`、`Hosting`、`Domain`、
   `=SUM(B2:B3)` 都在单元格里。`budget.json` 只是模型自报。
 - G7 写入两个只有 `fs_read` / `fs_write` 的 CSV；模型必须自己读、比、写 `reconcile.json`，
@@ -53,15 +53,15 @@ live 会花 token、会调用真实工具。它证明的是“这个模型在这
 单轮全过不能说明稳定。要测稳定性、留历史并做回归门禁：
 
 ```text
-haijiawe eval --general --live --repeat 3 --baseline tests/golden/general/baseline.json --history .haijiawe/eval-history --gate
+agent eval --general --live --repeat 3 --baseline tests/golden/general/baseline.json --history .agent/eval-history --gate
 ```
 
 - `--repeat 3` 把当前卡集每张跑三次；2026-12-04 的八卡基线是 24 次尝试，九卡卡集则是
   27 次。每次尝试单独打印 `#n/3`，一次失败就让命令失败。
 - `--baseline` 第一次运行在全部尝试通过后写入 baseline；以后同一模型再跑，会打印每张卡
   的 `旧 passed/total -> 新 passed/total`。
-- `--history` 把这次运行（包括失败）归档到目录；`haijiawe eval --general --history
-  .haijiawe/eval-history --trend` 只读打印最新十次，不调用模型。
+- `--history` 把这次运行（包括失败）归档到目录；`agent eval --general --history
+  .agent/eval-history --trend` 只读打印最新十次，不调用模型。
 - `--gate` 把比较变成门禁：任一张卡的通过率低于 baseline 就退 `1`；baseline 必须先
   用一次通过的 `--baseline` 运行录好，gate 不会拿第一次运行自己当基线。不加 `--gate`
   时 baseline 仍只供阅读。
@@ -77,7 +77,7 @@ live 结果见文末“当前基线”，不用旧 5/5 冒充 8 卡结果。
 
 2026-12-04，Windows，模型 `auto/deepseek-v4.1-flash`：
 
-- 单轮 `haijiawe eval --general --live`：8/8 通过；步数/工具调用依次是 G1 3/3、G2 7/6、
+- 单轮 `agent eval --general --live`：8/8 通过；步数/工具调用依次是 G1 3/3、G2 7/6、
   G3 5/4、G4 4/5、G5 6/8、G6 5/6、G7 3/3、G8 3/2。
 - `--repeat 3`：23/24 次尝试通过；G1–G5、G7、G8 都是 3/3，G6 是 2/3。G6 的第 1 次尝试
   把 `budget.json` 的 `/total` 写成了 `null`，不是 `135`；检查器按 prompt 的精确要求
@@ -93,7 +93,7 @@ live 结果见文末“当前基线”，不用旧 5/5 冒充 8 卡结果。
    `checkpoint` 这种内部机制不是工具名，放进去会被 live 预检拒绝。
 2. 写 `seeds` 和 `fixture`，让 fixture 是“一个认真做完的答案”，不是空文件。
 3. 写 `checks`，优先检查可复算的值和引用，不要只检查“文件存在”。
-4. 跑 `haijiawe eval --general --task Gx` 和 `haijiawe eval --general --live --task Gx`；
+4. 跑 `agent eval --general --task Gx` 和 `agent eval --general --live --task Gx`；
    失败时先判断是卡错了、模型没做完，还是检查器错了。
 5. 真要进基线，再跑 `--repeat 3 --baseline <file>`；单轮全过只说明这一轮。baseline
    不接收失败的运行，也不该为了让某次运行过关去放宽卡里的精确要求。

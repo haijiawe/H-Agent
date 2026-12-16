@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-server"
+name = "agent-server"
 description = "HTTP and WebSocket over the session log"
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-haijiawe-core = { path = "../core" }
-haijiawe-session = { path = "../session" }
-haijiawe-protocol = { path = "../protocol" }
-haijiawe-agent = { path = "../agent" }
-haijiawe-goal = { path = "../goal" }
-haijiawe-schedule = { path = "../schedule" }
-haijiawe-subagent = { path = "../subagent" }
+agent-core = { path = "../core" }
+agent-session = { path = "../session" }
+agent-protocol = { path = "../protocol" }
+agent-agent = { path = "../agent" }
+agent-goal = { path = "../goal" }
+agent-schedule = { path = "../schedule" }
+agent-subagent = { path = "../subagent" }
 serde.workspace = true
 serde_json.workspace = true
 # gzip for the embedded UI bundle. The standard library has no compressor, and

@@ -12,17 +12,17 @@ import { ExecutionPanel } from '../../components/session/execution/ExecutionPane
 import type { Activity } from '../../api/core/types';
 import type { Event } from '../../api/core/events';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
-import { HaijiaweClient, captureToken } from '../../api/core/client';
+import { AgentClient, captureToken } from '../../api/core/client';
 import { buildExecutionGraph } from '../../state/execution/graph';
 import { MorrowGoal } from '../work/MorrowGoal';
 import { MorrowSchedules } from '../memory/MorrowSchedules';
 import type { MorrowSchedule, MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
 
-let client: HaijiaweClient | null = null;
+let client: AgentClient | null = null;
 
-function http(): HaijiaweClient {
-  client ??= new HaijiaweClient({ token: captureToken() });
+function http(): AgentClient {
+  client ??= new AgentClient({ token: captureToken() });
   return client;
 }
 

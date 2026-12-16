@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-session"
+name = "agent-session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,6 @@ license.workspace = true
 [dependencies]
 # Already in the workspace dependency budget (the SQLite index crate uses it).
 rusqlite.workspace = true
-haijiawe-core = { path = "../core" }
+agent-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true

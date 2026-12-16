@@ -1,4 +1,4 @@
-/* 字号接线：把三个 --haijiawe-font-size-* 变量接到真正承载正文/代码/终端的表面上。
+/* 字号接线：把三个 --agent-font-size-* 变量接到真正承载正文/代码/终端的表面上。
  *
  * 这个文件由 main.tsx 在所有样式之后 import（styles.css、nav.css、header.css、
  * frame.css 都先加载），所以这里用同样的选择器、同一条规则数量级就能赢：
@@ -7,7 +7,7 @@
  *
  * 默认值就是 styles.css 里原来的取值：正文 14px（body 的 font: 14px），代码 11px，
  * 终端 13px。所以变量没设时画面和以前一模一样——这也是这里的兜底值写成
- * var(--haijiawe-font-size-text, 14px) 而不是 var(--haijiawe-font-size-text) 的原因：
+ * var(--agent-font-size-text, 14px) 而不是 var(--agent-font-size-text) 的原因：
  * 一个没定义的自定义属性会让 font-size 整条声明失效，退回到父元素继承，字号会静默
  * 地变，那比不动更糟。
  *
@@ -15,7 +15,7 @@
  * 覆盖了哪些（写了 -> 变量，括号里是 styles.css / 各组件 css 的原值）
  * ---------------------------------------------------------------------------
  *
- * 正文 --haijiawe-font-size-text（默认 14px）
+ * 正文 --agent-font-size-text（默认 14px）
  *   body                          全局基准（styles.css:39 的 font: 14px），
  *                                 .row p / .user-text / .approval-reason / 列表 /
  *                                 引用块 都从这里继承
@@ -25,14 +25,14 @@
  *   .tool-section > summary       工具卡里的折叠标题（原 12px）
  *   .row blockquote               对话里的引用（继承 body）
  *
- * 代码 --haijiawe-font-size-code（默认 11px）
+ * 代码 --agent-font-size-code（默认 11px）
  *   .row code / .row pre code     对话里的行内代码与代码块（原 12px）
  *   .wb-textarea                  工作台的文本兜底编辑器（styles.css:1978，原 12px）
  *   .wb-diff-text                 工作台差异视图的正文（styles.css:2216，原 11.5px）
  *   .error-code                   错误行里的错误码（继承 body 以外的 mono 类）
  *   .row code 与 .mono 同时命中时，这条在更后面，胜。
  *
- * 终端 --haijiawe-font-size-terminal（默认 13px）
+ * 终端 --agent-font-size-terminal（默认 13px）
  *   .wb-term-log                  终端日志（styles.css:2511，原 12px）
  *   .wb-term-input                终端输入行（styles.css:2583，原 12px）
  *   .wb-term-prompt               终端提示符（styles.css:2570，原 12px）
@@ -57,44 +57,44 @@
  */
 
 body {
-  font-size: var(--haijiawe-font-size-text, 14px);
+  font-size: var(--agent-font-size-text, 14px);
 }
 
 .composer-input {
-  font-size: var(--haijiawe-font-size-text, 14px);
+  font-size: var(--agent-font-size-text, 14px);
 }
 
 .tool-args,
 .tool-output {
-  font-size: var(--haijiawe-font-size-text, 14px);
+  font-size: var(--agent-font-size-text, 14px);
 }
 
 .tool-section > summary {
-  font-size: var(--haijiawe-font-size-text, 14px);
+  font-size: var(--agent-font-size-text, 14px);
 }
 
 .row code {
-  font-size: var(--haijiawe-font-size-code, 11px);
+  font-size: var(--agent-font-size-code, 11px);
 }
 
 .row pre code {
-  font-size: var(--haijiawe-font-size-code, 11px);
+  font-size: var(--agent-font-size-code, 11px);
 }
 
 .wb-textarea {
-  font-size: var(--haijiawe-font-size-code, 11px);
+  font-size: var(--agent-font-size-code, 11px);
 }
 
 .wb-diff-text {
-  font-size: var(--haijiawe-font-size-code, 11px);
+  font-size: var(--agent-font-size-code, 11px);
 }
 
 .error-code {
-  font-size: var(--haijiawe-font-size-code, 11px);
+  font-size: var(--agent-font-size-code, 11px);
 }
 
 .wb-term-log,
 .wb-term-input,
 .wb-term-prompt {
-  font-size: var(--haijiawe-font-size-terminal, 13px);
+  font-size: var(--agent-font-size-terminal, 13px);
 }

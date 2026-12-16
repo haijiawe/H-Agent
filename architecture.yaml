@@ -10,17 +10,17 @@
 version: 1
 
 layers:
-  L0: [haijiawe-core, haijiawe-config]
-  L1: [haijiawe-exec, haijiawe-sandbox, haijiawe-mcp, haijiawe-skill, haijiawe-net, haijiawe-experts, haijiawe-workbench]
-  L2: [haijiawe-session, haijiawe-llm, haijiawe-tool, haijiawe-protocol, haijiawe-agent, haijiawe-store, haijiawe-subagent, haijiawe-goal, haijiawe-schedule, haijiawe-market, haijiawe-plugin, haijiawe-team, haijiawe-context]
-  L3: [haijiawe-server, haijiawe-runtime, haijiawe-kernel, haijiawe-cli]
+  L0: [agent-core, agent-config]
+  L1: [agent-exec, agent-sandbox, agent-mcp, agent-skill, agent-net, agent-experts, agent-workbench]
+  L2: [agent-session, agent-llm, agent-tool, agent-protocol, agent-agent, agent-store, agent-subagent, agent-goal, agent-schedule, agent-market, agent-plugin, agent-team, agent-context]
+  L3: [agent-server, agent-runtime, agent-kernel, agent-cli]
 
 # Same-layer edges the layer rule cannot judge but §2 forbids outright.
-# haijiawe-core is the vocabulary every crate shares, so it may import no other
-# h crate; haijiawe-llm must not know that sessions exist.
+# agent-core is the vocabulary every crate shares, so it may import no other
+# h crate; agent-llm must not know that sessions exist.
 forbidden_edges:
-  - [haijiawe-core, haijiawe-config]
-  - [haijiawe-llm, haijiawe-session]
+  - [agent-core, agent-config]
+  - [agent-llm, agent-session]
 
 # Tooling artifacts, never crates.
 ignore_dirs: [.git, target, node_modules]

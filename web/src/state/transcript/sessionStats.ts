@@ -177,7 +177,7 @@ export function latestTokenUsageOf(rows: readonly Row[]): TokenUsageBucket | und
  * - 裁剪与拒绝都是请求的属性：次数与字节直接相加，没记就是 0（这里的 0 是真的
  *   0 次请求裁过，不是「不知道」——因为 `pruned` 只在裁了才写）。
  * - 断裂次数**不在这里算**。前缀是否漂移要看相邻请求的指纹与历史构造，那是
- *   `haijiawe trace` 的判断；前端另写一份只会得到第二个答案。
+ *   `agent trace` 的判断；前端另写一份只会得到第二个答案。
  *
  * @param rows 行投影（顺序即事件顺序）。
  * @returns 没有任何 `request/context` 行时 undefined，界面据此不画。

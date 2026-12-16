@@ -1,5 +1,5 @@
 //! Public-surface tests for the one-turn loop. Every test drives a real
-//! `haijiawe_session::Store` on disk and reads it back, so history is exercised
+//! `agent_session::Store` on disk and reads it back, so history is exercised
 //! through the same path a resumed session uses (I1).
 
 mod common;
@@ -7,13 +7,13 @@ mod common;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use haijiawe_agent::{
+use agent_agent::{
     inbox::{self, Inbox, Msg},
     Agent, EventLog, Hook, HookCall, HookOutcome, InboxCursor, Options, Target, ToolResult,
     ToolRunner, TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR,
 };
-use haijiawe_core::{Event, EventType, Result as CoreResult};
-use haijiawe_llm::{ContentPart, Delta, Message, ToolCall, ToolCallDelta, ToolSpec, Usage};
+use agent_core::{Event, EventType, Result as CoreResult};
+use agent_llm::{ContentPart, Delta, Message, ToolCall, ToolCallDelta, ToolSpec, Usage};
 use serde_json::json;
 
 use common::{
@@ -455,9 +455,9 @@ fn http_start_without_system_gets_one_session_system_row() {
     // The HTTP layer writes session/start and the prompt before the resident
     // loop exists, so the head has no system body.
     {
-        let ev = haijiawe_core::Event::new(
+        let ev = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::SESSION_START,
+            agent_core::EventType::SESSION_START,
             Some(json!({
                 "workspace": WORKSPACE,
                 "model": MODEL,
@@ -465,16 +465,16 @@ fn http_start_without_system_gets_one_session_system_row() {
             })),
         );
         store.append(&ev).expect("append session/start");
-        let mut ts = haijiawe_core::Event::new(
+        let mut ts = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::TURN_START,
+            agent_core::EventType::TURN_START,
             Some(json!({"number": 1})),
         );
         ts.turn = 1;
         store.append(&ts).expect("append turn/start");
-        let mut um = haijiawe_core::Event::new(
+        let mut um = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::USER_MESSAGE,
+            agent_core::EventType::USER_MESSAGE,
             Some(json!({"text": "already written"})),
         );
         um.turn = 1;
@@ -503,7 +503,7 @@ fn http_start_without_system_gets_one_session_system_row() {
     let events = read_all(&open_store(&path));
     let system_rows: Vec<_> = events
         .iter()
-        .filter(|e| e.typ == haijiawe_core::EventType::SESSION_SYSTEM.as_str())
+        .filter(|e| e.typ == agent_core::EventType::SESSION_SYSTEM.as_str())
         .collect();
     assert_eq!(system_rows.len(), 1, "the prompt must be recorded once");
     let payload = system_rows[0].payload.as_ref().expect("payload");
@@ -558,12 +558,12 @@ fn a_hook_rewritten_system_moves_the_context_digest_but_not_the_session_one() {
     );
     assert_eq!(
         context.get("systemFingerprint").and_then(|v| v.as_str()),
-        Some(haijiawe_core::fingerprint(b"you are a redacted assistant").as_str()),
+        Some(agent_core::fingerprint(b"you are a redacted assistant").as_str()),
         "the digest is taken from the request, not from the configuration"
     );
     assert_ne!(
         context.get("systemFingerprint").and_then(|v| v.as_str()),
-        Some(haijiawe_core::fingerprint(SYSTEM.as_bytes()).as_str()),
+        Some(agent_core::fingerprint(SYSTEM.as_bytes()).as_str()),
         "a rewritten system block must not look like the configured one"
     );
 }
@@ -580,7 +580,7 @@ fn a_per_turn_system_override_does_not_change_the_next_turn() {
         Response::Deltas(final_step("first")),
         Response::Deltas(final_step("second")),
     ]));
-    let provider_dyn: Arc<dyn haijiawe_llm::Provider> = Arc::clone(&provider) as _;
+    let provider_dyn: Arc<dyn agent_llm::Provider> = Arc::clone(&provider) as _;
     let mut opt = Options::new(provider_dyn, Arc::new(store), MODEL, SESSION, WORKSPACE);
     opt.system = SYSTEM.into();
     opt.clock = fixed_clock();
@@ -630,7 +630,7 @@ fn a_retry_writes_the_attempt_before_the_answer() {
     let events = read_all(&open_store(&path));
     let start = events
         .iter()
-        .find(|event| event.typ == haijiawe_core::EventType::TURN_START.as_str())
+        .find(|event| event.typ == agent_core::EventType::TURN_START.as_str())
         .expect("turn/start");
     let payload = start.payload.as_ref().expect("payload");
     assert_eq!(payload["attempt"], json!(2));
@@ -647,9 +647,9 @@ fn prompt_recorded_does_not_duplicate_prompt() {
     // Simulate the HTTP layer: session/start + turn/start(2) + user/message
     // already in the log, with the turn still open (no turn/end).
     {
-        let ev = haijiawe_core::Event::new(
+        let ev = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::SESSION_START,
+            agent_core::EventType::SESSION_START,
             Some(json!({
                 "workspace": WORKSPACE,
                 "model": MODEL,
@@ -658,16 +658,16 @@ fn prompt_recorded_does_not_duplicate_prompt() {
             })),
         );
         store.append(&ev).expect("append session/start");
-        let mut ts = haijiawe_core::Event::new(
+        let mut ts = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::TURN_START,
+            agent_core::EventType::TURN_START,
             Some(json!({"number": 1})),
         );
         ts.turn = 1;
         store.append(&ts).expect("append turn/start");
-        let mut um = haijiawe_core::Event::new(
+        let mut um = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::USER_MESSAGE,
+            agent_core::EventType::USER_MESSAGE,
             Some(json!({"text": "already written", "attachments": []})),
         );
         um.turn = 1;
@@ -697,11 +697,11 @@ fn prompt_recorded_does_not_duplicate_prompt() {
     let events = read_all(&open_store(&path));
     let turn_starts = events
         .iter()
-        .filter(|e| e.typ == haijiawe_core::EventType::TURN_START.as_str())
+        .filter(|e| e.typ == agent_core::EventType::TURN_START.as_str())
         .count();
     let user_messages = events
         .iter()
-        .filter(|e| e.typ == haijiawe_core::EventType::USER_MESSAGE.as_str())
+        .filter(|e| e.typ == agent_core::EventType::USER_MESSAGE.as_str())
         .count();
     assert_eq!(turn_starts, 1, "turn/start written twice");
     assert_eq!(user_messages, 1, "user/message written twice");
@@ -711,7 +711,7 @@ fn prompt_recorded_does_not_duplicate_prompt() {
     let user_count = reqs[0]
         .messages
         .iter()
-        .filter(|m| m.role == haijiawe_llm::Role::User)
+        .filter(|m| m.role == agent_llm::Role::User)
         .count();
     assert_eq!(user_count, 1, "prompt duplicated in model history");
 }
@@ -746,7 +746,7 @@ fn retry_before_text_succeeds() {
     assert!(
         !events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::ERROR.as_str()),
+            .any(|e| e.typ == agent_core::EventType::ERROR.as_str()),
         "recovered failure must not leave an error event"
     );
 }
@@ -755,15 +755,15 @@ fn retry_before_text_succeeds() {
 /// the failure is transient and ask the loop to retry it anyway.
 #[test]
 fn a_request_error_hook_can_override_a_non_retryable_failure() {
-    use haijiawe_agent::{Hook, HookCall, HookOutcome, Hooks};
+    use agent_agent::{Hook, HookCall, HookOutcome, Hooks};
 
     let path = temp_log("hook-retry");
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![
         // Refused is not retryable by the transport policy, so only a hook can
         // bring this turn back.
-        Response::StartErr(haijiawe_core::Error::new(
-            haijiawe_core::ErrorKind::Refused,
+        Response::StartErr(agent_core::Error::new(
+            agent_core::ErrorKind::Refused,
             "policy refused",
         )),
         Response::Deltas(vec![
@@ -823,7 +823,7 @@ fn no_retry_after_text() {
     let events = read_all(&open_store(&path));
     let replies: Vec<_> = events
         .iter()
-        .filter(|e| e.typ == haijiawe_core::EventType::ASSISTANT_MESSAGE.as_str())
+        .filter(|e| e.typ == agent_core::EventType::ASSISTANT_MESSAGE.as_str())
         .collect();
     assert!(
         replies.is_empty(),
@@ -832,19 +832,19 @@ fn no_retry_after_text() {
     assert!(
         events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::ASSISTANT_ATTEMPT.as_str()),
+            .any(|e| e.typ == agent_core::EventType::ASSISTANT_ATTEMPT.as_str()),
         "the failed attempt must be recorded"
     );
     assert!(
         events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::ERROR.as_str()),
+            .any(|e| e.typ == agent_core::EventType::ERROR.as_str()),
         "the failure must leave an error event"
     );
     assert!(
         events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::TURN_END.as_str()
+            .any(|e| e.typ == agent_core::EventType::TURN_END.as_str()
                 && e.payload.as_ref().and_then(|p| p.get("reason")) == Some(&json!(TURN_ERROR))),
         "the turn must end as error"
     );
@@ -870,11 +870,11 @@ fn no_tools_refusal() {
     assert!(
         events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::TOOL_CALL.as_str()),
+            .any(|e| e.typ == agent_core::EventType::TOOL_CALL.as_str()),
         "tool/call must be recorded even when refused"
     );
     assert!(events.iter().any(|e| {
-        e.typ == haijiawe_core::EventType::ERROR.as_str()
+        e.typ == agent_core::EventType::ERROR.as_str()
             && e.payload
                 .as_ref()
                 .and_then(|p| p.get("code"))
@@ -889,7 +889,7 @@ fn no_tools_refusal() {
 fn cancel_before_first_delta() {
     let path = temp_log("cancel-early");
     let store = open_store(&path);
-    let cancel = haijiawe_agent::Cancel::default();
+    let cancel = agent_agent::Cancel::default();
     let provider = Arc::new(ScriptedProvider::new(vec![Response::CancelOnFirstRecv(
         cancel.clone(),
     )]));
@@ -906,11 +906,11 @@ fn cancel_before_first_delta() {
     assert!(
         !events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::ERROR.as_str()),
+            .any(|e| e.typ == agent_core::EventType::ERROR.as_str()),
         "cancelled turn must not emit an error event"
     );
     assert!(events.iter().any(|e| {
-        e.typ == haijiawe_core::EventType::TURN_END.as_str()
+        e.typ == agent_core::EventType::TURN_END.as_str()
             && e.payload
                 .as_ref()
                 .and_then(|p| p.get("reason"))
@@ -977,7 +977,7 @@ fn resume_rebuilds_history_from_log() {
     let events = read_all(&open_store(&path));
     let starts = events
         .iter()
-        .filter(|e| e.typ == haijiawe_core::EventType::SESSION_START.as_str())
+        .filter(|e| e.typ == agent_core::EventType::SESSION_START.as_str())
         .count();
     assert_eq!(starts, 1, "resume must not start a new session");
 }
@@ -992,19 +992,18 @@ fn resume_rebuilds_history_from_log() {
 #[test]
 fn attachment_parts_reach_the_provider_request() {
     let path = temp_log("attachments");
-    let blob_root =
-        std::env::temp_dir().join(format!("haijiawe-agent-blobs-{}", std::process::id()));
+    let blob_root = std::env::temp_dir().join(format!("agent-agent-blobs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&blob_root);
-    let blobs = haijiawe_session::Blobs::new(blob_root.join("blobs"));
+    let blobs = agent_session::Blobs::new(blob_root.join("blobs"));
     let id = blobs.put(&[0x89, 0x50, 0x4E, 0x47]).expect("write blob");
 
     let store = open_store(&path);
     // The HTTP layer wrote the prompt, including the reference. History is
     // rebuilt from this, never from a cached message list.
     {
-        let ev = haijiawe_core::Event::new(
+        let ev = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::SESSION_START,
+            agent_core::EventType::SESSION_START,
             Some(json!({
                 "workspace": WORKSPACE,
                 "model": MODEL,
@@ -1013,16 +1012,16 @@ fn attachment_parts_reach_the_provider_request() {
             })),
         );
         store.append(&ev).expect("append session/start");
-        let mut ts = haijiawe_core::Event::new(
+        let mut ts = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::TURN_START,
+            agent_core::EventType::TURN_START,
             Some(json!({"number": 1})),
         );
         ts.turn = 1;
         store.append(&ts).expect("append turn/start");
-        let mut um = haijiawe_core::Event::new(
+        let mut um = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::USER_MESSAGE,
+            agent_core::EventType::USER_MESSAGE,
             Some(json!({
                 "text": "what is in this picture?",
                 "attachments": [{
@@ -1052,7 +1051,7 @@ fn attachment_parts_reach_the_provider_request() {
     opt.system = SYSTEM.into();
     opt.prompt_recorded = true;
     opt.clock = fixed_clock();
-    opt.attachments = Some(Arc::new(haijiawe_cli_like_hook(blob_root.clone())));
+    opt.attachments = Some(Arc::new(agent_cli_like_hook(blob_root.clone())));
     let agent = Agent::new(opt).expect("new agent");
     let (result, error) = agent.run("what is in this picture?");
     assert!(error.is_none(), "turn failed: {:?}", error);
@@ -1063,7 +1062,7 @@ fn attachment_parts_reach_the_provider_request() {
     let user = reqs[0]
         .messages
         .iter()
-        .find(|m| m.role == haijiawe_llm::Role::User)
+        .find(|m| m.role == agent_llm::Role::User)
         .expect("a user message");
     assert!(
         user.has_parts(),
@@ -1072,7 +1071,7 @@ fn attachment_parts_reach_the_provider_request() {
     assert_eq!(user.content, "what is in this picture?");
     assert_eq!(user.parts.len(), 1);
     match &user.parts[0] {
-        haijiawe_llm::ContentPart::Image { media_type, data } => {
+        agent_llm::ContentPart::Image { media_type, data } => {
             assert_eq!(media_type, "image/png");
             assert_eq!(data, &[0x89, 0x50, 0x4E, 0x47]);
         }
@@ -1092,9 +1091,9 @@ fn a_hidden_range_is_not_sent_but_the_prompt_still_is() {
     let store = open_store(&path);
     {
         store
-            .append(&haijiawe_core::Event::new(
+            .append(&agent_core::Event::new(
                 SESSION,
-                haijiawe_core::EventType::SESSION_START,
+                agent_core::EventType::SESSION_START,
                 Some(json!({
                     "workspace": WORKSPACE,
                     "model": MODEL,
@@ -1103,31 +1102,31 @@ fn a_hidden_range_is_not_sent_but_the_prompt_still_is() {
                 })),
             ))
             .expect("append session/start");
-        let mut ts = haijiawe_core::Event::new(
+        let mut ts = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::TURN_START,
+            agent_core::EventType::TURN_START,
             Some(json!({"number": 1})),
         );
         ts.turn = 1;
         store.append(&ts).expect("append turn/start");
-        let mut um = haijiawe_core::Event::new(
+        let mut um = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::USER_MESSAGE,
+            agent_core::EventType::USER_MESSAGE,
             Some(json!({"text": "the old question"})),
         );
         um.turn = 1;
         store.append(&um).expect("append user/message");
-        let mut am = haijiawe_core::Event::new(
+        let mut am = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::ASSISTANT_MESSAGE,
+            agent_core::EventType::ASSISTANT_MESSAGE,
             Some(json!({"text": "the old answer", "stopReason": "stop"})),
         );
         am.turn = 1;
         store.append(&am).expect("append assistant/message");
         // A block over exactly those two records, as `compress` would write it.
-        let mut cb = haijiawe_core::Event::new(
+        let mut cb = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::CONTEXT_COMPRESSED,
+            agent_core::EventType::CONTEXT_COMPRESSED,
             Some(json!({
                 "blockId": "a".repeat(32),
                 "from": um.seq,
@@ -1138,16 +1137,16 @@ fn a_hidden_range_is_not_sent_but_the_prompt_still_is() {
         );
         cb.turn = 1;
         store.append(&cb).expect("append context/compressed");
-        let mut ts2 = haijiawe_core::Event::new(
+        let mut ts2 = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::TURN_START,
+            agent_core::EventType::TURN_START,
             Some(json!({"number": 2})),
         );
         ts2.turn = 2;
         store.append(&ts2).expect("append turn/start");
-        let mut um2 = haijiawe_core::Event::new(
+        let mut um2 = agent_core::Event::new(
             SESSION,
-            haijiawe_core::EventType::USER_MESSAGE,
+            agent_core::EventType::USER_MESSAGE,
             Some(json!({"text": "the new question"})),
         );
         um2.turn = 2;
@@ -1197,14 +1196,13 @@ fn a_hidden_range_is_not_sent_but_the_prompt_still_is() {
 }
 
 /// The same lookup the CLI wires into `Options::attachments`, spelled here so the
-/// test does not depend on `haijiawe-cli` (which would be a cycle: the CLI is a
+/// test does not depend on `agent-cli` (which would be a cycle: the CLI is a
 /// consumer of this crate).
-fn haijiawe_cli_like_hook(
+fn agent_cli_like_hook(
     data_dir: std::path::PathBuf,
-) -> impl Fn(&haijiawe_session::projection::Message) -> Vec<haijiawe_llm::ContentPart> + Send + Sync
-{
-    let blobs = haijiawe_session::Blobs::new(data_dir.join("blobs"));
-    move |message: &haijiawe_session::projection::Message| {
+) -> impl Fn(&agent_session::projection::Message) -> Vec<agent_llm::ContentPart> + Send + Sync {
+    let blobs = agent_session::Blobs::new(data_dir.join("blobs"));
+    move |message: &agent_session::projection::Message| {
         message
             .attachments
             .iter()
@@ -1217,7 +1215,7 @@ fn haijiawe_cli_like_hook(
                 } else {
                     a.media_type.clone()
                 };
-                Some(haijiawe_llm::ContentPart::image(media_type, data))
+                Some(agent_llm::ContentPart::image(media_type, data))
             })
             .collect()
     }
@@ -1257,12 +1255,12 @@ fn hiding_a_tool_call_takes_its_result_with_it() {
     let events = read_all(&open_store(&path));
     let call_index = events
         .iter()
-        .position(|e| e.typ == haijiawe_core::EventType::TOOL_CALL.as_str())
+        .position(|e| e.typ == agent_core::EventType::TOOL_CALL.as_str())
         .expect("the log records the call");
     let call_seq = events[..call_index]
         .iter()
         .rev()
-        .find(|e| e.typ == haijiawe_core::EventType::ASSISTANT_MESSAGE.as_str())
+        .find(|e| e.typ == agent_core::EventType::ASSISTANT_MESSAGE.as_str())
         .map(|e| e.seq)
         .expect("an assistant record precedes its call");
 
@@ -1288,7 +1286,7 @@ fn hiding_a_tool_call_takes_its_result_with_it() {
     let has_tool_message = reqs[0]
         .messages
         .iter()
-        .any(|m| m.role == haijiawe_llm::Role::Tool);
+        .any(|m| m.role == agent_llm::Role::Tool);
     assert!(
         !has_tool_message,
         "the result outlived its call, which every provider rejects: {:?}",
@@ -1451,16 +1449,16 @@ fn dispatch_observes_every_event_and_survives_a_panicking_listener() {
     let serial_hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let serial_sink = Arc::clone(&serial_hits);
 
-    opt.dispatch = haijiawe_agent::Dispatch::none()
+    opt.dispatch = agent_agent::Dispatch::none()
         // Registration order matters: the panicking listener goes first, so a
         // loop that let one throw end the chain would never reach the recorder.
-        .on_emit(Arc::new(|_: &haijiawe_agent::EventView<'_>| {
+        .on_emit(Arc::new(|_: &agent_agent::EventView<'_>| {
             panic!("observer blew up")
         }))
-        .on_emit(Arc::new(move |view: &haijiawe_agent::EventView<'_>| {
+        .on_emit(Arc::new(move |view: &agent_agent::EventView<'_>| {
             sink.lock().unwrap().push(view.typ.to_string());
         }))
-        .on_serial(Arc::new(move |view: &haijiawe_agent::EventView<'_>| {
+        .on_serial(Arc::new(move |view: &agent_agent::EventView<'_>| {
             serial_sink.lock().unwrap().push(view.typ.to_string());
         }));
 
@@ -1683,7 +1681,7 @@ fn a_queued_message_plan_flag_is_restored_after_its_turn() {
 #[test]
 fn a_pending_fold_sees_a_row_appended_after_the_first_call() {
     let path = temp_log("inbox-cursor");
-    let store: Arc<dyn haijiawe_agent::EventLog> = Arc::new(open_store(&path));
+    let store: Arc<dyn agent_agent::EventLog> = Arc::new(open_store(&path));
     let provider = Arc::new(ScriptedProvider::new(Vec::new()));
     let mut opt = Options::new(provider, Arc::clone(&store), MODEL, SESSION, WORKSPACE);
     opt.system = SYSTEM.into();
@@ -2018,7 +2016,7 @@ fn the_request_context_row_names_what_went_out() {
     // must match what a reader computing the same digest would get.
     assert_eq!(
         payload["systemFingerprint"],
-        json!(haijiawe_core::fingerprint(SYSTEM.as_bytes()))
+        json!(agent_core::fingerprint(SYSTEM.as_bytes()))
     );
     assert_eq!(
         payload["systemFingerprint"].as_str().map(str::len),
@@ -2069,7 +2067,7 @@ fn a_request_with_no_named_endpoint_omits_the_provider() {
 fn a_cancelled_turn_records_who_stopped_it() {
     let path = temp_log("cancel-cause");
     let store = open_store(&path);
-    let cancel = haijiawe_agent::Cancel::default();
+    let cancel = agent_agent::Cancel::default();
     // The provider raises the token with a cause, the way the HTTP layer does.
     let raiser = cancel.clone();
     let provider = Arc::new(ScriptedProvider::new(vec![Response::CancelOnFirstRecv(
@@ -2086,7 +2084,7 @@ fn a_cancelled_turn_records_who_stopped_it() {
     let events = read_all(&open_store(&path));
     let end = events
         .iter()
-        .find(|e| e.typ == haijiawe_core::EventType::TURN_END.as_str())
+        .find(|e| e.typ == agent_core::EventType::TURN_END.as_str())
         .and_then(|e| e.payload.clone())
         .expect("a turn/end row");
     assert_eq!(end["reason"], json!(TURN_CANCELLED));
@@ -2116,7 +2114,7 @@ fn a_completed_turn_has_no_cancelled_by() {
     let events = read_all(&open_store(&path));
     let end = events
         .iter()
-        .find(|e| e.typ == haijiawe_core::EventType::TURN_END.as_str())
+        .find(|e| e.typ == agent_core::EventType::TURN_END.as_str())
         .and_then(|e| e.payload.clone())
         .expect("a turn/end row");
     assert_eq!(end["reason"], json!(TURN_COMPLETED));
@@ -2149,20 +2147,20 @@ fn a_transient_rewrite_does_not_reach_the_next_step() {
     opt.clock = fixed_clock();
     opt.tools = Some(Arc::new(EchoTool::new()));
 
-    let mut hooks = haijiawe_agent::Hooks::none();
-    hooks.push(haijiawe_agent::Hook::new(
+    let mut hooks = agent_agent::Hooks::none();
+    hooks.push(agent_agent::Hook::new(
         "redactor",
-        |call: &haijiawe_agent::HookCall<'_>| match call {
-            haijiawe_agent::HookCall::PreStep { messages, .. } => {
+        |call: &agent_agent::HookCall<'_>| match call {
+            agent_agent::HookCall::PreStep { messages, .. } => {
                 let mut rewritten = messages.to_vec();
                 for message in &mut rewritten {
-                    if message.role == haijiawe_llm::Role::User {
+                    if message.role == agent_llm::Role::User {
                         message.content = "REDACTED".into();
                     }
                 }
-                Ok(haijiawe_agent::HookOutcome::Messages(rewritten))
+                Ok(agent_agent::HookOutcome::Messages(rewritten))
             }
-            _ => Ok(haijiawe_agent::HookOutcome::Unchanged),
+            _ => Ok(agent_agent::HookOutcome::Unchanged),
         },
     ));
     opt.hooks = hooks;
@@ -2292,7 +2290,7 @@ fn reasoning_is_recorded_on_the_message_and_kept_out_of_the_text() {
     let events = read_all(&open_store(&path));
     let reply = events
         .iter()
-        .find(|e| e.typ == haijiawe_core::EventType::ASSISTANT_MESSAGE.as_str())
+        .find(|e| e.typ == agent_core::EventType::ASSISTANT_MESSAGE.as_str())
         .expect("one assistant/message");
     let payload = reply.payload.as_ref().expect("payload");
     assert_eq!(payload["text"], json!("answer"));
@@ -2325,7 +2323,7 @@ fn a_step_without_reasoning_has_no_member() {
     let events = read_all(&open_store(&path));
     let reply = events
         .iter()
-        .find(|e| e.typ == haijiawe_core::EventType::ASSISTANT_MESSAGE.as_str())
+        .find(|e| e.typ == agent_core::EventType::ASSISTANT_MESSAGE.as_str())
         .expect("one assistant/message");
     let payload = reply.payload.as_ref().expect("payload");
     assert!(
@@ -2337,27 +2335,24 @@ fn a_step_without_reasoning_has_no_member() {
 /// A tool whose result is long enough that a 32-byte cap is a real saving.
 struct LongTool;
 
-impl haijiawe_agent::ToolRunner for LongTool {
-    fn specs(&self) -> Vec<haijiawe_llm::ToolSpec> {
-        vec![haijiawe_llm::ToolSpec {
+impl agent_agent::ToolRunner for LongTool {
+    fn specs(&self) -> Vec<agent_llm::ToolSpec> {
+        vec![agent_llm::ToolSpec {
             name: "echo".into(),
             description: "Echo the input at length".into(),
             schema: json!({"type": "object"}),
         }]
     }
-    fn run(
-        &self,
-        _call: haijiawe_llm::ToolCall,
-    ) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
-        Ok(haijiawe_agent::ToolResult {
+    fn run(&self, _call: agent_llm::ToolCall) -> agent_core::Result<agent_agent::ToolResult> {
+        Ok(agent_agent::ToolResult {
             output: "y".repeat(400),
             ..Default::default()
         })
     }
 }
 
-fn prune_options() -> Option<haijiawe_agent::PruneOptions> {
-    Some(haijiawe_agent::PruneOptions {
+fn prune_options() -> Option<agent_agent::PruneOptions> {
+    Some(agent_agent::PruneOptions {
         keep_recent: 0,
         max_output_bytes: 32,
     })
@@ -2384,9 +2379,9 @@ fn a_trimmed_result_reaches_the_wire_and_its_prune_is_on_the_log() {
     opt.clock = fixed_clock();
     // A line that permits the rewrite. (Both hosts in the built-in table deny
     // it: an automatic-cache line reuses the prefix it was given.)
-    opt.cache = haijiawe_llm::CachePolicy {
+    opt.cache = agent_llm::CachePolicy {
         allows_history_rewrite: true,
-        ..haijiawe_llm::UNKNOWN
+        ..agent_llm::UNKNOWN
     };
     opt.prune = prune_options();
     let (_, error) = Agent::new(opt).expect("new agent").run("ping");
@@ -2405,9 +2400,9 @@ fn a_trimmed_result_reaches_the_wire_and_its_prune_is_on_the_log() {
     opt2.system = SYSTEM.into();
     opt2.tools = Some(Arc::new(LongTool));
     opt2.clock = fixed_clock();
-    opt2.cache = haijiawe_llm::CachePolicy {
+    opt2.cache = agent_llm::CachePolicy {
         allows_history_rewrite: true,
-        ..haijiawe_llm::UNKNOWN
+        ..agent_llm::UNKNOWN
     };
     opt2.prune = prune_options();
     let (result, error) = Agent::new(opt2).expect("new agent").run("again");
@@ -2419,7 +2414,7 @@ fn a_trimmed_result_reaches_the_wire_and_its_prune_is_on_the_log() {
     let tool_message = requests[0]
         .messages
         .iter()
-        .find(|m| m.role == haijiawe_llm::Role::Tool)
+        .find(|m| m.role == agent_llm::Role::Tool)
         .expect("turn 2 carries the tool result");
     assert!(
         tool_message.content.len() < 400,
@@ -2522,7 +2517,7 @@ fn a_line_that_forbids_rewrites_reports_the_prune_as_blocked() {
     opt.tools = Some(Arc::new(LongTool));
     opt.clock = fixed_clock();
     // The built-in table says OpenAI's line does not allow a rewrite.
-    opt.cache = haijiawe_llm::policy_for("api.openai.com");
+    opt.cache = agent_llm::policy_for("api.openai.com");
     opt.prune = prune_options();
     let (_, error) = Agent::new(opt).expect("new agent").run("ping");
     assert!(error.is_none(), "turn failed: {:?}", error);
@@ -2591,12 +2586,12 @@ fn the_twelfth_identical_call_is_refused_not_run() {
     );
 
     let events = read_all(&open_store(&path));
-    let results: Vec<&haijiawe_core::Event> = events
+    let results: Vec<&agent_core::Event> = events
         .iter()
-        .filter(|e| e.typ == haijiawe_core::EventType::TOOL_RESULT.as_str())
+        .filter(|e| e.typ == agent_core::EventType::TOOL_RESULT.as_str())
         .collect();
     assert_eq!(results.len(), 13, "every call still gets a result");
-    let refused: Vec<&&haijiawe_core::Event> = results
+    let refused: Vec<&&agent_core::Event> = results
         .iter()
         .filter(|e| {
             e.payload
@@ -2665,7 +2660,7 @@ fn first_token_ms_records_the_decode_window() {
     let events = read_all(&open_store(&path));
     let message = events
         .iter()
-        .find(|e| e.typ == haijiawe_core::EventType::ASSISTANT_MESSAGE.as_str())
+        .find(|e| e.typ == agent_core::EventType::ASSISTANT_MESSAGE.as_str())
         .expect("assistant/message");
     let payload = message.payload.as_ref().expect("payload");
     let first = payload
@@ -2713,7 +2708,7 @@ impl ToolRunner for ProgressStub {
             schema: json!({"type": "object"}),
         }]
     }
-    fn run(&self, _call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "progress recorded".into(),
             meta: Some(json!({
@@ -2734,7 +2729,7 @@ impl ToolRunner for BatchProgressStub {
             schema: json!({"type": "object"}),
         }]
     }
-    fn run(&self, _call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "batch ok".into(),
             meta: Some(json!({
@@ -2836,7 +2831,7 @@ fn progress_meta_writes_a_row_after_the_result_and_stays_out_of_history() {
     let events = read_all(&open_store(&path));
     let result_at = events
         .iter()
-        .position(|e| e.typ == haijiawe_core::EventType::TOOL_RESULT.as_str())
+        .position(|e| e.typ == agent_core::EventType::TOOL_RESULT.as_str())
         .expect("a tool result");
     let progress_at = events
         .iter()

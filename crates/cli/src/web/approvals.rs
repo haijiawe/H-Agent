@@ -6,7 +6,7 @@ use super::*;
 /// handler appended for a browser click (`decidedBy: user`).
 pub(super) struct WebApprover {
     pub(super) path: PathBuf,
-    pub(super) cancel: haijiawe_agent::Cancel,
+    pub(super) cancel: agent_agent::Cancel,
 }
 
 impl Approver for WebApprover {
@@ -56,7 +56,7 @@ pub(super) struct WebChildApprover {
     pub(super) log: Arc<dyn EventLog>,
     pub(super) session: String,
     pub(super) path: PathBuf,
-    pub(super) cancel: haijiawe_agent::Cancel,
+    pub(super) cancel: agent_agent::Cancel,
 }
 
 impl Approver for WebChildApprover {
@@ -77,7 +77,7 @@ impl Approver for WebChildApprover {
                 "callId": req.call.id,
                 "tool": req.call.name,
                 "args": args,
-                "target": haijiawe_tool::call_target(&req.call),
+                "target": agent_tool::call_target(&req.call),
                 "reason": req.reason,
                 "from": "subagent",
                 "timeoutMs": APPROVAL_TIMEOUT.as_millis() as u64,
@@ -148,12 +148,12 @@ pub(super) struct WebAsker {
     pub(super) log: Arc<dyn EventLog>,
     pub(super) session: String,
     pub(super) path: PathBuf,
-    pub(super) cancel: haijiawe_agent::Cancel,
+    pub(super) cancel: agent_agent::Cancel,
     pub(super) calls: crate::chat::CallLocator,
 }
 
-impl haijiawe_tool::Asker for WebAsker {
-    fn ask(&self, request: haijiawe_tool::AskRequest) -> std::result::Result<String, String> {
+impl agent_tool::Asker for WebAsker {
+    fn ask(&self, request: agent_tool::AskRequest) -> std::result::Result<String, String> {
         let id = crate::chat::approval_id()?;
         let (turn, step) = self.calls.locate(&request.call.id);
         let args = if request.call.args.is_null() {

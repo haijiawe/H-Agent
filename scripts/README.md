@@ -6,13 +6,13 @@
 
 | 文件 | 干什么 | 谁用 |
 | --- | --- | --- |
-| [`install.ps1`](install.ps1) | Windows 安装：把 `bin/haijiawe.exe` 装到前缀目录并加进 `PATH` | 想在一台新机器上用它的人 |
+| [`install.ps1`](install.ps1) | Windows 安装：把 `bin/agent.exe` 装到前缀目录并加进 `PATH` | 想在一台新机器上用它的人 |
 | [`install.sh`](install.sh) | 同上，POSIX。**本机没有 bash，从未执行过**，标注在文件头 | Linux/macOS |
 | [`sync.cjs`](sync.cjs) | 提交 → 走 API 推送 → 把远端新建的提交在本地重建并核对 SHA | 维护者 |
 | [`rename.cjs`](rename.cjs) | 一键改名：扫包名、路径、帮助文本、契约与 `web/package-lock.json`，默认只统计 | 二改/换品牌的人 |
 | [`check-links.cjs`](check-links.cjs) | 两条：markdown 的相对链接能解析；反引号里写的仓库路径真实存在 | `check.ps1` 与 CI |
 | [`check-translations.cjs`](check-translations.cjs) | `X.zh.md` 与 `X.md` 没有走散（代码块、标题层级、表格行数、互相指名） | `check.ps1` 与 CI |
-| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`haijiawe-bench -strict` 的比对对象 | `haijiawe-bench` |
+| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`agent-bench -strict` 的比对对象 | `agent-bench` |
 
 ## 两个检查脚本为什么存在
 
@@ -39,16 +39,16 @@
 
 ```powershell
 # 先看会改哪些文件、多少处（不写盘）
-node scripts/rename.cjs --from haijiawe --from-brand HAIJIWE --to newname --to-brand NEWBRAND
+node scripts/rename.cjs --from agent --from-brand AGENT --to newname --to-brand NEWBRAND
 
 # 确认后真改（要求工作树干净；加 --allow-dirty 可跳过检查）
-node scripts/rename.cjs --from haijiawe --from-brand HAIJIWE --to newname --to-brand NEWBRAND --apply
+node scripts/rename.cjs --from agent --from-brand AGENT --to newname --to-brand NEWBRAND --apply
 ```
 
 自动处理的范围与排除项都写在脚本头注释里，记住这几条：
 
-- 改：所有 tracked 文本（包名、crate/二进制/helper 名、`HAIJIWE_*` 环境变量、`.haijiawe` 目录、
-  `X-HAIJIWE-Protocol` 与 `haijiawe.v1`、README/契约/测试夹具/帮助文本）、文件名与目录名、
+- 改：所有 tracked 文本（包名、crate/二进制/helper 名、`AGENT_*` 环境变量、`.agent` 目录、
+  `X-AGENT-Protocol` 与 `agent.v1`、README/契约/测试夹具/帮助文本）、文件名与目录名、
   `web/package-lock.json` 顶层的 `-web` 包名。
 - 不改（故意留给人）：`LICENSE`、`NOTICE`、`docs/removals.md`、`scripts/rename.cjs` 本身，
   以及 `web/src/vendor/` 等第三方代码、构建产物与本地状态目录。
@@ -72,7 +72,7 @@ node scripts/sync.cjs --message-file msg.txt
 node scripts/sync.cjs --no-commit "..."   # 只推送已有的 HEAD
 ```
 
-token 从 `$env:GITHUB_PAT` 或 `$env:HAIJIWE_CREDENTIALS` 指向的 YAML 里的
+token 从 `$env:GITHUB_PAT` 或 `$env:AGENT_CREDENTIALS` 指向的 YAML 里的
 `GITHUB_PAT:` 读，从不打印；没有默认凭证路径，两个都没设时直接报错。这个脚本现在只是
 API 流程的备用路径；`git push` 可用时不必经过它。
 

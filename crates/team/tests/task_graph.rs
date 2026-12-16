@@ -9,8 +9,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use haijiawe_core::ErrorKind;
-use haijiawe_team::{
+use agent_core::ErrorKind;
+use agent_team::{
     validate_board, validate_plan, Board, NewTask, Plan, TeamTaskGraphError, TeamTaskGraphViolation,
 };
 
@@ -21,7 +21,7 @@ fn temp_dir(label: &str) -> PathBuf {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "haijiawe-team-graph-{}-{}-{}-{}",
+        "agent-team-graph-{}-{}-{}-{}",
         std::process::id(),
         stamp,
         NEXT.fetch_add(1, Ordering::SeqCst),

@@ -68,8 +68,8 @@ impl Tool for ReadPdfTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "read_pdf".into(),
             description: "Extract text from a PDF document. Reads the text layer, not a scan: \
                 a scanned PDF has no text and the result says so. `pages` is 1-based and accepts \
@@ -2110,7 +2110,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
 
     fn scratch(label: &str) -> std::path::PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("haijiawe-read-pdf-{}-{label}", std::process::id()));
+            std::env::temp_dir().join(format!("agent-read-pdf-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create the scratch directory");
         dir
@@ -2203,9 +2203,9 @@ trailer << /Root 1 0 R >>\n",
     }
 
     #[test]
-    #[ignore = "needs HAIJIWE_PDF_FIXTURE pointing at a real PDF"]
+    #[ignore = "needs AGENT_PDF_FIXTURE pointing at a real PDF"]
     fn a_real_pdf_fixture_reads_cleanly() {
-        let path = std::env::var("HAIJIWE_PDF_FIXTURE").expect("HAIJIWE_PDF_FIXTURE");
+        let path = std::env::var("AGENT_PDF_FIXTURE").expect("AGENT_PDF_FIXTURE");
         let path = std::path::PathBuf::from(path);
         let dir = path.parent().expect("fixture parent").to_path_buf();
         let name = path.file_name().unwrap().to_string_lossy().to_string();

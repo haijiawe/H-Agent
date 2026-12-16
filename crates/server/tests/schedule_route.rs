@@ -2,8 +2,8 @@
 //! and the diagnostic an unreadable registry produces.
 //!
 //! The route is a read of `<dataDir>/schedules/tasks.json`; these cases build
-//! that file with `haijiawe_schedule::Registry` so they exercise the answer,
-//! not `haijiawe schedule add`.
+//! that file with `agent_schedule::Registry` so they exercise the answer,
+//! not `agent schedule add`.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use haijiawe_schedule::{Registry, Task};
-use haijiawe_server::api::Options;
-use haijiawe_server::Server;
+use agent_schedule::{Registry, Task};
+use agent_server::api::Options;
+use agent_server::Server;
 use serde_json::{json, Value};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -39,7 +39,7 @@ struct Fixture {
 impl Fixture {
     fn start(label: &str) -> Self {
         let data_dir = std::env::temp_dir().join(format!(
-            "haijiawe-schedule-route-{}-{}-{}",
+            "agent-schedule-route-{}-{}-{}",
             label,
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
@@ -115,7 +115,7 @@ impl Fixture {
             String::new()
         };
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\n{origin}Authorization: {bearer}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\n{origin}Authorization: {bearer}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
             self.addr,
             payload.len()
         );

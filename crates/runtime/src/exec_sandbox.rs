@@ -1,8 +1,8 @@
-//! Bridges the sandbox crate's `Enforcer` onto `haijiawe-exec`'s `Sandbox` trait.
+//! Bridges the sandbox crate's `Enforcer` onto `agent-exec`'s `Sandbox` trait.
 //!
 //! Layer L3. The two traits have the same shape but live in crates that must not
-//! know about each other: `haijiawe-exec` is L1 and deliberately has no sandbox
-//! dependency, and `haijiawe-tool` names only `haijiawe_exec::Sandbox`. This module
+//! know about each other: `agent-exec` is L1 and deliberately has no sandbox
+//! dependency, and `agent-tool` names only `agent_exec::Sandbox`. This module
 //! is the one place that knows both, so a command started by the `shell` tool or
 //! typed into the terminal is confined by the enforcer the host built.
 //!
@@ -10,23 +10,23 @@
 //! `--sandbox` reached the policy layer (which decides whether to ask) and the
 //! terminal, but every command the `shell` tool started ran with this process's
 //! own privileges: the flag named a guarantee the kernel was never given, which
-//! is the one thing `haijiawe-sandbox` exists to prevent.
+//! is the one thing `agent-sandbox` exists to prevent.
 
 use std::sync::Arc;
 
-use haijiawe_core::Result;
+use agent_core::Result;
 
-/// One enforcer, seen through `haijiawe-exec`'s trait.
+/// One enforcer, seen through `agent-exec`'s trait.
 pub struct ExecSandbox {
-    enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
+    enforcer: Arc<dyn agent_sandbox::Enforcer>,
     /// The policy the enforcer was built from, retained so the tool layer can
     /// derive a one-call policy (an approved `extra_write`) without rebuilding
     /// the base enforcer. `None` for legacy constructors and tests.
-    spec: Option<haijiawe_sandbox::Spec>,
+    spec: Option<agent_sandbox::Spec>,
 }
 
 impl ExecSandbox {
-    pub fn new(enforcer: Arc<dyn haijiawe_sandbox::Enforcer>) -> Self {
+    pub fn new(enforcer: Arc<dyn agent_sandbox::Enforcer>) -> Self {
         Self {
             enforcer,
             spec: None,
@@ -36,8 +36,8 @@ impl ExecSandbox {
     /// Attach the policy source. `enforcer` must have been built from the same
     /// `spec`; this is an assertion of provenance, not a second install.
     pub fn with_spec(
-        enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
-        spec: haijiawe_sandbox::Spec,
+        enforcer: Arc<dyn agent_sandbox::Enforcer>,
+        spec: agent_sandbox::Spec,
     ) -> Self {
         Self {
             enforcer,
@@ -46,33 +46,33 @@ impl ExecSandbox {
     }
 }
 
-impl haijiawe_exec::Sandbox for ExecSandbox {
+impl agent_exec::Sandbox for ExecSandbox {
     fn name(&self) -> &str {
         self.enforcer.name()
     }
 
-    fn policy(&self) -> haijiawe_exec::SandboxPolicy {
+    fn policy(&self) -> agent_exec::SandboxPolicy {
         match &self.spec {
-            Some(spec) => haijiawe_exec::SandboxPolicy {
+            Some(spec) => agent_exec::SandboxPolicy {
                 mode: spec.mode.as_str().to_string(),
                 workspace: spec.workspace.clone(),
                 extra_write: spec.extra_write.clone(),
                 allow_net: spec.allow_net,
             },
-            None => haijiawe_exec::SandboxPolicy::default(),
+            None => agent_exec::SandboxPolicy::default(),
         }
     }
 
     fn for_policy(
         &self,
-        policy: &haijiawe_exec::SandboxPolicy,
-    ) -> haijiawe_core::Result<Option<Arc<dyn haijiawe_exec::Sandbox>>> {
+        policy: &agent_exec::SandboxPolicy,
+    ) -> agent_core::Result<Option<Arc<dyn agent_exec::Sandbox>>> {
         let Some(base) = &self.spec else {
             return Ok(None);
         };
-        let mode = haijiawe_sandbox::mode_from_str(&policy.mode).ok_or_else(|| {
-            haijiawe_core::Error::new(
-                haijiawe_core::ErrorKind::Invalid,
+        let mode = agent_sandbox::mode_from_str(&policy.mode).ok_or_else(|| {
+            agent_core::Error::new(
+                agent_core::ErrorKind::Invalid,
                 format!(
                     "sandbox: invalid per-call mode {:?}: use read-only, workspace-write or full-access",
                     policy.mode
@@ -86,15 +86,15 @@ impl haijiawe_exec::Sandbox for ExecSandbox {
         }
         spec.allow_net = policy.allow_net;
         spec.extra_write = policy.extra_write.clone();
-        let enforcer = haijiawe_sandbox::new(spec, None)?;
+        let enforcer = agent_sandbox::new(spec, None)?;
         Ok(Some(Arc::new(ExecSandbox::new(Arc::from(enforcer)))))
     }
 
-    fn enforcement(&self) -> haijiawe_exec::Enforcement {
+    fn enforcement(&self) -> agent_exec::Enforcement {
         match self.enforcer.enforcement() {
-            haijiawe_sandbox::Enforcement::Full => haijiawe_exec::Enforcement::Full,
-            haijiawe_sandbox::Enforcement::Partial => haijiawe_exec::Enforcement::Partial,
-            haijiawe_sandbox::Enforcement::None => haijiawe_exec::Enforcement::None,
+            agent_sandbox::Enforcement::Full => agent_exec::Enforcement::Full,
+            agent_sandbox::Enforcement::Partial => agent_exec::Enforcement::Partial,
+            agent_sandbox::Enforcement::None => agent_exec::Enforcement::None,
         }
     }
 
@@ -128,19 +128,17 @@ impl haijiawe_exec::Sandbox for ExecSandbox {
 }
 
 /// The same enforcer, as the handle the tool layer holds.
-pub fn tool_sandbox(
-    enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
-) -> Arc<dyn haijiawe_exec::Sandbox> {
+pub fn tool_sandbox(enforcer: Arc<dyn agent_sandbox::Enforcer>) -> Arc<dyn agent_exec::Sandbox> {
     Arc::new(ExecSandbox::new(enforcer))
 }
 
 /// Like [`tool_sandbox`], but remembers the installed policy so a tool can ask
 /// for a one-call override (an approved additional writable root) through
-/// [`haijiawe_exec::Sandbox::for_policy`].
+/// [`agent_exec::Sandbox::for_policy`].
 pub fn tool_sandbox_with_spec(
-    enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
-    spec: haijiawe_sandbox::Spec,
-) -> Arc<dyn haijiawe_exec::Sandbox> {
+    enforcer: Arc<dyn agent_sandbox::Enforcer>,
+    spec: agent_sandbox::Spec,
+) -> Arc<dyn agent_exec::Sandbox> {
     Arc::new(ExecSandbox::with_spec(enforcer, spec))
 }
 
@@ -156,14 +154,14 @@ mod tests {
         applies: AtomicUsize,
     }
 
-    impl haijiawe_sandbox::Enforcer for Fake {
+    impl agent_sandbox::Enforcer for Fake {
         fn name(&self) -> &str {
             "fake-enforcer"
         }
-        fn support(&self) -> haijiawe_sandbox::Support {
-            haijiawe_sandbox::Support {
+        fn support(&self) -> agent_sandbox::Support {
+            agent_sandbox::Support {
                 detail: "a test enforcer".to_string(),
-                ..haijiawe_sandbox::Support::default()
+                ..agent_sandbox::Support::default()
             }
         }
         fn apply(&self, _command: &mut std::process::Command) -> Result<()> {
@@ -180,7 +178,7 @@ mod tests {
         let fake = Arc::new(Fake {
             applies: AtomicUsize::new(0),
         });
-        let enforcer: Arc<dyn haijiawe_sandbox::Enforcer> = Arc::clone(&fake) as Arc<_>;
+        let enforcer: Arc<dyn agent_sandbox::Enforcer> = Arc::clone(&fake) as Arc<_>;
         let bridge = tool_sandbox(enforcer);
         assert_eq!(bridge.name(), "fake-enforcer");
         let mut command = std::process::Command::new("no-such-program");
@@ -195,17 +193,14 @@ mod tests {
     /// sees both, so it is where the two spellings are held together.
     #[test]
     fn the_raw_command_line_variable_is_spelled_the_same_on_both_sides() {
-        assert_eq!(
-            haijiawe_exec::RAW_CMDLINE_ENV,
-            haijiawe_sandbox::RAW_CMDLINE_ENV
-        );
+        assert_eq!(agent_exec::RAW_CMDLINE_ENV, agent_sandbox::RAW_CMDLINE_ENV);
     }
 
     #[test]
     fn the_isolated_environment_marker_is_spelled_the_same_on_both_sides() {
         assert_eq!(
-            haijiawe_exec::ENV_ISOLATED_ENV,
-            haijiawe_sandbox::ENV_ISOLATED_ENV
+            agent_exec::ENV_ISOLATED_ENV,
+            agent_sandbox::ENV_ISOLATED_ENV
         );
     }
 }

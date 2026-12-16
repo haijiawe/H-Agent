@@ -22,4 +22,4 @@
 - 不引入 async 运行时；provider 在调用线程上阻塞。
 - 四条线路写出的日志字段必须一致；provider 特有选项留在 provider 模块。
 - 不在第一个 delta 之后 replay 到另一条线路。
-- 门禁：`cargo test -p haijiawe-llm`、`cargo clippy -p haijiawe-llm -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p agent-llm`、`cargo clippy -p agent-llm -- -D warnings`、`cargo run -q -p archcheck --offline`。

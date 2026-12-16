@@ -1,7 +1,7 @@
 //! The browser terminal's process runner.
 //!
-//! Layer L3. `haijiawe-server` owns the socket, the frames and the two log lines;
-//! this module owns the process, because starting one needs `haijiawe-exec` and a
+//! Layer L3. `agent-server` owns the socket, the frames and the two log lines;
+//! this module owns the process, because starting one needs `agent-exec` and a
 //! sandbox, and the HTTP layer must not be able to do that on its own.
 //!
 //! Two decisions live here rather than in the server:
@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use haijiawe_core::Result;
-use haijiawe_exec::{Command, Pipe, Stream as ExecStream};
-use haijiawe_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
+use agent_core::Result;
+use agent_exec::{Command, Pipe, Stream as ExecStream};
+use agent_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
 
 /// How much of each stream `terminal/end` keeps.
 ///
@@ -38,11 +38,11 @@ const CANCEL_POLL: Duration = Duration::from_millis(10);
 
 /// Runs terminal commands for one session.
 pub struct Terminal {
-    enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
+    enforcer: Arc<dyn agent_sandbox::Enforcer>,
 }
 
 impl Terminal {
-    pub fn new(enforcer: Arc<dyn haijiawe_sandbox::Enforcer>) -> Self {
+    pub fn new(enforcer: Arc<dyn agent_sandbox::Enforcer>) -> Self {
         Self { enforcer }
     }
 }
@@ -61,10 +61,10 @@ impl TerminalRunner for Terminal {
         // The same list the `shell` tool refuses. A person can still run these
         // by hand in their own terminal; what this surface must not do is run
         // them with the workspace's blessing and no second thought.
-        if let Some(reason) = haijiawe_tool::builtin::dangerous(&line) {
+        if let Some(reason) = agent_tool::builtin::dangerous(&line) {
             return Ok(refused(&reason));
         }
-        let (path, argv, cmd_line) = haijiawe_tool::builtin::shell_invocation(&line);
+        let (path, argv, cmd_line) = agent_tool::builtin::shell_invocation(&line);
         let mut command = Command::new(path)
             .args(argv)
             .dir(request.cwd.to_string_lossy().to_string())
@@ -85,11 +85,11 @@ impl TerminalRunner for Terminal {
 /// kills the client; the remote command may outlive it. That is the same limit
 /// the `shell` tool has, and it is stated rather than hidden.
 pub struct RemoteTerminal {
-    remote: haijiawe_tool::RemoteShell,
+    remote: agent_tool::RemoteShell,
 }
 
 impl RemoteTerminal {
-    pub fn new(remote: haijiawe_tool::RemoteShell) -> Self {
+    pub fn new(remote: agent_tool::RemoteShell) -> Self {
         Self { remote }
     }
 }
@@ -105,7 +105,7 @@ impl TerminalRunner for RemoteTerminal {
         if line.is_empty() {
             return Ok(refused("the command is empty"));
         }
-        if let Some(reason) = haijiawe_tool::builtin::dangerous(&line) {
+        if let Some(reason) = agent_tool::builtin::dangerous(&line) {
             return Ok(refused(&reason));
         }
         let command = self.remote.command_unbounded(&line);

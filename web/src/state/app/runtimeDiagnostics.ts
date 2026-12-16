@@ -30,7 +30,7 @@ export interface RuntimeDiagnostics {
   metrics: RuntimeMetrics;
 }
 
-const STORAGE_KEY = 'haijiawe.runtime.v1';
+const STORAGE_KEY = 'agent.runtime.v1';
 const MAX_INCIDENTS = 20;
 
 function emptyMetrics(): RuntimeMetrics {

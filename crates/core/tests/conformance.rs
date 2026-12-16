@@ -8,7 +8,7 @@
 //! Files live in `tests/conformance/cases/events/`, copied verbatim from
 //! `forge-go/tests/conformance/cases/events/`. See docs/08-rust-port.md §5.
 
-use haijiawe_core::{event::parse_log, json::encode, ErrorKind};
+use agent_core::{event::parse_log, json::encode, ErrorKind};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -207,7 +207,7 @@ trait UnwrapErrOrElse<E> {
     fn unwrap_err_or_else(self, case: &Case) -> E;
 }
 
-impl<E> UnwrapErrOrElse<E> for Result<Vec<haijiawe_core::Event>, E> {
+impl<E> UnwrapErrOrElse<E> for Result<Vec<agent_core::Event>, E> {
     fn unwrap_err_or_else(self, case: &Case) -> E {
         match self {
             Ok(events) => panic!(

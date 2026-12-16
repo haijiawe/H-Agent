@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-team"
+name = "agent-team"
 description = "parallel workers, one shared task board, one mailbox per worker"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-haijiawe-core = { path = "../core" }
-haijiawe-exec = { path = "../exec" }
+agent-core = { path = "../core" }
+agent-exec = { path = "../exec" }
 serde.workspace = true
 serde_json.workspace = true

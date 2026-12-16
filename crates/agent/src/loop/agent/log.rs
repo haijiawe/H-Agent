@@ -2,9 +2,9 @@
 
 use std::sync::atomic::Ordering;
 
-use haijiawe_core::{Error, Event, EventType, Result};
-use haijiawe_llm::ToolCall;
-use haijiawe_session::{Projection, Snapshot};
+use agent_core::{Error, Event, EventType, Result};
+use agent_llm::ToolCall;
+use agent_session::{Projection, Snapshot};
 use serde_json::{json, Map, Value};
 
 use crate::err::{code_of, retryable_of};

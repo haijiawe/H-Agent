@@ -10,8 +10,8 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use haijiawe_agent::{Agent, ContextBudget, Options};
-use haijiawe_llm::{Delta, Request};
+use agent_agent::{Agent, ContextBudget, Options};
+use agent_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -47,7 +47,7 @@ fn prompt() -> String {
 
 /// Runs one turn with `compact_after_bytes` set and returns the request the model
 /// actually received, plus the log written.
-fn run(path: &PathBuf, threshold: usize, prompt: &str) -> (Request, Vec<haijiawe_core::Event>) {
+fn run(path: &PathBuf, threshold: usize, prompt: &str) -> (Request, Vec<agent_core::Event>) {
     let store = open_store(path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);

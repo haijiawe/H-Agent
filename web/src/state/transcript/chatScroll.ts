@@ -10,7 +10,7 @@ export interface ChatScrollPosition {
   scrollTop: number;
 }
 
-const KEY = 'haijiawe.chatScroll.';
+const KEY = 'agent.chatScroll.';
 
 export function readChatScroll(sessionId: string): ChatScrollPosition | null {
   try {

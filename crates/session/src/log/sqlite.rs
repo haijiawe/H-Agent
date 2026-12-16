@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use haijiawe_core::event::{RecordRef, FORMAT_VERSION};
-use haijiawe_core::{Error, ErrorKind, Event, Result};
+use agent_core::event::{RecordRef, FORMAT_VERSION};
+use agent_core::{Error, ErrorKind, Event, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::validate;
@@ -84,7 +84,7 @@ impl SqliteLog {
                 .unwrap_or(1)
         };
         let id = if event.id.is_empty() {
-            haijiawe_core::new_id()?
+            agent_core::new_id()?
         } else {
             event.id.clone()
         };
@@ -191,7 +191,7 @@ fn sqlite_err(error: rusqlite::Error) -> Error {
 mod tests {
     use super::*;
 
-    fn event(typ: haijiawe_core::EventType) -> Event {
+    fn event(typ: agent_core::EventType) -> Event {
         Event::new("s1", typ, Some(serde_json::json!({"k": 1})))
     }
 
@@ -199,12 +199,12 @@ mod tests {
     fn append_assigns_dense_sequences_and_read_all_round_trips() {
         let log = SqliteLog::open_in_memory().expect("open");
         assert_eq!(
-            log.append(&event(haijiawe_core::EventType::SESSION_START))
+            log.append(&event(agent_core::EventType::SESSION_START))
                 .expect("append"),
             1
         );
         assert_eq!(
-            log.append(&event(haijiawe_core::EventType::TURN_START))
+            log.append(&event(agent_core::EventType::TURN_START))
                 .expect("append"),
             2
         );
@@ -219,9 +219,9 @@ mod tests {
     fn read_after_uses_sequence_as_cursor() {
         let log = SqliteLog::open_in_memory().expect("open");
         for typ in [
-            haijiawe_core::EventType::SESSION_START,
-            haijiawe_core::EventType::TURN_START,
-            haijiawe_core::EventType::USER_MESSAGE,
+            agent_core::EventType::SESSION_START,
+            agent_core::EventType::TURN_START,
+            agent_core::EventType::USER_MESSAGE,
         ] {
             log.append(&event(typ)).expect("append");
         }
@@ -240,12 +240,11 @@ mod tests {
 
     #[test]
     fn reopened_file_keeps_events_and_sync_is_a_checkpoint() {
-        let path =
-            std::env::temp_dir().join(format!("haijiawe-sqlite-log-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("agent-sqlite-log-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         {
             let log = SqliteLog::open(&path).expect("open");
-            log.append(&event(haijiawe_core::EventType::SESSION_START))
+            log.append(&event(agent_core::EventType::SESSION_START))
                 .expect("append");
             log.sync().expect("sync");
         }

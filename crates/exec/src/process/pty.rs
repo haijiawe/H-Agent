@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use haijiawe_core::Result as CoreResult;
+use agent_core::Result as CoreResult;
 
 use crate::Observer;
 
@@ -107,8 +107,8 @@ pub struct PtySession {
 #[cfg(not(windows))]
 impl PtySession {
     pub fn start(_options: PtyOptions) -> CoreResult<Self> {
-        Err(haijiawe_core::Error::new(
-            haijiawe_core::ErrorKind::Refused,
+        Err(agent_core::Error::new(
+            agent_core::ErrorKind::Refused,
             "exec: pty is only supported on Windows",
         ))
     }
@@ -147,9 +147,9 @@ impl PtySession {
 }
 
 #[cfg(not(windows))]
-fn unsupported() -> haijiawe_core::Error {
-    haijiawe_core::Error::new(
-        haijiawe_core::ErrorKind::Refused,
+fn unsupported() -> agent_core::Error {
+    agent_core::Error::new(
+        agent_core::ErrorKind::Refused,
         "exec: pty is only supported on Windows",
     )
 }

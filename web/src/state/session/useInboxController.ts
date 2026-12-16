@@ -5,7 +5,7 @@
 // same write-then-re-read commands. Keeping that in one hook means the two
 // surfaces cannot drift on error handling, polling fallback or busy state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { HaijiaweApi } from '../../api/core/client';
+import type { AgentApi } from '../../api/core/client';
 import type { InboxReport } from '../../api/control/inbox';
 
 function failureText(failure: unknown): string {
@@ -37,7 +37,7 @@ type BusyKind = 'busy' | 'moving' | 'pausing';
  *   fallback interval.
  */
 export function useInboxController(
-  api: HaijiaweApi | null,
+  api: AgentApi | null,
   sessionId: string | null,
   refreshKey = 0,
   pollMs = 4000,

@@ -5,7 +5,7 @@
 //! call this module before their first write; if a snapshot cannot be made the
 //! write is refused rather than becoming an un-undoable change.
 //!
-//! A snapshot is a directory under `.haijiawe/checkpoints/<id>` with a manifest
+//! A snapshot is a directory under `.agent/checkpoints/<id>` with a manifest
 //! and one content file per path. It is deliberately outside the event log:
 //! bodies can be large, and the log is not a file store. The tool call/result
 //! around the snapshot names the id, so a reader can still find it.
@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use haijiawe_core::{new_id, sha256_hex};
+use agent_core::{new_id, sha256_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -27,7 +27,7 @@ use crate::contract::{decode_args, Call as ToolCall, Result as ToolResult, ERR_B
 use crate::path;
 use crate::Tool;
 
-pub const CHECKPOINT_DIR: &str = ".haijiawe/checkpoints";
+pub const CHECKPOINT_DIR: &str = ".agent/checkpoints";
 pub const MAX_FILES: usize = 64;
 pub const MAX_FILE_BYTES: u64 = 32 << 20;
 pub const MAX_TOTAL_BYTES: u64 = 128 << 20;
@@ -674,8 +674,8 @@ fn failure(prefix: &str, error: CheckpointError) -> ToolResult {
 }
 
 impl Tool for CheckpointTool {
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "checkpoint".into(),
             description: "Create, list, restore, or discard a pre-edit checkpoint in the workspace. Every fs_write, fs_edit, and fs_apply_patch call creates one automatically. A checkpoint stores the bytes that were on disk before the write, so checkpoint restore {id} puts them back; a path that did not exist is removed on restore. Covers file tools, not arbitrary shell commands. Example: {\"action\":\"list\"} or {\"action\":\"restore\",\"id\":\"...\"}.".into(),
             schema: json!({
@@ -800,7 +800,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let path = std::env::temp_dir()
-            .join("haijiawe-checkpoint-test")
+            .join("agent-checkpoint-test")
             .join(format!(
                 "{name}-{}-{}",
                 std::process::id(),

@@ -8,9 +8,9 @@ mod common;
 
 use std::sync::Arc;
 
-use haijiawe_agent::{Agent, Options, ToolResult, ToolRunner};
-use haijiawe_core::EventType;
-use haijiawe_llm::{Delta, Role, ToolCall, ToolCallDelta, ToolSpec};
+use agent_agent::{Agent, Options, ToolResult, ToolRunner};
+use agent_core::EventType;
+use agent_llm::{Delta, Role, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
@@ -34,7 +34,7 @@ impl ToolRunner for Echo {
         }]
     }
 
-    fn run(&self, call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
         Ok(ToolResult {
             output: format!("{}:{}", call.name, call.id),
             ..Default::default()
@@ -74,7 +74,7 @@ fn final_text() -> Response {
     ])
 }
 
-fn run_three(name: &str, args: &str) -> (Vec<haijiawe_core::Event>, Vec<haijiawe_llm::Request>) {
+fn run_three(name: &str, args: &str) -> (Vec<agent_core::Event>, Vec<agent_llm::Request>) {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -95,7 +95,7 @@ fn run_three(name: &str, args: &str) -> (Vec<haijiawe_core::Event>, Vec<haijiawe
     (events, provider.requests())
 }
 
-fn tool_messages(req: &haijiawe_llm::Request) -> Vec<String> {
+fn tool_messages(req: &agent_llm::Request) -> Vec<String> {
     req.messages
         .iter()
         .filter(|m| m.role == Role::Tool)

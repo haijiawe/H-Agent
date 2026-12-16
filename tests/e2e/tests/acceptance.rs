@@ -1,8 +1,8 @@
-//! Language-neutral end-to-end acceptance suite for the Rust `haijiawe` port.
+//! Language-neutral end-to-end acceptance suite for the Rust `agent` port.
 //!
 //! Everything runs on loopback with a scripted OpenAI-compatible SSE provider
 //! inside this test process: no real network, no API key, no external tools.
-//! The real compiled `haijiawe` binary is spawned as a child process; its stdout,
+//! The real compiled `agent` binary is spawned as a child process; its stdout,
 //! stderr, event log and HTTP surface are checked against the Go oracle.
 
 use std::collections::{HashMap, VecDeque};
@@ -52,10 +52,10 @@ fn target_root() -> PathBuf {
         .unwrap_or_else(|| workspace_root().join("target"))
 }
 
-/// Cargo only sets `CARGO_BIN_EXE_haijiawe` for tests in the crate that owns the
+/// Cargo only sets `CARGO_BIN_EXE_agent` for tests in the crate that owns the
 /// binary, so fall back to the shared target directory when it is absent.
-fn haijiawe_bin() -> PathBuf {
-    if let Ok(value) = env::var("CARGO_BIN_EXE_haijiawe") {
+fn agent_bin() -> PathBuf {
+    if let Ok(value) = env::var("CARGO_BIN_EXE_agent") {
         return PathBuf::from(value);
     }
     let profile = if cfg!(debug_assertions) {
@@ -63,15 +63,11 @@ fn haijiawe_bin() -> PathBuf {
     } else {
         "release"
     };
-    let exe = if cfg!(windows) {
-        "haijiawe.exe"
-    } else {
-        "haijiawe"
-    };
+    let exe = if cfg!(windows) { "agent.exe" } else { "agent" };
     let path = target_root().join(profile).join(exe);
     assert!(
         path.is_file(),
-        "haijiawe binary not found at {}; build it first with `cargo build -p haijiawe-cli`",
+        "agent binary not found at {}; build it first with `cargo build -p agent-cli`",
         path.display()
     );
     path
@@ -401,15 +397,15 @@ impl CliRun {
     }
 
     fn session_id(&self) -> String {
-        self.stderr_line("haijiawe chat: session=")
-            .trim_start_matches("haijiawe chat: session=")
+        self.stderr_line("agent chat: session=")
+            .trim_start_matches("agent chat: session=")
             .to_owned()
     }
 
     fn log_path(&self) -> PathBuf {
         PathBuf::from(
-            self.stderr_line("haijiawe chat: log=")
-                .trim_start_matches("haijiawe chat: log="),
+            self.stderr_line("agent chat: log=")
+                .trim_start_matches("agent chat: log="),
         )
     }
 
@@ -440,23 +436,23 @@ fn run_chat(
     prompt: &str,
 ) -> CliRun {
     quiet_auto_memory(home);
-    let output = Command::new(haijiawe_bin())
+    let output = Command::new(agent_bin())
         .arg("chat")
         .arg("--model")
         .arg(MODEL)
         .args(flags)
         .arg(prompt)
         .current_dir(workspace)
-        .env("HAIJIWE_HOME", home)
+        .env("AGENT_HOME", home)
         // The sandbox's default read grants are derived from the OS home, not
-        // HAIJIWE_HOME. A developer's real `~/.rustup` can be large enough that a
+        // AGENT_HOME. A developer's real `~/.rustup` can be large enough that a
         // fresh workspace's package SID spends the whole command timeout adding
         // an inheritable ACE to it. Point the child at the same empty home the
         // test created, so the suite is independent of the machine it runs on.
         .env("USERPROFILE", home)
         .env("HOME", home)
-        .env("HAIJIWE_BASE_URL", &provider.base_url)
-        .env("HAIJIWE_API_KEY", API_KEY)
+        .env("AGENT_BASE_URL", &provider.base_url)
+        .env("AGENT_API_KEY", API_KEY)
         .output()
         .unwrap();
     CliRun {
@@ -768,7 +764,7 @@ struct WebInfo {
 
 fn start_web(home: &Path, workspace: &Path, provider: &FakeProvider) -> WebInfo {
     quiet_auto_memory(home);
-    let mut child = Command::new(haijiawe_bin())
+    let mut child = Command::new(agent_bin())
         .arg("web")
         .arg("--model")
         .arg(MODEL)
@@ -776,12 +772,12 @@ fn start_web(home: &Path, workspace: &Path, provider: &FakeProvider) -> WebInfo 
         .arg("--addr")
         .arg("127.0.0.1:0")
         .current_dir(workspace)
-        .env("HAIJIWE_HOME", home)
+        .env("AGENT_HOME", home)
         // See `run_chat`: the sandbox reads the OS home for its default grants.
         .env("USERPROFILE", home)
         .env("HOME", home)
-        .env("HAIJIWE_BASE_URL", &provider.base_url)
-        .env("HAIJIWE_API_KEY", API_KEY)
+        .env("AGENT_BASE_URL", &provider.base_url)
+        .env("AGENT_API_KEY", API_KEY)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -800,10 +796,10 @@ fn start_web(home: &Path, workspace: &Path, provider: &FakeProvider) -> WebInfo 
         let line = receiver
             .recv_timeout(Duration::from_millis(500))
             .unwrap_or_default();
-        if line.contains("haijiawe web: open ") {
-            break line.trim_start_matches("haijiawe web: open ").to_string();
+        if line.contains("agent web: open ") {
+            break line.trim_start_matches("agent web: open ").to_string();
         }
-        if let Some(path) = line.trim_end().strip_prefix("haijiawe web: open-url-file ") {
+        if let Some(path) = line.trim_end().strip_prefix("agent web: open-url-file ") {
             let url = fs::read_to_string(path.trim()).expect("read open-URL file");
             break url.trim().to_string();
         }
@@ -830,7 +826,7 @@ fn start_web(home: &Path, workspace: &Path, provider: &FakeProvider) -> WebInfo 
 fn auth_headers(token: &str) -> Vec<(&'static str, String)> {
     vec![
         ("Authorization", format!("Bearer {token}")),
-        ("X-HAIJIWE-Protocol", "1".to_owned()),
+        ("X-AGENT-Protocol", "1".to_owned()),
     ]
 }
 
@@ -876,18 +872,14 @@ fn cli_plain_turn_streams_text_and_writes_dense_event_log() {
     let provider = FakeProvider::new(vec![Reply::Text(ANSWER.to_owned())]);
 
     let run = run_chat(&home, &workspace, &provider, &[], "say something");
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
     assert_eq!(
         run.stdout,
         format!("{ANSWER}\n"),
         "stdout must carry only the assistant text"
     );
     assert!(
-        run.stderr.contains("haijiawe chat: model=fake sandbox="),
+        run.stderr.contains("agent chat: model=fake sandbox="),
         "missing model diagnostic:\n{}",
         run.stderr
     );
@@ -952,11 +944,7 @@ fn cli_shell_runs_in_workspace_write_without_asking_for_approval() {
         &["--approve=always"],
         "run a command",
     );
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
     assert!(
         run.stdout.contains(TOOL_MARKER),
         "final answer lacks tool output: {}",
@@ -1021,11 +1009,7 @@ fn cli_shell_runs_under_never_because_the_sandbox_is_the_boundary() {
         &["--approve=never"],
         "run a command",
     );
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1080,11 +1064,7 @@ fn cli_full_access_does_not_ask_for_a_redundant_escalation() {
         &["--sandbox", "full-access", "--approve=never"],
         "run a command",
     );
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1121,11 +1101,7 @@ fn cli_fs_write_escalates_an_outside_path_once() {
         &["--sandbox", "workspace-write", "--approve=always"],
         "write outside the workspace",
     );
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1175,11 +1151,7 @@ fn cli_full_access_writes_an_outside_path_without_an_approval() {
         &["--sandbox", "full-access", "--approve=never"],
         "write outside the workspace without an approval",
     );
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1219,11 +1191,7 @@ fn cli_read_image_escalates_an_outside_path_once() {
         &["--sandbox", "workspace-write", "--approve=always"],
         "look at the screenshot outside the workspace",
     );
-    assert!(
-        run.status.success(),
-        "haijiawe chat failed:\n{}",
-        run.stderr
-    );
+    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1493,7 +1461,7 @@ fn cli_unknown_workbench_is_a_usage_error_and_creates_no_session() {
         run.stderr
     );
     assert!(
-        !run.stderr.contains("haijiawe chat: session="),
+        !run.stderr.contains("agent chat: session="),
         "a usage error must not start a session:\n{}",
         run.stderr
     );
@@ -1517,7 +1485,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
 
     let health = http(port, "GET", "/healthz", &[], None);
     assert_eq!(health.status, 200, "healthz: {}", health.body);
-    assert_eq!(health.header("x-haijiwe-protocol"), Some("1"));
+    assert_eq!(health.header("x-agent-protocol"), Some("1"));
     let health_json = health.json();
     assert_eq!(str_field(&health_json, "status"), "ok");
     assert_eq!(health_json["protocol"].as_u64(), Some(1));
@@ -1535,7 +1503,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
         None,
     );
     assert_eq!(list.status, 200, "sessions: {}", list.body);
-    assert_eq!(list.header("x-haijiwe-protocol"), Some("1"));
+    assert_eq!(list.header("x-agent-protocol"), Some("1"));
     assert!(list.json()["sessions"]
         .as_array()
         .unwrap()
@@ -1559,7 +1527,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
         Some(&create_body),
     );
     assert_eq!(created.status, 201, "create session: {}", created.body);
-    assert_eq!(created.header("x-haijiwe-protocol"), Some("1"));
+    assert_eq!(created.header("x-agent-protocol"), Some("1"));
     let created_json = created.json();
     assert_eq!(created_json["lastSeq"].as_u64(), Some(1));
     let session = str_field(&created_json["session"], "id").to_owned();
@@ -1595,12 +1563,14 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         let events = page["events"].as_array().unwrap();
-        if page["lastSeq"].as_u64() == Some(events.len() as u64) {
+        let settled = page["lastSeq"].as_u64() == Some(events.len() as u64)
+            && events.last().and_then(|event| event["type"].as_str()) == Some("agent/status");
+        if settled {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "events page never agreed with lastSeq: lastSeq={:?}, events={}",
+            "events page never settled with its trailing agent/status: lastSeq={:?}, events={}",
             page["lastSeq"],
             events.len()
         );
@@ -1688,13 +1658,13 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
         "missing protocol header: {}",
         protocol_error.body
     );
-    assert_eq!(protocol_error.header("x-haijiwe-protocol"), Some("1"));
+    assert_eq!(protocol_error.header("x-agent-protocol"), Some("1"));
     assert_eq!(protocol_error.error_code(), "protocol_required");
 
     // A wrong protocol version is a separate 400 contract error.
     let unsupported = [
         ("Authorization", format!("Bearer {token}")),
-        ("X-HAIJIWE-Protocol", "2".to_owned()),
+        ("X-AGENT-Protocol", "2".to_owned()),
     ];
     let unsupported_error = http(
         port,
@@ -1713,7 +1683,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
     // A bad token is rejected before protocol checking.
     let bad_token = [
         ("Authorization", "Bearer wrong-token".to_owned()),
-        ("X-HAIJIWE-Protocol", "1".to_owned()),
+        ("X-AGENT-Protocol", "1".to_owned()),
     ];
     let unauthorized = http(
         port,
@@ -1723,7 +1693,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
         None,
     );
     assert_eq!(unauthorized.status, 401, "bad token: {}", unauthorized.body);
-    assert_eq!(unauthorized.header("x-haijiwe-protocol"), Some("1"));
+    assert_eq!(unauthorized.header("x-agent-protocol"), Some("1"));
     assert_eq!(unauthorized.error_code(), "unauthorized");
 
     provider.wait_for_requests(1);

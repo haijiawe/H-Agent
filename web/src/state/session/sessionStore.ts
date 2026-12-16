@@ -8,7 +8,7 @@
 // docs/05-roadmap.md M3 ("no jank while streaming").
 
 import { ApiError, isTransientFailure } from '../../api/core/client';
-import type { HaijiaweApi, OutgoingAttachment } from '../../api/core/client';
+import type { AgentApi, OutgoingAttachment } from '../../api/core/client';
 import type { Event } from '../../api/core/events';
 import { latestToolNames } from './capabilities';
 import { buildExecutionGraph, EMPTY_EXECUTION_GRAPH, type ExecutionGraph } from '../execution/graph';
@@ -93,7 +93,7 @@ export interface SessionViewState {
 }
 
 export interface SessionStoreOptions {
-  api: HaijiaweApi;
+  api: AgentApi;
   sessionId: string;
   token: string;
   baseUrl?: string;
@@ -752,7 +752,7 @@ export class SessionStore {
       return false;
     }
     try {
-      // Call through the object: HaijiaweClient's method needs its `this` to
+      // Call through the object: AgentClient's method needs its `this` to
       // reach `request`. Extracting it into a local would lose the receiver.
       await api.retryLastTurn(this.options.sessionId);
       return true;

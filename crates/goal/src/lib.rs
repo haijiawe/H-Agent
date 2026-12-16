@@ -30,7 +30,7 @@ pub mod fold;
 pub mod model;
 pub mod runtime;
 
-// Flat aliases keep the old `haijiawe_goal::<module>` paths working.
+// Flat aliases keep the old `agent_goal::<module>` paths working.
 pub use model::{domain, events};
 
 pub use fold::{check_in, fence, fence_goal, fold, fold_and_decide, validate, CheckIn, GoalFold};
@@ -44,7 +44,7 @@ pub use runtime::{next, reservation_to_open, Next, Snapshot};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_core::{Event, EventType};
+    use agent_core::{Event, EventType};
     use serde_json::json;
 
     #[test]

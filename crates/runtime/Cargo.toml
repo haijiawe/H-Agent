@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-runtime"
+name = "agent-runtime"
 description = "reusable agent runtime assembly: bridges, context tools, and the tool wiring facade"
 version.workspace = true
 edition.workspace = true
@@ -7,22 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-haijiawe-agent = { path = "../agent" }
-haijiawe-config = { path = "../config" }
-haijiawe-context = { path = "../context" }
-haijiawe-core = { path = "../core" }
-haijiawe-exec = { path = "../exec" }
-haijiawe-experts = { path = "../experts" }
-haijiawe-llm = { path = "../llm" }
-haijiawe-mcp = { path = "../mcp" }
-haijiawe-net = { path = "../net" }
-haijiawe-plugin = { path = "../plugin" }
-haijiawe-sandbox = { path = "../sandbox" }
-haijiawe-session = { path = "../session" }
-haijiawe-skill = { path = "../skill" }
-haijiawe-subagent = { path = "../subagent" }
-haijiawe-team = { path = "../team" }
-haijiawe-tool = { path = "../tool" }
-haijiawe-workbench = { path = "../workbench" }
+agent-agent = { path = "../agent" }
+agent-config = { path = "../config" }
+agent-context = { path = "../context" }
+agent-core = { path = "../core" }
+agent-exec = { path = "../exec" }
+agent-experts = { path = "../experts" }
+agent-llm = { path = "../llm" }
+agent-mcp = { path = "../mcp" }
+agent-net = { path = "../net" }
+agent-plugin = { path = "../plugin" }
+agent-sandbox = { path = "../sandbox" }
+agent-session = { path = "../session" }
+agent-skill = { path = "../skill" }
+agent-subagent = { path = "../subagent" }
+agent-team = { path = "../team" }
+agent-tool = { path = "../tool" }
+agent-workbench = { path = "../workbench" }
 serde.workspace = true
 serde_json.workspace = true

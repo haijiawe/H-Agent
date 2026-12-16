@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use haijiawe_config::Config;
-use haijiawe_core::{Error, ErrorKind};
+use agent_config::Config;
+use agent_core::{Error, ErrorKind};
 use serde::Serialize;
 
 /// A check verdict, lowercase on the wire as the Go report had it.
@@ -67,7 +67,7 @@ impl Check {
     }
 }
 
-/// The stable JSON object printed by `haijiawe doctor --json`.
+/// The stable JSON object printed by `agent doctor --json`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -95,7 +95,7 @@ impl Report {
     fn print(&self, out: &mut dyn Write) -> std::io::Result<()> {
         writeln!(
             out,
-            "haijiawe {}  {}/{}  {}",
+            "agent {}  {}/{}  {}",
             self.version, self.os, self.arch, self.rust_version
         )?;
         writeln!(out, "config     {}", self.config_path)?;
@@ -223,10 +223,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return prune_profiles(json, stdout, stderr);
     }
 
-    let config_path = match haijiawe_config::default_path() {
+    let config_path = match agent_config::default_path() {
         Ok(path) => path.to_string_lossy().into_owned(),
         Err(err) => {
-            let _ = writeln!(stderr, "haijiawe doctor: {err}");
+            let _ = writeln!(stderr, "agent doctor: {err}");
             return 1;
         }
     };
@@ -299,12 +299,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 let _ = writeln!(stdout, "{text}");
             }
             Err(err) => {
-                let _ = writeln!(stderr, "haijiawe doctor: {err}");
+                let _ = writeln!(stderr, "agent doctor: {err}");
                 return 1;
             }
         }
     } else if let Err(err) = report.print(stdout) {
-        let _ = writeln!(stderr, "haijiawe doctor: {err}");
+        let _ = writeln!(stderr, "agent doctor: {err}");
         return 1;
     }
 
@@ -319,10 +319,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// a timestamped copy kept beside it, so a `--fix` run can fall back to the
 /// defaults without destroying what the operator wrote.
 fn repair_config_if_needed(
-    loaded: haijiawe_core::Result<Config>,
+    loaded: agent_core::Result<Config>,
     config_path: &str,
     stderr: &mut dyn Write,
-) -> (haijiawe_core::Result<Config>, Vec<String>) {
+) -> (agent_core::Result<Config>, Vec<String>) {
     let broken = match &loaded {
         Err(err) => err.is(ErrorKind::Json) || err.is(ErrorKind::Invalid),
         Ok(config) => config
@@ -338,7 +338,7 @@ fn repair_config_if_needed(
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe doctor: cannot move aside {}: {err}",
+                "agent doctor: cannot move aside {}: {err}",
                 config_path
             );
             return (loaded, Vec::new());
@@ -349,7 +349,7 @@ fn repair_config_if_needed(
         config_path,
         backup.display()
     );
-    let _ = writeln!(stderr, "haijiawe doctor: fixed {note}");
+    let _ = writeln!(stderr, "agent doctor: fixed {note}");
     (Config::load(Path::new(config_path)), vec![note])
 }
 
@@ -389,10 +389,10 @@ fn backup_config(path: &Path) -> std::io::Result<PathBuf> {
 fn prune_profiles(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     #[cfg(target_os = "windows")]
     {
-        let report = match haijiawe_sandbox::prune_appcontainer_profiles() {
+        let report = match agent_sandbox::prune_appcontainer_profiles() {
             Ok(report) => report,
             Err(error) => {
-                let _ = writeln!(stderr, "haijiawe doctor: {}", error.message());
+                let _ = writeln!(stderr, "agent doctor: {}", error.message());
                 return 1;
             }
         };
@@ -412,7 +412,7 @@ fn prune_profiles(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) ->
                     let _ = writeln!(stdout, "{text}");
                 }
                 Err(error) => {
-                    let _ = writeln!(stderr, "haijiawe doctor: {error}");
+                    let _ = writeln!(stderr, "agent doctor: {error}");
                     return 1;
                 }
             }
@@ -432,7 +432,7 @@ fn prune_profiles(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) ->
                 // found would otherwise read as "the tool gave up after one try".
                 let _ = writeln!(
                     stderr,
-                    "haijiawe doctor: the profile service is refusing deletes right now; \
+                    "agent doctor: the profile service is refusing deletes right now; \
                      the rest were not attempted — retrying in a few minutes is the fix"
                 );
             }
@@ -485,8 +485,9 @@ fn check_config(options: &DoctorOptions<'_>) -> Check {
     }
     match config.validate() {
         Ok(()) => Check::new("config", Status::Ok, "valid"),
-        Err(err) => Check::new("config", Status::Fail, err.to_string())
-            .with_hint("run: haijiawe doctor --fix"),
+        Err(err) => {
+            Check::new("config", Status::Fail, err.to_string()).with_hint("run: agent doctor --fix")
+        }
     }
 }
 
@@ -555,7 +556,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             "no config: nothing says which sandbox mode to check",
         );
     };
-    let Some(mode) = haijiawe_sandbox::mode_from_str(&config.sandbox) else {
+    let Some(mode) = agent_sandbox::mode_from_str(&config.sandbox) else {
         return Check::new(
             "sandbox",
             Status::Skip,
@@ -565,7 +566,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             ),
         );
     };
-    let mut spec = haijiawe_sandbox::Spec::new(mode);
+    let mut spec = agent_sandbox::Spec::new(mode);
     spec.workspace = options.workspace.clone();
     // Ask about the spec a turn would actually build: a report on a layout the
     // product never uses would describe a sandbox nobody runs.
@@ -573,7 +574,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
     spec.extra_read = grants.read;
     spec.extra_write = grants.write;
     spec.allow_net = grants.allow_net;
-    match haijiawe_sandbox::new(spec, None) {
+    match agent_sandbox::new(spec, None) {
         Ok(enforcer) => {
             let support = enforcer.support();
             let detail = if support.detail.is_empty() {
@@ -581,7 +582,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             } else {
                 format!("{}: {}", enforcer.name(), support.detail)
             };
-            if mode.as_str() == haijiawe_config::SANDBOX_FULL_ACCESS {
+            if mode.as_str() == agent_config::SANDBOX_FULL_ACCESS {
                 Check::new("sandbox", Status::Skip, detail)
             } else if !support.filesystem {
                 Check::new("sandbox", Status::Warn, detail).with_hint(
@@ -597,7 +598,7 @@ fn check_sandbox(options: &DoctorOptions<'_>) -> Check {
             // `err.message()` would repeat the `sandbox: mode ...` wrapper the
             // Go report did not show in the detail column.
             let detail = std::error::Error::source(&err)
-                .and_then(|source| source.downcast_ref::<haijiawe_sandbox::UnavailableError>())
+                .and_then(|source| source.downcast_ref::<agent_sandbox::UnavailableError>())
                 .map(|unavailable| unavailable.support.detail.clone())
                 .unwrap_or_else(|| err.message().to_string());
             Check::new("sandbox", Status::Fail, detail).with_hint(format!(
@@ -677,13 +678,13 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
     let base = if !options.base_url.trim().is_empty() {
         options.base_url
     } else {
-        std::env::var("HAIJIWE_BASE_URL")
+        std::env::var("AGENT_BASE_URL")
             .ok()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "https://api.openai.com/v1".to_string())
     };
     let url = format!("{}/models", base.trim_end_matches('/'));
-    match http_head(&url, std::env::var("HAIJIWE_API_KEY").ok().as_deref()) {
+    match http_head(&url, std::env::var("AGENT_API_KEY").ok().as_deref()) {
         Err(HeadError::Build(err)) => Check::new(
             "model",
             Status::Warn,
@@ -693,7 +694,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
             ),
         )
         .with_hint(
-            "check baseUrl in config.json (or HAIJIWE_BASE_URL): it must be an http(s) base URL \
+            "check baseUrl in config.json (or AGENT_BASE_URL): it must be an http(s) base URL \
              such as https://api.openai.com/v1",
         ),
         Err(HeadError::Transport(err)) => Check::new(
@@ -703,7 +704,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
         )
         .with_hint(
             "offline is supported; start the endpoint (or fix baseUrl in config.json / \
-             HAIJIWE_BASE_URL) before the first turn",
+             AGENT_BASE_URL) before the first turn",
         ),
         Ok(status) if (200..300).contains(&status) => Check::new(
             "model",
@@ -719,7 +720,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
             ),
         )
         .with_hint(
-            "set HAIJIWE_API_KEY to a key the endpoint accepts; the request either had no key \
+            "set AGENT_API_KEY to a key the endpoint accepts; the request either had no key \
              or a rejected one",
         ),
         Ok(status) => Check::new(
@@ -729,7 +730,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
         )
         .with_hint(format!(
             "the endpoint is reachable but {url} did not succeed; check baseUrl in config.json \
-             (or HAIJIWE_BASE_URL) points at an OpenAI-compatible API"
+             (or AGENT_BASE_URL) points at an OpenAI-compatible API"
         )),
     }
 }
@@ -914,7 +915,7 @@ fn check_general_office(availability: &crate::office::Availability) -> Check {
 
 /// Whether a Chromium-family browser the browser tools can drive is installed.
 fn check_general_browser() -> Check {
-    if haijiawe_tool::builtin::BrowserCheck::available() {
+    if agent_tool::builtin::BrowserCheck::available() {
         Check::new(
             "general.browser",
             Status::Ok,
@@ -946,9 +947,9 @@ fn check_general_search(options: &DoctorOptions<'_>) -> Check {
         );
     };
     let kind = match search.kind {
-        haijiawe_tool::SearchKind::Json => "json",
-        haijiawe_tool::SearchKind::DuckDuckGo => "duckduckgo",
-        haijiawe_tool::SearchKind::Bing => "bing",
+        agent_tool::SearchKind::Json => "json",
+        agent_tool::SearchKind::DuckDuckGo => "duckduckgo",
+        agent_tool::SearchKind::Bing => "bing",
     };
     Check::new(
         "general.search",
@@ -967,16 +968,16 @@ fn check_general_search(options: &DoctorOptions<'_>) -> Check {
 
 /// Whether `read_media` can transcribe: it needs an operator command.
 fn check_general_asr() -> Check {
-    match std::env::var("HAIJIWE_ASR_CMD") {
+    match std::env::var("AGENT_ASR_CMD") {
         Ok(value) if !value.trim().is_empty() => Check::new(
             "general.asr",
             Status::Ok,
-            "HAIJIWE_ASR_CMD is set; read_media transcript can run",
+            "AGENT_ASR_CMD is set; read_media transcript can run",
         ),
         _ => Check::new(
             "general.asr",
             Status::Skip,
-            "no HAIJIWE_ASR_CMD; read_media transcript is unavailable",
+            "no AGENT_ASR_CMD; read_media transcript is unavailable",
         ),
     }
 }

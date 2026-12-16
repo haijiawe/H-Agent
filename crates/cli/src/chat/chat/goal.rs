@@ -29,14 +29,14 @@ pub(super) fn execute_goal(
             if goal.text != opts.goal.trim() {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: session {session_id} already pursues {:?}; end it with `haijiawe goal end` before starting another",
+                    "agent chat: session {session_id} already pursues {:?}; end it with `agent goal end` before starting another",
                     goal.text
                 );
                 return Ok(EXIT_FAILURE);
             }
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: continuing goal {} round {}/{max_rounds}",
+                "agent chat: continuing goal {} round {}/{max_rounds}",
                 goal.id,
                 goal.rounds + 1
             );
@@ -45,7 +45,7 @@ pub(super) fn execute_goal(
         Some(goal) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: session {session_id} already finished its goal ({}); start a new session or `haijiawe goal start`",
+                "agent chat: session {session_id} already finished its goal ({}); start a new session or `agent goal start`",
                 goal.status.as_str()
             );
             return Ok(EXIT_FAILURE);
@@ -57,7 +57,7 @@ pub(super) fn execute_goal(
                 })?;
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: goal {} recorded in session {session_id}",
+                "agent chat: goal {} recorded in session {session_id}",
                 started.id
             );
             started
@@ -70,10 +70,10 @@ pub(super) fn execute_goal(
     // the next round starts. `ctrlc` may already be installed by another caller
     // (or a second goal in one process); if so we keep the first handler, which
     // is the one this run's token is not, so a failed install is not fatal.
-    let pause = haijiawe_agent::Cancel::default();
+    let pause = agent_agent::Cancel::default();
     {
         let pause = pause.clone();
-        let _ = ctrlc::set_handler(move || pause.cancel_with(haijiawe_agent::Cause::User));
+        let _ = ctrlc::set_handler(move || pause.cancel_with(agent_agent::Cause::User));
     }
     loop {
         // Before a round begins, honour a pause that arrived during the last one.
@@ -86,19 +86,19 @@ pub(super) fn execute_goal(
             )?;
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: goal {} paused; ended as cancelled",
+                "agent chat: goal {} paused; ended as cancelled",
                 goal.id
             );
             return Ok(EXIT_INTERRUPTED);
         }
         let before_offset = if log.exists() {
-            Store::open(&log, haijiawe_session::store::configured())
+            Store::open(&log, agent_session::store::configured())
                 .and_then(|store| store.tail_offset())
                 .unwrap_or(0)
         } else {
             0
         };
-        let reservation = haijiawe_goal::Reservation {
+        let reservation = agent_goal::Reservation {
             goal_id: goal.id.clone(),
             revision: goal.revision,
             round: goal.rounds,
@@ -136,7 +136,7 @@ pub(super) fn execute_goal(
                 )?;
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: goal {} paused; ended as cancelled",
+                    "agent chat: goal {} paused; ended as cancelled",
                     goal.id
                 );
             }
@@ -144,9 +144,9 @@ pub(super) fn execute_goal(
         }
 
         let mut this_round = Vec::new();
-        let mut folded = haijiawe_goal::GoalFold::from_goal(goal.clone());
+        let mut folded = agent_goal::GoalFold::from_goal(goal.clone());
         if log.exists() {
-            let store = Store::open(&log, haijiawe_session::store::configured()).map_err(|e| {
+            let store = Store::open(&log, agent_session::store::configured()).map_err(|e| {
                 runtime_error_str(stderr, &format!("read goal: {}", one_line(e.message())))
             })?;
             // A repaired or truncated log is not the prefix the cursor came
@@ -161,7 +161,7 @@ pub(super) fn execute_goal(
             };
             if start == 0 {
                 this_round.clear();
-                folded = haijiawe_goal::GoalFold::new();
+                folded = agent_goal::GoalFold::new();
             }
             store
                 .read_after(start, |event| {
@@ -183,7 +183,7 @@ pub(super) fn execute_goal(
             })?;
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: goal {} ended as {} after {} round(s)",
+                "agent chat: goal {} ended as {} after {} round(s)",
                 goal.id,
                 reason.as_str(),
                 goal.rounds + 1
@@ -192,29 +192,29 @@ pub(super) fn execute_goal(
         }
 
         match goal.next_action() {
-            haijiawe_goal::Action::Continue { round } => {
+            agent_goal::Action::Continue { round } => {
                 // Open the round only if no other entry advanced this goal since
-                // we folded it. Two `haijiawe chat --goal` processes on one session
+                // we folded it. Two `agent chat --goal` processes on one session
                 // both reach here with the same revision; the loser must not run
                 // a second turn for work the winner is already doing.
                 match goalcmd::append_continued_at(&log, session_id, &goal, round) {
-                    Ok(haijiawe_goal::CasOutcome::Written(revision)) => {
+                    Ok(agent_goal::CasOutcome::Written(revision)) => {
                         goal.revision = revision;
                         goal.rounds = round;
                         let _ = writeln!(
                             stderr,
-                            "haijiawe chat: goal {} round {}/{max_rounds}",
+                            "agent chat: goal {} round {}/{max_rounds}",
                             goal.id,
                             round + 1
                         );
-                        round_prompt = haijiawe_goal::continuation_prompt(&goal);
+                        round_prompt = agent_goal::continuation_prompt(&goal);
                     }
-                    Ok(haijiawe_goal::CasOutcome::Stale { expected, found }) => {
+                    Ok(agent_goal::CasOutcome::Stale { expected, found }) => {
                         // Another entry already opened this round. We stop here
                         // rather than double-run; it owns the goal now.
                         let _ = writeln!(
                             stderr,
-                            "haijiawe chat: goal {} was advanced by another entry (expected revision {expected}, found {found}); not opening round {}",
+                            "agent chat: goal {} was advanced by another entry (expected revision {expected}, found {found}); not opening round {}",
                             goal.id,
                             round + 1
                         );
@@ -228,13 +228,13 @@ pub(super) fn execute_goal(
                     }
                 }
             }
-            haijiawe_goal::Action::Stop { reason } => {
+            agent_goal::Action::Stop { reason } => {
                 goalcmd::end_goal(&log, session_id, &goal, reason, None).map_err(|e| {
                     runtime_error_str(stderr, &format!("record goal: {}", one_line(e.message())))
                 })?;
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: goal {} ended as {} after {} round(s)",
+                    "agent chat: goal {} ended as {} after {} round(s)",
                     goal.id,
                     reason.as_str(),
                     goal.rounds + 1

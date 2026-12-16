@@ -20,8 +20,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use haijiawe_llm::ToolSpec;
-use haijiawe_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
+use agent_llm::ToolSpec;
+use agent_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde_json::{json, Value};
 
 /// Wire name of the terminal tool.
@@ -323,8 +323,8 @@ mod tests {
 
     // --- terminal tool + guard -------------------------------------------
 
-    use haijiawe_llm::ToolSpec;
-    use haijiawe_tool::{Call, Result as ToolResult, Tool};
+    use agent_llm::ToolSpec;
+    use agent_tool::{Call, Result as ToolResult, Tool};
 
     struct EchoTool;
 

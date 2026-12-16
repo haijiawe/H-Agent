@@ -2,8 +2,8 @@
 
 mod common;
 
-use haijiawe_llm::{Message, Request};
-use haijiawe_subagent::{spec, tool_schema, CODE_DEPTH_EXCEEDED, TOOL_NAME};
+use agent_llm::{Message, Request};
+use agent_subagent::{spec, tool_schema, CODE_DEPTH_EXCEEDED, TOOL_NAME};
 use serde_json::json;
 
 #[test]

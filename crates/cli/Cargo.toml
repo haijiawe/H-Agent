@@ -1,40 +1,40 @@
 [package]
-name = "haijiawe-cli"
-description = "the haijiawe binary: argument parsing, help, doctor"
+name = "agent-cli"
+description = "the agent binary: argument parsing, help, doctor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "haijiawe"
+name = "agent"
 path = "src/main.rs"
 
 [dependencies]
-haijiawe-core = { path = "../core" }
-haijiawe-exec = { path = "../exec" }
-haijiawe-config = { path = "../config" }
-haijiawe-sandbox = { path = "../sandbox" }
-haijiawe-llm = { path = "../llm" }
-haijiawe-session = { path = "../session" }
-haijiawe-agent = { path = "../agent" }
-haijiawe-tool = { path = "../tool" }
-haijiawe-net = { path = "../net" }
-haijiawe-server = { path = "../server" }
-haijiawe-protocol = { path = "../protocol" }
-haijiawe-store = { path = "../store" }
-haijiawe-mcp = { path = "../mcp" }
-haijiawe-skill = { path = "../skill" }
-haijiawe-subagent = { path = "../subagent" }
-haijiawe-goal = { path = "../goal" }
-haijiawe-schedule = { path = "../schedule" }
-haijiawe-plugin = { path = "../plugin" }
-haijiawe-experts = { path = "../experts" }
-haijiawe-workbench = { path = "../workbench" }
-haijiawe-team = { path = "../team" }
-haijiawe-market = { path = "../market" }
-haijiawe-context = { path = "../context" }
-haijiawe-runtime = { path = "../runtime" }
+agent-core = { path = "../core" }
+agent-exec = { path = "../exec" }
+agent-config = { path = "../config" }
+agent-sandbox = { path = "../sandbox" }
+agent-llm = { path = "../llm" }
+agent-session = { path = "../session" }
+agent-agent = { path = "../agent" }
+agent-tool = { path = "../tool" }
+agent-net = { path = "../net" }
+agent-server = { path = "../server" }
+agent-protocol = { path = "../protocol" }
+agent-store = { path = "../store" }
+agent-mcp = { path = "../mcp" }
+agent-skill = { path = "../skill" }
+agent-subagent = { path = "../subagent" }
+agent-goal = { path = "../goal" }
+agent-schedule = { path = "../schedule" }
+agent-plugin = { path = "../plugin" }
+agent-experts = { path = "../experts" }
+agent-workbench = { path = "../workbench" }
+agent-team = { path = "../team" }
+agent-market = { path = "../market" }
+agent-context = { path = "../context" }
+agent-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ctrlc = "3.4"
 serde.workspace = true

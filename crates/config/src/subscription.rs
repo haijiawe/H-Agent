@@ -3,13 +3,13 @@
 //! A subscription line is more than a provider name: it fixes the wire dialect
 //! (OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages), the
 //! upstream base URL, and how the operator proves who they are. Keeping those
-//! facts in one table means `provider`, `oauth.preset`, `haijiawe auth login` and
+//! facts in one table means `provider`, `oauth.preset`, `agent auth login` and
 //! `config.validate` cannot drift apart.
 //!
 //! Lines whose login is a browser/device flow still get their OAuth endpoints
 //! filled by [`crate::OAuthConfig::resolved`]. Lines marked [`AuthKind::ApiKey`]
-//! have no OAuth registration: `haijiawe auth login` reads `HAIJIWE_API_KEY` once
-//! and stores it in the token file, and `HAIJIWE_API_KEY` alone is enough for a
+//! have no OAuth registration: `agent auth login` reads `AGENT_API_KEY` once
+//! and stores it in the token file, and `AGENT_API_KEY` alone is enough for a
 //! request when no token file exists.
 
 /// The wire dialect a line speaks.
@@ -40,7 +40,7 @@ impl WireApi {
 /// How a line authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthKind {
-    /// A static provider key. `haijiawe auth login` stores `HAIJIWE_API_KEY`.
+    /// A static provider key. `agent auth login` stores `AGENT_API_KEY`.
     ApiKey,
     /// An OAuth flow whose public endpoints are filled by `OAuthConfig::resolved`.
     OAuth,
@@ -64,7 +64,7 @@ pub struct SubscriptionLine {
 }
 
 impl SubscriptionLine {
-    /// True when `haijiawe auth login` can persist this line with an API key.
+    /// True when `agent auth login` can persist this line with an API key.
     pub const fn is_api_key(&self) -> bool {
         matches!(self.auth, AuthKind::ApiKey)
     }

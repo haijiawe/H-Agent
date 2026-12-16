@@ -91,12 +91,12 @@ impl Tool for ReadMediaTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "read_media".into(),
             description: "Inspect an audio/video file: container, duration, codecs, resolution, \
                 sample rate and channels. `frames` needs an operator-supplied ffmpeg; `transcript` \
-                needs HAIJIWE_ASR_CMD; `attach` returns the whole file (max 8 MiB) as a media part. \
+                needs AGENT_ASR_CMD; `attach` returns the whole file (max 8 MiB) as a media part. \
                 Missing engines fail with an explicit code, never an empty answer. Paths outside \
                 the workspace need \"escalate\":true."
                 .into(),
@@ -105,7 +105,7 @@ impl Tool for ReadMediaTool {
                 "properties":{
                     "path":{"type":"string","description":"Workspace-relative path; absolute needs escalate:true."},
                     "frames":{"type":"integer","minimum":1,"maximum":12,"description":"Video stills; needs ffmpeg."},
-                    "transcript":{"type":"boolean","description":"Audio transcript; needs HAIJIWE_ASR_CMD."},
+                    "transcript":{"type":"boolean","description":"Audio transcript; needs AGENT_ASR_CMD."},
                     "attach":{"type":"string","enum":["auto","audio","video"],"description":"Whole file as a media part; max 8 MiB."},
                     "escalate":{"type":"boolean","description":"Approve this one read outside the workspace."}
                 },
@@ -224,8 +224,8 @@ impl Tool for ReadMediaTool {
             }
             let bytes = data.len();
             result.parts.push(match wanted {
-                MediaKind::Audio => haijiawe_llm::ContentPart::audio(media_type, data),
-                MediaKind::Video => haijiawe_llm::ContentPart::video(media_type, data),
+                MediaKind::Audio => agent_llm::ContentPart::audio(media_type, data),
+                MediaKind::Video => agent_llm::ContentPart::video(media_type, data),
             });
             result = result
                 .with_meta("attached", json!(wanted.as_str()))
@@ -525,8 +525,8 @@ impl Tool for RemoteReadMediaTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "read_media".into(),
             description: "Inspect an audio/video file in the REMOTE workspace: container, duration, \
                 codecs, resolution, sample rate and channels. `attach` returns the whole file (max 8 MiB) \
@@ -664,8 +664,8 @@ impl Tool for RemoteReadMediaTool {
                 };
             let bytes = data.len();
             result.parts.push(match wanted {
-                MediaKind::Audio => haijiawe_llm::ContentPart::audio(media_type, data),
-                MediaKind::Video => haijiawe_llm::ContentPart::video(media_type, data),
+                MediaKind::Audio => agent_llm::ContentPart::audio(media_type, data),
+                MediaKind::Video => agent_llm::ContentPart::video(media_type, data),
             });
             result = result
                 .with_meta("attached", json!(wanted.as_str()))
@@ -1334,15 +1334,15 @@ fn extract_frames(
     path: &Path,
     duration: f64,
     count: usize,
-) -> std::result::Result<(Vec<haijiawe_llm::ContentPart>, Vec<String>), Result> {
-    let program = std::env::var("HAIJIWE_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+) -> std::result::Result<(Vec<agent_llm::ContentPart>, Vec<String>), Result> {
+    let program = std::env::var("AGENT_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
     let mut parts = Vec::new();
     let mut notes = Vec::new();
     let mut total = 0usize;
     for index in 0..count {
         let fraction = (index as f64 + 0.5) / count as f64;
         let at = (duration * fraction).max(0.0);
-        let command = haijiawe_exec::Command::new(program.clone())
+        let command = agent_exec::Command::new(program.clone())
             .args(vec![
                 "-v".into(),
                 "error".into(),
@@ -1360,13 +1360,13 @@ fn extract_frames(
             ])
             .timeout(std::time::Duration::from_secs(30))
             .max_output_bytes(MAX_FRAME_BYTES);
-        let result = match haijiawe_exec::Pipe.run(command) {
+        let result = match agent_exec::Pipe.run(command) {
             Ok(result) => result,
             Err(error) => {
                 return Err(Result::error(
                     CODE_MEDIA_DECODER,
                     format!(
-                    "read_media: cannot run ffmpeg ({program}): {}; install ffmpeg or set HAIJIWE_FFMPEG",
+                    "read_media: cannot run ffmpeg ({program}): {}; install ffmpeg or set AGENT_FFMPEG",
                     error.message()
                 ),
                 ))
@@ -1402,7 +1402,7 @@ fn extract_frames(
                 ),
             ));
         }
-        parts.push(haijiawe_llm::ContentPart::image("image/png", result.stdout));
+        parts.push(agent_llm::ContentPart::image("image/png", result.stdout));
     }
     if parts.is_empty() {
         return Err(Result::error(
@@ -1414,10 +1414,10 @@ fn extract_frames(
 }
 
 fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result> {
-    let template = std::env::var("HAIJIWE_ASR_CMD").map_err(|_| {
+    let template = std::env::var("AGENT_ASR_CMD").map_err(|_| {
         Result::error(
             CODE_MEDIA_ASR,
-            "read_media: transcription needs an operator-supplied command; set HAIJIWE_ASR_CMD \
+            "read_media: transcription needs an operator-supplied command; set AGENT_ASR_CMD \
              (use {input} where the audio path goes, e.g. \"whisper-cli -f {input} -otxt\")",
         )
     })?;
@@ -1425,7 +1425,7 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
     let Some(program) = words.next() else {
         return Err(Result::error(
             CODE_MEDIA_ASR,
-            "read_media: HAIJIWE_ASR_CMD is empty",
+            "read_media: AGENT_ASR_CMD is empty",
         ));
     };
     let input = path.display().to_string();
@@ -1433,20 +1433,17 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
     if !template.contains("{input}") {
         return Err(Result::error(
             CODE_MEDIA_ASR,
-            "read_media: HAIJIWE_ASR_CMD must contain {input} so the audio path is passed explicitly",
+            "read_media: AGENT_ASR_CMD must contain {input} so the audio path is passed explicitly",
         ));
     }
-    let command = haijiawe_exec::Command::new(program)
+    let command = agent_exec::Command::new(program)
         .args(args)
         .timeout(std::time::Duration::from_secs(300))
         .max_output_bytes(4 << 20);
-    let result = haijiawe_exec::Pipe.run(command).map_err(|error| {
+    let result = agent_exec::Pipe.run(command).map_err(|error| {
         Result::error(
             CODE_MEDIA_ASR,
-            format!(
-                "read_media: cannot run HAIJIWE_ASR_CMD: {}",
-                error.message()
-            ),
+            format!("read_media: cannot run AGENT_ASR_CMD: {}", error.message()),
         )
     })?;
     if result.exit_code != 0 {
@@ -1472,8 +1469,8 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_exec::Runner;
-    use haijiawe_llm::ContentPart;
+    use agent_exec::Runner;
+    use agent_llm::ContentPart;
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -1484,10 +1481,7 @@ mod tests {
     }
 
     impl Runner for QueuedReplies {
-        fn run(
-            &self,
-            command: haijiawe_exec::Command,
-        ) -> haijiawe_core::Result<haijiawe_exec::Result> {
+        fn run(&self, command: agent_exec::Command) -> agent_core::Result<agent_exec::Result> {
             let joined = command.args.join(" ");
             let start = joined.find("__H_FS_").expect("script carries a marker");
             let rest = &joined[start..];
@@ -1503,7 +1497,7 @@ mod tests {
             let mut stdout = marker.as_bytes().to_vec();
             stdout.push(b'\n');
             stdout.extend_from_slice(&body);
-            Ok(haijiawe_exec::Result {
+            Ok(agent_exec::Result {
                 stdout,
                 stderr: Vec::new(),
                 exit_code: 0,
@@ -1515,7 +1509,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join("haijiawe-media-tests").join(name);
+        let root = std::env::temp_dir().join("agent-media-tests").join(name);
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("create scratch");
         root
@@ -1677,12 +1671,12 @@ mod tests {
         }
     }
 
-    /// Run manually against a producer the parser did not write. `HAIJIWE_MEDIA_MP4`
+    /// Run manually against a producer the parser did not write. `AGENT_MEDIA_MP4`
     /// names the file; without it the test is a no-op-by-ignore.
     #[test]
-    #[ignore = "reads a real MP4 named by HAIJIWE_MEDIA_MP4; run with --ignored"]
+    #[ignore = "reads a real MP4 named by AGENT_MEDIA_MP4; run with --ignored"]
     fn a_real_mp4_reports_its_tracks() {
-        let Ok(path) = std::env::var("HAIJIWE_MEDIA_MP4") else {
+        let Ok(path) = std::env::var("AGENT_MEDIA_MP4") else {
             return;
         };
         let workspace = Path::new(&path)
@@ -1773,12 +1767,12 @@ mod tests {
     fn a_missing_frame_engine_is_named_not_silently_omitted() {
         let root = scratch("frames-missing");
         fs::write(root.join("clip.mp4"), mp4_bytes()).expect("write mp4");
-        let old = std::env::var_os("HAIJIWE_FFMPEG");
-        std::env::set_var("HAIJIWE_FFMPEG", "haijiawe-no-such-ffmpeg");
+        let old = std::env::var_os("AGENT_FFMPEG");
+        std::env::set_var("AGENT_FFMPEG", "agent-no-such-ffmpeg");
         let result = run_args(&root, json!({"path": "clip.mp4", "frames": 1}));
         match old {
-            Some(value) => std::env::set_var("HAIJIWE_FFMPEG", value),
-            None => std::env::remove_var("HAIJIWE_FFMPEG"),
+            Some(value) => std::env::set_var("AGENT_FFMPEG", value),
+            None => std::env::remove_var("AGENT_FFMPEG"),
         }
         assert!(result.is_error, "{}", result.output);
         assert_eq!(result.code, CODE_MEDIA_DECODER);
@@ -1789,12 +1783,12 @@ mod tests {
     fn a_missing_asr_engine_is_named_not_faked() {
         let root = scratch("asr-missing");
         fs::write(root.join("tone.wav"), wav_bytes(1, 8_000, 16, 8_000)).expect("write wav");
-        let old = std::env::var_os("HAIJIWE_ASR_CMD");
-        std::env::set_var("HAIJIWE_ASR_CMD", "haijiawe-no-such-asr {input}");
+        let old = std::env::var_os("AGENT_ASR_CMD");
+        std::env::set_var("AGENT_ASR_CMD", "agent-no-such-asr {input}");
         let result = run_args(&root, json!({"path": "tone.wav", "transcript": true}));
         match old {
-            Some(value) => std::env::set_var("HAIJIWE_ASR_CMD", value),
-            None => std::env::remove_var("HAIJIWE_ASR_CMD"),
+            Some(value) => std::env::set_var("AGENT_ASR_CMD", value),
+            None => std::env::remove_var("AGENT_ASR_CMD"),
         }
         assert!(result.is_error, "{}", result.output);
         assert_eq!(result.code, CODE_MEDIA_ASR);
@@ -1807,30 +1801,30 @@ mod tests {
     /// transcription — only that an installed engine's output reaches the
     /// caller instead of being dropped on a code path no test ever entered.
     #[test]
-    #[ignore = "needs HAIJIWE_STUB_MEDIA_ENGINE; run with --ignored"]
+    #[ignore = "needs AGENT_STUB_MEDIA_ENGINE; run with --ignored"]
     fn the_configured_engines_output_reaches_the_result() {
-        let Ok(engine) = std::env::var("HAIJIWE_STUB_MEDIA_ENGINE") else {
+        let Ok(engine) = std::env::var("AGENT_STUB_MEDIA_ENGINE") else {
             return;
         };
         let root = scratch("engines-stub");
         fs::write(root.join("clip.mp4"), mp4_bytes()).expect("write mp4");
         fs::write(root.join("tone.wav"), wav_bytes(1, 8_000, 16, 8_000)).expect("write wav");
 
-        let old_ffmpeg = std::env::var_os("HAIJIWE_FFMPEG");
-        let old_asr = std::env::var_os("HAIJIWE_ASR_CMD");
-        std::env::set_var("HAIJIWE_FFMPEG", &engine);
-        std::env::set_var("HAIJIWE_ASR_CMD", format!("{engine} --asr {{input}}"));
+        let old_ffmpeg = std::env::var_os("AGENT_FFMPEG");
+        let old_asr = std::env::var_os("AGENT_ASR_CMD");
+        std::env::set_var("AGENT_FFMPEG", &engine);
+        std::env::set_var("AGENT_ASR_CMD", format!("{engine} --asr {{input}}"));
 
         let frames = run_args(&root, json!({"path": "clip.mp4", "frames": 2}));
         let transcript = run_args(&root, json!({"path": "tone.wav", "transcript": true}));
 
         match old_ffmpeg {
-            Some(value) => std::env::set_var("HAIJIWE_FFMPEG", value),
-            None => std::env::remove_var("HAIJIWE_FFMPEG"),
+            Some(value) => std::env::set_var("AGENT_FFMPEG", value),
+            None => std::env::remove_var("AGENT_FFMPEG"),
         }
         match old_asr {
-            Some(value) => std::env::set_var("HAIJIWE_ASR_CMD", value),
-            None => std::env::remove_var("HAIJIWE_ASR_CMD"),
+            Some(value) => std::env::set_var("AGENT_ASR_CMD", value),
+            None => std::env::remove_var("AGENT_ASR_CMD"),
         }
 
         assert!(!frames.is_error, "{}", frames.output);

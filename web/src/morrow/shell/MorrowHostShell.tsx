@@ -203,7 +203,7 @@ export interface MorrowHostShellProps {
     plan: boolean,
   ) => Promise<boolean>;
   /** Live only: durable inbox API + current session/stream cursor. */
-  inboxApi?: import('../../api/core/client').HaijiaweApi;
+  inboxApi?: import('../../api/core/client').AgentApi;
   inboxSessionId?: string;
   inboxSeq?: number;
   /** Live upstream catalogue for the composer's model picker. Omitted in demo. */
@@ -237,7 +237,7 @@ export interface MorrowHostShellProps {
 }
 
 const MOBILE_QUERY = '(max-width: 1023px)';
-const DRAG_MIME = 'application/x-haijiawe-host-panel';
+const DRAG_MIME = 'application/x-agent-host-panel';
 
 function readCompact(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;

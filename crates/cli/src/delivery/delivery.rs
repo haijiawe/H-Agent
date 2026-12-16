@@ -1,6 +1,6 @@
 //! Recording the last verify and pull-request report for the browser.
 //!
-//! `haijiawe verify --session` and `haijiawe pr` call this after they have built a
+//! `agent verify --session` and `agent pr` call this after they have built a
 //! report. The file is a cache, not a second truth: the command's stdout and
 //! exit code remain authoritative, and a failed cache write is a warning rather
 //! than a changed verdict.
@@ -116,7 +116,7 @@ mod tests {
             // not unique enough and a shared directory made one Drop delete the
             // other test's live directory on Windows.
             let path = std::env::temp_dir().join(format!(
-                "haijiawe-delivery-write-{}-{}",
+                "agent-delivery-write-{}-{}",
                 std::process::id(),
                 NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
             ));

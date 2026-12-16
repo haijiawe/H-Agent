@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import { createPortal } from 'react-dom';
-import { HaijiaweClient, captureToken } from '../../api/core/client';
+import { AgentClient, captureToken } from '../../api/core/client';
 import type { CapabilityReport } from '../../api/control/capabilities';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
 import type { DeliveryReport } from '../../api/delivery/delivery';
@@ -53,7 +53,7 @@ export function HostTeamPanel({
   workspace,
   onOpenFile,
 }: HostTeamPanelProps): JSX.Element {
-  const api = useMemo(() => new HaijiaweClient({ token: captureToken() }), []);
+  const api = useMemo(() => new AgentClient({ token: captureToken() }), []);
   const [section, setSection] = useState<SessionDetailSection>(TEAM_SECTION);
   const [capabilities, setCapabilities] = useState<CapabilityReport | null>(null);
   const [capabilityError, setCapabilityError] = useState<string | null>(null);

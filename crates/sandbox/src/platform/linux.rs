@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use haijiawe_core::{Error, ErrorKind, Result as CoreResult};
+use agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::{Mode, Platform, Spec, Support, ERR_CLOSED, ERR_UNAVAILABLE};
 
@@ -174,7 +174,7 @@ fn proxy_socket_path() -> PathBuf {
     // short, and bwrap bind-mounts this one file at the same absolute path inside
     // the namespace, so the child does not need a writable workspace for it.
     std::env::temp_dir().join(format!(
-        "haijiawe-proxy-{}-{}.sock",
+        "agent-proxy-{}-{}.sock",
         std::process::id(),
         PROXY_COUNTER.fetch_add(1, Ordering::Relaxed)
     ))
@@ -219,7 +219,7 @@ impl Cgroup {
 
     fn install_at(parent: &Path, limits: &crate::ResourceLimits) -> Result<Self, String> {
         let dir = parent.join(format!(
-            "haijiawe-{}-{}",
+            "agent-{}-{}",
             std::process::id(),
             CGROUP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
@@ -349,7 +349,7 @@ impl Leaf {
 
 fn move_to_leaf(parent: &Path) -> Result<Leaf, String> {
     let dir = parent.join(format!(
-        "haijiawe-leaf-{}-{}",
+        "agent-leaf-{}-{}",
         std::process::id(),
         CGROUP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
@@ -412,7 +412,7 @@ static BWRAP: OnceLock<Option<PathBuf>> = OnceLock::new();
 fn bwrap_path() -> Option<PathBuf> {
     BWRAP
         .get_or_init(|| {
-            if let Some(raw) = std::env::var_os("HAIJIWE_BWRAP") {
+            if let Some(raw) = std::env::var_os("AGENT_BWRAP") {
                 if raw.is_empty() {
                     return None;
                 }
@@ -837,9 +837,9 @@ struct HelperPayload {
     net_relay_socket: Option<String>,
 }
 
-const HELPER_ENV: &str = "HAIJIWE_SANDBOX_LANDLOCK_SPEC";
-const CGROUP_ENV: &str = "HAIJIWE_SANDBOX_CGROUP";
-const RELAY_ENV: &str = "HAIJIWE_SANDBOX_NET_RELAY";
+const HELPER_ENV: &str = "AGENT_SANDBOX_LANDLOCK_SPEC";
+const CGROUP_ENV: &str = "AGENT_SANDBOX_CGROUP";
+const RELAY_ENV: &str = "AGENT_SANDBOX_NET_RELAY";
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_int = 9;
 
@@ -1426,7 +1426,7 @@ mod tests {
              falling through to a run that dies at spawn"
         );
 
-        let workspace = format!("/tmp/haijiawe-probe-{}", std::process::id());
+        let workspace = format!("/tmp/agent-probe-{}", std::process::id());
         std::fs::create_dir_all(&workspace).expect("create a real workspace for the probe");
         let mut good = spec(Mode::WorkspaceWrite, true);
         good.workspace.clone_from(&workspace);

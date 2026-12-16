@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use haijiawe_core::{Error, ErrorKind, Event, Result};
+use agent_core::{Error, ErrorKind, Event, Result};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1507,7 +1507,7 @@ pub fn is_abort_reason(reason: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_core::EventType;
+    use agent_core::EventType;
     use serde_json::json;
 
     fn event(seq: u64, turn: u32, typ: EventType, payload: Value) -> Event {

@@ -3,7 +3,7 @@ dir: crates/server
 layer: L3
 role: HTTP/1.1 and WebSocket over the session log
 public: [Server, OpenTurn, Call, Reply, Report, Entry]
-may_import: [haijiawe-core, haijiawe-session, haijiawe-protocol, haijiawe-agent, haijiawe-goal, haijiawe-subagent, haijiawe-schedule]
+may_import: [agent-core, agent-session, agent-protocol, agent-agent, agent-goal, agent-subagent, agent-schedule]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet
@@ -16,7 +16,7 @@ gate: cargo run -q -p archcheck --offline
 
 ## 目录
 
-`src/` 根只放 `lib.rs` 和冻结的 `api.rs`。模块按 HTTP 传输、进程管理、会话投影、协作、工作区、交付、知识七个功能域归档；`lib.rs` 的 `#[path]` 保持 `crate::server`、`crate::workspace_route` 等原模块路径，外部 `haijiawe_server::...` 不用改。
+`src/` 根只放 `lib.rs` 和冻结的 `api.rs`。模块按 HTTP 传输、进程管理、会话投影、协作、工作区、交付、知识七个功能域归档；`lib.rs` 的 `#[path]` 保持 `crate::server`、`crate::workspace_route` 等原模块路径，外部 `agent_server::...` 不用改。
 
 | 目录 | 负责什么 |
 | --- | --- |
@@ -45,7 +45,7 @@ gate: cargo run -q -p archcheck --offline
 impl Server {
     /// Validate options, prepare the data directory, load or create the bearer
     /// token, and prepare embedded assets. No listener is opened yet.
-    pub fn new(options: Options) -> haijiawe_core::Result<Self>;
+    pub fn new(options: Options) -> agent_core::Result<Self>;
 
     /// The bearer token the service accepts (also written to `<dataDir>/token`).
     pub fn token(&self) -> &str;
@@ -55,39 +55,39 @@ impl Server {
     pub fn addr(&self) -> Option<String>;
 
     /// Like `addr()`, but returns an error instead of `None` before bind.
-    pub fn bound_addr(&self) -> haijiawe_core::Result<String>;
+    pub fn bound_addr(&self) -> agent_core::Result<String>;
 
     /// Request graceful shutdown. Idempotent.
-    pub fn shutdown(&self) -> haijiawe_core::Result<()>;
+    pub fn shutdown(&self) -> agent_core::Result<()>;
 
     /// Bind and serve on the current thread; returns when shutdown completes.
     /// This is **blocking** and does **not** own a thread — the caller decides
     /// how to schedule it (e.g. `std::thread::spawn`). A non-loopback bind is
     /// refused with `server: refusing to bind "<addr>": protocol 1 is loopback only`.
-    pub fn listen_and_serve(&self) -> haijiawe_core::Result<()>;
+    pub fn listen_and_serve(&self) -> agent_core::Result<()>;
 
     /// Serve on an already-bound listener (useful for tests that bind first).
-    pub fn serve_listener(&self, listener: std::net::TcpListener) -> haijiawe_core::Result<()>;
+    pub fn serve_listener(&self, listener: std::net::TcpListener) -> agent_core::Result<()>;
 
     /// Create a session directly, without going through HTTP. The HTTP
     /// `POST /api/sessions` route calls the same validation.
     pub fn create_session(
         &self,
-        request: &haijiawe_protocol::CreateSessionRequest,
-    ) -> haijiawe_core::Result<haijiawe_protocol::CreateSessionResponse>;
+        request: &agent_protocol::CreateSessionRequest,
+    ) -> agent_core::Result<agent_protocol::CreateSessionResponse>;
 
     /// Append a fully-formed event to a session log and return its sequence.
     pub fn append_event(
         &self,
         session_id: &str,
-        event: &haijiawe_core::Event,
-    ) -> haijiawe_core::Result<u64>;
+        event: &agent_core::Event,
+    ) -> agent_core::Result<u64>;
     pub fn last_seq(&self, session_id: &str) -> u64;
     pub fn path(&self, session_id: &str) -> std::path::PathBuf;
 
     /// Every session whose newest turn is still open, newest session first.
     /// A fact about the logs, not a claim about which host owns them.
-    pub fn open_turns(&self) -> haijiawe_core::Result<Vec<OpenTurn>>;
+    pub fn open_turns(&self) -> agent_core::Result<Vec<OpenTurn>>;
 }
 
 impl EventWriter for Server { /* append, last_seq, path */ }
@@ -97,7 +97,7 @@ impl EventWriter for Server { /* append, last_seq, path */ }
 
 ### 行为契约
 
-- **鉴权与协议**：每个响应都带 `X-HAIJIWE-Protocol: 1`。`/healthz` 不需要鉴权，也不碰磁盘。`/api/*` 要求 `Authorization: Bearer <token>` 或 `haijiawe_token` cookie，外加 `X-HAIJIWE-Protocol: 1`；缺头是 `400 code=protocol_required`，版本不对是 `400 code=protocol_unsupported`。只接受 loopback 对端。
+- **鉴权与协议**：每个响应都带 `X-AGENT-Protocol: 1`。`/healthz` 不需要鉴权，也不碰磁盘。`/api/*` 要求 `Authorization: Bearer <token>` 或 `agent_token` cookie，外加 `X-AGENT-Protocol: 1`；缺头是 `400 code=protocol_required`，版本不对是 `400 code=protocol_unsupported`。只接受 loopback 对端。
 - **路由**：`GET/POST /api/sessions`、`GET /api/sessions/{id}`、`.../events`、`POST .../messages`、`POST .../retry`、`.../cancel`、`.../steer`、`GET .../stream`、`POST .../approvals/{id}`、`POST /api/shutdown`（认证 + Origin 后返回 `202`，再取消在飞回合并等 `turn/end` 落盘）。不支持的方法返回 `405`，带 `Allow` 头和 `code=method_not_allowed`。
 - **工作区路由**：`GET .../files`、`GET .../file`、`GET .../diff`、`PUT .../file`、`POST .../revert` 与 `GET .../search`，实现在 [`workspace_route`](src/workspace/workspace_route.rs)。每个路由先问 `Options.workspace_backend`：CLI 在 `--ssh-fs` 下注入一个远端实现，让文件树、编辑器、diff、搜索与模型 `fs_*` 看同一棵远端树；没有注入时（默认 `--ssh` 共享树或本地 `web`）走同一模块里的本地函数，行为不变。工作区来自 `session/start`；`..`、绝对路径和符号链接逃逸一律拒绝；文本上限 1 MiB。写路径是唯一会改动日志之外东西的路由：除非设了 `Options.workspace_write`（CLI 从 `--sandbox` 推导它），否则一律 `403` 拒绝；保存接受一个可选的 `expectedSha256` 作为乐观令牌、经临时文件加一次 rename 落盘、事后恰好追加一条 `file/write`；还原把文件退回 git 的已提交版本，事后追加一条 `file/revert`（不是 `file/write`：一个说「人写了这行」，一个说「人把改动扔了」），未被跟踪的文件会被拒绝而不是删除。两条路径上被拒绝的请求都什么都不追加。
 - **幂等**：`POST .../messages` 与 `POST .../retry` 要求 `Idempotency-Key`；首次投递是 `202`，重放是 `200` 且带 `deduplicated: true`。追加 `turn/start(number)` 再追加信封 `turn` 匹配的 `user/message` 的是**服务端**，不是 runner，同时把该 key 存进消息 payload。重试不接收正文：服务端从最后一轮的 `user/message` 读回问题、附件引用和 `plan`，新轮次写 `attempt`/`retryOf`，失败轮次不改写；runner 还活着时 `409`，宿主已死留下的开放轮次先以 `reason="interrupted"` 收尾。
@@ -106,7 +106,7 @@ impl EventWriter for Server { /* append, last_seq, path */ }
 
 ## 依赖与边界
 
-运行时依赖限于 `haijiawe-core`、`haijiawe-session`、`haijiawe-protocol`、`haijiawe-goal`、`haijiawe-subagent`、`serde`、`serde_json`（见 `Cargo.toml`）。不要把 agent 逻辑放进来：服务端读日志、追加 intake 记录、把轮次交给 `TurnRunner`；它不得拥有 provider 或工具注册表。审批超时是一个由日志承诺下来的决定，所以这个决定在与其他所有变更相同的追加锁之下被追加。
+运行时依赖限于 `agent-core`、`agent-session`、`agent-protocol`、`agent-goal`、`agent-subagent`、`serde`、`serde_json`（见 `Cargo.toml`）。不要把 agent 逻辑放进来：服务端读日志、追加 intake 记录、把轮次交给 `TurnRunner`；它不得拥有 provider 或工具注册表。审批超时是一个由日志承诺下来的决定，所以这个决定在与其他所有变更相同的追加锁之下被追加。
 
 ### 内嵌 UI 的构建步骤
 

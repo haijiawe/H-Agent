@@ -4,18 +4,18 @@ layer: L1
 role: 把 Markdown 写的工作台能力包读成可校验的声明
 public: [Error, ErrorKind, Result, Workbench, Set, CatalogEntry, Dock, Tab, scan, builtin, prompt_for, missing_tools, effective_tools, valid_slug, ERROR_CODES, DOCKS, TABS, KEYS, PACK_FILE]
 may_import: []
-must_not: [haijiawe-core, haijiawe-config, haijiawe-session, haijiawe-tool, serde, tokio]
-gate: cargo test -p haijiawe-workbench --offline
+must_not: [agent-core, agent-config, agent-session, agent-tool, serde, tokio]
+gate: cargo test -p agent-workbench --offline
 ---
 
-# haijiawe-workbench
+# agent-workbench
 
 ## 做什么
 
 读 `workbenches/<slug>/WORKBENCH.md`：frontmatter 是声明，正文是系统提示词。
 产出一个被校验过的 `Set`，以及两个纯函数，把声明变成工具名单。
 
-三条决定，和 `haijiawe-experts` 同源：
+三条决定，和 `agent-experts` 同源：
 
 1. **拒绝，不警告。** 读不懂的包是错误，文案里带文件路径和修法。警告会让半个包
    启动一个会话，而丢掉的那半通常正是约束它的那半。

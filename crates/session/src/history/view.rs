@@ -15,7 +15,7 @@ pub const TITLE_CHARS: usize = 60;
 
 /// `idle`, `running`, `awaiting_approval`, `ended`, `aborted` — the strings
 /// the API and the store row both carry. They match
-/// `haijiawe_protocol::status`, but this crate is below the protocol crate and
+/// `agent_protocol::status`, but this crate is below the protocol crate and
 /// must not depend on it.
 pub const STATUS_IDLE: &str = "idle";
 pub const STATUS_RUNNING: &str = "running";

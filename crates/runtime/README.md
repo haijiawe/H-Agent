@@ -3,9 +3,9 @@ dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
 public: [bridges, context_tools, exec_sandbox, host, wiring, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
-may_import: [haijiawe-agent, haijiawe-config, haijiawe-context, haijiawe-core, haijiawe-exec, haijiawe-experts, haijiawe-llm, haijiawe-mcp, haijiawe-net, haijiawe-plugin, haijiawe-sandbox, haijiawe-session, haijiawe-skill, haijiawe-subagent, haijiawe-team, haijiawe-tool, haijiawe-workbench]
+may_import: [agent-agent, agent-config, agent-context, agent-core, agent-exec, agent-experts, agent-llm, agent-mcp, agent-net, agent-plugin, agent-sandbox, agent-session, agent-skill, agent-subagent, agent-team, agent-tool, agent-workbench]
 must_not:
-  - import haijiawe-cli or haijiawe-server
+  - import agent-cli or agent-server
   - own CLI argument parsing or UI state
   - claim a capability that is not registered by the caller
 gate: cargo run -q -p archcheck --offline
@@ -43,7 +43,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 一个不依赖 CLI 的可运行样例在 `examples/headless_host.rs`：
 
 ```text
-cargo run -p haijiawe-runtime --example headless_host -- --check
+cargo run -p agent-runtime --example headless_host -- --check
 ```
 
 **`runner()` 就是 CLI 用的那个 runner。** 三件事都在它里面，不再是宿主自己拼：`verify.after_edit`
@@ -73,6 +73,6 @@ cargo run -p haijiawe-runtime --example headless_host -- --check
 
 ## 不要做
 
-- 不要 import `haijiawe-cli` 或 `haijiawe-server`；那会把产品壳重新拖回基础层。
+- 不要 import `agent-cli` 或 `agent-server`；那会把产品壳重新拖回基础层。
 - 不要在库里解析命令行、弹浏览器 OAuth 或打印到 stderr；这些由宿主适配器做。
 - 不要把 `memory` 直接接到 `server` 的路由上；memory 存储应下沉为独立接口或 L2 crate。

@@ -4,10 +4,10 @@
 //! opens a browser, or prints diagnostics. This module is where those product
 //! decisions stay.
 
-use haijiawe_config::MCPOAuthConfig;
-use haijiawe_runtime::McpAuth;
+use agent_config::MCPOAuthConfig;
+use agent_runtime::McpAuth;
 
-/// `haijiawe-cli`'s MCP OAuth implementation, injected into the runtime.
+/// `agent-cli`'s MCP OAuth implementation, injected into the runtime.
 pub struct HostMcpAuth;
 
 impl McpAuth for HostMcpAuth {

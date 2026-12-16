@@ -7,9 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use haijiawe_workbench::{
-    effective_tools, missing_tools, scan, Dock, ErrorKind, Set, Tab, PACK_FILE,
-};
+use agent_workbench::{effective_tools, missing_tools, scan, Dock, ErrorKind, Set, Tab, PACK_FILE};
 
 /// A throwaway root, removed on drop. Each test uses its own tag so parallel
 /// tests never share a directory.
@@ -17,7 +15,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(tag: &str) -> Temp {
-        let path = std::env::temp_dir().join(format!("haijiawe-wb-{tag}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("agent-wb-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create temp root");
         Temp(path)
@@ -48,13 +46,13 @@ fn text(slug: &str) -> String {
     format!("---\nslug: {slug}\nname: Title\ntools: [\"*\"]\n---\nbody of {slug}\n")
 }
 
-fn refusal(root: &Path) -> haijiawe_workbench::Error {
+fn refusal(root: &Path) -> agent_workbench::Error {
     scan(root).expect_err("must refuse")
 }
 
 #[test]
 fn an_absent_root_is_an_empty_set() {
-    let path = std::env::temp_dir().join(format!("haijiawe-wb-absent-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("agent-wb-absent-{}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     let set = scan(&path).expect("an absent root is a normal machine");
     assert!(set.is_empty());
@@ -373,9 +371,7 @@ fn an_overlay_replaces_only_the_slugs_it_defines() {
         "---\nslug: coding\nname: Mine\ntools: [fs_read]\n---\nmy body\n",
     );
     let user = scan(temp.root()).expect("scan");
-    let set = haijiawe_workbench::builtin()
-        .expect("builtin")
-        .overlay(user);
+    let set = agent_workbench::builtin().expect("builtin").overlay(user);
     // general, chat and writing survive: a user who writes their own coding
     // must not thereby lose the slug a session falls back to.
     assert_eq!(set.len(), 4);
@@ -393,7 +389,7 @@ fn an_overlay_replaces_only_the_slugs_it_defines() {
 
 #[test]
 fn an_overlay_of_an_empty_set_changes_nothing() {
-    let base = haijiawe_workbench::builtin().expect("builtin");
+    let base = agent_workbench::builtin().expect("builtin");
     let before = base.catalog();
     let after = base.overlay(Set::empty()).catalog();
     assert_eq!(before.len(), after.len());

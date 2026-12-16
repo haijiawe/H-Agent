@@ -249,10 +249,10 @@ jobs:
         run: npm run build
 
       - name: build the CLI
-        run: cargo build -p haijiawe-cli
+        run: cargo build -p agent-cli
 
       - name: run the browser gate
-        run: node tests/browser/check.mjs --binary target\debug\haijiawe.exe
+        run: node tests/browser/check.mjs --binary target\debug\agent.exe
 
   # Runtime evidence for the macOS enforcer, kept out of the `test` matrix so a
   # failure names sandbox-exec instead of an unrelated workspace test. The crate
@@ -287,7 +287,7 @@ jobs:
           key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
 
       - name: cargo test (sandbox-exec evidence)
-        run: cargo test -p haijiawe-sandbox --test macos --lib
+        run: cargo test -p agent-sandbox --test macos --lib
 
   lint:
     name: lint (stable)

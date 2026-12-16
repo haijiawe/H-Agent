@@ -25,7 +25,7 @@ export interface DeliveryPanelProps {
   report: DeliveryReport | null;
   error?: string | null;
   sessionId: string;
-  /** Start `haijiawe pr --publish`; omitted on a read-only mount. */
+  /** Start `agent pr --publish`; omitted on a read-only mount. */
   publish?: (session: string, request: PublishRequest) => Promise<PublishAccepted>;
   /** Omitted on a mount that must not touch the credential store. */
   credential?: CredentialApi;
@@ -201,7 +201,7 @@ function PublishForm({
     <form className="delivery-publish-form" onSubmit={submit} data-testid="publish-form">
       <h4 className="delivery-block-title">{ui('创建 PR')}</h4>
       <p className="muted delivery-note">
-        {ui('运行')} <code>haijiawe pr --publish</code>
+        {ui('运行')} <code>agent pr --publish</code>
         {ui('：工作树必须干净，不会提交或强推。token 可以只随这一次请求发送，也可以使用下方已保存的系统凭据；两者都不回显。创建结果写入本会话的')}{' '}
         <code>pr.json</code>{ui('，完成后刷新本面板。')}
       </p>
@@ -426,8 +426,8 @@ export function DeliveryPanel({ report, error, sessionId, publish, credential, d
         ) : null}
       </summary>
       <p className="muted delivery-note">
-        {ui('verify 仍由命令行运行：')}<code>haijiawe verify --session {sessionId}</code>{ui('，刷新后读取报告。创建 PR 可用下方表单，也可运行')}{' '}
-        <code>haijiawe pr --session {sessionId} --publish</code>
+        {ui('verify 仍由命令行运行：')}<code>agent verify --session {sessionId}</code>{ui('，刷新后读取报告。创建 PR 可用下方表单，也可运行')}{' '}
+        <code>agent pr --session {sessionId} --publish</code>
       </p>
       {accepted !== null && (
         <p className="banner delivery-publish-accepted" role="status">

@@ -1,6 +1,6 @@
 <div align="center">
 
-# HAIJIWE
+# AGENT
 
 **智能体进化 · 把 Agent 的每一次行动，变成可回放、可审计、可进化的日志。**
 
@@ -13,15 +13,15 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](AGENTS.md)
 
-[快速开始](#快速开始) · [核心能力](#核心能力) · [为什么是 HAIJIWE](#为什么是-haijiawe) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
+[快速开始](#快速开始) · [核心能力](#核心能力) · [为什么是 AGENT](#为什么是-agent) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
 
 </div>
 
-![HAIJIWE 会话界面](docs/assets/haijiawe-session.png)
+![AGENT 会话界面](docs/assets/agent-session.png)
 
 <p align="center"><sub>真实两轮会话：会话日志、上下文占用、缓存命中与每轮成本都在同一页可见。</sub></p>
 
-> **HAIJIWE 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具执行、沙箱、审批、Web 控制台和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **0.2.1**，旧品牌兼容层已经移除。
+> **AGENT 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具执行、沙箱、审批、Web 控制台和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **0.2.1**，旧品牌兼容层已经移除。
 
 ## 30 秒认识
 
@@ -50,11 +50,11 @@
 
 右栏把工具调用、子代理、交付检查、成本和团队放在同一个会话上下文里：
 
-![HAIJIWE 右栏详情](docs/assets/haijiawe-details.png)
+![AGENT 右栏详情](docs/assets/agent-details.png)
 
-## 为什么是 HAIJIWE
+## 为什么是 AGENT
 
-大多数 Agent 把“它做过什么”留在内存、终端滚动条或某个不可复现的调用链里。HAIJIWE 把这件事反过来：**一个会话的每个事实都是一行按顺序追加的事件日志**。
+大多数 Agent 把“它做过什么”留在内存、终端滚动条或某个不可复现的调用链里。AGENT 把这件事反过来：**一个会话的每个事实都是一行按顺序追加的事件日志**。
 
 - **状态不是黑箱。** 日志永不重写；未知事件类型可以跳过并计数，未知版本拒绝读取。
 - **动作有边界。** 工具先过策略，需要时过审批；该拒绝时拒绝，不把“跑不了”写成“通过”。
@@ -63,7 +63,7 @@
 
 它不是某个模型的聊天壳，也不是把 IDE 插件换一层皮。它是一个**本地优先的通用 Agent 宿主**：模型线路、会话存储、工具执行、沙箱、审批、界面和自我进化都在同一个可执行文件里。产品不假设用户来自哪个行业，也不把「编程」写死成唯一形态；`general` 是默认工作台，`coding`、`writing`、`chat` 和用户自定义的 workbench 都是可切换的 profile。
 
-产品名是 **HAIJIWE**；可执行文件是 `haijiawe`，数据目录默认 `~/.haijiawe`。0.2.x 是改名后的版本线，不再保留旧命令或旧目录兼容层。
+产品名是 **AGENT**；可执行文件是 `agent`，数据目录默认 `~/.agent`。0.2.x 是改名后的版本线，不再保留旧命令或旧目录兼容层。
 
 ## 快速开始
 
@@ -81,22 +81,22 @@ git clone https://github.com/haijiawe/agent-evolution.git
 cd agent-evolution
 
 # 路径含非 ASCII 时执行；纯 ASCII 路径可以跳过
-$env:CARGO_TARGET_DIR = "C:\haijiawe-build"
+$env:CARGO_TARGET_DIR = "C:\agent-build"
 
-cargo build --release -p haijiawe-cli --offline
-.\target\release\haijiawe.exe --help
+cargo build --release -p agent-cli --offline
+.\target\release\agent.exe --help
 ```
 
-设置过 `CARGO_TARGET_DIR` 时，二进制在 `$env:CARGO_TARGET_DIR\release\haijiawe.exe`。
+设置过 `CARGO_TARGET_DIR` 时，二进制在 `$env:CARGO_TARGET_DIR\release\agent.exe`。
 
 ### 跑一轮
 
 ```powershell
 # 一轮对话，答案流式写到终端
-.\target\release\haijiawe.exe "解释这个仓库的入口，并指出一个真实的边界"
+.\target\release\agent.exe "解释这个仓库的入口，并指出一个真实的边界"
 
 # 浏览器界面，默认 http://127.0.0.1:8420
-.\target\release\haijiawe.exe web
+.\target\release\agent.exe web
 ```
 
 首次使用需要配置模型线路；最短路径见
@@ -117,17 +117,17 @@ GNU make 的机器上可用；没有 make 时直接跑 `check.ps1`，不要声�
 
 ## 自我进化
 
-HAIJIWE 的自我进化不是“模型说自己变强了”，而是一条有证据、可拒绝的流水线：
+AGENT 的自我进化不是“模型说自己变强了”，而是一条有证据、可拒绝的流水线：
 
 ```powershell
 # 先看会选哪条摩擦、会写什么简报，不跑模型
-.\target\release\haijiawe.exe self habit --evolve --dry-run
+.\target\release\agent.exe self habit --evolve --dry-run
 
 # 从真实会话日志找摩擦，隔离修复，跑门禁，复测通过后合并
-.\target\release\haijiawe.exe self habit --evolve --apply --recheck
+.\target\release\agent.exe self habit --evolve --apply --recheck
 
 # 只读审核两代：git 改了什么、账本分数怎么动
-.\target\release\haijiawe.exe self review --fail-on-worse
+.\target\release\agent.exe self review --fail-on-worse
 ```
 
 流程是：
@@ -160,7 +160,7 @@ HAIJIWE 的自我进化不是“模型说自己变强了”，而是一条有证
 | L0 | `core`、`config` | 事件信封、id、规范 JSON、错误种类、配置与校验 |
 | L1 | `exec`、`sandbox`、`mcp`、`skill`、`net` | 进程、沙箱、MCP、技能发现、HTTP/TLS |
 | L2 | `session`、`llm`、`tool`、`agent`、`store` | 日志存储、模型契约、工具执行、回合循环、索引 |
-| L3 | `server`、`runtime`、`cli` | HTTP/WebSocket、可复用装配层、`haijiawe` 二进制 |
+| L3 | `server`、`runtime`、`cli` | HTTP/WebSocket、可复用装配层、`agent` 二进制 |
 
 三条不谈判的规则：
 

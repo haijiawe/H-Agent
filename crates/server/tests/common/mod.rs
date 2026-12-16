@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use haijiawe_server::api::Options;
-use haijiawe_server::Server;
+use agent_server::api::Options;
+use agent_server::Server;
 use serde_json::Value;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -168,7 +168,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode"));
@@ -215,7 +215,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nIdempotency-Key: {key}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nIdempotency-Key: {key}\r\n",
             self.addr
         );
         let bytes = body.map(|value| serde_json::to_vec(value).expect("encode"));

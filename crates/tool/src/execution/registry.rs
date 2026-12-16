@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use haijiawe_llm::ToolSpec;
+use agent_llm::ToolSpec;
 
 use crate::Tool;
 

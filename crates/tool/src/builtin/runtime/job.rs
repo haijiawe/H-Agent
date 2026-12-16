@@ -2,7 +2,7 @@
 //!
 //! A job is a process, not a second session. Without a daemon it is
 //! process-local: the event log records the tool calls that started and observed
-//! it, but a harness restart drops the job table. With `haijiawe job daemon`
+//! it, but a harness restart drops the job table. With `agent job daemon`
 //! running for the same workspace and sandbox, a start is submitted to that
 //! long-lived process instead, and a later harness process can still read the
 //! log and ask the daemon to kill it. Every answer says which of the two owns the
@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use haijiawe_exec::{Command, Pipe};
+use agent_exec::{Command, Pipe};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -41,7 +41,7 @@ const DAEMON_STALE: Duration = Duration::from_secs(5);
 const DAEMON_ACK: Duration = Duration::from_secs(5);
 const DAEMON_POLL: Duration = Duration::from_millis(100);
 const JOB_SCOPE_NOTE: &str =
-    "jobs without a daemon are process-local: a harness restart cannot resume a live handle. A manifest and its log survive on disk, so a recovered job is reported as orphaned, never as running or exited. With `haijiawe job daemon` running for this workspace and sandbox, a later process can read the same manifest and ask that daemon to kill the job.";
+    "jobs without a daemon are process-local: a harness restart cannot resume a live handle. A manifest and its log survive on disk, so a recovered job is reported as orphaned, never as running or exited. With `agent job daemon` running for this workspace and sandbox, a later process can read the same manifest and ask that daemon to kill the job.";
 static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -53,7 +53,7 @@ pub struct JobTool {
 
 struct JobManager {
     jobs: Mutex<BTreeMap<String, JobRecord>>,
-    sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>,
+    sandbox: Option<Arc<dyn agent_exec::Sandbox>>,
 }
 
 struct JobRecord {
@@ -107,7 +107,7 @@ fn manifest_version() -> u32 {
     1
 }
 
-/// One request file consumed by `haijiawe job daemon`. The tool writes it
+/// One request file consumed by `agent job daemon`. The tool writes it
 /// atomically; the daemon deletes it after acting. An unreadable or unknown
 /// request is deleted and logged, never guessed at.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,7 +178,7 @@ fn daemon_manifest_path(workspace: &Path) -> PathBuf {
 fn daemon_active(workspace: &Path) -> Option<DaemonManifest> {
     let bytes = fs::read(daemon_manifest_path(workspace)).ok()?;
     let manifest: DaemonManifest = serde_json::from_slice(&bytes).ok()?;
-    if manifest.pid == 0 || !haijiawe_exec::process_alive(manifest.pid) {
+    if manifest.pid == 0 || !agent_exec::process_alive(manifest.pid) {
         return None;
     }
     if now_unix_ms().saturating_sub(manifest.heartbeat_unix_ms) > DAEMON_STALE.as_millis() as u64 {
@@ -315,7 +315,7 @@ fn rotate_log(file: &mut std::fs::File, keep: usize) -> std::io::Result<usize> {
 }
 
 impl JobManager {
-    fn new(sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>) -> Self {
+    fn new(sandbox: Option<Arc<dyn agent_exec::Sandbox>>) -> Self {
         Self {
             jobs: Mutex::new(BTreeMap::new()),
             sandbox,
@@ -363,7 +363,7 @@ impl JobManager {
                 if let Ok(record) = serde_json::from_slice::<JobManifest>(&bytes) {
                     let status = record.status;
                     let mut out = ToolResult::ok(format!(
-                        "job submitted to the daemon: {id}\ncommand: {command}\nlog: .haijiawe/jobs/{id}.log\nstatus: {status}\n{JOB_SCOPE_NOTE}\nuse action=status or action=output with id={id}"
+                        "job submitted to the daemon: {id}\ncommand: {command}\nlog: .agent/jobs/{id}.log\nstatus: {status}\n{JOB_SCOPE_NOTE}\nuse action=status or action=output with id={id}"
                     ));
                     out.meta.insert("action".into(), json!("start"));
                     out.meta.insert("id".into(), json!(id));
@@ -382,7 +382,7 @@ impl JobManager {
                     "job_daemon_unacknowledged",
                     format!(
                         "job: wrote the daemon request for {id}, but no manifest appeared within {}s; \
-                         the request is still in .haijiawe/jobs/requests and may yet run. Check action=status before retrying, \
+                         the request is still in .agent/jobs/requests and may yet run. Check action=status before retrying, \
                          or remove the request if the daemon is gone",
                         DAEMON_ACK.as_secs()
                     ),
@@ -693,7 +693,7 @@ impl JobManager {
         let observer_bytes = Arc::clone(&log_bytes);
         let observer_truncated = Arc::clone(&log_truncated);
         let observer_dropped = Arc::clone(&log_dropped);
-        let observer: haijiawe_exec::Observer = Arc::new(move |stream, bytes| {
+        let observer: agent_exec::Observer = Arc::new(move |stream, bytes| {
             // There is no second capture: the log *is* the job's output. A
             // command that writes forever must not grow the log forever, and what
             // a reader of a long job wants is the *newest* output — the part that
@@ -769,7 +769,7 @@ impl JobManager {
         let thread_id = id.clone();
         let thread_cancel = Arc::clone(&cancelled);
         if let Err(err) = thread::Builder::new()
-            .name(format!("haijiawe-job-{id}"))
+            .name(format!("agent-job-{id}"))
             .spawn(move || {
                 let run = Pipe.run_with_cancel_capture(exec, &thread_cancel);
                 let mut jobs = match manager.jobs.lock() {
@@ -794,7 +794,7 @@ impl JobManager {
                         if thread_cancel.load(Ordering::Relaxed) {
                             job.status = JobStatus::Killed;
                             job.error = Some("killed by the operator".into());
-                        } else if err.message().starts_with(haijiawe_exec::ERR_TIMEOUT) {
+                        } else if err.message().starts_with(agent_exec::ERR_TIMEOUT) {
                             job.status = JobStatus::Timeout;
                             job.error = Some(err.message().to_string());
                         } else {
@@ -1141,7 +1141,7 @@ impl Drop for JobManager {
 }
 
 impl JobTool {
-    pub fn new(limits: Limits, sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>) -> Self {
+    pub fn new(limits: Limits, sandbox: Option<Arc<dyn agent_exec::Sandbox>>) -> Self {
         Self {
             limits: if limits.max_bytes <= 0 && limits.max_lines <= 0 {
                 Limits::default()
@@ -1187,7 +1187,7 @@ impl Tool for JobTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
         let idempotency_line = if self.receipts.is_some() {
             "\n\nIdempotency: for a start whose crash-retry must not launch a second process, pass a stable \"idempotencyKey\". The first start records its result under that key; a later start with the same key, command and scope returns the recorded result instead of starting again. If a previous start claimed the key but recorded no result, the tool refuses with `idempotency_ambiguous` — check action=list and the manifests before using a new key. Do not reuse a key for a different command. Only start accepts this argument."
         } else {
@@ -1215,9 +1215,9 @@ impl Tool for JobTool {
                 );
             }
         }
-        haijiawe_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "job".into(),
-            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .haijiawe/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `haijiawe job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
+            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .agent/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `agent job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
             schema,
         }
     }
@@ -1282,7 +1282,7 @@ impl Tool for JobTool {
                     }
                     Ok(Lookup::Ambiguous) => ToolResult::error(
                         receipt::CODE_AMBIGUOUS,
-                        "job: this idempotencyKey was claimed but no result was recorded; a job may have started. Check action=list and the .haijiawe/jobs manifests before doing anything else. Nothing started now. Use a new key only if you intend to start another job.",
+                        "job: this idempotencyKey was claimed but no result was recorded; a job may have started. Check action=list and the .agent/jobs manifests before doing anything else. Nothing started now. Use a new key only if you intend to start another job.",
                     ),
                     Ok(Lookup::Conflict) => ToolResult::error(
                         receipt::CODE_CONFLICT,
@@ -1360,7 +1360,7 @@ impl Drop for JobTool {
 /// built; a daemon for a different sandbox is never adopted by a tool.
 pub fn serve_daemon(
     workspace: &Path,
-    sandbox: Option<Arc<dyn haijiawe_exec::Sandbox>>,
+    sandbox: Option<Arc<dyn agent_exec::Sandbox>>,
     stop: Arc<AtomicBool>,
     log: &mut dyn Write,
 ) -> std::result::Result<(), String> {
@@ -1386,7 +1386,7 @@ pub fn serve_daemon(
     let manager = Arc::new(JobManager::new(sandbox));
     let _ = writeln!(
         log,
-        "haijiawe job daemon: workspace {} sandbox {} pid {}",
+        "agent job daemon: workspace {} sandbox {} pid {}",
         workspace.display(),
         name,
         std::process::id()
@@ -1400,7 +1400,7 @@ pub fn serve_daemon(
         if last_beat.elapsed() >= DAEMON_HEARTBEAT {
             if let Err(err) = write_daemon_manifest(&workspace, std::process::id(), &name, started)
             {
-                let _ = writeln!(log, "haijiawe job daemon: heartbeat failed: {err}");
+                let _ = writeln!(log, "agent job daemon: heartbeat failed: {err}");
             }
             last_beat = Instant::now();
         }
@@ -1424,7 +1424,7 @@ pub fn serve_daemon(
         thread::sleep(Duration::from_millis(100));
     }
     let _ = fs::remove_file(daemon_manifest_path(&workspace));
-    let _ = writeln!(log, "haijiawe job daemon: stopped");
+    let _ = writeln!(log, "agent job daemon: stopped");
     let _ = log.flush();
     Ok(())
 }
@@ -1442,7 +1442,7 @@ pub fn stop_daemon(workspace: &Path, timeout: Duration) -> Result<(), String> {
         .map_err(|err| format!("no job daemon for {}: {err}", workspace.display()))?;
     let manifest: DaemonManifest = serde_json::from_slice(&bytes)
         .map_err(|err| format!("unreadable daemon manifest: {err}"))?;
-    if manifest.pid == 0 || !haijiawe_exec::process_alive(manifest.pid) {
+    if manifest.pid == 0 || !agent_exec::process_alive(manifest.pid) {
         return Err(format!(
             "the job daemon manifest names pid {}, which is not alive",
             manifest.pid
@@ -1464,8 +1464,7 @@ pub fn stop_daemon(workspace: &Path, timeout: Duration) -> Result<(), String> {
         // and has cancelled its owned jobs. Checking it as well as the pid lets
         // an in-process host (tests, embedders) report a clean stop; the CLI's
         // daemon is a separate process, so normally the pid also exits.
-        if !haijiawe_exec::process_alive(manifest.pid) || !daemon_manifest_path(&workspace).exists()
-        {
+        if !agent_exec::process_alive(manifest.pid) || !daemon_manifest_path(&workspace).exists() {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -1491,7 +1490,7 @@ fn process_daemon_requests(
         Err(err) => {
             let _ = writeln!(
                 log,
-                "haijiawe job daemon: could not read requests in {}: {err}",
+                "agent job daemon: could not read requests in {}: {err}",
                 requests_dir(workspace).display()
             );
             return false;
@@ -1509,7 +1508,7 @@ fn process_daemon_requests(
             Err(err) => {
                 let _ = writeln!(
                     log,
-                    "haijiawe job daemon: could not read {}: {err}",
+                    "agent job daemon: could not read {}: {err}",
                     path.display()
                 );
                 continue;
@@ -1520,7 +1519,7 @@ fn process_daemon_requests(
             Err(err) => {
                 let _ = writeln!(
                     log,
-                    "haijiawe job daemon: discarding unreadable request {}: {err}",
+                    "agent job daemon: discarding unreadable request {}: {err}",
                     path.display()
                 );
                 let _ = fs::remove_file(&path);
@@ -1528,7 +1527,7 @@ fn process_daemon_requests(
             }
         };
         if request.action == "stop" {
-            let _ = writeln!(log, "haijiawe job daemon: stop requested");
+            let _ = writeln!(log, "agent job daemon: stop requested");
             let _ = fs::remove_file(&path);
             return true;
         }
@@ -1536,7 +1535,7 @@ fn process_daemon_requests(
         if let Err(err) = fs::remove_file(&path) {
             let _ = writeln!(
                 log,
-                "haijiawe job daemon: could not delete handled request {}: {err}",
+                "agent job daemon: could not delete handled request {}: {err}",
                 path.display()
             );
         }
@@ -1553,7 +1552,7 @@ fn handle_daemon_request(
     let result = match request.action.as_str() {
         "start" => {
             if request.id.trim().is_empty() {
-                let _ = writeln!(log, "haijiawe job daemon: start request without an id");
+                let _ = writeln!(log, "agent job daemon: start request without an id");
                 return;
             }
             manager.start_with_id(
@@ -1566,15 +1565,11 @@ fn handle_daemon_request(
         }
         "kill" => manager.kill(&request.id, workspace),
         other => {
-            let _ = writeln!(log, "haijiawe job daemon: unknown action {other:?}");
+            let _ = writeln!(log, "agent job daemon: unknown action {other:?}");
             return;
         }
     };
-    let _ = writeln!(
-        log,
-        "haijiawe job daemon: {} {}",
-        request.action, request.id
-    );
+    let _ = writeln!(log, "agent job daemon: {} {}", request.action, request.id);
     if !result.output.is_empty() {
         let _ = writeln!(log, "{}", result.output.trim_end());
     }
@@ -1586,7 +1581,7 @@ mod tests {
     use crate::contract::Call;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("haijiawe-job-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-job-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir
@@ -1652,11 +1647,11 @@ mod tests {
     #[test]
     fn a_job_runs_under_the_same_enforcer_as_shell() {
         struct Counting(Arc<AtomicUsize>);
-        impl haijiawe_exec::Sandbox for Counting {
+        impl agent_exec::Sandbox for Counting {
             fn name(&self) -> &str {
                 "counting"
             }
-            fn apply(&self, _command: &mut std::process::Command) -> haijiawe_core::Result<()> {
+            fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             }
@@ -1664,7 +1659,7 @@ mod tests {
 
         let dir = scratch("sandbox");
         let applies = Arc::new(AtomicUsize::new(0));
-        let sandbox: Arc<dyn haijiawe_exec::Sandbox> = Arc::new(Counting(Arc::clone(&applies)));
+        let sandbox: Arc<dyn agent_exec::Sandbox> = Arc::new(Counting(Arc::clone(&applies)));
         let tool = JobTool::new(Limits::default(), Some(sandbox));
         let started = tool.call(call(
             &dir,
@@ -1691,7 +1686,7 @@ mod tests {
         let tool = JobTool::new(Limits::default(), None);
         let started = tool.call(call(
             &dir,
-            json!({"action":"start","command":"echo haijiawe-job-ok","description":"echo"}),
+            json!({"action":"start","command":"echo agent-job-ok","description":"echo"}),
         ));
         assert!(!started.is_error, "{}", started.output);
         let id = started
@@ -1703,11 +1698,7 @@ mod tests {
         wait_for(&tool, &dir, &id);
         let output = tool.call(call(&dir, json!({"action":"output","id":id})));
         assert!(!output.is_error, "{}", output.output);
-        assert!(
-            output.output.contains("haijiawe-job-ok"),
-            "{}",
-            output.output
-        );
+        assert!(output.output.contains("agent-job-ok"), "{}", output.output);
         let listed = tool.call(call(&dir, json!({"action":"list"})));
         assert!(!listed.is_error);
         assert!(listed.output.contains(&id), "{}", listed.output);
@@ -1789,7 +1780,7 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         let text = String::from_utf8_lossy(&log);
         assert!(text.contains("stop requested"), "{text}");
-        assert!(text.contains("haijiawe job daemon: stopped"), "{text}");
+        assert!(text.contains("agent job daemon: stopped"), "{text}");
     }
 
     #[test]
@@ -1861,7 +1852,7 @@ mod tests {
         let (result, log) = daemon.join().expect("daemon thread");
         assert!(result.is_ok(), "{result:?}");
         assert!(
-            String::from_utf8_lossy(&log).contains("haijiawe job daemon: stopped"),
+            String::from_utf8_lossy(&log).contains("agent job daemon: stopped"),
             "{}",
             String::from_utf8_lossy(&log)
         );
@@ -1968,7 +1959,7 @@ mod tests {
     #[test]
     fn a_log_past_the_cap_keeps_the_newest_bytes_and_counts_the_rest() {
         let dir = scratch("dropped");
-        let jobs = dir.join(".haijiawe").join("jobs");
+        let jobs = dir.join(".agent").join("jobs");
         fs::create_dir_all(&jobs).expect("jobs dir");
         let extra = 4321usize;
         // The head and the tail are distinguishable, so "kept the newest" is a
@@ -2056,7 +2047,7 @@ mod tests {
     #[test]
     fn a_manifest_from_an_earlier_process_is_orphaned_not_running() {
         let dir = scratch("recover");
-        let jobs = dir.join(".haijiawe").join("jobs");
+        let jobs = dir.join(".agent").join("jobs");
         fs::create_dir_all(&jobs).expect("jobs dir");
         fs::write(jobs.join("jold.log"), b"old output\n").expect("log");
         fs::write(
@@ -2118,7 +2109,7 @@ mod tests {
         );
         assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
 
-        let manifests = fs::read_dir(dir.join(".haijiawe").join("jobs"))
+        let manifests = fs::read_dir(dir.join(".agent").join("jobs"))
             .expect("jobs dir")
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
@@ -2154,7 +2145,7 @@ mod tests {
         assert!(refused.is_error, "{}", refused.output);
         assert_eq!(refused.code, receipt::CODE_AMBIGUOUS);
         assert!(
-            !dir.join(".haijiawe").join("jobs").exists(),
+            !dir.join(".agent").join("jobs").exists(),
             "nothing may start under an ambiguous key"
         );
     }
@@ -2183,7 +2174,7 @@ mod tests {
         ));
         assert!(second.is_error, "{}", second.output);
         assert_eq!(second.code, receipt::CODE_CONFLICT);
-        let manifests = fs::read_dir(dir.join(".haijiawe").join("jobs"))
+        let manifests = fs::read_dir(dir.join(".agent").join("jobs"))
             .expect("jobs dir")
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
@@ -2205,7 +2196,7 @@ mod tests {
         ));
         assert!(refused.is_error, "{}", refused.output);
         assert_eq!(refused.code, receipt::CODE_UNAVAILABLE);
-        assert!(!dir.join(".haijiawe").join("jobs").exists());
+        assert!(!dir.join(".agent").join("jobs").exists());
     }
 
     #[test]

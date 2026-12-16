@@ -12,25 +12,25 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let brief_text = match read_brief(&options.brief) {
         Ok(text) => text,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe self: brief: {message}");
+            let _ = writeln!(stderr, "agent self: brief: {message}");
             return EXIT_FAILURE;
         }
     };
     let repo = match primary_repo_root() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe self: repository: {message}");
+            let _ = writeln!(stderr, "agent self: repository: {message}");
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = require_clean(&repo) {
-        let _ = writeln!(stderr, "haijiawe self: {message}");
+        let _ = writeln!(stderr, "agent self: {message}");
         return EXIT_FAILURE;
     }
     let base = match git_text(&repo, &["rev-parse", "HEAD"]) {
         Ok(sha) => sha,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe self: HEAD: {message}");
+            let _ = writeln!(stderr, "agent self: HEAD: {message}");
             return EXIT_FAILURE;
         }
     };
@@ -42,9 +42,9 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         }
     });
     let run_id = run_id();
-    let run_root = std::env::temp_dir().join("haijiawe-repair").join(&run_id);
+    let run_root = std::env::temp_dir().join("agent-repair").join(&run_id);
     let worktree = run_root.join("worktree");
-    let branch = format!("haijiawe-repair-{run_id}");
+    let branch = format!("agent-repair-{run_id}");
     let session = format!("s_self_{}", run_id.replace([':', '+'], "-"));
     let model = if options.model.trim().is_empty() {
         configured_model().unwrap_or_default()
@@ -79,11 +79,11 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     }
 
     if let Err(message) = create_worktree(&repo, &worktree, &branch, &base) {
-        let _ = writeln!(stderr, "haijiawe self: worktree: {message}");
+        let _ = writeln!(stderr, "agent self: worktree: {message}");
         return EXIT_FAILURE;
     }
     if let Err(message) = exclude_agent_scratch(&worktree) {
-        let _ = writeln!(stderr, "haijiawe self: worktree exclude: {message}");
+        let _ = writeln!(stderr, "agent self: worktree exclude: {message}");
         return EXIT_FAILURE;
     }
 
@@ -97,17 +97,17 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let child = match run_repair_turn(&worktree, &session, &model, &prompt) {
         Ok(report) => report,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe self: repair turn: {message}");
+            let _ = writeln!(stderr, "agent self: repair turn: {message}");
             let _ = writeln!(
                 stderr,
-                "haijiawe self: worktree kept at {}",
+                "agent self: worktree kept at {}",
                 worktree.display()
             );
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = format_worktree(&worktree) {
-        let _ = writeln!(stderr, "haijiawe self: format: {message}");
+        let _ = writeln!(stderr, "agent self: format: {message}");
     }
 
     let status = git_text(&worktree, &["status", "--porcelain"]).unwrap_or_default();
@@ -134,7 +134,7 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let eval = if let Some(task) = &task {
         if model.trim().is_empty() {
             Check::skipped(
-                format!("cargo run -q -p haijiawe-cli -- eval --general --live --task {task}"),
+                format!("cargo run -q -p agent-cli -- eval --general --live --task {task}"),
                 "not-run (no model configured; pass --model)",
             )
         } else if !changed {
@@ -144,7 +144,7 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
             )
         } else if !looks_like_h(&worktree) {
             Check::skipped(
-                format!("cargo run -q -p haijiawe-cli -- eval --general --live --task {task}"),
+                format!("cargo run -q -p agent-cli -- eval --general --live --task {task}"),
                 "not-run (the worktree has no crates/cli/Cargo.toml; card retest is H-only)",
             )
         } else {
@@ -205,14 +205,14 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         report.ok = false;
         let _ = writeln!(
             stderr,
-            "haijiawe self: --apply needs at least one check that ran; pass --verify or --task"
+            "agent self: --apply needs at least one check that ran; pass --verify or --task"
         );
     } else if report.ok && options.apply {
         match apply_repair(&repo, &worktree, &report.branch, &base) {
             Ok(()) => report.applied = true,
             Err(message) => {
                 report.ok = false;
-                let _ = writeln!(stderr, "haijiawe self: apply: {message}");
+                let _ = writeln!(stderr, "agent self: apply: {message}");
             }
         }
     }
@@ -222,7 +222,7 @@ pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
         if let Err(err) = fs::write(&summary_path, summary) {
             let _ = writeln!(
                 stderr,
-                "haijiawe self: write {}: {err}",
+                "agent self: write {}: {err}",
                 summary_path.display()
             );
         }
@@ -253,7 +253,7 @@ pub(super) fn render(
                 }
             }
             Err(err) => {
-                let _ = writeln!(stderr, "haijiawe self: json: {err}");
+                let _ = writeln!(stderr, "agent self: json: {err}");
                 EXIT_FAILURE
             }
         };
@@ -317,7 +317,7 @@ pub(super) fn render(
     if !report.ok {
         let _ = writeln!(
             stderr,
-            "haijiawe self: repair did not pass; worktree kept at {}",
+            "agent self: repair did not pass; worktree kept at {}",
             report.worktree
         );
     }
@@ -440,7 +440,7 @@ pub(super) fn infer_task(text: &str) -> Option<String> {
 }
 
 pub(super) fn run_id() -> String {
-    let stamp = haijiawe_market::store::now_rfc3339().replace(':', "-");
+    let stamp = agent_market::store::now_rfc3339().replace(':', "-");
     let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("{stamp}-{}-{sequence:03}", std::process::id())
 }
@@ -467,7 +467,7 @@ pub(super) fn default_baseline_path(repo: &Path) -> Result<PathBuf, String> {
     } else {
         label
     };
-    let digest = haijiawe_core::sha256_hex(repo.to_string_lossy().as_bytes());
+    let digest = agent_core::sha256_hex(repo.to_string_lossy().as_bytes());
     Ok(dir
         .join("evolve")
         .join("baselines")
@@ -497,8 +497,8 @@ pub(super) fn create_generation_tag(repo: &Path, start: usize) -> Result<String,
 }
 
 pub(super) fn configured_model() -> Result<String, String> {
-    let path = haijiawe_config::default_path().map_err(|err| err.message().to_string())?;
-    let cfg = haijiawe_config::Config::load(&path).map_err(|err| err.message().to_string())?;
+    let path = agent_config::default_path().map_err(|err| err.message().to_string())?;
+    let cfg = agent_config::Config::load(&path).map_err(|err| err.message().to_string())?;
     Ok(cfg.model.trim().to_string())
 }
 
@@ -640,7 +640,7 @@ pub(super) fn share_web_dependencies(repo: &Path, worktree: &Path) -> Result<(),
     Ok(())
 }
 
-/// The agent's checkpoint tool writes `.haijiawe/` into its workspace. That is
+/// The agent's checkpoint tool writes `.agent/` into its workspace. That is
 /// session state, not part of a repair: exclude it in this worktree so neither
 /// `git status` nor `git add -A` can turn a checkpoint into a committed source
 /// change. The exclude is per-worktree and never touches the main checkout.
@@ -658,11 +658,11 @@ pub(super) fn exclude_agent_scratch(worktree: &Path) -> Result<(), String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(format!("read {}: {err}", path.display())),
     };
-    if !body.lines().any(|line| line.trim() == ".haijiawe/") {
+    if !body.lines().any(|line| line.trim() == ".agent/") {
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
         }
-        body.push_str(".haijiawe/\n");
+        body.push_str(".agent/\n");
     }
     if !body.lines().any(|line| line.trim() == "target/") {
         if !body.is_empty() && !body.ends_with('\n') {
@@ -850,7 +850,7 @@ pub(super) fn write_patch(
     fs::create_dir_all(run_root).map_err(|err| format!("create {}: {err}", run_root.display()))?;
     let patch = run_root.join("repair.patch");
     // `git diff` alone omits a file the repair created. Stage first, with the
-    // worktree's local exclude hiding `.haijiawe/`, then diff the index against
+    // worktree's local exclude hiding `.agent/`, then diff the index against
     // the base so new files are in the artifact a human reviews.
     let add = Command::new("git")
         .args(["add", "-A"])
@@ -964,12 +964,12 @@ pub(super) fn repair_eval_target(repo: &Path) -> PathBuf {
     // Keep the card retest target outside the sandboxed worktree. On Windows
     // the workspace sandbox may rewrite ACLs under the worktree and the repair
     // run root, after which cargo's build scripts fail to create probes with
-    // "Access is denied". `target/` is ignored, and the `haijiawe-self-eval`
-    // subdirectory cannot replace a running `target/debug/haijiawe.exe`.
+    // "Access is denied". `target/` is ignored, and the `agent-self-eval`
+    // subdirectory cannot replace a running `target/debug/agent.exe`.
     let base = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("target"));
-    base.join("haijiawe-self-eval")
+    base.join("agent-self-eval")
 }
 
 pub(super) fn run_eval_card(
@@ -980,7 +980,7 @@ pub(super) fn run_eval_card(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "cargo run --target-dir {} -q -p haijiawe-cli -- eval --general --live --task {task} --model {model} --keep",
+        "cargo run --target-dir {} -q -p agent-cli -- eval --general --live --task {task} --model {model} --keep",
         target.display()
     );
     let mut process = Command::new("cargo");
@@ -989,7 +989,7 @@ pub(super) fn run_eval_card(
     process.args([
         "-q",
         "-p",
-        "haijiawe-cli",
+        "agent-cli",
         "--",
         "eval",
         "--general",
@@ -1070,7 +1070,7 @@ pub(super) fn apply_repair(
             &[
                 "commit",
                 "-m",
-                "haijiawe self repair: apply verified worktree change",
+                "agent self repair: apply verified worktree change",
             ],
         )?;
     }

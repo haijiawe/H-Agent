@@ -194,7 +194,7 @@ describe('DockStore', () => {
 
   it('ignores a malformed saved payload and lets the pack initialize the session', () => {
     const storage = memoryStorage();
-    storage.write('haijiawe.dock.s1', '{not json');
+    storage.write('agent.dock.s1', '{not json');
     const store = new DockStore(storage);
     store.applyPack('s1', { dock: 'terminal', tabs: ['files', 'terminal'] });
     expect(store.getSnapshot('s1')).toEqual({ open: true, active: 'terminal', fullscreen: false });

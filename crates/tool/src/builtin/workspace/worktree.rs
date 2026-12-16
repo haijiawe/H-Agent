@@ -1,11 +1,11 @@
 //! `worktree`: give one turn its own isolated copy of the workspace.
 //!
 //! The copy is a git worktree, so nothing is copied: `git worktree add` checks
-//! the same repository out again at `<workspace>/.haijiawe/worktrees/<name>` on a
+//! the same repository out again at `<workspace>/.agent/worktrees/<name>` on a
 //! new branch. That is what makes "edit and build without dirtying the main
 //! workspace" cheap enough to do per turn.
 //!
-//! Every process goes through `haijiawe-exec`, exactly like `shell`: the harness
+//! Every process goes through `agent-exec`, exactly like `shell`: the harness
 //! never builds a shell command line, so a worktree name is an argv element and
 //! never a fragment of a command string.
 //!
@@ -19,10 +19,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use haijiawe_exec::{
-    Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT,
-};
-use haijiawe_llm::ToolSpec;
+use agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
+use agent_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -57,7 +55,7 @@ pub const WORKTREE_CODE_SANDBOX: &str = "sandbox_refused";
 /// The executable is looked up on `PATH`; the minimal child environment keeps
 /// `PATH`, so this is the same git a terminal would run.
 const GIT_PROGRAM: &str = "git";
-/// Fixed location: `<workspace>/.haijiawe/worktrees/<name>`.
+/// Fixed location: `<workspace>/.agent/worktrees/<name>`.
 pub(crate) const WORKTREE_DIR: [&str; 2] = [crate::state::DIR, "worktrees"];
 /// The name becomes one path component and one branch name. ASCII-only, and
 /// short enough for every filesystem this runs on to keep the full path usable.
@@ -326,7 +324,7 @@ impl WorktreeTool {
 
         // The relative path keeps git's printed path and this tool's idea of the
         // location identical: cwd is the workspace.
-        let relative = format!(".haijiawe/worktrees/{name}");
+        let relative = format!(".agent/worktrees/{name}");
         let branch_arg = name.to_string();
         let argv = ["worktree", "add", relative.as_str(), "-b", &branch_arg];
         let executed = match self.run_git(workspace, &argv) {
@@ -522,7 +520,7 @@ impl WorktreeTool {
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
-                    "worktree: the parent checkout has uncommitted changes; {name:?} was not merged.\n[hint] commit or stash the parent first, so the merge result has one attributable base. Untracked files under .haijiawe/ (the tool's own worktrees) are ignored; tracked .haijiawe/ changes are not\n"
+                    "worktree: the parent checkout has uncommitted changes; {name:?} was not merged.\n[hint] commit or stash the parent first, so the merge result has one attributable base. Untracked files under .agent/ (the tool's own worktrees) are ignored; tracked .agent/ changes are not\n"
                 ),
                 vec![("name", json!(name))],
             );
@@ -734,7 +732,7 @@ impl RemoteWorktreeTool {
     }
 
     fn rel(&self, name: &str) -> String {
-        format!(".haijiawe/worktrees/{name}")
+        format!(".agent/worktrees/{name}")
     }
 
     fn relative_error(&self, action: &str, error: RemoteFsError) -> Result {
@@ -830,7 +828,7 @@ impl RemoteWorktreeTool {
             Err(error) => return self.relative_error("create", error),
         }
 
-        let relative = format!(".haijiawe/worktrees/{name}");
+        let relative = format!(".agent/worktrees/{name}");
         let argv = ["worktree", "add", relative.as_str(), "-b", name];
         let executed = match self.run_git("create", &argv) {
             Ok(executed) => executed,
@@ -1023,7 +1021,7 @@ impl Tool for RemoteWorktreeTool {
         );
         let description = format!(
             "Create, list or remove an isolated git worktree of the remote workspace.\n\n\
-When to use: edit, build or experiment on the --ssh-fs host without dirtying its main checkout, or keep two remote jobs from seeing each other's uncommitted changes. The copy is a git worktree on its own branch at <remote-workspace>/.haijiawe/worktrees/<name>: committed content only — untracked files are absent, nothing is stashed, and results are not merged back.\n\n\
+When to use: edit, build or experiment on the --ssh-fs host without dirtying its main checkout, or keep two remote jobs from seeing each other's uncommitted changes. The copy is a git worktree on its own branch at <remote-workspace>/.agent/worktrees/<name>: committed content only — untracked files are absent, nothing is stashed, and results are not merged back.\n\n\
 How to reach it: the remote fs_* tools stay rooted at --ssh-workspace and cannot enter a worktree, so run commands there with the shell tool and `cd <path>`.\n\n\
 Actions: create needs name and returns the absolute path and branch; list prints name<TAB>path<TAB>branch for worktrees under that directory; remove needs name and discards uncommitted changes there with `git worktree remove --force`, so commit first.\n\n\
 Name: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\"; it becomes both the directory and the branch name.\n\n\
@@ -1038,7 +1036,7 @@ Every failure is is_error and carries git's own message; read it before retrying
                     "action": {
                         "type": "string",
                         "enum": ["create", "list", "remove"],
-                        "description": "What to do: create a remote worktree, list the ones under <remote-workspace>/.haijiawe/worktrees/, or remove one."
+                        "description": "What to do: create a remote worktree, list the ones under <remote-workspace>/.agent/worktrees/, or remove one."
                     },
                     "name": {
                         "type": "string",
@@ -1083,10 +1081,10 @@ Every failure is is_error and carries git's own message; read it before retrying
     }
 }
 
-/// The remote half of `<workspace>/.haijiawe/worktrees`, without a local
+/// The remote half of `<workspace>/.agent/worktrees`, without a local
 /// `PathBuf`: the string is a POSIX path on the SSH host.
 fn remote_worktree_root(workspace: &str) -> String {
-    format!("{}/.haijiawe/worktrees", workspace.trim_end_matches('/'))
+    format!("{}/.agent/worktrees", workspace.trim_end_matches('/'))
 }
 
 /// Exact spelling comparison for remote POSIX paths. `name_under` folds case on
@@ -1156,7 +1154,7 @@ impl Tool for WorktreeTool {
         };
         let description = format!(
             "Create, list, remove, merge or reclaim an isolated workspace git worktree, one per turn.\n\n\
-When to use: edit, build or experiment without dirtying the main working tree, or keep two turns from seeing each other's uncommitted changes. It is a git worktree on its own branch at <workspace>/.haijiawe/worktrees/<name>, or under <dataDir>/worktrees/<name> for a subagent: committed content only — untracked files are absent and nothing is stashed. A child that committed on the branch can be merged back explicitly; uncommitted changes are never merged.\n\n\
+When to use: edit, build or experiment without dirtying the main working tree, or keep two turns from seeing each other's uncommitted changes. It is a git worktree on its own branch at <workspace>/.agent/worktrees/<name>, or under <dataDir>/worktrees/<name> for a subagent: committed content only — untracked files are absent and nothing is stashed. A child that committed on the branch can be merged back explicitly; uncommitted changes are never merged.\n\n\
 When not to use: the workspace is not a git repository (the call fails and says so), or the job is one file fs_edit can handle in place. Not a backup and not a way to copy files.\n\n\
 Actions: create needs name and returns the absolute path and branch; list prints name<TAB>path<TAB>branch for worktrees under that directory; remove needs name and discards uncommitted changes there with `git worktree remove --force`, so commit first; merge needs name, requires clean parent and child checkouts, and merges the branch into the current branch with `git merge --no-ff`; reclaim needs name and removes it only when the child is clean and its branch is already an ancestor of HEAD.\n\n\
 Name: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\"; it becomes both the directory and the branch name.\n\n\
@@ -1171,7 +1169,7 @@ Every failure is is_error and carries git's own message; read it before retrying
                     "action": {
                         "type": "string",
                         "enum": ["create", "list", "remove", "merge", "reclaim"],
-                        "description": "What to do: create a worktree, list the ones under <workspace>/.haijiawe/worktrees/, remove one destructively, merge its branch into the current branch, or reclaim a clean already-merged one."
+                        "description": "What to do: create a worktree, list the ones under <workspace>/.agent/worktrees/, remove one destructively, merge its branch into the current branch, or reclaim a clean already-merged one."
                     },
                     "name": {
                         "type": "string",
@@ -1370,12 +1368,12 @@ fn fold_case(text: &str) -> String {
 }
 
 /// Is `git status --porcelain` clean apart from untracked entries under
-/// `.haijiawe/`?
+/// `.agent/`?
 ///
-/// The tool creates `<workspace>/.haijiawe/worktrees/...`, so a literal "empty
-/// status" would make `merge` permanently refuse. Excluding the whole `.haijiawe`
+/// The tool creates `<workspace>/.agent/worktrees/...`, so a literal "empty
+/// status" would make `merge` permanently refuse. Excluding the whole `.agent`
 /// path is too broad: a tracked file there is real work. This ignores only `??`
-/// entries whose path is exactly `.haijiawe` or starts with `.haijiawe/`.
+/// entries whose path is exactly `.agent` or starts with `.agent/`.
 fn clean_except_untracked_h(status: &str) -> bool {
     for line in status.lines() {
         let line = line.trim_end();
@@ -1387,7 +1385,7 @@ fn clean_except_untracked_h(status: &str) -> bool {
         }
         let (code, rest) = line.split_at(2);
         let path = rest.trim_start().trim_matches('"');
-        if code == "??" && (path == ".haijiawe" || path.starts_with(".haijiawe/")) {
+        if code == "??" && (path == ".agent" || path.starts_with(".agent/")) {
             continue;
         }
         return false;
@@ -1537,7 +1535,7 @@ mod tests {
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-worktree-{tag}-{}-{nanos}-{tail}",
+            "agent-worktree-{tag}-{}-{nanos}-{tail}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create scratch directory");
@@ -1672,10 +1670,7 @@ mod tests {
         // The budget diet moved the exact git command lines into the code and
         // kept the facts a caller must know before running one: where the
         // checkout lands, what it does not carry, and that failures are data.
-        assert!(
-            description.contains(".haijiawe/worktrees/"),
-            "{description}"
-        );
+        assert!(description.contains(".agent/worktrees/"), "{description}");
         assert!(
             description.contains("<dataDir>/worktrees/"),
             "a subagent root is discoverable from the tool text: {description}"
@@ -1695,7 +1690,7 @@ mod tests {
         }
         let workspace = scratch("roundtrip");
         init_repo(&workspace);
-        let worktree = workspace.join(".haijiawe").join("worktrees").join("wt-one");
+        let worktree = workspace.join(".agent").join("worktrees").join("wt-one");
 
         let created = tool().call(call(&workspace, json!({"action":"create","name":"wt-one"})));
         assert!(!created.is_error, "create failed: {}", created.output);
@@ -1765,10 +1760,7 @@ mod tests {
         }
         let workspace = scratch("merge");
         init_repo(&workspace);
-        let worktree = workspace
-            .join(".haijiawe")
-            .join("worktrees")
-            .join("wt-merge");
+        let worktree = workspace.join(".agent").join("worktrees").join("wt-merge");
 
         let created = tool().call(call(
             &workspace,
@@ -1858,11 +1850,11 @@ mod tests {
     #[test]
     fn untracked_dot_h_is_ignored_but_tracked_changes_are_not() {
         assert!(clean_except_untracked_h(
-            "?? .haijiawe/\n?? .haijiawe/worktrees/wt\n"
+            "?? .agent/\n?? .agent/worktrees/wt\n"
         ));
-        assert!(!clean_except_untracked_h(" M .haijiawe/state.json\n"));
+        assert!(!clean_except_untracked_h(" M .agent/state.json\n"));
         assert!(!clean_except_untracked_h("?? notes.txt\n"));
-        assert!(!clean_except_untracked_h("A  .haijiawe/new.txt\n"));
+        assert!(!clean_except_untracked_h("A  .agent/new.txt\n"));
     }
 
     #[test]
@@ -1871,21 +1863,21 @@ mod tests {
             println!("skipping merge_refuses_a_tracked_change_under_dot_h: git is not available");
             return;
         }
-        let workspace = scratch("haijiawe-tracked");
+        let workspace = scratch("agent-tracked");
         init_repo(&workspace);
-        std::fs::create_dir_all(workspace.join(".haijiawe")).expect("create .haijiawe");
-        std::fs::write(workspace.join(".haijiawe").join("state.txt"), "one\n").expect("write");
-        git(&workspace, &["add", ".haijiawe/state.txt"]);
+        std::fs::create_dir_all(workspace.join(".agent")).expect("create .agent");
+        std::fs::write(workspace.join(".agent").join("state.txt"), "one\n").expect("write");
+        git(&workspace, &["add", ".agent/state.txt"]);
         git(&workspace, &["commit", "-q", "-m", "track h state"]);
 
         let created = tool().call(call(&workspace, json!({"action":"create","name":"wt-h"})));
         assert!(!created.is_error, "create failed: {}", created.output);
-        let worktree = workspace.join(".haijiawe").join("worktrees").join("wt-h");
+        let worktree = workspace.join(".agent").join("worktrees").join("wt-h");
         std::fs::write(worktree.join("child.txt"), "child\n").expect("write");
         git(&worktree, &["add", "child.txt"]);
         git(&worktree, &["commit", "-q", "-m", "child work"]);
 
-        std::fs::write(workspace.join(".haijiawe").join("state.txt"), "two\n").expect("modify");
+        std::fs::write(workspace.join(".agent").join("state.txt"), "two\n").expect("modify");
         let merged = tool().call(call(&workspace, json!({"action":"merge","name":"wt-h"})));
         assert!(merged.is_error, "{}", merged.output);
         assert_eq!(merged.code, WORKTREE_CODE_DIRTY, "{}", merged.output);
@@ -1905,10 +1897,7 @@ mod tests {
         }
         let workspace = scratch("reclaim-guard");
         init_repo(&workspace);
-        let worktree = workspace
-            .join(".haijiawe")
-            .join("worktrees")
-            .join("wt-guard");
+        let worktree = workspace.join(".agent").join("worktrees").join("wt-guard");
 
         let created = tool().call(call(
             &workspace,
@@ -2011,7 +2000,7 @@ mod tests {
         assert!(
             same_dir(
                 columns[1],
-                &workspace.join(".haijiawe").join("worktrees").join("cn-one")
+                &workspace.join(".agent").join("worktrees").join("cn-one")
             ),
             "listed path {:?} lost its spaces or non-ASCII bytes",
             columns[1]
@@ -2020,7 +2009,7 @@ mod tests {
         let removed = tool().call(call(&workspace, json!({"action":"remove","name":"cn-one"})));
         assert!(!removed.is_error, "remove failed: {}", removed.output);
         assert!(!workspace
-            .join(".haijiawe")
+            .join(".agent")
             .join("worktrees")
             .join("cn-one")
             .exists());
@@ -2077,7 +2066,7 @@ mod tests {
         let created = tool().call(call(&workspace, json!({"action":"create","name":"nope"})));
         assert!(created.is_error, "create must fail outside a repo");
         assert!(
-            !workspace.join(".haijiawe").exists(),
+            !workspace.join(".agent").exists(),
             "nothing should be left behind"
         );
 
@@ -2088,29 +2077,29 @@ mod tests {
     fn remote_paths_are_exact_posix_names_under_the_worktree_root() {
         assert_eq!(
             remote_worktree_root("/srv/repo"),
-            "/srv/repo/.haijiawe/worktrees"
+            "/srv/repo/.agent/worktrees"
         );
         assert_eq!(
             remote_worktree_root("/srv/repo/"),
-            "/srv/repo/.haijiawe/worktrees"
+            "/srv/repo/.agent/worktrees"
         );
         assert_eq!(
             remote_worktree_root("/"),
-            "/.haijiawe/worktrees",
+            "/.agent/worktrees",
             "the root must not become an empty prefix"
         );
 
-        let roots = vec!["/srv/repo/.haijiawe/worktrees".to_string()];
+        let roots = vec!["/srv/repo/.agent/worktrees".to_string()];
         assert_eq!(
-            remote_name_under("/srv/repo/.haijiawe/worktrees/turn-1", &roots),
+            remote_name_under("/srv/repo/.agent/worktrees/turn-1", &roots),
             Some("turn-1".to_string())
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.haijiawe/worktrees/turn-1/", &roots),
+            remote_name_under("/srv/repo/.agent/worktrees/turn-1/", &roots),
             Some("turn-1".to_string())
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.haijiawe/worktrees/TURN-1", &roots),
+            remote_name_under("/srv/repo/.agent/worktrees/TURN-1", &roots),
             Some("TURN-1".to_string()),
             "the entry keeps the name the remote filesystem actually has"
         );
@@ -2120,12 +2109,12 @@ mod tests {
             "a differently-cased root is not this worktree root on a POSIX host"
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.haijiawe/worktrees/../escape", &roots),
+            remote_name_under("/srv/repo/.agent/worktrees/../escape", &roots),
             None,
             "only a direct child of the root is a worktree name"
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.haijiawe/worktrees/turn/child", &roots),
+            remote_name_under("/srv/repo/.agent/worktrees/turn/child", &roots),
             None,
             "nested paths are not worktree names"
         );

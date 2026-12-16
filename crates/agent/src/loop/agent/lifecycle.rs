@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use haijiawe_core::{Error, ErrorKind, EventType, Result};
+use agent_core::{Error, ErrorKind, EventType, Result};
 use serde_json::json;
 
 use crate::cancel::{Cancel, Cause};
@@ -31,7 +31,7 @@ impl Agent {
                 "agent: MaxSteps must be positive",
             ));
         }
-        let system_fingerprint = haijiawe_core::fingerprint(opt.system.as_bytes());
+        let system_fingerprint = agent_core::fingerprint(opt.system.as_bytes());
         let selection = ModelSelection {
             provider: (!opt.provider_name.trim().is_empty()).then(|| opt.provider_name.clone()),
             model: opt.model.clone(),
@@ -268,7 +268,7 @@ impl Agent {
     pub fn provider_for(
         &self,
         selection: &ModelSelection,
-    ) -> std::sync::Arc<dyn haijiawe_llm::Provider> {
+    ) -> std::sync::Arc<dyn agent_llm::Provider> {
         if let Some(name) = &selection.provider {
             if let Some(provider) = self.opt.providers.get(name) {
                 return std::sync::Arc::clone(provider);
@@ -341,7 +341,7 @@ impl Agent {
         }
         let me = std::sync::Arc::clone(self);
         let spawned = std::thread::Builder::new()
-            .name("haijiawe-agent-wake".into())
+            .name("agent-agent-wake".into())
             .spawn(move || me.drain_queue());
         if spawned.is_err() {
             self.driver_running.store(false, Ordering::SeqCst);
@@ -551,7 +551,7 @@ impl Agent {
     /// Run one maintenance job while the loop is between turns.
     ///
     /// DSH refuses maintenance while a turn is running; so do we. The status
-    /// rows stay because haijiawe's contract records them (unlike DSH, whose
+    /// rows stay because agent's contract records them (unlike DSH, whose
     /// public status folds maintenance into idle).
     pub fn run_maintenance<F>(&self, job: F) -> Result<()>
     where

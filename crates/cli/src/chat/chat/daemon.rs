@@ -1,5 +1,5 @@
-//! `haijiawe chat --daemon <url>`: one turn through a running
-//! `haijiawe web` host.
+//! `agent chat --daemon <url>`: one turn through a running
+//! `agent web` host.
 //!
 //! The daemon path deliberately does not build a runtime, open a session log or
 //! claim a local lease. It talks to the HTTP surface in `docs/contracts/api.md`,
@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use haijiawe_config::Config;
-use haijiawe_net::{Client, ClientOptions};
+use agent_config::Config;
+use agent_net::{Client, ClientOptions};
 use serde_json::{json, Value};
 
 use super::*;
@@ -90,7 +90,7 @@ pub(super) fn run(
             let _ = client.post(&format!("/api/sessions/{session}/cancel"), &json!({}), None);
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: daemon: interrupted; cancellation sent to the host"
+                "agent chat: daemon: interrupted; cancellation sent to the host"
             );
             reason = "cancelled".into();
             break;
@@ -174,7 +174,7 @@ pub(super) fn run(
         });
         let _ = crate::write_json(stdout, stderr, "chat", &report);
     } else if let Some(message) = &error {
-        let _ = writeln!(stderr, "haijiawe chat: daemon: {message}");
+        let _ = writeln!(stderr, "agent chat: daemon: {message}");
     } else if !text.is_empty() {
         let _ = writeln!(stdout, "{text}");
     }
@@ -189,9 +189,7 @@ fn unsupported(opts: &ChatOptions) -> Option<String> {
         );
     }
     if !opts.fork.is_empty() {
-        return Some(
-            "--daemon does not fork; use `haijiawe session fork` and then --resume".into(),
-        );
+        return Some("--daemon does not fork; use `agent session fork` and then --resume".into());
     }
     if opts.retry_last {
         return Some("--daemon does not retry locally; retry the session in the browser or with a local chat".into());
@@ -271,7 +269,7 @@ fn daemon_approve(raw: &str, stderr: &mut dyn Write) -> std::result::Result<&'st
         other => {
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: unknown --approve value {other:?}: use never, always or prompt"
+                "agent chat: unknown --approve value {other:?}: use never, always or prompt"
             );
             Err(EXIT_USAGE)
         }
@@ -279,7 +277,7 @@ fn daemon_approve(raw: &str, stderr: &mut dyn Write) -> std::result::Result<&'st
 }
 
 fn load_config_for_daemon(stderr: &mut dyn Write) -> std::result::Result<Config, i32> {
-    let path = haijiawe_config::default_path()
+    let path = agent_config::default_path()
         .map_err(|e| runtime_error_str(stderr, &format!("config: {e}")))?;
     Config::load(&path).map_err(|e| runtime_error_str(stderr, &format!("config: {e}")))
 }
@@ -302,7 +300,7 @@ fn select_session(
         if let Some(id) = latest_daemon_session(client, workspace)? {
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: daemon: continuing session {id} (newest in this workspace)"
+                "agent chat: daemon: continuing session {id} (newest in this workspace)"
             );
             return Ok((id, true));
         }
@@ -352,7 +350,7 @@ impl DaemonClient {
                 runtime_error_str(
                     stderr,
                     &format!(
-                        "no daemon token at {}: start `haijiawe web` first ({e})",
+                        "no daemon token at {}: start `agent web` first ({e})",
                         token_path.display()
                     ),
                 )
@@ -400,7 +398,7 @@ impl DaemonClient {
     fn headers(&self, idempotency: Option<&str>) -> Vec<(String, String)> {
         let mut headers = vec![
             ("Authorization".into(), format!("Bearer {}", self.token)),
-            ("X-HAIJIWE-Protocol".into(), "1".into()),
+            ("X-AGENT-Protocol".into(), "1".into()),
             ("Origin".into(), self.origin.clone()),
         ];
         if let Some(key) = idempotency {
@@ -561,7 +559,7 @@ impl DaemonClient {
             "prompt" => {
                 let _ = write!(
                     stderr,
-                    "haijiawe chat: daemon asks about {tool} {reason}\n{}",
+                    "agent chat: daemon asks about {tool} {reason}\n{}",
                     if question {
                         "answer: "
                     } else {
@@ -625,7 +623,7 @@ fn normalize_daemon(raw: &str) -> std::result::Result<String, String> {
     Ok(base)
 }
 
-fn json_response(response: haijiawe_net::Response) -> std::result::Result<Value, String> {
+fn json_response(response: agent_net::Response) -> std::result::Result<Value, String> {
     let value: Value =
         serde_json::from_slice(&response.body).unwrap_or_else(|_| json!({"raw": response.text()}));
     if (200..300).contains(&response.status) {

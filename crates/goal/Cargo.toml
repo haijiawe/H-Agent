@@ -1,10 +1,10 @@
 [package]
-name = "haijiawe-goal"
+name = "agent-goal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-haijiawe-core = { path = "../core" }
+agent-core = { path = "../core" }
 serde_json.workspace = true

@@ -2,20 +2,20 @@
 //!
 //! Two sinks, both off until an environment variable names one:
 //!
-//! - `HAIJIWE_OTEL_FILE` writes JSON Lines to a file. A collector's
+//! - `AGENT_OTEL_FILE` writes JSON Lines to a file. A collector's
 //!   `filelog` receiver can read it, and a local operator can read it with `jq`.
-//! - `HAIJIWE_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
+//! - `AGENT_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
 //!   `http://127.0.0.1:4318/v1/traces`. This one used to be refused on the
 //!   grounds that it would grow a second network stack; that reason expired when
-//!   `haijiawe-net` arrived for the market client, so the sink now reuses
+//!   `agent-net` arrived for the market client, so the sink now reuses
 //!   it and there is still exactly one HTTP client in the tree.
 //!
 //! Both may be set at once. A failed export never fails a turn: it is reported
 //! on stderr once and then dropped, because a collector being down is not a
 //! reason to lose the answer the user already paid for.
 //!
-//! Prices are opt-in too: `HAIJIWE_PRICE_INPUT_PER_M`,
-//! `HAIJIWE_PRICE_OUTPUT_PER_M` and `HAIJIWE_PRICE_CACHED_PER_M` are USD per
+//! Prices are opt-in too: `AGENT_PRICE_INPUT_PER_M`,
+//! `AGENT_PRICE_OUTPUT_PER_M` and `AGENT_PRICE_CACHED_PER_M` are USD per
 //! million tokens. With no price set, the span says `priced: false` rather than
 //! inventing a zero-dollar cost.
 
@@ -26,11 +26,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use haijiawe_agent::{Dispatch, EventView};
+use agent_agent::{Dispatch, EventView};
 use serde_json::{json, Value};
 
 /// The `service.name` every span carries.
-const SERVICE_NAME: &str = "haijiawe";
+const SERVICE_NAME: &str = "agent";
 
 #[derive(Default, Clone, Copy)]
 struct Usage {
@@ -47,12 +47,12 @@ struct Usage {
 }
 
 pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
-    let file = std::env::var("HAIJIWE_OTEL_FILE")
+    let file = std::env::var("AGENT_OTEL_FILE")
         .ok()
         .map(|path| path.trim().to_string())
         .filter(|path| !path.is_empty())
         .map(PathBuf::from);
-    let otlp = match std::env::var("HAIJIWE_OTLP_ENDPOINT") {
+    let otlp = match std::env::var("AGENT_OTLP_ENDPOINT") {
         Ok(endpoint) if !endpoint.trim().is_empty() => {
             let endpoint = endpoint.trim().to_string();
             if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
@@ -62,7 +62,7 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 // neither http nor https would fail on every export later, and a
                 // warning nobody sees until then is not a warning.
                 eprintln!(
-                    "haijiawe otel: HAIJIWE_OTLP_ENDPOINT={endpoint:?} is not an \
+                    "agent otel: AGENT_OTLP_ENDPOINT={endpoint:?} is not an \
                      http(s) URL; OTLP export is off"
                 );
                 None
@@ -124,14 +124,14 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 };
                 let cache_write = if split_known { usage.cache_write } else { 0 };
                 let cache_read = if split_known { usage.cache_read } else { 0 };
-                let priced = price("HAIJIWE_PRICE_INPUT_PER_M", billed_input)
-                    + price("HAIJIWE_PRICE_INPUT_PER_M", cache_write)
-                    + price("HAIJIWE_PRICE_OUTPUT_PER_M", usage.output)
-                    + price("HAIJIWE_PRICE_CACHED_PER_M", cache_read);
+                let priced = price("AGENT_PRICE_INPUT_PER_M", billed_input)
+                    + price("AGENT_PRICE_INPUT_PER_M", cache_write)
+                    + price("AGENT_PRICE_OUTPUT_PER_M", usage.output)
+                    + price("AGENT_PRICE_CACHED_PER_M", cache_read);
                 let priced_any = [
-                    "HAIJIWE_PRICE_INPUT_PER_M",
-                    "HAIJIWE_PRICE_OUTPUT_PER_M",
-                    "HAIJIWE_PRICE_CACHED_PER_M",
+                    "AGENT_PRICE_INPUT_PER_M",
+                    "AGENT_PRICE_OUTPUT_PER_M",
+                    "AGENT_PRICE_CACHED_PER_M",
                 ]
                 .iter()
                 .any(|name| {
@@ -147,22 +147,22 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 let span = json!({
                     "traceId": trace_id(&session),
                     "spanId": span_id(&session, event.turn),
-                    "name": "haijiawe.turn",
+                    "name": "agent.turn",
                     "kind": "internal",
                     "attributes": {
                         "session.id": session,
-                        "haijiawe.session.id": session,
+                        "agent.session.id": session,
                         "gen_ai.system": provider,
                         "gen_ai.request.model": model,
                         "gen_ai.usage.input_tokens": usage.input,
                         "gen_ai.usage.output_tokens": usage.output,
                         "gen_ai.usage.cache_read_tokens": usage.cache_read,
                         "gen_ai.usage.cache_write_tokens": usage.cache_write,
-                        "haijiawe.turn": event.turn,
-                        "haijiawe.turn.reason": payload.get("reason").cloned().unwrap_or(Value::Null),
-                        "haijiawe.turn.steps": payload.get("steps").cloned().unwrap_or(Value::Null),
-                        "haijiawe.cost.usd": priced,
-                        "haijiawe.cost.priced": priced_any,
+                        "agent.turn": event.turn,
+                        "agent.turn.reason": payload.get("reason").cloned().unwrap_or(Value::Null),
+                        "agent.turn.steps": payload.get("steps").cloned().unwrap_or(Value::Null),
+                        "agent.cost.usd": priced,
+                        "agent.cost.priced": priced_any,
                     }
                 });
                 if let Some(path) = &file {
@@ -198,7 +198,7 @@ fn int(usage: &Value, key: &str) -> i64 {
 fn export(endpoint: &str, span: &Value, warned: &AtomicBool) {
     let payload = otlp_payload(span);
     let body = payload.to_string();
-    let client = match haijiawe_net::Client::new(haijiawe_net::ClientOptions::default()) {
+    let client = match agent_net::Client::new(agent_net::ClientOptions::default()) {
         Ok(client) => client,
         Err(error) => {
             warn_once(
@@ -284,7 +284,7 @@ fn now_nanos() -> u128 {
 /// until the operator stops reading stderr altogether.
 fn warn_once(flag: &AtomicBool, message: String) {
     if !flag.swap(true, Ordering::Relaxed) {
-        eprintln!("haijiawe otel: {message}");
+        eprintln!("agent otel: {message}");
     }
 }
 
@@ -323,7 +323,7 @@ fn price(env: &str, tokens: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_core::EventType;
+    use agent_core::EventType;
 
     /// These tests read and write process-wide environment variables, and
     /// `cargo test` runs them on parallel threads. Serialising them is the only
@@ -338,13 +338,13 @@ mod tests {
         let span = json!({
             "traceId": "0123456789abcdef0123456789abcdef",
             "spanId": "0123456789abcdef",
-            "name": "haijiawe.turn",
+            "name": "agent.turn",
             "attributes": {
                 "gen_ai.usage.input_tokens": 12,
-                "haijiawe.cost.usd": 0.5,
-                "haijiawe.cost.priced": true,
+                "agent.cost.usd": 0.5,
+                "agent.cost.priced": true,
                 "gen_ai.system": "openai",
-                "haijiawe.turn.reason": Value::Null,
+                "agent.turn.reason": Value::Null,
             }
         });
         let payload = otlp_payload(&span);
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(resource[0]["value"]["stringValue"], SERVICE_NAME);
 
         let exported = &payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
-        assert_eq!(exported["name"], "haijiawe.turn");
+        assert_eq!(exported["name"], "agent.turn");
         assert_eq!(exported["traceId"], "0123456789abcdef0123456789abcdef");
         assert_eq!(exported["kind"], 1);
         let attributes = exported["attributes"].as_array().expect("attributes");
@@ -369,8 +369,8 @@ mod tests {
             by_key("gen_ai.usage.input_tokens").unwrap()["intValue"],
             "12"
         );
-        assert_eq!(by_key("haijiawe.cost.usd").unwrap()["doubleValue"], 0.5);
-        assert_eq!(by_key("haijiawe.cost.priced").unwrap()["boolValue"], true);
+        assert_eq!(by_key("agent.cost.usd").unwrap()["doubleValue"], 0.5);
+        assert_eq!(by_key("agent.cost.priced").unwrap()["boolValue"], true);
         assert_eq!(by_key("gen_ai.system").unwrap()["stringValue"], "openai");
     }
 
@@ -417,7 +417,7 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/traces");
-        std::env::set_var("HAIJIWE_OTLP_ENDPOINT", &endpoint);
+        std::env::set_var("AGENT_OTLP_ENDPOINT", &endpoint);
         let dispatch = dispatch("s_otlp", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         dispatch.emit(&EventView::new(
@@ -432,7 +432,7 @@ mod tests {
             1,
             Some(&json!({"reason": "completed", "steps": 1})),
         ));
-        std::env::remove_var("HAIJIWE_OTLP_ENDPOINT");
+        std::env::remove_var("AGENT_OTLP_ENDPOINT");
 
         let request = collector.join().expect("collector");
         let text = String::from_utf8_lossy(&request);
@@ -442,7 +442,7 @@ mod tests {
             text.lines().next().unwrap_or_default()
         );
         assert!(text.contains("\"resourceSpans\""), "body: {text}");
-        assert!(text.contains("\"haijiawe.turn\""), "body: {text}");
+        assert!(text.contains("\"agent.turn\""), "body: {text}");
         assert!(
             text.contains("\"gen_ai.usage.input_tokens\""),
             "body: {text}"
@@ -452,17 +452,17 @@ mod tests {
     #[test]
     fn price_is_per_million_and_never_negative() {
         let _env = env_guard();
-        std::env::set_var("HAIJIWE_TEST_PRICE", "10");
-        assert!((price("HAIJIWE_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
-        assert_eq!(price("HAIJIWE_TEST_PRICE", 0), 0.0);
-        std::env::remove_var("HAIJIWE_TEST_PRICE");
+        std::env::set_var("AGENT_TEST_PRICE", "10");
+        assert!((price("AGENT_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
+        assert_eq!(price("AGENT_TEST_PRICE", 0), 0.0);
+        std::env::remove_var("AGENT_TEST_PRICE");
     }
 
     #[test]
     fn a_turn_writes_one_span_with_usage_and_cost() {
         let _env = env_guard();
         let path = std::env::temp_dir().join(format!(
-            "haijiawe-telemetry-{}-{}.jsonl",
+            "agent-telemetry-{}-{}.jsonl",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -470,8 +470,8 @@ mod tests {
                 .unwrap_or(0)
         ));
         let _ = std::fs::remove_file(&path);
-        std::env::set_var("HAIJIWE_OTEL_FILE", &path);
-        std::env::set_var("HAIJIWE_PRICE_INPUT_PER_M", "1");
+        std::env::set_var("AGENT_OTEL_FILE", &path);
+        std::env::set_var("AGENT_PRICE_INPUT_PER_M", "1");
         let dispatch = dispatch("s_test", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         let usage = json!({
@@ -492,10 +492,10 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("span file");
         let span: Value = serde_json::from_str(text.trim()).expect("one JSON span");
         assert_eq!(span["attributes"]["gen_ai.usage.input_tokens"], 1_000_000);
-        assert_eq!(span["attributes"]["haijiawe.cost.priced"], true);
-        assert!((span["attributes"]["haijiawe.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
-        std::env::remove_var("HAIJIWE_OTEL_FILE");
-        std::env::remove_var("HAIJIWE_PRICE_INPUT_PER_M");
+        assert_eq!(span["attributes"]["agent.cost.priced"], true);
+        assert!((span["attributes"]["agent.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        std::env::remove_var("AGENT_OTEL_FILE");
+        std::env::remove_var("AGENT_PRICE_INPUT_PER_M");
         let _ = std::fs::remove_file(&path);
     }
 }

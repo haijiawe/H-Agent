@@ -292,19 +292,19 @@ export function MarketSection({
           <button
             type="button"
             className="settings-market-command"
-            onClick={() => void copyCommand('haijiawe plugin new hello')}
+            onClick={() => void copyCommand('agent plugin new hello')}
           >
-            <code>haijiawe plugin new hello</code>
-            <span>{copied === 'haijiawe plugin new hello' ? ui('market.dev.copied') : ui('market.dev.copy')}</span>
+            <code>agent plugin new hello</code>
+            <span>{copied === 'agent plugin new hello' ? ui('market.dev.copied') : ui('market.dev.copy')}</span>
           </button>
           <button
             type="button"
             className="settings-market-command"
-            onClick={() => void copyCommand(`haijiawe plugin call hello hello --args '{"name":"world"}'`)}
+            onClick={() => void copyCommand(`agent plugin call hello hello --args '{"name":"world"}'`)}
           >
-            <code>{`haijiawe plugin call hello hello --args '{"name":"world"}'`}</code>
+            <code>{`agent plugin call hello hello --args '{"name":"world"}'`}</code>
             <span>
-              {copied === `haijiawe plugin call hello hello --args '{"name":"world"}'`
+              {copied === `agent plugin call hello hello --args '{"name":"world"}'`
                 ? ui('market.dev.copied')
                 : ui('market.dev.copy')}
             </span>

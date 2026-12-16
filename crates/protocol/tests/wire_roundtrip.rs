@@ -7,7 +7,7 @@
 //! that the server emits. Samples are deliberately complete (all optional
 //! members present) so a skipped member is visible rather than plausible.
 
-use haijiawe_protocol::*;
+use agent_protocol::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};

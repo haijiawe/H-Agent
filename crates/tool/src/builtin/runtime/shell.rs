@@ -1,13 +1,11 @@
-//! The shell builtin. All process creation goes through `haijiawe-exec`.
+//! The shell builtin. All process creation goes through `agent-exec`.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use haijiawe_exec::{
-    Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT,
-};
+use agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -133,7 +131,7 @@ impl Tool for ShellTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
         let remote = self.remote.as_ref();
         let containment = match remote {
             Some(remote) => format!(
@@ -194,7 +192,7 @@ impl Tool for ShellTool {
                 json!({"type":"string","description":"Stable token for a side-effecting command. Reusing it after a crash returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
             );
         }
-        haijiawe_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "shell".into(),
             description,
             schema: json!({
@@ -725,7 +723,7 @@ fn sandbox_notes(
 }
 
 fn compose_shell_result(
-    run_error: Option<haijiawe_exec::Error>,
+    run_error: Option<agent_exec::Error>,
     executed: &ExecResult,
     prepared: &PreparedShell,
     note: &str,
@@ -897,7 +895,7 @@ fn classify_sandbox_outcome(
     if executed.exit_code == 0 {
         return None;
     }
-    let raw_stderr = haijiawe_exec::decode_console_text(&executed.stderr);
+    let raw_stderr = agent_exec::decode_console_text(&executed.stderr);
     let stderr = raw_stderr.to_ascii_lowercase();
     let runner_codes = sandbox.runner_failure_exit_codes();
     if runner_codes.is_empty() || runner_codes.contains(&executed.exit_code) {
@@ -1067,7 +1065,7 @@ fn success_header(
     if result.truncated {
         lines.push(format!(
             "[note] the command wrote more than the {} MiB capture cap on a stream; what follows is a prefix",
-            haijiawe_exec::DEFAULT_MAX_OUTPUT_BYTES >> 20
+            agent_exec::DEFAULT_MAX_OUTPUT_BYTES >> 20
         ));
     }
     lines.push(format!("[exit code {}]", result.exit_code));
@@ -1076,13 +1074,13 @@ fn success_header(
 
 fn compose(header: &str, stdout: &[u8], stderr: &[u8]) -> String {
     let mut out = header.to_string();
-    let stdout = haijiawe_exec::decode_console_text(stdout);
+    let stdout = agent_exec::decode_console_text(stdout);
     let stdout = stdout.trim_end_matches('\n');
     if !stdout.is_empty() {
         out.push_str("\n\n");
         out.push_str(stdout);
     }
-    let stderr = haijiawe_exec::decode_console_text(stderr);
+    let stderr = agent_exec::decode_console_text(stderr);
     let stderr = stderr.trim_end_matches('\n');
     if !stderr.is_empty() {
         out.push_str("\n\n");
@@ -1101,7 +1099,7 @@ mod tests {
 
     #[derive(Default)]
     struct FakeRunner {
-        result: Mutex<Option<haijiawe_core::Result<ExecResult>>>,
+        result: Mutex<Option<agent_core::Result<ExecResult>>>,
         calls: AtomicBool,
         saw_sandbox: AtomicBool,
         last_path: Mutex<String>,
@@ -1109,7 +1107,7 @@ mod tests {
     }
 
     impl Runner for FakeRunner {
-        fn run(&self, command: Command) -> haijiawe_core::Result<ExecResult> {
+        fn run(&self, command: Command) -> agent_core::Result<ExecResult> {
             self.calls.store(true, Ordering::SeqCst);
             self.saw_sandbox
                 .store(command.sandbox.is_some(), Ordering::SeqCst);
@@ -1130,7 +1128,7 @@ mod tests {
             "fake"
         }
 
-        fn apply(&self, _command: &mut std::process::Command) -> haijiawe_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
             Ok(())
         }
     }
@@ -1190,7 +1188,7 @@ mod tests {
     #[test]
     fn a_keyed_command_replays_its_receipt_instead_of_running_twice() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-shell-replay-{}-{}",
+            "agent-shell-replay-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1237,7 +1235,7 @@ mod tests {
     #[test]
     fn a_started_receipt_refuses_to_run_again() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-shell-ambiguous-{}-{}",
+            "agent-shell-ambiguous-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1277,7 +1275,7 @@ mod tests {
     #[test]
     fn a_key_reused_for_another_command_is_a_conflict() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-shell-conflict-{}-{}",
+            "agent-shell-conflict-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1364,7 +1362,7 @@ mod tests {
             "signature-test"
         }
 
-        fn apply(&self, _command: &mut std::process::Command) -> haijiawe_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
             Ok(())
         }
 
@@ -1388,7 +1386,7 @@ mod tests {
     /// Records the policy a one-call fork asked for, and returns a sandbox
     /// with no denial signatures so the command itself runs normally.
     struct ForkingSandbox {
-        seen: Mutex<Vec<haijiawe_exec::SandboxPolicy>>,
+        seen: Mutex<Vec<agent_exec::SandboxPolicy>>,
     }
 
     impl ForkingSandbox {
@@ -1404,8 +1402,8 @@ mod tests {
             "forking-test"
         }
 
-        fn policy(&self) -> haijiawe_exec::SandboxPolicy {
-            haijiawe_exec::SandboxPolicy {
+        fn policy(&self) -> agent_exec::SandboxPolicy {
+            agent_exec::SandboxPolicy {
                 mode: "workspace-write".to_string(),
                 workspace: std::env::temp_dir().to_string_lossy().into_owned(),
                 extra_write: vec!["C:\\granted-base".to_string()],
@@ -1415,8 +1413,8 @@ mod tests {
 
         fn for_policy(
             &self,
-            policy: &haijiawe_exec::SandboxPolicy,
-        ) -> haijiawe_core::Result<Option<Arc<dyn Sandbox>>> {
+            policy: &agent_exec::SandboxPolicy,
+        ) -> agent_core::Result<Option<Arc<dyn Sandbox>>> {
             self.seen.lock().unwrap().push(policy.clone());
             Ok(Some(Arc::new(SignatureSandbox {
                 denial: &[],
@@ -1426,7 +1424,7 @@ mod tests {
             })))
         }
 
-        fn apply(&self, _command: &mut std::process::Command) -> haijiawe_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
             Ok(())
         }
     }
@@ -1756,7 +1754,7 @@ mod tests {
             .expect("remote")
             .with_sandbox(RemoteSandbox::Bubblewrap {
                 workspace: "/srv/repo".into(),
-                home: "/srv/repo/.haijiawe/sandbox-home".into(),
+                home: "/srv/repo/.agent/sandbox-home".into(),
             });
         let tool = ShellTool::new(Limits::default())
             .with_runner(runner)

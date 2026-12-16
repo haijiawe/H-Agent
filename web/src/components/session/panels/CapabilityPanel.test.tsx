@@ -177,7 +177,7 @@ describe('CapabilityPanel', () => {
     const { container, unmount } = render(['expert'], null, 'connection refused');
     expand(container);
     expect(container.textContent).toContain('connection refused');
-    expect(container.textContent).toContain('haijiawe plugin list');
+    expect(container.textContent).toContain('agent plugin list');
     unmount();
   });
 

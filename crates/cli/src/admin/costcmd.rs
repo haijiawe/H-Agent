@@ -1,4 +1,4 @@
-//! `haijiawe cost` — aggregate token usage and optional cost across every
+//! `agent cost` — aggregate token usage and optional cost across every
 //! completed or in-flight session log.
 //!
 //! The event log is the only source of truth. This command does not keep a
@@ -17,14 +17,14 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use haijiawe_core::Event;
-use haijiawe_session::{Options, Store};
+use agent_core::Event;
+use agent_session::{Options, Store};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: haijiawe cost [flags]
+pub const USAGE: &str = "usage: agent cost [flags]
 
 Aggregate token usage from every session log under <dataDir>/sessions. Read-only.
 
@@ -36,16 +36,16 @@ Flags:
   --json               print one JSON object instead of the human table
 
 Price env (USD per million tokens; same names as the OTel span):
-  HAIJIWE_PRICE_INPUT_PER_M
-  HAIJIWE_PRICE_OUTPUT_PER_M
-  HAIJIWE_PRICE_CACHED_PER_M
+  AGENT_PRICE_INPUT_PER_M
+  AGENT_PRICE_OUTPUT_PER_M
+  AGENT_PRICE_CACHED_PER_M
 
 exit: 0 report written, 1 a session log is unreadable, 2 usage error
 ";
 
-const PRICE_INPUT: &str = "HAIJIWE_PRICE_INPUT_PER_M";
-const PRICE_OUTPUT: &str = "HAIJIWE_PRICE_OUTPUT_PER_M";
-const PRICE_CACHED: &str = "HAIJIWE_PRICE_CACHED_PER_M";
+const PRICE_INPUT: &str = "AGENT_PRICE_INPUT_PER_M";
+const PRICE_OUTPUT: &str = "AGENT_PRICE_OUTPUT_PER_M";
+const PRICE_CACHED: &str = "AGENT_PRICE_CACHED_PER_M";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupBy {
@@ -98,20 +98,20 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             "--json" => json = true,
             "--data-dir" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "haijiawe cost: --data-dir needs a value");
+                    return usage_error(stderr, "agent cost: --data-dir needs a value");
                 };
                 data_dir = Some(PathBuf::from(value));
                 index += 1;
             }
             "--group-by" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "haijiawe cost: --group-by needs a value");
+                    return usage_error(stderr, "agent cost: --group-by needs a value");
                 };
                 let Some(kind) = GroupBy::parse(value) else {
                     return usage_error(
                         stderr,
                         &format!(
-                            "haijiawe cost: unknown group {value:?}; use session, model, provider or day"
+                            "agent cost: unknown group {value:?}; use session, model, provider or day"
                         ),
                     );
                 };
@@ -120,12 +120,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             }
             "--since" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "haijiawe cost: --since needs a date");
+                    return usage_error(stderr, "agent cost: --since needs a date");
                 };
                 if !valid_date(value) {
                     return usage_error(
                         stderr,
-                        &format!("haijiawe cost: --since must be YYYY-MM-DD, got {value:?}"),
+                        &format!("agent cost: --since must be YYYY-MM-DD, got {value:?}"),
                     );
                 }
                 since = Some(value.clone());
@@ -133,31 +133,31 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options2, i32> {
             }
             "--until" => {
                 let Some(value) = args.get(index) else {
-                    return usage_error(stderr, "haijiawe cost: --until needs a date");
+                    return usage_error(stderr, "agent cost: --until needs a date");
                 };
                 if !valid_date(value) {
                     return usage_error(
                         stderr,
-                        &format!("haijiawe cost: --until must be YYYY-MM-DD, got {value:?}"),
+                        &format!("agent cost: --until must be YYYY-MM-DD, got {value:?}"),
                     );
                 }
                 until = Some(value.clone());
                 index += 1;
             }
             other if other.starts_with('-') => {
-                return usage_error(stderr, &format!("haijiawe cost: unknown flag {other:?}"));
+                return usage_error(stderr, &format!("agent cost: unknown flag {other:?}"));
             }
             other => {
                 return usage_error(
                     stderr,
-                    &format!("haijiawe cost: unexpected argument {other:?}"),
+                    &format!("agent cost: unexpected argument {other:?}"),
                 );
             }
         }
     }
     if let (Some(since), Some(until)) = (&since, &until) {
         if since > until {
-            return usage_error(stderr, "haijiawe cost: --since is after --until");
+            return usage_error(stderr, "agent cost: --since is after --until");
         }
     }
     Ok(Options2 {
@@ -207,7 +207,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe cost: read config: {}",
+                    "agent cost: read config: {}",
                     one_line(error.message())
                 );
                 return EXIT_FAILURE;
@@ -222,12 +222,12 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     ) {
         Ok(report) => report,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe cost: {message}");
+            let _ = writeln!(stderr, "agent cost: {message}");
             return EXIT_FAILURE;
         }
     };
     if options.json {
-        return crate::write_json(stdout, stderr, "haijiawe cost", &report);
+        return crate::write_json(stdout, stderr, "agent cost", &report);
     }
     render_human(stdout, &report);
     EXIT_OK
@@ -594,11 +594,11 @@ fn check_log(path: &Path) -> Result<(), String> {
             format!("{} is not a readable session log: {error}", path.display())
         })?;
         let version = value.get("v").and_then(Value::as_u64);
-        if !value.is_object() || version != Some(haijiawe_core::event::FORMAT_VERSION as u64) {
+        if !value.is_object() || version != Some(agent_core::event::FORMAT_VERSION as u64) {
             return Err(format!(
                 "{} has an unknown event version (expected v{})",
                 path.display(),
-                haijiawe_core::event::FORMAT_VERSION
+                agent_core::event::FORMAT_VERSION
             ));
         }
     }
@@ -693,12 +693,12 @@ fn clip(value: &str, chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_core::{Event, EventType};
+    use agent_core::{Event, EventType};
     use serde_json::json;
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-cost-{tag}-{}-{}",
+            "agent-cost-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

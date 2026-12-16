@@ -1,12 +1,12 @@
 //! Rust mirror of the Go `internal/llm/openai` test suite.
 //!
 //! The source modules are included by path so the provider can be tested in
-//! isolation. `use haijiawe_llm::*` brings the frozen contract into this test
+//! isolation. `use agent_llm::*` brings the frozen contract into this test
 //! crate's root, where the included modules' `use crate::{Delta, …}` resolves.
 //! It is deliberately private: a `pub use` here would now shadow the real
 //! re-exports from `src/lib.rs` and trip `-D hidden_glob_reexports`.
 
-use haijiawe_llm::*;
+use agent_llm::*;
 
 #[path = "../src/providers/anthropic.rs"]
 mod anthropic;
@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use haijiawe_core::Error;
+use agent_core::Error;
 use openai::{
     parse_retry_after, transport_for_scheme, Client, Options, Transport, CODE_BAD_EVENT,
     CODE_CLOSED, CODE_INVALID_REQUEST, CODE_STREAM, CODE_TRANSPORT, MAX_ERROR_BODY,
@@ -263,16 +263,16 @@ fn explicit_policy_puts_three_cache_breakpoints_on_the_anthropic_wire() {
         api_key_provider: None,
         api: Some(openai::Api::Anthropic),
         ca_file: None,
-        cache: haijiawe_llm::CachePolicy {
-            mode: haijiawe_llm::CacheMode::Explicit,
-            ..haijiawe_llm::UNKNOWN
+        cache: agent_llm::CachePolicy {
+            mode: agent_llm::CacheMode::Explicit,
+            ..agent_llm::UNKNOWN
         },
         ..Options::default()
     });
     let req = Request {
         model: "claude-test".into(),
         messages: vec![Message::system("rules"), Message::user("hi")],
-        tools: vec![haijiawe_llm::ToolSpec {
+        tools: vec![agent_llm::ToolSpec {
             name: "fs_read".into(),
             description: "read".into(),
             schema: serde_json::json!({"type":"object","properties":{}}),
@@ -1044,8 +1044,8 @@ fn invalid_request_fails_before_connecting() {
 #[test]
 fn new_defaults_precedence_and_bad_urls() {
     let _guard = env_lock();
-    std::env::remove_var("HAIJIWE_BASE_URL");
-    std::env::remove_var("HAIJIWE_API_KEY");
+    std::env::remove_var("AGENT_BASE_URL");
+    std::env::remove_var("AGENT_API_KEY");
     let client = Client::new(Options::default()).unwrap();
     assert_eq!(client.base_url(), "https://api.openai.com/v1");
 
@@ -1062,8 +1062,8 @@ fn new_defaults_precedence_and_bad_urls() {
 
     // Environment fallback: observe both values through a local server.
     let server = scripted(&[]);
-    std::env::set_var("HAIJIWE_BASE_URL", format!("{}/", server.url()));
-    std::env::set_var("HAIJIWE_API_KEY", "env-key");
+    std::env::set_var("AGENT_BASE_URL", format!("{}/", server.url()));
+    std::env::set_var("AGENT_API_KEY", "env-key");
     let client = Client::new(Options::default()).unwrap();
     assert_eq!(client.base_url(), server.url());
     let mut stream = client.stream(&request("gpt-4o")).unwrap();
@@ -1093,8 +1093,8 @@ fn new_defaults_precedence_and_bad_urls() {
     server.finish();
     server2.finish();
 
-    std::env::remove_var("HAIJIWE_BASE_URL");
-    std::env::remove_var("HAIJIWE_API_KEY");
+    std::env::remove_var("AGENT_BASE_URL");
+    std::env::remove_var("AGENT_API_KEY");
 }
 
 #[test]
@@ -1122,8 +1122,8 @@ fn codex_adds_its_account_and_store_headers_and_a_false_store() {
     let payload = r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acct-7"}}"#;
     let jwt = format!(
         "{}.{}.sig",
-        haijiawe_core::codec::base64_encode(br#"{"alg":"none"}"#, true),
-        haijiawe_core::codec::base64_encode(payload.as_bytes(), true)
+        agent_core::codec::base64_encode(br#"{"alg":"none"}"#, true),
+        agent_core::codec::base64_encode(payload.as_bytes(), true)
     );
     let client = new_client(Options {
         base_url: server.url(),
@@ -1262,12 +1262,8 @@ fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "haijiawe-llm-ca-{}-{}-{}",
-        std::process::id(),
-        tag,
-        n
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("agent-llm-ca-{}-{}-{}", std::process::id(), tag, n));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -1298,7 +1294,7 @@ fn missing_ca_file_is_a_typed_io_error() {
     let path = dir.join("does-not-exist.pem");
 
     let err = openai::build_root_store(Some(&path)).unwrap_err();
-    assert_eq!(err.kind(), haijiawe_core::ErrorKind::Io);
+    assert_eq!(err.kind(), agent_core::ErrorKind::Io);
     let pe = provider_error(&err);
     assert_eq!(pe.code, CODE_TRANSPORT);
     assert!(!pe.retryable);
@@ -1324,7 +1320,7 @@ fn client_new_reports_a_bad_ca_file_before_any_connection() {
     })
     .err()
     .expect("expected a CA configuration error");
-    assert_eq!(err.kind(), haijiawe_core::ErrorKind::Io);
+    assert_eq!(err.kind(), agent_core::ErrorKind::Io);
     let pe = provider_error(&err);
     assert_eq!(pe.code, CODE_TRANSPORT);
 
@@ -1342,7 +1338,7 @@ fn malformed_ca_pem_is_a_typed_invalid_error() {
     .unwrap();
 
     let err = openai::build_root_store(Some(&path)).unwrap_err();
-    assert_eq!(err.kind(), haijiawe_core::ErrorKind::Invalid);
+    assert_eq!(err.kind(), agent_core::ErrorKind::Invalid);
     let pe = provider_error(&err);
     assert_eq!(pe.code, CODE_TRANSPORT);
     // The message names the file but never echoes its bytes.
@@ -1364,7 +1360,7 @@ fn ca_file_without_certificates_is_a_typed_invalid_error() {
     std::fs::write(&path, "").unwrap();
 
     let err = openai::build_root_store(Some(&path)).unwrap_err();
-    assert_eq!(err.kind(), haijiawe_core::ErrorKind::Invalid);
+    assert_eq!(err.kind(), agent_core::ErrorKind::Invalid);
     let pe = provider_error(&err);
     assert_eq!(pe.code, CODE_TRANSPORT);
     assert!(!err.to_string().contains("-----BEGIN"));

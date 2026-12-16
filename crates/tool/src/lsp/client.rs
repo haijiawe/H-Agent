@@ -58,7 +58,7 @@ impl LspClient {
             .ok_or_else(|| "lsp: server stdout was not piped".to_string())?;
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
-            .name(format!("haijiawe-lsp-{}", server.name))
+            .name(format!("agent-lsp-{}", server.name))
             .spawn(move || {
                 let mut reader = BufReader::new(stdout);
                 loop {

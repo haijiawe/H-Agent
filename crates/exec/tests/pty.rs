@@ -1,11 +1,11 @@
 //! Live ConPTY acceptance. Run on Windows with a real console host:
 //!
-//! `cargo test -p haijiawe-exec --offline --test pty -- --ignored --nocapture`
+//! `cargo test -p agent-exec --offline --test pty -- --ignored --nocapture`
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use haijiawe_exec::{PtyOptions, PtySession, Stream};
+use agent_exec::{PtyOptions, PtySession, Stream};
 
 #[test]
 #[ignore = "requires a Windows host with ConPTY (Windows 10 1809 or newer)"]
@@ -16,7 +16,7 @@ fn a_conpty_session_runs_a_command_and_returns_its_output() {
     }
     let output = Arc::new(Mutex::new(Vec::<u8>::new()));
     let sink = Arc::clone(&output);
-    let observer: haijiawe_exec::Observer = Arc::new(move |stream, bytes| {
+    let observer: agent_exec::Observer = Arc::new(move |stream, bytes| {
         if stream == Stream::Out {
             if let Ok(mut sink) = sink.lock() {
                 sink.extend_from_slice(bytes);

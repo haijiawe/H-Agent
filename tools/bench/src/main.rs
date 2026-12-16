@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::exit;
 
-use haijiawe_bench::args;
-use haijiawe_bench::baseline::{self, Report};
-use haijiawe_bench::gate::{self, CompareResult};
-use haijiawe_bench::metrics;
-use haijiawe_bench::platform;
-use haijiawe_bench::stats::fmt_num;
-use haijiawe_bench::time;
+use agent_bench::args;
+use agent_bench::baseline::{self, Report};
+use agent_bench::gate::{self, CompareResult};
+use agent_bench::metrics;
+use agent_bench::platform;
+use agent_bench::stats::fmt_num;
+use agent_bench::time;
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();

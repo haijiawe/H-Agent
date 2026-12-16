@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use haijiawe_llm::ToolSpec;
+use agent_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -134,7 +134,7 @@ impl Tool for PresentTool {
                 );
             }
         }
-        haijiawe_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "present".to_string(),
             description,
             schema,
@@ -1018,7 +1018,7 @@ mod tests {
                 .map(|elapsed| elapsed.as_nanos())
                 .unwrap_or(0);
             let unique = format!(
-                "haijiawe-present-{tag}-{}-{nanos}-{}",
+                "agent-present-{tag}-{}-{nanos}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, Ordering::SeqCst)
             );
@@ -1417,7 +1417,7 @@ mod tests {
 
         assert!(result.is_ok(), "{}", result.output);
         assert!(
-            result.output.contains(".haijiawe"),
+            result.output.contains(".agent"),
             "the fallback location is named: {}",
             result.output
         );
@@ -1427,7 +1427,7 @@ mod tests {
             result.output
         );
         assert_eq!(result.meta.get("fallbackToWorkspace"), Some(&json!(true)));
-        let manifest = workspace.join(".haijiawe").join("presented.jsonl");
+        let manifest = workspace.join(".agent").join("presented.jsonl");
         assert!(manifest.is_file(), "manifest at {}", manifest.display());
         assert_eq!(manifest_records(&manifest).len(), 1);
     }

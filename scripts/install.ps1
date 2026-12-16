@@ -1,11 +1,11 @@
 #!/usr/bin/env pwsh
-# Install a built `haijiawe.exe` into a directory on your PATH.
+# Install a built `agent.exe` into a directory on your PATH.
 #
 # This copies a binary you already have; it does not download anything. Run it
 # after `cargo build --release` (or point -Source at a release artifact).
 #
-#   pwsh scripts/install.ps1                      # copy target/release/haijiawe.exe
-#   pwsh scripts/install.ps1 -Source bin\haijiawe.exe
+#   pwsh scripts/install.ps1                      # copy target/release/agent.exe
+#   pwsh scripts/install.ps1 -Source bin\agent.exe
 #   pwsh scripts/install.ps1 -AddToPath           # also edit the user PATH
 #
 # Exits 0 when the installed copy answers `--version`, 1 otherwise. Every step
@@ -21,14 +21,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Resolve-HaijiaweSource {
+function Resolve-AgentSource {
     param([string]$explicit)
     $candidates = @()
     if ($explicit) {
         $candidates += $explicit
     } else {
-        $candidates += (Join-Path $PSScriptRoot "..\target\release\haijiawe.exe")
-        $candidates += (Join-Path $PSScriptRoot "..\bin\haijiawe.exe")
+        $candidates += (Join-Path $PSScriptRoot "..\target\release\agent.exe")
+        $candidates += (Join-Path $PSScriptRoot "..\bin\agent.exe")
     }
     foreach ($candidate in $candidates) {
         $full = [System.IO.Path]::GetFullPath($candidate)
@@ -36,35 +36,35 @@ function Resolve-HaijiaweSource {
             return $full
         }
     }
-    throw "no haijiawe.exe found; build one with 'cargo build --release' or pass -Source"
+    throw "no agent.exe found; build one with 'cargo build --release' or pass -Source"
 }
 
-function Get-HaijiaweVersion {
+function Get-AgentVersion {
     param([string]$binary)
     $output = & $binary --version 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "$binary --version exited $LASTEXITCODE"
     }
     $line = ($output | Select-Object -First 1).ToString()
-    if (-not $line.StartsWith("haijiawe ")) {
-        throw "$binary does not look like haijiawe: '$line'"
+    if (-not $line.StartsWith("agent ")) {
+        throw "$binary does not look like agent: '$line'"
     }
     return $line
 }
 
-$sourceFull = Resolve-HaijiaweSource -explicit $Source
-$sourceVersion = Get-HaijiaweVersion -binary $sourceFull
+$sourceFull = Resolve-AgentSource -explicit $Source
+$sourceVersion = Get-AgentVersion -binary $sourceFull
 Write-Host "source:  $sourceFull"
 Write-Host "version: $sourceVersion"
 
 if (-not $Prefix) {
-    $Prefix = Join-Path $env:LOCALAPPDATA "haijiawe\bin"
+    $Prefix = Join-Path $env:LOCALAPPDATA "agent\bin"
 }
 $prefixFull = [System.IO.Path]::GetFullPath($Prefix)
 if (-not (Test-Path -LiteralPath $prefixFull -PathType Container)) {
     New-Item -ItemType Directory -Force -Path $prefixFull | Out-Null
 }
-$target = Join-Path $prefixFull "haijiawe.exe"
+$target = Join-Path $prefixFull "agent.exe"
 
 # Replacing a running binary fails on Windows; say so instead of throwing an
 # opaque access-denied from Copy-Item.
@@ -73,12 +73,12 @@ if ((Test-Path -LiteralPath $target) -and -not $Force) {
         $stream = [System.IO.File]::Open($target, "Open", "ReadWrite", "None")
         $stream.Dispose()
     } catch {
-        throw "$target is in use (a running haijiawe?). Close it or pass -Force after stopping it."
+        throw "$target is in use (a running agent?). Close it or pass -Force after stopping it."
     }
 }
 
 Copy-Item -LiteralPath $sourceFull -Destination $target -Force
-$installedVersion = Get-HaijiaweVersion -binary $target
+$installedVersion = Get-AgentVersion -binary $target
 if ($installedVersion -ne $sourceVersion) {
     throw "installed copy reports '$installedVersion', expected '$sourceVersion'"
 }
@@ -102,4 +102,4 @@ if ($AddToPath -and -not $inUserPath) {
 }
 
 Write-Host ""
-Write-Host "next: haijiawe doctor"
+Write-Host "next: agent doctor"

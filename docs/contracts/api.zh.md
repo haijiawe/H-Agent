@@ -9,17 +9,17 @@ crates implement, and the language-neutral conformance corpora under
 tests/conformance/cases/ are what proves it. Read Go signatures as history:
 the Rust signatures live in the crates' README.md files.
 -->
-# haijiawe HTTP + WebSocket API 契约，协议版本 1
+# agent HTTP + WebSocket API 契约，协议版本 1
 
-> **中文导读。** 这份契约管一件事：`haijiawe web` 对外暴露的 HTTP + WebSocket 面（协议版本 1）。
+> **中文导读。** 这份契约管一件事：`agent web` 对外暴露的 HTTP + WebSocket 面（协议版本 1）。
 > 浏览器 UI、桌面壳、任何脚本客户端都只按这份文本工作；一旦有客户端按协议 1 发布，服务端就不能单方面改它。
 >
 > 怎么读：§1 是整个面的形状；§2 讲认证（loopback 之外一律拒绝、`?token=` 会换成 cookie）；
-> §3 讲协议协商（`X-HAIJIWE-Protocol: 1`，WebSocket 上等价的是子协议 `haijiawe.v1`）；
+> §3 讲协议协商（`X-AGENT-Protocol: 1`，WebSocket 上等价的是子协议 `agent.v1`）；
 > §4 一条路由一节，每节给方法、请求体、成功响应、以及每种失败的状态码与错误码；
 > §5 是错误信封（`{code, message, details?}`）；§6 讲哪些还能改、哪些不能。
 >
-> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `haijiawe_token` cookie；
+> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `agent_token` cookie；
 > **Idempotency-Key** 是 `POST /messages` 的必填头，缺了返回 428 而不是默默重放；
 > **lastSeq** 是这条会话日志当前的最大 `seq`，客户端拿它判断自己有没有落后；
 > **「不只是 GET」** ——同一路径不同方法常常对应不同能力（`/file` 的 GET 读、PUT 存），405 是真实答案。
@@ -30,7 +30,7 @@ the Rust signatures live in the crates' README.md files.
 > ④ `crates/server/src/http/routes.rs` 的 `ROUTES` 表——`crates/server/tests/routes_table.rs` 会逐行发真请求，
 > 声明了却服务不了会红，服务得了却没声明没人发现。再加一条 `tests/conformance/cases/http/` 用例。
 
-> **已实现。** 协议 1 在 M3 发布，今天由 `haijiawe web`（`docs/contracts/cli.md` §2.7）提供服务，
+> **已实现。** 协议 1 在 M3 发布，今天由 `agent web`（`docs/contracts/cli.md` §2.7）提供服务，
 > 它同时从同一个源提供浏览器 UI。`internal/server` 是实现；`web/` 是协议 1 的客户端，
 > 而 `internal/protocol` + `web/src/api/core/protocol.ts`（由它生成）是共享的 wire 类型。
 >
@@ -41,7 +41,7 @@ the Rust signatures live in the crates' README.md files.
 > 底下的事件格式是冻结的：`docs/contracts/events-v1.md`。这套 API 是那些事件的传输层，
 > 它绝不能暴露无法从日志派生的状态。
 
-版本：**1**。通过 `X-HAIJIWE-Protocol` 头协商（§3）。
+版本：**1**。通过 `X-AGENT-Protocol` 头协商（§3）。
 
 ---
 
@@ -53,7 +53,7 @@ the Rust signatures live in the crates' README.md files.
 - 内容类型：每个请求体与响应体都是 `application/json; charset=utf-8`。请求体内容类型不是
   它的请求是 `415 unsupported_media_type`。
 - 请求体是 UTF-8 JSON 对象。未知的请求成员必须被忽略（前向兼容与事件格式同理）。
-- 每个响应都携带 `X-HAIJIWE-Protocol: 1`。
+- 每个响应都携带 `X-AGENT-Protocol: 1`。
 - 服务器是单用户、本机的：没有多租户概念，没有用户 id。
 - 所有状态都从事件日志派生。API 可以缓存投影，但重启后必须仅凭日志重现完全相同的响应。
 
@@ -73,16 +73,16 @@ the Rust signatures live in the crates' README.md files.
 
 - 首次启动时，服务器生成一个 **32 字节的随机令牌（token）**（256 位，无填充的 base64url），
   并存进 `<dataDir>/token`，权限为仅所有者可访问（`0600`）；之后再启动会复用那个文件。
-  服务器本身什么都不打印：`haijiawe web` 把 UI 的 URL 打到 stderr，令牌作为它的 `token` 查询
+  服务器本身什么都不打印：`agent web` 把 UI 的 URL 打到 stderr，令牌作为它的 `token` 查询
   参数，每次启动打一次，而那个 URL 就是一份凭据（`docs/contracts/cli.md` §2.7）。
 - 每个请求都必须出示令牌：或者用 `Authorization: Bearer {token}`，或者（对浏览器客户端）
-  用 `HttpOnly` cookie `haijiawe_token`。缺失或错误的令牌 → `401 unauthorized`。令牌以
+  用 `HttpOnly` cookie `agent_token`。缺失或错误的令牌 → `401 unauthorized`。令牌以
   恒定时间比较。
   - 浏览器在 `GET /` 导航时无法设置 `Authorization`，所以由服务器自己设置 cookie：当它为一个
     `token` 查询参数匹配的请求提供外壳时，响应携带
-    `Set-Cookie: haijiawe_token={token}; HttpOnly; SameSite=Strict; Path=/`。`token` 参数错误
+    `Set-Cookie: agent_token={token}; HttpOnly; SameSite=Strict; Path=/`。`token` 参数错误
     或缺席时仍然提供外壳，只是不带 cookie（操作者也可以带外设置它；协议 1 里没有认证路由）。
-    正是这一点让 `haijiawe web` 打印的那个 URL 端到端可用：包括页面无法附带请求头的
+    正是这一点让 `agent web` 打印的那个 URL 端到端可用：包括页面无法附带请求头的
     WebSocket。
 - 对端地址不是回环地址的请求，无论令牌如何都以 `403 forbidden` 拒绝。协议 1 里没有
   “绑定到网络”这种模式。
@@ -98,8 +98,8 @@ the Rust signatures live in the crates' README.md files.
 
 | 头 | 方向 | 必需 | 值 |
 | --- | --- | --- | --- |
-| `X-HAIJIWE-Protocol` | 请求 | 是 | `1` |
-| `X-HAIJIWE-Protocol` | 响应 | 总是 | `1` |
+| `X-AGENT-Protocol` | 请求 | 是 | `1` |
+| `X-AGENT-Protocol` | 响应 | 总是 | `1` |
 
 - `/api/*` 请求缺少这个头 → `400`，错误码 `protocol_required`。
 - 服务器不讲的版本（例如 `2`）→ `400`，错误码 `protocol_unsupported`。服务器不会回落到
@@ -112,9 +112,9 @@ the Rust signatures live in the crates' README.md files.
 - WebSocket 客户端在升级请求上发送这个头；每个服务器帧也携带 `"protocol": 1`，这样剥离
   头的代理无法悄悄降级一条流。
   - 浏览器根本无法在 WebSocket 握手上发送请求头。因此这类客户端改为在
-    `Sec-WebSocket-Protocol` 里提供子协议 `haijiawe.v1`，而不是发送 `X-HAIJIWE-Protocol`；
+    `Sec-WebSocket-Protocol` 里提供子协议 `agent.v1`，而不是发送 `X-AGENT-Protocol`；
     服务器接受提供了它的握手，并在 `101` 里回显
-    `Sec-WebSocket-Protocol: haijiawe.v1`（RFC 6455 §4.2.2 要求把选中的子协议点名，否则浏览器
+    `Sec-WebSocket-Protocol: agent.v1`（RFC 6455 §4.2.2 要求把选中的子协议点名，否则浏览器
     会判定连接失败）。两种信号任一都满足协商；一个都不带的握手仍然是
     `400 protocol_required`。
 
@@ -206,7 +206,7 @@ the Rust signatures live in the crates' README.md files.
 | 77 | `GET` | `/api/github/credential` | 是否已保存 GitHub 令牌；永远不回传令牌本身 | `200` |
 | 78 | `POST` | `/api/github/credential` | 把一个 GitHub 令牌写进系统凭据存储 | `200` |
 | 79 | `DELETE` | `/api/github/credential` | 删除已保存的 GitHub 令牌 | `200` |
-| 80 | `GET` | `/api/control/doctor.ts` | 与 `haijiawe doctor` 相同的只读环境检查 | `200` |
+| 80 | `GET` | `/api/control/doctor.ts` | 与 `agent doctor` 相同的只读环境检查 | `200` |
 | 81 | `GET` | `/api/core/index.ts` | 派生会话索引的总数；索引不存在时 `available:false` | `200` |
 | 82 | `POST` | `/api/index/rebuild` | 从会话日志丢弃并重建索引 | `200` |
 | 83 | `POST` | `/api/sessions/{id}/retry` | 把最后一条失败的回合作为新尝试重跑 | `202` |
@@ -240,7 +240,7 @@ the Rust signatures live in the crates' README.md files.
 
 ### 4.1 `GET /healthz`
 
-无认证，无 `X-HAIJIWE-Protocol`，无请求体。`200`，内容为：
+无认证，无 `X-AGENT-Protocol`，无请求体。`200`，内容为：
 
 ```json
 {"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
@@ -499,7 +499,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 
 策略失败**不是**关闭码：令牌错误或缺失、`Origin` 外来或缺失、非回环地址的对端，全都在升级
 *之前*被拒绝，所以客户端看到的是普通的 HTTP 状态——`401 unauthorized`、`403 forbidden`，
-或者（`X-HAIJIWE-Protocol` 缺失/不匹配时）`400 protocol_required` /
+或者（`X-AGENT-Protocol` 缺失/不匹配时）`400 protocol_required` /
 `protocol_unsupported`（§2、§3）。协议 1 没有 `1008` 帧：等到套接字打开时，每一项策略检查
 都已经通过了。
 
@@ -682,7 +682,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 
 ### 4.13 `GET /api/collaboration/teams.ts` 与 `GET /api/teams/{board}`
 
-描述的是**这台机器**上的团队看板，而不是某一个会话。`haijiawe team run` 把一次运行写进
+描述的是**这台机器**上的团队看板，而不是某一个会话。`agent team run` 把一次运行写进
 `<dataDir>/teams/<slug>-<YYYYMMDD-HHMMSS>/`，这个路由是浏览器看它的窗口。它只读文件，
 什么都不启动：没有 worker 进程、没有看板修复，请求路径上也不会创建目录。
 
@@ -721,7 +721,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
   的，因为 `board.json` 两者都不带：目录名是 `<slug>-<YYYYMMDD-HHMMSS>`，而 `createdAt`
   是那个时间戳按 UTC 渲染成 RFC 3339 的结果。名字不符合这个形式的目录（`TeamTool` 的桥接
   会按它的 call id 命名）报告自己的修改时间，并在 `diagnostics` 里说明这一点。
-- `parallel` 是 `haijiawe team run` 一次允许的 worker 数量。没有任何东西把它持久化——
+- `parallel` 是 `agent team run` 一次允许的 worker 数量。没有任何东西把它持久化——
   `--max-parallel`、`team.max_parallel` 和默认值在 CLI 里解析完就被丢弃——所以这个构建写
   下的看板报告 `null`，而不是一个服务器不得不虚构出来的数字。客户端必须把 `null` 渲染成
   未知。
@@ -752,7 +752,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 ### 4.14 `GET /api/sessions/{id}/goal`
 
 这个会话正在努力达成的目标，由它日志里的 `goal/created`、`goal/continued` 和 `goal/ended`
-记录折叠而成——与 `haijiawe goal status` 打印的是同一次折叠。它是对日志的一次读取，别的什么
+记录折叠而成——与 `agent goal status` 打印的是同一次折叠。它是对日志的一次读取，别的什么
 都不是：一个活在进程内存里的目标，就是一个会被重启丢掉的目标，而“扛过重启”正是目标存在的
 理由。
 
@@ -786,12 +786,12 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 - `nextRound` 是循环接下来真正会开启的轮次，只有当 `next_action` 说 `Continue` 时才存在。
   对每一个不活跃的目标——`complete`、`blocked`、`cancelled`、`exhausted`——它都是**缺席**的，
   因为那里的一个轮次数字会承诺一个没人会跑的轮。
-- `nextRound` 是一个**轮次编号**，与 `maxRounds`、`rounds` 和 `haijiawe goal status` 用的是同一
+- `nextRound` 是一个**轮次编号**，与 `maxRounds`、`rounds` 和 `agent goal status` 用的是同一
   套编号，其中 `goal/created` 已经花掉了第 1 轮。所以上面的例子（处在第三轮）报告
   `nextRound: 4`，而 `rounds: 0` 的目标报告 `nextRound: 2`。`Goal::next_action` 交回的却是
   一个*续做*索引——小一——而这个路由把那个一加回来。镜像这个字段的客户端不得再加一次：
   `rounds + 2` 是轮次编号，`rounds + 1` 是续做索引，把后者当轮次报告，就是那个让浏览器与
-  `haijiawe goal status` 对同一份日志产生分歧的差一错误。
+  `agent goal status` 对同一份日志产生分歧的差一错误。
 - 对一个预算已经花光、但仍是 `active` 的目标，它也**缺席**：`fold` 仍然说 `active`，因为还
   没有 `goal/ended` 被写出来，而 `next_action` 已经说 `Stop { Exhausted }`。
   `status: "active"` 而没有 `nextRound` 是一个真实且预期的答案；它的意思是“预算没了，收尾
@@ -799,7 +799,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
   `maxRounds: 2` 且已经花掉一次续做的情况下，`rounds: 1` 而没有 `nextRound` 才是真相，而
   `nextRound: 2` 恰恰是这个缺席成员所避开的那个谎。
 - `status` 是 `active`、`complete`、`blocked`、`cancelled`、`exhausted` 之一，拼写与
-  `haijiawe_goal::Status::as_str()` 拼的一致。
+  `agent_goal::Status::as_str()` 拼的一致。
 - 最近的 `goal/created` 说了算。一个结束了一个目标又开启了另一个目标的会话，报告活着的那个；
   而一条带着更旧 `goalId` 的尾部 `goal/ended` 不会关掉新目标。
 - 部分不可读的日志仍然回答 `200`。`fold` 跳过每一条它无法投影的目标记录——没有载荷、载荷
@@ -814,7 +814,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 - `404 not_found` ——没有这个会话。`405 method_not_allowed` ——`GET` 或 `POST` 以外的任何方法；
   `Allow` 头是 `GET, POST`。`500 log_read_failed` ——日志存在但它的字节读不了；那不是“没有这个会话”，因为这个会话
   可能完好无损。
-- `haijiawe goal status --json` 折叠同样的记录，但把 id 叫作 `goalId`，且不带 `nextRound`。
+- `agent goal status --json` 折叠同样的记录，但把 id 叫作 `goalId`，且不带 `nextRound`。
   这个路由是 HTTP 形状；在两者之间移植的客户端要重命名字段，而不是假设它们逐字节相同。
 
 ### 4.15 `GET /api/delivery/presents.ts`
@@ -828,10 +828,10 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
   "presents": [
     {
       "ts": 1732000000000,
-      "path": "haijiawe@127.0.0.1:/workspace/reports/q3.md",
+      "path": "agent@127.0.0.1:/workspace/reports/q3.md",
       "size": 17,
       "description": "remote report",
-      "remote": { "target": "haijiawe@127.0.0.1", "workspace": "/workspace" }
+      "remote": { "target": "agent@127.0.0.1", "workspace": "/workspace" }
     },
     {
       "ts": 1731990000000,
@@ -867,7 +867,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
   `{"presents":[],"skipped":0,"truncated":false}`——“什么都没被呈现过”是一个事实，不是
   错误，也不是 `404`。一个能凭空造出文件的 `GET` 会回答它自己的问题。
 - 路由只从配置的数据目录回答。没有配置数据目录时 `present` 使用的回落路径
-  `<workspace>/.haijiawe/presented.jsonl` 是另一个路径，在这里提供它会报告这台主机的数据目录
+  `<workspace>/.agent/presented.jsonl` 是另一个路径，在这里提供它会报告这台主机的数据目录
   从未记录过的交接。
 - 仅 `GET`；其他任何方法都是 `405 method_not_allowed`。
 
@@ -936,7 +936,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 工作区取自会话自己的 `session/start` 记录（`workspace`，否则 `cwd`），不从别处取：UI 必须
 看到与 agent 被告知可以触碰的那棵树完全一致的东西。
 
-实现可以把这棵树解析到一个配置好的后端，而不是本地文件系统：`haijiawe web --ssh-fs` 把
+实现可以把这棵树解析到一个配置好的后端，而不是本地文件系统：`agent web --ssh-fs` 把
 §4.17–4.20、§4.21 与终端指向模型 `fs_*` 工具使用的 SSH 工作区。线形状完全相同；在这个模式里
 `session/start.workspace` 仍是本地启动路径（它只是一个标签，不是“字节在本地”的承诺），下面每一条
 路径与符号链接规则都在后端的树上执行。
@@ -1124,12 +1124,12 @@ GET /api/sessions/{id}/search?q=needle&limit=50
 
 ```
 GET /api/sessions/{id}/terminal
-Sec-WebSocket-Protocol: haijiawe.v1
+Sec-WebSocket-Protocol: agent.v1
 ```
 
 与 §4.8 同一个 base URL 上升级，且走**同一个**握手函数（`ws_upgrade`）：认证、`Origin`、
-`X-HAIJIWE-Protocol` 与 `Sec-WebSocket-Accept` 的检查只写一遍，所以一条规则不可能在事件
-socket 上成立、在这个 socket 上被忘掉。`haijiawe.v1` 被提供了才会回声。
+`X-AGENT-Protocol` 与 `Sec-WebSocket-Accept` 的检查只写一遍，所以一条规则不可能在事件
+socket 上成立、在这个 socket 上被忘掉。`agent.v1` 被提供了才会回声。
 
 **客户端 → 服务端，两种帧。** 判别字段是 `kind`：
 
@@ -1263,7 +1263,7 @@ socket 上成立、在这个 socket 上被忘掉。`haijiawe.v1` 被提供了才
   不得声称一个没有任何代码能兑现的包，与 §4.3 对 `profile` 的规则相同。
 - `428 precondition_required`——缺 `Idempotency-Key`；未知会话是 `404`。
 - 历史不被重写：先前的轮次保留它们当时跑的包，下一轮从新包重建注册表与系统
-  提示词。在 `haijiawe web` 里，常驻 host 按会话**且按 slug** 缓存，所以一次切换会
+  提示词。在 `agent web` 里，常驻 host 按会话**且按 slug** 缓存，所以一次切换会
   丢掉旧 host（连带关掉它的 MCP 与插件子进程），而不是继续端出旧工具集。
 - 包只减工具，从不授权。沙箱与审批只通过权限路由（§4.90）移动，那条路由会把两个旋钮一起写。
 
@@ -1366,12 +1366,12 @@ socket 上成立、在这个 socket 上被忘掉。`haijiawe.v1` 被提供了才
   客户端它的拼写错误奏效了。
 
 `200`，内容 `{sessionId, deleted: true}`。这里不清任何索引——这个 crate 不依赖
-`haijiawe-store`，列表路由直接折叠它在磁盘上找到的日志。自己维护索引的调用方要自己重建。
+`agent-store`，列表路由直接折叠它在磁盘上找到的日志。自己维护索引的调用方要自己重建。
 
 ### 4.31 `GET /api/delivery/schedules.ts`
 
 这台机器上的定时任务，以及每条规则算出的下一次触发时刻。它从 `<dataDir>/schedule/`
-读——**单数**，与 `haijiawe schedule` 写的那个目录一致；写成复数会去读一个没人写的
+读——**单数**，与 `agent schedule` 写的那个目录一致；写成复数会去读一个没人写的
 目录，返回一个看着完全合理的空列表。
 
 ```json
@@ -1397,7 +1397,7 @@ socket 上成立、在这个 socket 上被忘掉。`haijiawe.v1` 被提供了才
 ```
 
 - `target` 是触发时要继续的会话；`null` 表示每次开一个新会话，与
-  `haijiawe schedule add` 不带 `--target` 时的区别相同。
+  `agent schedule add` 不带 `--target` 时的区别相同。
 - `nextMs` 为 `null` 表示这条规则没有下一次。这是规则的事实，不是错误；
   `diagnostics` 会带一句点名这条任务的话，免得这一行被误读成“还没到时间”。
 - `diagnostics` 也装着这个构建解析不了的行，所以一条坏记录是看得见的，而不是悄悄缺席。
@@ -1405,7 +1405,7 @@ socket 上成立、在这个 socket 上被忘掉。`haijiawe.v1` 被提供了才
 - `paused` 是操作者的暂停位；暂停的任务会被 tick 跳过，直到恢复。`runRequestedMs`
   是已排队的手工运行，没有排队时为 `null`。
 - 没有**开启回合**的路由：一个会开启回合的 GET 是没人要求的调度器。`POST …/run`
-  只排队，触发仍归 `haijiawe schedule run` 或外部定时器。
+  只排队，触发仍归 `agent schedule run` 或外部定时器。
 
 ### 4.32 `GET /api/memory`
 
@@ -1596,7 +1596,7 @@ GET /api/search?q=login&limit=50
 
 - `text` 必填、非空白、UTF-8，会被 trim；空白是 `422 unprocessable_entity`，
   而正文形状里没有 `text` 是 `400 bad_request`。`maxRounds` 可省，默认
-  `haijiawe_goal::DEFAULT_MAX_ROUNDS`（10）；`0` 是 `422`，因为一个永远跑不了的
+  `agent_goal::DEFAULT_MAX_ROUNDS`（10）；`0` 是 `422`，因为一个永远跑不了的
   目标不是预算。
 - “是否已有 `active` 目标”的检查和追加在同一把会话锁里。两个并发的 start 因此
   不会各写一条 `goal/created`；第二个返回 `409 conflict`，句子是
@@ -1640,7 +1640,7 @@ active，也不带 `nextRound`。
   `startMs` 都是 `422 unprocessable_entity`，并且不会留下 `tasks.json`。
 - 注册表拒绝写入时，注册表自己说冲突是 `409 conflict`；读写失败是
   `500 internal`。两者都不会被报告成空列表。
-- 它只写注册表，不触发任务。触发仍归 `haijiawe schedule run` 或外部定时器。
+- 它只写注册表，不触发任务。触发仍归 `agent schedule run` 或外部定时器。
 
 ### 4.42 `DELETE /api/schedules/{id}`
 
@@ -1788,7 +1788,7 @@ active，也不带 `nextRound`。
   "label": "GLM Coding Plan",
   "model": "glm-5",
   "restartRequired": true,
-  "message": "written; restart haijiawe web to use this line"
+  "message": "written; restart agent web to use this line"
 }
 ```
 
@@ -1872,7 +1872,7 @@ active，也不带 `nextRound`。
 写路由在每个构建里都存在。内嵌启动、没有 CLI provider 所有者的服务器回答
 `501 not_implemented`，`error.code: "not_implemented"`；它绝不假装写过文件。所有者
 存在时，每次写都要经过与其他 POST 路由相同的回环 `Origin`、`Authorization`、
-`X-HAIJIWE-Protocol` 与 `Content-Type: application/json` 检查。
+`X-AGENT-Protocol` 与 `Content-Type: application/json` 检查。
 
 ### 4.50 `GET` / `POST` `/api/sessions/{id}/worktrees`
 
@@ -1882,9 +1882,9 @@ active，也不带 `nextRound`。
 ```json
 {
   "worktrees": [
-    {"name": "turn-1", "path": "C:/work/.haijiawe/worktrees/turn-1", "branch": "turn-1", "managed": false}
+    {"name": "turn-1", "path": "C:/work/.agent/worktrees/turn-1", "branch": "turn-1", "managed": false}
   ],
-  "root": "C:/work/.haijiawe/worktrees",
+  "root": "C:/work/.agent/worktrees",
   "diagnostics": []
 }
 ```
@@ -1898,18 +1898,18 @@ argv 元素，不是 shell 文本。
 - 内嵌启动、没有 CLI 维护所有者的服务器回答 `501 not_implemented`；它不会返回
   一个会被读成「没有工作树」的空列表。
 - 非 `GET`/`POST` 是 `405`，`Allow` 为 `GET, POST`。
-- 读路由不会为了回答而创建 `.haijiawe/worktrees`；根不存在就是空列表。
+- 读路由不会为了回答而创建 `.agent/worktrees`；根不存在就是空列表。
 
 ### 4.51 `GET /api/sessions/{id}/checkpoints`
 
-列出 `<workspace>/.haijiawe/checkpoints` 下的文件级快照，最新的在前：
+列出 `<workspace>/.agent/checkpoints` 下的文件级快照，最新的在前：
 
 ```json
 {
   "checkpoints": [
     {"id": "0123456789abcdef0123456789abcdef", "createdAt": 1794873600000, "reason": "edit", "source": "fs_edit", "files": 1, "bytes": 12}
   ],
-  "path": "C:/work/.haijiawe/checkpoints",
+  "path": "C:/work/.agent/checkpoints",
   "diagnostics": []
 }
 ```
@@ -1928,7 +1928,7 @@ argv 元素，不是 shell 文本。
   "removed": [],
   "partial": false,
   "failed": null,
-  "checkpoints": {"checkpoints": [], "path": "C:/work/.haijiawe/checkpoints", "diagnostics": []}
+  "checkpoints": {"checkpoints": [], "path": "C:/work/.agent/checkpoints", "diagnostics": []}
 }
 ```
 
@@ -1960,7 +1960,7 @@ argv 元素，不是 shell 文本。
 ### 4.55 `POST /api/schedules/{id}/run`
 
 排队一次手工投递，返回 `200` 和完整报告。这条路由**不**开启回合：它把
-`runRequestedMs` 写到任务上，下一次 `haijiawe schedule run` tick 会投递，即使规则
+`runRequestedMs` 写到任务上，下一次 `agent schedule run` tick 会投递，即使规则
 还没到点或任务已暂停。`mark_run` 会清掉请求并累加 `runs`；计划本身不被改写。
 未知 id 是 `404 not_found`。
 
@@ -2017,8 +2017,8 @@ argv 元素，不是 shell 文本。
 
 ### 4.58 `GET /api/sessions/{id}/delivery`
 
-CLI 最近为这个会话记录的验证报告与 PR 报告。`haijiawe verify --session <id>` 写
-`<dataDir>/reports/sessions/<id>/verify.json`；`haijiawe pr --session <id>` 在同一目录写
+CLI 最近为这个会话记录的验证报告与 PR 报告。`agent verify --session <id>` 写
+`<dataDir>/reports/sessions/<id>/verify.json`；`agent pr --session <id>` 在同一目录写
 `pr.json`。两个文件都是包装层：`{"version":1,"recordedAt":<ms>,"report":{…}}`。
 
 这条路由只读这两个文件，不启动任何命令。`200` 回答 `{"session":…}`，并在文件存在时带上
@@ -2047,7 +2047,7 @@ slug 是单个路径段，只含小写字母、数字、`-` 与 `_`；空、含�
 ### 4.61 `POST /api/sessions/{id}/subagents/{child}/prompt`
 
 给一个已存在的、**可续**的子代理追加一轮。请求体：`{"text":"…"}`，去除首尾空白后不得为
-空，最多 16 KiB。`haijiawe subagent prompt` 启动后 `202` 回答
+空，最多 16 KiB。`agent subagent prompt` 启动后 `202` 回答
 `{"child":…,"accepted":true}`；模型的回答属于子代理日志，通过 `GET …/subagents` 读取。
 父子关系只来自父会话自己的 `subagent/catalog` 行，不来自调用方。
 
@@ -2071,7 +2071,7 @@ CLI 读取的名册：`{"roots":[…],"teams":[{"slug","name","description","mem
 
 ### 4.64 `GET /api/teams/{board}/log`
 
-读取一次 `haijiawe team run` 的 stdout/stderr，路径是
+读取一次 `agent team run` 的 stdout/stderr，路径是
 `<dataDir>/reports/teams/<board>.log`。`200` 回答
 `{"board":…,"log":"…","truncated":false}`；最多返回 1 MiB，超过时仍回答 `200` 并置
 `truncated:true`。`404` 表示板名不是一个路径段，或这个板没有日志。日志是进程自己的记录，
@@ -2118,7 +2118,7 @@ worker 被跳过，`pending` 或 `failed` 的行重新认领。往 worker 收件
 
 ### 4.68 `POST /api/sessions/{id}/pr/publish`
 
-为一个会话启动 `haijiawe pr --publish`。请求体：
+为一个会话启动 `agent pr --publish`。请求体：
 `{"repo":"owner/name","base":"main","token":"…","title":"…","draft":false}`。
 `repo`、`base` 和非空 `token` 必填；`title`、`draft` 可省。写入进程启动后
 `202` 回 `{"session","accepted":true,"log"}`，不是 GitHub 答复之后。日志在
@@ -2134,7 +2134,7 @@ spawn 之后的失败属于日志。`404` 表示会话未知，`422` 表示必�
 `prompt` 必填，`label` 可省。`202` 回
 `{"session","child","name","accepted":true,"log"}`。**服务端**选 child id 与
 下一个 `agent-N` 名字，先把 `subagent/catalog` 行追加进父日志，然后才启动
-`haijiawe subagent start`。子代理是 one-shot 且**没有工具**：这条路由是一个对话
+`agent subagent start`。子代理是 one-shot 且**没有工具**：这条路由是一个对话
 分支，不是带着父权限的第二个代理。
 
 `404` 表示父会话未知，`422` 表示 prompt 为空，`501` 表示服务端没有进程运行器。
@@ -2209,7 +2209,7 @@ frontmatter 之后的 Markdown，不含围栏。`advanced` 是编辑器暴露的
 `rename` 默认取源目录名，目标已存在时除非 `force:true` 否则拒绝。`201` 回
 `{"name","enabled":true,"message"}`。
 
-复制后必须被 `haijiawe_skill::scan` 看见才算成功；否则删掉新目录并失败。名字不许
+复制后必须被 `agent_skill::scan` 看见才算成功；否则删掉新目录并失败。名字不许
 含路径分隔符。`422` 表示源不存在、没有 `SKILL.md` 或名字非法；`409` 表示目标
 已存在；`501` 表示没有 CLI。
 
@@ -2302,7 +2302,7 @@ frontmatter 的 `name`，这是扫描器与主流 Agent Skills 实现共同的�
 `{"available":true,"saved":true,"backend":"windows-credential-manager","note":"…"}`。
 `available:false` 表示这个构建没有系统凭据存储（目前是非 Windows 平台），`note`
 会说明；这不是“空令牌”。`saved:false` 表示存储存在，但没有
-`haijiawe:github:token` 这一条。没有 CLI 的服务器回答 `501`；读取失败是 `500`，不是
+`agent:github:token` 这一条。没有 CLI 的服务器回答 `501`；读取失败是 `500`，不是
 `saved:false`。
 
 ### 4.79 `POST /api/github/credential`
@@ -2322,7 +2322,7 @@ CLI；存储失败是 `500`。
 
 ### 4.81 `GET /api/control/doctor.ts`
 
-与 `haijiawe doctor --json` 相同的只读环境报告。检查不由服务器实现：CLI 在启动时装入一个
+与 `agent doctor --json` 相同的只读环境报告。检查不由服务器实现：CLI 在启动时装入一个
 句柄，这条路由只负责把它的回答序列化。
 
 - 这条路由会做有界的 I/O（git、一次磁盘统计，以及在配置了模型时向配置的 base URL 发一次
@@ -2339,11 +2339,11 @@ CLI；存储失败是 `500`。
   "os": "windows",
   "arch": "x86_64",
   "rustVersion": "rustc 1.85.0",
-  "configPath": "C:/Users/me/.haijiawe/config.json",
+  "configPath": "C:/Users/me/.agent/config.json",
   "workspace": "D:/work/demo",
   "durationMs": 55,
   "checks": [
-    { "name": "config", "status": "ok", "detail": "C:/Users/me/.haijiawe/config.json" },
+    { "name": "config", "status": "ok", "detail": "C:/Users/me/.agent/config.json" },
     { "name": "model", "status": "ok", "detail": "HTTP 200 from the configured base URL" },
     { "name": "mcp", "status": "skip", "detail": "not configured", "hint": "install one to see it here" }
   ]
@@ -2352,7 +2352,7 @@ CLI；存储失败是 `500`。
 
 ### 4.82 `GET /api/core/index.ts`
 
-派生 SQLite 索引的总数，通过与 `haijiawe index` 相同的 CLI 句柄读取。服务器自己从不打开
+派生 SQLite 索引的总数，通过与 `agent index` 相同的 CLI 句柄读取。服务器自己从不打开
 数据库。
 
 - 只有索引文件存在时 `available` 才是 `true`。全新安装回答 `200`、
@@ -2364,7 +2364,7 @@ CLI；存储失败是 `500`。
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.haijiawe/index.db",
+  "db": "C:/Users/me/.agent/index.db",
   "mode": "read-only",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -2373,7 +2373,7 @@ CLI；存储失败是 `500`。
 ### 4.83 `POST /api/index/rebuild`
 
 丢弃索引并从 `<dataDir>/sessions/*.jsonl` 重新推导，行为和
-`haijiawe index --rebuild --json` 完全一致。会话日志是只读输入；`sessions/` 下的文件不会被
+`agent index --rebuild --json` 完全一致。会话日志是只读输入；`sessions/` 下的文件不会被
 改写。
 
 - 和其它 `POST` 一样要求 `Origin`；请求体被忽略，可以为空。
@@ -2383,7 +2383,7 @@ CLI；存储失败是 `500`。
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.haijiawe/index.db",
+  "db": "C:/Users/me/.agent/index.db",
   "mode": "rebuilt",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -2649,7 +2649,7 @@ provider 客户端仍是启动时构建的那个；要换线路仍走
 - `409`——会话已经结束。与切换 workbench 不同，这条路由允许在一轮运行时切换：它改的是
   **下一轮**构建的 host，不是正在飞的那一轮。
 - `422`——`preset` 为空或只有空白。`428`——缺 `Idempotency-Key`。`404`——未知会话。
-- 历史不被重写：先前的行仍说当时生效的值。`haijiawe web` 在折叠后的沙箱变化时重建
+- 历史不被重写：先前的行仍说当时生效的值。`agent web` 在折叠后的沙箱变化时重建
   常驻 host，而该会话的执行沙箱也来自同一个折叠值。
 
 ### 4.91 `POST /api/sessions/{id}/feedback`
@@ -2746,7 +2746,7 @@ bundle 返回 `404`。
 
 ### 4.98 `POST /api/shutdown`
 
-不要求请求体。认证、`X-HAIJIWE-Protocol: 1` 与 loopback 的 `Origin`
+不要求请求体。认证、`X-AGENT-Protocol: 1` 与 loopback 的 `Origin`
 都是必需的，和其他 `POST` 一样。成功回答 `202`：
 
 ```json
@@ -2756,7 +2756,7 @@ bundle 返回 `404`。
 服务器取消所有在飞回合，最多等五秒让它们的 `turn/end` 落盘，然后关闭监听。
 应答在这段等待开始前写出，所以监督进程看到的是确认，不是超时。非 `POST` 返回
 `405` 与 `Allow: POST`；宿主已经在停止时再请求一次也会被接受。这条路由是
-`haijiawe daemon stop` 结束受管宿主的方式；它不是通用的重启或配置重载原语。
+`agent daemon stop` 结束受管宿主的方式；它不是通用的重启或配置重载原语。
 这条路由刻意不出现在 `GET /api/capabilities` 里：它是宿主控制端点，不是 agent 会话
 应该发现并调用的能力；`daemon stop` 直接知道这个路径。
 
@@ -2785,7 +2785,7 @@ bundle 返回 `404`。
 | `code` | 状态 | 何时 |
 | --- | --- | --- |
 | `bad_request` | 400 | JSON 格式错误、成员缺失/无效、查询值非法。 |
-| `protocol_required` | 400 | `/api/*` 请求缺少 `X-HAIJIWE-Protocol`。 |
+| `protocol_required` | 400 | `/api/*` 请求缺少 `X-AGENT-Protocol`。 |
 | `protocol_unsupported` | 400 | 头存在，但不是服务器讲的版本。 |
 | `unauthorized` | 401 | 令牌缺失/错误。 |
 | `forbidden` | 403 | 非回环地址的对端，或 POST 上坏的 `Origin`。 |
@@ -2810,7 +2810,7 @@ bundle 返回 `404`。
 > 2. `rate_limited` / `429`：**在 W6 里实现了。** 只有
 >    `POST /api/sessions/{id}/messages` 受限。预算是按*会话*算的（不是按对端：监听器只绑
 >    回环地址，而一个浏览器标签页就是一个会话），默认是一个固定窗口 **120 轮每 60 s**
->    （`haijiawe_server::RateLimit::default()`）。响应携带 `Retry-After: <seconds>`，向上取整
+>    （`agent_server::RateLimit::default()`）。响应携带 `Retry-After: <seconds>`，向上取整
 >    且永不低于 `1`，外加 `details: {sessionId, limit, windowSeconds, retryAfterSeconds}`。
 >    被拒绝的请求**什么都不**追加——计数发生在状态检查之后、第一个事件之前，所以客户端可以
 >    靠读日志区分“被拒绝”与“被接受”。因其他理由（`409`、`503`）被拒绝的请求不消耗预算，
@@ -2818,10 +2818,10 @@ bundle 返回 `404`。
 >    的调用方（e2e 脚手架、基准测试）用的，它们知道自己这边的速率。
 >
 > `method_not_allowed` 曾经是第 1 号偏差：`405` 的回答曾经发的是 `bad_request`。在 M7 修好
-> 了——`haijiawe_protocol::code` 现在有这个常量，三个地方都在用它。
+> 了——`agent_protocol::code` 现在有这个常量，三个地方都在用它。
 >
-> §2 与 §3 很晚才补上两个浏览器机制：外壳为打印出来的 `?token=` URL 设置 `haijiawe_token`
-> cookie，而 WebSocket 握手可以用 `haijiawe.v1` 子协议而不是 `X-HAIJIWE-Protocol` 来表明它的
+> §2 与 §3 很晚才补上两个浏览器机制：外壳为打印出来的 `?token=` URL 设置 `agent_token`
+> cookie，而 WebSocket 握手可以用 `agent.v1` 子协议而不是 `X-AGENT-Protocol` 来表明它的
 > 版本。两者都不是线协议偏差——两个都是增量的，而不带任一信号的握手仍然是 `400`。它们存在
 > 是因为更早的文本描述了一个任何浏览器都做不出来的浏览器流程：在这些落地之前，UI 的流在
 > 真实的 Edge 窗口上对着 `401` 永远重试。
@@ -2839,7 +2839,7 @@ bundle 返回 `404`。
 - 协议 **1** 只做增量。新的路由、新的响应成员、新的事件类型和新的 `error.code` 取值都是
   兼容的，不提升版本号。
 - 破坏性改动（删除/重命名成员、改变类型或语义、改变状态码、丢掉一个路由）需要
-  `X-HAIJIWE-Protocol: 2`，以及一个有文档记载的重叠窗口，在窗口里服务器同时接受两个头值。
+  `X-AGENT-Protocol: 2`，以及一个有文档记载的重叠窗口，在窗口里服务器同时接受两个头值。
 - 响应可以随时增加成员；客户端必须忽略未知成员。客户端不得因为未知的事件 `type` 而失败
   （它是透传的）。
 - `/healthz` 里的 `version` 字段是构建版本（`0.2.1` 那种）而**不是**协议版本；不要用

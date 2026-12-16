@@ -1,6 +1,6 @@
 //! `pty`: a small number of real terminal sessions.
 //!
-//! The session itself lives in `haijiawe-exec`; this tool owns the table, the
+//! The session itself lives in `agent-exec`; this tool owns the table, the
 //! append-only log and the offsets a caller reads by. It is registered only in
 //! `full-access`, because the Windows enforcer cannot install an AppContainer
 //! onto a raw `CreateProcessW` call with a pseudoconsole attribute. Saying that
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use haijiawe_exec::{PtyOptions, PtySession};
+use agent_exec::{PtyOptions, PtySession};
 use serde_json::{json, Value};
 
 use crate::contract::{Call, Meta, Result as ToolResult, CODE_IO_ERROR, ERR_BAD_ARGS};
@@ -169,7 +169,7 @@ impl PtyTool {
         let sink = Arc::clone(&log_file);
         let sink_bytes = Arc::clone(&log_bytes);
         let sink_truncated = Arc::clone(&log_truncated);
-        let observer: haijiawe_exec::Observer = Arc::new(move |_stream, bytes| {
+        let observer: agent_exec::Observer = Arc::new(move |_stream, bytes| {
             if bytes.is_empty() {
                 return;
             }
@@ -484,8 +484,8 @@ impl Tool for PtyTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "pty".into(),
             description: "Run a real terminal (Windows ConPTY) when a program needs a TTY instead of pipes. Actions: start, read, write, resize, kill, status, list. Output appends to a workspace log read by byte offset, so a chatty session cannot grow without bound. Sessions are process-local and capped, and only offered in full-access because the Windows sandbox cannot install itself on a pseudoconsole. Prefer shell for ordinary commands."
                 .into(),
@@ -690,7 +690,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("haijiawe-pty-{}-{tag}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-pty-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         dir

@@ -21,7 +21,7 @@
 //   cancelled  the person closed the dialog; not an error
 //   failed     `message` says why (no display, bad path, dialog timeout)
 
-import { HaijiaweClient, captureToken } from '../core/client';
+import { AgentClient, captureToken } from '../core/client';
 
 export type WorkspacePickState = 'waiting' | 'done' | 'cancelled' | 'failed';
 
@@ -44,10 +44,10 @@ export interface PickTransport {
   workspacePickStatus(id: string): Promise<WorkspacePickStatus>;
 }
 
-let fallback: HaijiaweClient | null = null;
+let fallback: AgentClient | null = null;
 
 function http(): PickTransport {
-  fallback ??= new HaijiaweClient({ token: captureToken() });
+  fallback ??= new AgentClient({ token: captureToken() });
   return fallback;
 }
 

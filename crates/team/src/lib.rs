@@ -1,6 +1,6 @@
 //! Teams: several workers at once, one board they share, one mailbox each.
 //!
-//! This crate is what a single `subagent` call cannot be. `haijiawe-subagent` is
+//! This crate is what a single `subagent` call cannot be. `agent-subagent` is
 //! serial by design — capacity one, one child at a time — because its job is
 //! "delegate one self-contained task". A team is a different shape of work:
 //! several workers run at the same time, they must not fight over the same
@@ -81,7 +81,7 @@ pub use workflow::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use haijiawe_core::now_millis;
+use agent_core::now_millis;
 
 /// The longest name this crate accepts for a worker or a task id.
 ///
@@ -179,7 +179,7 @@ pub(crate) fn temp_sibling(path: &std::path::Path) -> std::path::PathBuf {
 /// targets, so a reader sees either the old bytes or the new ones. Truncating
 /// in place would let a crash leave a half-written file, which for a board
 /// means a half-written claim.
-pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> haijiawe_core::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> agent_core::Result<()> {
     use std::io::Write;
 
     let temp = temp_sibling(path);

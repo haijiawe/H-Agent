@@ -1,6 +1,6 @@
 //! Behaviour of the two network tools against a real loopback server.
 //!
-//! The point is not that HTML is stripped — the unit tests in `haijiawe-net` cover
+//! The point is not that HTML is stripped — the unit tests in `agent-net` cover
 //! that — but that the tool builds a request a server answers, reports a
 //! non-success as data, and turns a broken search endpoint into a code the
 //! model can act on instead of a panic or a lie.
@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 
-use haijiawe_tool::{Call, SearchConfig, Tool, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT};
+use agent_tool::{Call, SearchConfig, Tool, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT};
 use serde_json::json;
 
 fn serve<F>(responses: usize, handler: F) -> String
@@ -66,8 +66,8 @@ fn response(status: &str, headers: &[(&str, &str)], body: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn client() -> Arc<haijiawe_net::Client> {
-    Arc::new(haijiawe_net::Client::new(haijiawe_net::ClientOptions::default()).expect("client"))
+fn client() -> Arc<agent_net::Client> {
+    Arc::new(agent_net::Client::new(agent_net::ClientOptions::default()).expect("client"))
 }
 
 fn call(name: &str, args: serde_json::Value) -> Call {
@@ -84,7 +84,7 @@ fn fetch_turns_a_page_into_text_and_reports_the_status() {
              <body><h1>Heading</h1><p>first&amp;second</p><script>x()</script></body></html>",
         )
     });
-    let tool = WebFetchTool::new(haijiawe_tool::DefaultLimits, client());
+    let tool = WebFetchTool::new(agent_tool::DefaultLimits, client());
     let result = tool.call(call("web_fetch", json!({ "url": base })));
     assert!(!result.is_error, "{}", result.output);
     assert!(result.output.starts_with("200 "), "{}", result.output);
@@ -99,7 +99,7 @@ fn fetch_returns_a_non_success_status_as_data() {
     let base = serve(1, |_, _| {
         response("404 Not Found", &[("Content-Type", "text/plain")], "gone")
     });
-    let tool = WebFetchTool::new(haijiawe_tool::DefaultLimits, client());
+    let tool = WebFetchTool::new(agent_tool::DefaultLimits, client());
     let result = tool.call(call("web_fetch", json!({ "url": base })));
     // A missing page is a fact about the page, not a broken tool.
     assert!(!result.is_error, "{}", result.output);
@@ -109,10 +109,10 @@ fn fetch_returns_a_non_success_status_as_data() {
 
 #[test]
 fn fetch_refuses_a_url_that_is_not_http() {
-    let tool = WebFetchTool::new(haijiawe_tool::DefaultLimits, client());
+    let tool = WebFetchTool::new(agent_tool::DefaultLimits, client());
     let result = tool.call(call("web_fetch", json!({ "url": "file:///etc/passwd" })));
     assert!(result.is_error);
-    assert_eq!(result.code, haijiawe_tool::ERR_BAD_ARGS);
+    assert_eq!(result.code, agent_tool::ERR_BAD_ARGS);
 }
 
 #[test]
@@ -137,10 +137,10 @@ fn duckduckgo_search_reads_redirect_links_and_snippets() {
         )
     });
     let tool = WebSearchTool::new(
-        haijiawe_tool::DefaultLimits,
+        agent_tool::DefaultLimits,
         client(),
         SearchConfig {
-            kind: haijiawe_tool::SearchKind::DuckDuckGo,
+            kind: agent_tool::SearchKind::DuckDuckGo,
             endpoint: format!("{base}/html/"),
             key: String::new(),
         },
@@ -185,10 +185,10 @@ fn search_parses_bings_wrapped_result_links() {
         )
     });
     let tool = WebSearchTool::new(
-        haijiawe_tool::DefaultLimits,
+        agent_tool::DefaultLimits,
         client(),
         SearchConfig {
-            kind: haijiawe_tool::SearchKind::Bing,
+            kind: agent_tool::SearchKind::Bing,
             endpoint: format!("{base}/search"),
             key: String::new(),
         },
@@ -229,10 +229,10 @@ fn search_parses_a_results_list_and_sends_the_key() {
         )
     });
     let tool = WebSearchTool::new(
-        haijiawe_tool::DefaultLimits,
+        agent_tool::DefaultLimits,
         client(),
         SearchConfig {
-            kind: haijiawe_tool::SearchKind::Json,
+            kind: agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: "k3y".to_string(),
         },
@@ -264,10 +264,10 @@ fn search_reports_an_endpoint_that_is_not_json() {
         )
     });
     let tool = WebSearchTool::new(
-        haijiawe_tool::DefaultLimits,
+        agent_tool::DefaultLimits,
         client(),
         SearchConfig {
-            kind: haijiawe_tool::SearchKind::Json,
+            kind: agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: String::new(),
         },
@@ -287,10 +287,10 @@ fn search_turns_an_error_status_into_an_error_result() {
         response("429 Too Many Requests", &[], "slow down")
     });
     let tool = WebSearchTool::new(
-        haijiawe_tool::DefaultLimits,
+        agent_tool::DefaultLimits,
         client(),
         SearchConfig {
-            kind: haijiawe_tool::SearchKind::Json,
+            kind: agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: String::new(),
         },

@@ -10,7 +10,7 @@
 //! 上），要拿就会形成 `Registry -> Tool -> Registry` 的环。让执行器自己展开它，
 //! 环不存在，而「子调用必须走同一条门」这件事是结构上成立的，不靠调用者自觉。
 
-use haijiawe_llm::ToolSpec;
+use agent_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::{json, Value};
 

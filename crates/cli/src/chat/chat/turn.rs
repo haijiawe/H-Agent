@@ -9,7 +9,7 @@ pub(super) struct DeltaState {
 }
 
 /// The JSON shape the chat surface has always reported. The fold itself lives
-/// in `haijiawe_agent`; this type only names its fields for the wire.
+/// in `agent_agent`; this type only names its fields for the wire.
 #[derive(serde::Serialize)]
 pub(super) struct ChatApproval {
     #[serde(rename = "callId")]
@@ -20,8 +20,8 @@ pub(super) struct ChatApproval {
     pub(super) reason: String,
 }
 
-impl From<haijiawe_agent::TurnApproval> for ChatApproval {
-    fn from(value: haijiawe_agent::TurnApproval) -> Self {
+impl From<agent_agent::TurnApproval> for ChatApproval {
+    fn from(value: agent_agent::TurnApproval) -> Self {
         Self {
             call_id: value.call_id,
             tool: value.tool,
@@ -38,7 +38,7 @@ impl From<haijiawe_agent::TurnApproval> for ChatApproval {
 /// kills a write is worse than a turn that runs long.
 pub(super) const TURN_HEARTBEAT_MS: u64 = 15_000;
 pub(super) const TURN_CHECKPOINT_MS: u64 = 60_000;
-/// The same two minutes `haijiawe habit` counts as a long turn. The checkpoint
+/// The same two minutes `agent habit` counts as a long turn. The checkpoint
 /// asks for a decision; this one says the review will see the turn as long, so
 /// the operator hears the threshold during the turn instead of in the next
 /// habit brief.
@@ -73,7 +73,7 @@ impl TurnBudget {
         }
     }
 
-    pub(super) fn observe(&mut self, view: &haijiawe_agent::EventView<'_>) {
+    pub(super) fn observe(&mut self, view: &agent_agent::EventView<'_>) {
         if view.turn > 0 {
             self.turn = view.turn;
         }
@@ -120,7 +120,7 @@ impl TurnBudget {
             (true, _) => (
                 BudgetNotice::Landing,
                 format!(
-                    "haijiawe chat: LANDING elapsed={seconds}s turn={} step={} tool={tool}: this turn already counts as a long turn (>= {}s); stop starting new steps and report, or end the turn now (no deadline will cancel it)",
+                    "agent chat: LANDING elapsed={seconds}s turn={} step={} tool={tool}: this turn already counts as a long turn (>= {}s); stop starting new steps and report, or end the turn now (no deadline will cancel it)",
                     self.turn,
                     self.step,
                     TURN_LANDING_MS / 1000
@@ -129,14 +129,14 @@ impl TurnBudget {
             (false, true) => (
                 BudgetNotice::Checkpoint,
                 format!(
-                    "haijiawe chat: CHECKPOINT elapsed={seconds}s turn={} step={} tool={tool}: land the work before starting another step (no deadline will cancel the turn)",
+                    "agent chat: CHECKPOINT elapsed={seconds}s turn={} step={} tool={tool}: land the work before starting another step (no deadline will cancel the turn)",
                     self.turn, self.step
                 ),
             ),
             (false, false) => (
                 BudgetNotice::Heartbeat,
                 format!(
-                    "haijiawe chat: elapsed={seconds}s turn={} step={} tool={tool} (checkpoint at {}s)",
+                    "agent chat: elapsed={seconds}s turn={} step={} tool={tool} (checkpoint at {}s)",
                     self.turn,
                     self.step,
                     TURN_CHECKPOINT_MS / 1000
@@ -212,12 +212,12 @@ impl TurnWatch {
         self.enabled
     }
 
-    pub(super) fn listener(&self) -> Option<haijiawe_agent::dispatch::Listener> {
+    pub(super) fn listener(&self) -> Option<agent_agent::dispatch::Listener> {
         if !self.enabled {
             return None;
         }
         let state = Arc::clone(&self.state);
-        Some(Arc::new(move |view: &haijiawe_agent::EventView<'_>| {
+        Some(Arc::new(move |view: &agent_agent::EventView<'_>| {
             let mut budget = state.lock().unwrap_or_else(|e| e.into_inner());
             budget.observe(view);
         }))
@@ -239,7 +239,7 @@ impl TurnWatch {
         };
         let _ = writeln!(
             std::io::stderr(),
-            "haijiawe chat: elapsed={}s total checkpoint={} landing={}",
+            "agent chat: elapsed={}s total checkpoint={} landing={}",
             self.started.elapsed().as_secs(),
             if checkpointed { "yes" } else { "no" },
             if landed { "yes" } else { "no" }
@@ -259,30 +259,30 @@ struct TurnInputs<'a> {
     workspace: &'a str,
     approve: ApproveMode,
     goal_open: bool,
-    cancel: haijiawe_agent::Cancel,
-    fence: Option<haijiawe_goal::Reservation>,
+    cancel: agent_agent::Cancel,
+    fence: Option<agent_goal::Reservation>,
     turn_attempt: u32,
     retry_of: u32,
 }
 
 /// What the remote flag pair becomes before a turn starts.
 type TurnRemote = (
-    Option<haijiawe_tool::RemoteShell>,
-    Option<haijiawe_tool::RemoteSandbox>,
+    Option<agent_tool::RemoteShell>,
+    Option<agent_tool::RemoteSandbox>,
 );
 
 /// The approval and question surfaces a turn installs, if any.
 type TurnApprovers = (
     Option<Arc<dyn Approver>>,
-    Option<Arc<dyn haijiawe_tool::Asker>>,
+    Option<Arc<dyn agent_tool::Asker>>,
 );
 
 /// Everything the output half of a turn reports. Keeping it one value stops
 /// the renderer from growing a parameter per wire field.
 struct TurnReport<'a> {
     json: bool,
-    result: &'a haijiawe_agent::RunResult,
-    facts: &'a haijiawe_agent::TurnFacts,
+    result: &'a agent_agent::RunResult,
+    facts: &'a agent_agent::TurnFacts,
     approvals: &'a [ChatApproval],
     appended: u64,
     tool_names: &'a [String],
@@ -292,12 +292,12 @@ struct TurnReport<'a> {
 /// What a turn has resolved before an agent can be built.
 struct TurnSetup {
     packs: crate::workbenches::Packs,
-    remote: Option<haijiawe_tool::RemoteShell>,
-    remote_sandbox: Option<haijiawe_tool::RemoteSandbox>,
-    provider: Arc<dyn haijiawe_llm::Provider>,
+    remote: Option<agent_tool::RemoteShell>,
+    remote_sandbox: Option<agent_tool::RemoteSandbox>,
+    provider: Arc<dyn agent_llm::Provider>,
     provider_name: String,
     spec: SandboxSpec,
-    enforcer: Arc<dyn haijiawe_sandbox::Enforcer>,
+    enforcer: Arc<dyn agent_sandbox::Enforcer>,
     data_dir: PathBuf,
     log_path: PathBuf,
     store: Arc<Store>,
@@ -307,7 +307,7 @@ struct TurnSetup {
     model: String,
     system: String,
     approver: Option<Arc<dyn Approver>>,
-    asker: Option<Arc<dyn haijiawe_tool::Asker>>,
+    asker: Option<Arc<dyn agent_tool::Asker>>,
 }
 
 /// Execute one agent turn over the real provider and log, then report it.
@@ -324,8 +324,8 @@ pub(super) fn execute_turn(
     workspace: &str,
     approve: ApproveMode,
     goal_open: bool,
-    cancel: haijiawe_agent::Cancel,
-    fence: Option<haijiawe_goal::Reservation>,
+    cancel: agent_agent::Cancel,
+    fence: Option<agent_goal::Reservation>,
     turn_attempt: u32,
     retry_of: u32,
     stdout: &mut dyn Write,
@@ -402,7 +402,7 @@ fn prepare_packs(
     // known, because a pack recorded there wins over the flag.
     let packs = crate::workbenches::load(inputs.cfg);
     for note in packs.notes() {
-        let _ = writeln!(stderr, "haijiawe chat: {note}");
+        let _ = writeln!(stderr, "agent chat: {note}");
     }
     let asked = inputs.opts.workbench.trim();
     let set = packs.set();
@@ -414,7 +414,7 @@ fn prepare_packs(
             .collect();
         let _ = writeln!(
             stderr,
-            "haijiawe chat: unknown --workbench {asked:?}: this build offers {}",
+            "agent chat: unknown --workbench {asked:?}: this build offers {}",
             known.join(", ")
         );
         return Err(EXIT_USAGE);
@@ -442,14 +442,14 @@ fn prepare_remote(
     ) {
         Ok(remote) => remote,
         Err(err) => {
-            let _ = writeln!(stderr, "haijiawe chat: {err}");
+            let _ = writeln!(stderr, "agent chat: {err}");
             return Err(EXIT_USAGE);
         }
     };
     if let Some(remote) = &remote {
         let _ = writeln!(
             stderr,
-            "haijiawe chat: remote shell on {} at {}; {}",
+            "agent chat: remote shell on {} at {}; {}",
             remote.target(),
             remote.workspace(),
             if inputs.opts.ssh_fs {
@@ -463,17 +463,17 @@ fn prepare_remote(
         remote.as_ref().map(|remote| {
             let sandbox = remote.probe_sandbox();
             match &sandbox {
-                haijiawe_tool::RemoteSandbox::Bubblewrap { .. } => {
+                agent_tool::RemoteSandbox::Bubblewrap { .. } => {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe chat: remote sandbox on {}: bubblewrap, workspace-write",
+                        "agent chat: remote sandbox on {}: bubblewrap, workspace-write",
                         remote.target()
                     );
                 }
-                haijiawe_tool::RemoteSandbox::Unavailable { reason } => {
+                agent_tool::RemoteSandbox::Unavailable { reason } => {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe chat: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
+                        "agent chat: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
                         remote.target()
                     );
                 }
@@ -489,7 +489,7 @@ fn prepare_remote(
 fn prepare_sandbox(
     inputs: &TurnInputs<'_>,
     stderr: &mut dyn Write,
-) -> std::result::Result<(SandboxSpec, Arc<dyn haijiawe_sandbox::Enforcer>), i32> {
+) -> std::result::Result<(SandboxSpec, Arc<dyn agent_sandbox::Enforcer>), i32> {
     let mut spec = SandboxSpec::new(inputs.sandbox);
     spec.workspace = inputs.workspace.to_string();
     // Tools need their own configuration (`~/.gitconfig`, `%APPDATA%`) and a scratch
@@ -501,8 +501,8 @@ fn prepare_sandbox(
     // handed to the tool set below as well, so every child process the `shell`
     // tool starts is submitted to it — without that, `--sandbox` only decided
     // which calls were asked about.
-    let enforcer: Arc<dyn haijiawe_sandbox::Enforcer> = Arc::from(
-        haijiawe_sandbox::new(spec.clone(), None)
+    let enforcer: Arc<dyn agent_sandbox::Enforcer> = Arc::from(
+        agent_sandbox::new(spec.clone(), None)
             .map_err(|e| runtime_error_str(stderr, &format!("sandbox: {}", e.message())))?,
     );
     Ok((spec, enforcer))
@@ -536,17 +536,17 @@ fn open_turn_log(
                 ),
             ));
         }
-        let fork_opts = haijiawe_session::fork::ForkOptions {
+        let fork_opts = agent_session::fork::ForkOptions {
             parent_path: parent,
             target_path: log_path.clone(),
             target_id: inputs.session_id.to_string(),
             at: 0,
         };
-        match haijiawe_session::fork::fork(fork_opts) {
+        match agent_session::fork::fork(fork_opts) {
             Ok(result) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: forked {} at seq {} into session {} ({} events)",
+                    "agent chat: forked {} at seq {} into session {} ({} events)",
                     inputs.opts.fork, result.forked_at_seq, inputs.session_id, result.events
                 );
             }
@@ -568,7 +568,7 @@ fn open_turn_log(
     }
 
     let store = Arc::new(
-        Store::open(&log_path, haijiawe_session::store::configured())
+        Store::open(&log_path, agent_session::store::configured())
             .map_err(|e| runtime_error_str(stderr, &format!("open session: {}", e.message())))?,
     );
     Ok((data_dir, log_path, store))
@@ -577,7 +577,7 @@ fn open_turn_log(
 fn resume_before_turn(
     inputs: &TurnInputs<'_>,
     store: &Arc<Store>,
-    provider: &Arc<dyn haijiawe_llm::Provider>,
+    provider: &Arc<dyn agent_llm::Provider>,
     stderr: &mut dyn Write,
 ) -> std::result::Result<u64, i32> {
     if !inputs.opts.resume.is_empty() {
@@ -587,7 +587,7 @@ fn resume_before_turn(
             return Err(runtime_error_str(
                 stderr,
                 &format!(
-                    "session {:?} is waiting for approval {:?}: answer it in `haijiawe web`, or continue from a copy with `haijiawe chat --fork {}`",
+                    "session {:?} is waiting for approval {:?}: answer it in `agent web`, or continue from a copy with `agent chat --fork {}`",
                     inputs.session_id, pending.id, inputs.session_id
                 ),
             ));
@@ -595,13 +595,13 @@ fn resume_before_turn(
         if let Some(last) = snapshot.turns.last() {
             if last.end_seq == 0 {
                 let tail =
-                    haijiawe_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
+                    agent_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
                         runtime_error_str(stderr, &format!("read open turn: {}", e.message()))
                     })?;
                 if !tail.is_empty() && tail.turn() == last.number {
-                    let repairs = haijiawe_session::log::repair::close_open_tail(
+                    let repairs = agent_session::log::repair::close_open_tail(
                         inputs.session_id,
-                        haijiawe_core::now_millis(),
+                        agent_core::now_millis(),
                         &tail,
                     )
                     .map_err(|e| {
@@ -621,7 +621,7 @@ fn resume_before_turn(
                         0,
                         EventType::TURN_END,
                         json!({
-                            "reason": haijiawe_agent::TURN_INTERRUPTED,
+                            "reason": agent_agent::TURN_INTERRUPTED,
                             "steps": last.steps,
                         }),
                     );
@@ -631,7 +631,7 @@ fn resume_before_turn(
                 }
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: recovered session {}: closed turn {}, which a dead process left open",
+                    "agent chat: recovered session {}: closed turn {}, which a dead process left open",
                     inputs.session_id, last.number
                 );
             }
@@ -643,18 +643,18 @@ fn resume_before_turn(
     // reported and the turn continues: the log is already correct either way.
     if !inputs.opts.no_compact && !inputs.opts.cache_friendly {
         let summarizer = ProviderSummarizer::new(Some(Arc::clone(provider)), inputs.model);
-        match haijiawe_session::compact_log(store, &summarizer, 0, COMPACT_MESSAGE_EVENTS) {
+        match agent_session::compact_log(store, &summarizer, 0, COMPACT_MESSAGE_EVENTS) {
             Ok(true) => {
-                if let Some((from, to)) = haijiawe_session::last_compacted_span(store) {
+                if let Some((from, to)) = agent_session::last_compacted_span(store) {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe chat: compacted seq {from}..{to} into a summary"
+                        "agent chat: compacted seq {from}..{to} into a summary"
                     );
                 }
             }
             Ok(false) => {}
             Err(e) => {
-                let _ = writeln!(stderr, "haijiawe chat: compaction skipped: {}", e.message());
+                let _ = writeln!(stderr, "agent chat: compaction skipped: {}", e.message());
             }
         }
     }
@@ -684,7 +684,7 @@ fn prepare_approvers(inputs: &TurnInputs<'_>, store: &Arc<Store>) -> TurnApprove
     // A question needs a person on the other end of stdin. When stdin is a pipe,
     // the ask_user tool is not registered at all: a question nobody can answer
     // must be a missing tool, not a failing one.
-    let asker: Option<Arc<dyn haijiawe_tool::Asker>> = if std::io::stdin().is_terminal() {
+    let asker: Option<Arc<dyn agent_tool::Asker>> = if std::io::stdin().is_terminal() {
         Some(Arc::new(StdinAsker::new(
             Arc::clone(&store_log),
             inputs.session_id.to_string(),
@@ -731,13 +731,13 @@ fn resolve_turn_system(
 fn build_provider(
     inputs: &TurnInputs<'_>,
     stderr: &mut dyn Write,
-) -> std::result::Result<(Arc<dyn haijiawe_llm::Provider>, String), i32> {
+) -> std::result::Result<(Arc<dyn agent_llm::Provider>, String), i32> {
     crate::build_provider(inputs.cfg)
         .map_err(|e| runtime_error_str(stderr, &format!("no LLM provider: {}", e.message())))
 }
 
 struct PreparedTurn {
-    host: haijiawe_runtime::Host,
+    host: agent_runtime::Host,
     tool_names: Vec<String>,
     delta: Arc<Mutex<DeltaState>>,
     watch: TurnWatch,
@@ -753,10 +753,10 @@ fn run_prepared_turn(
     let (result, run_err) = prepared.host.run(inputs.prompt);
     prepared.watch.finish();
     distill_turn(inputs, &prepared.host, &result, run_err.is_none(), stderr);
-    let facts = haijiawe_agent::turn_facts(
+    let facts = agent_agent::turn_facts(
         setup.store.as_ref(),
         result.turn,
-        haijiawe_tool::executor::CODE_NO_APPROVER,
+        agent_tool::executor::CODE_NO_APPROVER,
     );
     let approvals: Vec<ChatApproval> = facts.approvals.iter().cloned().map(Into::into).collect();
     let appended = setup.store.last_seq().saturating_sub(setup.before_seq);
@@ -789,7 +789,7 @@ fn build_agent(
     })?;
     let runtime = build_runtime(inputs, setup, pack, stderr)?;
     for note in runtime.notes() {
-        let _ = writeln!(stderr, "haijiawe chat: {note}");
+        let _ = writeln!(stderr, "agent chat: {note}");
     }
     // A workbench that asks for no tools is a conversation pack. The executor
     // would still advertise its `batch` wrapper, so the adapter must not be
@@ -814,7 +814,7 @@ fn build_agent(
         &catalog,
         !tool_less,
     );
-    let tools: Option<Arc<dyn haijiawe_agent::ToolRunner>> = if tool_less {
+    let tools: Option<Arc<dyn agent_agent::ToolRunner>> = if tool_less {
         None
     } else {
         // One runner, built by the layer that knows the pack and the config: it
@@ -839,7 +839,7 @@ fn build_agent(
     if watch.enabled() {
         let _ = writeln!(
             stderr,
-            "haijiawe chat: budget: elapsed every {}s, checkpoint at {}s, landing at {}s (advisory; nothing is cancelled)",
+            "agent chat: budget: elapsed every {}s, checkpoint at {}s, landing at {}s (advisory; nothing is cancelled)",
             TURN_HEARTBEAT_MS / 1000,
             TURN_CHECKPOINT_MS / 1000,
             TURN_LANDING_MS / 1000
@@ -856,9 +856,9 @@ fn build_agent(
     // 31-tool schema back on the wire after the prompt had already stopped
     // advertising it.
     let host = if tool_less {
-        haijiawe_runtime::Host::from_runtime_without_default_runner(runtime, options)
+        agent_runtime::Host::from_runtime_without_default_runner(runtime, options)
     } else {
-        haijiawe_runtime::Host::from_runtime(runtime, options)
+        agent_runtime::Host::from_runtime(runtime, options)
     }
     .map_err(|e| runtime_error_str(stderr, &format!("agent: {}", e.message())))?;
     Ok(PreparedTurn {
@@ -872,18 +872,18 @@ fn build_agent(
 fn build_runtime(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    pack: &haijiawe_workbench::Workbench,
+    pack: &agent_workbench::Workbench,
     stderr: &mut dyn Write,
-) -> std::result::Result<haijiawe_runtime::Runtime, i32> {
+) -> std::result::Result<agent_runtime::Runtime, i32> {
     // The registry, the policy and the external bridges (MCP servers, skills,
-    // subagent) are assembled in one place so `haijiawe chat` and `haijiawe web` cannot
+    // subagent) are assembled in one place so `agent chat` and `agent web` cannot
     // drift about which tools exist or which of them ask first.
     let child_approver = if inputs.approve == ApproveMode::Always {
         setup.approver.clone()
     } else {
         None
     };
-    let runtime = haijiawe_runtime::RuntimeOptions::builder(
+    let runtime = agent_runtime::RuntimeOptions::builder(
         inputs.cfg,
         Arc::clone(&setup.provider),
         setup.model.clone(),
@@ -918,7 +918,7 @@ fn build_runtime(
     .workbench(Some(pack))
     .asker(setup.asker.clone())
     .build();
-    let runtime = haijiawe_runtime::Runtime::build(runtime)
+    let runtime = agent_runtime::Runtime::build(runtime)
         .map_err(|e| runtime_error_str(stderr, &format!("wiring: {}", e.message())))?;
     Ok(runtime)
 }
@@ -931,7 +931,7 @@ fn write_turn_header(
 ) {
     let _ = writeln!(
         stderr,
-        "haijiawe chat: model={} sandbox={} tools={} approve={}",
+        "agent chat: model={} sandbox={} tools={} approve={}",
         setup.model,
         inputs.sandbox.as_str(),
         tool_names.len(),
@@ -941,14 +941,14 @@ fn write_turn_header(
             ApproveMode::Prompt => "prompt",
         }
     );
-    let _ = writeln!(stderr, "haijiawe chat: session={}", inputs.session_id);
-    let _ = writeln!(stderr, "haijiawe chat: log={}", setup.log_path.display());
+    let _ = writeln!(stderr, "agent chat: session={}", inputs.session_id);
+    let _ = writeln!(stderr, "agent chat: log={}", setup.log_path.display());
 }
 
 fn build_agent_options(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    tools: Option<Arc<dyn haijiawe_agent::ToolRunner>>,
+    tools: Option<Arc<dyn agent_agent::ToolRunner>>,
     system: String,
     delta: &Arc<Mutex<DeltaState>>,
     watch: &TurnWatch,
@@ -989,7 +989,7 @@ fn build_agent_options(
             setup
                 .remote
                 .clone()
-                .map(haijiawe_tool::builtin::remote_fs::RemoteFs::new)
+                .map(agent_tool::builtin::remote_fs::RemoteFs::new)
         } else {
             None
         },
@@ -1041,7 +1041,7 @@ fn report_turn(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
     report: TurnReport<'_>,
-    run_err: Option<haijiawe_core::Error>,
+    run_err: Option<agent_core::Error>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> std::result::Result<i32, i32> {
@@ -1049,10 +1049,10 @@ fn report_turn(
     let facts = report.facts;
     let cancelled = run_err
         .as_ref()
-        .map(haijiawe_agent::is_cancelled)
+        .map(agent_agent::is_cancelled)
         .unwrap_or(false)
-        || result.reason == haijiawe_agent::TURN_CANCELLED
-        || result.reason == haijiawe_agent::STOP_CANCELLED;
+        || result.reason == agent_agent::TURN_CANCELLED
+        || result.reason == agent_agent::STOP_CANCELLED;
     emit_turn_output(&report, stdout);
     emit_turn_diagnostics(inputs, result, facts, stderr);
     extract_turn_memory(
@@ -1067,7 +1067,7 @@ fn report_turn(
         return Ok(EXIT_INTERRUPTED);
     }
     if let Some(err) = run_err {
-        let _ = writeln!(stderr, "haijiawe chat: {}", err.message());
+        let _ = writeln!(stderr, "agent chat: {}", err.message());
         return Ok(EXIT_FAILURE);
     }
     Ok(EXIT_OK)
@@ -1137,13 +1137,13 @@ fn emit_turn_output(report: &TurnReport<'_>, stdout: &mut dyn Write) {
 
 fn emit_turn_diagnostics(
     inputs: &TurnInputs<'_>,
-    result: &haijiawe_agent::RunResult,
-    facts: &haijiawe_agent::TurnFacts,
+    result: &agent_agent::RunResult,
+    facts: &agent_agent::TurnFacts,
     stderr: &mut dyn Write,
 ) {
     let _ = writeln!(
         stderr,
-        "haijiawe chat: turn={} steps={} reason={} usage in={} out={} total={}",
+        "agent chat: turn={} steps={} reason={} usage in={} out={} total={}",
         result.turn,
         result.steps,
         result.reason,
@@ -1156,7 +1156,7 @@ fn emit_turn_diagnostics(
             Some(denied) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: {} needed approval for {} but --approve=never refused it: rerun with --approve=prompt to answer it, or --approve=always to allow every call (the turn itself succeeded)",
+                    "agent chat: {} needed approval for {} but --approve=never refused it: rerun with --approve=prompt to answer it, or --approve=always to allow every call (the turn itself succeeded)",
                     denied.tool, denied.target
                 );
             }
@@ -1168,7 +1168,7 @@ fn emit_turn_diagnostics(
     for error in &facts.errors {
         let _ = writeln!(
             stderr,
-            "haijiawe chat: error category={} code={} retryable={} next={}",
+            "agent chat: error category={} code={} retryable={} next={}",
             error.category,
             if error.code.is_empty() {
                 "-"
@@ -1190,19 +1190,19 @@ fn emit_turn_diagnostics(
 /// its answer.
 fn distill_turn(
     inputs: &TurnInputs<'_>,
-    host: &haijiawe_runtime::Host,
-    result: &haijiawe_agent::RunResult,
+    host: &agent_runtime::Host,
+    result: &agent_agent::RunResult,
     ok: bool,
     stderr: &mut dyn Write,
 ) {
-    let wanted = haijiawe_agent::Wanted {
+    let wanted = agent_agent::Wanted {
         title: inputs.cfg.session.titles,
         outline: inputs.cfg.session.outlines,
     };
     if !ok || !wanted.title && !wanted.outline {
         return;
     }
-    if result.reason != haijiawe_agent::TURN_COMPLETED {
+    if result.reason != agent_agent::TURN_COMPLETED {
         return;
     }
     let answer = result
@@ -1217,14 +1217,14 @@ fn distill_turn(
             if let Some(seq) = report.titled {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: session title {:?} recorded at seq {seq}",
+                    "agent chat: session title {:?} recorded at seq {seq}",
                     report.title.unwrap_or_default()
                 );
             }
             if let Some(seq) = report.outlined {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: turn outline ({} point(s)) recorded at seq {seq}",
+                    "agent chat: turn outline ({} point(s)) recorded at seq {seq}",
                     report.points
                 );
             }
@@ -1232,7 +1232,7 @@ fn distill_turn(
         Err(error) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: title/outline skipped: {}",
+                "agent chat: title/outline skipped: {}",
                 error.message()
             );
         }
@@ -1242,7 +1242,7 @@ fn distill_turn(
 fn extract_turn_memory(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    result: &haijiawe_agent::RunResult,
+    result: &agent_agent::RunResult,
     completed: bool,
     stderr: &mut dyn Write,
 ) {
@@ -1250,7 +1250,7 @@ fn extract_turn_memory(
     // does not. This second, tool-free call is the safety net that makes
     // memory independent of the model remembering to use memory. It runs only
     // after a completed turn, and a failure is a note, never a failed turn.
-    if !completed || result.reason != haijiawe_agent::TURN_COMPLETED {
+    if !completed || result.reason != agent_agent::TURN_COMPLETED {
         return;
     }
     if let Some(extractor) = crate::memory_extract::MemoryExtractor::from_config(
@@ -1270,7 +1270,7 @@ fn extract_turn_memory(
             Ok(entries) if !entries.is_empty() => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: memory auto-extract stored {} entr{}",
+                    "agent chat: memory auto-extract stored {} entr{}",
                     entries.len(),
                     if entries.len() == 1 { "y" } else { "ies" }
                 );
@@ -1279,7 +1279,7 @@ fn extract_turn_memory(
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe chat: memory auto-extract skipped: {}",
+                    "agent chat: memory auto-extract skipped: {}",
                     error.message()
                 );
             }

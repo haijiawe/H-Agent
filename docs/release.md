@@ -8,9 +8,9 @@
 
 | 产物 | Runner（宿主三元组） | CI 里构建并执行过？ | 内嵌 UI？ |
 | --- | --- | --- | --- |
-| `haijiawe-windows-amd64.exe` | `windows-latest`（`x86_64-pc-windows-msvc`） | 是 | 是，按字节标记校验过 |
-| `haijiawe-linux-amd64` | `ubuntu-latest`（`x86_64-unknown-linux-gnu`） | 是 | 是，按字节标记校验过 |
-| `haijiawe-darwin-arm64` | `macos-latest`（`aarch64-apple-darwin`） | 是 | 是，按字节标记校验过 |
+| `agent-windows-amd64.exe` | `windows-latest`（`x86_64-pc-windows-msvc`） | 是 | 是，按字节标记校验过 |
+| `agent-linux-amd64` | `ubuntu-latest`（`x86_64-unknown-linux-gnu`） | 是 | 是，按字节标记校验过 |
+| `agent-darwin-arm64` | `macos-latest`（`aarch64-apple-darwin`） | 是 | 是，按字节标记校验过 |
 
 `SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 也会随同一份 release 发布，以满足 MIT 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布）。
 
@@ -27,7 +27,7 @@
 **不主张**（别从产物里读出比这更多的东西）：
 
 - **不发别的平台。** 特别地，**没有** `windows-arm64`、**没有** `linux-arm64`、**没有** `darwin-amd64`（Intel Mac）二进制。交叉编译目标（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）在开发机上只作为本地的**编译检查**存在（见 Makefile 的 `release` 目标）；两者都没有可用的目标链接器，而 `ring` 需要目标平台的 C 编译器，所以**不主张**有一个能跑起来的交叉链接二进制。`macos-latest` 是 Apple 芯片的 runner，因此只有 `darwin/arm64`。
-- **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `HAIJIWE_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v0.2.1` 的包自称别的版本或退回工作区构建。
+- **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v0.2.1` 的包自称别的版本或退回工作区构建。
 - **没有安装器、没有包管理源、没有自更新**子命令。升级就是下载一个新二进制。
 - **没有代码签名，没有公证。** macOS 二进制未签名（见 §7）。
 - **CI 里没有运行时/沙箱/性能认证。** 发布作业不跑 provider、工具、沙箱或长会话；那些和打包是两回事。
@@ -35,13 +35,13 @@
 
 ## 3. 版本字符串
 
-`haijiawe --version` 由 `haijiawe_cli::version_line()` 打印：
+`agent --version` 由 `agent_cli::version_line()` 打印：
 
 ```
-haijiawe <VERSION> (<COMMIT>) <os>/<arch> <rustc>
+agent <VERSION> (<COMMIT>) <os>/<arch> <rustc>
 ```
 
-对已发布的二进制，`VERSION` 来自 `[workspace.package] version`，`COMMIT` 来自 `HAIJIWE_BUILD_COMMIT`。v0.2.1 的发布包前缀形如 `haijiawe 0.2.1 (<12位 commit>) `；工作区构建没有注入 commit，所以显示 `haijiawe 0.2.1 (unknown) `。`<os>/<arch>` 反映二进制**为哪个平台构建**（`windows/amd64`、`linux/amd64`、`darwin/arm64`），`<rustc>` 是 `crates/cli/build.rs` 捕获的编译器版本。CI 会断言这个形状、预期的 OS/arch、版本号和注入的 commit，并在发布时核对 tag 与 workspace 版本一致。
+对已发布的二进制，`VERSION` 来自 `[workspace.package] version`，`COMMIT` 来自 `AGENT_BUILD_COMMIT`。v0.2.1 的发布包前缀形如 `agent 0.2.1 (<12位 commit>) `；工作区构建没有注入 commit，所以显示 `agent 0.2.1 (unknown) `。`<os>/<arch>` 反映二进制**为哪个平台构建**（`windows/amd64`、`linux/amd64`、`darwin/arm64`），`<rustc>` 是 `crates/cli/build.rs` 捕获的编译器版本。CI 会断言这个形状、预期的 OS/arch、版本号和注入的 commit，并在发布时核对 tag 与 workspace 版本一致。
 
 ## 4. 本地构建
 
@@ -63,7 +63,7 @@ cd web; npm ci; npm run build
 ### PowerShell（本 workspace）
 
 ```powershell
-# 从 workspace 根目录（haijiawe）开始：
+# 从 workspace 根目录（agent）开始：
 cd web
 npm ci
 npm run build
@@ -73,12 +73,12 @@ cd ..
 # 钉死的路径把第一个 Linux runner 搞挂了 —— 所以裸 cargo build 时自己设。
 # 非 ASCII 的 checkout 路径会让 MSVC 编 C 失败（错误 D8050），
 # 影响的是 bundled SQLite 和 ring。
-$env:CARGO_TARGET_DIR = "D:\haijiawe-target\haijiawe"
+$env:CARGO_TARGET_DIR = "D:\agent-target\agent"
 
 cargo build --release --offline
 
 # 结果：
-#   target\release\haijiawe.exe
+#   target\release\agent.exe
 ```
 
 `make web` 现在存在，会在 POSIX shell 里跑 `cd web; npm ci; npm run build`。在本 Windows 主机上，请直接跑上面那几条 `cd web` 命令。Makefile 的 `release` 目标只跑交叉目标的 `cargo check`（它不链接也不打包），所以它**不能**替代本节里的命令。
@@ -87,19 +87,19 @@ cargo build --release --offline
 
 ```sh
 cd web && npm ci && npm run build && cd ..
-CARGO_TARGET_DIR=/tmp/haijiawe-target cargo build --release --offline
-# ./target/release/haijiawe
+CARGO_TARGET_DIR=/tmp/agent-target cargo build --release --offline
+# ./target/release/agent
 ```
 
 想手动在构建好的二进制上复现标记检查：
 
 ```sh
-grep -aq 'assets/index-' target/release/haijiawe   # 退出 0 == 真 UI 已内嵌
+grep -aq 'assets/index-' target/release/agent   # 退出 0 == 真 UI 已内嵌
 ```
 
 ## 5. 校验下载（SHA256SUMS）
 
-从同一个 release 下载二进制**和** `SHA256SUMS`，然后跑你这平台上的检查。`SHA256SUMS` 是在 Linux runner 上用 `LC_ALL=C sha256sum haijiawe-*` 对上传的产物名生成的。
+从同一个 release 下载二进制**和** `SHA256SUMS`，然后跑你这平台上的检查。`SHA256SUMS` 是在 Linux runner 上用 `LC_ALL=C sha256sum agent-*` 对上传的产物名生成的。
 
 **Linux**
 
@@ -142,33 +142,33 @@ PATH（不会下载）；没有打包好的图形安装器、签名安装包，�
 校验它（§5）、放进 `PATH`，然后（在 Unix 上）给它可执行权限：
 
 ```sh
-chmod +x haijiawe-linux-amd64     # 或者 haijiawe-darwin-arm64
-mv haijiawe-linux-amd64 haijiawe
-./haijiawe --version
+chmod +x agent-linux-amd64     # 或者 agent-darwin-arm64
+mv agent-linux-amd64 agent
+./agent --version
 ```
 
 几条上手好用的命令：
 
 ```powershell
-haijiawe doctor   # 检查配置、数据目录、端点可达性和 key
-haijiawe web      # 提供内嵌 UI（默认 127.0.0.1:8420）
-haijiawe chat     # 交互式会话
+agent doctor   # 检查配置、数据目录、端点可达性和 key
+agent web      # 提供内嵌 UI（默认 127.0.0.1:8420）
+agent chat     # 交互式会话
 ```
 
-`haijiawe --version` 是快路径：它不读配置，所以在什么都没配好之前就能用。数据目录是 `$HAIJIWE_HOME`（如果设了），否则是 `~/.haijiawe`（Windows 上是 `%USERPROFILE%\.haijiawe`）。用户配置在 `$HAIJIWE_HOME/config.json`。provider 设置可以通过环境变量给：`HAIJIWE_BASE_URL`（默认 `https://api.openai.com/v1`）和 `HAIJIWE_API_KEY`；`haijiawe doctor` 会报它们的状态。
+`agent --version` 是快路径：它不读配置，所以在什么都没配好之前就能用。数据目录是 `$AGENT_HOME`（如果设了），否则是 `~/.agent`（Windows 上是 `%USERPROFILE%\.agent`）。用户配置在 `$AGENT_HOME/config.json`。provider 设置可以通过环境变量给：`AGENT_BASE_URL`（默认 `https://api.openai.com/v1`）和 `AGENT_API_KEY`；`agent doctor` 会报它们的状态。
 
 升级就是对新标签重复一遍下载加校验，然后替换二进制。会话日志住在数据目录里，升级时请留着它。
 
 ## 7. macOS：未签名二进制
 
-`haijiawe-darwin-arm64` 产物**没有代码签名、没有公证**。macOS Gatekeeper 可能会隔离从浏览器下载的二进制，报出"无法打开，因为无法验证开发者"。两种办法：
+`agent-darwin-arm64` 产物**没有代码签名、没有公证**。macOS Gatekeeper 可能会隔离从浏览器下载的二进制，报出"无法打开，因为无法验证开发者"。两种办法：
 
 - 右键点文件 → **打开** → 在对话框里确认 **打开**（一次性），或者
 - 在终端里去掉隔离属性：
 
 ```sh
-xattr -d com.apple.quarantine ./haijiawe-darwin-arm64
-chmod +x ./haijiawe-darwin-arm64
+xattr -d com.apple.quarantine ./agent-darwin-arm64
+chmod +x ./agent-darwin-arm64
 ```
 
 只在校验完校验和（§5）之后才这么做。
@@ -186,13 +186,13 @@ chmod +x ./haijiawe-darwin-arm64
 
 **2026-11-20 端到端演练过**，用的是一次 `workflow_dispatch` 运行
 （[44588872748](https://github.com/haijiawe/agent-evolution/actions/runs/44588872748)），
-那正是工作流文档里写的干跑模式：它构建、校验、上传，但因为 ref 不是标签而跳过 `gh release create`。三个原生作业全部成功；二进制内部命令是 `haijiawe`。
+那正是工作流文档里写的干跑模式：它构建、校验、上传，但因为 ref 不是标签而跳过 `gh release create`。三个原生作业全部成功；二进制内部命令是 `agent`。
 
 | 产物 | 字节数 | sha256（前 16 位） |
 | --- | --- | --- |
-| `haijiawe-windows-amd64.exe` | 4,183,350 | `01984073a5253399` |
-| `haijiawe-linux-amd64` | 4,584,901 | `b23c70ba319db59d` |
-| `haijiawe-darwin-arm64` | 3,985,780 | `c4bd1fbfb582b66c` |
+| `agent-windows-amd64.exe` | 4,183,350 | `01984073a5253399` |
+| `agent-linux-amd64` | 4,584,901 | `b23c70ba319db59d` |
+| `agent-darwin-arm64` | 3,985,780 | `c4bd1fbfb582b66c` |
 
 每个作业都打印了自己的 `--version`（`… windows/amd64 rustc 1.100.0`、`… linux/amd64 rustc 1.100.0`、`… darwin/arm64 rustc 1.100.0`）并通过了 `assets/index-` 标记检查；随后发布作业生成 `SHA256SUMS`、用 `sha256sum --check` 校验它，并上传了合计 12,754,274 字节的产物集。`Publish GitHub release` 那一步显示为**已跳过**，那正是这道闸在做它该做的事。
 

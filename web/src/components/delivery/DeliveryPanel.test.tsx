@@ -16,7 +16,7 @@ function verify(overrides: Partial<NonNullable<DeliveryReport['verify']>> = {}) 
   return {
     recordedAt: 1_700_000_000_000,
     workspace: '/w',
-    manifest: '.haijiawe/environment.json',
+    manifest: '.agent/environment.json',
     sandbox: 'workspace-write',
     dryRun: false,
     passed: 1,

@@ -1,4 +1,4 @@
-//! The `haijiawe` binary: argument parsing, help text, and the doctor command.
+//! The `agent` binary: argument parsing, help text, and the doctor command.
 //!
 //! Layer L3. [`run`] takes the argument list without the program name and
 //! writes through caller-supplied streams, so the whole surface is testable
@@ -95,7 +95,7 @@ pub mod configcmd;
 pub mod costcmd;
 #[path = "admin/doctor.rs"]
 pub mod doctor;
-/// The `GET /api/doctor` adapter: the same report `haijiawe doctor --json` prints.
+/// The `GET /api/doctor` adapter: the same report `agent doctor --json` prints.
 #[path = "admin/doctoradmin.rs"]
 pub mod doctoradmin;
 /// The native folder chooser behind `POST /api/workspaces/pick`: one platform
@@ -105,7 +105,7 @@ pub mod folderdialog;
 #[path = "admin/grants.rs"]
 pub mod grants;
 /// The `GET /api/index` and `POST /api/index/rebuild` adapter: the same totals
-/// `haijiawe index --json` prints.
+/// `agent index --json` prints.
 #[path = "admin/indexadmin.rs"]
 pub mod indexadmin;
 #[path = "admin/indexcmd.rs"]
@@ -187,9 +187,9 @@ pub mod workbenches;
 // web: the browser server command
 pub mod web;
 
-pub use haijiawe_runtime::bridges;
-pub use haijiawe_runtime::context_tools;
-pub use haijiawe_runtime::wiring;
+pub use agent_runtime::bridges;
+pub use agent_runtime::context_tools;
+pub use agent_runtime::wiring;
 pub mod habit;
 pub mod selfcmd;
 
@@ -218,7 +218,7 @@ pub fn write_json<T: serde::Serialize>(
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe {command}: write json: {}",
+                "agent {command}: write json: {}",
                 one_line(&err.to_string())
             );
             1
@@ -257,17 +257,17 @@ pub fn wants_help(args: &[String]) -> bool {
 /// The configured data directory, without requiring a valid sandbox mode:
 /// `import` and `index` need a place to write and nothing else from the config,
 /// so a sandbox typo must not stop them.
-pub fn default_data_dir() -> haijiawe_core::Result<PathBuf> {
-    let path = haijiawe_config::default_path()?;
-    let cfg = haijiawe_config::Config::load(&path)?;
+pub fn default_data_dir() -> agent_core::Result<PathBuf> {
+    let path = agent_config::default_path()?;
+    let cfg = agent_config::Config::load(&path)?;
     // Every command that resolves a data directory may open a session log, and
     // this is the only config read most of them do. Adopting here is what makes
     // `store.fsync` reach `import`, `index` and the session subcommands without
     // each of them loading the file a second time.
     adopt_store_policy(&cfg);
     if cfg.data_dir.trim().is_empty() {
-        return Err(haijiawe_core::Error::new(
-            haijiawe_core::ErrorKind::Invalid,
+        return Err(agent_core::Error::new(
+            agent_core::ErrorKind::Invalid,
             "no data directory resolved; pass --data-dir",
         ));
     }
@@ -280,7 +280,7 @@ pub fn default_data_dir() -> haijiawe_core::Result<PathBuf> {
 /// calls this: `chat`, `web`, `verify`, `subagent`, `team`, `doctor`. The store
 /// open sites themselves are spread over a dozen functions with no `Config` in
 /// hand, so the choice is resolved once here and read back through
-/// [`haijiawe_session::configured`].
+/// [`agent_session::configured`].
 ///
 /// First call wins inside the session crate, which is what makes a command that
 /// loads the config twice (`chat --resume`) harmless.
@@ -288,12 +288,12 @@ pub fn default_data_dir() -> haijiawe_core::Result<PathBuf> {
 ///
 /// Split from [`adopt_store_policy`] so the mapping from the file's string to
 /// the store's numbers can be tested without setting the process-wide policy.
-pub fn store_policy(cfg: &haijiawe_config::Config) -> haijiawe_session::Options {
-    haijiawe_session::policy_for_fsync(cfg.store.fsync == haijiawe_config::FSYNC_EVERY)
+pub fn store_policy(cfg: &agent_config::Config) -> agent_session::Options {
+    agent_session::policy_for_fsync(cfg.store.fsync == agent_config::FSYNC_EVERY)
 }
 
-pub fn adopt_store_policy(cfg: &haijiawe_config::Config) {
-    haijiawe_session::set_policy(store_policy(cfg));
+pub fn adopt_store_policy(cfg: &agent_config::Config) {
+    agent_session::set_policy(store_policy(cfg));
 }
 
 /// Explodes a Unix timestamp into UTC civil fields: `(year, month, day, hour,
@@ -319,8 +319,8 @@ pub fn epoch_stamp(secs: i64) -> String {
 ///
 /// Lives here rather than in one command because `chat`, `session fork` and
 /// `import` all mint ids, and two generators would eventually disagree about the
-/// format `haijiawe_core::SessionId::parse` accepts.
-pub fn new_session_id() -> haijiawe_core::Result<String> {
+/// format `agent_core::SessionId::parse` accepts.
+pub fn new_session_id() -> agent_core::Result<String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -328,7 +328,7 @@ pub fn new_session_id() -> haijiawe_core::Result<String> {
     let stamp = epoch_stamp(secs);
     let mut bytes = [0u8; 3];
     getrandom::fill(&mut bytes).map_err(|err| {
-        haijiawe_core::Error::new(haijiawe_core::ErrorKind::Io, format!("random: {err}"))
+        agent_core::Error::new(agent_core::ErrorKind::Io, format!("random: {err}"))
     })?;
     Ok(format!(
         "{stamp}-{:02x}{:02x}{:02x}",
@@ -356,54 +356,54 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Commit hash injected by the release workflow; `unknown` for a working-tree
 /// build. `build.rs` shortens a full SHA to twelve hex characters.
-pub const COMMIT: &str = match option_env!("HAIJIWE_BUILD_COMMIT") {
+pub const COMMIT: &str = match option_env!("AGENT_BUILD_COMMIT") {
     Some(commit) => commit,
     None => "unknown",
 };
 
-/// The frozen `haijiawe help` text from `docs/contracts/cli.md` §2.2.
-pub const USAGE: &str = "haijiawe — an agent harness
+/// The frozen `agent help` text from `docs/contracts/cli.md` §2.2.
+pub const USAGE: &str = "agent — an agent harness
 
 usage:
-  haijiawe --version              print version (fast path, no config)
-  haijiawe chat [flags] [prompt]  run one turn and stream the answer to stdout
-  haijiawe \"<prompt>\"             shorthand for haijiawe chat
-  haijiawe web [flags]            serve the browser UI on loopback
-  haijiawe daemon <command>       start, stop or inspect a resident host
-  haijiawe session <command>      operate on a session log without running a turn
-  haijiawe config <command>       read or write one config key
-  haijiawe trace <sessionId>      summarize one session log for debugging
-  haijiawe cost [flags]           aggregate tokens and optional cost across sessions
-  haijiawe cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  haijiawe auth <command>         log in to an OAuth provider (login|status|logout)
-  haijiawe mcp <command>          log in to an HTTP MCP server (login|status|logout)
-  haijiawe eval [flags]           run the deterministic agent-loop eval
-  haijiawe verify [flags]         run the repository's declared verify commands
-  haijiawe pr [flags]             render a PR draft from a session log
-  haijiawe github <command>       save or remove the GitHub token for PR publish
-  haijiawe index [flags]          rebuild or query the search index
-  haijiawe memory <command>       list, forget, or compact the memory notebook
-  haijiawe goal <command>         record, inspect or close a goal
-  haijiawe schedule <command>     record recurring prompts and run the ones due
-  haijiawe job daemon [flags]     run the background-job host for a workspace
-  haijiawe job stop [flags]       ask that host to stop and wait for it
-  haijiawe plugin <command>       inspect the installed plugin set
-  haijiawe expert <command>       list or show the expert roster
-  haijiawe skill <command>        list or show the skills the model was offered
-  haijiawe self <command>         repair an eval failure in an isolated worktree
-  haijiawe subagent <command>     list, walk, resume, stop, or run a child
-  haijiawe team <command>         list teams, or run one over a shared board
-  haijiawe market <command>       install or remove plugin bundles
-  haijiawe office <command>       read or write Office documents natively
-  haijiawe doctor [flags]         check the environment
-  haijiawe help                   this message
+  agent --version              print version (fast path, no config)
+  agent chat [flags] [prompt]  run one turn and stream the answer to stdout
+  agent \"<prompt>\"             shorthand for agent chat
+  agent web [flags]            serve the browser UI on loopback
+  agent daemon <command>       start, stop or inspect a resident host
+  agent session <command>      operate on a session log without running a turn
+  agent config <command>       read or write one config key
+  agent trace <sessionId>      summarize one session log for debugging
+  agent cost [flags]           aggregate tokens and optional cost across sessions
+  agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
+  agent auth <command>         log in to an OAuth provider (login|status|logout)
+  agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
+  agent eval [flags]           run the deterministic agent-loop eval
+  agent verify [flags]         run the repository's declared verify commands
+  agent pr [flags]             render a PR draft from a session log
+  agent github <command>       save or remove the GitHub token for PR publish
+  agent index [flags]          rebuild or query the search index
+  agent memory <command>       list, forget, or compact the memory notebook
+  agent goal <command>         record, inspect or close a goal
+  agent schedule <command>     record recurring prompts and run the ones due
+  agent job daemon [flags]     run the background-job host for a workspace
+  agent job stop [flags]       ask that host to stop and wait for it
+  agent plugin <command>       inspect the installed plugin set
+  agent expert <command>       list or show the expert roster
+  agent skill <command>        list or show the skills the model was offered
+  agent self <command>         repair an eval failure in an isolated worktree
+  agent subagent <command>     list, walk, resume, stop, or run a child
+  agent team <command>         list teams, or run one over a shared board
+  agent market <command>       install or remove plugin bundles
+  agent office <command>       read or write Office documents natively
+  agent doctor [flags]         check the environment
+  agent help                   this message
 
 docs: docs/README.md
 ";
 
 /// The compiler that built this binary, captured by `build.rs`.
 pub fn rust_version() -> &'static str {
-    option_env!("HAIJIWE_RUSTC_VERSION").unwrap_or("unknown")
+    option_env!("AGENT_RUSTC_VERSION").unwrap_or("unknown")
 }
 
 /// The platform name used on the wire: Go spelled macOS `darwin`, and the
@@ -427,7 +427,7 @@ pub fn arch_name() -> &'static str {
 /// The one-line version string printed by `--version`, `-v`, and `version`.
 pub fn version_line() -> String {
     format!(
-        "haijiawe {} ({}) {}/{} {}",
+        "agent {} ({}) {}/{} {}",
         VERSION,
         COMMIT,
         os_name(),
@@ -453,7 +453,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
     match first {
         // Fast path: must not read the config file, because a broken config
-        // must not make `haijiawe --version` fail.
+        // must not make `agent --version` fail.
         "--version" | "-v" | "version" => {
             let _ = writeln!(stdout, "{}", version_line());
             0
@@ -507,14 +507,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "github" => githubcmd::run(&args[1..], stdout, stderr),
         "config" => configcmd::run(&args[1..], stdout, stderr),
         other => {
-            // Bare `haijiawe "问题"` is shorthand for `haijiawe chat`. A lone ASCII
+            // Bare `agent "问题"` is shorthand for `agent chat`. A lone ASCII
             // word stays an unknown command so a typo fails fast instead of
             // spending a model call (contract §2.5, main.go isPromptInvocation).
             if chat::is_prompt_invocation(args) {
                 return chat::run(args, stdout, stderr);
             }
             // `%q` in the Go build: a quoted, escaped command name.
-            let _ = writeln!(stderr, "haijiawe: unknown command {other:?}\n");
+            let _ = writeln!(stderr, "agent: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
             2
         }
@@ -525,7 +525,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// seen by the command's parser.
 ///
 /// This exists once, here, because the Go build had a separate parser in each
-/// command and `haijiawe chat "hi" --model x` silently ignored `--model`. Value
+/// command and `agent chat "hi" --model x` silently ignored `--model`. Value
 /// flags consume the following token (unless written `--name=value`), and a
 /// bare `--` keeps everything after it positional.
 pub fn reorder_flags(args: &[String], value_flags: &[&str]) -> Vec<String> {
@@ -570,7 +570,7 @@ pub fn reorder_flags(args: &[String], value_flags: &[&str]) -> Vec<String> {
 /// `reorder_flags` moves flags to the front, so the first token without a dash
 /// in the reordered list is usually the value of `--root`/`--dir`, not the
 /// subcommand. Reading the subcommand with a bare `!arg.starts_with('-')` test
-/// turns `haijiawe plugin list --dir /plugins` into a call whose subcommand is
+/// turns `agent plugin list --dir /plugins` into a call whose subcommand is
 /// `/plugins`, which then fails as an unknown command — a usage exit for a
 /// correct invocation.
 pub fn command_after_flags(args: &[String], value_flags: &[&str]) -> Option<String> {
@@ -596,26 +596,26 @@ pub fn command_after_flags(args: &[String], value_flags: &[&str]) -> Option<Stri
     None
 }
 
-fn llm_api(api: haijiawe_config::subscription::WireApi) -> haijiawe_llm::Api {
+fn llm_api(api: agent_config::subscription::WireApi) -> agent_llm::Api {
     match api {
-        haijiawe_config::subscription::WireApi::OpenAi => haijiawe_llm::Api::OpenAi,
-        haijiawe_config::subscription::WireApi::Responses => haijiawe_llm::Api::Responses,
-        haijiawe_config::subscription::WireApi::Codex => haijiawe_llm::Api::Codex,
-        haijiawe_config::subscription::WireApi::Anthropic => haijiawe_llm::Api::Anthropic,
+        agent_config::subscription::WireApi::OpenAi => agent_llm::Api::OpenAi,
+        agent_config::subscription::WireApi::Responses => agent_llm::Api::Responses,
+        agent_config::subscription::WireApi::Codex => agent_llm::Api::Codex,
+        agent_config::subscription::WireApi::Anthropic => agent_llm::Api::Anthropic,
     }
 }
 
 /// Build LLM client options from the operator config.
 ///
 /// `provider` selects the wire dialect; an empty value keeps the historical
-/// `HAIJIWE_PROVIDER` fallback inside `haijiawe-llm`. `caFile` is passed here and
+/// `AGENT_PROVIDER` fallback inside `agent-llm`. `caFile` is passed here and
 /// nowhere else: the tool HTTP client already honoured it, but the LLM client
 /// used to be built with `Options::default()` and silently ignored a private CA.
 /// Whether the configured OAuth section belongs to the provider this process
 /// will actually call. A config that names `openai` while `oauth.preset` still
 /// says `anthropic` is asking for two different hosts; attaching the Anthropic
 /// token to the OpenAI request would send one provider's bearer to another.
-pub(crate) fn oauth_applies(cfg: &haijiawe_config::Config) -> bool {
+pub(crate) fn oauth_applies(cfg: &agent_config::Config) -> bool {
     if !cfg.oauth.is_configured() {
         return false;
     }
@@ -624,34 +624,34 @@ pub(crate) fn oauth_applies(cfg: &haijiawe_config::Config) -> bool {
         return true;
     }
     let preset = cfg.oauth.resolved().preset_name();
-    haijiawe_config::subscription::canonical_alias(&provider.to_ascii_lowercase())
-        == haijiawe_config::subscription::canonical_alias(&preset.to_ascii_lowercase())
+    agent_config::subscription::canonical_alias(&provider.to_ascii_lowercase())
+        == agent_config::subscription::canonical_alias(&preset.to_ascii_lowercase())
 }
 
 /// Map a custom platform's stored dialect to the client's enum. Unknown values
 /// are rejected by config validation; returning `None` here keeps an old or
 /// hand-edited file on the historical OpenAI-compatible path instead of
 /// inventing a protocol.
-fn custom_llm_api(api: &str) -> Option<haijiawe_llm::Api> {
+fn custom_llm_api(api: &str) -> Option<agent_llm::Api> {
     match api.trim().to_ascii_lowercase().as_str() {
-        "openai" => Some(haijiawe_llm::Api::OpenAi),
-        "responses" => Some(haijiawe_llm::Api::Responses),
-        "anthropic" => Some(haijiawe_llm::Api::Anthropic),
+        "openai" => Some(agent_llm::Api::OpenAi),
+        "responses" => Some(agent_llm::Api::Responses),
+        "anthropic" => Some(agent_llm::Api::Anthropic),
         _ => None,
     }
 }
 
-pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
+pub fn llm_options(cfg: &agent_config::Config) -> agent_llm::Options {
     let oauth_applies = oauth_applies(cfg);
     let preset = if oauth_applies {
         cfg.oauth.resolved()
     } else {
-        haijiawe_config::OAuthConfig::default()
+        agent_config::OAuthConfig::default()
     };
     let preset_name = preset.preset_name();
     let provider_name = cfg.provider.trim().to_ascii_lowercase();
-    let preset_line = haijiawe_config::subscription::find(&preset_name);
-    let provider_line = haijiawe_config::subscription::find(&provider_name);
+    let preset_line = agent_config::subscription::find(&preset_name);
+    let provider_line = agent_config::subscription::find(&provider_name);
     let custom = cfg.custom_provider(&provider_name);
     let preset_api = preset_line.map(|line| llm_api(line.api));
     let custom_api = custom.and_then(|provider| custom_llm_api(&provider.api));
@@ -659,15 +659,15 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
         .map(|line| llm_api(line.api))
         .or(custom_api)
         .or(match provider_name.as_str() {
-            "anthropic" | "claude" => Some(haijiawe_llm::Api::Anthropic),
-            "gemini" | "google" => Some(haijiawe_llm::Api::Gemini),
-            "responses" | "openai-responses" => Some(haijiawe_llm::Api::Responses),
-            "codex" | "openai-codex" => Some(haijiawe_llm::Api::Codex),
-            "openai" | "openai-compatible" => Some(haijiawe_llm::Api::OpenAi),
+            "anthropic" | "claude" => Some(agent_llm::Api::Anthropic),
+            "gemini" | "google" => Some(agent_llm::Api::Gemini),
+            "responses" | "openai-responses" => Some(agent_llm::Api::Responses),
+            "codex" | "openai-codex" => Some(agent_llm::Api::Codex),
+            "openai" | "openai-compatible" => Some(agent_llm::Api::OpenAi),
             _ => None,
         });
     let effective_api = explicit_api.or(preset_api);
-    let env_base = std::env::var("HAIJIWE_BASE_URL").unwrap_or_default();
+    let env_base = std::env::var("AGENT_BASE_URL").unwrap_or_default();
     let preset_base = if explicit_api.is_some() && explicit_api != preset_api {
         ""
     } else {
@@ -680,7 +680,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
     let base_url = if !cfg.base_url.trim().is_empty() {
         cfg.base_url.trim().to_string()
     } else if !env_base.trim().is_empty() {
-        // The client reads HAIJIWE_BASE_URL itself; keeping this empty preserves
+        // The client reads AGENT_BASE_URL itself; keeping this empty preserves
         // the documented env-over-preset order.
         String::new()
     } else if !provider_base.is_empty() {
@@ -690,7 +690,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
     };
     let mut extra_headers = Vec::new();
     let mut system_prefix = String::new();
-    if effective_api == Some(haijiawe_llm::Api::Anthropic)
+    if effective_api == Some(agent_llm::Api::Anthropic)
         && oauth_applies
         && custom.is_none()
         && preset_name != "claude-api"
@@ -757,7 +757,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
         base_url.as_str()
     } else if !env_base.trim().is_empty() {
         env_base.as_str()
-    } else if effective_api == Some(haijiawe_llm::Api::Anthropic) {
+    } else if effective_api == Some(agent_llm::Api::Anthropic) {
         "https://api.anthropic.com"
     } else {
         ""
@@ -771,7 +771,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
     } else {
         None
     };
-    haijiawe_llm::Options {
+    agent_llm::Options {
         api: effective_api,
         base_url,
         system_prefix,
@@ -780,7 +780,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
         cache,
         api_key_provider: if let Some(name) = custom_key_env {
             // A custom platform may point at a dedicated variable instead of
-            // the process-wide HAIJIWE_API_KEY. The variable wins, but
+            // the process-wide AGENT_API_KEY. The variable wins, but
             // a stored token is still the fallback so rotating by environment
             // does not strand an existing installation when the variable is
             // temporarily absent.
@@ -794,7 +794,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
                 if let Some(source) = &fallback {
                     return source();
                 }
-                if let Ok(value) = std::env::var("HAIJIWE_API_KEY") {
+                if let Ok(value) = std::env::var("AGENT_API_KEY") {
                     if !value.trim().is_empty() {
                         return Ok(value);
                     }
@@ -811,7 +811,7 @@ pub fn llm_options(cfg: &haijiawe_config::Config) -> haijiawe_llm::Options {
         } else {
             None
         },
-        ..haijiawe_llm::Options::default()
+        ..agent_llm::Options::default()
     }
 }
 
@@ -842,9 +842,9 @@ pub fn provider_label(base_url: &str) -> String {
 /// be built (missing env key, bad endpoint) stops the start with its name. A
 /// silent skip would leave an operator believing a backup exists that does not.
 fn fallback_config(
-    cfg: &haijiawe_config::Config,
-    route: &haijiawe_config::FallbackRouteConfig,
-) -> haijiawe_config::Config {
+    cfg: &agent_config::Config,
+    route: &agent_config::FallbackRouteConfig,
+) -> agent_config::Config {
     let mut options = cfg.clone();
     let route_provider = route.provider.trim();
     let provider_changed =
@@ -866,7 +866,7 @@ fn fallback_config(
         // subscription the primary may be logged into. Keeping the primary's
         // token source would send one provider's bearer to another provider's
         // host.
-        options.oauth = haijiawe_config::OAuthConfig::default();
+        options.oauth = agent_config::OAuthConfig::default();
     }
     options
 }
@@ -875,13 +875,13 @@ fn fallback_config(
 /// reusable opening. A route whose policy is unknown keeps its old behaviour:
 /// an unproven cache is not worth a two-and-a-half second delay.
 fn gated_route(
-    provider: std::sync::Arc<dyn haijiawe_llm::Provider>,
+    provider: std::sync::Arc<dyn agent_llm::Provider>,
     label: &str,
-    cfg: &haijiawe_config::Config,
-) -> std::sync::Arc<dyn haijiawe_llm::Provider> {
+    cfg: &agent_config::Config,
+) -> std::sync::Arc<dyn agent_llm::Provider> {
     let policy = crate::cachewire::policy(cfg, label);
-    if policy.static_prefix && policy.mode != haijiawe_llm::CacheMode::Unknown {
-        std::sync::Arc::new(haijiawe_llm::GatedProvider::new(
+    if policy.static_prefix && policy.mode != agent_llm::CacheMode::Unknown {
+        std::sync::Arc::new(agent_llm::GatedProvider::new(
             provider,
             label.to_string(),
             policy,
@@ -892,17 +892,17 @@ fn gated_route(
 }
 
 pub fn build_provider(
-    cfg: &haijiawe_config::Config,
-) -> haijiawe_core::Result<(std::sync::Arc<dyn haijiawe_llm::Provider>, String)> {
-    let primary = haijiawe_llm::Client::new(llm_options(cfg))?;
+    cfg: &agent_config::Config,
+) -> agent_core::Result<(std::sync::Arc<dyn agent_llm::Provider>, String)> {
+    let primary = agent_llm::Client::new(llm_options(cfg))?;
     let label = provider_label(primary.base_url());
     let primary = gated_route(std::sync::Arc::new(primary), &label, cfg);
     if cfg.fallback.is_empty() {
         return Ok((primary, label));
     }
 
-    let mut routes: Vec<haijiawe_llm::Route> = Vec::new();
-    routes.push(haijiawe_llm::Route::new("primary", primary));
+    let mut routes: Vec<agent_llm::Route> = Vec::new();
+    routes.push(agent_llm::Route::new("primary", primary));
     for (index, route) in cfg.fallback.iter().enumerate() {
         let options = fallback_config(cfg, route);
         let mut llm = llm_options(&options);
@@ -911,8 +911,8 @@ pub fn build_provider(
                 .ok()
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| {
-                    haijiawe_core::Error::new(
-                        haijiawe_core::ErrorKind::Invalid,
+                    agent_core::Error::new(
+                        agent_core::ErrorKind::Invalid,
                         format!(
                             "config: fallback[{index}] {:?} names env {} but it is not set",
                             route.name, route.api_key_env
@@ -922,9 +922,9 @@ pub fn build_provider(
             llm.api_key = key;
             llm.api_key_provider = None;
         }
-        let client = haijiawe_llm::Client::new(llm).map_err(|err| {
-            haijiawe_core::Error::new(
-                haijiawe_core::ErrorKind::Invalid,
+        let client = agent_llm::Client::new(llm).map_err(|err| {
+            agent_core::Error::new(
+                agent_core::ErrorKind::Invalid,
                 format!(
                     "config: fallback[{index}] {:?}: {}",
                     route.name,
@@ -934,16 +934,13 @@ pub fn build_provider(
         })?;
         let route_label = provider_label(client.base_url());
         let client = gated_route(std::sync::Arc::new(client), &route_label, &options);
-        let mut built = haijiawe_llm::Route::new(route.name.clone(), client);
+        let mut built = agent_llm::Route::new(route.name.clone(), client);
         if !route.model.trim().is_empty() {
             built = built.with_model(route.model.clone());
         }
         routes.push(built);
     }
-    Ok((
-        std::sync::Arc::new(haijiawe_llm::Fallback::new(routes)),
-        label,
-    ))
+    Ok((std::sync::Arc::new(agent_llm::Fallback::new(routes)), label))
 }
 
 #[cfg(test)]
@@ -952,33 +949,33 @@ mod tests {
 
     #[test]
     fn config_provider_selects_the_wire_dialect() {
-        let mut cfg = haijiawe_config::Config::defaults();
+        let mut cfg = agent_config::Config::defaults();
         cfg.provider = "anthropic".into();
-        assert_eq!(llm_options(&cfg).api, Some(haijiawe_llm::Api::Anthropic));
+        assert_eq!(llm_options(&cfg).api, Some(agent_llm::Api::Anthropic));
         cfg.provider = "gemini".into();
-        assert_eq!(llm_options(&cfg).api, Some(haijiawe_llm::Api::Gemini));
+        assert_eq!(llm_options(&cfg).api, Some(agent_llm::Api::Gemini));
         cfg.provider = "responses".into();
-        assert_eq!(llm_options(&cfg).api, Some(haijiawe_llm::Api::Responses));
+        assert_eq!(llm_options(&cfg).api, Some(agent_llm::Api::Responses));
         cfg.provider = "openai".into();
-        assert_eq!(llm_options(&cfg).api, Some(haijiawe_llm::Api::OpenAi));
+        assert_eq!(llm_options(&cfg).api, Some(agent_llm::Api::OpenAi));
         cfg.provider.clear();
         assert_eq!(llm_options(&cfg).api, None);
     }
 
     #[test]
     fn a_route_that_changes_provider_does_not_inherit_primary_oauth_or_endpoint() {
-        let mut cfg = haijiawe_config::Config::defaults();
+        let mut cfg = agent_config::Config::defaults();
         cfg.provider = "openai".into();
         cfg.base_url = "https://primary.example/v1".into();
-        cfg.oauth = haijiawe_config::OAuthConfig {
+        cfg.oauth = agent_config::OAuthConfig {
             preset: "github-copilot".into(),
-            ..haijiawe_config::OAuthConfig::default()
+            ..agent_config::OAuthConfig::default()
         };
 
-        let changed = haijiawe_config::FallbackRouteConfig {
+        let changed = agent_config::FallbackRouteConfig {
             name: "backup".into(),
             provider: "anthropic".into(),
-            ..haijiawe_config::FallbackRouteConfig::default()
+            ..agent_config::FallbackRouteConfig::default()
         };
         let route = fallback_config(&cfg, &changed);
         assert_eq!(route.provider, "anthropic");
@@ -988,10 +985,10 @@ mod tests {
             "primary OAuth must not leak to another provider"
         );
 
-        let same = haijiawe_config::FallbackRouteConfig {
+        let same = agent_config::FallbackRouteConfig {
             name: "same-host".into(),
             provider: "openai".into(),
-            ..haijiawe_config::FallbackRouteConfig::default()
+            ..agent_config::FallbackRouteConfig::default()
         };
         let route = fallback_config(&cfg, &same);
         assert_eq!(route.base_url, "https://primary.example/v1");
@@ -1000,7 +997,7 @@ mod tests {
 
     #[test]
     fn a_mismatched_provider_does_not_receive_the_oauth_token() {
-        let mut cfg = haijiawe_config::Config::defaults();
+        let mut cfg = agent_config::Config::defaults();
         cfg.provider = "openai".into();
         cfg.oauth.preset = "anthropic".into();
         let mismatched = llm_options(&cfg);
@@ -1018,7 +1015,7 @@ mod tests {
 
     #[test]
     fn config_ca_file_reaches_the_llm_client() {
-        let mut cfg = haijiawe_config::Config::defaults();
+        let mut cfg = agent_config::Config::defaults();
         cfg.ca_file = Some("private-ca.pem".into());
         assert_eq!(
             llm_options(&cfg).ca_file.as_deref(),
@@ -1029,20 +1026,20 @@ mod tests {
     #[test]
     fn only_a_declared_static_prefix_is_gated() {
         struct Probe;
-        impl haijiawe_llm::Provider for Probe {
+        impl agent_llm::Provider for Probe {
             fn stream(
                 &self,
-                _request: &haijiawe_llm::Request,
-            ) -> haijiawe_core::Result<Box<dyn haijiawe_llm::Stream>> {
-                Err(haijiawe_core::Error::new(
-                    haijiawe_core::ErrorKind::Invalid,
+                _request: &agent_llm::Request,
+            ) -> agent_core::Result<Box<dyn agent_llm::Stream>> {
+                Err(agent_core::Error::new(
+                    agent_core::ErrorKind::Invalid,
                     "probe",
                 ))
             }
         }
 
-        let probe: std::sync::Arc<dyn haijiawe_llm::Provider> = std::sync::Arc::new(Probe);
-        let plain = haijiawe_config::Config::defaults();
+        let probe: std::sync::Arc<dyn agent_llm::Provider> = std::sync::Arc::new(Probe);
+        let plain = agent_config::Config::defaults();
         let same = gated_route(std::sync::Arc::clone(&probe), "127.0.0.1:3425", &plain);
         assert!(std::sync::Arc::ptr_eq(&same, &probe));
 
@@ -1050,10 +1047,10 @@ mod tests {
         declared
             .cache
             .providers
-            .push(haijiawe_config::CacheProviderConfig {
+            .push(agent_config::CacheProviderConfig {
                 host: "127.0.0.1:3425".into(),
-                mode: haijiawe_config::CACHE_MODE_AUTOMATIC.into(),
-                scope: haijiawe_config::CACHE_SCOPE_SHARED.into(),
+                mode: agent_config::CACHE_MODE_AUTOMATIC.into(),
+                scope: agent_config::CACHE_SCOPE_SHARED.into(),
                 ttl_ms: Some(35 * 60 * 1000),
                 static_prefix: true,
                 allows_history_rewrite: false,

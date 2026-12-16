@@ -7,7 +7,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use haijiawe_core::{Error, ErrorKind, Result};
+use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -152,7 +152,7 @@ pub fn image_pressure(messages: &[Message]) -> ImagePressure {
                 pressure.images += 1;
                 pressure.wire_bytes = pressure
                     .wire_bytes
-                    .saturating_add(haijiawe_core::codec::base64_encoded_len(data.len()));
+                    .saturating_add(agent_core::codec::base64_encoded_len(data.len()));
             }
         }
     }

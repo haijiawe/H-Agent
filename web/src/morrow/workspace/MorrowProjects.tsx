@@ -18,11 +18,11 @@
 // 不新增路由、不新增客户端方法。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, HaijiaweClient } from '../../api/core/client';
+import { captureToken, AgentClient } from '../../api/core/client';
 import type { SessionList, SessionSummary } from '../../api/core/protocol';
 import { listDir, type DirListing } from '../../api/workspace/workbench';
 import { MorrowFileTree } from './MorrowFileTree';
-import { relativeTime, workspaceLabel } from '../shared/haijiaweAdapter';
+import { relativeTime, workspaceLabel } from '../shared/agentAdapter';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
 import './morrow-projects.css';
@@ -64,7 +64,7 @@ function workspaceKey(workspace: unknown): string {
   const raw = typeof workspace === 'string' ? workspace.trim() : '';
   // Windows 的扩展长度前缀 `\\?\` 是同一台机器上同一个目录的另一种写法：服务端
   // 有的行带它、有的不带，不剥掉就会把同一个工作区拆成两个项目（真机上实测到：
-  // haijiawe-master 出现了两次，一边 1 个会话、一边 4 个）。`workspaceLabel` 早就
+  // agent-master 出现了两次，一边 1 个会话、一边 4 个）。`workspaceLabel` 早就
   // 在剥它，这里必须用同一条规则，否则标题一样、分组却不同。
   const unprefixed = raw.startsWith(WIN_PREFIX) ? raw.slice(WIN_PREFIX.length) : raw;
   const trimmed = unprefixed.replace(/[\\/]+$/, '');
@@ -127,9 +127,9 @@ function turnCount(count: number): string {
 }
 
 /** 缺省数据源：与会话界面同一个规矩 —— 用页面的 token 现建一个客户端。 */
-let sharedClient: HaijiaweClient | null = null;
+let sharedClient: AgentClient | null = null;
 function defaultSource(): Promise<SessionList> {
-  sharedClient ??= new HaijiaweClient({ token: captureToken() });
+  sharedClient ??= new AgentClient({ token: captureToken() });
   return sharedClient.listSessions();
 }
 

@@ -18,9 +18,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use haijiawe_config::Config;
-use haijiawe_net::{Client, ClientOptions};
-use haijiawe_protocol::MemoryEntry;
+use agent_config::Config;
+use agent_net::{Client, ClientOptions};
+use agent_protocol::MemoryEntry;
 use serde_json::Value;
 
 /// Rank one recall. `Err` is advisory: the caller falls back to lexical
@@ -489,7 +489,7 @@ mod tests {
         cfg.memory.embedding.endpoint = "http://127.0.0.1:9/v1/embeddings".to_string();
         cfg.memory.embedding.model = "test-embedding".to_string();
         cfg.memory.embedding.api_key_env = format!(
-            "HAIJIWE_TEST_MISSING_KEY_{}_{}",
+            "AGENT_TEST_MISSING_KEY_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

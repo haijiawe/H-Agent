@@ -3,7 +3,7 @@
 // This test pins that split and the scrim's close callback.
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import type { HaijiaweApi } from '../../api/core/client';
+import type { AgentApi } from '../../api/core/client';
 import type { ScheduleReport } from '../../api/delivery/schedules';
 import { SessionUtilities } from './SessionUtilities';
 import { interact, mount, typeInto, waitFor } from '../../test/render';
@@ -35,10 +35,10 @@ function report(): ScheduleReport {
   };
 }
 
-function fakeApi(): HaijiaweApi {
+function fakeApi(): AgentApi {
   return {
     schedules: async () => report(),
-  } as unknown as HaijiaweApi;
+  } as unknown as AgentApi;
 }
 
 describe('SessionUtilities', () => {
@@ -90,7 +90,7 @@ describe('SessionUtilities', () => {
       schedules: async () => report(),
       addSchedule,
       removeSchedule,
-    } as unknown as HaijiaweApi;
+    } as unknown as AgentApi;
     const view = mount(
       <SessionUtilities
         api={api}
@@ -160,7 +160,7 @@ describe('SessionUtilities', () => {
         tasks: [{ ...report().tasks[0], runRequestedMs: 99 }],
       })),
       removeSchedule: vi.fn(),
-    } as unknown as HaijiaweApi;
+    } as unknown as AgentApi;
     const view = mount(
       <SessionUtilities
         api={api}

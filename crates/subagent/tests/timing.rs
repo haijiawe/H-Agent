@@ -1,17 +1,17 @@
 //! Time projection tests: `subagentTiming` folded out of real child logs.
 //!
-//! Every fixture is a log written through [`haijiawe_session::Store`] with `ts` set
+//! Every fixture is a log written through [`agent_session::Store`] with `ts` set
 //! explicitly — `Store::append` only stamps a timestamp when the caller left it
 //! zero — so each duration asserted here is exact rather than measured, and the
 //! tests do not depend on how fast this box happens to run.
 
 use std::path::{Path, PathBuf};
 
-use haijiawe_core::{ErrorKind, Event, EventType};
-use haijiawe_session::{Options as StoreOptions, Store};
-use haijiawe_subagent::catalog::CatalogEntry;
-use haijiawe_subagent::descriptor::Mode;
-use haijiawe_subagent::timing::{children, of_child, of_log, Timing};
+use agent_core::{ErrorKind, Event, EventType};
+use agent_session::{Options as StoreOptions, Store};
+use agent_subagent::catalog::CatalogEntry;
+use agent_subagent::descriptor::Mode;
+use agent_subagent::timing::{children, of_child, of_log, Timing};
 use serde_json::json;
 
 /// A data dir with a `sessions/` child that is removed when the guard drops.
@@ -22,7 +22,7 @@ struct Scratch {
 impl Scratch {
     fn new(label: &str) -> Scratch {
         let root = std::env::temp_dir().join(format!(
-            "haijiawe-subagent-timing-{label}-{}",
+            "agent-subagent-timing-{label}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&root);

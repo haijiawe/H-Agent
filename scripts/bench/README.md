@@ -10,18 +10,18 @@
 只在构建稳定之后记录：
 
 ```powershell
-$env:HAIJIWE_BENCH_OFFLINE = "1"   # 工具会自己 shell 出去跑 `cargo build -p haijiawe-cli`
-cargo run --release -q -p haijiawe-bench --offline -- -out scripts/bench/baseline.json -baseline ""
+$env:AGENT_BENCH_OFFLINE = "1"   # 工具会自己 shell 出去跑 `cargo build -p agent-cli`
+cargo run --release -q -p agent-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 ```
 
-`HAIJIWE_BENCH_OFFLINE` 之所以存在，是因为工具要自己构建 `haijiawe-cli`。在托管 runner
+`AGENT_BENCH_OFFLINE` 之所以存在，是因为工具要自己构建 `agent-cli`。在托管 runner
 上 registry 是空的、必须允许下载，所以那个变量是刻意不设的（见
 `.github/workflows/bench.yml`）。
 
 拿记录下来的文档当门禁：
 
 ```powershell
-cargo run --release -q -p haijiawe-bench --offline -- -strict
+cargo run --release -q -p agent-bench --offline -- -strict
 ```
 
 两条命令都带 `--release`，因为六项指标里有四项是在本进程内测的；debug 构建慢 4–15

@@ -28,7 +28,7 @@ import { CustomProviderPanel } from './CustomProviderPanel';
 import { ProviderSetupPanel } from './ProviderSetupPanel';
 import { t as ui } from '../../i18n';
 
-/** The write half the settings page needs. `HaijiaweClient` satisfies it. */
+/** The write half the settings page needs. `AgentClient` satisfies it. */
 export interface ProviderWriter {
   selectProvider(provider: string, model: string, account: string): Promise<ProviderMutation>;
   /** Hot-switch the model on the running line; the next turn uses it. */

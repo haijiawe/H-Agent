@@ -17,7 +17,7 @@ pub(crate) struct RecordingApprover {
     inner: Arc<dyn Approver>,
     name: String,
     /// When true a successful answer is recorded by somebody else (the HTTP
-    /// handler in `haijiawe web`), so only the failure path is written here.
+    /// handler in `agent web`), so only the failure path is written here.
     inner_records_decision: bool,
     calls: CallLocator,
 }
@@ -42,10 +42,10 @@ impl RecordingApprover {
     }
 }
 
-/// `haijiawe_core::new_id` is 16 random bytes (32 hex); the contract asks for a
+/// `agent_core::new_id` is 16 random bytes (32 hex); the contract asks for a
 /// fresh opaque id with exactly that shape.
 pub(crate) fn approval_id() -> std::result::Result<String, String> {
-    haijiawe_core::new_id().map_err(|e| e.message().to_string())
+    agent_core::new_id().map_err(|e| e.message().to_string())
 }
 
 /// Classify a failed ask. The three values are different audit facts and must
@@ -204,7 +204,7 @@ impl Approver for RecordingApprover {
                 "callId": req.call.id,
                 "tool": req.call.name,
                 "args": args,
-                "target": haijiawe_tool::call_target(&req.call),
+                "target": agent_tool::call_target(&req.call),
                 "reason": req.reason,
             }),
         );
@@ -300,8 +300,8 @@ impl StdinAsker {
     }
 }
 
-impl haijiawe_tool::Asker for StdinAsker {
-    fn ask(&self, request: haijiawe_tool::AskRequest) -> std::result::Result<String, String> {
+impl agent_tool::Asker for StdinAsker {
+    fn ask(&self, request: agent_tool::AskRequest) -> std::result::Result<String, String> {
         let id = approval_id()?;
         let (turn, step) = self.calls.locate(&request.call.id);
         let args = if request.call.args.is_null() {
@@ -331,7 +331,7 @@ impl haijiawe_tool::Asker for StdinAsker {
             let mut stderr = std::io::stderr().lock();
             let _ = write!(
                 stderr,
-                "haijiawe chat: the agent asks: {}\nanswer (empty line skips): ",
+                "agent chat: the agent asks: {}\nanswer (empty line skips): ",
                 request.question
             );
         }
@@ -404,7 +404,7 @@ impl PromptApprover {
         format!(
             "{}\u{0}{}",
             request.call.name,
-            haijiawe_tool::call_target(&request.call)
+            agent_tool::call_target(&request.call)
         )
     }
 
@@ -439,18 +439,18 @@ pub(super) fn denial_substitute(request: &ApprovalRequest, target: &str) -> Stri
 
 impl Approver for PromptApprover {
     fn approve(&self, request: ApprovalRequest) -> std::result::Result<bool, String> {
-        let target = haijiawe_tool::call_target(&request.call);
+        let target = agent_tool::call_target(&request.call);
         let key = Self::key(&request);
         let mut stderr = std::io::stderr().lock();
         if self.remembered(&key) {
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: approval: allow (session) {} {}",
+                "agent chat: approval: allow (session) {} {}",
                 request.call.name, target
             );
             return Ok(true);
         }
-        let _ = writeln!(stderr, "haijiawe chat: approval needed");
+        let _ = writeln!(stderr, "agent chat: approval needed");
         let _ = writeln!(stderr, "  tool: {}", request.call.name);
         let _ = writeln!(stderr, "  target: {target}");
         let _ = writeln!(stderr, "  workspace: {}", request.call.workspace);
@@ -481,7 +481,7 @@ impl Approver for PromptApprover {
         }
         let _ = writeln!(
             stderr,
-            "haijiawe chat: approval: {}",
+            "agent chat: approval: {}",
             match answer {
                 ApprovalAnswer::Once => "allow",
                 ApprovalAnswer::Session => "allow (session)",
@@ -491,7 +491,7 @@ impl Approver for PromptApprover {
         if answer == ApprovalAnswer::Deny {
             let _ = writeln!(
                 stderr,
-                "haijiawe chat: denied: {}",
+                "agent chat: denied: {}",
                 denial_substitute(&request, &target)
             );
             return Ok(false);

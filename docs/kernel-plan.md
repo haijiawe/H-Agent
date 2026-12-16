@@ -30,7 +30,7 @@ us — and a number nobody can re-derive is worse than no number. What replaces 
 3. **One binary, one process model.** A second runtime has to earn its keep with
    a capability we cannot get otherwise. Node was not chosen here; `rquickjs` is
    in-process, and where we need another process we already have
-   `haijiawe-exec-helper`.
+   `agent-exec-helper`.
 
 A consequence worth stating as a rule, because we broke it once already: **no
 module ships without a call site and a test that fails when the call site is

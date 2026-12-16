@@ -100,7 +100,7 @@ mod tests {
     fn positionals_are_skipped_and_inline_values_win() {
         let values = args(&["show", "--json", "--root=/one", "tail"]);
         let mut sink = Vec::new();
-        let mut parser = FlagParser::new(&values, "haijiawe expert", &mut sink);
+        let mut parser = FlagParser::new(&values, "agent expert", &mut sink);
         let json = parser.next_flag().expect("json").expect("flag");
         assert_eq!(json.name, "json");
         assert!(json.inline.is_none());
@@ -114,10 +114,10 @@ mod tests {
     fn a_missing_value_names_the_command_and_flag() {
         let values = args(&["--root"]);
         let mut sink = Vec::new();
-        let mut parser = FlagParser::new(&values, "haijiawe market", &mut sink);
+        let mut parser = FlagParser::new(&values, "agent market", &mut sink);
         let root = parser.next_flag().expect("root").expect("flag");
         assert_eq!(parser.value(&root), Err(EXIT_USAGE));
         let text = String::from_utf8(sink).expect("utf8");
-        assert_eq!(text, "haijiawe market: --root needs a value\n");
+        assert_eq!(text, "agent market: --root needs a value\n");
     }
 }

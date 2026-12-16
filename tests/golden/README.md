@@ -9,8 +9,8 @@ Golden 文件解决的是**重构时最贵的那类错误**：投影逻辑改了
 | --- | --- | --- | --- |
 | [`projection/basic.json`](projection/basic.json) | `fixtures/events/v1/happy-path.jsonl` | 折叠成 UI 能直接渲染的行序列 | [`crates/session`](../../crates/session/README.md) 的投影测试 |
 | [`agent/text-turn.json`](agent/text-turn.json) | 一轮纯文本对话（脚本化 provider） | 这一轮**应该**写进日志的完整事件序列 | [`crates/agent`](../../crates/agent/README.md) 的循环测试 |
-| [`general/`](general/README.md) | G1–G8 通用任务卡 | 离线自检 fixture，或真实模型 live 运行（不是逐字节 golden） | `haijiawe eval --general [--live]` |
-| [`kernel/`](kernel/README.md) | K1–K8 内核任务卡 | 离线自检 fixture，或真实模型 live 运行（不是逐字节 golden） | `haijiawe eval --kernel [--live]` |
+| [`general/`](general/README.md) | G1–G8 通用任务卡 | 离线自检 fixture，或真实模型 live 运行（不是逐字节 golden） | `agent eval --general [--live]` |
+| [`kernel/`](kernel/README.md) | K1–K8 内核任务卡 | 离线自检 fixture，或真实模型 live 运行（不是逐字节 golden） | `agent eval --kernel [--live]` |
 
 `general/` 与 `kernel/` 是例外：它们不比对字节。离线模式把 `fixture` 写进临时工作区跑
 `checks`，证明任务卡没有写错；`--live` 模式只写 `seeds`，让真实模型在收窄后的工具面上做

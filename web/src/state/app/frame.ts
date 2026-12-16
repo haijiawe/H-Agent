@@ -8,7 +8,7 @@ import { RIGHTBAR_MIN } from '../../components/frame/columns';
 
 // v2: 旧的默认右栏是 55% 视口，存下来的宽度会把对话继续挤窄。布局改成
 // 对话优先后，旧宽度不再代表当前构图；一次重置好过让读者手动拖回来。
-export const RIGHT_WIDTH_KEY = 'haijiawe.frame.rightWidth.v2';
+export const RIGHT_WIDTH_KEY = 'agent.frame.rightWidth.v2';
 const RIGHT_WIDTH_HARD_MAX = 10_000;
 
 /**

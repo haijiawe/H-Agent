@@ -1,9 +1,9 @@
-//! haijiawe-agent — the one-turn agent loop and transcript summarizer.
+//! agent-agent — the one-turn agent loop and transcript summarizer.
 //!
 //! A port of forge-go's `internal/agent` package. The event log is the only
-//! truth: every turn re-projects it through `haijiawe-session` (invariant I1), and
+//! truth: every turn re-projects it through `agent-session` (invariant I1), and
 //! this crate never keeps a second copy of conversation history. The tool hook
-//! is consumer-owned so no `haijiawe-tool` dependency is needed; the W3 tool crate
+//! is consumer-owned so no `agent-tool` dependency is needed; the W3 tool crate
 //! implements [`ToolExecutor`] later.
 
 #[path = "loop/agent.rs"]

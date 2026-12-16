@@ -24,8 +24,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use haijiawe_core::{Error, ErrorKind, Result};
-use haijiawe_net::Client;
+use agent_core::{Error, ErrorKind, Result};
+use agent_net::Client;
 
 use crate::error::{
     invalid_with, refuse_with, ERR_BODY_TOO_LARGE, ERR_CHECKSUM_MISMATCH, ERR_CLIENT_CAP,
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_unique_path_does_not_overwrite_an_existing_file() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-market-dl-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-market-dl-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create");
         fs::write(dir.join("alpha.tar"), b"first").expect("write");

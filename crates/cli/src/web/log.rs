@@ -6,7 +6,7 @@ use super::*;
 /// WebSocket layers see the same lines the agent writes. `read_all` is a plain
 /// file read: the log is append-only and the server is the only writer.
 pub(super) struct ServerLog {
-    pub(super) server: Arc<haijiawe_server::Server>,
+    pub(super) server: Arc<agent_server::Server>,
     pub(super) session: String,
     /// Kept with the log so the host cannot outlive its claim accidentally:
     /// dropping this handle releases the OS lock, and `ResidentHost::turn`
@@ -29,8 +29,8 @@ impl EventLog for ServerLog {
             Ok(text) => parse_log(&text),
             // A brand-new session has no log yet; that is an empty projection.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(haijiawe_core::Error::new(
-                haijiawe_core::ErrorKind::Io,
+            Err(e) => Err(agent_core::Error::new(
+                agent_core::ErrorKind::Io,
                 format!("web: read log: {e}"),
             )),
         }
@@ -43,11 +43,11 @@ impl EventLog for ServerLog {
 /// again after it takes the lease. A turn can finish between the first look and
 /// the lock, and appending a second `turn/end` would make the log lie.
 pub(super) fn newest_open_turn(
-    server: &haijiawe_server::Server,
+    server: &agent_server::Server,
     session_id: &str,
 ) -> Result<Option<(u32, usize)>> {
     let path = server.path(session_id);
-    let store = haijiawe_session::Store::open(&path, haijiawe_session::store::configured())?;
+    let store = agent_session::Store::open(&path, agent_session::store::configured())?;
     let snapshot = Projection::from_store(&store)?;
     Ok(snapshot
         .turns
@@ -58,7 +58,7 @@ pub(super) fn newest_open_turn(
 
 /// Close a turn a dead process left open, but only when no live host owns it.
 ///
-/// `haijiawe chat --resume` already does this for its own log. `haijiawe web`
+/// `agent chat --resume` already does this for its own log. `agent web`
 /// starts a server that reuses an existing `running` session after a crash, so
 /// the same recovery has to happen before the browser can send another turn:
 /// otherwise the projection says a turn is running forever and every later
@@ -73,7 +73,7 @@ pub(super) fn newest_open_turn(
 /// different word from `cancelled`, because a reader that offers "retry the last
 /// failed turn" needs to know a person is not the one who stopped it.
 pub(super) fn recover_open_turn(
-    server: &haijiawe_server::Server,
+    server: &agent_server::Server,
     data_dir: &Path,
     session_id: &str,
 ) -> Result<Option<(u32, usize)>> {
@@ -92,14 +92,14 @@ pub(super) fn recover_open_turn(
     }
 
     let path = server.path(session_id);
-    let store = haijiawe_session::Store::open(&path, haijiawe_session::store::configured())?;
-    let tail = haijiawe_session::log::repair::read_open_tail(&store)?;
+    let store = agent_session::Store::open(&path, agent_session::store::configured())?;
+    let tail = agent_session::log::repair::read_open_tail(&store)?;
     drop(store);
 
     if !tail.is_empty() && tail.turn() == turn {
-        let repairs = haijiawe_session::log::repair::close_open_tail(
+        let repairs = agent_session::log::repair::close_open_tail(
             session_id,
-            haijiawe_core::now_millis(),
+            agent_core::now_millis(),
             &tail,
         )?;
         server.append_events(session_id, &repairs)?;
@@ -111,7 +111,7 @@ pub(super) fn recover_open_turn(
         session_id,
         EventType::TURN_END,
         Some(json!({
-            "reason": haijiawe_agent::TURN_INTERRUPTED,
+            "reason": agent_agent::TURN_INTERRUPTED,
             "steps": steps,
         })),
     );
@@ -123,16 +123,16 @@ pub(super) fn recover_open_turn(
     result
 }
 
-/// Close every turn a dead host left open, in one pass, at `haijiawe web` start.
+/// Close every turn a dead host left open, in one pass, at `agent web` start.
 ///
 /// The 409 retry only sees the session that blocks the workspace the user is
 /// opening. Every other crashed session would keep reading `running` in the
 /// sidebar forever. The lease is still the gate: a live host answers
 /// `Conflict`, that session is skipped, and the next start tries again.
 pub(super) fn recover_dead_turns(
-    server: &haijiawe_server::Server,
+    server: &agent_server::Server,
     data_dir: &Path,
-) -> Result<Vec<haijiawe_server::OpenTurn>> {
+) -> Result<Vec<agent_server::OpenTurn>> {
     let mut recovered = Vec::new();
     for open in server.open_turns()? {
         match recover_open_turn(server, data_dir, &open.session_id) {
@@ -140,7 +140,7 @@ pub(super) fn recover_dead_turns(
             // A live host owns it, or it closed while we were looking. Either
             // way this process must not write to it.
             Ok(None) => {}
-            Err(error) if error.kind() == haijiawe_core::ErrorKind::Conflict => {}
+            Err(error) if error.kind() == agent_core::ErrorKind::Conflict => {}
             Err(error) => return Err(error),
         }
     }
@@ -163,12 +163,12 @@ pub(super) fn ensure_session_available(data_dir: &Path, session_id: &str) -> Res
 /// Find the active session that made `POST /sessions` answer `409`, close the
 /// turn a dead host left open, and return its id plus that turn.
 ///
-/// A crash leaves the session status `running`, so the next `haijiawe web`
+/// A crash leaves the session status `running`, so the next `agent web`
 /// process cannot create a session for the same workspace until this turn is
 /// closed. Recovering only the id returned by `create_session` never ran on
 /// that path: the create request failed before there was an id to recover.
 pub(super) fn recover_conflicting_session(
-    server: &haijiawe_server::Server,
+    server: &agent_server::Server,
     data_dir: &Path,
     workspace: &str,
 ) -> Result<Option<(String, u32, usize)>> {

@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-bench"
+name = "agent-bench"
 description = "cross-platform performance harness and per-platform baseline gate"
 version.workspace = true
 edition.workspace = true
@@ -7,12 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "haijiawe-bench"
+name = "agent-bench"
 path = "src/main.rs"
 
 [dependencies]
-haijiawe-agent = { path = "../../crates/agent" }
-haijiawe-core = { path = "../../crates/core" }
-haijiawe-session = { path = "../../crates/session" }
+agent-agent = { path = "../../crates/agent" }
+agent-core = { path = "../../crates/core" }
+agent-session = { path = "../../crates/session" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

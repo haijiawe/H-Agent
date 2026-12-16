@@ -11,9 +11,9 @@ mod common;
 
 use std::sync::Arc;
 
-use haijiawe_agent::{Agent, Options, ToolResult, ToolRunner};
-use haijiawe_core::EventType;
-use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use agent_agent::{Agent, Options, ToolResult, ToolRunner};
+use agent_core::EventType;
+use agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
@@ -39,7 +39,7 @@ impl ToolRunner for TwoAgents {
         }]
     }
 
-    fn run(&self, _call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "left|right".into(),
             meta: Some(json!({
@@ -71,7 +71,7 @@ impl ToolRunner for NoAgents {
         }]
     }
 
-    fn run(&self, _call: ToolCall) -> haijiawe_core::Result<ToolResult> {
+    fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
         Ok(ToolResult {
             output: "one".into(),
             meta: Some(json!({"scriptCalls": []})),
@@ -110,7 +110,7 @@ fn one_script_call() -> Vec<Response> {
     ]
 }
 
-fn run_turn(name: &str, tools: Arc<dyn ToolRunner>) -> Vec<haijiawe_core::Event> {
+fn run_turn(name: &str, tools: Arc<dyn ToolRunner>) -> Vec<agent_core::Event> {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider: Arc<ScriptedProvider> = Arc::new(ScriptedProvider::new(one_script_call()));
@@ -122,14 +122,14 @@ fn run_turn(name: &str, tools: Arc<dyn ToolRunner>) -> Vec<haijiawe_core::Event>
     read_all(&open_store(&path))
 }
 
-fn payload(event: &haijiawe_core::Event) -> serde_json::Value {
+fn payload(event: &agent_core::Event) -> serde_json::Value {
     event.payload.clone().unwrap_or_default()
 }
 
 #[test]
 fn every_agent_a_script_started_gets_its_own_row_naming_the_script() {
     let events = run_turn("workflow_agents", Arc::new(TwoAgents));
-    let rows: Vec<&haijiawe_core::Event> = events
+    let rows: Vec<&agent_core::Event> = events
         .iter()
         .filter(|event| event.typ == EventType::WORKFLOW_AGENT.0)
         .collect();
@@ -179,7 +179,7 @@ fn every_agent_a_script_started_gets_its_own_row_naming_the_script() {
 #[test]
 fn the_run_row_counts_the_agents_and_says_whether_they_all_worked() {
     let events = run_turn("workflow_run_row", Arc::new(TwoAgents));
-    let runs: Vec<&haijiawe_core::Event> = events
+    let runs: Vec<&agent_core::Event> = events
         .iter()
         .filter(|event| event.typ == EventType::WORKFLOW_RUN.0)
         .collect();

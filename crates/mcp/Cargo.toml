@@ -1,6 +1,6 @@
 [package]
-name = "haijiawe-mcp"
-description = "MCP client: stdio and Streamable HTTP transports, with no haijiawe-internal dependencies"
+name = "agent-mcp"
+description = "MCP client: stdio and Streamable HTTP transports, with no agent-internal dependencies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "haijiawe-skill"
+name = "agent-skill"
 description = "skill discovery and on-demand loading of SKILL.md instructions"
 version.workspace = true
 edition.workspace = true

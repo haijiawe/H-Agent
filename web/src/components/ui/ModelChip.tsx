@@ -12,12 +12,12 @@
 // a live server that still answers is better than a dead dropdown.
 import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import type { HaijiaweApi } from '../../api/core/client';
+import type { AgentApi } from '../../api/core/client';
 import type { ProviderCatalog, ProviderCatalogModel } from '../../api/providers/models';
 import { t as ui } from '../../i18n';
 
 /** Only the three reads/writes this control makes. */
-type ModelApi = Pick<HaijiaweApi, 'providerCatalog' | 'selectModel' | 'currentModel'>;
+type ModelApi = Pick<AgentApi, 'providerCatalog' | 'selectModel' | 'currentModel'>;
 
 export interface ModelChipProps {
   api: ModelApi;

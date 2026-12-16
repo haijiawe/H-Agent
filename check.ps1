@@ -20,8 +20,8 @@ param(
     [switch]$SkipLint,
     [switch]$Browser,
     [switch]$EvalGate,
-    [string]$EvalBaseline = '.haijiawe/general-baseline.json',
-    [string]$EvalHistory = '.haijiawe/eval-history'
+    [string]$EvalBaseline = '.agent/general-baseline.json',
+    [string]$EvalHistory = '.agent/eval-history'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,7 +40,7 @@ if (-not $env:CARGO_TARGET_DIR) {
         if ([int]$ch -gt 127) { $nonAscii = $true; break }
     }
     if ($nonAscii) {
-        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'haijiawe-target\haijiawe'
+        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'agent-target\agent'
         Write-Host "CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR (the checkout path is not ASCII)" -ForegroundColor DarkGray
     }
 }
@@ -100,7 +100,7 @@ Step 'translations' { node scripts/check-translations.cjs }
 Step 'browser-syntax' { node --check tests/browser/check.mjs }
 Step 'arch' { cargo run -q -p archcheck --offline -- }
 Step 'test' { cargo test --workspace --offline }
-Step 'eval' { cargo run -q -p haijiawe-cli --offline -- eval }
+Step 'eval' { cargo run -q -p agent-cli --offline -- eval }
 Step 'web-typecheck' { Push-Location web; try { npm run typecheck } finally { Pop-Location } }
 Step 'web-test' { Push-Location web; try { npm test } finally { Pop-Location } }
 Step 'web-build' { Push-Location web; try { npm run build } finally { Pop-Location } }
@@ -109,18 +109,18 @@ if ($EvalGate) {
     Step 'eval-gate' {
         if (-not (Test-Path -LiteralPath $EvalBaseline)) {
             Write-Host "   baseline not found: $EvalBaseline" -ForegroundColor Red
-            Write-Host "   record one first: haijiawe eval --general --live --baseline $EvalBaseline" -ForegroundColor Red
+            Write-Host "   record one first: agent eval --general --live --baseline $EvalBaseline" -ForegroundColor Red
             $global:LASTEXITCODE = 1
             return
         }
-        cargo run -q -p haijiawe-cli --offline -- eval --general --live --baseline $EvalBaseline --history $EvalHistory --gate
+        cargo run -q -p agent-cli --offline -- eval --general --live --baseline $EvalBaseline --history $EvalHistory --gate
     }
 }
 if ($Browser) {
     $edge = Find-Browser 'Microsoft\Edge' 'msedge.exe'
     $chrome = Find-Browser 'Google\Chrome' 'chrome.exe'
     Step 'browser-edge' {
-        cargo build -q -p haijiawe-cli --offline
+        cargo build -q -p agent-cli --offline
         if ($LASTEXITCODE -ne 0) { return }
         if (-not $edge) {
             Write-Host "   Edge not found; the browser gate requires it on this host" -ForegroundColor Red
@@ -137,11 +137,11 @@ if ($Browser) {
         }
         # Chrome writes to its own directory so an Edge failure and a Chrome
         # failure leave two distinguishable sets of screenshots.
-        $shots = Join-Path $env:TEMP 'haijiawe-chrome-gate'
+        $shots = Join-Path $env:TEMP 'agent-chrome-gate'
         node tests/browser/check.mjs --browser $chrome --screenshot-dir $shots
     }
     Step 'browser-tool' {
-        cargo run -q -p haijiawe-tool --offline --example browser_check
+        cargo run -q -p agent-tool --offline --example browser_check
     }
 }
 

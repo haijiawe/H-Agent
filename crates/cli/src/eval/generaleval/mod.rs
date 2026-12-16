@@ -20,9 +20,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use haijiawe_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
-use haijiawe_llm::{Provider, ToolCall as LlmCall, ToolSpec};
-use haijiawe_session::{Options as StoreOptions, Store};
+use agent_agent::{Agent, EventLog, Options as AgentOptions, ToolResult, ToolRunner};
+use agent_llm::{Provider, ToolCall as LlmCall, ToolSpec};
+use agent_session::{Options as StoreOptions, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

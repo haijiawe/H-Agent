@@ -88,8 +88,8 @@ impl Tool for DataInspectTool {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "data_inspect".into(),
             description: "Describe a CSV, TSV, JSON or Markdown table before querying it: \
                 row count, column names, inferred types, null counts and a bounded sample. \
@@ -568,7 +568,7 @@ mod tests {
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-data-{name}-{}-{}",
+            "agent-data-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

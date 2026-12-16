@@ -23,8 +23,8 @@ struct FinalAnswerArgs {
 }
 
 impl Tool for FinalAnswerTool {
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "final_answer".into(),
             description: "Return the final answer and end the turn. Call it exactly once when the task is complete; never for progress, partial results, or a plan. The answer must be the exact value the question asks for: a number, a few words, or a comma-separated list, with no explanation, label, units, markdown, or trailing punctuation. After this call the turn stops, so put everything the answer needs in `answer`.".into(),
             schema: json!({

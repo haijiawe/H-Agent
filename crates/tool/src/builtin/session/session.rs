@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use haijiawe_core::Event;
+use agent_core::Event;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -66,8 +66,8 @@ impl Tool for SessionTrace {
         true
     }
 
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "session_trace".into(),
             description: "Read the current session's append-only event log. Use this to answer what happened in an earlier turn or step, which tool ran, and what its result and metadata were. It is read-only and cannot edit or compact the log. Unknown event types are returned as data with known:false; a log from an unsupported version is refused rather than partially interpreted. The log path is fixed by the turn, so there is no path argument.\n\nExample: {\"from\":1,\"limit\":20,\"type\":\"tool/result\",\"turn\":3}".into(),
             schema: json!({
@@ -256,13 +256,12 @@ impl SessionTrace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_core::{Event, EventType};
+    use agent_core::{Event, EventType};
     use std::fs;
     use std::path::Path;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("haijiawe-trace-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-trace-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir.join("s.jsonl")

@@ -85,7 +85,7 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
-    /// Read a DOCX through the same reader `haijiawe office read` uses, instead
+    /// Read a DOCX through the same reader `agent office read` uses, instead
     /// of trusting the model's own JSON report or a file-exists check.
     Docx {
         path: String,
@@ -100,7 +100,7 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
-    /// Read an XLSX through the same reader `haijiawe office read` uses.
+    /// Read an XLSX through the same reader `agent office read` uses.
     Xlsx {
         path: String,
         #[serde(default)]
@@ -112,7 +112,7 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
-    /// Run the current `haijiawe` binary with these arguments in the workspace.
+    /// Run the current `agent` binary with these arguments in the workspace.
     /// This is the only check the agent cannot satisfy by writing a file: a
     /// command that the binary does not implement fails even if the agent
     /// fabricates the expected output file.

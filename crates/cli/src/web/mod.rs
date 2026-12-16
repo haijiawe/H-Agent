@@ -1,4 +1,4 @@
-//! `haijiawe web` — serve the browser UI on loopback.
+//! `agent web` — serve the browser UI on loopback.
 //!
 //! Layer L3. Ported from `forge-go/cmd/forge/web.go`. The server owns every log
 //! append; this runner owns only the model loop and answering approvals by
@@ -13,17 +13,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use haijiawe_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
-use haijiawe_config::Config;
-use haijiawe_core::{event::parse_log, Event, EventType, Result};
-use haijiawe_llm::Provider;
-use haijiawe_protocol::decision;
-use haijiawe_protocol::{CreateSessionRequest, CreateSessionResponse};
-use haijiawe_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
-use haijiawe_server::{CancelToken, Options as ServerOptions, TurnContext, TurnRunner};
-use haijiawe_session::{DecisionWatcher, Projection};
+use agent_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
+use agent_config::Config;
+use agent_core::{event::parse_log, Event, EventType, Result};
+use agent_llm::Provider;
+use agent_protocol::decision;
+use agent_protocol::{CreateSessionRequest, CreateSessionResponse};
+use agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+use agent_server::{CancelToken, Options as ServerOptions, TurnContext, TurnRunner};
+use agent_session::{DecisionWatcher, Projection};
 
-use haijiawe_tool::{ApprovalRequest, Approver};
+use agent_tool::{ApprovalRequest, Approver};
 use serde_json::json;
 
 use crate::chat::{AlwaysApprover, RecordingApprover};
@@ -35,7 +35,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-const WEB_USAGE: &str = "usage: haijiawe web [flags]\n\n\
+const WEB_USAGE: &str = "usage: agent web [flags]\n\n\
 Serve the browser UI on loopback (default 127.0.0.1:8420).\n\n\
   --addr <host:port>  listen address (loopback only)\n\
   --model <name>      model to use (otherwise config.json's \"model\")\n\
@@ -116,7 +116,7 @@ mod tests {
     /// create one.
     #[test]
     fn diagnostics_go_to_a_file_and_not_to_stderr() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-notes-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -129,9 +129,9 @@ mod tests {
         note_diagnostics(&dir, &["skill: root missing".to_string()]);
         note_diagnostics(&dir, &["mcp server skipped: boom".to_string()]);
         let text = std::fs::read_to_string(dir.join("web.log")).expect("diagnostics file");
-        assert!(text.contains("haijiawe web: skill: root missing"), "{text}");
+        assert!(text.contains("agent web: skill: root missing"), "{text}");
         assert!(
-            text.contains("haijiawe web: mcp server skipped: boom"),
+            text.contains("agent web: mcp server skipped: boom"),
             "{text}"
         );
         assert_eq!(
@@ -155,13 +155,11 @@ mod tests {
 
     #[test]
     fn child_approval_writes_one_parent_request_and_waits_for_the_click() {
-        use haijiawe_session::{Options as StoreOptions, Store};
-        use haijiawe_tool::Call;
+        use agent_session::{Options as StoreOptions, Store};
+        use agent_tool::Call;
 
-        let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-child-approval-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("agent-web-child-approval-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("session.jsonl");
@@ -181,7 +179,7 @@ mod tests {
             log: Arc::clone(&store) as Arc<dyn EventLog>,
             session: "s-child".to_string(),
             path: path.clone(),
-            cancel: haijiawe_agent::Cancel::default(),
+            cancel: agent_agent::Cancel::default(),
         };
         let clicker = {
             let store = Arc::clone(&store);
@@ -375,9 +373,9 @@ mod tests {
         text: Option<String>,
     }
 
-    impl haijiawe_llm::Stream for FixedStream {
-        fn recv(&mut self) -> Result<Option<haijiawe_llm::Delta>> {
-            Ok(self.text.take().map(|text| haijiawe_llm::Delta {
+    impl agent_llm::Stream for FixedStream {
+        fn recv(&mut self) -> Result<Option<agent_llm::Delta>> {
+            Ok(self.text.take().map(|text| agent_llm::Delta {
                 text,
                 ..Default::default()
             }))
@@ -386,10 +384,7 @@ mod tests {
     }
 
     impl Provider for FixedProvider {
-        fn stream(
-            &self,
-            _request: &haijiawe_llm::Request,
-        ) -> Result<Box<dyn haijiawe_llm::Stream>> {
+        fn stream(&self, _request: &agent_llm::Request) -> Result<Box<dyn agent_llm::Stream>> {
             Ok(Box::new(FixedStream {
                 text: Some(self.0.clone()),
             }))
@@ -399,12 +394,12 @@ mod tests {
     /// Records every request so a test can inspect the tools and system prompt
     /// the real wiring produced.
     struct CapturingProvider {
-        seen: Arc<Mutex<Vec<haijiawe_llm::Request>>>,
+        seen: Arc<Mutex<Vec<agent_llm::Request>>>,
         text: String,
     }
 
     impl Provider for CapturingProvider {
-        fn stream(&self, request: &haijiawe_llm::Request) -> Result<Box<dyn haijiawe_llm::Stream>> {
+        fn stream(&self, request: &agent_llm::Request) -> Result<Box<dyn agent_llm::Stream>> {
             self.seen.lock().expect("requests").push(request.clone());
             Ok(Box::new(FixedStream {
                 text: Some(self.text.clone()),
@@ -421,9 +416,9 @@ mod tests {
         text: Option<String>,
     }
 
-    impl haijiawe_llm::Stream for TurnAndMemoryStream {
-        fn recv(&mut self) -> Result<Option<haijiawe_llm::Delta>> {
-            Ok(self.text.take().map(|text| haijiawe_llm::Delta {
+    impl agent_llm::Stream for TurnAndMemoryStream {
+        fn recv(&mut self) -> Result<Option<agent_llm::Delta>> {
+            Ok(self.text.take().map(|text| agent_llm::Delta {
                 text,
                 ..Default::default()
             }))
@@ -432,7 +427,7 @@ mod tests {
     }
 
     impl Provider for TurnAndMemoryProvider {
-        fn stream(&self, request: &haijiawe_llm::Request) -> Result<Box<dyn haijiawe_llm::Stream>> {
+        fn stream(&self, request: &agent_llm::Request) -> Result<Box<dyn agent_llm::Stream>> {
             let system = request
                 .messages
                 .first()
@@ -465,12 +460,12 @@ mod tests {
     /// projection. Nothing is deferred to the next turn.
     #[test]
     fn web_compaction_folds_closed_turns_into_one_summary() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-compact-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-compact-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -532,7 +527,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -597,12 +592,12 @@ mod tests {
     /// gains no account of it.
     #[test]
     fn web_compaction_refuses_an_empty_summary() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-empty-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-empty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -645,7 +640,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -669,12 +664,12 @@ mod tests {
     /// timer or a background thread: `run_turn` simply asks after it is done.
     #[test]
     fn a_message_queued_by_another_process_is_drained_after_the_turn() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-drain-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-drain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -697,13 +692,13 @@ mod tests {
             server.append_event(session, &event).expect("open turn");
         }
         // Somebody else asks for work to happen after this turn.
-        let queued = haijiawe_agent::inbox::Msg::new("work from another process")
+        let queued = agent_agent::inbox::Msg::new("work from another process")
             .expect("message id")
             .with_source("cli");
-        let empty = haijiawe_agent::inbox::fold(&[]);
-        let enqueue = haijiawe_agent::inbox::enqueue(
+        let empty = agent_agent::inbox::fold(&[]);
+        let enqueue = agent_agent::inbox::enqueue(
             session,
-            haijiawe_agent::inbox::Target::NextTurn,
+            agent_agent::inbox::Target::NextTurn,
             &empty,
             &queued,
         );
@@ -722,7 +717,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -747,7 +742,7 @@ mod tests {
             asked.contains(&"work from another process"),
             "the drained prompt must reach the model, saw {asked:?}"
         );
-        let left = haijiawe_agent::inbox::fold(&events);
+        let left = agent_agent::inbox::fold(&events);
         assert!(
             left.is_empty(),
             "a drained queue must be empty afterwards, saw {left:?}"
@@ -762,12 +757,12 @@ mod tests {
     /// was already queued" and "the host is resident".
     #[test]
     fn an_idle_host_is_woken_by_a_queue_written_after_its_turn() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -802,7 +797,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -813,13 +808,13 @@ mod tests {
 
         // The host is now idle. A background child's settlement is appended by
         // the subagent runner, not by a request, so only the watcher can see it.
-        let queued = haijiawe_agent::inbox::Msg::new("background child settled")
+        let queued = agent_agent::inbox::Msg::new("background child settled")
             .expect("message id")
             .with_source("subagent");
-        let empty = haijiawe_agent::inbox::fold(&[]);
-        let enqueue = haijiawe_agent::inbox::enqueue(
+        let empty = agent_agent::inbox::fold(&[]);
+        let enqueue = agent_agent::inbox::enqueue(
             session,
-            haijiawe_agent::inbox::Target::NextTurn,
+            agent_agent::inbox::Target::NextTurn,
             &empty,
             &queued,
         );
@@ -859,7 +854,7 @@ mod tests {
             asked.contains(&"background child settled"),
             "the watcher's prompt must reach the model, saw {asked:?}"
         );
-        let left = haijiawe_agent::inbox::fold(&events);
+        let left = agent_agent::inbox::fold(&events);
         assert!(
             left.is_empty(),
             "the watcher must consume the settlement, saw {left:?}"
@@ -873,7 +868,7 @@ mod tests {
     /// function; this one covers the wiring a real web turn goes through.
     #[test]
     fn a_chat_session_sends_no_tools_and_no_repository_instructions() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-chat-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-chat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -884,7 +879,7 @@ mod tests {
         .expect("agents file");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -928,7 +923,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -966,13 +961,13 @@ mod tests {
     #[test]
     fn a_coding_session_starts_with_core_tools_and_tool_search() {
         let dir =
-            std::env::temp_dir().join(format!("haijiawe-web-coding-search-{}", std::process::id()));
+            std::env::temp_dir().join(format!("agent-web-coding-search-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&workspace).expect("workspace");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1016,7 +1011,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1062,15 +1057,13 @@ mod tests {
     /// a worker thread, so the test polls for the file instead of joining it.
     #[test]
     fn a_web_turn_extracts_memory_after_the_answer() {
-        let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-memory-extract-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("agent-web-memory-extract-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1109,7 +1102,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1131,17 +1124,14 @@ mod tests {
         }
         let log = std::fs::read_to_string(&path).expect("auto-extracted memory file");
         assert!(log.contains("提交信息一律用中文"), "{log}");
-        let list = haijiawe_server::memory_route::report(
+        let list = agent_server::memory_route::report(
             &dir,
-            haijiawe_protocol::memory_scope::PROJECT,
+            agent_protocol::memory_scope::PROJECT,
             &dir.to_string_lossy(),
         )
         .expect("memory report");
         assert_eq!(list.entries.len(), 1);
-        assert_eq!(
-            list.entries[0].scope,
-            haijiawe_protocol::memory_scope::PROJECT
-        );
+        assert_eq!(list.entries[0].scope, agent_protocol::memory_scope::PROJECT);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1228,13 +1218,12 @@ mod tests {
     #[test]
     fn a_session_keeps_one_agent_across_turns() {
         let _epoch = epoch_guard();
-        let dir =
-            std::env::temp_dir().join(format!("haijiawe-web-resident-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-resident-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1264,7 +1253,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1312,7 +1301,7 @@ mod tests {
     #[test]
     fn a_dead_turns_open_turn_is_recovered_once() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-recover-{}-{}",
+            "agent-web-recover-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1320,7 +1309,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = haijiawe_server::Server::new(ServerOptions {
+        let server = agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1381,7 +1370,7 @@ mod tests {
     #[test]
     fn startup_sweep_closes_every_dead_open_turn_but_not_a_live_one() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-sweep-{}-{}",
+            "agent-web-sweep-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1389,7 +1378,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = haijiawe_server::Server::new(ServerOptions {
+        let server = agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1470,7 +1459,7 @@ mod tests {
     #[test]
     fn a_crashed_session_is_found_by_workspace_and_recovered() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-conflict-{}-{}",
+            "agent-web-conflict-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1478,7 +1467,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = haijiawe_server::Server::new(ServerOptions {
+        let server = agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1551,7 +1540,7 @@ mod tests {
     #[test]
     fn recovery_refuses_a_live_hosts_turn() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-recover-live-{}-{}",
+            "agent-web-recover-live-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1559,7 +1548,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = haijiawe_server::Server::new(ServerOptions {
+        let server = agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1585,7 +1574,7 @@ mod tests {
         let live = SessionLease::acquire(&dir, session).expect("live host lease");
         let conflict =
             recover_open_turn(&server, &dir, session).expect_err("live host must refuse");
-        assert_eq!(conflict.kind(), haijiawe_core::ErrorKind::Conflict);
+        assert_eq!(conflict.kind(), agent_core::ErrorKind::Conflict);
         assert!(
             ensure_session_available(&dir, session).is_err(),
             "starting a second web UI over a live host must fail"
@@ -1613,7 +1602,7 @@ mod tests {
     #[test]
     fn a_second_host_cannot_claim_a_live_session() {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-lease-{}-{}",
+            "agent-web-lease-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1623,7 +1612,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1659,7 +1648,7 @@ mod tests {
                     data_dir: dir.clone(),
                     system: String::new(),
                     workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                        haijiawe_workbench::builtin().expect("built-in packs parse"),
+                        agent_workbench::builtin().expect("built-in packs parse"),
                     )),
                     selected: crate::workbenches::DEFAULT_SLUG.to_string(),
                 },
@@ -1675,7 +1664,7 @@ mod tests {
             Ok(_) => panic!("a live lease must refuse a second host"),
             Err(error) => error,
         };
-        assert_eq!(refused.kind(), haijiawe_core::ErrorKind::Conflict);
+        assert_eq!(refused.kind(), agent_core::ErrorKind::Conflict);
         assert_eq!(
             second.host_builds.load(std::sync::atomic::Ordering::SeqCst),
             0,
@@ -1700,15 +1689,13 @@ mod tests {
     #[test]
     fn a_capability_epoch_change_rebuilds_the_next_host() {
         let _epoch = epoch_guard();
-        let dir = std::env::temp_dir().join(format!(
-            "haijiawe-web-capability-epoch-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("agent-web-capability-epoch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1741,7 +1728,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1772,12 +1759,12 @@ mod tests {
     #[test]
     fn a_capacity_limit_evicts_and_rebuilds_a_session() {
         let _epoch = epoch_guard();
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-evict-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-evict-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1812,7 +1799,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1887,12 +1874,12 @@ mod tests {
     /// answers nothing, and the log says the operator stopped it.
     #[test]
     fn a_cancelled_turn_does_not_cancel_the_next_one() {
-        let dir = std::env::temp_dir().join(format!("haijiawe-web-reset-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-web-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            haijiawe_server::Server::new(ServerOptions {
+            agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1922,7 +1909,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    haijiawe_workbench::builtin().expect("built-in packs parse"),
+                    agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },

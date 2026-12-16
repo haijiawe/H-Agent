@@ -22,7 +22,7 @@
 //      所以它不出现「恢复」，只出现一句解释。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, HaijiaweClient } from '../../api/core/client';
+import { captureToken, AgentClient } from '../../api/core/client';
 import type { GitChange, GitFileDiff, GitRevert } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -127,10 +127,10 @@ function failureText(failure: unknown, fallback: string): string {
   return fallback;
 }
 
-/** 缺省数据源：和 haijiaweAdapter 一样，用页面的 token 现建一个客户端。 */
-let sharedClient: HaijiaweClient | null = null;
-function http(): HaijiaweClient {
-  sharedClient ??= new HaijiaweClient({ token: captureToken() });
+/** 缺省数据源：和 agentAdapter 一样，用页面的 token 现建一个客户端。 */
+let sharedClient: AgentClient | null = null;
+function http(): AgentClient {
+  sharedClient ??= new AgentClient({ token: captureToken() });
   return sharedClient;
 }
 

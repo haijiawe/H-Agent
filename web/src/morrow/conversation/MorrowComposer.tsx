@@ -18,7 +18,7 @@ import type {
   JSX,
   KeyboardEvent,
 } from 'react';
-import type { HaijiaweApi, OutgoingAttachment } from '../../api/core/client';
+import type { AgentApi, OutgoingAttachment } from '../../api/core/client';
 import type { PathHit, PathSearchResult } from '../../api/workspace/workbench';
 import { formatBytes, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '../../state/composer/attachments';
 import type { DraftAttachment } from '../../state/composer/attachments';
@@ -59,7 +59,7 @@ export interface MorrowComposerProps {
    * dock is backed by `GET /inbox`, not composer-local state, so rows survive a
    * reload and can be edited, withdrawn, reordered or steered from the log.
    */
-  inboxApi?: HaijiaweApi;
+  inboxApi?: AgentApi;
   inboxSessionId?: string;
   inboxSeq?: number;
   /** 运行中才有停止；没有回调就不画停止按钮。 */

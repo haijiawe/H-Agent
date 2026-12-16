@@ -1,10 +1,10 @@
 # 浏览器验收门禁
 
-这是一条**真实浏览器**门禁，不是 jsdom 单测的替代品。它启动真正的 `haijiawe web` 二进制，
+这是一条**真实浏览器**门禁，不是 jsdom 单测的替代品。它启动真正的 `agent web` 二进制，
 再用本机的 Edge/Chrome（headless）通过 CDP 打开会话页，检查只有浏览器才会暴露的契约：
 
-1. `haijiawe_token` 是 `HttpOnly`、`SameSite=Strict`、`Path=/` 的 cookie；
-2. 会话 WebSocket 的握手是 `101`，并且回显 `haijiawe.v1` 子协议；
+1. `agent_token` 是 `HttpOnly`、`SameSite=Strict`、`Path=/` 的 cookie；
+2. 会话 WebSocket 的握手是 `101`，并且回显 `agent.v1` 子协议；
 3. 三列外壳、会话头、消息输入框、空转录都挂上了；
 4. 从真实输入框发一条消息，模型回合经本地脚本化 provider 返回并在 transcript 里显示；
 5. 同一页触发一次工作区外 `fs_write`，审批框出现、批准后工具执行、tool result 回到
@@ -22,21 +22,21 @@
 先构建二进制：
 
 ```powershell
-cargo build -p haijiawe-cli --offline
+cargo build -p agent-cli --offline
 node tests/browser/check.mjs
 ```
 
 本机（非 ASCII 检出）通常要带目标目录：
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\haijiawe-target\haijiawe'
+$env:CARGO_TARGET_DIR = 'C:\agent-target\agent'
 node tests/browser/check.mjs
 ```
 
 也可以显式指定：
 
 ```powershell
-node tests/browser/check.mjs --binary C:\haijiawe-target\haijiawe\debug\haijiawe.exe
+node tests/browser/check.mjs --binary C:\agent-target\agent\debug\agent.exe
 node tests/browser/check.mjs --browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
 ```
 
@@ -67,12 +67,12 @@ Node 22+ 与 Edge/Chrome/Chromium 缺一不可，所以工具只在两者都在�
 `check.ps1 -Browser` 会在上面的界面门禁之后自动跑：
 
 ```powershell
-cargo run -q -p haijiawe-tool --offline --example browser_check
+cargo run -q -p agent-tool --offline --example browser_check
 ```
 
-这个示例用一张临时页面证明 Rust 包装、Node helper、`haijiawe_exec::Pipe` 与本机浏览器
-能一起工作；它不替代上面的 HAIJIWE 界面门禁，两者关心不同的页面。设置
-`HAIJIWE_BROWSER_REMOTE_URL` 时，示例会额外打开一个真实远程页面，验证
+这个示例用一张临时页面证明 Rust 包装、Node helper、`agent_exec::Pipe` 与本机浏览器
+能一起工作；它不替代上面的 AGENT 界面门禁，两者关心不同的页面。设置
+`AGENT_BROWSER_REMOTE_URL` 时，示例会额外打开一个真实远程页面，验证
 `allowRemote:true` 的路径；门禁不设置这个变量，离线机器仍然只跑本地页面。
 
 ## 边界

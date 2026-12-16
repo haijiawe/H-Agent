@@ -8,9 +8,9 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, RwLock};
 
-use haijiawe_llm::ToolSpec;
-use haijiawe_mcp::{CallResult, Client, Content, ToolDef, Transport};
-use haijiawe_tool::{
+use agent_llm::ToolSpec;
+use agent_mcp::{CallResult, Client, Content, ToolDef, Transport};
+use agent_tool::{
     effective_limits, truncate, Call, Limits, Meta, Registry, Result as ToolResult, Tool,
     ACTION_ASK, CODE_TIMEOUT, ERR_BAD_ARGS,
 };
@@ -327,7 +327,7 @@ pub(super) struct McpRefreshTool {
     pub(super) client: Arc<Mutex<Box<dyn Client>>>,
     pub(super) server: String,
     pub(super) registry: Arc<Registry>,
-    pub(super) extra: Arc<RwLock<Vec<haijiawe_tool::Rule>>>,
+    pub(super) extra: Arc<RwLock<Vec<agent_tool::Rule>>>,
     /// Full bridge names this server's tool surface owned at the previous
     /// refresh. Only these may be removed; another server's tools share the
     /// registry but not this set.
@@ -388,7 +388,7 @@ impl McpRefreshTool {
             let existed = self.registry.upsert_arc(Arc::new(tool)).is_some();
             if !existed {
                 added.push(name.clone());
-                push_bridge_rule(&self.extra, haijiawe_tool::Rule::new(name, "", ACTION_ASK));
+                push_bridge_rule(&self.extra, agent_tool::Rule::new(name, "", ACTION_ASK));
             }
         }
 
@@ -410,7 +410,7 @@ impl McpRefreshTool {
         (total, added, removed, skipped)
     }
 
-    fn apply_resources(&self, list: Vec<haijiawe_mcp::ResourceDef>) -> ListRefresh {
+    fn apply_resources(&self, list: Vec<agent_mcp::ResourceDef>) -> ListRefresh {
         let next: BTreeSet<String> = list
             .iter()
             .map(|resource| resource.uri.trim().to_string())
@@ -432,7 +432,7 @@ impl McpRefreshTool {
             if !existed {
                 push_bridge_rule(
                     &self.extra,
-                    haijiawe_tool::Rule::new(self.resource_name.clone(), "", ACTION_ASK),
+                    agent_tool::Rule::new(self.resource_name.clone(), "", ACTION_ASK),
                 );
             }
         }
@@ -447,7 +447,7 @@ impl McpRefreshTool {
         (total, added, removed)
     }
 
-    fn apply_prompts(&self, list: Vec<haijiawe_mcp::PromptDef>) -> ListRefresh {
+    fn apply_prompts(&self, list: Vec<agent_mcp::PromptDef>) -> ListRefresh {
         let next: BTreeSet<String> = list
             .iter()
             .map(|prompt| prompt.name.trim().to_string())
@@ -470,7 +470,7 @@ impl McpRefreshTool {
             if !existed {
                 push_bridge_rule(
                     &self.extra,
-                    haijiawe_tool::Rule::new(self.prompt_name.clone(), "", ACTION_ASK),
+                    agent_tool::Rule::new(self.prompt_name.clone(), "", ACTION_ASK),
                 );
             }
         }
@@ -650,11 +650,11 @@ pub(super) struct McpPromptTool {
     pub(super) server: String,
     pub(super) spec: ToolSpec,
     pub(super) limits: Limits,
-    pub(super) prompts: Vec<haijiawe_mcp::PromptDef>,
+    pub(super) prompts: Vec<agent_mcp::PromptDef>,
 }
 
 pub(super) fn missing_required_prompt_args(
-    prompt: &haijiawe_mcp::PromptDef,
+    prompt: &agent_mcp::PromptDef,
     arguments: &Value,
 ) -> Vec<String> {
     let Some(values) = arguments.as_object() else {
@@ -766,17 +766,17 @@ impl McpTool {
         out
     }
 
-    fn failure_code(&self, err: &haijiawe_mcp::Error) -> &'static str {
+    fn failure_code(&self, err: &agent_mcp::Error) -> &'static str {
         match err {
             // Sticky by design: the same client will never answer again, so a
             // retry is a guaranteed lost turn.
-            haijiawe_mcp::Error::ServerGone(_) => CODE_MCP_SERVER_GONE,
-            haijiawe_mcp::Error::Timeout(_) => CODE_TIMEOUT,
+            agent_mcp::Error::ServerGone(_) => CODE_MCP_SERVER_GONE,
+            agent_mcp::Error::Timeout(_) => CODE_TIMEOUT,
             _ => CODE_MCP_CALL_FAILED,
         }
     }
 
-    fn failure_text(&self, code: &str, err: &haijiawe_mcp::Error) -> String {
+    fn failure_text(&self, code: &str, err: &agent_mcp::Error) -> String {
         match code {
             CODE_MCP_SERVER_GONE => format!(
                 "{}: MCP server {:?} is gone ({err}). Do not retry this tool: that server will not answer again in this session. Continue without its tools, or tell the user the server needs to be restarted.",
@@ -842,7 +842,7 @@ pub(super) fn transport_of(value: &str) -> Transport {
 /// capability is read, not guessed: a server that only has `resources: {}` may
 /// answer `resources/list` and still never emit an update.
 pub(super) fn mcp_change_surface(capabilities: &Value) -> bool {
-    haijiawe_mcp::change_surface(capabilities)
+    agent_mcp::change_surface(capabilities)
 }
 
 /// Which of one server's lists promised that they can change. MCP lets each
@@ -901,7 +901,7 @@ pub(super) fn mcp_spec(name: &str, server: &str, remote: &str, def: &ToolDef) ->
 pub(super) fn mcp_resource_spec(
     name: &str,
     server: &str,
-    resources: &[haijiawe_mcp::ResourceDef],
+    resources: &[agent_mcp::ResourceDef],
 ) -> ToolSpec {
     let mut lines = Vec::new();
     for resource in resources.iter().take(40) {
@@ -936,7 +936,7 @@ pub(super) fn mcp_resource_spec(
 pub(super) fn mcp_prompt_spec(
     name: &str,
     server: &str,
-    prompts: &[haijiawe_mcp::PromptDef],
+    prompts: &[agent_mcp::PromptDef],
 ) -> ToolSpec {
     let mut lines = Vec::new();
     let names: Vec<&str> = prompts.iter().map(|p| p.name.as_str()).collect();

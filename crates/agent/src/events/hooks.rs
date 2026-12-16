@@ -17,8 +17,8 @@
 
 use std::sync::Arc;
 
-use haijiawe_core::{Error, ErrorKind, Result};
-use haijiawe_llm::{Message, Request, ToolCall, ToolSpec};
+use agent_core::{Error, ErrorKind, Result};
+use agent_llm::{Message, Request, ToolCall, ToolSpec};
 use serde_json::json;
 
 use crate::ToolResult;
@@ -685,7 +685,7 @@ fn hook_wrong_phase(name: &str, ran_as: &str, returned: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haijiawe_llm::Message;
+    use agent_llm::Message;
 
     fn user(text: &str) -> Message {
         Message::user(text)

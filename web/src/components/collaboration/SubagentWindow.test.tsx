@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { HaijiaweApi } from '../../api/core/client';
+import type { AgentApi } from '../../api/core/client';
 import type { SubagentRow } from '../../api/collaboration/subagents';
 import { interact, mount, waitFor } from '../../test/render';
 import { SubagentWindow } from './SubagentWindow';
@@ -30,7 +30,7 @@ function event(seq: number, type: string, payload: unknown): Record<string, unkn
 
 function fakeApi(
   batches: readonly unknown[][],
-): { api: HaijiaweApi; calls: Array<[string, number, number]> } {
+): { api: AgentApi; calls: Array<[string, number, number]> } {
   const calls: Array<[string, number, number]> = [];
   const events = vi.fn(async (id: string, after: number, limit: number) => {
     calls.push([id, after, limit]);
@@ -51,7 +51,7 @@ function fakeApi(
       nextAfter: last,
     };
   });
-  return { api: { events } as unknown as HaijiaweApi, calls };
+  return { api: { events } as unknown as AgentApi, calls };
 }
 
 describe('SubagentWindow', () => {
@@ -164,7 +164,7 @@ describe('SubagentWindow', () => {
     const events = vi.fn(async () => {
       throw new Error('no such session log');
     });
-    const broken = { ...api, events } as unknown as HaijiaweApi;
+    const broken = { ...api, events } as unknown as AgentApi;
     const view = mount(
       <SubagentWindow api={broken} child={child()} live={false} onClose={() => undefined} />,
     );

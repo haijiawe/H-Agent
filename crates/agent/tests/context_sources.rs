@@ -12,10 +12,10 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use haijiawe_agent::sources_turn::SessionReader;
-use haijiawe_agent::{Agent, Options};
-use haijiawe_context::sources::Limits;
-use haijiawe_llm::{Delta, Request};
+use agent_agent::sources_turn::SessionReader;
+use agent_agent::{Agent, Options};
+use agent_context::sources::Limits;
+use agent_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 
@@ -37,10 +37,8 @@ fn final_text(text: &str) -> Response {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "haijiawe-sources-turn-{name}-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("agent-sources-turn-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     dir
@@ -51,7 +49,7 @@ fn run_with_log(
     context: Option<Limits>,
     workspace: &str,
     prompt: &str,
-) -> (Request, Vec<haijiawe_core::Event>) {
+) -> (Request, Vec<agent_core::Event>) {
     run_with_reader(context, workspace, prompt, None)
 }
 
@@ -61,7 +59,7 @@ fn run_with_reader(
     workspace: &str,
     prompt: &str,
     reader: Option<SessionReader>,
-) -> (Request, Vec<haijiawe_core::Event>) {
+) -> (Request, Vec<agent_core::Event>) {
     let path = temp_log("sources-turn");
     let store = open_store(&path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
@@ -86,7 +84,7 @@ fn run(context: Option<Limits>, workspace: &str, prompt: &str) -> Request {
 }
 
 /// The `request/context` rows of a log, oldest first.
-fn context_rows(events: &[haijiawe_core::Event]) -> Vec<serde_json::Value> {
+fn context_rows(events: &[agent_core::Event]) -> Vec<serde_json::Value> {
     events
         .iter()
         .filter(|event| event.typ == "request/context")
@@ -224,7 +222,7 @@ fn a_refused_reference_is_counted_on_the_row() {
 /// file segment re-renders to the same value, the time segment does not.
 #[test]
 fn the_logged_digest_matches_a_re_render_and_the_time_segment_moves() {
-    use haijiawe_context::sources::{render, Need};
+    use agent_context::sources::{render, Need};
 
     let workspace = scratch("digest");
     std::fs::write(workspace.join("a.txt"), "the answer is 42\n").expect("write");
@@ -256,7 +254,7 @@ fn the_logged_digest_matches_a_re_render_and_the_time_segment_moves() {
             .map(|part| part["digest"].as_str().unwrap_or_default().to_string())
             .unwrap_or_default()
     };
-    let rendered = |rendered: &haijiawe_context::sources::Rendered, id: &str| {
+    let rendered = |rendered: &agent_context::sources::Rendered, id: &str| {
         rendered
             .segments
             .iter()
@@ -310,7 +308,7 @@ fn a_session_reference_is_read_by_the_attached_reader() {
     );
     let called = seen.lock().expect("seen").clone();
     assert_eq!(called.len(), 1, "{called:?}");
-    let cap = haijiawe_context::sources::DEFAULT_SESSION_BYTES;
+    let cap = agent_context::sources::DEFAULT_SESSION_BYTES;
     assert_eq!(
         called[0],
         format!("s_prev|Some(6)|Some(9)|{cap}"),

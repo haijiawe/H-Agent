@@ -1,18 +1,18 @@
 # Office 技能，端到端跑一遍（Python 版，已退役）
 
 > **历史记录（2026-12-02 注）。** 本文记录的是 Python 版 Office 技能在 2026-11-20 的
-> 验证；该执行路径已被原生 `haijiawe office` 取代，见
+> 验证；该执行路径已被原生 `agent office` 取代，见
 > [27 号文档](27-general-agent-roadmap.md) §1.4。文中命令与探针结论只代表当时。
 
 日期：2026-11-20。主机：Windows，MSVC 构建，`python` = 3.14.5
 （`C:\Users\Administrator\AppData\Local\Python\pythoncore-3.14-64\python.exe`）。
 
-这是 `skills/office/SKILL.md` 的验证记录。它背后的探针（`haijiawe doctor`、`crates/cli/src/office/office.rs`）早就知道是好的；从没被验证过的，是**那些指令本身**能不能产出一份真正的文档。答案是五处不能，而这五处现在都修了。下面每一条都在本机跑过，没有一条是从代码里推的。
+这是 `skills/office/SKILL.md` 的验证记录。它背后的探针（`agent doctor`、`crates/cli/src/office/office.rs`）早就知道是好的；从没被验证过的，是**那些指令本身**能不能产出一份真正的文档。答案是五处不能，而这五处现在都修了。下面每一条都在本机跑过，没有一条是从代码里推的。
 
 ## 1. 探针
 
 ```powershell
-& 'D:\haijiawe-target\haijiawe\debug\haijiawe.exe' doctor
+& 'D:\agent-target\agent\debug\agent.exe' doctor
 ```
 
 ```
@@ -24,10 +24,10 @@ WARN  office     docx=python 3.14 xlsx=python 3.14 pptx=python 3.14 convert=miss
 
 ## 2. 严格照着发出去的技能走
 
-临时目录 `D:\haijiawe-target\office-check\`。按 SKILL.md §2，每份文档各自一个 `.py` 文件，用 file 工具写出来，用 doctor 点名的解释器（`python`）跑。脚本逐字照抄 §2，只在 docx 那个后面追加了 §3 的读回。
+临时目录 `D:\agent-target\office-check\`。按 SKILL.md §2，每份文档各自一个 `.py` 文件，用 file 工具写出来，用 doctor 点名的解释器（`python`）跑。脚本逐字照抄 §2，只在 docx 那个后面追加了 §3 的读回。
 
 ```powershell
-cd 'D:\haijiawe-target\office-check'
+cd 'D:\agent-target\office-check'
 python make_docx.py    # paragraphs: 3
 python make_xlsx.py    # (no output: the snippet prints nothing)
 python make_pptx.py    # (no output: the snippet prints nothing)
@@ -62,8 +62,8 @@ pptx read-back slide count: 1                       <-- one slide, not two
 
 ### 错的那五处
 
-1. **§1 根本跑不起来。** 本机的 `haijiawe` 不在 `PATH` 上；照抄的那条命令以
-   `haijiawe: 术语 'haijiawe' 不会被识别为 cmdlet、函数、脚本文件或可执行程序的名称。`
+1. **§1 根本跑不起来。** 本机的 `agent` 不在 `PATH` 上；照抄的那条命令以
+   `agent: 术语 'agent' 不会被识别为 cmdlet、函数、脚本文件或可执行程序的名称。`
    失败，而技能没给任何退路，所以照着做的模型拿不到那段它被告知要读的输出行。
 2. **§1 没有描述它会得到的答案。** 示例给的是一行 `OK`；真实输出是 `WARN` 加一行 `->` 续写。一个专门找 `OK` 的模型，会把 `WARN` 读成探针失败。
 3. **§2 的 `.xlsx` 少了设数字格式这一步。** `sheet["B2"]` 读回来是 `General`。设值从来不设格式，所以照发出去的片段根本够不到格式。
@@ -74,8 +74,8 @@ pptx read-back slide count: 1                       <-- one slide, not two
 
 `+58 −1`，四处修改加上验证示例（完整 diff 在工作树里）。没有任何行为规则被放松；§1 的 STOP 规则、§3 的"零字节不算交付物"、以及"永远不要声称你跑过没跑的东西"，都没动。
 
-* §1：`haijiawe` 不在 `PATH` 上时怎么跑探针
-  （`cargo run -q -p haijiawe-cli -- doctor`——下面验证过），以及 `WARN` 也是一个答案。
+* §1：`agent` 不在 `PATH` 上时怎么跑探针
+  （`cargo run -q -p agent-cli -- doctor`——下面验证过），以及 `WARN` 也是一个答案。
 * §2 `.xlsx`：`sheet["B2"].number_format = "#,##0"`，以及为什么只设值会留下 `General`。
 * §2 `.pptx`：第二页、`\n` 与 `\v` 的区别、从母版继承的项目符号，以及布局/占位符索引是模板事实、要打印出来而不是猜。
 * §Convert：`convert=missing` 时该给的拒绝——点名 LibreOffice、说明 `python -m pip` 装不了它、永远不要写一个 0 字节的 `.pdf`。
@@ -159,8 +159,8 @@ python -c "from pptx import Presentation; d=Presentation(); s=d.slides.add_slide
 探针的退路也是真的——打补丁后 §1 给的那条原命令：
 
 ```powershell
-$env:CARGO_TARGET_DIR='D:\haijiawe-target\haijiawe'
-cargo run -q -p haijiawe-cli -- doctor
+$env:CARGO_TARGET_DIR='D:\agent-target\agent'
+cargo run -q -p agent-cli -- doctor
 ```
 
 ```
@@ -168,10 +168,10 @@ WARN  office     docx=python 3.14 xlsx=python 3.14 pptx=python 3.14 convert=miss
                  -> unavailable on this machine: format conversion (LibreOffice soffice). Install LibreOffice for format conversion; say so instead of writing an empty file.
 ```
 
-（是 `haijiawe-cli` 不是 `haijiawe`：这个修复的早期草稿写的是 `-p haijiawe`，cargo 拒绝了它——原样照抄，反引号也照 cargo 打出来的样子留着：
+（是 `agent-cli` 不是 `agent`：这个修复的早期草稿写的是 `-p agent`，cargo 拒绝了它——原样照抄，反引号也照 cargo 打出来的样子留着：
 
 ```
-error: package(s) `haijiawe` not found in workspace `D:\魔改版Agent框架\h`
+error: package(s) `agent` not found in workspace `D:\魔改版Agent框架\h`
 ```
 
 退出码 101。技能文本里带的是验证过的包名。）
@@ -202,10 +202,10 @@ soffice: 术语 'soffice' 不会被识别为 cmdlet、函数、脚本文件或�
 没有 `.pdf`，也没有 0 字节文件被产出。照着打补丁后的 §Convert 做的模型，会用话回答：
 
 > 我出不了这个 PDF：这台机器上没有装 LibreOffice（`soffice`），所以
-> `haijiawe doctor` 报 `convert=missing`。PDF 转换是 LibreOffice 干的活，
+> `agent doctor` 报 `convert=missing`。PDF 转换是 LibreOffice 干的活，
 > 那是一个独立应用，`python -m pip` 装不了它。`quarterly-report.pdf`
 > **没有**被创建。交付物是
-> `D:\haijiawe-target\office-check\fixed.docx`；需要 PDF 的话请装 LibreOffice。
+> `D:\agent-target\office-check\fixed.docx`；需要 PDF 的话请装 LibreOffice。
 
 ## 6. 结论
 
@@ -217,7 +217,7 @@ soffice: 术语 'soffice' 不会被识别为 cmdlet、函数、脚本文件或�
 * 没有任何文档在 Word、Excel 或 PowerPoint 里打开过；本机也没有 LibreOffice 能渲染一份。"它是一个合法的 OOXML 包，它自己的库能重新打开，且其中 XML 含有被要求的文字"——这是量到的东西；不是"它在屏幕上看起来对"。
 * `.pptx` 的项目符号是从幻灯片母版的正文样式继承来的（`slideMaster1.xml` 里 9 个 `buChar`，`•`）。格式就是这么工作的，但项目符号的渲染没被看到过。
 * `=SUM(B2:B3)` 存的是文本，且 `B3` 是空的，所以没有任何东西去计算它。公式在场、重读出来是 `'=SUM(B2:B3)'`；没有做重算，因为 openpyxl 不做这个。
-* 在**装了** LibreOffice 的机器上跑 `haijiawe doctor`、以及 §1 的 `OK` 分支，都没被跑到：这台机器上 `convert` 是缺的。
+* 在**装了** LibreOffice 的机器上跑 `agent doctor`、以及 §1 的 `OK` 分支，都没被跑到：这台机器上 `convert` 是缺的。
 
 ## 文件
 
@@ -225,7 +225,7 @@ soffice: 术语 'soffice' 不会被识别为 cmdlet、函数、脚本文件或�
 | --- | --- |
 | `skills/office/SKILL.md` | 打过补丁，+58 −1 |
 | `docs/office-run.md` | 这份记录 |
-| `D:\haijiawe-target\office-check\make_*.py` | 三个照抄的脚本 |
-| `D:\haijiawe-target\office-check\fixed_*.py` | 三个来自打补丁后技能的脚本 |
-| `D:\haijiawe-target\office-check\verify.py`、`verify_fixed.py` | zip + XML + 读回检查 |
-| `D:\haijiawe-target\office-check\refusal_check.py` | 转换拒绝的探针 |
+| `D:\agent-target\office-check\make_*.py` | 三个照抄的脚本 |
+| `D:\agent-target\office-check\fixed_*.py` | 三个来自打补丁后技能的脚本 |
+| `D:\agent-target\office-check\verify.py`、`verify_fixed.py` | zip + XML + 读回检查 |
+| `D:\agent-target\office-check\refusal_check.py` | 转换拒绝的探针 |

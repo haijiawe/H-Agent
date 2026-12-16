@@ -31,8 +31,8 @@ describe('WorkSurfaceDetails', () => {
         files={files}
         addedLines={12}
         removedLines={3}
-        workspace="haijiawe-master"
-        workspacePath="E:\\GitHub\\我的项目\\haijiawe-master"
+        workspace="agent-master"
+        workspacePath="E:\\GitHub\\我的项目\\agent-master"
         workbench="通用"
         model="deepseek-v4"
         blocksLabel={null}
@@ -56,7 +56,7 @@ describe('WorkSurfaceDetails', () => {
     expect(mounted.container.textContent).toContain('读现有接口');
     expect(mounted.container.textContent).toContain('接上保存按钮');
     expect(mounted.container.textContent).toContain('web/src/App.tsx');
-    expect(mounted.container.textContent).toContain('haijiawe-master');
+    expect(mounted.container.textContent).toContain('agent-master');
     expect(mounted.container.textContent).toContain('deepseek-v4');
 
     mounted.unmount();

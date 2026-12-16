@@ -19,17 +19,17 @@ pub(super) fn cycle(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Wr
     let run_root = options
         .out
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join("haijiawe-cycle").join(run_id()));
+        .unwrap_or_else(|| std::env::temp_dir().join("agent-cycle").join(run_id()));
 
     let repo = match primary_repo_root() {
         Ok(path) => path,
         Err(message) => {
-            let _ = writeln!(stderr, "haijiawe self: repository: {message}");
+            let _ = writeln!(stderr, "agent self: repository: {message}");
             return EXIT_FAILURE;
         }
     };
     if let Err(message) = require_clean(&repo) {
-        let _ = writeln!(stderr, "haijiawe self: {message}");
+        let _ = writeln!(stderr, "agent self: {message}");
         return EXIT_FAILURE;
     }
 
@@ -51,7 +51,7 @@ pub(super) fn cycle(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Wr
     if let Err(err) = fs::create_dir_all(&run_root) {
         let _ = writeln!(
             stderr,
-            "haijiawe self: cannot create {}: {err}",
+            "agent self: cannot create {}: {err}",
             run_root.display()
         );
         return EXIT_FAILURE;
@@ -86,7 +86,7 @@ pub(super) fn cycle(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Wr
         if let Err(err) = fs::create_dir_all(&round_root) {
             let _ = writeln!(
                 stderr,
-                "haijiawe self: cannot create {}: {err}",
+                "agent self: cannot create {}: {err}",
                 round_root.display()
             );
             report.result = "eval-error".to_string();
@@ -198,7 +198,7 @@ fn render_cycle(
                 let _ = writeln!(stdout, "{text}");
             }
             Err(err) => {
-                let _ = writeln!(stderr, "haijiawe self: json: {err}");
+                let _ = writeln!(stderr, "agent self: json: {err}");
                 return EXIT_FAILURE;
             }
         }

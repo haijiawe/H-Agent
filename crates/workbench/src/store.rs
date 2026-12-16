@@ -282,7 +282,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "haijiawe-workbench-store-{tag}-{}",
+            "agent-workbench-store-{tag}-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);

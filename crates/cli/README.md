@@ -1,18 +1,18 @@
 ---
 dir: crates/cli
 layer: L3
-role: the haijiawe binary: argument parsing, chat/web/daemon/doctor/index/session/trace/eval/verify/pr/goal/schedule/job/plugin/expert/team/market/auth/mcp, usage, version
+role: the agent binary: argument parsing, chat/web/daemon/doctor/index/session/trace/eval/verify/pr/goal/schedule/job/plugin/expert/team/market/auth/mcp, usage, version
 public: [run, reorder_flags, command_after_flags, VERSION, COMMIT, USAGE, EXIT_OK, EXIT_FAILURE, EXIT_USAGE]
-may_import: [haijiawe-core, haijiawe-exec, haijiawe-config, haijiawe-context, haijiawe-sandbox, haijiawe-llm, haijiawe-session, haijiawe-agent, haijiawe-tool, haijiawe-server, haijiawe-protocol, haijiawe-store, haijiawe-mcp, haijiawe-skill, haijiawe-subagent, haijiawe-net, haijiawe-goal, haijiawe-schedule, haijiawe-market, haijiawe-plugin, haijiawe-experts, haijiawe-team, haijiawe-workbench, haijiawe-runtime]
+may_import: [agent-core, agent-exec, agent-config, agent-context, agent-sandbox, agent-llm, agent-session, agent-agent, agent-tool, agent-server, agent-protocol, agent-store, agent-mcp, agent-skill, agent-subagent, agent-net, agent-goal, agent-schedule, agent-market, agent-plugin, agent-experts, agent-team, agent-workbench, agent-runtime]
 must_not: []
 gate: make arch
 ---
 
-# haijiawe-cli
+# agent-cli
 
 ## 做什么
 
-`haijiawe-cli` 提供 `haijiawe` 可执行文件。它把参数解析、帮助文本、版本快路径、`chat`/`web`/`doctor`/
+`agent-cli` 提供 `agent` 可执行文件。它把参数解析、帮助文本、版本快路径、`chat`/`web`/`doctor`/
 `index`/`session`/`trace`/`eval`/`verify`/`pr` 集中在一个可测试的 `run(args, stdout, stderr)` 入口里，`main.rs` 只负责
 取进程参数和设置退出码。`--version` 不读取配置：配置文件损坏时版本仍必须可用。`chat` 在 stdout 只
 输出回答，诊断走 stderr；流式输出在步号变化时插入换行（Go D2 修复）。`web` 在 loopback 起本地
@@ -24,14 +24,14 @@ HTTP/WS 服务并把带 token 的 URL 打到 stderr；所有日志追加由 serv
 `chat`/`web`/`verify` 的 `--ssh <target> --ssh-workspace <dir>` 只把 `shell` 命令交给
 OpenSSH（`full-access` 才接受，远端账号就是边界）；`--ssh-port`/`--ssh-identity` 可显式指定
 端口与身份文件，否则沿用 `~/.ssh/config`。默认模式下文件工具、`worktree` 与会话日志仍在本机，所以远端
-目录必须是一棵双方都可写的活的共享树（共享挂载或正在运行的双向同步；一次性 clone 不算），启动时（`verify --dry-run` 除外）会在两边 `.haijiawe` 各写一个标记并互相读回，不一致或只读就退 `1`。
-`haijiawe chat --ssh-fs` 与 `haijiawe web --ssh-fs` 是另一个模式：`chat` 把
+目录必须是一棵双方都可写的活的共享树（共享挂载或正在运行的双向同步；一次性 clone 不算），启动时（`verify --dry-run` 除外）会在两边 `.agent` 各写一个标记并互相读回，不一致或只读就退 `1`。
+`agent chat --ssh-fs` 与 `agent web --ssh-fs` 是另一个模式：`chat` 把
 `fs_read`/`fs_write`/`fs_edit`/`fs_glob`/`fs_grep` 整套换成远端后端，并把 `read_image`、
 `read_media`、`environment`、`present`、`worktree` 换成远端实现，直接操作 `--ssh-workspace`，不要求共享树；`web` 还把
 文件树、打开/保存/还原、diff、搜索与终端接到同一棵远端树。远端 `read_media` 复用同一套容器解析，读文件头尾，
 `attach` 可把 ≤8 MiB 整文件变成 audio/video part；远端不跑 ffmpeg/ASR，所以 `frames`/`transcript` 会明确拒绝。
 远端模式下本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、`environment`、`present` 不注册，`browser_check` 也不注册（它需要本机浏览器并写本地截图）；远端
-`worktree` 的 checkout 要用 `shell` 进入，因为 `fs_*` 的活动根仍是远端工作区；`shell` 兜底。`haijiawe verify --remote-check --ssh … --ssh-workspace …` 可以只跑
+`worktree` 的 checkout 要用 `shell` 进入，因为 `fs_*` 的活动根仍是远端工作区；`shell` 兜底。`agent verify --remote-check --ssh … --ssh-workspace …` 可以只跑
 共享树探测并退出，不读 environment 清单。默认远端 shell 不是 remote sandbox；`--ssh-fs` 代理五个
 文本文件工具、远端图片/环境/产物读者与浏览器文件面，不承诺远端写限制。边界见 ADR-0006 与
 ADR-0007。
@@ -40,14 +40,14 @@ ADR-0007。
 进程的旗标。`pr --verify` 也接受同一组 `--ssh*` 旗标，把验证命令送到远端，并在草稿的
 `verify.remote` 里记录目标。`--publish` 是显式写入路径：要求干净工作树和显式 `--base <branch>`，在 `HEAD`
 处创建/校验 `--branch`，`git push --set-upstream`（不 commit、不 force）后调用 GitHub REST
-创建 PR；token 只从环境或 `HAIJIWE_CREDENTIALS` 读，绝不打印；HTTPS remote 的 push 也用它
+创建 PR；token 只从环境或 `AGENT_CREDENTIALS` 读，绝不打印；HTTPS remote 的 push 也用它
 （子进程的 Git `http.extraheader`，不进 argv），SSH/本地 remote 走自己的传输。推送成功而
 API 失败时，分支仍在远端，报告的 `pushed` 与 `error` 不互相掩盖。`--json` 给稳定对象，
 Markdown 在 `markdown` 字段里。
 
 ## 目录
 
-`src/` 根只放 `lib.rs`、`main.rs`，以及原本就按目录组织的 `habit/`、`selfcmd/`。功能模块按用户能叫出的命令分目录；`lib.rs` 是唯一的模块清单，`#[path]` 只负责把文件映射到功能目录，模块路径仍是 `crate::chat` 这类平面名字，外部 `haijiawe_cli::evalcmd` 等路径不用改。
+`src/` 根只放 `lib.rs`、`main.rs`，以及原本就按目录组织的 `habit/`、`selfcmd/`。功能模块按用户能叫出的命令分目录；`lib.rs` 是唯一的模块清单，`#[path]` 只负责把文件映射到功能目录，模块路径仍是 `crate::chat` 这类平面名字，外部 `agent_cli::evalcmd` 等路径不用改。
 
 | 目录 | 负责什么 |
 | --- | --- |
@@ -64,7 +64,7 @@ Markdown 在 `markdown` 字段里。
 | `src/shared/` | 跨命令附件、context wire 与 flag 解析 |
 | `src/auth/` | OAuth 登录与 token 解析 |
 | `src/workspace/` | 能力包解析与 workbench 切换 |
-| `src/web/` | `haijiawe web` 浏览器服务命令，以及 `daemon` 的宿主生命周期 |
+| `src/web/` | `agent web` 浏览器服务命令，以及 `daemon` 的宿主生命周期 |
 
 新增文件先选功能目录，再在 `lib.rs` 里加一条 `#[path = "<dir>/<file>.rs"]`；不要重新把 `.rs` 放回 `src/` 根。测试跟着源文件放在同一个文件里，集成测试仍在 `crates/cli/tests/`。
 
@@ -77,14 +77,14 @@ Markdown 在 `markdown` 字段里。
 - `write_json`, `one_line`, `wants_help`, `default_data_dir`, `new_session_id`, `civil_from_epoch`,
   `epoch_stamp`：子命令共用的输出、时间与会话 id 助手（三处命令各写一份就会漂移）。
 - `doctor` 子模块：`Report`/`Check` 的文本表格和稳定 JSON（`rustVersion` 键）。
-- `chat` 子模块：`haijiawe chat [flags] [prompt]` 单轮运行，流式 stdout、诊断 stderr、JSON 报告；
+- `chat` 子模块：`agent chat [flags] [prompt]` 单轮运行，流式 stdout、诊断 stderr、JSON 报告；
   `is_prompt_invocation` 供裸 prompt 简写分派。`--continue` 从日志的 `session/start.workspace`
   找本工作区最新会话；`--cache-friendly` 跳过压缩并在发送前报告系统/工具指纹漂移（不选会话）。
   `RecordingApprover` 在审批前写 `approval/request`、
   在真实回答后写 `approval/decision`（失败用 `cancelled`/`timeout`/`error`，绝不用审批人名字）。
-- `web` 子模块：`haijiawe web [flags]` 在 loopback 起浏览器 UI；server 拥有事件追加，runner 用
+- `web` 子模块：`agent web [flags]` 在 loopback 起浏览器 UI；server 拥有事件追加，runner 用
   `DecisionWatcher` 轮询浏览器回答。
-- `wiring` 子模块：实际装配在 `haijiawe-runtime`；CLI re-export 它，`haijiawe chat` 与 `haijiawe web`
+- `wiring` 子模块：实际装配在 `agent-runtime`；CLI re-export 它，`agent chat` 与 `agent web`
   只负责传入配置、provider、approver、`HostMcpAuth` 和 `MemoryTool`。registry、策略和外部桥
   （MCP 服务器、技能、子代理、插件、专家、团队）仍由一个地方组装，所以两个面不会对
   "哪些工具存在"各说各话。
@@ -101,14 +101,14 @@ Markdown 在 `markdown` 字段里。
   最新列表重建或移除，枚举与描述从下一次模型请求起生效；没声明的面仍固定在启动时。策略用
   `OverlayPolicy`，桥规则可追加而不用重建 `Arc<dyn Policy>`。`skill` 是只读技能根，三种沙箱
   模式都 `allow`；`subagent` 与 `team` 一样，每次调用都要 `ask`，因为 child 是另一次模型调用。
-  `BuildOptions.remote_fs` 为 `Some` 时 registry 里是远端五个 `fs_*`；`haijiawe web` 也把同一个
+  `BuildOptions.remote_fs` 为 `Some` 时 registry 里是远端五个 `fs_*`；`agent web` 也把同一个
   值交给 `ServerOptions.workspace_backend`，所以文件面板与模型工具不会各看一棵树。
 - `indexcmd`/`sessioncmd`/`tracecmd`/`evalcmd`/`verifycmd`/`prcmd`：子命令的 `run` 与它们的 `USAGE`；
   `evalcmd` 的脚本化 provider 驱动真实 agent/session/tool 路径，不调模型也不访问网络；
   `verifycmd` 读仓库清单并把每条命令交给同一个 `ShellTool`，因此沙箱与危险检查不会被绕过；
   `prcmd` 用 `tracecmd` 的只读日志读取器，git 查询带 `--no-optional-locks`，`--verify` 直接调用
   `verifycmd::run`，不另造一套验证路径。
-- `oauth` 模块：`haijiawe auth login|status|logout`。设备码（RFC 8628）与回环授权码 +
+- `oauth` 模块：`agent auth login|status|logout`。设备码（RFC 8628）与回环授权码 +
   PKCE 两条流都由 `oauth` 配置驱动；`oauth.preset` 可填订阅目录里的任意 id。当前目录
   （`crates/config/src/subscription.rs`）包含 Anthropic、OpenAI Codex、Kimi、xAI、
   OpenRouter、GitHub Copilot、WorkBuddy、GLM Coding Plan、MiniMax Code，以及 RelayOne、
@@ -120,16 +120,16 @@ Markdown 在 `markdown` 字段里。
   的 `proxy-ep` 决定动态 API host。WorkBuddy 用浏览器 state/poll 登录，token 文件
   额外保存 `domain`/`backend`，刷新走插件端点；聊天请求带 CodeBuddy 身份头。
   GLM Coding Plan 走 ZCode 的 `oauth/cli/init` + `poll/{flow_id}`，再把 OAuth token
-  在业务面换成一个 `haijiawe-glm-coding-plan` key；MiniMax Code 走带 PKCE 的设备码。
+  在业务面换成一个 `agent-glm-coding-plan` key；MiniMax Code 走带 PKCE 的设备码。
   `-key`/`-key-intl` 是 GLM 的手动 key 版本，给不想开浏览器的操作者。
-  API-key 线路在登录时把 `HAIJIWE_API_KEY` 存进 token 文件。token 原子写入
+  API-key 线路在登录时把 `AGENT_API_KEY` 存进 token 文件。token 原子写入
   `<dataDir>/oauth.json`（Unix `0600`，Windows 当前用户 DPAPI 加密），access token 在
   每次 LLM 请求前按需刷新；同一进程内用互斥锁、跨进程用 `<token>.lock` 文件锁串行化，
   避免并发请求用同一个旧 refresh token 各刷一次。
-  `haijiawe_llm::Options.api_key_provider` 是这条刷新路径的接缝，避免长命 `haijiawe web` 钉住
+  `agent_llm::Options.api_key_provider` 是这条刷新路径的接缝，避免长命 `agent web` 钉住
   一个过期 token；`system_prefix`/`extra_headers` 承载 Claude Code 订阅端点的身份头，
   `Api::Codex` 承载 ChatGPT 后端的 `store:false` 与 `chatgpt-account-id`。
-- `mcp_oauth` 模块：`haijiawe mcp login|status|logout`。只给 HTTP MCP 服务器用，配置在
+- `mcp_oauth` 模块：`agent mcp login|status|logout`。只给 HTTP MCP 服务器用，配置在
   `mcp.servers[].oauth`；`{}` 表示按 RFC 9728/RFC 8414 发现端点，well-known 没有给出
   authorization server 时，未认证请求的 `401` + `WWW-Authenticate: Bearer
   resource_metadata="..."` 是第二发现面；没有 `clientId` 时走 RFC 7591 动态注册，授权码流
@@ -142,32 +142,32 @@ Markdown 在 `markdown` 字段里。
   被跳过并在 notes 里说明，不会静默变成匿名请求。
 - `remote` 模块：只做 `--ssh`/`--ssh-workspace`/`--ssh-port`/`--ssh-identity` 的共同解析与安全判定  （目标和目录必须同时给、端口在 `1..65535`、只接受 `full-access`），以及两种启动探测
   （`check_shared_workspace` / `check_remote_workspace`），然后把
-  `haijiawe_tool::RemoteShell` 交给 wiring；远端认证和 host key 留给 OpenSSH 的 `~/.ssh/config`
-  与 known_hosts。`haijiawe chat --ssh-fs` 把同一个 `RemoteShell` 交给 `wiring` 的 `remote_fs`，
+  `agent_tool::RemoteShell` 交给 wiring；远端认证和 host key 留给 OpenSSH 的 `~/.ssh/config`
+  与 known_hosts。`agent chat --ssh-fs` 把同一个 `RemoteShell` 交给 `wiring` 的 `remote_fs`，
   所以五个文件工具、远端 `read_image`/`environment`/`present` 与 `shell` 使用同一条已验证的
-  SSH 连接参数；`haijiawe web --ssh-fs` 还用 `remote_workspace::remote_backend` 把它包成
+  SSH 连接参数；`agent web --ssh-fs` 还用 `remote_workspace::remote_backend` 把它包成
   `WorkspaceBackend` 交给 server，附件历史钩子在远端模式下也按同一组参数重读图片。
-- `capabilities` 模块：`report(&Config, &Facts) -> haijiawe_server::Report` 把"这个进程此刻能提供
+- `capabilities` 模块：`report(&Config, &Facts) -> agent_server::Report` 把"这个进程此刻能提供
   什么"整理成一份只读快照，供 `GET /api/control/capabilities.ts` 与浏览器面板使用。它只发现、不启动：
   插件走 `Host::discover`，名册与 market 走磁盘扫描，MCP 与技能读配置。做不出结论的项落一行
   诊断而不是让整个报告失败——报告缺席比报告说"没配置"更误导人。
 - `attachments` 模块：`parts_hook(&Path)` 把日志里的附件引用读成 `ContentPart`，让
   image/audio/video 进模型请求（`file`/`diff` 仍是引用）；读不到主体就跳过（少给一个附件不算
   失败），日志里始终只有引用。
-- `context_tools` 模块：已迁到 `haijiawe-runtime`，CLI re-export；`compress`/`decompress`/`search_context`
+- `context_tools` 模块：已迁到 `agent-runtime`，CLI re-export；`compress`/`decompress`/`search_context`
   三个工具与 `hidden_hook(&Path)` 的语义不变。它们**从不写日志**——`compress` 只把要追加的
   payload 放进 `result.meta.contextBlock`，由循环写入，因为日志只有一个写者；`hidden_hook`
-  每轮读一次块区间，下一轮请求就少付那部分 token。放在 runtime 而不是 `haijiawe-context` 里，
+  每轮读一次块区间，下一轮请求就少付那部分 token。放在 runtime 而不是 `agent-context` 里，
   是因为它需要同时看会话、工具与循环，而这些依赖在 L3 才能合法汇合。
 
 ## 依赖与边界
 
-可依赖所有更低层 crate：`haijiawe-core`、`haijiawe-config`、`haijiawe-sandbox`、`haijiawe-llm`、
-`haijiawe-session`、`haijiawe-agent`、`haijiawe-tool`、`haijiawe-server`、`haijiawe-protocol`，以及能力层的
-`haijiawe-store`、`haijiawe-mcp`、`haijiawe-skill`、`haijiawe-subagent`、`haijiawe-net`、
-`haijiawe-goal`、`haijiawe-schedule`、`haijiawe-market`、`haijiawe-plugin`、`haijiawe-experts`、`haijiawe-team`。
+可依赖所有更低层 crate：`agent-core`、`agent-config`、`agent-sandbox`、`agent-llm`、
+`agent-session`、`agent-agent`、`agent-tool`、`agent-server`、`agent-protocol`，以及能力层的
+`agent-store`、`agent-mcp`、`agent-skill`、`agent-subagent`、`agent-net`、
+`agent-goal`、`agent-schedule`、`agent-market`、`agent-plugin`、`agent-experts`、`agent-team`。
 `ctrlc = "3.4"`
-用于 `haijiawe web` 的优雅关停与第二次 Ctrl+C 退出 130（离线缓存已有，避免手写平台信号代码）。
+用于 `agent web` 的优雅关停与第二次 Ctrl+C 退出 130（离线缓存已有，避免手写平台信号代码）。
 不得被其他 crate 导入（`main.rs` 是唯一入口），也不得把 clap 之类的解析器或 async 运行时带进来——
 参数解析是手写的，与 Go 版保持一致。
 

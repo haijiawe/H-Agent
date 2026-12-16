@@ -1,19 +1,19 @@
 // #/host —— 可停靠工作台宿主的真实入口。
 //
 // 与 #/morrow 预览的区别：宿主壳固定左栏会话/中列对话，右栏和底栏是面板；
-// 数据源仍走同一条 useHaijiaweModel，不新写一套 store。
+// 数据源仍走同一条 useAgentModel，不新写一套 store。
 //
 // demo 路由（没有 source=h）只用于看壳：改名/归档/删除都只改
 // 本地模型，不假装写过日志；真实路由的发送、停止、改名、归档、删除都落到
 // SessionStore。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { HaijiaweClient, captureToken } from '../../api/core/client';
+import { AgentClient, captureToken } from '../../api/core/client';
 import { MorrowHostShell, type HostRetryPrompt } from './MorrowHostShell';
 import { CONTINUE_TURN_PROMPT_KEY } from '../../components/session/RetryTurnBanner';
 import { dismissedTurn, dismissTurn } from '../../state/session/attention';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
-import { useHaijiaweModel } from '../shared/haijiaweAdapter';
+import { useAgentModel } from '../shared/agentAdapter';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
 import {
@@ -97,7 +97,7 @@ export function MorrowHostPage({
   useEffect(() => {
     if (!autoSession) return undefined;
     let live = true;
-    const api = new HaijiaweClient({ token: captureToken() });
+    const api = new AgentClient({ token: captureToken() });
     api.listSessions().then(
       (page) => {
         if (!live) return;
@@ -130,7 +130,7 @@ export function MorrowHostPage({
   }, []);
 
   const demo = useMemo(() => demoModel(query.demo ?? DEMO_PRIMARY_ID), [query.demo]);
-  const live = useHaijiaweModel(query.source === 'h' ? query.session : null, version);
+  const live = useAgentModel(query.source === 'h' ? query.session : null, version);
   const base = live ?? demo;
   const activeSessionId = query.source === 'h' ? query.session : null;
 

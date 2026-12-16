@@ -1,4 +1,4 @@
-//! `haijiawe chat` — run one agent turn and stream the answer to stdout.
+//! `agent chat` — run one agent turn and stream the answer to stdout.
 //!
 //! Layer L3. Ported from `forge-go/cmd/forge/chat.go`. The event log is the only
 //! truth: every fact is appended before it is reported, so a restart never loses
@@ -13,12 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use haijiawe_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
-use haijiawe_config::Config;
-use haijiawe_core::{Event, EventType, Result};
-use haijiawe_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
-use haijiawe_session::{Projection, Store};
-use haijiawe_tool::{ApprovalRequest, Approver};
+use agent_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
+use agent_config::Config;
+use agent_core::{Event, EventType, Result};
+use agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+use agent_session::{Projection, Store};
+use agent_tool::{ApprovalRequest, Approver};
 use serde_json::{json, Value};
 
 use crate::reorder_flags;

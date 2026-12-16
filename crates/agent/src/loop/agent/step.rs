@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use haijiawe_core::{Error, EventType};
-use haijiawe_llm::{Message, Request};
+use agent_core::{Error, EventType};
+use agent_llm::{Message, Request};
 use serde_json::{json, Map, Value};
 
 use crate::err::{cancelled_error, code_of, is_cancelled, refusal_error};
@@ -265,7 +265,7 @@ impl Agent {
     pub(super) fn context_fill(
         &self,
         messages: &[Message],
-        specs: &[haijiawe_llm::ToolSpec],
+        specs: &[agent_llm::ToolSpec],
     ) -> Option<usize> {
         let fill = if self.opt.context.compact_at_tokens > 0 {
             let used =
@@ -404,7 +404,7 @@ impl Agent {
             if let Some(limits) = self.opt.sources.as_ref() {
                 if flags.sources.is_none() {
                     let prompt = last_user_text(&messages);
-                    let need = haijiawe_context::sources::Need {
+                    let need = agent_context::sources::Need {
                         workspace: &self.opt.workspace,
                         prompt: &prompt,
                         now_ms: (self.opt.clock)(),
@@ -444,7 +444,7 @@ impl Agent {
                     }
                     Err(e) => {
                         if code_of(&e) == CODE_HOOK_DENIED
-                            || matches!(e.kind(), haijiawe_core::ErrorKind::Refused)
+                            || matches!(e.kind(), agent_core::ErrorKind::Refused)
                         {
                             // DSH: a rejected pre-step closes the turn `blocked`
                             // without an error row, step/start, user/message or
@@ -681,13 +681,13 @@ impl Agent {
             // that must be visible. `session/system` keeps reporting the configured
             // prompt, which is the other fact.
             let (system_bytes, system_fingerprint) = match req.messages.first() {
-                Some(message) if message.role == haijiawe_llm::Role::System => (
+                Some(message) if message.role == agent_llm::Role::System => (
                     message.content.len(),
-                    haijiawe_core::fingerprint(message.content.as_bytes()),
+                    agent_core::fingerprint(message.content.as_bytes()),
                 ),
                 // No system block above the prefix. Absence is one fact with one
                 // digest, not a missing measurement.
-                _ => (0, haijiawe_core::fingerprint(b"")),
+                _ => (0, agent_core::fingerprint(b"")),
             };
             //
             // The tool table gets its own digest because a name list cannot see an
@@ -696,7 +696,7 @@ impl Agent {
             let tools_fingerprint = if req.tools.is_empty() {
                 String::new()
             } else {
-                haijiawe_llm::tools_fingerprint(&req.tools)
+                agent_llm::tools_fingerprint(&req.tools)
             };
             let _ = self.emit(
                 turn,
@@ -854,7 +854,7 @@ impl Agent {
         // to describe, so the route is still updated without a notice row.
         if !history
             .iter()
-            .any(|message| matches!(message.role, haijiawe_llm::Role::Assistant))
+            .any(|message| matches!(message.role, agent_llm::Role::Assistant))
         {
             return;
         }

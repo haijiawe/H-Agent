@@ -7,14 +7,14 @@
 
 mod common;
 
-use common::Fixture;
-use haijiawe_server::providers_route::{
+use agent_server::providers_route::{
     Admin, AdminError, CatalogModel, CatalogReply, CatalogRequest, CurrentModelReply, CustomModel,
     CustomProvider, CustomProviderRequest, CustomProvidersReply, DefaultsReply, DefaultsRequest,
     DraftCatalogRequest, EffortReply, EffortRequest, KeyRequest, ModelDefaults, ModelSwitchReply,
     Mutation, OAuthRequest, OAuthStart, OAuthStatus, ProbeReply, ProbeRequest, SelectRequest,
 };
-use haijiawe_server::{ProviderLine, ProviderReport, ProviderRoute};
+use agent_server::{ProviderLine, ProviderReport, ProviderRoute};
+use common::Fixture;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -272,12 +272,12 @@ fn snapshot() -> ProviderReport {
             auth: "oauth".into(),
             active: true,
             accounts: vec![
-                haijiawe_server::ProviderAccount {
+                agent_server::ProviderAccount {
                     id: String::new(),
                     label: "默认".into(),
                     active: false,
                 },
-                haijiawe_server::ProviderAccount {
+                agent_server::ProviderAccount {
                     id: "work".into(),
                     label: "work".into(),
                     active: true,
@@ -291,14 +291,9 @@ fn snapshot() -> ProviderReport {
 
 #[test]
 fn serves_the_snapshot_without_a_secret() {
-    let fixture = Fixture::with(
-        "haijiawe-providers",
-        "snapshot",
-        "providers-test",
-        |options| {
-            options.providers = snapshot();
-        },
-    );
+    let fixture = Fixture::with("agent-providers", "snapshot", "providers-test", |options| {
+        options.providers = snapshot();
+    });
     let (status, body) = fixture.call("GET", "/api/providers", None);
     assert_eq!(status, 200, "{body}");
     let value: Value = serde_json::from_str(&body).expect("json");
@@ -333,7 +328,7 @@ fn serves_the_snapshot_without_a_secret() {
 
 #[test]
 fn a_server_without_a_snapshot_says_so_instead_of_inventing_a_line() {
-    let fixture = Fixture::start("haijiawe-providers", "empty", "providers-test");
+    let fixture = Fixture::start("agent-providers", "empty", "providers-test");
     let (status, body) = fixture.call("GET", "/api/providers", None);
     assert_eq!(status, 200, "{body}");
     let value: Value = serde_json::from_str(&body).expect("json");
@@ -344,7 +339,7 @@ fn a_server_without_a_snapshot_says_so_instead_of_inventing_a_line() {
 
 #[test]
 fn the_route_is_get_only() {
-    let fixture = Fixture::start("haijiawe-providers", "method", "providers-test");
+    let fixture = Fixture::start("agent-providers", "method", "providers-test");
     let (status, body) = fixture.call("POST", "/api/providers", Some(&serde_json::json!({})));
     assert_eq!(status, 405, "{body}");
 }
@@ -352,7 +347,7 @@ fn the_route_is_get_only() {
 #[test]
 fn the_write_routes_refuse_a_get_and_a_missing_body() {
     let fixture = Fixture::with(
-        "haijiawe-providers",
+        "agent-providers",
         "write-shape",
         "providers-test",
         |options| {
@@ -367,14 +362,9 @@ fn the_write_routes_refuse_a_get_and_a_missing_body() {
 
 #[test]
 fn custom_platforms_are_read_created_and_deleted_without_a_secret() {
-    let fixture = Fixture::with(
-        "haijiawe-providers",
-        "custom",
-        "providers-test",
-        |options| {
-            options.provider_admin = Some(Arc::new(FakeAdmin));
-        },
-    );
+    let fixture = Fixture::with("agent-providers", "custom", "providers-test", |options| {
+        options.provider_admin = Some(Arc::new(FakeAdmin));
+    });
     let (status, body) = fixture.call("GET", "/api/providers/custom", None);
     assert_eq!(status, 200, "{body}");
     let value: Value = serde_json::from_str(&body).expect("json");
@@ -413,7 +403,7 @@ fn custom_platforms_are_read_created_and_deleted_without_a_secret() {
 #[test]
 fn select_and_key_return_the_write_shape_without_echoing_the_key() {
     let fixture = Fixture::with(
-        "haijiawe-providers",
+        "agent-providers",
         "write-key",
         "providers-test",
         |options| {
@@ -447,7 +437,7 @@ fn select_and_key_return_the_write_shape_without_echoing_the_key() {
 
 #[test]
 fn a_probe_is_a_post_that_reports_the_line_without_a_body_or_secret() {
-    let fixture = Fixture::with("haijiawe-providers", "probe", "providers-test", |options| {
+    let fixture = Fixture::with("agent-providers", "probe", "providers-test", |options| {
         options.provider_admin = Some(Arc::new(FakeAdmin));
     });
     let (status, body) = fixture.call(
@@ -469,14 +459,9 @@ fn a_probe_is_a_post_that_reports_the_line_without_a_body_or_secret() {
 
 #[test]
 fn a_catalog_is_a_get_that_returns_declared_model_metadata_without_a_secret() {
-    let fixture = Fixture::with(
-        "haijiawe-providers",
-        "catalog",
-        "providers-test",
-        |options| {
-            options.provider_admin = Some(Arc::new(FakeAdmin));
-        },
-    );
+    let fixture = Fixture::with("agent-providers", "catalog", "providers-test", |options| {
+        options.provider_admin = Some(Arc::new(FakeAdmin));
+    });
     let (status, body) = fixture.call(
         "GET",
         "/api/providers/catalog?provider=anthropic&account=work",
@@ -509,7 +494,7 @@ fn a_catalog_is_a_get_that_returns_declared_model_metadata_without_a_secret() {
 #[test]
 fn a_draft_catalog_post_uses_the_form_without_saving_or_echoing_the_key() {
     let fixture = Fixture::with(
-        "haijiawe-providers",
+        "agent-providers",
         "catalog-draft",
         "providers-test",
         |options| {
@@ -541,14 +526,9 @@ fn a_draft_catalog_post_uses_the_form_without_saving_or_echoing_the_key() {
 
 #[test]
 fn defaults_are_a_post_that_returns_the_saved_shape() {
-    let fixture = Fixture::with(
-        "haijiawe-providers",
-        "defaults",
-        "providers-test",
-        |options| {
-            options.provider_admin = Some(Arc::new(FakeAdmin));
-        },
-    );
+    let fixture = Fixture::with("agent-providers", "defaults", "providers-test", |options| {
+        options.provider_admin = Some(Arc::new(FakeAdmin));
+    });
     let (status, body) = fixture.call(
         "POST",
         "/api/providers/defaults",
@@ -579,14 +559,9 @@ fn defaults_are_a_post_that_returns_the_saved_shape() {
 
 #[test]
 fn effort_is_a_live_post_and_refuses_get() {
-    let fixture = Fixture::with(
-        "haijiawe-providers",
-        "effort",
-        "providers-test",
-        |options| {
-            options.provider_admin = Some(Arc::new(FakeAdmin));
-        },
-    );
+    let fixture = Fixture::with("agent-providers", "effort", "providers-test", |options| {
+        options.provider_admin = Some(Arc::new(FakeAdmin));
+    });
     let (status, body) = fixture.call(
         "POST",
         "/api/providers/effort",
@@ -606,7 +581,7 @@ fn effort_is_a_live_post_and_refuses_get() {
 #[test]
 fn model_switch_is_a_live_post_and_get_reports_the_running_id() {
     let fixture = Fixture::with(
-        "haijiawe-providers",
+        "agent-providers",
         "model-switch",
         "providers-test",
         |options| {
@@ -633,7 +608,7 @@ fn model_switch_is_a_live_post_and_get_reports_the_running_id() {
 
 #[test]
 fn oauth_start_returns_a_pollable_handle_and_unknown_ids_are_404() {
-    let fixture = Fixture::with("haijiawe-providers", "oauth", "providers-test", |options| {
+    let fixture = Fixture::with("agent-providers", "oauth", "providers-test", |options| {
         options.provider_admin = Some(Arc::new(FakeAdmin));
     });
     let (status, body) = fixture.call(
@@ -659,7 +634,7 @@ fn oauth_start_returns_a_pollable_handle_and_unknown_ids_are_404() {
 
 #[test]
 fn a_server_without_a_writer_answers_501_instead_of_pretending() {
-    let fixture = Fixture::start("haijiawe-providers", "no-admin", "providers-test");
+    let fixture = Fixture::start("agent-providers", "no-admin", "providers-test");
     let (status, body) = fixture.call(
         "POST",
         "/api/providers/select",

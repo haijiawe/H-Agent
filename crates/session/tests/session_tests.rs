@@ -1,4 +1,4 @@
-//! Integration tests for `haijiawe-session`.
+//! Integration tests for `agent-session`.
 //!
 //! These tests use the shared oracle under `tests/`: the five event fixtures
 //! and the golden projection. Fixtures are copied to a temporary directory
@@ -11,15 +11,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use haijiawe_core::event::{parse_log, Event, EventType};
-use haijiawe_core::json::canonical;
-use haijiawe_core::ErrorKind;
+use agent_core::event::{parse_log, Event, EventType};
+use agent_core::json::canonical;
+use agent_core::ErrorKind;
 use serde_json::{json, Value};
 
-use haijiawe_session::decision::DecisionWatcher;
-use haijiawe_session::fork::{fork, ForkOptions};
-use haijiawe_session::projection::{Projection, TURN_ABORTED};
-use haijiawe_session::store::{
+use agent_session::decision::DecisionWatcher;
+use agent_session::fork::{fork, ForkOptions};
+use agent_session::projection::{Projection, TURN_ABORTED};
+use agent_session::store::{
     read_values_after, read_values_before, visit_values, Options, Store, Tail,
 };
 
@@ -31,7 +31,7 @@ impl TempDir {
     fn new(name: &str) -> TempDir {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "haijiawe-session-{}-{}-{}",
+            "agent-session-{}-{}-{}",
             name,
             std::process::id(),
             id

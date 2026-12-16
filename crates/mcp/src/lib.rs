@@ -1,7 +1,7 @@
 //! A dependency-free MCP client: JSON-RPC 2.0 over stdio or Streamable HTTP.
 //!
 //! This crate is an external-protocol client. It deliberately imports no other
-//! `haijiawe-*` crate: MCP is a wire protocol, not an internal session concept.
+//! `agent-*` crate: MCP is a wire protocol, not an internal session concept.
 //! `Dial` only connects; `Client::initialize` performs the handshake.
 
 use std::error::Error as StdError;
@@ -42,7 +42,7 @@ const CLIENT_NAME: &str = "h";
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Sink for child stderr and protocol diagnostics. Defined here so this crate
-/// has no dependency on any haijiawe-internal logger type.
+/// has no dependency on any agent-internal logger type.
 pub trait Logger: Send + Sync {
     fn debug(&self, message: &str);
     fn warn(&self, message: &str);

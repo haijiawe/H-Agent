@@ -1,6 +1,6 @@
 # bin/ — 手工重建的可执行文件
 
-`bin/haijiawe.exe` **不是 cargo 的产物**。`cargo build` 会把它写到 `target/release/`，
+`bin/agent.exe` **不是 cargo 的产物**。`cargo build` 会把它写到 `target/release/`，
 而 `bin/` 里的这一份是**手动复制**过来的，原因只有一个：它内嵌了 `web/dist`，
 所以「界面改了但二进制没重建」是一个真实会发生的错误，值得有一个固定位置让人一眼看到当前发布物。
 
@@ -13,12 +13,12 @@ cd D:\h\web
 npx vite build                                  # 1. 重编界面 -> web/dist
 
 cd D:\h
-cargo build --release -p haijiawe-cli --offline    # 2. include_dir! 把 dist 编进二进制
+cargo build --release -p agent-cli --offline    # 2. include_dir! 把 dist 编进二进制
 
-Copy-Item target\release\haijiawe.exe bin\haijiawe.exe -Force   # 3. 手工放置
+Copy-Item target\release\agent.exe bin\agent.exe -Force   # 3. 手工放置
 ```
 
-第 2 步不能省成 `cargo build --release`：只有 `haijiawe-cli` 这个 crate 会内嵌界面。
+第 2 步不能省成 `cargo build --release`：只有 `agent-cli` 这个 crate 会内嵌界面。
 
 ## 为什么要手放
 

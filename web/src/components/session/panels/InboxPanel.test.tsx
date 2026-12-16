@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { HaijiaweApi } from '../../../api/core/client';
+import type { AgentApi } from '../../../api/core/client';
 import type { InboxReport } from '../../../api/control/inbox';
 import { InboxPanel } from './InboxPanel';
 import { interact, mount, typeInto, waitFor } from '../../../test/render';
@@ -16,7 +16,7 @@ function report(overrides: Partial<InboxReport> = {}): InboxReport {
   };
 }
 
-function fakeApi(overrides: Partial<HaijiaweApi> = {}): HaijiaweApi {
+function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
   return {
     inbox: vi.fn(async () => report()),
     cancelInbox: vi.fn(async (_id: string, messageId: string) => ({
@@ -34,7 +34,7 @@ function fakeApi(overrides: Partial<HaijiaweApi> = {}): HaijiaweApi {
       seq: 45,
     })),
     ...overrides,
-  } as unknown as HaijiaweApi;
+  } as unknown as AgentApi;
 }
 
 describe('InboxPanel', () => {
@@ -58,7 +58,7 @@ describe('InboxPanel', () => {
 
   it('cancels exactly one id and re-reads the log-backed queue', async () => {
     const inbox = vi
-      .fn<HaijiaweApi['inbox']>()
+      .fn<AgentApi['inbox']>()
       .mockResolvedValueOnce(report())
       .mockResolvedValue(report({ nextTurn: [], nextStep: [] }));
     const cancelInbox = vi.fn(async (_id: string, messageId: string) => ({
@@ -68,7 +68,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, cancelInbox } as unknown as HaijiaweApi}
+        api={{ inbox, cancelInbox } as unknown as AgentApi}
         sessionId="s-1"
         onClose={() => {}}
       />,
@@ -106,7 +106,7 @@ describe('InboxPanel', () => {
 
   it('moves one row by index and disables impossible directions', async () => {
     const inbox = vi
-      .fn<HaijiaweApi['inbox']>()
+      .fn<AgentApi['inbox']>()
       .mockResolvedValue(
         report({
           nextTurn: [
@@ -123,7 +123,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, moveInbox } as unknown as HaijiaweApi}
+        api={{ inbox, moveInbox } as unknown as AgentApi}
         sessionId="s-1"
         onClose={() => {}}
       />,
@@ -146,7 +146,7 @@ describe('InboxPanel', () => {
 
   it('pauses delivery without hiding the queued messages', async () => {
     const inbox = vi
-      .fn<HaijiaweApi['inbox']>()
+      .fn<AgentApi['inbox']>()
       .mockResolvedValueOnce(report())
       .mockResolvedValue(report({ paused: true }));
     const pauseInbox = vi.fn(async (_id: string, paused: boolean) => ({
@@ -155,7 +155,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, pauseInbox } as unknown as HaijiaweApi}
+        api={{ inbox, pauseInbox } as unknown as AgentApi}
         sessionId="s-1"
         onClose={() => {}}
       />,
@@ -176,7 +176,7 @@ describe('InboxPanel', () => {
 
   it('reloads at once when an inbox frame bumps refreshKey', async () => {
     const inbox = vi
-      .fn<HaijiaweApi['inbox']>()
+      .fn<AgentApi['inbox']>()
       .mockResolvedValueOnce(report())
       .mockResolvedValue(
         report({
@@ -184,7 +184,7 @@ describe('InboxPanel', () => {
           nextStep: [],
         }),
       );
-    const api = { inbox } as unknown as HaijiaweApi;
+    const api = { inbox } as unknown as AgentApi;
     const view = mount(
       <InboxPanel api={api} sessionId="s-1" refreshKey={0} onClose={() => {}} />,
     );
@@ -201,7 +201,7 @@ describe('InboxPanel', () => {
 
   it('saves an edited message, re-reads the fold and leaves edit mode', async () => {
     const inbox = vi
-      .fn<HaijiaweApi['inbox']>()
+      .fn<AgentApi['inbox']>()
       .mockResolvedValueOnce(report())
       .mockResolvedValue(
         report({
@@ -217,7 +217,7 @@ describe('InboxPanel', () => {
     }));
     const view = mount(
       <InboxPanel
-        api={{ inbox, editInbox } as unknown as HaijiaweApi}
+        api={{ inbox, editInbox } as unknown as AgentApi}
         sessionId="s-1"
         onClose={() => {}}
       />,

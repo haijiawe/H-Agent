@@ -132,9 +132,9 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "haijiawe-models-{name}-{}-{}",
+            "agent-models-{name}-{}-{}",
             std::process::id(),
-            haijiawe_core::new_id().unwrap_or_default()
+            agent_core::new_id().unwrap_or_default()
         ));
         fs::create_dir_all(dir.join("sessions")).expect("create");
         dir

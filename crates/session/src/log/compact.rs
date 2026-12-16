@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 
-use haijiawe_core::{Error, ErrorKind, Event, EventType, Result};
+use agent_core::{Error, ErrorKind, Event, EventType, Result};
 use serde_json::{json, Value};
 
 use crate::store::Store;
@@ -56,7 +56,7 @@ pub const DEFAULT_SUMMARY_BYTES: usize = 2048;
 /// result cannot consume the whole budget and hide the rest of the history.
 const SNIPPET_BYTES: usize = 120;
 
-/// `haijiawe_core::Error` carries no downcast target, so the four refusals are
+/// `agent_core::Error` carries no downcast target, so the four refusals are
 /// identified by the message each one starts with — the same strings the Go
 /// sentinels use, which is what lets a ported test read either implementation.
 pub fn is_already_compacted(err: &Error) -> bool {
@@ -639,7 +639,7 @@ pub fn compact_with_meta(
 ///
 /// The trait is declared here, in the consumer, because compaction is the only
 /// thing that needs one: a provider-backed summary (an LLM) is an option, not a
-/// dependency, so `haijiawe-session` must not import one to name the shape it wants.
+/// dependency, so `agent-session` must not import one to name the shape it wants.
 pub trait Summarizer {
     fn summarize(&self, events: &[Event]) -> Result<String>;
 
@@ -754,10 +754,10 @@ fn clip_bytes(s: &str, budget: usize) -> String {
     }
     const ELLIPSIS: &str = "…"; // 3 bytes
     if budget > ELLIPSIS.len() {
-        let kept = haijiawe_core::text::truncate_utf8(s, budget - ELLIPSIS.len());
+        let kept = agent_core::text::truncate_utf8(s, budget - ELLIPSIS.len());
         format!("{kept}{ELLIPSIS}")
     } else {
-        haijiawe_core::text::truncate_utf8(s, budget).to_string()
+        agent_core::text::truncate_utf8(s, budget).to_string()
     }
 }
 

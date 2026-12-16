@@ -16,8 +16,8 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use haijiawe_core::event::FORMAT_VERSION;
-use haijiawe_core::{Error, ErrorKind, Result};
+use agent_core::event::FORMAT_VERSION;
+use agent_core::{Error, ErrorKind, Result};
 use serde_json::Value;
 
 use super::store::{Options, Store};
@@ -186,8 +186,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("haijiawe-migrate-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agent-migrate-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         dir

@@ -1,40 +1,40 @@
 use super::*;
-use haijiawe_agent::{Agent, Options as AgentOptions};
-use haijiawe_config::SANDBOX_WORKSPACE_WRITE;
-use haijiawe_mcp::Error as McpError;
-use haijiawe_tool::DefaultLimits;
+use agent_agent::{Agent, Options as AgentOptions};
+use agent_config::SANDBOX_WORKSPACE_WRITE;
+use agent_mcp::Error as McpError;
+use agent_tool::DefaultLimits;
 
 use std::path::Path;
 
 /// A client stand-in that records the calls it received.
 struct FakeClient {
     tools: Arc<Mutex<Vec<ToolDef>>>,
-    resources: Arc<Mutex<Vec<haijiawe_mcp::ResourceDef>>>,
-    prompts: Arc<Mutex<Vec<haijiawe_mcp::PromptDef>>>,
+    resources: Arc<Mutex<Vec<agent_mcp::ResourceDef>>>,
+    prompts: Arc<Mutex<Vec<agent_mcp::PromptDef>>>,
     answer: std::result::Result<CallResult, String>,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
     closed: Arc<Mutex<bool>>,
-    notifications: Vec<haijiawe_mcp::Notification>,
+    notifications: Vec<agent_mcp::Notification>,
     subscriptions: Arc<Mutex<Vec<String>>>,
 }
 
 impl Client for FakeClient {
-    fn initialize(&mut self) -> std::result::Result<haijiawe_mcp::ServerInfo, McpError> {
-        Ok(haijiawe_mcp::ServerInfo {
+    fn initialize(&mut self) -> std::result::Result<agent_mcp::ServerInfo, McpError> {
+        Ok(agent_mcp::ServerInfo {
             name: "fake".into(),
             version: "1".into(),
             capabilities: json!({}),
         })
     }
 
-    fn resources(&mut self) -> std::result::Result<Vec<haijiawe_mcp::ResourceDef>, McpError> {
+    fn resources(&mut self) -> std::result::Result<Vec<agent_mcp::ResourceDef>, McpError> {
         Ok(self.resources.lock().expect("resources lock").clone())
     }
 
     fn read_resource(
         &mut self,
         uri: &str,
-    ) -> std::result::Result<Vec<haijiawe_mcp::ResourceContent>, McpError> {
+    ) -> std::result::Result<Vec<agent_mcp::ResourceContent>, McpError> {
         if self
             .resources
             .lock()
@@ -42,10 +42,10 @@ impl Client for FakeClient {
             .iter()
             .any(|resource| resource.uri == uri)
         {
-            Ok(vec![haijiawe_mcp::ResourceContent {
+            Ok(vec![agent_mcp::ResourceContent {
                 uri: uri.into(),
                 text: Some(format!("content of {uri}")),
-                ..haijiawe_mcp::ResourceContent::default()
+                ..agent_mcp::ResourceContent::default()
             }])
         } else {
             Err(McpError::protocol("no such resource"))
@@ -68,11 +68,11 @@ impl Client for FakeClient {
         Ok(())
     }
 
-    fn notifications(&mut self) -> Vec<haijiawe_mcp::Notification> {
+    fn notifications(&mut self) -> Vec<agent_mcp::Notification> {
         std::mem::take(&mut self.notifications)
     }
 
-    fn prompts(&mut self) -> std::result::Result<Vec<haijiawe_mcp::PromptDef>, McpError> {
+    fn prompts(&mut self) -> std::result::Result<Vec<agent_mcp::PromptDef>, McpError> {
         Ok(self.prompts.lock().expect("prompts lock").clone())
     }
 
@@ -80,7 +80,7 @@ impl Client for FakeClient {
         &mut self,
         name: &str,
         _arguments: Value,
-    ) -> std::result::Result<haijiawe_mcp::PromptResult, McpError> {
+    ) -> std::result::Result<agent_mcp::PromptResult, McpError> {
         if self
             .prompts
             .lock()
@@ -88,7 +88,7 @@ impl Client for FakeClient {
             .iter()
             .any(|prompt| prompt.name == name)
         {
-            Ok(haijiawe_mcp::PromptResult::default())
+            Ok(agent_mcp::PromptResult::default())
         } else {
             Err(McpError::protocol("no such prompt"))
         }
@@ -200,7 +200,7 @@ fn a_refresh_replaces_the_live_registry_and_adds_an_ask_rule() {
         name: old.clone(),
         limits: DefaultLimits,
     }));
-    let extra = Arc::new(RwLock::new(vec![haijiawe_tool::Rule::new(
+    let extra = Arc::new(RwLock::new(vec![agent_tool::Rule::new(
         old.clone(),
         "",
         ACTION_ASK,
@@ -243,10 +243,7 @@ fn a_refresh_replaces_the_live_registry_and_adds_an_ask_rule() {
     );
     assert!(registry.lookup(&new).is_some(), "the new tool must be live");
 
-    let policy = OverlayPolicy::new(
-        haijiawe_tool::default_rules("read-only"),
-        Arc::clone(&extra),
-    );
+    let policy = OverlayPolicy::new(agent_tool::default_rules("read-only"), Arc::clone(&extra));
     let (decision, reason) =
         policy.decide(&Call::new("c2", &new, json!({"path": "x"}), "/workspace"));
     assert_eq!(decision, Decision::Ask, "{reason}");
@@ -324,19 +321,19 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
         limits: DefaultLimits,
     };
 
-    *resources.lock().expect("resources lock") = vec![haijiawe_mcp::ResourceDef {
+    *resources.lock().expect("resources lock") = vec![agent_mcp::ResourceDef {
         uri: "file:///notes/a.md".into(),
         name: "a".into(),
-        ..haijiawe_mcp::ResourceDef::default()
+        ..agent_mcp::ResourceDef::default()
     }];
-    *prompts.lock().expect("prompts lock") = vec![haijiawe_mcp::PromptDef {
+    *prompts.lock().expect("prompts lock") = vec![agent_mcp::PromptDef {
         name: "review".into(),
-        arguments: vec![haijiawe_mcp::PromptArgument {
+        arguments: vec![agent_mcp::PromptArgument {
             name: "code".into(),
             required: true,
-            ..haijiawe_mcp::PromptArgument::default()
+            ..agent_mcp::PromptArgument::default()
         }],
-        ..haijiawe_mcp::PromptDef::default()
+        ..agent_mcp::PromptDef::default()
     }];
 
     let out = refresh.call(Call::new("c1", &refresh_name, json!({}), "/workspace"));
@@ -372,10 +369,7 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
     );
     assert_eq!(spec.schema["properties"]["name"]["enum"], json!(["review"]));
 
-    let policy = OverlayPolicy::new(
-        haijiawe_tool::default_rules("read-only"),
-        Arc::clone(&extra),
-    );
+    let policy = OverlayPolicy::new(agent_tool::default_rules("read-only"), Arc::clone(&extra));
     for name in [&resource_name, &prompt_name] {
         let (decision, reason) = policy.decide(&Call::new("c2", name, json!({}), "/workspace"));
         assert_eq!(decision, Decision::Ask, "{name}: {reason}");
@@ -523,7 +517,7 @@ fn change_notifications_are_polled_once_and_subscriptions_are_recorded() {
         answer: Ok(CallResult::default()),
         calls: Arc::new(Mutex::new(Vec::new())),
         closed: Arc::new(Mutex::new(false)),
-        notifications: vec![haijiawe_mcp::Notification {
+        notifications: vec![agent_mcp::Notification {
             method: "notifications/tools/list_changed".into(),
             params: Value::Null,
         }],
@@ -698,7 +692,7 @@ fn skill_list_is_an_explicit_action_not_a_missing_name() {
 
 #[test]
 fn skill_file_read_refuses_to_escape_the_skill_directory() {
-    let root = std::env::temp_dir().join(format!("haijiawe-skill-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("agent-skill-{}", std::process::id()));
     let dir = root.join("alpha");
     std::fs::create_dir_all(&dir).expect("create skill dir");
     std::fs::write(dir.join("SKILL.md"), "---\nname: alpha\n---\nbody\n").expect("write");
@@ -753,13 +747,13 @@ struct SilentStream {
     done: bool,
 }
 
-impl haijiawe_llm::Stream for SilentStream {
-    fn recv(&mut self) -> std::result::Result<Option<haijiawe_llm::Delta>, haijiawe_core::Error> {
+impl agent_llm::Stream for SilentStream {
+    fn recv(&mut self) -> std::result::Result<Option<agent_llm::Delta>, agent_core::Error> {
         if self.done {
             return Ok(None);
         }
         self.done = true;
-        Ok(Some(haijiawe_llm::Delta {
+        Ok(Some(agent_llm::Delta {
             stop_reason: Some("stop".to_string()),
             ..Default::default()
         }))
@@ -767,16 +761,16 @@ impl haijiawe_llm::Stream for SilentStream {
     fn close(&mut self) {}
 }
 
-impl haijiawe_llm::Provider for SilentProvider {
+impl agent_llm::Provider for SilentProvider {
     fn stream(
         &self,
-        _request: &haijiawe_llm::Request,
-    ) -> std::result::Result<Box<dyn haijiawe_llm::Stream>, haijiawe_core::Error> {
+        _request: &agent_llm::Request,
+    ) -> std::result::Result<Box<dyn agent_llm::Stream>, agent_core::Error> {
         Ok(Box::new(SilentStream { done: false }))
     }
 }
 
-fn provider() -> Arc<dyn haijiawe_llm::Provider> {
+fn provider() -> Arc<dyn agent_llm::Provider> {
     Arc::new(SilentProvider)
 }
 
@@ -837,11 +831,11 @@ fn runtime_facade_exposes_the_wired_registry() {
 /// does not have.
 #[test]
 fn every_search_label_names_a_tool_the_policy_knows() {
-    let classified: std::collections::BTreeSet<&str> = haijiawe_tool::policy::declared()
+    let classified: std::collections::BTreeSet<&str> = agent_tool::policy::declared()
         .iter()
         .map(|(name, _, _)| *name)
         .collect();
-    for (name, words) in haijiawe_agent::search::LABELS {
+    for (name, words) in agent_agent::search::LABELS {
         assert!(
             classified.contains(name),
             "tool_search carries an alias for {name:?}, which the policy table does not classify; \
@@ -872,7 +866,7 @@ fn the_hand_written_name_lists_name_tools_this_build_wires() {
     // fixture has none. Plan mode still names them: a mode says what may run,
     // not what one host happens to carry.
     let needs_network = ["web_fetch", "web_search"];
-    for name in haijiawe_agent::PLAN_TOOLS {
+    for name in agent_agent::PLAN_TOOLS {
         if needs_network.contains(&name) {
             continue;
         }
@@ -886,7 +880,7 @@ fn the_hand_written_name_lists_name_tools_this_build_wires() {
     // Only the readers every build has are asserted. The rest of `EXACT` names
     // tools that appear when their feature is on (`job`, `subagent`, `skill`,
     // `session_*`), which this minimal fixture leaves out on purpose.
-    for name in haijiawe_agent::untrusted::EXACT {
+    for name in agent_agent::untrusted::EXACT {
         if !(name.starts_with("fs_") || name.starts_with("read_")) {
             continue;
         }
@@ -919,7 +913,7 @@ fn run_script_exists_only_when_ptc_is_on_and_reaches_the_executor() {
     let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
     assert!(runtime.names().iter().any(|name| name == "run_script"));
 
-    let result = runtime.executor().run(haijiawe_tool::Call::new(
+    let result = runtime.executor().run(agent_tool::Call::new(
         "c1",
         "run_script",
         serde_json::json!({"script": "'ok'"}),
@@ -944,7 +938,7 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
     let mut cfg = Config::defaults();
     cfg.ptc.enabled = true;
     let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
-    let refused = runtime.executor().run(haijiawe_tool::Call::new(
+    let refused = runtime.executor().run(agent_tool::Call::new(
         "c1",
         "run_script",
         serde_json::json!({
@@ -962,7 +956,7 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
 
     cfg.ptc.agents = true;
     let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
-    let answered = runtime.executor().run(haijiawe_tool::Call::new(
+    let answered = runtime.executor().run(agent_tool::Call::new(
         "c1",
         "run_script",
         serde_json::json!({
@@ -982,7 +976,7 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
 }
 
 /// Copy the plugin crate's reference plugin into a scratch root, because
-/// `haijiawe-plugin` owns the fixture and the CLI must not link its test tree.
+/// `agent-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (
     "plugin.json",
     r#"{"name":"reference","version":"1.0.0","description":"a reference plugin","runtime":"node","entry":"index.js","permissions":["read_prompt","read_tool"]}"#,
@@ -999,7 +993,7 @@ const REFERENCE_ENTRY: &str = include_str!("../../../plugin/tests/reference-node
 /// `canonicalize` adds on Windows — gives the test and the child the same
 /// long path instead of two spellings of it.
 fn scratch(label: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("haijiawe-wiring-{}-{label}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("agent-wiring-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("create the scratch root");
     let canonical = std::fs::canonicalize(&root).expect("canonicalise the scratch root");
@@ -1093,11 +1087,11 @@ fn decisions(wired: &WiredTools, names: &[&str]) -> Vec<(String, String, String)
 #[test]
 fn the_tool_set_is_built_with_the_sandbox_the_host_built() {
     struct Named;
-    impl haijiawe_exec::Sandbox for Named {
+    impl agent_exec::Sandbox for Named {
         fn name(&self) -> &str {
             "host-enforcer"
         }
-        fn apply(&self, _command: &mut std::process::Command) -> haijiawe_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
             Ok(())
         }
     }
@@ -1188,7 +1182,7 @@ fn a_loaded_plugin_contributes_namespaced_ask_tools() {
 /// A provider that records the last request it was handed, so a test can
 /// see the exact text the loop sent after the hook seam ran.
 struct RecordingProvider {
-    last: Mutex<Vec<haijiawe_llm::Message>>,
+    last: Mutex<Vec<agent_llm::Message>>,
 }
 
 /// One delta, then end. `SilentStream` above is for building a registry (no
@@ -1198,13 +1192,13 @@ struct OnceStream {
     sent: bool,
 }
 
-impl haijiawe_llm::Stream for OnceStream {
-    fn recv(&mut self) -> std::result::Result<Option<haijiawe_llm::Delta>, haijiawe_core::Error> {
+impl agent_llm::Stream for OnceStream {
+    fn recv(&mut self) -> std::result::Result<Option<agent_llm::Delta>, agent_core::Error> {
         if self.sent {
             return Ok(None);
         }
         self.sent = true;
-        Ok(Some(haijiawe_llm::Delta {
+        Ok(Some(agent_llm::Delta {
             text: "done".to_string(),
             stop_reason: Some("stop".to_string()),
             ..Default::default()
@@ -1225,23 +1219,23 @@ impl RecordingProvider {
         guard
             .iter()
             .rev()
-            .find(|m| m.role == haijiawe_llm::Role::User)
+            .find(|m| m.role == agent_llm::Role::User)
             .map(|m| m.content.clone())
             .unwrap_or_default()
     }
 }
 
-impl haijiawe_llm::Provider for RecordingProvider {
+impl agent_llm::Provider for RecordingProvider {
     fn stream(
         &self,
-        request: &haijiawe_llm::Request,
-    ) -> std::result::Result<Box<dyn haijiawe_llm::Stream>, haijiawe_core::Error> {
+        request: &agent_llm::Request,
+    ) -> std::result::Result<Box<dyn agent_llm::Stream>, agent_core::Error> {
         *self.last.lock().expect("recording provider lock") = request.messages.clone();
         Ok(Box::new(OnceStream { sent: false }))
     }
 }
 
-fn read_events(store: &haijiawe_session::Store) -> Vec<haijiawe_core::Event> {
+fn read_events(store: &agent_session::Store) -> Vec<agent_core::Event> {
     let mut events = Vec::new();
     store
         .read_from(0, |event| {
@@ -1284,13 +1278,13 @@ fn a_hook_plugin_without_permissions_sees_no_prompt_and_rewrites_nothing() {
 
     let log_path = base.join("s_noperm.jsonl");
     let store = Arc::new(
-        haijiawe_session::Store::open(&log_path, haijiawe_session::store::configured())
+        agent_session::Store::open(&log_path, agent_session::store::configured())
             .expect("open the store"),
     );
     let recorder = Arc::new(RecordingProvider::new());
     let mut opts = AgentOptions::new(
         recorder.clone(),
-        Arc::clone(&store) as Arc<dyn haijiawe_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn agent_agent::EventLog>,
         "fake-model".to_string(),
         "s_noperm".to_string(),
         ".".to_string(),
@@ -1303,7 +1297,7 @@ fn a_hook_plugin_without_permissions_sees_no_prompt_and_rewrites_nothing() {
         "run error: {}",
         err.expect("no error").message()
     );
-    assert_eq!(result.reason, haijiawe_agent::TURN_COMPLETED);
+    assert_eq!(result.reason, agent_agent::TURN_COMPLETED);
     assert_eq!(
         recorder.last_user_text(),
         "hello",
@@ -1335,13 +1329,13 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
 
     let log_path = data_dir.join("s_hook.jsonl");
     let store = Arc::new(
-        haijiawe_session::Store::open(&log_path, haijiawe_session::store::configured())
+        agent_session::Store::open(&log_path, agent_session::store::configured())
             .expect("open the store"),
     );
     let recorder = Arc::new(RecordingProvider::new());
     let mut opts = AgentOptions::new(
         recorder.clone(),
-        Arc::clone(&store) as Arc<dyn haijiawe_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn agent_agent::EventLog>,
         "fake-model".to_string(),
         "s_hook".to_string(),
         ".".to_string(),
@@ -1354,7 +1348,7 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
         "run error: {}",
         err.expect("no error").message()
     );
-    assert_eq!(result.reason, haijiawe_agent::TURN_COMPLETED);
+    assert_eq!(result.reason, agent_agent::TURN_COMPLETED);
 
     // The provider saw the rewritten text: the reference plugin's before_turn
     // appends one newline to the turn's text.
@@ -1368,7 +1362,7 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
     let events = read_events(&store);
     let rewrite = events
         .iter()
-        .find(|e| e.typ == haijiawe_core::EventType::HOOK_REWRITE.as_str())
+        .find(|e| e.typ == agent_core::EventType::HOOK_REWRITE.as_str())
         .unwrap_or_else(|| {
             panic!(
                 "expected a hook/rewrite row; got {:?}",
@@ -1403,13 +1397,13 @@ fn without_a_hook_plugin_the_log_has_no_rewrite_and_the_text_is_untouched() {
 
     let log_path = data_dir.join("s_plain.jsonl");
     let store = Arc::new(
-        haijiawe_session::Store::open(&log_path, haijiawe_session::store::configured())
+        agent_session::Store::open(&log_path, agent_session::store::configured())
             .expect("open the store"),
     );
     let recorder = Arc::new(RecordingProvider::new());
     let mut opts = AgentOptions::new(
         recorder.clone(),
-        Arc::clone(&store) as Arc<dyn haijiawe_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn agent_agent::EventLog>,
         "fake-model".to_string(),
         "s_plain".to_string(),
         ".".to_string(),
@@ -1418,14 +1412,14 @@ fn without_a_hook_plugin_the_log_has_no_rewrite_and_the_text_is_untouched() {
     let agent = Agent::new(opts).expect("build the agent");
     let (result, err) = agent.run("hello");
     assert!(err.is_none());
-    assert_eq!(result.reason, haijiawe_agent::TURN_COMPLETED);
+    assert_eq!(result.reason, agent_agent::TURN_COMPLETED);
 
     assert_eq!(recorder.last_user_text(), "hello");
     let events = read_events(&store);
     assert!(
         !events
             .iter()
-            .any(|e| e.typ == haijiawe_core::EventType::HOOK_REWRITE.as_str()),
+            .any(|e| e.typ == agent_core::EventType::HOOK_REWRITE.as_str()),
         "an inert loop writes no hook/rewrite"
     );
 
@@ -1494,7 +1488,7 @@ fn a_roster_with_experts_adds_one_expert_tool_that_answers_by_slug() {
     );
     assert!(out
         .output
-        .contains("[haijiawe-experts] Tool restriction: fs_read, fs_grep."));
+        .contains("[agent-experts] Tool restriction: fs_read, fs_grep."));
 
     // The description is the only place the model can learn which slugs
     // exist: if it does not name them, the tool is callable but unusable
@@ -1519,7 +1513,7 @@ fn a_roster_with_experts_adds_one_expert_tool_that_answers_by_slug() {
         json!({"name":"nobody"}),
         ".",
     ));
-    assert_eq!(out.code, haijiawe_tool::CODE_NOT_FOUND, "{}", out.output);
+    assert_eq!(out.code, agent_tool::CODE_NOT_FOUND, "{}", out.output);
 
     // No rule means the mode fallback decides, and in `read-only` and
     // `workspace-write` that fallback is `deny`. A roster lookup touches
@@ -1548,12 +1542,12 @@ fn a_workbench_expert_list_filters_the_roster_tool() {
     cfg.experts.roots = vec![root.to_str().expect("utf-8 path").to_string()];
     cfg.team.max_parallel = 0;
 
-    let pack = haijiawe_workbench::Workbench {
+    let pack = agent_workbench::Workbench {
         slug: "coding".into(),
         name: "Coding".into(),
         description: String::new(),
         emoji: String::new(),
-        dock: haijiawe_workbench::Dock::None,
+        dock: agent_workbench::Dock::None,
         tabs: Vec::new(),
         tools: vec!["*".into()],
         deny: Vec::new(),
@@ -1588,14 +1582,14 @@ fn a_workbench_expert_list_filters_the_roster_tool() {
         json!({"name":"rust-concurrency-review"}),
         ".",
     ));
-    assert_eq!(out.code, haijiawe_tool::CODE_NOT_FOUND, "{}", out.output);
+    assert_eq!(out.code, agent_tool::CODE_NOT_FOUND, "{}", out.output);
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[test]
 fn a_roster_without_experts_adds_no_expert_tool() {
-    let empty = std::env::temp_dir().join(format!("haijiawe-wiring-empty-{}", std::process::id()));
+    let empty = std::env::temp_dir().join(format!("agent-wiring-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&empty);
     std::fs::create_dir_all(&empty).expect("create");
     let mut cfg = Config::defaults();
@@ -1694,13 +1688,10 @@ fn a_subagent_is_registered_when_enabled_and_asks_before_spending() {
         options.sandbox = mode.to_string();
         let wired = build(options).expect("build");
         assert!(
-            wired
-                .registry
-                .lookup(haijiawe_subagent::TOOL_NAME)
-                .is_some(),
+            wired.registry.lookup(agent_subagent::TOOL_NAME).is_some(),
             "subagent.maxDepth = 1 must register the tool in {mode}"
         );
-        let got = decisions(&wired, &[haijiawe_subagent::TOOL_NAME]);
+        let got = decisions(&wired, &[agent_subagent::TOOL_NAME]);
         assert_eq!(
             got[0].1, "ask",
             "a child is a paid model call; enabling maxDepth is not a per-call approval, in {mode}: {}",
@@ -1719,19 +1710,19 @@ fn the_two_read_only_tools_over_children_ride_with_the_subagent_tool() {
 
     // Off: nothing about children is advertised, not even a listing.
     let off = build(build_options(&cfg, &dir, ".")).expect("build without subagents");
-    assert!(off.registry.lookup(haijiawe_subagent::LIST_NAME).is_none());
-    assert!(off.registry.lookup(haijiawe_subagent::WAIT_NAME).is_none());
+    assert!(off.registry.lookup(agent_subagent::LIST_NAME).is_none());
+    assert!(off.registry.lookup(agent_subagent::WAIT_NAME).is_none());
 
     // On: both, from the same runner, with no extra approval — they only read
     // logs this process's own delegation wrote.
     cfg.subagent.max_depth = 1;
     let wired = build(build_options(&cfg, &dir, ".")).expect("build with subagents");
-    for name in [haijiawe_subagent::LIST_NAME, haijiawe_subagent::WAIT_NAME] {
+    for name in [agent_subagent::LIST_NAME, agent_subagent::WAIT_NAME] {
         assert!(wired.registry.lookup(name).is_some(), "{name} is missing");
     }
     let got = decisions(
         &wired,
-        &[haijiawe_subagent::LIST_NAME, haijiawe_subagent::WAIT_NAME],
+        &[agent_subagent::LIST_NAME, agent_subagent::WAIT_NAME],
     );
     for (name, decision, why) in got {
         assert_eq!(decision, "allow", "{name} must not need approval: {why}");
@@ -1845,7 +1836,7 @@ struct ToolHookRunner {
     calls: Mutex<Vec<String>>,
 }
 
-impl haijiawe_agent::ToolRunner for ToolHookRunner {
+impl agent_agent::ToolRunner for ToolHookRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
@@ -1861,10 +1852,7 @@ impl haijiawe_agent::ToolRunner for ToolHookRunner {
         ]
     }
 
-    fn run(
-        &self,
-        call: haijiawe_llm::ToolCall,
-    ) -> haijiawe_core::Result<haijiawe_agent::ToolResult> {
+    fn run(&self, call: agent_llm::ToolCall) -> agent_core::Result<agent_agent::ToolResult> {
         self.calls
             .lock()
             .expect("calls lock")
@@ -1874,7 +1862,7 @@ impl haijiawe_agent::ToolRunner for ToolHookRunner {
         } else {
             "the fail tool ran".to_string()
         };
-        Ok(haijiawe_agent::ToolResult {
+        Ok(agent_agent::ToolResult {
             output,
             ..Default::default()
         })
@@ -1886,28 +1874,28 @@ struct OneStepProvider {
 }
 
 struct QueuedStream {
-    deltas: std::collections::VecDeque<haijiawe_llm::Delta>,
+    deltas: std::collections::VecDeque<agent_llm::Delta>,
 }
 
-impl haijiawe_llm::Stream for QueuedStream {
-    fn recv(&mut self) -> haijiawe_core::Result<Option<haijiawe_llm::Delta>> {
+impl agent_llm::Stream for QueuedStream {
+    fn recv(&mut self) -> agent_core::Result<Option<agent_llm::Delta>> {
         Ok(self.deltas.pop_front())
     }
     fn close(&mut self) {}
 }
 
-impl haijiawe_llm::Provider for OneStepProvider {
+impl agent_llm::Provider for OneStepProvider {
     fn stream(
         &self,
-        _request: &haijiawe_llm::Request,
-    ) -> haijiawe_core::Result<Box<dyn haijiawe_llm::Stream>> {
+        _request: &agent_llm::Request,
+    ) -> agent_core::Result<Box<dyn agent_llm::Stream>> {
         let mut step = self.step.lock().expect("step lock");
         let first = *step == 0;
         *step += 1;
         let deltas = if first {
             vec![
-                haijiawe_llm::Delta {
-                    tool_call: Some(haijiawe_llm::ToolCallDelta {
+                agent_llm::Delta {
+                    tool_call: Some(agent_llm::ToolCallDelta {
                         index: 0,
                         id: "d1".into(),
                         name: "reference.fail".into(),
@@ -1915,8 +1903,8 @@ impl haijiawe_llm::Provider for OneStepProvider {
                     }),
                     ..Default::default()
                 },
-                haijiawe_llm::Delta {
-                    tool_call: Some(haijiawe_llm::ToolCallDelta {
+                agent_llm::Delta {
+                    tool_call: Some(agent_llm::ToolCallDelta {
                         index: 1,
                         id: "e1".into(),
                         name: "echo".into(),
@@ -1924,13 +1912,13 @@ impl haijiawe_llm::Provider for OneStepProvider {
                     }),
                     ..Default::default()
                 },
-                haijiawe_llm::Delta {
+                agent_llm::Delta {
                     stop_reason: Some("tool_calls".into()),
                     ..Default::default()
                 },
             ]
         } else {
-            vec![haijiawe_llm::Delta {
+            vec![agent_llm::Delta {
                 text: "done".into(),
                 stop_reason: Some("stop".into()),
                 ..Default::default()
@@ -1968,7 +1956,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
 
     let log_path = data_dir.join("s_tool_hook.jsonl");
     let store = Arc::new(
-        haijiawe_session::Store::open(&log_path, haijiawe_session::store::configured())
+        agent_session::Store::open(&log_path, agent_session::store::configured())
             .expect("open the store"),
     );
     let runner = Arc::new(ToolHookRunner {
@@ -1979,7 +1967,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     });
     let mut opts = AgentOptions::new(
         provider,
-        Arc::clone(&store) as Arc<dyn haijiawe_agent::EventLog>,
+        Arc::clone(&store) as Arc<dyn agent_agent::EventLog>,
         "fake-model".to_string(),
         "s_tool_hook".to_string(),
         ".".to_string(),
@@ -1998,7 +1986,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let denied = events
         .iter()
         .find(|e| {
-            e.typ == haijiawe_core::EventType::TOOL_RESULT.as_str()
+            e.typ == agent_core::EventType::TOOL_RESULT.as_str()
                 && e.payload
                     .as_ref()
                     .and_then(|p| p.get("callId"))
@@ -2009,7 +1997,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let denied = denied.payload.as_ref().expect("payload");
     assert_eq!(
         denied.get("code").and_then(Value::as_str),
-        Some(haijiawe_agent::CODE_HOOK_DENIED)
+        Some(agent_agent::CODE_HOOK_DENIED)
     );
     assert_eq!(
         denied.get("output").and_then(Value::as_str),
@@ -2019,7 +2007,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let decorated = events
         .iter()
         .find(|e| {
-            e.typ == haijiawe_core::EventType::TOOL_RESULT.as_str()
+            e.typ == agent_core::EventType::TOOL_RESULT.as_str()
                 && e.payload
                     .as_ref()
                     .and_then(|p| p.get("callId"))
@@ -2043,7 +2031,7 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
     let rewrite = events
         .iter()
         .find(|e| {
-            e.typ == haijiawe_core::EventType::HOOK_REWRITE.as_str()
+            e.typ == agent_core::EventType::HOOK_REWRITE.as_str()
                 && e.payload
                     .as_ref()
                     .and_then(|p| p.get("phase"))
@@ -2065,21 +2053,21 @@ fn a_plugin_tool_hook_vetoes_and_decorates_through_a_real_child() {
 
 #[test]
 fn required_prompt_arguments_are_named_before_the_server_is_called() {
-    let prompt = haijiawe_mcp::PromptDef {
+    let prompt = agent_mcp::PromptDef {
         name: "review".into(),
         arguments: vec![
-            haijiawe_mcp::PromptArgument {
+            agent_mcp::PromptArgument {
                 name: "subject".into(),
                 required: true,
-                ..haijiawe_mcp::PromptArgument::default()
+                ..agent_mcp::PromptArgument::default()
             },
-            haijiawe_mcp::PromptArgument {
+            agent_mcp::PromptArgument {
                 name: "tone".into(),
                 required: false,
-                ..haijiawe_mcp::PromptArgument::default()
+                ..agent_mcp::PromptArgument::default()
             },
         ],
-        ..haijiawe_mcp::PromptDef::default()
+        ..agent_mcp::PromptDef::default()
     };
     assert_eq!(
         missing_required_prompt_args(&prompt, &json!({})),
@@ -2102,7 +2090,7 @@ fn a_search_pack_lists_registry_long_tail_without_core_tools() {
         }
     }
 
-    let set = haijiawe_workbench::builtin().expect("builtin packs");
+    let set = agent_workbench::builtin().expect("builtin packs");
     let coding = set.get("coding").expect("coding");
     let tools = vec![
         spec("fs_read", "read a file"),
@@ -2193,7 +2181,7 @@ fn the_desktop_tool_exists_only_on_windows_full_access() {
     let mut options = build_options(&cfg, &data_dir, ".");
     options.sandbox = "full-access".to_string();
     options.remote_fs =
-        Some(haijiawe_tool::RemoteShell::new("example.invalid", "/ws").expect("remote shell"));
+        Some(agent_tool::RemoteShell::new("example.invalid", "/ws").expect("remote shell"));
     let wired = build(options).expect("build");
     assert!(
         !wired.registry.names().iter().any(|name| name == "computer"),
@@ -2242,8 +2230,8 @@ impl Tool for NamedTool {
         }
     }
 
-    fn call(&self, _call: Call) -> haijiawe_tool::Result {
-        haijiawe_tool::Result::ok("")
+    fn call(&self, _call: Call) -> agent_tool::Result {
+        agent_tool::Result::ok("")
     }
 }
 
@@ -2273,22 +2261,22 @@ struct HostTool {
     marker: &'static str,
 }
 
-impl haijiawe_tool::Tool for HostTool {
-    fn spec(&self) -> haijiawe_llm::ToolSpec {
-        haijiawe_llm::ToolSpec {
+impl agent_tool::Tool for HostTool {
+    fn spec(&self) -> agent_llm::ToolSpec {
+        agent_llm::ToolSpec {
             name: "host_tool".to_string(),
             description: "a tool the host added through BuildOptions::extra".to_string(),
             schema: json!({ "type": "object" }),
         }
     }
 
-    fn call(&self, _call: haijiawe_tool::Call) -> haijiawe_tool::Result {
-        haijiawe_tool::Result::ok(self.marker)
+    fn call(&self, _call: agent_tool::Call) -> agent_tool::Result {
+        agent_tool::Result::ok(self.marker)
     }
 }
 
-fn host_call() -> haijiawe_llm::ToolCall {
-    haijiawe_llm::ToolCall {
+fn host_call() -> agent_llm::ToolCall {
+    agent_llm::ToolCall {
         id: "call-host".to_string(),
         name: "host_tool".to_string(),
         args: json!({}),
@@ -2305,7 +2293,7 @@ fn a_host_can_add_a_tool_without_editing_build() {
         Arc::new(HostTool {
             marker: "the host tool ran",
         }),
-        haijiawe_tool::Class::Read,
+        agent_tool::Class::Read,
     ));
     let wired = build(options).expect("the extra tool must not break the build");
 
@@ -2343,7 +2331,7 @@ fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
         Arc::new(HostTool {
             marker: "must not run",
         }),
-        haijiawe_tool::Class::Write,
+        agent_tool::Class::Write,
     ));
     let wired = build(options).expect("the extra tool must not break the build");
 
@@ -2359,8 +2347,8 @@ fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
     assert_eq!(outcome.code, "denied");
 }
 
-fn search_fixture() -> haijiawe_workbench::Set {
-    haijiawe_workbench::builtin().expect("builtin workbenches")
+fn search_fixture() -> agent_workbench::Set {
+    agent_workbench::builtin().expect("builtin workbenches")
 }
 
 #[test]
@@ -2435,7 +2423,7 @@ fn a_search_loads_a_long_tail_tool_into_the_next_step() {
     );
 
     let answer = runner
-        .run(haijiawe_llm::ToolCall {
+        .run(agent_llm::ToolCall {
             id: "search-1".to_owned(),
             name: "tool_search".to_owned(),
             args: json!({"query": "代码地图"}),
@@ -2546,7 +2534,7 @@ fn the_runner_runs_verify_after_an_edit_and_says_when_it_did_not() {
     let runner = wired.runner();
 
     let answer = runner
-        .run(haijiawe_llm::ToolCall {
+        .run(agent_llm::ToolCall {
             id: "edit-1".to_owned(),
             name: "fs_write".to_owned(),
             args: json!({"path": "a.txt", "content": "x"}),
@@ -2570,7 +2558,7 @@ fn the_runner_runs_verify_after_an_edit_and_says_when_it_did_not() {
 
     // A read is not an edit: nothing to verify, and no meta to explain.
     let read = runner
-        .run(haijiawe_llm::ToolCall {
+        .run(agent_llm::ToolCall {
             id: "read-1".to_owned(),
             name: "fs_read".to_owned(),
             args: json!({"path": "a.txt"}),
@@ -2596,7 +2584,7 @@ fn a_turn_that_did_not_opt_in_does_not_verify_after_an_edit() {
 
     let answer = wired
         .runner()
-        .run(haijiawe_llm::ToolCall {
+        .run(agent_llm::ToolCall {
             id: "edit-2".to_owned(),
             name: "fs_write".to_owned(),
             args: json!({"path": "b.txt", "content": "y"}),
@@ -2618,15 +2606,15 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
     // The other half of auto verify: a workspace that *does* declare a check.
     // Moved here from `cli/chat/chat/tests.rs` along with the behaviour itself,
     // so the test and the code it covers live in the same crate.
-    use haijiawe_tool::builtin::verify::VerifyTool;
-    use haijiawe_tool::{
+    use agent_tool::builtin::verify::VerifyTool;
+    use agent_tool::{
         Call, Executor, ExecutorOptions, Limits, Registry, Result as ToolOutcome, Tool,
     };
 
     struct FakeWrite;
     impl Tool for FakeWrite {
-        fn spec(&self) -> haijiawe_llm::ToolSpec {
-            haijiawe_llm::ToolSpec {
+        fn spec(&self) -> agent_llm::ToolSpec {
+            agent_llm::ToolSpec {
                 name: "fs_write".to_owned(),
                 description: "test double".to_owned(),
                 schema: json!({"type": "object"}),
@@ -2638,9 +2626,9 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
     }
 
     let base = scratch("auto-verify-manifest");
-    std::fs::create_dir_all(base.join(".haijiawe")).expect("create manifest dir");
+    std::fs::create_dir_all(base.join(".agent")).expect("create manifest dir");
     std::fs::write(
-        base.join(".haijiawe/environment.json"),
+        base.join(".agent/environment.json"),
         r#"{"version":1,"verify":{"test":["echo auto-verify-ran"]}}"#,
     )
     .expect("write the manifest");
@@ -2661,9 +2649,9 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
         auto_verify: Some("test".to_owned()),
     };
 
-    let result = haijiawe_agent::ToolRunner::run(
+    let result = agent_agent::ToolRunner::run(
         &runner,
-        haijiawe_llm::ToolCall {
+        agent_llm::ToolCall {
             id: "call-1".to_owned(),
             name: "fs_write".to_owned(),
             args: json!({}),

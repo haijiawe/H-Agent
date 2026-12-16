@@ -271,7 +271,7 @@ pub(super) fn write_task_brief(
     body.push_str("\n## Reproduce\n\n```\n");
     let suite = suite_for_mode(doc.mode);
     body.push_str(&format!(
-        "haijiawe eval --{} --live --task {} --model {} --keep\n",
+        "agent eval --{} --live --task {} --model {} --keep\n",
         suite.flag, task.id, doc.model
     ));
     body.push_str("```\n\n");
@@ -340,11 +340,7 @@ pub(crate) fn trend_for(
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "haijiawe eval: history: read {}: {err}",
-                dir.display()
-            );
+            let _ = writeln!(stderr, "agent eval: history: read {}: {err}", dir.display());
             return EXIT_FAILURE;
         }
     };
@@ -391,7 +387,7 @@ pub(crate) fn trend_for(
     if skipped > 0 {
         let _ = writeln!(
             stderr,
-            "haijiawe eval: history: skipped {skipped} unreadable file(s)"
+            "agent eval: history: skipped {skipped} unreadable file(s)"
         );
     }
     let shown = if total > 10 {

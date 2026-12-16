@@ -13,7 +13,7 @@
 //! new one. A member that is present must have the right type and, for a closed
 //! set, a value the readers know.
 
-use haijiawe_core::{Error, ErrorKind, Event, Result};
+use agent_core::{Error, ErrorKind, Event, Result};
 use serde_json::Map;
 
 // `stop` is what OpenAI-shaped providers call a natural finish and what older
@@ -248,7 +248,7 @@ fn optional_stop_reason(object: &Map<String, serde_json::Value>, typ: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::event;
-    use haijiawe_core::{Event, EventType};
+    use agent_core::{Event, EventType};
     use serde_json::json;
 
     fn make_event(typ: EventType, payload: serde_json::Value) -> Event {

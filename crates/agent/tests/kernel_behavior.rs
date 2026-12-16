@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use haijiawe_agent::CODE_ABORTED_BEFORE_DISPATCH;
-use haijiawe_agent::CODE_TOOL_OUTCOME_UNKNOWN;
-use haijiawe_agent::{
+use agent_agent::CODE_ABORTED_BEFORE_DISPATCH;
+use agent_agent::CODE_TOOL_OUTCOME_UNKNOWN;
+use agent_agent::{
     Agent, Cancel, Cause, Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Options, Target,
     ToolResult, ToolRunner, TURN_BLOCKED, TURN_COMPLETED, TURN_ERROR,
 };
-use haijiawe_core::{Error, ErrorKind, Result};
-use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use agent_core::{Error, ErrorKind, Result};
+use agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, EchoTool, Response, ScriptedProvider};
@@ -315,7 +315,7 @@ fn a_runner_error_still_leaves_a_paired_tool_result() {
 
 #[test]
 fn prompt_sections_keep_registration_order_and_update_in_place() {
-    use haijiawe_agent::PromptSections;
+    use agent_agent::PromptSections;
 
     let sections = PromptSections::new();
     sections.set("zeta", "first");

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use haijiawe_core::event::{Event, EventType};
+use agent_core::event::{Event, EventType};
 use serde_json::{json, Value};
 
 use crate::descriptor::Mode;

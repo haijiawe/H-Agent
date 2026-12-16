@@ -1,12 +1,12 @@
-//! `haijiawe verify` — run the commands a repository declares.
+//! `agent verify` — run the commands a repository declares.
 //!
 //! This is the executing counterpart of the `environment` tool. The tool
-//! reports `.haijiawe/environment.json` as data and never starts a process; this
+//! reports `.agent/environment.json` as data and never starts a process; this
 //! command is the operator's explicit request to run the `verify.test`,
 //! `verify.lint` and `verify.build` sections, in that order.
 //!
 //! The distinction is the whole safety story: a manifest is not executable
-//! configuration until a person types `haijiawe verify`. The command still
+//! configuration until a person types `agent verify`. The command still
 //! submits every process to the same sandbox and danger check as `shell`; it
 //! adds no approval prompt and no escalation, because there is no model asking.
 
@@ -15,9 +15,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use haijiawe_config::Config;
-use haijiawe_sandbox::{mode_from_str, Mode, Spec as SandboxSpec};
-use haijiawe_tool::{
+use agent_config::Config;
+use agent_sandbox::{mode_from_str, Mode, Spec as SandboxSpec};
+use agent_tool::{
     truncate, Call, DefaultLimits, EnvironmentLoad, EnvironmentManifest, Limits, ShellTool, Tool,
 };
 use serde::Serialize;
@@ -25,9 +25,9 @@ use serde_json::json;
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
-pub const USAGE: &str = "usage: haijiawe verify [flags]
+pub const USAGE: &str = "usage: agent verify [flags]
 
-Reads .haijiawe/environment.json in the workspace and runs its verify.test,
+Reads .agent/environment.json in the workspace and runs its verify.test,
 verify.lint and verify.build commands in order, inside the sandbox. A missing
 manifest, or a section with no commands, is a failure: \"nothing to run\" is not
 \"verified\".
@@ -52,7 +52,7 @@ exit: 0 every selected command passed, 1 a command failed or nothing could be
       run, 2 usage error
 ";
 
-const MANIFEST: &str = ".haijiawe/environment.json";
+const MANIFEST: &str = ".agent/environment.json";
 const HUMAN_OUTPUT_BYTES: i64 = 4096;
 const HUMAN_OUTPUT_LINES: i64 = 80;
 
@@ -169,12 +169,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         index += 1;
         let Some(raw) = arg.strip_prefix("--") else {
             if arg == "-h" || arg == "-help" || arg == "-?" {
-                let _ = writeln!(stderr, "haijiawe verify: use -h or --help\n\n{USAGE}");
+                let _ = writeln!(stderr, "agent verify: use -h or --help\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
             let _ = writeln!(
                 stderr,
-                "haijiawe verify: unexpected argument {:?}\n\n{USAGE}",
+                "agent verify: unexpected argument {:?}\n\n{USAGE}",
                 one_line(arg)
             );
             return Err(EXIT_USAGE);
@@ -187,10 +187,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         match name {
             "json" | "dry-run" | "remote-check" => {
                 if inline.is_some() {
-                    let _ = writeln!(
-                        stderr,
-                        "haijiawe verify: --{name} takes no value\n\n{USAGE}"
-                    );
+                    let _ = writeln!(stderr, "agent verify: --{name} takes no value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 }
                 match name {
@@ -222,7 +219,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "ssh-port" => {
                 let raw = value(name, inline, args, &mut index, stderr)?;
                 ssh_port = Some(crate::remote::parse_port(&raw).map_err(|err| {
-                    let _ = writeln!(stderr, "haijiawe verify: {err}\n\n{USAGE}");
+                    let _ = writeln!(stderr, "agent verify: {err}\n\n{USAGE}");
                     EXIT_USAGE
                 })?);
             }
@@ -233,7 +230,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if only.is_some() {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe verify: only one --only may be given\n\n{USAGE}"
+                        "agent verify: only one --only may be given\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
@@ -241,7 +238,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 only = Some(Section::parse(&raw).ok_or_else(|| {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe verify: --only must be test, lint or build, not {:?}\n\n{USAGE}",
+                        "agent verify: --only must be test, lint or build, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     EXIT_USAGE
@@ -252,7 +249,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 let parsed: i64 = raw.parse().map_err(|_| {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe verify: --timeout-ms must be an integer, not {:?}\n\n{USAGE}",
+                        "agent verify: --timeout-ms must be an integer, not {:?}\n\n{USAGE}",
                         one_line(&raw)
                     );
                     EXIT_USAGE
@@ -260,18 +257,18 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 if !(1..=600_000).contains(&parsed) {
                     let _ = writeln!(
                         stderr,
-                        "haijiawe verify: --timeout-ms must be 1..600000, not {parsed}\n\n{USAGE}"
+                        "agent verify: --timeout-ms must be 1..600000, not {parsed}\n\n{USAGE}"
                     );
                     return Err(EXIT_USAGE);
                 }
                 timeout_ms = Some(parsed);
             }
             "help" => {
-                let _ = writeln!(stderr, "haijiawe verify: use --help for usage");
+                let _ = writeln!(stderr, "agent verify: use --help for usage");
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(stderr, "haijiawe verify: unknown flag --{other}\n\n{USAGE}");
+                let _ = writeln!(stderr, "agent verify: unknown flag --{other}\n\n{USAGE}");
                 return Err(EXIT_USAGE);
             }
         }
@@ -280,7 +277,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     if remote_check && dry_run {
         let _ = writeln!(
             stderr,
-            "haijiawe verify: --remote-check and --dry-run cannot be combined\n\n{USAGE}"
+            "agent verify: --remote-check and --dry-run cannot be combined\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -314,7 +311,7 @@ fn value(
         if value.is_empty() {
             let _ = writeln!(
                 stderr,
-                "haijiawe verify: --{name} needs a non-empty value\n\n{USAGE}"
+                "agent verify: --{name} needs a non-empty value\n\n{USAGE}"
             );
             return Err(EXIT_USAGE);
         }
@@ -328,24 +325,24 @@ fn value(
         Some(_) => {
             let _ = writeln!(
                 stderr,
-                "haijiawe verify: --{name} needs a non-empty value\n\n{USAGE}"
+                "agent verify: --{name} needs a non-empty value\n\n{USAGE}"
             );
             Err(EXIT_USAGE)
         }
         None => {
-            let _ = writeln!(stderr, "haijiawe verify: --{name} needs a value\n\n{USAGE}");
+            let _ = writeln!(stderr, "agent verify: --{name} needs a value\n\n{USAGE}");
             Err(EXIT_USAGE)
         }
     }
 }
 
 fn load_config(stderr: &mut dyn Write) -> Result<Config, i32> {
-    let path = haijiawe_config::default_path().map_err(|err| {
-        let _ = writeln!(stderr, "haijiawe verify: config: {err}");
+    let path = agent_config::default_path().map_err(|err| {
+        let _ = writeln!(stderr, "agent verify: config: {err}");
         EXIT_FAILURE
     })?;
     let cfg = Config::load(&path).map_err(|err| {
-        let _ = writeln!(stderr, "haijiawe verify: config: {err}");
+        let _ = writeln!(stderr, "agent verify: config: {err}");
         EXIT_FAILURE
     })?;
     if let Err(err) = cfg.validate() {
@@ -353,7 +350,7 @@ fn load_config(stderr: &mut dyn Write) -> Result<Config, i32> {
         // tolerates so an old config cannot make every command unusable. The
         // same tolerance here keeps `verify` from becoming the exception.
         if !err.message().contains("mcp") {
-            let _ = writeln!(stderr, "haijiawe verify: config: {err}");
+            let _ = writeln!(stderr, "agent verify: config: {err}");
             return Err(EXIT_FAILURE);
         }
     }
@@ -397,14 +394,14 @@ fn build_shell(
     cfg: &Config,
     workspace: &str,
     mode: Mode,
-    remote: Option<&haijiawe_tool::RemoteShell>,
+    remote: Option<&agent_tool::RemoteShell>,
 ) -> Result<ShellTool, String> {
     let mut spec = SandboxSpec::new(mode);
     spec.workspace = workspace.to_string();
     let grants = crate::grants::effective(cfg);
     crate::grants::apply_to_spec(&mut spec, &grants);
-    let enforcer: Arc<dyn haijiawe_sandbox::Enforcer> = Arc::from(
-        haijiawe_sandbox::new(spec.clone(), None)
+    let enforcer: Arc<dyn agent_sandbox::Enforcer> = Arc::from(
+        agent_sandbox::new(spec.clone(), None)
             .map_err(|err| format!("sandbox: {}", err.message()))?,
     );
     let mut shell = ShellTool::new(DefaultLimits)
@@ -476,7 +473,7 @@ fn run_command(
     }
 }
 
-fn remote_report(remote: Option<&haijiawe_tool::RemoteShell>) -> Option<RemoteReport> {
+fn remote_report(remote: Option<&agent_tool::RemoteShell>) -> Option<RemoteReport> {
     remote.map(|remote| RemoteReport {
         target: remote.target().to_string(),
         workspace: remote.workspace().to_string(),
@@ -489,7 +486,7 @@ fn error_report(
     sandbox: String,
     dry_run: bool,
     error: String,
-    remote: Option<&haijiawe_tool::RemoteShell>,
+    remote: Option<&agent_tool::RemoteShell>,
 ) -> VerifyReport {
     VerifyReport {
         workspace,
@@ -506,7 +503,7 @@ fn error_report(
 
 fn finish_remote_check(
     workspace: &str,
-    remote: Option<&haijiawe_tool::RemoteShell>,
+    remote: Option<&agent_tool::RemoteShell>,
     result: Result<(), String>,
     json: bool,
     stdout: &mut dyn Write,
@@ -532,7 +529,7 @@ fn finish_remote_check(
     }
 
     if let Some(error) = &report.error {
-        let _ = writeln!(stderr, "haijiawe verify: {error}");
+        let _ = writeln!(stderr, "agent verify: {error}");
         return EXIT_FAILURE;
     }
     match remote {
@@ -565,7 +562,7 @@ fn finish(
     if !options.session.is_empty() {
         if let Some(dir) = &options.data_dir {
             if let Err(error) = crate::delivery::record(dir, &options.session, "verify", &report) {
-                let _ = writeln!(stderr, "haijiawe verify: report not recorded: {error}");
+                let _ = writeln!(stderr, "agent verify: report not recorded: {error}");
             }
         }
     }
@@ -574,7 +571,7 @@ fn finish(
         return if write == EXIT_OK { code } else { write };
     }
     if let Some(error) = &report.error {
-        let _ = writeln!(stderr, "haijiawe verify: {error}");
+        let _ = writeln!(stderr, "agent verify: {error}");
         return code;
     }
 
@@ -663,7 +660,7 @@ fn execute(
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "haijiawe verify: cannot resolve the data directory: {error}"
+                    "agent verify: cannot resolve the data directory: {error}"
                 );
                 return EXIT_FAILURE;
             }
@@ -672,14 +669,14 @@ fn execute(
     let mode = match resolve_sandbox(&options.sandbox, cfg) {
         Ok(mode) => mode,
         Err(error) => {
-            let _ = writeln!(stderr, "haijiawe verify: {error}\n\n{USAGE}");
+            let _ = writeln!(stderr, "agent verify: {error}\n\n{USAGE}");
             return EXIT_USAGE;
         }
     };
     let workspace = match resolve_workspace(&options.workspace) {
         Ok(workspace) => workspace,
         Err(error) => {
-            let _ = writeln!(stderr, "haijiawe verify: {error}");
+            let _ = writeln!(stderr, "agent verify: {error}");
             return EXIT_FAILURE;
         }
     };
@@ -694,7 +691,7 @@ fn execute(
     ) {
         Ok(remote) => remote,
         Err(error) => {
-            let _ = writeln!(stderr, "haijiawe verify: {error}\n\n{USAGE}");
+            let _ = writeln!(stderr, "agent verify: {error}\n\n{USAGE}");
             return EXIT_USAGE;
         }
     };
@@ -702,7 +699,7 @@ fn execute(
         let Some(remote) = remote.as_ref() else {
             let _ = writeln!(
                 stderr,
-                "haijiawe verify: --remote-check needs --ssh and --ssh-workspace\n\n{USAGE}"
+                "agent verify: --remote-check needs --ssh and --ssh-workspace\n\n{USAGE}"
             );
             return EXIT_USAGE;
         };
@@ -721,7 +718,7 @@ fn execute(
     if let Some(remote) = &remote {
         let _ = writeln!(
             stderr,
-            "haijiawe verify: remote shell on {} at {}; the local workspace is only where the manifest was read",
+            "agent verify: remote shell on {} at {}; the local workspace is only where the manifest was read",
             remote.target(),
             remote.workspace()
         );
@@ -813,7 +810,7 @@ fn execute(
     let tool = match build_shell(cfg, &workspace, mode, remote.as_ref()) {
         Ok(tool) => tool,
         Err(error) => {
-            let _ = writeln!(stderr, "haijiawe verify: {error}");
+            let _ = writeln!(stderr, "agent verify: {error}");
             return EXIT_FAILURE;
         }
     };
@@ -900,11 +897,11 @@ mod tests {
                 .expect("clock")
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "haijiawe-verify-test-{}-{tag}-{unique}-{}",
+                "agent-verify-test-{}-{tag}-{unique}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::SeqCst)
             ));
-            fs::create_dir_all(path.join(".haijiawe")).expect("workspace");
+            fs::create_dir_all(path.join(".agent")).expect("workspace");
             Self { path }
         }
 
@@ -1137,7 +1134,7 @@ mod tests {
 
     #[test]
     fn remote_check_json_is_one_fact_not_a_verify_report() {
-        let remote = haijiawe_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
+        let remote = agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let code = finish_remote_check(
@@ -1160,7 +1157,7 @@ mod tests {
 
     #[test]
     fn remote_check_failure_is_json_and_sets_exit_one() {
-        let remote = haijiawe_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
+        let remote = agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let code = finish_remote_check(
@@ -1189,7 +1186,7 @@ mod tests {
 
     #[test]
     fn remote_check_human_success_names_both_sides() {
-        let remote = haijiawe_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
+        let remote = agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let code = finish_remote_check(
@@ -1336,7 +1333,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(stdout.is_empty(), "{stdout}");
         assert!(
-            stderr.contains("no environment manifest at .haijiawe/environment.json"),
+            stderr.contains("no environment manifest at .agent/environment.json"),
             "{stderr}"
         );
     }

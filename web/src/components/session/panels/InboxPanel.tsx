@@ -9,7 +9,7 @@
 // fallback poll for a disconnected stream or a missed event.
 import { useState } from 'react';
 import type { JSX } from 'react';
-import type { HaijiaweApi } from '../../../api/core/client';
+import type { AgentApi } from '../../../api/core/client';
 import type { InboxItem } from '../../../api/control/inbox';
 import { useInboxController } from '../../../state/session/useInboxController';
 import { t as ui } from '../../../i18n';
@@ -198,7 +198,7 @@ export function InboxPanel({
   refreshKey = 0,
   onClose,
 }: {
-  api: HaijiaweApi;
+  api: AgentApi;
   sessionId: string;
   /** Whether a turn is running; queue-to-steer is offered only then. */
   running?: boolean;

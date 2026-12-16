@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use haijiawe_core::ErrorKind;
-use haijiawe_team::{Mailbox, Message};
+use agent_core::ErrorKind;
+use agent_team::{Mailbox, Message};
 
 fn temp_dir(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -20,7 +20,7 @@ fn temp_dir(label: &str) -> PathBuf {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "haijiawe-team-mailbox-{}-{}-{}-{}",
+        "agent-team-mailbox-{}-{}-{}-{}",
         std::process::id(),
         stamp,
         NEXT.fetch_add(1, Ordering::SeqCst),

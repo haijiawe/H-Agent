@@ -8,6 +8,6 @@
 pub(crate) fn apply(
     _command: &mut std::process::Command,
     _line: Option<&str>,
-) -> haijiawe_core::Result<()> {
+) -> agent_core::Result<()> {
     Ok(())
 }

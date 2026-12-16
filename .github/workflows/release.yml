@@ -41,17 +41,17 @@ jobs:
             os: windows
             arch: amd64
             triple: x86_64-pc-windows-msvc
-            artifact: haijiawe-windows-amd64.exe
+            artifact: agent-windows-amd64.exe
           - runner: ubuntu-latest
             os: linux
             arch: amd64
             triple: x86_64-unknown-linux-gnu
-            artifact: haijiawe-linux-amd64
+            artifact: agent-linux-amd64
           - runner: macos-latest
             os: darwin
             arch: arm64
             triple: aarch64-apple-darwin
-            artifact: haijiawe-darwin-arm64
+            artifact: agent-darwin-arm64
 
     defaults:
       run:
@@ -59,7 +59,7 @@ jobs:
 
     env:
       # `.cargo/config.toml` deliberately pins no target directory: a path like
-      # "D:/haijiawe-target" is one segment containing a colon to a Linux
+      # "D:/agent-target" is one segment containing a colon to a Linux
       # loader, which is exactly how the first hosted ubuntu job failed. Every
       # runner gets its target directory from here instead, next to the
       # checkout.
@@ -131,19 +131,19 @@ jobs:
       - name: Build release binary
         # No --offline on hosted runners: Cargo.lock is committed, so --locked
         # keeps the dependency set reproducible without needing the private
-        # local mirror. Building the workspace also builds the `haijiawe` binary
+        # local mirror. Building the workspace also builds the `agent` binary
         # in crates/cli, and runs crates/server/build.rs against web/dist.
-        # HAIJIWE_BUILD_COMMIT is the one build input that cannot come from the
+        # AGENT_BUILD_COMMIT is the one build input that cannot come from the
         # source tree: it is the commit this tag actually points at.
         env:
-          HAIJIWE_BUILD_COMMIT: ${{ github.sha }}
+          AGENT_BUILD_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked
 
       - name: Stage artifact under its release name
         run: |
           set -euo pipefail
-          src="target/release/haijiawe"
-          if [ "${{ matrix.os }}" = "windows" ]; then src="target/release/haijiawe.exe"; fi
+          src="target/release/agent"
+          if [ "${{ matrix.os }}" = "windows" ]; then src="target/release/agent.exe"; fi
           test -f "${src}" || { echo "::error::${src} was not produced"; exit 1; }
           cp "${src}" "target/release/${{ matrix.artifact }}"
           ls -l "target/release/${{ matrix.artifact }}"
@@ -154,7 +154,7 @@ jobs:
       #   2. its bytes contain the hashed asset marker, proving build.rs embedded
       #      the real UI and not the placeholder page.
       # VERSION is env!("CARGO_PKG_VERSION"), so it is the workspace package
-      # version. COMMIT comes from HAIJIWE_BUILD_COMMIT, which the build step
+      # version. COMMIT comes from AGENT_BUILD_COMMIT, which the build step
       # sets to the tag's commit; a working-tree build leaves it `unknown`.
       # The publish job also refuses a tag whose number differs from the
       # workspace version.
@@ -169,7 +169,7 @@ jobs:
           got="$("${bin}" --version)"
           echo "${got}"
           case "${got}" in
-            "haijiawe ${pkg_version} (${commit}) ${{ matrix.os }}/${{ matrix.arch }} rustc "*) ;;
+            "agent ${pkg_version} (${commit}) ${{ matrix.os }}/${{ matrix.arch }} rustc "*) ;;
             *) echo "::error::unexpected --version output: ${got}"; exit 1 ;;
           esac
           if ! grep -aq 'assets/index-' "${bin}"; then
@@ -188,7 +188,7 @@ jobs:
           $bin = "target/release/${{ matrix.artifact }}"
           $got = & $bin --version
           Write-Output $got
-          $expected = "haijiawe $version ($commit) ${{ matrix.os }}/${{ matrix.arch }} rustc "
+          $expected = "agent $version ($commit) ${{ matrix.os }}/${{ matrix.arch }} rustc "
           if (-not $got.StartsWith($expected)) {
             Write-Error "unexpected --version output: $got"
             exit 1
@@ -240,7 +240,7 @@ jobs:
         run: |
           set -euo pipefail
           export LC_ALL=C
-          sha256sum haijiawe-* > SHA256SUMS
+          sha256sum agent-* > SHA256SUMS
           sha256sum --check SHA256SUMS
           echo "----- SHA256SUMS -----"
           cat SHA256SUMS
@@ -248,9 +248,9 @@ jobs:
       - name: Upload combined release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: haijiawe-release-artifacts
+          name: agent-release-artifacts
           path: |
-            dist/haijiawe-*
+            dist/agent-*
             dist/LICENSE
             dist/NOTICE
             dist/SHA256SUMS
@@ -277,7 +277,7 @@ jobs:
           cd dist
           gh release create "${version}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "HAIJIWE ${version}" \
+            --title "AGENT ${version}" \
             --generate-notes \
             --verify-tag \
-            haijiawe-* LICENSE NOTICE SHA256SUMS
+            agent-* LICENSE NOTICE SHA256SUMS

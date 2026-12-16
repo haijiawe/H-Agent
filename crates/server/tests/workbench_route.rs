@@ -5,14 +5,14 @@
 //! publication). And a switch is a log row, so it must be idempotent, refused
 //! while a turn is running, and folded by the reader that answers `GET detail`.
 //!
-//! The packs here are literals rather than files: `haijiawe-server` may not depend
+//! The packs here are literals rather than files: `agent-server` may not depend
 //! on the crate that reads them, which is exactly why `Options` carries the
 //! catalog in from the CLI. A test that read real packs would be testing the
 //! wrong crate.
 
-use haijiawe_core::{Event, EventType};
-use haijiawe_server::api::Options;
-use haijiawe_server::{Server, TurnContext, TurnRunner};
+use agent_core::{Event, EventType};
+use agent_server::api::Options;
+use agent_server::{Server, TurnContext, TurnRunner};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -35,15 +35,15 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "haijiawe-workbench-route-{}-{}-{}",
+        "agent-workbench-route-{}-{}-{}",
         label,
         std::process::id(),
         NEXT_DIR.fetch_add(1, Ordering::Relaxed)
     ))
 }
 
-fn pack(slug: &str, dock: &str, deny: &[&str]) -> haijiawe_protocol::WorkbenchInfo {
-    haijiawe_protocol::WorkbenchInfo {
+fn pack(slug: &str, dock: &str, deny: &[&str]) -> agent_protocol::WorkbenchInfo {
+    agent_protocol::WorkbenchInfo {
         slug: slug.to_string(),
         name: slug.to_string(),
         description: format!("the {slug} pack"),
@@ -61,7 +61,7 @@ fn pack(slug: &str, dock: &str, deny: &[&str]) -> haijiawe_protocol::WorkbenchIn
     }
 }
 
-fn catalog() -> Vec<haijiawe_protocol::WorkbenchInfo> {
+fn catalog() -> Vec<agent_protocol::WorkbenchInfo> {
     vec![
         pack("general", "none", &[]),
         pack("chat", "none", &[]),
@@ -85,7 +85,7 @@ impl TurnRunner for HoldRunner {
         context: &TurnContext,
         session: &str,
         _text: &str,
-    ) -> haijiawe_core::Result<()> {
+    ) -> agent_core::Result<()> {
         while !self.stop.load(Ordering::Relaxed) && !context.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
         }
@@ -102,7 +102,7 @@ impl TurnRunner for HoldRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> haijiawe_core::Result<()> {
+    fn cancel(&self) -> agent_core::Result<()> {
         Ok(())
     }
 }
@@ -157,7 +157,7 @@ impl Fixture {
         let bearer = format!("Bearer {}", self.token);
         let origin = format!("http://{}", self.addr);
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
             self.addr
         );
         for (key, value) in extra {
@@ -281,7 +281,7 @@ fn offered(data_dir: PathBuf) -> Options {
         poll_interval: Duration::from_millis(2),
         delta_interval: Duration::from_millis(2),
         workspace_write: true,
-        capabilities: haijiawe_server::capabilities::Report {
+        capabilities: agent_server::capabilities::Report {
             mode: "workspace-write".to_string(),
             ..Default::default()
         },

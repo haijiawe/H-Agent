@@ -1,6 +1,6 @@
 //! Real desktop input and screen capture.
 //!
-//! This lives in `haijiawe-exec` because `haijiawe-tool` forbids `unsafe`: the
+//! This lives in `agent-exec` because `agent-tool` forbids `unsafe`: the
 //! syscalls and GDI handles are a platform primitive, not a tool concern. The
 //! public surface is deliberately small and safe; every function says what it
 //! did or returns the Win32 failure that stopped it.

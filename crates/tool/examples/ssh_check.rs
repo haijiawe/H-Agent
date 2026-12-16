@@ -3,9 +3,9 @@
 //! Run with a real host in the operator's `~/.ssh/config`:
 //!
 //! ```text
-//! set HAIJIWE_SSH_TARGET=build-box
-//! set HAIJIWE_SSH_WORKSPACE=/srv/repo
-//! cargo run -p haijiawe-tool --example ssh_check -- "uname -a"
+//! set AGENT_SSH_TARGET=build-box
+//! set AGENT_SSH_WORKSPACE=/srv/repo
+//! cargo run -p agent-tool --example ssh_check -- "uname -a"
 //! ```
 //!
 //! It prints the exact argv and environment the tool would launch, then runs
@@ -14,12 +14,12 @@
 
 use std::time::Duration;
 
-use haijiawe_exec::Pipe;
-use haijiawe_tool::RemoteShell;
+use agent_exec::Pipe;
+use agent_tool::RemoteShell;
 
 fn main() {
-    let target = std::env::var("HAIJIWE_SSH_TARGET").unwrap_or_default();
-    let workspace = std::env::var("HAIJIWE_SSH_WORKSPACE").unwrap_or_default();
+    let target = std::env::var("AGENT_SSH_TARGET").unwrap_or_default();
+    let workspace = std::env::var("AGENT_SSH_WORKSPACE").unwrap_or_default();
     let command = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     let command = if command.trim().is_empty() {
         "printf 'ssh-check:%s\\n' \"$(pwd)\"".to_string()

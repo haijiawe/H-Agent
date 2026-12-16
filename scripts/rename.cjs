@@ -8,7 +8,7 @@
 // 误伤历史台账、许可证归属与第三方 vendor 代码，所以排除项写在这里，而不是靠人记。
 //
 // 用法：
-//   node scripts/rename.cjs --from haijiawe --from-brand HAIJIWE \
+//   node scripts/rename.cjs --from agent --from-brand AGENT \
 //        --to newname --to-brand NEWBRAND              # 只统计（dry run）
 //   node scripts/rename.cjs ... --apply                  # 真改
 // 选项：--root <dir>（在别的仓库根上跑，自测用）、--allow-dirty（允许工作树不干净）。
@@ -72,7 +72,7 @@ const EXCLUDED_SEGMENTS = new Set([
   'dist',
   'dist-old',
   'dist.stale',
-  '.haijiawe',
+  '.agent',
   '.wen',
   'spill',
   'vendor',

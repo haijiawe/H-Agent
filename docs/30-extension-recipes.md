@@ -28,7 +28,7 @@ node scripts/check-plugin-example.cjs
 样例：[`crates/tool/examples/echo_tool.rs`](../crates/tool/examples/echo_tool.rs)。
 
 ```text
-cargo run -p haijiawe-tool --example echo_tool
+cargo run -p agent-tool --example echo_tool
 ```
 
 它实现 `Tool::spec` 与 `Tool::call`，注册进 `Registry`，然后直接调用一次。接进
@@ -45,7 +45,7 @@ cargo run -p haijiawe-tool --example echo_tool
 `is_edit_tool` 里写上它。那一处决定 `verify.after_edit` 会不会在它成功后跑一次 `verify`；
 清单只此一份，门面 runner、子代理、team worker 都读它。（此前是两份，已经漂过：一份把
 verify 的 `truncated` 传上去，另一份没传。）折叠结果的规则在
-`haijiawe_tool::Result::with_auto_verify`，`crates/tool/tests/auto_verify.rs` 钉住了它：
+`agent_tool::Result::with_auto_verify`，`crates/tool/tests/auto_verify.rs` 钉住了它：
 缺清单记 `ran:false`、有输出才贴 `[auto verify]`、验证失败不改写编辑成功。
 
 **第 2 步漏了会怎样**：这份代码里真出过一次。`data_inspect` 在默认 19 个工具里，也在
@@ -59,12 +59,12 @@ verify 的 `truncated` 传上去，另一份没传。）折叠结果的规则在
 
 ```rust
 let options = RuntimeOptions::builder(cfg, provider, model, data_dir, workspace, "workspace-write")
-    .tool(Arc::new(MyTool::new()), haijiawe_tool::Class::Read)
+    .tool(Arc::new(MyTool::new()), agent_tool::Class::Read)
     .build();
 ```
 
 `Class` 不是可选的：工具的分类决定每个 sandbox 模式怎么对待它，规则由同一张
-`haijiawe_tool::action_for` 表算出——和 builtin 用的是同一份，所以扩展不可能比同类
+`agent_tool::action_for` 表算出——和 builtin 用的是同一份，所以扩展不可能比同类
 builtin 更松。级别写宽了也没用：read-only 模式对 `Write` 类根本不出规则，兜底拒绝，工具照旧
 进目录但每次调用被拒（`code: "denied"`）。两条都在 `crates/runtime/src/wiring/tests.rs`
 里（`a_host_can_add_a_tool_without_editing_build`、`an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule`）。
@@ -92,12 +92,12 @@ npx vitest run src/components/settings/DeveloperSection.test.tsx
 
 ## 4. 库级复用 runtime
 
-要嵌入而又不想学二十几个 crate 的名字，只依赖 `haijiawe-kernel`：它是纯 `pub use` 的门面，
+要嵌入而又不想学二十几个 crate 的名字，只依赖 `agent-kernel`：它是纯 `pub use` 的门面，
 `Provider`、`Request`、`Stream`、`Delta`、`Agent`、`AgentOptions`、`EventLog`、`Store`、`ToolRunner` 都在里面。
 最小的“自带 provider 跑一个回合”不是示意代码，是 `crates/kernel/tests/minimal_agent.rs`——它编译、也跑：
 
 ```text
-cargo test --offline -p haijiawe-kernel
+cargo test --offline -p agent-kernel
 ```
 
 同一道门面也能跑“模型真的调了一次工具”的回合，见 `crates/kernel/tests/tool_turn.rs`：它自己实现
@@ -106,7 +106,7 @@ cargo test --offline -p haijiawe-kernel
 
 - 零参数工具用 `ToolSpec::of(name, description)`，不要去手写 `schema`。手写要一个 `serde_json::Value`，
   等于为了一个结构体把 `serde_json` 拖进每个宿主；构造器把这份依赖留在 `llm` 里。
-- `ToolCall` 是 `ToolRunner::run` 的入参，必须能从门面拿到（`haijiawe_kernel::ToolCall`），否则
+- `ToolCall` 是 `ToolRunner::run` 的入参，必须能从门面拿到（`agent_kernel::ToolCall`），否则
   二改者写不出一个工具。这类“入参出参要一起导出”的规则在 `crates/kernel/README.md` 有写。
 
 想看着回合跑、或者改一次请求/拒一次调用，也在门面上：`Dispatch`（观察，不能否决）与 `Hooks`
@@ -116,8 +116,8 @@ cargo test --offline -p haijiawe-kernel
 要在另一个宿主里复用工具装配，用稳定门面：
 
 ```rust
-let runtime = haijiawe_runtime::Runtime::build(
-    haijiawe_runtime::RuntimeOptions::builder(
+let runtime = agent_runtime::Runtime::build(
+    agent_runtime::RuntimeOptions::builder(
         cfg,
         provider,
         model,
@@ -136,18 +136,18 @@ let catalog = runtime.catalog();
 `RuntimeOptions` 是 `BuildOptions` 的稳定别名；builder 的六个必填参数是 cfg、provider、
 model、data dir、workspace 和 sandbox，其余字段用 setter 补。`Runtime` 持有 MCP 子进程与插件宿主，
 drop 时关闭它们。还没迁移的调用方可以继续使用
-`haijiawe_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
+`agent_runtime::wiring::{build, BuildOptions, WiredTools}`，或者用
 `Runtime::as_wired` / `Runtime::into_wired` 拿到低层值。
 
-低层那三个名字也在门面上（`haijiawe_kernel::{build, BuildOptions, WiredTools}`），所以只依赖
+低层那三个名字也在门面上（`agent_kernel::{build, BuildOptions, WiredTools}`），所以只依赖
 kernel 的宿主同样能装配，不用反过来依赖 `runtime`。要么只加工具，用 builder：
 
 ```rust
-let wired = haijiawe_kernel::build(
-    haijiawe_kernel::BuildOptions::builder(
+let wired = agent_kernel::build(
+    agent_kernel::BuildOptions::builder(
         &cfg, provider, "my-model", data_dir, workspace, "read-only",
     )
-    .tool(std::sync::Arc::new(MyTool::new()), haijiawe_kernel::Class::Read)
+    .tool(std::sync::Arc::new(MyTool::new()), agent_kernel::Class::Read)
     .build(),
 )?;
 let tools = wired.runner();      // 交给 AgentOptions.tools
@@ -162,7 +162,7 @@ let tools = wired.runner();      // 交给 AgentOptions.tools
 宿主不会在第一次工具调用前被 drop：
 
 ```rust
-let host = haijiawe_runtime::Host::from_runtime(runtime, agent_options)?;
+let host = agent_runtime::Host::from_runtime(runtime, agent_options)?;
 let (result, error) = host.run("总结这个目录");
 ```
 
@@ -182,11 +182,11 @@ let (result, error) = host.run("总结这个目录");
 不依赖 CLI 的可运行样例：
 
 ```text
-cargo run -p haijiawe-runtime --example headless_host -- --check
-cargo run -p haijiawe-runtime --example headless_host -- "回答这个问题"
+cargo run -p agent-runtime --example headless_host -- --check
+cargo run -p agent-runtime --example headless_host -- "回答这个问题"
 ```
 
-`--check` 只构建 host，不发模型请求；真跑一轮需要先设置 `HAIJIWE_MODEL`。
+`--check` 只构建 host，不发模型请求；真跑一轮需要先设置 `AGENT_MODEL`。
 并发、关闭顺序、`into_parts()` 与“无工具”的精确边界见
 [`31 Host 边界`](31-adr-host-boundary.md)。
 
@@ -195,10 +195,10 @@ cargo run -p haijiawe-runtime --example headless_host -- "回答这个问题"
 让一次性命令复用同一个常驻宿主，用 `daemon` 起停，用 `chat --daemon` 发轮次：
 
 ```text
-haijiawe daemon start --addr 127.0.0.1:8420 --workspace . --approve web
-haijiawe daemon status
-haijiawe chat --daemon auto "总结这个目录"
-haijiawe daemon stop
+agent daemon start --addr 127.0.0.1:8420 --workspace . --approve web
+agent daemon status
+agent chat --daemon auto "总结这个目录"
+agent daemon stop
 ```
 
 `web` 是常驻宿主；`daemon start` 启动它并在 `/healthz` 应答后写 `<dataDir>/daemon.json`，
@@ -208,7 +208,7 @@ haijiawe daemon stop
 在终端逐条问，`never` 让宿主拒绝需要审批的工具。
 
 `session`、`config` 等不依赖活宿主的命令仍直接读同一个数据目录：宿主停了它们也应该能工作；
-把它们改道只会让只读命令多一个失败点。跨 profile 时通过 `HAIJIWE_HOME` 选不同的配置与
+把它们改道只会让只读命令多一个失败点。跨 profile 时通过 `AGENT_HOME` 选不同的配置与
 数据目录。
 
 ## 5. 给插件声明权限
@@ -261,7 +261,7 @@ haijiawe daemon stop
 ```text
 node scripts/check-translations.cjs
 node scripts/check-doc-counts.cjs
-cargo test --offline -p haijiawe-core --test contract
+cargo test --offline -p agent-core --test contract
 ```
 
 `contract` 测试拿 `EventType::ALL` 与文档的 catalogue、class 表逐行比对，并检查那个计数词：
@@ -309,7 +309,7 @@ cargo test --offline -p haijiawe-core --test contract
 验证：
 
 ```text
-cargo test --offline -p haijiawe-tool
+cargo test --offline -p agent-tool
 pwsh -File check.ps1
 ```
 
@@ -319,7 +319,7 @@ pwsh -File check.ps1
 改名时最容易漏。所以还有一条接线级检查，跑在真实装配出来的工具集上：
 
 ```text
-cargo test --offline -p haijiawe-runtime the_hand_written_name_lists
+cargo test --offline -p agent-runtime the_hand_written_name_lists
 ```
 
 `the_hand_written_name_lists_name_tools_this_build_wires` 要求这两个表里的每个名字，要么是这次装配真的接上了的
@@ -355,18 +355,18 @@ impl Tool for FsRead {
 代价是类别一改会同时挪动一批工具，而挪动安全默认值是无声的。所以 `crates/tool/tests/policy_decisions.rs`
 把三档模式的每条决策单独抄了一遍：改表导致决策变化，先红的是它。
 
-还有一处名字现在只有一个定义：工作区里的 `.haijiawe/`。jobs、pty 日志、截图、checkpoint、worktree、
+还有一处名字现在只有一个定义：工作区里的 `.agent/`。jobs、pty 日志、截图、checkpoint、worktree、
 spill 文件全挂在它下面，路径会出现在工具输出里，`worktree` 还按这个前缀过滤 `git status` 的噪音。`crates/tool/src/state.rs` 的 `DIR` 是唯一定义，拼路径走 `state::dir(workspace)`。多段常量（`CHECKPOINT_DIR`、
 `ENVIRONMENT_PATH`、`SPILL_DIR`、`WORKTREE_DIR`）没法从常量 `concat!` 出来，所以由同文件的测试钉住：
 改了 `DIR` 而漏了它们，测试先红，而不是把一个工作区的状态劈成两个目录。
 
-`config::home_dir()` 里的 `~/.haijiawe` 是另一件事：产品自己的根目录，`HAIJIWE_HOME` 可以覆盖它，
+`config::home_dir()` 里的 `~/.agent` 是另一件事：产品自己的根目录，`AGENT_HOME` 可以覆盖它，
 改名是破坏性的——仓库自己的说法是“这是改名，不是兼容层”，既有本地会话按测试数据处理。
 
 ## 9. 换一个索引后端
 
-会话索引（`haijiawe index` 背后的那张表）原来只有一种形态：`Store`，绑在 SQLite 上。它现在是
-`haijiawe_store::Index` 的一个实现，其余同等——接缝只有一处：
+会话索引（`agent index` 背后的那张表）原来只有一种形态：`Store`，绑在 SQLite 上。它现在是
+`agent_store::Index` 的一个实现，其余同等——接缝只有一处：
 
 ```rust
 let store: Box<dyn Index> = Box::new(Store::open(options)?);
@@ -395,13 +395,13 @@ HTTP 这一侧原本只有一个入口：`accept` 拿到 `TcpStream`，解析、
 数据边界，语义只有一句话：**同一张路由表、同一道 `authorize`、同一次协议检查，连接是可选的。**
 
 ```rust
-use haijiawe_server::{api::{Call, Options}, Server};
+use agent_server::{api::{Call, Options}, Server};
 
 let server = Server::new(Options::default())?;
 let reply = server.call(
     Call::get("/api/sessions")
         .bearer(token)                                   // authorize 用的就是它
-        .header("X-HAIJIWE-Protocol", "1"),
+        .header("X-AGENT-Protocol", "1"),
 );
 assert_eq!(reply.status, 200);
 ```
