@@ -64,6 +64,96 @@ form.composer.is-dragging {
   font-size: 11.5px;
 }
 
+.composer-queue-dock {
+  width: calc(100% - 40px);
+  max-width: var(--chat-content-width);
+  margin: 0 auto 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-raised) 80%, transparent);
+  font-size: 11.5px;
+}
+
+.composer-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.composer-queue-title {
+  font-weight: 500;
+}
+
+.composer-queue-paused {
+  color: var(--warn, #b54708);
+}
+
+.composer-queue-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.composer-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composer-queue-index {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-queue-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.composer-queue-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.composer-queue-withdraw {
+  color: var(--bad, #b42318);
+}
+
+.composer-queue-dock .composer-queue-error {
+  width: auto;
+  margin: 4px 0 0;
+}
+
+.assistant-max-tokens-notice {
+  margin: 4px 0 8px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--warn, #b54708);
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
 /* 附件条与拒绝提示条：横向版式用 flex-basis:100% 强制换行，纵向里 basis 指的
  * 是高度，100% 会变成「和整个 composer 一样高」的歧义，改回内容高度。 */
 form.composer > .composer-strip {

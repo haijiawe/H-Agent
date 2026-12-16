@@ -50,6 +50,18 @@ export interface InboxPauseReply {
   seq: number;
 }
 
+/** The answer to a successful in-place edit. */
+export interface InboxEditReply {
+  id: string;
+  seq: number;
+}
+
+/** The answer to moving a queued item into the running turn's next step. */
+export interface InboxSteerReply {
+  id: string;
+  seq: number;
+}
+
 function rows(value: unknown): InboxItem[] {
   if (!Array.isArray(value)) return [];
   const out: InboxItem[] = [];
@@ -109,6 +121,18 @@ export function parseInboxPause(value: unknown): InboxPauseReply {
       : {};
   return {
     paused: body.paused === true,
+    seq: typeof body.seq === 'number' && Number.isFinite(body.seq) ? body.seq : 0,
+  };
+}
+
+/** Decode an edit/steer answer; a malformed body reads as seq 0. */
+export function parseInboxSeq(value: unknown): { id: string; seq: number } {
+  const body =
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  return {
+    id: typeof body.id === 'string' ? body.id : '',
     seq: typeof body.seq === 'number' && Number.isFinite(body.seq) ? body.seq : 0,
   };
 }

@@ -11,6 +11,7 @@ import type {
   RenderSlot,
 } from '../../vendor/chat/contract/slots';
 import { AssistantNodeView } from '../../vendor/chat/chat/AssistantNodeView';
+import { t as ui } from '../../i18n';
 import {
   loadImage, renderFactorySlot, renderSlot as slotRenderSlot, t, useDisclosure,
   useGroupAction, usePresentation,
@@ -87,5 +88,14 @@ export const ChatAssistantMessage = memo(function ChatAssistantMessage({ row }: 
     renderFactorySlot,
     renderSlotChain,
   } as unknown as Parameters<typeof AssistantNodeView>[0];
-  return <AssistantNodeView {...props} />;
+  return (
+    <>
+      <AssistantNodeView {...props} />
+      {row.stopReason === 'max_tokens' && (
+        <div className="assistant-max-tokens-notice" role="status" data-testid="max-tokens-notice">
+          {ui('已达到本次回复的 token 上限，回答可能被截断。')}
+        </div>
+      )}
+    </>
+  );
 });

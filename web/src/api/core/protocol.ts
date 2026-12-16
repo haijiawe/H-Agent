@@ -712,6 +712,12 @@ export interface PostMessageRequest {
    * outlives the turn that asked for it.
    */
   plan?: boolean;
+  /**
+   * Delivery mode. `prompt` enqueues a durable next-turn prompt and wakes the
+   * resident agent; `queue` queues behind a running turn; `steer` inserts into
+   * the running turn's next step. Omitted keeps the legacy direct-turn path.
+   */
+  mode?: 'prompt' | 'queue' | 'steer';
 }
 
 /**

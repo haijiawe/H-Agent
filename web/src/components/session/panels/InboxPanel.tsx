@@ -41,19 +41,29 @@ function Queue({
   label,
   hint,
   rows,
+  queue,
+  running,
   busyId,
   movingId,
   onCancel,
   onMove,
+  onEdit,
+  onSteer,
 }: {
   label: string;
   hint: string;
   rows: InboxItem[];
+  queue: 'nextTurn' | 'nextStep';
+  running: boolean;
   busyId: string | null;
   movingId: string | null;
   onCancel(id: string): void;
   onMove(id: string, toIndex: number): void;
+  onEdit(id: string, text: string): void;
+  onSteer(id: string): void;
 }): JSX.Element {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
   return (
     <section className="hs-inbox-queue" aria-label={label}>
       <header className="hs-inbox-queue-head">
@@ -69,43 +79,106 @@ function Queue({
             <li key={row.id} className="hs-inbox-row">
               <span className="hs-inbox-index">{index + 1}</span>
               <div className="hs-inbox-main">
-                <p className="hs-inbox-text" title={row.text}>
-                  {short(row.text)}
-                </p>
+                {editingId === row.id ? (
+                  <input
+                    className="hs-inbox-edit"
+                    value={editText}
+                    aria-label={ui('编辑排队消息')}
+                    onChange={(event) => setEditText(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && editText.trim() !== '') {
+                        onEdit(row.id, editText.trim());
+                      }
+                      if (event.key === 'Escape') setEditingId(null);
+                    }}
+                  />
+                ) : (
+                  <p className="hs-inbox-text" title={row.text}>
+                    {short(row.text)}
+                  </p>
+                )}
                 {metaOf(row) === '' ? null : <p className="hs-inbox-meta">{metaOf(row)}</p>}
               </div>
               <div className="hs-inbox-actions">
-                <button
-                  type="button"
-                  className="hs-inbox-move"
-                  disabled={index === 0 || movingId === row.id || busyId === row.id}
-                  onClick={() => onMove(row.id, index - 1)}
-                  title={ui('在这条队列里上移一位')}
-                  aria-label={ui('上移')}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  className="hs-inbox-move"
-                  disabled={
-                    index === rows.length - 1 || movingId === row.id || busyId === row.id
-                  }
-                  onClick={() => onMove(row.id, index + 1)}
-                  title={ui('在这条队列里下移一位')}
-                  aria-label={ui('下移')}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  className="hs-inbox-cancel"
-                  disabled={busyId === row.id || movingId === row.id}
-                  onClick={() => onCancel(row.id)}
-                  title={ui('在 agent 领取之前撤回这条消息')}
-                >
-                  {busyId === row.id ? ui('撤回中…') : ui('撤回')}
-                </button>
+                {editingId === row.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="hs-inbox-cancel"
+                      disabled={busyId === row.id || editText.trim() === ''}
+                      onClick={() => onEdit(row.id, editText.trim())}
+                    >
+                      {ui('保存')}
+                    </button>
+                    <button
+                      type="button"
+                      className="hs-inbox-move"
+                      onClick={() => setEditingId(null)}
+                    >
+                      {ui('取消')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="hs-inbox-move"
+                      disabled={index === 0 || movingId === row.id || busyId === row.id}
+                      onClick={() => onMove(row.id, index - 1)}
+                      title={ui('在这条队列里上移一位')}
+                      aria-label={ui('上移')}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="hs-inbox-move"
+                      disabled={
+                        index === rows.length - 1 || movingId === row.id || busyId === row.id
+                      }
+                      onClick={() => onMove(row.id, index + 1)}
+                      title={ui('在这条队列里下移一位')}
+                      aria-label={ui('下移')}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="hs-inbox-move"
+                      disabled={busyId === row.id}
+                      onClick={() => {
+                        setEditingId(row.id);
+                        setEditText(row.text);
+                      }}
+                    >
+                      {ui('编辑')}
+                    </button>
+                    {queue === 'nextTurn' ? (
+                      <button
+                        type="button"
+                        className="hs-inbox-move"
+                        disabled={busyId === row.id || !running}
+                        title={
+                          running
+                            ? ui('把这条排队消息转成当前回合的插话')
+                            : ui('只有回合运行时才能插话')
+                        }
+                        onClick={() => onSteer(row.id)}
+                      >
+                        {ui('插话')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="hs-inbox-cancel"
+                      disabled={busyId === row.id || movingId === row.id}
+                      onClick={() => onCancel(row.id)}
+                      title={ui('在 agent 领取之前撤回这条消息')}
+                    >
+                      {busyId === row.id ? ui('撤回中…') : ui('撤回')}
+                    </button>
+                  </>
+                )}
               </div>
             </li>
           ))}
@@ -118,10 +191,13 @@ function Queue({
 export function InboxPanel({
   api,
   sessionId,
+  running = false,
   onClose,
 }: {
   api: HaijiaweApi;
   sessionId: string;
+  /** Whether a turn is running; queue-to-steer is offered only then. */
+  running?: boolean;
   onClose(): void;
 }): JSX.Element {
   const [report, setReport] = useState<InboxReport | null>(null);
@@ -185,6 +261,34 @@ export function InboxPanel({
       await load();
     } finally {
       if (live.current) setMovingId(null);
+    }
+  }
+
+  async function edit(id: string, text: string): Promise<void> {
+    setBusyId(id);
+    setActionError(null);
+    try {
+      await api.editInbox(sessionId, id, text);
+      await load();
+    } catch (failure: unknown) {
+      setActionError(failureText(failure));
+      await load();
+    } finally {
+      if (live.current) setBusyId(null);
+    }
+  }
+
+  async function steer(id: string): Promise<void> {
+    setBusyId(id);
+    setActionError(null);
+    try {
+      await api.steerInbox(sessionId, id);
+      await load();
+    } catch (failure: unknown) {
+      setActionError(failureText(failure));
+      await load();
+    } finally {
+      if (live.current) setBusyId(null);
     }
   }
 
@@ -262,19 +366,27 @@ export function InboxPanel({
               label={ui('下一轮')}
               hint={ui('这一轮结束后，作为新提示开一轮。')}
               rows={report.nextTurn}
+              queue="nextTurn"
+              running={running}
               busyId={busyId}
               movingId={movingId}
               onCancel={(id) => void cancel(id)}
               onMove={(id, to) => void move(id, to)}
+              onEdit={(id, text) => void edit(id, text)}
+              onSteer={(id) => void steer(id)}
             />
             <Queue
               label={ui('下一步')}
               hint={ui('下一次模型调用前注入，不打断当前步骤。')}
               rows={report.nextStep}
+              queue="nextStep"
+              running={running}
               busyId={busyId}
               movingId={movingId}
               onCancel={(id) => void cancel(id)}
               onMove={(id, to) => void move(id, to)}
+              onEdit={(id, text) => void edit(id, text)}
+              onSteer={(id) => void steer(id)}
             />
           </>
         )}

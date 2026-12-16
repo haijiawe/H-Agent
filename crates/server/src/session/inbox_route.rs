@@ -66,6 +66,39 @@ pub struct PauseRequest {
     pub paused: bool,
 }
 
+/// `POST /api/sessions/{id}/inbox/edit`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditRequest {
+    pub id: String,
+    pub text: String,
+}
+
+/// The answer to a successful edit. `seq` is the splice row that rewrote the
+/// queued text in place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditReply {
+    pub id: String,
+    pub seq: u64,
+}
+
+/// `POST /api/sessions/{id}/inbox/steer`: turn one queued `next-turn` message
+/// into an immediate `next-step` insertion.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerRequest {
+    pub id: String,
+}
+
+/// The answer to a successful queue-to-steer conversion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerReply {
+    pub id: String,
+    pub seq: u64,
+}
+
 /// The answer to a pause/resume. `seq` is `0` when the queue was already in the
 /// requested state and no row was appended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

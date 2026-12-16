@@ -35,6 +35,8 @@ export interface SessionViewState {
   status: string;
   lastSeq: number;
   headSeq: number;
+  /** Latest seq of an `agent/inbox` row; queue surfaces reload when it moves. */
+  inboxSeq: number;
   rows: Row[];
   rowKeys: string[];
   /**
@@ -146,6 +148,7 @@ export class SessionStore {
   private titleRefreshed = false;
   private frame: number | null = null;
   private projectedSeq = 0;
+  private lastInboxSeq = 0;
   /** How far the compressed-block walk has got; see `collectBlocks`. */
   private blockScan = emptyBlockScan();
   /**
@@ -170,6 +173,7 @@ export class SessionStore {
       status: 'idle',
       lastSeq: 0,
       headSeq: 0,
+      inboxSeq: 0,
       rows: [],
       rowKeys: [],
       blocks: [],
@@ -298,6 +302,7 @@ export class SessionStore {
       // row walker how to prepend.
       this.accumulator = new RowAccumulator();
       this.projectedSeq = 0;
+      this.lastInboxSeq = 0;
       this.blockScan = emptyBlockScan();
       this.state = {
         ...this.state,
@@ -518,7 +523,10 @@ export class SessionStore {
     // Only walk the events the accumulator has not seen yet.
     for (let i = this.projectedSeq; i < events.length; i += 1) {
       const event = events[i];
-      if (event !== undefined) this.accumulator.push(event);
+      if (event !== undefined) {
+        this.accumulator.push(event);
+        if (event.type === 'agent/inbox') this.lastInboxSeq = event.seq;
+      }
     }
     this.projectedSeq = events.length;
     // Blocks are collected incrementally: the walk remembers how far it got, so
@@ -537,6 +545,7 @@ export class SessionStore {
       status: machineState.status,
       lastSeq: machineState.lastSeq,
       headSeq: machineState.headSeq,
+      inboxSeq: this.lastInboxSeq,
       rows: this.accumulator.rows,
       rowKeys: this.accumulator.rowKeys(),
       blocks,
@@ -685,6 +694,32 @@ export class SessionStore {
   async runCommand(command: SlashCommand): Promise<boolean> {
     try {
       await this.options.api.runCommand(this.options.sessionId, `/${command}`);
+      return true;
+    } catch (error) {
+      this.setActionError(errorMessage(error));
+      return false;
+    }
+  }
+
+  /**
+   * POST a message into the durable next-turn queue behind the running turn.
+   * The row is the source of truth; the queue dock observes it on the stream.
+   */
+  async queueMessage(
+    text: string,
+    attachments: readonly OutgoingAttachment[] = [],
+    plan = false,
+  ): Promise<boolean> {
+    const trimmed = text.trim();
+    if (trimmed === '') return false;
+    try {
+      await this.options.api.postMessage(
+        this.options.sessionId,
+        trimmed,
+        attachments,
+        plan,
+        'queue',
+      );
       return true;
     } catch (error) {
       this.setActionError(errorMessage(error));

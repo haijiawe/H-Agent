@@ -109,6 +109,16 @@ impl SessionState {
                     self.sandbox = sandbox;
                 }
             }
+            "agent/inbox" => {
+                // A queued prompt/steer is idempotent like a direct message:
+                // the extra member is ignored by the inbox fold, while a
+                // replayed POST answers from the row already written instead of
+                // enqueueing the same words twice.
+                let key = payload_str(payload, &["idempotencyKey"]);
+                if !key.is_empty() {
+                    self.idem.entry(key).or_insert(event.seq);
+                }
+            }
             "workbench/switch" => {
                 // The last row wins, and an empty slug is ignored rather than
                 // erasing the pack in force: a row that names nothing cannot

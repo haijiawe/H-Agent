@@ -797,6 +797,10 @@ in mind:
 | claim the head | `{target, start: 0, removed: 1, inserted: []}` |
 | clear | `{target, start: 0, removed: len, inserted: []}` |
 
+An inserted message may also carry `source`, `at`, `plan`, and `attachments`
+when the writer recorded them; readers that do not know those members keep the
+message's `id` and `text`.
+
 `target` is `next turn` (deliver as the prompt of a fresh turn) or `next step`
 (deliver before the agent's next model call). Both queues are folded out of
 these rows, which is the point: an in process deque would be a second copy of

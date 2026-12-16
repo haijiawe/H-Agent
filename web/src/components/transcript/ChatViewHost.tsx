@@ -10,7 +10,8 @@
 //      这不是省事，是我们确实没有更早的一页——长会话的成本因此是「全量渲染」。
 //   2. 没有整回合折叠。档位已经在行投影层（chatEntries.ts）折过一次，这里再折
 //      就是双折，所以 useChatNodeProcess 恒 undefined。
-//   3. 没有本地回声。提交后等日志回来才出现消息，所以 pendingSubmissions 恒空。
+//   3. 本地回声由 SessionView 的 pendingSubmissions 提供，HTTP 确认前先显示；
+//      日志行到达后回声移除，由真实行接管。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { Row } from '../../state/transcript/rows';
@@ -29,6 +30,7 @@ import type {
   UseConversation,
 } from '../../vendor/chat/contract/slots';
 import type { ChatStoreState } from '../../vendor/chat/contract/store';
+import type { PendingSubmission } from '../../vendor/chat/shims/session-controller';
 import { ChatFlowEntry } from './ChatFlow';
 import { emptyStateOf } from './Transcript';
 import { loadImage, renderFactorySlot, t, useGroupAction, usePresentation } from './chatSeats';
@@ -54,6 +56,7 @@ const DETAIL_HINT: Record<ProcessDetail, string> = {
 const STORE_STATE: ChatStoreState = { turnProcesses: [] };
 const USE_STORE: ChatFlowSlotProps['useStore'] = (selector) => selector(STORE_STATE);
 const ACTIONS: ChatFlowSlotProps['actions'] = { setTurnProcessOpen: () => {} };
+const EMPTY_PENDING: readonly PendingSubmission[] = [];
 
 
 export interface ChatViewHostProps {
@@ -66,6 +69,8 @@ export interface ChatViewHostProps {
   detail?: ProcessDetail;
   running: boolean;
   connecting: boolean;
+  /** Submitted input not yet confirmed by the durable log. */
+  pendingSubmissions?: readonly PendingSubmission[];
   /** 会话工作区：原件用它把相对路径解析成绝对路径。 */
   cwd?: string;
   /** 每轮写过的文件；回合尾据此画「第 N 轮改动」。 */
@@ -97,7 +102,7 @@ export interface ChatViewHostProps {
 export function ChatViewHost({
   sessionId, rows, rowKeys, emptyHint, detail, running, connecting, cwd, turnChanges, onOpenChanges,
   hasOlder = false, loadingOlder = false, historyError = null, onLoadOlder, onForkAt, focusSeq,
-  onOpenExternalLink,
+  onOpenExternalLink, pendingSubmissions = EMPTY_PENDING,
 }: ChatViewHostProps) {
   const store = preferencesStore();
   const preferred = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot).process;
@@ -133,8 +138,8 @@ export function ChatViewHost({
     loadingOlder,
     historyLoadStatus: historyError === null ? (hasOlder ? 'idle' : 'complete') : 'error',
     historyWasPartial: hasOlder,
-    pendingSubmissions: [],
-  }), [running, hasOlder, loadingOlder, historyError]);
+    pendingSubmissions,
+  }), [running, hasOlder, loadingOlder, historyError, pendingSubmissions]);
 
   const sourceRef = useRef<ChatSnapshotSource | null>(null);
   if (sourceRef.current === null) sourceRef.current = new ChatSnapshotSource(bundle.snapshot, sessionSnapshot);

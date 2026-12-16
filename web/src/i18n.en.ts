@@ -2884,6 +2884,18 @@ const EN_EXTRA: Record<string, string> = {
   "跟随进程": "Follows the process",
   "克隆": "Clone",
   "{v1} 副本": "{v1} copy",
+  "编辑排队消息": "Edit queued message",
+  "插话": "Steer now",
+  "把这条排队消息转成当前回合的插话": "Steer this queued message into the running turn",
+  "只有回合运行时才能插话": "Steering is only available while a turn is running",
+  "处理中…": "Working…",
+  "排队消息": "Queued messages",
+  "队列 · {v1} 条": "Queue · {v1}",
+  "已暂停投递": "Delivery paused",
+  "排队等待下一轮": "Queued for the next turn",
+  "下一步插话": "Steering for the next step",
+  "已达到本次回复的 token 上限，回答可能被截断。":
+    "This reply hit the token limit and may be truncated.",
 };
 
 /**

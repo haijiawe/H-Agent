@@ -192,7 +192,7 @@ describe('HaijiaweClient', () => {
     const headers = init.headers as Record<string, string>;
     expect(headers[IdempotencyKeyHeader]).toBeTypeOf('string');
     expect(headers[IdempotencyKeyHeader]?.length).toBeGreaterThan(8);
-    expect(init.body).toBe(JSON.stringify({ text: 'hello' }));
+    expect(init.body).toBe(JSON.stringify({ text: 'hello', mode: 'prompt' }));
   });
 
   it('retries the last turn with a fresh key and no substituted prompt', async () => {

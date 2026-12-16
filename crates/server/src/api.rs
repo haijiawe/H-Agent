@@ -99,6 +99,14 @@ pub trait TurnRunner: Send + Sync {
             "compact is not supported by this runner",
         ))
     }
+    /// Wake / arm the resident inbox drain after the HTTP layer appended a
+    /// durable `agent/inbox` row. Runners without a resident host keep the
+    /// default: the row still lives in the log, and the next direct turn drains
+    /// it. The real web runner builds its resident host here and lets the
+    /// watcher claim the row asynchronously.
+    fn wake_inbox(&self, _session_id: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// One command a person typed into the browser terminal.

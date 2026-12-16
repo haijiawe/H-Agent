@@ -800,6 +800,18 @@ impl Server {
                 }
                 self.handle_inbox_pause(request, segments[1])
             }
+            4 if segments[2] == "inbox" && segments[3] == "edit" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_inbox_edit(request, segments[1])
+            }
+            4 if segments[2] == "inbox" && segments[3] == "steer" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_inbox_steer(request, segments[1])
+            }
             4 if segments[2] == "approvals" => {
                 if request.method != "POST" {
                     return Err(method_not_allowed("POST"));
@@ -1459,6 +1471,135 @@ impl Server {
             &crate::inbox_route::MoveReply {
                 id: message_id.to_string(),
                 to_index: body.to_index,
+                seq,
+            },
+        ))
+    }
+
+    /// Edit one still-pending message's text without removing it from its
+    /// queue. Id, source, timestamp and order stay put.
+    pub(super) fn handle_inbox_edit(&self, request: &Request, id: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let body: crate::inbox_route::EditRequest = self.parse_json(request)?.ok_or_else(|| {
+            ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a queue edit needs a message id and new text",
+            )
+        })?;
+        let message_id = body.id.trim();
+        if message_id.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a queue edit needs a message id and new text",
+            ));
+        }
+        validate_text(&body.text)?;
+        let _slot = self.session_lock(id);
+        let _guard = lock_slot(&_slot);
+        let state = self.fold_session(id).map_err(fold_failure)?;
+        let Some(event) = haijiawe_agent::inbox::edit(id, &state.inbox, message_id, &body.text)
+        else {
+            return Err(ApiFailure::new(
+                404,
+                code::NOT_FOUND,
+                "no such pending message",
+            ));
+        };
+        let seq = self.append_locked(id, &event).map_err(|error| {
+            ApiFailure::new(
+                500,
+                code::INTERNAL,
+                format!("could not append the queue edit: {error}"),
+            )
+        })?;
+        drop(_guard);
+        drop(_slot);
+        Ok(Response::json(
+            200,
+            &crate::inbox_route::EditReply {
+                id: message_id.to_string(),
+                seq,
+            },
+        ))
+    }
+
+    /// Convert one queued `next-turn` message into `next-step` ("Steer" in the
+    /// queue dock). Only while a turn is running: there is no running step to
+    /// steer otherwise.
+    pub(super) fn handle_inbox_steer(&self, request: &Request, id: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let body: crate::inbox_route::SteerRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    "a queue steer needs the id of a pending message",
+                )
+            })?;
+        let message_id = body.id.trim();
+        if message_id.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a queue steer needs the id of a pending message",
+            ));
+        }
+        let _slot = self.session_lock(id);
+        let _guard = lock_slot(&_slot);
+        let state = self.fold_session(id).map_err(fold_failure)?;
+        if state.status() != status::RUNNING {
+            return Err(ApiFailure::new(
+                409,
+                code::CONFLICT,
+                "steer is unavailable when no turn is running",
+            ));
+        }
+        let Some((target, _)) = state.inbox.find(message_id) else {
+            return Err(ApiFailure::new(
+                404,
+                code::NOT_FOUND,
+                "no such pending message",
+            ));
+        };
+        if target != haijiawe_agent::inbox::Target::NextTurn {
+            return Err(ApiFailure::new(
+                409,
+                code::CONFLICT,
+                "only a queued next-turn message can be steered",
+            ));
+        }
+        let Some(events) = haijiawe_agent::inbox::steer_to_next_step(id, &state.inbox, message_id)
+        else {
+            return Err(ApiFailure::new(
+                404,
+                code::NOT_FOUND,
+                "no such pending message",
+            ));
+        };
+        let mut seq = 0;
+        for event in &events {
+            seq = self.append_locked(id, event).map_err(|error| {
+                ApiFailure::new(
+                    500,
+                    code::INTERNAL,
+                    format!("could not append the queue steer: {error}"),
+                )
+            })?;
+        }
+        drop(_guard);
+        drop(_slot);
+        Ok(Response::json(
+            200,
+            &crate::inbox_route::SteerReply {
+                id: message_id.to_string(),
                 seq,
             },
         ))

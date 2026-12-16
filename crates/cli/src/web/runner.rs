@@ -593,6 +593,9 @@ impl ResidentHost {
         // New memories stay available through the memory tool and are picked up
         // by the next host build (a new session, or a resumed evicted host).
         let (run, run_error) = self.agent().run(text);
+        // A stop leaves the cancel flag set; queued next-turn work that is
+        // about to drain must not inherit that cancellation.
+        self.cancel.reset();
         // A session can accumulate work while this turn ran: a background
         // subagent's answer is a `next-turn` message, another process's steer is
         // a `next-step` one, and a second POST is accepted while the first turn
@@ -1110,6 +1113,17 @@ impl TurnRunner for WebRunner {
         let host = self.host_for(session_id)?;
         host.lease.ensure_current()?;
         WebRunner::compact(self, session_id)
+    }
+
+    fn wake_inbox(&self, session_id: &str) -> Result<()> {
+        // Building (or fetching) the host starts its watcher. Marking it as
+        // having served a turn arms the watcher without pretending a direct
+        // turn ran: the durable `agent/inbox` row the HTTP layer appended is
+        // the only prompt, so the claim/write path stays the resident one.
+        let host = self.host_for(session_id)?;
+        host.lease.ensure_current()?;
+        host.has_turned.store(true, Ordering::Release);
+        Ok(())
     }
 }
 

@@ -250,6 +250,7 @@ export interface PostMessageRequest {
   text: string;
   attachments?: Attachment[];
   plan: boolean;
+  mode?: string;
 }
 
 export interface FileWriteRequest {

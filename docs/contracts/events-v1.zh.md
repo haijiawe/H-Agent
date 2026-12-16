@@ -728,6 +728,9 @@ id，都会在写出第一个事件之前失败。这就是让子会话挺过重
 | 认领队头 | `{target, start: 0, removed: 1, inserted: []}` |
 | 清空 | `{target, start: 0, removed: len, inserted: []}` |
 
+写者记录过时，插入的消息还可以携带 `source`、`at`、`plan` 与 `attachments`；
+不认识这些成员的读者保留消息的 `id` 与 `text`。
+
 `target` 是 `next turn`（作为新轮次的提示词投递）或 `next step`（在 agent 下一次模型
 调用之前投递）。两个队列都是从这些行里折叠出来的，而这正是要点：一个进程内的双端队列
 会是真相的第二份拷贝，而被接受的消息会随进程一起死掉。信封携带 `turn = 0` 与 `step = 0`，

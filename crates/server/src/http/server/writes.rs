@@ -354,7 +354,15 @@ impl Server {
             text: String::new(),
             attachments: None,
             plan: false,
+            mode: None,
         });
+        if let Some(mode) = body.mode.as_deref() {
+            if !matches!(mode, "prompt" | "queue" | "steer") {
+                return Err(ApiFailure::bad(format!(
+                    "unknown message mode {mode:?}; expected prompt, queue or steer"
+                )));
+            }
+        }
         validate_text(&body.text)?;
         if let Some(attachments) = &body.attachments {
             if attachments.len() > MAX_ATTACHMENTS {
@@ -489,8 +497,84 @@ impl Server {
             }
             _ => {}
         }
-        let factory = self.turn_factory(id)?;
+        let mode = body
+            .mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|mode| !mode.is_empty());
+        if let Some(mode) = mode {
+            let factory = self.runner_factory()?;
+            let has_attachments = body
+                .attachments
+                .as_ref()
+                .is_some_and(|attachments| !attachments.is_empty());
+            if mode == "steer" && has_attachments {
+                return Err(ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    "steering messages cannot carry attachments",
+                ));
+            }
+            let target = match mode {
+                "prompt" | "queue" => haijiawe_agent::inbox::Target::NextTurn,
+                "steer" => haijiawe_agent::inbox::Target::NextStep,
+                _ => {
+                    return Err(ApiFailure::bad(format!(
+                        "unknown message mode {mode:?}; expected prompt, queue or steer"
+                    )));
+                }
+            };
+            if matches!(mode, "queue" | "steer") && state.status() != status::RUNNING {
+                let message = if mode == "queue" {
+                    "no turn is running to queue behind"
+                } else {
+                    "no turn is running to steer"
+                };
+                return Err(ApiFailure::new(409, code::CONFLICT, message)
+                    .with_details(json!({ "status": state.status() })));
+            }
+            let mut msg = haijiawe_agent::inbox::Msg::new(&body.text).map_err(internal)?;
+            msg.source = Some("web".to_string());
+            if target == haijiawe_agent::inbox::Target::NextTurn {
+                msg.plan = Some(body.plan);
+                let attachments = self.prepare_attachments(body)?;
+                msg.attachments = attachment_values(attachments);
+            }
+            let mut event = haijiawe_agent::inbox::enqueue(id, target, &state.inbox, &msg);
+            if let Some(payload) = event
+                .payload
+                .as_mut()
+                .and_then(|value| value.as_object_mut())
+            {
+                payload.insert("idempotencyKey".to_string(), json!(key));
+            }
+            let seq = self.append_locked(id, &event).map_err(|error| {
+                ApiFailure::new(
+                    500,
+                    code::INTERNAL,
+                    format!("could not append the queued message: {error}"),
+                )
+            })?;
+            drop(_guard);
+            drop(_slot);
+            // Arm the resident host/watcher. For a running turn the current
+            // driver also drains the queue when it finishes; for an idle prompt
+            // the watcher claims the durable row as a normal resident turn.
+            factory(id).wake_inbox(id).map_err(|error| {
+                ApiFailure::new(
+                    500,
+                    code::INTERNAL,
+                    format!("queued message was recorded but the runner did not wake: {error}"),
+                )
+            })?;
+            return Ok(PostMessageResponse {
+                seq,
+                accepted: true,
+                deduplicated: false,
+            });
+        }
 
+        let factory = self.turn_factory(id)?;
         // Bodies are stored before the turn is recorded: a log line naming a body
         // that was never written would be a promise the data directory cannot keep.
         // Nothing has been appended yet, so a failure here leaves no torn turn.
@@ -508,6 +592,20 @@ impl Server {
         )
     }
 
+    /// The configured runner factory, without spending turn budget. Durable
+    /// inbox writes (`queue`/`steer`/`prompt`) are not a new HTTP-opened turn,
+    /// so they must not charge the rate limiter.
+    fn runner_factory(&self) -> ApiResult<RunnerFactory> {
+        match self.shared.options.new_runner.as_ref() {
+            Some(factory) => Ok(Arc::clone(factory)),
+            None => Err(ApiFailure::new(
+                503,
+                "unavailable",
+                "turn execution is not configured in this process",
+            )),
+        }
+    }
+
     /// Preflight shared by every request that opens a turn: there must be a
     /// runner, and this session must still have budget left.
     ///
@@ -516,13 +614,7 @@ impl Server {
     /// well: a `429` after that close would have mutated the log for a request
     /// that did no work.
     fn turn_factory(&self, id: &str) -> ApiResult<RunnerFactory> {
-        let Some(factory) = self.shared.options.new_runner.as_ref() else {
-            return Err(ApiFailure::new(
-                503,
-                "unavailable",
-                "turn execution is not configured in this process",
-            ));
-        };
+        let factory = self.runner_factory()?;
 
         // Charged here, not at the top of the handler: a request that is refused for
         // its state (`409`) or for a missing runner (`503`) did no work, and making it
@@ -545,7 +637,7 @@ impl Server {
                 "retryAfterSeconds": secs.max(1),
             })));
         }
-        Ok(Arc::clone(factory))
+        Ok(factory)
     }
 
     /// Append one turn and hand it to the runner. The caller holds the session

@@ -22,6 +22,8 @@ import type { SessionUtilityPanel } from './SessionUtilities';
 import { ApprovalDialog } from './approvals/ApprovalDialog';
 import { CapabilityPanel } from './panels/CapabilityPanel';
 import { Composer } from './Composer';
+import { QueueDock } from './QueueDock';
+import type { PendingSubmission } from '../../vendor/chat/shims/session-controller';
 import { ModelChip } from '../ui/ModelChip';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { RetryTurnBanner, CONTINUE_TURN_PROMPT_KEY } from './RetryTurnBanner';
@@ -149,18 +151,6 @@ export interface SessionViewProps {
    */
   onWorkbenchKnown?: (slug: string | null) => void;
 }
-
-/** 本机排队的一条消息；只存活在当前页面，不写服务端日志。 */
-interface QueuedMessage {
-  id: number;
-  text: string;
-  attachments: OutgoingAttachment[];
-  plan: boolean;
-}
-
-/** 切到别的会话再回来时，队列还在；刷新页面才会丢。 */
-const sessionQueues = new Map<string, readonly QueuedMessage[]>();
-const sessionQueueSeq = new Map<string, number>();
 
 /** The header's four words live in state/session/sessionStatus.ts so the Morrow shell shares them. */
 function headerStatus(state: SessionStatusInput): SessionHeaderStatus {
@@ -388,46 +378,48 @@ export function SessionView({
     };
   }, [api, sessionId, settled]);
 
+  const [pendingSubmissions, setPendingSubmissions] = useState<readonly PendingSubmission[]>([]);
+  const pendingSeq = useRef(0);
+  const withEcho = useCallback(
+    async <T,>(
+      text: string,
+      placement: PendingSubmission['placement'],
+      run: () => Promise<T>,
+    ): Promise<T> => {
+      pendingSeq.current += 1;
+      const requestId = `local-${String(pendingSeq.current)}-${String(Date.now())}`;
+      setPendingSubmissions((previous) => [
+        ...previous,
+        { requestId, text, attachments: [], placement, time: Date.now() },
+      ]);
+      try {
+        return await run();
+      } finally {
+        setPendingSubmissions((previous) =>
+          previous.filter((item) => item.requestId !== requestId),
+        );
+      }
+    },
+    [],
+  );
   const send = useCallback(
     (text: string, attachments: readonly OutgoingAttachment[], plan: boolean) =>
-      store.sendMessage(text, attachments, plan),
-    [store],
+      withEcho(text, 'transcript', () => store.sendMessage(text, attachments, plan)),
+    [store, withEcho],
   );
-  const steer = useCallback((text: string) => store.steerTurn(text), [store]);
+  const steer = useCallback(
+    (text: string) => withEcho(text, 'steering', () => store.steerTurn(text)),
+    [store, withEcho],
+  );
   const stop = useCallback(() => store.cancelTurn(), [store]);
 
-  // 忙碌时的另一种 Enter：把下一条消息留在本机队列里，等当前回合结束再发。
-  // 不用服务端队列：这样读者能看见、能取消，且不需要在会话日志里新增一种状态。
-  const initialQueue = sessionQueues.get(sessionId) ?? [];
-  const queueSeq = useRef(sessionQueueSeq.get(sessionId) ?? 0);
-  const queueRef = useRef<QueuedMessage[]>([...initialQueue]);
-  const queueFlushing = useRef(false);
-  const [queued, setQueued] = useState<readonly QueuedMessage[]>(initialQueue);
-  const [queueTick, setQueueTick] = useState(0);
-  const [queueFailed, setQueueFailed] = useState(false);
-  const publishQueue = useCallback((next: readonly QueuedMessage[]): void => {
-    queueRef.current = [...next];
-    if (next.length === 0) sessionQueues.delete(sessionId);
-    else sessionQueues.set(sessionId, next);
-    setQueued(next);
-  }, [sessionId]);
+  // 忙碌时 Enter 走 durable next-turn inbox；队列行由 QueueDock 从日志投影读取，
+  // 刷新、切页、其他客户端都能看到，也能编辑、撤回、转插话。
   const queueSend = useCallback(
-    async (text: string, attachments: OutgoingAttachment[], plan: boolean): Promise<boolean> => {
-      queueSeq.current += 1;
-      sessionQueueSeq.set(sessionId, queueSeq.current);
-      publishQueue([...queueRef.current, { id: queueSeq.current, text, attachments, plan }]);
-      return true;
-    },
-    [publishQueue, sessionId],
+    (text: string, attachments: OutgoingAttachment[], plan: boolean) =>
+      withEcho(text, 'queue', () => store.queueMessage(text, attachments, plan)),
+    [store, withEcho],
   );
-  const clearQueue = useCallback((): void => {
-    publishQueue([]);
-    setQueueFailed(false);
-  }, [publishQueue]);
-  const retryQueue = useCallback((): void => {
-    setQueueFailed(false);
-    setQueueTick((tick) => tick + 1);
-  }, []);
   const retryTarget = useMemo(() => lastFailedTurn(state.rows), [state.rows]);
   // "Abandon" is a browser-local decision: the turn is already closed, so this
   // only remembers that this reader does not want the banner for it again.
@@ -494,33 +486,6 @@ export function SessionView({
   // available there; only input closes, because the dialog owns the decision.
   const turnActive = running || state.status === 'awaiting_approval';
 
-  // 队列只在没有任何回合开着时发下一条。`sendMessage()` 的 POST 成功不等于
-  // 状态已经变成 running（状态来自流事件），所以发完一条后等一小段时间再
-  // 看下一条，避免把整个队列在同一 tick 里倒给服务器。
-  useEffect(() => {
-    if (turnActive || queueFlushing.current || queueRef.current.length === 0) return;
-    const head = queueRef.current[0];
-    if (head === undefined) return;
-    queueFlushing.current = true;
-    setQueueFailed(false);
-    void send(head.text, head.attachments, head.plan)
-      .catch(() => false)
-      .then((accepted) => {
-        if (!accepted) {
-          // 不丢消息：失败的队首留在队列里，等人按“重试发送”，而不是被
-          // 下一次自动 flush 无限重试。
-          queueFlushing.current = false;
-          setQueueFailed(true);
-          return;
-        }
-        const rest = queueRef.current.slice(1);
-        publishQueue(rest);
-        window.setTimeout(() => {
-          queueFlushing.current = false;
-          setQueueTick((tick) => tick + 1);
-        }, 900);
-      });
-  }, [publishQueue, send, turnActive, queued.length, queueTick]);
   // 运行时钟的起点取自投影里最后一个 turn/start，不另存一份状态；
   // 连接断开时 paused，时钟冻住而不是假装还在走。
   const runStart = useMemo(() => {
@@ -740,6 +705,7 @@ export function SessionView({
           connecting={state.connecting}
           cwd={state.session?.workspace ?? undefined}
           turnChanges={state.turnChanges}
+          pendingSubmissions={pendingSubmissions}
           hasOlder={state.hasOlder}
           loadingOlder={state.loadingOlder}
           historyError={state.historyError}
@@ -784,24 +750,12 @@ export function SessionView({
       {/* 统计条在 composer 上方（DSH 的 dock 位置）；它只报日志里记下的事。 */}
       <ChatStatsBar rows={state.rows} rowKeys={state.rowKeys} />
 
-      {queued.length > 0 && (
-        <div className="composer-queue-strip" data-testid="composer-queue" role="status">
-          <span>
-            {ui('composer.queueNotice', { count: String(queued.length) })}
-          </span>
-          {queueFailed && (
-            <button type="button" className="link-button" onClick={retryQueue}>
-              {ui('composer.queueRetry')}
-            </button>
-          )}
-          <button type="button" className="link-button" onClick={clearQueue}>
-            {ui('composer.queueClear')}
-          </button>
-        </div>
-      )}
-      {queueFailed && (
-        <p className="composer-queue-error" role="alert">{ui('composer.queueFailed')}</p>
-      )}
+      <QueueDock
+        api={api}
+        sessionId={sessionId}
+        running={running}
+        refreshKey={state.inboxSeq}
+      />
 
       <Composer
         disabled={state.status === 'awaiting_approval'}
@@ -1009,6 +963,7 @@ export function SessionView({
             api={api}
             sessionId={sessionId}
             workspace={state.session?.workspace ?? ''}
+            running={running}
             panel={utility}
             goal={goal}
             onGoalChanged={setGoal}

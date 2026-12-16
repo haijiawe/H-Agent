@@ -69,13 +69,37 @@ impl Agent {
                         "text": msg.text,
                         "steering": true,
                     }),
-                    crate::inbox::Target::NextTurn => user_message_with_quote(&msg.text, None).1,
+                    crate::inbox::Target::NextTurn => {
+                        let mut payload = user_message_with_quote(&msg.text, None).1;
+                        if let Some(plan) = msg.plan {
+                            payload["plan"] = json!(plan);
+                        }
+                        if !msg.attachments.is_empty() {
+                            payload["attachments"] = json!(msg.attachments);
+                        }
+                        payload
+                    }
                 };
                 (msg.text.clone(), payload)
             })
             .collect();
         let messages: Vec<crate::inbox::Msg> = claimed.iter().map(|(_, msg)| msg.clone()).collect();
-        self.run_adopted(initial, None, true, &messages)
+        // A web prompt carries its plan flag on the message rather than on the
+        // process. Apply it for this claimed turn only, then put the session
+        // default back so the next turn does not inherit a mode nobody chose.
+        let queued_plan = claimed.iter().rev().find_map(|(target, msg)| match target {
+            crate::inbox::Target::NextTurn => msg.plan,
+            crate::inbox::Target::NextStep => None,
+        });
+        let previous_plan = self.plan_mode();
+        if let Some(plan) = queued_plan {
+            self.set_plan_mode(plan);
+        }
+        let out = self.run_adopted(initial, None, true, &messages);
+        if queued_plan.is_some() {
+            self.set_plan_mode(previous_plan);
+        }
+        out
     }
 
     /// The body of one turn. Split out so the phase is restored at exactly one
@@ -188,8 +212,30 @@ impl Agent {
             Err(e) => return (RunResult::default(), Some(e)),
         };
         if !adopted {
-            for (text, _) in &initial {
-                history.push(Message::user(text));
+            for (text, payload) in &initial {
+                let mut message = Message::user(text);
+                if let (Some(hook), Some(attachments)) = (
+                    self.opt.attachments.as_ref(),
+                    payload
+                        .get("attachments")
+                        .and_then(serde_json::Value::as_array),
+                ) {
+                    if !attachments.is_empty() {
+                        let projected = haijiawe_session::projection::Message {
+                            kind: haijiawe_session::projection::MESSAGE_USER.to_string(),
+                            attachments: attachments
+                                .iter()
+                                .filter_map(|value| serde_json::from_value(value.clone()).ok())
+                                .collect(),
+                            ..Default::default()
+                        };
+                        let parts = hook(&projected);
+                        if !parts.is_empty() {
+                            message = message.with_parts(parts);
+                        }
+                    }
+                }
+                history.push(message);
             }
         }
 

@@ -92,10 +92,13 @@ import {
   parseInboxCancel,
   parseInboxMove,
   parseInboxPause,
+  parseInboxSeq,
   type InboxCancelReply,
+  type InboxEditReply,
   type InboxMoveReply,
   type InboxPauseReply,
   type InboxReport,
+  type InboxSteerReply,
 } from '../control/inbox';
 import type {
   ArchiveSessionRequest,
@@ -471,6 +474,7 @@ export interface HaijiaweApi {
     text: string,
     attachments?: readonly OutgoingAttachment[],
     plan?: boolean,
+    mode?: 'prompt' | 'queue' | 'steer',
   ): Promise<PostMessageResponse>;
   /**
    * Retry the last turn after it ended in `error`, `cancelled` or
@@ -556,6 +560,10 @@ export interface HaijiaweApi {
   moveInbox(id: string, messageId: string, toIndex: number): Promise<InboxMoveReply>;
   /** Pause or resume delivery for both queues. */
   pauseInbox(id: string, paused: boolean): Promise<InboxPauseReply>;
+  /** Rewrite one pending message's text in place. */
+  editInbox(id: string, messageId: string, text: string): Promise<InboxEditReply>;
+  /** Move one queued next-turn message into the running turn's next step. */
+  steerInbox(id: string, messageId: string): Promise<InboxSteerReply>;
   /** Files the model handed over with `present`; one GET, no session. */
   presents(): Promise<PresentReport>;
   schedules(): Promise<ScheduleReport>;
@@ -877,6 +885,7 @@ export class HaijiaweClient implements HaijiaweApi {
     text: string,
     attachments: readonly OutgoingAttachment[] = [],
     plan = false,
+    mode?: 'prompt' | 'queue' | 'steer',
   ): Promise<PostMessageResponse> {
     // The key makes a retry safe: the same key never appends a second message.
     // `attachments` is left out entirely when there are none: the field is
@@ -887,7 +896,11 @@ export class HaijiaweClient implements HaijiaweApi {
     // message sent without the toggle is indistinguishable from before the
     // field existed.
     const withFiles = attachments.length === 0 ? { text } : { text, attachments };
-    const body = plan ? { ...withFiles, plan } : withFiles;
+    const withPlan = plan ? { ...withFiles, plan } : withFiles;
+    // The Web surface always uses the durable inbox path (`prompt` unless a
+    // caller asks for `queue`/`steer`). Keeping the old direct-turn body for
+    // legacy clients is the server's job; this client must not bypass inbox.
+    const body = { ...withPlan, mode: mode ?? 'prompt' };
     return this.request<PostMessageResponse>(`/api/sessions/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
       headers: { [IdempotencyKeyHeader]: newIdempotencyKey() },
@@ -913,11 +926,10 @@ export class HaijiaweClient implements HaijiaweApi {
   }
 
   steer(id: string, text: string): Promise<SteerResponse> {
-    return this.request<SteerResponse>(`/api/sessions/${encodeURIComponent(id)}/steer`, {
-      method: 'POST',
-      headers: { [IdempotencyKeyHeader]: newIdempotencyKey() },
-      body: JSON.stringify({ text }),
-    });
+    // Durable next-step inbox row, not the legacy immediate `user/message`
+    // route: a crash, pre-step rejection or queue dock operation must see the
+    // same pending item the resident agent will claim.
+    return this.postMessage(id, text, [], false, 'steer');
   }
 
   decide(
@@ -1226,6 +1238,26 @@ export class HaijiaweClient implements HaijiaweApi {
         body: JSON.stringify({ paused }),
       },
     ).then(parseInboxPause);
+  }
+
+  editInbox(id: string, messageId: string, text: string): Promise<InboxEditReply> {
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/inbox/edit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ id: messageId, text }),
+      },
+    ).then(parseInboxSeq) as Promise<InboxEditReply>;
+  }
+
+  steerInbox(id: string, messageId: string): Promise<InboxSteerReply> {
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/inbox/steer`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ id: messageId }),
+      },
+    ).then(parseInboxSeq) as Promise<InboxSteerReply>;
   }
 
   presents(): Promise<PresentReport> {

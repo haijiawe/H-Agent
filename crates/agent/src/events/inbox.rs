@@ -68,6 +68,12 @@ pub struct Msg {
     /// When the row entered the queue, milliseconds since the Unix epoch. It is
     /// carried through a move so reordering does not rewrite history.
     pub at: Option<i64>,
+    /// Per-message plan flag carried by a web prompt. `None` means the session's
+    /// current mode; `Some` lets one queued turn opt in or out independently.
+    pub plan: Option<bool>,
+    /// Attachment refs stored by the web layer before the prompt entered the
+    /// queue. Kept verbatim so a restart can write the same `user/message`.
+    pub attachments: Vec<Value>,
 }
 
 impl Msg {
@@ -80,6 +86,8 @@ impl Msg {
             text: text.into(),
             source: None,
             at: None,
+            plan: None,
+            attachments: Vec::new(),
         })
     }
 
@@ -103,6 +111,12 @@ impl Msg {
         }
         if let Some(at) = self.at {
             row["at"] = json!(at);
+        }
+        if let Some(plan) = self.plan {
+            row["plan"] = json!(plan);
+        }
+        if !self.attachments.is_empty() {
+            row["attachments"] = json!(self.attachments);
         }
         row
     }
@@ -278,6 +292,37 @@ pub fn move_item(session: &str, existing: &Inbox, id: &str, to: usize) -> Option
     }
 }
 
+/// Replace the text of one pending message in place, keeping its id, source,
+/// timestamp, plan flag and attachments. The removal is `canceled` like a move,
+/// so editing is not mistaken for a claim.
+pub fn edit(session: &str, existing: &Inbox, id: &str, text: &str) -> Option<Event> {
+    let (target, at) = existing.find(id)?;
+    let mut updated = existing.queue(target).get(at)?.clone();
+    updated.text = text.to_string();
+    Some(splice_with_outcome(
+        session,
+        target,
+        at,
+        1,
+        &[updated],
+        Some("canceled"),
+    ))
+}
+
+/// Move one `next-turn` message into `next-step` (the queue's "steer now"
+/// action). Two splice rows are returned in order: remove the queued item with
+/// `canceled`, then append the same message to `next-step`. Unknown ids and
+/// items already in `next-step` are refused.
+pub fn steer_to_next_step(session: &str, existing: &Inbox, id: &str) -> Option<Vec<Event>> {
+    let (Target::NextTurn, at) = existing.find(id)? else {
+        return None;
+    };
+    let msg = existing.next_turn.get(at)?.clone();
+    let remove = splice_with_outcome(session, Target::NextTurn, at, 1, &[], Some("canceled"));
+    let insert = enqueue(session, Target::NextStep, existing, &msg);
+    Some(vec![remove, insert])
+}
+
 /// Drop everything pending in both queues, next-step first (matching DSH).
 /// Removals are marked `outcome:"canceled"` so a claim the clear discards is
 /// not returned to the queue by a later error path.
@@ -384,6 +429,12 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
                             .filter(|value| !value.is_empty())
                             .map(str::to_string),
                         at,
+                        plan: row.get("plan").and_then(Value::as_bool),
+                        attachments: row
+                            .get("attachments")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default(),
                     })
                 })
                 .collect()
@@ -869,5 +920,52 @@ mod tests {
             after.next_step.is_empty(),
             "the duplicate insert is ignored"
         );
+    }
+
+    #[test]
+    fn edit_replaces_text_in_place_and_preserves_message_fields() {
+        let mut msg = Msg::new("before").expect("id");
+        msg.source = Some("web".into());
+        msg.plan = Some(true);
+        msg.attachments = vec![json!({"name": "a.txt"})];
+        let first = Msg::new("first").expect("id");
+        let mut events = vec![enqueue("s", Target::NextTurn, &Inbox::default(), &first)];
+        let inbox = fold(&events);
+        events.push(enqueue("s", Target::NextTurn, &inbox, &msg));
+        let inbox = fold(&events);
+
+        let ev = edit("s", &inbox, &msg.id, "after").expect("edit event");
+        events.push(ev);
+        let after = fold(&events);
+        assert_eq!(after.next_turn.len(), 2);
+        let edited = &after.next_turn[1];
+        assert_eq!(edited.id, msg.id);
+        assert_eq!(edited.text, "after");
+        assert_eq!(edited.source.as_deref(), Some("web"));
+        assert_eq!(edited.plan, Some(true));
+        assert_eq!(edited.attachments, vec![json!({"name": "a.txt"})]);
+        assert!(edit("s", &after, "missing", "x").is_none());
+    }
+
+    #[test]
+    fn steer_to_next_step_moves_the_same_message_and_refuses_others() {
+        let turn = Msg::new("move me").expect("id");
+        let step = Msg::new("already step").expect("id");
+        let mut events = vec![enqueue("s", Target::NextTurn, &Inbox::default(), &turn)];
+        let inbox = fold(&events);
+        events.push(enqueue("s", Target::NextStep, &inbox, &step));
+        let inbox = fold(&events);
+
+        let moved = steer_to_next_step("s", &inbox, &turn.id).expect("moved");
+        assert_eq!(moved.len(), 2);
+        events.extend(moved);
+        let after = fold(&events);
+        assert!(after.next_turn.is_empty());
+        assert_eq!(after.next_step.len(), 2);
+        assert_eq!(after.next_step[1].id, turn.id);
+        assert_eq!(after.next_step[1].text, "move me");
+
+        assert!(steer_to_next_step("s", &after, &step.id).is_none());
+        assert!(steer_to_next_step("s", &after, "missing").is_none());
     }
 }

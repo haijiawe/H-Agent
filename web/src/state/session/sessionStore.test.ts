@@ -151,6 +151,8 @@ function fakeApi(overrides: Partial<HaijiaweApi> = {}): HaijiaweApi {
     startGoal: vi.fn(async () => null),
     endGoal: vi.fn(async () => null),
     inbox: vi.fn(async () => ({ nextTurn: [], nextStep: [], lastSeq: 0, paused: false })),
+    editInbox: vi.fn(async (id: string) => ({ id, seq: 1 })),
+    steerInbox: vi.fn(async (id: string) => ({ id, seq: 1 })),
     cancelInbox: vi.fn(async (_id: string, messageId: string) => ({
       id: messageId,
       cancelled: true,

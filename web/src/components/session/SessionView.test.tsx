@@ -198,6 +198,8 @@ function fakeApi(overrides: Partial<HaijiaweApi> = {}): HaijiaweApi {
     startGoal: vi.fn(async () => null),
     endGoal: vi.fn(async () => null),
     inbox: vi.fn(async () => ({ nextTurn: [], nextStep: [], lastSeq: 0, paused: false })),
+    editInbox: vi.fn(async (id: string) => ({ id, seq: 1 })),
+    steerInbox: vi.fn(async (id: string) => ({ id, seq: 1 })),
     cancelInbox: vi.fn(async (_id: string, messageId: string) => ({
       id: messageId,
       cancelled: true,
@@ -758,7 +760,7 @@ describe('SessionView turn controls', () => {
     view.unmount();
   });
 
-  it('queue mode keeps Enter local while the turn is running', async () => {
+  it('queue mode sends Enter to the durable next-turn queue while running', async () => {
     preferencesStore().setBusyEnter('queue');
     const api = fakeApi({
       events: vi.fn(async () => eventsPage(['session/start', 'turn/start'])),
@@ -769,20 +771,15 @@ describe('SessionView turn controls', () => {
     await waitFor(() => textarea().placeholder.includes('排队消息'));
     typeInto(textarea(), 'after this turn');
     keydown(textarea());
-    await waitFor(() => view.container.querySelector('[data-testid="composer-queue"]') !== null);
+    await waitFor(() => vi.mocked(api.postMessage).mock.calls.length === 1);
 
-    expect(api.postMessage).not.toHaveBeenCalled();
+    expect(api.postMessage).toHaveBeenCalledWith('sess-1', 'after this turn', [], false, 'queue');
     expect(api.steer).not.toHaveBeenCalled();
-    expect(view.container.querySelector('[data-testid="composer-queue"]')?.textContent).toContain('1 条消息已排队');
-
-    interact(() => {
-      (view.container.querySelector('[data-testid="composer-queue"] button') as HTMLButtonElement).click();
-    });
     expect(view.container.querySelector('[data-testid="composer-queue"]')).toBeNull();
     view.unmount();
   });
 
-  it('restores a queued message after switching away and sends it when idle', async () => {
+  it('shows a durable queued message after remounting without resending it', async () => {
     preferencesStore().setBusyEnter('queue');
     const running = fakeApi({
       events: vi.fn(async () => eventsPage(['session/start', 'turn/start'])),
@@ -791,13 +788,25 @@ describe('SessionView turn controls', () => {
     await waitFor(() => textareaOf(first.container).placeholder.includes('排队消息'));
     typeInto(textareaOf(first.container), 'survive the switch');
     keydown(textareaOf(first.container));
-    await waitFor(() => first.container.querySelector('[data-testid="composer-queue"]') !== null);
+    await waitFor(() => vi.mocked(running.postMessage).mock.calls.length === 1);
     first.unmount();
 
-    const idle = fakeApi({ events: vi.fn(async () => eventsPage(['session/start'])) });
+    const idle = fakeApi({
+      events: vi.fn(async () => eventsPage(['session/start'])),
+      inbox: vi.fn(async () => ({
+        nextTurn: [{ id: 'm1', text: 'survive the switch', source: 'web', at: 1 }],
+        nextStep: [],
+        lastSeq: 1,
+        paused: false,
+      })),
+    });
     const second = mountView(idle);
-    await waitFor(() => vi.mocked(idle.postMessage).mock.calls.length === 1);
-    expect(idle.postMessage).toHaveBeenCalledWith('sess-1', 'survive the switch', []);
+    await waitFor(() =>
+      (second.container.querySelector('.composer-queue-dock')?.textContent ?? '').includes(
+        'survive the switch',
+      ),
+    );
+    expect(idle.postMessage).not.toHaveBeenCalled();
     second.unmount();
   });
 

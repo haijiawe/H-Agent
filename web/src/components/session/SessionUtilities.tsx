@@ -36,6 +36,8 @@ export interface SessionUtilitiesProps {
   sessionId: string;
   /** Absolute workspace path; empty before the session detail arrives. */
   workspace: string;
+  /** Whether the session turn is running (enables queue-to-steer). */
+  running?: boolean;
   panel: SessionUtilityPanel;
   /** The folded goal already loaded by the session view. */
   goal: Goal | null;
@@ -375,6 +377,7 @@ export function SessionUtilities({
   api,
   sessionId,
   workspace,
+  running = false,
   panel,
   goal,
   onGoalChanged,
@@ -423,7 +426,7 @@ export function SessionUtilities({
           />
         ) : null}
         {panel === 'inbox' ? (
-          <InboxPanel api={api} sessionId={sessionId} onClose={onClose} />
+          <InboxPanel api={api} sessionId={sessionId} running={running} onClose={onClose} />
         ) : null}
         {panel === 'maintenance' ? (
           <MaintenancePanel api={api} sessionId={sessionId} onClose={onClose} />

@@ -7,8 +7,8 @@
 //! and `ts` a running turn would.
 
 use haijiawe_agent::inbox::{enqueue, Inbox, Msg, Target};
-use haijiawe_core::Event;
-use haijiawe_server::api::Options;
+use haijiawe_core::{Event, EventType, Result};
+use haijiawe_server::api::{Options, TurnContext, TurnRunner};
 use haijiawe_server::Server;
 use serde_json::{json, Value};
 use std::fs;
@@ -29,6 +29,17 @@ impl Drop for TempGuard {
 }
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+struct IdleRunner;
+
+impl TurnRunner for IdleRunner {
+    fn run_turn(&self, _ctx: &TurnContext, _session_id: &str, _text: &str) -> Result<()> {
+        Ok(())
+    }
+    fn cancel(&self) -> Result<()> {
+        Ok(())
+    }
+}
 
 fn unique_dir(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -57,6 +68,7 @@ impl Fixture {
             version: "inbox-route-test".to_string(),
             poll_interval: Duration::from_millis(2),
             delta_interval: Duration::from_millis(2),
+            new_runner: Some(Arc::new(|_| Arc::new(IdleRunner) as Arc<dyn TurnRunner>)),
             ..Options::default()
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -190,6 +202,80 @@ impl Fixture {
             Value::Null
         } else {
             serde_json::from_slice(&bytes).expect("decode pause")
+        };
+        (status, value)
+    }
+
+    fn edit(&self, session: &str, id: &str, text: &str) -> (u16, Value) {
+        let body = json!({ "id": id, "text": text });
+        let (status, bytes) = self.api(
+            "POST",
+            &format!("/api/sessions/{session}/inbox/edit"),
+            Some(&body),
+        );
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).expect("decode edit")
+        };
+        (status, value)
+    }
+
+    fn steer_queued(&self, session: &str, id: &str) -> (u16, Value) {
+        let body = json!({ "id": id });
+        let (status, bytes) = self.api(
+            "POST",
+            &format!("/api/sessions/{session}/inbox/steer"),
+            Some(&body),
+        );
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).expect("decode steer")
+        };
+        (status, value)
+    }
+
+    fn post_message(&self, session: &str, body: &Value, key: Option<&str>) -> (u16, Value) {
+        let headers: Vec<(&str, &str)> = key
+            .map(|k| vec![("Idempotency-Key", k)])
+            .unwrap_or_default();
+        let bearer = format!("Bearer {}", self.token);
+        let origin = format!("http://{}", self.addr);
+        let path = format!("/api/sessions/{session}/messages");
+        let mut request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-HAIJIWE-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\n",
+            self.addr
+        );
+        let bytes = serde_json::to_vec(body).expect("encode body");
+        request.push_str("Content-Type: application/json; charset=utf-8\r\n");
+        request.push_str(&format!("Content-Length: {}\r\n", bytes.len()));
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        let mut stream = TcpStream::connect(&self.addr).expect("connect");
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        stream.write_all(request.as_bytes()).expect("write request");
+        stream.write_all(&bytes).expect("write body");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).expect("read response");
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("header terminator");
+        let head = std::str::from_utf8(&response[..split]).expect("utf8 head");
+        let status = head
+            .split("\r\n")
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse().ok())
+            .expect("status");
+        let body = &response[split + 4..];
+        let value = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(body).expect("decode message reply")
         };
         (status, value)
     }
@@ -466,4 +552,146 @@ fn a_pause_with_a_missing_flag_or_unknown_session_writes_nothing() {
 
     let after = fs::read(&path).expect("read log again");
     assert_eq!(before, after, "a refused pause appends no row");
+}
+
+#[test]
+fn editing_a_queued_message_keeps_its_id_and_position() {
+    let fixture = Fixture::start("edit");
+    let session = fixture.create_session();
+    let first = Msg::new("first").expect("id");
+    let second = Msg::new("draft text").expect("id");
+    fixture.append(
+        &session,
+        enqueue(&session, Target::NextTurn, &Inbox::default(), &first),
+    );
+    let after_first = Inbox {
+        next_turn: vec![first.clone()],
+        ..Inbox::default()
+    };
+    fixture.append(
+        &session,
+        enqueue(&session, Target::NextTurn, &after_first, &second),
+    );
+
+    let (status, body) = fixture.edit(&session, &second.id, "fixed text");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["id"], json!(second.id));
+    assert!(body["seq"].as_u64().expect("seq") > 0);
+
+    let (status, body) = fixture.inbox(&session);
+    assert_eq!(status, 200, "{body}");
+    let rows = body["nextTurn"].as_array().expect("turn rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["id"], json!(first.id));
+    assert_eq!(rows[1]["id"], json!(second.id));
+    assert_eq!(rows[1]["text"], json!("fixed text"));
+
+    let (status, body) = fixture.edit(&session, "no-such-message", "x");
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], json!("not_found"));
+}
+
+#[test]
+fn steering_a_queued_message_moves_it_to_next_step_only_while_running() {
+    let fixture = Fixture::start("steer-queued");
+    let session = fixture.create_session();
+    let msg = Msg::new("do this next").expect("id");
+    fixture.append(
+        &session,
+        enqueue(&session, Target::NextTurn, &Inbox::default(), &msg),
+    );
+
+    let (status, body) = fixture.steer_queued(&session, &msg.id);
+    assert_eq!(status, 409, "idle cannot steer: {body}");
+
+    let mut start = Event::new(&session, EventType::TURN_START, Some(json!({"number": 1})));
+    start.turn = 1;
+    fixture.append(&session, start);
+
+    let (status, body) = fixture.steer_queued(&session, &msg.id);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["id"], json!(msg.id));
+    assert!(body["seq"].as_u64().expect("seq") > 0);
+
+    let (status, body) = fixture.inbox(&session);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["nextTurn"], json!([]));
+    assert_eq!(body["nextStep"][0]["id"], json!(msg.id));
+    assert_eq!(body["nextStep"][0]["text"], json!("do this next"));
+
+    let (status, body) = fixture.steer_queued(&session, &msg.id);
+    assert_eq!(status, 409, "already next-step: {body}");
+}
+
+#[test]
+fn message_modes_enqueue_durable_rows_and_reject_unknown_or_idle_queue() {
+    let fixture = Fixture::start("modes");
+    let session = fixture.create_session();
+
+    let (status, body) = fixture.post_message(
+        &session,
+        &json!({"text": "x", "mode": "queue"}),
+        Some("idle-q"),
+    );
+    assert_eq!(status, 409, "queue requires running: {body}");
+    let (status, body) = fixture.post_message(
+        &session,
+        &json!({"text": "x", "mode": "steer"}),
+        Some("idle-s"),
+    );
+    assert_eq!(status, 409, "steer requires running: {body}");
+    let (status, body) = fixture.post_message(
+        &session,
+        &json!({"text": "x", "mode": "bogus"}),
+        Some("bogus"),
+    );
+    assert_eq!(status, 400, "{body}");
+
+    let mut start = Event::new(&session, EventType::TURN_START, Some(json!({"number": 1})));
+    start.turn = 1;
+    fixture.append(&session, start);
+
+    let (status, body) = fixture.post_message(
+        &session,
+        &json!({"text": "queued behind", "mode": "queue", "plan": true}),
+        Some("mode-queue-1"),
+    );
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["accepted"], json!(true));
+
+    let (status, body) = fixture.post_message(
+        &session,
+        &json!({"text": "queued behind", "mode": "queue", "plan": true}),
+        Some("mode-queue-1"),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["deduplicated"], json!(true));
+
+    let (status, body) = fixture.post_message(
+        &session,
+        &json!({"text": "insert at step", "mode": "steer"}),
+        Some("mode-steer-1"),
+    );
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["accepted"], json!(true));
+
+    let (status, body) = fixture.inbox(&session);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["nextTurn"].as_array().expect("turn rows").len(), 1);
+    assert_eq!(body["nextTurn"][0]["text"], json!("queued behind"));
+    assert_eq!(body["nextTurn"][0]["source"], json!("web"));
+    assert_eq!(body["nextStep"].as_array().expect("step rows").len(), 1);
+    assert_eq!(body["nextStep"][0]["text"], json!("insert at step"));
+
+    let log = fs::read_to_string(
+        fixture
+            .data_dir
+            .join("sessions")
+            .join(format!("{session}.jsonl")),
+    )
+    .expect("session log");
+    assert!(
+        log.contains("\"plan\":true"),
+        "plan flag rides on the inbox row: {log}"
+    );
 }

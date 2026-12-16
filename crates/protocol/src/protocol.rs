@@ -595,6 +595,13 @@ pub struct PostMessageRequest {
     /// exactly where it was.
     #[serde(default)]
     pub plan: bool,
+    /// `prompt`: durable `next-turn` inbox row + wake the resident agent;
+    /// `queue`: DSH-style busy queue (requires a running turn);
+    /// `steer`: durable `next-step` inbox row while running.
+    /// Omitted keeps the legacy direct-turn path that writes `turn/start` +
+    /// `user/message` synchronously.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// `PUT /api/sessions/{id}/file`: save an edited buffer.

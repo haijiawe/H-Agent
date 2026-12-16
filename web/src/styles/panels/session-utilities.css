@@ -481,6 +481,17 @@
   gap: 2px;
 }
 
+.hs-inbox-edit {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
 .hs-inbox-meta {
   margin: 0;
   color: var(--text-muted);
