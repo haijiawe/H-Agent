@@ -143,18 +143,27 @@ fn read_one(path: &PathBuf, label: &str) -> Result<Option<Value>, Unreadable> {
     Ok(Some(Value::Object(out)))
 }
 
-fn require_number(
+fn require_field(
     object: &serde_json::Map<String, Value>,
     key: &str,
     label: &str,
+    predicate: impl Fn(&Value) -> bool,
 ) -> Result<(), Unreadable> {
-    if object.get(key).is_some_and(Value::is_number) {
+    if object.get(key).is_some_and(predicate) {
         Ok(())
     } else {
         Err(Unreadable(format!(
             "{label} report is missing the {key} field"
         )))
     }
+}
+
+fn require_number(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    label: &str,
+) -> Result<(), Unreadable> {
+    require_field(object, key, label, Value::is_number)
 }
 
 fn require_string(
@@ -162,13 +171,7 @@ fn require_string(
     key: &str,
     label: &str,
 ) -> Result<(), Unreadable> {
-    if object.get(key).is_some_and(Value::is_string) {
-        Ok(())
-    } else {
-        Err(Unreadable(format!(
-            "{label} report is missing the {key} field"
-        )))
-    }
+    require_field(object, key, label, Value::is_string)
 }
 
 fn require_array(
@@ -176,13 +179,7 @@ fn require_array(
     key: &str,
     label: &str,
 ) -> Result<(), Unreadable> {
-    if object.get(key).is_some_and(Value::is_array) {
-        Ok(())
-    } else {
-        Err(Unreadable(format!(
-            "{label} report is missing the {key} array"
-        )))
-    }
+    require_field(object, key, label, Value::is_array)
 }
 
 #[cfg(test)]

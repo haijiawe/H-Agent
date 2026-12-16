@@ -20,8 +20,8 @@ use agent_llm::Provider;
 use agent_protocol::decision;
 use agent_protocol::{CreateSessionRequest, CreateSessionResponse};
 use agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
-use agent_server::{CancelToken, Options as ServerOptions, TurnContext, TurnRunner};
-use agent_session::{DecisionWatcher, Projection};
+use agent_server::{Options as ServerOptions, TurnContext, TurnRunner};
+use agent_session::DecisionWatcher;
 
 use agent_tool::{ApprovalRequest, Approver};
 use serde_json::json;

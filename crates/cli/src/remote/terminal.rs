@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_core::Result;
-use agent_exec::{Command, Pipe, Stream as ExecStream};
+use agent_exec::{console_code_pages, decode_pages, is_lead_byte, Command, Pipe, Stream as ExecStream};
 use agent_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
 
 /// How much of each stream `terminal/end` keeps.
@@ -361,134 +361,6 @@ impl Decoder {
         let whole: Vec<u8> = self.pending.drain(..split).collect();
         decode_pages(&whole, &self.pages)
     }
-}
-
-/// The code pages a child's output could be in, best first.
-///
-/// A console program writes with the console's output code page and a C runtime
-/// program with the ANSI one; on a Chinese Windows both are 936, so the question
-/// is settled. They part company where the console was switched to UTF-8
-/// (`chcp 65001`) or where the "beta: use UTF-8" option moved the ANSI page: the
-/// console then claims 65001 while the program still wrote GBK, which is the
-/// state that made the first version of this decoder print replacement
-/// characters. So UTF-8 is not a candidate here — it already failed — and the
-/// double-byte pages are tried before single-byte ones, because a single-byte
-/// page decodes any sequence of bytes without complaint.
-#[cfg(windows)]
-fn console_code_pages() -> Vec<u32> {
-    use windows_sys::Win32::Globalization::{GetACP, GetOEMCP};
-    use windows_sys::Win32::System::Console::GetConsoleOutputCP;
-
-    // SAFETY: three argument-less kernel32 queries; nothing is borrowed, nothing
-    // owned by the caller is touched, and none of them can fail.
-    #[allow(unsafe_code)]
-    let (console, ansi, oem) = unsafe { (GetConsoleOutputCP(), GetACP(), GetOEMCP()) };
-
-    let mut pages: Vec<u32> = Vec::new();
-    for page in [console, ansi, oem] {
-        if page != 0 && page != 65001 && !pages.contains(&page) {
-            pages.push(page);
-        }
-    }
-    let (double, single): (Vec<u32>, Vec<u32>) = pages.into_iter().partition(|page| is_dbcs(*page));
-    double.into_iter().chain(single).collect()
-}
-
-#[cfg(not(windows))]
-fn console_code_pages() -> Vec<u32> {
-    Vec::new()
-}
-
-/// Whether `page` is a double-byte page (Chinese, Japanese, Korean).
-#[cfg(windows)]
-fn is_dbcs(page: u32) -> bool {
-    use windows_sys::Win32::Globalization::IsDBCSLeadByteEx;
-
-    // SAFETY: a table lookup on two integers; it reads nothing the caller owns.
-    #[allow(unsafe_code)]
-    unsafe {
-        IsDBCSLeadByteEx(page, 0xA1) != 0
-    }
-}
-
-/// Whether `byte` can start a two-byte character in `page`.
-#[cfg(windows)]
-fn is_lead_byte(page: u32, byte: u8) -> bool {
-    use windows_sys::Win32::Globalization::IsDBCSLeadByteEx;
-
-    // SAFETY: a table lookup on two integers; it reads nothing the caller owns.
-    #[allow(unsafe_code)]
-    unsafe {
-        IsDBCSLeadByteEx(page, byte) != 0
-    }
-}
-
-#[cfg(not(windows))]
-fn is_lead_byte(_page: u32, _byte: u8) -> bool {
-    false
-}
-
-/// Decode with the first page that yields text without damage.
-///
-/// A page that produces U+FFFD did not write this stream, so the next candidate
-/// gets a turn — that is what saves the `chcp 65001` console whose child still
-/// wrote GBK. A single-byte page is never refuted this way (it has a letter for
-/// every byte), so the order of `pages` carries the rest; see
-/// [`console_code_pages`]. Damage still beats silence, so the first attempt is
-/// kept as the answer when every page fails.
-#[cfg(windows)]
-fn decode_pages(bytes: &[u8], pages: &[u32]) -> Vec<u8> {
-    let mut first: Option<Vec<u8>> = None;
-    for page in pages {
-        let text = decode_code_page(bytes, *page);
-        if !text.is_empty() && !text.windows(3).any(|window| window == b"\xEF\xBF\xBD") {
-            return text;
-        }
-        if first.is_none() {
-            first = Some(text);
-        }
-    }
-    first.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned().into_bytes())
-}
-
-#[cfg(not(windows))]
-fn decode_pages(bytes: &[u8], _pages: &[u32]) -> Vec<u8> {
-    String::from_utf8_lossy(bytes).into_owned().into_bytes()
-}
-
-/// Decode bytes written in one `page` into UTF-8.
-///
-/// A page of 0 and every failed conversion fall back to lossy UTF-8: damaged
-/// text still beats a stream that stops.
-#[cfg(windows)]
-fn decode_code_page(bytes: &[u8], page: u32) -> Vec<u8> {
-    use windows_sys::Win32::Globalization::MultiByteToWideChar;
-
-    if bytes.is_empty() {
-        return Vec::new();
-    }
-    let Ok(len) = i32::try_from(bytes.len()) else {
-        return String::from_utf8_lossy(bytes).into_owned().into_bytes();
-    };
-    // SAFETY: the source pointer is valid for `len` bytes for both calls; the
-    // first call passes a null destination and only asks how much room is
-    // needed; the second writes into a buffer sized by exactly that answer, and
-    // `written` bounds what is handed to from_utf16_lossy.
-    #[allow(unsafe_code)]
-    let needed =
-        unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
-    if needed <= 0 {
-        return String::from_utf8_lossy(bytes).into_owned().into_bytes();
-    }
-    let mut wide = vec![0u16; needed as usize];
-    #[allow(unsafe_code)]
-    let written =
-        unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed) };
-    if written <= 0 {
-        return String::from_utf8_lossy(bytes).into_owned().into_bytes();
-    }
-    wide.truncate(written as usize);
-    String::from_utf16_lossy(&wide).into_bytes()
 }
 
 #[cfg(test)]

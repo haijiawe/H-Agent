@@ -37,9 +37,6 @@ const MAX_NAME: usize = 128;
 const MAX_BOARD_BYTES: u64 = 4 << 20;
 /// Same for one worker transcript.
 const MAX_TRANSCRIPT_BYTES: u64 = 8 << 20;
-/// How much of an error message a diagnostic keeps.
-const MAX_DIAGNOSTIC: usize = 240;
-
 /// The teams directory could not be read at all. A board that is merely junk is
 /// a diagnostic on that board, never this.
 #[derive(Debug)]
@@ -250,7 +247,7 @@ fn read_tasks(dir: &Path, diagnostics: &mut Vec<String>) -> Vec<Task> {
         Err(error) => {
             diagnostics.push(format!(
                 "{BOARD_FILE} could not be parsed: {}",
-                short(&error.to_string())
+                crate::diagnostic::short(&error.to_string())
             ));
             return Vec::new();
         }
@@ -309,7 +306,7 @@ fn read_tasks(dir: &Path, diagnostics: &mut Vec<String>) -> Vec<Task> {
             Some(other) => {
                 diagnostics.push(format!(
                     "task {id} has a non-string owner: {}",
-                    short(&other.to_string())
+                    crate::diagnostic::short(&other.to_string())
                 ));
                 None
             }
@@ -330,7 +327,7 @@ fn read_tasks(dir: &Path, diagnostics: &mut Vec<String>) -> Vec<Task> {
             Some(other) => {
                 diagnostics.push(format!(
                     "task {id} has a non-array blockedBy: {}",
-                    short(&other.to_string())
+                    crate::diagnostic::short(&other.to_string())
                 ));
                 Vec::new()
             }
@@ -589,19 +586,6 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * mp + 2) / 5 + day as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
-}
-
-/// One line of somebody else's error message, because a diagnostic is rendered
-/// in a browser row and not in a log file.
-fn short(text: &str) -> String {
-    let line = text.lines().next().unwrap_or_default().trim();
-    if line.chars().count() > MAX_DIAGNOSTIC {
-        let mut clipped: String = line.chars().take(MAX_DIAGNOSTIC).collect();
-        clipped.push_str("...");
-        clipped
-    } else {
-        line.to_string()
-    }
 }
 
 #[cfg(test)]

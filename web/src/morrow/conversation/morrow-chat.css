@@ -532,11 +532,11 @@
 }
 
 .morrow-root .mo-turn-added {
-  color: var(--sage, #7f9f7a);
+  color: var(--patina);
 }
 
 .morrow-root .mo-turn-removed {
-  color: var(--rust, #a35f4a);
+  color: var(--rust);
 }
 
 .morrow-root .mo-msg-error {
@@ -722,7 +722,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   cursor: pointer;
 }
 
@@ -739,14 +739,14 @@
 
 .morrow-root .mo-message-action-error {
   margin-left: 6px;
-  color: var(--mo-danger, #d14343);
+  color: var(--danger);
   font-size: 11px;
 }
 
 .morrow-root .mo-turn-branch {
   border: 0;
   background: transparent;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 5px;

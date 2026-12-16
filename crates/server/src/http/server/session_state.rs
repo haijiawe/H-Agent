@@ -1,28 +1,24 @@
-//! Session projection helpers: fold the log, rebuild the snapshot, map rows.
+//! Protocol mapping for the shared session projection.
+//!
+//! Folding lives in `agent_runtime::session::SessionProjection`; this file only
+//! maps that read model onto HTTP wire types.
 
 use super::*;
 
-impl SessionState {
-    pub(super) fn status(&self) -> &'static str {
-        session_status(
-            self.ended,
-            &self.end_reason,
-            !self.pending.is_empty(),
-            self.turn_open,
-        )
-    }
+pub(super) trait SessionProtocolView {
+    fn summary(&self) -> SessionSummary;
+    fn stream_session(&self) -> StreamSession;
+    fn detail(&self) -> SessionDetail;
+}
 
-    pub(super) fn summary(&self) -> SessionSummary {
+impl SessionProtocolView for SessionState {
+    fn summary(&self) -> SessionSummary {
         SessionSummary {
             id: self.id.clone(),
             // A rename outranks the message that named the session: the log
             // says so (events-v1 §4.0.18), and the fold here is what the list
             // and the detail route both read.
-            title: self
-                .renamed_to
-                .clone()
-                .or_else(|| self.title.clone())
-                .unwrap_or_default(),
+            title: self.display_title(),
             created_at: self.created_at,
             updated_at: self.updated_at,
             status: self.status().to_string(),
@@ -36,7 +32,7 @@ impl SessionState {
 
     /// 快照用的冻结形状：不带 title/workbench/pendingApproval，理由见
     /// `agent_protocol::StreamSession` 的注释。
-    pub(super) fn stream_session(&self) -> StreamSession {
+    fn stream_session(&self) -> StreamSession {
         StreamSession {
             id: self.id.clone(),
             created_at: self.created_at,
@@ -49,7 +45,7 @@ impl SessionState {
         }
     }
 
-    pub(super) fn detail(&self) -> SessionDetail {
+    fn detail(&self) -> SessionDetail {
         let pending = self
             .pending
             .values()
@@ -69,258 +65,6 @@ impl SessionState {
             workbench: self.workbench.clone(),
             approve: self.approve.clone(),
             sandbox: self.sandbox.clone(),
-        }
-    }
-
-    pub(super) fn apply(&mut self, event: &Event) {
-        if event.ts > 0 {
-            if self.created_at == 0 || event.ts < self.created_at {
-                self.created_at = event.ts;
-            }
-            if event.ts > self.updated_at {
-                self.updated_at = event.ts;
-            }
-        }
-        if event.seq > self.last_seq {
-            self.last_seq = event.seq;
-        }
-        agent_agent::inbox::apply(&mut self.inbox, event);
-        let payload = event.payload.as_ref();
-        match event.typ.as_str() {
-            "session/start" => {
-                let workspace = payload_str(payload, &["workspace", "cwd"]);
-                if !workspace.is_empty() {
-                    self.workspace = workspace;
-                }
-                let model = payload_str(payload, &["model"]);
-                if !model.is_empty() {
-                    self.model = model;
-                }
-                let workbench = payload_str(payload, &["workbench"]);
-                if !workbench.is_empty() {
-                    self.workbench = workbench;
-                }
-                let approve = payload_str(payload, &["approve"]);
-                if !approve.is_empty() {
-                    self.approve = approve;
-                }
-                let sandbox = payload_str(payload, &["sandbox"]);
-                if !sandbox.is_empty() {
-                    self.sandbox = sandbox;
-                }
-            }
-            "agent/inbox" => {
-                // A queued prompt/steer is idempotent like a direct message:
-                // the extra member is ignored by the inbox fold, while a
-                // replayed POST answers from the row already written instead of
-                // enqueueing the same words twice.
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "workbench/switch" => {
-                // The last row wins, and an empty slug is ignored rather than
-                // erasing the pack in force: a row that names nothing cannot
-                // say what the next turn should run (events-v1 §4.0.14).
-                let workbench = payload_str(payload, &["workbench"]);
-                if !workbench.is_empty() {
-                    self.workbench = workbench;
-                }
-                // Recorded like a message's key, so a replayed switch answers
-                // from the row it already wrote instead of appending a second.
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "session/approve" => {
-                // The last row wins, and an empty value is ignored rather than
-                // erasing the mode in force: a row that names nothing cannot
-                // say how the next turn should be approved (events-v1 §4.0.22).
-                let approve = payload_str(payload, &["approve"]);
-                if !approve.is_empty() {
-                    self.approve = approve;
-                }
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "sandbox/mode" => {
-                // Same rule as the approval row: the last row wins, and a row
-                // naming nothing cannot change which containment is in force
-                // (events-v1 §4.0.23).
-                let sandbox = payload_str(payload, &["sandbox"]);
-                if !sandbox.is_empty() {
-                    self.sandbox = sandbox;
-                }
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "session/archived" => {
-                // A declaration, not a lifecycle event (events-v1 §4.0): it does
-                // not set `ended`, and it does not remove the row from the list.
-                self.archived = true;
-            }
-            "session/renamed" => {
-                // A rename is a label, not a turn: it does not touch status,
-                // turns or the pending approvals. The key is recorded like a
-                // message's so a replayed rename answers from the row it
-                // already wrote instead of appending a second one.
-                let title = payload_str(payload, &["title"]);
-                if !title.is_empty() {
-                    // Last rename wins, and it never blanks a title that exists.
-                    self.renamed_to = Some(title);
-                }
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "session/end" => {
-                self.ended = true;
-                self.end_reason = payload_str(payload, &["reason"]);
-                self.turn_open = false;
-            }
-            "command/run" => {
-                // A surface command is idempotent like a message or a switch:
-                // a replayed key answers from the row it already wrote instead
-                // of recording the same command twice.
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "feedback/record" => {
-                // A verdict is idempotent too: the same key answers from the
-                // row it already wrote, and never appends a second verdict.
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "turn/start" => {
-                let turn = if event.turn != 0 {
-                    event.turn
-                } else {
-                    payload_number(payload, &["number"]).max(0) as u32
-                };
-                self.last_turn = Some(RetryTurn {
-                    number: turn,
-                    attempt: payload_number(payload, &["attempt"]).max(0) as u32,
-                    open: true,
-                    ..RetryTurn::default()
-                });
-                self.turn_open = true;
-                self.running = event.turn;
-                self.turn_steps = 0;
-                self.turns += 1;
-                self.max_turn = self.max_turn.max(event.turn);
-                self.max_turn = self
-                    .max_turn
-                    .max(payload_number(payload, &["number"]).max(0) as u32);
-            }
-            "step/start" => {
-                // Only the open turn counts: a late step row from an older turn
-                // must not inflate the count the recovery writes.
-                if event.turn != 0 && event.turn == self.running {
-                    self.turn_steps = self.turn_steps.saturating_add(1);
-                }
-            }
-            "turn/end" => {
-                if let Some(last) = self.last_turn.as_mut() {
-                    if event.turn == last.number || last.number == 0 {
-                        last.open = false;
-                        last.end_reason = payload_str(payload, &["reason"]);
-                    }
-                }
-                if event.turn == self.running || self.running == 0 {
-                    self.turn_open = false;
-                    self.running = 0;
-                    self.turn_steps = 0;
-                }
-                // An ended turn's approval has no listener left. Dropping it
-                // keeps the session from reading awaiting_approval forever.
-                if event.turn != 0 {
-                    self.pending
-                        .retain(|_, approval| approval.turn != event.turn);
-                }
-            }
-            "user/message" => {
-                // The turn's own prompt is its first user row. A steering row
-                // carries the same type and must not replace it: retrying a
-                // turn repeats what opened it, not the last correction.
-                let steering = payload
-                    .and_then(|value| value.get("steering"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if let Some(last) = self.last_turn.as_mut() {
-                    if event.turn == last.number && !steering && last.text.is_empty() {
-                        last.text = payload_str(payload, &["text"]);
-                        last.attachments = payload
-                            .and_then(|value| value.get("attachments"))
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default();
-                        last.plan = payload
-                            .and_then(|value| value.get("plan"))
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                    }
-                }
-                // 第一条用户消息命名这个会话；后来的消息不改标题，否则左栏
-                // 会在每次 steer 之后换名字，读者刚认出的那条会话就丢了。
-                if self.title.is_none() {
-                    let folded = session_title(&payload_str(payload, &["text"]));
-                    // 空白的首条消息不许把名字占掉：占掉之后真正的第一句话再也
-                    // 补不上，这个会话会永远没有标题。
-                    if !folded.is_empty() {
-                        self.title = Some(folded);
-                    }
-                }
-                let key = payload_str(payload, &["idempotencyKey"]);
-                if !key.is_empty() {
-                    self.idem.entry(key).or_insert(event.seq);
-                }
-            }
-            "approval/request" => {
-                let id = payload_str(payload, &["approvalId", "id", "approval_id"]);
-                if id.is_empty() || self.answered.contains(&id) {
-                    return;
-                }
-                let args = ["args", "arguments"].iter().find_map(|key| {
-                    payload
-                        .and_then(|value| value.get(*key))
-                        .filter(|value| !value.is_null())
-                        .cloned()
-                });
-                let timeout = payload_number(payload, &["timeoutMs"]);
-                self.pending.insert(
-                    id.clone(),
-                    PendingState {
-                        id,
-                        call_id: payload_str(payload, &["callId", "call_id"]),
-                        tool: payload_str(payload, &["tool", "title", "kind"]),
-                        args,
-                        reason: payload_string(payload, &["reason", "detail"]),
-                        turn: event.turn,
-                        seq: event.seq,
-                        ts: event.ts,
-                        timeout_ms: timeout,
-                    },
-                );
-            }
-            "approval/decision" => {
-                let id = payload_str(payload, &["approvalId", "id", "approval_id"]);
-                if !id.is_empty() {
-                    self.answered.insert(id.clone());
-                    self.pending.remove(&id);
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -484,23 +228,29 @@ pub(super) struct ServerDeltaSink {
     pub(super) session: String,
 }
 
-impl DeltaSink for ServerDeltaSink {
-    fn delta(&self, turn: u32, step: u32, text: &str) {
+impl ServerDeltaSink {
+    fn push(&self, turn: u32, step: u32, text: &str, reasoning: bool) {
         let mut state = lock_state(&self.state);
+        let (content, thought) = if reasoning {
+            (String::new(), text.to_string())
+        } else {
+            (text.to_string(), String::new())
+        };
         state
             .deltas
             .entry(self.session.clone())
             .or_default()
-            .push_back((turn, step, text.to_string(), String::new()));
+            .push_back((turn, step, content, thought));
+    }
+}
+
+impl DeltaSink for ServerDeltaSink {
+    fn delta(&self, turn: u32, step: u32, text: &str) {
+        self.push(turn, step, text, false);
     }
 
     fn reasoning(&self, turn: u32, step: u32, text: &str) {
-        let mut state = lock_state(&self.state);
-        state
-            .deltas
-            .entry(self.session.clone())
-            .or_default()
-            .push_back((turn, step, String::new(), text.to_string()));
+        self.push(turn, step, text, true);
     }
 }
 

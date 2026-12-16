@@ -7,7 +7,7 @@
 - 新文件先选 `src/loop/`、`src/context/`、`src/events/` 中的一个；`src/lib.rs` 只放模块清单和公开 re-export。
 - 主循环、预算、取消、重复调用防护、`ToolRunner`/`EventLog` trait 放 `loop/`。
 - 历史重建、请求 payload、turn facts、摘要器、不可信输出包装放 `context/`；`context/stream.rs` 只负责把一次 provider 流压成带时刻的 wire 记录，不参与历史投影。
-- `Dispatch` 观察者、`Hooks` 改写、持久 `Inbox`、错误元数据放 `events/`。
+- `Dispatch` 观察者、`Hooks` 改写、持久 `Inbox`、消费投影（`consumed.rs` 只读折叠，不复制 inbox splice 校验）和错误元数据放 `events/`。
 - 测试跟源文件放在同一个文件；跨轮次/端到端测试留在 `crates/agent/tests/`。
 
 ## 模块路径

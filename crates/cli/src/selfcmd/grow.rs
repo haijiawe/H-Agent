@@ -84,7 +84,12 @@ impl GrowCtx {
         let worktree = run_root.join("worktree");
         let branch = format!("agent-grow-{run_id}");
         let session = format!("s_grow_{}", run_id.replace([':', '+'], "-"));
-        let ledger = resolve_grow_ledger(&options, stderr)?;
+        let ledger = resolve_ledger(
+            options.no_ledger,
+            options.ledger.as_ref(),
+            "agent self",
+            stderr,
+        )?;
         let ledger_entries = match &ledger {
             Some(path) => match read_ledger(path) {
                 Ok(entries) => entries,
@@ -601,40 +606,6 @@ impl GrowCtx {
             report.result = "ledger-failed".to_string();
         }
     }
-}
-
-fn absolute(path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(&path))
-            .unwrap_or(path)
-    }
-}
-
-fn resolve_grow_ledger(
-    options: &GrowOptions,
-    stderr: &mut dyn Write,
-) -> Result<Option<PathBuf>, i32> {
-    if options.no_ledger {
-        return Ok(None);
-    }
-    let path = match &options.ledger {
-        Some(path) => path.clone(),
-        None => match crate::default_data_dir() {
-            Ok(dir) => dir.join("evolve").join("ledger.jsonl"),
-            Err(err) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
-                    err.message()
-                );
-                return Err(EXIT_FAILURE);
-            }
-        },
-    };
-    Ok(Some(absolute(path)))
 }
 
 fn render_grow(

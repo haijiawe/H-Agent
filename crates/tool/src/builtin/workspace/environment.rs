@@ -244,6 +244,18 @@ fn clean(values: &mut Vec<String>, field: &str) -> std::result::Result<(), Envir
     Ok(())
 }
 
+fn environment_spec(description: &str) -> agent_llm::ToolSpec {
+    agent_llm::ToolSpec {
+        name: "environment".into(),
+        description: description.into(),
+        schema: json!({
+            "type":"object",
+            "properties":{},
+            "additionalProperties":false
+        }),
+    }
+}
+
 /// The builtin surface. It has no arguments; the path is fixed.
 pub struct EnvironmentTool;
 
@@ -253,15 +265,9 @@ impl Tool for EnvironmentTool {
     }
 
     fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
-            name: "environment".into(),
-            description: "Read the repository's declared environment from .agent/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{},
-                "additionalProperties":false
-            }),
-        }
+        environment_spec(
+            "Read the repository's declared environment from .agent/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
+        )
     }
 
     fn call(&self, call: Call) -> Result {
@@ -314,15 +320,9 @@ impl Tool for RemoteEnvironmentTool {
     }
 
     fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
-            name: "environment".into(),
-            description: "Read the REMOTE repository's declared environment from .agent/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{},
-                "additionalProperties":false
-            }),
-        }
+        environment_spec(
+            "Read the REMOTE repository's declared environment from .agent/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
+        )
     }
 
     fn call(&self, _call: Call) -> Result {

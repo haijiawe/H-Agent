@@ -2,7 +2,7 @@
 dir: crates/session
 layer: L2
 role: session log store, projection, compaction, decision watching, and fork
-public: [Store, StoreLock, Tail, visit_values, read_values_after, read_values_before, Options, Projection, Snapshot, DecisionWatcher, Decision, ForkOptions, ForkResult, fork, CompactPlan, Summarizer, TruncatingSummarizer, plan_compaction, compact, compact_log, last_compacted_span, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES]
+public: [Store, StoreLock, Tail, visit_values, read_values_after, read_values_before, Options, Projection, Snapshot, SessionMeta, SessionLease, DecisionWatcher, Decision, ForkOptions, ForkResult, fork, CompactPlan, Summarizer, TruncatingSummarizer, plan_compaction, compact, compact_log, last_compacted_span, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES]
 may_import: [agent-core, agent-config]
 must_not: [agent-llm, agent-tool, agent-protocol, agent-server, agent-cli]
 gate: make arch
@@ -28,8 +28,8 @@ gate: make arch
 
 | 目录 | 放什么 |
 | --- | --- |
-| `log/` | 唯一事实来源的写入侧：`store`、附件块 `blobs`、`fork`、压缩计划与追加 `compact` |
-| `history/` | 从日志前缀导出的只读视图：`projection`、`view`、审批跟踪 `decision` |
+| `log/` | 唯一事实来源的写入侧：`store`、附件块 `blobs`、`fork`、压缩计划与追加 `compact`、坏尾修复 `repair`、跨进程会话租约 `lease` |
+| `history/` | 从日志前缀导出的只读视图：`projection`、`view`、共享会话元数据折叠 `meta`、审批跟踪 `decision` |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
 
@@ -47,9 +47,14 @@ gate: make arch
   `visit_values(path, f)` 逐条回放完整记录，`read_values_after` / `read_values_before`
   只保留调用方要的窗口；三者都会扫描到文件尾，未知 `v` 会拒绝整个文件。
 - `Options { sync_every, no_fsync }`：`sync_every` 为 0 或 1 表示每次追加都 fsync。
+- `SessionLease`：`acquire(data_dir, session_id)` 在 `<data_dir>/leases/<id>.lease`
+  上取 OS 文件锁并递增持久 epoch；`ensure_current()` 在每次写前复核 epoch，
+  `release()` 在旧句柄仍存活时先放锁。租约不是事件，日志仍是会话事实的唯一来源。
 - `Projection` / `Snapshot`：`apply(&Event)` 与 `snapshot()`；未知事件类型计入
   `counters.skipped`，重复序号计入 `counters.duplicates`，已知类型的坏 payload 返回
-  `Invalid`。`Snapshot` 可直接序列化为契约 JSON。
+  `Invalid`。`Snapshot` 可直接序列化为契约 JSON。`SessionMeta` 是 `Projection` 与
+  运行时读模型共用的会话级元数据折叠（标题、模型、工作台、审批、沙箱、计划模式、
+  工作区、结束状态、重复序号）；`resolve_title`/`title_from_text` 统一标题优先级与裁剪。
 - `DecisionWatcher`：`new(path)`, `poll(call_id) -> Result<Option<String>>`,
   `poll_full(call_id) -> Result<Option<Decision>>`,
   `poll_approval(approval_id) -> Result<Option<Decision>>`, `close()`。

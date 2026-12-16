@@ -1457,21 +1457,13 @@ impl Tool for RemoteFsWrite {
         .to_string();
         match receipts.begin(self.fs.workspace(), &idempotency_key, &scope, &command) {
             Ok(Lookup::Fresh(claim)) => {
-                let mut result = self.run(&call, args);
-                if let Err(err) = claim.finish(&result) {
-                    result.output = format!(
-                        "{}\n\n[idempotency] the remote write finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Read the file and use a new key only if you intend to write it again.",
-                        result.output
-                    );
-                    result.is_error = true;
-                    result.code = receipt::CODE_FAILED.to_string();
-                    result
-                        .meta
-                        .insert("idempotencyReceiptFailed".into(), json!(true));
-                } else {
-                    result.meta.insert("idempotentReplay".into(), json!(false));
-                }
-                result
+                let result = self.run(&call, args);
+                receipt::Claim::finish_tool(
+                    claim,
+                    result,
+                    "the remote write finished",
+                    "Read the file and use a new key only if you intend to write it again.",
+                )
             }
             Ok(Lookup::Finished(mut result)) => {
                 result.meta.insert("idempotentReplay".into(), json!(true));
@@ -1661,21 +1653,13 @@ impl Tool for RemoteFsEdit {
         .to_string();
         match receipts.begin(&workspace, &idempotency_key, &scope, &command) {
             Ok(Lookup::Fresh(claim)) => {
-                let mut result = self.run(&call, args);
-                if let Err(err) = claim.finish(&result) {
-                    result.output = format!(
-                        "{}\n\n[idempotency] the remote edit finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Read the file and use a new key only if you intend to edit it again.",
-                        result.output
-                    );
-                    result.is_error = true;
-                    result.code = receipt::CODE_FAILED.to_string();
-                    result
-                        .meta
-                        .insert("idempotencyReceiptFailed".into(), json!(true));
-                } else {
-                    result.meta.insert("idempotentReplay".into(), json!(false));
-                }
-                result
+                let result = self.run(&call, args);
+                receipt::Claim::finish_tool(
+                    claim,
+                    result,
+                    "the remote edit finished",
+                    "Read the file and use a new key only if you intend to edit it again.",
+                )
             }
             Ok(Lookup::Finished(mut result)) => {
                 result.meta.insert("idempotentReplay".into(), json!(true));

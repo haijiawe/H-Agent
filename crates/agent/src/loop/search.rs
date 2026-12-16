@@ -268,6 +268,27 @@ impl SearchingRunner {
     }
 }
 
+impl SearchingRunner {
+    /// Handle the search tool and the not-advertised refusal that both entry
+    /// points share; `None` means the wrapped tool owns the call.
+    fn intercept(&self, call: &ToolCall) -> Option<agent_core::Result<ToolResult>> {
+        if call.name == SEARCH_TOOL {
+            return Some(self.search(call));
+        }
+        if !self.is_advertised(&call.name) {
+            return Some(Ok(tool_error(
+                "tool_not_advertised",
+                format!(
+                    "tool {:?} is not loaded; call tool_search first, then call a tool it returns",
+                    call.name
+                ),
+            )));
+        }
+        None
+    }
+
+}
+
 impl ToolRunner for SearchingRunner {
     fn supports_tool_interceptor(&self) -> bool {
         self.inner.supports_tool_interceptor()
@@ -313,33 +334,15 @@ impl ToolRunner for SearchingRunner {
     }
 
     fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
-        if call.name == SEARCH_TOOL {
-            return self.search(&call);
-        }
-        if !self.is_advertised(&call.name) {
-            return Ok(tool_error(
-                "tool_not_advertised",
-                format!(
-                    "tool {:?} is not loaded; call tool_search first, then call a tool it returns",
-                    call.name
-                ),
-            ));
+        if let Some(result) = self.intercept(&call) {
+            return result;
         }
         self.inner.run(call)
     }
 
     fn run_in(&self, call: ToolCall, workspace: &str) -> agent_core::Result<ToolResult> {
-        if call.name == SEARCH_TOOL {
-            return self.search(&call);
-        }
-        if !self.is_advertised(&call.name) {
-            return Ok(tool_error(
-                "tool_not_advertised",
-                format!(
-                    "tool {:?} is not loaded; call tool_search first, then call a tool it returns",
-                    call.name
-                ),
-            ));
+        if let Some(result) = self.intercept(&call) {
+            return result;
         }
         self.inner.run_in(call, workspace)
     }

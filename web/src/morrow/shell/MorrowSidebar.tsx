@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDownIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon, SettingsIcon, CloseIcon, SlidersIcon } from '../shared/icons';
+import { ChevronDownIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon, CloseIcon, SlidersIcon } from '../shared/icons';
 import type { MorrowShellModel, NavSession } from '../shared/types';
 import { workspaceName } from '../../components/nav/format';
 import { t as ui } from '../../i18n';
@@ -695,23 +695,18 @@ export function MorrowSidebar({
           <CloseIcon size={15} />
         </button>
       )}
-      <button
-        type="button"
-        className="sb-new"
-        onClick={createHere}
-        title={activeFolder === '' ? ui('morrow.sidebar.new') : ui('morrow.sidebar.newHere')}
-      >
-        <PlusIcon />
-        <span className="sb-new-label">{ui('morrow.sidebar.new')}</span>
-        {activeFolder === '' ? null : (
-          <span className="sb-new-scope mo-truncate" aria-hidden="true">
-            {(workspaceTitles[activeFolder] ?? '').trim() || workspaceName(activeFolder) || activeFolder}
-          </span>
-        )}
-        <span className="sb-new-kbd mo-mono" aria-hidden="true">
-          Ctrl N
-        </span>
-      </button>
+      <div className="sb-head">
+        <span className="sb-head-title">{ui('morrow.sidebar.sessions')}</span>
+        <button
+          type="button"
+          className="sb-new"
+          onClick={createHere}
+          title={activeFolder === '' ? ui('morrow.sidebar.new') : ui('morrow.sidebar.newHere')}
+        >
+          <PlusIcon />
+          <span className="sb-new-label">{ui('morrow.sidebar.new')}</span>
+        </button>
+      </div>
 
       {/* Morrow 这里是「搜索或运行命令」按钮。H 一度并排画了两个控件：一个开
           命令面板的按钮、一个只筛标题的输入框。同一行、同一视觉、两件事，所以合成一个：
@@ -1125,18 +1120,20 @@ export function MorrowSidebar({
       )}
 
       <footer className="sb-foot">
-        <button type="button" className="sb-foot-row" onClick={onOpenSettings}>
-          <SettingsIcon />
-          <span className="sb-foot-label">{ui('morrow.sidebar.settings')}</span>
-          <span className={['sb-foot-conn', model.status === 'live' ? 'is-on' : 'is-off'].join(' ')}>
-            <span className="sb-conn-dot" aria-hidden="true" />
-            {model.status === 'live' ? ui('morrow.sidebar.connected') : ui('morrow.sidebar.disconnected')}
+        <button type="button" className="sb-foot-row" onClick={onOpenSettings} title={ui('morrow.sidebar.settings')}>
+          <span className="sb-foot-icon" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 18 18" fill="none">
+              <circle cx="5" cy="4.8" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="13" cy="4.8" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="9" cy="13.4" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M5 6.5v1.2c0 1.4 1.1 2.5 2.5 2.5h3M13 6.5v1.2c0 1.4-1.1 2.5-2.5 2.5H9" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
           </span>
-          {/* 版本号只在真读到 /healthz 时出现：#/ 那边读的是同一条应答，
-              写死一个 0.1.0 会让同一台机器出现两个版本。 */}
-          {model.version === '' ? null : (
-            <span className="sb-foot-version mo-mono" aria-hidden="true">v{model.version}</span>
-          )}
+          <span className="sb-foot-info">
+            <b>{workspaceName(workspace ?? model.workspace ?? '') || ui('morrow.sidebar.settings')}</b>
+            <span>{model.status === 'live' ? '已连接 · 实时同步' : ui('morrow.sidebar.disconnected')}</span>
+          </span>
+          <span className={['sb-conn-dot', model.status === 'live' ? 'is-on' : 'is-off'].join(' ')} aria-hidden="true" />
         </button>
       </footer>
       {menuSession === null

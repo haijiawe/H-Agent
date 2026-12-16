@@ -511,12 +511,14 @@ pub(super) fn login_api_key_value(
     })
 }
 
-pub(super) fn login_device(
-    runtime: &Runtime,
+/// Print the verification URI (and user code, when the server returned one)
+/// for a device-authorization flow, then optionally open it. Shared by the
+/// plain RFC 8628 flow and the GitHub Copilot wrapper around it.
+fn show_device_prompt(
+    start: &DeviceStart,
     open: bool,
     stdout: &mut dyn Write,
-) -> std::result::Result<StoredToken, String> {
-    let start = runtime.device_start()?;
+) -> std::result::Result<(), String> {
     let url = if start.verification_uri_complete.is_empty() {
         start.verification_uri.clone()
     } else {
@@ -533,6 +535,16 @@ pub(super) fn login_device(
     if open {
         let _ = open_browser(&url);
     }
+    Ok(())
+}
+
+pub(super) fn login_device(
+    runtime: &Runtime,
+    open: bool,
+    stdout: &mut dyn Write,
+) -> std::result::Result<StoredToken, String> {
+    let start = runtime.device_start()?;
+    show_device_prompt(&start, open, stdout)?;
     runtime.poll_device(&start)
 }
 
@@ -725,22 +737,7 @@ pub(super) fn login_github_copilot(
     stdout: &mut dyn Write,
 ) -> std::result::Result<StoredToken, String> {
     let start = runtime.device_start()?;
-    let url = if start.verification_uri_complete.is_empty() {
-        start.verification_uri.clone()
-    } else {
-        start.verification_uri_complete.clone()
-    };
-    if url.is_empty() {
-        return Err("device authorization returned no verification URI".to_string());
-    }
-    let _ = writeln!(stdout, "open: {url}");
-    if !start.user_code.is_empty() {
-        let _ = writeln!(stdout, "code: {}", start.user_code);
-    }
-    let _ = stdout.flush();
-    if open {
-        let _ = open_browser(&url);
-    }
+    show_device_prompt(&start, open, stdout)?;
     let github = runtime.poll_device(&start)?;
     let _ = writeln!(stdout, "github: authorized; exchanging Copilot token");
     let _ = stdout.flush();

@@ -89,6 +89,17 @@ pub fn context_compressed_with_surface(
     ))
 }
 
+/// Return the payload of a `context/compressed` event, or a named error when
+/// the record is missing it.
+fn compressed_payload(event: &Event) -> Result<&Value> {
+    event.payload.as_ref().ok_or_else(|| {
+        Error::new(
+            ErrorKind::Invalid,
+            format!("context: event {} has no payload", event.id),
+        )
+    })
+}
+
 /// Reads a block out of an event, or `None` when the event is another type.
 ///
 /// Only the type decides whether the payload is read. A `context/compressed`
@@ -98,12 +109,7 @@ pub fn parse_block(event: &Event) -> Result<Option<Block>> {
     if event.typ != EVENT_TYPE.as_str() {
         return Ok(None);
     }
-    let payload = event.payload.as_ref().ok_or_else(|| {
-        Error::new(
-            ErrorKind::Invalid,
-            format!("context: event {} has no payload", event.id),
-        )
-    })?;
+    let payload = compressed_payload(event)?;
     decode(payload, event.seq).map(Some)
 }
 
@@ -113,12 +119,7 @@ pub fn parse_record(event: &Event) -> Result<Option<CompressedRecord>> {
     if event.typ != EVENT_TYPE.as_str() {
         return Ok(None);
     }
-    let payload = event.payload.as_ref().ok_or_else(|| {
-        Error::new(
-            ErrorKind::Invalid,
-            format!("context: event {} has no payload", event.id),
-        )
-    })?;
+    let payload = compressed_payload(event)?;
     let block = decode(payload, event.seq)?;
     let surface = decode_surface_op(payload, event.seq)?;
     if let SurfaceOp::Replace { start_seq, end_seq } = surface {
@@ -133,12 +134,7 @@ pub fn parse_surface_op(event: &Event) -> Result<Option<SurfaceOp>> {
     if event.typ != EVENT_TYPE.as_str() {
         return Ok(None);
     }
-    let payload = event.payload.as_ref().ok_or_else(|| {
-        Error::new(
-            ErrorKind::Invalid,
-            format!("context: event {} has no payload", event.id),
-        )
-    })?;
+    let payload = compressed_payload(event)?;
     decode_surface_op(payload, event.seq).map(Some)
 }
 
@@ -275,32 +271,25 @@ fn string_field(object: &Map<String, Value>, name: &str, seq: u64) -> Result<Str
     }
 }
 
-fn number_field(object: &Map<String, Value>, name: &str, seq: u64) -> Result<u64> {
+fn number_in(object: &Map<String, Value>, name: &str, seq: u64, owner: &str) -> Result<u64> {
     match object.get(name) {
         Some(value) => value.as_u64().ok_or_else(|| {
             Error::new(
                 ErrorKind::Invalid,
-                format!("context: block field {name:?} at seq {seq} is not a number"),
+                format!("context: {owner} field {name:?} at seq {seq} is not a number"),
             )
         }),
         None => Err(Error::new(
             ErrorKind::Invalid,
-            format!("context: block at seq {seq} has no {name:?}"),
+            format!("context: {owner} at seq {seq} has no {name:?}"),
         )),
     }
 }
 
+fn number_field(object: &Map<String, Value>, name: &str, seq: u64) -> Result<u64> {
+    number_in(object, name, seq, "block")
+}
+
 fn surface_number(object: &Map<String, Value>, name: &str, seq: u64) -> Result<u64> {
-    match object.get(name) {
-        Some(value) => value.as_u64().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Invalid,
-                format!("context: surfaceOp field {name:?} at seq {seq} is not a number"),
-            )
-        }),
-        None => Err(Error::new(
-            ErrorKind::Invalid,
-            format!("context: surfaceOp at seq {seq} has no {name:?}"),
-        )),
-    }
+    number_in(object, name, seq, "surfaceOp")
 }

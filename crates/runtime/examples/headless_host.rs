@@ -131,6 +131,7 @@ fn run() -> Result<(), String> {
             Mode::ReadOnly.as_str(),
         )
         .log(Some(log_path.clone()))
+        .provider_name("headless")
         .exec_sandbox(Some(exec_sandbox))
         .parent_session(session.clone())
         .build(),
@@ -150,8 +151,10 @@ fn run() -> Result<(), String> {
         workspace.to_string_lossy().into_owned(),
     );
     agent_options.system = system;
-    agent_options.provider_name = "headless".into();
     agent_options.workbench = "general".into();
+    // Same `[context]`/`[cache]` resolution the CLI uses; the provider label
+    // was captured with the runtime so the cache policy matches the request.
+    runtime.apply_agent_defaults(&mut agent_options);
 
     let host =
         Host::from_runtime(runtime, agent_options).map_err(|e| format!("host: {}", e.message()))?;

@@ -22,18 +22,27 @@ pub struct Head {
     pub headers: Vec<(String, String)>,
 }
 
+/// First value for `name` among lowercased header names.
+pub(crate) fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let wanted = name.to_ascii_lowercase();
+    headers
+        .iter()
+        .find(|(key, _)| *key == wanted)
+        .map(|(_, value)| value.as_str())
+}
+
+pub(crate) fn success_status(status: u16) -> bool {
+    (200..300).contains(&status)
+}
+
 impl Head {
     /// First value for `name` (case-insensitive on the name as stored).
     pub fn header(&self, name: &str) -> Option<&str> {
-        let wanted = name.to_ascii_lowercase();
-        self.headers
-            .iter()
-            .find(|(key, _)| *key == wanted)
-            .map(|(_, value)| value.as_str())
+        find_header(&self.headers, name)
     }
 
     pub fn is_success(&self) -> bool {
-        (200..300).contains(&self.status)
+        success_status(self.status)
     }
 
     /// The framing the body uses, from `Transfer-Encoding` then `Content-Length`.

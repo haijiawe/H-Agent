@@ -2,7 +2,7 @@
 dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
-public: [bridges, context_tools, exec_sandbox, host, wiring, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
+public: [app, bridges, capability, context_tools, defaults, exec_sandbox, host, run, session, wiring, AgentDefaults, CapabilityDescriptor, CapabilitySource, Enforcement, Sandbox, SandboxPolicy, Workbench, WorkbenchSet, builtin_workbenches, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
 may_import: [agent-agent, agent-config, agent-context, agent-core, agent-exec, agent-experts, agent-llm, agent-mcp, agent-net, agent-plugin, agent-sandbox, agent-session, agent-skill, agent-subagent, agent-team, agent-tool, agent-workbench]
 must_not:
   - import agent-cli or agent-server
@@ -15,11 +15,15 @@ gate: cargo run -q -p archcheck --offline
 
 | 目录 | 放什么 |
 | --- | --- |
+| `app.rs` | CLI/HTTP 共用的会话写入用例：追加事件、重命名、归档与 fork |
+| `capability.rs` | 工具能力描述符 `CapabilityDescriptor`：来源分类、搜索长尾标记与延迟注册名单 |
 | `bridges/` | 把 MCP、插件、子代理等能力桥成工具 |
 | `context_tools/` | 上下文压缩/检索暴露给模型的工具 |
+| `defaults/` | `[context]`/`[cache]` 与 `session://` 引用的统一解析：`context.rs` 预算与提示缝、`cache.rs` 缓存策略与裁剪、`refs.rs` 会话引用读取；`AgentDefaults` 把三者与 provider 标签、数据目录绑在一起 |
 | `wiring/` | `build` 装配层：选项、MCP 认证、已接线工具的汇总；`options.rs` 拥有 `BuildOptions` 与 builder |
 | `exec_sandbox.rs` | 把 sandbox crate 的 `Enforcer` 桥成 exec 的 `Sandbox` |
 | `host.rs` | 把 `Runtime` 与一轮 `Agent` 绑成一个生命周期对象 |
+| `session.rs` | 会话日志的统一读模型 `SessionProjection`：标题、状态、审批、幂等键、重试回合与收件箱 |
 
 ## 做什么
 
@@ -36,6 +40,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 
 稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
+`session::SessionProjection` 是 CLI 与 HTTP 共用的会话读模型，只从事件日志折叠，不另存一份状态。
 
 `Host` 是客户端最小入口：`Host::from_options(runtime_options, agent_options)` 或
 `Host::from_runtime(runtime, agent_options)` 会填好 tool runner、把插件 hooks 安装在调用方 hooks

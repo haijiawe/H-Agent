@@ -365,11 +365,7 @@ fn build_enforcer_spec(sandbox: SandboxMode, workspace_str: &str, cfg: &Config) 
 }
 
 fn resolve_data_dir(cfg: &Config) -> PathBuf {
-    if cfg.data_dir.trim().is_empty() {
-        PathBuf::from(".")
-    } else {
-        PathBuf::from(cfg.data_dir.trim())
-    }
+    crate::paths::configured_dir(&cfg.data_dir)
 }
 
 fn resolve_remote_sandbox(

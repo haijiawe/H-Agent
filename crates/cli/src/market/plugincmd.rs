@@ -189,43 +189,6 @@ fn host_of(opt: &Options) -> agent_core::Result<Arc<agent_plugin::Host>> {
     Ok(Arc::new(host))
 }
 
-/// Positional arguments of the subcommand, skipping flag values so that
-/// `agent plugin start --dir X foo` yields `foo` and not `X`.
-fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut seen_command = false;
-    let mut stop_flags = false;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if stop_flags {
-            out.push(arg);
-            i += 1;
-            continue;
-        }
-        if arg == command && !seen_command {
-            seen_command = true;
-            i += 1;
-            continue;
-        }
-        if arg == "--" {
-            stop_flags = true;
-            i += 1;
-            continue;
-        }
-        if let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) {
-            if !name.contains('=') && VALUE_FLAGS.contains(&name) {
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        out.push(arg);
-        i += 1;
-    }
-    out
-}
 
 /// `new`: write a plugin, then say what to do with it.
 ///
@@ -240,7 +203,7 @@ fn new_plugin(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let Some(name) = positional(args, "new")
+    let Some(name) = crate::positional::positional(args, "new", VALUE_FLAGS)
         .first()
         .map(|name| (**name).to_string())
     else {
@@ -411,7 +374,7 @@ fn start_report(
 }
 
 fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let Some(name) = positional(args, "start")
+    let Some(name) = crate::positional::positional(args, "start", VALUE_FLAGS)
         .first()
         .map(|name| (**name).to_string())
     else {
@@ -475,7 +438,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
 }
 
 fn stop(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let Some(name) = positional(args, "stop")
+    let Some(name) = crate::positional::positional(args, "stop", VALUE_FLAGS)
         .first()
         .map(|name| (**name).to_string())
     else {
@@ -520,7 +483,7 @@ fn stop(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
 }
 
 fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let positionals = positional(args, "call");
+    let positionals = crate::positional::positional(args, "call", VALUE_FLAGS);
     let (Some(plugin), Some(tool)) = (
         positionals.first().map(|name| (**name).to_string()),
         positionals.get(1).map(|name| (**name).to_string()),
@@ -800,13 +763,13 @@ mod tests {
     fn positionals_skip_flag_values() {
         // `--dir X` must not make X look like the plugin name.
         let source = args(&["start", "--dir", "/plugins", "alpha"]);
-        assert_eq!(positional(&source, "start"), vec!["alpha"]);
+        assert_eq!(crate::positional::positional(&source, "start", VALUE_FLAGS), vec!["alpha"]);
         let source = args(&["call", "--args", "{}", "alpha", "echo"]);
-        assert_eq!(positional(&source, "call"), vec!["alpha", "echo"]);
+        assert_eq!(crate::positional::positional(&source, "call", VALUE_FLAGS), vec!["alpha", "echo"]);
         let source = args(&["start", "--dir=/plugins", "alpha"]);
-        assert_eq!(positional(&source, "start"), vec!["alpha"]);
+        assert_eq!(crate::positional::positional(&source, "start", VALUE_FLAGS), vec!["alpha"]);
         let source = args(&["list", "--json"]);
-        assert!(positional(&source, "list").is_empty());
+        assert!(crate::positional::positional(&source, "list", VALUE_FLAGS).is_empty());
     }
 
     #[test]

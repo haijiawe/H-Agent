@@ -515,11 +515,7 @@ fn open_turn_log(
     // An empty `data_dir` means "here", and every consumer below wants an actual
     // path: the log lives in `<data_dir>/sessions`, and a subagent session has to
     // land in the same tree rather than in whatever the process cwd happens to be.
-    let data_dir = if inputs.cfg.data_dir.trim().is_empty() {
-        PathBuf::from(".")
-    } else {
-        PathBuf::from(inputs.cfg.data_dir.trim())
-    };
+    let data_dir = crate::paths::configured_dir(&inputs.cfg.data_dir);
     let log_dir = data_dir.join("sessions");
     std::fs::create_dir_all(&log_dir)
         .map_err(|e| runtime_error_str(stderr, &format!("create sessions dir: {e}")))?;
@@ -598,34 +594,17 @@ fn resume_before_turn(
                     agent_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
                         runtime_error_str(stderr, &format!("read open turn: {}", e.message()))
                     })?;
-                if !tail.is_empty() && tail.turn() == last.number {
-                    let repairs = agent_session::log::repair::close_open_tail(
-                        inputs.session_id,
-                        agent_core::now_millis(),
-                        &tail,
-                    )
-                    .map_err(|e| {
-                        runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
-                    })?;
-                    for event in &repairs {
-                        store.append(event).map_err(|e| {
-                            runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
-                        })?;
-                    }
-                } else {
-                    // A turn with a `turn/start` but no step has no tail to
-                    // close; the turn row itself is still open.
-                    let event = step_event(
-                        inputs.session_id,
-                        last.number,
-                        0,
-                        EventType::TURN_END,
-                        json!({
-                            "reason": agent_agent::TURN_INTERRUPTED,
-                            "steps": last.steps,
-                        }),
-                    );
-                    store.append(&event).map_err(|e| {
+                let repairs = agent_runtime::app::open_turn_recovery_events(
+                    inputs.session_id,
+                    last.number,
+                    last.steps,
+                    &tail,
+                )
+                .map_err(|e| {
+                    runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
+                })?;
+                for event in &repairs {
+                    store.append(event).map_err(|e| {
                         runtime_error_str(stderr, &format!("close open turn: {}", e.message()))
                     })?;
                 }
@@ -850,7 +829,14 @@ fn build_agent(
         wrote: false,
         last_step: 0,
     }));
-    let options = build_agent_options(inputs, setup, tools, system, &delta, &watch);
+    let mut options = build_agent_options(inputs, setup, tools, system, &delta, &watch);
+    // The runtime captured `[context]`/`[cache]` defaults when it was built,
+    // including the session reader seam that needs the data directory.
+    if !runtime.apply_agent_defaults(&mut options) {
+        crate::cachewire::apply(&mut options, inputs.cfg, &setup.provider_name);
+        crate::contextwire::apply(&mut options, inputs.cfg);
+        crate::contextwire::attach(&mut options, inputs.cfg, &setup.data_dir);
+    }
     // `Host::from_runtime` treats `None` as "install the runtime executor";
     // a tool-less turn means the opposite. Using the default here would put the
     // 31-tool schema back on the wire after the prompt had already stopped
@@ -892,6 +878,7 @@ fn build_runtime(
         inputs.sandbox.as_str(),
     )
     .log(Some(setup.log_path.clone()))
+    .provider_name(setup.provider_name.clone())
     .remote(setup.remote.clone())
     .remote_sandbox(setup.remote_sandbox.clone())
     .remote_fs(if inputs.opts.ssh_fs {
@@ -1001,11 +988,6 @@ fn build_agent_options(
     // A loaded plugin may have contributed a `before_turn` hook; `Host` installs
     // those before this function's own goal fence. Keeping the merge in one
     // place is what stops a caller from silently dropping plugin hooks.
-    // Where this turn's requests go, as a label for `request/context`, and what
-    // that line promises about its prompt cache: one call, because the policy is
-    // looked up by that label and splitting the two is how they drift.
-    crate::cachewire::apply(&mut options, inputs.cfg, &setup.provider_name);
-    crate::contextwire::apply(&mut options, inputs.cfg);
     let mut dispatch =
         crate::telemetry::dispatch(inputs.session_id, inputs.model, &setup.provider_name);
     if let Some(listener) = watch.listener() {

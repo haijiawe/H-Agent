@@ -19,11 +19,7 @@ pub(super) struct Request {
 
 impl Request {
     pub(super) fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .rev()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.as_str())
+        crate::api::header_value(&self.headers, name)
     }
     pub(super) fn query(&self, name: &str) -> Option<&str> {
         self.query.get(name).map(String::as_str)
@@ -158,7 +154,7 @@ pub(super) fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
         Some((path, raw_query)) => {
             for pair in raw_query.split('&') {
                 if let Some((key, value)) = pair.split_once('=') {
-                    query.insert(percent_decode(key), percent_decode(value));
+                    query.insert(agent_core::codec::percent_decode(key), agent_core::codec::percent_decode(value));
                 }
             }
             path.to_string()
@@ -200,34 +196,6 @@ pub(super) fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
         headers,
         body,
     })
-}
-
-pub(super) fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2]))
-            {
-                out.push((hi << 4) | lo);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-pub(super) fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[derive(Debug, Clone)]

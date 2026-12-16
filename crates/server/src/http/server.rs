@@ -9,7 +9,7 @@
 //! for one process per project, and it keeps the write path easy to reason
 //! about: a request either holds its session's write lock or it waits.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -22,10 +22,8 @@ use std::time::{Duration, Instant, SystemTime};
 use agent_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
 use agent_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
 use agent_protocol::*;
-use agent_session::fork::{fork, ForkOptions};
 use agent_session::{
-    read_values_after, read_values_before, status as session_status, title_from_text, visit_values,
-    Blobs, Store, Tail,
+    read_values_after, read_values_before, title_from_text, visit_values, Blobs, Store, Tail,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -261,17 +259,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 /// walks the same directory and must apply the same rule about what a session id
 /// is, so one crate cannot end up with two answers to "is this a session".
 pub(crate) fn valid_session_id(id: &str) -> bool {
-    if id.is_empty() || id.len() > 128 || id.contains("..") {
-        return false;
-    }
-    let mut chars = id.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_alphanumeric() {
-        return false;
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    agent_core::SessionId::is_valid(id)
 }
 
 /// The three workspace routes share one translation from a filesystem problem
@@ -428,8 +416,9 @@ fn same_path(left: &str, right: &str) -> bool {
 #[derive(Default)]
 struct ServerState {
     addr: Option<String>,
-    cancel: HashMap<String, CancelToken>,
-    runners: HashMap<String, Arc<dyn TurnRunner>>,
+    /// Registered turns keyed by session. The stored number is the generation
+    /// a late worker compares against before removing its own registration.
+    runs: RunCoordinator<u32>,
     steering: HashMap<String, VecDeque<String>>,
     /// Batched `(turn, step, text, reasoning)` advisories in arrival order.
     /// The two strings are separate channels: a frame may carry either or both,
@@ -601,99 +590,8 @@ fn restrict_token_permissions(path: &Path) {
         .status();
 }
 
-// ---------------------------------------------------------------------------
-// Session state, re-derived from the log on every request. There is no cache:
-// a restart must not change an answer, and the log is the only truth.
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct PendingState {
-    id: String,
-    call_id: String,
-    tool: String,
-    args: Option<Value>,
-    reason: Option<String>,
-    turn: u32,
-    seq: u64,
-    ts: i64,
-    timeout_ms: i64,
-}
-
-/// What `POST /retry` needs from the newest turn: the prompt it carried, the
-/// attempt it was, and whether it finished in a way worth repeating.
-///
-/// Only the newest turn is kept. A retry is defined against the last turn, not
-/// an arbitrary one, so older turns are not state this server has to carry.
-#[derive(Debug, Clone, Default)]
-struct RetryTurn {
-    number: u32,
-    attempt: u32,
-    /// Empty while the turn is open, and for a row that recorded no reason.
-    end_reason: String,
-    /// The first user message of the turn. Steering rows also have this type
-    /// and must not replace the question the turn was opened with.
-    text: String,
-    /// Attachment references copied from that row. Bodies live in the blob
-    /// store and are deliberately not duplicated here.
-    attachments: Vec<Value>,
-    /// `user/message.plan`: a retry of a read-only turn must stay read-only.
-    plan: bool,
-    open: bool,
-}
-
-#[derive(Debug, Clone)]
-struct SessionState {
-    id: String,
-    path: PathBuf,
-    /// 标题只认日志里第一条**压完空白后非空**的 `user/message`：None 表示
-    /// 还没见过这样的消息。一条纯空白的首条消息不占名字——否则会话会永远
-    /// 顶着空标题，左栏只能退回 id（判据见 crates/server/tests/session_title.rs）。
-    title: Option<String>,
-    /// The last `session/renamed` title, if the log has one. Kept apart from
-    /// `title` so a raw log that gets a rename cannot retroactively look like it
-    /// named itself that way all along.
-    renamed_to: Option<String>,
-    /// True once a `session/archived` row is in the log. A declaration that the
-    /// session starts no new work, not that it is unreadable: the summary reports
-    /// it and the list still includes the row.
-    archived: bool,
-    created_at: i64,
-    updated_at: i64,
-    last_seq: u64,
-    model: String,
-    /// The capability pack in force, folded from `session/start` and every
-    /// `workbench/switch`. Empty means the log recorded none — not "general".
-    workbench: String,
-    /// The approval mode in force, folded from `session/start` and then
-    /// `session/approve` rows. Empty means the log recorded none; readers then
-    /// use the process default.
-    approve: String,
-    /// The sandbox mode in force, folded from `session/start` and then
-    /// `sandbox/mode` rows. Empty means the log recorded none; readers then use
-    /// the process default.
-    sandbox: String,
-    workspace: String,
-    turns: u32,
-    max_turn: u32,
-    /// The newest turn, as far as `POST /retry` is concerned. `None` means the
-    /// log has no turn yet; a retry then has nothing to repeat.
-    last_turn: Option<RetryTurn>,
-    turn_open: bool,
-    running: u32,
-    /// `step/start` rows counted inside the open turn. A runner error has to
-    /// close the turn with a step count; the folded log already knows it, and
-    /// guessing zero would make the recovery row lie.
-    turn_steps: u32,
-    ended: bool,
-    end_reason: String,
-    pending: HashMap<String, PendingState>,
-    answered: HashSet<String>,
-    idem: HashMap<String, u64>,
-    /// The two durable input queues, folded from `agent/inbox` rows. Kept in the
-    /// same projection as the rest of the session so a read-only route and a
-    /// write route see the same queue snapshot under the same lock.
-    inbox: agent_agent::Inbox,
-}
+use agent_runtime::run::RunCoordinator;
+use agent_runtime::session::SessionProjection as SessionState;
 
 #[derive(Debug)]
 enum FoldError {
@@ -765,37 +663,6 @@ fn fork_failure(error: Error) -> ApiFailure {
         _ => code::INTERNAL,
     };
     ApiFailure::new(status, code, error.to_string())
-}
-
-fn payload_str(payload: Option<&Value>, keys: &[&str]) -> String {
-    keys.iter()
-        .find_map(|key| {
-            payload
-                .and_then(|value| value.get(*key))
-                .and_then(Value::as_str)
-        })
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn payload_string(payload: Option<&Value>, keys: &[&str]) -> Option<String> {
-    keys.iter()
-        .find_map(|key| {
-            payload
-                .and_then(|value| value.get(*key))
-                .and_then(Value::as_str)
-        })
-        .map(str::to_string)
-}
-
-fn payload_number(payload: Option<&Value>, keys: &[&str]) -> i64 {
-    keys.iter()
-        .find_map(|key| {
-            payload
-                .and_then(|value| value.get(*key))
-                .and_then(Value::as_i64)
-        })
-        .unwrap_or(0)
 }
 
 /// 标题按字符而不是字节截断：一个汉字占三个字节，按字节截会画出半个字，
@@ -910,8 +777,11 @@ impl Server {
         // waiting for a stream subscriber to notice the event.
         if event.typ == EventType::APPROVAL_REQUEST.as_str() {
             if let Some(payload) = &event.payload {
-                let approval_id = payload_str(Some(payload), &["approvalId", "id", "approval_id"]);
-                let timeout_ms = payload_number(Some(payload), &["timeoutMs"]);
+                let approval_id = agent_runtime::session::payload_str(
+                    Some(payload),
+                    &["approvalId", "id", "approval_id"],
+                );
+                let timeout_ms = agent_runtime::session::payload_number(Some(payload), &["timeoutMs"]);
                 if !approval_id.is_empty() && timeout_ms > 0 {
                     self.arm_approval_timeout(session_id, &approval_id, timeout_ms);
                 }
@@ -968,10 +838,11 @@ impl Server {
             .map(|state| OpenTurn {
                 turn: state
                     .last_turn
+                    .as_ref()
                     .map(|turn| turn.number)
                     .unwrap_or(state.max_turn),
                 steps: state.turn_steps,
-                workspace: state.workspace,
+                workspace: state.meta.workspace.clone(),
                 session_id: state.id,
             })
             .collect())

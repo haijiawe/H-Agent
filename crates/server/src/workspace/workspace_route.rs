@@ -27,13 +27,13 @@
 //! canonicalised prefix check, because a symlink inside the workspace can point
 //! outside it.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use agent_core::{ErrorKind, Event};
 use serde_json::{json, Value};
@@ -682,6 +682,30 @@ pub fn read_file(workspace: &str, relative: &str) -> Result<FileBody, Problem> {
     })
 }
 
+/// Serialize saves to one resolved path within this process.
+///
+/// The digest check and the rename must be one critical section; otherwise two
+/// saves holding the same token can both pass the check and the later rename
+/// silently discards the first one. Weak entries keep the map from growing with
+/// every distinct path ever edited.
+fn write_lock_for(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path.to_path_buf()
+    };
+    let mut map = table.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(lock) = map.get(&key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
 /// Save an edited buffer back into the workspace.
 ///
 /// `expected` is the digest the reader was given when it opened the file. When
@@ -718,6 +742,13 @@ pub fn write_file(
         }
         Err(_) => return Err(Problem::Read),
     }
+    let file_name = match path.file_name() {
+        Some(name) => name.to_os_string(),
+        None => return Err(Problem::BadPath),
+    };
+    let lock_parent = fs::canonicalize(&parent).unwrap_or_else(|_| parent.clone());
+    let lock = write_lock_for(&lock_parent.join(file_name));
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let wanted = expected.filter(|text| !text.is_empty());
     match fs::metadata(&path) {
@@ -910,53 +941,90 @@ pub fn list_diff(workspace: &str) -> Result<Vec<Change>, Problem> {
     let prefix = git(workspace, &["rev-parse", "--show-prefix"])
         .map(|value| value.trim().to_string())
         .unwrap_or_default();
-    let Some(status) = git(workspace, &["status", "--porcelain", "-uall", "--", "."]) else {
+    let Some(status) = git_bytes(
+        workspace,
+        &["status", "--porcelain=v1", "-z", "-uall", "--", "."],
+    ) else {
         return Ok(Vec::new());
     };
     // Counts come from the diff against HEAD when there is one, and from the
     // worktree when there is not (a repository with no commit yet).
     let mut counted = std::collections::BTreeMap::new();
     for args in [
-        vec!["diff", "--numstat", "HEAD", "--", "."],
-        vec!["diff", "--numstat", "--", "."],
-        vec!["diff", "--numstat", "--cached", "--", "."],
+        vec!["diff", "--numstat", "-z", "HEAD", "--", "."],
+        vec!["diff", "--numstat", "-z", "--", "."],
+        vec!["diff", "--numstat", "-z", "--cached", "--", "."],
     ] {
-        if let Some(numstat) = git(workspace, &args) {
-            for line in numstat.lines() {
-                let mut fields = line.split('\t');
+        if let Some(numstat) = git_bytes(workspace, &args) {
+            let mut records = numstat.split(|byte| *byte == 0).filter(|r| !r.is_empty());
+            while let Some(record) = records.next() {
+                let mut fields = record.splitn(3, |byte| *byte == b'\t');
                 let Some(additions) = fields.next() else {
                     continue;
                 };
                 let Some(deletions) = fields.next() else {
                     continue;
                 };
-                let Some(path) = fields.next() else { continue };
-                let Some(relative) = workspace_relative(path, &prefix) else {
+                let Some(path_bytes) = fields.next() else {
+                    continue;
+                };
+                // With `-z`, a rename/copy entry leaves the path field empty
+                // and follows it with NUL-separated `old` then `new` paths.
+                // The destination (the path that exists now) is what the list
+                // shows.
+                let path_bytes = if path_bytes.is_empty() {
+                    let old = records.next();
+                    match records.next() {
+                        Some(new) => new,
+                        None => old.unwrap_or_default(),
+                    }
+                } else {
+                    path_bytes
+                };
+                let path = String::from_utf8_lossy(path_bytes);
+                let Some(relative) = workspace_relative(&path, &prefix) else {
                     continue;
                 };
                 let entry = counted.entry(relative).or_insert((0u64, 0u64));
-                entry.0 = entry.0.max(additions.parse().unwrap_or(0));
-                entry.1 = entry.1.max(deletions.parse().unwrap_or(0));
+                entry.0 = entry.0.max(
+                    std::str::from_utf8(additions)
+                        .ok()
+                        .and_then(|text| text.parse().ok())
+                        .unwrap_or(0),
+                );
+                entry.1 = entry.1.max(
+                    std::str::from_utf8(deletions)
+                        .ok()
+                        .and_then(|text| text.parse().ok())
+                        .unwrap_or(0),
+                );
             }
         }
     }
     let mut out = Vec::new();
-    for line in status.lines() {
-        // `git status --porcelain` is `XY <path>`; a rename carries ` -> `.
-        if line.len() < 4 {
+    let mut records = status.split(|byte| *byte == 0).filter(|r| !r.is_empty());
+    while let Some(record) = records.next() {
+        // `git status --porcelain=v1 -z` is `XY <path>`; a rename/copy is
+        // followed by a second NUL-terminated record holding the origin path.
+        if record.len() < 4 || record[2] != b' ' {
             continue;
         }
-        let code = &line[..2];
-        let mut path = line[3..].trim().to_string();
-        if let Some((_, renamed)) = path.rsplit_once(" -> ") {
-            path = renamed.to_string();
+        let rename_or_copy = matches!(
+            (record[0], record[1]),
+            (b'R', _) | (b'C', _) | (_, b'R') | (_, b'C')
+        );
+        let path_bytes = &record[3..];
+        if rename_or_copy {
+            let _ = records.next();
         }
+        let path = String::from_utf8_lossy(path_bytes);
         let Some(path) = workspace_relative(&path, &prefix) else {
             continue;
         };
         if path.is_empty() {
             continue;
         }
+        let code = std::str::from_utf8(&record[..2]).unwrap_or("");
         let status = status_word(code);
         let (additions, deletions) = counted.get(&path).copied().unwrap_or((0, 0));
         out.push(Change {
@@ -976,7 +1044,6 @@ pub fn list_diff(workspace: &str) -> Result<Vec<Change>, Problem> {
 /// A nested workspace drops the prefix; an entry outside it is not this
 /// workspace's change and is skipped.
 fn workspace_relative(path: &str, prefix: &str) -> Option<String> {
-    let path = path.trim();
     if prefix.is_empty() {
         return Some(path.to_string());
     }
@@ -1328,10 +1395,20 @@ fn status_word(code: &str) -> &'static str {
 
 /// Run one read-only git command in `workspace`; `None` when it cannot run.
 fn git(workspace: &str, args: &[&str]) -> Option<String> {
+    git_bytes(workspace, args).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Raw stdout of a read-only git command. Machine-read output (status and
+/// numstat) uses this so NUL-delimited records survive non-ASCII paths.
+fn git_bytes(workspace: &str, args: &[&str]) -> Option<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(workspace)
         .arg("--no-pager")
+        // Paths are data, not a display format: without this git quotes
+        // non-ASCII names and octal-escapes their bytes.
+        .arg("-c")
+        .arg("core.quotepath=false")
         .args(args)
         // Never prompt, never take a lock for a read, never page.
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -1341,7 +1418,7 @@ fn git(workspace: &str, args: &[&str]) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    Some(output.stdout)
 }
 
 /// Run a git command that changes the tree, keeping its own explanation on
@@ -1356,6 +1433,8 @@ fn git_checked(workspace: &str, args: &[&str]) -> Result<String, String> {
         .arg("-C")
         .arg(workspace)
         .arg("--no-pager")
+        .arg("-c")
+        .arg("core.quotepath=false")
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1639,6 +1718,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn non_ascii_paths_are_listed_and_diffable_inside_a_nested_workspace() {
+        let Some(root) = repo("diff-unicode") else {
+            return;
+        };
+        let nested = root.join("资料");
+        fs::create_dir_all(&nested).expect("nested dir");
+        fs::write(nested.join("中文 文件.txt"), "一\n二\n").expect("file");
+        let workspace = nested.to_str().expect("utf8");
+        let changes = list_diff(workspace).expect("changes");
+        assert_eq!(
+            changes.iter().map(|change| change.path.as_str()).collect::<Vec<_>>(),
+            vec!["中文 文件.txt"],
+        );
+        let diff = diff_for(workspace, "中文 文件.txt").expect("diff");
+        assert_eq!(diff.status, "untracked");
+        assert!(diff.text.contains("+一"), "text was {:?}", diff.text);
+    }
+
+    #[test]
+    fn a_renamed_non_ascii_file_uses_its_destination_path() {
+        let Some(root) = repo("diff-rename") else {
+            return;
+        };
+        let run = |args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .expect("git")
+                .status
+                .success());
+        };
+        fs::write(root.join("旧名.txt"), "same\n").expect("file");
+        run(&["add", "--", "旧名.txt"]);
+        run(&["commit", "--quiet", "-m", "first"]);
+        run(&["mv", "--", "旧名.txt", "新名.txt"]);
+        let workspace = root.to_str().expect("utf8");
+        let changes = list_diff(workspace).expect("changes");
+        assert_eq!(
+            changes
+                .iter()
+                .map(|change| (change.path.as_str(), change.status))
+                .collect::<Vec<_>>(),
+            vec![("新名.txt", "renamed")],
+        );
+        let diff = diff_for(workspace, "新名.txt").expect("diff");
+        assert_ne!(diff.status, "unchanged");
+        assert!(!diff.text.is_empty(), "diff for the destination was empty");
+    }
+
     /// A real repository, or `None` when `git` cannot run here.
     ///
     /// Returning `None` rather than panicking keeps the suites below honest on a
@@ -1784,6 +1916,53 @@ mod tests {
         assert_eq!(
             read_file(workspace, "note.txt").expect("read").sha256,
             saved.sha256
+        );
+    }
+
+    #[test]
+    fn concurrent_saves_with_one_token_have_exactly_one_winner() {
+        use std::sync::{Arc, Barrier};
+
+        let root = scratch("concurrent-save");
+        fs::write(root.join("note.txt"), "before\n").expect("file");
+        let workspace = root.to_str().expect("utf8").to_string();
+        let opened = read_file(&workspace, "note.txt").expect("read");
+        let gate = Arc::new(Barrier::new(16));
+        let mut handles = Vec::new();
+        for index in 0..16 {
+            let workspace = workspace.clone();
+            let expected = opened.sha256.clone();
+            let gate = Arc::clone(&gate);
+            handles.push(std::thread::spawn(move || {
+                let text = format!("writer-{index}\n");
+                gate.wait();
+                (
+                    text.clone(),
+                    write_file(&workspace, "note.txt", &text, Some(&expected)),
+                )
+            }));
+        }
+        let results: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("join save"))
+            .collect();
+        let winners: Vec<_> = results
+            .iter()
+            .filter_map(|(text, result)| result.as_ref().ok().map(|_| text.clone()))
+            .collect();
+        assert_eq!(winners.len(), 1, "only one save may consume the token");
+        assert_eq!(
+            results
+                .iter()
+                .filter(|(_, result)| *result == Err(Problem::Conflict))
+                .count(),
+            15,
+            "every later save must see a conflict"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("note.txt")).expect("disk"),
+            winners[0],
+            "the winning save must be the bytes on disk"
         );
     }
 

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use agent_core::{Error, ErrorKind, EventType, SessionId};
-use agent_session::{fork, ForkOptions, Projection, SessionView, Snapshot};
+use agent_session::{Projection, SessionView, Snapshot};
 
 use crate::{one_line, reorder_flags};
 
@@ -1038,26 +1038,9 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         );
         return EXIT_FAILURE;
     }
-    let store = match agent_session::Store::open(&path, agent_session::store::configured()) {
-        Ok(store) => store,
-        Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent session archive: open {}: {}",
-                path.display(),
-                one_line(err.message())
-            );
-            return EXIT_FAILURE;
-        }
-    };
     let already = agent_subagent::archive::is_archived(&data_dir, &id).unwrap_or(false);
     if !already {
-        let event = agent_core::Event::new(
-            &id,
-            agent_core::EventType::SESSION_ARCHIVED,
-            Some(agent_subagent::archive::payload(&reason)),
-        );
-        if let Err(err) = store.append(&event) {
+        if let Err(err) = agent_runtime::app::record_archive(&path, &id, &reason) {
             let _ = writeln!(
                 stderr,
                 "agent session archive: append: {}",
@@ -1141,14 +1124,10 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     // succeed when the parent log already exists in it, so creating it would only
     // ever be the first symptom of a mistyped id.
     let sessions = data_dir.join("sessions");
-    let options = ForkOptions {
-        parent_path: sessions.join(format!("{parent}.jsonl")),
-        target_path: sessions.join(format!("{new_id}.jsonl")),
-        target_id: new_id.clone(),
-        at: opt.at,
-    };
-
-    let result = match fork(options) {
+    let parent_path = sessions.join(format!("{parent}.jsonl"));
+    let target_path = sessions.join(format!("{new_id}.jsonl"));
+    let result = match agent_runtime::app::fork_session(&parent_path, &target_path, &new_id, opt.at)
+    {
         Ok(result) => result,
         Err(err) => {
             let message = describe_fork_error(&err, &parent, &new_id);
@@ -1287,7 +1266,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
         );
         return Err(EXIT_USAGE);
     }
-    if !opt.new_id.trim().is_empty() && !valid_session_id(opt.new_id.trim()) {
+    if !opt.new_id.trim().is_empty() && !agent_core::SessionId::is_valid(opt.new_id.trim()) {
         let _ = writeln!(
             stderr,
             "agent session fork: --id {:?} is not a usable session id\n",
@@ -1305,19 +1284,6 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i
             Err(EXIT_USAGE)
         }
     }
-}
-
-fn valid_session_id(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.is_empty() || bytes.len() > 128 {
-        return false;
-    }
-    if !bytes[0].is_ascii_alphanumeric() {
-        return false;
-    }
-    bytes[1..]
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Turns a fork error into one sentence that names the ids the operator used, so
@@ -1362,6 +1328,7 @@ pub fn parent_path(data_dir: &std::path::Path, parent_id: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_session::{fork, ForkOptions};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|item| item.to_string()).collect()

@@ -859,7 +859,7 @@
 
 .morrow-root .sb-workspace-error {
   margin: 4px 8px 0;
-  color: var(--rust, #c56b58);
+  color: var(--rust);
   font-size: var(--fs-2xs);
   line-height: 1.45;
   overflow-wrap: anywhere;

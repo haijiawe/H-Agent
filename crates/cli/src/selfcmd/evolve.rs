@@ -125,7 +125,12 @@ fn prepare_evolve(options: EvolveOptions, stderr: &mut dyn Write) -> Result<Evol
     };
     let commit = git_text(&repo, &["rev-parse", "HEAD"]).unwrap_or_default();
     let target = repair_eval_target(&repo);
-    let ledger = resolve_ledger(&options, stderr)?;
+    let ledger = resolve_ledger(
+        options.no_ledger,
+        options.ledger.as_ref(),
+        "agent self",
+        stderr,
+    )?;
     let ledger_entries = match &ledger {
         Some(path) => match read_ledger(path) {
             Ok(entries) => entries,
@@ -160,37 +165,6 @@ fn resolve_baseline(options: &EvolveOptions, repo: &Path) -> Result<PathBuf, Str
             .map(|cwd| cwd.join(path))
             .unwrap_or_else(|_| path.clone())),
         None => default_baseline_path(repo),
-    }
-}
-
-fn resolve_ledger(options: &EvolveOptions, stderr: &mut dyn Write) -> Result<Option<PathBuf>, i32> {
-    if options.no_ledger {
-        return Ok(None);
-    }
-    let path = match &options.ledger {
-        Some(path) => path.clone(),
-        None => match crate::default_data_dir() {
-            Ok(dir) => dir.join("evolve").join("ledger.jsonl"),
-            Err(err) => {
-                let _ = writeln!(
-                    stderr,
-                    "agent self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
-                    err.message()
-                );
-                return Err(EXIT_FAILURE);
-            }
-        },
-    };
-    Ok(Some(absolute(path)))
-}
-
-fn absolute(path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(&path))
-            .unwrap_or(path)
     }
 }
 

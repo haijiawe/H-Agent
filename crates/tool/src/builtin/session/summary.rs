@@ -57,11 +57,7 @@ impl SessionSummary {
     }
 
     fn effective_limits(&self) -> Limits {
-        if self.limits.max_bytes <= 0 && self.limits.max_lines <= 0 {
-            Limits::default()
-        } else {
-            self.limits
-        }
+        crate::truncate::effective_limits(self.limits)
     }
 
     fn display_log(&self) -> String {

@@ -10,12 +10,11 @@
 //! `--approve=always` — may inject an automatic approver; see
 //! [`Options::approver`]. See the crate README for the full deviation list.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use agent_agent::{Cancel, ToolRunner};
+use agent_agent::{Cancel, RunCoordinator, ToolRunner};
 use agent_core::{Error, ErrorKind, Result};
 use agent_llm::{Provider, ToolSpec};
 use agent_tool::{Approver, Limits, Policy};
@@ -72,7 +71,7 @@ impl Logger for NoopLogger {}
 #[derive(Clone, Default)]
 pub struct Canceller {
     root: Arc<AtomicBool>,
-    active: Arc<Mutex<HashMap<String, Cancel>>>,
+    active: Arc<RunCoordinator<Cancel>>,
     /// Shared wake-up pair: cancellation and semaphore release both notify
     /// it, so a queued call observes cancellation without polling or sleeping.
     wake: Arc<(Mutex<()>, Condvar)>,
@@ -92,12 +91,9 @@ impl Canceller {
     /// Stop every in-flight and queued delegation.
     pub fn cancel_all(&self) {
         self.root.store(true, Ordering::SeqCst);
-        if let Ok(active) = self.active.lock() {
-            for cancel in active.values() {
-                // The parent is going away; its children go with it.
-                cancel.cancel_with(agent_agent::Cause::Parent);
-            }
-        }
+        // The parent is going away; its children go with it.
+        self.active
+            .for_each(|cancel| cancel.cancel_with(agent_agent::Cause::Parent));
         Self::notify(&self.wake);
     }
 
@@ -105,13 +101,7 @@ impl Canceller {
     /// live token was found and tripped, so a control surface can tell "stopped
     /// it" from "nothing was running under that id".
     pub fn cancel_call(&self, call_id: &str) -> bool {
-        let mut found = false;
-        if let Ok(active) = self.active.lock() {
-            if let Some(cancel) = active.get(call_id) {
-                cancel.cancel();
-                found = true;
-            }
-        }
+        let found = self.active.cancel(call_id);
         Self::notify(&self.wake);
         found
     }
@@ -119,16 +109,14 @@ impl Canceller {
     /// Register a fresh per-call token. A duplicate `callId` replaces the old
     /// token, which is harmless: the old call is finishing and unregisters.
     pub fn register(&self, call_id: String, cancel: Cancel) {
-        if let Ok(mut active) = self.active.lock() {
-            active.insert(call_id, cancel);
-        }
+        let token = cancel.clone();
+        self.active
+            .register(call_id, cancel, move || token.cancel());
     }
 
     /// Drop the token when a call finishes so a later id can be reused.
     pub fn unregister(&self, call_id: &str) {
-        if let Ok(mut active) = self.active.lock() {
-            active.remove(call_id);
-        }
+        self.active.remove(call_id);
     }
 
     /// Notify every waiter on the shared wake pair. The guard is taken before
@@ -252,8 +240,8 @@ impl Options {
             max_active: 0,
             parent_session_id: String::new(),
             parent_log: None,
-            clock: Arc::new(wall_clock_ms),
-            now: Arc::new(wall_clock_ms),
+            clock: Arc::new(agent_core::now_millis),
+            now: Arc::new(agent_core::now_millis),
             logger: Arc::new(NoopLogger),
             policy: None,
             approver: None,
@@ -338,10 +326,3 @@ impl Options {
     }
 }
 
-fn wall_clock_ms() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as i64,
-        Err(_) => 0,
-    }
-}

@@ -1839,10 +1839,10 @@ fn tool_usage_failures(task: &LiveTask, calls: usize, errors: usize) -> Vec<Stri
     failures
 }
 
-fn failed_live_report(task: &LiveTask, message: String) -> Report {
+fn failed_report_for(name: &'static str, kind: LiveTaskKind, message: String) -> Report {
     Report {
-        task: task.name,
-        kind: task.kind,
+        task: name,
+        kind,
         passed: false,
         steps: 0,
         tool_calls: 0,
@@ -1865,6 +1865,10 @@ fn failed_live_report(task: &LiveTask, message: String) -> Report {
         failures: vec![message],
         kept_dir: None,
     }
+}
+
+fn failed_live_report(task: &LiveTask, message: String) -> Report {
+    failed_report_for(task.name, task.kind, message)
 }
 
 fn run_live_task_inner(
@@ -2502,31 +2506,7 @@ pub(crate) fn read_log(store: &Store) -> Result<LogStats, String> {
 }
 
 fn failed_report(task: &Task, message: String) -> Report {
-    Report {
-        task: task.name,
-        kind: LiveTaskKind::Correctness,
-        passed: false,
-        steps: 0,
-        tool_calls: 0,
-        tool_errors: 0,
-        tool_names: Vec::new(),
-        requests: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-        cache_read_calls: 0,
-        uncached_input_tokens: 0,
-        first_token_ms: 0,
-        total_first_token_ms: 0,
-        first_token_calls: 0,
-        elapsed_ms: 0,
-        model_ms: 0,
-        final_text: String::new(),
-        error: Some(message.clone()),
-        failures: vec![message],
-        kept_dir: None,
-    }
+    failed_report_for(task.name, LiveTaskKind::Correctness, message)
 }
 
 fn run_task(task: &Task, keep: bool) -> Report {

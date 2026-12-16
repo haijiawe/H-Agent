@@ -52,7 +52,7 @@ impl Proxy {
             if user.is_empty() {
                 None
             } else {
-                let mut credential = percent_decode(user.as_bytes());
+                let mut credential = agent_core::codec::percent_decode_bytes(user.as_bytes());
                 // Basic credentials are `user:password`; a URL that names only
                 // a user still needs the separator.
                 if !credential.contains(&b':') {
@@ -168,36 +168,6 @@ fn split_entry(entry: &str) -> (&str, Option<u16>) {
             (host, port.parse().ok())
         }
         _ => (entry, None),
-    }
-}
-
-/// Decode `%HH` in proxy userinfo. A malformed escape stays literal rather than
-/// turning a typo into a different credential.
-fn percent_decode(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) =
-                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
-            {
-                out.push(high << 4 | low);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    out
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
     }
 }
 

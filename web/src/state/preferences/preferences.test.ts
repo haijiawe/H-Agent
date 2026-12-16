@@ -205,7 +205,7 @@ describe('preferences', () => {
       JSON.stringify({ sidebarGroupBy: 'tree', sidebarArchived: 'nope' }),
     );
     const loaded = loadPreferences(storage);
-    expect(loaded.sidebarGroupBy).toBe('workspace');
+    expect(loaded.sidebarGroupBy).toBe('flat');
     expect(loaded.sidebarArchived).toBe('hide');
     const store = createPreferencesStore(storage);
     store.setSidebarGroupBy('flat');

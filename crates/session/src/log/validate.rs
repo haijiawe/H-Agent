@@ -159,41 +159,39 @@ fn require_id(object: &Map<String, serde_json::Value>, keys: &[&str], typ: &str)
     Err(invalid(typ, format!("missing one of {keys:?}")))
 }
 
+fn optional_value(
+    object: &Map<String, serde_json::Value>,
+    keys: &[&str],
+    typ: &str,
+    expected: &str,
+    check: impl Fn(&serde_json::Value) -> bool,
+) -> Result<()> {
+    for key in keys {
+        if let Some(value) = object.get(*key) {
+            if !check(value) {
+                return Err(invalid(typ, format!("{key} must be {expected}")));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn optional_string(
     object: &Map<String, serde_json::Value>,
     keys: &[&str],
     typ: &str,
 ) -> Result<()> {
-    for key in keys {
-        if let Some(value) = object.get(*key) {
-            if !value.is_string() {
-                return Err(invalid(typ, format!("{key} must be a string")));
-            }
-        }
-    }
-    Ok(())
+    optional_value(object, keys, typ, "a string", |value| value.is_string())
 }
 
 fn optional_bool(object: &Map<String, serde_json::Value>, keys: &[&str], typ: &str) -> Result<()> {
-    for key in keys {
-        if let Some(value) = object.get(*key) {
-            if !value.is_boolean() {
-                return Err(invalid(typ, format!("{key} must be a boolean")));
-            }
-        }
-    }
-    Ok(())
+    optional_value(object, keys, typ, "a boolean", |value| value.is_boolean())
 }
 
 fn optional_u64(object: &Map<String, serde_json::Value>, keys: &[&str], typ: &str) -> Result<()> {
-    for key in keys {
-        if let Some(value) = object.get(*key) {
-            if value.as_u64().is_none() {
-                return Err(invalid(typ, format!("{key} must be an unsigned integer")));
-            }
-        }
-    }
-    Ok(())
+    optional_value(object, keys, typ, "an unsigned integer", |value| {
+        value.as_u64().is_some()
+    })
 }
 
 fn optional_object(
@@ -201,25 +199,11 @@ fn optional_object(
     keys: &[&str],
     typ: &str,
 ) -> Result<()> {
-    for key in keys {
-        if let Some(value) = object.get(*key) {
-            if !value.is_object() {
-                return Err(invalid(typ, format!("{key} must be an object")));
-            }
-        }
-    }
-    Ok(())
+    optional_value(object, keys, typ, "an object", |value| value.is_object())
 }
 
 fn optional_array(object: &Map<String, serde_json::Value>, keys: &[&str], typ: &str) -> Result<()> {
-    for key in keys {
-        if let Some(value) = object.get(*key) {
-            if !value.is_array() {
-                return Err(invalid(typ, format!("{key} must be an array")));
-            }
-        }
-    }
-    Ok(())
+    optional_value(object, keys, typ, "an array", |value| value.is_array())
 }
 
 fn optional_enum(

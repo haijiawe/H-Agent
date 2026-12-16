@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use agent_core::{Error, ErrorKind, Result};
 
-use crate::http::{parse_retry_after, read_head, status_slug, Body};
+use crate::http::{find_header, parse_retry_after, read_head, status_slug, success_status, Body};
 use crate::proxy::{is_loopback, no_proxy_matches, Proxy};
 use crate::tls::{connect_via, Roots};
 use crate::url::Url;
@@ -68,15 +68,11 @@ pub struct Response {
 
 impl Response {
     pub fn header(&self, name: &str) -> Option<&str> {
-        let wanted = name.to_ascii_lowercase();
-        self.headers
-            .iter()
-            .find(|(key, _)| *key == wanted)
-            .map(|(_, value)| value.as_str())
+        find_header(&self.headers, name)
     }
 
     pub fn is_success(&self) -> bool {
-        (200..300).contains(&self.status)
+        success_status(self.status)
     }
 
     /// The body as text, lossily decoded. Byte counts stay available on the
@@ -238,13 +234,7 @@ impl Client {
         headers: &[(String, String)],
         payload: &[u8],
     ) -> Result<Response> {
-        let parsed = Url::parse(url)?;
-        self.execute(
-            "POST",
-            parsed,
-            Some(("application/json".to_string(), payload.to_vec())),
-            headers,
-        )
+        self.post_with_headers(url, "application/json", headers, payload)
     }
 
     /// `POST url` with an arbitrary content type and body.

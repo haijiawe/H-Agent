@@ -109,7 +109,7 @@
   max-width: 800px;
   margin: 0 auto;
   padding: 4px 16px 8px;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   font-size: 12px;
 }
 
@@ -145,7 +145,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   cursor: pointer;
   font-size: 12px;
   padding: 4px 8px;
@@ -160,12 +160,12 @@
 .mo-host-work-empty,
 .mo-host-work-note {
   margin: 12px;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   font-size: 12px;
 }
 
 .mo-host-work-note.is-error {
-  color: var(--mo-danger, #d14343);
+  color: var(--danger);
 }
 
 .mo-host-work-schedules {
@@ -185,7 +185,7 @@
 
 .mo-host-jobs-head {
   margin: 8px 12px 4px;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   font-size: 11px;
   font-weight: 500;
   text-transform: uppercase;
@@ -216,18 +216,18 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--mo-muted, #8b8b8b);
+  background: var(--text-3);
   flex: none;
 }
 
 .mo-host-jobs-dot.is-running {
-  background: var(--mo-accent, #4176e6);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mo-accent, #4176e6) 18%, transparent);
+  background: var(--gold);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 18%, transparent);
 }
 
 .mo-host-jobs-dot.is-error,
 .mo-host-jobs-dot.is-failed {
-  background: var(--mo-danger, #d14343);
+  background: var(--danger);
 }
 
 .mo-host-jobs-tool {
@@ -240,7 +240,7 @@
 
 .mo-host-jobs-meta {
   margin-left: auto;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   font-size: 11px;
   flex: none;
 }
@@ -250,15 +250,15 @@
   border: 1px solid var(--mo-border, rgba(127, 127, 127, 0.2));
   border-radius: 6px;
   background: transparent;
-  color: var(--mo-muted, #8b8b8b);
+  color: var(--text-3);
   cursor: pointer;
   font-size: 11px;
   padding: 2px 7px;
 }
 
 .mo-host-jobs-kill:hover {
-  color: var(--mo-danger, #d14343);
-  border-color: var(--mo-danger, #d14343);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 /* 宿主是深海主题，不能用 H 亮色主题的 banner 底色：否则

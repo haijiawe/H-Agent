@@ -232,6 +232,37 @@ impl Receipts {
 }
 
 impl Claim {
+    /// Finish a receipt and fold the "could not record" consequence into the
+    /// tool result in one place: mark the result failed, keep the existing
+    /// output, and tell the caller not to retry the key.
+    pub fn finish_tool(
+        self,
+        mut result: ToolResult,
+        outcome: &str,
+        remedy: &str,
+    ) -> ToolResult {
+        match self.finish(&result) {
+            Ok(()) => {
+                result
+                    .meta
+                    .insert("idempotentReplay".into(), serde_json::json!(false));
+                result
+            }
+            Err(err) => {
+                result.output = format!(
+                    "{}\n\n[idempotency] {outcome}, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. {remedy}",
+                    result.output
+                );
+                result.is_error = true;
+                result.code = CODE_FAILED.to_string();
+                result
+                    .meta
+                    .insert("idempotencyReceiptFailed".into(), serde_json::json!(true));
+                result
+            }
+        }
+    }
+
     /// Record the result and make the key replayable. A failure here leaves the
     /// `started` claim in place on purpose: the caller must not pretend the
     /// effect is now safe to repeat.

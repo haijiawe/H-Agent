@@ -226,14 +226,19 @@ impl ToolAdmission {
     }
 }
 
-fn unadvertised_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
+fn unknown_tool_output(
+    name: &str,
+    catalog: &ToolCatalog,
+    detail: &str,
+    closing: &str,
+) -> ToolResult {
     let offered = if catalog.names().is_empty() {
         "none".to_string()
     } else {
         catalog.names().join(", ")
     };
     ToolResult {
-        output: format!("unknown tool \"{name}\": this step advertised only {offered}"),
+        output: format!("unknown tool \"{name}\": {detail} {offered}{closing}"),
         is_error: true,
         code: "unknown_tool".to_string(),
         truncated: false,
@@ -242,22 +247,17 @@ fn unadvertised_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
     }
 }
 
+fn unadvertised_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
+    unknown_tool_output(name, catalog, "this step advertised only", "")
+}
+
 fn changed_tool(name: &str, catalog: &ToolCatalog) -> ToolResult {
-    let offered = if catalog.names().is_empty() {
-        "none".to_string()
-    } else {
-        catalog.names().join(", ")
-    };
-    ToolResult {
-        output: format!(
-            "unknown tool \"{name}\": its definition changed after this step started (the step advertised {offered})"
-        ),
-        is_error: true,
-        code: "unknown_tool".to_string(),
-        truncated: false,
-        meta: None,
-        parts: Vec::new(),
-    }
+    unknown_tool_output(
+        name,
+        catalog,
+        "its definition changed after this step started (the step advertised",
+        ")",
+    )
 }
 
 /// One tool invocation's outcome, in the loop's own vocabulary.
@@ -277,6 +277,18 @@ pub struct ToolResult {
     /// protocol only accepts text there, so the loop forwards these on the
     /// next user turn; nothing here is ever written to the event log.
     pub parts: Vec<ContentPart>,
+}
+
+impl ToolResult {
+    /// Compare the fields that travel on `tool/result` (and on hook rewrites),
+    /// ignoring binary `parts`, which never enter the event log.
+    pub fn same_outcome(&self, other: &Self) -> bool {
+        self.output == other.output
+            && self.is_error == other.is_error
+            && self.code == other.code
+            && self.truncated == other.truncated
+            && self.meta == other.meta
+    }
 }
 
 /// Per-call hooks adapted by the runtime to the tool crate's middleware seam.

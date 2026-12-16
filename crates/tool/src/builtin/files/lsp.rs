@@ -497,7 +497,7 @@ fn display_uri(uri: &str, workspace: &Path) -> String {
     let Some(rest) = uri.strip_prefix("file://") else {
         return uri.to_string();
     };
-    let decoded = percent_decode(rest);
+    let decoded = agent_core::codec::percent_decode(rest);
     let path = if decoded.starts_with('/')
         && decoded
             .get(1..3)
@@ -512,29 +512,3 @@ fn display_uri(uri: &str, workspace: &Path) -> String {
     crate::path::rel(workspace, &path).unwrap_or(decoded)
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
-                out.push(high * 16 + low);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}

@@ -44,7 +44,7 @@ use std::sync::{Arc, Mutex};
 use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{lock, now_millis, valid_name};
+use crate::{now_millis, valid_name};
 
 /// Directory under the team root holding every Lead's journal.
 pub const JOURNAL_DIR: &str = "journal";
@@ -197,19 +197,19 @@ impl Journal {
     /// Read `lead`'s journal, reporting skipped corrupt lines and a torn tail
     /// instead of hiding them.
     pub fn read(&self, lead: &str) -> Result<JournalRead> {
-        if !valid_name(lead) {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                format!("team: lead name {lead:?} is not a usable worker name"),
-            ));
-        }
-        let handle = self.lead_lock(lead);
-        let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
-        self.read_entries(lead)
+        self.with_lead_lock(lead, |board| board.read_entries(lead))
     }
 
     /// The highest `seq` recorded for `lead`, or `0` when the journal is empty.
     pub fn last_seq(&self, lead: &str) -> Result<u64> {
+        self.with_lead_lock(lead, |board| board.last_seq_unlocked(lead))
+    }
+
+    fn with_lead_lock<T>(
+        &self,
+        lead: &str,
+        f: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
         if !valid_name(lead) {
             return Err(Error::new(
                 ErrorKind::Invalid,
@@ -218,7 +218,7 @@ impl Journal {
         }
         let handle = self.lead_lock(lead);
         let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
-        self.last_seq_unlocked(lead)
+        f(self)
     }
 
     fn last_seq_unlocked(&self, lead: &str) -> Result<u64> {
@@ -319,11 +319,7 @@ impl Journal {
     }
 
     fn lead_lock(&self, lead: &str) -> Arc<Mutex<()>> {
-        let mut locks = lock(&self.locks);
-        locks
-            .entry(lead.to_string())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
+        crate::keyed_lock(&self.locks, lead)
     }
 }
 

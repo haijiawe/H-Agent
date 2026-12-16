@@ -778,6 +778,7 @@ fn build_options<'a>(cfg: &'a Config, data_dir: &Path, workspace: &str) -> Build
     BuildOptions {
         cfg,
         provider: provider(),
+        provider_name: String::new(),
         model: "fake-model".to_string(),
         data_dir: data_dir.to_path_buf(),
         workspace: workspace.to_string(),
@@ -1718,7 +1719,10 @@ fn the_four_child_tools_ride_with_the_subagent_tool() {
     cfg.subagent.max_depth = 0;
     let off = build(build_options(&cfg, &dir, ".")).expect("build without subagents");
     for name in names {
-        assert!(off.registry.lookup(name).is_none(), "{name} leaked while off");
+        assert!(
+            off.registry.lookup(name).is_none(),
+            "{name} leaked while off"
+        );
     }
 
     // On: all four, from the same runner, with no extra approval — they act on

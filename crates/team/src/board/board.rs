@@ -42,7 +42,6 @@ pub const BOARD_FILE: &str = "board.json";
 
 /// Serialises writers across processes; readers rely on [`write_atomic`]'s rename.
 const BOARD_LOCK_FILE: &str = "board.lock";
-const LOCK_STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 const LOCK_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The only board format this build writes or reads.
@@ -872,36 +871,35 @@ fn read_state(path: &Path) -> Result<State> {
     }
 }
 
-/// Cross-process writer lock via an exclusive lock file.
+/// Cross-process writer lock held by an open file handle.
+///
+/// The kernel releases `File::lock` when the handle closes, including when the
+/// process dies, so a crash cannot leave a lock that has to be guessed stale.
+/// The file itself may remain on disk; existence alone is not ownership.
 struct FileLock {
-    path: PathBuf,
+    _file: std::fs::File,
 }
 
 impl FileLock {
     fn acquire(root: &Path) -> Result<Self> {
-        use std::io::Write;
         let path = root.join(BOARD_LOCK_FILE);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| {
+                Error::new(
+                    ErrorKind::Io,
+                    format!("team: cannot open board lock {}: {error}", path.display()),
+                )
+            })?;
         let started = std::time::Instant::now();
         loop {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(mut handle) => {
-                    let _ = writeln!(handle, "{}", std::process::id());
-                    return Ok(FileLock { path });
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = std::fs::metadata(&path)
-                        .and_then(|meta| meta.modified())
-                        .ok()
-                        .and_then(|modified| modified.elapsed().ok())
-                        .is_some_and(|age| age > LOCK_STALE_AFTER);
-                    if stale {
-                        let _ = std::fs::remove_file(&path);
-                        continue;
-                    }
+            match file.try_lock() {
+                Ok(()) => return Ok(FileLock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
                     if started.elapsed() > LOCK_WAIT_LIMIT {
                         return Err(Error::new(
                             ErrorKind::Io,
@@ -913,20 +911,14 @@ impl FileLock {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(2));
                 }
-                Err(error) => {
+                Err(std::fs::TryLockError::Error(error)) => {
                     return Err(Error::new(
                         ErrorKind::Io,
-                        format!("team: cannot create board lock {}: {error}", path.display()),
+                        format!("team: cannot lock board {}: {error}", path.display()),
                     ))
                 }
             }
         }
-    }
-}
-
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
     }
 }
 

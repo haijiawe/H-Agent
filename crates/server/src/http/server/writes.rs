@@ -2,6 +2,8 @@
 
 use super::*;
 
+use agent_runtime::app as session_app;
+
 type RunnerFactory = Arc<dyn Fn(&str) -> Arc<dyn TurnRunner> + Send + Sync>;
 
 /// Turn an attachment list into the JSON array a `user/message` row records.
@@ -248,12 +250,8 @@ impl Server {
         let log_path = self.session_path(&id);
         let _slot = self.session_lock(&id);
         let _guard = lock_slot(&_slot);
-        let store = Store::open(&log_path, agent_session::store::configured())
+        let seq = session_app::append_event(&log_path, &event)
             .map_err(|error| CreateProblem::Internal(error.to_string()))?;
-        let seq = store
-            .append(&event)
-            .map_err(|error| CreateProblem::Internal(error.to_string()))?;
-        let _ = store.close();
         let created = now_millis();
         Ok(CreateSessionResponse {
             session: SessionSummary {
@@ -314,13 +312,8 @@ impl Server {
         // implementations disagreed about what a session id looks like.
         let target_id = new_session_id().map_err(fork_failure)?;
         let target_path = self.session_path(&target_id);
-        let result = fork(ForkOptions {
-            parent_path: parent.path.clone(),
-            target_path,
-            target_id: target_id.clone(),
-            at: body.at_seq,
-        })
-        .map_err(fork_failure)?;
+        let result = session_app::fork_session(&parent.path, &target_path, &target_id, body.at_seq)
+            .map_err(fork_failure)?;
         let child = self
             .fold_session(&result.session_id)
             .map_err(fold_failure)?;
@@ -656,34 +649,15 @@ impl Server {
         factory: &RunnerFactory,
     ) -> ApiResult<PostMessageResponse> {
         let turn = state.max_turn.max(state.turns) + 1;
-        let (turn_type, turn_payload) = agent_agent::turn_start_attempt(turn, attempt, retry_of);
-        let mut turn_start = Event::new(id, turn_type, Some(turn_payload));
-        turn_start.turn = turn;
+        let turn_start = session_app::turn_start_event(id, turn, attempt, retry_of);
         let _ = self.append_locked(id, &turn_start);
-        let mut payload = json!({ "text": text, "idempotencyKey": key });
-        if !attachments.is_empty() {
-            // Metadata only: the body is in the blob store, and a log line
-            // every reader pays for is the one thing an append-only log cannot
-            // take back.
-            payload["attachments"] = Value::Array(attachments);
-        }
-        if plan {
-            // A retry reads this row to keep a read-only turn read-only. The
-            // flag was never visible to an old reader, and omitting it keeps
-            // every ordinary message byte-identical.
-            payload["plan"] = json!(true);
-        }
-        let mut prompt = Event::new(id, EventType::USER_MESSAGE, Some(payload));
-        prompt.turn = turn;
+        // Attachment bodies stay in the blob store; the log records only the
+        // references. `plan` rides the row so a retry stays read-only.
+        let prompt = session_app::user_message_event(id, turn, text, key, attachments, plan, false);
         let seq = match self.append_locked(id, &prompt) {
             Ok(seq) => seq,
             Err(error) => {
-                let mut failure = Event::new(
-                    id,
-                    EventType::TURN_END,
-                    Some(json!({ "reason": "error", "steps": 0 })),
-                );
-                failure.turn = turn;
+                let failure = session_app::turn_end_event(id, turn, "error", 0);
                 let _ = self.append_locked(id, &failure);
                 return Err(ApiFailure::new(
                     500,
@@ -698,8 +672,12 @@ impl Server {
         let sid = id.to_string();
         {
             let mut shared = lock_state(&self.shared.state);
-            shared.cancel.insert(sid.clone(), cancel.clone());
-            shared.runners.insert(sid.clone(), runner.clone());
+            let cancel_runner = runner.clone();
+            let cancel_context = cancel.clone();
+            shared.runs.register(sid.clone(), turn, move || {
+                let _ = cancel_runner.cancel();
+                cancel_context.cancel();
+            });
             shared.steering.remove(&sid);
             shared.deltas.remove(&sid);
         }
@@ -719,12 +697,16 @@ impl Server {
                 plan,
             };
             if let Err(error) = runner.run_turn(&context, &sid, &text) {
-                worker.close_failed_turn(&sid, error.message());
+                worker.close_failed_turn(&sid, turn, error.message());
             }
             let mut shared = lock_state(&worker.shared.state);
-            shared.runners.remove(&sid);
-            shared.cancel.remove(&sid);
-            shared.steering.remove(&sid);
+            if shared
+                .runs
+                .remove_if(&sid, |registered| *registered == turn)
+                .is_some()
+            {
+                shared.steering.remove(&sid);
+            }
         });
         Ok(PostMessageResponse {
             seq,
@@ -809,7 +791,7 @@ impl Server {
             )
             .with_details(json!({ "turn": last.number })));
         }
-        if last.open && lock_state(&self.shared.state).runners.contains_key(id) {
+        if last.open && lock_state(&self.shared.state).runs.contains(id) {
             return Err(
                 ApiFailure::new(409, code::CONFLICT, "the last turn is still running")
                     .with_details(json!({ "turn": last.number })),
@@ -834,15 +816,12 @@ impl Server {
             // A crashed host left the turn without an ending row. Close it the
             // way `--resume` does, but say `interrupted`: nobody cancelled this
             // turn, the process hosting it disappeared.
-            let mut end = Event::new(
+            let end = session_app::turn_end_event(
                 id,
-                EventType::TURN_END,
-                Some(json!({
-                    "reason": agent_agent::TURN_INTERRUPTED,
-                    "steps": state.turn_steps,
-                })),
+                last.number,
+                agent_agent::TURN_INTERRUPTED,
+                state.turn_steps,
             );
-            end.turn = last.number;
             self.append_locked(id, &end).map_err(|error| {
                 ApiFailure::new(
                     500,
@@ -878,30 +857,22 @@ impl Server {
     /// Called only from the worker after `run_turn` returned `Err`; if the
     /// agent already closed the turn (or a cancel did), the fold says it is
     /// closed and this writes nothing.
-    fn close_failed_turn(&self, id: &str, message: &str) {
+    fn close_failed_turn(&self, id: &str, expected_turn: u32, message: &str) {
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = match self.fold_session(id) {
             Ok(state) => state,
             Err(_) => return,
         };
-        if !state.turn_open || state.running == 0 {
+        // A late error from an older worker must not close a newer turn that
+        // started after the old one had already written its ending row.
+        if !state.turn_open || state.running != expected_turn {
             return;
         }
-        let turn = state.running;
-        let mut error = Event::new(
-            id,
-            EventType::ERROR,
-            Some(json!({ "message": message, "retryable": false })),
-        );
-        error.turn = turn;
+        let turn = expected_turn;
+        let error = session_app::error_event(id, turn, message, false);
         let _ = self.append_locked(id, &error);
-        let mut end = Event::new(
-            id,
-            EventType::TURN_END,
-            Some(json!({ "reason": "error", "steps": state.turn_steps })),
-        );
-        end.turn = turn;
+        let end = session_app::turn_end_event(id, turn, "error", state.turn_steps);
         let _ = self.append_locked(id, &end);
     }
 
@@ -914,15 +885,8 @@ impl Server {
             return Err(ApiFailure::new(409, code::CONFLICT, "no turn is running"));
         }
         let seq = state.last_seq;
-        let (cancel, runner) = {
-            let mut shared = lock_state(&self.shared.state);
-            let cancel = shared.cancel.entry(id.to_string()).or_default().clone();
-            (cancel, shared.runners.get(id).cloned())
-        };
-        if let Some(runner) = runner {
-            let _ = runner.cancel();
-        }
-        cancel.cancel();
+        let shared = lock_state(&self.shared.state);
+        shared.runs.cancel(id);
         Ok(Response::json(
             202,
             &CancelResponse {
@@ -976,16 +940,15 @@ impl Server {
         if !state.turn_open {
             return Err(ApiFailure::new(409, code::CONFLICT, "no turn is running"));
         }
-        let mut event = Event::new(
+        let event = session_app::user_message_event(
             id,
-            EventType::USER_MESSAGE,
-            Some(json!({
-                "text": body.text,
-                "steering": true,
-                "idempotencyKey": key,
-            })),
+            state.running,
+            &body.text,
+            &key,
+            Vec::new(),
+            false,
+            true,
         );
-        event.turn = state.running;
         let seq = self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -1535,16 +1498,7 @@ impl Server {
                 },
             ));
         }
-        let mut payload = serde_json::Map::new();
-        let reason = body.reason.trim();
-        if !reason.is_empty() {
-            payload.insert("reason".to_string(), json!(reason));
-        }
-        let event = Event::new(
-            id,
-            EventType::SESSION_ARCHIVED,
-            Some(Value::Object(payload)),
-        );
+        let event = session_app::archive_event(id, &body.reason);
         let seq = self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -1699,11 +1653,7 @@ impl Server {
         }
         // A rename is a label, not a turn: it is allowed while a turn runs and
         // after the session ended, because neither is what it describes.
-        let event = Event::new(
-            id,
-            EventType::SESSION_RENAMED,
-            Some(json!({ "title": title, "idempotencyKey": key })),
-        );
+        let event = session_app::rename_event(id, &title, Some(&key));
         let seq = self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -2078,8 +2028,7 @@ impl Server {
         if let Some(note) = note.filter(|note| !note.is_empty()) {
             payload["note"] = json!(note);
         }
-        let mut event = Event::new(session_id, EventType::APPROVAL_DECISION, Some(payload));
-        event.turn = pending.turn;
+        let event = session_app::approval_decision_event(session_id, pending.turn, 0, payload);
         self.append_locked(session_id, &event)
             .map_err(|_| DecisionProblem::Write)
     }
@@ -2276,5 +2225,45 @@ mod tests {
             first_answer(&server, &request(&workspace, None, None, Some("nope"))),
             format!("conflict with {id}")
         );
+    }
+
+    #[test]
+    fn a_late_error_from_an_old_worker_does_not_close_a_newer_turn() {
+        let scratch = scratch("late-error");
+        let server = server(&scratch);
+        let id = "s_01jya7c9q3r5t7v9w1x3y5z7ac";
+        let log_dir = scratch.0.join("sessions");
+        fs::create_dir_all(&log_dir).expect("create the sessions dir");
+        let store = Store::open(
+            log_dir.join(format!("{id}.jsonl")),
+            agent_session::store::configured(),
+        )
+        .expect("open the log");
+        let mut events = [
+            Event::new(
+                id,
+                EventType::SESSION_START,
+                Some(json!({ "workspace": scratch.0.to_string_lossy() })),
+            ),
+            Event::new(id, EventType::TURN_START, Some(json!({ "number": 1 }))),
+            Event::new(
+                id,
+                EventType::TURN_END,
+                Some(json!({ "number": 1, "reason": "cancelled" })),
+            ),
+            Event::new(id, EventType::TURN_START, Some(json!({ "number": 2 }))),
+        ];
+        events[1].turn = 1;
+        events[2].turn = 1;
+        events[3].turn = 2;
+        for event in events {
+            store.append(&event).expect("append test event");
+        }
+        let _ = store.close();
+
+        server.close_failed_turn(id, 1, "old runner failed after turn 1 ended");
+        let state = server.fold_session(id).expect("fold the session");
+        assert!(state.turn_open, "turn 2 must stay open");
+        assert_eq!(state.running, 2);
     }
 }

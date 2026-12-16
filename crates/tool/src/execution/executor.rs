@@ -250,23 +250,23 @@ fn head(text: &str, limit: usize) -> &str {
 }
 
 impl Executor {
-    pub fn new(registry: Arc<Registry>, options: ExecutorOptions) -> Self {
+    fn with_registry(registry: RegistryHandle, options: ExecutorOptions) -> Self {
         Self {
-            registry: Some(RegistryHandle::Owned(registry)),
+            registry: Some(registry),
             options,
             preapproved_escalation: false,
         }
+    }
+
+    pub fn new(registry: Arc<Registry>, options: ExecutorOptions) -> Self {
+        Self::with_registry(RegistryHandle::Owned(registry), options)
     }
 
     /// Build an executor that looks its registry up weakly. Use this when the
     /// executor is reachable from a tool stored *in* that registry, where a
     /// strong handle would form an `Arc` cycle and leak the registry's owner.
     pub fn new_weak(registry: Weak<Registry>, options: ExecutorOptions) -> Self {
-        Self {
-            registry: Some(RegistryHandle::Weak(registry)),
-            options,
-            preapproved_escalation: false,
-        }
+        Self::with_registry(RegistryHandle::Weak(registry), options)
     }
 
     pub fn from_registry(registry: Registry, options: ExecutorOptions) -> Self {

@@ -37,6 +37,18 @@ pub struct Control {
     prompts: Mutex<Vec<Child>>,
 }
 
+fn run_mcp_command(args: Vec<String>) -> Result<String, Problem> {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = crate::mcpcmd::run(&args, &mut out, &mut err);
+    if code != 0 {
+        return Err(map_capability_error(
+            String::from_utf8_lossy(&err).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
 fn map_capability_error(message: String) -> Problem {
     let lower = message.to_ascii_lowercase();
     if lower.contains("already exists") || lower.contains("already has") {
@@ -550,21 +562,13 @@ impl Admin for Control {
     }
 
     fn set_mcp_enabled(&self, name: &str, enabled: bool) -> Result<MutationReply, Problem> {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
         let command = if enabled { "enable" } else { "disable" };
-        let args = vec![command.to_string(), name.to_string()];
-        let code = crate::mcpcmd::run(&args, &mut out, &mut err);
-        if code != 0 {
-            return Err(map_capability_error(
-                String::from_utf8_lossy(&err).trim().to_string(),
-            ));
-        }
+        let message = run_mcp_command(vec![command.to_string(), name.to_string()])?;
         crate::capabilities_epoch::bump();
         Ok(MutationReply {
             name: name.to_string(),
             enabled,
-            message: String::from_utf8_lossy(&out).trim().to_string(),
+            message,
         })
     }
 
@@ -599,20 +603,13 @@ impl Admin for Control {
         if request.timeout_ms > 0 {
             args.extend(["--timeout-ms".to_string(), request.timeout_ms.to_string()]);
         }
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = crate::mcpcmd::run(&args, &mut out, &mut err);
-        if code != 0 {
-            return Err(map_capability_error(
-                String::from_utf8_lossy(&err).trim().to_string(),
-            ));
-        }
+        let message = run_mcp_command(args)?;
         crate::mcpcmd::catalog().map_err(Problem::Io)?;
         crate::capabilities_epoch::bump();
         Ok(MutationReply {
             name: request.name.clone(),
             enabled: true,
-            message: String::from_utf8_lossy(&out).trim().to_string(),
+            message,
         })
     }
 
@@ -623,20 +620,12 @@ impl Admin for Control {
     }
 
     fn remove_mcp(&self, name: &str) -> Result<MutationReply, Problem> {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let args = vec!["remove".to_string(), name.to_string()];
-        let code = crate::mcpcmd::run(&args, &mut out, &mut err);
-        if code != 0 {
-            return Err(map_capability_error(
-                String::from_utf8_lossy(&err).trim().to_string(),
-            ));
-        }
+        let message = run_mcp_command(vec!["remove".to_string(), name.to_string()])?;
         crate::capabilities_epoch::bump();
         Ok(MutationReply {
             name: name.to_string(),
             enabled: false,
-            message: String::from_utf8_lossy(&out).trim().to_string(),
+            message,
         })
     }
 

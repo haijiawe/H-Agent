@@ -59,7 +59,7 @@ pub fn write_message<W: Write>(w: &mut W, value: &Value) -> io::Result<()> {
 /// non-ASCII directory still produces a legal URI.
 pub fn file_uri(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
-    let body = percent_encode(&text);
+    let body = agent_core::codec::percent_encode_path(&text);
     if text.starts_with('/') {
         format!("file://{body}")
     } else {
@@ -67,15 +67,3 @@ pub fn file_uri(path: &Path) -> String {
     }
 }
 
-fn percent_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.as_bytes() {
-        match *byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
-                out.push(*byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}

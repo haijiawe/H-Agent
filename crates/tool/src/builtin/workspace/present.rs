@@ -86,18 +86,6 @@ impl PresentTool {
         }
     }
 
-    /// The manifest for calls made in `workspace`, plus whether the fallback
-    /// location was used because no data directory was configured.
-    fn manifest_path(&self, workspace: &Path) -> (PathBuf, bool) {
-        if self.data_dir.as_os_str().is_empty() {
-            (
-                workspace.join(FALLBACK_MANIFEST_DIR).join(MANIFEST_NAME),
-                true,
-            )
-        } else {
-            (self.data_dir.join(MANIFEST_NAME), false)
-        }
-    }
 }
 
 impl Tool for PresentTool {
@@ -230,7 +218,7 @@ impl Tool for PresentTool {
             description_cut = true;
         }
 
-        let (manifest, fell_back) = self.manifest_path(&workspace);
+        let (manifest, fell_back) = manifest_path(&self.data_dir, &workspace);
         let mut claim = None;
         if !idempotency_key.is_empty() {
             let receipts = self
@@ -349,21 +337,12 @@ impl Tool for PresentTool {
     }
 }
 
-fn finish_present(claim: Claim, mut result: Result) -> Result {
-    if let Err(err) = claim.finish(&result) {
-        result.output = format!(
-            "{}\n\n[idempotency] the handoff returned, but its receipt could not be recorded: {err}. Do not retry this key: a manifest line may already exist and the receipt cannot prove it. Check the presented list, then use a new key only if you intend to present the file again.",
-            result.output
-        );
-        result.is_error = true;
-        result.code = receipt::CODE_FAILED.to_string();
-        result
-            .meta
-            .insert("idempotencyReceiptFailed".into(), json!(true));
-    } else {
-        result.meta.insert("idempotentReplay".into(), json!(false));
-    }
-    result
+fn finish_present(claim: Claim, result: Result) -> Result {
+    claim.finish_tool(
+        result,
+        "the handoff returned",
+        "Check the presented list, then use a new key only if you intend to present the file again.",
+    )
 }
 
 /// The remote half of `present`: the handoff is still a pointer, but the
@@ -400,16 +379,6 @@ impl RemotePresentTool {
         }
     }
 
-    fn manifest_path(&self, workspace: &Path) -> (PathBuf, bool) {
-        if self.data_dir.as_os_str().is_empty() {
-            (
-                workspace.join(FALLBACK_MANIFEST_DIR).join(MANIFEST_NAME),
-                true,
-            )
-        } else {
-            (self.data_dir.join(MANIFEST_NAME), false)
-        }
-    }
 }
 
 impl Tool for RemotePresentTool {
@@ -547,7 +516,7 @@ impl Tool for RemotePresentTool {
             Ok(path) => path,
             Err(result) => return result,
         };
-        let (manifest, fell_back) = self.manifest_path(&workspace);
+        let (manifest, fell_back) = manifest_path(&self.data_dir, &workspace);
         let displayed = remote_display(&self.fs, &rel);
         let mut claim = None;
         if !idempotency_key.is_empty() {
@@ -997,6 +966,19 @@ fn human_size(bytes: u64) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit])
+}
+
+/// The manifest for calls made in `workspace`, plus whether the fallback
+/// location was used because no data directory was configured.
+fn manifest_path(data_dir: &Path, workspace: &Path) -> (PathBuf, bool) {
+    if data_dir.as_os_str().is_empty() {
+        (
+            workspace.join(FALLBACK_MANIFEST_DIR).join(MANIFEST_NAME),
+            true,
+        )
+    } else {
+        (data_dir.join(MANIFEST_NAME), false)
+    }
 }
 
 #[cfg(test)]

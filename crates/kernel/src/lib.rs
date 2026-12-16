@@ -18,9 +18,11 @@
 //! `architecture.yaml` says which way dependencies are allowed to point.
 
 pub use agent_agent::{
-    Agent, AgentRegistry, Cancel, Cause, EventLog, ModelSelection, Options as AgentOptions,
-    PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult,
-    ToolRunner, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
+    fold_consumed_work, is_empty_completion, Agent, AgentRegistry, AttachmentHook, Cancel, Cause,
+    Clock, ConsumedWork, ContextBudget, DeltaHook, EventLog, Inbox, ModelSelection, Msg, Options as AgentOptions,
+    PromptSections, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, Target, TextHook,
+    ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult, ToolRunner,
+    TurnConsumption, TurnWork, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
     CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN,
 };
 // The two seams a host uses to take part in a turn it does not own.
@@ -40,7 +42,8 @@ pub use agent_core::{Error, ErrorKind, Event, EventType, Result};
 // `&[Message]` and returns a replacement `Vec<Message>`: a seam whose subject
 // cannot be named from the façade is a seam a fork cannot use.
 pub use agent_llm::{
-    Delta, Message, Provider, Request, Role, Stream, ToolCall, ToolCallDelta, ToolSpec,
+    CacheMode, CachePolicy, CacheScope, Delta, Message, Provider, Request, Role, Stream, ToolCall,
+    ToolCallDelta, ToolSpec, UNKNOWN,
 };
 // The assembly door, not just the pieces. `build` is where a sandbox mode
 // becomes a tool set and a policy, and `WiredTools` is what comes out: a
@@ -48,12 +51,13 @@ pub use agent_llm::{
 // A fork that could name `Tool` but not `build` would have to copy the wiring,
 // which is the one thing this crate exists to prevent.
 pub use agent_runtime::{
-    build, AgentScope, BuildOptions, BuildOptionsBuilder, Host, Runtime, RuntimeOptions,
-    ScopeRegistry, ScopedTool, WiredTools,
+    build, AgentDefaults, AgentScope, BuildOptions, BuildOptionsBuilder, CapabilityDescriptor,
+    CapabilitySource, Enforcement, Host, McpAuth, Runtime, RuntimeOptions, Sandbox, SandboxPolicy,
+    ScopeRegistry, ScopedTool, WiredTools, Workbench, WorkbenchSet, builtin_workbenches,
 };
 pub use agent_session::{
     migrate_file, migrate_value, open_migrated, Migration, MigrationReport,
-    Options as StoreOptions, SqliteLog, Store, MIGRATIONS,
+    Options as StoreOptions, SessionLease, SessionMeta, SqliteLog, Store, MIGRATIONS,
 };
 // `Class` is here because `BuildOptions::builder(..).tool(tool, class)` takes one:
 // a host adding its own tool cannot call that setter without naming the class,
@@ -64,5 +68,7 @@ pub use agent_session::{
 // function returns. Without it a host can import `Tool` and still not write an
 // `impl Tool for MyTool`, which is the shortest path to a silent fork.
 pub use agent_tool::{
-    Call, Class, Executor, Registry, Result as CallResult, Rule, Rules, Tool, ToolMiddleware,
+    ApprovalRequest, Approver, AskRequest, Asker, Call, Class, Decision, DefaultLimits, Executor,
+    Limits, Policy, Registry, RemoteSandbox, RemoteShell, Result as CallResult, Rule, Rules, Tool,
+    ToolMiddleware,
 };

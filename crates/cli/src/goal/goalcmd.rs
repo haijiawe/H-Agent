@@ -116,13 +116,18 @@ pub fn log_path(data_dir: &Path, session_id: &str) -> PathBuf {
         .join(format!("{session_id}.jsonl"))
 }
 
-fn data_dir(stderr: &mut dyn Write, command: &str) -> std::result::Result<PathBuf, i32> {
+/// Resolve the configured data directory for the goal and schedule commands,
+/// naming the subcommand in the diagnostic so failures point at the right call.
+pub(crate) fn data_dir(
+    stderr: &mut dyn Write,
+    command: &str,
+) -> std::result::Result<PathBuf, i32> {
     match crate::default_data_dir() {
         Ok(dir) => Ok(dir),
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agent goal {command}: read config: {}",
+                "{command}: read config: {}",
                 one_line(err.message())
             );
             Err(EXIT_FAILURE)
@@ -145,9 +150,7 @@ fn open_for_write(path: &Path) -> CoreResult<Store> {
 
 /// Append one goal event, then drop the handle: see the module comment.
 fn append(path: &Path, event: &agent_core::Event) -> CoreResult<()> {
-    let store = open_for_write(path)?;
-    store.append(event)?;
-    Ok(())
+    agent_runtime::app::append_event(path, event).map(|_| ())
 }
 
 /// Every event in the log, or an empty list when the log does not exist.
@@ -364,7 +367,7 @@ fn start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
             return EXIT_USAGE;
         }
     };
-    let dir = match data_dir(stderr, "start") {
+    let dir = match data_dir(stderr, "agent goal start") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -426,7 +429,7 @@ fn status(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
         return EXIT_USAGE;
     }
     let session_id = flags.session.trim().to_string();
-    let dir = match data_dir(stderr, "status") {
+    let dir = match data_dir(stderr, "agent goal status") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -531,7 +534,7 @@ fn end(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         }
     };
     let session_id = flags.session.trim().to_string();
-    let dir = match data_dir(stderr, "end") {
+    let dir = match data_dir(stderr, "agent goal end") {
         Ok(dir) => dir,
         Err(code) => return code,
     };

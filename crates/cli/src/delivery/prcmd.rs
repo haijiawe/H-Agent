@@ -560,33 +560,7 @@ fn value(
     index: &mut usize,
     stderr: &mut dyn Write,
 ) -> Result<String, i32> {
-    if let Some(value) = inline {
-        if value.is_empty() {
-            let _ = writeln!(
-                stderr,
-                "agent pr: --{name} needs a non-empty value\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
-        }
-        return Ok(value.to_string());
-    }
-    match args.get(*index) {
-        Some(value) if !value.is_empty() => {
-            *index += 1;
-            Ok(value.clone())
-        }
-        Some(_) => {
-            let _ = writeln!(
-                stderr,
-                "agent pr: --{name} needs a non-empty value\n\n{USAGE}"
-            );
-            Err(EXIT_USAGE)
-        }
-        None => {
-            let _ = writeln!(stderr, "agent pr: --{name} needs a value\n\n{USAGE}");
-            Err(EXIT_USAGE)
-        }
-    }
+    crate::flags::non_empty_value("agent pr", USAGE, name, inline, args, index, stderr)
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {

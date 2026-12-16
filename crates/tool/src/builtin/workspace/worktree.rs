@@ -118,40 +118,8 @@ impl WorktreeTool {
         self
     }
 
-    /// Zero means "use the default cap" in [`truncate`], so an unconfigured
-    /// `Limits` would silently return unbounded output. Resolve it once here.
     fn effective_limits(&self) -> Limits {
-        if self.limits.max_bytes <= 0 && self.limits.max_lines <= 0 {
-            Limits::default()
-        } else {
-            self.limits
-        }
-    }
-
-    /// Shape one result: bounded output, `truncated` set in the field *and* in
-    /// meta (the field is what the loop records; the meta key is what the model
-    /// reads).
-    fn bounded(
-        &self,
-        is_error: bool,
-        code: &str,
-        output: String,
-        meta: Vec<(&'static str, Value)>,
-    ) -> Result {
-        let (text, truncated) = truncate(&output, self.effective_limits());
-        let mut result = if is_error {
-            Result::error(code, text)
-        } else {
-            Result::ok(text)
-        };
-        result.truncated = truncated;
-        if truncated {
-            result = result.with_meta("truncated", json!(true));
-        }
-        for (key, value) in meta {
-            result = result.with_meta(key, value);
-        }
-        result
+        crate::truncate::effective_limits(self.limits)
     }
 
     /// Run one git command in the workspace and return its captured result.
@@ -177,7 +145,7 @@ impl WorktreeTool {
     /// with the exec layer's own words and nothing else.
     fn exec_failure(&self, message: &str) -> Result {
         if message.contains(ERR_TIMEOUT) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 CODE_TIMEOUT,
                 format!(
@@ -188,7 +156,7 @@ impl WorktreeTool {
             );
         }
         if message.contains(ERR_SANDBOX) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_SANDBOX,
                 format!(
@@ -207,7 +175,7 @@ impl WorktreeTool {
         } else {
             "git could not be started, so nothing changed. Read the message above"
         };
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             true,
             code,
             format!("worktree: could not run git: {message}\n[hint] {hint}\n"),
@@ -225,25 +193,16 @@ impl WorktreeTool {
         extra: &str,
     ) -> Result {
         let code = classify_git_failure(&executed.stdout, &executed.stderr);
-        let mut output = format!(
-            "worktree: {action} failed: git exited with code {}\ncommand: git {}\n",
-            executed.exit_code,
-            argv.join(" ")
-        );
         let details = git_output_text(executed);
-        if details.is_empty() {
-            output.push_str("[git] git printed nothing\n");
-        } else {
-            output.push_str("[git]\n");
-            output.push_str(&details);
-            output.push('\n');
-        }
-        if !extra.is_empty() {
-            output.push_str(extra);
-            output.push('\n');
-        }
-        output.push_str(failure_hint(action, code));
-        self.bounded(
+        let output = git_failure_body(
+            action,
+            argv,
+            executed.exit_code,
+            &details,
+            code,
+            extra,
+        );
+        bounded_result(self.effective_limits(), 
             true,
             code,
             output,
@@ -254,13 +213,10 @@ impl WorktreeTool {
     /// Reject output this tool cannot read instead of pretending the list is
     /// empty: "no worktrees" and "I could not parse git" are different answers.
     fn bad_content(&self, message: &str, text: &str) -> Result {
-        let head: String = text.chars().take(OUTPUT_HEAD_CHARS).collect();
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             true,
             WORKTREE_CODE_BAD_CONTENT,
-            format!(
-                "worktree: cannot read the output of `git worktree list --porcelain`: {message}\nfirst {OUTPUT_HEAD_CHARS} characters:\n{head}\n"
-            ),
+            bad_content_output(message, text, false),
             Vec::new(),
         )
     }
@@ -295,7 +251,7 @@ impl WorktreeTool {
         }
         let branch = String::from_utf8_lossy(&executed.stdout).trim().to_string();
         if branch.is_empty() || branch == "HEAD" {
-            return Err(self.bounded(
+            return Err(bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_GIT_FAILED,
                 format!(
@@ -312,7 +268,7 @@ impl WorktreeTool {
         let path = worktree_path(workspace, name);
         let path_text = path.to_string_lossy().into_owned();
         if path_exists(&path) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_NAME_EXISTS,
                 format!(
@@ -343,7 +299,7 @@ impl WorktreeTool {
         // git exited 0. Verify before claiming success: a worktree that git
         // registered elsewhere is not the directory the next call will use.
         if !path_exists(&path) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_GIT_FAILED,
                 format!(
@@ -364,7 +320,7 @@ impl WorktreeTool {
         output.push_str(&format!(
             "[hint] pass this path as the workspace of later tool calls to work in isolation; commit on branch {name} and merge it from the main workspace with the shell tool. Remove it with {{\"action\":\"remove\",\"name\":{name:?}}} when done\n"
         ));
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             false,
             "",
             output,
@@ -429,7 +385,7 @@ impl WorktreeTool {
             output.push('\n');
             output
         };
-        self.bounded(false, "", output, vec![("count", json!(count))])
+        bounded_result(self.effective_limits(), false, "", output, vec![("count", json!(count))])
     }
 
     fn remove(&self, workspace: &Path, name: &str) -> Result {
@@ -463,7 +419,7 @@ impl WorktreeTool {
                     ));
                 }
                 Err(err) => {
-                    return self.bounded(
+                    return bounded_result(self.effective_limits(), 
                         true,
                         WORKTREE_CODE_GIT_FAILED,
                         format!(
@@ -486,7 +442,7 @@ impl WorktreeTool {
             output.push_str(&details);
             output.push('\n');
         }
-        self.bounded(false, "", output, vec![("path", json!(path_text))])
+        bounded_result(self.effective_limits(), false, "", output, vec![("path", json!(path_text))])
     }
 
     /// Merge the worktree's branch into the branch the parent is on.
@@ -499,7 +455,7 @@ impl WorktreeTool {
         let path = self.path_for(workspace, name);
         let path_text = path.to_string_lossy().into_owned();
         if !path_exists(&path) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 CODE_NOT_FOUND,
                 format!(
@@ -516,7 +472,7 @@ impl WorktreeTool {
             Err(result) => return result,
         };
         if !clean_except_untracked_h(&String::from_utf8_lossy(&parent_status.stdout)) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
@@ -536,7 +492,7 @@ impl WorktreeTool {
             .trim()
             .is_empty()
         {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
@@ -576,7 +532,7 @@ impl WorktreeTool {
         output.push_str(&format!(
             "[hint] the worktree is kept for review; reclaim it with {{\"action\":\"reclaim\",\"name\":{name:?}}} once the merged result is accepted\n"
         ));
-        self.bounded(false, "", output, vec![("name", json!(name))])
+        bounded_result(self.effective_limits(), false, "", output, vec![("name", json!(name))])
     }
 
     /// Remove a worktree whose branch is already fully merged. Uncommitted work
@@ -586,7 +542,7 @@ impl WorktreeTool {
         let path = self.path_for(workspace, name);
         let path_text = path.to_string_lossy().into_owned();
         if !path_exists(&path) {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 CODE_NOT_FOUND,
                 format!(
@@ -603,7 +559,7 @@ impl WorktreeTool {
             Err(result) => return result,
         };
         if !String::from_utf8_lossy(&status.stdout).trim().is_empty() {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
@@ -624,7 +580,7 @@ impl WorktreeTool {
             Err(result) => return result,
         };
         if merged.exit_code != 0 {
-            return self.bounded(
+            return bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_UNMERGED,
                 format!(
@@ -666,7 +622,7 @@ impl WorktreeTool {
             output.push_str(&details);
             output.push('\n');
         }
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             false,
             "",
             output,
@@ -693,34 +649,7 @@ impl RemoteWorktreeTool {
     }
 
     fn effective_limits(&self) -> Limits {
-        if self.limits.max_bytes <= 0 && self.limits.max_lines <= 0 {
-            Limits::default()
-        } else {
-            self.limits
-        }
-    }
-
-    fn bounded(
-        &self,
-        is_error: bool,
-        code: &str,
-        output: String,
-        meta: Vec<(&'static str, Value)>,
-    ) -> Result {
-        let (text, truncated) = truncate(&output, self.effective_limits());
-        let mut result = if is_error {
-            Result::error(code, text)
-        } else {
-            Result::ok(text)
-        };
-        result.truncated = truncated;
-        if truncated {
-            result = result.with_meta("truncated", json!(true));
-        }
-        for (key, value) in meta {
-            result = result.with_meta(key, value);
-        }
-        result
+        crate::truncate::effective_limits(self.limits)
     }
 
     fn root(&self) -> String {
@@ -760,7 +689,7 @@ impl RemoteWorktreeTool {
                 "the remote host could not be reached or did not answer; the worktree action did not complete",
             ),
         };
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             true,
             code,
             format!(
@@ -784,25 +713,16 @@ impl RemoteWorktreeTool {
         extra: &str,
     ) -> Result {
         let code = classify_remote_git_failure(&executed.stdout, &executed.stderr);
-        let mut output = format!(
-            "worktree: {action} failed: git exited with code {}\ncommand: git {}\n",
-            executed.exit_code,
-            argv.join(" ")
-        );
         let details = remote_git_output_text(executed);
-        if details.is_empty() {
-            output.push_str("[git] git printed nothing\n");
-        } else {
-            output.push_str("[git]\n");
-            output.push_str(&details);
-            output.push('\n');
-        }
-        if !extra.is_empty() {
-            output.push_str(extra);
-            output.push('\n');
-        }
-        output.push_str(failure_hint(action, code));
-        self.bounded(
+        let output = git_failure_body(
+            action,
+            argv,
+            executed.exit_code,
+            &details,
+            code,
+            extra,
+        );
+        bounded_result(self.effective_limits(), 
             true,
             code,
             output,
@@ -815,7 +735,7 @@ impl RemoteWorktreeTool {
         let path = self.path(name);
         match self.fs.stat(&rel) {
             Ok(_) => {
-                return self.bounded(
+                return bounded_result(self.effective_limits(), 
                     true,
                     WORKTREE_CODE_NAME_EXISTS,
                     format!(
@@ -846,7 +766,7 @@ impl RemoteWorktreeTool {
         match self.fs.stat(&rel) {
             Ok(stat) if stat.kind == RemoteKind::Dir => {}
             Ok(_) => {
-                return self.bounded(
+                return bounded_result(self.effective_limits(), 
                     true,
                     WORKTREE_CODE_GIT_FAILED,
                     format!(
@@ -856,7 +776,7 @@ impl RemoteWorktreeTool {
                 );
             }
             Err(_) => {
-                return self.bounded(
+                return bounded_result(self.effective_limits(), 
                     true,
                     WORKTREE_CODE_GIT_FAILED,
                     format!(
@@ -880,7 +800,7 @@ impl RemoteWorktreeTool {
             self.fs.target(),
             self.fs.workspace()
         ));
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             false,
             "",
             output,
@@ -942,7 +862,7 @@ impl RemoteWorktreeTool {
             output.push('\n');
             output
         };
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             false,
             "",
             output,
@@ -967,7 +887,7 @@ impl RemoteWorktreeTool {
         }
 
         match self.fs.stat(&rel) {
-            Ok(_) => self.bounded(
+            Ok(_) => bounded_result(self.effective_limits(), 
                 true,
                 WORKTREE_CODE_GIT_FAILED,
                 format!(
@@ -984,7 +904,7 @@ impl RemoteWorktreeTool {
                     output.push_str(&details);
                     output.push('\n');
                 }
-                self.bounded(
+                bounded_result(self.effective_limits(), 
                     false,
                     "",
                     output,
@@ -996,13 +916,10 @@ impl RemoteWorktreeTool {
     }
 
     fn bad_content(&self, message: &str, text: &str) -> Result {
-        let head: String = text.chars().take(OUTPUT_HEAD_CHARS).collect();
-        self.bounded(
+        bounded_result(self.effective_limits(), 
             true,
             WORKTREE_CODE_BAD_CONTENT,
-            format!(
-                "worktree: cannot read the output of `git worktree list --porcelain` on the remote host: {message}\nfirst {OUTPUT_HEAD_CHARS} characters:\n{head}\n"
-            ),
+            bad_content_output(message, text, true),
             Vec::new(),
         )
     }
@@ -1090,36 +1007,41 @@ fn remote_worktree_root(workspace: &str) -> String {
 /// Exact spelling comparison for remote POSIX paths. `name_under` folds case on
 /// Windows, which would accept the wrong spelling for a remote checkout.
 fn remote_name_under(path: &str, roots: &[String]) -> Option<String> {
-    let raw = trim_path_text(path);
-    let name = raw.rsplit('/').next()?;
-    if name.is_empty() {
-        return None;
+    name_under_impl(path, roots, false)
+}
+
+/// Compose the failure text shared by local and remote git exits: command,
+/// captured output and the per-code hint. The two transports differ only in
+/// how they obtain `details` and classify the exit.
+fn git_failure_body(
+    action: &str,
+    argv: &[&str],
+    exit_code: i32,
+    details: &str,
+    code: &str,
+    extra: &str,
+) -> String {
+    let mut output = format!(
+        "worktree: {action} failed: git exited with code {exit_code}\ncommand: git {}\n",
+        argv.join(" ")
+    );
+    if details.is_empty() {
+        output.push_str("[git] git printed nothing\n");
+    } else {
+        output.push_str("[git]\n");
+        output.push_str(details);
+        output.push('\n');
     }
-    for root in roots {
-        if raw == format!("{root}/{name}") {
-            return Some(name.to_string());
-        }
+    if !extra.is_empty() {
+        output.push_str(extra);
+        output.push('\n');
     }
-    None
+    output.push_str(failure_hint(action, code));
+    output
 }
 
 fn remote_git_output_text(executed: &RemoteGit) -> String {
-    let mut out = String::new();
-    let stdout = String::from_utf8_lossy(&executed.stdout);
-    let stdout = stdout.trim();
-    if !stdout.is_empty() {
-        out.push_str(stdout);
-    }
-    let stderr = executed.stderr.trim();
-    if !stderr.is_empty() {
-        if !out.is_empty() {
-            out.push_str("\n\n");
-        }
-        out.push_str(STDERR_MARKER);
-        out.push('\n');
-        out.push_str(stderr);
-    }
-    out
+    git_output_parts(&executed.stdout, &executed.stderr)
 }
 
 fn classify_remote_git_failure(stdout: &[u8], stderr: &str) -> &'static str {
@@ -1428,29 +1350,76 @@ fn worktree_roots(workspace: &Path, extra: Option<&Path>) -> Vec<String> {
 /// not one direct child of the worktree root (the main checkout lands here, and
 /// so does anything a user created by hand).
 fn name_under(path: &str, roots: &[String]) -> Option<String> {
+    name_under_impl(path, roots, true)
+}
+
+fn name_under_impl(path: &str, roots: &[String], fold: bool) -> Option<String> {
     let raw = trim_path_text(path);
     let name = raw.rsplit('/').next()?;
     if name.is_empty() {
         return None;
     }
-    let folded = fold_case(&raw);
-    let folded_name = fold_case(name);
+    let (raw, name_cmp) = if fold {
+        (fold_case(&raw), fold_case(name))
+    } else {
+        (raw.to_string(), name.to_string())
+    };
     for root in roots {
-        if folded == format!("{root}/{folded_name}") {
+        if raw == format!("{root}/{name_cmp}") {
             return Some(name.to_string());
         }
     }
     None
 }
 
+
+/// Explain unreadable `git worktree list --porcelain` output without
+/// pretending the worktree list is empty.
+fn bad_content_output(message: &str, text: &str, remote: bool) -> String {
+    let head: String = text.chars().take(OUTPUT_HEAD_CHARS).collect();
+    let host = if remote { " on the remote host" } else { "" };
+    format!(
+        "worktree: cannot read the output of `git worktree list --porcelain`{host}: {message}\nfirst {OUTPUT_HEAD_CHARS} characters:\n{head}\n"
+    )
+}
+
+/// Shape one result: bounded output, `truncated` set in the field and in meta.
+fn bounded_result(
+    limits: Limits,
+    is_error: bool,
+    code: &str,
+    output: String,
+    meta: Vec<(&'static str, Value)>,
+) -> Result {
+    let (text, truncated) = truncate(&output, limits);
+    let mut result = if is_error {
+        Result::error(code, text)
+    } else {
+        Result::ok(text)
+    };
+    result.truncated = truncated;
+    if truncated {
+        result = result.with_meta("truncated", json!(true));
+    }
+    for (key, value) in meta {
+        result = result.with_meta(key, value);
+    }
+    result
+}
+
 fn git_output_text(executed: &ExecResult) -> String {
+    let stderr = String::from_utf8_lossy(&executed.stderr);
+    git_output_parts(&executed.stdout, &stderr)
+}
+
+/// Merge git stdout and stderr the way every worktree result prints them.
+fn git_output_parts(stdout: &[u8], stderr: &str) -> String {
     let mut out = String::new();
-    let stdout = String::from_utf8_lossy(&executed.stdout);
+    let stdout = String::from_utf8_lossy(stdout);
     let stdout = stdout.trim();
     if !stdout.is_empty() {
         out.push_str(stdout);
     }
-    let stderr = String::from_utf8_lossy(&executed.stderr);
     let stderr = stderr.trim();
     if !stderr.is_empty() {
         if !out.is_empty() {

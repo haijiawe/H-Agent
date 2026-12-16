@@ -335,7 +335,7 @@ impl Options {
             hidden: None,
             hooks: crate::hooks::Hooks::none(),
             dispatch: crate::dispatch::Dispatch::none(),
-            clock: Arc::new(wall_clock_ms),
+            clock: Arc::new(agent_core::now_millis),
             cancel: Cancel::default(),
             provider_name: String::new(),
             cache: UNKNOWN,
@@ -347,13 +347,6 @@ impl Options {
     }
 }
 
-fn wall_clock_ms() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as i64,
-        Err(_) => 0,
-    }
-}
 
 /// The model-facing part of an Agent's selection. Provider wiring is fixed by
 /// `Options`; this is what a resident host may move between steps.

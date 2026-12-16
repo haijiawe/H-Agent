@@ -166,6 +166,30 @@ fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
 /// returning, because the caller may be about to append through the server's own
 /// handle: two handles on one log are two seq counters.
 pub fn slug_in_force(log: &Path, fallback: &str) -> agent_core::Result<String> {
+    field_in_force(log, fallback, |snapshot| snapshot.workbench.clone())
+}
+
+/// The approval mode in force for the session whose log is `log`.
+///
+/// Same fold as [`slug_in_force`], and the same refusal rule: a log that exists
+/// but cannot be read is an error, never a fallback to the loosest mode.
+pub fn approve_in_force(log: &Path, fallback: &str) -> agent_core::Result<String> {
+    field_in_force(log, fallback, |snapshot| snapshot.approve.clone())
+}
+
+/// The sandbox mode in force for the session whose log is `log`.
+///
+/// Same fold and the same refusal rule as [`approve_in_force`]: a log that
+/// exists but cannot be read is an error, never a fallback to the loosest mode.
+pub fn sandbox_in_force(log: &Path, fallback: &str) -> agent_core::Result<String> {
+    field_in_force(log, fallback, |snapshot| snapshot.sandbox.clone())
+}
+
+fn field_in_force(
+    log: &Path,
+    fallback: &str,
+    field: impl FnOnce(&agent_session::Snapshot) -> String,
+) -> agent_core::Result<String> {
     if !log.exists() {
         // Nothing has been written yet, so nothing has been recorded yet.
         return Ok(fallback.to_string());
@@ -175,51 +199,12 @@ pub fn slug_in_force(log: &Path, fallback: &str) -> agent_core::Result<String> {
     let read = store.read_from(1, |event| projection.apply(event));
     drop(store);
     read?;
-    let snapshot = projection.into_snapshot();
-    if snapshot.workbench.is_empty() {
-        return Ok(fallback.to_string());
+    let value = field(&projection.into_snapshot());
+    if value.is_empty() {
+        Ok(fallback.to_string())
+    } else {
+        Ok(value)
     }
-    Ok(snapshot.workbench)
-}
-
-/// The approval mode in force for the session whose log is `log`.
-///
-/// Same fold as [`slug_in_force`], and the same refusal rule: a log that exists
-/// but cannot be read is an error, never a fallback to the loosest mode.
-pub fn approve_in_force(log: &Path, fallback: &str) -> agent_core::Result<String> {
-    if !log.exists() {
-        return Ok(fallback.to_string());
-    }
-    let store = agent_session::Store::open(log, agent_session::store::configured())?;
-    let mut projection = agent_session::Projection::new();
-    let read = store.read_from(1, |event| projection.apply(event));
-    drop(store);
-    read?;
-    let snapshot = projection.into_snapshot();
-    if snapshot.approve.is_empty() {
-        return Ok(fallback.to_string());
-    }
-    Ok(snapshot.approve)
-}
-
-/// The sandbox mode in force for the session whose log is `log`.
-///
-/// Same fold and the same refusal rule as [`approve_in_force`]: a log that
-/// exists but cannot be read is an error, never a fallback to the loosest mode.
-pub fn sandbox_in_force(log: &Path, fallback: &str) -> agent_core::Result<String> {
-    if !log.exists() {
-        return Ok(fallback.to_string());
-    }
-    let store = agent_session::Store::open(log, agent_session::store::configured())?;
-    let mut projection = agent_session::Projection::new();
-    let read = store.read_from(1, |event| projection.apply(event));
-    drop(store);
-    read?;
-    let snapshot = projection.into_snapshot();
-    if snapshot.sandbox.is_empty() {
-        return Ok(fallback.to_string());
-    }
-    Ok(snapshot.sandbox)
 }
 
 /// The catalog as the wire carries it.

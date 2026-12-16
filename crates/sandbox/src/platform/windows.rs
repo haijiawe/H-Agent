@@ -19,7 +19,8 @@
 //! child is born inside the job.
 
 use std::collections::{HashSet, VecDeque};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use agent_core::{Error, ErrorKind, Result as CoreResult};
@@ -31,6 +32,92 @@ use crate::job_windows::{
 };
 use crate::windows_acl::{self, WrapperSpec, HELPER_ENV};
 use crate::{Enforcement, Enforcer, Spec, Support, ERR_CLOSED, ERR_UNAVAILABLE};
+
+/// `CommandLineToArgvW`'s inverse, for the subset that matters: a quote when the
+/// argument is empty or holds a space, a tab or a quote; backslashes are doubled
+/// only when they precede a quote. Getting this wrong silently changes the tool's
+/// argv, so it is a function with a test rather than an inline `format!`.
+/// Normalize only the spelling Windows treats as equivalent: slashes, case,
+/// and trailing separators. Do not canonicalize paths that may not exist yet.
+pub(crate) fn normalize_path(path: &str) -> String {
+    let mut normalized = path.replace('/', "\\").to_ascii_lowercase();
+    while normalized.len() > 3 && normalized.ends_with('\\') {
+        normalized.pop();
+    }
+    normalized
+}
+
+pub(super) fn quote_argument(argument: &str) -> String {
+    if !argument.is_empty() && !argument.contains([' ', '\t', '\n', '\x0b', '"']) {
+        return argument.to_string();
+    }
+    let mut out = String::with_capacity(argument.len() + 2);
+    out.push('"');
+    let mut backslashes = 0;
+    for character in argument.chars() {
+        match character {
+            // Counted, not emitted: a run of backslashes only means something when a
+            // quote follows it, so the run is flushed by whichever arm comes next.
+            '\\' => {
+                backslashes += 1;
+                continue;
+            }
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                backslashes = 0;
+                out.push('"');
+                continue;
+            }
+            _ => {}
+        }
+        out.extend(std::iter::repeat_n('\\', backslashes));
+        backslashes = 0;
+        out.push(character);
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// The child's command line: the program quoted, then either the raw line the
+/// runner supplied (verbatim — its quotes are the shell's grammar, not ours) or
+/// each argument quoted for `CommandLineToArgvW`.
+///
+/// The two forms are exclusive. Passing a raw line through the argument quoting
+/// would turn `/c echo "a&b|c"` into `/c echo a&b|c`, and a shell would then
+/// read the pipe as a pipe.
+pub(super) fn child_command_line(program: &OsStr, args: &[String], raw: Option<&str>) -> String {
+    let mut command_line = quote_argument(&program.to_string_lossy());
+    match raw {
+        Some(raw) => {
+            if !raw.is_empty() {
+                command_line.push(' ');
+                command_line.push_str(raw);
+            }
+        }
+        None => {
+            for argument in args {
+                command_line.push(' ');
+                command_line.push_str(&quote_argument(argument));
+            }
+        }
+    }
+    command_line
+}
+
+pub(super) fn is_temp_dir(path: &Path) -> bool {
+    let Some(temp) = std::env::var_os("TEMP")
+        .or_else(|| std::env::var_os("TMP"))
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::temp_dir()))
+    else {
+        return false;
+    };
+    match (std::fs::canonicalize(path), std::fs::canonicalize(temp)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
 
 pub(crate) static PLATFORM: WindowsPlatform = WindowsPlatform;
 

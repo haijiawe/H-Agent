@@ -4,15 +4,14 @@
 //! owns the request body and the event vocabulary. Keeping it separate means a
 //! new dialect can be tested from a JSON transcript without a socket.
 
-use std::time::Duration;
 
 use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::sse::{clip, provider_error_with, MAX_ERROR_BODY};
+use crate::sse::{clip, MAX_ERROR_BODY};
 use crate::{
-    CacheMode, CachePolicy, ContentPart, Delta, Message, ProviderError, Request, Role,
+    CacheMode, CachePolicy, ContentPart, Delta, Message, Request, Role,
     ToolCallDelta, Usage,
 };
 
@@ -318,16 +317,7 @@ impl UsageWire {
 }
 
 fn anthropic_error(code: &str, message: String, body: String) -> Error {
-    let error = ProviderError {
-        provider: "anthropic".to_string(),
-        code: code.to_string(),
-        status: 0,
-        retryable: false,
-        retry_after: Duration::ZERO,
-        body,
-        message,
-    };
-    provider_error_with(ErrorKind::Invalid, error)
+    super::sse::stream_error("anthropic", code, message, body)
 }
 
 /// Decode one Messages SSE payload.

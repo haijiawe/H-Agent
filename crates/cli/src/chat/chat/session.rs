@@ -4,11 +4,7 @@ use super::*;
 
 /// Where a session's log lives, from the config's data directory.
 pub(super) fn session_log_path(cfg: &Config, session_id: &str) -> PathBuf {
-    let base = if cfg.data_dir.trim().is_empty() {
-        PathBuf::from(".")
-    } else {
-        PathBuf::from(cfg.data_dir.trim())
-    };
+    let base = crate::paths::configured_dir(&cfg.data_dir);
     base.join("sessions").join(format!("{session_id}.jsonl"))
 }
 
@@ -139,12 +135,7 @@ pub(super) fn quote_prompt(
 /// `workspace` field the log already records, and only the first line of each
 /// candidate. A malformed or foreign log is skipped, never repaired here.
 pub(super) fn latest_session_for_workspace(data_dir: &str, workspace: &str) -> Option<String> {
-    let dir = if data_dir.trim().is_empty() {
-        PathBuf::from(".")
-    } else {
-        PathBuf::from(data_dir.trim())
-    }
-    .join("sessions");
+    let dir = crate::paths::configured_dir(data_dir).join("sessions");
     let entries = std::fs::read_dir(dir).ok()?;
     let mut candidates: Vec<(std::time::SystemTime, String)> = Vec::new();
     for entry in entries.flatten() {

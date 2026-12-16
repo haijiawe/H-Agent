@@ -44,7 +44,7 @@ function reason(failure: unknown): string {
 }
 
 /** The page a reader lands on when they open the Team preset. */
-const TEAM_SECTION: SessionDetailSection = 'teams';
+const TEAM_SECTION: SessionDetailSection = 'subagents';
 
 export function HostTeamPanel({
   sessionId,

@@ -258,10 +258,6 @@ impl Mailbox {
     }
 
     fn worker_lock(&self, worker: &str) -> Arc<Mutex<()>> {
-        let mut locks = lock(&self.locks);
-        locks
-            .entry(worker.to_string())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
+        crate::keyed_lock(&self.locks, worker)
     }
 }

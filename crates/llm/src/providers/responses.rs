@@ -4,14 +4,14 @@
 //! under the same host: tool calls and results are input *items*, not message
 //! roles, and the stream ends with `response.completed` rather than `[DONE]`.
 
-use std::time::Duration;
 
 use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::sse::{clip, provider_error_with, MAX_ERROR_BODY};
-use crate::{ContentPart, Delta, Message, ProviderError, Request, Role, ToolCallDelta, Usage};
+use crate::sse::{clip, MAX_ERROR_BODY};
+use crate::openai::audio_format;
+use crate::{ContentPart, Delta, Message, Request, Role, ToolCallDelta, Usage};
 
 #[derive(Serialize)]
 struct ResponsesRequest {
@@ -92,14 +92,6 @@ fn user_content(message: &Message) -> Value {
         }
     }
     Value::Array(parts)
-}
-
-fn audio_format(media_type: &str) -> Option<&'static str> {
-    match media_type {
-        "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
-        "audio/mpeg" | "audio/mp3" => Some("mp3"),
-        _ => None,
-    }
 }
 
 /// Encode a [`Request`] as a Responses API body.
@@ -256,18 +248,7 @@ impl UsageWire {
 }
 
 fn responses_error(code: &str, message: String, body: String) -> Error {
-    provider_error_with(
-        ErrorKind::Invalid,
-        ProviderError {
-            provider: "responses".to_string(),
-            code: code.to_string(),
-            status: 0,
-            retryable: false,
-            retry_after: Duration::ZERO,
-            body,
-            message,
-        },
-    )
+    super::sse::stream_error("responses", code, message, body)
 }
 
 fn error_from_value(value: &Value, fallback: &str) -> Error {

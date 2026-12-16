@@ -41,7 +41,7 @@ pub fn record(
     kind: &str,
     report: &impl Serialize,
 ) -> Result<PathBuf, String> {
-    if !valid_session_id(session) {
+    if !agent_core::SessionId::is_valid(session) {
         return Err(format!("invalid session id {session:?}"));
     }
     if kind != "verify" && kind != "pr" {
@@ -83,16 +83,7 @@ pub fn record(
     Ok(target)
 }
 
-fn valid_session_id(id: &str) -> bool {
-    if id.is_empty() || id.len() > 128 || id.starts_with('.') {
-        return false;
-    }
-    if id.contains('/') || id.contains('\\') || id.contains(':') {
-        return false;
-    }
-    id.chars()
-        .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.'))
-}
+
 
 fn now_millis() -> i64 {
     SystemTime::now()

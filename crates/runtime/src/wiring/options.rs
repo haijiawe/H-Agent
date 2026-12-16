@@ -21,6 +21,9 @@ pub struct BuildOptions<'a> {
     /// because a tool that cannot resolve one specific log is a trap.
     pub log: Option<PathBuf>,
     pub provider: Arc<dyn Provider>,
+    /// Label of the host `provider` points at. Used for `request/context` and
+    /// for resolving the `[cache]` policy without a second argument.
+    pub provider_name: String,
     pub model: String,
     pub data_dir: PathBuf,
     pub workspace: String,
@@ -109,6 +112,7 @@ impl<'a> BuildOptions<'a> {
                 cfg,
                 log: None,
                 provider,
+                provider_name: String::new(),
                 model: model.into(),
                 data_dir: data_dir.into(),
                 workspace: workspace.into(),
@@ -145,6 +149,11 @@ pub struct BuildOptionsBuilder<'a> {
 impl<'a> BuildOptionsBuilder<'a> {
     pub fn log(mut self, log: Option<PathBuf>) -> Self {
         self.options.log = log;
+        self
+    }
+
+    pub fn provider_name(mut self, provider_name: impl Into<String>) -> Self {
+        self.options.provider_name = provider_name.into();
         self
     }
 

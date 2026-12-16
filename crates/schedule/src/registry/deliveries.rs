@@ -17,6 +17,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use agent_core::{Error, ErrorKind, Result};
+
+use super::io_error;
 use serde::{Deserialize, Serialize};
 
 /// The file a registry keeps beside `tasks.json`.
@@ -151,13 +153,6 @@ fn rewrite(root: &Path, rows: &[Delivery]) -> Result<()> {
     Ok(())
 }
 
-fn io_error(path: &Path, error: std::io::Error) -> Error {
-    Error::new(
-        ErrorKind::Io,
-        format!("schedule: cannot use {}: {error}", path.display()),
-    )
-    .with_source(error)
-}
 
 #[cfg(test)]
 mod tests {

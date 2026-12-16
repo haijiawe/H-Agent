@@ -16,6 +16,8 @@ pub mod cancel;
 pub mod registry;
 #[path = "loop/repeat.rs"]
 pub mod repeat;
+#[path = "run_coordinator.rs"]
+pub mod run_coordinator;
 #[path = "loop/search.rs"]
 pub mod search;
 #[path = "loop/tool.rs"]
@@ -40,6 +42,8 @@ pub mod untrusted;
 pub mod dispatch;
 #[path = "events/err.rs"]
 pub mod err;
+#[path = "events/consumed.rs"]
+pub mod consumed;
 #[path = "events/hooks.rs"]
 pub mod hooks;
 #[path = "events/inbox.rs"]
@@ -67,6 +71,9 @@ pub use hooks::{
     is_hook_phase, Hook, HookCall, HookOutcome, Hooks, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
     HOOK_PHASES,
 };
+pub use consumed::{
+    fold_consumed_work, is_empty_completion, ConsumedWork, TurnConsumption, TurnWork,
+};
 pub use inbox::{Inbox, Msg, Target};
 pub use payload::{
     clip_system, error_class, error_event, llm_call, normalize_stop, step_end, step_start,
@@ -76,6 +83,7 @@ pub use payload::{
     TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
 };
 pub use registry::AgentRegistry;
+pub use run_coordinator::RunCoordinator;
 pub use summarizer::{
     clip_summary, strip_thinking, ProviderSummarizer, Summary, DEFAULT_SUMMARY_BYTES,
     ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL, ERR_SUMMARY_TRUNCATED,

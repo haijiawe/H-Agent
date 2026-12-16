@@ -46,12 +46,7 @@ pub struct EventView<'a> {
 
 impl<'a> EventView<'a> {
     pub fn new(typ: &'a EventType, turn: u32, step: u32, payload: Option<&'a Value>) -> Self {
-        Self {
-            typ: typ.as_str(),
-            turn,
-            step,
-            payload,
-        }
+        Self::named(typ.as_str(), turn, step, payload)
     }
 
     /// A live-only event that is not one of the durable/frozen EventType rows

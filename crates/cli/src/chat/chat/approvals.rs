@@ -242,13 +242,8 @@ impl Approver for RecordingApprover {
         if let Some(note) = note {
             payload["note"] = json!(note);
         }
-        let decision_event = step_event(
-            &self.session,
-            turn,
-            step,
-            EventType::APPROVAL_DECISION,
-            payload,
-        );
+        let decision_event =
+            agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
         match self.log.append(&decision_event) {
             Ok(_) => answer,
             Err(_) if answer.is_err() => answer,
@@ -285,13 +280,7 @@ impl StdinAsker {
     }
 
     pub(super) fn record(&self, turn: u32, step: u32, payload: Value) {
-        let event = step_event(
-            &self.session,
-            turn,
-            step,
-            EventType::APPROVAL_DECISION,
-            payload,
-        );
+        let event = agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
         // A failed write must not pretend the answer was recorded. The
         // question has already been answered by the time this runs, so the
         // honest thing is to keep going and let the missing line be visible

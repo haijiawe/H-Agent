@@ -172,6 +172,12 @@ pub mod attachments;
 pub mod contextwire;
 #[path = "shared/flags.rs"]
 mod flags;
+#[path = "shared/paths.rs"]
+mod paths;
+#[path = "shared/positional.rs"]
+mod positional;
+#[path = "shared/roots.rs"]
+mod roots;
 #[path = "shared/sessionrefs.rs"]
 pub mod sessionrefs;
 

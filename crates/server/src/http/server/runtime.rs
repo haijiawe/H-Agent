@@ -91,22 +91,10 @@ impl Server {
     /// what it could close.
     pub fn shutdown(&self) -> Result<()> {
         self.shared.stopping.store(true, Ordering::Release);
-        let (tokens, runners) = {
-            let state = lock_state(&self.shared.state);
-            (
-                state.cancel.values().cloned().collect::<Vec<_>>(),
-                state.runners.values().cloned().collect::<Vec<_>>(),
-            )
-        };
-        for token in &tokens {
-            token.cancel();
-        }
-        for runner in &runners {
-            let _ = runner.cancel();
-        }
+        lock_state(&self.shared.state).runs.cancel_all();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let active = lock_state(&self.shared.state).runners.len();
+            let active = lock_state(&self.shared.state).runs.len();
             if active == 0 {
                 return Ok(());
             }

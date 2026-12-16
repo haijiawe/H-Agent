@@ -13,6 +13,9 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use rustls_pki_types::ServerName;
 
 use crate::jsonrpc::{self, WireMessage};
+use crate::transport::compact_params;
+#[cfg(test)]
+use crate::transport::MAX_NOTIFICATION_PARAMS_BYTES;
 use crate::{Conn, Error, Logger, Notification, Server};
 
 pub(crate) const MAX_RESPONSE_BYTES: usize = 8 << 20;
@@ -21,7 +24,6 @@ const MAX_HEADER_BYTES: usize = 64 << 10;
 const SESSION_HEADER: &str = "mcp-session-id";
 const PROTOCOL_HEADER: &str = "mcp-protocol-version";
 const MAX_NOTIFICATIONS: usize = 128;
-const MAX_NOTIFICATION_PARAMS_BYTES: usize = 64 << 10;
 /// Long-lived GET streams are optional in Streamable HTTP. The read timeout is
 /// a liveness check, not a deadline for the stream: a silent server is retried
 /// with a fresh GET instead of pinning this process forever.
@@ -441,20 +443,6 @@ pub(crate) fn dial_http(server: &Server, logger: &Arc<dyn Logger>) -> Result<Arc
         tls,
         logger: logger.clone(),
     }))
-}
-
-fn compact_params(params: serde_json::Value) -> serde_json::Value {
-    let bytes = serde_json::to_vec(&params)
-        .map(|body| body.len())
-        .unwrap_or(0);
-    if bytes <= MAX_NOTIFICATION_PARAMS_BYTES {
-        return params;
-    }
-    serde_json::json!({
-        "truncated": true,
-        "bytes": bytes,
-        "note": format!("notification params exceeded {MAX_NOTIFICATION_PARAMS_BYTES} bytes"),
-    })
 }
 
 fn remaining_ms(deadline: Instant) -> u64 {

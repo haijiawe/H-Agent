@@ -9,13 +9,15 @@ pub(super) struct ServerLog {
     pub(super) server: Arc<agent_server::Server>,
     pub(super) session: String,
     /// Kept with the log so the host cannot outlive its claim accidentally:
-    /// dropping this handle releases the OS lock, and `ResidentHost::turn`
-    /// checks the epoch before letting a model call start.
-    pub(super) _lease: Arc<SessionLease>,
+    /// dropping this handle releases the OS lock, and every append re-checks
+    /// the epoch so a host retired while a watcher was running cannot keep
+    /// writing the session after a replacement host took it.
+    pub(super) lease: Arc<SessionLease>,
 }
 
 impl EventLog for ServerLog {
     fn append(&self, event: &Event) -> Result<u64> {
+        self.lease.ensure_current()?;
         self.server.append_event(&self.session, event)
     }
 
@@ -37,24 +39,6 @@ impl EventLog for ServerLog {
     }
 }
 
-/// The newest turn of one session, but only while it still has no ending row.
-///
-/// Folding is not a claim about ownership, so every caller must call this
-/// again after it takes the lease. A turn can finish between the first look and
-/// the lock, and appending a second `turn/end` would make the log lie.
-pub(super) fn newest_open_turn(
-    server: &agent_server::Server,
-    session_id: &str,
-) -> Result<Option<(u32, usize)>> {
-    let path = server.path(session_id);
-    let store = agent_session::Store::open(&path, agent_session::store::configured())?;
-    let snapshot = Projection::from_store(&store)?;
-    Ok(snapshot
-        .turns
-        .last()
-        .filter(|turn| turn.end_seq == 0)
-        .map(|turn| (turn.number, turn.steps)))
-}
 
 /// Close a turn a dead process left open, but only when no live host owns it.
 ///
@@ -77,50 +61,10 @@ pub(super) fn recover_open_turn(
     data_dir: &Path,
     session_id: &str,
 ) -> Result<Option<(u32, usize)>> {
-    let Some((expected, _)) = newest_open_turn(server, session_id)? else {
-        return Ok(None);
-    };
-
-    let lease = SessionLease::acquire(data_dir, session_id)?;
-    let Some((turn, steps)) = newest_open_turn(server, session_id)? else {
-        drop(lease);
-        return Ok(None);
-    };
-    if turn != expected {
-        drop(lease);
-        return Ok(None);
-    }
-
     let path = server.path(session_id);
-    let store = agent_session::Store::open(&path, agent_session::store::configured())?;
-    let tail = agent_session::log::repair::read_open_tail(&store)?;
-    drop(store);
-
-    if !tail.is_empty() && tail.turn() == turn {
-        let repairs = agent_session::log::repair::close_open_tail(
-            session_id,
-            agent_core::now_millis(),
-            &tail,
-        )?;
-        server.append_events(session_id, &repairs)?;
-        drop(lease);
-        return Ok(Some((turn, steps)));
-    }
-
-    let mut end = Event::new(
-        session_id,
-        EventType::TURN_END,
-        Some(json!({
-            "reason": agent_agent::TURN_INTERRUPTED,
-            "steps": steps,
-        })),
-    );
-    end.turn = turn;
-    let result = server
-        .append_event(session_id, &end)
-        .map(|_| Some((turn, steps)));
-    drop(lease);
-    result
+    agent_runtime::app::recover_open_turn_with(&path, data_dir, session_id, |_, events| {
+        server.append_events(session_id, events)
+    })
 }
 
 /// Close every turn a dead host left open, in one pass, at `agent web` start.
@@ -178,5 +122,56 @@ pub(super) fn recover_conflicting_session(
     match recover_open_turn(server, data_dir, &session_id)? {
         Some((turn, steps)) => Ok(Some((session_id, turn, steps))),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_host_log_refuses_to_append_after_the_lease_moves() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-web-log-lease-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let server = Arc::new(agent_server::Server::new(
+            agent_server::api::Options {
+                data_dir: dir.clone(),
+                ..Default::default()
+            },
+        )
+        .expect("server"));
+        let id = "s_01weblease0000000000000000001";
+        let lease = Arc::new(SessionLease::acquire(&dir, id).expect("first lease"));
+        let log = ServerLog {
+            server: Arc::clone(&server),
+            session: id.to_string(),
+            lease: Arc::clone(&lease),
+        };
+        log.append(&Event::new(
+            id,
+            EventType::SESSION_START,
+            Some(json!({ "workspace": dir.to_string_lossy() })),
+        ))
+        .expect("append under the live lease");
+
+        lease.release();
+        let replacement = SessionLease::acquire(&dir, id).expect("replacement lease");
+        let error = log
+            .append(&Event::new(
+                id,
+                EventType::TURN_START,
+                Some(json!({ "number": 1 })),
+            ))
+            .expect_err("stale host must not append");
+        assert_eq!(error.kind(), agent_core::ErrorKind::Conflict);
+        drop(replacement);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,21 +7,32 @@
 //! A host that wants the stable surface should call [`Runtime::build`] with
 //! [`RuntimeOptions`]. [`RuntimeOptions::builder`] supplies the defaults for
 //! everything except the six values a host must know. A host that also wants to
-//! run turns should keep the runtime and agent together in [`Host`]. `wiring::BuildOptions` and
+//! run turns should keep the runtime and agent together in [`Host`]. Session reads use the log-only projection in [`session::SessionProjection`]. `wiring::BuildOptions` and
 //! `wiring::WiredTools` remain public as the low-level implementation, so an
 //! existing caller can migrate one name at a time without changing behaviour.
 
+pub mod app;
 pub mod bridges;
+pub mod capability;
 pub mod context_tools;
+pub mod defaults;
 pub mod exec_sandbox;
 pub mod host;
+pub mod run;
 pub mod scope;
+pub mod session;
 pub mod wiring;
 
+pub use capability::{CapabilityDescriptor, CapabilitySource};
+pub use defaults::AgentDefaults;
 pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};
 pub use host::Host;
 pub use scope::{AgentScope, ScopeRegistry, ScopedTool};
 pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
+
+// Environment surfaces a host needs to name without depending on L1 directly.
+pub use agent_exec::{Enforcement, Sandbox, SandboxPolicy};
+pub use agent_workbench::{builtin as builtin_workbenches, Set as WorkbenchSet, Workbench};
 
 use std::sync::Arc;
 
@@ -41,17 +52,47 @@ pub type RuntimeOptions<'a> = BuildOptions<'a>;
 /// raw wiring.
 pub struct Runtime {
     inner: WiredTools,
+    defaults: Option<AgentDefaults>,
 }
 
 impl Runtime {
     /// Build the full tool set for one turn.
     pub fn build(options: RuntimeOptions<'_>) -> agent_core::Result<Self> {
-        wiring::build(options).map(Self::from_wired)
+        let defaults = AgentDefaults::new(
+            options.cfg.clone(),
+            options.provider_name.clone(),
+            options.data_dir.clone(),
+        );
+        wiring::build(options).map(|inner| Self {
+            inner,
+            defaults: Some(defaults),
+        })
     }
 
     /// Adopt a runtime that was assembled through [`wiring::build`].
     pub fn from_wired(inner: WiredTools) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            defaults: None,
+        }
+    }
+
+    /// Resolved loop defaults captured from the build options, when this
+    /// runtime came through [`Runtime::build`].
+    pub fn defaults(&self) -> Option<&AgentDefaults> {
+        self.defaults.as_ref()
+    }
+
+    /// Apply the captured `[context]`/`[cache]` defaults to loop options.
+    ///
+    /// Returns `false` when the runtime was adopted through
+    /// [`Runtime::from_wired`] and carries no captured configuration.
+    pub fn apply_agent_defaults(&self, options: &mut agent_agent::Options) -> bool {
+        let Some(defaults) = &self.defaults else {
+            return false;
+        };
+        defaults.apply(options);
+        true
     }
 
     /// The raw wiring, for callers that have not migrated yet.
@@ -78,6 +119,11 @@ impl Runtime {
     /// Names in registry order, for the `tools=N` diagnostic line.
     pub fn names(&self) -> Vec<String> {
         self.inner.names()
+    }
+
+    /// Unified descriptions of every registered tool (source and search deferral).
+    pub fn capabilities(&self) -> Vec<capability::CapabilityDescriptor> {
+        self.inner.capabilities()
     }
 
     /// Every advertised tool with its description, sorted by name.

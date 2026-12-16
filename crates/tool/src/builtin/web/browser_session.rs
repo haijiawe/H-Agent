@@ -10,7 +10,6 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
 use std::thread;
@@ -18,11 +17,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::builtin::browser::{find_browser, node_program, validate_url};
+use crate::builtin::browser::{find_browser, node_program, validate_url, write_helper};
 use crate::contract::{Call, Result, Tool, CODE_IO_ERROR, CODE_OUTSIDE_WORKSPACE, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 
-const HELPER: &str = include_str!("browser_helper.mjs");
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_SELECTORS: usize = 50;
@@ -40,14 +38,19 @@ struct Session {
     stdin: ChildStdin,
     lines: Receiver<std::io::Result<String>>,
     helper_path: PathBuf,
-    timeout: Duration,
+    dead: bool,
+}
+
+/// The helper gets its own timeout (`timeoutMs`), plus this margin for process
+/// and pipe scheduling. The Rust side must not give up before the helper does.
+fn wait_for(timeout_ms: u64) -> Duration {
+    Duration::from_millis(timeout_ms.saturating_add(5_000))
 }
 
 impl Session {
-    fn start(workspace: &str, timeout: Duration) -> std::result::Result<Self, String> {
+    fn start(workspace: &str) -> std::result::Result<Self, String> {
         let node = node_program();
-        let helper_path = helper_path();
-        fs::write(&helper_path, HELPER)
+        let helper_path = write_helper("agent-browser-session")
             .map_err(|err| format!("browser_session: cannot write Node helper: {err}"))?;
         let mut command = Command::new(node);
         command
@@ -101,36 +104,52 @@ impl Session {
             stdin,
             lines: rx,
             helper_path,
-            timeout,
+            dead: false,
         })
     }
 
-    fn request(&mut self, request: &Value) -> std::result::Result<Value, String> {
+    fn request(
+        &mut self,
+        request: &Value,
+        wait: Duration,
+    ) -> std::result::Result<Value, String> {
         let line = serde_json::to_string(request)
             .map_err(|err| format!("browser_session: encode request: {err}"))?;
-        self.stdin
+        if let Err(err) = self
+            .stdin
             .write_all(format!("{line}\n").as_bytes())
             .and_then(|_| self.stdin.flush())
-            .map_err(|err| format!("browser_session: helper stdin: {err}"))?;
-        let line = match self.lines.recv_timeout(self.timeout) {
+        {
+            self.dead = true;
+            return Err(format!("browser_session: helper stdin: {err}"));
+        }
+        let line = match self.lines.recv_timeout(wait) {
             Ok(Ok(line)) => line,
-            Ok(Err(err)) => return Err(format!("browser_session: helper read: {err}")),
+            Ok(Err(err)) => {
+                self.dead = true;
+                return Err(format!("browser_session: helper read: {err}"));
+            }
             Err(RecvTimeoutError::Timeout) => {
+                self.dead = true;
                 return Err(format!(
-                    "browser_session: helper did not answer within {:?}",
-                    self.timeout
-                ))
+                    "browser_session: helper did not answer within {wait:?}"
+                ));
             }
             Err(RecvTimeoutError::Disconnected) => {
-                return Err("browser_session: helper reader stopped".to_string())
+                self.dead = true;
+                return Err("browser_session: helper reader stopped".to_string());
             }
         };
-        let response: Value = serde_json::from_str(line.trim()).map_err(|err| {
-            format!(
-                "browser_session: helper returned non-JSON: {err}: {}",
-                line.trim().chars().take(200).collect::<String>()
-            )
-        })?;
+        let response: Value = match serde_json::from_str(line.trim()) {
+            Ok(response) => response,
+            Err(err) => {
+                self.dead = true;
+                return Err(format!(
+                    "browser_session: helper returned non-JSON: {err}: {}",
+                    line.trim().chars().take(200).collect::<String>()
+                ));
+            }
+        };
         if response.get("ok").and_then(Value::as_bool) != Some(true) {
             let code = response
                 .get("code")
@@ -146,7 +165,9 @@ impl Session {
     }
 
     fn close(&mut self) {
-        let _ = self.request(&json!({"action": "close"}));
+        if !self.dead {
+            let _ = self.request(&json!({"action": "close"}), Duration::from_secs(1));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = fs::remove_file(&self.helper_path);
@@ -161,14 +182,6 @@ impl Drop for Session {
     }
 }
 
-fn helper_path() -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let index = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "agent-browser-session-{}-{index}.mjs",
-        std::process::id()
-    ))
-}
 
 pub struct BrowserSessionTool {
     limits: Limits,
@@ -196,7 +209,17 @@ impl BrowserSessionTool {
                 "{SESSION_CODE_MISSING}: start the browser session before using it"
             ));
         };
-        call(session)
+        let (outcome, dead) = {
+            let outcome = call(session);
+            (outcome, session.dead)
+        };
+        // A timed-out or broken stream has no reliable way to know which
+        // request a later line answers. Drop the whole session instead of
+        // letting a stale response satisfy the next action.
+        if dead {
+            drop(guard.take());
+        }
+        outcome
     }
 }
 
@@ -312,8 +335,7 @@ impl BrowserSessionTool {
                 "browser_session: a session is already live; close it before starting another",
             );
         }
-        let timeout = Duration::from_millis(timeout_ms + 5_000);
-        let mut session = match Session::start(&call.workspace, timeout) {
+        let mut session = match Session::start(&call.workspace) {
             Ok(session) => session,
             Err(err) => return Result::error(SESSION_CODE_RUNTIME, err),
         };
@@ -327,7 +349,7 @@ impl BrowserSessionTool {
             "timeoutMs": timeout_ms,
             "browser": find_browser().map(|path| path.to_string_lossy().to_string()),
         });
-        match session.request(&request) {
+        match session.request(&request, wait_for(timeout_ms)) {
             Ok(response) => {
                 let pid = response.get("pid").and_then(Value::as_u64);
                 let browser = response
@@ -367,9 +389,12 @@ impl BrowserSessionTool {
             return Result::error(crate::builtin::CODE_BAD_URL, message);
         }
         match self.with_session(|session| {
-            session.request(&json!({
-                "action": "navigate", "url": url, "allowRemote": allow_remote, "timeoutMs": timeout_ms
-            }))
+            session.request(
+                &json!({
+                    "action": "navigate", "url": url, "allowRemote": allow_remote, "timeoutMs": timeout_ms
+                }),
+                wait_for(timeout_ms),
+            )
         }) {
             Ok(response) => Result::ok(format!(
                 "browser_session: navigated to {:?}",
@@ -391,9 +416,12 @@ impl BrowserSessionTool {
             .unwrap_or(20_000)
             .clamp(100, 20_000);
         match self.with_session(|session| {
-            session.request(&json!({
-                "action": "snapshot", "selectors": selectors, "maxText": max_text
-            }))
+            session.request(
+                &json!({
+                    "action": "snapshot", "selectors": selectors, "maxText": max_text
+                }),
+                wait_for(MAX_TIMEOUT_MS),
+            )
         }) {
             Ok(response) => {
                 let title = response.get("title").and_then(Value::as_str).unwrap_or("");
@@ -456,7 +484,7 @@ impl BrowserSessionTool {
             };
             request[extra] = json!(value);
         }
-        match self.with_session(|session| session.request(&request)) {
+        match self.with_session(|session| session.request(&request, wait_for(timeout_ms))) {
             Ok(_) => Result::ok(format!("browser_session: {action} ok")),
             Err(err) => result_error(err),
         }
@@ -487,7 +515,10 @@ impl BrowserSessionTool {
             );
         };
         match self.with_session(|session| {
-            session.request(&json!({"action": "screenshot", "path": path.to_string_lossy()}))
+            session.request(
+                &json!({"action": "screenshot", "path": path.to_string_lossy()}),
+                wait_for(MAX_TIMEOUT_MS),
+            )
         }) {
             Ok(response) => {
                 let bytes = response.get("bytes").and_then(Value::as_u64).unwrap_or(0);
@@ -502,7 +533,9 @@ impl BrowserSessionTool {
     }
 
     fn status(&self) -> Result {
-        match self.with_session(|session| session.request(&json!({"action": "status"}))) {
+        match self.with_session(|session| {
+            session.request(&json!({"action": "status"}), wait_for(MAX_TIMEOUT_MS))
+        }) {
             Ok(response) => {
                 let title = response.get("title").and_then(Value::as_str).unwrap_or("");
                 let url = response.get("url").and_then(Value::as_str).unwrap_or("");
@@ -635,6 +668,85 @@ mod tests {
             assert_eq!(result.code, SESSION_CODE_MISSING);
         }
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    fn idle_process() -> Child {
+        Command::new("cmd")
+            .args(["/C", "ping -n 6 127.0.0.1 >nul"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn idle process")
+    }
+
+    #[cfg(unix)]
+    fn idle_process() -> Child {
+        Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn idle process")
+    }
+
+    #[test]
+    fn a_timed_out_request_marks_the_session_dead() {
+        let mut child = idle_process();
+        let stdin = child.stdin.take().expect("stdin piped");
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut session = Session {
+            child,
+            stdin,
+            lines: rx,
+            helper_path: std::env::temp_dir().join(format!(
+                "agent-browser-session-test-{}-timeout.mjs",
+                std::process::id()
+            )),
+            dead: false,
+        };
+        let error = session
+            .request(&json!({"action": "status"}), Duration::from_millis(50))
+            .expect_err("an idle helper must time out");
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(
+            session.dead,
+            "a timed-out stream cannot answer the next request reliably"
+        );
+    }
+
+    #[test]
+    fn a_helper_error_response_keeps_the_stream_alive() {
+        let mut child = idle_process();
+        let stdin = child.stdin.take().expect("stdin piped");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(
+            "{\"ok\":false,\"code\":\"browser_bad_args\",\"message\":\"bad\"}\n".to_string(),
+        ))
+        .expect("queue error response");
+        tx.send(Ok("{\"ok\":true,\"status\":\"ok\"}\n".to_string()))
+            .expect("queue success response");
+        let mut session = Session {
+            child,
+            stdin,
+            lines: rx,
+            helper_path: std::env::temp_dir().join(format!(
+                "agent-browser-session-test-{}-error.mjs",
+                std::process::id()
+            )),
+            dead: false,
+        };
+        let error = session
+            .request(&json!({"action": "status"}), Duration::from_secs(1))
+            .expect_err("helper error must surface");
+        assert!(error.contains("browser_bad_args"), "{error}");
+        assert!(!session.dead, "a protocol-level error keeps the stream in sync");
+        let response = session
+            .request(&json!({"action": "status"}), Duration::from_secs(1))
+            .expect("next response still matches the next request");
+        assert_eq!(response["status"], "ok");
     }
 
     #[test]

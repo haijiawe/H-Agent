@@ -2,6 +2,46 @@
 
 use super::*;
 
+/// Resolve a path against the current directory, leaving absolute paths as-is.
+pub(super) fn absolute(path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
+    }
+}
+
+/// Resolve the ledger path shared by `evolve`, `grow`, `skill` and `habit`:
+/// `--no-ledger` wins, an explicit `--ledger` is made absolute, and otherwise
+/// the default ledger under the configured data directory is used.
+pub(super) fn resolve_ledger(
+    no_ledger: bool,
+    ledger: Option<&PathBuf>,
+    label: &str,
+    stderr: &mut dyn Write,
+) -> Result<Option<PathBuf>, i32> {
+    if no_ledger {
+        return Ok(None);
+    }
+    let path = match ledger {
+        Some(path) => path.clone(),
+        None => match crate::default_data_dir() {
+            Ok(dir) => dir.join("evolve").join("ledger.jsonl"),
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "{label}: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
+                    err.message()
+                );
+                return Err(EXIT_FAILURE);
+            }
+        },
+    };
+    Ok(Some(absolute(path)))
+}
+
 pub(super) fn cycle_repair_args(
     brief: &Path,
     task: &str,
@@ -178,21 +218,17 @@ pub(super) fn eval_summary(path: &Path) -> (String, Option<String>) {
 }
 
 pub(super) fn strictly_stronger(before: &str, after: &str) -> bool {
-    match (parse_score(before), parse_score(after)) {
-        (Some((before_passed, before_total)), Some((after_passed, after_total))) => {
-            after_total == before_total && after_passed > before_passed
-        }
-        _ => false,
-    }
+    improved_passed(before, after).is_some()
 }
 
 pub(super) fn restore_reaches(before: &str, after: &str, best: usize) -> bool {
-    match (parse_score(before), parse_score(after)) {
-        (Some((before_passed, before_total)), Some((after_passed, after_total))) => {
-            after_total == before_total && after_passed > before_passed && after_passed >= best
-        }
-        _ => false,
-    }
+    improved_passed(before, after).is_some_and(|passed| passed >= best)
+}
+
+fn improved_passed(before: &str, after: &str) -> Option<usize> {
+    let (before_passed, before_total) = parse_score(before)?;
+    let (after_passed, after_total) = parse_score(after)?;
+    (after_total == before_total && after_passed > before_passed).then_some(after_passed)
 }
 
 pub(super) fn parse_score(score: &str) -> Option<(usize, usize)> {
@@ -580,6 +616,48 @@ pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: 
     }
 }
 
+/// Run one self-eval cargo process and turn its output into the `Check`
+/// record every caller reports. `json_out` is where a `--json` run's stdout
+/// is also saved (the brief directory's `eval.json`).
+pub(super) fn finish_eval_process(
+    worktree: &Path,
+    mut process: Command,
+    command: String,
+    log: &Path,
+    json_out: Option<&Path>,
+) -> Check {
+    process
+        .current_dir(worktree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    match process.output() {
+        Ok(output) => {
+            if let Some(path) = json_out {
+                let _ = fs::write(path, &output.stdout);
+            }
+            let tail = tail_text(&output.stdout, &output.stderr);
+            let _ = fs::write(log, combined_output(&output.stdout, &output.stderr));
+            Check {
+                command,
+                ran: true,
+                passed: output.status.success(),
+                exit_code: output.status.code(),
+                tail,
+                log: Some(log.display().to_string()),
+            }
+        }
+        Err(err) => Check {
+            command,
+            ran: true,
+            passed: false,
+            exit_code: None,
+            tail: format!("spawn failed: {err}"),
+            log: None,
+        },
+    }
+}
+
 pub(super) fn run_eval_card_with_brief(
     worktree: &Path,
     target: &Path,
@@ -612,34 +690,13 @@ pub(super) fn run_eval_card_with_brief(
     ]);
     process.arg(brief_dir);
     process.args(["--keep", "--json"]);
-    process
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    match process.output() {
-        Ok(output) => {
-            let _ = fs::write(brief_dir.join("eval.json"), &output.stdout);
-            let tail = tail_text(&output.stdout, &output.stderr);
-            let _ = fs::write(log, combined_output(&output.stdout, &output.stderr));
-            Check {
-                command,
-                ran: true,
-                passed: output.status.success(),
-                exit_code: output.status.code(),
-                tail,
-                log: Some(log.display().to_string()),
-            }
-        }
-        Err(err) => Check {
-            command,
-            ran: true,
-            passed: false,
-            exit_code: None,
-            tail: format!("spawn failed: {err}"),
-            log: None,
-        },
-    }
+    finish_eval_process(
+        worktree,
+        process,
+        command,
+        log,
+        Some(&brief_dir.join("eval.json")),
+    )
 }
 
 pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path) -> EvalRun {

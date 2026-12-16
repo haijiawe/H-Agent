@@ -110,28 +110,12 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
 /// The last fallback exists so a first-run install with no config still has one
 /// predictable place to put a roster.
 fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
-    if !opt.roots.is_empty() {
-        return opt.roots.iter().map(PathBuf::from).collect();
-    }
-    let data_dir = if opt.data_dir.trim().is_empty() {
-        crate::default_data_dir().unwrap_or_else(|_| PathBuf::from("."))
-    } else {
-        PathBuf::from(opt.data_dir.trim())
-    };
-    let cfg = agent_config::default_path()
-        .ok()
-        .and_then(|path| agent_config::Config::load(&path).ok())
-        .unwrap_or_default();
-    let configured: Vec<PathBuf> = cfg
-        .expert_roots()
-        .into_iter()
-        .filter(|root| !root.trim().is_empty())
-        .map(PathBuf::from)
-        .collect();
-    if !configured.is_empty() {
-        return configured;
-    }
-    vec![data_dir.join("experts")]
+    crate::roots::from_config(
+        &opt.roots,
+        &opt.data_dir,
+        agent_config::Config::expert_roots,
+        "experts",
+    )
 }
 
 fn list(
@@ -239,7 +223,7 @@ fn show(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let positionals: Vec<&str> = positional(args, "show");
+    let positionals: Vec<&str> = crate::positional::positional(args, "show", VALUE_FLAGS);
     let Some(slug) = positionals.first().copied() else {
         return usage(stderr, "show needs an expert or team slug");
     };
@@ -277,41 +261,6 @@ fn show(
     EXIT_FAILURE
 }
 
-fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut seen_command = false;
-    let mut stop_flags = false;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if stop_flags {
-            out.push(arg);
-            i += 1;
-            continue;
-        }
-        if arg == command && !seen_command {
-            seen_command = true;
-            i += 1;
-            continue;
-        }
-        if arg == "--" {
-            stop_flags = true;
-            i += 1;
-            continue;
-        }
-        if let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) {
-            if !name.contains('=') && VALUE_FLAGS.contains(&name) {
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        out.push(arg);
-        i += 1;
-    }
-    out
-}
 
 fn known(sets: &[agent_experts::Set]) -> String {
     let mut names: Vec<String> = sets

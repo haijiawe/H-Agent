@@ -16,6 +16,16 @@ use agent_core::{Event, Result};
 
 use crate::ratelimit::RateLimit;
 
+/// Last header value matching `name` case-insensitively. Shared by the HTTP
+/// request and reply carriers so both resolve repeated headers the same way.
+pub(crate) fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
 /// Cooperative cancellation. There is no async runtime in this workspace:
 /// cancellation is a flag the loop checks between stream deltas, never a thread
 /// kill, and closing the stream is the runner's job.
@@ -390,11 +400,7 @@ pub struct Reply {
 
 impl Reply {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .rev()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.as_str())
+        header_value(&self.headers, name)
     }
 
     /// The body parsed as JSON, or `None` when it is not JSON.

@@ -76,6 +76,8 @@ mod present_route;
 #[path = "admin/providers_route.rs"]
 pub mod providers_route;
 /// Per-route write budget. Public because the HTTP layer owns it and tests use it.
+#[path = "http/diagnostic.rs"]
+mod diagnostic;
 #[path = "http/ratelimit.rs"]
 pub mod ratelimit;
 /// The HTTP surface as a table, so `capabilities` can print it and a test can

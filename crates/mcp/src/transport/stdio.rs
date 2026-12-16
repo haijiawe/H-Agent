@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::jsonrpc::{self, WireMessage};
+use crate::transport::compact_params;
 use crate::process::{self, SpawnSpec};
 use crate::{Conn, Error, Logger, Notification, Server};
 
@@ -22,32 +23,12 @@ const MAX_STDERR_LINE: usize = 4 << 10;
 const READ_BUFFER: usize = 32 << 10;
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
-/// A change notification is a signal, not a document. A server that sends an
-/// unbounded payload must not make the queue grow with it.
-const MAX_NOTIFICATION_PARAMS_BYTES: usize = 64 << 10;
 /// Bounded on purpose: a server that chatters while the model is busy must not
 /// turn into unbounded memory. The oldest notification is dropped first and the
 /// caller sees the newest state.
 const MAX_NOTIFICATIONS: usize = 128;
 
 type Pending = HashMap<u64, Sender<Result<WireMessage, Error>>>;
-
-/// Keep one notification bounded. The method still names what changed; only an
-/// oversized parameter body is replaced, so a huge update cannot crowd out the
-/// next 127 signals.
-fn compact_params(params: serde_json::Value) -> serde_json::Value {
-    let bytes = serde_json::to_vec(&params)
-        .map(|body| body.len())
-        .unwrap_or(0);
-    if bytes <= MAX_NOTIFICATION_PARAMS_BYTES {
-        return params;
-    }
-    serde_json::json!({
-        "truncated": true,
-        "bytes": bytes,
-        "note": format!("notification params exceeded {MAX_NOTIFICATION_PARAMS_BYTES} bytes"),
-    })
-}
 
 fn describe_exit(status: &Result<ExitStatus, io::Error>) -> String {
     match status {

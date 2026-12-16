@@ -84,6 +84,21 @@ pub fn provider_error(err: &Error) -> Option<&ProviderError> {
     None
 }
 
+/// A local stream-decoding error for one provider: invalid input, no HTTP
+/// status, not retryable. Every provider spells this shape the same way.
+pub(crate) fn stream_error(provider: &str, code: &str, message: String, body: String) -> Error {
+    let error = ProviderError {
+        provider: provider.to_string(),
+        code: code.to_string(),
+        status: 0,
+        retryable: false,
+        retry_after: Duration::ZERO,
+        body,
+        message,
+    };
+    provider_error_with(ErrorKind::Invalid, error)
+}
+
 /// Build a [`ProviderError`] with the common `provider` field filled in.
 pub(crate) fn pe(
     code: &str,

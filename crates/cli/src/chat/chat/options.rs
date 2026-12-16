@@ -260,17 +260,7 @@ pub(super) fn parse_chat_flags(
 }
 
 pub(super) fn valid_session_id(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || bytes.len() > 128 {
-        return false;
-    }
-    let first = bytes[0];
-    if !first.is_ascii_alphanumeric() {
-        return false;
-    }
-    bytes[1..]
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    agent_core::SessionId::is_valid(s)
 }
 
 pub(super) fn new_session_id() -> Result<String> {

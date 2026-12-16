@@ -551,7 +551,7 @@ impl Hooks {
             match (hook.run)(&hook_call).map_err(|e| hook_failed(&hook.name, e))? {
                 HookOutcome::Unchanged => {}
                 HookOutcome::ToolResult(next) => {
-                    if !same_tool_result(&current, &next) {
+                    if !current.same_outcome(&next) {
                         changed.push(hook.name.clone());
                         current = next;
                     }
@@ -657,13 +657,6 @@ impl Hooks {
     }
 }
 
-fn same_tool_result(a: &ToolResult, b: &ToolResult) -> bool {
-    a.output == b.output
-        && a.is_error == b.is_error
-        && a.code == b.code
-        && a.truncated == b.truncated
-        && a.meta == b.meta
-}
 
 fn hook_failed(name: &str, error: Error) -> Error {
     Error::new(

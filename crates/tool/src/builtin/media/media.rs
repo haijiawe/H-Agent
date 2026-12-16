@@ -904,9 +904,8 @@ fn parse_mp3(head: &[u8], file_size: u64) -> std::result::Result<MediaInfo, Medi
     let bitrate_index = (b2 >> 4) & 0x0F;
     let sample_index = (b2 >> 2) & 0x03;
     let channel_mode = (b3 >> 6) & 0x03;
-    let bitrate = match (version, layer, bitrate_index) {
-        (3, 1, index) => mp3_bitrate_mpeg1(index),
-        (_, 1, index) => mp3_bitrate_mpeg2(index),
+    let bitrate = match (version, layer) {
+        (_, 1) => mp3_bitrate(version, bitrate_index),
         _ => 0,
     };
     let sample_rate = match (version, sample_index) {
@@ -978,22 +977,13 @@ fn find_mp3_frame(data: &[u8]) -> Option<usize> {
     None
 }
 
-fn mp3_bitrate_mpeg1(index: u8) -> u32 {
-    [
-        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
-    ]
-    .get(usize::from(index))
-    .copied()
-    .unwrap_or(0)
-}
-
-fn mp3_bitrate_mpeg2(index: u8) -> u32 {
-    [
-        0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
-    ]
-    .get(usize::from(index))
-    .copied()
-    .unwrap_or(0)
+fn mp3_bitrate(version: u8, index: u8) -> u32 {
+    let table: [u32; 16] = if version == 3 {
+        [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+    } else {
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
+    };
+    table.get(usize::from(index)).copied().unwrap_or(0)
 }
 
 // ---- MP4 / MOV / M4A -----------------------------------------------------
@@ -1086,7 +1076,7 @@ fn walk_moov(
     for (kind, payload, payload_end) in boxes(data, start, end) {
         match &kind {
             b"mvhd" => {
-                if let Some((timescale, duration)) = parse_mvhd(&data[payload..payload_end]) {
+                if let Some((timescale, duration)) = parse_time_header(&data[payload..payload_end]) {
                     if timescale > 0 && duration > 0 {
                         info.duration_seconds = Some(duration as f64 / f64::from(timescale));
                     }
@@ -1121,7 +1111,7 @@ fn walk_mdia(data: &[u8], start: usize, end: usize, track: &mut Mp4Track) {
     for (kind, payload, payload_end) in boxes(data, start, end) {
         match &kind {
             b"mdhd" => {
-                if let Some((timescale, duration)) = parse_mdhd(&data[payload..payload_end]) {
+                if let Some((timescale, duration)) = parse_time_header(&data[payload..payload_end]) {
                     track.timescale = timescale;
                     track.duration = duration;
                 }
@@ -1185,21 +1175,9 @@ fn parse_stsd(payload: &[u8], track: &mut Mp4Track) {
     }
 }
 
-fn parse_mvhd(payload: &[u8]) -> Option<(u32, u64)> {
-    if payload.len() < 20 {
-        return None;
-    }
-    if payload[0] == 1 && payload.len() >= 32 {
-        Some((be_u32(&payload[20..24]), be_u64(&payload[24..32])))
-    } else {
-        Some((
-            be_u32(&payload[12..16]),
-            u64::from(be_u32(&payload[16..20])),
-        ))
-    }
-}
-
-fn parse_mdhd(payload: &[u8]) -> Option<(u32, u64)> {
+/// `mvhd` and `mdhd` share the same versioned header: a 64-bit timescale and
+/// duration when version is 1, otherwise 32-bit fields at the version-0 offsets.
+fn parse_time_header(payload: &[u8]) -> Option<(u32, u64)> {
     if payload.len() < 20 {
         return None;
     }

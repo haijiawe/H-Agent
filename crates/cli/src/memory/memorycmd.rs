@@ -108,17 +108,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
 }
 
 fn data_dir(stderr: &mut dyn Write, command: &str) -> Result<PathBuf, i32> {
-    match crate::default_data_dir() {
-        Ok(dir) => Ok(dir),
-        Err(error) => {
-            let _ = writeln!(
-                stderr,
-                "agent memory {command}: read config: {}",
-                one_line(error.message())
-            );
-            Err(EXIT_FAILURE)
-        }
-    }
+    crate::goalcmd::data_dir(stderr, &format!("agent memory {command}"))
 }
 
 fn failure(command: &str, problem: Problem, stderr: &mut dyn Write) -> i32 {

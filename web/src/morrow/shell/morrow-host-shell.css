@@ -1,0 +1,980 @@
+/* —— 协作台外壳布局 ——
+ *
+ * 对齐 docs/subagent-flow.html 的桌面结构：顶部全宽标题栏 → 左侧 264px 侧栏
+ * + 中列 + 右栏。这里只负责外壳的几何、标题栏、会话头和右栏标签；面板内容
+ * 仍由各自组件负责。配色只用 Morrow 的中性令牌，不引入新主题。
+ */
+
+/* ---- 根布局：标题栏全宽，下一行放图标栏和主工作区 ---------------- */
+
+.mo-host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding-left: 0;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: none;
+}
+
+.mo-host > .titlebar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  height: 48px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elev);
+}
+
+.mo-host > .mo-host-body {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---- 顶部标题栏 -------------------------------------------------- */
+
+.morrow-root .mo-host .tb-root.titlebar {
+  grid-template-columns: minmax(190px, 1fr) minmax(240px, 1.2fr) minmax(190px, 1fr);
+  padding: 0 14px;
+  background: var(--bg-elev);
+}
+
+.morrow-root .mo-host .tb-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.tb-app-icon {
+  display: grid;
+  grid-template-columns: repeat(2, 4px);
+  grid-template-rows: repeat(2, 4px);
+  place-content: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg-elev);
+}
+
+.tb-app-icon i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.morrow-root .mo-host .tb-sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--text-3);
+  background: transparent;
+  cursor: pointer;
+}
+
+.morrow-root .mo-host .tb-sidebar-toggle:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.morrow-root .mo-host .tb-workspace {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 210px;
+  height: 28px;
+  padding: 0 9px 0 5px;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.morrow-root .mo-host .tb-workspace:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.morrow-root .mo-host .tb-workspace-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  background: var(--text);
+  color: var(--bg-elev);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.morrow-root .mo-host .tb-workspace-icon svg {
+  display: none;
+}
+
+.tb-crumb-sep {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.tb-session {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: var(--fw-medium);
+}
+
+.morrow-root .mo-host .tb-center {
+  justify-self: stretch;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.morrow-root .mo-host .tb-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 360px;
+  min-width: 140px;
+  height: 30px;
+  padding: 0 9px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text-3);
+  background: var(--surface);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.morrow-root .mo-host .tb-search:hover {
+  border-color: var(--line-strong);
+  color: var(--text-2);
+  background: var(--surface-hover);
+}
+
+.tb-search-icon {
+  flex: 0 0 auto;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.tb-search-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.tb-search-kbd {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.morrow-root .mo-host .tb-title,
+.morrow-root .mo-host .tb-sep,
+.morrow-root .mo-host .tb-product,
+.morrow-root .mo-host .tb-canvas-toggle {
+  display: none;
+}
+
+.morrow-root .mo-host .tb-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.morrow-root .mo-host .tb-status {
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.tb-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.tb-theme-toggle:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.tb-theme-dot {
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: linear-gradient(90deg, var(--text) 50%, var(--bg-elev) 50%);
+}
+
+.tb-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg-elev);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---- 主工作区网格：侧栏 | 中列 | 右栏；会话头跨中列+右栏 ------ */
+
+.mo-host-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--mo-host-left) minmax(0, 1fr) var(--mo-host-right);
+  grid-template-rows: 48px auto minmax(0, 1fr) var(--mo-host-bottom);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mo-host-body > .mo-host-left {
+  grid-column: 1;
+  grid-row: 1 / span 4;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-elev) 55%, var(--bg));
+}
+
+.mo-host-body > .mo-host-left .sidebar {
+  width: 100%;
+  height: 100%;
+  border-right: 0;
+}
+
+.mo-host-body > .mo-host-toolbar {
+  grid-column: 2 / span 2;
+  grid-row: 1;
+  position: relative;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elev);
+  backdrop-filter: none;
+}
+
+.mo-host-toolbar .mo-host-kicker,
+.mo-host-toolbar .mo-host-session-badge {
+  display: none;
+}
+
+.mo-host-session-title {
+  min-width: 0;
+  max-width: 300px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+}
+
+.mo-host-toolbar .mo-host-presets {
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.mo-host-toolbar .mo-host-preset {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.mo-host-preset.is-active {
+  border-color: transparent;
+  color: var(--bg-elev);
+  background: var(--text);
+}
+
+.mo-host-toolbar .mo-host-action {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.mo-host-toolbar .mo-host-action:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.mo-host-toolbar .mo-host-right-toggle {
+  color: var(--text-2);
+}
+
+.mo-host-toolbar .mo-host-right-toggle.is-active {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--surface);
+}
+
+.mo-host-body > .mo-host-center {
+  grid-column: 2;
+  grid-row: 3;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  background-color: var(--bg);
+  background-image: none;
+}
+
+.mo-host-body > .mo-host-right {
+  grid-column: 3;
+  grid-row: 3;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-elev);
+}
+
+.mo-host-body > .mo-host-bottom {
+  grid-column: 2 / span 2;
+  grid-row: 4;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-elev);
+}
+
+.mo-host-body > .mo-host-menu {
+  top: 6px;
+  right: 12px;
+}
+
+.mo-host-root.is-left-collapsed .mo-host-left,
+.mo-host-root.is-left-collapsed .mo-host-resize-right {
+  display: none;
+}
+
+.mo-host-root.is-left-collapsed .mo-host-body {
+  grid-template-columns: 0 minmax(0, 1fr) var(--mo-host-right);
+}
+
+/* 右栏 / 底栏标签：底部细指示条，和原型一致 */
+.mo-host-tabs {
+  height: 42px;
+  min-height: 42px;
+  padding: 0 8px;
+  gap: 2px;
+  background: var(--bg-elev);
+}
+
+.mo-host-tab {
+  position: relative;
+  align-items: center;
+  height: calc(100% - 10px);
+  margin: 5px 0;
+  border-right: 0;
+  border-radius: 7px;
+}
+
+.mo-host-tab-main {
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.mo-host-tab.is-active {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.mo-host-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: -5px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.mo-host-tab-glyph {
+  display: none;
+}
+
+.mo-host-tab-close {
+  margin-right: 5px;
+}
+
+.mo-host-right .mo-host-panelstage {
+  background: var(--bg-elev);
+}
+
+/* 侧栏头：会话 + 新建、整宽搜索框 */
+.morrow-root .mo-host-left .sb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 14px 8px;
+}
+
+.sb-head-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: var(--fw-semibold);
+}
+
+.morrow-root .mo-host-left .sb-head .sb-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: var(--fw-medium);
+}
+
+.morrow-root .mo-host-left .sb-head .sb-new:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.morrow-root .mo-host-left .sb-head .sb-new svg {
+  width: 12px;
+  height: 12px;
+}
+
+.morrow-root .mo-host-left .sb-head .sb-new-label {
+  display: inline;
+}
+
+.morrow-root .mo-host-left .sb-search {
+  margin: 2px 12px 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.morrow-root .mo-host-left .sb-search:focus-within {
+  border-color: var(--line-strong);
+  background: var(--bg);
+}
+
+.morrow-root .mo-host-left .sb-workspaces {
+  padding-top: 2px;
+}
+
+/* 对话列宽度与留白 */
+.mo-host-retry,
+.mo-host-action-error,
+.mo-host-command-notice,
+.mo-host-conversation .app-dock {
+  max-width: 768px;
+}
+
+.morrow-root .mo-host-center .mo-column {
+  padding: 26px 26px 0;
+  gap: 20px;
+}
+
+/* ---- 窄屏与小窗口 ----------------------------------------------- */
+
+@media (max-width: 900px) {
+  .morrow-root .mo-host .tb-search {
+    display: none;
+  }
+
+  .morrow-root .mo-host .tb-app-icon {
+    display: none;
+  }
+
+  .morrow-root .mo-host .tb-session,
+  .morrow-root .mo-host .tb-crumb-sep {
+    display: none;
+  }
+
+  .morrow-root .mo-host .tb-workspace {
+    max-width: 150px;
+  }
+
+  .morrow-root .mo-host .tb-root.titlebar {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+
+/* 移动端单列：隐藏图标栏、侧栏和右栏，主列铺满 */
+.mo-host-root.is-compact .mo-host {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mo-host-root.is-compact .mo-host > .mo-host-body {
+  grid-column: 1;
+}
+
+.mo-host-root.is-compact .mo-host-body {
+  grid-template-columns: minmax(0, 1fr) 0;
+  grid-template-rows: 48px 0 minmax(0, 1fr) 0;
+}
+
+.mo-host-root.is-compact .mo-host-body > .mo-host-toolbar {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.mo-host-root.is-compact .mo-host-body > .mo-host-center {
+  grid-column: 1;
+  grid-row: 3;
+}
+
+.mo-host-root.is-compact .mo-host-body > .mo-host-right,
+.mo-host-root.is-compact .mo-host-body > .mo-host-bottom {
+  display: none;
+}
+
+/* 任务摘要条：会话头下方横跨中列和右栏 */
+.mo-host-body > .mo-host-taskbar {
+  grid-column: 2 / span 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.mo-host-taskbar-goal {
+  flex: 0 1 auto;
+  max-width: 38%;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.mo-host-taskbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.mo-host-taskbar-meta {
+  flex: 0 1 auto;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.mo-host-taskbar-link {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.mo-host-taskbar-link:hover {
+  text-decoration: underline;
+}
+
+/* 侧栏底部项目 footer：和原型一样展示工作区与连接状态 */
+.morrow-root .mo-host-left .sb-foot {
+  padding: 10px 12px;
+}
+
+.morrow-root .mo-host-left .sb-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.morrow-root .mo-host-left .sb-foot-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.morrow-root .mo-host-left .sb-foot-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.morrow-root .mo-host-left .sb-foot-info b {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.morrow-root .mo-host-left .sb-foot-info span {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.morrow-root .mo-host-left .sb-conn-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.morrow-root .mo-host-left .sb-conn-dot.is-on {
+  background: var(--text);
+}
+
+.mo-host-root.is-compact .mo-host-body > .mo-host-taskbar {
+  display: none;
+}
+
+/* 右栏标签徽标、全屏与关闭控件 */
+.mo-host-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--surface-2, var(--surface));
+  color: var(--text-3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.mo-host-tab.is-active .mo-host-tab-badge {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.mo-host-right .mo-host-tabs .mo-host-tab-add[aria-pressed] {
+  margin-left: auto;
+}
+
+.mo-host-dock-btn {
+  color: var(--text-3);
+}
+
+.mo-host-dock-btn:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+/* 右栏全屏：收起中列、任务条与底栏，右栏铺满第二、三列 */
+.mo-host-root.is-right-fullscreen .mo-host-body {
+  grid-template-columns: var(--mo-host-left) minmax(0, 1fr) 0;
+  grid-template-rows: 48px 0 minmax(0, 1fr) 0;
+}
+
+.mo-host-root.is-left-collapsed.is-right-fullscreen .mo-host-body {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+
+.mo-host-root.is-right-fullscreen .mo-host-body > .mo-host-center,
+.mo-host-root.is-right-fullscreen .mo-host-body > .mo-host-taskbar,
+.mo-host-root.is-right-fullscreen .mo-host-body > .mo-host-bottom {
+  display: none;
+}
+
+.mo-host-root.is-right-fullscreen .mo-host-body > .mo-host-right {
+  grid-column: 2 / span 2;
+  grid-row: 3;
+}
+
+.mo-host-root.is-right-fullscreen .mo-host-right .mo-host-resize-left {
+  display: none;
+}
+
+/* 计划面板 */
+.mo-host-plan-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 12px;
+  overflow: auto;
+}
+
+.mo-host-plan-panel .plan-strip {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+/* 会话手稿 */
+.mo-host-manuscript {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-elev);
+}
+
+.mo-manuscript-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mo-manuscript-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mo-manuscript-head b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mo-manuscript-head .mo-mono {
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mo-manuscript-copy {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mo-manuscript-copy:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.mo-manuscript-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 16px 24px;
+  overflow: auto;
+  background:
+    linear-gradient(var(--bg-elev), var(--bg-elev)) padding-box,
+    repeating-linear-gradient(180deg, transparent 0 27px, var(--line) 27px 28px);
+}
+
+.mo-manuscript-note {
+  margin: 0 0 14px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.mo-manuscript-section {
+  margin-bottom: 18px;
+}
+
+.mo-manuscript-section h4 {
+  margin: 0 0 8px;
+  color: var(--text-3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mo-manuscript-section p {
+  margin: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.mo-manuscript-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mo-manuscript-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.mo-manuscript-list li.is-done {
+  color: var(--text-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line);
+}
+
+.mo-manuscript-check {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  border: 1px solid var(--text-3);
+  border-radius: 3px;
+}
+
+.mo-manuscript-list li.is-done .mo-manuscript-check {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.mo-manuscript-empty,
+.mo-manuscript-progress {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+/* 右栏固定宽度下让六个一级标签、启用关闭与全屏控件同时可见 */
+.mo-host-tabs {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.mo-host-tab {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.mo-host-tab-main {
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.mo-host-tab-close {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 18px;
+  margin-right: 3px;
+  padding: 0;
+}
+
+.mo-host-tab.is-active .mo-host-tab-close {
+  display: inline-flex;
+}
+
+.mo-host-tab-add {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+}

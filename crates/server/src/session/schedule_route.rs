@@ -172,23 +172,6 @@ fn valid_sandbox(mode: &str) -> bool {
     matches!(mode, "read-only" | "workspace-write" | "full-access")
 }
 
-/// Same shape as `chat::valid_session_id`, and for the same reason: the value
-/// is later joined into a file name. Kept here so the HTTP crate does not need
-/// the CLI crate just to reject a bad target.
-fn valid_session_target(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || bytes.len() > 128 {
-        return false;
-    }
-    let first = bytes[0];
-    if !first.is_ascii_alphanumeric() {
-        return false;
-    }
-    bytes[1..]
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
 /// Add one task, then answer with the same report the GET route produces.
 ///
 /// The rule is parsed before the registry is touched: a stored rule that cannot
@@ -241,7 +224,7 @@ pub fn add(
         // `<dataDir>/sessions/<target>.jsonl`. Accepting an arbitrary string
         // here stores a task that could name a path or fail on every tick;
         // reject it at the edge with the same shape the chat CLI enforces.
-        if !valid_session_target(target) {
+        if !agent_core::SessionId::is_valid(target) {
             return Err(Problem::Invalid(
                 "target must be 1-128 letters, digits, '.', '_' or '-', starting with a letter or digit"
                     .to_string(),

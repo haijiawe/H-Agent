@@ -106,17 +106,17 @@ struct Hunk {
 
 impl Hunk {
     fn old_lines(&self) -> Vec<&str> {
-        self.lines
-            .iter()
-            .filter(|line| line.kind != LineKind::Add)
-            .map(|line| line.text.as_str())
-            .collect()
+        self.lines_without(LineKind::Add)
     }
 
     fn new_lines(&self) -> Vec<&str> {
+        self.lines_without(LineKind::Remove)
+    }
+
+    fn lines_without(&self, excluded: LineKind) -> Vec<&str> {
         self.lines
             .iter()
-            .filter(|line| line.kind != LineKind::Remove)
+            .filter(|line| line.kind != excluded)
             .map(|line| line.text.as_str())
             .collect()
     }

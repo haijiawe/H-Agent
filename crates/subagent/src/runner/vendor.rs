@@ -27,14 +27,14 @@
 //! worth faking — a request that carries a schema is refused with a message
 //! saying so, before anything is spawned.
 
-use crate::backend::{Backend, BackendOutcome, BackendRequest, DEFAULT_BACKEND_TIMEOUT};
+use crate::backend::{wait_until_exit, Backend, BackendOutcome, BackendRequest, DEFAULT_BACKEND_TIMEOUT};
 use agent_core::{Error, ErrorKind, Result};
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The vendor CLIs this tree knows how to drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,6 +422,7 @@ impl Backend for VendorBackend {
         }
         let invocation = plan(self.vendor, request)?;
 
+        let deadline = Instant::now() + self.timeout;
         let mut command = Command::new(&self.program);
         command.args(&self.args).args(&invocation.args);
         if let Some(workspace) = request.workspace.as_deref().filter(|w| !w.is_empty()) {
@@ -473,11 +474,11 @@ impl Backend for VendorBackend {
                 )
             })?;
 
-        let lines = match rx.recv_timeout(self.timeout) {
+        let lines = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(lines) => lines,
             Err(_) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = wait_until_exit(&mut child, Instant::now() + Duration::from_secs(1));
                 return Err(Error::new(
                     ErrorKind::Io,
                     format!(
@@ -488,12 +489,29 @@ impl Backend for VendorBackend {
                 ));
             }
         };
-        let status = child.wait().map_err(|e| {
-            Error::new(
-                ErrorKind::Io,
-                format!("subagent vendor: wait for {}: {e}", self.program.display()),
-            )
-        })?;
+        let status = match wait_until_exit(&mut child, deadline) {
+            Ok(Some(status)) => status,
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = wait_until_exit(&mut child, Instant::now() + Duration::from_secs(1));
+                return Err(Error::new(
+                    ErrorKind::Io,
+                    format!(
+                        "subagent vendor: {} printed a transcript but did not exit within {:?}",
+                        self.vendor.as_str(),
+                        self.timeout
+                    ),
+                ));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = wait_until_exit(&mut child, Instant::now() + Duration::from_secs(1));
+                return Err(Error::new(
+                    ErrorKind::Io,
+                    format!("subagent vendor: wait for {}: {error}", self.program.display()),
+                ));
+            }
+        };
         interpret(self.vendor, &lines, status.success())
     }
 }

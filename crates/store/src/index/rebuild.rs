@@ -59,17 +59,7 @@ struct ScanJob {
 }
 
 fn valid_session_id(id: &str) -> bool {
-    if id.is_empty() || id.len() > 128 || id.contains("..") {
-        return false;
-    }
-    let mut chars = id.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_alphanumeric() {
-        return false;
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    agent_core::SessionId::is_valid(id)
 }
 
 fn field_string(payload: Option<&JsonValue>, names: &[&str]) -> String {

@@ -88,6 +88,48 @@ impl<'a> FlagParser<'a> {
     }
 }
 
+/// Read a required non-empty flag value from `--name=value` or the next
+/// token, reporting the same error shape for every command that uses
+/// positional parsing instead of [`FlagParser`].
+pub(crate) fn non_empty_value(
+    command: &str,
+    usage: &str,
+    name: &str,
+    inline: Option<&str>,
+    args: &[String],
+    index: &mut usize,
+    stderr: &mut dyn Write,
+) -> std::result::Result<String, i32> {
+    if let Some(value) = inline {
+        if value.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "{command}: --{name} needs a non-empty value\n\n{usage}"
+            );
+            return Err(EXIT_USAGE);
+        }
+        return Ok(value.to_string());
+    }
+    match args.get(*index) {
+        Some(value) if !value.is_empty() => {
+            *index += 1;
+            Ok(value.clone())
+        }
+        Some(_) => {
+            let _ = writeln!(
+                stderr,
+                "{command}: --{name} needs a non-empty value\n\n{usage}"
+            );
+            Err(EXIT_USAGE)
+        }
+        None => {
+            let _ = writeln!(stderr, "{command}: --{name} needs a value\n\n{usage}");
+            Err(EXIT_USAGE)
+        }
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

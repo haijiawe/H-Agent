@@ -13,6 +13,8 @@ export type HostDock = 'right' | 'bottom';
 export type HostPanelId =
   | 'files'
   | 'run'
+  | 'plan'
+  | 'manuscript'
   | 'work'
   | 'trajectory'
   | 'jobs'
@@ -41,6 +43,8 @@ export interface HostPanelMeta {
 export const HOST_PANELS: readonly HostPanelMeta[] = [
   { id: 'files', labelKey: 'morrow.host.files', glyph: '▤', defaultDock: 'right' },
   { id: 'run', labelKey: 'morrow.host.run', glyph: '◉', defaultDock: 'right' },
+  { id: 'plan', labelKey: 'morrow.host.planTab', glyph: '☑', defaultDock: 'right' },
+  { id: 'manuscript', labelKey: 'morrow.host.manuscript', glyph: '✎', defaultDock: 'right' },
   { id: 'work', labelKey: 'morrow.host.work', glyph: '◎', defaultDock: 'right' },
   { id: 'trajectory', labelKey: 'morrow.host.trajectory', glyph: '⌁', defaultDock: 'right' },
   { id: 'jobs', labelKey: 'morrow.host.jobs', glyph: '⧉', defaultDock: 'right' },
@@ -93,7 +97,7 @@ export interface WorkspaceHostApi {
 
 export const HOST_STORAGE_KEY = 'agent.morrow.host.v2';
 // v2 is kept so existing custom layouts survive. Normalization maps the retired
-// team / plan / presents tabs into 'run' and drops search / checkpoints.
+// team / presents tabs into 'run' and drops search / checkpoints.
 const HOST_STORAGE_VERSION = 2;
 
 export const HOST_SIZE_LIMITS = {
@@ -102,7 +106,7 @@ export const HOST_SIZE_LIMITS = {
   bottom: { min: 150, max: 360 },
 } as const;
 
-export const HOST_DEFAULT_SIZES: HostSizes = { left: 248, right: 420, bottom: 190 };
+export const HOST_DEFAULT_SIZES: HostSizes = { left: 264, right: 420, bottom: 190 };
 
 export const HOST_PRESETS: Record<HostPreset, {
   right: readonly HostPanelId[];
@@ -110,10 +114,12 @@ export const HOST_PRESETS: Record<HostPreset, {
   activeRight: HostPanelId | null;
   activeBottom: HostPanelId | null;
 }> = {
+  // 协作台默认：左栏会话 + 中列对话 + 右栏详情。右栏以「运行」为首屏，
+  // 打开就能看到计划、工具、子代理、交付和团队，而不是空着一张画布。
   general: {
-    right: [],
+    right: ['files', 'terminal', 'plan', 'run', 'manuscript', 'preview'],
     bottom: [],
-    activeRight: null,
+    activeRight: 'run',
     activeBottom: null,
   },
   coding: {
@@ -162,8 +168,8 @@ export function defaultHostLayout(preset: HostPreset = 'general'): HostLayoutSta
     bottom: [...chosen.bottom],
     activeRight: chosen.activeRight,
     activeBottom: chosen.activeBottom,
-    rightOpen: preset !== 'general',
-    bottomOpen: preset !== 'general',
+    rightOpen: chosen.right.length > 0,
+    bottomOpen: chosen.bottom.length > 0,
     preset,
     sizes: { ...HOST_DEFAULT_SIZES },
   };
@@ -176,7 +182,6 @@ export function defaultHostLayout(preset: HostPreset = 'general'): HostLayoutSta
  */
 const LEGACY_PANEL_IDS: Readonly<Record<string, HostPanelId>> = {
   team: 'run',
-  plan: 'run',
   presents: 'run',
 };
 
@@ -232,6 +237,18 @@ export function normalizeHostLayout(raw: unknown, fallback: HostPreset = 'genera
     activeBottomCandidate !== null && bottom.includes(activeBottomCandidate)
       ? activeBottomCandidate
       : (bottom[0] ?? null);
+  // 旧版 General 把右栏全部收起来保存过；升级到协作台默认布局后，
+  // 这份空布局会让老用户仍看到旧界面，所以在读入时迁移成新的默认右栏。
+  if (preset === 'general') {
+    return {
+      ...defaultHostLayout('general'),
+      sizes: clampSizes(
+        typeof record['sizes'] === 'object' && record['sizes'] !== null
+          ? (record['sizes'] as Partial<HostSizes>)
+          : undefined,
+      ),
+    };
+  }
   // v2 的 Coding 布局是在 preview 面板存在之前保存的。补上它，老用户不用
   // 先打开面板菜单才能看到第七个面板；自定义布局不碰，避免把用户主动关掉
   // 的标签又塞回去。

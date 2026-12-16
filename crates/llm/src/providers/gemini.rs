@@ -6,14 +6,13 @@
 //! shared with the other clients; only this module knows those names.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::sse::{clip, provider_error_with, MAX_ERROR_BODY};
-use crate::{ContentPart, Delta, Message, ProviderError, Request, Role, ToolCallDelta, Usage};
+use crate::sse::{clip, MAX_ERROR_BODY};
+use crate::{ContentPart, Delta, Message, Request, Role, ToolCallDelta, Usage};
 
 #[derive(Serialize)]
 struct GeminiRequest {
@@ -303,18 +302,7 @@ impl UsageMetadata {
 }
 
 fn gemini_error(code: &str, message: String, body: String) -> Error {
-    provider_error_with(
-        ErrorKind::Invalid,
-        ProviderError {
-            provider: "gemini".to_string(),
-            code: code.to_string(),
-            status: 0,
-            retryable: false,
-            retry_after: Duration::ZERO,
-            body,
-            message,
-        },
-    )
+    super::sse::stream_error("gemini", code, message, body)
 }
 
 fn normalize_finish(reason: &str) -> String {

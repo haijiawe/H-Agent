@@ -472,11 +472,13 @@ fn timing_line(timing: &agent_subagent::Timing) -> String {
     )
 }
 
-fn build_runner(
+/// Build the provider, data directory and empty-system options shared by the
+/// one-shot and server-created subagent runners.
+fn runner_options(
     opt: &Options,
     workspace: &str,
     model: &str,
-) -> std::result::Result<agent_subagent::Runner, String> {
+) -> std::result::Result<agent_subagent::Options, String> {
     let cfg = load_config().unwrap_or_default();
     let (provider, _label) =
         crate::build_provider(&cfg).map_err(|e| format!("no LLM provider: {}", e.message()))?;
@@ -485,6 +487,15 @@ fn build_runner(
     let mut sub =
         agent_subagent::Options::new(provider, data_dir, workspace.to_string(), model.to_string());
     sub.system = String::new();
+    Ok(sub)
+}
+
+fn build_runner(
+    opt: &Options,
+    workspace: &str,
+    model: &str,
+) -> std::result::Result<agent_subagent::Runner, String> {
+    let sub = runner_options(opt, workspace, model)?;
     agent_subagent::Runner::new(sub).map_err(|e| e.message().to_string())
 }
 
@@ -536,14 +547,7 @@ fn build_start_runner(
     workspace: &str,
     model: &str,
 ) -> std::result::Result<agent_subagent::Runner, String> {
-    let cfg = load_config().unwrap_or_default();
-    let (provider, _label) =
-        crate::build_provider(&cfg).map_err(|e| format!("no LLM provider: {}", e.message()))?;
-    let data_dir =
-        resolve_data_dir(opt).map_err(|_| "cannot resolve the data directory".to_string())?;
-    let mut sub =
-        agent_subagent::Options::new(provider, data_dir, workspace.to_string(), model.to_string());
-    sub.system = String::new();
+    let mut sub = runner_options(opt, workspace, model)?;
     sub.parent_session_id = opt.session.trim().to_string();
     sub.child_id = opt.child.trim().to_string();
     // The server already appended the catalog row. A parent log here would make

@@ -344,6 +344,34 @@ pub fn clear(session: &str, existing: &Inbox) -> Vec<Event> {
     out
 }
 
+/// What one inbox row changed. A caller that needs to know which inputs were
+/// discarded (the consumed-work fold) reads this instead of re-parsing splices.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InboxChange {
+    /// Messages taken out of a queue by a valid splice.
+    pub removed: Vec<Msg>,
+    /// Messages put into the queue by the same splice.
+    pub inserted: Vec<Msg>,
+    /// True when the splice carried `outcome:"canceled"`.
+    pub canceled: bool,
+}
+
+impl InboxChange {
+    /// Removed messages the same row did not reinsert. A move keeps its id in
+    /// `inserted`, so it is not a cancellation of the input.
+    pub fn canceled_unrun(&self) -> Vec<Msg> {
+        if !self.canceled {
+            return Vec::new();
+        }
+        let reinserted: HashSet<&str> = self.inserted.iter().map(|msg| msg.id.as_str()).collect();
+        self.removed
+            .iter()
+            .filter(|msg| !reinserted.contains(msg.id.as_str()))
+            .cloned()
+            .collect()
+    }
+}
+
 /// Fold one log row into the queues.
 ///
 /// A row that does not fit the queue it names (`start` past the end, or
@@ -351,9 +379,14 @@ pub fn clear(session: &str, existing: &Inbox) -> Vec<Event> {
 /// silently delete a message the writer did not mean to delete, and a queue that
 /// loses prompts is worse than a queue that misses one update.
 pub fn apply(inbox: &mut Inbox, ev: &Event) {
+    let _ = apply_change(inbox, ev);
+}
+
+/// [`apply`] that also reports the accepted splice's removed/inserted rows.
+pub fn apply_change(inbox: &mut Inbox, ev: &Event) -> InboxChange {
     if ev.typ == EventType::STEP_START.as_str() {
         inbox.claim_pending.clear();
-        return;
+        return InboxChange::default();
     }
     if ev.typ == EventType::TURN_END.as_str() {
         let interrupted = ev
@@ -367,39 +400,39 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
         if !interrupted {
             inbox.claim_interrupted.clear();
         }
-        return;
+        return InboxChange::default();
     }
     if ev.typ != EventType::AGENT_INBOX.as_str() {
-        return;
+        return InboxChange::default();
     }
     let Some(payload) = ev.payload.as_ref() else {
-        return;
+        return InboxChange::default();
     };
     // A pause row has no target. Read the flag first so an old reader that only
     // knows splice rows skips it instead of treating its missing `target` as a
     // malformed append.
     if let Some(paused) = payload.get("paused").and_then(Value::as_bool) {
         inbox.paused = paused;
-        return;
+        return InboxChange::default();
     }
     let Some(target) = payload
         .get("target")
         .and_then(Value::as_str)
         .and_then(Target::parse)
     else {
-        return;
+        return InboxChange::default();
     };
     let start = match payload.get("start").and_then(Value::as_u64) {
         Some(value) => match usize::try_from(value) {
             Ok(value) => value,
-            Err(_) => return,
+            Err(_) => return InboxChange::default(),
         },
         None => 0,
     };
     let removed = match payload.get("removed").and_then(Value::as_u64) {
         Some(value) => match usize::try_from(value) {
             Ok(value) => value,
-            Err(_) => return,
+            Err(_) => return InboxChange::default(),
         },
         None => 0,
     };
@@ -449,10 +482,10 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
         Target::NextStep => inbox.next_step.clone(),
     };
     let Some(end) = start.checked_add(removed) else {
-        return;
+        return InboxChange::default();
     };
     if start > old_queue.len() || end > old_queue.len() {
-        return;
+        return InboxChange::default();
     }
     let mut new_queue = old_queue.clone();
     let removed_msgs: Vec<Msg> = new_queue.splice(start..end, inserted.clone()).collect();
@@ -463,7 +496,7 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
     let mut seen: HashSet<&str> = HashSet::new();
     for msg in other.iter().chain(new_queue.iter()) {
         if !seen.insert(msg.id.as_str()) {
-            return;
+            return InboxChange::default();
         }
     }
     match target {
@@ -471,13 +504,19 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
         Target::NextStep => inbox.next_step = new_queue,
     }
 
-    if removed_msgs.is_empty() {
-        return;
-    }
     let outcome = payload.get("outcome").and_then(Value::as_str);
-    if outcome != Some("canceled") {
+    let canceled = outcome == Some("canceled");
+    let change = InboxChange {
+        removed: removed_msgs.clone(),
+        inserted: inserted.clone(),
+        canceled,
+    };
+    if removed_msgs.is_empty() {
+        return change;
+    }
+    if !canceled {
         inbox.claim_pending.extend(removed_msgs);
-        return;
+        return change;
     }
     let mut discarded: HashSet<String> = removed_msgs.into_iter().map(|m| m.id).collect();
     for msg in &inserted {
@@ -487,6 +526,7 @@ pub fn apply(inbox: &mut Inbox, ev: &Event) {
     inbox
         .claim_interrupted
         .retain(|m| !discarded.contains(&m.id));
+    change
 }
 
 /// Fold the queue back out of an in-memory log slice.

@@ -34,6 +34,9 @@ use std::path::{Path, PathBuf};
 use agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
+use crate::windows::{child_command_line, is_temp_dir};
+#[cfg(test)]
+use crate::windows::quote_argument;
 
 /// The channel the harness uses to tell its own re-executed self what to confine.
 pub(crate) const HELPER_ENV: &str = "AGENT_SANDBOX_ACL_SPEC";
@@ -276,70 +279,12 @@ pub struct WrapperSpec {
     pub raw_cmd_line: Option<String>,
 }
 
-/// `CommandLineToArgvW`'s inverse. Same rules as the AppContainer backend: quote
-/// only when needed, and double backslashes only when they precede a quote.
-pub(crate) fn quote_argument(argument: &str) -> String {
-    if !argument.is_empty() && !argument.contains([' ', '\t', '\n', '\x0b', '"']) {
-        return argument.to_string();
-    }
-    let mut out = String::with_capacity(argument.len() + 2);
-    out.push('"');
-    let mut backslashes = 0;
-    for character in argument.chars() {
-        match character {
-            '\\' => {
-                backslashes += 1;
-                continue;
-            }
-            '"' => {
-                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
-                backslashes = 0;
-                out.push('"');
-                continue;
-            }
-            _ => {}
-        }
-        out.extend(std::iter::repeat_n('\\', backslashes));
-        backslashes = 0;
-        out.push(character);
-    }
-    out.extend(std::iter::repeat_n('\\', backslashes * 2));
-    out.push('"');
-    out
-}
-
-fn child_command_line(program: &OsStr, args: &[String], raw: Option<&str>) -> String {
-    let mut command_line = quote_argument(&program.to_string_lossy());
-    match raw {
-        Some(raw) => {
-            if !raw.is_empty() {
-                command_line.push(' ');
-                command_line.push_str(raw);
-            }
-        }
-        None => {
-            for argument in args {
-                command_line.push(' ');
-                command_line.push_str(&quote_argument(argument));
-            }
-        }
-    }
-    command_line
-}
-
 fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 fn last_error(what: &str) -> Error {
-    Error::new(
-        ErrorKind::Io,
-        format!(
-            "sandbox: windows acl: {}: {}",
-            what,
-            io::Error::from_raw_os_error(unsafe { GetLastError() } as i32)
-        ),
-    )
+    win32_error(what, unsafe { GetLastError() })
 }
 
 fn win32_error(what: &str, code: u32) -> Error {
@@ -374,33 +319,21 @@ fn sid_from_text(text: &str) -> CoreResult<Sid> {
 /// defined by the ACEs that name it, and a collision would only make two
 /// workspaces share a write allowlist. A stable algorithm is required because
 /// the ACE has to survive a restart.
-fn normalize_path(path: &str) -> String {
-    let mut normalized = path.replace('/', "\\").to_ascii_lowercase();
-    while normalized.len() > 3 && normalized.ends_with('\\') {
-        normalized.pop();
+fn fnv1a_bytes(mut hash: u64, bytes: impl IntoIterator<Item = u8>) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    normalized
+    hash
 }
 
 fn workspace_sid_text(workspace: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in normalize_path(workspace).bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    sid_text(hash, false)
+    sid_text(workspace_hash(workspace), false)
 }
 
 fn temp_sid_text(temp: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in b"temp\0" {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    for byte in normalize_path(temp).bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
+    let hash = fnv1a_bytes(0xcbf2_9ce4_8422_2325, *b"temp\0");
+    let hash = fnv1a_bytes(hash, crate::windows::normalize_path(temp).bytes());
     sid_text(hash, true)
 }
 
@@ -414,27 +347,11 @@ fn sid_text(hash: u64, temp: bool) -> String {
     }
 }
 
-fn is_temp_dir(path: &Path) -> bool {
-    let Some(temp) = std::env::var_os("TEMP")
-        .or_else(|| std::env::var_os("TMP"))
-        .map(PathBuf::from)
-        .or_else(|| Some(std::env::temp_dir()))
-    else {
-        return false;
-    };
-    match (std::fs::canonicalize(path), std::fs::canonicalize(temp)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
-}
-
 fn workspace_hash(workspace: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in normalize_path(workspace).bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
+    fnv1a_bytes(
+        0xcbf2_9ce4_8422_2325,
+        crate::windows::normalize_path(workspace).bytes(),
+    )
 }
 
 /// A sidecar that records a completed one-time label propagation for a workspace.

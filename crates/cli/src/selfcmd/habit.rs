@@ -333,30 +333,14 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
     };
     let repo_key = repo.display().to_string();
     let baseline_key = format!("habit/v{}:{friction_id}", crate::habit::METRIC_VERSION);
-    let ledger = if options.no_ledger {
-        None
-    } else {
-        let path = match &options.ledger {
-            Some(path) => path.clone(),
-            None => match crate::default_data_dir() {
-                Ok(dir) => dir.join("evolve").join("ledger.jsonl"),
-                Err(err) => {
-                    let _ = writeln!(
-                        stderr,
-                        "agent self habit --evolve: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
-                        err.message()
-                    );
-                    return EXIT_FAILURE;
-                }
-            },
-        };
-        Some(if path.is_absolute() {
-            path
-        } else {
-            std::env::current_dir()
-                .map(|cwd| cwd.join(&path))
-                .unwrap_or(path)
-        })
+    let ledger = match resolve_ledger(
+        options.no_ledger,
+        options.ledger.as_ref(),
+        "agent self habit --evolve",
+        stderr,
+    ) {
+        Ok(ledger) => ledger,
+        Err(code) => return code,
     };
     let ledger_entries = match &ledger {
         Some(path) => match read_ledger(path) {

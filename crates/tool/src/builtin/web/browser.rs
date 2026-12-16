@@ -18,6 +18,7 @@
 //! is a platform capability like `web_fetch`, so the policy prompt is the gate.
 
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -321,13 +322,15 @@ impl Tool for BrowserCheck {
             None => None,
         };
 
-        let helper = helper_path();
-        if let Err(err) = fs::write(&helper, HELPER) {
-            return Result::error(
-                CODE_RUNTIME_MISSING,
-                format!("browser_check: cannot write Node helper: {err}"),
-            );
-        }
+        let helper = match write_helper("agent-browser-check") {
+            Ok(path) => path,
+            Err(err) => {
+                return Result::error(
+                    CODE_RUNTIME_MISSING,
+                    format!("browser_check: cannot write Node helper: {err}"),
+                )
+            }
+        };
 
         let spec = json!({
             "url": args.url,
@@ -822,7 +825,7 @@ impl RemoteBrowserCheck {
         if !rest.starts_with('/') || rest.contains('?') || rest.contains('#') {
             return Err("browser_check: file URL must be an absolute file:/// path".into());
         }
-        let decoded = percent_decode(rest);
+        let decoded = agent_core::codec::percent_decode(rest);
         let workspace = self.fs.workspace().trim_end_matches('/');
         let workspace = if workspace.is_empty() { "/" } else { workspace };
         let relative = if decoded == workspace {
@@ -843,12 +846,38 @@ impl RemoteBrowserCheck {
 
 static REMOTE_NEXT: AtomicUsize = AtomicUsize::new(0);
 
-fn helper_path() -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let index = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "agent-browser-check-{}-{index}.mjs",
-        std::process::id()
+/// Create a fresh helper file next to the system temp directory.
+///
+/// `create_new` means an existing path (including a planted symlink) is refused
+/// rather than followed; the random suffix keeps an attacker from predicting the
+/// name, and Unix creates the file with private permissions from its first byte.
+pub(crate) fn write_helper(prefix: &str) -> std::io::Result<PathBuf> {
+    for _ in 0..16 {
+        let id = agent_core::new_id().map_err(|error| std::io::Error::other(error.message()))?;
+        let path =
+            std::env::temp_dir().join(format!("{prefix}-{}-{id}.mjs", std::process::id()));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(HELPER.as_bytes()).and_then(|_| file.flush()) {
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("{prefix}: could not create a unique helper file"),
     ))
 }
 
@@ -899,7 +928,7 @@ pub(crate) fn validate_url(
         if !rest.starts_with('/') || rest.contains('?') || rest.contains('#') {
             return Err("browser_check: file URL must be an absolute file:/// path".into());
         }
-        let decoded = percent_decode(rest);
+        let decoded = agent_core::codec::percent_decode(rest);
         let path = file_url_path(&decoded);
         return match crate::path::resolve(workspace, &path) {
             Ok(_) => Ok(()),
@@ -926,33 +955,6 @@ fn file_url_path(decoded: &str) -> PathBuf {
         }
     }
     PathBuf::from(decoded)
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
-                out.push((high << 4) | low);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -1212,6 +1214,22 @@ mod tests {
         );
         assert!(result.meta.contains_key("browserReport"));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_helper_creates_a_fresh_private_file() {
+        let first = write_helper("agent-helper-test").expect("first helper");
+        let second = write_helper("agent-helper-test").expect("second helper");
+        assert_ne!(first, second, "helper names must not be reused");
+        assert_eq!(fs::read(&first).expect("read helper"), HELPER.as_bytes());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&first).expect("meta").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "helper must be private from creation");
+        }
+        let _ = fs::remove_file(first);
+        let _ = fs::remove_file(second);
     }
 
     #[test]

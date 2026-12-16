@@ -1032,6 +1032,50 @@ fn retry_loop(
     }
 }
 
+impl ClientImpl {
+    fn list_pages<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        field: &str,
+    ) -> Result<Vec<T>, Error> {
+        let mut all = Vec::new();
+        let mut cursor = String::new();
+        for _ in 0..MAX_TOOL_PAGES {
+            let params = if cursor.is_empty() {
+                None
+            } else {
+                Some(serde_json::json!({ "cursor": cursor }))
+            };
+            let page: Value = self.exchange(method, params)?;
+            let items = match page.get(field) {
+                Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
+                    Error::protocol(format!(
+                        "server {:?}: {method} returned unusable {field}: {error}",
+                        self.name
+                    ))
+                })?,
+                None => Vec::new(),
+            };
+            all.extend(items);
+            let next = page
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .or_else(|| page.get("next_cursor").and_then(Value::as_str))
+                .unwrap_or("");
+            if next.is_empty() {
+                return Ok(all);
+            }
+            cursor = next.to_string();
+        }
+        Err(Error::protocol(format!(
+            "server {:?}: {method} did not finish within {MAX_TOOL_PAGES} pages",
+            self.name
+        )))
+    }
+
+}
+
 impl Client for ClientImpl {
     fn initialize(&mut self) -> Result<ServerInfo, Error> {
         self.alive()?;
@@ -1074,32 +1118,7 @@ impl Client for ClientImpl {
 
     fn tools(&mut self) -> Result<Vec<ToolDef>, Error> {
         self.require_initialized("tools/list")?;
-        #[derive(Deserialize)]
-        struct ToolsListResult {
-            #[serde(default)]
-            tools: Vec<ToolDef>,
-            #[serde(default, rename = "nextCursor")]
-            next_cursor: String,
-        }
-        let mut all = Vec::new();
-        let mut cursor = String::new();
-        for _ in 0..MAX_TOOL_PAGES {
-            let params = if cursor.is_empty() {
-                None
-            } else {
-                Some(serde_json::json!({ "cursor": cursor }))
-            };
-            let page: ToolsListResult = self.exchange("tools/list", params)?;
-            all.extend(page.tools);
-            if page.next_cursor.is_empty() {
-                return Ok(all);
-            }
-            cursor = page.next_cursor;
-        }
-        Err(Error::protocol(format!(
-            "server {:?}: tools/list did not finish within {MAX_TOOL_PAGES} pages",
-            self.name
-        )))
+        self.list_pages("tools/list", "tools")
     }
 
     fn call(&mut self, name: &str, args: Value) -> Result<CallResult, Error> {
@@ -1118,39 +1137,7 @@ impl Client for ClientImpl {
 
     fn resources(&mut self) -> Result<Vec<ResourceDef>, Error> {
         self.require_initialized("resources/list")?;
-        #[derive(Deserialize)]
-        struct ListResult {
-            #[serde(default)]
-            resources: Vec<ResourceDef>,
-            #[serde(default, rename = "nextCursor")]
-            next_cursor: String,
-            #[serde(default, rename = "next_cursor")]
-            next_cursor_snake: String,
-        }
-        let mut all = Vec::new();
-        let mut cursor = String::new();
-        for _ in 0..MAX_TOOL_PAGES {
-            let params = if cursor.is_empty() {
-                None
-            } else {
-                Some(serde_json::json!({ "cursor": cursor }))
-            };
-            let page: ListResult = self.exchange("resources/list", params)?;
-            all.extend(page.resources);
-            let next = if page.next_cursor.is_empty() {
-                page.next_cursor_snake
-            } else {
-                page.next_cursor
-            };
-            if next.is_empty() {
-                return Ok(all);
-            }
-            cursor = next;
-        }
-        Err(Error::protocol(format!(
-            "server {:?}: resources/list did not finish within {MAX_TOOL_PAGES} pages",
-            self.name
-        )))
+        self.list_pages("resources/list", "resources")
     }
 
     fn read_resource(&mut self, uri: &str) -> Result<Vec<ResourceContent>, Error> {
@@ -1202,39 +1189,7 @@ impl Client for ClientImpl {
 
     fn prompts(&mut self) -> Result<Vec<PromptDef>, Error> {
         self.require_initialized("prompts/list")?;
-        #[derive(Deserialize)]
-        struct ListResult {
-            #[serde(default)]
-            prompts: Vec<PromptDef>,
-            #[serde(default, rename = "nextCursor")]
-            next_cursor: String,
-            #[serde(default, rename = "next_cursor")]
-            next_cursor_snake: String,
-        }
-        let mut all = Vec::new();
-        let mut cursor = String::new();
-        for _ in 0..MAX_TOOL_PAGES {
-            let params = if cursor.is_empty() {
-                None
-            } else {
-                Some(serde_json::json!({ "cursor": cursor }))
-            };
-            let page: ListResult = self.exchange("prompts/list", params)?;
-            all.extend(page.prompts);
-            let next = if page.next_cursor.is_empty() {
-                page.next_cursor_snake
-            } else {
-                page.next_cursor
-            };
-            if next.is_empty() {
-                return Ok(all);
-            }
-            cursor = next;
-        }
-        Err(Error::protocol(format!(
-            "server {:?}: prompts/list did not finish within {MAX_TOOL_PAGES} pages",
-            self.name
-        )))
+        self.list_pages("prompts/list", "prompts")
     }
 
     fn prompt(&mut self, name: &str, arguments: Value) -> Result<PromptResult, Error> {

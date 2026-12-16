@@ -379,65 +379,50 @@ impl WebSearchTool {
     }
 
     fn search_duckduckgo(&self, query: &str, count: u32) -> Result {
-        let endpoint = if self.config.endpoint.is_empty() {
-            "https://html.duckduckgo.com/html/"
-        } else {
-            self.config.endpoint.as_str()
-        };
-        let separator = if endpoint.contains('?') { '&' } else { '?' };
-        let url = format!("{endpoint}{separator}q={}", percent_encode(query));
-        let headers = vec![
-            (
-                "User-Agent".to_string(),
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-                 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-                    .to_string(),
-            ),
-            ("Accept".to_string(), "text/html".to_string()),
-        ];
-        let response = match self.client.get_with_headers(&url, &headers) {
-            Ok(response) => response,
-            Err(error) => return Result::error(transport_code(error.message()), error.message()),
-        };
-        if !response.is_success() {
-            return Result::error(
-                agent_net::status_slug(response.status),
-                response.error_summary(),
-            )
-            .with_meta("status", json!(response.status));
-        }
-        let text = response.text();
-        let mut hits = duckduckgo_hits(&text);
-        if hits.is_empty() {
-            let lower = text.to_ascii_lowercase();
-            if lower.contains("no results") || lower.contains("no results found") {
-                return Result::ok("no results").with_meta("count", json!(0));
-            }
-            let head: String = text.chars().take(400).collect();
-            return Result::error(
-                WEB_CODE_BAD_CONTENT,
-                format!(
-                    "web_search: DuckDuckGo returned no result links (likely a bot check); \
-                     first 400 characters:\n{head}"
-                ),
-            )
-            .with_meta("status", json!(response.status));
-        }
-        if count > 0 {
-            hits.truncate(count as usize);
-        }
-        render_hits(hits, self.limits)
+        self.search_page(
+            query,
+            count,
+            "https://html.duckduckgo.com/html/",
+            None,
+            "DuckDuckGo",
+            duckduckgo_hits,
+        )
     }
 
     fn search_bing(&self, query: &str, count: u32) -> Result {
+        self.search_page(
+            query,
+            count,
+            "https://www.bing.com/search",
+            Some("en-US,en;q=0.9"),
+            "Bing",
+            bing_hits,
+        )
+    }
+
+    /// Fetch one HTML search-results page, parse it, and render the hits.
+    /// DuckDuckGo and Bing differ only in default endpoint, the optional
+    /// `Accept-Language` header, the parser and the provider name in errors.
+    fn search_page(
+        &self,
+        query: &str,
+        count: u32,
+        default_endpoint: &str,
+        accept_language: Option<&str>,
+        provider: &str,
+        parse: fn(&str) -> Vec<Hit>,
+    ) -> Result {
         let endpoint = if self.config.endpoint.is_empty() {
-            "https://www.bing.com/search"
+            default_endpoint
         } else {
             self.config.endpoint.as_str()
         };
         let separator = if endpoint.contains('?') { '&' } else { '?' };
-        let url = format!("{endpoint}{separator}q={}", percent_encode(query));
-        let headers = vec![
+        let url = format!(
+            "{endpoint}{separator}q={}",
+            agent_core::codec::percent_encode(query)
+        );
+        let mut headers = vec![
             (
                 "User-Agent".to_string(),
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -445,8 +430,10 @@ impl WebSearchTool {
                     .to_string(),
             ),
             ("Accept".to_string(), "text/html".to_string()),
-            ("Accept-Language".to_string(), "en-US,en;q=0.9".to_string()),
         ];
+        if let Some(language) = accept_language {
+            headers.push(("Accept-Language".to_string(), language.to_string()));
+        }
         let response = match self.client.get_with_headers(&url, &headers) {
             Ok(response) => response,
             Err(error) => return Result::error(transport_code(error.message()), error.message()),
@@ -459,17 +446,16 @@ impl WebSearchTool {
             .with_meta("status", json!(response.status));
         }
         let text = response.text();
-        let mut hits = bing_hits(&text);
+        let mut hits = parse(&text);
         if hits.is_empty() {
-            let lower = text.to_ascii_lowercase();
-            if lower.contains("no results") || lower.contains("there are no results") {
+            if text.to_ascii_lowercase().contains("no results") {
                 return Result::ok("no results").with_meta("count", json!(0));
             }
             let head: String = text.chars().take(400).collect();
             return Result::error(
                 WEB_CODE_BAD_CONTENT,
                 format!(
-                    "web_search: Bing returned no result links (likely a bot check); \
+                    "web_search: {provider} returned no result links (likely a bot check); \
                      first 400 characters:\n{head}"
                 ),
             )
@@ -503,53 +489,6 @@ fn render_hits(hits: Vec<Hit>, limits: Limits) -> Result {
 
 // ------------------------------------------------- DuckDuckGo HTML results
 
-/// Percent-encode a query for a URL. UTF-8 bytes, RFC 3986 unreserved set.
-fn percent_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(*byte as char)
-            }
-            b' ' => out.push_str("%20"),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
-}
-
-/// Decode `%XX` sequences and `+` as a space. Invalid UTF-8 is replaced.
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'%' if index + 2 < bytes.len() => {
-                let hex = &text[index + 1..index + 3];
-                match u8::from_str_radix(hex, 16) {
-                    Ok(byte) => {
-                        out.push(byte);
-                        index += 3;
-                    }
-                    Err(_) => {
-                        out.push(bytes[index]);
-                        index += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                index += 1;
-            }
-            byte => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
 
 /// Read one attribute from an opening tag. Attribute names are ASCII.
 fn attribute(tag: &str, name: &str) -> Option<String> {
@@ -587,7 +526,7 @@ fn duckduckgo_target(href: &str) -> String {
     }
     if let Some(rest) = href.split_once("uddg=").map(|(_, rest)| rest) {
         let encoded = rest.split('&').next().unwrap_or(rest);
-        let decoded = percent_decode(encoded);
+        let decoded = agent_core::codec::percent_decode_form(encoded);
         if decoded.starts_with("http://") || decoded.starts_with("https://") {
             return decoded;
         }
@@ -701,9 +640,9 @@ fn bing_target(href: &str) -> String {
     if href.contains("bing.com/ck/a") || href.starts_with("/ck/a") {
         if let Some((_, rest)) = href.split_once("u=") {
             let encoded = rest.split('&').next().unwrap_or(rest);
-            let decoded = percent_decode(encoded);
+            let decoded = agent_core::codec::percent_decode_form(encoded);
             if let Some(encoded_url) = decoded.strip_prefix("a1") {
-                if let Some(url) = base64url_decode(encoded_url)
+                if let Some(url) = agent_core::codec::base64_url_decode(encoded_url)
                     .and_then(|bytes| String::from_utf8(bytes).ok())
                     .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
                 {
@@ -718,27 +657,3 @@ fn bing_target(href: &str) -> String {
     String::new()
 }
 
-fn base64url_decode(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let mut acc = 0u32;
-    let mut bits = 0u32;
-    for byte in text.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => u32::from(byte - b'A'),
-            b'a'..=b'z' => u32::from(byte - b'a') + 26,
-            b'0'..=b'9' => u32::from(byte - b'0') + 52,
-            b'-' => 62,
-            b'_' => 63,
-            b'=' => break,
-            _ => return None,
-        };
-        acc = (acc << 6) | value;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}

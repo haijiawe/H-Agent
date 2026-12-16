@@ -42,30 +42,9 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let worktree = run_root.join("worktree");
     let branch = format!("agent-codify-{run_id}");
     let session = format!("s_skill_{}", run_id.replace([':', '+'], "-"));
-    let ledger = if options.no_ledger {
-        None
-    } else {
-        let path = match &options.ledger {
-            Some(path) => path.clone(),
-            None => match crate::default_data_dir() {
-                Ok(dir) => dir.join("evolve").join("ledger.jsonl"),
-                Err(err) => {
-                    let _ = writeln!(
-                        stderr,
-                        "agent self: cannot resolve the default ledger: {}; pass --ledger or --no-ledger",
-                        err.message()
-                    );
-                    return EXIT_FAILURE;
-                }
-            },
-        };
-        Some(if path.is_absolute() {
-            path
-        } else {
-            std::env::current_dir()
-                .map(|cwd| cwd.join(&path))
-                .unwrap_or(path)
-        })
+    let ledger = match resolve_ledger(options.no_ledger, options.ledger.as_ref(), "agent self", stderr) {
+        Ok(ledger) => ledger,
+        Err(code) => return code,
     };
     let ledger_entries = match &ledger {
         Some(path) => match read_ledger(path) {

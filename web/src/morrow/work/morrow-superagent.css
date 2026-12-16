@@ -140,7 +140,7 @@
 }
 
 .morrow-root .mo-sa-status.is-done {
-  color: var(--patina, #6fd0b0);
+  color: var(--patina);
 }
 
 .morrow-root .mo-sa-status.is-blocked {

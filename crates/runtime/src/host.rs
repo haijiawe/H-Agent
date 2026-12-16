@@ -37,10 +37,17 @@ impl Host {
         agent_options: Options,
     ) -> Result<Self, Error> {
         let runtime = Runtime::build(runtime_options)?;
+        let mut agent_options = agent_options;
+        runtime.apply_agent_defaults(&mut agent_options);
         Self::from_runtime(runtime, agent_options)
     }
 
     /// Build a host from an assembled runtime and the caller's loop options.
+    ///
+    /// Unlike [`Host::from_options`], this does not apply [`Runtime`]'s
+    /// captured `[context]`/`[cache]` defaults: callers that assembled their
+    /// options first keep full control. Call `runtime.apply_agent_defaults`
+    /// before this method when the defaults are wanted.
     ///
     /// `options.tools` is filled with the runtime's executor when the caller
     /// left it empty. A caller that wrapped the executor (a search workbench,

@@ -782,8 +782,8 @@
   padding: 0;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: #4176e6;
-  color: #fff;
+  background: var(--gold-fill);
+  color: var(--text-on-gold);
   cursor: pointer;
   transition: opacity var(--dur-fast) ease, filter var(--dur-fast) ease;
 }
@@ -793,15 +793,15 @@
 }
 
 .morrow-root .mo-composer-primary:disabled {
-  background: #4176e6;
-  color: #fff;
+  background: var(--gold-fill);
+  color: var(--text-on-gold);
   opacity: 0.4;
   cursor: default;
 }
 
 .morrow-root .mo-composer-primary.is-stop {
-  background: #4176e6;
-  color: #fff;
+  background: var(--gold-fill);
+  color: var(--text-on-gold);
 }
 
 .morrow-root .mo-composer-primary.is-stop:hover:not(:disabled) {
@@ -1754,7 +1754,7 @@
 .morrow-root .mo-permission-check {
   display: inline-flex;
   margin-left: auto;
-  color: #4176e6;
+  color: var(--gold);
 }
 
 /* DSH's RiskConfirmation: a centred card, one acknowledgement checkbox, and
@@ -1831,7 +1831,7 @@
 
 .morrow-root .mo-risk-ack input {
   margin: 2px 0 0;
-  accent-color: #4176e6;
+  accent-color: var(--gold);
 }
 
 .morrow-root .mo-risk-actions {
@@ -1859,11 +1859,11 @@
 
 .morrow-root .mo-risk-confirm {
   border: 1px solid transparent;
-  background: #4176e6;
-  color: #fff;
+  background: var(--gold-fill);
+  color: var(--text-on-gold);
 }
 
 .morrow-root .mo-risk-confirm:disabled {
-  background: color-mix(in srgb, #4176e6 40%, transparent);
+  background: color-mix(in srgb, var(--gold-fill) 40%, transparent);
   cursor: default;
 }

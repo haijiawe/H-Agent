@@ -219,7 +219,7 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
 .mo-settings-theme .settings-layer .settings-panel {
   background: var(--surface);
   scrollbar-width: thin;
-  scrollbar-color: rgba(127, 231, 255, 0.28) transparent;
+  scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent;
 }
 
 .mo-settings-theme .settings-layer .settings-panel::-webkit-scrollbar,
@@ -236,13 +236,13 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
 .mo-settings-theme .settings-layer .settings-nav::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: rgba(127, 231, 255, 0.28);
+  background: color-mix(in srgb, var(--text) 22%, transparent);
   background-clip: padding-box;
 }
 
 .mo-settings-theme .settings-layer .settings-panel::-webkit-scrollbar-thumb:hover,
 .mo-settings-theme .settings-layer .settings-nav::-webkit-scrollbar-thumb:hover {
-  background: rgba(127, 231, 255, 0.48);
+  background: color-mix(in srgb, var(--text) 36%, transparent);
   background-clip: padding-box;
 }
 
@@ -325,7 +325,7 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
    底色斜着拼在一起，二次元直接截一张星海插画。卡面先让人看出气质，
    文字只做署名。 */
 .mo-settings-theme .settings-layer .button.settings-choice[data-testid^='theme-'] {
-  --theme-ink: #eef7ff;
+  --theme-ink: #f4f4f5;
   position: relative;
   display: flex;
   align-items: flex-end;
@@ -334,9 +334,9 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
   padding: 10px 12px;
   overflow: hidden;
   isolation: isolate;
-  border: 1px solid rgba(210, 235, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 12px;
-  background: #0d1728;
+  background: #0b0b0d;
   color: var(--theme-ink);
   font-size: 12.5px;
   font-weight: 600;
@@ -348,7 +348,7 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
 }
 
 .mo-settings-theme .settings-layer .button.settings-choice[data-testid^='theme-']:hover:not(:disabled) {
-  border-color: rgba(210, 235, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.34);
   filter: brightness(1.06) saturate(1.04);
 }
 
@@ -368,25 +368,19 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
 }
 
 .mo-settings-theme .settings-layer .button.settings-choice[data-testid='theme-light'] {
-  --theme-ink: #322d26;
-  border-color: rgba(50, 45, 36, 0.16);
-  background:
-    radial-gradient(110% 120% at 88% 8%, rgba(255, 255, 255, 0.95), transparent 45%),
-    linear-gradient(135deg, #fbf7ee 0%, #e7dccb 100%);
+  --theme-ink: #18181b;
+  border-color: rgba(0, 0, 0, 0.14);
+  background: linear-gradient(135deg, #ffffff 0%, #ececef 100%);
   text-shadow: none;
 }
 
 .mo-settings-theme .settings-layer .button.settings-choice[data-testid='theme-dark'] {
-  background:
-    radial-gradient(95% 120% at 84% 4%, rgba(112, 158, 202, 0.2), transparent 52%),
-    linear-gradient(135deg, #1b293c 0%, #070b12 100%);
+  background: linear-gradient(135deg, #1c1c1f 0%, #09090b 100%);
 }
 
 .mo-settings-theme .settings-layer .button.settings-choice[data-testid='theme-system'] {
-  --theme-ink: #1b2430;
-  background:
-    linear-gradient(112deg, #f3ede2 0 49.4%, #0c1422 50.6% 100%),
-    #0c1422;
+  --theme-ink: #18181b;
+  background: linear-gradient(112deg, #ffffff 0 49.4%, #0b0b0d 50.6% 100%);
   text-shadow: none;
 }
 
@@ -404,7 +398,7 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
   color: var(--theme-ink);
   box-shadow:
     0 0 0 1px var(--gold),
-    0 0 0 4px rgba(127, 231, 255, 0.08),
+    0 0 0 4px color-mix(in srgb, var(--gold) 14%, transparent),
     0 12px 26px rgba(0, 0, 0, 0.26);
 }
 
@@ -419,7 +413,7 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
   place-items: center;
   border-radius: 999px;
   background: var(--gold);
-  color: #06111e;
+  color: var(--bg);
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
@@ -428,7 +422,7 @@ html[data-theme='anime'] .mo-settings-theme .settings-layer .settings-nav-link[a
 
 .mo-settings-theme .settings-layer .settings-theme-note {
   border-left-color: var(--gold);
-  background: linear-gradient(90deg, rgba(127, 231, 255, 0.08), transparent 78%);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--gold) 8%, transparent), transparent 78%);
   color: var(--text-2);
 }
 

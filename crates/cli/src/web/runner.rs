@@ -73,8 +73,6 @@ pub(super) struct WebRunner {
     pub(super) env: TurnEnv,
     /// The agent's cancellation flag; `cancel()` flips it without appending.
     pub(super) agent_cancel: Arc<Mutex<agent_agent::Cancel>>,
-    /// Bridges the server's per-turn token to the agent's flag.
-    pub(super) turn_cancel: Arc<Mutex<Option<CancelToken>>>,
     /// One resident agent per session, built on the first turn and reused after
     /// that. See [`ResidentHost`] for why this is an object and not a loop.
     pub(super) hosts: Mutex<HostCache<ResidentHost>>,
@@ -121,7 +119,6 @@ impl WebRunner {
             approve,
             env,
             agent_cancel: Arc::new(Mutex::new(agent_agent::Cancel::default())),
-            turn_cancel: Arc::new(Mutex::new(None)),
             hosts: Mutex::new(HostCache::default()),
             host_evictions: std::sync::atomic::AtomicUsize::new(0),
             host_builds: std::sync::atomic::AtomicUsize::new(0),
@@ -441,6 +438,10 @@ pub(super) struct ResidentHost {
     /// belongs to the prompt the host is being built for; the watcher must not
     /// steal it and run it out of order.
     pub(super) has_turned: std::sync::atomic::AtomicBool,
+    /// Set under `lock` when this host is being removed from the cache. A
+    /// watcher that acquires `lock` after retirement must not start a drain on
+    /// a lease that has already been released.
+    pub(super) retired: std::sync::atomic::AtomicBool,
 }
 
 /// A borrowed resident host. Dropping the lease makes the host evictable again.
@@ -467,6 +468,26 @@ impl ResidentHost {
     /// dropped independently.
     pub(super) fn agent(&self) -> &agent_agent::Agent {
         self.inner.agent()
+    }
+
+    /// Claim the right to remove this host from the cache.
+    ///
+    /// Returns `None` while a turn or the inbox watcher holds `lock` or while a
+    /// turn lease is still out. On success the retired flag is set and the
+    /// session lease is released while `lock` is held, so a watcher either
+    /// holds the lock first (and the host is not evicted) or observes retired
+    /// and refuses to write. The returned guard keeps that ordering intact
+    /// until the caller removes the cache entry.
+    pub(super) fn try_retire(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        if self.in_flight.load(Ordering::SeqCst) != 0 {
+            return None;
+        }
+        let guard = self.lock.try_lock().ok()?;
+        if self.retired.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        self.lease.release();
+        Some(guard)
     }
 
     /// Start the one watcher this host gets.
@@ -513,6 +534,9 @@ impl ResidentHost {
         let Ok(_guard) = self.lock.try_lock() else {
             return;
         };
+        if self.retired.load(Ordering::SeqCst) {
+            return;
+        }
         if !self.agent().when_idle() {
             return;
         }
@@ -766,8 +790,8 @@ impl WebRunner {
             now,
             max,
             idle,
-            |host| host.in_flight.load(Ordering::SeqCst) == 0 && host.lock.try_lock().is_ok(),
-            |host| host.lease.release(),
+            |host| host.try_retire().is_some(),
+            |_| {},
         );
         if evicted > 0 {
             self.host_evictions
@@ -799,7 +823,18 @@ impl WebRunner {
             // not open a second writer on the same log. Keep the old host for
             // that turn; the next call after it becomes idle rebuilds against
             // the new model.
-            if host.in_flight.load(Ordering::SeqCst) > 0 || host.lock.try_lock().is_err() {
+            let can_reuse = match host.try_retire() {
+                None => true,
+                Some(retired_guard) => {
+                    // `try_retire` held the host lock while setting retired
+                    // and releasing the lease, so an inbox watcher cannot
+                    // start a drain between this decision and cache removal.
+                    hosts.remove(session_id);
+                    drop(retired_guard);
+                    false
+                }
+            };
+            if can_reuse {
                 host.in_flight.fetch_add(1, Ordering::SeqCst);
                 *self
                     .agent_cancel
@@ -807,12 +842,6 @@ impl WebRunner {
                     .expect("web: agent_cancel poisoned") = host.cancel.clone();
                 return Ok(HostLease { host });
             }
-            // The host's `EventLog` also holds this lease, so dropping the
-            // cache entry is not enough to release the OS lock while a
-            // turn-scoped clone is still alive. Unlock first; the replacement
-            // takes the next epoch and the stale host refuses to write.
-            host.lease.release();
-            hosts.remove(session_id);
         }
 
         // Claim the session before any host object exists. If another live
@@ -833,7 +862,7 @@ impl WebRunner {
         let log: Arc<dyn EventLog> = Arc::new(ServerLog {
             server: Arc::clone(&self.server),
             session: session_id.to_string(),
-            _lease: Arc::clone(&lease),
+            lease: Arc::clone(&lease),
         });
 
         let approver: Option<Arc<dyn Approver>> = match approve {
@@ -883,6 +912,7 @@ impl WebRunner {
                 self.workspace.clone(),
                 sandbox.as_str(),
             )
+            .provider_name(self.provider_name.clone())
             .log(Some(log_path.clone()))
             .remote(self.remote.clone())
             .remote_sandbox(self.remote_sandbox.clone())
@@ -975,13 +1005,14 @@ impl WebRunner {
         opts.on_reasoning = Some(on_reasoning);
         opts.steering = Some(steering);
         opts.cancel = cancel.clone();
-        // Same section, same resolution as the CLI turn: a config that turns the
-        // trim on must mean the same thing on both surfaces, or it is a lie on
-        // one of them. The call also sets `provider_name`, so the label and the
-        // policy cannot describe different hosts.
-        crate::cachewire::apply(&mut opts, self.env.cfg.as_ref(), &self.provider_name);
-        crate::contextwire::apply(&mut opts, self.env.cfg.as_ref());
-        crate::contextwire::attach(&mut opts, self.env.cfg.as_ref(), &self.env.data_dir);
+        // Same section, same resolution as the CLI turn: the runtime captured
+        // the `[context]`/`[cache]` defaults from the same config and provider
+        // label used to build it, so every surface shares one resolution.
+        if !runtime.apply_agent_defaults(&mut opts) {
+            crate::cachewire::apply(&mut opts, self.env.cfg.as_ref(), &self.provider_name);
+            crate::contextwire::apply(&mut opts, self.env.cfg.as_ref());
+            crate::contextwire::attach(&mut opts, self.env.cfg.as_ref(), &self.env.data_dir);
+        }
         // A level picked in the composer wins over the startup snapshot of
         // `config.json`. The chip writes both, but only this copy is live: the
         // file is not re-read until the next restart.
@@ -1044,6 +1075,7 @@ impl WebRunner {
             .map(|extractor| extractor.with_source_session(session_id)),
             in_flight: AtomicUsize::new(0),
             has_turned: std::sync::atomic::AtomicBool::new(false),
+            retired: std::sync::atomic::AtomicBool::new(false),
         });
         host.start_inbox_watcher(self.env.data_dir.clone());
         hosts.insert(session_id.to_string(), Arc::clone(&host), now);
@@ -1052,8 +1084,8 @@ impl WebRunner {
             now,
             max,
             idle,
-            |host| host.in_flight.load(Ordering::SeqCst) == 0 && host.lock.try_lock().is_ok(),
-            |host| host.lease.release(),
+            |host| host.try_retire().is_some(),
+            |_| {},
         );
         if evicted > 0 {
             self.host_evictions
@@ -1087,10 +1119,6 @@ impl TurnRunner for WebRunner {
         // the open tail the planner keeps. The cost is that this turn still sends
         // the long history once; the next one does not.
         let _ = self.compact(session_id);
-        // Bridge the server's cancellation token into the agent's flag. The
-        // server calls `cancel()` before flipping ctx.cancel, so this is mostly
-        // a belt-and-braces path for in-process callers.
-        *self.turn_cancel.lock().expect("web: turn_cancel poisoned") = Some(ctx.cancel.clone());
         // Plan mode is a property of this turn, so it is set from the context on
         // every turn rather than left on the agent: a host is resident across
         // turns, and a flag nobody clears is a session stuck unable to write.

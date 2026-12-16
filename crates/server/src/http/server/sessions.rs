@@ -61,8 +61,7 @@ fn provider_admin_failure(error: crate::providers_route::AdminError) -> ApiFailu
 /// The maintenance routes use the same status vocabulary as the provider
 /// panel: a server without a CLI is 501, a missing row is 404, a dirty tree is
 /// 409, a malformed action is 422, and a failed git/snapshot operation is 500.
-fn maintenance_failure(problem: crate::maintenance_route::Problem) -> ApiFailure {
-    let status = problem.status();
+fn problem_failure(status: u16, message: &str) -> ApiFailure {
     let code = match status {
         404 => code::NOT_FOUND,
         409 => code::CONFLICT,
@@ -70,22 +69,18 @@ fn maintenance_failure(problem: crate::maintenance_route::Problem) -> ApiFailure
         501 => code::NOT_IMPLEMENTED,
         _ => code::INTERNAL,
     };
-    ApiFailure::new(status, code, problem.message().to_string())
+    ApiFailure::new(status, code, message.to_string())
+}
+
+fn maintenance_failure(problem: crate::maintenance_route::Problem) -> ApiFailure {
+    problem_failure(problem.status(), problem.message())
 }
 
 /// The control routes speak the same vocabulary: a server without a CLI is
 /// 501, a missing child or board is 404, a state that forbids the action is
 /// 409, a malformed prompt is 422, and a failed process start is 500.
 fn control_failure(problem: crate::control_route::Problem) -> ApiFailure {
-    let status = problem.status();
-    let code = match status {
-        404 => code::NOT_FOUND,
-        409 => code::CONFLICT,
-        422 => code::UNPROCESSABLE,
-        501 => code::NOT_IMPLEMENTED,
-        _ => code::INTERNAL,
-    };
-    ApiFailure::new(status, code, problem.message().to_string())
+    problem_failure(problem.status(), problem.message())
 }
 
 /// One path segment a team or board name may be. Deliberately narrower than
@@ -125,33 +120,7 @@ impl Server {
             }
         }
         let read_path = path.clone();
-        let mut state = SessionState {
-            renamed_to: None,
-            archived: false,
-            id: id.to_string(),
-            path,
-            title: None,
-            created_at: 0,
-            updated_at: 0,
-            last_seq: 0,
-            model: String::new(),
-            workbench: String::new(),
-            approve: String::new(),
-            sandbox: String::new(),
-            workspace: String::new(),
-            turns: 0,
-            max_turn: 0,
-            last_turn: None,
-            turn_open: false,
-            running: 0,
-            turn_steps: 0,
-            ended: false,
-            end_reason: String::new(),
-            pending: HashMap::new(),
-            answered: HashSet::new(),
-            idem: HashMap::new(),
-            inbox: agent_agent::Inbox::default(),
-        };
+        let mut state = SessionState::new(id, path);
         let mut saw_event = false;
         visit_values(&read_path, |value| {
             // The version gate already ran in `visit_values`. A record whose
@@ -1769,19 +1738,8 @@ impl Server {
         id: &str,
         checkpoint_id: &str,
     ) -> ApiResult<Response> {
-        if !self.session_writes(id)? {
-            return Err(ApiFailure::new(
-                403,
-                code::FORBIDDEN,
-                "this session may not edit the workspace",
-            ));
-        }
-        self.prepare_post(request)?;
-        let workspace = self.session_workspace(id)?;
-        if checkpoint_id.trim().is_empty() {
-            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such checkpoint"));
-        }
-        self.maintenance_admin()?
+        let (admin, workspace) = self.checkpoint_target(request, id, checkpoint_id)?;
+        admin
             .restore_checkpoint(&workspace, checkpoint_id)
             .map(|reply| Response::json(200, &reply))
             .map_err(maintenance_failure)
@@ -1794,6 +1752,22 @@ impl Server {
         id: &str,
         checkpoint_id: &str,
     ) -> ApiResult<Response> {
+        let (admin, workspace) = self.checkpoint_target(request, id, checkpoint_id)?;
+        admin
+            .discard_checkpoint(&workspace, checkpoint_id)
+            .map(|report| Response::json(200, &report))
+            .map_err(maintenance_failure)
+    }
+
+    /// Shared guard for checkpoint write routes: the caller must be allowed to
+    /// edit the session's workspace, the request must be a POST, and the
+    /// checkpoint id must be present before an admin handle is opened.
+    fn checkpoint_target(
+        &self,
+        request: &Request,
+        id: &str,
+        checkpoint_id: &str,
+    ) -> ApiResult<(&crate::maintenance_route::AdminHandle, String)> {
         if !self.session_writes(id)? {
             return Err(ApiFailure::new(
                 403,
@@ -1806,10 +1780,8 @@ impl Server {
         if checkpoint_id.trim().is_empty() {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such checkpoint"));
         }
-        self.maintenance_admin()?
-            .discard_checkpoint(&workspace, checkpoint_id)
-            .map(|report| Response::json(200, &report))
-            .map_err(maintenance_failure)
+        let admin = self.maintenance_admin()?;
+        Ok((admin, workspace))
     }
 
     /// One directory of the session's workspace.
@@ -2397,13 +2369,7 @@ impl Server {
     fn capability_admin(
         &self,
     ) -> std::result::Result<&std::sync::Arc<dyn crate::control_route::Admin>, ApiFailure> {
-        self.shared.options.control_admin.as_ref().ok_or_else(|| {
-            ApiFailure::new(
-                501,
-                code::NOT_IMPLEMENTED,
-                "this server has no CLI, so it cannot read or change installed capabilities",
-            )
-        })
+        self.control_admin("read or change installed capabilities")
     }
 
     fn control_admin(
@@ -2478,18 +2444,35 @@ impl Server {
         Ok(Response::json(200, &report))
     }
 
+    fn toggle_capability(
+        &self,
+        request: &Request,
+        name: &str,
+        enabled: bool,
+        apply: impl FnOnce(
+            &dyn crate::control_route::Admin,
+            &str,
+            bool,
+        ) -> std::result::Result<
+            crate::control_route::MutationReply,
+            crate::control_route::Problem,
+        >,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let admin = self.capability_admin()?;
+        let reply = apply(admin.as_ref(), name, enabled).map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
+    }
+
     pub(super) fn handle_skill_toggle(
         &self,
         request: &Request,
         name: &str,
         enabled: bool,
     ) -> ApiResult<Response> {
-        self.prepare_post(request)?;
-        let admin = self.capability_admin()?;
-        let reply = admin
-            .set_skill_enabled(name, enabled)
-            .map_err(control_failure)?;
-        Ok(Response::json(200, &reply))
+        self.toggle_capability(request, name, enabled, |admin, name, enabled| {
+            admin.set_skill_enabled(name, enabled)
+        })
     }
 
     pub(super) fn handle_skill_update(&self, request: &Request, name: &str) -> ApiResult<Response> {
@@ -2592,12 +2575,9 @@ impl Server {
         name: &str,
         enabled: bool,
     ) -> ApiResult<Response> {
-        self.prepare_post(request)?;
-        let admin = self.capability_admin()?;
-        let reply = admin
-            .set_mcp_enabled(name, enabled)
-            .map_err(control_failure)?;
-        Ok(Response::json(200, &reply))
+        self.toggle_capability(request, name, enabled, |admin, name, enabled| {
+            admin.set_mcp_enabled(name, enabled)
+        })
     }
 
     pub(super) fn handle_mcp_update(&self, request: &Request, name: &str) -> ApiResult<Response> {

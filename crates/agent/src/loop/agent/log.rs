@@ -163,17 +163,16 @@ impl Agent {
     }
 
     pub(super) fn emit_inbox_inserted(&self, msg: &crate::inbox::Msg) {
-        self.emit_live(
-            "agent/inbox/inserted",
-            self.cur_turn.load(Ordering::SeqCst),
-            self.cur_step.load(Ordering::SeqCst),
-            json!({"message": msg.payload()}),
-        );
+        self.emit_inbox_state("agent/inbox/inserted", msg);
     }
 
     pub(super) fn emit_inbox_discarded(&self, msg: &crate::inbox::Msg) {
+        self.emit_inbox_state("agent/inbox/discarded", msg);
+    }
+
+    fn emit_inbox_state(&self, typ: &'static str, msg: &crate::inbox::Msg) {
         self.emit_live(
-            "agent/inbox/discarded",
+            typ,
             self.cur_turn.load(Ordering::SeqCst),
             self.cur_step.load(Ordering::SeqCst),
             json!({"message": msg.payload()}),

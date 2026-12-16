@@ -25,7 +25,26 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Wait for a child to exit without passing `deadline`.
+///
+/// `None` means the deadline elapsed while the child was still running; the
+/// caller decides whether to kill it.
+pub(crate) fn wait_until_exit(
+    child: &mut std::process::Child,
+    deadline: Instant,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
 /// Bumped only when the request or response shape changes incompatibly. A
 /// worker that speaks a different version refuses; we never silently coerce.
@@ -266,6 +285,7 @@ impl Backend for ProcessBackend {
     }
 
     fn call(&self, request: &BackendRequest) -> Result<BackendOutcome> {
+        let deadline = Instant::now() + self.timeout;
         let mut child = Command::new(&self.program)
             .args(&self.args)
             .stdin(Stdio::piped())
@@ -323,7 +343,7 @@ impl Backend for ProcessBackend {
             }
         };
 
-        let (outcome, join_reader) = match rx.recv_timeout(self.timeout) {
+        let (outcome, join_reader) = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok((read, buf)) => (
                 (|| {
                     let n = read.map_err(|e| {
@@ -357,16 +377,37 @@ impl Backend for ProcessBackend {
             }
         };
 
-        // Reap the worker regardless; its exit status is not the verdict (the
-        // response line is), but a crash mid-line already surfaced above.
-        let _ = child.wait();
-        // On timeout the worker may have left a descendant holding stdout.
-        // Joining here would make the timeout unbounded; detach the reader and
-        // let it finish when the pipe finally closes.
-        if join_reader {
-            let _ = reader.join();
+        if !join_reader {
+            // The timeout branch already killed the child. Reap with a bounded
+            // grace instead of blocking forever on an unresponsive process.
+            let _ = wait_until_exit(&mut child, Instant::now() + Duration::from_secs(1));
+            return outcome;
         }
-        outcome
+        match wait_until_exit(&mut child, deadline) {
+            Ok(Some(_)) => {
+                let _ = reader.join();
+                outcome
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = wait_until_exit(&mut child, Instant::now() + Duration::from_secs(1));
+                Err(Error::new(
+                    ErrorKind::Refused,
+                    format!(
+                        "subagent backend: the worker answered but did not exit within {}s",
+                        self.timeout.as_secs()
+                    ),
+                ))
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = wait_until_exit(&mut child, Instant::now() + Duration::from_secs(1));
+                Err(Error::new(
+                    ErrorKind::Io,
+                    format!("subagent backend: wait for the worker: {error}"),
+                ))
+            }
+        }
     }
 }
 
@@ -512,6 +553,52 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "the timeout waited {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(windows)]
+    fn answering_then_hanging_worker() -> (&'static str, Vec<String>) {
+        (
+            "cmd",
+            vec![
+                "/C".to_string(),
+                "echo {\"v\":1,\"ok\":true,\"sessionId\":\"late\",\"text\":\"hi\",\"turns\":1,\"steps\":1} & ping -n 6 127.0.0.1 >nul"
+                    .to_string(),
+            ],
+        )
+    }
+
+    #[cfg(unix)]
+    fn answering_then_hanging_worker() -> (&'static str, Vec<String>) {
+        (
+            "sh",
+            vec![
+                "-c".to_string(),
+                "printf '%s\\n' '{\"v\":1,\"ok\":true,\"sessionId\":\"late\",\"text\":\"hi\",\"turns\":1,\"steps\":1}'; sleep 5"
+                    .to_string(),
+            ],
+        )
+    }
+
+    #[test]
+    fn answering_without_exiting_still_times_out() {
+        use std::time::Instant;
+
+        let (program, args) = answering_then_hanging_worker();
+        let backend = ProcessBackend::new(program, args).with_timeout(Duration::from_millis(1200));
+        let started = Instant::now();
+        let error = backend
+            .call(&BackendRequest::run("hi", Mode::OneShot, "/w"))
+            .expect_err("a worker that answers and then hangs must time out");
+        assert!(
+            error.message().contains("did not exit"),
+            "{}",
+            error.message()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the wait after the response was unbounded: {:?}",
             started.elapsed()
         );
     }

@@ -36,14 +36,14 @@ class MemoryStorage {
 }
 
 describe('morrowHostLayout', () => {
-  it('starts in General with a clean conversation and no docks', () => {
+  it('starts in General with the right detail rail open and no bottom dock', () => {
     const layout = defaultHostLayout();
     expect(layout.preset).toBe('general');
-    expect(layout.right).toEqual([]);
+    expect(layout.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview']);
     expect(layout.bottom).toEqual([]);
-    expect(layout.activeRight).toBeNull();
+    expect(layout.activeRight).toBe('run');
     expect(layout.activeBottom).toBeNull();
-    expect(layout.rightOpen).toBe(false);
+    expect(layout.rightOpen).toBe(true);
     expect(layout.bottomOpen).toBe(false);
     expect(layout.sizes).toEqual(HOST_DEFAULT_SIZES);
   });
@@ -53,6 +53,8 @@ describe('morrowHostLayout', () => {
     expect(HOST_PANEL_IDS).toEqual([
       'files',
       'run',
+      'plan',
+      'manuscript',
       'work',
       'trajectory',
       'jobs',
@@ -63,7 +65,10 @@ describe('morrowHostLayout', () => {
   });
 
   it('opens an unopened panel in its default dock instead of duplicating it', () => {
-    const layout = openHostPanel(state(), 'terminal');
+    const layout = openHostPanel(
+      state({ right: [], bottom: [], activeRight: null, activeBottom: null, rightOpen: false }),
+      'terminal',
+    );
     expect(layout.bottom).toEqual(['terminal']);
     expect(layout.activeBottom).toBe('terminal');
     expect(layout.preset).toBe('custom');
@@ -111,9 +116,10 @@ describe('morrowHostLayout', () => {
     expect(coding.rightOpen).toBe(true);
     expect(coding.bottomOpen).toBe(true);
     const general = applyHostPreset(coding, 'general');
-    expect(general.right).toEqual([]);
+    expect(general.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview']);
     expect(general.bottom).toEqual([]);
-    expect(general.rightOpen).toBe(false);
+    expect(general.activeRight).toBe('run');
+    expect(general.rightOpen).toBe(true);
     expect(general.bottomOpen).toBe(false);
   });
 
@@ -166,9 +172,9 @@ describe('morrowHostLayout', () => {
       sizes: { left: 260, right: 380, bottom: 200 },
     });
     expect(dirty.right).toEqual(['git', 'run', 'files']);
-    expect(dirty.bottom).toEqual(['terminal']);
+    expect(dirty.bottom).toEqual(['plan', 'terminal']);
     expect(dirty.activeRight).toBe('run');
-    expect(dirty.activeBottom).toBe('terminal');
+    expect(dirty.activeBottom).toBe('plan');
     expect(dirty.preset).toBe('custom');
 
     // A Coding layout saved before the preview panel existed gains the new tab;
@@ -197,5 +203,19 @@ describe('morrowHostLayout', () => {
       sizes: { left: 248, right: 420, bottom: 190 },
     });
     expect(oldCustom.right).toEqual(['files', 'git']);
+    const oldGeneral = normalizeHostLayout({
+      v: 2,
+      right: [],
+      bottom: [],
+      activeRight: null,
+      activeBottom: null,
+      rightOpen: false,
+      bottomOpen: false,
+      preset: 'general',
+      sizes: { left: 248, right: 420, bottom: 190 },
+    });
+    expect(oldGeneral.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview']);
+    expect(oldGeneral.activeRight).toBe('run');
+    expect(oldGeneral.rightOpen).toBe(true);
   });
 });

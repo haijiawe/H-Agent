@@ -10,9 +10,10 @@
 use std::collections::HashMap;
 
 use agent_core::{Error, ErrorKind, Event, Result};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use super::meta::{decode, SessionMeta};
 
 pub const TURN_RUNNING: &str = "running";
 pub const TURN_COMPLETE: &str = "complete";
@@ -349,73 +350,6 @@ fn preview(text: &str, limit: usize) -> String {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct SessionStartPayload {
-    workspace: String,
-    cwd: String,
-    model: String,
-    profile: String,
-    workbench: String,
-    approve: String,
-    sandbox: String,
-}
-
-/// `plan/mode` (events-v1 §4.0.36). `from` is the transition; `active` is the
-/// state, and it is the only member folded.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct PlanModePayload {
-    active: bool,
-}
-
-/// `model/selection` (events-v1 §4.0.35). `from` is the transition and is not
-/// kept, for the same reason the switches above drop theirs.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct ModelSelectionPayload {
-    model: String,
-}
-
-/// `workbench/switch` (events-v1 §4.0.14). Only `workbench` is folded: `from`
-/// is there for a reader that wants to show the transition, and a projection
-/// that stored it would have to decide which of two rows' `from` to keep.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct WorkbenchSwitchPayload {
-    workbench: String,
-}
-
-/// `session/approve` (events-v1 §4.0.20). Same split as the pack switch: only
-/// the mode now in force is folded; `from` belongs to the transition.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct SessionApprovePayload {
-    approve: String,
-}
-
-/// `sandbox/mode` (events-v1 §4.0.23). Same split: only the mode now in force.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct SandboxModePayload {
-    sandbox: String,
-}
-
-/// `session/renamed` (events-v1 §4.0.18).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct SessionRenamedPayload {
-    title: String,
-}
-
-/// `session/titled` (events-v1 §4.0.28). `model` and `usage` are accounting,
-/// not part of the fold: the row says who guessed, not what the guess is worth.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct SessionTitledPayload {
-    title: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
 struct TurnOutlinePayload {
     turn: u32,
     points: Vec<String>,
@@ -582,25 +516,14 @@ struct ErrorPayload {
 #[derive(Default)]
 pub struct Projection {
     skipped: usize,
-    duplicates: usize,
-    last_seq: u64,
-    session_id: String,
-    model: String,
-    profile: String,
-    workbench: String,
-    approve: String,
-    sandbox: String,
-    plan: Option<bool>,
-    renamed_to: String,
-    titled: String,
+    /// Session-level metadata (sequence gate, title, model, modes, workspace).
+    /// Shared with the runtime read model so both readers fold one rule set.
+    meta: SessionMeta,
     outlines: Vec<TurnOutline>,
     /// The newest text-bearing assistant message of the open turn. Held here,
     /// not on the turn, until `turn/end`: a running turn advertising an answer
     /// it may still revise would make a rail flicker.
     draft: String,
-    cwd: String,
-    ended: bool,
-    end_reason: String,
     turns: Vec<Turn>,
     turn_index: HashMap<u32, usize>,
     messages: Vec<Message>,
@@ -652,17 +575,16 @@ impl Projection {
         // A duplicated seq is what a replay of the same log looks like. It is
         // not corruption; applying it twice would double every counter and
         // append every message again.
-        if event.seq != 0 && event.seq <= self.last_seq {
-            self.duplicates += 1;
+        if self.meta.is_duplicate(event) {
             return Ok(());
-        }
-        if event.seq != 0 {
-            self.last_seq = event.seq;
         }
         match event.typ.as_str() {
             "session/start" | "session/renamed" | "session/titled" | "session/end"
             | "workbench/switch" | "session/approve" | "sandbox/mode" | "model/selection"
-            | "plan/mode" => self.apply_session_event(event),
+            | "plan/mode" => {
+                self.meta.apply(event)?;
+                Ok(())
+            }
             // Rows this projection understands and deliberately folds into
             // nothing. `system/message` describes one run's prompt body and
             // `developer/message` explains a tool-set change the header row and
@@ -687,103 +609,6 @@ impl Projection {
                 Ok(())
             }
         }
-    }
-
-    fn apply_session_event(&mut self, event: &Event) -> Result<()> {
-        match event.typ.as_str() {
-            "session/start" => {
-                let payload: SessionStartPayload = decode(event)?;
-                if !event.session.is_empty() {
-                    self.session_id = event.session.clone();
-                }
-                if !payload.model.is_empty() {
-                    self.model = payload.model;
-                }
-                if !payload.profile.is_empty() {
-                    self.profile = payload.profile;
-                }
-                if !payload.workspace.is_empty() {
-                    self.cwd = payload.workspace;
-                } else if !payload.cwd.is_empty() {
-                    self.cwd = payload.cwd;
-                }
-                if !payload.workbench.is_empty() {
-                    self.workbench = payload.workbench;
-                }
-                if !payload.approve.is_empty() {
-                    self.approve = payload.approve;
-                }
-                if !payload.sandbox.is_empty() {
-                    self.sandbox = payload.sandbox;
-                }
-            }
-            // `model/selection` (events-v1 §4.0.35). Only the model now in
-            // force is folded; `from` belongs to the transition, exactly as the
-            // pack and approve switches treat theirs.
-            "model/selection" => {
-                let payload: ModelSelectionPayload = decode(event)?;
-                if !payload.model.is_empty() {
-                    self.model = payload.model;
-                }
-            }
-            // `plan/mode` (events-v1 §4.0.36). The flag itself is what a replay
-            // needs; `from` is the transition and is dropped like the others.
-            "plan/mode" => {
-                let payload: PlanModePayload = decode(event)?;
-                self.plan = Some(payload.active);
-            }
-            "session/renamed" => {
-                let payload: SessionRenamedPayload = decode(event)?;
-                // The last rename wins. An empty title is refused by the writer
-                // (the contract requires one), so an empty one here is a row
-                // that cannot name anything: keep the title we already have
-                // rather than erasing a real name with a blank.
-                if !payload.title.is_empty() {
-                    self.renamed_to = payload.title;
-                }
-            }
-            "session/titled" => {
-                let payload: SessionTitledPayload = decode(event)?;
-                // Last one wins, same rule as a rename: the newest statement
-                // about the name is the one in force. An empty title is refused
-                // by the writer, so it cannot erase a name here either.
-                if !payload.title.is_empty() {
-                    self.titled = payload.title;
-                }
-            }
-            "workbench/switch" => {
-                let payload: WorkbenchSwitchPayload = decode(event)?;
-                // The last row wins. An empty slug is not a slug (the contract
-                // requires non empty), so it is ignored rather than erasing the
-                // pack the session really is running.
-                if !payload.workbench.is_empty() {
-                    self.workbench = payload.workbench;
-                }
-            }
-            "session/approve" => {
-                let payload: SessionApprovePayload = decode(event)?;
-                // The last row wins. An empty value is not a mode, so it is
-                // ignored instead of erasing the decision already in force.
-                if !payload.approve.is_empty() {
-                    self.approve = payload.approve;
-                }
-            }
-            "sandbox/mode" => {
-                let payload: SandboxModePayload = decode(event)?;
-                // Same rule as the approval row: an empty value names no
-                // containment, so it must not erase the one in force.
-                if !payload.sandbox.is_empty() {
-                    self.sandbox = payload.sandbox;
-                }
-            }
-            "session/end" => {
-                let payload: TurnEndPayload = decode(event)?;
-                self.ended = true;
-                self.end_reason = payload.reason;
-            }
-            _ => {}
-        }
-        Ok(())
     }
 
     fn apply_turn_event(&mut self, event: &Event) -> Result<()> {
@@ -879,7 +704,7 @@ impl Projection {
                     ]);
                 }
                 if !payload.model.is_empty() {
-                    self.model = payload.model;
+                    self.meta.model = payload.model;
                 }
                 let text = take_first_non_empty([payload.text, payload.content]);
                 // The newest text-bearing message wins; `turn/end` commits it.
@@ -1240,20 +1065,20 @@ impl Projection {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            session_id: self.session_id.clone(),
-            model: self.model.clone(),
-            profile: self.profile.clone(),
-            workbench: self.workbench.clone(),
-            approve: self.approve.clone(),
-            sandbox: self.sandbox.clone(),
-            plan: self.plan,
-            renamed_to: self.renamed_to.clone(),
-            titled: self.titled.clone(),
+            session_id: self.meta.session_id.clone(),
+            model: self.meta.model.clone(),
+            profile: self.meta.profile.clone(),
+            workbench: self.meta.workbench.clone(),
+            approve: self.meta.approve.clone(),
+            sandbox: self.meta.sandbox.clone(),
+            plan: self.meta.plan,
+            renamed_to: self.meta.renamed_to.clone(),
+            titled: self.meta.titled.clone(),
             outlines: self.outlines.clone(),
-            cwd: self.cwd.clone(),
-            ended: self.ended,
-            end_reason: self.end_reason.clone(),
-            last_seq: self.last_seq,
+            cwd: self.meta.workspace.clone(),
+            ended: self.meta.ended,
+            end_reason: self.meta.end_reason.clone(),
+            last_seq: self.meta.last_seq,
             turns: self.turns.clone(),
             messages: self.messages.clone(),
             tool_calls: self.tool_calls.clone(),
@@ -1271,20 +1096,20 @@ impl Projection {
     pub fn into_snapshot(self) -> Snapshot {
         let counters = self.counters();
         Snapshot {
-            session_id: self.session_id,
-            model: self.model,
-            profile: self.profile,
-            workbench: self.workbench,
-            approve: self.approve,
-            sandbox: self.sandbox,
-            plan: self.plan,
-            renamed_to: self.renamed_to,
-            titled: self.titled,
+            session_id: self.meta.session_id,
+            model: self.meta.model,
+            profile: self.meta.profile,
+            workbench: self.meta.workbench,
+            approve: self.meta.approve,
+            sandbox: self.meta.sandbox,
+            plan: self.meta.plan,
+            renamed_to: self.meta.renamed_to,
+            titled: self.meta.titled,
             outlines: self.outlines,
-            cwd: self.cwd,
-            ended: self.ended,
-            end_reason: self.end_reason,
-            last_seq: self.last_seq,
+            cwd: self.meta.workspace,
+            ended: self.meta.ended,
+            end_reason: self.meta.end_reason,
+            last_seq: self.meta.last_seq,
             turns: self.turns,
             messages: self.messages,
             tool_calls: self.tool_calls,
@@ -1303,7 +1128,7 @@ impl Projection {
             completion_tokens: self.completion_tokens,
             total_tokens: self.prompt_tokens + self.completion_tokens,
             skipped: self.skipped,
-            duplicates: self.duplicates,
+            duplicates: self.meta.duplicates,
         }
     }
 
@@ -1312,7 +1137,7 @@ impl Projection {
     }
 
     pub fn duplicates(&self) -> usize {
-        self.duplicates
+        self.meta.duplicates
     }
 
     fn start_turn(&mut self, event: &Event, number: u32, attempt: u32, retry_of: u32) {
@@ -1431,27 +1256,6 @@ impl Projection {
                 self.approval_index.insert(approval.id.clone(), new_index);
             }
         }
-    }
-}
-
-fn decode<T: DeserializeOwned + Default>(event: &Event) -> Result<T> {
-    match &event.payload {
-        None => Ok(T::default()),
-        Some(Value::Null) => Ok(T::default()),
-        // Borrow the tree instead of cloning it. The old `from_value(value.clone())`
-        // copied the whole payload — on a 4 KiB message that is the largest
-        // allocation in projection — only to deserialize it into owned fields
-        // that copy the strings a second time. `&Value` is a Deserializer too.
-        Some(value) => T::deserialize(value).map_err(|e| {
-            Error::new(
-                ErrorKind::Invalid,
-                format!(
-                    "session: project {} event (seq {}): malformed payload: {e}",
-                    event.typ, event.seq
-                ),
-            )
-            .with_source(e)
-        }),
     }
 }
 

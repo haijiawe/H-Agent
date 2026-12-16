@@ -40,6 +40,13 @@ pub struct SessionId(String);
 impl SessionId {
     pub const MAX_LEN: usize = 128;
 
+    /// Whether `raw` is a valid session id. The single rule every boundary
+    /// (HTTP, CLI, index rebuild, delivery) uses before turning an id into a
+    /// file name.
+    pub fn is_valid(raw: &str) -> bool {
+        Self::parse(raw).is_ok()
+    }
+
     pub fn parse(raw: impl Into<String>) -> Result<SessionId> {
         let raw = raw.into();
         let bytes = raw.as_bytes();
@@ -54,6 +61,13 @@ impl SessionId {
                     bytes.len(),
                     SessionId::MAX_LEN
                 ),
+            ));
+        }
+        // A dot is legal inside an id, but `..` must never reach a path join.
+        if raw.contains("..") {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("session: id may not contain '..': {raw:?}"),
             ));
         }
         let first = bytes[0];
@@ -123,6 +137,7 @@ mod tests {
             "has space",
             "has/slash",
             "has\\slash",
+            "bad..id",
             "ünicode",
         ] {
             assert!(SessionId::parse(bad).is_err(), "{bad} should be refused");

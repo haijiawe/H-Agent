@@ -12,7 +12,7 @@
 //! the tests can be checked by hand.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agent_schedule::{parse_rule, Due, Registry, Task};
 
@@ -194,19 +194,6 @@ fn parse_instant(text: &str) -> std::result::Result<i64, String> {
     ))
 }
 
-fn data_dir(stderr: &mut dyn Write, command: &str) -> std::result::Result<PathBuf, i32> {
-    match crate::default_data_dir() {
-        Ok(dir) => Ok(dir),
-        Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "agent schedule {command}: read config: {}",
-                one_line(err.message())
-            );
-            Err(EXIT_FAILURE)
-        }
-    }
-}
 
 fn registry(dir: &Path) -> Registry {
     Registry::open(dir.join("schedule"))
@@ -267,7 +254,7 @@ fn add(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
             return EXIT_USAGE;
         }
     };
-    let dir = match data_dir(stderr, "add") {
+    let dir = match crate::goalcmd::data_dir(stderr, "agent schedule add") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -341,7 +328,7 @@ fn list(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
         Ok(flags) => flags,
         Err(code) => return code,
     };
-    let dir = match data_dir(stderr, "list") {
+    let dir = match crate::goalcmd::data_dir(stderr, "agent schedule list") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -435,7 +422,7 @@ fn remove(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
         Ok(flags) => flags,
         Err(code) => return code,
     };
-    let dir = match data_dir(stderr, "remove") {
+    let dir = match crate::goalcmd::data_dir(stderr, "agent schedule remove") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -560,7 +547,7 @@ fn run_due(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             return EXIT_USAGE;
         }
     };
-    let dir = match data_dir(stderr, "run") {
+    let dir = match crate::goalcmd::data_dir(stderr, "agent schedule run") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -746,7 +733,7 @@ fn history(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             return EXIT_USAGE;
         }
     };
-    let dir = match data_dir(stderr, "history") {
+    let dir = match crate::goalcmd::data_dir(stderr, "agent schedule history") {
         Ok(dir) => dir,
         Err(code) => return code,
     };
@@ -871,7 +858,7 @@ mod tests {
         assert!(stderr.is_empty());
     }
 
-    fn temp_dir(label: &str) -> PathBuf {
+    fn temp_dir(label: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir()
             .join("agent-schedule-cmd-test")
             .join(format!("{}-{}", label, std::process::id()));

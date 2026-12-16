@@ -113,6 +113,8 @@ describe('MorrowHostShell retry prompt', () => {
     expect(labels).toEqual([
       '文件工作台',
       '运行',
+      '计划',
+      '手稿',
       '目标与定时',
       '轨迹',
       '后台任务',
@@ -126,7 +128,7 @@ describe('MorrowHostShell retry prompt', () => {
     interact(() => run.click());
     expect(view.container.querySelector('[data-panel="run"]')).not.toBeNull();
     const active = view.container.querySelector('.mo-host-tab.is-active');
-    expect(active?.textContent).toContain('运行');
+    expect(active?.textContent).toContain('详情');
     view.unmount();
   });
 
@@ -295,7 +297,7 @@ describe('MorrowHostShell retry prompt', () => {
     window.localStorage.clear();
     const view = mountHost(null);
     const menu = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
-      (node) => node.textContent?.trim() === '面板' && node.classList.contains('mo-host-desktop-only'),
+      (node) => node.textContent?.trim().startsWith('面板') && node.classList.contains('mo-host-desktop-only'),
     );
     interact(() => menu?.click());
     const preview = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
@@ -326,8 +328,30 @@ describe('MorrowHostShell retry prompt', () => {
       />,
     );
     const active = view.container.querySelector('.mo-host-tab.is-active');
-    expect(active?.textContent).toContain('浏览器预览');
+    expect(active?.textContent).toContain('浏览器');
     expect(view.container.querySelector('[data-testid="browser-panel"]')).not.toBeNull();
+    view.unmount();
+    window.localStorage.clear();
+  });
+
+  it('opens the manuscript tab and toggles right-rail fullscreen', () => {
+    window.localStorage.clear();
+    const view = mountHost(null);
+    const tabs = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mo-host-tab-main'));
+    const manuscriptTab = tabs.find((node) => node.textContent?.includes('手稿'));
+    expect(manuscriptTab).toBeDefined();
+    interact(() => manuscriptTab?.click());
+    expect(view.container.querySelector('[data-panel="manuscript"]')).not.toBeNull();
+    expect(view.container.textContent).toContain('复制 Markdown');
+
+    const toggle = view.container.querySelector<HTMLButtonElement>('button[aria-label="全屏"]');
+    expect(toggle).not.toBeNull();
+    interact(() => toggle?.click());
+    expect(view.container.querySelector('.mo-host-root')?.classList.contains('is-right-fullscreen')).toBe(true);
+    const exit = view.container.querySelector<HTMLButtonElement>('button[aria-label="退出全屏"]');
+    expect(exit).not.toBeNull();
+    interact(() => exit?.click());
+    expect(view.container.querySelector('.mo-host-root')?.classList.contains('is-right-fullscreen')).toBe(false);
     view.unmount();
     window.localStorage.clear();
   });
@@ -352,7 +376,7 @@ describe('MorrowHostShell retry prompt', () => {
     const view = mount(host(demoModel(DEMO_PRIMARY_ID)));
     view.rerender(host({ ...demoModel(DEMO_PRIMARY_ID), workbench: 'coding' }));
     const active = view.container.querySelector('.mo-host-tab.is-active');
-    expect(active?.textContent).toContain('浏览器预览');
+    expect(active?.textContent).toContain('浏览器');
     expect(view.container.querySelector('[data-testid="browser-panel"]')).not.toBeNull();
     view.unmount();
     window.localStorage.clear();

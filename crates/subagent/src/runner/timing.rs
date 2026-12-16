@@ -31,7 +31,7 @@ use std::path::Path;
 use agent_core::{Error, ErrorKind, Event, EventType, Result};
 use serde_json::Value;
 
-use crate::child::{child_log_path, is_child_id};
+use crate::child::{child_log_path, is_child_id, is_session_id};
 use crate::list;
 
 /// One child's turn timing, as its own log proves it.
@@ -248,17 +248,3 @@ fn take_indexed(open: &mut Vec<(u64, i64)>, index: u64) -> Option<i64> {
     Some(open.remove(at).1)
 }
 
-/// Whether `id` may be joined under `<data_dir>/sessions`.
-///
-/// Session ids are not child ids — they carry `_` — so [`is_child_id`] cannot be
-/// reused. What matters is the same thing: the value is one path segment. The
-/// contents are otherwise not checked, because a reader must be able to read a
-/// log it has never seen (AGENTS.md law 2).
-fn is_session_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id != "."
-        && id != ".."
-        && !id.contains('/')
-        && !id.contains('\\')
-}

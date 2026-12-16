@@ -199,25 +199,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
 }
 
 fn resolve_roots(opt: &Options) -> Vec<PathBuf> {
-    if !opt.roots.is_empty() {
-        return opt.roots.iter().map(PathBuf::from).collect();
-    }
-    let data_dir = if opt.data_dir.trim().is_empty() {
-        crate::default_data_dir().unwrap_or_else(|_| PathBuf::from("."))
-    } else {
-        PathBuf::from(opt.data_dir.trim())
-    };
     let cfg = config_for(opt);
-    let configured: Vec<PathBuf> = cfg
-        .expert_roots()
-        .into_iter()
-        .filter(|root| !root.trim().is_empty())
-        .map(PathBuf::from)
-        .collect();
-    if !configured.is_empty() {
-        return configured;
-    }
-    vec![data_dir.join("experts")]
+    crate::roots::resolve(&opt.roots, &opt.data_dir, cfg.expert_roots(), "experts")
 }
 
 fn config_for(opt: &Options) -> agent_config::Config {
@@ -237,11 +220,7 @@ fn config_for(opt: &Options) -> agent_config::Config {
 
 fn data_dir(opt: &Options) -> PathBuf {
     let cfg = config_for(opt);
-    if cfg.data_dir.trim().is_empty() {
-        PathBuf::from(".")
-    } else {
-        PathBuf::from(cfg.data_dir.trim())
-    }
+    crate::paths::configured_dir(&cfg.data_dir)
 }
 
 fn scan_roots(
@@ -265,7 +244,7 @@ fn scan_roots(
 /// is waiting on, and what the leads journalled. This is the reader that turns
 /// the board and journal files into something a person can look at.
 fn view(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let positionals = positional(args, "view");
+    let positionals = crate::positional::positional(args, "view", VALUE_FLAGS);
     let Some(dir) = positionals.first().copied() else {
         let _ = writeln!(stderr, "agent team: view needs a board directory");
         return EXIT_USAGE;
@@ -394,7 +373,7 @@ fn run_team(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let positionals = positional(args, "run");
+    let positionals = crate::positional::positional(args, "run", VALUE_FLAGS);
     let Some(slug) = positionals.first().copied() else {
         return usage(stderr, "run needs a team slug");
     };
@@ -654,7 +633,7 @@ fn workflow_run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let positionals = positional(args, "workflow");
+    let positionals = crate::positional::positional(args, "workflow", VALUE_FLAGS);
     let Some(path) = positionals.first().copied() else {
         return usage(stderr, "workflow needs a file");
     };
@@ -851,41 +830,6 @@ fn known(sets: &[agent_experts::Set]) -> String {
     names.join(", ")
 }
 
-fn positional<'a>(args: &'a [String], command: &str) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut seen_command = false;
-    let mut stop_flags = false;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if stop_flags {
-            out.push(arg);
-            i += 1;
-            continue;
-        }
-        if arg == command && !seen_command {
-            seen_command = true;
-            i += 1;
-            continue;
-        }
-        if arg == "--" {
-            stop_flags = true;
-            i += 1;
-            continue;
-        }
-        if let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) {
-            if !name.contains('=') && VALUE_FLAGS.contains(&name) {
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        out.push(arg);
-        i += 1;
-    }
-    out
-}
 
 fn now_secs() -> i64 {
     agent_core::now_millis() / 1000

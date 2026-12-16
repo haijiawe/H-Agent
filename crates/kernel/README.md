@@ -2,7 +2,7 @@
 dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
-public: [Agent, AgentOptions, AgentRegistry, EventLog, Cancel, Cause, ModelSelection, PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolRunner, ToolResult, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, AgentScope, ScopeRegistry, ScopedTool, Store, StoreOptions, SqliteLog, Migration, MigrationReport, MIGRATIONS, migrate_file, migrate_value, open_migrated, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, ToolMiddleware, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
+public: [Agent, AgentOptions, AgentRegistry, EventLog, AgentDefaults, RunResult, Inbox, Msg, Target, ConsumedWork, TurnConsumption, TurnWork, fold_consumed_work, is_empty_completion, ContextBudget, PruneOptions, Pruned, Clock, AttachmentHook, DeltaHook, ReasoningHook, SteeringHook, TextHook, Cancel, Cause, ModelSelection, PromptSections, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolRunner, ToolResult, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, CacheMode, CachePolicy, CacheScope, UNKNOWN, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, AgentScope, ScopeRegistry, ScopedTool, Store, StoreOptions, SqliteLog, Migration, MigrationReport, MIGRATIONS, migrate_file, migrate_value, open_migrated, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, ToolMiddleware, Limits, DefaultLimits, Policy, Decision, ApprovalRequest, Approver, AskRequest, Asker, RemoteSandbox, RemoteShell, Sandbox, SandboxPolicy, Enforcement, Workbench, WorkbenchSet, builtin_workbenches, McpAuth, CapabilityDescriptor, CapabilitySource, SessionLease, SessionMeta, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
 may_import: [agent-agent, agent-config, agent-core, agent-llm, agent-runtime, agent-session, agent-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
@@ -38,6 +38,20 @@ let (result, error) = agent.run("ping");
 以及写一个 provider 要用到的 `Request`、`Stream`、`Delta`、`ToolCallDelta`；`Runtime`、`RuntimeOptions`、`Host`；
 `build`、`BuildOptions`、`BuildOptionsBuilder`、`WiredTools`；`Call`、`CallResult`、`Class`、`Executor`、`Registry`、
 `Tool`、`Rule`、`Rules`；`Config`；`Event`、`EventType`、`Error`、`ErrorKind`、`Result`。
+
+宿主自己实现一条边界时要用到的接缝也在门面上：
+
+- **审批与追问**：`Approver`、`ApprovalRequest`、`Decision`、`Asker`、`AskRequest`、`Policy`。
+- **限制与沙箱**：`Limits`、`DefaultLimits`、`Sandbox`、`SandboxPolicy`、`Enforcement`、`RemoteShell`、`RemoteSandbox`。
+- **工作台、MCP 与能力描述**：`Workbench`、`WorkbenchSet`、`builtin_workbenches`、`McpAuth`、`CapabilityDescriptor`、
+  `CapabilitySource`。
+- **回合结果与队列**：`RunResult`、`Inbox`、`Msg`、`Target`、`ContextBudget`、`PruneOptions`、`Pruned`、`AgentDefaults`、
+  `Clock`、四类 hook 接缝。消费状态用 `ConsumedWork`、`TurnConsumption`、`TurnWork`、`fold_consumed_work`、
+  `is_empty_completion` 读取，不要求宿主自己重读原始事件。
+- **缓存与跨进程所有权**：`CachePolicy`、`CacheMode`、`CacheScope`、`UNKNOWN`、`SessionLease`、`SessionMeta`。
+
+`crates/kernel/tests/facade_surface.rs` 只用 `agent_kernel::*` 编译并运行这些小接缝：自定义审批/追问/策略/沙箱、
+内置工作台、默认值应用、租约获取与消费折叠。少导出一个参数类型，它就会先编译失败。
 
 装配也是承诺的一部分。只导出 `Tool` 而不导出 `build`，宿主就只能自己复制一遍 wiring——那正是这个 crate
 要消灭的事。所以装配门也在这里：`BuildOptions::builder(cfg, provider, model, data_dir, workspace, mode)`

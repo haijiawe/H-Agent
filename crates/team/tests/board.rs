@@ -39,6 +39,61 @@ fn board(label: &str) -> Board {
 }
 
 #[test]
+fn a_leftover_lock_file_without_a_live_owner_does_not_block_writes() {
+    let root = temp_dir("leftover-lock");
+    std::fs::write(root.join("board.lock"), b"999999\n").expect("write leftover lock");
+    let board = Board::open(root.clone()).expect("open board");
+    let started = std::time::Instant::now();
+    let task = board
+        .add_task(NewTask::new("after a crash").id("t1"))
+        .expect("a dead process's lock file must not block the board");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "the stale file added a wait: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(task.id, "t1");
+    assert!(
+        root.join("board.lock").exists(),
+        "the lock file is the handle's substrate, not something to unlink"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn separate_board_handles_still_serialize_one_transition() {
+    let root = temp_dir("two-handles");
+    Board::open(root.clone())
+        .expect("open setup board")
+        .add_task(NewTask::new("contended").id("t1"))
+        .expect("add task");
+    let gate = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for owner in ["alpha", "beta"] {
+        let root = root.clone();
+        let gate = Arc::clone(&gate);
+        handles.push(std::thread::spawn(move || {
+            let board = Board::open(root).expect("open board");
+            gate.wait();
+            board.claim("t1", 1, owner)
+        }));
+    }
+    let results: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("join claim thread"))
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(result, Err(error) if error.kind() == ErrorKind::Conflict))
+            .count(),
+        1
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_new_task_starts_pending_at_revision_one() {
     let board = board("new");
     let task = board

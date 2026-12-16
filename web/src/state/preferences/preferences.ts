@@ -45,7 +45,7 @@ export type SidebarGroupBy = 'workspace' | 'flat';
 
 export const SIDEBAR_GROUP_BY: readonly SidebarGroupBy[] = ['workspace', 'flat'];
 
-export const DEFAULT_SIDEBAR_GROUP_BY: SidebarGroupBy = 'workspace';
+export const DEFAULT_SIDEBAR_GROUP_BY: SidebarGroupBy = 'flat';
 
 /** 已归档会话的显隐：默认藏起来，可混排，也可只看归档。 */
 export type SidebarArchived = 'hide' | 'show' | 'only';

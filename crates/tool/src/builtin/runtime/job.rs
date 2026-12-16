@@ -1132,22 +1132,14 @@ fn job_row(job: &JobRecord, _workspace: &Path) -> Value {
 
 impl Drop for JobManager {
     fn drop(&mut self) {
-        if let Ok(jobs) = self.jobs.lock() {
-            for job in jobs.values().filter(|job| job.owned) {
-                job.cancelled.store(true, Ordering::Relaxed);
-            }
-        }
+        self.cancel_all();
     }
 }
 
 impl JobTool {
     pub fn new(limits: Limits, sandbox: Option<Arc<dyn agent_exec::Sandbox>>) -> Self {
         Self {
-            limits: if limits.max_bytes <= 0 && limits.max_lines <= 0 {
-                Limits::default()
-            } else {
-                limits
-            },
+            limits: effective_limits(limits),
             manager: Arc::new(JobManager::new(sandbox)),
             receipts: None,
         }
@@ -1163,21 +1155,12 @@ impl JobTool {
         self
     }
 
-    fn finish_start(&self, claim: Claim, mut result: ToolResult) -> ToolResult {
-        if let Err(err) = claim.finish(&result) {
-            result.output = format!(
-                "{}\n\n[idempotency] the start returned, but its receipt could not be recorded: {err}. Do not retry this key: a job may have started and the receipt cannot prove it. Check action=list, then use a new key only if you intend another job.",
-                result.output
-            );
-            result.is_error = true;
-            result.code = receipt::CODE_FAILED.to_string();
-            result
-                .meta
-                .insert("idempotencyReceiptFailed".into(), json!(true));
-        } else {
-            result.meta.insert("idempotentReplay".into(), json!(false));
-        }
-        result
+    fn finish_start(&self, claim: Claim, result: ToolResult) -> ToolResult {
+        claim.finish_tool(
+            result,
+            "the start returned",
+            "Check action=list, then use a new key only if you intend another job.",
+        )
     }
 }
 

@@ -3,7 +3,7 @@ dir: crates/server
 layer: L3
 role: HTTP/1.1 and WebSocket over the session log
 public: [Server, OpenTurn, Call, Reply, Report, Entry]
-may_import: [agent-core, agent-session, agent-protocol, agent-agent, agent-goal, agent-subagent, agent-schedule]
+may_import: [agent-core, agent-session, agent-protocol, agent-agent, agent-goal, agent-subagent, agent-schedule, agent-runtime]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet

@@ -182,34 +182,26 @@ pub struct Message {
 }
 
 impl Message {
-    pub fn user(text: impl Into<String>) -> Self {
+    fn text(role: Role, text: impl Into<String>) -> Self {
         Self {
-            role: Role::User,
+            role,
             content: text.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
             parts: Vec::new(),
         }
+    }
+
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::text(Role::User, text)
     }
 
     pub fn system(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::System,
-            content: text.into(),
-            tool_calls: Vec::new(),
-            tool_call_id: None,
-            parts: Vec::new(),
-        }
+        Self::text(Role::System, text)
     }
 
     pub fn assistant(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::Assistant,
-            content: text.into(),
-            tool_calls: Vec::new(),
-            tool_call_id: None,
-            parts: Vec::new(),
-        }
+        Self::text(Role::Assistant, text)
     }
 
     pub fn tool_result(id: impl Into<String>, text: impl Into<String>) -> Self {

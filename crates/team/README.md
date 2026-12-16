@@ -18,7 +18,7 @@ gate: cargo test -p agent-team --offline
 
 一个 `subagent` 调用只能串行地委托**一件**自足的事。专家团队是另一种形状的工作：几个 worker 同时跑，它们不能抢同一件任务，要能互相留话，最后调用方要拿到**一份**确定的报告而不是 N 份交错的日志。本 crate 就是这三件事：
 
-- **任务板** `<root>/board.json`（格式 v2）。每次状态迁移（`claim`/`complete`/`reopen`/`edit`/`set_dependencies`/`reassign`）都要求调用方带上 `expected_revision`，不匹配就是 `conflict`。比较并交换（CAS）才是重点：两个 worker 认领同一件任务，是本 crate 存在的理由，而单靠一把锁只会让后到的认领覆盖先到的。每次写入先取 `<root>/board.lock` 互斥文件锁（超过 30 秒的陈旧锁文件会被清掉），在锁内重读磁盘 `board.json` 再做 CAS 与临时文件替换，所以同一台机器上的多个进程不会互相覆盖；读方法每次重读磁盘快照，过期读由 revision 在写时拦截。v1（无租约字段）仍可读，下一次写入按 v2 落盘；高于 v2 的版本拒绝。
+- **任务板** `<root>/board.json`（格式 v2）。每次状态迁移（`claim`/`complete`/`reopen`/`edit`/`set_dependencies`/`reassign`）都要求调用方带上 `expected_revision`，不匹配就是 `conflict`。比较并交换（CAS）才是重点：两个 worker 认领同一件任务，是本 crate 存在的理由，而单靠一把锁只会让后到的认领覆盖先到的。每次写入先对 `<root>/board.lock` 打开句柄并获取操作系统级互斥文件锁（进程退出即释放，残留文件本身不代表持锁），在锁内重读磁盘 `board.json` 再做 CAS 与临时文件替换，所以同一台机器上的多个进程不会互相覆盖；读方法每次重读磁盘快照，过期读由 revision 在写时拦截。v1（无租约字段）仍可读，下一次写入按 v2 落盘；高于 v2 的版本拒绝。
 - **任务租约与回收**：`Board::claim_with_lease`/`try_claim_with_lease` 给认领加 `leaseUntil`；`recover_expired_leases(now)` 把过期 `in_progress` 收回 `pending` 并推进 revision，使旧 owner 的完成/重开因 conflict 被拒；`renew_leases(owners, lease_ms)` 只延长指定 owner 的活动租约，是心跳不是状态迁移，不动 revision。`Plan::task_lease_ms(ms)`（`lease_ms()`/`task_lease_ms` 可查）让调度器在预认领和 `TaskBoard` 动态认领时带租约，运行期间按 `lease/3` 间隔起心跳线程续租，开跑前先回收过期认领并把每一条写进 `Report.problems`。默认无租约、过期不自动回收。用户入口是 `agent team run --lease-ms <MS>` 与 team 工具 `leaseMs`。
 - **邮箱** `<root>/inbox/<worker>.jsonl`，只追加，每行一条 JSON 消息，按 worker 各有一个游标。worker 没在跑也有邮箱，所以"先发消息、稍后启动"是正常的，不是特例。调度器在启动前 drain 一次交给 `Call.mail`，并把同一个 `Mailbox` 克隆放进 `Call.mailbox`；能轮询的 runner 在运行中继续 `drain` 只会看到启动后新到的消息。`CommandRunner` 不轮询，运行中到达的消息留在 inbox，下一次 dispatch 才投递。
 - **调度** `run(&Plan, &Board, &dyn WorkerRunner) -> Report`：`std::thread` 作用域线程（没有 async 运行时，没有线程池 crate），在飞数量有上界（`max_parallel`，默认 4），每个 worker 有自己的转录文件 `<root>/workers/<name>.jsonl`，最后按名字排序的确定性报告。
@@ -69,7 +69,7 @@ gate: cargo test -p agent-team --offline
 - **不要在这里跑模型。** `WorkerRunner` 是接缝，模型支持的 runner 属于调用方（lead 的接线工作）。本 crate 只提供 trait、一个测试替身和一个起进程的实现；`CommandRunner` 是"今天就能用"的诚实退路，不是最终形态。
 - **不要把写作用域警告变成锁。** 两个 worker 动相邻文件经常没问题、有时是故意的（一个写测试、一个写实现）。因为一条警告就拒绝认领，会教会所有调用方忽略警告，那么真正要紧的那一次就没人读了。所以它只出现在报告里。
 - **不要用 `warned_scopes` 当"并发安全"的证明。** 它是前缀比较的**提示**：`crates/team/src` 与 `crates/team/src/board/board.rs` 会命中，`src/a` 与 `src/ab` 不会（按路径分量比较，不是字符串前缀）；非 Windows 上大小写敏感，Windows 上不敏感。它读不懂真正的文件、也不做任何解析。
-- **不要指望任务板是跨机器的。** 它靠"临时文件 + rename"原子替换、`board.lock` 文件锁与每次写前重读磁盘，对同一台机器上的多个进程成立（租约回收需要至少一个进程带 `task_lease_ms` 运行或显式调用回收），对网络共享不承诺；锁文件超过 30 秒视为陈旧并清掉，因此单次过渡不应长到 30 秒。
+- **不要指望任务板是跨机器的。** 它靠"临时文件 + rename"原子替换、操作系统级 `board.lock` 文件锁与每次写前重读磁盘，对同一台机器上的多个进程成立（租约回收需要至少一个进程带 `task_lease_ms` 运行或显式调用回收），对网络共享不承诺；锁由打开的文件句柄持有，进程退出或崩溃后由操作系统释放。
 - **不要把 journal 当锁，也不要拿它当状态源。** journal 只回答"某个 Lead 的操作按什么顺序发生"，它不排他、不阻止并发写、也不是任务当前状态的真相（真相在 board）。同理，**不要指望 journal 的 `seq` 在跨进程时唯一**：同一进程内每个 Lead 一把锁，`seq` 严格递增；两个进程同时给同一 Lead 记录可能挑到同一个 `seq`——任务板已经能跨进程 CAS，但 journal 仍不做这种仲裁。
 - **不要以为认领只发生在 worker 线程里。** 分配好的任务仍由 `run` 在起线程**之前**按名字顺序替整个 roster 预认领，然后才并发跑；否则同一份 plan 每次会给不同的 worker 拿到那件任务，团队结果就依赖线程调度了。只有显式 `pull(true)` 且 runner 自己调用 `Call.tasks.claim_next()` 的 worker 才会在运行中额外认领，仍走 `Board` 的 CAS；同一件 ready 任务在两个 worker 之间仍然只有一个能成功。CAS 的竞态在它该被测的地方测——`Board::claim` 与 `TaskBoard::claim_next`。
 - **不要以为空 roster 是成功。** `Report::ok()` 对"一个 worker 都没跑"返回 `false`：没发生的事不能被读成做完了。

@@ -2525,11 +2525,7 @@ impl Config {
     /// home. `~user` is left alone: guessing another account's home is worse
     /// than reporting a missing root.
     pub fn skill_roots(&self) -> Vec<String> {
-        self.skills
-            .roots
-            .iter()
-            .map(|root| expand_tilde(root))
-            .collect()
+        expanded_roots(&self.skills.roots)
     }
 
     /// The skill roots for one turn: the configured ones, then — only when
@@ -2574,21 +2570,13 @@ impl Config {
     /// Configured expert roots with a leading `~` expanded, same rule as
     /// [`Config::skill_roots`].
     pub fn expert_roots(&self) -> Vec<String> {
-        self.experts
-            .roots
-            .iter()
-            .map(|root| expand_tilde(root))
-            .collect()
+        expanded_roots(&self.experts.roots)
     }
 
     /// Configured workbench roots with a leading `~` expanded, same rule as
     /// [`Config::expert_roots`].
     pub fn workbench_roots(&self) -> Vec<String> {
-        self.workbench
-            .roots
-            .iter()
-            .map(|root| expand_tilde(root))
-            .collect()
+        expanded_roots(&self.workbench.roots)
     }
 
     /// Whether a sandboxed child may use the network.
@@ -3015,6 +3003,10 @@ pub fn default_path() -> Result<PathBuf> {
 
 fn nonempty_var(name: &str) -> Option<std::ffi::OsString> {
     env::var_os(name).filter(|value| !value.is_empty())
+}
+
+fn expanded_roots(roots: &[String]) -> Vec<String> {
+    roots.iter().map(|root| expand_tilde(root)).collect()
 }
 
 fn expand_tilde(path: &str) -> String {

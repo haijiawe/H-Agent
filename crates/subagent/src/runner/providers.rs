@@ -29,6 +29,13 @@ impl Providers {
         Self::default()
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<dyn Backend>>> {
+        match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
     /// Register a backend under its own `name()`. A second provider with the
     /// same name is refused: silently replacing one would make "which backend
     /// ran my child" a function of registration order.
@@ -48,10 +55,7 @@ impl Providers {
                 "subagent: a provider needs a non-empty name",
             ));
         }
-        let mut map = match self.inner.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut map = self.lock();
         if map.contains_key(name) {
             return Err(Error::new(
                 ErrorKind::Conflict,
@@ -63,18 +67,11 @@ impl Providers {
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Backend>> {
-        let map = match self.inner.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        map.get(name).map(Arc::clone)
+        self.lock().get(name).map(Arc::clone)
     }
 
     pub fn names(&self) -> Vec<String> {
-        let map = match self.inner.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let map = self.lock();
         map.keys().cloned().collect()
     }
 
@@ -83,10 +80,7 @@ impl Providers {
     }
 
     pub fn len(&self) -> usize {
-        match self.inner.lock() {
-            Ok(guard) => guard.len(),
-            Err(poisoned) => poisoned.into_inner().len(),
-        }
+        self.lock().len()
     }
 }
 

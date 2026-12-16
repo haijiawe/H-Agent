@@ -311,11 +311,34 @@ impl Store {
     /// overwritten: the log is the only place identity and order exist, and a
     /// caller that supplies them could supply them wrongly.
     pub fn append(&self, event: &Event) -> Result<u64> {
+        self.with_writer(|inner| self.append_to(inner, event))
+    }
+
+    /// Append several records as one encoded write: either every line reaches
+    /// the file in one `write_all`, or none of them is exposed as a complete
+    /// record (a failed write is truncated back to the previous length).
+    ///
+    /// Used for log moves that need two rows to mean one operation (for
+    /// example moving a queued message from `next-turn` to `next-step`).
+    pub fn append_many(&self, events: &[Event]) -> Result<Vec<u64>> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_writer(|inner| self.append_many_to(inner, events))
+    }
+
+    /// Serialize one write through the process-wide writer state and this
+    /// handle's mutex, take the OS lock once, and bump the shared generation
+    /// after any attempt that reached the write path.
+    fn with_writer<T>(
+        &self,
+        write: impl FnOnce(&mut Inner) -> Result<T>,
+    ) -> Result<T> {
         if self.external_lock.load(Ordering::Acquire) {
             // `lock_exclusive` already holds the process-wide writer state and
             // the sidecar lock. Re-taking either here would deadlock.
             let mut inner = self.lock();
-            return self.append_to(&mut inner, event);
+            return write(&mut inner);
         }
 
         // Process-wide writer state first, this handle's mutex second. Every
@@ -354,62 +377,11 @@ impl Store {
         if just_acquired || inner.seen_generation != state.generation {
             refresh_locked(&mut inner)?;
         }
-        let result = self.append_to(&mut inner, event);
+        let result = write(&mut inner);
         // Bump after *any* attempt that reached the write path. A failed
         // `sync_data` can leave a complete line on disk while returning an
         // error, and a failed `write_all` can leave bytes behind; either way
         // other handles must rescan rather than trust their cached seq.
-        state.generation = state.generation.wrapping_add(1);
-        inner.seen_generation = state.generation;
-        result
-    }
-
-    /// Append several records as one encoded write: either every line reaches
-    /// the file in one `write_all`, or none of them is exposed as a complete
-    /// record (a failed write is truncated back to the previous length).
-    ///
-    /// Used for log moves that need two rows to mean one operation (for
-    /// example moving a queued message from `next-turn` to `next-step`).
-    pub fn append_many(&self, events: &[Event]) -> Result<Vec<u64>> {
-        if events.is_empty() {
-            return Ok(Vec::new());
-        }
-        if self.external_lock.load(Ordering::Acquire) {
-            // `lock_exclusive` already holds the process-wide writer state and
-            // the sidecar lock. Re-taking either here would deadlock.
-            let mut inner = self.lock();
-            return self.append_many_to(&mut inner, events);
-        }
-
-        let mut state = self
-            .writer
-            .state
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let mut inner = self.lock();
-        let mut just_acquired = false;
-        if !state.held {
-            self.writer.file.try_lock().map_err(|error| match error {
-                std::fs::TryLockError::WouldBlock => Error::new(
-                    ErrorKind::Conflict,
-                    format!(
-                        "store: {} is being written by another process; \
-                         close that writer before appending",
-                        inner.path.display()
-                    ),
-                ),
-                std::fs::TryLockError::Error(error) => Error::new(
-                    ErrorKind::Io,
-                    format!("store: could not acquire write lock: {error}"),
-                ),
-            })?;
-            state.held = true;
-            just_acquired = true;
-        }
-        if just_acquired || inner.seen_generation != state.generation {
-            refresh_locked(&mut inner)?;
-        }
-        let result = self.append_many_to(&mut inner, events);
         state.generation = state.generation.wrapping_add(1);
         inner.seen_generation = state.generation;
         result

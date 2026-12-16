@@ -17,7 +17,7 @@ use agent_tool::{Registry, Rule, Tool, ACTION_ALLOW};
 
 use crate::bridges;
 
-use super::{restrict_skills, skill_tool, BuildOptions, Notes, SKILL_TOOL_NAME};
+use super::{restrict_skills, skill_tool, BuildOptions, Notes};
 
 /// Scan the operator's expert roots and apply the workbench's expert selection.
 ///
@@ -78,15 +78,16 @@ pub(super) fn register_expert_tool(
 ) {
     if let Some(set) = expert_set {
         if !bridges::expert_slugs(set).is_empty() {
-            registry.register_arc(Arc::new(bridges::ExpertTool::new(
-                set.clone(),
-                options.limits,
-            )));
             // Reading a roster touches nothing outside this process, so every
             // mode may do it. Without a rule the mode fallback decides, and in
             // `read-only` and `workspace-write` the fallback is `deny`: the tool
             // would be registered and unusable, which reads as a missing feature.
-            bridge_rules.push(Rule::new(bridges::EXPERT_TOOL_NAME, "", ACTION_ALLOW));
+            super::register_fixed(
+                registry,
+                Arc::new(bridges::ExpertTool::new(set.clone(), options.limits)),
+                Some(ACTION_ALLOW),
+                bridge_rules,
+            );
         }
     }
 }
@@ -140,12 +141,16 @@ pub(super) fn add_skills(
                 }
             }
             if !set.skills.is_empty() {
-                registry.register(skill_tool(set, options.limits));
                 // The skill tool only reads the operator-configured skill
                 // roots. Like memory, it must stay available in every
                 // sandbox mode; without this rule the confined modes fall
                 // through to `deny` and advertise a tool that cannot run.
-                bridge_rules.push(Rule::new(SKILL_TOOL_NAME, "", ACTION_ALLOW));
+                super::register_fixed(
+                    registry,
+                    Arc::new(skill_tool(set, options.limits)),
+                    Some(ACTION_ALLOW),
+                    bridge_rules,
+                );
             }
         }
         Err(err) => notes.push(format!("skill: scan: {}", err.message())),
@@ -170,18 +175,11 @@ pub(super) fn apply_workbench(
     // Two names are registered later, once the policy exists. They count as
     // available here so a pack may name them; the check at the end of `build`
     // catches the case where building one of them failed.
-    if team_wanted {
-        available.push(bridges::TEAM_TOOL_NAME.to_string());
-    }
-    if options.cfg.subagent.max_depth > 0 {
-        available.push(agent_subagent::TOOL_NAME.to_string());
-        // Registered alongside it, from the same runner, whenever the parent is
-        // known: a pack that names `wait_agent` must not be told it is missing.
-        available.push(agent_subagent::LIST_NAME.to_string());
-        available.push(agent_subagent::WAIT_NAME.to_string());
-        available.push(agent_subagent::SEND_NAME.to_string());
-        available.push(agent_subagent::INTERRUPT_NAME.to_string());
-    }
+    available.extend(
+        crate::capability::late_tool_names(team_wanted, options.cfg.subagent.max_depth > 0)
+            .into_iter()
+            .map(str::to_string),
+    );
     available.sort();
     available.dedup();
     let missing = agent_workbench::missing_tools(pack, &available);

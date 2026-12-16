@@ -18,6 +18,9 @@ import type {
   ReactNode,
 } from 'react';
 import { MorrowTitlebar } from './MorrowTitlebar';
+import { HostConvHeader } from './HostConvHeader';
+import { HostTaskBar } from './HostTaskBar';
+import { HostManuscript } from './HostManuscript';
 import { MorrowSidebar } from './MorrowSidebar';
 import { MorrowPalette } from './MorrowPalette';
 import { MorrowConversation } from '../conversation/MorrowConversation';
@@ -36,8 +39,6 @@ import { compactSession, downloadSessionLog, searchPaths } from '../../api/works
 import {
   HOST_PANEL_IDS,
   HOST_PANELS,
-  HOST_PRESET_LABEL_KEYS,
-  HOST_PRESET_ORDER,
   HOST_DEFAULT_SIZES,
   HOST_SIZE_LIMITS,
   HOST_STORAGE_KEY,
@@ -66,6 +67,7 @@ import { ErrorBanner } from '../../components/ui/ErrorBanner';
 import type { FailedTurn } from '../../state/session/retryTurn';
 import { t as ui } from '../../i18n';
 import './morrow-host.css';
+import './morrow-host-shell.css';
 
 /**
  * 文件工作台按需加载：宿主首屏不该为 Monaco 和文件树付一份 eager 预算。
@@ -149,6 +151,24 @@ function HostRunPanel({
           />
         </Suspense>
       </div>
+    </div>
+  );
+}
+
+function HostPlanPanel({ model }: { model: MorrowShellModel }): JSX.Element {
+  const [open, setOpen] = useState(true);
+  const plan = model.planDetail ?? null;
+  if (plan === null || plan.items.length === 0) {
+    return (
+      <div className="mo-host-plan-panel">
+        <p className="mo-host-empty">{ui('morrow.host.run.empty')}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="mo-host-plan-panel">
+      <PlanStrip plan={plan} onOpen={() => setOpen((value) => !value)} />
+      {open ? <PlanPanel plan={plan} /> : null}
     </div>
   );
 }
@@ -277,6 +297,15 @@ function initialHostLayout(
   return { ...layout, activeRight: 'preview', rightOpen: true };
 }
 
+function panelTabLabel(id: HostPanelId): string {
+  switch (id) {
+    case 'files': return '文件';
+    case 'run': return '详情';
+    case 'preview': return '浏览器';
+    default: return panelLabel(id);
+  }
+}
+
 function panelLabel(id: HostPanelId): string {
   const meta = HOST_PANELS.find((panel) => panel.id === id);
   return meta === undefined ? id : ui(meta.labelKey);
@@ -292,10 +321,6 @@ function hostTabId(dock: HostDock, id: HostPanelId): string {
 
 function hostPanelDomId(dock: HostDock, id: HostPanelId): string {
   return `mo-host-panel-${dock}-${id}`;
-}
-
-function presetLabel(preset: HostLayoutState['preset']): string {
-  return preset === 'custom' ? ui('morrow.host.custom') : ui(HOST_PRESET_LABEL_KEYS[preset]);
 }
 
 /**
@@ -386,6 +411,10 @@ function panelContent(
       );
     case 'run':
       return <HostRunPanel model={model} onOpenFile={actions.onOpenFile} />;
+    case 'plan':
+      return <HostPlanPanel model={model} />;
+    case 'manuscript':
+      return <HostManuscript model={model} />;
     case 'work':
       return <HostWorkPanel model={model} onClose={onClose} />;
     case 'trajectory':
@@ -417,6 +446,10 @@ function DockTabs({
   onDrop,
   onDragOver,
   onMenu,
+  badges,
+  fullscreen = false,
+  onToggleFullscreen,
+  onCloseDock,
 }: {
   dock: HostDock;
   ids: readonly HostPanelId[];
@@ -428,6 +461,10 @@ function DockTabs({
   onDrop: (event: ReactDragEvent<HTMLElement>, dock: HostDock, before: HostPanelId | null) => void;
   onDragOver: (event: ReactDragEvent<HTMLElement>) => void;
   onMenu: () => void;
+  badges?: Partial<Record<HostPanelId, string>>;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  onCloseDock?: () => void;
 }): JSX.Element {
   return (
     <div
@@ -480,7 +517,10 @@ function DockTabs({
               }}
             >
               <span className="mo-host-tab-glyph" aria-hidden="true">{panelGlyph(id)}</span>
-              <span className="mo-host-tab-label mo-truncate">{panelLabel(id)}</span>
+              <span className="mo-host-tab-label mo-truncate">{panelTabLabel(id)}</span>
+              {badges?.[id] === undefined ? null : (
+                <span className="mo-host-tab-badge">{badges[id]}</span>
+              )}
             </button>
             <button
               type="button"
@@ -508,6 +548,35 @@ function DockTabs({
       >
         +
       </button>
+      {dock === 'right' && onToggleFullscreen !== undefined ? (
+        <button
+          type="button"
+          className="mo-host-tab-add mo-host-dock-btn"
+          aria-label={fullscreen ? ui('morrow.host.exitFullscreen') : ui('morrow.host.fullscreen')}
+          aria-pressed={fullscreen}
+          title={fullscreen ? ui('morrow.host.exitFullscreen') : ui('morrow.host.fullscreen')}
+          onClick={onToggleFullscreen}
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            {fullscreen
+              ? <path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14" />
+              : <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" />}
+          </svg>
+        </button>
+      ) : null}
+      {dock === 'right' && onCloseDock !== undefined ? (
+        <button
+          type="button"
+          className="mo-host-tab-add mo-host-dock-btn"
+          aria-label={ui('morrow.host.close')}
+          title={ui('morrow.host.close')}
+          onClick={onCloseDock}
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <path d="M3.5 3.5 12.5 12.5M12.5 3.5 3.5 12.5" />
+          </svg>
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -626,7 +695,7 @@ export function MorrowHostShell({
     if (pack === '' || appliedWorkbench.current === pack) return;
     appliedWorkbench.current = pack;
     const current = layoutRef.current;
-    if (current.preset !== 'general' || current.right.length > 0 || current.bottom.length > 0) return;
+    if (current.preset !== 'general') return;
     if (pack === 'coding') {
       const wantsPreview =
         model.activeSessionId !== null && readBrowserUrl(model.activeSessionId) !== null;
@@ -647,6 +716,8 @@ export function MorrowHostShell({
   const [menuQuery, setMenuQuery] = useState('');
   const [layoutCopied, setLayoutCopied] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<HostPanelId | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [rightFullscreen, setRightFullscreen] = useState(false);
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState('');
   const [dragging, setDragging] = useState<HostPanelId | null>(null);
@@ -912,11 +983,21 @@ export function MorrowHostShell({
       setMobilePanel((current) => current ?? layout.right[0] ?? 'files');
       return;
     }
+    setRightFullscreen(false);
     commitLayout((current) => {
       if (current.right.length === 0) return openHostPanel(current, 'files');
       return setHostDockOpen(current, 'right', !current.rightOpen);
     });
   }, [compact, layout.right]);
+
+  useEffect(() => {
+    if (!rightFullscreen) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setRightFullscreen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [rightFullscreen]);
 
   const beginResize = useCallback(
     (dock: HostDock | 'left', event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1043,7 +1124,6 @@ export function MorrowHostShell({
     layout.activeBottom !== null && layout.bottom.includes(layout.activeBottom)
       ? layout.activeBottom
       : (layout.bottom[0] ?? null);
-
   const filteredPanels = useMemo(() => {
     const needle = menuQuery.trim().toLowerCase();
     if (needle === '') return HOST_PANELS;
@@ -1085,24 +1165,52 @@ export function MorrowHostShell({
     </div>
   );
 
+  const tabBadges = useMemo<Partial<Record<HostPanelId, string>>>(() => {
+    const badges: Partial<Record<HostPanelId, string>> = {};
+    const latestChanges = model.turnChanges !== undefined && model.turnChanges.length > 0
+      ? model.turnChanges[model.turnChanges.length - 1]
+      : undefined;
+    if (latestChanges !== undefined && latestChanges.files.length > 0) {
+      badges.files = String(latestChanges.files.length);
+    }
+    const plan = model.plan ?? (model.planDetail == null
+      ? null
+      : {
+          done: model.planDetail.items.filter((item) => item.status === 'completed').length,
+          total: model.planDetail.items.length,
+        });
+    if (plan !== null && plan.total > 0) badges.plan = `${String(plan.done)}/${String(plan.total)}`;
+    if ((model.presents ?? []).length > 0) badges.run = String((model.presents ?? []).length);
+    return badges;
+  }, [model.turnChanges, model.plan, model.planDetail, model.presents]);
+
   const gridStyle = {
-    '--mo-host-left': compact ? '0px' : `${layout.sizes.left}px`,
+    '--mo-host-left': compact || sidebarCollapsed ? '0px' : `${layout.sizes.left}px`,
     '--mo-host-right': compact || !layout.rightOpen || layout.right.length === 0 ? '0px' : `${layout.sizes.right}px`,
     '--mo-host-bottom': compact || !layout.bottomOpen || layout.bottom.length === 0 ? '0px' : `${layout.sizes.bottom}px`,
   } as CSSProperties;
 
-  const rootClass = ['morrow-root', 'mo-host-root', sidebarOpen ? 'has-drawer' : ''].filter(Boolean).join(' ');
+  const rootClass = ['morrow-root', 'mo-host-root', sidebarOpen ? 'has-drawer' : '', compact ? 'is-compact' : '', sidebarCollapsed ? 'is-left-collapsed' : '', rightFullscreen && !compact && layout.rightOpen && layout.right.length > 0 ? 'is-right-fullscreen' : ''].filter(Boolean).join(' ');
+  const workspaceSource = model.workspace || workspace || workspaces?.[0] || '';
+  const workspaceLabel = workspaceSource.split(/[\\/]/).filter(Boolean).pop() ?? workspaceSource;
+  const titlebarModel = workspaceLabel === '' || model.workspace === workspaceLabel
+    ? model
+    : { ...model, workspace: workspaceLabel };
 
   return (
     <div className={rootClass} data-testid="host-shell">
       <div className="mo-host">
         <MorrowTitlebar
-          model={model}
+          model={titlebarModel}
           onLeave={onLeave}
           onOpenSidebar={() => setSidebarOpen(true)}
           sidebarOpen={sidebarOpen}
           onToggleCanvas={toggleRight}
           rightOpen={!compact && layout.rightOpen && layout.right.length > 0}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onToggleLeft={() => setSidebarCollapsed((value) => !value)}
+          leftCollapsed={sidebarCollapsed}
+          showThemeToggle
           extraRight={
             <button
               type="button"
@@ -1157,46 +1265,29 @@ export function MorrowHostShell({
             />
           </aside>
 
+          <HostConvHeader
+            model={model}
+            layout={layout}
+            compact={compact}
+            menuOpen={menuOpen}
+            onApplyPreset={applyPreset}
+            onToggleMenu={() => setMenuOpen((value) => !value)}
+            onToggleRight={toggleRight}
+            onReset={reset}
+          />
+
+          {activeSessionId === null ? null : (
+            <HostTaskBar
+              model={model}
+              workspaceLabel={workspaceLabel}
+              onOpenChanges={openChanges}
+              onOpenPlan={() => open('run')}
+            />
+          )}
+
           <div className="mo-host-center">
             <span className="star-sea-meteor star-sea-meteor-a" aria-hidden="true" />
             <span className="star-sea-meteor star-sea-meteor-b" aria-hidden="true" />
-            <div className="mo-host-toolbar">
-              <span className="mo-host-kicker">{ui('morrow.host.layout')}</span>
-              <div className="mo-host-presets" role="group" aria-label={ui('morrow.host.layout')}>
-                {HOST_PRESET_ORDER.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={'mo-host-preset' + (layout.preset === preset ? ' is-active' : '')}
-                    onClick={() => applyPreset(preset)}
-                  >
-                    {ui(HOST_PRESET_LABEL_KEYS[preset])}
-                  </button>
-                ))}
-                {layout.preset === 'custom' ? <span className="mo-host-preset is-current">{presetLabel(layout.preset)}</span> : null}
-              </div>
-              <span className="mo-host-spacer" />
-              <button
-                type="button"
-                className="mo-host-action mo-host-desktop-only"
-                onClick={() => setMenuOpen((value) => !value)}
-                aria-expanded={menuOpen}
-              >
-                {ui('morrow.host.panel')}
-                {layout.right.length + layout.bottom.length === 0 ? null : (
-                  <span className="mo-host-count mo-mono">{layout.right.length + layout.bottom.length}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="mo-host-action mo-host-desktop-only"
-                onClick={reset}
-                title={ui('morrow.host.reset')}
-              >
-                {ui('morrow.host.reset')}
-              </button>
-            </div>
-
             {menuOpen ? (
               <>
                 <button
@@ -1302,7 +1393,7 @@ export function MorrowHostShell({
               ) : null}
               {model.planDetail !== null && model.planDetail !== undefined ? (
                 <div className="mo-host-planstrip">
-                  <PlanStrip plan={model.planDetail} onOpen={() => open('run')} />
+                  <PlanStrip plan={model.planDetail} onOpen={() => open('plan')} />
                 </div>
               ) : null}
               <div className="app-dock">
@@ -1371,6 +1462,13 @@ export function MorrowHostShell({
                 onDrop={drop}
                 onDragOver={dragOver}
                 onMenu={() => setMenuOpen(true)}
+                badges={tabBadges}
+                fullscreen={rightFullscreen}
+                onToggleFullscreen={() => setRightFullscreen((value) => !value)}
+                onCloseDock={() => {
+                  setRightFullscreen(false);
+                  toggleRight();
+                }}
               />
               {renderDockBody('right', layout.right, rightActive)}
             </aside>
@@ -1405,6 +1503,7 @@ export function MorrowHostShell({
                 onDrop={drop}
                 onDragOver={dragOver}
                 onMenu={() => setMenuOpen(true)}
+                badges={tabBadges}
               />
               {renderDockBody('bottom', layout.bottom, bottomActive)}
             </section>

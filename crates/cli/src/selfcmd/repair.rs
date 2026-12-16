@@ -1000,33 +1000,7 @@ pub(super) fn run_eval_card(
         model,
         "--keep",
     ]);
-    process
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    match process.output() {
-        Ok(output) => {
-            let tail = tail_text(&output.stdout, &output.stderr);
-            let _ = fs::write(log, combined_output(&output.stdout, &output.stderr));
-            Check {
-                command,
-                ran: true,
-                passed: output.status.success(),
-                exit_code: output.status.code(),
-                tail,
-                log: Some(log.display().to_string()),
-            }
-        }
-        Err(err) => Check {
-            command,
-            ran: true,
-            passed: false,
-            exit_code: None,
-            tail: format!("spawn failed: {err}"),
-            log: None,
-        },
-    }
+    finish_eval_process(worktree, process, command, log, None)
 }
 
 pub(super) fn combined_output(stdout: &[u8], stderr: &[u8]) -> Vec<u8> {

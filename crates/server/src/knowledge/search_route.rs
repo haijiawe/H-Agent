@@ -63,10 +63,6 @@ const MAX_SESSION_BYTES: u64 = 32 << 20;
 /// Wide enough to recognise the sentence, narrow enough that twenty hits fit on
 /// a screen.
 const SNIPPET_PAD: usize = 40;
-/// How much of a failure message a diagnostic keeps: it is rendered in a
-/// browser row, not written to a log file.
-const MAX_DIAGNOSTIC: usize = 240;
-
 /// The sessions directory could not be read at all, or **every** session file
 /// failed. A single junk file is a diagnostic, never this.
 #[derive(Debug)]
@@ -210,11 +206,10 @@ fn scan(id: &str, path: &Path, needle: &str, budget: usize) -> Result<Scanned, S
     };
 
     let mut hits = Vec::new();
-    // The title a session shows is the fold of its first non-blank user message,
-    // and a rename outranks it -- the same two rules `server.rs` folds with, applied
-    // here because reading every log twice to borrow that state would double the
-    // cost of a keystroke. `tests/search_route.rs` pins the two to agree.
-    let mut renamed_to: Option<String> = None;
+    // The title a session shows is folded by the same `SessionMeta` the HTTP
+    // session state uses: rename, then model-proposed title, then the first
+    // non-blank user message. `tests/search_route.rs` pins the two to agree.
+    let mut meta = agent_session::SessionMeta::default();
     let mut first_message: Option<String> = None;
     let mut saw_event = false;
     let mut torn = 0usize;
@@ -245,7 +240,7 @@ fn scan(id: &str, path: &Path, needle: &str, budget: usize) -> Result<Scanned, S
                 // touch a file whose records it cannot interpret.
                 return Err(format!(
                     "is not a log this build can read: {}",
-                    short(&error.to_string())
+                    crate::diagnostic::short(&error.to_string())
                 ));
             }
             Err(_) => {
@@ -255,19 +250,13 @@ fn scan(id: &str, path: &Path, needle: &str, budget: usize) -> Result<Scanned, S
         };
         saw_event = true;
         let typ = event.typ.as_str();
-        if typ == EventType::SESSION_RENAMED.0 {
-            let title = payload_str(&event.payload, "title");
-            if !title.is_empty() {
-                renamed_to = Some(title);
-            }
-            continue;
-        }
+        let _ = meta.apply(&event);
         if typ != EventType::USER_MESSAGE.0 && typ != EventType::ASSISTANT_MESSAGE.0 {
             // Every other type is data this route does not search: an unknown
             // type is skipped, counted nowhere, and never an error.
             continue;
         }
-        let text_body = payload_str(&event.payload, "text");
+        let text_body = agent_runtime::session::payload_str(event.payload.as_ref(), &["text"]);
         if text_body.is_empty() {
             continue;
         }
@@ -307,7 +296,7 @@ fn scan(id: &str, path: &Path, needle: &str, budget: usize) -> Result<Scanned, S
             "holds no event this build can read ({torn} line(s) were not JSON)"
         ));
     }
-    let title = renamed_to.or(first_message).unwrap_or_default();
+    let title = meta.display_title(first_message.as_deref());
     for hit in &mut hits {
         hit.title = title.clone();
     }
@@ -367,27 +356,6 @@ fn snippet(text: &str, at: usize, width: usize) -> String {
 /// payload is described by the contract, never enforced by the reader, so a
 /// message whose `text` arrived as something else is a message with nothing to
 /// search rather than a reason to refuse a session.
-fn payload_str(payload: &Option<Value>, key: &str) -> String {
-    payload
-        .as_ref()
-        .and_then(|value| value.get(key))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
-/// One line of somebody else's error message, for a diagnostic rendered in a row.
-fn short(text: &str) -> String {
-    let line = text.lines().next().unwrap_or_default().trim();
-    if line.chars().count() > MAX_DIAGNOSTIC {
-        let mut clipped: String = line.chars().take(MAX_DIAGNOSTIC).collect();
-        clipped.push_str("...");
-        clipped
-    } else {
-        line.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

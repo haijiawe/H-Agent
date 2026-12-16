@@ -1255,7 +1255,7 @@ fn run_plugin_hook(
                     format!("plugin hook {plugin}: after_tool returned a bad result: {why}"),
                 )
             })?;
-            if same_tool_result(&next, result) {
+            if next.same_outcome(result) {
                 Ok(agent_agent::HookOutcome::Unchanged)
             } else {
                 Ok(agent_agent::HookOutcome::ToolResult(next))
@@ -1370,13 +1370,6 @@ fn tool_result_from_json(
     })
 }
 
-fn same_tool_result(a: &agent_agent::ToolResult, b: &agent_agent::ToolResult) -> bool {
-    a.output == b.output
-        && a.is_error == b.is_error
-        && a.code == b.code
-        && a.truncated == b.truncated
-        && a.meta == b.meta
-}
 
 // ---------------------------------------------------------------------------
 // Workflows

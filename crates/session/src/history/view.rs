@@ -44,6 +44,21 @@ pub fn title_from_text(text: &str) -> Option<String> {
     }
 }
 
+/// Resolve the reader-visible title from the two recorded titles and a fallback
+/// derived from the first message: human rename, then model title, then the
+/// first thing the user said. All branches use the same clipping rule.
+pub fn resolve_title(renamed_to: &str, titled: &str, fallback: Option<&str>) -> String {
+    if !renamed_to.trim().is_empty() {
+        title_from_text(renamed_to).unwrap_or_default()
+    } else if !titled.trim().is_empty() {
+        title_from_text(titled).unwrap_or_default()
+    } else {
+        fallback
+            .and_then(title_from_text)
+            .unwrap_or_default()
+    }
+}
+
 /// The status precedence every reader must use.
 ///
 /// `ended` outranks everything: a session that has ended cannot be running,
@@ -102,18 +117,16 @@ impl SessionView {
         // Precedence, in one place: a human rename, then the title the model
         // proposed, then the first thing the user actually said. A title is a
         // label, and a label someone typed outranks one that was guessed.
-        let title = if !snapshot.renamed_to.trim().is_empty() {
-            title_from_text(&snapshot.renamed_to).unwrap_or_default()
-        } else if !snapshot.titled.trim().is_empty() {
-            title_from_text(&snapshot.titled).unwrap_or_default()
-        } else {
-            snapshot
-                .messages
-                .iter()
-                .filter(|message| message.kind == "user")
-                .find_map(|message| title_from_text(&message.text))
-                .unwrap_or_default()
-        };
+        let first_message = snapshot
+            .messages
+            .iter()
+            .filter(|message| message.kind == "user")
+            .find_map(|message| title_from_text(&message.text));
+        let title = resolve_title(
+            &snapshot.renamed_to,
+            &snapshot.titled,
+            first_message.as_deref(),
+        );
         let turns = if snapshot.counters.turns == 0 {
             u32::try_from(snapshot.turns.len()).unwrap_or(u32::MAX)
         } else {

@@ -349,6 +349,11 @@ impl WiredTools {
         self.registry.names()
     }
 
+    /// Every registered capability, classified by source and search deferral.
+    pub fn capabilities(&self) -> Vec<crate::capability::CapabilityDescriptor> {
+        crate::capability::describe_all(&self.registry.names(), self.search_core.as_deref())
+    }
+
     /// Every advertised tool with its description, sorted by name.
     ///
     /// This is the registry view a host turns into the workbench's native-tool
@@ -480,12 +485,7 @@ pub(crate) fn child_catalog(core: &[String], tools: &[ToolSpec]) -> String {
 fn catalog_rows<'a>(core: &[String], tools: &'a [ToolSpec]) -> Vec<&'a ToolSpec> {
     tools
         .iter()
-        .filter(|spec| spec.name != "batch" && spec.name != "tool_search")
-        .filter(|spec| {
-            !spec.name.starts_with(MCP_NAME_PREFIX)
-                && !spec.name.contains(bridges::PLUGIN_NAME_SEPARATOR)
-        })
-        .filter(|spec| !core.iter().any(|name| name == &spec.name))
+        .filter(|spec| crate::capability::is_search_catalog_row(&spec.name, core))
         .collect()
 }
 
@@ -661,6 +661,38 @@ fn register_tool(registry: &Arc<Registry>, tool: Arc<dyn Tool>, notes: &mut Note
     registry.register_arc(tool);
     true
 }
+/// Register a fixed runtime-owned tool and its optional mode rule in one step.
+/// The name is taken from the tool's own spec so the registration and the rule
+/// cannot drift apart.
+fn register_fixed(
+    registry: &Arc<Registry>,
+    tool: Arc<dyn Tool>,
+    action: Option<&str>,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
+) {
+    let name = tool.spec().name;
+    registry.register_arc(tool);
+    if let Some(action) = action {
+        bridge_rules.push(agent_tool::Rule::new(name, "", action));
+    }
+}
+
+/// Register one contributed tool, skipping a name collision with a note, and
+/// add its bridge rule only when the tool actually joined the registry.
+fn register_unique_with_rule(
+    registry: &Arc<Registry>,
+    tool: Arc<dyn Tool>,
+    action: &str,
+    notes: &mut Notes,
+    bridge_rules: &mut Vec<agent_tool::Rule>,
+) -> bool {
+    let name = tool.spec().name;
+    if !register_tool(registry, tool, notes) {
+        return false;
+    }
+    bridge_rules.push(agent_tool::Rule::new(name, "", action));
+    true
+}
 
 /// Loads enabled plugins and registers their tools.
 fn register_plugins(
@@ -775,11 +807,9 @@ fn register_plugins(
                 spec,
                 options.limits,
             );
-            if register_tool(registry, Arc::new(tool), notes) {
-                // Plugin tools ask every time, for the reason MCP tools do: the
-                // call leaves this process and the operator should see it first.
-                bridge_rules.push(agent_tool::Rule::new(name, "", ACTION_ASK));
-            }
+            // Plugin tools ask every time, for the reason MCP tools do: the
+            // call leaves this process and the operator should see it first.
+            register_unique_with_rule(registry, Arc::new(tool), ACTION_ASK, notes, bridge_rules);
         }
         plugin_host = Some(host);
     }
@@ -973,12 +1003,10 @@ fn register_remote_tools(
             name: name.clone(),
             limits: options.limits,
         };
-        if register_tool(registry, Arc::new(tool), notes) {
-            // Every remote tool asks, whatever the sandbox mode says: the call
-            // leaves this process and the operator should see it first. The
-            // rule is prepended by `merge`, so it beats the mode defaults.
-            bridge_rules.push(agent_tool::Rule::new(name, "", ACTION_ASK));
-        }
+        // Every remote tool asks, whatever the sandbox mode says: the call
+        // leaves this process and the operator should see it first. The rule is
+        // prepended by `merge`, so it beats the mode defaults.
+        register_unique_with_rule(registry, Arc::new(tool), ACTION_ASK, notes, bridge_rules);
     }
     server_tools
 }
@@ -997,13 +1025,17 @@ fn register_mcp_lists(
     bridge_rules: &mut Vec<agent_tool::Rule>,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     if owns_resource && !resources.is_empty() {
-        registry.register_arc(Arc::new(McpResourceTool {
-            client: Arc::clone(handle),
-            server: server_name.to_string(),
-            spec: mcp_resource_spec(resource_name, server_name, &resources),
-            limits: options.limits,
-        }));
-        bridge_rules.push(agent_tool::Rule::new(resource_name, "", ACTION_ASK));
+        register_fixed(
+            registry,
+            Arc::new(McpResourceTool {
+                client: Arc::clone(handle),
+                server: server_name.to_string(),
+                spec: mcp_resource_spec(resource_name, server_name, &resources),
+                limits: options.limits,
+            }),
+            Some(ACTION_ASK),
+            bridge_rules,
+        );
     }
     let resource_known: BTreeSet<String> = resources
         .iter()
@@ -1012,14 +1044,18 @@ fn register_mcp_lists(
         .collect();
 
     if owns_prompt && !prompts.is_empty() {
-        registry.register_arc(Arc::new(McpPromptTool {
-            client: Arc::clone(handle),
-            server: server_name.to_string(),
-            spec: mcp_prompt_spec(prompt_name, server_name, &prompts),
-            limits: options.limits,
-            prompts: prompts.clone(),
-        }));
-        bridge_rules.push(agent_tool::Rule::new(prompt_name, "", ACTION_ASK));
+        register_fixed(
+            registry,
+            Arc::new(McpPromptTool {
+                client: Arc::clone(handle),
+                server: server_name.to_string(),
+                spec: mcp_prompt_spec(prompt_name, server_name, &prompts),
+                limits: options.limits,
+                prompts: prompts.clone(),
+            }),
+            Some(ACTION_ASK),
+            bridge_rules,
+        );
     }
     let prompt_known: BTreeSet<String> = prompts
         .iter()
@@ -1085,17 +1121,21 @@ fn register_mcp_changes(
             "required": ["action"],
             "additionalProperties": false
         });
-        registry.register_arc(Arc::new(McpNotificationTool {
-            client: Arc::clone(handle),
-            server: server_name.to_string(),
-            spec: ToolSpec {
-                name: changes_name.to_string(),
-                description,
-                schema,
-            },
-            limits: options.limits,
-        }));
-        bridge_rules.push(agent_tool::Rule::new(changes_name, "", ACTION_ASK));
+        register_fixed(
+            registry,
+            Arc::new(McpNotificationTool {
+                client: Arc::clone(handle),
+                server: server_name.to_string(),
+                spec: ToolSpec {
+                    name: changes_name.to_string(),
+                    description,
+                    schema,
+                },
+                limits: options.limits,
+            }),
+            Some(ACTION_ASK),
+            bridge_rules,
+        );
     }
 }
 
@@ -1227,28 +1267,32 @@ fn register_mcp_refresh(
             "properties": {},
             "additionalProperties": false
         });
-        registry.register_arc(Arc::new(McpRefreshTool {
-            client: Arc::clone(handle),
-            server: server_name.to_string(),
-            registry: Arc::clone(registry),
-            extra: Arc::clone(shared_bridge_rules),
-            known: Arc::new(Mutex::new(server_tools)),
-            resource_known: Arc::new(Mutex::new(resource_known)),
-            prompt_known: Arc::new(Mutex::new(prompt_known)),
-            surfaces,
-            resource_name: resource_name.to_string(),
-            prompt_name: prompt_name.to_string(),
-            owns_resource,
-            owns_prompt,
-            reserved: reserved.clone(),
-            spec: ToolSpec {
-                name: refresh_name.to_string(),
-                description,
-                schema,
-            },
-            limits: options.limits,
-        }));
-        bridge_rules.push(agent_tool::Rule::new(refresh_name, "", ACTION_ASK));
+        register_fixed(
+            registry,
+            Arc::new(McpRefreshTool {
+                client: Arc::clone(handle),
+                server: server_name.to_string(),
+                registry: Arc::clone(registry),
+                extra: Arc::clone(shared_bridge_rules),
+                known: Arc::new(Mutex::new(server_tools)),
+                resource_known: Arc::new(Mutex::new(resource_known)),
+                prompt_known: Arc::new(Mutex::new(prompt_known)),
+                surfaces,
+                resource_name: resource_name.to_string(),
+                prompt_name: prompt_name.to_string(),
+                owns_resource,
+                owns_prompt,
+                reserved: reserved.clone(),
+                spec: ToolSpec {
+                    name: refresh_name.to_string(),
+                    description,
+                    schema,
+                },
+                limits: options.limits,
+            }),
+            Some(ACTION_ASK),
+            bridge_rules,
+        );
     }
 }
 
@@ -1372,12 +1416,7 @@ fn register_team(
     if !team_wanted && agents_slot.is_none() {
         return;
     }
-    let runner = match build_worker_runner(
-        options,
-        registry,
-        Arc::clone(policy),
-        logger.clone(),
-    ) {
+    let runner = match build_worker_runner(options, registry, Arc::clone(policy), logger.clone()) {
         Ok(runner) => runner,
         Err(err) => {
             notes.push(format!("team tool skipped: {}", err.message()));
@@ -1641,12 +1680,7 @@ fn register_subagent(
                 // Reading the children this process already started is not a new
                 // authority: both tools only fold logs under the data directory,
                 // and a child exists because a delegation was already approved.
-                for name in [
-                    agent_subagent::LIST_NAME,
-                    agent_subagent::WAIT_NAME,
-                    agent_subagent::SEND_NAME,
-                    agent_subagent::INTERRUPT_NAME,
-                ] {
+                for name in crate::capability::SUBAGENT_CONTROL_NAMES {
                     push_bridge_rule(
                         shared_bridge_rules,
                         agent_tool::Rule::new(name, "", agent_tool::ACTION_ALLOW),
@@ -1671,14 +1705,7 @@ fn register_context_tools(
     // the loop records that as an event like any other.
     if let Some(log) = &options.log {
         for tool in crate::context_tools::tools(options.limits, log) {
-            registry.register_arc(tool);
-        }
-        for name in [
-            crate::context_tools::TOOL_COMPRESS,
-            crate::context_tools::TOOL_DECOMPRESS,
-            crate::context_tools::TOOL_SEARCH,
-        ] {
-            bridge_rules.push(agent_tool::Rule::new(name, "", agent_tool::ACTION_ALLOW));
+            register_fixed(registry, tool, Some(agent_tool::ACTION_ALLOW), bridge_rules);
         }
     }
 }
@@ -1689,13 +1716,12 @@ fn register_memory_tool(
     bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     if let Some(memory) = options.memory.clone() {
-        let memory_name = memory.spec().name;
-        registry.register_arc(memory);
-        bridge_rules.push(agent_tool::Rule::new(
-            memory_name,
-            "",
-            agent_tool::ACTION_ALLOW,
-        ));
+        register_fixed(
+            registry,
+            memory,
+            Some(agent_tool::ACTION_ALLOW),
+            bridge_rules,
+        );
     }
 }
 
@@ -1705,15 +1731,12 @@ fn register_extra_tools(
     bridge_rules: &mut Vec<agent_tool::Rule>,
 ) {
     for (tool, class) in &options.extra {
-        let name = tool.spec().name;
-        registry.register_arc(Arc::clone(tool));
         // `None` means this mode offers that class no rule at all, and the
         // mode's fallback decides — which is deny in every confined mode. An
         // extra therefore cannot turn a read-only session into a writer by
         // declaring itself something the mode would not hand a builtin.
-        if let Some(action) = agent_tool::action_for(&options.sandbox, *class) {
-            bridge_rules.push(agent_tool::Rule::new(name, "", action));
-        }
+        let action = agent_tool::action_for(&options.sandbox, *class);
+        register_fixed(registry, Arc::clone(tool), action, bridge_rules);
     }
 }
 

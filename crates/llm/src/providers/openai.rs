@@ -1796,7 +1796,7 @@ fn encode_parts(message: &Message) -> Value {
 /// The `format` field of an OpenAI `input_audio` part. Only the two spellings
 /// the API documents are mapped; anything else is refused by the caller rather
 /// than sent as a guessed container name.
-fn audio_format(media_type: &str) -> Option<&'static str> {
+pub(crate) fn audio_format(media_type: &str) -> Option<&'static str> {
     match media_type {
         "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
         "audio/mpeg" | "audio/mp3" => Some("mp3"),

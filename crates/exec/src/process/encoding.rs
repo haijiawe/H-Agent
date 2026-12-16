@@ -5,9 +5,9 @@
 //! UTF-8 transcript, and on Windows a console program can still write in the
 //! console's code page (GBK on a Chinese host is the common case). Treating
 //! those bytes as UTF-8 turns every Chinese line into U+FFFD. This module is
-//! the one-shot decoder for a stream that has already ended; the terminal's
-//! streaming decoder in `crates/cli/src/remote/terminal.rs` stays separate because it
-//! has to carry half a character across pipe reads.
+//! the decoder for a stream that has already ended; the streaming state machine
+//! in `crates/cli/src/remote/terminal.rs` stays separate because it has to carry
+//! half a character across pipe reads, but it shares the code-page helpers here.
 //!
 //! The rule is conservative: pure ASCII and valid UTF-8 pass through byte for
 //! byte; only bytes that cannot be UTF-8 are handed to the code-page decoder.
@@ -56,7 +56,7 @@ pub fn decode_console_text(bytes: &[u8]) -> String {
 /// are tried before single-byte ones, because a single-byte page decodes any
 /// sequence of bytes without complaint.
 #[cfg(windows)]
-fn console_code_pages() -> Vec<u32> {
+pub fn console_code_pages() -> Vec<u32> {
     use windows_sys::Win32::Globalization::{GetACP, GetOEMCP};
     use windows_sys::Win32::System::Console::GetConsoleOutputCP;
 
@@ -75,6 +75,11 @@ fn console_code_pages() -> Vec<u32> {
     double.into_iter().chain(single).collect()
 }
 
+#[cfg(not(windows))]
+pub fn console_code_pages() -> Vec<u32> {
+    Vec::new()
+}
+
 /// Whether `page` is a double-byte page (Chinese, Japanese, Korean).
 #[cfg(windows)]
 fn is_dbcs(page: u32) -> bool {
@@ -87,9 +92,26 @@ fn is_dbcs(page: u32) -> bool {
     }
 }
 
+/// Whether `byte` can start a two-byte character in `page`.
+#[cfg(windows)]
+pub fn is_lead_byte(page: u32, byte: u8) -> bool {
+    use windows_sys::Win32::Globalization::IsDBCSLeadByteEx;
+
+    // SAFETY: a table lookup on two integers; it reads nothing the caller owns.
+    #[allow(unsafe_code)]
+    unsafe {
+        IsDBCSLeadByteEx(page, byte) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_lead_byte(_page: u32, _byte: u8) -> bool {
+    false
+}
+
 /// Decode with the first page that yields text without damage.
 #[cfg(windows)]
-fn decode_pages(bytes: &[u8], pages: &[u32]) -> Vec<u8> {
+pub fn decode_pages(bytes: &[u8], pages: &[u32]) -> Vec<u8> {
     let mut first: Option<Vec<u8>> = None;
     for page in pages {
         let text = decode_code_page(bytes, *page);
@@ -101,6 +123,11 @@ fn decode_pages(bytes: &[u8], pages: &[u32]) -> Vec<u8> {
         }
     }
     first.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned().into_bytes())
+}
+
+#[cfg(not(windows))]
+pub fn decode_pages(bytes: &[u8], _pages: &[u32]) -> Vec<u8> {
+    String::from_utf8_lossy(bytes).into_owned().into_bytes()
 }
 
 /// Decode bytes written in one `page` into UTF-8.

@@ -533,7 +533,7 @@ impl Agent {
             }
             let (result, err) = self.run_claimed(&claimed);
             let blocked = result.reason == crate::payload::TURN_BLOCKED;
-            let empty_turn = result.steps == 0 && result.reason == crate::payload::TURN_COMPLETED;
+            let empty_turn = crate::is_empty_completion(result.steps, result.reason);
             out.push(result);
             if let Some(e) = err {
                 break Some(e);

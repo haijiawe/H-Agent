@@ -64,57 +64,56 @@
   --lh-reading-tight: 1.78;
   --lh-reading: 2.02;
 
-  /* 色板 — 深海。变量名沿用 Morrow 的 gold*，值已经换成海玻璃青；
-   * 组件注释里出现的「金色」是上游语义，在本主题里统读为「潮线高光」。 */
-  --bg: #071318;
-  --bg-elev: #0a1b22;
-  --surface: #0f252e;
-  --surface-hover: #15313b;
-  --surface-active: #1b3d48;
-  --surface-inset: #08181f;
-  --line: rgba(190, 235, 238, 0.075);
-  --line-strong: rgba(190, 235, 238, 0.145);
-  --line-gold: rgba(102, 214, 219, 0.32);
-  --text: #e6f5f5;
-  --text-2: #9bb8bd;
-  --text-3: #6a8990;
-  --text-invert: #061014;
-  --gold: #66d6db;
-  --gold-deep: #2b8f98;
-  --gold-bright: #a5f3f2;
-  --gold-fill: var(--gold-bright);
-  --gold-fill-deep: var(--gold);
-  --gold-fill-hover: #c8fbfa;
-  --gold-dim: rgba(102, 214, 219, 0.14);
-  --gold-ghost: rgba(102, 214, 219, 0.06);
-  --patina: #6fd0b0;
-  --patina-dim: rgba(111, 208, 176, 0.13);
-  --rust: #e38b74;
-  --rust-dim: rgba(227, 139, 116, 0.13);
-  --amber: #d8b36a;
-  --amber-dim: rgba(216, 179, 106, 0.13);
-  --mauve: #9aa9d8;
-  --mauve-dim: rgba(154, 169, 216, 0.13);
-  --danger: #e38b74;
+  /* 色板 — 墨黑。变量名沿用 Morrow 的 gold*，全部换成中性灰阶。 */
+  --bg: #0b0b0d;
+  --bg-elev: #101012;
+  --surface: #151517;
+  --surface-hover: #1c1c1f;
+  --surface-active: #242428;
+  --surface-inset: #0e0e10;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --line-gold: rgba(255, 255, 255, 0.28);
+  --text: #f2f2f3;
+  --text-2: #a1a1aa;
+  --text-3: #71717a;
+  --text-invert: #09090b;
+  --gold: #f4f4f5;
+  --gold-deep: #d4d4d8;
+  --gold-bright: #ffffff;
+  --gold-fill: #f4f4f5;
+  --gold-fill-deep: #e4e4e7;
+  --gold-fill-hover: #ffffff;
+  --gold-dim: rgba(255, 255, 255, 0.1);
+  --gold-ghost: rgba(255, 255, 255, 0.06);
+  --patina: #d4d4d8;
+  --patina-dim: rgba(255, 255, 255, 0.08);
+  --rust: #f4f4f5;
+  --rust-dim: rgba(255, 255, 255, 0.08);
+  --amber: #d4d4d8;
+  --amber-dim: rgba(255, 255, 255, 0.08);
+  --mauve: #d4d4d8;
+  --mauve-dim: rgba(255, 255, 255, 0.08);
+  --danger: var(--rust);
   --focus: var(--gold);
-  --glow: radial-gradient(1200px 620px at 74% -12%, rgba(58, 196, 211, 0.1), transparent 62%);
-  --vignette: radial-gradient(1400px 900px at 50% 120%, rgba(1, 8, 12, 0.55), transparent 70%);
-  --glass: rgba(10, 27, 34, 0.78);
-  --scrim: rgba(2, 8, 10, 0.66);
-  --shadow-float: 0 24px 80px -24px rgba(0, 0, 0, 0.72), 0 2px 10px rgba(0, 0, 0, 0.38);
-  --shadow-soft: 0 12px 32px -18px rgba(0, 0, 0, 0.6);
-  --grain-opacity: 0.022;
-  --user-bubble: #12313b;
-  --code-bg: #041017;
-  --text-on-gold: #061416;
+  --glow: none;
+  --vignette: none;
+  --glass: rgba(16, 16, 18, 0.86);
+  --scrim: rgba(0, 0, 0, 0.68);
+  --shadow-float: 0 20px 60px -24px rgba(0, 0, 0, 0.65), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-soft: 0 10px 28px -18px rgba(0, 0, 0, 0.5);
+  --grain-opacity: 0;
+  --user-bubble: #1a1a1d;
+  --code-bg: #0e0e10;
+  --text-on-gold: #09090b;
 
   /* 滚动条：细、实心、全圆角，和 Morrow 主区域一致 */
   --scrollbar-size: 8px;
   --scrollbar-radius: var(--r-full);
   --scrollbar-min-length: 36px;
-  --scrollbar-thumb-color: #3f8892;
-  --scrollbar-thumb-hover-color: #5fb5bf;
-  --scrollbar-thumb-active-color: #a5f3f2;
+  --scrollbar-thumb-color: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover-color: rgba(255, 255, 255, 0.26);
+  --scrollbar-thumb-active-color: rgba(255, 255, 255, 0.36);
 
   /* 间距 */
   --sp-1: 4px;
@@ -165,14 +164,14 @@
   --field-frame-border-focus: var(--line-gold);
   --field-frame-focus-shadow: 0 0 0 3px var(--gold-ghost);
 
-  /* 布局：预览默认取截图档 240 / 360；Morrow 源码默认为 264 / 420 */
-  --titlebar-h: 44px;
-  --sidebar-w: 240px;
+  /* 布局：与协作控制台对齐的 264 左栏 / 48 标题栏 / 720 阅读列 */
+  --titlebar-h: 48px;
+  --sidebar-w: 264px;
   --sidebar-mini-w: 64px;
-  --content-max: 800px;
-  --composer-max: clamp(920px, 46vw, 1320px);
+  --content-max: 720px;
+  --composer-max: 720px;
   --canvas-w: 360px;
-  --morrow-gutter: 32px;
+  --morrow-gutter: 28px;
 
   /* 共用 1px 分隔线（搬自 Morrow styles.css:440-446）：右画布拖拽手柄的高亮线
    * 与读数召唤线都读这一组，缺一条整条潮线就画不出来。 */
@@ -180,7 +179,7 @@
   --divider-size: 1px;
   --divider-idle: var(--gold);
   --divider-active: var(--gold-bright);
-  --divider-glow: 0 0 7px rgba(102, 214, 219, 0.55);
+  --divider-glow: 0 0 0 transparent;
   --divider-transition: opacity var(--dur-fast) ease, background-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 
   /* 状态色映射 */
@@ -218,51 +217,51 @@
 html[data-theme='light'] .morrow-root {
   color-scheme: light;
 
-  --bg: #f6f3eb;
-  --bg-elev: #fbf8f1;
-  --surface: #fdfbf6;
-  --surface-hover: #f3efe3;
-  --surface-active: #eae4d4;
-  --surface-inset: #efeade;
-  --line: rgba(20, 38, 30, 0.1);
-  --line-strong: rgba(20, 38, 30, 0.18);
-  --line-gold: rgba(34, 96, 63, 0.38);
-  --text: #0a0e0b;
-  --text-2: #4f5a52;
-  --text-3: #77837a;
-  --text-invert: #f6f3eb;
-  --gold: #1d6244;
-  --gold-deep: #123b2b;
-  --gold-bright: #2c7d59;
-  --gold-fill: #14352a;
-  --gold-fill-deep: #0f2a21;
-  --gold-fill-hover: #1f4d3c;
-  --gold-dim: rgba(29, 98, 68, 0.12);
-  --gold-ghost: rgba(29, 98, 68, 0.06);
-  --patina: #1c7a5c;
-  --patina-dim: rgba(28, 122, 92, 0.12);
-  --rust: #a8402c;
-  --rust-dim: rgba(168, 64, 44, 0.1);
-  --amber: #8a5a12;
-  --amber-dim: rgba(138, 90, 18, 0.12);
-  --mauve: #4a5a86;
-  --mauve-dim: rgba(74, 90, 134, 0.12);
+  --bg: #f7f7f8;
+  --bg-elev: #ffffff;
+  --surface: #ffffff;
+  --surface-hover: #f4f4f5;
+  --surface-active: #e4e4e7;
+  --surface-inset: #f4f4f5;
+  --line: rgba(0, 0, 0, 0.08);
+  --line-strong: rgba(0, 0, 0, 0.14);
+  --line-gold: rgba(0, 0, 0, 0.28);
+  --text: #18181b;
+  --text-2: #52525b;
+  --text-3: #71717a;
+  --text-invert: #ffffff;
+  --gold: #18181b;
+  --gold-deep: #27272a;
+  --gold-bright: #09090b;
+  --gold-fill: #18181b;
+  --gold-fill-deep: #09090b;
+  --gold-fill-hover: #3f3f46;
+  --gold-dim: rgba(0, 0, 0, 0.08);
+  --gold-ghost: rgba(0, 0, 0, 0.04);
+  --patina: #3f3f46;
+  --patina-dim: rgba(0, 0, 0, 0.07);
+  --rust: #18181b;
+  --rust-dim: rgba(0, 0, 0, 0.07);
+  --amber: #52525b;
+  --amber-dim: rgba(0, 0, 0, 0.06);
+  --mauve: #52525b;
+  --mauve-dim: rgba(0, 0, 0, 0.06);
   --danger: var(--rust);
   --focus: var(--gold);
-  --glow: radial-gradient(1200px 620px at 74% -12%, rgba(34, 96, 63, 0.06), transparent 62%);
-  --vignette: radial-gradient(1400px 900px at 50% 120%, rgba(20, 38, 30, 0.05), transparent 70%);
-  --glass: rgba(253, 251, 246, 0.82);
-  --scrim: rgba(9, 18, 13, 0.42);
-  --shadow-float: 0 24px 70px -26px rgba(20, 38, 30, 0.26), 0 2px 10px rgba(20, 38, 30, 0.1);
-  --shadow-soft: 0 10px 28px -16px rgba(20, 38, 30, 0.22);
-  --grain-opacity: 0.012;
-  --user-bubble: #e9efe4;
-  --code-bg: #efeade;
-  --text-on-gold: #fdfbf6;
-  --scrollbar-thumb-color: rgba(20, 38, 30, 0.24);
-  --scrollbar-thumb-hover-color: rgba(20, 38, 30, 0.36);
-  --scrollbar-thumb-active-color: rgba(20, 38, 30, 0.48);
-  --divider-glow: 0 0 7px rgba(29, 98, 68, 0.28);
+  --glow: none;
+  --vignette: none;
+  --glass: rgba(255, 255, 255, 0.88);
+  --scrim: rgba(0, 0, 0, 0.28);
+  --shadow-float: 0 20px 60px -24px rgba(0, 0, 0, 0.16), 0 2px 10px rgba(0, 0, 0, 0.06);
+  --shadow-soft: 0 10px 28px -18px rgba(0, 0, 0, 0.12);
+  --grain-opacity: 0;
+  --user-bubble: #efeff1;
+  --code-bg: #f4f4f5;
+  --text-on-gold: #ffffff;
+  --scrollbar-thumb-color: rgba(0, 0, 0, 0.18);
+  --scrollbar-thumb-hover-color: rgba(0, 0, 0, 0.28);
+  --scrollbar-thumb-active-color: rgba(0, 0, 0, 0.36);
+  --divider-glow: 0 0 0 transparent;
 }
 
 /* 噪点：纸张/桌面的触感，极低不透明度 */

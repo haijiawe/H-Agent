@@ -111,11 +111,7 @@ impl ShellTool {
     }
 
     fn effective_limits(&self) -> Limits {
-        if self.limits.max_bytes <= 0 && self.limits.max_lines <= 0 {
-            Limits::default()
-        } else {
-            self.limits
-        }
+        crate::truncate::effective_limits(self.limits)
     }
 }
 
@@ -256,7 +252,7 @@ impl Tool for ShellTool {
             result.code = outcome.code().to_string();
         }
         if let Some(claim) = prepared.claim.take() {
-            finish_claim(claim, &mut result);
+            result = finish_claim(claim, result);
         }
         result
     }
@@ -805,20 +801,12 @@ fn compose_shell_result(
     }
 }
 
-fn finish_claim(claim: receipt::Claim, result: &mut Result) {
-    if let Err(err) = claim.finish(result) {
-        result.output = format!(
-            "{}\n\n[idempotency] the command finished, but its receipt could not be recorded: {err}. Do not retry this key: the effect may have happened and the receipt cannot prove it. Inspect the workspace and use a new key only if you intend to run the command again.",
-            result.output
-        );
-        result.is_error = true;
-        result.code = receipt::CODE_FAILED.to_string();
-        result
-            .meta
-            .insert("idempotencyReceiptFailed".into(), json!(true));
-    } else {
-        result.meta.insert("idempotentReplay".into(), json!(false));
-    }
+fn finish_claim(claim: receipt::Claim, result: Result) -> Result {
+    claim.finish_tool(
+        result,
+        "the command finished",
+        "Inspect the workspace and use a new key only if you intend to run the command again.",
+    )
 }
 
 fn meta_of<'a>(entries: impl IntoIterator<Item = (&'a str, Value)>) -> crate::contract::Meta {

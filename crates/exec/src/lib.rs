@@ -38,7 +38,9 @@ mod pty;
 #[path = "process/tree.rs"]
 mod tree;
 
-pub use encoding::{decode_console_bytes, decode_console_text};
+pub use encoding::{
+    console_code_pages, decode_console_bytes, decode_console_text, decode_pages, is_lead_byte,
+};
 pub use process::process_alive;
 pub use pty::{PtyOptions, PtySession, PtyStatus};
 

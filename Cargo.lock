@@ -249,6 +249,7 @@ dependencies = [
  "agent-core",
  "agent-goal",
  "agent-protocol",
+ "agent-runtime",
  "agent-schedule",
  "agent-session",
  "agent-subagent",

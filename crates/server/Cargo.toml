@@ -14,6 +14,7 @@ agent-agent = { path = "../agent" }
 agent-goal = { path = "../goal" }
 agent-schedule = { path = "../schedule" }
 agent-subagent = { path = "../subagent" }
+agent-runtime = { path = "../runtime" }
 serde.workspace = true
 serde_json.workspace = true
 # gzip for the embedded UI bundle. The standard library has no compressor, and

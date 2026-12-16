@@ -61,7 +61,7 @@ Markdown 在 `markdown` 字段里。
 | `src/eval/` | 确定性 eval、通用 eval、cache probe 与 cache 策略 |
 | `src/remote/` | SSH shell、远端文件面、终端和 sandbox 桥 |
 | `src/goal/` | 目标、目标围栏、后台 job 与定时任务 |
-| `src/shared/` | 跨命令附件、context wire 与 flag 解析 |
+| `src/shared/` | 跨命令附件、context wire、flag、positional 与 data dir / --root 解析 |
 | `src/auth/` | OAuth 登录与 token 解析 |
 | `src/workspace/` | 能力包解析与 workbench 切换 |
 | `src/web/` | `agent web` 浏览器服务命令，以及 `daemon` 的宿主生命周期 |

@@ -16,15 +16,16 @@ pub mod log;
 
 // Flat aliases keep the old `agent_session::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
-pub use history::{decision, projection, regions, view};
+pub use history::{decision, meta, projection, regions, view};
 pub use log::{blobs, compact, fork, store};
 
 pub use history::decision::{Decision, DecisionWatcher};
+pub use history::meta::SessionMeta;
 pub use history::projection::{
     Approval, AssistantCall, Counters, Message, Projection, Snapshot, ToolCall, Turn,
 };
 pub use history::regions::{partition as partition_regions, Region, MAX_BANDS};
-pub use history::view::{status, title_from_text, SessionView, TITLE_CHARS};
+pub use history::view::{resolve_title, status, title_from_text, SessionView, TITLE_CHARS};
 pub use log::blobs::{is_valid_name, Blobs};
 pub use log::compact::{
     compact, compact_log, compact_with_meta, is_already_compacted, is_empty_summary,
@@ -34,6 +35,7 @@ pub use log::compact::{
     ERR_EMPTY_SUMMARY, ERR_INVALID_LOG, ERR_INVALID_PLAN,
 };
 pub use log::fork::{fork, ForkOptions, ForkResult};
+pub use log::lease::SessionLease;
 pub use log::migrate::{
     migrate_file, migrate_value, open_migrated, Migration, MigrationReport, MIGRATIONS,
 };

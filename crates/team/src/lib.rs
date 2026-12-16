@@ -83,7 +83,12 @@ pub use workflow::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use agent_core::now_millis;
+/// Epoch milliseconds for message and transcript timestamps.
+///
+/// A clock that cannot be read is reported as `0` rather than as an error: a
+/// timestamp is context for a human reading the file, and losing it must not
+/// lose the message it describes.
+pub(crate) use agent_core::now_millis;
 
 /// The longest name this crate accepts for a worker or a task id.
 ///
@@ -147,17 +152,25 @@ fn is_windows_device_name(name: &str) -> bool {
     )
 }
 
-/// Epoch milliseconds for message and transcript timestamps.
-///
-/// A clock that cannot be read is reported as `0` rather than as an error: a
-/// timestamp is context for a human reading the file, and losing it must not
-/// lose the message it describes.
 /// Take a lock, recovering from poisoning.
 ///
 /// A panic in one worker must not turn every later board read into a panic of
 /// its own: the file is the truth, the mutex only orders access to it.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Return the per-key mutex used to serialize one lead's journal or one
+/// worker's inbox, creating it on first use.
+pub(crate) fn keyed_lock(
+    locks: &Mutex<std::collections::BTreeMap<String, std::sync::Arc<Mutex<()>>>>,
+    key: &str,
+) -> std::sync::Arc<Mutex<()>> {
+    let mut locks = lock(locks);
+    locks
+        .entry(key.to_string())
+        .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+        .clone()
 }
 
 /// A process-local counter used to make temp file names unique.

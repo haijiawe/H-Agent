@@ -18,35 +18,35 @@
  * 命名沿用 DSH 的 bluish-* / forest-*，值换掉，消费方不需要改一行；
  * 语义层（--alias-*）不动，只换托盘。 */
 :root {
-  --static-neutral-bluish-00: rgb(253, 251, 246);
-  --static-neutral-bluish-50: rgb(246, 243, 235);
-  --static-neutral-bluish-100: rgb(236, 232, 221);
-  --static-neutral-bluish-200: rgb(221, 215, 200);
-  --static-neutral-bluish-300: rgb(191, 184, 167);
-  --static-neutral-bluish-700: rgb(100, 103, 94);
-  --static-neutral-bluish-800: rgb(86, 92, 83);
-  --static-neutral-bluish-850: rgb(65, 71, 63);
-  --static-neutral-bluish-875: rgb(48, 54, 47);
-  --static-neutral-bluish-900: rgb(37, 43, 37);
-  --static-neutral-bluish-925: rgb(27, 33, 28);
-  --static-neutral-bluish-950: rgb(19, 24, 20);
-  --static-neutral-bluish-1000: rgb(10, 14, 11);
+  --static-neutral-bluish-00: #ffffff;
+  --static-neutral-bluish-50: #f7f7f8;
+  --static-neutral-bluish-100: #f0f0f2;
+  --static-neutral-bluish-200: #e4e4e7;
+  --static-neutral-bluish-300: #a1a1aa;
+  --static-neutral-bluish-700: #52525b;
+  --static-neutral-bluish-800: #242428;
+  --static-neutral-bluish-850: #1b1b1e;
+  --static-neutral-bluish-875: #161618;
+  --static-neutral-bluish-900: #121214;
+  --static-neutral-bluish-925: #0f0f11;
+  --static-neutral-bluish-950: #0b0b0d;
+  --static-neutral-bluish-1000: #050506;
 
-  --static-green-500: rgb(45, 116, 83);
-  --static-amber-100: rgb(251, 241, 220);
-  --static-amber-500: rgb(140, 95, 26);
-  --static-amber-900: rgb(95, 67, 20);
-  --static-red-400: rgb(226, 154, 134);
-  --static-red-600: rgb(165, 70, 54);
-  --static-blue-75: rgb(223, 242, 238);
-  --static-blue-500: rgb(15, 122, 116);
-  /* 强调色：陶土铜。深色主题换成更亮的一档，保证在深林底上仍能读。 */
-  --static-deepseek-400: rgb(244, 160, 112);
-  --static-deepseek-500: rgb(160, 72, 37);
+  --static-green-500: #52525b;
+  --static-amber-100: #f4f4f5;
+  --static-amber-500: #52525b;
+  --static-amber-900: #3f3f46;
+  --static-red-400: #a1a1aa;
+  --static-red-600: #18181b;
+  --static-blue-75: #f4f4f5;
+  --static-blue-500: #71717a;
+  /* 强调色：中性墨黑。深色主题翻成亮灰阶，保持同一套黑白语义。 */
+  --static-deepseek-400: #d4d4d8;
+  --static-deepseek-500: #18181b;
 
-  /* 两种动作色：主按钮用深林，悬停抬到浅一档的林绿。 */
-  --static-forest-900: rgb(20, 53, 42);
-  --static-forest-700: rgb(34, 90, 69);
+  /* 主操作：纸白主题用墨黑，墨黑主题用纸白。 */
+  --static-forest-900: #18181b;
+  --static-forest-700: #3f3f46;
 
   /* ---------- base.css 的基础标量（字体 / 圆角 / 动效） ---------- */
   --ui-font-family-text: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
@@ -84,47 +84,39 @@ html[data-theme='light'] {
   --alias-bg-layer-1: var(--static-neutral-bluish-100);
   --alias-bg-layer-2: var(--static-neutral-bluish-00);
   --alias-bg-layer-3: var(--static-neutral-bluish-00);
-  --alias-border-l2: rgba(0, 0, 0, 0.1);
-  --alias-border-l3: rgba(0, 0, 0, 0.16);
+  --alias-border-l2: rgba(0, 0, 0, 0.08);
+  --alias-border-l3: rgba(0, 0, 0, 0.14);
   --alias-label-primary: var(--static-neutral-bluish-1000);
   --alias-label-secondary: var(--static-neutral-bluish-700);
   --alias-label-primary-foreground: var(--static-neutral-bluish-00);
   --alias-brand-primary: var(--static-neutral-bluish-1000);
-  --alias-link: var(--static-deepseek-500);
-  --alias-state-success-primary: var(--static-green-500);
-  --alias-state-warn-primary: var(--static-amber-500);
-  --alias-state-error-primary: var(--static-red-600);
+  --alias-link: var(--static-neutral-bluish-900);
+  --alias-state-success-primary: var(--static-neutral-bluish-700);
+  --alias-state-warn-primary: var(--static-neutral-bluish-700);
+  --alias-state-error-primary: var(--static-neutral-bluish-1000);
 
-  /* 「操作台」的动作色：主按钮是深林，陶土铜只留给当前焦点与链接。 */
+  /* 「操作台」的动作色：主按钮墨黑，强调只留给当前焦点。 */
   --action-primary: var(--static-forest-900);
   --action-primary-hover: var(--static-forest-700);
-  --action-primary-text: rgb(250, 250, 244);
-  --paper-rule: rgba(20, 38, 30, 0.08);
-  /* 页面底色上的一层纸纹：点阵网格加一层极轻的暖光，给数据一个可读的平面。 */
-  --ocean-sheen:
-    radial-gradient(circle at 1px 1px, rgba(20, 38, 30, 0.075) 1px, transparent 0) 0 0 / 22px 22px,
-    radial-gradient(1100px 620px at 82% -8%, rgba(172, 79, 41, 0.07), transparent 62%),
-    radial-gradient(900px 600px at 0% 108%, rgba(34, 90, 69, 0.055), transparent 60%);
+  --action-primary-text: #ffffff;
+  --paper-rule: rgba(0, 0, 0, 0.06);
+  --ocean-sheen: none;
 
-  /* 本界面的语义扩展（不属于 DSH 别名层）：把 styles.css 里原来的 14 处
-     硬编码颜色收编成变量。亮色下铜/沙/珊瑚都取可读的深档，遮罩与阴影减弱。 */
-  /* 强调色两个主题都是陶土铜，所以它上面的字两个主题都是近白。
-     label-primary-foreground 跟着正文色翻，暗色下会变成近黑，青底黑字读不了。 */
-  --on-accent: rgb(253, 250, 244);
-  --scrim: rgba(9, 18, 13, 0.46);
-  --shadow-pop: 0 10px 30px rgba(20, 38, 30, 0.12), 0 2px 6px rgba(20, 38, 30, 0.06);
-  --shadow-dialog: 0 36px 90px rgba(9, 18, 13, 0.24), 0 4px 14px rgba(9, 18, 13, 0.08);
-  --shadow-chip: 0 2px 6px rgba(20, 38, 30, 0.08);
-  --shadow-drawer: -18px 0 50px rgba(9, 18, 13, 0.14);
-  --overlay-1: rgba(20, 38, 30, 0.035);
-  --overlay-hairline: rgba(20, 38, 30, 0.07);
-  --hl-reveal-bg: var(--static-amber-100);
-  --hl-reveal-faint: rgba(180, 130, 50, 0.1);
-  --hl-changed-bg: var(--static-blue-75);
-  --hl-changed-edge: var(--static-blue-500);
-  --diff-add-bg: rgb(226, 245, 234);
-  --diff-del-bg: rgb(251, 231, 225);
-  --diff-hunk-bg: var(--static-amber-100);
+  --on-accent: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.32);
+  --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --shadow-dialog: 0 32px 80px rgba(0, 0, 0, 0.18), 0 4px 14px rgba(0, 0, 0, 0.07);
+  --shadow-chip: 0 2px 6px rgba(0, 0, 0, 0.06);
+  --shadow-drawer: -18px 0 50px rgba(0, 0, 0, 0.1);
+  --overlay-1: rgba(0, 0, 0, 0.035);
+  --overlay-hairline: rgba(0, 0, 0, 0.07);
+  --hl-reveal-bg: var(--static-neutral-bluish-100);
+  --hl-reveal-faint: rgba(0, 0, 0, 0.04);
+  --hl-changed-bg: var(--static-neutral-bluish-100);
+  --hl-changed-edge: var(--static-neutral-bluish-300);
+  --diff-add-bg: #f0f0f2;
+  --diff-del-bg: #e8e8ea;
+  --diff-hunk-bg: #f4f4f5;
 }
 
 /* ---------- 暗色 ---------- */
@@ -136,42 +128,39 @@ html[data-theme='dark'] {
   --alias-bg-layer-1: var(--static-neutral-bluish-875);
   --alias-bg-layer-2: var(--static-neutral-bluish-850);
   --alias-bg-layer-3: var(--static-neutral-bluish-800);
-  --alias-border-l2: rgba(255, 255, 255, 0.12);
-  --alias-border-l3: rgba(255, 255, 255, 0.16);
+  --alias-border-l2: rgba(255, 255, 255, 0.08);
+  --alias-border-l3: rgba(255, 255, 255, 0.14);
   --alias-label-primary: var(--static-neutral-bluish-50);
   --alias-label-secondary: var(--static-neutral-bluish-300);
   --alias-label-primary-foreground: var(--static-neutral-bluish-1000);
   --alias-brand-primary: var(--static-neutral-bluish-50);
-  --alias-link: rgb(244, 160, 112);
-  --alias-state-success-primary: rgb(126, 206, 168);
-  --alias-state-warn-primary: rgb(232, 195, 128);
-  --alias-state-error-primary: rgb(242, 165, 147);
+  --alias-link: #f4f4f5;
+  --alias-state-success-primary: var(--static-neutral-bluish-300);
+  --alias-state-warn-primary: var(--static-neutral-bluish-300);
+  --alias-state-error-primary: #f4f4f5;
 
-  /* 暗色主操作反过来：浅苔底、深林字，像一张放在暗桌上的便签。 */
-  --action-primary: rgb(216, 233, 202);
-  --action-primary-hover: rgb(232, 243, 220);
-  --action-primary-text: rgb(13, 32, 23);
-  --paper-rule: rgba(235, 246, 230, 0.1);
-  --ocean-sheen:
-    radial-gradient(circle at 1px 1px, rgba(235, 246, 230, 0.055) 1px, transparent 0) 0 0 / 22px 22px,
-    radial-gradient(1100px 620px at 82% -8%, rgba(244, 160, 112, 0.09), transparent 62%),
-    radial-gradient(900px 600px at 0% 108%, rgba(80, 170, 132, 0.07), transparent 60%);
+  /* 暗色主操作反过来：浅色底、深色字。 */
+  --action-primary: #f4f4f5;
+  --action-primary-hover: #ffffff;
+  --action-primary-text: #09090b;
+  --paper-rule: rgba(255, 255, 255, 0.08);
+  --ocean-sheen: none;
 
-  --on-accent: rgb(30, 17, 10);
-  --scrim: rgba(2, 7, 4, 0.7);
-  --shadow-pop: 0 12px 34px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.35);
-  --shadow-dialog: 0 40px 100px rgba(0, 0, 0, 0.66), 0 6px 18px rgba(0, 0, 0, 0.4);
-  --shadow-chip: 0 2px 6px rgba(0, 0, 0, 0.4);
-  --shadow-drawer: -18px 0 50px rgba(0, 0, 0, 0.5);
-  --overlay-1: rgba(255, 255, 255, 0.035);
-  --overlay-hairline: rgba(255, 255, 255, 0.05);
-  --hl-reveal-bg: rgba(216, 179, 106, 0.12);
-  --hl-reveal-faint: rgba(216, 179, 106, 0.06);
-  --hl-changed-bg: rgba(112, 210, 184, 0.1);
-  --hl-changed-edge: rgba(112, 210, 184, 0.55);
-  --diff-add-bg: rgba(111, 208, 176, 0.12);
-  --diff-del-bg: rgba(227, 139, 116, 0.12);
-  --diff-hunk-bg: rgba(216, 179, 106, 0.12);
+  --on-accent: #09090b;
+  --scrim: rgba(0, 0, 0, 0.68);
+  --shadow-pop: 0 12px 34px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-dialog: 0 40px 100px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.35);
+  --shadow-chip: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-drawer: -18px 0 50px rgba(0, 0, 0, 0.45);
+  --overlay-1: rgba(255, 255, 255, 0.04);
+  --overlay-hairline: rgba(255, 255, 255, 0.06);
+  --hl-reveal-bg: rgba(255, 255, 255, 0.08);
+  --hl-reveal-faint: rgba(255, 255, 255, 0.05);
+  --hl-changed-bg: rgba(255, 255, 255, 0.08);
+  --hl-changed-edge: rgba(255, 255, 255, 0.32);
+  --diff-add-bg: rgba(255, 255, 255, 0.07);
+  --diff-del-bg: rgba(255, 255, 255, 0.07);
+  --diff-hunk-bg: rgba(255, 255, 255, 0.05);
 }
 
 /* ---------- 二次元：星海夜航 ----------
