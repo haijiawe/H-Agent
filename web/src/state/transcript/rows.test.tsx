@@ -794,6 +794,20 @@ describe('assistant/message 的思考与用量拆分', () => {
     expect(silent.usage).toEqual({ outputTokens: 3 });
   });
 
+  it('interrupted 只接受布尔 true，缺省时留空', () => {
+    const interrupted = rowFromEvent(envelope({
+      type: 'assistant/message',
+      payload: { text: 'a', partial: true, interrupted: true },
+    }));
+    if (interrupted === null || interrupted.kind !== 'assistant') throw new Error('expected assistant row');
+    expect(interrupted.interrupted).toBe(true);
+    expect(interrupted.partial).toBe(true);
+
+    const missing = rowFromEvent(envelope({ type: 'assistant/message', payload: { text: 'a' } }));
+    if (missing === null || missing.kind !== 'assistant') throw new Error('expected assistant row');
+    expect(missing.interrupted).toBeUndefined();
+  });
+
   it('firstTokenMs 只接受有限非负数；缺席时留空', () => {
     const timed = rowFromEvent(envelope({
       type: 'assistant/message',

@@ -38,6 +38,7 @@ function activityText(
   }
   if (status === 'ended' || status === 'aborted') return ui('task.activity.ended');
   if (lastTurnReason === 'error') return ui('task.activity.failed');
+  if (lastTurnReason === 'blocked') return ui('task.activity.blocked');
   if (lastTurnReason === 'cancelled') return ui('task.activity.stopped');
   if (lastTurnReason === 'completed') {
     if (plan !== null && !plan.items.every((item) => item.status === 'completed')) {

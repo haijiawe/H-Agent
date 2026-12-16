@@ -108,7 +108,7 @@ export interface TurnStartPayload {
 }
 
 export interface TurnEndPayload {
-  reason?: 'completed' | 'cancelled' | 'error' | 'interrupted' | string;
+  reason?: 'completed' | 'cancelled' | 'blocked' | 'error' | 'interrupted' | string;
   steps?: number;
   cancelledBy?: string;
 }
@@ -174,6 +174,8 @@ export interface AssistantMessagePayload {
   reasoning?: string;
   stopReason?: 'end_turn' | 'tool_use' | 'cancelled' | 'max_tokens' | 'error' | string;
   partial?: boolean;
+  /** The stream was cancelled after emitting part of this answer. */
+  interrupted?: boolean;
   usage?: Usage;
   durationMs?: number;
   /**

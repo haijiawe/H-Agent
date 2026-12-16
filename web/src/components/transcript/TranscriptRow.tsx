@@ -104,8 +104,15 @@ export const AssistantRowView = memo(function AssistantRowView({
         <span className="row-reason">{row.stopReason}</span>
       )}
       {row.partial === true && <span className="row-reason">{t('ui.cf9942df10')}</span>}
+      {row.interrupted === true && row.partial !== true && (
+        <span className="row-reason">{t('ui.44e681a374')}</span>
+      )}
     </>
   );
+  const hasNotes =
+    (row.stopReason !== undefined && row.stopReason !== 'end_turn') ||
+    row.partial === true ||
+    row.interrupted === true;
   return (
     <div className={`row row-assistant${row.streaming ? ' row-streaming' : ''}`} data-actions-reveal="hover">
       {verbose ? (
@@ -115,9 +122,7 @@ export const AssistantRowView = memo(function AssistantRowView({
           {notes}
         </div>
       ) : (
-        (row.stopReason !== undefined && row.stopReason !== 'end_turn') || row.partial === true ? (
-          <div className="row-meta row-meta-notes">{notes}</div>
-        ) : null
+        hasNotes ? <div className="row-meta row-meta-notes">{notes}</div> : null
       )}
       <ChatAssistantMessage row={row} />
       {row.streaming && <span className="caret" aria-label={t('ui.2e6683a33e')} />}

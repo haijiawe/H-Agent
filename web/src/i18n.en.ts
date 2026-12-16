@@ -151,6 +151,7 @@ const EN_BY_ZH: Record<string, string> = {
   "本轮完成": "This turn is complete",
   "本轮结束，计划未完成": "This turn ended with the plan unfinished",
   "上一轮失败": "The last turn failed",
+  "上一轮被阻止": "The last turn was blocked",
   "上一轮已停止": "The last turn was stopped",
   "会话已结束": "Session ended",
   "准备开始": "Ready to start",

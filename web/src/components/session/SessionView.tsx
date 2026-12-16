@@ -654,6 +654,7 @@ export function SessionView({
       ? 'bad'
       : stateTone === 'good' &&
           (lastTurnReason === 'cancelled' ||
+            lastTurnReason === 'blocked' ||
             lastTurnReason === 'interrupted' ||
             (lastTurnReason === 'completed' &&
               plan !== null &&

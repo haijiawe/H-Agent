@@ -531,6 +531,7 @@ const ZH: Record<string, string> = {
   "task.activity.planOpen": "本轮结束，计划未完成",
   "task.activity.failed": "上一轮失败",
   "task.activity.stopped": "上一轮已停止",
+  "task.activity.blocked": "上一轮被阻止",
   "task.activity.ended": "会话已结束",
   "task.activity.ready": "准备开始",
   "task.openChanges": "查看改动",

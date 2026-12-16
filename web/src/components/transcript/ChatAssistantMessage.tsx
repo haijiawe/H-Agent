@@ -48,7 +48,7 @@ export const ChatAssistantMessage = memo(function ChatAssistantMessage({ row }: 
 }) {
   const data = useMemo<AssistantChatData>(() => {
     const status: AssistantChatData['status'] =
-      row.streaming ? 'running' : row.partial === true ? 'interrupted' : 'settled';
+      row.streaming ? 'running' : (row.partial === true || row.interrupted === true) ? 'interrupted' : 'settled';
     const base: AssistantChatData = {
       status,
       turn: 0,

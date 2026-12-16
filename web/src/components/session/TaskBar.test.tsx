@@ -241,4 +241,27 @@ describe('TaskBar', () => {
     );
     mounted.unmount();
   });
+
+  it('says a blocked turn was blocked rather than pretending it never ran', () => {
+    const mounted = mount(
+      <TaskBar
+        goal={goal}
+        status="idle"
+        lastTurnReason="blocked"
+        tone="muted"
+        plan={null}
+        changedFiles={0}
+        addedLines={0}
+        removedLines={0}
+        workspace="haijiawe-master"
+        rightAvailable
+        onOpenPlan={() => undefined}
+      />,
+    );
+
+    expect(mounted.container.querySelector('[data-testid="task-bar-state"]')?.textContent).toContain(
+      '上一轮被阻止',
+    );
+    mounted.unmount();
+  });
 });

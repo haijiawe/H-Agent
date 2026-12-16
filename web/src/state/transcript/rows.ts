@@ -84,6 +84,8 @@ export interface AssistantRow extends RowBase {
   streaming: boolean;
   stopReason?: string;
   partial?: boolean;
+  /** The writer marked a cancelled partial answer as interrupted. */
+  interrupted?: boolean;
   /**
    * The model's reasoning for this step, verbatim (events-v1.md §4.0.15). Kept
    * apart from `text` because a thought is not an answer, and never merged
@@ -477,6 +479,7 @@ export function rowFromEvent(
           ? { reasoning: payload['reasoning'] }
           : {}),
         ...(typeof payload['partial'] === 'boolean' ? { partial: payload['partial'] } : {}),
+        ...(payload['interrupted'] === true ? { interrupted: true } : {}),
         ...(usage === undefined ? {} : { usage }),
         ...(typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? { durationMs: duration } : {}),
         ...(typeof firstToken === 'number' && Number.isFinite(firstToken) && firstToken >= 0
