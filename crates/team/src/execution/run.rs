@@ -62,6 +62,7 @@ pub struct Plan {
     max_parallel: usize,
     mailbox: Option<Mailbox>,
     cancelled: Arc<AtomicBool>,
+    task_lease_ms: Option<u64>,
 }
 
 impl Plan {
@@ -73,7 +74,21 @@ impl Plan {
             max_parallel: DEFAULT_MAX_PARALLEL,
             mailbox: None,
             cancelled: Arc::new(AtomicBool::new(false)),
+            task_lease_ms: None,
         }
+    }
+
+    /// Give each claimed task a lease of `ms`; the dispatcher renews live
+    /// leases while it runs, and another dispatch may recover claims whose
+    /// lease has expired. Default: no lease.
+    pub fn task_lease_ms(mut self, ms: u64) -> Self {
+        self.task_lease_ms = Some(ms.max(1));
+        self
+    }
+
+    /// The configured lease, if any.
+    pub fn lease_ms(&self) -> Option<u64> {
+        self.task_lease_ms
     }
 
     /// Append one worker.
@@ -280,24 +295,48 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
     // process cannot be talking itself into the same task at the same time.
     let mut refusals: Vec<WorkerOutcome> = Vec::new();
     let mut runnable: Vec<(WorkerSpec, Option<Claimed>)> = Vec::with_capacity(roster.len());
+    if plan.task_lease_ms.is_some() {
+        match board.recover_expired_leases(now_millis().max(0) as u64) {
+            Ok(reopened) => {
+                for task in reopened {
+                    problems.insert(format!(
+                        "board: reopened expired lease on task {:?}",
+                        task.id
+                    ));
+                }
+            }
+            Err(error) => {
+                problems.insert(format!(
+                    "board: could not recover expired leases: {}",
+                    error.message()
+                ));
+            }
+        }
+    }
     for worker in roster {
         let claim = match &worker.task {
             None => None,
-            Some(id) => match board.try_claim(id, &worker.name) {
-                Ok(task) => Some(Claimed {
-                    id: id.clone(),
-                    revision: task.revision,
-                    task,
-                }),
-                Err(error) => {
-                    refusals.push(refused(
-                        &worker,
-                        &workers_dir,
-                        format!("could not claim task {id:?}: {}", error.message()),
-                    ));
-                    continue;
+            Some(id) => {
+                let claimed = match plan.task_lease_ms {
+                    Some(ms) => board.try_claim_with_lease(id, &worker.name, ms),
+                    None => board.try_claim(id, &worker.name),
+                };
+                match claimed {
+                    Ok(task) => Some(Claimed {
+                        id: id.clone(),
+                        revision: task.revision,
+                        task,
+                    }),
+                    Err(error) => {
+                        refusals.push(refused(
+                            &worker,
+                            &workers_dir,
+                            format!("could not claim task {id:?}: {}", error.message()),
+                        ));
+                        continue;
+                    }
                 }
-            },
+            }
         };
         runnable.push((worker, claim));
     }
@@ -316,8 +355,27 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
         mailbox: plan.mailbox.as_ref(),
         stop: &stop,
         tracker: &tracker,
+        lease_ms: plan.task_lease_ms,
     };
     std::thread::scope(|scope| {
+        let heartbeat_stop = Arc::new(AtomicBool::new(false));
+        let heartbeat = plan.task_lease_ms.map(|lease_ms| {
+            let stop = Arc::clone(&heartbeat_stop);
+            let owners: Vec<String> = runnable
+                .iter()
+                .map(|(worker, _)| worker.name.clone())
+                .collect();
+            let interval = std::time::Duration::from_millis((lease_ms / 3).max(1));
+            scope.spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::park_timeout(interval);
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let _ = board.renew_leases(&owners, lease_ms);
+                }
+            })
+        });
         let mut jobs = Vec::with_capacity(runnable.len());
         for (worker, claim) in &runnable {
             let name = worker.name.clone();
@@ -351,6 +409,11 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
                 Ok(outcome) => outcomes.push(outcome),
                 Err(payload) => outcomes.push(WorkerOutcome::panicked(&name, payload.as_ref())),
             }
+        }
+        heartbeat_stop.store(true, Ordering::SeqCst);
+        if let Some(heartbeat) = heartbeat {
+            heartbeat.thread().unpark();
+            let _ = heartbeat.join();
         }
     });
 
@@ -487,6 +550,7 @@ struct Dispatch<'a> {
     mailbox: Option<&'a Mailbox>,
     stop: &'a Arc<AtomicBool>,
     tracker: &'a TaskTracker,
+    lease_ms: Option<u64>,
 }
 
 fn dispatch_one(
@@ -513,7 +577,7 @@ fn dispatch_one(
         }
     }
 
-    let task_board = TaskBoard::new(board, shared.tracker, &name);
+    let task_board = TaskBoard::new(board, shared.tracker, &name, shared.lease_ms);
     let call = Call {
         spec: worker,
         task: claim.map(|claim| claim.task.clone()),

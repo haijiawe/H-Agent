@@ -147,6 +147,7 @@ pub struct TaskBoard<'a> {
     board: &'a crate::Board,
     tracker: &'a TaskTracker,
     owner: &'a str,
+    lease_ms: Option<u64>,
 }
 
 impl<'a> TaskBoard<'a> {
@@ -154,11 +155,13 @@ impl<'a> TaskBoard<'a> {
         board: &'a crate::Board,
         tracker: &'a TaskTracker,
         owner: &'a str,
+        lease_ms: Option<u64>,
     ) -> Self {
         Self {
             board,
             tracker,
             owner,
+            lease_ms,
         }
     }
 
@@ -175,7 +178,10 @@ impl<'a> TaskBoard<'a> {
     /// Claim one specific task for this worker. The board's compare-and-set
     /// still applies; a conflict is returned, never hidden.
     pub fn try_claim(&self, id: &str) -> Result<crate::Task> {
-        let task = self.board.try_claim(id, self.owner)?;
+        let task = match self.lease_ms {
+            Some(ms) => self.board.try_claim_with_lease(id, self.owner, ms)?,
+            None => self.board.try_claim(id, self.owner)?,
+        };
         self.tracker.claimed(self.owner, &task.id, task.revision);
         // A dynamic claim can create a scope overlap that did not exist when the
         // dispatch took its pre-run snapshot; record it while it is current.

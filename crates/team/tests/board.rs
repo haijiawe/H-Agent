@@ -357,7 +357,7 @@ fn the_board_file_is_valid_json_with_the_documented_shape() {
         .expect("add task");
     let text = std::fs::read_to_string(board.path()).expect("read board");
     let value: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     assert_eq!(value["revision"], 1);
     let task = &value["tasks"][0];
     assert_eq!(task["id"], "t1");
@@ -365,6 +365,25 @@ fn the_board_file_is_valid_json_with_the_documented_shape() {
     assert_eq!(task["revision"], 1);
     assert_eq!(task["blockedBy"], serde_json::json!([]));
     assert_eq!(task["writeScopes"], serde_json::json!(["src"]));
+    assert!(task.get("leaseUntil").is_none());
+}
+
+#[test]
+fn a_v1_board_without_lease_fields_still_opens() {
+    let dir = temp_dir("v1");
+    std::fs::write(
+        dir.join("board.json"),
+        r#"{"version": 1, "revision": 1, "tasks": [{"id": "t1", "subject": "one", "status": "pending", "revision": 1}]}"#,
+    )
+    .expect("write board");
+    let board = Board::open(&dir).expect("v1 must stay readable");
+    let task = board.task("t1").expect("task");
+    assert_eq!(task.status, Status::Pending);
+    assert_eq!(task.lease_until, None);
+    board.try_claim_with_lease("t1", "alpha", 1000).expect("claim");
+    let text = std::fs::read_to_string(board.path()).expect("read");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value["version"], 2, "the next write uses the current shape");
 }
 
 #[test]
@@ -372,7 +391,7 @@ fn a_newer_board_version_is_refused_rather_than_silently_downgraded() {
     let dir = temp_dir("version");
     std::fs::write(
         dir.join("board.json"),
-        r#"{"version": 2, "revision": 0, "tasks": []}"#,
+        r#"{"version": 3, "revision": 0, "tasks": []}"#,
     )
     .expect("write board");
     let error = Board::open(&dir).expect_err("newer version must be refused");
@@ -395,6 +414,103 @@ fn a_bad_worker_name_is_refused_before_it_becomes_a_path() {
         .add_task(NewTask::new("one").id(long.as_str()))
         .expect_err("an over-long id must be refused");
     assert_eq!(error.kind(), ErrorKind::Invalid, "id too long");
+}
+
+#[test]
+fn separate_board_instances_do_not_overwrite_each_others_writes() {
+    let dir = temp_dir("two-writers");
+    let first = Board::open(&dir).expect("open first");
+    let second = Board::open(&dir).expect("open second");
+    first
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add t1");
+    second
+        .add_task(NewTask::new("two").id("t2"))
+        .expect("add t2");
+    second
+        .add_task(NewTask::new("three").id("t3"))
+        .expect("add t3");
+
+    let fresh = Board::open(&dir).expect("reopen");
+    let ids: Vec<String> = fresh.tasks().into_iter().map(|task| task.id).collect();
+    assert_eq!(ids, ["t1", "t2", "t3"]);
+    assert_eq!(fresh.revision(), 3);
+}
+
+#[test]
+fn separate_board_instances_claiming_one_task_produce_one_winner() {
+    let dir = temp_dir("two-claimers");
+    let setup = Board::open(&dir).expect("open setup");
+    setup
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for owner in ["alpha", "beta"] {
+        let dir = dir.clone();
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let board = Board::open(&dir).expect("open claimer");
+            barrier.wait();
+            board.try_claim("t1", owner).map(|task| task.owner)
+        }));
+    }
+    let mut wins = Vec::new();
+    for handle in handles {
+        if let Ok(owner) = handle.join().expect("join") {
+            wins.push(owner);
+        }
+    }
+    assert_eq!(wins.len(), 1, "exactly one claim may win: {wins:?}");
+    let task = Board::open(&dir).expect("reopen").task("t1").expect("task");
+    assert_eq!(task.status, Status::InProgress);
+    assert_eq!(task.owner, wins[0]);
+    assert_eq!(task.revision, 2);
+}
+
+#[test]
+fn an_expired_lease_returns_the_claim_to_pending() {
+    let board = board("lease-recover");
+    board
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    let claimed = board
+        .try_claim_with_lease("t1", "alpha", 1_000)
+        .expect("claim");
+    let expiry = claimed.lease_until.expect("lease recorded");
+    assert_eq!(board.recover_expired_leases(expiry - 1).expect("early"), vec![]);
+    let reopened = board.recover_expired_leases(expiry).expect("recover");
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0].status, Status::Pending);
+    assert_eq!(reopened[0].owner, None);
+    assert_eq!(reopened[0].lease_until, None);
+    assert_eq!(reopened[0].revision, 3);
+    let stale = board
+        .complete("t1", 2)
+        .expect_err("the old owner's revision is stale");
+    assert_eq!(stale.kind(), ErrorKind::Conflict);
+}
+
+#[test]
+fn renewing_a_lease_touches_only_live_leases_of_named_owners() {
+    let board = board("lease-renew");
+    board
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    let claimed = board
+        .try_claim_with_lease("t1", "alpha", 10_000)
+        .expect("claim");
+    assert_eq!(board.renew_leases(&["beta".to_string()], 60_000).expect("other"), 0);
+    assert_eq!(board.renew_leases(&["alpha".to_string()], 60_000).expect("own"), 1);
+    let renewed = board.task("t1").expect("task");
+    assert!(renewed.lease_until > claimed.lease_until);
+    assert_eq!(renewed.revision, claimed.revision, "a heartbeat is not a transition");
+    assert_eq!(
+        board
+            .recover_expired_leases(claimed.lease_until.expect("old expiry"))
+            .expect("old expiry no longer matters"),
+        vec![]
+    );
 }
 
 fn ready_ids(board: &Board) -> Vec<String> {

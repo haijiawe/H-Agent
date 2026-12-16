@@ -697,6 +697,64 @@ fn a_dynamic_claim_that_overlaps_a_running_task_is_reported_in_scopes() {
 }
 
 #[test]
+fn a_plan_with_leases_recovers_an_expired_claim_and_finishes_it() {
+    let (dir, board) = board("lease-recover-run");
+    board
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    board
+        .try_claim_with_lease("t1", "ghost", 1)
+        .expect("stale owner claim");
+    std::thread::sleep(Duration::from_millis(5));
+    let runner = RecordingRunner::from_fn(|_| Ok(WorkerResult::ok("done")));
+    let plan = Plan::new(&dir)
+        .worker(WorkerSpec::new("alpha", "work").task("t1"))
+        .task_lease_ms(5_000);
+    let report = run(&plan, &board, &runner);
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.tasks, TaskCounts { claimed: 1, completed: 1, failed: 0 });
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|line| line.contains("reopened expired lease on task \"t1\"")),
+        "{:?}",
+        report.problems
+    );
+    let task = board.task("t1").expect("task");
+    assert_eq!(task.status, agent_team::Status::Completed);
+    assert_eq!(task.owner.as_deref(), Some("alpha"));
+    assert_eq!(task.lease_until, None);
+}
+
+#[test]
+fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
+    let (dir, board) = board("lease-heartbeat");
+    board
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    let seen = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&seen);
+    let runner = RecordingRunner::from_fn(move |call: &Call<'_>| {
+        std::thread::sleep(Duration::from_millis(120));
+        let other = Board::open(call.root)?;
+        let reopened =
+            other.recover_expired_leases(agent_core::now_millis().max(0) as u64)?;
+        *sink.lock().expect("seen") = Some(reopened.is_empty());
+        Ok(WorkerResult::ok("done"))
+    });
+    let plan = Plan::new(&dir)
+        .worker(WorkerSpec::new("alpha", "work").task("t1"))
+        .task_lease_ms(30);
+    let report = run(&plan, &board, &runner);
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(*seen.lock().expect("seen"), Some(true));
+    let task = board.task("t1").expect("task");
+    assert_eq!(task.status, agent_team::Status::Completed);
+    assert_eq!(task.lease_until, None);
+}
+
+#[test]
 fn board_defects_appear_in_the_report_before_anything_runs() {
     let (dir, board) = board("dangling");
     board

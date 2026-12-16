@@ -490,6 +490,9 @@ struct TeamArgs {
     /// member overrides it.
     #[serde(default)]
     pull: bool,
+    /// Lease each claimed task for this many milliseconds (default: no lease).
+    #[serde(default)]
+    lease_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -600,6 +603,11 @@ fn team_schema(advertise_expert: bool) -> Value {
             "pull": {
                 "type": "boolean",
                 "description": "Let workers claim further ready board tasks while they run, after finishing their assigned task."
+            },
+            "leaseMs": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Lease each claimed task for this many milliseconds and renew it while running; another dispatcher may recover expired claims."
             }
         },
         "required": ["members"]
@@ -665,6 +673,15 @@ impl Tool for TeamTool {
             args.max_parallel.min(self.parallel)
         };
         let mut plan = agent_team::Plan::new(&board_root).max_parallel(asked);
+        if let Some(ms) = args.lease_ms {
+            if ms == 0 {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    format!("{TEAM_TOOL_NAME}: leaseMs must be a positive number of milliseconds"),
+                );
+            }
+            plan = plan.task_lease_ms(ms);
+        }
         let mut specs: Vec<(String, String)> = Vec::new();
         for member in &args.members {
             let name = member.name.trim().to_string();
@@ -1934,6 +1951,8 @@ mod tests {
         assert_eq!(aware["required"], json!(["members"]));
         for schema in [&plain, &aware] {
             assert_eq!(schema["properties"]["pull"]["type"], json!("boolean"));
+            assert_eq!(schema["properties"]["leaseMs"]["type"], json!("integer"));
+            assert_eq!(schema["properties"]["leaseMs"]["minimum"], json!(1));
             assert_eq!(
                 schema["properties"]["members"]["items"]["properties"]["pull"]["type"],
                 json!("boolean")

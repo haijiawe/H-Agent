@@ -297,6 +297,129 @@ fn fork_is_a_one_time_snapshot_not_a_live_link() {
 }
 
 #[test]
+fn fork_carries_a_parent_compaction_summary_and_translates_its_range() {
+    let dir = TempDir::new("fork-compaction");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let path = dir.sessions().join("parent.jsonl");
+    std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
+    let store = open_store(&path);
+    store
+        .append(&Event::new(
+            "parent",
+            EventType::SESSION_START,
+            Some(json!({"workspace": workspace, "model": "test-model"})),
+        ))
+        .expect("session");
+    store
+        .append(&Event::new("parent", EventType::TURN_START, Some(json!({"number": 1}))))
+        .expect("turn start");
+    let old_user = store
+        .append(&Event::new(
+            "parent",
+            EventType::USER_MESSAGE,
+            Some(json!({"text": "old compacted question"})),
+        ))
+        .expect("old user");
+    let old_answer = store
+        .append(&Event::new(
+            "parent",
+            EventType::ASSISTANT_MESSAGE,
+            Some(json!({"text": "old compacted answer"})),
+        ))
+        .expect("old answer");
+    store
+        .append(&Event::new(
+            "parent",
+            EventType::COMPACTION_SUMMARY,
+            Some(json!({
+                "summary": "compacted parent context",
+                "replaces": {"from": old_user, "to": old_answer}
+            })),
+        ))
+        .expect("summary");
+    store
+        .append(&Event::new(
+            "parent",
+            EventType::USER_MESSAGE,
+            Some(json!({"text": "recent parent question"})),
+        ))
+        .expect("recent user");
+    store
+        .append(&Event::new(
+            "parent",
+            EventType::ASSISTANT_MESSAGE,
+            Some(json!({"text": "recent parent answer"})),
+        ))
+        .expect("recent answer");
+    store
+        .append(&Event::new(
+            "parent",
+            EventType::TURN_END,
+            Some(json!({"reason": "completed"})),
+        ))
+        .expect("turn end");
+
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("forked answer")]));
+    let runner = runner(&dir, provider.clone());
+    let child = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect("forked child runs");
+    let events = read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id)));
+    assert_dense(&events, &child.id);
+    let descriptor = payload(&events[1]);
+    assert_eq!(descriptor["forkedFrom"], json!("parent"));
+    assert_eq!(descriptor["forkedEvents"], json!(7));
+
+    let summary = first(&events, "compaction/summary").expect("summary copied");
+    let replaces = &payload(summary)["replaces"];
+    let from = replaces["from"].as_u64().expect("mapped from");
+    let to = replaces["to"].as_u64().expect("mapped to");
+    assert!(from < to, "mapped range keeps order: {replaces}");
+    assert_ne!(from, old_user, "range is translated to child seqs");
+    assert!(
+        events
+            .iter()
+            .filter(|event| event.typ.as_str() == "user/message" || event.typ.as_str() == "assistant/message")
+            .map(|event| event.seq)
+            .collect::<Vec<_>>()
+            .iter()
+            .filter(|seq| **seq >= from && **seq <= to)
+            .count()
+            >= 2,
+        "mapped range covers the copied old messages"
+    );
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let contents: Vec<&str> = requests[0]
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect();
+    assert!(
+        contents.iter().any(|text| text.contains("compacted parent context")),
+        "summary must reach the child model: {contents:?}"
+    );
+    assert!(
+        contents.iter().any(|text| text.contains("recent parent question")),
+        "{contents:?}"
+    );
+    assert!(
+        contents.iter().any(|text| text.contains("recent parent answer")),
+        "{contents:?}"
+    );
+    assert!(
+        !contents.iter().any(|text| text.contains("old compacted question")),
+        "summarised parent messages stay hidden: {contents:?}"
+    );
+    assert!(
+        !contents.iter().any(|text| text.contains("old compacted answer")),
+        "summarised parent messages stay hidden: {contents:?}"
+    );
+}
+
+#[test]
 fn tool_schema_advertises_inherit_and_decode_keeps_it() {
     let schema = agent_subagent::tool_schema();
     assert_eq!(schema["properties"]["inherit"]["enum"], json!(["fresh", "fork"]));

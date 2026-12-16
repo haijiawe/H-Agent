@@ -41,6 +41,7 @@ flags:
                        a running worker is allowed to finish
   --resume             run into an existing --board, skipping completed tasks
   --pull               for run: let workers claim further ready board tasks while they run
+  --lease-ms <MS>      for run: lease each claimed task for MS milliseconds and renew it while running
   -h, --help           this message
 
 stdout: the listing or the report. Diagnostics go to stderr.
@@ -75,6 +76,7 @@ struct Options {
     cancel_file: String,
     resume: bool,
     pull: bool,
+    lease_ms: Option<u64>,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -159,6 +161,19 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "model" => opt.model = take(&mut i)?,
             "board" => opt.board = take(&mut i)?,
             "cancel-file" => opt.cancel_file = take(&mut i)?,
+            "lease-ms" => {
+                let raw = take(&mut i)?;
+                match raw.parse::<u64>() {
+                    Ok(value) if value > 0 => opt.lease_ms = Some(value),
+                    _ => {
+                        let _ = writeln!(
+                            stderr,
+                            "agent team: --lease-ms wants a positive number, got {raw:?}"
+                        );
+                        return Err(EXIT_USAGE);
+                    }
+                }
+            }
             "max-parallel" => {
                 let raw = take(&mut i)?;
                 match raw.parse::<usize>() {
@@ -553,6 +568,9 @@ fn run_team(
         std::collections::BTreeSet::new()
     };
     let mut plan = agent_team::Plan::new(&board_root).max_parallel(parallel);
+    if let Some(ms) = opt.lease_ms {
+        plan = plan.task_lease_ms(ms);
+    }
     for (name, prompt) in &prompts {
         if completed.contains(name) {
             continue;
@@ -947,6 +965,13 @@ mod tests {
         let mut err = Vec::new();
         let opt = parse(&args(&["run", "reviewers", "--pull"]), &mut err).expect("parse");
         assert!(opt.pull);
+    }
+
+    #[test]
+    fn a_lease_flag_keeps_the_millisecond_budget() {
+        let mut err = Vec::new();
+        let opt = parse(&args(&["run", "reviewers", "--lease-ms", "2500"]), &mut err).expect("parse");
+        assert_eq!(opt.lease_ms, Some(2500));
     }
 
     #[test]

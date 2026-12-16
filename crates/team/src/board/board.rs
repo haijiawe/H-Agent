@@ -40,13 +40,18 @@ use crate::{lock, valid_name, write_atomic};
 /// The board's file name inside the team root.
 pub const BOARD_FILE: &str = "board.json";
 
+/// Serialises writers across processes; readers rely on [`write_atomic`]'s rename.
+const BOARD_LOCK_FILE: &str = "board.lock";
+const LOCK_STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+const LOCK_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The only board format this build writes or reads.
 ///
 /// A board written by a newer build carries a newer version; reading it anyway
 /// would silently drop the fields this build does not know, and a board with a
 /// dropped field is a board that lies about the graph. Refuse, name the file and
 /// the versions — the same rule the session log follows.
-pub const BOARD_VERSION: u32 = 1;
+pub const BOARD_VERSION: u32 = 2;
 
 /// Where a task is in its life. The wire words are frozen in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +94,11 @@ pub struct Task {
     pub blocked_by: Vec<String>,
     #[serde(default, rename = "writeScopes")]
     pub write_scopes: Vec<String>,
+    /// Epoch milliseconds after which an `in_progress` claim may be recovered
+    /// by another dispatcher. Absent means the claim has no lease and never
+    /// expires on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "leaseUntil")]
+    pub lease_until: Option<u64>,
 }
 
 /// A task handed to [`Board::add_task`], before the board assigns identity.
@@ -337,18 +347,34 @@ impl Board {
 
     /// Number of applied transitions plus the number of tasks added.
     pub fn revision(&self) -> u64 {
-        lock(&self.state).revision
+        self.fresh().revision
     }
 
     /// Every task, ordered by id. Ordering is part of the contract: a report
     /// that shuffled its own tasks would make "did anything change" a diff.
     pub fn tasks(&self) -> Vec<Task> {
-        lock(&self.state).tasks.values().cloned().collect()
+        self.fresh().tasks.into_values().collect()
     }
 
     /// One task, if it exists.
     pub fn task(&self, id: &str) -> Option<Task> {
-        lock(&self.state).tasks.get(id).cloned()
+        self.fresh().tasks.get(id).cloned()
+    }
+
+    /// Read the board file, falling back to the cache only if the file is
+    /// temporarily unreadable; every mutation still fail-closes on a bad file.
+    fn fresh(&self) -> State {
+        match read_state(&self.path()) {
+            Ok(state) => {
+                *lock(&self.state) = state.clone();
+                state
+            }
+            Err(_) => lock(&self.state).clone(),
+        }
+    }
+
+    fn lock_file(&self) -> Result<FileLock> {
+        FileLock::acquire(&self.root)
     }
 
     /// Add a task at revision 1 and advance the board revision.
@@ -373,8 +399,10 @@ impl Board {
                 format!("team: task {id:?} needs a non-empty subject"),
             ));
         }
+        let _file = self.lock_file()?;
         let mut guard = lock(&self.state);
-        if guard.tasks.contains_key(&id) {
+        let next = read_state(&self.path())?;
+        if next.tasks.contains_key(&id) {
             return Err(Error::new(
                 ErrorKind::Conflict,
                 format!("team: task {id:?} already exists on the board"),
@@ -389,8 +417,9 @@ impl Board {
             revision: 1,
             blocked_by: new_task.blocked_by,
             write_scopes: new_task.write_scopes,
+            lease_until: None,
         };
-        let mut next = guard.clone();
+        let mut next = next;
         next.tasks.insert(id, task.clone());
         next.revision += 1;
         self.commit(&mut guard, next)?;
@@ -403,12 +432,35 @@ impl Board {
     /// revision was current: two owners on one task is precisely the state this
     /// method refuses to create.
     pub fn claim(&self, id: &str, expected_revision: u32, owner: &str) -> Result<Task> {
+        self.claim_with(id, expected_revision, owner, None)
+    }
+
+    /// Claim a pending task with an expiry: after `lease_ms`, another
+    /// dispatcher may recover it if this owner died without closing it.
+    pub fn claim_with_lease(
+        &self,
+        id: &str,
+        expected_revision: u32,
+        owner: &str,
+        lease_ms: u64,
+    ) -> Result<Task> {
+        self.claim_with(id, expected_revision, owner, Some(lease_ms.max(1)))
+    }
+
+    fn claim_with(
+        &self,
+        id: &str,
+        expected_revision: u32,
+        owner: &str,
+        lease_ms: Option<u64>,
+    ) -> Result<Task> {
         if owner.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 format!("team: cannot claim task {id:?} for an empty owner"),
             ));
         }
+        let lease_until = lease_ms.map(|ms| now_epoch_ms().saturating_add(ms));
         self.transition(id, expected_revision, |task| {
             match task.status {
                 Status::Pending => {}
@@ -430,6 +482,7 @@ impl Board {
             }
             task.status = Status::InProgress;
             task.owner = Some(owner.trim().to_string());
+            task.lease_until = lease_until;
             Ok(())
         })
     }
@@ -443,16 +496,86 @@ impl Board {
     /// strict [`Board::claim`] exists for callers that made a decision earlier
     /// (a model reading a board snapshot) and must not act on a stale one.
     pub fn try_claim(&self, id: &str, owner: &str) -> Result<Task> {
-        let revision = self
-            .task(id)
+        let revision = self.snapshot_revision(id)?;
+        self.claim(id, revision, owner)
+    }
+
+    /// Like [`Board::try_claim`], with a lease on the claim.
+    pub fn try_claim_with_lease(&self, id: &str, owner: &str, lease_ms: u64) -> Result<Task> {
+        let revision = self.snapshot_revision(id)?;
+        self.claim_with_lease(id, revision, owner, lease_ms)
+    }
+
+    fn snapshot_revision(&self, id: &str) -> Result<u32> {
+        self.task(id)
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::NotFound,
                     format!("team: no task {id:?} on the board"),
                 )
-            })?
-            .revision;
-        self.claim(id, revision, owner)
+            })
+            .map(|task| task.revision)
+    }
+
+    /// Reopen every `in_progress` claim whose lease has expired at `now_ms`.
+    ///
+    /// One board write covers all recoveries, and each recovered task advances
+    /// its revision once so a stale owner's later complete/reopen is refused.
+    /// Claims without a lease are never touched.
+    pub fn recover_expired_leases(&self, now_ms: u64) -> Result<Vec<Task>> {
+        let _file = self.lock_file()?;
+        let mut guard = lock(&self.state);
+        let mut next = read_state(&self.path())?;
+        let mut reopened = Vec::new();
+        for task in next.tasks.values_mut() {
+            if task.status == Status::InProgress
+                && task.lease_until.is_some_and(|until| until <= now_ms)
+            {
+                task.status = Status::Pending;
+                task.owner = None;
+                task.lease_until = None;
+                task.revision = task.revision.saturating_add(1);
+                next.revision = next.revision.saturating_add(1);
+                reopened.push(task.clone());
+            }
+        }
+        if reopened.is_empty() {
+            *guard = next;
+            return Ok(reopened);
+        }
+        self.commit(&mut guard, next)?;
+        Ok(reopened)
+    }
+
+    /// Extend live leases owned by `owners` to `now + lease_ms`.
+    ///
+    /// This is a heartbeat, not a state transition: revisions do not move, so
+    /// renewing a claim cannot invalidate the revision its owner will complete
+    /// with. Claims owned by someone else or without a lease are left alone.
+    pub fn renew_leases(&self, owners: &[String], lease_ms: u64) -> Result<usize> {
+        let _file = self.lock_file()?;
+        let mut guard = lock(&self.state);
+        let mut next = read_state(&self.path())?;
+        let until = now_epoch_ms().saturating_add(lease_ms.max(1));
+        let mut renewed = 0usize;
+        for task in next.tasks.values_mut() {
+            if task.status == Status::InProgress
+                && task.lease_until.is_some()
+                && task
+                    .owner
+                    .as_deref()
+                    .is_some_and(|owner| owners.iter().any(|name| name == owner))
+            {
+                task.lease_until = Some(until);
+                renewed += 1;
+            }
+        }
+        if renewed == 0 {
+            *guard = next;
+            return Ok(0);
+        }
+        self.commit(&mut guard, next)?;
+        Ok(renewed)
     }
 
     /// Mark a task completed. The owner is kept: "who did it" is the fact a
@@ -466,6 +589,7 @@ impl Board {
                 ));
             }
             task.status = Status::Completed;
+            task.lease_until = None;
             Ok(())
         })
     }
@@ -481,6 +605,7 @@ impl Board {
             }
             task.status = Status::Pending;
             task.owner = None;
+            task.lease_until = None;
             Ok(())
         })
     }
@@ -563,7 +688,7 @@ impl Board {
     /// [`Board::board_problems`] must name it: readiness alone cannot tell a
     /// caller whether "not ready" means "wait" or "this will never happen".
     pub fn ready(&self) -> Vec<Task> {
-        let state = lock(&self.state);
+        let state = self.fresh();
         state
             .tasks
             .values()
@@ -583,7 +708,7 @@ impl Board {
 
     /// Tasks someone is working on right now, ordered by id.
     pub fn in_progress(&self) -> Vec<Task> {
-        let state = lock(&self.state);
+        let state = self.fresh();
         state
             .tasks
             .values()
@@ -640,7 +765,7 @@ impl Board {
     /// A board that reported none of them would look perfectly healthy while a
     /// worker waited forever, which is the worst kind of failure to debug.
     pub fn board_problems(&self) -> Vec<Problem> {
-        let state = lock(&self.state);
+        let state = self.fresh();
         let mut problems = Vec::new();
         for task in state.tasks.values() {
             for dependency in &task.blocked_by {
@@ -680,29 +805,41 @@ impl Board {
     where
         F: FnOnce(&mut Task) -> Result<()>,
     {
+        let _file = self.lock_file()?;
         let mut guard = lock(&self.state);
-        let mut next = guard.clone();
+        let mut next = read_state(&self.path())?;
         let task = next.tasks.get_mut(id).ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
                 format!("team: no task {id:?} on the board"),
             )
         })?;
-        if task.revision != expected_revision {
+        let current = task.revision;
+        if current != expected_revision {
+            let _ = self.refresh_cache_locked(&mut guard);
             return Err(Error::new(
                 ErrorKind::Conflict,
                 format!(
-                    "team: conflict on task {id:?}: it is at revision {}, the caller expected {expected_revision}",
-                    task.revision
+                    "team: conflict on task {id:?}: it is at revision {current}, the caller expected {expected_revision}"
                 ),
             ));
         }
-        apply(task)?;
+        if let Err(error) = apply(task) {
+            // Keep the cache on the disk truth even when this caller's
+            // transition was refused.
+            let _ = self.refresh_cache_locked(&mut guard);
+            return Err(error);
+        }
         task.revision = task.revision.saturating_add(1);
         next.revision = next.revision.saturating_add(1);
         let result = task.clone();
         self.commit(&mut guard, next)?;
         Ok(result)
+    }
+
+    fn refresh_cache_locked(&self, guard: &mut State) -> Result<()> {
+        *guard = read_state(&self.path())?;
+        Ok(())
     }
 
     fn commit(&self, cache: &mut State, next: State) -> Result<()> {
@@ -718,6 +855,81 @@ impl Board {
     }
 }
 
+/// Positive epoch milliseconds; a clock before 1970 reads as zero.
+fn now_epoch_ms() -> u64 {
+    crate::now_millis().max(0) as u64
+}
+
+/// Read and parse the board file; a missing file is an empty board.
+fn read_state(path: &Path) -> Result<State> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text, path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Err(error) => Err(Error::new(
+            ErrorKind::Io,
+            format!("team: cannot read board {}: {error}", path.display()),
+        )),
+    }
+}
+
+/// Cross-process writer lock via an exclusive lock file.
+struct FileLock {
+    path: PathBuf,
+}
+
+impl FileLock {
+    fn acquire(root: &Path) -> Result<Self> {
+        use std::io::Write;
+        let path = root.join(BOARD_LOCK_FILE);
+        let started = std::time::Instant::now();
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut handle) => {
+                    let _ = writeln!(handle, "{}", std::process::id());
+                    return Ok(FileLock { path });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_some_and(|age| age > LOCK_STALE_AFTER);
+                    if stale {
+                        let _ = std::fs::remove_file(&path);
+                        continue;
+                    }
+                    if started.elapsed() > LOCK_WAIT_LIMIT {
+                        return Err(Error::new(
+                            ErrorKind::Io,
+                            format!(
+                                "team: timed out waiting for board lock {}",
+                                path.display()
+                            ),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Err(error) => {
+                    return Err(Error::new(
+                        ErrorKind::Io,
+                        format!("team: cannot create board lock {}: {error}", path.display()),
+                    ))
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Parse a board file, refusing a version this build does not know.
 fn parse(text: &str, path: &Path) -> Result<State> {
     let file: BoardFile = serde_json::from_str(text).map_err(|error| {
@@ -726,11 +938,11 @@ fn parse(text: &str, path: &Path) -> Result<State> {
             format!("team: board {} is not valid JSON: {error}", path.display()),
         )
     })?;
-    if file.version != BOARD_VERSION {
+    if file.version == 0 || file.version > BOARD_VERSION {
         return Err(Error::new(
             ErrorKind::UnsupportedVersion,
             format!(
-                "team: board {} is v{}, this build reads v{BOARD_VERSION}",
+                "team: board {} is v{}, this build reads v1..v{BOARD_VERSION}",
                 path.display(),
                 file.version
             ),

@@ -7,13 +7,15 @@
 //! the child, and the parent log is only read, never modified.
 //!
 //! The copy is deliberately a whitelist. Session headers, descriptors, inbox
-//! rows, status changes and compaction rows belong to the parent's control
-//! plane or refer to parent sequence ranges; copying them would either make the
-//! child claim the parent's configuration or point at seqs that do not exist in
-//! the child log. `structured_output` calls are dropped too: a parent's final
-//! structured submission is not the child's result.
+//! rows and status changes belong to the parent's control plane or refer to
+//! parent sequence ranges; copying them would either make the child claim the
+//! parent's configuration or point at seqs that do not exist in the child log.
+//! `compaction/summary` rows are copied because they shape the parent's view of
+//! earlier turns; their `replaces` range is translated to the child's seqs.
+//! `structured_output` calls are dropped: a parent's final structured
+//! submission is not the child's result.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agent_core::{Error, ErrorKind, Event, EventType, Result};
 use agent_session::Store;
@@ -51,6 +53,20 @@ fn is_history_type(typ: &str) -> bool {
         || typ == EventType::ASSISTANT_MESSAGE.as_str()
         || typ == EventType::TOOL_CALL.as_str()
         || typ == EventType::TOOL_RESULT.as_str()
+        || typ == EventType::COMPACTION_SUMMARY.as_str()
+}
+
+fn is_summary(event: &Event) -> bool {
+    event.typ.as_str() == EventType::COMPACTION_SUMMARY.as_str()
+}
+
+/// The parent seq range a compaction summary replaces, if it names one.
+fn summary_range(event: &Event) -> Option<(u64, u64)> {
+    let replaces = event.payload.as_ref()?.get("replaces")?;
+    Some((
+        replaces.get("from")?.as_u64()?,
+        replaces.get("to")?.as_u64()?,
+    ))
 }
 
 fn call_id(payload: &Value) -> Option<&str> {
@@ -154,13 +170,32 @@ pub(crate) fn read_completed(opt: &Options, parent_id: &str) -> Result<ParentHis
                 continue;
             }
         }
-        event.seq = 0;
         if event.typ.as_str() == EventType::ASSISTANT_MESSAGE.as_str() {
             if let Some(Value::Object(map)) = event.payload.as_mut() {
                 map.remove("usage");
             }
         }
         events.push(event);
+    }
+
+    // Keep only summaries whose replaced range still has copied events. The
+    // loop settles because each pass can only drop summaries, never add them.
+    loop {
+        let seqs: BTreeSet<u64> = events.iter().map(|event| event.seq).collect();
+        let before = events.len();
+        events.retain(|event| {
+            if !is_summary(event) {
+                return true;
+            }
+            match summary_range(event) {
+                Some((from, to)) => seqs.range(from..=to).next().is_some(),
+                // Old range-less summaries clear whatever came before; keep them.
+                None => true,
+            }
+        });
+        if events.len() == before {
+            break;
+        }
     }
 
     Ok(ParentHistory { at_seq, events })
@@ -176,15 +211,34 @@ pub(crate) fn append_to_child(
     if history.events.is_empty() {
         return Ok(0);
     }
-    let events: Vec<Event> = history
+    let start = store.last_seq() + 1;
+    let remap: BTreeMap<u64, u64> = history
         .events
-        .into_iter()
-        .map(|mut event| {
-            event.session = child_id.to_string();
-            event.seq = 0;
-            event
-        })
+        .iter()
+        .enumerate()
+        .map(|(index, event)| (event.seq, start + index as u64))
         .collect();
+    let mut events: Vec<Event> = Vec::with_capacity(history.events.len());
+    for mut event in history.events {
+        if is_summary(&event) {
+            if let Some((from, to)) = summary_range(&event) {
+                let mut mapped: Vec<u64> = remap.range(from..=to).map(|(_, new)| *new).collect();
+                mapped.sort_unstable();
+                let (Some(first), Some(last)) = (mapped.first(), mapped.last()) else {
+                    continue;
+                };
+                if let Some(Value::Object(payload)) = event.payload.as_mut() {
+                    if let Some(Value::Object(replaces)) = payload.get_mut("replaces") {
+                        replaces.insert("from".into(), Value::from(*first));
+                        replaces.insert("to".into(), Value::from(*last));
+                    }
+                }
+            }
+        }
+        event.session = child_id.to_string();
+        event.seq = 0;
+        events.push(event);
+    }
     store.append_many(&events)?;
     Ok(events.len())
 }
