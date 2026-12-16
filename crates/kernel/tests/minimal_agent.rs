@@ -119,9 +119,9 @@ fn a_fork_runs_a_turn_through_the_facade_alone() {
         );
     }
     assert_eq!(
-        kinds.last().copied(),
-        Some("turn/end"),
-        "a finished turn ends with turn/end; it recorded {kinds:?}"
+        &kinds[kinds.len().saturating_sub(2)..],
+        &["turn/end", "agent/status"],
+        "a finished turn closes with turn/end and then returns to idle; it recorded {kinds:?}"
     );
 
     let reply = events

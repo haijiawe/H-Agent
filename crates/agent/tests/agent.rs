@@ -412,6 +412,7 @@ fn one_step_event_order_and_payloads() {
         order,
         vec![
             ("session/start", 0, 0),
+            ("agent/status", 0, 0),
             ("turn/start", 1, 0),
             ("user/message", 1, 0),
             ("step/start", 1, 1),
@@ -424,18 +425,19 @@ fn one_step_event_order_and_payloads() {
             ("assistant/message", 1, 1),
             ("step/end", 1, 1),
             ("turn/end", 1, 0),
+            ("agent/status", 0, 0),
         ],
         "event order / envelope turn / envelope step changed"
     );
 
     // Envelope step 1-based, payload index 0-based.
-    let step_start = &events[3];
+    let step_start = &events[4];
     assert_eq!(
         json!({"index": 0, "model": MODEL}),
         step_start.payload.clone().unwrap()
     );
     // usage payload has exactly the two nonzero members, camelCase.
-    let reply = &events[7];
+    let reply = &events[8];
     let payload = reply.payload.as_ref().unwrap();
     assert_eq!(
         payload["usage"],
@@ -1508,6 +1510,7 @@ fn an_empty_dispatch_changes_nothing() {
         types,
         vec![
             "session/start",
+            "agent/status",
             "turn/start",
             "user/message",
             "step/start",
@@ -1517,6 +1520,7 @@ fn an_empty_dispatch_changes_nothing() {
             "assistant/message",
             "step/end",
             "turn/end",
+            "agent/status",
         ]
     );
 }
@@ -1848,8 +1852,8 @@ fn a_maintenance_window_is_on_the_record_but_a_turn_is_not() {
     };
     assert_eq!(
         status_rows(&path),
-        0,
-        "an ordinary turn records no phase: it would be a diagnostic in every log"
+        2,
+        "an ordinary turn records running and the return to idle"
     );
 
     agent
@@ -1857,7 +1861,7 @@ fn a_maintenance_window_is_on_the_record_but_a_turn_is_not() {
         .expect("maintenance window");
     assert_eq!(
         status_rows(&path),
-        2,
+        4,
         "entering and leaving maintenance are both recorded"
     );
     assert_eq!(agent.phase(), "idle");

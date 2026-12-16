@@ -1,5 +1,5 @@
-//! The loop's five waterfall seams: `pre-step`, `request`, `request-error`, and
-//! the tool lifecycle's `pre-tool` / `post-tool`. See
+//! The loop's six waterfall seams: `pre-step`, `request`, `request-error`,
+//! `turn-stopping`, and the tool lifecycle's `pre-tool` / `post-tool`. See
 //! [ADR-0004](../../docs/11-adr-agent-hooks.md).
 //!
 //! A hook is opt-in and logged. With no hook installed the loop is byte-for-byte
@@ -36,6 +36,7 @@ pub const HOOK_PHASES: &[&str] = &[
     "request-error",
     "pre-tool",
     "post-tool",
+    "turn-stopping",
 ];
 
 /// The stable result code for a call a hook refused. It is distinct from the
@@ -96,6 +97,14 @@ pub enum HookCall<'a> {
         call: &'a ToolCall,
         result: &'a ToolResult,
     },
+    /// `turn-stopping`: the turn completed naturally and is about to close. A
+    /// hook may steer to keep it open; the steered text becomes the next user
+    /// message and the loop runs more steps under the same turn.
+    TurnStopping {
+        turn: u32,
+        steps: usize,
+        reason: &'a str,
+    },
 }
 
 /// What a hook returns. Each variant is the whole replacement for that phase's
@@ -107,6 +116,14 @@ pub enum HookOutcome {
     Unchanged,
     /// `pre-step`: replace the message list.
     Messages(Vec<Message>),
+    /// `pre-step`: replace the message list and declare a new request series,
+    /// so the next `request/header` names `initial` instead of `series`.
+    MessagesSeries(Vec<Message>),
+    /// `pre-step`: keep the messages but declare a new request series.
+    StartSeries,
+    /// `turn-stopping`: append this text as a steering user message and keep
+    /// the turn open for another batch of steps.
+    Steer(String),
     /// `request`: replace the request's messages and tool descriptions. The model
     /// id is deliberately not part of the replacement — selecting a model is its
     /// own operation, never a rewrite.
@@ -223,8 +240,21 @@ impl Hooks {
         step: u32,
         messages: Vec<Message>,
     ) -> Result<(Vec<Message>, Vec<String>)> {
+        let (messages, changed, _series) = self.run_pre_step_series(turn, step, messages)?;
+        Ok((messages, changed))
+    }
+
+    /// Like [`Self::run_pre_step`], and also reports whether any hook declared
+    /// a new request series (`StartSeries` or `MessagesSeries`).
+    pub fn run_pre_step_series(
+        &self,
+        turn: u32,
+        step: u32,
+        messages: Vec<Message>,
+    ) -> Result<(Vec<Message>, Vec<String>, bool)> {
         let mut current = messages;
         let mut changed: Vec<String> = Vec::new();
+        let mut starts_series = false;
         for hook in &self.installed {
             let call = HookCall::PreStep {
                 turn,
@@ -237,6 +267,12 @@ impl Hooks {
                     changed.push(hook.name.clone());
                     current = next;
                 }
+                HookOutcome::MessagesSeries(next) => {
+                    changed.push(hook.name.clone());
+                    current = next;
+                    starts_series = true;
+                }
+                HookOutcome::StartSeries => starts_series = true,
                 HookOutcome::Reject { code, message } => {
                     return Err(crate::err::refusal_error(
                         message,
@@ -259,9 +295,16 @@ impl Hooks {
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(&hook.name, "pre-step", "post-tool result"));
                 }
+                HookOutcome::Steer(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "pre-step",
+                        "turn-stopping steer",
+                    ));
+                }
             }
         }
-        Ok((current, changed))
+        Ok((current, changed, starts_series))
     }
 
     /// Run every installed hook in order for one `request` phase. Only the
@@ -300,8 +343,17 @@ impl Hooks {
                     current = next;
                     changed.push(hook.name.clone());
                 }
-                HookOutcome::Messages(_) => {
+                HookOutcome::Messages(_)
+                | HookOutcome::MessagesSeries(_)
+                | HookOutcome::StartSeries => {
                     return Err(hook_wrong_phase(&hook.name, "request", "pre-step"));
+                }
+                HookOutcome::Steer(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "request",
+                        "turn-stopping steer",
+                    ));
                 }
                 HookOutcome::Reject { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "request", "pre-step reject"));
@@ -349,8 +401,17 @@ impl Hooks {
             match (hook.run)(&call).map_err(|e| hook_failed(&hook.name, e))? {
                 HookOutcome::Unchanged => {}
                 HookOutcome::Retry => return Ok(true),
-                HookOutcome::Messages(_) => {
+                HookOutcome::Messages(_)
+                | HookOutcome::MessagesSeries(_)
+                | HookOutcome::StartSeries => {
                     return Err(hook_wrong_phase(&hook.name, "request-error", "pre-step"));
+                }
+                HookOutcome::Steer(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "request-error",
+                        "turn-stopping steer",
+                    ));
                 }
                 HookOutcome::Reject { .. } => {
                     return Err(hook_wrong_phase(
@@ -424,11 +485,20 @@ impl Hooks {
                         ..ToolResult::default()
                     }));
                 }
-                HookOutcome::Messages(_) => {
+                HookOutcome::Messages(_)
+                | HookOutcome::MessagesSeries(_)
+                | HookOutcome::StartSeries => {
                     return Err(hook_wrong_phase(
                         &hook.name,
                         "pre-tool",
                         "pre-step messages",
+                    ));
+                }
+                HookOutcome::Steer(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "pre-tool",
+                        "turn-stopping steer",
                     ));
                 }
                 HookOutcome::Reject { .. } => {
@@ -487,11 +557,20 @@ impl Hooks {
                         current = next;
                     }
                 }
-                HookOutcome::Messages(_) => {
+                HookOutcome::Messages(_)
+                | HookOutcome::MessagesSeries(_)
+                | HookOutcome::StartSeries => {
                     return Err(hook_wrong_phase(
                         &hook.name,
                         "post-tool",
                         "pre-step messages",
+                    ));
+                }
+                HookOutcome::Steer(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "post-tool",
+                        "turn-stopping steer",
                     ));
                 }
                 HookOutcome::Reject { .. } => {
@@ -516,6 +595,66 @@ impl Hooks {
         // server-side decorator may rewrite text, not drop a screenshot.
         current.parts = parts;
         Ok((current, changed))
+    }
+
+    /// Run every installed hook for one `turn-stopping` phase. Every hook may
+    /// return [`HookOutcome::Steer`] with text; non-empty texts are collected in
+    /// install order and keep the turn open as steering user messages. Any
+    /// other outcome except `Unchanged` is a wrong-phase error.
+    pub fn run_turn_stopping(&self, turn: u32, steps: usize, reason: &str) -> Result<Vec<String>> {
+        let mut steers = Vec::new();
+        for hook in &self.installed {
+            let call = HookCall::TurnStopping {
+                turn,
+                steps,
+                reason,
+            };
+            match (hook.run)(&call).map_err(|e| hook_failed(&hook.name, e))? {
+                HookOutcome::Unchanged => {}
+                HookOutcome::Steer(text) => {
+                    if !text.trim().is_empty() {
+                        steers.push(text);
+                    }
+                }
+                HookOutcome::Messages(_)
+                | HookOutcome::MessagesSeries(_)
+                | HookOutcome::StartSeries => {
+                    return Err(hook_wrong_phase(&hook.name, "turn-stopping", "pre-step"));
+                }
+                HookOutcome::Reject { .. } => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "turn-stopping",
+                        "pre-step reject",
+                    ));
+                }
+                HookOutcome::Request { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "turn-stopping", "request"));
+                }
+                HookOutcome::Retry => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "turn-stopping",
+                        "request-error retry",
+                    ));
+                }
+                HookOutcome::DenyTool { .. } => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "turn-stopping",
+                        "pre-tool deny",
+                    ));
+                }
+                HookOutcome::ToolResult(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "turn-stopping",
+                        "post-tool result",
+                    ));
+                }
+            }
+        }
+        Ok(steers)
     }
 }
 
@@ -560,8 +699,9 @@ mod tests {
         assert!(is_hook_phase("request-error"));
         assert!(is_hook_phase("pre-tool"));
         assert!(is_hook_phase("post-tool"));
+        assert!(is_hook_phase("turn-stopping"));
         assert!(!is_hook_phase("during-breakfast"));
-        assert_eq!(HOOK_PHASES.len(), 5);
+        assert_eq!(HOOK_PHASES.len(), 6);
     }
 
     #[test]

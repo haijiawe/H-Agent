@@ -1122,6 +1122,8 @@ fn run_plugin_hook(
         // Nor a retry-decision surface: a plugin asks for retries by failing, not
         // by voting on the harness's transport policy.
         haijiawe_agent::HookCall::RequestError { .. } => Ok(haijiawe_agent::HookOutcome::Unchanged),
+        // Plugins have no turn-stopping steering surface yet; the phase is inert.
+        haijiawe_agent::HookCall::TurnStopping { .. } => Ok(haijiawe_agent::HookOutcome::Unchanged),
     }
 }
 

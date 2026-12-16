@@ -2,7 +2,7 @@
 dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
-public: [Agent, AgentOptions, AgentRegistry, EventLog, Cancel, Cause, ModelSelection, PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolRunner, ToolResult, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, AgentScope, ScopeRegistry, ScopedTool, Store, StoreOptions, SqliteLog, Migration, MigrationReport, MIGRATIONS, migrate_file, migrate_value, open_migrated, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, ToolMiddleware, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
+public: [Agent, AgentOptions, AgentRegistry, EventLog, Cancel, Cause, ModelSelection, PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolRunner, ToolResult, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, AgentScope, ScopeRegistry, ScopedTool, Store, StoreOptions, SqliteLog, Migration, MigrationReport, MIGRATIONS, migrate_file, migrate_value, open_migrated, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, ToolMiddleware, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
 may_import: [haijiawe-agent, haijiawe-config, haijiawe-core, haijiawe-llm, haijiawe-runtime, haijiawe-session, haijiawe-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
@@ -62,7 +62,7 @@ let (result, error) = agent.run("ping");
   借来的视图——不能写日志、不能否决，抛异常会被记进 `problems` 且后面的人照跑。画 spinner、算 token
   用量、把回合过程镜像到别处，都用它。
 - **改写**：`Hook`、`HookCall`、`HookOutcome`、`Hooks`，外加它们要用的 `Message`、`Role`。`pre-step`
-  换消息表、`request` 换请求、`pre-tool` 拒一次调用、`post-tool` 换结果。`HookOutcome::Messages` 拿不到
+  换消息表（`MessagesSeries`/`StartSeries` 还能声明新的请求系列）、`request` 换请求、`pre-tool` 拒一次调用、`post-tool` 换结果、`turn-stopping` 在自然收尾前用 `Steer` 把轮次继续打开。`HookOutcome::Messages` 拿不到
   `Message` 这个名字就构造不出来，所以两个类型一起导出。
 
 `crates/kernel/tests/host_skeleton.rs` 三条测试分别钉住：宿主看着回合跑完整（顺序是 turn/start →

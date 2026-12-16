@@ -26,7 +26,7 @@ gate: cargo run -q -p archcheck --offline
 
 ## 公开面
 
-`Agent`、`Options`、`RunResult`、`Cancel`，`ToolRunner` 与 `EventLog` 两个 trait 和 `ToolResult` 形状（这就是那个刻意收窄、由消费方提供的工具钩子，如今由 `haijiawe-tool` 实现），payload 常量与 stop/reason 助手，`history` 助手，`err` 元数据助手，两个扩展面——`Hooks`/`Hook`/`HookCall`/`HookOutcome`/`HOOK_PHASES`（五个相位：`pre-step`/`request`/`post-tool` 改写、`request-error` 决定重试、`pre-tool` 否决，见 `docs/11-adr-agent-hooks.md`；装了任一 hook 时 `batch` 被拒，`CODE_BATCH_WITH_HOOKS`）与 `Dispatch`/`EventView`/`Listener`/`Problem`（纯观察：每追加一行就 `emit`、在轮次边界 `serial`），常驻面——`Agent::pending`/`enqueue`/`kick`/`when_idle`/`run_maintenance`/`phase` 建在 `inbox` 里的持久队列上（`Inbox`/`Msg`/`Target`，其行是 `agent/inbox`，其维护窗口是 `agent/status`）——以及 `ProviderSummarizer` / `Summary` / 摘要器的错误常量。
+`Agent`、`Options`、`RunResult`、`Cancel`，`ToolRunner` 与 `EventLog` 两个 trait 和 `ToolResult` 形状（这就是那个刻意收窄、由消费方提供的工具钩子，如今由 `haijiawe-tool` 实现），payload 常量与 stop/reason 助手，`history` 助手，`err` 元数据助手，两个扩展面——`Hooks`/`Hook`/`HookCall`/`HookOutcome`/`HOOK_PHASES`（六个相位：`pre-step`/`request`/`post-tool` 改写、`request-error` 决定重试、`pre-tool` 否决、`turn-stopping` 在自然结束前 steer，见 `docs/11-adr-agent-hooks.md`；装了任一 hook 时 `batch` 被拒，`CODE_BATCH_WITH_HOOKS`）与 `Dispatch`/`EventView`/`Listener`/`Problem`（纯观察：每追加一行就 `emit`、在轮次边界 `serial`），常驻面——`Agent::pending`/`enqueue`/`kick`/`when_idle`/`run_maintenance`/`phase` 建在 `inbox` 里的持久队列上（`Inbox`/`Msg`/`Target`，其行是 `agent/inbox`，其维护窗口是 `agent/status`）——以及 `ProviderSummarizer` / `Summary` / 摘要器的错误常量。
 
 ## 依赖与边界
 

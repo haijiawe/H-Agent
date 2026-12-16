@@ -8,7 +8,7 @@
 //! the frozen events-v1 order; the envelope step is 1-based while payload
 //! indices stay 0-based.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8};
 use std::sync::{Arc, Mutex};
 
@@ -168,6 +168,10 @@ struct PruneRecord {
 /// collaborator and can swap a fake provider or a deterministic clock.
 pub struct Options {
     pub provider: Arc<dyn Provider>,
+    /// Named providers a resident host may switch to through
+    /// [`Agent::select_provider`]. The default `provider` remains the one used
+    /// when the selection names no provider.
+    pub providers: BTreeMap<String, Arc<dyn Provider>>,
     pub log: Arc<dyn EventLog>,
     pub model: String,
     pub session_id: String,
@@ -301,6 +305,7 @@ impl Options {
     ) -> Self {
         Self {
             provider,
+            providers: BTreeMap::new(),
             log,
             model: model.into(),
             session_id: session_id.into(),
@@ -354,6 +359,7 @@ fn wall_clock_ms() -> i64 {
 /// `Options`; this is what a resident host may move between steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSelection {
+    pub provider: Option<String>,
     pub model: String,
     pub reasoning_effort: Option<String>,
     pub max_tokens: Option<i64>,
@@ -648,6 +654,11 @@ pub struct Agent {
     /// Tool names of the previous request in this run, so `request/header` can
     /// say `change` when the set moved instead of always claiming `series`.
     last_tools: Mutex<Vec<String>>,
+    /// The route (provider label, model) of the previous committed assistant
+    /// step, so a model switch can append the DSH-style notice once.
+    last_route: Mutex<Option<(String, String)>>,
+    /// One background wake drainer at a time for followup/steer.
+    driver_running: AtomicBool,
     /// The resident phase. `run` moves it to `running` for its duration and back
     /// to `idle`; `kick` drives many `run`s. Nothing else touches it.
     phase: AtomicU8,

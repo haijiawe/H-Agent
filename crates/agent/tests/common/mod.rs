@@ -64,6 +64,9 @@ pub enum Response {
     /// A stream that triggers cancellation from inside its first `recv`, then
     /// keeps returning deltas (which the loop must ignore once cancelled).
     CancelOnFirstRecv(Cancel),
+    /// Deltas followed by a cancellation raised from the stream itself, so a
+    /// test can cancel after some tool-call fragments already arrived.
+    DeltasThenCancel(Vec<Delta>, Cancel),
 }
 
 /// A Provider driven by a queue of scripted responses. Every stream is closed
@@ -108,12 +111,21 @@ impl Provider for ScriptedProvider {
             Response::Deltas(deltas) => Ok(Box::new(ScriptedStream {
                 deltas: std::collections::VecDeque::from(deltas),
                 error: None,
+                cancel_after: None,
                 closes: Arc::clone(&self.closes),
                 closed: false,
             })),
             Response::DeltasThenErr(deltas, error) => Ok(Box::new(ScriptedStream {
                 deltas: std::collections::VecDeque::from(deltas),
                 error: Some(error),
+                cancel_after: None,
+                closes: Arc::clone(&self.closes),
+                closed: false,
+            })),
+            Response::DeltasThenCancel(deltas, cancel) => Ok(Box::new(ScriptedStream {
+                deltas: std::collections::VecDeque::from(deltas),
+                error: None,
+                cancel_after: Some(cancel),
                 closes: Arc::clone(&self.closes),
                 closed: false,
             })),
@@ -131,6 +143,7 @@ impl Provider for ScriptedProvider {
 struct ScriptedStream {
     deltas: std::collections::VecDeque<Delta>,
     error: Option<Error>,
+    cancel_after: Option<Cancel>,
     closes: Arc<Mutex<usize>>,
     closed: bool,
 }
@@ -172,6 +185,10 @@ impl Stream for ScriptedStream {
     fn recv(&mut self) -> Result<Option<Delta>> {
         if let Some(delta) = self.deltas.pop_front() {
             return Ok(Some(delta));
+        }
+        if let Some(cancel) = self.cancel_after.take() {
+            cancel.cancel();
+            return Err(cancelled_error());
         }
         if let Some(error) = self.error.take() {
             return Err(error);

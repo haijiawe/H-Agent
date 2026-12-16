@@ -161,7 +161,10 @@ fn a_fork_runs_a_tool_call_through_the_facade_alone() {
             "the turn did not record {expected:?}; it recorded {kinds:?}"
         );
     }
-    assert_eq!(kinds.last().copied(), Some("turn/end"));
+    assert_eq!(
+        &kinds[kinds.len().saturating_sub(2)..],
+        &["turn/end", "agent/status"]
+    );
 
     // The pair must agree on the call id, and the result must carry the bytes
     // the tool returned — not a re-derivation of them.

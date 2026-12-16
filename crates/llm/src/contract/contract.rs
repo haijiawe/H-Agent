@@ -582,6 +582,23 @@ impl Aggregator {
         }
         Ok(out)
     }
+
+    /// Like [`Self::finish`], but an argument fragment that never completed (or
+    /// is not valid JSON) becomes `{}` instead of failing the whole batch. Only
+    /// the cancellation path uses this: those calls are never dispatched, and
+    /// dropping them would leave the model's visible tool calls unanswered.
+    pub fn finish_lossy(&self) -> Vec<ToolCall> {
+        let mut ordered: Vec<&ToolCallDelta> = self.calls.iter().collect();
+        ordered.sort_by_key(|c| c.index);
+        ordered
+            .into_iter()
+            .map(|c| ToolCall {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                args: serde_json::from_str(&c.args_fragment).unwrap_or_else(|_| empty_object()),
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -631,6 +648,19 @@ mod aggregator_tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].name, "fs_read");
         assert_eq!(calls[1].name, "fs_glob");
+    }
+
+    #[test]
+    fn lossy_finish_keeps_truncated_calls_for_cancellation() {
+        let mut aggregator = Aggregator::new();
+        aggregator.add(delta(0, "c1", "echo", r#"{"x":"#));
+        aggregator.add(delta(1, "c2", "echo", r#"{"x":1}"#));
+        assert!(aggregator.finish().is_err());
+        let calls = aggregator.finish_lossy();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].id, "c1");
+        assert_eq!(calls[0].args, serde_json::json!({}));
+        assert_eq!(calls[1].args, serde_json::json!({"x": 1}));
     }
 }
 

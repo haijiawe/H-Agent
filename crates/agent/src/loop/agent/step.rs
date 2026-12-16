@@ -23,6 +23,7 @@ impl Agent {
     pub(super) fn steps(
         &self,
         turn: u32,
+        start: usize,
         history: &mut Vec<Message>,
         flags: &mut TurnFlags,
         pruned: &mut Pruned,
@@ -32,7 +33,7 @@ impl Agent {
         let mut last_text = String::new();
         // A pre-step reject before `step/start` does not consume a step, so the
         // loop reports the same count and lets the resident caller requeue.
-        for index in 0..self.opt.max_steps {
+        for index in start..self.opt.max_steps {
             if self.opt.cancel.is_cancelled() {
                 return StepsOut {
                     count: index,
@@ -319,6 +320,8 @@ impl Agent {
         // knows the real estimate; the previous tool round has closed, so no call
         // is in flight. A second overflow fails.
         let mut overflow_compacted = false;
+        let mut starts_series = false;
+        let provider_label = self.selection_provider_name(&selection);
         'attempt: loop {
             let mut catalog = self
                 .opt
@@ -419,9 +422,10 @@ impl Agent {
                 }
             }
             if !self.opt.hooks.is_empty() {
-                match self.opt.hooks.run_pre_step(turn, index, messages) {
-                    Ok((next, changed)) => {
+                match self.opt.hooks.run_pre_step_series(turn, index, messages) {
+                    Ok((next, changed, series)) => {
                         messages = next;
+                        starts_series |= series;
                         if !step_started {
                             let _ = self.emit(turn, step_no, step_start(index, &selection.model));
                             step_started = true;
@@ -464,6 +468,7 @@ impl Agent {
                 let _ = self.emit(turn, step_no, step_start(index, &selection.model));
                 step_started = true;
             }
+            self.record_model_notice(turn, step_no, history, &mut messages);
 
             let mut req = Request {
                 model: selection.model.clone(),
@@ -588,7 +593,7 @@ impl Agent {
             // One row per request built, before it goes out. The reason names why a
             // fresh request exists at all: adopting an HTTP-recorded turn, the tool
             // set moving, the first step, or just the next step of the same series.
-            let (reason, added, removed) = self.request_reason(step_no, &names);
+            let (reason, added, removed) = self.request_reason(step_no, &names, starts_series);
             let _ = self.emit(
                 turn,
                 step_no,
@@ -635,7 +640,7 @@ impl Agent {
                 step_no,
                 request_context(RequestFacts {
                     request: &req,
-                    provider: &self.opt.provider_name,
+                    provider: &provider_label,
                     context_window: self.opt.context.window_tokens,
                     estimated_tokens,
                     compact_at_tokens: self.opt.context.compact_at_tokens,
@@ -668,7 +673,8 @@ impl Agent {
             // `StreamOut`, so the error paths keep returning one shape.
             let mut first_token_ms = None;
             let mut streamed_stream = Vec::new();
-            let streamed = self.stream(&req, &mut first_token_ms, &mut streamed_stream);
+            let provider = self.provider_for(&selection);
+            let streamed = self.stream(&provider, &req, &mut first_token_ms, &mut streamed_stream);
             let duration_ms = (self.opt.clock)() - started;
 
             let mut payload = Map::new();
@@ -711,6 +717,24 @@ impl Agent {
             );
             if streamed.stop == STOP_TOOL_USE {
                 self.record_tool_calls(turn, step_no, &streamed.calls);
+            } else if streamed.stop == STOP_CANCELLED && !streamed.calls.is_empty() {
+                self.record_tool_calls(turn, step_no, &streamed.calls);
+                for call in &streamed.calls {
+                    let _ = self.emit(
+                        turn,
+                        step_no,
+                        (
+                            EventType::TOOL_RESULT,
+                            json!({
+                                "callId": call.id,
+                                "tool": call.name,
+                                "ok": false,
+                                "output": "Error: tool call aborted before dispatch",
+                                "code": crate::tool::CODE_ABORTED_BEFORE_DISPATCH,
+                            }),
+                        ),
+                    );
+                }
             }
             let _ = self.emit(turn, step_no, step_end(index, streamed.stop));
 
@@ -736,6 +760,63 @@ impl Agent {
 
     // ---- provider streaming ----------------------------------------------
 
+    /// Append the DSH-style model-switch notice when the route moved since the
+    /// previous assistant step. The notice is a durable `user/message` row with
+    /// a `model-selection` source, and is also pushed into this request.
+    pub(super) fn record_model_notice(
+        &self,
+        turn: u32,
+        step: u32,
+        history: &mut Vec<Message>,
+        messages: &mut Vec<Message>,
+    ) {
+        let selection = self.selection();
+        let route = (
+            self.selection_provider_name(&selection),
+            selection.model.clone(),
+        );
+        let previous = {
+            let mut guard = self.last_route.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = guard.clone();
+            *guard = Some(route.clone());
+            previous
+        };
+        let Some(previous) = previous else {
+            return;
+        };
+        if previous == route {
+            return;
+        }
+        // A switch before any assistant output has no "turns above this point"
+        // to describe, so the route is still updated without a notice row.
+        if !history
+            .iter()
+            .any(|message| matches!(message.role, haijiawe_llm::Role::Assistant))
+        {
+            return;
+        }
+        let text = format!(
+            "[model changed: assistant turns above this point were generated by {}/{}; the session continues with {}/{}]",
+            previous.0, previous.1, route.0, route.1
+        );
+        let payload = json!({
+            "text": text,
+            "attachments": [],
+            "steering": true,
+            "source": {
+                "kind": "model-selection",
+                "form": "notice",
+                "summary": format!("{}/{} → {}/{}", previous.0, previous.1, route.0, route.1),
+            }
+        });
+        if let Err(e) = self.emit(turn, step, (EventType::USER_MESSAGE, payload)) {
+            self.record_error(e.message(), code_of(&e), false);
+            return;
+        }
+        history.push(Message::user(&text));
+        messages.push(Message::user(&text));
+    }
+
     /// Why this request exists. `resume` when the loop is adopting a turn the
     /// HTTP layer already recorded, `change` when the tool set differs from the
     /// previous request, `initial` for the first step of a turn, `series` for
@@ -750,13 +831,18 @@ impl Agent {
         &self,
         step_no: u32,
         names: &[String],
+        starts_series: bool,
     ) -> (String, Vec<String>, Vec<String>) {
         let mut last = match self.last_tools.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
         let moved = *last != names;
-        let reason = if step_no == 1 && self.opt.prompt_recorded {
+        let reason = if starts_series {
+            // A hook that declares an independent request series gets a fresh
+            // `initial` header even in the middle of a turn.
+            "initial"
+        } else if step_no == 1 && self.opt.prompt_recorded {
             "resume"
         } else if moved && !last.is_empty() {
             "change"

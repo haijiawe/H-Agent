@@ -33,6 +33,7 @@ impl Agent {
         }
         let system_fingerprint = haijiawe_core::fingerprint(opt.system.as_bytes());
         let selection = ModelSelection {
+            provider: (!opt.provider_name.trim().is_empty()).then(|| opt.provider_name.clone()),
             model: opt.model.clone(),
             reasoning_effort: opt.reasoning_effort.clone(),
             max_tokens: opt.max_tokens,
@@ -46,6 +47,8 @@ impl Agent {
             idle_lock: Mutex::new(()),
             idle_cv: std::sync::Condvar::new(),
             last_tools: Mutex::new(Vec::new()),
+            last_route: Mutex::new(None),
+            driver_running: AtomicBool::new(false),
             phase: AtomicU8::new(PHASE_IDLE),
             folded: Mutex::new(None),
             inbox: Mutex::new(InboxCursor::new()),
@@ -115,12 +118,6 @@ impl Agent {
             .map(|_| ());
         self.notify_phase(next);
         out
-    }
-
-    /// Restore the phase without writing a row; wake idle waiters when passive.
-    pub(super) fn restore_phase(&self, previous: u8) {
-        self.phase.store(previous, Ordering::SeqCst);
-        self.notify_phase(previous);
     }
 
     pub(super) fn notify_phase(&self, next: u8) {
@@ -198,6 +195,150 @@ impl Agent {
             self.emit(0, 0, model_selection(&model, &previous.model))?;
         }
         Ok(self.selection())
+    }
+
+    /// Switch to a named provider registered in [`Options::providers`] (or the
+    /// main `provider` when the name matches `Options::provider_name`) and
+    /// select its model. The switch is visible from the next unprepared step.
+    pub fn select_provider(
+        &self,
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        reasoning_effort: Option<String>,
+        max_tokens: Option<i64>,
+    ) -> Result<ModelSelection> {
+        let provider = provider.into();
+        let model = model.into();
+        if provider.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "agent: Provider is required when selecting a provider",
+            ));
+        }
+        if model.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "agent: Model is required when selecting a model",
+            ));
+        }
+        if provider != self.opt.provider_name && !self.opt.providers.contains_key(&provider) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("agent: provider {provider:?} is not registered"),
+            ));
+        }
+        let previous = {
+            let mut guard = self.selection.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = guard.clone();
+            guard.provider = Some(provider.clone());
+            guard.model = model.clone();
+            guard.reasoning_effort = reasoning_effort;
+            guard.max_tokens = max_tokens;
+            previous
+        };
+        if previous.model != model || previous.provider.as_deref() != Some(provider.as_str()) {
+            self.ensure_session()?;
+            let (typ, mut payload) = model_selection(&model, &previous.model);
+            if previous.provider.as_deref() != Some(provider.as_str()) {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("provider".into(), json!(provider));
+                    if let Some(from) = &previous.provider {
+                        obj.insert("providerFrom".into(), json!(from));
+                    }
+                }
+            }
+            self.emit(0, 0, (typ, payload))?;
+        }
+        Ok(self.selection())
+    }
+
+    /// The provider label in force for a selection.
+    pub fn selection_provider_name(&self, selection: &ModelSelection) -> String {
+        selection
+            .provider
+            .clone()
+            .unwrap_or_else(|| self.opt.provider_name.clone())
+    }
+
+    /// The provider implementation in force for a selection.
+    pub fn provider_for(
+        &self,
+        selection: &ModelSelection,
+    ) -> std::sync::Arc<dyn haijiawe_llm::Provider> {
+        if let Some(name) = &selection.provider {
+            if let Some(provider) = self.opt.providers.get(name) {
+                return std::sync::Arc::clone(provider);
+            }
+            if name == &self.opt.provider_name {
+                return std::sync::Arc::clone(&self.opt.provider);
+            }
+        }
+        std::sync::Arc::clone(&self.opt.provider)
+    }
+
+    /// Queue a follow-up turn and wake a drainer if this agent is idle. This is
+    /// the async counterpart of `enqueue(..., Target::NextTurn)`.
+    pub fn followup(self: &std::sync::Arc<Self>, text: &str) -> Result<Msg> {
+        let msg = self.enqueue(text, Target::NextTurn)?;
+        self.wake();
+        Ok(msg)
+    }
+
+    /// Queue a next-step steering message and wake the drainer if idle.
+    pub fn steer(self: &std::sync::Arc<Self>, text: &str) -> Result<Msg> {
+        let msg = self.enqueue(text, Target::NextStep)?;
+        self.wake();
+        Ok(msg)
+    }
+
+    /// Queue a next-step injection without waking an idle agent.
+    pub fn inject(&self, text: &str) -> Result<Msg> {
+        self.enqueue(text, Target::NextStep)
+    }
+
+    /// Ensure one background drainer will run queued input once the agent is
+    /// idle. Cheap to call repeatedly; only one thread drains at a time.
+    pub fn wake(self: &std::sync::Arc<Self>) {
+        if self.driver_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = std::sync::Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("haijiawe-agent-wake".into())
+            .spawn(move || me.drain_queue());
+        if spawned.is_err() {
+            self.driver_running.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn drain_queue(&self) {
+        loop {
+            self.wait_idle();
+            let has_pending = self
+                .pending()
+                .map(|pending| !pending.is_empty())
+                .unwrap_or(false);
+            if has_pending {
+                let _ = self.kick();
+            }
+            let still_pending = self
+                .pending()
+                .map(|pending| !pending.is_empty())
+                .unwrap_or(false);
+            if !still_pending {
+                self.driver_running.store(false, Ordering::SeqCst);
+                let raced = self
+                    .pending()
+                    .map(|pending| !pending.is_empty())
+                    .unwrap_or(false);
+                if !raced {
+                    break;
+                }
+                if self.driver_running.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+            }
+        }
     }
 
     /// The pending queues, folded out of the log.

@@ -6,11 +6,12 @@ use haijiawe_core::{Error, EventType};
 use haijiawe_llm::Message;
 use serde_json::json;
 
+use crate::err::code_of;
 use crate::history::{next_turn, open_turn};
 use crate::payload::{clip_system, MAX_SYSTEM_BYTES};
 use crate::payload::{
     model_selection, plan_mode, system_message, turn_end, turn_reason, turn_start_attempt,
-    user_message_with_quote,
+    user_message_with_quote, STOP_END_TURN, STOP_ERROR,
 };
 
 use super::*;
@@ -34,14 +35,18 @@ impl Agent {
         text: &str,
         system_override: Option<&str>,
     ) -> (RunResult, Option<Error>) {
-        // The phase moves in memory only, not on the log: a resident loop's
-        // liveness is not part of a session's history, and writing two rows per
-        // turn would put a diagnostic in every golden file for no reader's
-        // benefit. run_maintenance is the one caller that does record a phase,
-        // because there the phase is the whole point.
-        let previous = self.phase.swap(PHASE_RUNNING, Ordering::SeqCst);
+        // A turn moves the phase on the record: `running` before the first
+        // request, then back to whatever was there before (normally `idle`).
+        // The session must exist before the phase row: `agent/status` is a
+        // session-scoped event, and appending it first would suppress
+        // `session/start`.
+        if let Err(e) = self.ensure_session() {
+            return (RunResult::default(), Some(e));
+        }
+        let previous = self.phase.load(Ordering::SeqCst);
+        let _ = self.set_phase(PHASE_RUNNING, true);
         let out = self.run_adopted(text, system_override);
-        self.restore_phase(previous);
+        let _ = self.set_phase(previous, true);
         out
     }
 
@@ -175,7 +180,82 @@ impl Agent {
             context_warned: false,
             sources: None,
         };
-        let steps = self.steps(turn, &mut history, &mut flags, &mut pruned, system);
+        let mut steps = self.steps(turn, 0, &mut history, &mut flags, &mut pruned, system);
+        loop {
+            if steps.stop != STOP_END_TURN || steps.error.is_some() {
+                break;
+            }
+            // A next-step message that arrived while the model was finishing
+            // keeps the same turn open: it is claimed at the top of the next
+            // step, and the turn only gets to consult `turn-stopping` when no
+            // queued steering exists.
+            let has_next_step = self
+                .pending()
+                .map(|pending| !pending.next_step.is_empty())
+                .unwrap_or(false);
+            if has_next_step {
+                let next = self.steps(
+                    turn,
+                    steps.count,
+                    &mut history,
+                    &mut flags,
+                    &mut pruned,
+                    system,
+                );
+                merge_steps(&mut steps, next);
+                continue;
+            }
+            if self.opt.hooks.is_empty() {
+                break;
+            }
+            let steers = match self.opt.hooks.run_turn_stopping(
+                turn,
+                steps.count,
+                turn_reason(STOP_END_TURN),
+            ) {
+                Ok(steers) => steers,
+                Err(e) => {
+                    self.record_error(e.message(), crate::hooks::CODE_HOOK_FAILED, false);
+                    steps.error = Some(e);
+                    steps.stop = STOP_ERROR;
+                    break;
+                }
+            };
+            if steers.is_empty() {
+                break;
+            }
+            let mut emit_failed = None;
+            for text in steers {
+                let payload = json!({
+                    "text": text,
+                    "steering": true,
+                    "source": {"kind": "turn-stopping", "form": "steer"},
+                });
+                if let Err(e) =
+                    self.emit(turn, steps.count as u32, (EventType::USER_MESSAGE, payload))
+                {
+                    emit_failed = Some(e);
+                    break;
+                }
+                history.push(Message::user(&text));
+            }
+            if let Some(e) = emit_failed {
+                self.record_error(e.message(), code_of(&e), false);
+                steps.error = Some(e);
+                steps.stop = STOP_ERROR;
+                break;
+            }
+            flags.repeats.reset();
+            let next = self.steps(
+                turn,
+                steps.count,
+                &mut history,
+                &mut flags,
+                &mut pruned,
+                system,
+            );
+            merge_steps(&mut steps, next);
+        }
         let final_answer = steps.final_answer.clone();
         // `steps.text` is the accumulated transcript of every assistant message,
         // which is the right shape for a partial reply but the wrong shape for a
@@ -220,4 +300,17 @@ impl Agent {
             error,
         )
     }
+}
+
+/// Fold another batch of steps into the turn's running totals.
+fn merge_steps(steps: &mut StepsOut, next: StepsOut) {
+    let next_last = next.last_text;
+    steps.count = next.count;
+    steps.stop = next.stop;
+    steps.text.push_str(&next.text);
+    if !next_last.is_empty() {
+        steps.last_text = next_last;
+    }
+    steps.final_answer = next.final_answer;
+    steps.error = next.error;
 }

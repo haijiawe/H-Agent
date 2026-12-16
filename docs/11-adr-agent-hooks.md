@@ -40,7 +40,7 @@
 
 只要装了至少一个钩子（`Hooks` 目前不区分相位，因此对 `before_turn`-only 的插件也保守适用），`batch` 不再出现在请求的工具表里，`run_tools` 也会把一条迟到的 `batch` 调用写成 `hook_batch_unavailable` 的结果。原因不是保守，而是结构性的：`batch` 由执行器在内部展开，子调用不经过 agent 层的 `pre-tool` / `post-tool`；允许它等于给插件留了一条绕过否决和脱敏的路。要批量执行的模型必须逐个调用工具，这样每一个调用都有一条可审计的 `tool/call` 与钩子机会。
 
-不加别的阶段。这个封闭集合只住在一个地方（`crates/agent` 的 hook 模块，五个名字），集合之外的阶段会按名字被拒，就像 `crates/plugin/src/protocol/mod.rs` 已经在拒绝 `"during_breakfast"` 那样。插件协议只承认其中三个（`before_turn`、`before_tool`、`after_tool`），因为 `request` 与 `request-error` 是宿主传输策略的缝，不是插件要表达的东西。
+这个封闭集合只住在一个地方（`crates/agent` 的 hook 模块，六个名字：`pre-step`/`request`/`request-error`/`pre-tool`/`post-tool`/`turn-stopping`），集合之外的阶段会按名字被拒，就像 `crates/plugin/src/protocol/mod.rs` 已经在拒绝 `"during_breakfast"` 那样。插件协议只承认其中三个（`before_turn`、`before_tool`、`after_tool`），因为 `request` 与 `request-error` 是宿主传输策略的缝，不是插件要表达的东西；`turn-stopping` 的 `Steer` 目前只供进程内钩子使用。
 
 ## 3. 为什么用 Rust 写、放在 `haijiawe-agent` 里而不是新开 crate
 
@@ -55,6 +55,6 @@
 
 ## 5. 这个不买到什么
 
-- **不是完整的 Cordis 对齐。** DSH 的 `agent/turn-stopping`（串行）没有加；上面五个阶段是有用的子集，通用的 `emit`/`serial` 派发没有造（封闭集合之外的阶段按名字拒绝）。更多的东西可以另行论证，每条作为自己的一行 ADR。
+- **不是完整的 Cordis 对齐。** DSH 的 `agent/turn-stopping` 串行派发已由 `turn-stopping` 阶段覆盖核心语义：自然结束前每个钩子可按序返回 `Steer` 把文本写进本轮并继续跑下一批步骤；但通用的 `emit`/`serial`/`waterfall` 派发没有造（封闭集合之外的阶段按名字拒绝），插件协议也还没有 `turn-stopping` 桥。更多的东西可以另行论证，每条作为自己的一行 ADR。
 - **不是默认失去确定性。** 默认循环没变。代价只由那些操作者启用了声明钩子的插件的会话支付。
 - **不是安全边界。** 钩子带着操作者的信任在进程内运行，和审批者一样。它不被沙箱住；插件的*进程*被沙箱住，但它返回的决策是被信任的，跟 MCP 工具的输出完全一样。

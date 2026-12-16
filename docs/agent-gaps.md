@@ -60,7 +60,7 @@
 | 能力 | DSH 在哪 | haijiawe 现状 | 状态 |
 |---|---|---|---|
 | 常驻 agent 对象，有身份 `id: SessionId` | `core/agent-loop/src/agent.ts` `class ReactLoopAgent` | `Agent` 带相位、待办队列与 `kick()`，同一进程内可以多轮驱动同一个会话（G3/G4）；`haijiawe web` 现在**每个会话只装配一个 `Agent` 并跨轮复用**（H7 `crates/cli/src/web/runner.rs` 的 `ResidentHost` + `hosts` 缓存，`host_builds` 计数器证明两轮只装配一次），每轮结束再抽干队列（H4 `crates/cli/src/chat/resident.rs`）。CLI 单命令仍是每条命令建一个 | 已实现（web 常驻宿主，H7；CLI 单命令仍是一次性进程） |
-| phase 机 `idle \| maintenance \| running` + `agent/status` 事件 | 同上 `setPhase` | `crates/agent/src/loop/agent.rs` 的 `phase: AtomicU8`（`PHASE_IDLE/RUNNING/MAINTENANCE`）+ `phase()` + `set_phase(next, record)`；`agent/status` 由 `run_maintenance` 写（普通 turn 不写，否则每轮多两行诊断、golden 全变） | 已实现（G3/G4） |
+| phase 机 `idle \| maintenance \| running` + `agent/status` 事件 | 同上 `setPhase` | `crates/agent/src/loop/agent.rs` 的 `phase: AtomicU8`（`PHASE_IDLE/RUNNING/MAINTENANCE`）+ `phase()` + `set_phase(next, record)`；普通轮次在 `session/start` 之后写 `running`、结束后写回原相位，`run_maintenance` 写 `maintenance`/`idle` | 已实现（G3/G4） |
 | 回合间后台维护 `runMaintenance(job)`（不进模型） | 同上 | `Agent::run_maintenance(job)`：进 `maintenance` 相位、跑闭包、回 `idle`，闭包不进模型 | 已实现（G3/G4） |
 | `kick()`/`whenIdle()` 持续驱动 | 同上 | `Agent::kick()` 抽干队列（先 next-step 再 next-turn，每条消息一个 `run`）直到为空；`when_idle()` 报告是否已经静止。`run()` 本身仍是「恰好一个 turn」，向后兼容 | 已实现（G3/G4） |
 
@@ -74,9 +74,9 @@
 |---|---|---|---|
 | 持久 inbox，从日志 fold（`agent/inbox/spliced` 事件投影） | `core/agent-loop/src/inbox.ts` `inboxProjectionDefinition` | `agent/inbox` 事件（splice 形状 `{target,start,removed,inserted}`，`crates/agent/src/events/inbox.rs` 的 `fold`），`Agent::pending`/`enqueue`/`kick` 全部从日志 fold，第二个进程能看到同一份待办（G3/G4） | 已实现（`agent/inbox`，G3/G4） |
 | next-turn / next-step 双队列 | 同上 `ReactLoopInbox` | `crates/agent/src/events/inbox.rs` 的 `Inbox{next_turn,next_step}`，`Target::{NextTurn,NextStep}`；`kick()` 先取 next-step 再取 next-turn（先入队的 turn 消息不会插队） | 已实现（G3/G4） |
-| `followup`=next-turn+wake | `agent.ts` `send()` | `Agent::enqueue(text, Target::NextTurn)` 再 `kick()`；`run()` 仍是「恰好一个 turn」，`kick()` 才是循环 | 已实现（G3/G4） |
-| `steer`=next-step+wake（持久） | 同上 | `/steer` 把文本持久写进日志为 `user/message{steering:true}`（`handle_steer`），并从进程内 deque 喂 `SteeringHook`；**G5 把投递做成持久的**：`steps()` 在每一步之前 `claim(next-step)`，取到的行写成 `user/message{steering:true}` 并进入本轮请求，因此跨进程、跨重启都成立 | 已实现（记录与投递都持久） |
-| `inject`=next-step 不 wake | 同上 | `Agent::enqueue(text, Target::NextStep)` 不调用 `kick()`：消息停在队列里，下一次 `kick()`/`run()` 才被取走 | 已实现（G3/G4） |
+| `followup`=next-turn+wake | `agent.ts` `send()` | `Agent::followup` / `Agent::steer` 入队后 `wake()` 起唯一后台排空线程（`haijiawe-agent-wake`，等空闲后 `kick()`）；`Agent::inject` 只入 next-step 队列不唤醒；`run()` 仍是「恰好一个 turn」，`kick()` 才是循环 | 已实现（G3/G4 + 异步唤醒） |
+| `steer`=next-step+wake（持久） | 同上 | `/steer` 把文本持久写进日志为 `user/message{steering:true}`（`handle_steer`），并从进程内 deque 喂 `SteeringHook`；**G5 把投递做成持久的**：`steps()` 在每一步之前 `claim(next-step)`，取到的行写成 `user/message{steering:true}` 并进入本轮请求，因此跨进程、跨重启都成立；模型自然结束时若 next-step 队列非空，本轮直接续跑下一步而不关轮 | 已实现（记录与投递都持久） |
+| `inject`=next-step 不 wake | 同上 | `Agent::inject(text)` 写进 `NextStep` 队列，不唤醒空闲 agent：消息停在队列里，下一次 `kick()`/`wake()` 才被取走 | 已实现（G3/G4） |
 | `claim(target,turn)` 批量取 | `inbox.ts` | `crates/agent/src/events/inbox.rs` 的 `claim(session, target, &Inbox)` 每次取队头一行并写一条 splice 事件；批量由 `Agent::kick()` 循环 claim 完成（DSH 一次取全部 next-step + 一条 next-turn，效果相同，事件数不同） | 已实现（G3/G4，逐条 claim） |
 | `cancel(cause,{keepInbox})` 保留队列 | `agent.ts` `cancel()` | `crates/agent/src/loop/cancel.rs` 的 `Cancel` 带 `Cause{Unknown,User,Parent,Timeout,Hook,Disposed}`（H2 `5cc02ed` 之后的提交）：第一个原因胜出、写进 `turn/end.cancelledBy`，**落日志**而不只在内存——DSH 的 cause 只活在进程里，重启就没了。`keepInbox` 的语义天然成立：队列本来就在日志里，取消从不删除待办 | 已实现（H2，比 DSH 多一条持久记录） |
 
@@ -92,16 +92,17 @@ haijiawe 没有这一层，把"注入当前步"交给 `SteeringHook` 读进程�
 
 | 能力 | DSH 在哪 | haijiawe 现状 | 状态 |
 |---|---|---|---|
-| `emit/serial/waterfall` 三态分发器 | `core/agent/src/dispatch.ts` `AgentEventDispatch` | 两个面：改写面 `crates/agent/src/events/hooks.rs` 的 `Hooks`（五相位——`pre-step`/`request`/`post-tool` 改写并写 `hook/rewrite`，`request-error` 决定是否重试，`pre-tool` 只能否决）；观察面 `crates/agent/src/events/dispatch.rs` 的 `Dispatch`（`emit` 对每个已落盘事件调用全部监听器、不可否决；`serial` 在 turn 边界按注册序串行） | 已实现（G2 `09c255e` 后续提交；工具两相 2026-11-28） |
-| `agent/pre-step` 可改写 messages 或 reject | `agent.ts` `preStep()` 派发 | `Hooks::run_pre_step` + `agent.rs step()`（改写 transient，不改 durable history） | 已实现（W5） |
+| `emit/serial/waterfall` 三态分发器 | `core/agent/src/dispatch.ts` `AgentEventDispatch` | 两个面：改写面 `crates/agent/src/events/hooks.rs` 的 `Hooks`（六相位——`pre-step`/`request`/`post-tool` 改写并写 `hook/rewrite`，`request-error` 决定是否重试，`pre-tool` 只能否决，`turn-stopping` 用 `Steer` 在自然收尾前继续本轮）；观察面 `crates/agent/src/events/dispatch.rs` 的 `Dispatch`（`emit` 对每个已落盘事件调用全部监听器、不可否决；`serial` 在 turn 边界按注册序串行） | 已实现（G2 `09c255e` 后续提交；工具两相 2026-11-28；turn-stopping 本轮） |
+| `agent/pre-step` 可改写 messages 或 reject、`startsRequestSeries` | `agent.ts` `preStep()` 派发 | `Hooks::run_pre_step_series` + `agent.rs step()`（改写 transient，不改 durable history；`StartSeries`/`MessagesSeries` 让下一次 `request/header` 的 reason 写 `initial`） | 已实现（W5 + startsRequestSeries） |
+| 模型/Provider 切换与切换提示 | `agent.ts` `selectModel`/`model-selection` | `Agent::select_model`/`Agent::select_provider` 写 `model/selection`（provider 变化带 `provider`/`providerFrom`），下一未开始步骤改用对应注册 provider；历史含 assistant 消息时追加 `user/message{source:{kind:"model-selection",form:"notice"}}` 说明旧/新路由 | 已实现（本轮） |
 | `agent/request` 可改本次请求 config（改 model 抛错） | `agent.ts` `step()` 派发 | `Hooks::run_request`（hook 不能改 model id，`run_request` 强制还原） | 已实现（W5） |
 | `agent/request-error` 返回 `retry` 才重来 | `agent.ts` | `Hooks::run_request_error`：传输策略本要放弃时，钩子可答 `HookOutcome::Retry`（不改写、不记 `hook/rewrite`，重试体现为下一条 `llm/call`）；无钩子时行为不变 | 已实现（D 波 `01fd95b`） |
 | 工具执行前后可拦截 | `tools/*` waterfall | `Hooks::run_pre_tool`（`HookOutcome::DenyTool`，runner 不启动，仍写一条 `hook_denied` 的 `tool/result`）与 `Hooks::run_post_tool`（`HookOutcome::ToolResult`，改写后写 `tool/result` 与 `hook/rewrite{phase:post-tool, callId}`）；插件桥 `before_tool`/`after_tool`，图片 parts 不由钩子接触；装了任一 hook 时 `batch` 不再广告并在 `run_tools` 被拒（`hook_batch_unavailable`），因为执行器内部展开的子调用不经过 agent 层的两个工具缝 | 已实现（2026-11-28） |
 | listener 抛错不饿死后续（自建 emit 而非 map） | `dispatch.ts` `emit` | `Dispatch::emit/serial` 用 `catch_unwind` 逐个包住监听器，panic 记进 `Dispatch::problems()` 后继续下一个（2 个单测 + 1 个集成测试钉住）；`Hooks` 则相反——请求相 hook 出错即 `hook_failed` loud 终止该步；工具相 hook 出错留一条 `tool/result: hook_failed`，不让调用变成孤儿 | 已实现 |
 
-**代价**：DSH 能在运行时用插件替换模型适配器、工具、甚至 loop；haijiawe 只开放了五个
+**代价**：DSH 能在运行时用插件替换模型适配器、工具、甚至 loop；haijiawe 只开放了六个
 有界扩展点（`pre-step`/`request`/`post-tool` 改写、`request-error` 决定重试、`pre-tool`
-否决，见 `agent-gaps.md` §C 与 ADR-0004），其余 agent 行为仍须改代码重编译。换来的是
+否决、`turn-stopping` 收尾前 steer，见 `agent-gaps.md` §C 与 ADR-0004），其余 agent 行为仍须改代码重编译。换来的是
 「没有**未记录**的改写者」——每次改写都落一条 `hook/rewrite`。**这是两者最根本的哲学差：
 可塑性 vs 可解释性。**
 
@@ -115,6 +116,7 @@ haijiawe 没有这一层，把"注入当前步"交给 `SteeringHook` 读进程�
 | 逐 chunk 计时流 `AssistantStreamRecord[]` | `assistant-stream.ts` 的 `AssistantStreamAccumulator` / `expandAssistantStream` | `crates/agent/src/context/stream.rs` 把 text/reasoning/tool-call 增量压成 `time0`+`dt` 的 run，usage/finish 与无法成段的碎片落 raw；成功的流写在 `assistant/message.stream`，失败尝试已收到的部分写在 `assistant/attempt.stream`（§4.0.25）。不逐字复制 DSH 类型，语义相同 | 已实现（本轮） |
 | `request/header`（reason: initial/resume/change/series） | `agent.ts` `buildRequest()` | `crates/agent/src/context/payload.rs` 的 `request_header(reason, model, messages, tools)`，`Agent::request_reason()` 给出四值之一（工具集合变化→`change`，`prompt_recorded`→`resume`）（G1） | 已实现（G1） |
 | `request/context`（provider/model/contextWindow） | `packages/core/agent-loop/src/agent.ts` 的 `buildRequest` | `crates/agent/src/context/payload.rs` 的 `request_context`：`provider`/`model`/`messages`/`tools`/`temperature`/`maxTokens`/`stop`/`systemBytes`/`systemFingerprint`；H1 `request/context` 事件一行一请求 | 已实现（H1，比 DSH 多记采样参数与系统提示指纹） |
+| 取消后未分发调用配对 `ABORTED_BEFORE_DISPATCH` | `agent.ts` 取消路径 | 流式取消时已到达的工具调用（含参数 JSON 未完整的片段，按 `{}` 记入）补写 `tool/call` + `tool/result{ok:false, code:"aborted_before_dispatch", output:"Error: tool call aborted before dispatch"}`，工具 runner 不会被调用 | 已实现（本轮） |
 | 失败/取消/流错误落 `assistant/attempt`（**不进模型历史**） | `assistant-stream.ts` `settle()` | `Agent::record_attempt()` 在 `stream()` 的七个失败/取消分支写 `assistant/attempt`（`assistant/attempt` 不在 `to_llm_messages` 的可见类型里，因此永不喂回 provider）（G1） | 已实现（G1） |
 | header 冻结防插件篡改（`deepFreeze`+`WeakSet`） | `agent.ts` `buildRequest()` | Rust 的所有权已经排除了「共享可变请求」这个前提：`Request` 按值传给 provider，hook 只拿到 `&[Message]` 且必须自己 clone 才能改。证据测试代替运行时冻结：`crates/agent/tests/agent.rs` 的 `a_transient_rewrite_does_not_reach_the_next_step`（改写只影响发出的请求，日志仍是操作者的原话）与 `an_earlier_request_is_a_snapshot_not_a_window_into_later_history`（前一个请求不会随后续步骤增长） | 已实现（H6，用测试而非 `Object.freeze`） |
 

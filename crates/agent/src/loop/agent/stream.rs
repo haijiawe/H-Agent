@@ -3,6 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use haijiawe_core::Error;
 use haijiawe_llm::{Aggregator, Request, Stream, Usage};
 
@@ -20,6 +22,7 @@ use super::*;
 impl Agent {
     pub(super) fn stream(
         &self,
+        provider: &Arc<dyn haijiawe_llm::Provider>,
         req: &Request,
         first_token_ms: &mut Option<i64>,
         out_stream: &mut Vec<StreamRecord>,
@@ -36,7 +39,7 @@ impl Agent {
             let mut attempt_usage = Usage::default();
             let mut agg = Aggregator::new();
             // A stream that fails to open is a provider failure like any other.
-            let stream = match self.opt.provider.stream(req) {
+            let stream = match provider.stream(req) {
                 Ok(s) => s,
                 Err(e) => {
                     if is_cancelled(&e) {
@@ -171,12 +174,13 @@ impl Agent {
                     },
                     &consumed.stream,
                 );
+                let calls = agg.finish_lossy();
                 *out_stream = consumed.stream;
                 return StreamOut {
                     text,
                     reasoning,
                     usage,
-                    calls: Vec::new(),
+                    calls,
                     stop: STOP_CANCELLED,
                     error: Some(err),
                 };

@@ -2,18 +2,21 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
+use haijiawe_agent::CODE_ABORTED_BEFORE_DISPATCH;
 use haijiawe_agent::CODE_TOOL_OUTCOME_UNKNOWN;
 use haijiawe_agent::{
-    Agent, Cause, Hook, HookCall, HookOutcome, Hooks, Options, Target, ToolResult, ToolRunner,
+    Agent, Cancel, Cause, Hook, HookCall, HookOutcome, Hooks, Options, Target, ToolResult,
+    ToolRunner, TURN_COMPLETED, TURN_ERROR,
 };
 use haijiawe_core::{Error, ErrorKind, Result};
 use haijiawe_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
-use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
+use common::{open_store, read_all, temp_log, EchoTool, Response, ScriptedProvider};
 
 const MODEL: &str = "model-a";
 const SESSION: &str = "s_kernel";
@@ -299,4 +302,308 @@ fn wait_idle_returns_once_no_turn_is_running() {
     agent.wait_idle();
     assert!(agent.when_idle());
     handle.join().expect("join");
+}
+
+#[test]
+fn a_turn_stopping_hook_can_steer_the_turn_open() {
+    let path = temp_log("turn-stopping-steer");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(final_step("first")),
+        Response::Deltas(final_step("second")),
+    ]));
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let mut hooks = Hooks::none();
+    hooks.push(Hook::new("steer-once", move |call| match call {
+        HookCall::TurnStopping { .. } if seen.fetch_add(1, Ordering::SeqCst) == 0 => {
+            Ok(HookOutcome::Steer("keep going".into()))
+        }
+        _ => Ok(HookOutcome::Unchanged),
+    }));
+    opt.hooks = hooks;
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (result, error) = agent.run("go");
+    assert!(error.is_none(), "turn failed: {error:?}");
+    assert_eq!(result.reason, TURN_COMPLETED);
+    assert_eq!(
+        result.steps, 2,
+        "the steered batch runs under the same turn"
+    );
+    assert_eq!(result.last_text, "second");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1]
+            .messages
+            .iter()
+            .any(|m| m.content == "keep going"),
+        "the steered text reaches the next request"
+    );
+
+    let events = read_all(&open_store(&path));
+    let steer = events
+        .iter()
+        .filter(|e| e.typ == "user/message")
+        .filter_map(|e| e.payload.as_ref())
+        .find(|p| p.get("text").and_then(|v| v.as_str()) == Some("keep going"))
+        .expect("the steer is a user/message row");
+    assert_eq!(steer["steering"], json!(true));
+    assert_eq!(steer["source"]["kind"], json!("turn-stopping"));
+    assert_eq!(steer["source"]["form"], json!("steer"));
+    assert_eq!(
+        events.iter().filter(|e| e.typ == "turn/end").count(),
+        1,
+        "steering keeps the same turn open"
+    );
+}
+
+#[test]
+fn a_turn_stopping_hook_failure_closes_the_turn_as_an_error() {
+    let path = temp_log("turn-stopping-error");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "done",
+    ))]));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    let mut hooks = Hooks::none();
+    hooks.push(Hook::new("boom", |call| match call {
+        HookCall::TurnStopping { .. } => Err(Error::new(ErrorKind::Io, "stop hook failed")),
+        _ => Ok(HookOutcome::Unchanged),
+    }));
+    opt.hooks = hooks;
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (result, error) = agent.run("go");
+    assert!(error.is_some(), "the hook failure is returned");
+    assert_eq!(result.reason, TURN_ERROR);
+    assert_eq!(result.steps, 1);
+    let events = read_all(&open_store(&path));
+    let failed = events
+        .iter()
+        .find(|e| e.typ == "error")
+        .and_then(|e| e.payload.as_ref())
+        .expect("the hook failure is recorded");
+    assert_eq!(failed["code"], json!("hook_failed"));
+}
+
+#[test]
+fn a_pre_step_hook_can_start_a_new_request_series() {
+    let path = temp_log("starts-request-series");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(tool_step()),
+        Response::Deltas(final_step("done")),
+    ]));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    opt.max_steps = 3;
+    opt.tools = Some(Arc::new(EchoTool::new()));
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&seen);
+    let mut hooks = Hooks::none();
+    hooks.push(Hook::new("new-series", move |call| match call {
+        HookCall::PreStep { .. } if counter.fetch_add(1, Ordering::SeqCst) == 1 => {
+            Ok(HookOutcome::StartSeries)
+        }
+        _ => Ok(HookOutcome::Unchanged),
+    }));
+    opt.hooks = hooks;
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (_result, error) = agent.run("go");
+    assert!(error.is_none(), "turn failed: {error:?}");
+    let events = read_all(&open_store(&path));
+    let reasons: Vec<String> = events
+        .iter()
+        .filter(|e| e.typ == "request/header")
+        .filter_map(|e| e.payload.as_ref())
+        .filter_map(|p| p["reason"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(reasons, vec!["initial", "initial"]);
+}
+
+#[test]
+fn cancelling_a_stream_pairs_every_visible_tool_call_as_aborted() {
+    let path = temp_log("cancel-aborted-calls");
+    let store = open_store(&path);
+    let cancel = Cancel::default();
+    let partial_call = Delta {
+        tool_call: Some(ToolCallDelta {
+            index: 0,
+            id: "call_1".into(),
+            name: "echo".into(),
+            args_fragment: "{\"x\":".into(),
+        }),
+        ..Default::default()
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::DeltasThenCancel(
+        vec![partial_call],
+        cancel,
+    )]));
+    let tools = Arc::new(EchoTool::new());
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    opt.max_steps = 2;
+    opt.tools = Some(tools.clone());
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (_result, error) = agent.run("go");
+    assert!(error.is_some(), "a cancelled turn returns an error");
+    assert_eq!(tools.call_count(), 0, "the tool never ran");
+    let events = read_all(&open_store(&path));
+    let call = events
+        .iter()
+        .find(|e| e.typ == "tool/call")
+        .and_then(|e| e.payload.as_ref())
+        .expect("a synthetic tool/call row");
+    assert_eq!(call["callId"], json!("call_1"));
+    assert_eq!(call["tool"], json!("echo"));
+    assert_eq!(call["args"], json!({}), "a truncated fragment is not JSON");
+    let result = events
+        .iter()
+        .find(|e| e.typ == "tool/result")
+        .and_then(|e| e.payload.as_ref())
+        .expect("a synthetic tool/result row");
+    assert_eq!(result["ok"], json!(false));
+    assert_eq!(result["code"], json!(CODE_ABORTED_BEFORE_DISPATCH));
+    assert_eq!(
+        result["output"],
+        json!("Error: tool call aborted before dispatch")
+    );
+}
+
+fn wait_for_turns(path: &std::path::PathBuf, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let done = read_all(&open_store(path))
+            .iter()
+            .filter(|e| e.typ == "turn/end")
+            .count();
+        if done >= n {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {n} turns; saw {done}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn inject_does_not_wake_but_followup_and_steer_do() {
+    let path = temp_log("resident-wake");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(final_step("injected")),
+        Response::Deltas(final_step("followed")),
+        Response::Deltas(final_step("steered")),
+    ]));
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.system = "system".into();
+    let agent = Arc::new(Agent::new(opt).expect("new agent"));
+
+    agent.inject("later").expect("inject");
+    assert_eq!(agent.pending().expect("pending").next_step.len(), 1);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(
+        read_all(&open_store(&path))
+            .iter()
+            .all(|e| e.typ != "turn/end"),
+        "inject is silent until the next wake"
+    );
+
+    agent.followup("follow me").expect("followup");
+    wait_for_turns(&path, 2);
+    agent.steer("steer now").expect("steer");
+    wait_for_turns(&path, 3);
+
+    let events = read_all(&open_store(&path));
+    let prompts: Vec<String> = events
+        .iter()
+        .filter(|e| e.typ == "user/message")
+        .filter_map(|e| e.payload.as_ref())
+        .filter_map(|p| p["text"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(prompts.len(), 3, "each queued input ran exactly once");
+    assert!(prompts.contains(&"later".to_string()));
+    assert!(prompts.contains(&"follow me".to_string()));
+    assert!(prompts.contains(&"steer now".to_string()));
+}
+
+#[test]
+fn provider_switch_routes_requests_and_notices_the_model_change() {
+    let path = temp_log("provider-switch");
+    let store = open_store(&path);
+    let plain = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "from plain",
+    ))]));
+    let capable = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "from capable",
+    ))]));
+    let mut opt = Options::new(
+        plain.clone(),
+        Arc::new(store),
+        "model-a",
+        SESSION,
+        WORKSPACE,
+    );
+    opt.system = "system".into();
+    opt.provider_name = "plain".into();
+    opt.providers.insert("capable".into(), capable.clone());
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (first, error) = agent.run("one");
+    assert!(error.is_none(), "turn one failed: {error:?}");
+    assert_eq!(first.text, "from plain");
+    agent
+        .select_provider("capable", "model-b", None, None)
+        .expect("select provider");
+    let (second, error) = agent.run("two");
+    assert!(error.is_none(), "turn two failed: {error:?}");
+    assert_eq!(second.text, "from capable");
+
+    assert_eq!(plain.requests().len(), 1, "plain is not used again");
+    let requested = capable.requests();
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].model, "model-b");
+    let notice = requested[0]
+        .messages
+        .iter()
+        .find(|m| m.content.starts_with("[model changed:"))
+        .expect("a model switch notice is sent to the model");
+    assert_eq!(
+        notice.content,
+        "[model changed: assistant turns above this point were generated by plain/model-a; the session continues with capable/model-b]"
+    );
+
+    let events = read_all(&open_store(&path));
+    let notice_row = events
+        .iter()
+        .filter(|e| e.typ == "user/message")
+        .filter_map(|e| e.payload.as_ref())
+        .find(|p| p["source"]["kind"] == json!("model-selection"))
+        .expect("a notice row carries its source");
+    assert_eq!(notice_row["source"]["form"], json!("notice"));
+    assert_eq!(notice_row["steering"], json!(true));
+    let selection = events
+        .iter()
+        .filter(|e| e.typ == "model/selection")
+        .filter_map(|e| e.payload.as_ref())
+        .find(|p| p.get("provider").is_some())
+        .expect("a provider switch row");
+    assert_eq!(selection["provider"], json!("capable"));
+    assert_eq!(selection["providerFrom"], json!("plain"));
+    assert_eq!(
+        events.iter().filter(|e| e.typ == "agent/status").count(),
+        4,
+        "two ordinary turns record running and idle each"
+    );
 }

@@ -20,6 +20,10 @@ pub const CODE_TOOL_OUTCOME_UNKNOWN: &str = "tool_outcome_unknown";
 /// so the model can retry it safely.
 pub const CODE_TOOL_NOT_STARTED: &str = "tool_not_started";
 
+/// A streamed tool call that was cancelled before the loop dispatched it. A
+/// synthetic call/result pair closes the history without pretending it ran.
+pub const CODE_ABORTED_BEFORE_DISPATCH: &str = "aborted_before_dispatch";
+
 /// The tools a step is allowed to show and run.
 ///
 /// `ToolCatalog` is evidence, not a claim: every spec in it is a tool the

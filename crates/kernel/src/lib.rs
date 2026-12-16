@@ -20,15 +20,16 @@
 pub use haijiawe_agent::{
     Agent, AgentRegistry, Cancel, Cause, EventLog, ModelSelection, Options as AgentOptions,
     PromptSections, Target, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult,
-    ToolRunner, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED,
-    CODE_TOOL_OUTCOME_UNKNOWN,
+    ToolRunner, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
+    CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN,
 };
 // The two seams a host uses to take part in a turn it does not own.
 //
 // `Dispatch`/`EventView`/`Listener` observe: every appended event is offered to
 // them by value, they cannot write the log and cannot veto anything. `Hook`/
 // `HookCall`/`HookOutcome`/`Hooks` rewrite: `pre-step`, `request`,
-// `request-error`, `pre-tool` (veto), `post-tool` (replace the result). Without
+// `request-error`, `pre-tool` (veto), `post-tool` (replace the result), and
+// `turn-stopping` (steer before a natural close). Without
 // these names on the façade a fork can start a turn and read its result, but
 // cannot show a spinner, redact a result, or refuse a call — which is most of
 // what a second-party UI does all day.

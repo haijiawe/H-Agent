@@ -570,6 +570,7 @@ fn assert_plain_turn(events: &[Value], prompt: &str, answer: &str, model: &str) 
         event_types(events),
         vec![
             "session/start",
+            "agent/status",
             "turn/start",
             "user/message",
             "step/start",
@@ -579,6 +580,7 @@ fn assert_plain_turn(events: &[Value], prompt: &str, answer: &str, model: &str) 
             "assistant/message",
             "step/end",
             "turn/end",
+            "agent/status",
         ]
     );
     assert_dense_log(events);
@@ -1034,7 +1036,12 @@ fn cli_shell_runs_under_never_because_the_sandbox_is_the_boundary() {
     assert!(str_field(payload(result), "output").contains(TOOL_MARKER));
     assert_eq!(
         one_event(&events, "turn/end")["seq"].as_u64(),
-        Some(events.len() as u64)
+        Some(events.len() as u64 - 1)
+    );
+    assert_eq!(
+        events.last().and_then(|event| event["type"].as_str()),
+        Some("agent/status"),
+        "the turn closes before the agent returns to idle"
     );
     assert!(
         !run.stderr
@@ -1615,6 +1622,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
             // first request. CLI-created logs still carry it on `session/start`
             // and never get this row.
             "session/system",
+            "agent/status",
             "step/start",
             "request/header",
             "request/context",
@@ -1622,6 +1630,7 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
             "assistant/message",
             "step/end",
             "turn/end",
+            "agent/status",
         ]
     );
     let turn_start_seq = events[1]["seq"].as_u64().unwrap();
