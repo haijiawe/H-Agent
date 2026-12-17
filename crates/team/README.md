@@ -26,7 +26,7 @@ gate: cargo test -p agent-team --offline
 
 三件东西分开的原因：任务板不关心谁在跑，邮箱不关心任务板，调度不关心模型。`WorkerRunner` 是唯一的接缝，因此并发上界、CAS、邮箱投递都能在没有 provider、没有网络、没有 token 预算的情况下被断言。
 
-**提交前的依赖校验、以及 per-Lead 的操作顺序，是另外两件正交的事。** `task_graph` 在 plan 落盘之前就拒绝三类依赖缺陷——missing（被依赖的任务不在板上）、duplicate（同一 blocker 列了两次）、cycle（含自依赖）——并且每个错误都点名**两个**任务：missing 点名依赖方与被依赖方，duplicate 点名重复的两个，cycle 点名环上相邻的两个。board 自己的 `board_problems` 是**事后**报告，不是提交前的拒绝；`task_graph` 才是。`journal` 给每个 Lead 一个 `<root>/journal/<lead>.jsonl` 追加文件，记录该 Lead 的操作在**哪个顺序**发生，`seq` 每个 Lead 从 1 递增；每次 `transact`/读取都持有 `<root>/journal/<lead>.lock` 操作系统文件锁（进程内还有 per-Lead mutex），所以两个进程同时给同一 Lead 追加也会在锁内重读最高 `seq`，不会撞号或交错写入。
+**提交前的依赖校验、以及 per-Lead 的操作顺序，是另外两件正交的事。** `task_graph` 在 plan 落盘之前就拒绝三类依赖缺陷——missing（被依赖的任务不在板上）、duplicate（同一 blocker 列了两次）、cycle（含自依赖）——并且每个错误都点名**两个**任务：missing 点名依赖方与被依赖方，duplicate 点名重复的两个，cycle 点名环上相邻的两个。board 自己的 `board_problems` 是**事后**报告，不是提交前的拒绝；`task_graph` 才是。`journal` 给每个 Lead 一个 `<root>/journal/<lead>.jsonl` 追加文件，记录该 Lead 的操作在**哪个顺序**发生，`seq` 每个 Lead 从 1 递增；每次 `transact`/读取都先拿进程内 per-Lead mutex，再拿 `<root>/journal/<lead>.lock` 操作系统文件锁，再以原子 create-if-absent（`O_CREAT|O_EXCL` / `FILE_CREATE`）创建 `<root>/journal/<lead>.lease` 互斥租约，所以在同机进程和共享同一文件系统的主机之间都会在锁内重读最高 `seq`，不会撞号或交错写入。
 
 **CAS 防并发写，journal 定顺序，两者不互替。** CAS 决定两个并发写谁赢（旧的 `expected_revision` 被拒），它不关心同一 Lead 的先后；journal 不给任何写排他，只把同一个 Lead 的多次操作按调用顺序编号落盘，它对两个 worker 抢同一任务是沉默的。用 journal 代替 CAS，会让两个 worker 互相覆盖认领；用 CAS 代替 journal，则会让同一 Lead 的后续操作被重排到前面——两次写都"成功"，记录却错了。
 
@@ -55,7 +55,7 @@ gate: cargo test -p agent-team --offline
 - 后台运行记录：`RunStore`（`new`/`root`/`save`/`save_with_guard`/`load`/`list`/`orphan`/`orphan_stale`/`reconcile_orphans`/`prune_terminal`/`prune_terminal_older_than`/`heartbeat`/`request_cancel`/`record_path`/`run_dir`）在 `<root>/<runId>/run.json` 原子保存 `RunRecord { id, kind, name, status, startedAt, finishedAt, ownerPid, error, leaseUntil, cancelRequested, result }`；`RunStatus` 为 `running`/`completed`/`incomplete`/`failed`/`cancelled`/`orphaned`，`settle` 一次性写终态、清空租约并保存结果，`renew_lease`/`heartbeat` 延长运行中记录的租约，`lease_expired` 按时间判断过期，`request_cancel` 给运行中记录持久化取消请求（其他进程可由心跳观察到），`orphan` 把遗留的 `running` 记录标成 `orphaned`（只改一次）。同一个 `<runId>/run.lock` 文件锁串行化该记录的写入，避免心跳与取消请求互相覆盖；锁由句柄持有，进程退出即释放。它只回答“整个运行怎么样了”，任务板或进程表仍是运行内进度的真相；工作流运行（前台与后台）已使用该布局并由后台独立心跳线程续租、读取取消请求，旧 `job.json` 仍可兼容读取。
 - 名字校验：`valid_name`、`MAX_NAME_LEN`。名字会变成文件名，所以这是安全边界而不是格式偏好：`..`、分隔符、盘符、Windows 设备名一律拒绝，不静默清洗（清洗会让两个不同的 plan 撞进同一个邮箱）。
 - 依赖校验：`validate_tasks`（`&[Task]`）、`validate_board`（`&Board`）、`validate_plan`（`&Plan`，会打开 plan 根下的 board）。错误枚举 `TeamTaskGraphError`（`Missing`/`Duplicate`/`Cycle`）带 `violation()`/`dependent()`/`dependency()`/`tasks()`/`message()`，分类枚举 `TeamTaskGraphViolation`（`missing`/`duplicate`/`cycle`）。每个错误都带两个任务 id；`validate_plan` 把图缺陷映射成 `ErrorKind::Invalid`。
-- journal：`Journal`（`open`/`record`/`transact`/`entries`/`read`/`last_seq`/`path`），`Entry { lead, seq, op, detail, ts }`，`JournalRead { entries, skipped, torn_tail }`，事务体 `LeadTxn`（`record`/`next_seq`），常量 `JOURNAL_DIR`。`transact` 在同一个 Lead 的进程内锁与 `<lead>.lock` 文件锁内缓冲条目，`Ok` 才一次 `write_all` 落盘，`Err` 则整笔丢弃。
+- journal：`Journal`（`open`/`record`/`transact`/`entries`/`read`/`last_seq`/`path`），`Entry { lead, seq, op, detail, ts }`，`JournalRead { entries, skipped, torn_tail }`，事务体 `LeadTxn`（`record`/`next_seq`），常量 `JOURNAL_DIR`。`transact` 在同一个 Lead 的进程内锁、`<lead>.lock` 文件锁与 `<lead>.lease` 租约内缓冲条目，`Ok` 才一次 `write_all` 落盘，`Err` 则整笔丢弃。租约文件正常释放时删除；持有者崩溃留下的过期 `.lease` 不会被抢占，下一个操作等待 10 秒后带路径与 owner 元数据报错，需要操作者清理，这是 fail closed 而不是假装仲裁成功。
 
 ## 依赖与边界
 
@@ -72,7 +72,7 @@ gate: cargo test -p agent-team --offline
 - **不要把写作用域警告变成锁。** 两个 worker 动相邻文件经常没问题、有时是故意的（一个写测试、一个写实现）。因为一条警告就拒绝认领，会教会所有调用方忽略警告，那么真正要紧的那一次就没人读了。所以它只出现在报告里。
 - **不要用 `warned_scopes` 当"并发安全"的证明。** 它是前缀比较的**提示**：`crates/team/src` 与 `crates/team/src/board/board.rs` 会命中，`src/a` 与 `src/ab` 不会（按路径分量比较，不是字符串前缀）；非 Windows 上大小写敏感，Windows 上不敏感。它读不懂真正的文件、也不做任何解析。
 - **不要指望任务板是跨机器的。** 它靠"临时文件 + rename"原子替换、操作系统级 `board.lock` 文件锁与每次写前重读磁盘，对同一台机器上的多个进程成立（租约回收需要至少一个进程带 `task_lease_ms` 运行或显式调用回收），对网络共享不承诺；锁由打开的文件句柄持有，进程退出或崩溃后由操作系统释放。
-- **不要把 journal 当锁，也不要拿它当状态源。** journal 只回答"某个 Lead 的操作按什么顺序发生"，它不阻止并发写、也不是任务当前状态的真相（真相在 board）。`seq` 的唯一性由 `<lead>.lock` 文件锁仲裁到跨进程（同一台机器）；它仍不提供事务回滚、不跨机器承诺，也不替任务板做 CAS。
+- **不要把 journal 当锁，也不要拿它当状态源。** journal 只回答"某个 Lead 的操作按什么顺序发生"，它不阻止并发写、也不是任务当前状态的真相（真相在 board）。`seq` 的唯一性由 `<lead>.lock` 与 `<lead>.lease` 仲裁到同机进程及共享文件系统上合作的主机（文件系统必须保证 create-new 原子与可见性）；它不提供跨不可信网络的共识、不做租约抢占，也不替任务板做 CAS。
 - **不要以为认领只发生在 worker 线程里。** 分配好的任务仍由 `run` 在起线程**之前**按名字顺序替整个 roster 预认领，然后才并发跑；否则同一份 plan 每次会给不同的 worker 拿到那件任务，团队结果就依赖线程调度了。只有显式 `pull(true)` 且 runner 自己调用 `Call.tasks.claim_next()` 的 worker 才会在运行中额外认领，仍走 `Board` 的 CAS；同一件 ready 任务在两个 worker 之间仍然只有一个能成功。CAS 的竞态在它该被测的地方测——`Board::claim` 与 `TaskBoard::claim_next`。
 - **不要以为空 roster 是成功。** `Report::ok()` 对"一个 worker 都没跑"返回 `false`：没发生的事不能被读成做完了。
 - **不要指望 `Report::problems` 做结构化判断。** 它是给人读的、已排序去重的字符串；要分支就读 `Board::board_problems()` 的 `Problem`。

@@ -29,17 +29,25 @@
 //! # Ordering guarantee
 //!
 //! Every operation of a single Lead passes through the process-local per-Lead
-//! lock *and* an OS file lock on `<root>/journal/<lead>.lock`, so `seq` is
-//! strictly increasing and reflects call order both across threads and across
-//! processes. A reopen continues from the highest `seq` already on disk, and a
-//! reader holds the same file lock so it never observes another process's
-//! half-written append. The lock file is a sibling of the journal and is never
-//! listed as a Lead. A process that exits releases the OS lock with its handle.
+//! lock, an OS file lock on `<root>/journal/<lead>.lock`, and an exclusive
+//! lease file `<root>/journal/<lead>.lease` created with atomic create-if-absent.
+//! The OS lock fast-paths same-host processes and releases on exit; the lease
+//! also orders hosts sharing a filesystem whose create-new operation is atomic
+//! (`O_CREAT|O_EXCL` / `FILE_CREATE`). `seq` is strictly increasing and reflects
+//! call order across threads, processes, and cooperating hosts. A reopen
+//! continues from the highest `seq` already on disk, and a reader holds the same
+//! lock so it never observes another writer's half-written append. Lock and lease
+//! files are siblings of the journal and are never listed as a Lead.
+//!
+//! A crashed host can leave a `.lease` file behind. The next writer waits up to
+//! [`JOURNAL_LOCK_WAIT`] and then fails closed with the lock path and recorded
+//! owner metadata instead of stealing the lease or corrupting sequence order.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{Error, ErrorKind, Result};
@@ -52,6 +60,8 @@ pub const JOURNAL_DIR: &str = "journal";
 
 /// How long one writer or reader waits for a Lead's cross-process lock.
 const JOURNAL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+static LEASE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// One recorded operation by one Lead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +194,7 @@ impl Journal {
         let handle = self.lead_lock(lead);
         let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
         let _file = self.lock_file(lead)?;
+        let _lease = self.acquire_lease(lead, JOURNAL_LOCK_WAIT)?;
         let mut txn = LeadTxn {
             lead,
             next_seq: self.last_seq_unlocked(lead)? + 1,
@@ -224,6 +235,7 @@ impl Journal {
         let handle = self.lead_lock(lead);
         let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
         let _file = self.lock_file(lead)?;
+        let _lease = self.acquire_lease(lead, JOURNAL_LOCK_WAIT)?;
         f(self)
     }
 
@@ -330,6 +342,84 @@ impl Journal {
 
     /// Cross-process lock for one Lead, a sibling of `<lead>.jsonl`. The file
     /// handle releases the OS lock on drop or process exit.
+    fn lease_path(&self, lead: &str) -> PathBuf {
+        self.root.join(JOURNAL_DIR).join(format!("{lead}.lease"))
+    }
+
+    /// Acquire the cross-host lease with an atomic create-if-absent. The file is
+    /// never stolen: a stale lease fails closed after `wait` with its path and
+    /// recorded owner, because safely breaking a lease needs consensus this
+    /// crate does not have.
+    fn acquire_lease(&self, lead: &str, wait: std::time::Duration) -> Result<LeaseGuard> {
+        let dir = self.root.join(JOURNAL_DIR);
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            Error::new(
+                ErrorKind::Io,
+                format!("team: cannot create journal dir {}: {error}", dir.display()),
+            )
+        })?;
+        let path = self.lease_path(lead);
+        let started = std::time::Instant::now();
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let token = lease_token();
+                    let host = host_label();
+                    let owner = format!(
+                        "pid={} host={} token={} acquiredMs={}\n",
+                        std::process::id(),
+                        host,
+                        token,
+                        now_millis()
+                    );
+                    if let Err(error) = file
+                        .write_all(owner.as_bytes())
+                        .and_then(|()| file.flush())
+                    {
+                        drop(file);
+                        let _ = std::fs::remove_file(&path);
+                        return Err(Error::new(
+                            ErrorKind::Io,
+                            format!("team: cannot write journal lease {}: {error}", path.display()),
+                        ));
+                    }
+                    return Ok(LeaseGuard {
+                        path,
+                        token,
+                        file: Some(file),
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if started.elapsed() >= wait {
+                        let owner = std::fs::read_to_string(&path)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string();
+                        let owner = if owner.is_empty() {
+                            "unknown owner (metadata empty or unreadable)".to_string()
+                        } else {
+                            owner
+                        };
+                        return Err(Error::new(
+                            ErrorKind::Io,
+                            format!(
+                                "team: timed out waiting for journal lease {} ({owner}); if that owner is gone, remove the stale lease file",
+                                path.display()
+                            ),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Err(error) => {
+                    return Err(Error::new(
+                        ErrorKind::Io,
+                        format!("team: cannot create journal lease {}: {error}", path.display()),
+                    ))
+                }
+            }
+        }
+    }
+
     fn lock_file(&self, lead: &str) -> Result<JournalLock> {
         let dir = self.root.join(JOURNAL_DIR);
         std::fs::create_dir_all(&dir).map_err(|error| {
@@ -382,6 +472,42 @@ struct JournalLock {
     _file: File,
 }
 
+/// Exclusive cross-host lease represented by an existing `<lead>.lease` file.
+#[derive(Debug)]
+struct LeaseGuard {
+    path: PathBuf,
+    token: String,
+    file: Option<File>,
+}
+
+impl Drop for LeaseGuard {
+    fn drop(&mut self) {
+        // Close our handle before unlinking so Windows removes it reliably.
+        drop(self.file.take());
+        let ours = std::fs::read_to_string(&self.path)
+            .map(|content| content.contains(&format!("token={}", self.token)))
+            .unwrap_or(false);
+        if ours {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn lease_token() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let count = LEASE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}-{:x}-{:x}", nanos, std::process::id(), count)
+}
+
+fn host_label() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "unknown-host".to_string())
+}
+
 /// The staging area handed to a [`Journal::transact`] body.
 ///
 /// Entries recorded here get their `seq` assigned immediately, in order, but are
@@ -419,5 +545,67 @@ impl<'a> LeadTxn<'a> {
     /// The `seq` the next [`LeadTxn::record`] will use.
     pub fn next_seq(&self) -> u64 {
         self.next_seq
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-team-journal-unit-{}-{}-{}",
+            label,
+            std::process::id(),
+            LEASE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    #[test]
+    fn a_lease_is_exclusive_and_removed_on_drop() {
+        let root = scratch("lease");
+        let journal = Journal::open(&root).expect("journal");
+        let lease = journal
+            .acquire_lease("lead-a", std::time::Duration::from_millis(50))
+            .expect("first lease");
+        assert!(journal.lease_path("lead-a").is_file());
+        let error = journal
+            .acquire_lease("lead-a", std::time::Duration::from_millis(20))
+            .expect_err("second lease must time out, not steal");
+        assert!(
+            error.message().contains("timed out waiting for journal lease"),
+            "{}",
+            error.message()
+        );
+        assert!(
+            error.message().contains(&format!("pid={}", std::process::id())),
+            "the timeout names the recorded owner: {}",
+            error.message()
+        );
+        drop(lease);
+        assert!(!journal.lease_path("lead-a").exists());
+        let again = journal
+            .acquire_lease("lead-a", std::time::Duration::from_millis(50))
+            .expect("lease after release");
+        drop(again);
+    }
+
+    #[test]
+    fn a_stale_empty_lease_fails_closed_with_its_path() {
+        let root = scratch("stale");
+        let journal = Journal::open(&root).expect("journal");
+        std::fs::create_dir_all(root.join(JOURNAL_DIR)).expect("dir");
+        let path = journal.lease_path("lead-b");
+        std::fs::write(&path, "").expect("stale lease");
+        let error = journal
+            .acquire_lease("lead-b", std::time::Duration::from_millis(15))
+            .expect_err("stale lease is not stolen");
+        assert!(error.message().contains(&path.display().to_string()));
+        assert!(error.message().contains("unknown owner"));
+        assert!(path.exists(), "fail closed leaves the lease for an operator");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
