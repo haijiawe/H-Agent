@@ -1551,6 +1551,7 @@ impl WorkflowTool {
             finished_at: legacy.finished_at,
             owner_pid: None,
             error: legacy.error,
+            lease_until: None,
             result,
         }))
     }
@@ -1630,7 +1631,8 @@ impl WorkflowTool {
         let live_owner_elsewhere = record.owner_pid.is_some_and(|pid| {
             pid != std::process::id() && agent_exec::process_alive(pid)
         });
-        if record.is_orphan_candidate() && !self.is_active(job_id) && !live_owner_elsewhere {
+        let stale_lease = record.lease_expired_now();
+        if record.is_orphan_candidate() && !self.is_active(job_id) && (!live_owner_elsewhere || stale_lease) {
             record.settle(
                 agent_team::RunStatus::Orphaned,
                 None,
@@ -1740,6 +1742,7 @@ impl WorkflowTool {
         drop(board);
         let store = self.store();
         let mut record = agent_team::RunRecord::new(job_id.clone(), "workflow", workflow.name.clone());
+        record.renew_lease(agent_team::DEFAULT_LEASE_MS);
         if let Err(err) = store.save(&record) {
             return ToolResult::error(
                 CODE_IO_ERROR,
@@ -1757,6 +1760,26 @@ impl WorkflowTool {
         let spawned = std::thread::Builder::new()
             .name(format!("workflow-{job_id}"))
             .spawn(move || {
+                let heartbeat_stop = Arc::new(AtomicBool::new(false));
+                let heartbeat = {
+                    let stop = Arc::clone(&heartbeat_stop);
+                    let store = thread_store.clone();
+                    let id = thread_job_id.clone();
+                    std::thread::Builder::new()
+                        .name(format!("workflow-heartbeat-{}", id))
+                        .spawn(move || {
+                            while !stop.load(Ordering::Relaxed) {
+                                let _ = store.heartbeat(&id, agent_team::DEFAULT_LEASE_MS);
+                                for _ in 0..5 {
+                                    if stop.load(Ordering::Relaxed) {
+                                        break;
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(200));
+                                }
+                            }
+                        })
+                        .ok()
+                };
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                     || -> agent_core::Result<agent_team::WorkflowReport> {
                         let board = agent_team::Board::open(&board_root)?;
@@ -1770,6 +1793,12 @@ impl WorkflowTool {
                         )
                     },
                 ));
+                // Stop heartbeats before settling, so an in-flight heartbeat
+                // write can never overwrite the terminal record.
+                heartbeat_stop.store(true, Ordering::Relaxed);
+                if let Some(handle) = heartbeat {
+                    let _ = handle.join();
+                }
                 let mut finished = thread_record;
                 match outcome {
                     Ok(Ok(report)) => {

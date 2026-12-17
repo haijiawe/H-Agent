@@ -71,7 +71,7 @@ pub use board::{
 pub use journal::{Entry, Journal, JournalRead, LeadTxn, JOURNAL_DIR};
 pub use mailbox::{Drain, Mailbox, Message, INBOX_DIR};
 pub use run::{Plan, Report, TaskCounts, WorkerReport, DEFAULT_MAX_PARALLEL, WORKERS_DIR};
-pub use run_store::{RunRecord, RunStatus, RunStore, RUN_FILE};
+pub use run_store::{RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, RUN_FILE};
 pub use task_graph::{
     validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
 };

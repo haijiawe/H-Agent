@@ -21,6 +21,9 @@ use crate::{valid_name, write_atomic};
 /// File name of one durable run record under its run directory.
 pub const RUN_FILE: &str = "run.json";
 
+/// Default lease length used by heartbeating background runs.
+pub const DEFAULT_LEASE_MS: i64 = 5_000;
+
 /// Lifecycle of a background run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,6 +72,10 @@ pub struct RunRecord {
     pub owner_pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Wall-clock ms after which a live owner that stopped heartbeating is
+    /// treated as gone. Absent on records written by older builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_until: Option<i64>,
     /// Kind-specific result. A workflow stores its `WorkflowReport` here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
@@ -85,6 +92,7 @@ impl RunRecord {
             finished_at: None,
             owner_pid: Some(std::process::id()),
             error: None,
+            lease_until: None,
             result: None,
         }
     }
@@ -94,12 +102,29 @@ impl RunRecord {
     pub fn settle(&mut self, status: RunStatus, result: Option<Value>, error: Option<String>) {
         self.status = status;
         self.finished_at = Some(crate::now_millis());
+        self.lease_until = None;
         self.result = result;
         self.error = error;
     }
 
     pub fn is_orphan_candidate(&self) -> bool {
         self.status == RunStatus::Running
+    }
+
+    /// Extend the ownership lease from now.
+    pub fn renew_lease(&mut self, lease_ms: i64) {
+        self.lease_until = Some(crate::now_millis().saturating_add(lease_ms.max(1)));
+    }
+
+    /// True when a running record carried a lease and that lease is past.
+    pub fn lease_expired(&self, now_ms: i64) -> bool {
+        self.status == RunStatus::Running
+            && self.lease_until.is_some_and(|until| now_ms > until)
+    }
+
+    /// [`RunRecord::lease_expired`] against the current wall clock.
+    pub fn lease_expired_now(&self) -> bool {
+        self.lease_expired(crate::now_millis())
     }
 }
 
@@ -159,6 +184,18 @@ impl RunStore {
                 format!("parse run record {}: {error}", path.display()),
             )
         })?;
+        Ok(Some(record))
+    }
+
+    /// Renew a running record's lease. A settled or missing record is left alone.
+    pub fn heartbeat(&self, id: &str, lease_ms: i64) -> Result<Option<RunRecord>> {
+        let Some(mut record) = self.load(id)? else {
+            return Ok(None);
+        };
+        if record.is_orphan_candidate() {
+            record.renew_lease(lease_ms);
+            self.save(&record)?;
+        }
         Ok(Some(record))
     }
 
@@ -229,10 +266,21 @@ mod tests {
         let root = scratch("roundtrip");
         let store = RunStore::new(&root);
         let mut record = RunRecord::new("run-1", "workflow", "review");
+        record.renew_lease(DEFAULT_LEASE_MS);
         store.save(&record).expect("save running");
         let loaded = store.load("run-1").expect("load").expect("present");
         assert_eq!(loaded.status, RunStatus::Running);
         assert_eq!(loaded.kind, "workflow");
+        assert!(loaded.lease_until.is_some());
+        assert!(!loaded.lease_expired_now());
+        assert!(!loaded.lease_expired(loaded.lease_until.unwrap_or(0)));
+        assert!(loaded.lease_expired(loaded.lease_until.unwrap_or(0) + 1));
+        let renewed = store
+            .heartbeat("run-1", DEFAULT_LEASE_MS)
+            .expect("heartbeat")
+            .expect("present");
+        assert!(renewed.lease_until >= loaded.lease_until);
+        assert!(store.heartbeat("missing", DEFAULT_LEASE_MS).expect("missing").is_none());
 
         record.settle(
             RunStatus::Completed,
