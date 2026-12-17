@@ -72,6 +72,27 @@ pub struct BackendRequest {
     pub child: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// The sibling name the parent reserved for this child. Optional so older
+    /// workers keep parsing the request under protocol v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// A child id the parent already minted and recorded in its catalog. Only
+    /// sent to backends that advertise `preallocates_child_id`; the worker must
+    /// use this exact id in its response.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "childId"
+    )]
+    pub child_id: Option<String>,
+    /// The parent's data directory, so the worker opens the child log (and the
+    /// cross-process interrupt marker) in the same place as the parent.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "dataDir")]
+    pub data_dir: Option<String>,
+    /// The parent session id recorded in the child head when the backend runs a
+    /// fresh child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 impl BackendRequest {
@@ -87,6 +108,10 @@ impl BackendRequest {
             schema: None,
             child: None,
             mode: Some(mode.as_str().to_string()),
+            label: None,
+            child_id: None,
+            data_dir: None,
+            parent: None,
         }
     }
 
@@ -102,6 +127,10 @@ impl BackendRequest {
             schema: None,
             child: Some(child.into()),
             mode: None,
+            label: None,
+            child_id: None,
+            data_dir: None,
+            parent: None,
         }
     }
 
@@ -126,6 +155,32 @@ impl BackendRequest {
 
     pub fn with_schema(mut self, schema: Value) -> Self {
         self.schema = Some(schema);
+        self
+    }
+
+    /// Name the child before the worker starts it. The response must echo this
+    /// exact session id.
+    pub fn with_child_id(mut self, child_id: impl Into<String>) -> Self {
+        self.child_id = Some(child_id.into());
+        self
+    }
+
+    /// Run the child in the parent's data directory instead of the worker's
+    /// process default.
+    pub fn with_data_dir(mut self, data_dir: impl Into<String>) -> Self {
+        self.data_dir = Some(data_dir.into());
+        self
+    }
+
+    /// Record the parent session in the child head.
+    pub fn with_parent(mut self, parent: impl Into<String>) -> Self {
+        self.parent = Some(parent.into());
+        self
+    }
+
+    /// Attach the caller's label to a fresh child descriptor.
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
         self
     }
 
@@ -264,6 +319,12 @@ impl BackendOutcome {
 pub trait Backend: Send + Sync {
     /// A short name for logs and tests.
     fn name(&self) -> &str;
+    /// Whether a `run` request may carry `childId` and this backend will use
+    /// that exact id. A backend that returns a different id after being handed
+    /// one fails the delegation instead of silently creating a second identity.
+    fn preallocates_child_id(&self) -> bool {
+        false
+    }
     /// Send one request and wait for one outcome.
     fn call(&self, request: &BackendRequest) -> Result<BackendOutcome>;
 }
@@ -295,6 +356,10 @@ impl ProcessBackend {
 impl Backend for ProcessBackend {
     fn name(&self) -> &str {
         "process"
+    }
+
+    fn preallocates_child_id(&self) -> bool {
+        true
     }
 
     fn call(&self, request: &BackendRequest) -> Result<BackendOutcome> {
@@ -433,13 +498,27 @@ mod tests {
         let req = BackendRequest::run("do it", Mode::Continuable, "/w")
             .with_model("m")
             .with_system("sys")
-            .with_schema(serde_json::json!({"type": "object"}));
+            .with_schema(serde_json::json!({"type": "object"}))
+            .with_child_id("20260101-000000-deadbeef")
+            .with_data_dir("/data")
+            .with_parent("parent-1")
+            .with_label("worker");
         let line = req.to_line().unwrap();
         assert!(line.ends_with('\n'));
         let back: BackendRequest = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(back, req);
         assert_eq!(back.op, "run");
         assert_eq!(back.mode.as_deref(), Some("continuable"));
+        assert_eq!(back.child_id.as_deref(), Some("20260101-000000-deadbeef"));
+        assert_eq!(back.data_dir.as_deref(), Some("/data"));
+        assert_eq!(back.parent.as_deref(), Some("parent-1"));
+        // An older worker ignores the extra field and still parses the request.
+        let old: BackendRequest = serde_json::from_str(
+            r#"{"v":1,"op":"run","prompt":"hi","mode":"one-shot"}"#,
+        )
+        .unwrap();
+        assert!(old.child_id.is_none());
+        assert!(old.data_dir.is_none());
     }
 
     #[test]
@@ -542,6 +621,7 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         let backend = ProcessBackend::new(shell(), args);
+        assert!(backend.preallocates_child_id());
         let out = backend
             .call(&BackendRequest::run("hi", Mode::OneShot, "/w"))
             .unwrap();

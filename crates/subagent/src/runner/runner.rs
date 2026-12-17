@@ -144,6 +144,41 @@ struct PreparedLocal {
     mode: Mode,
 }
 
+/// Identity a parent reserves for a backend child before the worker starts.
+/// Cloned into the caller snapshot and into the worker thread so both sides
+/// agree on the session id, catalog row and worktree attached to the run.
+#[derive(Clone)]
+struct BackendChildIdentity {
+    id: String,
+    path: std::path::PathBuf,
+    model: String,
+    name: Option<String>,
+    catalog: Option<Value>,
+    mode: Mode,
+    depth: usize,
+    workspace: String,
+    worktree: Option<String>,
+    worktree_branch: Option<String>,
+}
+
+impl BackendChildIdentity {
+    fn snapshot(&self) -> ChildRun {
+        ChildRun {
+            id: self.id.clone(),
+            path: self.path.clone(),
+            model: self.model.clone(),
+            name: self.name.clone(),
+            catalog: self.catalog.clone(),
+            mode: self.mode,
+            depth: self.depth,
+            workspace: self.workspace.clone(),
+            worktree: self.worktree.clone(),
+            worktree_branch: self.worktree_branch.clone(),
+            ..ChildRun::default()
+        }
+    }
+}
+
 /// Validated inputs for a fresh child, before deciding local vs backend.
 struct NewChildPlan {
     model: String,
@@ -545,10 +580,11 @@ impl Runner {
     /// or resume it without racing the worker thread. Setup failures are
     /// returned synchronously; only the turn itself happens in the background.
     ///
-    /// A configured external backend cannot know its child id before its call,
-    /// so that path still starts the backend in the thread and returns an empty
-    /// snapshot (no id/catalog); its settlement still arrives in the parent
-    /// queue.
+    /// A backend that advertises `preallocates_child_id` (the shipped process
+    /// backend) gets the same preallocated id/name/catalog snapshot and must
+    /// echo that id back. A third-party backend that cannot do that still
+    /// starts in the thread and returns an empty snapshot; its settlement still
+    /// arrives in the parent queue.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_prepared(
         self: &Arc<Self>,
@@ -579,19 +615,66 @@ impl Runner {
         )?;
 
         if let Some(backend) = plan.backend.clone() {
-            // No synchronous id exists for an external backend; refuse fork
+            // A backend that preallocates child ids lets the parent reserve the
+            // id, name and catalog row before returning — the same handshake
+            // the local path gives. Backends that cannot do that keep the old
+            // behaviour: start in the thread and return an empty snapshot.
+            if backend.preallocates_child_id() {
+                let identity = match self.prepare_backend_child(&plan) {
+                    Ok(identity) => identity,
+                    Err(error) => {
+                        if let Some(tree) = &plan.worktree {
+                            let _ = tree.discard();
+                        }
+                        return Err(error);
+                    }
+                };
+                let started = identity.snapshot();
+                let cancel = ctx.cancel.clone();
+                let runner = Arc::clone(self);
+                std::thread::spawn(move || {
+                    let id = identity.id.clone();
+                    if !runner.acquire(&cancel) {
+                        if let Some(tree) = &plan.worktree {
+                            let _ = tree.discard();
+                        }
+                        let _ = runner.leave_settlement(&Err(agent_core::Error::new(
+                            ErrorKind::Refused,
+                            format!("subagent: child {id} was cancelled before it started"),
+                        )));
+                        return;
+                    }
+                    let out = match runner.run_backend_child(&prompt, plan, backend, Some(identity))
+                    {
+                        Ok(out) => Ok(out),
+                        Err(error) if !error.message().contains(&id) => Err(agent_core::Error::new(
+                            error.kind(),
+                            format!("child {id}: {}", error.message()),
+                        )),
+                        Err(error) => Err(error),
+                    };
+                    runner.semaphore().release();
+                    let _ = runner.leave_settlement(&out);
+                });
+                return Ok(started);
+            }
+            // No synchronous id exists for this external backend; refuse fork
             // already happened in plan_new_child. Run the existing blocking
             // backend call in the background and settle it when it returns.
+            let cancel = ctx.cancel.clone();
             let runner = Arc::clone(self);
             std::thread::spawn(move || {
-                if !runner.acquire(&ctx.cancel) {
+                if !runner.acquire(&cancel) {
+                    if let Some(tree) = &plan.worktree {
+                        let _ = tree.discard();
+                    }
                     let _ = runner.leave_settlement(&Err(agent_core::Error::new(
                         ErrorKind::Refused,
                         "subagent: the child was cancelled before it started",
                     )));
                     return;
                 }
-                let out = runner.run_backend_child(&prompt, plan, backend);
+                let out = runner.run_backend_child(&prompt, plan, backend, None);
                 runner.semaphore().release();
                 let _ = runner.leave_settlement(&out);
             });
@@ -805,7 +888,7 @@ impl Runner {
             label,
         )?;
         if let Some(backend) = plan.backend.clone() {
-            return self.run_backend_child(prompt, plan, backend);
+            return self.run_backend_child(prompt, plan, backend, None);
         }
         let prepared = self.prepare_local_child(plan)?;
         self.execute_prepared(prepared, prompt)
@@ -906,14 +989,83 @@ impl Runner {
         })
     }
 
+    /// Reserve a sibling name and build the parent catalog payload for a child
+    /// that already has an id. Reads the parent log; never writes it.
+    fn attach_catalog_identity(&self, out: &mut ChildRun) {
+        let Some(parent_log) = &self.options.parent_log else {
+            return;
+        };
+        let committed: std::collections::BTreeSet<String> =
+            crate::list::children_in_log(parent_log)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|entry| entry.name)
+                .collect();
+        if let Ok(name) = crate::names::reserve(&committed, None) {
+            out.name = Some(name.clone());
+            let entry = crate::catalog::CatalogEntry::new(out.id.clone(), out.mode).with_name(name);
+            out.catalog = Some(entry.to_payload());
+        }
+    }
+
+    /// Mint the id, reserve the catalog identity and describe the snapshot a
+    /// background backend start returns before the worker process is spawned.
+    fn prepare_backend_child(&self, plan: &NewChildPlan) -> Result<BackendChildIdentity> {
+        let mut last = None;
+        for _ in 0..4 {
+            let id = crate::child::new_child_id((self.options.now)())?;
+            let path = crate::child::child_log_path(&self.options.data_dir, &id);
+            if path.exists() {
+                last = Some(Error::new(
+                    ErrorKind::Conflict,
+                    format!("subagent: child log id collision: {id}"),
+                ));
+                continue;
+            }
+            let worktree = plan
+                .worktree
+                .as_ref()
+                .map(|tree| tree.path.to_string_lossy().into_owned());
+            let worktree_branch = plan.worktree.as_ref().map(|tree| tree.branch.clone());
+            let mut identity = BackendChildIdentity {
+                id,
+                path,
+                model: plan.model.clone(),
+                name: None,
+                catalog: None,
+                mode: plan.mode,
+                depth: plan.depth,
+                workspace: plan.workspace.clone(),
+                worktree,
+                worktree_branch,
+            };
+            let mut probe = identity.snapshot();
+            self.attach_catalog_identity(&mut probe);
+            identity.name = probe.name;
+            identity.catalog = probe.catalog;
+            return Ok(identity);
+        }
+        Err(last.unwrap_or_else(|| {
+            Error::new(
+                ErrorKind::Conflict,
+                "subagent: could not mint a fresh child id",
+            )
+        }))
+    }
+
     /// Run a fresh child through a configured external backend. No local child
     /// log is opened: the worker owns that transcript. The parent catalog row
     /// is still reserved here because it belongs to the parent log.
+    ///
+    /// When `preallocated` is present the caller already handed that identity
+    /// to the parent (background start), so the worker must echo the same
+    /// session id and the settled run keeps the reserved name/catalog row.
     fn run_backend_child(
         &self,
         prompt: &str,
         plan: NewChildPlan,
         backend: Arc<dyn Backend>,
+        preallocated: Option<BackendChildIdentity>,
     ) -> Result<ChildRun> {
         let NewChildPlan {
             model,
@@ -922,11 +1074,25 @@ impl Runner {
             worktree,
             schema,
             mode,
+            parent,
+            label,
             ..
         } = plan;
         let mut request = crate::backend::BackendRequest::run(prompt, mode, workspace.clone())
             .with_system(system.clone())
-            .with_model(model.clone());
+            .with_model(model.clone())
+            .with_data_dir(self.options.data_dir.to_string_lossy().into_owned());
+        if !parent.trim().is_empty() {
+            request = request.with_parent(parent);
+        }
+        if let Some(label) = &label {
+            if !label.trim().is_empty() {
+                request = request.with_label(label.clone());
+            }
+        }
+        if let Some(identity) = &preallocated {
+            request = request.with_child_id(identity.id.clone());
+        }
         if let Some(s) = &schema {
             request = request.with_schema(s.clone());
         }
@@ -935,7 +1101,29 @@ impl Runner {
             Err(error) => Err(error),
         };
         let mut out = match called {
-            Ok(out) => out,
+            Ok(mut out) => {
+                if let Some(identity) = &preallocated {
+                    if out.id != identity.id {
+                        if let Some(tree) = &worktree {
+                            let _ = tree.discard();
+                        }
+                        return Err(Error::new(
+                            ErrorKind::Refused,
+                            format!(
+                                "subagent backend returned session {:?} for preallocated child {:?}",
+                                out.id, identity.id
+                            ),
+                        ));
+                    }
+                    out.id = identity.id.clone();
+                    out.path = identity.path.clone();
+                    out.name = identity.name.clone();
+                    out.catalog = identity.catalog.clone();
+                    out.depth = identity.depth;
+                    out.workspace = identity.workspace.clone();
+                }
+                out
+            }
             Err(error) => {
                 if let Some(tree) = &worktree {
                     let _ = tree.discard();
@@ -944,23 +1132,16 @@ impl Runner {
             }
         };
         out.mode = mode;
+        if out.model.is_empty() {
+            out.model = model;
+        }
         if let Some(tree) = &worktree {
             out.worktree = Some(tree.path.to_string_lossy().into_owned());
             out.worktree_branch = Some(tree.branch.clone());
             out.worktree_diff = tree.diff(64 * 1024).ok();
         }
-        if let Some(parent_log) = &self.options.parent_log {
-            let committed: std::collections::BTreeSet<String> =
-                crate::list::children_in_log(parent_log)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|entry| entry.name)
-                    .collect();
-            if let Ok(name) = crate::names::reserve(&committed, None) {
-                out.name = Some(name.clone());
-                let entry = crate::catalog::CatalogEntry::new(out.id.clone(), mode).with_name(name);
-                out.catalog = Some(entry.to_payload());
-            }
+        if preallocated.is_none() {
+            self.attach_catalog_identity(&mut out);
         }
         Ok(out)
     }
@@ -1041,19 +1222,7 @@ impl Runner {
         // only writer (AGENTS.md rule 1). A parent that has no log (a team
         // worker) gets no name and no catalog row, which is correct: its
         // transcript belongs to the board, not to a session.
-        if let Some(parent_log) = &self.options.parent_log {
-            let committed: std::collections::BTreeSet<String> =
-                crate::list::children_in_log(parent_log)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|entry| entry.name)
-                    .collect();
-            if let Ok(name) = crate::names::reserve(&committed, None) {
-                out.name = Some(name.clone());
-                let entry = crate::catalog::CatalogEntry::new(out.id.clone(), mode).with_name(name);
-                out.catalog = Some(entry.to_payload());
-            }
-        }
+        self.attach_catalog_identity(&mut out);
 
         let tools = match self.child_tools(
             &out.id,
@@ -1222,12 +1391,13 @@ impl Runner {
         // is only the truth for local children; a worker child's transcript is
         // the worker's.
         if let Some(backend) = self.resolve_backend()? {
-            return backend
-                .call(
-                    &crate::backend::BackendRequest::resume(child_id, prompt)
-                        .with_workspace(self.options.workspace.clone()),
-                )?
-                .into_result();
+            let mut request = crate::backend::BackendRequest::resume(child_id, prompt)
+                .with_workspace(self.options.workspace.clone())
+                .with_data_dir(self.options.data_dir.to_string_lossy().into_owned());
+            if !model_override.trim().is_empty() {
+                request = request.with_model(model_override.trim().to_string());
+            }
+            return backend.call(&request)?.into_result();
         }
         // Door two: resume. The log is reopened first only because that is where
         // the id's shape is validated: an id that is not a child id must be

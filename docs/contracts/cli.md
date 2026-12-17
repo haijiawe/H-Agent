@@ -3115,7 +3115,7 @@ started, so the command is safe to run at any time.
 The worker half of the process backend. It reads one JSON request line on stdin:
 
 ```text
-{"v":1,"op":"run","prompt":"…","system":"…","model":"…","workspace":"…","schema":{…},"mode":"one-shot"}
+{"v":1,"op":"run","prompt":"…","system":"…","model":"…","workspace":"…","schema":{…},"mode":"one-shot","childId":"…","dataDir":"…","parent":"…","label":"…"}
 ```
 
 and writes exactly one JSON response line on stdout:
@@ -3127,9 +3127,12 @@ and writes exactly one JSON response line on stdout:
 or, on failure, `{"v":1,"ok":false,"error":"…","code":"…"}`. A protocol version
 this build does not speak is refused, never coerced. The worker always writes a
 response line — a failure is a `ok:false` line, not a bare exit — so a caller
-never mistakes a crash for a hung child. It runs one-shot children only: a
-`continuable` child that a *later* process must resume is the local path, because
-this worker's process is gone the moment the line is written.
+never mistakes a crash for a hung child. `childId`, `dataDir`, `parent` and
+`label` are optional fields from protocol v1; when `childId` is present a `run`
+uses exactly that id and echoes it in `sessionId`, and `dataDir` points the child
+log and interrupt marker at the parent's data directory. The worker honours the
+requested `mode`: a `continuable` child stays open in its durable log after this
+worker exits, and a later worker process can resume it.
 
 ### Exit codes
 

@@ -2646,7 +2646,7 @@ default backend: sandboxed
 进程后端的 worker 那一半。它从 stdin 读一行 JSON 请求：
 
 ```text
-{"v":1,"op":"run","prompt":"…","system":"…","model":"…","workspace":"…","schema":{…},"mode":"one-shot"}
+{"v":1,"op":"run","prompt":"…","system":"…","model":"…","workspace":"…","schema":{…},"mode":"one-shot","childId":"…","dataDir":"…","parent":"…","label":"…"}
 ```
 
 并往 stdout 写恰好一行 JSON 响应：
@@ -2657,8 +2657,10 @@ default backend: sandboxed
 
 或者在失败时 `{"v":1,"ok":false,"error":"…","code":"…"}`。一个本构建不讲的协议版本被拒绝，
 从不被强行解释。worker 总是写一行响应——一次失败是一行 `ok:false`，不是干脆的退出——所以
-调用者永远不会把一个崩溃误当成一个卡住的子会话。它只跑一次性子会话：一个必须由*后来的*进程
-恢复的 `continuable` 子会话走本地路径，因为这一行被写出的那一刻，这个 worker 的进程就没了。
+调用者永远不会把一个崩溃误当成一个卡住的子会话。`childId`、`dataDir`、`parent`、`label` 是
+协议 v1 的可选字段；带 `childId` 时 `run` 必须使用该 id 并在 `sessionId` 原样返回，`dataDir`
+让 child 日志与中断标记落在父侧的数据目录。worker 按请求的 `mode` 执行：`continuable` child
+在本进程退出后仍留在其持久日志里，之后的 worker 进程可以继续续跑同一会话。
 
 ### 退出码
 

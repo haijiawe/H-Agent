@@ -842,4 +842,140 @@ fn a_resume_reaches_the_backend_with_the_child_id_and_the_workspace() {
         Some(workspace.as_str()),
         "a backend that must name the child's directory cannot guess it"
     );
+    assert_eq!(
+        seen[0].data_dir.as_deref(),
+        Some(dir.path().to_string_lossy().as_ref()),
+        "a worker process must put the child log where the parent expects it"
+    );
+}
+
+/// A backend that honours a parent-preallocated id, like `ProcessBackend`.
+struct PreallocatingBackend {
+    seen: std::sync::Mutex<Vec<agent_subagent::BackendRequest>>,
+}
+
+impl agent_subagent::Backend for PreallocatingBackend {
+    fn name(&self) -> &str {
+        "prealloc"
+    }
+
+    fn preallocates_child_id(&self) -> bool {
+        true
+    }
+
+    fn call(
+        &self,
+        request: &agent_subagent::BackendRequest,
+    ) -> agent_core::Result<agent_subagent::BackendOutcome> {
+        self.seen.lock().expect("seen").push(request.clone());
+        let id = request.child_id.clone().expect("preallocated child id");
+        Ok(agent_subagent::BackendOutcome::success(
+            id,
+            "backend answer",
+            1,
+            2,
+        ))
+    }
+}
+
+#[test]
+fn a_background_backend_start_returns_its_preallocated_session_immediately() {
+    let dir = TempDir::new("resume-backend-prealloc");
+    std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
+    let parent_log = dir.sessions().join("parent.jsonl");
+    {
+        let store = agent_session::Store::open(&parent_log, agent_session::Options::default())
+            .expect("parent store");
+        store
+            .append(&agent_core::Event::new(
+                "parent",
+                agent_core::EventType::SESSION_START,
+                Some(serde_json::json!({"workspace": "w", "model": "test-model", "startedBy": "cli"})),
+            ))
+            .expect("append");
+    }
+    let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
+    let backend = Arc::new(PreallocatingBackend {
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let mut opt = Options::new(
+        Arc::new(ScriptedProvider::new(vec![])),
+        dir.path(),
+        workspace.clone(),
+        "test-model",
+    );
+    opt.now = Arc::new(|| FIXED_NOW_MS);
+    opt.clock = Arc::new(|| FIXED_NOW_MS);
+    opt.parent_session_id = "parent".into();
+    opt.parent_log = Some(parent_log.clone());
+    let registered: Arc<dyn agent_subagent::Backend> = backend.clone();
+    opt.providers
+        .register(registered)
+        .expect("register prealloc backend");
+    opt.backend_name = Some("prealloc".into());
+    let runner = Arc::new(Runner::new(opt).expect("runner"));
+
+    let out = runner.tool().call(Call::new(
+        "c1",
+        "subagent",
+        serde_json::json!({
+            "prompt": "run out of process",
+            "background": true,
+            "continuable": true,
+            "model": "worker-model",
+        }),
+        workspace.clone(),
+    ));
+    assert!(!out.is_error, "{}", out.output);
+    assert_eq!(out.meta["background"], serde_json::json!(true));
+    assert_eq!(out.meta["mode"], serde_json::json!("continuable"));
+    assert_eq!(out.meta["resumable"], serde_json::json!(true));
+    assert_eq!(out.meta["model"], serde_json::json!("worker-model"));
+    let id = out.meta["sessionId"]
+        .as_str()
+        .expect("preallocated session id returned immediately")
+        .to_string();
+    let catalog = out.meta["subagentCatalog"].clone();
+    assert_eq!(catalog["childId"], serde_json::json!(id));
+    assert_eq!(catalog["mode"], serde_json::json!("continuable"));
+    assert_eq!(out.meta["name"], catalog["name"]);
+
+    wait_until(|| {
+        let seen = backend.seen.lock().expect("seen");
+        seen.len() == 1
+    });
+    {
+        let seen = backend.seen.lock().expect("seen");
+        assert_eq!(seen[0].op, "run");
+        assert_eq!(seen[0].child_id.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            seen[0].data_dir.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+        assert_eq!(seen[0].parent.as_deref(), Some("parent"));
+        assert_eq!(seen[0].mode.as_deref(), Some("continuable"));
+        assert_eq!(seen[0].model.as_deref(), Some("worker-model"));
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let store = agent_session::Store::open(&parent_log, agent_session::Options::default())
+            .expect("parent store");
+        let mut events = Vec::new();
+        store
+            .read_from(0, |ev| {
+                events.push(ev.clone());
+                Ok(())
+            })
+            .expect("read");
+        let inbox = agent_agent::inbox::fold(&events);
+        if let Some(msg) = inbox.next_turn.first() {
+            assert!(msg.text.contains("backend answer"), "{}", msg.text);
+            assert!(msg.text.contains(&id), "{}", msg.text);
+            assert!(msg.text.contains("continuable"), "{}", msg.text);
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "no notice arrived");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

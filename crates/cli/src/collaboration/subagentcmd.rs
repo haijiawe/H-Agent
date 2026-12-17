@@ -718,10 +718,25 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
                 .map(|p| p.to_string_lossy().into_owned())
         })
         .unwrap_or_default();
-    let opt = Options::default();
-    let runner = match build_runner(&opt, &workspace, &model) {
-        Ok(runner) => runner,
+    let opt = Options {
+        data_dir: request.data_dir.clone().unwrap_or_default(),
+        ..Options::default()
+    };
+    let mut sub = match runner_options(&opt, &workspace, &model) {
+        Ok(sub) => sub,
         Err(message) => return agent_subagent::BackendOutcome::failure("provider", message),
+    };
+    if request.op != "resume" {
+        if let Some(child_id) = &request.child_id {
+            sub.child_id = child_id.trim().to_string();
+        }
+        if let Some(parent) = &request.parent {
+            sub.parent_session_id = parent.trim().to_string();
+        }
+    }
+    let runner = match agent_subagent::Runner::new(sub) {
+        Ok(runner) => runner,
+        Err(err) => return agent_subagent::BackendOutcome::failure("provider", err.message()),
     };
 
     if request.op == "resume" {
@@ -735,7 +750,7 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
             child,
             &request.prompt,
             request.system.as_deref().unwrap_or(""),
-            "",
+            request.model.as_deref().unwrap_or(""),
         ) {
             Ok(run) => {
                 let mut out = agent_subagent::BackendOutcome::success(
@@ -751,9 +766,10 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
         };
     }
 
-    // op == "run": a fresh child. A worker only ever starts one-shot children;
-    // a continuable child that a later *process* must resume is the local path,
-    // because the worker's process is gone the moment this line is written.
+    // op == "run": a fresh child. The requested mode is honoured even though
+    // this worker process exits afterwards: a continuable child stays open in
+    // its durable log and a later worker process resumes it. `child_id` is the
+    // parent-preallocated id when the protocol carried one.
     let mode = request
         .mode
         .as_deref()
@@ -761,7 +777,7 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
         .unwrap_or(agent_subagent::Mode::OneShot);
     let ctx = agent_subagent::CallContext {
         cancel: agent_agent::Cancel::default(),
-        parent_session_id: String::new(),
+        parent_session_id: request.parent.clone().unwrap_or_default(),
         workspace: workspace.clone(),
         ..agent_subagent::CallContext::default()
     };
@@ -769,13 +785,12 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
         &ctx,
         &request.prompt,
         request.system.as_deref().unwrap_or(""),
-        "",
+        request.model.as_deref().unwrap_or(""),
         request.schema.clone(),
-        agent_subagent::Mode::OneShot,
-        None,
+        mode,
+        request.label.as_deref(),
     ) {
         Ok(run) => {
-            let _ = mode;
             let mut out =
                 agent_subagent::BackendOutcome::success(&run.id, &run.text, run.turns, run.steps)
                     .with_usage(run.usage.clone());
