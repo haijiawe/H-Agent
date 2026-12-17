@@ -577,11 +577,14 @@ impl Runner {
                 // notice so the parent can steer or resume the same child
                 // instead of starting a fresh one from memory.
                 notice.push_str(&format!("\nsession: {}", run.id));
-                if run.mode == Mode::Continuable {
-                    notice.push_str(&format!(
-                        " (continuable; continue with subagent resume={})",
-                        run.id
-                    ));
+                let guidance = crate::continuation::settlement_guidance(
+                    run.stop_reason(),
+                    run.mode,
+                    &run.id,
+                );
+                if !guidance.is_empty() {
+                    notice.push('\n');
+                    notice.push_str(&guidance);
                 }
                 notice
             }

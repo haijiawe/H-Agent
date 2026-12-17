@@ -39,6 +39,14 @@ fn child_events(dir: &TempDir, id: &str) -> Vec<agent_core::Event> {
     read_events_at(&dir.sessions().join(format!("{id}.jsonl")))
 }
 
+fn wait_until(mut ready: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "condition never became true");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn a_continuable_child_can_be_resumed_by_a_fresh_runner() {
     let dir = TempDir::new("resume-ok");
@@ -622,6 +630,122 @@ fn a_background_resume_continues_the_same_child_and_delivers_its_notice_later() 
     let events = child_events(&dir, &id);
     assert_eq!(count(&events, "turn/end"), 2, "same child log got a second turn");
     assert!(last(&events, "session/end").is_none(), "still continuable");
+}
+
+/// A child interrupted mid-turn is not a finished task. A continuable child
+/// keeps its log, the cancelled tool result says to resume it, and resuming
+/// appends the next turn to the same session instead of starting over.
+#[test]
+fn an_interrupted_continuable_child_is_resumed_in_place() {
+    let dir = TempDir::new("resume-interrupted");
+    let gate = Gate::default();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::BlockThen(gate.clone(), vec![text("never delivered"), stop("stop")]),
+        text_response("finished after resume"),
+    ]));
+    let runner = runner_with(&dir, provider.clone());
+    let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
+
+    let worker = {
+        let runner = Arc::clone(&runner);
+        let workspace = workspace.clone();
+        std::thread::spawn(move || {
+            runner.tool().call(Call::new(
+                "call-interrupt",
+                "subagent",
+                serde_json::json!({"prompt": "start the task", "continuable": true}),
+                workspace,
+            ))
+        })
+    };
+    wait_until(|| provider.reached() >= 1);
+    assert!(
+        runner.options().canceller.cancel_call("call-interrupt"),
+        "the running delegation must have registered its cancel token"
+    );
+    gate.open();
+    let cancelled = worker.join().expect("worker thread");
+
+    assert!(cancelled.is_error);
+    assert_eq!(cancelled.code, agent_tool::CODE_CANCELLED);
+    let id = cancelled.meta["sessionId"]
+        .as_str()
+        .expect("cancelled result still names its session")
+        .to_string();
+    assert_eq!(cancelled.meta["mode"], serde_json::json!("continuable"));
+    assert_eq!(cancelled.meta["resumable"], serde_json::json!(true));
+    assert_eq!(cancelled.meta["stopReason"], serde_json::json!("aborted"));
+    assert!(
+        cancelled.output.contains(&format!("resume={id}")),
+        "the result tells the parent to continue the same session: {}",
+        cancelled.output
+    );
+
+    let events = child_events(&dir, &id);
+    assert_eq!(
+        payload(last(&events, "turn/end").expect("turn end"))["reason"],
+        serde_json::json!("cancelled")
+    );
+    assert!(
+        last(&events, "session/end").is_none(),
+        "an interrupted continuable child keeps its log open"
+    );
+
+    let resumed = runner.tool().call(Call::new(
+        "call-resume",
+        "subagent",
+        serde_json::json!({"prompt": "continue from the cancelled turn", "resume": id}),
+        workspace,
+    ));
+    assert!(!resumed.is_error, "{}", resumed.output);
+    assert_eq!(resumed.output, "finished after resume");
+    assert_eq!(resumed.meta["sessionId"], serde_json::json!(id));
+    assert_eq!(resumed.meta["turns"], serde_json::json!(2));
+    let after = child_events(&dir, &id);
+    assert_eq!(count(&after, "turn/end"), 2, "same child log got the next turn");
+    assert!(last(&after, "session/end").is_none(), "still continuable");
+}
+
+/// A one-shot child cancelled mid-turn cannot be resumed; the result must say
+/// so and point the parent at starting a new child rather than a dead end.
+#[test]
+fn an_interrupted_one_shot_child_says_it_ended_and_cannot_resume() {
+    let dir = TempDir::new("resume-oneshot-interrupted");
+    let gate = Gate::default();
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::BlockThen(
+        gate.clone(),
+        vec![text("never delivered"), stop("stop")],
+    )]));
+    let runner = runner_with(&dir, provider.clone());
+    let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
+    let worker = {
+        let runner = Arc::clone(&runner);
+        let workspace = workspace.clone();
+        std::thread::spawn(move || {
+            runner.tool().call(Call::new(
+                "call-one-shot",
+                "subagent",
+                serde_json::json!({"prompt": "start the task"}),
+                workspace,
+            ))
+        })
+    };
+    wait_until(|| provider.reached() >= 1);
+    assert!(runner.options().canceller.cancel_call("call-one-shot"));
+    gate.open();
+    let cancelled = worker.join().expect("worker thread");
+
+    assert!(cancelled.is_error);
+    assert_eq!(cancelled.meta["mode"], serde_json::json!("one-shot"));
+    assert_eq!(cancelled.meta["resumable"], serde_json::json!(false));
+    assert!(
+        cancelled.output.contains("cannot be resumed")
+            && cancelled.output.contains("start a new child"),
+        "{}",
+        cancelled.output
+    );
+    let id = cancelled.meta["sessionId"].as_str().expect("session id");
+    assert!(last(&child_events(&dir, id), "session/end").is_some());
 }
 
 /// A background resume for a runner without a parent log cannot deliver its

@@ -56,7 +56,7 @@ pub fn tool_schema() -> Value {
             },
             "continuable": {
                 "type": "boolean",
-                "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with resume (foreground or background). Defaults to false (one-shot); set true if you plan to continue this session."
+                "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with resume (foreground or background). Defaults to false (one-shot). Set true for long or multi-step work that may be interrupted, so the same session can continue instead of starting over."
             },
             "label": {
                 "type": "string",
@@ -464,6 +464,13 @@ pub(crate) fn result(
     meta.insert("steps".into(), json!(out.steps));
     meta.insert("turns".into(), json!(out.turns));
     meta.insert("stopReason".into(), json!(out.stop_reason()));
+    meta.insert("mode".into(), json!(out.mode.as_str()));
+    // Only an open child log can be resumed; a one-shot child writes
+    // `session/end`, and a setup failure never created a session at all.
+    meta.insert(
+        "resumable".into(),
+        json!(out.mode == crate::descriptor::Mode::Continuable && !out.id.is_empty()),
+    );
     if out.canceled_inputs > 0 {
         meta.insert("canceledInputs".into(), json!(out.canceled_inputs));
     }
@@ -512,31 +519,41 @@ pub(crate) fn result(
             format!("subagent setup failed: {}", e.message()),
         )
     } else if out.cancelled {
+        let detail = match out.mode {
+            crate::descriptor::Mode::Continuable => "session kept; task did not finish",
+            crate::descriptor::Mode::OneShot => "one-shot session ended; task did not finish",
+        };
         ToolResult::error(
             CODE_CANCELLED,
             format!(
-                "subagent: cancelled (child {} wrote turn/end cancelled and session/end)",
-                out.id
+                "subagent: cancelled (child {}; {detail}). {}",
+                out.id,
+                crate::continuation::settlement_guidance("aborted", out.mode, &out.id)
             ),
         )
     } else if let Some(e) = &out.error {
+        let guidance =
+            crate::continuation::settlement_guidance("aborted", out.mode, &out.id);
         ToolResult::error(
             CODE_FAILED,
             format!(
-                "subagent failed: {} (session {}, {} steps)",
+                "subagent failed: {} (session {}, {} steps). {}",
                 e.message(),
                 out.id,
-                out.steps
+                out.steps,
+                guidance
             ),
         )
     } else if expects_structured && out.structured.is_none() {
         // A schema was supplied, so free text is not an acceptable answer even
         // though the child ran fine. This is the whole point of the contract.
+        let guidance =
+            crate::continuation::settlement_guidance("completed", out.mode, &out.id);
         ToolResult::error(
             CODE_BAD_OUTPUT,
             format!(
-                "subagent: the child finished without calling structured_output, but a schema was required (session {})",
-                out.id
+                "subagent: the child finished without calling structured_output, but a schema was required (session {}). {}",
+                out.id, guidance
             ),
         )
     } else if let Some(v) = &out.structured {

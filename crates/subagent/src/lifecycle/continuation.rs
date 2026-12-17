@@ -50,6 +50,30 @@ pub fn settlement_summary(name: &str, stop_reason: &str, mode: Mode) -> String {
     format!("{name} {stop_reason}{resume}")
 }
 
+/// What the parent should do next after a child settles.
+///
+/// The parent usually reads this one turn later, when the original tool result
+/// is gone. It needs two facts that a bare status word hides: whether the task
+/// actually finished, and whether continuing means resuming this session or
+/// starting a new child. An aborted/empty continuable child keeps its log, so
+/// resuming preserves the work already done; a one-shot child has written
+/// `session/end` and cannot be resumed.
+pub fn settlement_guidance(stop_reason: &str, mode: Mode, session_id: &str) -> String {
+    let completed = stop_reason == "completed";
+    match (mode, completed) {
+        (Mode::Continuable, true) => format!(
+            "continuable; continue this session with subagent resume={session_id}"
+        ),
+        (Mode::Continuable, false) => format!(
+            "incomplete ({stop_reason}); continue this same session with subagent resume={session_id} instead of starting a new child"
+        ),
+        (Mode::OneShot, false) => format!(
+            "incomplete ({stop_reason}); this one-shot session has ended and cannot be resumed — start a new child with the relevant context if work remains"
+        ),
+        (Mode::OneShot, true) => String::new(),
+    }
+}
+
 /// A fuller settlement notice: the summary line, then the child's closing text
 /// (or a note that it produced none), then a structured result when one exists.
 pub fn settlement_notice(
@@ -85,6 +109,21 @@ mod tests {
             agent_message("agent-2", "the migration is half done"),
             "Agent agent-2 sent a message: the migration is half done"
         );
+    }
+
+    #[test]
+    fn guidance_says_whether_to_resume_or_start_over() {
+        assert!(settlement_guidance("completed", Mode::OneShot, "c1").is_empty());
+        let clean = settlement_guidance("completed", Mode::Continuable, "c1");
+        assert!(clean.contains("resume=c1"), "{clean}");
+        let interrupted = settlement_guidance("aborted", Mode::Continuable, "c1");
+        assert!(interrupted.contains("incomplete (aborted)"), "{interrupted}");
+        assert!(interrupted.contains("same session"), "{interrupted}");
+        assert!(interrupted.contains("resume=c1"), "{interrupted}");
+        let ended = settlement_guidance("aborted", Mode::OneShot, "c1");
+        assert!(ended.contains("incomplete (aborted)"), "{ended}");
+        assert!(ended.contains("cannot be resumed"), "{ended}");
+        assert!(ended.contains("start a new child"), "{ended}");
     }
 
     #[test]

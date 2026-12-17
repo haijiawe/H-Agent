@@ -250,8 +250,13 @@ impl Tool for ListAgents {
         for row in &rows {
             let name = row.name.as_deref().unwrap_or("-");
             lines.push(format!(
-                "{} | {} | {} | turns {} | {}",
-                row.id, name, row.view.status, row.view.turns, row.view.last_line
+                "{} | {} | {} | {} | turns {} | {}",
+                row.id,
+                name,
+                row.view.status,
+                row.view.terminal.as_deref().unwrap_or("-"),
+                row.view.turns,
+                row.view.last_line
             ));
             json_rows.push(json!({
                 "sessionId": row.id,
@@ -259,6 +264,8 @@ impl Tool for ListAgents {
                 "label": row.label,
                 "mode": row.mode,
                 "status": row.view.status,
+                "terminal": row.view.terminal,
+                "resumable": row.mode == "continuable" && row.view.status == "idle",
                 "turns": row.view.turns,
                 "steps": row.view.steps,
                 "last": row.view.last_line,
@@ -356,15 +363,16 @@ impl ListAgents {
                 if parent != Some(self.control.parent.as_str()) {
                     continue;
                 }
+                let view = view_all(&path);
                 rows.insert(
                     id.to_string(),
                     Row {
                         id: id.to_string(),
                         name: None,
                         label: None,
-                        mode: "live",
+                        mode: view.mode.unwrap_or("live"),
                         started_ms: head.ts,
-                        view: view_all(&path),
+                        view,
                     },
                 );
             }
@@ -502,12 +510,24 @@ impl Tool for WaitAgent {
             last = reader.refresh(&path);
         }
         let terminal = last.terminal.clone().unwrap_or_default();
-        let text = match last.last_text {
-            Some(text) if !text.trim().is_empty() => text,
+        let mut text = match last.last_text.as_deref() {
+            Some(text) if !text.trim().is_empty() => text.to_string(),
             _ => format!("{id} settled ({}) without assistant text", last.status),
         };
+        if !terminal.is_empty() && !terminal.ends_with(": completed") {
+            let next = if last.mode == Some("continuable") {
+                format!(
+                    "task incomplete; continue this same session with subagent resume={id}"
+                )
+            } else {
+                "one-shot session ended; start a new child if work remains".to_string()
+            };
+            text.push_str(&format!("\n[settlement: {terminal}; {next}]"));
+        }
         ToolResult::ok(text)
             .with_meta("sessionId", json!(id))
+            .with_meta("mode", json!(last.mode.unwrap_or("")))
+            .with_meta("resumable", json!(last.mode == Some("continuable")))
             .with_meta("status", json!(last.status))
             .with_meta("terminal", json!(terminal))
             .with_meta("turns", json!(last.turns))
@@ -757,6 +777,8 @@ pub(crate) struct View {
     last_text: Option<String>,
     /// `session/end` or `turn/end`, whichever ended it, as `typ: reason`.
     terminal: Option<String>,
+    /// `continuable` or `one-shot`, folded from the child's own descriptor.
+    mode: Option<&'static str>,
     last_line: String,
 }
 
@@ -775,6 +797,7 @@ struct ViewFold {
     last_text: Option<String>,
     last_typ: String,
     boundary: Option<(&'static str, String)>,
+    mode: Option<&'static str>,
     saw_event: bool,
 }
 
@@ -789,6 +812,20 @@ impl ViewFold {
                 self.boundary = None;
             }
             "step/start" => self.steps += 1,
+            "subagent/descriptor" => {
+                if let Some(mode) = event
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("mode"))
+                    .and_then(Value::as_str)
+                {
+                    self.mode = Some(match mode {
+                        "continuable" => "continuable",
+                        "one-shot" => "one-shot",
+                        _ => "unknown",
+                    });
+                }
+            }
             "assistant/message" => {
                 if let Some(text) = event
                     .payload
@@ -828,6 +865,7 @@ impl ViewFold {
             steps: self.steps,
             last_text: self.last_text.clone(),
             terminal: None,
+            mode: self.mode,
             last_line: "(no events yet)".to_string(),
         };
         if !self.saw_event {
@@ -1269,5 +1307,72 @@ mod tests {
         let out = wait(scratch.control("s_me"), "20260101-eeeeeeee", 1_000, None);
         assert_eq!(out.code, CODE_NO_CHILD, "{}", out.output);
         assert!(out.output.contains("20260101-eeeeeeee"), "{}", out.output);
+    }
+
+    #[test]
+    fn an_interrupted_continuable_child_is_listed_and_waited_as_resumable() {
+        let scratch = Scratch::new("interrupted");
+        let id = "20260101-ffffffff";
+        let parent = "s_me";
+        scratch.catalog(parent, id, "worker");
+        let path = child_log_path(&scratch.dir, id);
+        let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+        for event in [
+            Event::new(
+                id,
+                EventType::SESSION_START,
+                Some(json!({
+                    "workspace": ".",
+                    "model": "fake",
+                    "startedBy": "subagent",
+                    "depth": 1,
+                    "delegationDepth": 1,
+                    "parent": parent,
+                })),
+            ),
+            Event::new(
+                id,
+                EventType::SUBAGENT_DESCRIPTOR,
+                Some(json!({"version": 3, "mode": "continuable", "provider": "local"})),
+            ),
+            Event::new(id, EventType::TURN_START, Some(json!({"index": 0}))),
+            Event::new(
+                id,
+                EventType::ASSISTANT_MESSAGE,
+                Some(json!({"text": "halfway through"})),
+            ),
+            Event::new(
+                id,
+                EventType::TURN_END,
+                Some(json!({"reason": "cancelled"})),
+            ),
+        ] {
+            store.append(&event).expect("append child event");
+        }
+
+        let listed = list(scratch.control(parent));
+        assert!(!listed.is_error, "{}", listed.output);
+        assert!(
+            listed.output.contains("turn/end: cancelled"),
+            "the listing must show why it stopped: {}",
+            listed.output
+        );
+        let agent = &listed.meta["agents"][0];
+        assert_eq!(agent["mode"], json!("continuable"));
+        assert_eq!(agent["resumable"], json!(true));
+        assert_eq!(agent["terminal"], json!("turn/end: cancelled"));
+
+        let out = wait(scratch.control(parent), id, 1_000, None);
+        assert!(!out.is_error, "{}", out.output);
+        assert!(out.output.contains("halfway through"), "{}", out.output);
+        assert!(
+            out.output.contains("task incomplete")
+                && out.output.contains(&format!("resume={id}")),
+            "the wait must tell the parent to continue the same session: {}",
+            out.output
+        );
+        assert_eq!(out.meta["mode"], json!("continuable"));
+        assert_eq!(out.meta["resumable"], json!(true));
+        assert_eq!(out.meta["terminal"], json!("turn/end: cancelled"));
     }
 }
