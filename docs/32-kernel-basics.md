@@ -25,6 +25,7 @@
 | 事件信封与契约 | 统一事件 id、时间、会话、turn/step、payload；未知事件类型按数据跳过并计数，未知版本拒绝文件 | `crates/core` |
 | 只追加 JSONL 日志 | 每个会话一份 `<dataDir>/sessions/<id>.jsonl`，追加写入，重启可完整重放 | `crates/session` |
 | 完整历史投影（Session Snapshot） | 从事件流恢复完整 transcript（消息、工具调用、审批、压缩摘要）与会话元数据；`SessionMeta` 统一折叠标题、模型、工作台、沙箱、计划模式等会话级字段 | `crates/session` |
+| 投影注册表（`ProjectionRegistry`） | 一个事件只分发一次给多个独立投影单元；每个单元记录 `observedSeq` 跳过重复，单单元失败隔离并记入 `ProjectionStats`，`TurnState`/审批/usage/计划折叠已接入 | `crates/session`（`history/registry.rs`） |
 | 压缩与裁剪 | 上下文压缩块、请求级工具结果修剪（`PruneOptions`），并保留原始事件不变 | `crates/session`、`crates/context` |
 | Fork 与续接 | 从已有会话分叉出子会话，继承必要历史并保留父摘要边界 | `crates/session`、`crates/subagent` |
 | 跨进程会话所有权 | `SessionLease` 保证同一会话不被多个写入者同时持有 | `crates/session` |
@@ -96,7 +97,8 @@
 | 子代理生命周期 | 创建、fork、resume、取消、等待、实时控制（send/interrupt/list/wait） | `crates/subagent`（`lifecycle/`、`runner/`、`tool/`） |
 | 子代理后端 | 进程内 `Agent` 与 `ProcessBackend`（本树自己的 worker，单行 JSONL 协议）；外部客户端子代理后端已移除 | `crates/subagent`（`runner/`） |
 | 多智能体协作 | 团队共享工作板、并行 worker、任务图与租约回收 | `crates/team` |
-| 工作流工具 | 把脚本/工作流编排成前台或后台 job，后台状态持久化到 `job.json` 并可轮询 | `crates/runtime`（`bridges/`） |
+| 工作流工具 | 把脚本/工作流编排成前台或后台运行，后台记录原子写入 `<boards>/<id>/run.json`，支持轮询与遗留运行记录孤儿化；旧 `job.json` 仍可读 | `crates/runtime`（`bridges/`） |
+| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、结果与错误，`orphaned` 标记失去持有者的遗留运行 | `crates/team`（`execution/run_store.rs`） |
 
 ## 7. 扩展机制
 
@@ -134,7 +136,7 @@
 
 | 看起来像重复 | 实际分工 | 是否共享实现 |
 | --- | --- | --- |
-| 完整历史投影（`agent_session::Projection`） ↔ 宿主轻量状态投影（`runtime::session::SessionProjection`） ↔ 轮次事实（`agent_agent::turn_facts`） | 前者恢复完整 transcript 供循环/界面渲染；中间者提供宿主需要的轻状态（幂等、重试、运行中轮次）；后者只扫描单个轮次的 usage/审批/错误 | 共享 `SessionMeta`、`agent_agent::Inbox`、`title_from_text`；事件 payload 解码集中在 `agent_session::history::fold::decode`，状态按领域拆成独立投影单元：`TurnState`（宿主与轮次事实用的 O(1) 轮次边界和最新重试信息）、`TurnHistory` / `TurnPreviews`（完整快照的轮次状态与预览）、`ApprovalProjection`（pending / answered / decisions）、`UsageProjection`（按轮次 usage 与总量）。三个读者只组合自己需要的单元，不再持有同一个组合折叠对象 |
+| 完整历史投影（`agent_session::Projection`） ↔ 宿主轻量状态投影（`runtime::session::SessionProjection`） ↔ 轮次事实（`agent_agent::turn_facts`） | 前者恢复完整 transcript 供循环/界面渲染；中间者提供宿主需要的轻状态（幂等、重试、运行中轮次）；后者只扫描单个轮次的 usage/审批/错误 | 共享 `SessionMeta`、`agent_agent::Inbox`、`title_from_text`；事件 payload 解码集中在 `agent_session::history::fold::decode`，状态按领域拆成独立投影单元：`TurnState`（宿主与轮次事实用的 O(1) 轮次边界和最新重试信息）、`TurnHistory` / `TurnPreviews`（完整快照的轮次状态与预览）、`ApprovalProjection`（pending / answered / decisions）、`UsageProjection`（按轮次 usage 与总量）。三个读者只组合自己需要的单元，不再持有同一个组合折叠对象；`ProjectionRegistry` 统一分发事件并记录每个单元的 `observedSeq`/失败统计 |
 | 会话压缩（`compaction/summary`） ↔ 可寻址压缩块（`context/compressed`） | 前者是窗口满时的一次性摘要替换；后者是模型可显式创建、恢复、搜索的 seq 区间块。一个不回头，一个可回头 | 不共享实现，但都只追加事件 |
 | 配置默认值（`agent-config`） ↔ 运行时默认值（`AgentDefaults`） ↔ 循环默认值（`Options::new`） | 配置是原始声明；`AgentDefaults` 把 `[context]`/`[cache]` 解析成循环要的数字和策略；`Options::new` 只保留循环自身安全默认值 | 单一解析入口在 runtime，宿主不再自行回退 |
 | `Hooks` ↔ `Dispatch` | `Hooks` 能改写请求/消息/工具结果或否决调用；`Dispatch` 只观察已写入事件，不能改日志、不能否决 | 两套独立接缝，互不替代 |

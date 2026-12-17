@@ -53,6 +53,8 @@ pub mod journal;
 pub mod mailbox;
 #[path = "execution/run.rs"]
 pub mod run;
+#[path = "execution/run_store.rs"]
+pub mod run_store;
 #[path = "board/task-graph.rs"]
 pub mod task_graph;
 #[path = "board/view.rs"]
@@ -69,6 +71,7 @@ pub use board::{
 pub use journal::{Entry, Journal, JournalRead, LeadTxn, JOURNAL_DIR};
 pub use mailbox::{Drain, Mailbox, Message, INBOX_DIR};
 pub use run::{Plan, Report, TaskCounts, WorkerReport, DEFAULT_MAX_PARALLEL, WORKERS_DIR};
+pub use run_store::{RunRecord, RunStatus, RunStore, RUN_FILE};
 pub use task_graph::{
     validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
 };

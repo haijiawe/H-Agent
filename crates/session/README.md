@@ -29,7 +29,7 @@ gate: make arch
 | 目录 | 放什么 |
 | --- | --- |
 | `log/` | 唯一事实来源的写入侧：`store`、附件块 `blobs`、`fork`、压缩计划与追加 `compact`、坏尾修复 `repair`、跨进程会话租约 `lease` |
-| `history/` | 从日志前缀导出的只读视图：`projection`、`view`、共享会话元数据折叠 `meta`、共享事件解码与独立轮次/审批/usage 投影 `fold`、审批跟踪 `decision` |
+| `history/` | 从日志前缀导出的只读视图：`projection`、`view`、共享会话元数据折叠 `meta`、共享事件解码与独立轮次/审批/usage 投影 `fold`、统一分发与隔离的投影注册表 `registry`、审批跟踪 `decision` |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
 
@@ -50,6 +50,7 @@ gate: make arch
 - `SessionLease`：`acquire(data_dir, session_id)` 在 `<data_dir>/leases/<id>.lease`
   上取 OS 文件锁并递增持久 epoch；`ensure_current()` 在每次写前复核 epoch，
   `release()` 在旧句柄仍存活时先放锁。租约不是事件，日志仍是会话事实的唯一来源。
+- `history::registry::ProjectionRegistry`：把事件只分发一次给多个独立领域投影单元（`register`/`register_with`/`apply`/`get`/`get_mut`/`observed_seq`/`stats`/`reset`/`keys`）。每个 `Projection` 单元声明 `KEY`/`VERSION`，单个事件按单元记录的 `observedSeq` 跳过重复，某个单元出错只记录在 `ProjectionStats` 里并继续分发其他单元，`apply` 最后返回第一个错误；`TurnState`、`ApprovalProjection`、`UsageProjection` 已按此接口接入。
 - `Projection` / `Snapshot`：`apply(&Event)` 与 `snapshot()`；未知事件类型计入
   `counters.skipped`，重复序号计入 `counters.duplicates`，已知类型的坏 payload 返回
   `Invalid`。`Snapshot` 可直接序列化为契约 JSON。`SessionMeta` 是 `Projection` 与

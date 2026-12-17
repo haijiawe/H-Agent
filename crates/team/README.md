@@ -2,7 +2,7 @@
 dir: crates/team
 layer: L2
 role: parallel workers over a shared task board with a per-worker mailbox
-public: [Board, NewTask, Task, TaskPatch, Status, Problem, ProblemKind, ScopeWarning, Message, Drain, Mailbox, Plan, Report, TaskCounts, WorkerReport, WorkerSpec, WorkerResult, WorkerRunner, Call, TaskBoard, RecordingRunner, CommandRunner, run, valid_name, MAX_NAME_LEN, BOARD_FILE, BOARD_VERSION, INBOX_DIR, WORKERS_DIR, DEFAULT_MAX_PARALLEL, Journal, Entry, JournalRead, LeadTxn, JOURNAL_DIR, TeamTaskGraphError, TeamTaskGraphViolation, validate_tasks, validate_board, validate_plan]
+public: [Board, NewTask, Task, TaskPatch, Status, Problem, ProblemKind, ScopeWarning, Message, Drain, Mailbox, Plan, Report, TaskCounts, WorkerReport, WorkerSpec, WorkerResult, WorkerRunner, Call, TaskBoard, RecordingRunner, CommandRunner, run, valid_name, MAX_NAME_LEN, BOARD_FILE, BOARD_VERSION, INBOX_DIR, WORKERS_DIR, DEFAULT_MAX_PARALLEL, Journal, Entry, JournalRead, LeadTxn, JOURNAL_DIR, TeamTaskGraphError, TeamTaskGraphViolation, validate_tasks, validate_board, validate_plan, RunRecord, RunStatus, RunStore, RUN_FILE]
 may_import: [agent-core, agent-exec]
 must_not:
   - write session events or open a session log for writing
@@ -39,7 +39,7 @@ gate: cargo test -p agent-team --offline
 | 目录 | 负责什么 |
 | --- | --- |
 | `src/board/` | 任务板 CAS、mailbox、Lead journal、任务图预检和只读投影 |
-| `src/execution/` | `run` 调度器、并发上界、worker 规格和 runner 接缝 |
+| `src/execution/` | `run` 调度器、并发上界、worker 规格、runner 接缝和后台运行记录 `run_store` |
 
 `task-graph.rs` 文件名带连字符，`lib.rs` 用 `#[path = "board/task-graph.rs"]` 指向它，模块名仍是 `task_graph`。
 
@@ -51,6 +51,7 @@ gate: cargo test -p agent-team --offline
 - 邮箱：`Mailbox`（`open`/`send`/`drain`/`drain_from`/`path`），`Message { from, to, text, ts }`，`Drain { messages, cursor, skipped, torn_tail }`，常量 `INBOX_DIR`。
 - 调度：`run`、`Plan`（`worker`/`member`/`max_parallel`/`mailbox`/`task_lease_ms`/`lease_ms`/`parallelism`）、`WorkerSpec`（`new`/`task`/`pull`/`validate`）、`Report { tasks, workers, scopes, problems }`、`TaskCounts { claimed, completed, failed }`、`WorkerReport { name, ok, exit, note }`，常量 `WORKERS_DIR`、`DEFAULT_MAX_PARALLEL`。
 - runner 接缝：`trait WorkerRunner`、`Call`（`spec`/`task`/`root`/`transcript`/`mail`/`mailbox`/`cancel`/`tasks`）、`TaskBoard`（`board`/`ready`/`try_claim`/`claim_next`/`complete`/`complete_at`/`reopen`）、`WorkerResult`（`ok`/`failed`/`exit`/`text`）。`Call.cancel` 是 `Plan::cancel_handle` 的同一标志：能停止在飞工作的 runner 应轮询它；不能的仍在 worker 边界生效。`Call.tasks` 在 `run` 调度中总是 `Some`，在 `WorkerAgents` 等没有任务板的调用里是 `None`。随包两个实现：`RecordingRunner`（测试替身，用计数器测量真实并发重叠）与 `CommandRunner`（经 `agent-exec` 起一个进程，提示词走 stdin，不轮询实时邮箱、取消标志或动态认领；`pull=true` 时明确拒绝）。
+- 后台运行记录：`RunStore`（`new`/`root`/`save`/`load`/`list`/`orphan`/`record_path`/`run_dir`）在 `<root>/<runId>/run.json` 原子保存 `RunRecord { id, kind, name, status, startedAt, finishedAt, ownerPid, error, result }`；`RunStatus` 为 `running`/`completed`/`incomplete`/`failed`/`cancelled`/`orphaned`，`settle` 一次性写终态与结果，`orphan` 把遗留的 `running` 记录标成 `orphaned`（只改一次）。它只回答“整个运行怎么样了”，任务板或进程表仍是运行内进度的真相；workflow 后台作业已使用该布局，旧 `job.json` 仍可兼容读取。
 - 名字校验：`valid_name`、`MAX_NAME_LEN`。名字会变成文件名，所以这是安全边界而不是格式偏好：`..`、分隔符、盘符、Windows 设备名一律拒绝，不静默清洗（清洗会让两个不同的 plan 撞进同一个邮箱）。
 - 依赖校验：`validate_tasks`（`&[Task]`）、`validate_board`（`&Board`）、`validate_plan`（`&Plan`，会打开 plan 根下的 board）。错误枚举 `TeamTaskGraphError`（`Missing`/`Duplicate`/`Cycle`）带 `violation()`/`dependent()`/`dependency()`/`tasks()`/`message()`，分类枚举 `TeamTaskGraphViolation`（`missing`/`duplicate`/`cycle`）。每个错误都带两个任务 id；`validate_plan` 把图缺陷映射成 `ErrorKind::Invalid`。
 - journal：`Journal`（`open`/`record`/`transact`/`entries`/`read`/`last_seq`/`path`），`Entry { lead, seq, op, detail, ts }`，`JournalRead { entries, skipped, torn_tail }`，事务体 `LeadTxn`（`record`/`next_seq`），常量 `JOURNAL_DIR`。`transact` 在同一个 Lead 的锁内缓冲条目，`Ok` 才一次 `write_all` 落盘，`Err` 则整笔丢弃。

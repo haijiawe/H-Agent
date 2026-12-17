@@ -9,9 +9,10 @@
 
 use std::collections::HashMap;
 
-use agent_core::EventType;
+use agent_core::{Event, EventType};
 use agent_llm::Usage;
 use agent_session::history::fold::{self, ApprovalProjection, TurnState, UsageProjection};
+use agent_session::history::registry::{Projection, ProjectionRegistry};
 use serde_json::Value;
 
 use crate::payload::error_class;
@@ -64,6 +65,26 @@ pub struct TurnFacts {
     pub errors: Vec<TurnError>,
 }
 
+/// Usage only for the turn being summarized; other turns' usage is dropped as
+/// the log streams. This is the same projection unit under a scoped filter.
+#[derive(Default)]
+struct TurnScopedUsage {
+    turn: u32,
+    usage: UsageProjection,
+}
+
+impl Projection for TurnScopedUsage {
+    const KEY: &'static str = "turn-scoped-usage";
+    const VERSION: u32 = 1;
+
+    fn apply(&mut self, event: &Event) -> agent_core::Result<()> {
+        if event.turn == self.turn {
+            self.usage.record_message(event);
+        }
+        Ok(())
+    }
+}
+
 /// Fold one turn out of `log` in a single streaming pass.
 ///
 /// `no_approver_code` is the tool-result code that means "no human was
@@ -71,30 +92,31 @@ pub struct TurnFacts {
 /// does not depend on `agent-tool`. A read error yields an empty summary, the
 /// same answer the three old readers gave when the log could not be read.
 pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> TurnFacts {
-    let mut turns = TurnState::default();
-    let mut approvals_state = ApprovalProjection::default();
-    let mut usage = UsageProjection::default();
+    let mut projections = ProjectionRegistry::new();
+    projections
+        .register::<TurnState>()
+        .register::<ApprovalProjection>()
+        .register_with(TurnScopedUsage {
+            turn,
+            usage: UsageProjection::default(),
+        });
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut ask_denied = false;
     let mut no_approver = None;
     let mut errors = Vec::new();
     let read = log.read_after(0, &mut |event| {
-        // The same turn and approval projections the full readers use, but
-        // facts keeps only the turn boundary, approval decisions and the
-        // requested turn's usage — never turn history or previews.
-        turns.observe_turn(event);
-        approvals_state.observe(event);
-        if event.turn == turn {
-            usage.record_message(event);
-        }
+        // One shared pass and one shared cursor across the same independent
+        // projections the full readers use. A unit failure does not stop the
+        // lossy readers; the pass still records no_approver/errors below.
+        let _ = projections.apply(event);
         // Older logs wrote `error` with turn=0. The open turn tracked by the
         // turn state is the only fallback allowed, so an old error is not
         // attributed to every later turn.
+        let turns = projections.get::<TurnState>();
         let belongs = event.turn == turn
             || (event.typ == EventType::ERROR.as_str()
                 && event.turn == 0
-                && turns.turn_open
-                && turns.running == turn);
+                && turns.is_some_and(|state| state.turn_open && state.running == turn));
         if !belongs {
             return Ok(());
         }
@@ -181,20 +203,30 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
     if read.is_err() {
         return TurnFacts::default();
     }
-    let mut approvals: Vec<TurnApproval> = approvals_state
-        .decisions
-        .iter()
-        .filter(|record| record.turn == turn)
-        .map(|record| TurnApproval {
-            call_id: record.call_id.clone(),
-            tool: record.tool.clone(),
-            decision: record.decision.clone(),
-            target: record.target.clone(),
-            reason: record.reason.clone(),
+    let mut approvals: Vec<TurnApproval> = projections
+        .get::<ApprovalProjection>()
+        .map(|state| {
+            state
+                .decisions
+                .iter()
+                .filter(|record| record.turn == turn)
+                .map(|record| TurnApproval {
+                    call_id: record.call_id.clone(),
+                    tool: record.tool.clone(),
+                    decision: record.decision.clone(),
+                    target: record.target.clone(),
+                    reason: record.reason.clone(),
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     approvals.sort_by(|a, b| a.call_id.cmp(&b.call_id).then(a.tool.cmp(&b.tool)));
-    let parts = usage.take_turn(turn).into_iter().map(record_to_usage);
+    let parts = projections
+        .get_mut::<TurnScopedUsage>()
+        .map(|scoped| scoped.usage.take_turn(turn))
+        .unwrap_or_default()
+        .into_iter()
+        .map(record_to_usage);
     TurnFacts {
         usage: merge_usage(parts),
         approvals,

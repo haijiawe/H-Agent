@@ -1,0 +1,277 @@
+//! Durable run records shared by background execution.
+//!
+//! A run record is the host's handle for one background execution: it names
+//! the work, records who owns it, and tells a later reader whether it finished,
+//! failed, was cancelled, or was left behind by a process that went away. The
+//! board (for workflows) or the process table remains the source of truth for
+//! progress; this file only answers "what happened to the run as a whole".
+//!
+//! Records live at `<root>/<runId>/run.json`, written atomically so a crash
+//! leaves either the old record or the new one. One layout is shared by
+//! workflow jobs today and by process/goal runs when they adopt it.
+
+use std::path::{Path, PathBuf};
+
+use agent_core::{Error, ErrorKind, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{valid_name, write_atomic};
+
+/// File name of one durable run record under its run directory.
+pub const RUN_FILE: &str = "run.json";
+
+/// Lifecycle of a background run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunStatus {
+    Running,
+    Completed,
+    Incomplete,
+    Failed,
+    Cancelled,
+    /// The record said `running`, but the process that owned it is gone.
+    Orphaned,
+}
+
+impl RunStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunStatus::Running => "running",
+            RunStatus::Completed => "completed",
+            RunStatus::Incomplete => "incomplete",
+            RunStatus::Failed => "failed",
+            RunStatus::Cancelled => "cancelled",
+            RunStatus::Orphaned => "orphaned",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, RunStatus::Running)
+    }
+}
+
+/// One durable background run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunRecord {
+    pub id: String,
+    /// What executes the run: `workflow`, later `process`, `goal`, `schedule`.
+    pub kind: String,
+    pub name: String,
+    pub status: RunStatus,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+    /// PID that created the run, so a reader can tell a live owner from a
+    /// record left behind by a dead process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Kind-specific result. A workflow stores its `WorkflowReport` here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+}
+
+impl RunRecord {
+    pub fn new(id: impl Into<String>, kind: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: kind.into(),
+            name: name.into(),
+            status: RunStatus::Running,
+            started_at: crate::now_millis(),
+            finished_at: None,
+            owner_pid: Some(std::process::id()),
+            error: None,
+            result: None,
+        }
+    }
+
+    /// Settle the record. `Cancelled` and `Orphaned` are terminal too; the
+    /// caller supplies the reason in `error` when one is useful.
+    pub fn settle(&mut self, status: RunStatus, result: Option<Value>, error: Option<String>) {
+        self.status = status;
+        self.finished_at = Some(crate::now_millis());
+        self.result = result;
+        self.error = error;
+    }
+
+    pub fn is_orphan_candidate(&self) -> bool {
+        self.status == RunStatus::Running
+    }
+}
+
+/// Atomic store for run records under a root directory.
+#[derive(Debug, Clone)]
+pub struct RunStore {
+    root: PathBuf,
+}
+
+impl RunStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Validate the run id and return its directory.
+    pub fn run_dir(&self, id: &str) -> Result<PathBuf> {
+        if !valid_name(id) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "run id {id:?} is not usable (1..={} chars of [A-Za-z0-9._-], not a Windows device name)",
+                    crate::MAX_NAME_LEN
+                ),
+            ));
+        }
+        Ok(self.root.join(id))
+    }
+
+    pub fn record_path(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.run_dir(id)?.join(RUN_FILE))
+    }
+
+    pub fn save(&self, record: &RunRecord) -> Result<()> {
+        let path = self.record_path(&record.id)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bytes = serde_json::to_vec_pretty(record)?;
+        write_atomic(&path, &bytes)
+    }
+
+    /// Load one record. `Ok(None)` means there is no record with that id.
+    pub fn load(&self, id: &str) -> Result<Option<RunRecord>> {
+        let path = self.record_path(id)?;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let record: RunRecord = serde_json::from_slice(&bytes).map_err(|error| {
+            Error::new(
+                ErrorKind::Json,
+                format!("parse run record {}: {error}", path.display()),
+            )
+        })?;
+        Ok(Some(record))
+    }
+
+    /// Turn a stale `running` record into an explicit orphan. Returns the
+    /// updated record, or `None` when there is no record with that id.
+    pub fn orphan(&self, id: &str, message: &str) -> Result<Option<RunRecord>> {
+        let Some(mut record) = self.load(id)? else {
+            return Ok(None);
+        };
+        if record.is_orphan_candidate() {
+            record.settle(RunStatus::Orphaned, None, Some(message.to_string()));
+            self.save(&record)?;
+        }
+        Ok(Some(record))
+    }
+
+    /// Every readable record under the root, sorted by id. A corrupt record is
+    /// an error rather than silently skipped: a list that hides a file is a
+    /// confident answer about the wrong directory.
+    pub fn list(&self) -> Result<Vec<RunRecord>> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if entry.path().join(RUN_FILE).is_file() {
+                ids.push(name);
+            }
+        }
+        ids.sort();
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(record) = self.load(&id)? {
+                out.push(record);
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn scratch(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "agent-team-run-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("scratch dir");
+        base
+    }
+
+    #[test]
+    fn save_load_and_list_round_trip() {
+        let root = scratch("roundtrip");
+        let store = RunStore::new(&root);
+        let mut record = RunRecord::new("run-1", "workflow", "review");
+        store.save(&record).expect("save running");
+        let loaded = store.load("run-1").expect("load").expect("present");
+        assert_eq!(loaded.status, RunStatus::Running);
+        assert_eq!(loaded.kind, "workflow");
+
+        record.settle(
+            RunStatus::Completed,
+            Some(json!({"steps": 2})),
+            None,
+        );
+        store.save(&record).expect("save done");
+        let loaded = store.load("run-1").expect("load").expect("present");
+        assert_eq!(loaded.status, RunStatus::Completed);
+        assert_eq!(loaded.result, Some(json!({"steps": 2})));
+        assert!(loaded.finished_at.is_some());
+        assert_eq!(store.list().expect("list").len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_running_record_can_be_marked_orphaned_once() {
+        let root = scratch("orphan");
+        let store = RunStore::new(&root);
+        let record = RunRecord::new("run-2", "workflow", "review");
+        store.save(&record).expect("save");
+        let orphaned = store
+            .orphan("run-2", "owner process exited")
+            .expect("orphan")
+            .expect("present");
+        assert_eq!(orphaned.status, RunStatus::Orphaned);
+        assert_eq!(orphaned.error.as_deref(), Some("owner process exited"));
+        // A second read does not rewrite the settled record.
+        let again = store.load("run-2").expect("load").expect("present");
+        assert_eq!(again, orphaned);
+        assert!(store.load("run-missing").expect("missing").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unsafe_run_id_is_refused_before_any_path_is_built() {
+        let store = RunStore::new(std::env::temp_dir());
+        assert!(store.record_path("../escape").is_err());
+        assert!(store.record_path("").is_err());
+        assert!(store.record_path("con").is_err());
+    }
+}

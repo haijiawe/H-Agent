@@ -36,6 +36,7 @@ use std::path::Path;
 
 use agent_core::{Event, EventType};
 use agent_protocol::{activity_state, plan_status, Activity, ActivityCall, Plan, PlanItem};
+use agent_session::history::registry::{Projection, ProjectionRegistry};
 use agent_session::visit_values;
 use serde_json::Value;
 
@@ -68,19 +69,23 @@ struct PlanCandidate {
 /// whose tool is `todo_write` and whose `ok` is not `true`. Results are reduced
 /// to the highest rejecting `seq` per call id, so the fold keeps one entry per
 /// rejected call rather than every event.
+#[derive(Default)]
 struct PlanFold {
     candidates: Vec<PlanCandidate>,
     rejected_at: HashMap<String, u64>,
 }
 
-impl PlanFold {
-    fn new() -> PlanFold {
-        PlanFold {
-            candidates: Vec::new(),
-            rejected_at: HashMap::new(),
-        }
-    }
+impl Projection for PlanFold {
+    const KEY: &'static str = "plan";
+    const VERSION: u32 = 1;
 
+    fn apply(&mut self, event: &Event) -> agent_core::Result<()> {
+        self.push(event);
+        Ok(())
+    }
+}
+
+impl PlanFold {
     fn push(&mut self, event: &Event) {
         match event.typ.as_str() {
             typ if typ == EventType::TOOL_CALL.0 => {
@@ -135,7 +140,7 @@ impl PlanFold {
 /// projection tests.
 #[cfg(test)]
 pub fn plan(events: &[Event]) -> Plan {
-    let mut fold = PlanFold::new();
+    let mut fold = PlanFold::default();
     for event in events {
         fold.push(event);
     }
@@ -250,11 +255,18 @@ fn rejecting_todo_result(event: &Event) -> bool {
 ///
 /// The caller owns the path (`Server::session_path` builds it from a validated id).
 pub fn read_plan(path: &Path) -> Result<Plan, Problem> {
-    let mut fold = PlanFold::new();
-    if !visit_log(path, |event| fold.push(event))? {
+    let mut projections = ProjectionRegistry::new();
+    projections.register::<PlanFold>();
+    if !visit_log(path, |event| {
+        let _ = projections.apply(event);
+    })? {
         return Err(Problem::NotFound);
     }
-    Ok(fold.finish())
+    let folded = projections
+        .get_mut::<PlanFold>()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    Ok(folded.finish())
 }
 
 /// Read one session log and fold its tool calls into an activity list.

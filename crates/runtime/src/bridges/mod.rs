@@ -17,16 +17,16 @@
 //! 3. **Nothing here spawns at wiring time.** `Host::start` and `Board::open`
 //!    are lazy; a team member is only started when a `team` call arrives.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use agent_llm::ToolSpec;
 use agent_tool::{
     decode_args, effective_limits, truncate, Call, Limits, Meta, Result as ToolResult, Tool,
     CODE_IO_ERROR, CODE_NOT_FOUND, ERR_BAD_ARGS,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// Separator between a plugin name and its tool name.
@@ -1398,6 +1398,9 @@ pub struct WorkflowTool {
     workspace: PathBuf,
     parallel: usize,
     limits: Limits,
+    /// Background jobs this tool instance still owns in-process. A record left
+    /// `running` after a restart is not in this set and is reported orphaned.
+    active: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -1412,54 +1415,32 @@ struct WorkflowArgs {
     job: String,
 }
 
-/// On-disk state of one background workflow run. The board itself stays the
-/// source of truth for step progress; this record is the host's handle for
-/// polling across calls and across a restart of the resident tool.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// On-disk state written by earlier builds. New runs use `RunStore`; a legacy
+/// `job.json` is still readable so an upgrade does not lose a finished report.
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WorkflowJob {
+struct LegacyWorkflowJob {
     job_id: String,
     workflow: String,
-    /// `running`, `completed`, `incomplete`, or `failed`.
     status: String,
     started_at: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     finished_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     report: Option<agent_team::WorkflowReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     error: Option<String>,
 }
 
-static JOB_TMP: AtomicU64 = AtomicU64::new(0);
-
-fn write_workflow_job(path: &Path, job: &WorkflowJob) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+fn legacy_status(value: &str) -> agent_team::RunStatus {
+    match value {
+        "completed" => agent_team::RunStatus::Completed,
+        "incomplete" => agent_team::RunStatus::Incomplete,
+        "failed" => agent_team::RunStatus::Failed,
+        "cancelled" => agent_team::RunStatus::Cancelled,
+        "orphaned" => agent_team::RunStatus::Orphaned,
+        _ => agent_team::RunStatus::Orphaned,
     }
-    let bytes = serde_json::to_vec_pretty(job)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let tmp = path.with_extension(format!(
-        "json.tmp-{}-{}",
-        std::process::id(),
-        JOB_TMP.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
-
-fn read_workflow_job(path: &Path) -> std::result::Result<WorkflowJob, String> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            format!("no workflow job at {}", path.display())
-        } else {
-            format!("read {}: {error}", path.display())
-        }
-    })?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| format!("parse workflow job {}: {error}", path.display()))
 }
 
 impl WorkflowTool {
@@ -1476,7 +1457,67 @@ impl WorkflowTool {
             workspace: workspace.into(),
             parallel: max_parallel.max(1),
             limits,
+            active: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    fn store(&self) -> agent_team::RunStore {
+        agent_team::RunStore::new(&self.root)
+    }
+
+    fn is_active(&self, job_id: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .contains(job_id)
+    }
+
+    fn set_active(&self, job_id: &str) {
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(job_id.to_string());
+    }
+
+    fn clear_active(active: &Mutex<HashSet<String>>, job_id: &str) {
+        active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(job_id);
+    }
+
+    fn load_record(&self, job_id: &str) -> std::result::Result<Option<agent_team::RunRecord>, String> {
+        let store = self.store();
+        match store.load(job_id) {
+            Ok(Some(record)) => return Ok(Some(record)),
+            Ok(None) => {}
+            Err(error) => return Err(error.message().to_string()),
+        }
+        let legacy_path = self.root.join(sanitise(job_id)).join("job.json");
+        if !legacy_path.exists() {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&legacy_path)
+            .map_err(|error| format!("read {}: {error}", legacy_path.display()))?;
+        let legacy: LegacyWorkflowJob = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("parse workflow job {}: {error}", legacy_path.display()))?;
+        let result = legacy
+            .report
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|error| format!("encode legacy report: {error}"))?;
+        Ok(Some(agent_team::RunRecord {
+            id: legacy.job_id,
+            kind: "workflow".into(),
+            name: legacy.workflow,
+            status: legacy_status(&legacy.status),
+            started_at: legacy.started_at,
+            finished_at: legacy.finished_at,
+            owner_pid: None,
+            error: legacy.error,
+            result,
+        }))
     }
 
     /// Resolve `path` against the workspace, refusing anything that leaves it.
@@ -1507,10 +1548,6 @@ impl WorkflowTool {
         Ok(self.workspace.join(candidate))
     }
 
-    fn job_path(&self, job_id: &str) -> PathBuf {
-        self.root.join(sanitise(job_id)).join("job.json")
-    }
-
     fn run_blocking(
         &self,
         workflow: &agent_team::Workflow,
@@ -1536,13 +1573,13 @@ impl WorkflowTool {
                 format!("{WORKFLOW_TOOL_NAME}: \"job\" must not be empty"),
             );
         }
-        let path = self.job_path(job_id);
-        let job = match read_workflow_job(&path) {
-            Ok(job) => job,
-            Err(why) if !path.exists() => {
+        let store = self.store();
+        let mut record = match self.load_record(job_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => {
                 return ToolResult::error(
                     CODE_NOT_FOUND,
-                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
+                    format!("{WORKFLOW_TOOL_NAME}: no workflow job {job_id:?}"),
                 )
             }
             Err(why) => {
@@ -1552,22 +1589,46 @@ impl WorkflowTool {
                 )
             }
         };
-        let mut out = ToolResult::ok(render_job(&job));
-        out.meta.insert("jobId".into(), json!(job.job_id));
-        out.meta.insert("status".into(), json!(job.status));
-        out.meta.insert("workflow".into(), json!(job.workflow));
-        if let Some(report) = &job.report {
+        // A `running` record not owned by this tool instance belongs to a
+        // process that is gone (or to a different host). Say so instead of
+        // polling forever.
+        if record.is_orphan_candidate() && !self.is_active(job_id) {
+            record.settle(
+                agent_team::RunStatus::Orphaned,
+                None,
+                Some(format!(
+                    "owner process {} is no longer tracking this run",
+                    record.owner_pid.unwrap_or(0)
+                )),
+            );
+            let _ = store.save(&record);
+        }
+        let report = record
+            .result
+            .as_ref()
+            .and_then(|value| serde_json::from_value::<agent_team::WorkflowReport>(value.clone()).ok());
+        let mut out = ToolResult::ok(render_run(&record, report.as_ref()));
+        out.meta.insert("jobId".into(), json!(record.id));
+        out.meta.insert("status".into(), json!(record.status.as_str()));
+        out.meta.insert("workflow".into(), json!(record.name));
+        if let Some(report) = &report {
             attach_report_meta(&mut out, report);
         }
-        if let Some(error) = &job.error {
+        if let Some(error) = &record.error {
             out.meta.insert("error".into(), json!(error));
         }
-        if job.status == "incomplete" {
-            out.is_error = true;
-            out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
-        } else if job.status == "failed" {
-            out.is_error = true;
-            out.code = CODE_IO_ERROR.to_string();
+        match record.status {
+            agent_team::RunStatus::Incomplete => {
+                out.is_error = true;
+                out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
+            }
+            agent_team::RunStatus::Failed
+            | agent_team::RunStatus::Cancelled
+            | agent_team::RunStatus::Orphaned => {
+                out.is_error = true;
+                out.code = CODE_IO_ERROR.to_string();
+            }
+            agent_team::RunStatus::Running | agent_team::RunStatus::Completed => {}
         }
         out
     }
@@ -1588,63 +1649,73 @@ impl WorkflowTool {
             }
         };
         drop(board);
-        let job_path = board_root.join("job.json");
-        let job = WorkflowJob {
-            job_id: job_id.clone(),
-            workflow: workflow.name.clone(),
-            status: "running".into(),
-            started_at: agent_core::now_millis(),
-            finished_at: None,
-            report: None,
-            error: None,
-        };
-        if let Err(err) = write_workflow_job(&job_path, &job) {
+        let store = self.store();
+        let mut record = agent_team::RunRecord::new(job_id.clone(), "workflow", workflow.name.clone());
+        if let Err(err) = store.save(&record) {
             return ToolResult::error(
                 CODE_IO_ERROR,
-                format!("{WORKFLOW_TOOL_NAME}: write job {}: {err}", job_path.display()),
+                format!("{WORKFLOW_TOOL_NAME}: write run record for {job_id}: {err}"),
             );
         }
+        self.set_active(&job_id);
         let runner = Arc::clone(&self.runner);
         let parallel = self.parallel;
-        let thread_job = job.clone();
-        let thread_path = job_path.clone();
+        let thread_record = record.clone();
+        let thread_store = store.clone();
+        let thread_active = Arc::clone(&self.active);
+        let thread_job_id = job_id.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("workflow-{job_id}"))
             .spawn(move || {
-                let result: agent_core::Result<agent_team::WorkflowReport> = (|| {
-                    let board = agent_team::Board::open(&board_root)?;
-                    agent_team::run_workflow(
-                        &workflow,
-                        &board,
-                        &board_root,
-                        runner.as_ref(),
-                        parallel,
-                    )
-                })();
-                let mut finished = thread_job;
-                finished.finished_at = Some(agent_core::now_millis());
-                match result {
-                    Ok(report) => {
-                        finished.status = if report.ok() {
-                            "completed".into()
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                    || -> agent_core::Result<agent_team::WorkflowReport> {
+                        let board = agent_team::Board::open(&board_root)?;
+                        agent_team::run_workflow(
+                            &workflow,
+                            &board,
+                            &board_root,
+                            runner.as_ref(),
+                            parallel,
+                        )
+                    },
+                ));
+                let mut finished = thread_record;
+                match outcome {
+                    Ok(Ok(report)) => {
+                        let status = if report.ok() {
+                            agent_team::RunStatus::Completed
                         } else {
-                            "incomplete".into()
+                            agent_team::RunStatus::Incomplete
                         };
-                        finished.report = Some(report);
+                        let result = serde_json::to_value(&report).ok();
+                        finished.settle(status, result, None);
                     }
-                    Err(err) => {
-                        finished.status = "failed".into();
-                        finished.error = Some(err.message().to_string());
+                    Ok(Err(err)) => {
+                        finished.settle(
+                            agent_team::RunStatus::Failed,
+                            None,
+                            Some(err.message().to_string()),
+                        );
+                    }
+                    Err(_) => {
+                        finished.settle(
+                            agent_team::RunStatus::Failed,
+                            None,
+                            Some("workflow worker panicked before settling".into()),
+                        );
                     }
                 }
-                let _ = write_workflow_job(&thread_path, &finished);
+                let _ = thread_store.save(&finished);
+                Self::clear_active(&thread_active, &thread_job_id);
             });
         if let Err(err) = spawned {
-            let mut failed = job;
-            failed.status = "failed".into();
-            failed.finished_at = Some(agent_core::now_millis());
-            failed.error = Some(format!("spawn workflow job: {err}"));
-            let _ = write_workflow_job(&job_path, &failed);
+            Self::clear_active(&self.active, &job_id);
+            record.settle(
+                agent_team::RunStatus::Failed,
+                None,
+                Some(format!("spawn workflow job: {err}")),
+            );
+            let _ = store.save(&record);
             return ToolResult::error(
                 CODE_IO_ERROR,
                 format!("{WORKFLOW_TOOL_NAME}: spawn job {job_id}: {err}"),
@@ -1654,12 +1725,12 @@ impl WorkflowTool {
         let mut out = ToolResult::ok(format!(
             "workflow {:?} started in background as job {job_id}; poll with \
              {{\"{WORKFLOW_TOOL_NAME}\": {{\"job\": \"{job_id}\"}}}}",
-            job.workflow
+            record.name
         ));
         out.meta.insert("jobId".into(), json!(job_id));
         out.meta.insert("status".into(), json!("running"));
         out.meta.insert("background".into(), json!(true));
-        out.meta.insert("workflow".into(), json!(job.workflow));
+        out.meta.insert("workflow".into(), json!(record.name));
         out
     }
 }
@@ -1678,14 +1749,16 @@ fn attach_report_meta(out: &mut ToolResult, report: &agent_team::WorkflowReport)
     }
 }
 
-fn render_job(job: &WorkflowJob) -> String {
+fn render_run(record: &agent_team::RunRecord, report: Option<&agent_team::WorkflowReport>) -> String {
     let mut out = format!(
         "workflow job {} ({}): {}\n",
-        job.job_id, job.workflow, job.status
+        record.id,
+        record.name,
+        record.status.as_str()
     );
-    if let Some(report) = &job.report {
+    if let Some(report) = report {
         out.push_str(&render_workflow(report));
-    } else if let Some(error) = &job.error {
+    } else if let Some(error) = &record.error {
         out.push_str(error);
         out.push('\n');
     }
@@ -2055,7 +2128,11 @@ mod tests {
             .to_string();
         assert_eq!(started.meta.get("status"), Some(&json!("running")));
         assert!(started.output.contains("started in background"));
-        assert!(base.join("boards").join(&job_id).join("job.json").exists());
+        assert!(base
+            .join("boards")
+            .join(&job_id)
+            .join(agent_team::RUN_FILE)
+            .exists());
 
         let mut finished = None;
         for _ in 0..200 {
@@ -2081,6 +2158,32 @@ mod tests {
         let missing = tool.call(workflow_call(json!({"job": "wf-missing"})));
         assert!(missing.is_error);
         assert_eq!(missing.code, CODE_NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_running_record_left_by_another_owner_is_marked_orphaned() {
+        let base = scratch("workflow-orphan");
+        let boards = base.join("boards");
+        let store = agent_team::RunStore::new(&boards);
+        let mut record = agent_team::RunRecord::new("wf-orphan", "workflow", "review");
+        record.owner_pid = Some(999_999);
+        store.save(&record).expect("save running record");
+        let tool = WorkflowTool::new(
+            Arc::new(agent_team::RecordingRunner::succeeding()),
+            boards.clone(),
+            base.clone(),
+            2,
+            Limits::default(),
+        );
+
+        let polled = tool.call(workflow_call(json!({"job": "wf-orphan"})));
+        assert!(polled.is_error, "{}", polled.output);
+        assert_eq!(polled.meta.get("status"), Some(&json!("orphaned")));
+        assert!(polled.output.contains("no longer tracking"), "{}", polled.output);
+        let saved = store.load("wf-orphan").expect("load").expect("record");
+        assert_eq!(saved.status, agent_team::RunStatus::Orphaned);
+        assert!(saved.finished_at.is_some());
         let _ = std::fs::remove_dir_all(&base);
     }
 
