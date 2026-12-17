@@ -29,7 +29,7 @@ gate: make arch
 | 目录 | 放什么 |
 | --- | --- |
 | `log/` | 唯一事实来源的写入侧：`store`、附件块 `blobs`、`fork`、压缩计划与追加 `compact`、坏尾修复 `repair`、跨进程会话租约 `lease` |
-| `history/` | 从日志前缀导出的只读视图：`projection`、`view`、共享会话元数据折叠 `meta`、共享事件字段解码 `fold`、审批跟踪 `decision` |
+| `history/` | 从日志前缀导出的只读视图：`projection`、`view`、共享会话元数据折叠 `meta`、共享事件解码与轮次/审批折叠 `fold`、审批跟踪 `decision` |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
 

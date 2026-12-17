@@ -23,7 +23,7 @@ impl SessionProtocolView for SessionState {
             updated_at: self.updated_at,
             status: self.status().to_string(),
             last_seq: self.last_seq,
-            turns: self.turns,
+            turns: self.fold.turn_count(),
             workspace: self.workspace.clone(),
             model: self.model.clone(),
             archived: self.archived,
@@ -39,7 +39,7 @@ impl SessionProtocolView for SessionState {
             updated_at: self.updated_at,
             status: self.status().to_string(),
             last_seq: self.last_seq,
-            turns: self.turns,
+            turns: self.fold.turn_count(),
             workspace: self.workspace.clone(),
             model: self.model.clone(),
         }
@@ -47,6 +47,7 @@ impl SessionProtocolView for SessionState {
 
     fn detail(&self) -> SessionDetail {
         let pending = self
+            .fold
             .pending
             .values()
             .min_by_key(|item| item.seq)

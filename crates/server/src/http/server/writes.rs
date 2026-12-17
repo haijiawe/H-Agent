@@ -648,7 +648,7 @@ impl Server {
         retry_of: u32,
         factory: &RunnerFactory,
     ) -> ApiResult<PostMessageResponse> {
-        let turn = state.max_turn.max(state.turns) + 1;
+        let turn = state.fold.max_turn().max(state.fold.turn_count()) + 1;
         let turn_start = session_app::turn_start_event(id, turn, attempt, retry_of);
         let _ = self.append_locked(id, &turn_start);
         // Attachment bodies stay in the blob store; the log records only the
@@ -776,7 +776,7 @@ impl Server {
             }
             _ => {}
         }
-        let Some(last) = state.last_turn.clone() else {
+        let Some(last) = state.fold.last_turn() else {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
@@ -820,7 +820,7 @@ impl Server {
                 id,
                 last.number,
                 agent_agent::TURN_INTERRUPTED,
-                state.turn_steps,
+                state.fold.turn_steps,
             );
             self.append_locked(id, &end).map_err(|error| {
                 ApiFailure::new(
@@ -866,13 +866,13 @@ impl Server {
         };
         // A late error from an older worker must not close a newer turn that
         // started after the old one had already written its ending row.
-        if !state.turn_open || state.running != expected_turn {
+        if !state.fold.turn_open || state.fold.running != expected_turn {
             return;
         }
         let turn = expected_turn;
         let error = session_app::error_event(id, turn, message, false);
         let _ = self.append_locked(id, &error);
-        let end = session_app::turn_end_event(id, turn, "error", state.turn_steps);
+        let end = session_app::turn_end_event(id, turn, "error", state.fold.turn_steps);
         let _ = self.append_locked(id, &end);
     }
 
@@ -881,7 +881,7 @@ impl Server {
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if !state.turn_open {
+        if !state.fold.turn_open {
             return Err(ApiFailure::new(409, code::CONFLICT, "no turn is running"));
         }
         let seq = state.last_seq;
@@ -937,12 +937,12 @@ impl Server {
                 },
             ));
         }
-        if !state.turn_open {
+        if !state.fold.turn_open {
             return Err(ApiFailure::new(409, code::CONFLICT, "no turn is running"));
         }
         let event = session_app::user_message_event(
             id,
-            state.running,
+            state.fold.running,
             &body.text,
             &key,
             Vec::new(),
@@ -1076,13 +1076,13 @@ impl Server {
                 "the session has ended",
             ));
         }
-        if state.turn_open {
+        if state.fold.turn_open {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
                 "a turn is running; it keeps the tools and the prompt it started with",
             )
-            .with_details(json!({ "workbench": slug, "turn": state.running })));
+            .with_details(json!({ "workbench": slug, "turn": state.fold.running })));
         }
         let event = Event::new(
             id,
@@ -2010,10 +2010,10 @@ impl Server {
         let state = self
             .fold_session(session_id)
             .map_err(DecisionProblem::Lookup)?;
-        if state.answered.contains(approval_id) {
+        if state.fold.answered.contains(approval_id) {
             return Err(DecisionProblem::Answered);
         }
-        let Some(pending) = state.pending.get(approval_id) else {
+        let Some(pending) = state.fold.pending.get(approval_id) else {
             return Err(DecisionProblem::Missing);
         };
         let mut payload = json!({
@@ -2263,7 +2263,7 @@ mod tests {
 
         server.close_failed_turn(id, 1, "old runner failed after turn 1 ended");
         let state = server.fold_session(id).expect("fold the session");
-        assert!(state.turn_open, "turn 2 must stay open");
-        assert_eq!(state.running, 2);
+        assert!(state.fold.turn_open, "turn 2 must stay open");
+        assert_eq!(state.fold.running, 2);
     }
 }

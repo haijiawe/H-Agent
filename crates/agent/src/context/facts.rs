@@ -71,43 +71,27 @@ pub struct TurnFacts {
 /// does not depend on `agent-tool`. A read error yields an empty summary, the
 /// same answer the three old readers gave when the log could not be read.
 pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> TurnFacts {
-    let mut usage_parts = Vec::new();
-    let mut by_approval: HashMap<String, (String, String, String, String)> = HashMap::new();
+    let mut fold_state = fold::SessionFold::default();
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
-    let mut approvals = Vec::new();
     let mut ask_denied = false;
     let mut no_approver = None;
     let mut errors = Vec::new();
-    let mut active_turn: Option<u32> = None;
     let read = log.read_after(0, &mut |event| {
-        if event.typ == EventType::TURN_START.as_str() {
-            active_turn = event
-                .payload
-                .as_ref()
-                .and_then(|payload| payload.get("number"))
-                .and_then(Value::as_u64)
-                .map(|number| number as u32)
-                .or(Some(event.turn));
-        }
-        if event.typ == EventType::TURN_END.as_str() && event.turn == turn {
-            active_turn = None;
-        }
-        // Older logs wrote `error` with turn=0. A gap reader can still place it
-        // inside the turn whose `turn/start` opened and whose `turn/end` has not
-        // closed; that is the only fallback allowed, so an old error is not
-        // attributed to every later turn.
+        // The same turn/approval fold the projections use: it owns turn
+        // numbering, usage grouping and approval decision attribution.
+        fold_state.observe(event);
+        // Older logs wrote `error` with turn=0. The open turn tracked by the
+        // fold is the only fallback allowed, so an old error is not attributed
+        // to every later turn.
         let belongs = event.turn == turn
             || (event.typ == EventType::ERROR.as_str()
                 && event.turn == 0
-                && active_turn == Some(turn));
+                && fold_state.turn_open
+                && fold_state.running == turn);
         if !belongs {
             return Ok(());
         }
-        if event.typ == EventType::ASSISTANT_MESSAGE.as_str() {
-            if let Some(part) = fold::message_usage(event.payload.as_ref()) {
-                usage_parts.push(part);
-            }
-        } else if event.typ == EventType::TOOL_CALL.as_str() {
+        if event.typ == EventType::TOOL_CALL.as_str() {
             let Some(payload) = event.payload.as_ref() else {
                 return Ok(());
             };
@@ -128,53 +112,7 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
             if !call_id.is_empty() {
                 calls.insert(call_id, (tool, target));
             }
-        } else if event.typ == EventType::APPROVAL_REQUEST.as_str() {
-            let fields = fold::approval_request(event);
-            if event.payload.is_some() {
-                let target = if !fields.target.is_empty() {
-                    fields.target.clone()
-                } else if let Some(args) = fields.args() {
-                    fold::target_of_args(&args)
-                } else {
-                    "—".to_string()
-                };
-                by_approval.insert(
-                    fields.raw_id(),
-                    (
-                        fields.call_id(),
-                        fields.tool.clone(),
-                        target,
-                        fields.reason.clone(),
-                    ),
-                );
-            }
-        } else if event.typ == EventType::APPROVAL_DECISION.as_str() {
-            let fields = fold::approval_decision(event);
-            let id = fields.id();
-            let (fallback_call, tool, target, reason) = by_approval
-                .get(&id)
-                .map(|(call, tool, target, reason)| {
-                    (
-                        call.as_str(),
-                        tool.as_str(),
-                        target.as_str(),
-                        reason.as_str(),
-                    )
-                })
-                .unwrap_or_default();
-            let call_id = if !fields.call_id().is_empty() {
-                fields.call_id()
-            } else {
-                fallback_call.to_string()
-            };
-            approvals.push(TurnApproval {
-                call_id,
-                tool: tool.to_string(),
-                decision: fields.decision,
-                target: target.to_string(),
-                reason: reason.to_string(),
-            });
-        } else if event.typ == EventType::TOOL_RESULT.as_str() && !ask_denied {
+                } else if event.typ == EventType::TOOL_RESULT.as_str() && !ask_denied {
             if let Some(payload) = &event.payload {
                 if payload.get("ok").and_then(Value::as_bool) == Some(false)
                     && payload.get("code").and_then(Value::as_str) == Some(no_approver_code)
@@ -236,8 +174,25 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
     if read.is_err() {
         return TurnFacts::default();
     }
+    let mut approvals: Vec<TurnApproval> = fold_state
+        .decisions
+        .iter()
+        .filter(|record| record.turn == turn)
+        .map(|record| TurnApproval {
+            call_id: record.call_id.clone(),
+            tool: record.tool.clone(),
+            decision: record.decision.clone(),
+            target: record.target.clone(),
+            reason: record.reason.clone(),
+        })
+        .collect();
     approvals.sort_by(|a, b| a.call_id.cmp(&b.call_id).then(a.tool.cmp(&b.tool)));
-    let parts = usage_parts.into_iter().map(record_to_usage);
+    let parts = fold_state
+        .usage_by_turn
+        .remove(&turn)
+        .unwrap_or_default()
+        .into_iter()
+        .map(record_to_usage);
     TurnFacts {
         usage: merge_usage(parts),
         approvals,

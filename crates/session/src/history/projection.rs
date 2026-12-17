@@ -13,15 +13,14 @@ use agent_core::{Error, ErrorKind, Event, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use super::fold::Approval;
+pub use super::fold::{
+    is_abort_reason, preview, Approval, Turn, PROMPT_PREVIEW_CHARS, RESPONSE_PREVIEW_CHARS,
+    TURN_ABORTED, TURN_COMPLETE, TURN_RUNNING,
+};
 use super::fold::{
-    self, ApprovalDecisionFields, ApprovalRequestFields, TurnEndFields, TurnStartFields,
+    self, ApprovalDecisionFields, ApprovalRequestFields, SessionFold, TurnEndFields, TurnStartFields,
 };
 use super::meta::{decode, SessionMeta};
-
-pub const TURN_RUNNING: &str = "running";
-pub const TURN_COMPLETE: &str = "complete";
-pub const TURN_ABORTED: &str = "aborted";
 
 pub const MESSAGE_USER: &str = "user";
 pub const MESSAGE_ASSISTANT: &str = "assistant";
@@ -115,43 +114,6 @@ pub struct AssistantCall {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Value>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Turn {
-    pub number: u32,
-    pub status: String,
-    pub steps: usize,
-    pub start_seq: u64,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub end_seq: u64,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub end_reason: String,
-    /// The retry attempt this turn records. Zero means the log did not name
-    /// one, which is every first attempt and every turn written before retries
-    /// existed; readers treat zero as the first attempt.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub attempt: u32,
-    /// The earlier turn this one retries, from `turn/start.retryOf`. Zero means
-    /// this turn is not a retry.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub retry_of: u32,
-    /// The first thing the person asked in this turn, folded to one line.
-    ///
-    /// A preview, not the message: it exists so a rail can list turns without
-    /// loading every event, and it is bounded by [`PROMPT_PREVIEW_CHARS`]. The
-    /// message itself stays the only copy of the text. Empty means the turn has
-    /// no human prompt yet, or its prompt was blank; skipped when empty so a
-    /// log folded before previews existed keeps its bytes.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub prompt: String,
-    /// What the turn answered, folded to a few lines.
-    ///
-    /// Committed at `turn/end` from the newest text-bearing `assistant/message`,
-    /// so a turn that is still running advertises no answer. Bounded by
-    /// [`RESPONSE_PREVIEW_CHARS`] for the same reason as [`Turn::prompt`].
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub response: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -287,54 +249,6 @@ pub struct TurnOutline {
     pub points: Vec<String>,
 }
 
-/// Characters a turn's prompt preview may spend. One rail line at the sizes the
-/// client uses; the ASCII worst case is included.
-pub const PROMPT_PREVIEW_CHARS: usize = 50;
-
-/// Characters a turn's response preview may spend: three rail lines.
-pub const RESPONSE_PREVIEW_CHARS: usize = 120;
-
-/// One line of preview: text blocks space-joined, runs of whitespace collapsed,
-/// clipped on a character boundary with `…` when it did not fit.
-///
-/// A fold runs on every message, so a multi-megabyte block must not be copied
-/// whole for a 50-character result: the take is bounded before any allocation.
-fn preview(text: &str, limit: usize) -> String {
-    if limit == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut truncated = false;
-    for word in text.split_whitespace() {
-        let used = out.chars().count();
-        let gap = usize::from(!out.is_empty());
-        if used + gap >= limit {
-            truncated = true;
-            break;
-        }
-        let room = limit - used - gap;
-        if gap == 1 {
-            out.push(' ');
-        }
-        let mut chars = word.chars();
-        for ch in chars.by_ref().take(room) {
-            out.push(ch);
-        }
-        if chars.next().is_some() {
-            truncated = true;
-            break;
-        }
-    }
-    if truncated {
-        // Spend the last character on the ellipsis, so the result still fits
-        // the budget the caller sized for. Trailing space before `…` reads as a
-        // typo, so it is trimmed.
-        let keep: String = out.chars().take(limit.saturating_sub(1)).collect();
-        return format!("{}…", keep.trim_end());
-    }
-    out
-}
-
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TurnOutlinePayload {
@@ -448,17 +362,11 @@ pub struct Projection {
     /// Shared with the runtime read model so both readers fold one rule set.
     meta: SessionMeta,
     outlines: Vec<TurnOutline>,
-    /// The newest text-bearing assistant message of the open turn. Held here,
-    /// not on the turn, until `turn/end`: a running turn advertising an answer
-    /// it may still revise would make a rail flicker.
-    draft: String,
-    turns: Vec<Turn>,
-    turn_index: HashMap<u32, usize>,
+    /// Shared turn/approval state machine.
+    fold: SessionFold,
     messages: Vec<Message>,
     tool_calls: Vec<ToolCall>,
     call_index: HashMap<String, usize>,
-    pending_approvals: Vec<Approval>,
-    approval_index: HashMap<String, usize>,
     steps: usize,
     prompt_tokens: i64,
     completion_tokens: i64,
@@ -543,11 +451,12 @@ impl Projection {
         match event.typ.as_str() {
             "turn/start" => {
                 let payload: TurnStartFields = decode(event)?;
-                self.start_turn(event, payload.number, payload.attempt, payload.retry_of());
+                self.fold
+                    .start_turn(event, payload.number, payload.attempt, payload.retry_of());
             }
             "turn/end" => {
                 let payload: TurnEndFields = decode(event)?;
-                self.end_turn(event, &payload.reason);
+                self.fold.end_turn(event, &payload.reason);
             }
             "turn/outline" => {
                 let payload: TurnOutlinePayload = decode(event)?;
@@ -585,17 +494,9 @@ impl Projection {
             "user/message" => {
                 let payload: MessagePayload = decode(event)?;
                 let text = take_first_non_empty([payload.text, payload.content]);
-                // The first non-blank human message names the turn. A steering
-                // message later in the same turn does not overwrite it: the rail
-                // lists what the turn was opened to do.
-                if let Some(&index) = self.turn_index.get(&event.turn) {
-                    if self.turns[index].prompt.is_empty() {
-                        let line = preview(&text, PROMPT_PREVIEW_CHARS);
-                        if !line.is_empty() {
-                            self.turns[index].prompt = line;
-                        }
-                    }
-                }
+                let shared = fold::user_message(event);
+                self.fold
+                    .user_message(event, &text, shared.steering, shared.plan, shared.attachments);
                 self.push_message(Message {
                     kind: MESSAGE_USER.to_string(),
                     turn: event.turn,
@@ -611,9 +512,6 @@ impl Projection {
             "assistant/message" => {
                 let payload: MessagePayload = decode(event)?;
                 self.steps += 1;
-                if let Some(&index) = self.turn_index.get(&event.turn) {
-                    self.turns[index].steps += 1;
-                }
                 if let Some(usage) = fold::message_usage(event.payload.as_ref()) {
                     self.prompt_tokens += usage.input_tokens;
                     self.completion_tokens += usage.output_tokens;
@@ -622,11 +520,7 @@ impl Projection {
                     self.meta.model = payload.model;
                 }
                 let text = take_first_non_empty([payload.text, payload.content]);
-                // The newest text-bearing message wins; `turn/end` commits it.
-                let line = preview(&text, RESPONSE_PREVIEW_CHARS);
-                if !line.is_empty() {
-                    self.draft = line;
-                }
+                self.fold.assistant_message(event, &text);
                 self.push_message(Message {
                     kind: MESSAGE_ASSISTANT.to_string(),
                     turn: event.turn,
@@ -753,34 +647,12 @@ impl Projection {
         match event.typ.as_str() {
             "approval/request" => {
                 let payload: ApprovalRequestFields = decode(event)?;
-                let approval = payload.into_approval(event);
-                if self.approval_index.contains_key(&approval.id) {
-                    return Ok(());
-                }
-                let id = approval.id.clone();
-                let index = self.pending_approvals.len();
-                self.pending_approvals.push(approval);
-                self.approval_index.insert(id, index);
+                self.fold.add_approval(payload.into_approval(event));
             }
             "approval/decision" => {
                 let payload: ApprovalDecisionFields = decode(event)?;
-                let id = payload.id();
-                if !id.is_empty() {
-                    self.remove_approval(&id);
-                } else {
-                    let call_id = payload.call_id();
-                    if !call_id.is_empty() {
-                        let ids: Vec<String> = self
-                            .pending_approvals
-                            .iter()
-                            .filter(|approval| approval.call_id == call_id)
-                            .map(|approval| approval.id.clone())
-                            .collect();
-                        for id in ids {
-                            self.remove_approval(&id);
-                        }
-                    }
-                }
+                self.fold
+                    .decide(event, &payload.id(), &payload.call_id(), &payload.decision);
             }
             _ => {}
         }
@@ -969,10 +841,10 @@ impl Projection {
             ended: self.meta.ended,
             end_reason: self.meta.end_reason.clone(),
             last_seq: self.meta.last_seq,
-            turns: self.turns.clone(),
+            turns: self.fold.turns.clone(),
             messages: self.messages.clone(),
             tool_calls: self.tool_calls.clone(),
-            pending_approvals: self.pending_approvals.clone(),
+            pending_approvals: self.fold.pending_sorted(),
             counters: self.counters(),
         }
     }
@@ -983,8 +855,10 @@ impl Projection {
     /// the projection. Calling `snapshot` there deep-copied every message and
     /// tool result (including their 4 KiB texts) only to throw the source away
     /// on the next line. This is the same shape with ownership transfer.
-    pub fn into_snapshot(self) -> Snapshot {
+    pub fn into_snapshot(mut self) -> Snapshot {
         let counters = self.counters();
+        let turns = std::mem::take(&mut self.fold.turns);
+        let pending_approvals = self.fold.pending_sorted();
         Snapshot {
             session_id: self.meta.session_id,
             model: self.meta.model,
@@ -1000,17 +874,17 @@ impl Projection {
             ended: self.meta.ended,
             end_reason: self.meta.end_reason,
             last_seq: self.meta.last_seq,
-            turns: self.turns,
+            turns,
             messages: self.messages,
             tool_calls: self.tool_calls,
-            pending_approvals: self.pending_approvals,
+            pending_approvals,
             counters,
         }
     }
 
     fn counters(&self) -> Counters {
         Counters {
-            turns: self.turns.len(),
+            turns: self.fold.turns.len(),
             steps: self.steps,
             messages: self.messages.len(),
             tool_calls: self.tool_calls.len(),
@@ -1028,83 +902,6 @@ impl Projection {
 
     pub fn duplicates(&self) -> usize {
         self.meta.duplicates
-    }
-
-    fn start_turn(&mut self, event: &Event, number: u32, attempt: u32, retry_of: u32) {
-        // A missing turn number means "the next one". Raise it above the last
-        // explicit number as well: payload numbers may be sparse, and reusing a
-        // number would merge two turns into one in `turn_index`.
-        let number = if number == 0 {
-            let next = self.turns.len() as u32 + 1;
-            match self.turns.last() {
-                Some(last) => next.max(last.number.saturating_add(1)),
-                None => next,
-            }
-        } else {
-            number
-        };
-        if let Some(&index) = self.turn_index.get(&number) {
-            // A repeated turn/start is not a second turn: fill in a missing
-            // start seq but keep the first one authoritative. A retry can,
-            // however, be the first row to name the attempt when an older
-            // producer wrote a bare repeat.
-            if self.turns[index].start_seq == 0 {
-                self.turns[index].start_seq = event.seq;
-            }
-            if self.turns[index].attempt == 0 {
-                self.turns[index].attempt = attempt;
-            }
-            if self.turns[index].retry_of == 0 {
-                self.turns[index].retry_of = retry_of;
-            }
-            return;
-        }
-        let index = self.turns.len();
-        // A new turn starts with no answer in hand.
-        self.draft.clear();
-        self.turns.push(Turn {
-            number,
-            status: TURN_RUNNING.to_string(),
-            steps: 0,
-            start_seq: event.seq,
-            attempt,
-            retry_of,
-            ..Turn::default()
-        });
-        self.turn_index.insert(number, index);
-    }
-
-    fn end_turn(&mut self, event: &Event, reason: &str) {
-        let status = if is_abort_reason(reason) {
-            TURN_ABORTED
-        } else {
-            TURN_COMPLETE
-        };
-        let index = self.turn_index.get(&event.turn).copied().or_else(|| {
-            self.turns
-                .iter()
-                .rposition(|turn| turn.status == TURN_RUNNING)
-        });
-        let index = match index {
-            Some(index) => index,
-            None => {
-                // A turn/end without turn/start is repaired rather than
-                // dropped: a log that lost only the opening record should not
-                // lose the fact that work happened.
-                self.start_turn(event, event.turn, 0, 0);
-                self.turns.len() - 1
-            }
-        };
-        let turn = &mut self.turns[index];
-        turn.status = status.to_string();
-        turn.end_seq = event.seq;
-        turn.end_reason = reason.to_string();
-        // The draft is only now an answer. A turn that ended with no assistant
-        // text keeps an empty response rather than the previous turn's words.
-        if !self.draft.is_empty() && turn.response.is_empty() {
-            turn.response = std::mem::take(&mut self.draft);
-        }
-        self.draft.clear();
     }
 
     fn attach_call(
@@ -1136,17 +933,6 @@ impl Projection {
     fn push_message(&mut self, message: Message) {
         self.messages.push(message);
     }
-
-    fn remove_approval(&mut self, id: &str) {
-        if let Some(index) = self.approval_index.remove(id) {
-            self.pending_approvals.remove(index);
-            // Re-index everything after the removed element; approvals are
-            // few, so the linear pass is cheaper than a sorted map.
-            for (new_index, approval) in self.pending_approvals.iter().enumerate() {
-                self.approval_index.insert(approval.id.clone(), new_index);
-            }
-        }
-    }
 }
 
 /// Take the first non-empty string instead of copying it out of a payload
@@ -1158,28 +944,6 @@ fn take_first_non_empty<const N: usize>(values: [String; N]) -> String {
         }
     }
     String::new()
-}
-
-/// Reasons that mean the turn did not finish normally. The list is a deny-list
-/// on purpose: an unknown reason read as "complete" would hide a failure,
-/// while an unknown reason read as "aborted" is merely cautious.
-pub fn is_abort_reason(reason: &str) -> bool {
-    // The store already trimmed and lowercased before matching; the projection
-    // did not, so an uppercase `"Abort"` could make the same log `ended` in
-    // one reader and `aborted` in another. Normalize once here.
-    matches!(
-        reason.trim().to_ascii_lowercase().as_str(),
-        "abort"
-            | "aborted"
-            | "cancel"
-            | "cancelled"
-            | "canceled"
-            | "error"
-            | "failed"
-            | "timeout"
-            | "interrupt"
-            | "interrupted"
-    )
 }
 
 #[cfg(test)]

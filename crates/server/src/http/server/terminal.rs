@@ -171,7 +171,7 @@ impl Server {
         }
         let turn = self
             .fold_session(id)
-            .map(|state| state.running)
+            .map(|state| state.fold.running)
             .unwrap_or(0);
         let mut event = Event::new(
             id,

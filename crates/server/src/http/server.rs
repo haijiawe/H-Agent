@@ -834,14 +834,14 @@ impl Server {
         })?;
         Ok(states
             .into_iter()
-            .filter(|state| state.turn_open)
+            .filter(|state| state.fold.turn_open)
             .map(|state| OpenTurn {
                 turn: state
-                    .last_turn
-                    .as_ref()
+                    .fold
+                    .last_turn()
                     .map(|turn| turn.number)
-                    .unwrap_or(state.max_turn),
-                steps: state.turn_steps,
+                    .unwrap_or(state.fold.max_turn()),
+                steps: state.fold.turn_steps,
                 workspace: state.meta.workspace.clone(),
                 session_id: state.id,
             })
