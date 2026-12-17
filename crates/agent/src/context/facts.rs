@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use agent_core::EventType;
 use agent_llm::Usage;
+use agent_session::history::fold;
 use serde_json::Value;
 
 use crate::payload::error_class;
@@ -103,12 +104,8 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
             return Ok(());
         }
         if event.typ == EventType::ASSISTANT_MESSAGE.as_str() {
-            if let Some(payload) = &event.payload {
-                if let Some(value) = payload.get("usage") {
-                    if let Ok(part) = serde_json::from_value::<Usage>(value.clone()) {
-                        usage_parts.push(part);
-                    }
-                }
+            if let Some(part) = fold::message_usage(event.payload.as_ref()) {
+                usage_parts.push(part);
             }
         } else if event.typ == EventType::TOOL_CALL.as_str() {
             let Some(payload) = event.payload.as_ref() else {
@@ -126,57 +123,36 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
                 .to_string();
             let target = payload
                 .get("args")
-                .map(target_of)
+                .map(fold::target_of_args)
                 .unwrap_or_else(|| "—".to_string());
             if !call_id.is_empty() {
                 calls.insert(call_id, (tool, target));
             }
         } else if event.typ == EventType::APPROVAL_REQUEST.as_str() {
-            let Some(payload) = event.payload.as_ref() else {
-                return Ok(());
-            };
-            let id = payload
-                .get("approvalId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let call_id = payload
-                .get("callId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let tool = payload
-                .get("tool")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let target = payload
-                .get("target")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| payload.get("args").map(target_of))
-                .unwrap_or_else(|| "—".to_string());
-            let reason = payload
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            by_approval.insert(
-                id,
-                (
-                    call_id.to_string(),
-                    tool.to_string(),
-                    target,
-                    reason.to_string(),
-                ),
-            );
+            let fields = fold::approval_request(event);
+            if event.payload.is_some() {
+                let target = if !fields.target.is_empty() {
+                    fields.target.clone()
+                } else if let Some(args) = fields.args() {
+                    fold::target_of_args(&args)
+                } else {
+                    "—".to_string()
+                };
+                by_approval.insert(
+                    fields.raw_id(),
+                    (
+                        fields.call_id(),
+                        fields.tool.clone(),
+                        target,
+                        fields.reason.clone(),
+                    ),
+                );
+            }
         } else if event.typ == EventType::APPROVAL_DECISION.as_str() {
-            let Some(payload) = event.payload.as_ref() else {
-                return Ok(());
-            };
-            let id = payload
-                .get("approvalId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let fields = fold::approval_decision(event);
+            let id = fields.id();
             let (fallback_call, tool, target, reason) = by_approval
-                .get(id)
+                .get(&id)
                 .map(|(call, tool, target, reason)| {
                     (
                         call.as_str(),
@@ -186,18 +162,15 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
                     )
                 })
                 .unwrap_or_default();
-            let call_id = payload
-                .get("callId")
-                .and_then(Value::as_str)
-                .unwrap_or(fallback_call);
-            let decision = payload
-                .get("decision")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let call_id = if !fields.call_id().is_empty() {
+                fields.call_id()
+            } else {
+                fallback_call.to_string()
+            };
             approvals.push(TurnApproval {
-                call_id: call_id.to_string(),
+                call_id,
                 tool: tool.to_string(),
-                decision: decision.to_string(),
+                decision: fields.decision,
                 target: target.to_string(),
                 reason: reason.to_string(),
             });
@@ -264,8 +237,9 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
         return TurnFacts::default();
     }
     approvals.sort_by(|a, b| a.call_id.cmp(&b.call_id).then(a.tool.cmp(&b.tool)));
+    let parts = usage_parts.into_iter().map(record_to_usage);
     TurnFacts {
-        usage: merge_usage(usage_parts),
+        usage: merge_usage(parts),
         approvals,
         ask_denied,
         no_approver,
@@ -273,52 +247,14 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
     }
 }
 
-/// The one argument a person needs to see. Kept local because this crate does
-/// not depend on `agent-tool`; the tool's own preview is the richer one.
-fn target_of(args: &Value) -> String {
-    let Value::Object(map) = args else {
-        return "—".to_string();
-    };
-    for key in ["path", "file_path", "command", "cmd", "pattern"] {
-        if let Some(Value::String(text)) = map.get(key) {
-            if !text.trim().is_empty() {
-                return clip(text, 160);
-            }
-        }
-        if let Some(Value::Array(items)) = map.get(key) {
-            let joined = items
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !joined.trim().is_empty() {
-                return clip(&joined, 160);
-            }
-        }
+fn record_to_usage(record: fold::UsageRecord) -> Usage {
+    Usage {
+        input_tokens: record.input_tokens,
+        output_tokens: record.output_tokens,
+        cache_read_tokens: record.cache_read_tokens,
+        cache_write_tokens: record.cache_write_tokens,
+        uncached_input_tokens: record.uncached_input_tokens,
     }
-    if let Some(Value::Array(items)) = map.get("paths") {
-        let joined = items
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
-        if !joined.trim().is_empty() {
-            return clip(&joined, 160);
-        }
-    }
-    "—".to_string()
-}
-
-fn clip(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    for (index, ch) in text.chars().enumerate() {
-        if index == max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 /// Add up one usage record per step.
@@ -371,7 +307,7 @@ mod tests {
     #[test]
     fn a_preview_names_the_path_before_the_payload() {
         assert_eq!(
-            target_of(&serde_json::json!({"path": "src/main.rs", "old": "a"})),
+            fold::target_of_args(&serde_json::json!({"path": "src/main.rs", "old": "a"})),
             "src/main.rs"
         );
     }

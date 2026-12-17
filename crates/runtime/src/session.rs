@@ -10,22 +10,13 @@ use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
 use agent_core::Event;
-use agent_session::SessionMeta;
+use agent_session::history::fold;
+use agent_session::{Approval, SessionMeta};
 use serde_json::Value;
 
-/// One pending approval remembered by the session projection.
-#[derive(Debug, Clone)]
-pub struct PendingState {
-    pub id: String,
-    pub call_id: String,
-    pub tool: String,
-    pub args: Option<Value>,
-    pub reason: Option<String>,
-    pub turn: u32,
-    pub seq: u64,
-    pub ts: i64,
-    pub timeout_ms: i64,
-}
+/// One pending approval remembered by the session projection. The row shape
+/// and alias vocabulary live in `agent_session::history::fold`.
+pub type PendingState = Approval;
 
 /// What retrying the newest turn needs: its prompt, attempt and completion.
 #[derive(Debug, Clone, Default)]
@@ -174,14 +165,11 @@ impl SessionProjection {
                 self.archived = true;
             }
             "turn/start" => {
-                let turn = if event.turn != 0 {
-                    event.turn
-                } else {
-                    payload_number(payload, &["number"]).max(0) as u32
-                };
+                let fields = fold::turn_start(event);
+                let turn = if event.turn != 0 { event.turn } else { fields.number };
                 self.last_turn = Some(RetryTurn {
                     number: turn,
-                    attempt: payload_number(payload, &["attempt"]).max(0) as u32,
+                    attempt: fields.attempt,
                     open: true,
                     ..RetryTurn::default()
                 });
@@ -189,10 +177,7 @@ impl SessionProjection {
                 self.running = event.turn;
                 self.turn_steps = 0;
                 self.turns += 1;
-                self.max_turn = self.max_turn.max(event.turn);
-                self.max_turn = self
-                    .max_turn
-                    .max(payload_number(payload, &["number"]).max(0) as u32);
+                self.max_turn = self.max_turn.max(event.turn).max(fields.number);
             }
             "step/start" => {
                 if event.turn != 0 && event.turn == self.running {
@@ -203,7 +188,7 @@ impl SessionProjection {
                 if let Some(last) = self.last_turn.as_mut() {
                     if event.turn == last.number || last.number == 0 {
                         last.open = false;
-                        last.end_reason = payload_str(payload, &["reason"]);
+                        last.end_reason = fold::turn_end(event).reason;
                     }
                 }
                 if event.turn == self.running || self.running == 0 {
@@ -217,27 +202,17 @@ impl SessionProjection {
                 }
             }
             "user/message" => {
-                let steering = payload
-                    .and_then(|value| value.get("steering"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                let message = fold::user_message(event);
+                let text = message.text();
                 if let Some(last) = self.last_turn.as_mut() {
-                    if event.turn == last.number && !steering && last.text.is_empty() {
-                        last.text = payload_str(payload, &["text"]);
-                        last.attachments = payload
-                            .and_then(|value| value.get("attachments"))
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default();
-                        last.plan = payload
-                            .and_then(|value| value.get("plan"))
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
+                    if event.turn == last.number && !message.steering && last.text.is_empty() {
+                        last.text = text.clone();
+                        last.attachments = message.attachments;
+                        last.plan = message.plan;
                     }
                 }
                 if self.title.is_none() {
-                    let folded = agent_session::title_from_text(&payload_str(payload, &["text"]))
-                        .unwrap_or_default();
+                    let folded = agent_session::title_from_text(&text).unwrap_or_default();
                     if !folded.is_empty() {
                         self.title = Some(folded);
                     }
@@ -245,37 +220,25 @@ impl SessionProjection {
                 self.remember_idem(payload, event.seq);
             }
             "approval/request" => {
-                let id = payload_str(payload, &["approvalId", "id", "approval_id"]);
-                if id.is_empty() || self.answered.contains(&id) {
+                let fields = fold::approval_request(event);
+                let raw_id = fields.raw_id();
+                if raw_id.is_empty() || self.answered.contains(&raw_id) {
                     return;
                 }
-                let args = ["args", "arguments"].iter().find_map(|key| {
-                    payload
-                        .and_then(|value| value.get(*key))
-                        .filter(|value| !value.is_null())
-                        .cloned()
-                });
-                let timeout = payload_number(payload, &["timeoutMs"]);
-                self.pending.insert(
-                    id.clone(),
-                    PendingState {
-                        id,
-                        call_id: payload_str(payload, &["callId", "call_id"]),
-                        tool: payload_str(payload, &["tool", "title", "kind"]),
-                        args,
-                        reason: payload_string(payload, &["reason", "detail"]),
-                        turn: event.turn,
-                        seq: event.seq,
-                        ts: event.ts,
-                        timeout_ms: timeout,
-                    },
-                );
+                let approval = fields.into_approval(event);
+                self.pending.insert(approval.id.clone(), approval);
             }
             "approval/decision" => {
-                let id = payload_str(payload, &["approvalId", "id", "approval_id"]);
+                let fields = fold::approval_decision(event);
+                let id = fields.id();
                 if !id.is_empty() {
                     self.answered.insert(id.clone());
                     self.pending.remove(&id);
+                } else {
+                    let call_id = fields.call_id();
+                    if !call_id.is_empty() {
+                        self.pending.retain(|_, approval| approval.call_id != call_id);
+                    }
                 }
             }
             _ => {}

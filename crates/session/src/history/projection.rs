@@ -13,6 +13,10 @@ use agent_core::{Error, ErrorKind, Event, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use super::fold::Approval;
+use super::fold::{
+    self, ApprovalDecisionFields, ApprovalRequestFields, TurnEndFields, TurnStartFields,
+};
 use super::meta::{decode, SessionMeta};
 
 pub const TURN_RUNNING: &str = "running";
@@ -171,23 +175,6 @@ pub struct ToolCall {
     pub orphan: bool,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub result_seq: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Approval {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub call_id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub title: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub detail: String,
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub turn: u32,
-    pub seq: u64,
-    pub ts: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -361,7 +348,6 @@ struct MessagePayload {
     text: String,
     content: String,
     model: String,
-    usage: Option<UsagePayload>,
     /// The references the writer put in the payload. A log written before
     /// attachments existed has none, which is why this is `default`.
     attachments: Vec<Attachment>,
@@ -371,35 +357,8 @@ struct MessagePayload {
     quote_seq: Option<u64>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct UsagePayload {
-    #[serde(rename = "inputTokens")]
-    input_tokens_camel: i64,
-    #[serde(rename = "outputTokens")]
-    output_tokens_camel: i64,
-    prompt_tokens: i64,
-    completion_tokens: i64,
-    input_tokens: i64,
-    output_tokens: i64,
-}
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct TurnStartPayload {
-    number: u32,
-    attempt: u32,
-    #[serde(rename = "retryOf")]
-    retry_of_camel: u32,
-    #[serde(rename = "retry_of")]
-    retry_of_snake: u32,
-}
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct TurnEndPayload {
-    reason: String,
-}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -437,38 +396,7 @@ struct ToolResultPayload {
     meta: Option<Value>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct ApprovalRequestPayload {
-    #[serde(rename = "approvalId")]
-    approval_id_camel: String,
-    #[serde(rename = "approval_id")]
-    approval_id_snake: String,
-    id: String,
-    #[serde(rename = "callId")]
-    call_id_camel: String,
-    #[serde(rename = "call_id")]
-    call_id_snake: String,
-    kind: String,
-    title: String,
-    detail: String,
-    reason: String,
-}
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct ApprovalDecisionPayload {
-    #[serde(rename = "approvalId")]
-    approval_id_camel: String,
-    #[serde(rename = "approval_id")]
-    approval_id_snake: String,
-    id: String,
-    #[serde(rename = "callId")]
-    call_id_camel: String,
-    #[serde(rename = "call_id")]
-    call_id_snake: String,
-    decision: String,
-}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -614,16 +542,11 @@ impl Projection {
     fn apply_turn_event(&mut self, event: &Event) -> Result<()> {
         match event.typ.as_str() {
             "turn/start" => {
-                let payload: TurnStartPayload = decode(event)?;
-                let retry_of = if payload.retry_of_camel != 0 {
-                    payload.retry_of_camel
-                } else {
-                    payload.retry_of_snake
-                };
-                self.start_turn(event, payload.number, payload.attempt, retry_of);
+                let payload: TurnStartFields = decode(event)?;
+                self.start_turn(event, payload.number, payload.attempt, payload.retry_of());
             }
             "turn/end" => {
-                let payload: TurnEndPayload = decode(event)?;
+                let payload: TurnEndFields = decode(event)?;
                 self.end_turn(event, &payload.reason);
             }
             "turn/outline" => {
@@ -691,17 +614,9 @@ impl Projection {
                 if let Some(&index) = self.turn_index.get(&event.turn) {
                     self.turns[index].steps += 1;
                 }
-                if let Some(usage) = &payload.usage {
-                    self.prompt_tokens += first_non_zero(&[
-                        usage.input_tokens_camel,
-                        usage.prompt_tokens,
-                        usage.input_tokens,
-                    ]);
-                    self.completion_tokens += first_non_zero(&[
-                        usage.output_tokens_camel,
-                        usage.completion_tokens,
-                        usage.output_tokens,
-                    ]);
+                if let Some(usage) = fold::message_usage(event.payload.as_ref()) {
+                    self.prompt_tokens += usage.input_tokens;
+                    self.completion_tokens += usage.output_tokens;
                 }
                 if !payload.model.is_empty() {
                     self.meta.model = payload.model;
@@ -837,48 +752,23 @@ impl Projection {
     fn apply_approval_event(&mut self, event: &Event) -> Result<()> {
         match event.typ.as_str() {
             "approval/request" => {
-                let payload: ApprovalRequestPayload = decode(event)?;
-                let id = take_first_non_empty([
-                    payload.approval_id_camel,
-                    payload.id,
-                    payload.approval_id_snake,
-                ]);
-                let id = if id.is_empty() {
-                    format!("seq-{}", event.seq)
-                } else {
-                    id
-                };
-                if self.approval_index.contains_key(&id) {
+                let payload: ApprovalRequestFields = decode(event)?;
+                let approval = payload.into_approval(event);
+                if self.approval_index.contains_key(&approval.id) {
                     return Ok(());
                 }
-                let call_id = take_first_non_empty([payload.call_id_camel, payload.call_id_snake]);
+                let id = approval.id.clone();
                 let index = self.pending_approvals.len();
-                self.pending_approvals.push(Approval {
-                    id: id.clone(),
-                    call_id,
-                    kind: payload.kind,
-                    title: payload.title,
-                    detail: take_first_non_empty([payload.detail, payload.reason]),
-                    turn: event.turn,
-                    seq: event.seq,
-                    ts: event.ts,
-                });
+                self.pending_approvals.push(approval);
                 self.approval_index.insert(id, index);
             }
             "approval/decision" => {
-                let payload: ApprovalDecisionPayload = decode(event)?;
-                let id = first_non_empty(&[
-                    payload.approval_id_camel.as_str(),
-                    payload.id.as_str(),
-                    payload.approval_id_snake.as_str(),
-                ]);
+                let payload: ApprovalDecisionFields = decode(event)?;
+                let id = payload.id();
                 if !id.is_empty() {
                     self.remove_approval(&id);
                 } else {
-                    let call_id = first_non_empty(&[
-                        payload.call_id_camel.as_str(),
-                        payload.call_id_snake.as_str(),
-                    ]);
+                    let call_id = payload.call_id();
                     if !call_id.is_empty() {
                         let ids: Vec<String> = self
                             .pending_approvals
@@ -1259,14 +1149,6 @@ impl Projection {
     }
 }
 
-fn first_non_empty(values: &[&str]) -> String {
-    values
-        .iter()
-        .find(|value| !value.is_empty())
-        .map(|value| (*value).to_string())
-        .unwrap_or_default()
-}
-
 /// Take the first non-empty string instead of copying it out of a payload
 /// that is about to be dropped.
 fn take_first_non_empty<const N: usize>(values: [String; N]) -> String {
@@ -1276,14 +1158,6 @@ fn take_first_non_empty<const N: usize>(values: [String; N]) -> String {
         }
     }
     String::new()
-}
-
-fn first_non_zero(values: &[i64]) -> i64 {
-    values
-        .iter()
-        .copied()
-        .find(|value| *value != 0)
-        .unwrap_or(0)
 }
 
 /// Reasons that mean the turn did not finish normally. The list is a deny-list
