@@ -18,7 +18,7 @@
 
 ## 东西都在哪
 
-二十六个 crate，四层。`architecture.yaml` 是权威；下面这张表是同一份信息，外加
+二十七个 crate，四层。`architecture.yaml` 是权威；下面这张表是同一份信息，外加
 每个 crate 的用途——因为层号不能告诉你一个新文件该放哪一格。
 
 | 层 | Crate | 它拥有什么 |
@@ -44,6 +44,7 @@
 | L2 | `crates/market` | 索引、摘要校验的安装、能发现篡改的卸载 |
 | L2 | `crates/plugin` | 讲 stdio JSON-RPC 的插件宿主 |
 | L2 | `crates/team` | 共享工作板、并行 worker、任务图 |
+| L2 | `crates/run` | 统一运行记录、租约、持久取消与孤儿判定 |
 | L2 | `crates/context` | 压缩块、裁剪、账本 |
 | L3 | `crates/server` | HTTP/1.1 + WebSocket，全部路由 |
 | L3 | `crates/runtime` | 可复用 agent 装配层：桥、上下文工具与 tool wiring |

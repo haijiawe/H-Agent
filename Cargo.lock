@@ -199,6 +199,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-run"
+version = "0.2.1"
+dependencies = [
+ "agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "agent-runtime"
 version = "0.2.1"
 dependencies = [
@@ -303,6 +312,7 @@ version = "0.2.1"
 dependencies = [
  "agent-core",
  "agent-exec",
+ "agent-run",
  "serde",
  "serde_json",
 ]
@@ -315,6 +325,7 @@ dependencies = [
  "agent-exec",
  "agent-llm",
  "agent-net",
+ "agent-run",
  "flate2",
  "regex",
  "rquickjs",

@@ -5,7 +5,7 @@
 ## 放置
 
 - 任务板、mailbox、journal、任务图预检、只读投影放 `src/board/`。
-- `run` 调度器、并发上界、worker 规格、`WorkerRunner` 接缝和后台运行记录 `run_store` 放 `src/execution/`。
+- `run` 调度器、并发上界、worker 规格、`WorkerRunner` 接缝和 `workflow` 执行放 `src/execution/`；运行记录 `RunStore` 已抽到 `agent-run` crate，这里只 re-export。
 - `src/lib.rs` 只放模块清单、公开 re-export 和真正跨两块的共享约束。
 - 测试跟源文件放在同一个文件；跨 board/run 的端到端测试留在 `crates/team/tests/`。
 

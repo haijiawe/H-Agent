@@ -9,5 +9,6 @@ license.workspace = true
 [dependencies]
 agent-core = { path = "../core" }
 agent-exec = { path = "../exec" }
+agent-run = { path = "../run" }
 serde.workspace = true
 serde_json.workspace = true

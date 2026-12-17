@@ -53,8 +53,6 @@ pub mod journal;
 pub mod mailbox;
 #[path = "execution/run.rs"]
 pub mod run;
-#[path = "execution/run_store.rs"]
-pub mod run_store;
 #[path = "board/task-graph.rs"]
 pub mod task_graph;
 #[path = "board/view.rs"]
@@ -71,7 +69,7 @@ pub use board::{
 pub use journal::{Entry, Journal, JournalRead, LeadTxn, JOURNAL_DIR};
 pub use mailbox::{Drain, Mailbox, Message, INBOX_DIR};
 pub use run::{Plan, Report, TaskCounts, WorkerReport, DEFAULT_MAX_PARALLEL, WORKERS_DIR};
-pub use run_store::{RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, RUN_FILE};
+pub use agent_run::{valid_name, RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, MAX_NAME_LEN, RUN_FILE};
 pub use task_graph::{
     validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
 };
@@ -93,68 +91,6 @@ use std::sync::{Mutex, MutexGuard};
 /// timestamp is context for a human reading the file, and losing it must not
 /// lose the message it describes.
 pub(crate) use agent_core::now_millis;
-
-/// The longest name this crate accepts for a worker or a task id.
-///
-/// The bound is not about taste: both names become file names
-/// (`inbox/<name>.jsonl`, `workers/<name>.jsonl`), and Windows refuses paths
-/// over 260 characters without long-path opt-in. 64 leaves room for the
-/// directory part and the extension on every target.
-pub const MAX_NAME_LEN: usize = 64;
-
-/// Is `name` usable as a worker name or a task id?
-///
-/// A worker name is a file name, so this is a security boundary and not a
-/// formatting preference: `..`, a separator, a drive letter or a leading dot
-/// would let a plan write outside `<root>`. Refusing the whole name is
-/// fail-closed; silently sanitising it would make two different plans collide
-/// on one inbox.
-pub fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && !name.starts_with('.')
-        && !name.ends_with('.')
-        && !is_windows_device_name(name)
-        && name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-}
-
-/// Is this one of Windows' reserved device names?
-///
-/// `CON.jsonl`, `NUL.jsonl` and `COM1.jsonl` are not files: the OS opens a
-/// device instead, so a worker called `con` would have a mailbox that silently
-/// discarded its messages. The check is unconditional (not `cfg!(windows)`)
-/// because a team root can be a network share or a copied directory, and a name
-/// that is unsafe on one target is not worth keeping safe only on that target.
-fn is_windows_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
-}
 
 /// Take a lock, recovering from poisoning.
 ///

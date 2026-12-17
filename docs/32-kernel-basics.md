@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | 契约基础层 | `agent-core`、`agent-config` | 事件信封与错误模型、配置与默认值 |
 | 平台能力层 | `agent-exec`、`agent-sandbox`、`agent-mcp`、`agent-skill`、`agent-net`、`agent-experts`、`agent-workbench` | 进程与沙箱、外部能力接入（MCP/技能/工作台/专家）、网络 |
-| 核心运行时层 | `agent-session`、`agent-llm`、`agent-tool`、`agent-protocol`、`agent-agent`、`agent-store`、`agent-subagent`、`agent-goal`、`agent-schedule`、`agent-market`、`agent-plugin`、`agent-team`、`agent-context` | 日志与投影、模型协议、工具与安全、回合循环、索引存储、子代理、目标、调度、团队、上下文与扩展 |
+| 核心运行时层 | `agent-session`、`agent-llm`、`agent-tool`、`agent-protocol`、`agent-agent`、`agent-store`、`agent-subagent`、`agent-goal`、`agent-schedule`、`agent-market`、`agent-plugin`、`agent-team`、`agent-run`、`agent-context` | 日志与投影、模型协议、工具与安全、回合循环、索引存储、子代理、目标、调度、团队、上下文与扩展 |
 | 宿主装配与接口层 | `agent-runtime`、`agent-kernel`、`agent-server`、`agent-cli` | 把能力装配成可运行宿主、稳定门面，以及 HTTP/WS 与命令行接口 |
 
 一次嵌入最少只需要五个部件就能跑起来：**事件日志**（`Store` / `EventLog`）→ **模型 Provider**（`Provider` / `Stream`）→ **回合循环**（`Agent::run`）→ **工具执行面**（`ToolRunner` + `Executor`）→ **宿主装配**（`Runtime` / `Host`）。这是最短嵌入路径，不是内核的全部；其余能力（压缩、子代理、团队、目标、计划模式、扩展与多宿主接口）都在后面逐项列出。
@@ -97,8 +97,8 @@
 | 子代理生命周期 | 创建、fork、resume、取消、等待、实时控制（send/interrupt/list/wait） | `crates/subagent`（`lifecycle/`、`runner/`、`tool/`） |
 | 子代理后端 | 进程内 `Agent` 与 `ProcessBackend`（本树自己的 worker，单行 JSONL 协议）；外部客户端子代理后端已移除 | `crates/subagent`（`runner/`） |
 | 多智能体协作 | 团队共享工作板、并行 worker、任务图与租约回收 | `crates/team` |
-| 工作流工具 | 把脚本/工作流编排成前台或后台运行，后台记录原子写入 `<boards>/<id>/run.json`，支持轮询、列表、跨进程持久取消请求、在原有任务板上续跑已完成/未完成步骤与遗留运行孤儿化；旧 `job.json` 仍可读 | `crates/runtime`（`bridges/`） |
-| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、持久取消请求、结果与错误；单次运行文件锁串行化写入，心跳续租并观察取消请求，租约过期或失去持有者的遗留运行标记为 `orphaned` | `crates/team`（`execution/run_store.rs`） |
+| 工作流工具 | 把脚本/工作流编排成前台或后台运行，每次运行都把记录原子写入 `<boards>/<id>/run.json`，支持轮询、列表、跨进程持久取消请求、在原有任务板上续跑已完成/未完成步骤与遗留运行孤儿化；旧 `job.json` 仍可读 | `crates/runtime`（`bridges/`） |
+| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、持久取消请求、结果与错误；单次运行文件锁串行化写入，心跳续租并观察取消请求，租约过期或失去持有者的遗留运行标记为 `orphaned`；工作流与进程 `job` 共用该记录，后者保留 `.agent/jobs/<id>.json` 兼容清单 | `crates/run`（`src/lib.rs`） |
 | 工作流文档 | `Workflow` 声明步骤依赖与可选 `maxParallel`，按层调度、已完成步骤不重跑、失败层跳过后续并在报告保留 worker 输出文本 | `crates/team`（`execution/workflow.rs`） |
 
 ## 7. 扩展机制

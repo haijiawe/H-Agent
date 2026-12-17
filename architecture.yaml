@@ -12,7 +12,7 @@ version: 1
 layers:
   L0: [agent-core, agent-config]
   L1: [agent-exec, agent-sandbox, agent-mcp, agent-skill, agent-net, agent-experts, agent-workbench]
-  L2: [agent-session, agent-llm, agent-tool, agent-protocol, agent-agent, agent-store, agent-subagent, agent-goal, agent-schedule, agent-market, agent-plugin, agent-team, agent-context]
+  L2: [agent-session, agent-llm, agent-tool, agent-protocol, agent-agent, agent-store, agent-subagent, agent-goal, agent-schedule, agent-market, agent-plugin, agent-team, agent-run, agent-context]
   L3: [agent-server, agent-runtime, agent-kernel, agent-cli]
 
 # Same-layer edges the layer rule cannot judge but §2 forbids outright.

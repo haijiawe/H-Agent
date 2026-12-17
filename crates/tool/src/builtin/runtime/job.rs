@@ -18,6 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_exec::{Command, Pipe};
+use agent_run::{RunRecord, RunStatus, RunStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -158,6 +159,78 @@ fn next_job_id() -> String {
         std::process::id(),
         NEXT_JOB.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// Canonical kernel run records for process jobs live beside the frozen
+/// `.agent/jobs/<id>.json` CLI manifests, under `.agent/runs/<id>/run.json`.
+fn run_store(workspace: &Path) -> RunStore {
+    RunStore::new(crate::state::dir(workspace).join("runs"))
+}
+
+fn workspace_from_log(log: &Path) -> Option<&Path> {
+    log.parent()?.parent()?.parent()
+}
+
+fn run_status_of(status: JobStatus) -> RunStatus {
+    match status {
+        JobStatus::Running => RunStatus::Running,
+        JobStatus::Exited => RunStatus::Completed,
+        JobStatus::Failed | JobStatus::Timeout => RunStatus::Failed,
+        JobStatus::Killed => RunStatus::Cancelled,
+        JobStatus::Orphaned => RunStatus::Orphaned,
+    }
+}
+
+fn run_record_from_job(job: &JobRecord) -> RunRecord {
+    let status = run_status_of(job.status);
+    let name = if job.description.trim().is_empty() {
+        job.command.clone()
+    } else {
+        job.description.clone()
+    };
+    let mut record = RunRecord::new(job.id.clone(), "process", name);
+    record.started_at = i64::try_from(job.started_unix_ms).unwrap_or(i64::MAX);
+    record.finished_at = job
+        .finished_unix_ms
+        .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX));
+    record.owner_pid = if job.owned {
+        Some(std::process::id())
+    } else {
+        None
+    };
+    record.status = status;
+    if status.is_terminal() {
+        record.lease_until = None;
+    }
+    record.error = job.error.clone().or_else(|| {
+        if job.status == JobStatus::Timeout {
+            Some(format!("job timed out after {} ms", job.timeout_ms))
+        } else {
+            None
+        }
+    });
+    record.result = Some(json!({
+        "jobStatus": job.status.as_str(),
+        "command": job.command,
+        "description": job.description,
+        "exitCode": job.exit_code,
+        "timeoutMs": job.timeout_ms,
+        "log": format!("{}/jobs/{}.log", crate::state::DIR, job.id),
+    }));
+    record
+}
+
+fn sync_run_record(workspace: &Path, job: &JobRecord) -> Option<String> {
+    let store = run_store(workspace);
+    let record = run_record_from_job(job);
+    match store.load(&job.id) {
+        Ok(Some(existing)) if existing == record => None,
+        Ok(_) => store
+            .save(&record)
+            .err()
+            .map(|err| format!("could not write run record for {}: {err}", job.id)),
+        Err(err) => Some(format!("could not read run record for {}: {err}", job.id)),
+    }
 }
 
 fn jobs_dir(workspace: &Path) -> PathBuf {
@@ -432,14 +505,30 @@ impl JobManager {
             timeout_ms: job.timeout_ms,
         };
         let path = job.log.with_extension("json");
-        let body = match serde_json::to_vec_pretty(&manifest) {
-            Ok(body) => body,
-            Err(err) => return Some(format!("could not encode {:?}: {err}", path)),
-        };
-        if let Err(err) = fs::write(&path, body) {
-            return Some(format!("could not write {:?}: {err}", path));
+        let mut problems = Vec::new();
+        match serde_json::to_vec_pretty(&manifest) {
+            Ok(body) => {
+                if let Err(err) = fs::write(&path, body) {
+                    problems.push(format!("could not write {:?}: {err}", path));
+                }
+            }
+            Err(err) => problems.push(format!("could not encode {:?}: {err}", path)),
         }
-        None
+        if let Some(workspace) = workspace_from_log(&job.log) {
+            if let Some(problem) = sync_run_record(workspace, job) {
+                problems.push(problem);
+            }
+        } else {
+            problems.push(format!(
+                "could not locate workspace for run record from {:?}",
+                job.log
+            ));
+        }
+        if problems.is_empty() {
+            None
+        } else {
+            Some(problems.join("; "))
+        }
     }
 
     /// Recover manifests for this workspace. Only entries this process does not
@@ -529,8 +618,12 @@ impl JobManager {
                     existing.log_truncated.store(true, Ordering::Relaxed);
                     existing.log_dropped.store(dropped, Ordering::Relaxed);
                 }
+                if let Some(job) = jobs.get(&manifest.id) {
+                    let _ = sync_run_record(workspace, job);
+                }
                 continue;
             }
+            let recovered_id = manifest.id.clone();
             jobs.insert(
                 manifest.id.clone(),
                 JobRecord {
@@ -560,6 +653,9 @@ impl JobManager {
                     owned: false,
                 },
             );
+            if let Some(job) = jobs.get(&recovered_id) {
+                let _ = sync_run_record(workspace, job);
+            }
         }
     }
 
@@ -1685,6 +1781,13 @@ mod tests {
         let listed = tool.call(call(&dir, json!({"action":"list"})));
         assert!(!listed.is_error);
         assert!(listed.output.contains(&id), "{}", listed.output);
+        let record = run_store(&dir)
+            .load(&id)
+            .expect("load run record")
+            .expect("process job has a unified run record");
+        assert_eq!(record.kind, "process");
+        assert_eq!(record.status, RunStatus::Completed);
+        assert_eq!(record.result.expect("result")["jobStatus"], json!("exited"));
     }
 
     #[test]
@@ -1732,6 +1835,11 @@ mod tests {
             "a dead pid must not keep running: {}",
             listed.output
         );
+        let record = run_store(&dir)
+            .load(id)
+            .expect("load run record")
+            .expect("discovered job is mirrored into the run store");
+        assert_eq!(record.status, RunStatus::Orphaned);
     }
 
     #[test]

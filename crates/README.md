@@ -1,4 +1,4 @@
-# crates/ — 二十六个 crate，一个边界一个
+# crates/ — 二十七个 crate，一个边界一个
 
 每加一个 crate 就是承诺一个别人不能越过的缝。这里不是「按功能分文件夹」，而是**按依赖方向分层**：
 低层不知道高层存在，`tools/archcheck` 会把指向上层的 `Cargo.toml` 依赖变成构建失败。
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config` |
 | **L1** | 与外界打交道的**机制**：起进程、关进程、连网络、说 MCP、读技能、读名册、读工作台 | 可以依赖 L0 | `exec`、`sandbox`、`mcp`、`skill`、`net`、`experts`、`workbench` |
-| **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`context` |
+| **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`run`、`context` |
 | **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `agent` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
 
 分层图写在根目录 `architecture.yaml` 里，不是在某个人的脑子里；`crate.undeclared`（用了没声明的 crate）、
@@ -48,6 +48,7 @@
 | [`market/`](market/README.md) | L2 | 市场索引、校验摘要再安装、被改过就拒绝删除 |
 | [`plugin/`](plugin/README.md) | L2 | 插件宿主：子进程讲 stdio JSON-RPC |
 | [`team/`](team/README.md) | L2 | 共享工作板 + 每 worker 一个信箱的并行 |
+| [`run/`](run/README.md) | L2 | 统一运行记录、租约、持久取消与孤儿判定 |
 | [`context/`](context/README.md) | L2 | 可命名、可还原、可搜索的压缩块 |
 | [`server/`](server/README.md) | L3 | 日志之上的 HTTP/1.1 与 WebSocket |
 | [`runtime/`](runtime/README.md) | L3 | 可复用 agent 装配层：桥、上下文工具与 tool wiring |

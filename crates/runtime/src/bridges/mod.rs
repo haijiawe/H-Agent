@@ -830,6 +830,20 @@ fn sanitise(id: &str) -> String {
     out
 }
 
+/// Foreground runs use the same job-id space as background runs. The call id
+/// is sanitised; an id that still fails the run-store rules is shortened to a
+/// deterministic hash so a record write never refuses an otherwise valid run.
+fn foreground_job_id(call_id: &str) -> String {
+    let base = sanitise(call_id);
+    if agent_team::valid_name(&base) {
+        return base;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    base.hash(&mut hasher);
+    format!("wf-{:016x}", hasher.finish())
+}
+
 // ---------------------------------------------------------------------------
 // The subagent-backed worker runner
 // ---------------------------------------------------------------------------
@@ -1591,22 +1605,120 @@ impl WorkflowTool {
         Ok(self.workspace.join(candidate))
     }
 
-    fn run_blocking(
-        &self,
-        workflow: &agent_team::Workflow,
-        job_id: &str,
-    ) -> std::result::Result<agent_team::WorkflowReport, String> {
-        let board_root = self.root.join(sanitise(job_id));
-        let board = agent_team::Board::open(&board_root)
-            .map_err(|err| format!("open board {}: {err}", board_root.display()))?;
-        agent_team::run_workflow(
-            workflow,
-            &board,
-            &board_root,
-            self.runner.as_ref(),
-            self.parallel,
-        )
-        .map_err(|err| format!("run {}: {}", workflow.name, err.message()))
+    /// Run a foreground workflow under a durable run record so it can be
+    /// listed, inspected, cancelled from another thread, and resumed later.
+    fn run_foreground(&self, call_id: &str, workflow: &agent_team::Workflow) -> ToolResult {
+        let job_id = foreground_job_id(call_id);
+        let store = self.store();
+        let mut record =
+            agent_team::RunRecord::new(job_id.clone(), "workflow", workflow.name.clone());
+        if let Err(err) = store.save(&record) {
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!("{WORKFLOW_TOOL_NAME}: write run record for {job_id}: {err}"),
+            );
+        }
+        let cancel = register_active(&self.root, &job_id);
+        let board_root = self.root.join(&job_id);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || -> agent_core::Result<agent_team::WorkflowReport> {
+                let board = agent_team::Board::open(&board_root)?;
+                agent_team::run_workflow_with_cancel(
+                    workflow,
+                    &board,
+                    &board_root,
+                    self.runner.as_ref(),
+                    self.parallel,
+                    Some(Arc::clone(&cancel)),
+                )
+            },
+        ));
+        clear_active(&self.root, &job_id);
+        let report = match outcome {
+            Ok(Ok(report)) => report,
+            Ok(Err(err)) => {
+                record.settle(
+                    agent_team::RunStatus::Failed,
+                    None,
+                    Some(err.message().to_string()),
+                );
+                let _ = store.save(&record);
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: run {}: {}", workflow.name, err.message()),
+                );
+            }
+            Err(_) => {
+                record.settle(
+                    agent_team::RunStatus::Failed,
+                    None,
+                    Some("workflow worker panicked before settling".into()),
+                );
+                let _ = store.save(&record);
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: run {}: worker panicked", workflow.name),
+                );
+            }
+        };
+        let result = match serde_json::to_value(&report) {
+            Ok(value) => value,
+            Err(err) => {
+                record.settle(
+                    agent_team::RunStatus::Failed,
+                    None,
+                    Some(format!("encode report: {err}")),
+                );
+                let _ = store.save(&record);
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: encode report: {err}"),
+                );
+            }
+        };
+        let completed = report.ok();
+        if cancel.load(Ordering::SeqCst) && !completed {
+            record.settle(
+                agent_team::RunStatus::Cancelled,
+                Some(result),
+                Some("workflow cancelled".into()),
+            );
+        } else {
+            record.settle(
+                if completed {
+                    agent_team::RunStatus::Completed
+                } else {
+                    agent_team::RunStatus::Incomplete
+                },
+                Some(result),
+                None,
+            );
+        }
+        if let Err(err) = store.save(&record) {
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!("{WORKFLOW_TOOL_NAME}: save run record for {job_id}: {err}"),
+            );
+        }
+        let (text, cut) = truncate(&render_workflow(&report), effective_limits(self.limits));
+        let mut out = ToolResult::ok(text);
+        out.truncated = cut;
+        out.meta.insert("jobId".into(), json!(job_id));
+        out.meta.insert("status".into(), json!(record.status.as_str()));
+        out.meta.insert("workflow".into(), json!(record.name));
+        attach_report_meta(&mut out, &report);
+        match record.status {
+            agent_team::RunStatus::Incomplete => {
+                out.is_error = true;
+                out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
+            }
+            agent_team::RunStatus::Cancelled => {
+                out.is_error = true;
+                out.code = CODE_IO_ERROR.to_string();
+            }
+            _ => {}
+        }
+        out
     }
 
     fn status(&self, job_id: &str) -> ToolResult {
@@ -2232,27 +2344,7 @@ impl Tool for WorkflowTool {
             return self.start_background(&call.id, workflow);
         }
 
-        let report = match self.run_blocking(&workflow, &call.id) {
-            Ok(report) => report,
-            Err(why) => {
-                return ToolResult::error(
-                    CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
-                )
-            }
-        };
-
-        let (text, cut) = truncate(&render_workflow(&report), effective_limits(self.limits));
-        let mut out = ToolResult::ok(text);
-        out.truncated = cut;
-        attach_report_meta(&mut out, &report);
-        if !report.ok() {
-            // A run where a step failed is still an answer: the report says
-            // which step, and the caller can fix the prompt rather than guess.
-            out.is_error = true;
-            out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
-        }
-        out
+        self.run_foreground(&call.id, &workflow)
     }
 }
 
@@ -2471,6 +2563,20 @@ mod tests {
         assert_eq!(out.meta.get("levels"), Some(&json!(2)));
         assert!(out.output.contains("read (ok)"), "{}", out.output);
         assert!(out.output.contains("test (ok)"), "{}", out.output);
+        let job_id = out
+            .meta
+            .get("jobId")
+            .and_then(Value::as_str)
+            .expect("foreground run returns a jobId");
+        assert_eq!(out.meta.get("status"), Some(&json!("completed")));
+        let record = agent_team::RunStore::new(base.join("boards"))
+            .load(job_id)
+            .expect("load")
+            .expect("foreground workflow writes a run record");
+        assert_eq!(record.status, agent_team::RunStatus::Completed);
+        let listed = tool.call(workflow_call(json!({"list": true})));
+        assert_eq!(listed.meta.get("count"), Some(&json!(1)));
+        assert_eq!(listed.meta["jobs"][0]["jobId"], json!(job_id));
         let _ = std::fs::remove_dir_all(&base);
     }
 

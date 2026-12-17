@@ -7,8 +7,10 @@
 //! progress; this file only answers "what happened to the run as a whole".
 //!
 //! Records live at `<root>/<runId>/run.json`, written atomically so a crash
-//! leaves either the old record or the new one. One layout is shared by
-//! workflow jobs today and by process/goal runs when they adopt it.
+//! leaves either the old record or the new one. Workflow jobs and process jobs
+//! share this layout; frozen per-feature manifests remain readable views.
+
+#![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +18,67 @@ use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{valid_name, write_atomic};
+pub(crate) use agent_core::now_millis;
+
+/// The longest name accepted for a run, worker or task id.
+pub const MAX_NAME_LEN: usize = 64;
+
+/// Is `name` usable as a run id or file-backed name?
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !is_windows_device_name(name)
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+}
+
+fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    let temp = path.with_extension("tmp");
+    {
+        let mut handle = std::fs::File::create(&temp)?;
+        handle.write_all(bytes)?;
+        handle.flush()?;
+    }
+    if let Err(error) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.into());
+    }
+    Ok(())
+}
 
 /// File name of one durable run record under its run directory.
 pub const RUN_FILE: &str = "run.json";
