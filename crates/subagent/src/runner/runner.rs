@@ -516,6 +516,44 @@ impl Runner {
         Ok(())
     }
 
+    /// Resume a continuable child on a background thread, delivering this
+    /// turn's settlement to the parent inbox like [`Runner::spawn`]. The
+    /// caller already knows the child id (it is resuming it), so no catalog
+    /// row is written and the id can be returned immediately.
+    pub fn spawn_resume(
+        self: &Arc<Self>,
+        child_id: impl Into<String>,
+        prompt: impl Into<String>,
+        system: impl Into<String>,
+        model: impl Into<String>,
+    ) -> Result<()> {
+        if self.options.parent_log.is_none() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                "subagent: background resume needs a parent log to deliver its notice to",
+            ));
+        }
+        let runner = Arc::clone(self);
+        let child_id = child_id.into();
+        let prompt = prompt.into();
+        let system = system.into();
+        let model = model.into();
+        std::thread::spawn(move || {
+            let cancel = Cancel::default();
+            if !runner.acquire(&cancel) {
+                let _ = runner.leave_settlement(&Err(agent_core::Error::new(
+                    ErrorKind::Refused,
+                    "subagent: the resumed child was cancelled before it started",
+                )));
+                return;
+            }
+            let out = runner.resume(&child_id, &prompt, &system, &model);
+            runner.semaphore().release();
+            let _ = runner.leave_settlement(&out);
+        });
+        Ok(())
+    }
+
     /// Record how a child ended as a `next-turn` message for the parent. The
     /// notice is the same text the synchronous path would have returned, so a
     /// reader cannot tell which delivery shape a child used from its words
@@ -527,13 +565,25 @@ impl Runner {
         let notice = match out {
             Ok(run) => {
                 let name = run.name.clone().unwrap_or_else(|| run.id.clone());
-                crate::continuation::settlement_notice(
+                let mut notice = crate::continuation::settlement_notice(
                     &name,
                     run.stop_reason(),
                     run.mode,
                     &run.text,
                     run.structured.as_ref(),
-                )
+                );
+                // A background result arrives a turn later, when the original
+                // tool result is out of reach. Carry the session id with the
+                // notice so the parent can steer or resume the same child
+                // instead of starting a fresh one from memory.
+                notice.push_str(&format!("\nsession: {}", run.id));
+                if run.mode == Mode::Continuable {
+                    notice.push_str(&format!(
+                        " (continuable; continue with subagent resume={})",
+                        run.id
+                    ));
+                }
+                notice
             }
             // A child that never started has no closing text to quote, but the
             // parent still has to learn that its delegation went nowhere.

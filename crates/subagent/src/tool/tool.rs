@@ -56,7 +56,7 @@ pub fn tool_schema() -> Value {
             },
             "continuable": {
                 "type": "boolean",
-                "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with a tool that resumes it. Defaults to false (one-shot)."
+                "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with resume (foreground or background). Defaults to false (one-shot); set true if you plan to continue this session."
             },
             "label": {
                 "type": "string",
@@ -64,11 +64,11 @@ pub fn tool_schema() -> Value {
             },
             "resume": {
                 "type": "string",
-                "description": "Resume this continuable child (its session id) with `prompt` instead of starting a new one. The child must have been created with continuable:true and not have ended; its schema is fixed from creation, so `schema` may not be set here."
+                "description": "Resume this continuable child (its session id) with `prompt` instead of starting a new one. The child must have been created with continuable:true and not have ended; its schema is fixed from creation, so `schema` may not be set here. Combine with background:true to run this turn asynchronously and get its answer as a later message."
             },
             "background": {
                 "type": "boolean",
-                "description": "Start the child and return immediately instead of waiting for its answer. The answer arrives later as a message in a later turn, so you can keep working in the meantime. Cannot be combined with `schema`."
+                "description": "Start the child and return immediately instead of waiting for its answer. The answer arrives later as a message containing its session id, so you can keep working, steer it with send_message, or resume it later. With resume set, continues that session asynchronously. Cannot be combined with `schema`."
             },
             "tools": {
                 "type": "array",
@@ -190,12 +190,6 @@ impl Tool for DelegateTool {
         // change the schema (that was fixed when the child was created) and it
         // writes no new catalog row (the child already has one).
         if !args.resume.trim().is_empty() {
-            if args.background {
-                return ToolResult::error(
-                    ERR_BAD_ARGS,
-                    "subagent: background cannot be combined with resume; resume runs one turn and returns its answer",
-                );
-            }
             if args.schema.is_some() {
                 return ToolResult::error(
                     ERR_BAD_ARGS,
@@ -213,6 +207,22 @@ impl Tool for DelegateTool {
                     ERR_BAD_ARGS,
                     "subagent: resume cannot set inherit; the child's starting history is fixed when it is created",
                 );
+            }
+            if args.background {
+                let id = args.resume.trim().to_string();
+                return match self.runner.spawn_resume(
+                    &id,
+                    &args.prompt,
+                    &args.system,
+                    &args.model,
+                ) {
+                    Ok(()) => ToolResult::ok(
+                        "subagent: resumed in the background; this turn's answer will arrive as a message in a later turn.",
+                    )
+                    .with_meta("background", json!(true))
+                    .with_meta("sessionId", json!(id)),
+                    Err(e) => result(ChildRun::default(), Some(e), false),
+                };
             }
             let canceller = &self.runner.options().canceller;
             if canceller.is_cancelled() {
@@ -329,7 +339,7 @@ impl Tool for DelegateTool {
                 label,
             ) {
                 Ok(()) => ToolResult::ok(
-                    "subagent: started in the background; its answer will arrive as a message in a later turn.",
+                    "subagent: started in the background; its answer will arrive as a message in a later turn. Pass continuable:true to keep the session resumable; list_agents shows its session id while it runs.",
                 )
                 .with_meta("background", json!(true)),
                 Err(e) => result(ChildRun::default(), Some(e), false),

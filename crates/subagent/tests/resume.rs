@@ -535,18 +535,106 @@ fn a_background_delegation_honours_model_system_and_the_requested_mode() {
     );
     assert_eq!(provider.requests()[0].model, "bg-model");
 
-    let bad = runner.tool().call(Call::new(
+}
+
+/// Continuing a session asynchronously uses the same child log: the tool
+/// returns at once with the known session id, and this turn's answer arrives
+/// later as a parent inbox notice that carries the id for further turns.
+#[test]
+fn a_background_resume_continues_the_same_child_and_delivers_its_notice_later() {
+    let dir = TempDir::new("resume-background");
+    std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
+    let parent_log = dir.sessions().join("parent.jsonl");
+    {
+        let store = agent_session::Store::open(&parent_log, agent_session::Options::default())
+            .expect("parent store");
+        store
+            .append(&agent_core::Event::new(
+                "parent",
+                agent_core::EventType::SESSION_START,
+                Some(serde_json::json!({"workspace": "w", "model": "test-model", "startedBy": "cli"})),
+            ))
+            .expect("append");
+    }
+
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_response("first answer"),
+        text_response("second answer"),
+    ]));
+    let mut opt = Options::new(
+        provider,
+        dir.path(),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+        "test-model".to_string(),
+    );
+    opt.parent_session_id = "parent".into();
+    opt.parent_log = Some(parent_log.clone());
+    let runner = Arc::new(Runner::new(opt).expect("runner"));
+    let tool = runner.tool();
+
+    let first = tool.call(Call::new(
+        "c1",
+        "subagent",
+        serde_json::json!({"prompt": "start the job", "continuable": true}),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+    ));
+    assert!(!first.is_error, "{}", first.output);
+    let id = first.meta["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let again = tool.call(Call::new(
         "c2",
         "subagent",
         serde_json::json!({
-            "prompt": "again",
+            "prompt": "continue the job",
+            "resume": id,
             "background": true,
-            "resume": "20260101-000000-deadbeef",
         }),
         dir.path().join("workspace").to_string_lossy().into_owned(),
     ));
-    assert!(bad.is_error);
-    assert!(bad.output.contains("background cannot be combined with resume"), "{}", bad.output);
+    assert!(!again.is_error, "{}", again.output);
+    assert_eq!(again.meta.get("background"), Some(&serde_json::json!(true)));
+    assert_eq!(again.meta.get("sessionId"), Some(&serde_json::json!(id)));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let store = agent_session::Store::open(&parent_log, agent_session::Options::default())
+            .expect("parent store");
+        let mut events = Vec::new();
+        store
+            .read_from(0, |ev| {
+                events.push(ev.clone());
+                Ok(())
+            })
+            .expect("read");
+        let inbox = agent_agent::inbox::fold(&events);
+        if let Some(msg) = inbox.next_turn.first() {
+            assert!(msg.text.contains("second answer"), "{}", msg.text);
+            assert!(msg.text.contains(&id), "the notice names the session: {}", msg.text);
+            assert!(msg.text.contains("continuable"), "{}", msg.text);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no notice arrived");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let events = child_events(&dir, &id);
+    assert_eq!(count(&events, "turn/end"), 2, "same child log got a second turn");
+    assert!(last(&events, "session/end").is_none(), "still continuable");
+}
+
+/// A background resume for a runner without a parent log cannot deliver its
+/// answer, so it is refused up front instead of losing the result in a thread.
+#[test]
+fn background_resume_without_a_parent_log_is_refused() {
+    let dir = TempDir::new("resume-no-parent-log");
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let runner = runner_with(&dir, provider);
+    let err = runner
+        .spawn_resume("20260101-000000-deadbeef", "again", "", "")
+        .expect_err("no parent log means nowhere to deliver");
+    assert!(err.message().contains("parent log"), "{}", err.message());
 }
 
 /// A backend that records what it was asked. The seam worth checking is what the
