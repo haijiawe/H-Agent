@@ -117,7 +117,10 @@ fn manifest_version() -> u32 {
 
 /// One request file consumed by `h-agent job daemon`. The tool writes it
 /// atomically; the daemon deletes it after acting. An unreadable or unknown
-/// request is deleted and logged, never guessed at.
+/// request is deleted and logged, never guessed at. Requests name one daemon
+/// instance (`target_pid` + `target_started_unix_ms`) so a request left behind
+/// by a dead or timed-out daemon is never replayed by a later one, including
+/// after a policy change.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DaemonRequest {
@@ -133,6 +136,10 @@ struct DaemonRequest {
     timeout_ms: u64,
     #[serde(default)]
     requested_unix_ms: u64,
+    #[serde(default)]
+    target_pid: u32,
+    #[serde(default)]
+    target_started_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rerun_of: Option<String>,
 }
@@ -563,6 +570,7 @@ impl JobManager {
     /// so, because deleting it could discard a job the daemon is about to run.
     fn daemon_start(
         &self,
+        daemon: &DaemonManifest,
         command: &str,
         description: &str,
         timeout_ms: u64,
@@ -578,6 +586,8 @@ impl JobManager {
             description: description.trim().to_string(),
             timeout_ms,
             requested_unix_ms: now_unix_ms(),
+            target_pid: daemon.pid,
+            target_started_unix_ms: daemon.started_unix_ms,
             rerun_of: rerun_of.map(str::to_string),
         };
         if let Err(err) = write_daemon_request(workspace, &request) {
@@ -625,7 +635,7 @@ impl JobManager {
         }
     }
 
-    fn daemon_kill(&self, id: &str, workspace: &Path) -> ToolResult {
+    fn daemon_kill(&self, daemon: &DaemonManifest, id: &str, workspace: &Path) -> ToolResult {
         let request = DaemonRequest {
             version: manifest_version(),
             action: "kill".into(),
@@ -634,6 +644,8 @@ impl JobManager {
             description: String::new(),
             timeout_ms: 0,
             requested_unix_ms: now_unix_ms(),
+            target_pid: daemon.pid,
+            target_started_unix_ms: daemon.started_unix_ms,
             rerun_of: None,
         };
         match write_daemon_request(workspace, &request) {
@@ -856,8 +868,15 @@ impl JobManager {
                 format!("job: blocked: {reason}; nothing was started"),
             );
         }
-        if self.active_daemon(workspace).is_some() {
-            return self.daemon_start(command, description, timeout_ms, rerun_of, workspace);
+        if let Some(daemon) = self.active_daemon(workspace) {
+            return self.daemon_start(
+                &daemon,
+                command,
+                description,
+                timeout_ms,
+                rerun_of,
+                workspace,
+            );
         }
         self.start_with_id(
             command,
@@ -1487,8 +1506,8 @@ impl JobManager {
                 }
             }
         }
-        if daemon.is_some() {
-            return self.daemon_kill(id, workspace);
+        if let Some(daemon) = daemon.as_ref() {
+            return self.daemon_kill(daemon, id, workspace);
         }
         ToolResult::error(
             "job_owner_unreachable",
@@ -1834,7 +1853,7 @@ pub fn serve_daemon(
     let _ = log.flush();
     let mut last_beat = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        if process_daemon_requests(&manager, &workspace, log) {
+        if process_daemon_requests(&manager, &workspace, started, log) {
             break;
         }
         if last_beat.elapsed() >= DAEMON_HEARTBEAT {
@@ -1897,6 +1916,8 @@ pub fn stop_daemon(workspace: &Path, timeout: Duration) -> Result<(), String> {
         description: String::new(),
         timeout_ms: 0,
         requested_unix_ms: now_unix_ms(),
+        target_pid: manifest.pid,
+        target_started_unix_ms: manifest.started_unix_ms,
         rerun_of: None,
     };
     write_daemon_request(&workspace, &request)?;
@@ -2051,6 +2072,7 @@ pub fn prune_jobs(workspace: &Path) -> Result<PruneReport, String> {
 fn process_daemon_requests(
     manager: &Arc<JobManager>,
     workspace: &Path,
+    started_unix_ms: u64,
     log: &mut dyn Write,
 ) -> bool {
     let entries = match fs::read_dir(requests_dir(workspace)) {
@@ -2095,6 +2117,21 @@ fn process_daemon_requests(
                 continue;
             }
         };
+        if request.target_pid != std::process::id()
+            || request.target_started_unix_ms != started_unix_ms
+        {
+            let _ = writeln!(
+                log,
+                "h-agent job daemon: discarding request {} for daemon pid {} (started {}); this daemon is pid {} (started {})",
+                path.display(),
+                request.target_pid,
+                request.target_started_unix_ms,
+                std::process::id(),
+                started_unix_ms
+            );
+            let _ = fs::remove_file(&path);
+            continue;
+        }
         if request.action == "stop" {
             let _ = writeln!(log, "h-agent job daemon: stop requested");
             let _ = fs::remove_file(&path);
@@ -2549,6 +2586,101 @@ mod tests {
         let text = String::from_utf8_lossy(&log);
         assert!(text.contains("stop requested"), "{text}");
         assert!(text.contains("h-agent job daemon: stopped"), "{text}");
+    }
+
+    #[test]
+    fn a_new_daemon_discards_requests_targeted_at_an_earlier_instance() {
+        let dir = scratch("daemon-stale-request");
+        let requests = requests_dir(&dir);
+        fs::create_dir_all(&requests).expect("requests dir");
+        // Same pid on purpose (an in-process host or a reused pid): the start
+        // timestamp is what proves this request belongs to another instance.
+        write_daemon_request(
+            &dir,
+            &DaemonRequest {
+                version: manifest_version(),
+                action: "start".into(),
+                id: "jstale".into(),
+                command: "echo stale".into(),
+                description: "must not run".into(),
+                timeout_ms: 0,
+                requested_unix_ms: 1,
+                target_pid: std::process::id(),
+                target_started_unix_ms: 1,
+                rerun_of: None,
+            },
+        )
+        .expect("stale start request");
+        write_daemon_request(
+            &dir,
+            &DaemonRequest {
+                version: manifest_version(),
+                action: "stop".into(),
+                id: String::new(),
+                command: String::new(),
+                description: String::new(),
+                timeout_ms: 0,
+                requested_unix_ms: 1,
+                target_pid: std::process::id(),
+                target_started_unix_ms: 1,
+                rerun_of: None,
+            },
+        )
+        .expect("stale stop request");
+        // Pre-binding requests without target fields must also fail closed.
+        fs::write(
+            requests.join("req-legacy.json"),
+            r#"{"version":1,"action":"stop","id":"","command":"","description":"","timeoutMs":0,"requestedUnixMs":1}"#,
+        )
+        .expect("legacy stop request");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let daemon_stop = Arc::clone(&stop);
+        let daemon_dir = dir.clone();
+        let daemon = thread::spawn(move || {
+            let mut log = Vec::new();
+            let result = serve_daemon(&daemon_dir, None, daemon_stop, &mut log);
+            (result, log)
+        });
+        for _ in 0..100 {
+            if daemon_active(&dir).is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(daemon_active(&dir).is_some(), "daemon did not start");
+
+        let mut emptied = false;
+        for _ in 0..150 {
+            let remaining = fs::read_dir(&requests)
+                .map(|entries| entries.flatten().count())
+                .unwrap_or(0);
+            if remaining == 0 {
+                emptied = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(emptied, "stale requests were not removed");
+        assert!(
+            daemon_active(&dir).is_some(),
+            "a stop request for an earlier daemon must not stop this one"
+        );
+        assert!(
+            !jobs_dir(&dir).join("jstale.json").exists(),
+            "a start request for an earlier daemon must not create a job"
+        );
+
+        let outcome = stop_daemon(&dir, Duration::from_secs(3));
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let (result, log) = daemon.join().expect("daemon thread");
+        assert!(result.is_ok(), "{result:?}");
+        let text = String::from_utf8_lossy(&log);
+        assert_eq!(
+            text.matches("discarding request").count(),
+            3,
+            "three stale requests should be discarded: {text}"
+        );
     }
 
     #[test]

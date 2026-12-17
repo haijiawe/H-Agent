@@ -120,7 +120,9 @@ h-agent job prune --workspace <dir>
 （模式、额外可写路径、网络开关）与每秒心跳，并消费 `.h-agent/jobs/requests/`
 下的请求。只要 pid 活着、心跳不超过五秒、后端与策略都匹配，同一工作区的 `job`
 start/kill 就提交给它，后续 harness 能看到 running→killed 的真实状态；只比较后端名
-会让 read-only 误用 workspace-write 的守护进程。`h-agent job ensure` 是幂等的初始化/
+会让 read-only 误用 workspace-write 的守护进程。请求文件绑定目标 daemon 的 pid 与启动
+时间；重启后的新 daemon 会丢弃旧实例或旧格式的请求，不会把之前超时的 start/stop 重放
+一遍，也不会在换了策略后执行。`h-agent job ensure` 是幂等的初始化/
 重启入口：复用策略匹配的活守护进程，manifest 缺失或 pid 已死时启动一个 detached
 副本；pid 仍活但心跳过期、manifest 不可读或策略不匹配时拒绝启动第二个。
 `h-agent job daemon --detach` 也走同一套复用与拒绝规则。它仍不是操作系统服务：

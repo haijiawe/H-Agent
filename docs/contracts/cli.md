@@ -2155,7 +2155,11 @@ is submitted to it instead of being owned by that harness. A stale heartbeat, a
 different backend or a different policy is not adopted: the job stays
 process-local, or is reported as `orphaned`, rather than claiming a live handle
 this process does not have. The policy check is required because backend names
-such as `windows-job-object+appcontainer` are shared across modes.
+such as `windows-job-object+appcontainer` are shared across modes. Each request
+names the daemon instance it was written for (`targetPid` + `targetStartedUnixMs`);
+a later daemon discards a request from an earlier instance or a pre-binding
+request instead of replaying it, so a timed-out `start`/`stop` cannot fire after
+a restart or under a different sandbox policy.
 
 `--detach` starts a copy with null standard streams and a detached process/group
 (Windows `DETACHED_PROCESS`; Unix new process group via `process_group(0)`), and
@@ -2207,8 +2211,8 @@ reports live or unreadable entries separately.
   with `pruned`, `count`, `requestsRemoved`, `runRecordsRemoved`,
   `skippedLive` and `skippedUnreadable`.
 - **stderr**: `h-agent job daemon: <message>` for its own lifecycle and request
-  handling. Request files are deleted after handling; an unreadable request is
-  deleted and logged.
+  handling. Request files are deleted after handling; an unreadable request or
+  one targeted at another daemon instance is deleted and logged.
 - **Exit `0`**: the daemon stopped cleanly, pruning completed, a rerun submitted
   or a kill request accepted, or a detached child was confirmed or an active
   matching daemon was reused. **`1`**: config/sandbox failure, another live

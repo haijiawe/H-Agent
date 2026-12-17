@@ -1812,7 +1812,10 @@ h-agent job prune [--workspace <dir>] [--json]
 任何 harness 进程对同一工作区、同一后端且同一策略的 `job` 启动、rerun 或 kill 都会提交给它，
 而不是由那个 harness 持有。过期心跳、不同后端或不同策略不会被接管：job 保持进程内，
 或被报告为 `orphaned`，绝不声称一个本进程没有的活句柄。必须比较策略，因为
-`windows-job-object+appcontainer` 之类的后端名被多个模式共用。
+`windows-job-object+appcontainer` 之类的后端名被多个模式共用。每个请求都写明目标守护进程
+实例（`targetPid` + `targetStartedUnixMs`）；后来的守护进程会丢弃属于旧实例的请求或
+没有绑定目标的旧格式请求，而不是重放它，因此超时的 `start`/`stop` 不会在重启后或换了
+sandbox 策略后突然执行。
 
 `--detach` 启动一个标准流为空的副本（Windows 使用 `DETACHED_PROCESS`，Unix 使用
 `process_group(0)` 建立独立进程组），等子进程 pid 可见且仍存活后返回。`ensure` 走同一
@@ -1852,7 +1855,7 @@ manifest、日志、对应终态 run 记录，以及没有活守护进程时遗�
   `count`、`requestsRemoved`、`runRecordsRemoved`、`skippedLive`、`skippedUnreadable`
   的 JSON 对象。
 - **stderr**：`h-agent job daemon: <message>`，用于自身生命周期与请求处理。请求文件
-  处理后被删除；读不出来的请求也会被删除并记录。
+  处理后被删除；读不出来的请求，或目标指向另一个 daemon 实例的请求，也会被删除并记录。
 - **退出 `0`**：守护进程干净停止、清理完成、rerun 已提交、kill 请求已接受，或确认了
   detached 子进程 / 复用了一个活且策略匹配的守护进程。**`1`**：配置/sandbox 失败、同一
   工作区已有策略冲突的活守护进程、pid 仍活但心跳过期、manifest 不可读、rerun 仍在运行

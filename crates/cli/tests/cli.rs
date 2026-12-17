@@ -2457,9 +2457,13 @@ fn job_rerun_starts_a_new_daemon_job_and_kill_stops_a_running_one() {
         "old output\n"
     );
 
-    // Start a long job by writing the same start request the tool writes, then
-    // check that rerun refuses it while running and kill asks the daemon.
+    // Start a long job by writing the same start request the tool writes
+    // (including the daemon instance binding), then check that rerun refuses
+    // it while running and kill asks the daemon.
     let long_id = "long-rerun-test";
+    let daemon: serde_json::Value =
+        serde_json::from_slice(&fs::read(jobs.join("daemon.json")).expect("read daemon manifest"))
+            .expect("daemon manifest json");
     // A sandboxed daemon on Windows cannot reach pwsh from its private PATH or
     // ping's IP driver; Windows PowerShell under System32 keeps running inside
     // the sandbox, so the test can exercise a real kill instead of a fast exit.
@@ -2476,6 +2480,8 @@ fn job_rerun_starts_a_new_daemon_job_and_kill_stops_a_running_one() {
         "description": "long",
         "timeoutMs": 60000,
         "requestedUnixMs": 1,
+        "targetPid": daemon["pid"],
+        "targetStartedUnixMs": daemon["startedUnixMs"],
     });
     let requests = jobs.join("requests");
     fs::create_dir_all(&requests).expect("requests dir");
