@@ -62,6 +62,9 @@ pub mod worker;
 #[path = "execution/workflow.rs"]
 pub mod workflow;
 
+pub use agent_run::{
+    valid_name, RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, MAX_NAME_LEN, RUN_FILE,
+};
 pub use board::{
     Board, NewTask, Problem, ProblemKind, ScopeWarning, Status, Task, TaskPatch, BOARD_FILE,
     BOARD_VERSION,
@@ -69,7 +72,6 @@ pub use board::{
 pub use journal::{Entry, Journal, JournalRead, LeadTxn, JOURNAL_DIR};
 pub use mailbox::{Drain, Mailbox, Message, INBOX_DIR};
 pub use run::{Plan, Report, TaskCounts, WorkerReport, DEFAULT_MAX_PARALLEL, WORKERS_DIR};
-pub use agent_run::{valid_name, RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, MAX_NAME_LEN, RUN_FILE};
 pub use task_graph::{
     validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
 };
@@ -78,8 +80,8 @@ pub use worker::{
     Call, CommandRunner, RecordingRunner, TaskBoard, WorkerResult, WorkerRunner, WorkerSpec,
 };
 pub use workflow::{
-    run_workflow, run_workflow_with_cancel, Skipped, Step, StepReport, Workflow, WorkflowReport,
-    MAX_PARALLEL, MAX_RETRIES, MAX_STEPS, WORKFLOW_VERSION,
+    run_workflow, run_workflow_with_cancel, Skipped, Step, StepReport, StepWhen, Workflow,
+    WorkflowReport, MAX_PARALLEL, MAX_RETRIES, MAX_STEPS, WORKFLOW_VERSION,
 };
 
 use std::sync::atomic::{AtomicU64, Ordering};

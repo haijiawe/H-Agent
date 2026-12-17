@@ -49,9 +49,10 @@ stdout: the listing or the report. Diagnostics go to stderr.
 `workflow <file>` reads a JSON document with v, name and steps (each step has an
 id, a prompt and an optional needs list). It refuses an unknown field, a
 dependency on a step that does not exist, or a ring of steps, then runs one level
-at a time. A step whose board task is already completed is not re-run, so a second
-run retries only what failed. Its board is <dataDir>/teams/<workflow name> unless
---board names it.
+at a time. A step may declare `retries` (extra attempts after failure) or
+`when: always` (run after an earlier level failed). A step whose board task is
+already completed is not re-run, so a second run retries only what failed. Its
+board is <dataDir>/teams/<workflow name> unless --board names it.
 
 exit codes: 0 ok, 1 failure, 2 usage
 ";

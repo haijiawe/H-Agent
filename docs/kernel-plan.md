@@ -293,7 +293,7 @@ allowed in every mode, `not_found` rather than an empty answer.
 | Item | State | Waiting for |
 |---|---|---|
 | Job log as a ring (keep newest, drop oldest) | done | — (offsets kept their meaning by staying logical; see Phase 4) |
-| Workflow DSL | done as a document, not a script | richer needs: gates, per-step `maxParallel`, nested workflows. Today it is `steps` (`needs`, `worker`, bounded `retries`) refused before it runs |
+| Workflow DSL | done as a document, not a script | richer needs: per-step `maxParallel`, nested workflows. Today it is `steps` (`needs`, `worker`, bounded `retries`, `when: "always"` gate) refused before it runs |
 | Foreign subagent backends (ACP, Codex, DSH SDK) | removed 2026-12-17 | Only this tree's in-process agent and `ProcessBackend` worker remain; configuration naming any other protocol is skipped with a note |
 | Market package versions and signatures | done | version resolution is exact-or-`*` (`*` only when one version exists), and a signature is checked against `<root>/trusted-keys.json` or `--trusted-keys`; a keyring that lists an unknown key id is refused, not skipped |
 | Compaction beyond bands | not planned | nothing has asked for it; the map is enough to read a fold |

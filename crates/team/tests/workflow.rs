@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use agent_team::{
-    run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, Workflow, MAX_NAME_LEN,
-    WORKFLOW_VERSION,
+    run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, StepWhen, Workflow,
+    MAX_NAME_LEN, WORKFLOW_VERSION,
 };
 
 fn temp_dir(label: &str) -> std::path::PathBuf {
@@ -34,6 +34,7 @@ fn step(id: &str, prompt: &str, needs: &[&str]) -> Step {
         needs: needs.iter().map(|need| need.to_string()).collect(),
         worker: String::new(),
         retries: 0,
+        when: StepWhen::Success,
     }
 }
 
@@ -314,6 +315,48 @@ fn retries_are_bounded_and_an_exhausted_step_reports_its_attempts() {
 }
 
 #[test]
+fn an_always_step_runs_after_a_failed_level_while_normal_steps_are_skipped() {
+    let dir = temp_dir("always");
+    let board = Board::open(&dir).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "gate",
+        "steps": [
+            {"id": "build", "prompt": "build"},
+            {"id": "deploy", "prompt": "deploy", "needs": ["build"]},
+            {"id": "report", "prompt": "report", "needs": ["deploy"], "when": "always"}
+        ]
+    }"#);
+    let runner = RecordingRunner::from_fn(|call: &agent_team::Call| {
+        if call.name() == "build" {
+            Ok(agent_team::WorkerResult::failed("compile failed"))
+        } else {
+            let mut result = agent_team::WorkerResult::ok("reported");
+            result.text = "reported".into();
+            Ok(result)
+        }
+    });
+    let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
+    assert!(!report.ok());
+    assert_eq!(runner.calls(), 2, "build failed, report always ran");
+    let skipped: Vec<&str> = report.skipped.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(skipped, vec!["deploy"]);
+    let report_row = report
+        .steps
+        .iter()
+        .find(|row| row.id == "report")
+        .expect("report step");
+    assert!(report_row.ok);
+    assert_eq!(report_row.output, "reported");
+
+    let bad = Workflow::parse(
+        br#"{"v":1,"name":"x","steps":[{"id":"a","prompt":"a","when":"sometimes"}]}"#,
+    )
+    .expect_err("an unknown gate is refused");
+    assert!(bad.message().contains("sometimes"), "{}", bad.message());
+}
+
+#[test]
 fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
     let dir = temp_dir("cancel");
     let board = Board::open(dir.join("board")).expect("board");
@@ -329,6 +372,7 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
                 needs: Vec::new(),
                 worker: String::new(),
                 retries: 0,
+                when: StepWhen::Success,
             },
             Step {
                 id: "write".into(),
@@ -336,6 +380,7 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
                 needs: vec!["read".into()],
                 worker: String::new(),
                 retries: 0,
+                when: StepWhen::Success,
             },
         ],
     };
@@ -370,6 +415,7 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
                 needs: Vec::new(),
                 worker: String::new(),
                 retries: 0,
+                when: StepWhen::Success,
             },
             Step {
                 id: "b".into(),
@@ -377,6 +423,7 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
                 needs: Vec::new(),
                 worker: String::new(),
                 retries: 0,
+                when: StepWhen::Success,
             },
         ],
     };
@@ -408,6 +455,7 @@ fn a_step_report_carries_the_worker_output_text() {
         needs: Vec::new(),
         worker: String::new(),
         retries: 0,
+        when: StepWhen::Success,
     }]);
     let runner = RecordingRunner::from_fn(|_| {
         let mut result = agent_team::WorkerResult::ok("done");

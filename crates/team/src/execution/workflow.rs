@@ -98,6 +98,27 @@ pub struct Step {
     /// Extra attempts after a failed dispatch. Zero means run once.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub retries: u32,
+    /// When this step is allowed to run. Defaults to success only.
+    #[serde(default, skip_serializing_if = "StepWhen::is_success")]
+    pub when: StepWhen,
+}
+
+/// The gate that decides whether a step may run after an earlier level failed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepWhen {
+    /// Run only while no earlier level has failed (the default).
+    #[default]
+    Success,
+    /// Run even after an earlier level failed; dependencies order the step but
+    /// do not block it, so a cleanup or report step can still run.
+    Always,
+}
+
+impl StepWhen {
+    fn is_success(value: &Self) -> bool {
+        *value == Self::Success
+    }
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -410,15 +431,23 @@ pub fn run_workflow_with_cancel(
         if stop.is_none() && cancelled() {
             stop = Some("run was cancelled before this level started".to_string());
         }
-        if let Some(why) = &stop {
-            for step in level {
-                report.skipped.push(Skipped {
-                    id: step.id.clone(),
-                    why: why.clone(),
-                });
+        let mut eligible: Vec<&Step> = Vec::new();
+        for step in level {
+            if let Some(why) = &stop {
+                if cancelled() || step.when != StepWhen::Always {
+                    report.skipped.push(Skipped {
+                        id: step.id.clone(),
+                        why: why.clone(),
+                    });
+                    continue;
+                }
             }
+            eligible.push(step);
+        }
+        if eligible.is_empty() {
             continue;
         }
+        let level: &[&Step] = &eligible;
 
         // A step already completed by an earlier run is not dispatched again. The
         // check is on the board, not on a file this module owns: the board is the
@@ -455,16 +484,18 @@ pub fn run_workflow_with_cancel(
             if let Some(token) = &cancel {
                 plan = plan.with_cancel(Arc::clone(token));
             }
-            for step in &active {
+            for step in &pending {
                 // The task carries the prompt, so a reader of the board sees what
                 // each step was asked to do without the workflow file next to it.
                 if board.task(&step.id).is_none() {
-                    board.add_task(
+                    let mut task =
                         NewTask::new(format!("workflow {:?}: {}", workflow.name, step.id))
                             .id(&step.id)
-                            .describe(&step.prompt)
-                            .blocked_by(step.needs.clone()),
-                    )?;
+                            .describe(&step.prompt);
+                    if step.when != StepWhen::Always {
+                        task = task.blocked_by(step.needs.clone());
+                    }
+                    board.add_task(task)?;
                 }
                 plan = plan.worker(
                     WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone()),
@@ -538,7 +569,7 @@ pub fn run_workflow_with_cancel(
         failed.sort();
         if cancelled() {
             stop = Some("run was cancelled before this level finished".to_string());
-        } else if !failed.is_empty() {
+        } else if !failed.is_empty() && stop.is_none() {
             stop = Some(format!(
                 "an earlier level failed at {}; this step was never started",
                 failed
