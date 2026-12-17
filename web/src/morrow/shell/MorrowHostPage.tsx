@@ -110,6 +110,11 @@ export function MorrowHostPage({
         window.location.replace(
           `${base}#/host?source=h&session=${encodeURIComponent(chosen.id)}`,
         );
+        // Replace the hash and the in-memory query together. Waiting for the
+        // hashchange event leaves one render where the hash already says
+        // `source=h` (so autoSession is false) while the query state still
+        // points at the demo fixture, which makes panels fetch demo-morrow.
+        setQuery({ source: 'h', session: chosen.id, demo: null });
       },
       () => {
         if (live) setAutoSessionDone(true);
@@ -133,6 +138,13 @@ export function MorrowHostPage({
   const live = useAgentModel(query.source === 'h' ? query.session : null, version);
   const base = live ?? demo;
   const activeSessionId = query.source === 'h' ? query.session : null;
+  // While a live session is still loading the shell paints the demo fixture
+  // for its chrome, but panels must never fetch API routes for the demo id:
+  // scope the model to the real session id as soon as one is requested.
+  const scopedBase =
+    activeSessionId === null || base.activeSessionId === activeSessionId
+      ? base
+      : { ...base, activeSessionId };
 
   // 失败回合的「放弃」只记在这台浏览器上；换会话必须重新读一遍，否则上一个
   // 会话的号会误伤这个会话同号的失败轮。
@@ -144,12 +156,12 @@ export function MorrowHostPage({
 
   const model: MorrowShellModel =
     demoTitle === null
-      ? base
+      ? scopedBase
       : {
-          ...base,
+          ...scopedBase,
           title: demoTitle,
-          sessions: base.sessions.map((session) =>
-            session.id === base.activeSessionId ? { ...session, title: demoTitle } : session,
+          sessions: scopedBase.sessions.map((session) =>
+            session.id === scopedBase.activeSessionId ? { ...session, title: demoTitle } : session,
           ),
         };
   const archivedModel: MorrowShellModel =

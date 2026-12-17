@@ -1179,6 +1179,9 @@ async function assertProviderPanel(cdp, timeoutMs) {
     'the model-line tab',
   );
   await waitSelector(cdp, '[data-testid="settings-provider"]', timeoutMs, 'provider panel');
+  // The custom-platform tab fetches its list asynchronously; wait for the
+  // loaded add button before reading the panel copy.
+  await waitSelector(cdp, '[data-testid="settings-custom-add"]', timeoutMs, 'the custom platform list');
   const text = await cdp.evaluate(
     `(document.querySelector('[data-testid="settings-provider"]')?.innerText || '').trim()`,
   );
@@ -1258,60 +1261,82 @@ async function assertProviderPanel(cdp, timeoutMs) {
   );
   await waitSelector(cdp, '[data-testid="settings-custom-add"]', timeoutMs, 'the custom platform list');
 
-  // The capabilities section is the write half of skills/MCP. Both lists are
-  // answered by the CLI process, so opening them proves the browser -> server ->
-  // CLI seam without mutating the temporary home: we only read.
-  await cdp.evaluate(
-    `document.querySelector('[data-testid="settings-nav-plugins"]').click(); true`,
-  );
-  await waitForExpression(
-    cdp,
-    `document.querySelector('#settings-plugins')?.hidden === false`,
-    timeoutMs,
-    'the plugins section to become active',
-  );
-  await waitSelector(cdp, '.settings-capability-admin', timeoutMs, 'the capability admin panel');
-  // Both blocks are collapsed by default; open them the way a reader would, so
-  // the buttons below are actually rendered.
-  await cdp.evaluate(
-    `document.querySelectorAll('.settings-capability-admin details').forEach((node) => { node.open = true; }); true`,
-  );
-  const capabilityLabels = await cdp.evaluate(
-    `(document.querySelector('.settings-capability-admin')?.innerText || '')`,
-  );
-  for (const label of ['本地技能', 'MCP 服务器']) {
-    if (!capabilityLabels.includes(label)) {
-      fail(`browser-check: capability panel is missing ${label}`);
+  // Skills and MCP are dedicated settings sections now. Each auto-loads from
+  // the CLI process when its tab opens, so proving the populated list and the
+  // refresh control also proves the browser -> server -> CLI seam without
+  // mutating the temporary home.
+  const openAdminSection = async (section, title, loadedSelector, refreshLabel) => {
+    await clickSelector(
+      cdp,
+      `[data-testid="settings-nav-${section}"]`,
+      timeoutMs,
+      `the ${section} tab`,
+    );
+    await waitForExpression(
+      cdp,
+      `document.querySelector('#settings-${section}')?.hidden === false`,
+      timeoutMs,
+      `the ${section} section to become active`,
+    );
+    await waitSelector(
+      cdp,
+      `#settings-${section} .settings-capability-admin[aria-busy="false"]`,
+      timeoutMs,
+      `the ${section} capability admin panel`,
+    );
+    await waitSelector(
+      cdp,
+      `#settings-${section} ${loadedSelector}`,
+      timeoutMs,
+      `the ${section} loaded capability list`,
+    );
+    const labels = await cdp.evaluate(
+      `(document.querySelector('#settings-${section} .settings-capability-admin')?.innerText || '')`,
+    );
+    if (!labels.includes(title)) {
+      fail(`browser-check: ${section} capability panel is missing ${title}`);
     }
-  }
-  const clickCapabilityButton = async (text, next) => {
     const clicked = await cdp.evaluate(`(() => {
-      const button = Array.from(document.querySelectorAll('.settings-capability-admin button'))
-        .find((node) => (node.textContent || '').trim() === ${JSON.stringify(text)});
+      const button = Array.from(document.querySelectorAll('#settings-${section} .settings-capability-admin button'))
+        .find((node) => (node.textContent || '').trim() === ${JSON.stringify(refreshLabel)});
       if (!button) return false;
       button.click();
       return true;
     })()`);
     if (!clicked) {
       const available = await cdp.evaluate(
-        `Array.from(document.querySelectorAll('.settings-capability-admin button')).map((node) => (node.textContent || '').trim()).join(' | ')`,
+        `Array.from(document.querySelectorAll('#settings-${section} .settings-capability-admin button')).map((node) => (node.textContent || '').trim()).join(' | ')`,
       );
-      fail(`browser-check: capability button ${text} is missing (have: ${available})`);
+      fail(`browser-check: capability button ${refreshLabel} is missing (have: ${available})`);
     }
+    await sleep(100);
     await waitForExpression(
       cdp,
-      `(() => Array.from(document.querySelectorAll('.settings-capability-admin button'))
-        .some((node) => (node.textContent || '').trim() === ${JSON.stringify(next)}))()`,
+      `document.querySelector('#settings-${section} .settings-capability-admin')?.getAttribute('aria-busy') === 'false'`,
       timeoutMs,
-      `the ${text} result`,
+      `the ${section} refresh to finish`,
     );
     const error = await cdp.evaluate(
-      `(document.querySelector('.settings-capability-admin .banner-error')?.textContent || '').trim()`,
+      `(document.querySelector('#settings-${section} .settings-capability-admin .banner-error')?.textContent || '').trim()`,
     );
-    if (error !== '') fail(`browser-check: ${text} failed: ${error}`);
+    if (error !== '') fail(`browser-check: ${refreshLabel} failed: ${error}`);
+    return labels;
   };
-  await clickCapabilityButton('读取技能列表', '刷新技能列表');
-  await clickCapabilityButton('读取 MCP 列表', '刷新 MCP 列表');
+  const skillsLabels = await openAdminSection(
+    'skills',
+    '本地技能',
+    '[data-testid="settings-skills-summary"]',
+    '刷新技能列表',
+  );
+  if (!skillsLabels.includes('browser-gate-skill')) {
+    fail('browser-check: the skills panel did not show the temporary fixture skill');
+  }
+  await openAdminSection(
+    'mcp',
+    'MCP 服务器',
+    '[data-testid="settings-mcp-summary"]',
+    '刷新 MCP 列表',
+  );
   await clickSelector(cdp, '[data-testid="settings-close"]', timeoutMs, 'the settings close button');
   await waitForExpression(
     cdp,
@@ -2221,48 +2246,54 @@ async function assertPhone(cdp, timeoutMs) {
 }
 
 /**
- * The capability admin at phone width. The desktop check above proves the
- * read path; this one proves the same blocks are operable after the two-column
+ * The dedicated skills admin at phone width. The desktop check above proves
+ * the read path; this one proves the panel is operable after the two-column
  * settings layout collapses. It reads (never writes) and uses the search box
- * when the temporary home actually has skills or MCP entries.
+ * against the fixture skill the temporary home always has.
  */
 async function assertSettingsAdminPhone(cdp, timeoutMs, screenshotDir) {
   const previousHash = await cdp.evaluate(`window.location.hash`);
   await cdp.evaluate(`window.location.hash = '#/settings'; true`);
   await waitSelector(cdp, '[data-testid="settings-page"]', timeoutMs, 'the phone settings page');
-  await cdp.evaluate(
-    `document.querySelector('[data-testid="settings-nav-plugins"]').click(); true`,
-  );
+  await clickSelector(cdp, '[data-testid="settings-nav-skills"]', timeoutMs, 'the phone skills tab');
   await waitForExpression(
     cdp,
-    `document.querySelector('#settings-plugins')?.hidden === false`,
+    `document.querySelector('#settings-skills')?.hidden === false`,
     timeoutMs,
-    'the phone plugins section',
+    'the phone skills section',
   );
-  await waitSelector(cdp, '.settings-capability-admin', timeoutMs, 'the phone capability admin');
-  await cdp.evaluate(
-    `document.querySelectorAll('.settings-capability-admin details').forEach((node) => { node.open = true; }); true`,
+  await waitSelector(
+    cdp,
+    '#settings-skills .settings-capability-admin[aria-busy="false"]',
+    timeoutMs,
+    'the phone capability admin',
+  );
+  await waitSelector(
+    cdp,
+    '#settings-skills [data-testid="settings-skills-summary"]',
+    timeoutMs,
+    'the phone skills summary',
   );
 
-  const clickAdminButton = async (text, next) => {
-    const clicked = await cdp.evaluate(`(() => {
-      const button = Array.from(document.querySelectorAll('.settings-capability-admin button'))
-        .find((node) => (node.textContent || '').trim() === ${JSON.stringify(text)});
-      if (!button) return false;
-      button.click();
-      return true;
-    })()`);
-    if (!clicked) fail(`browser-check: phone capability button ${text} is missing`);
-    await waitForExpression(
-      cdp,
-      `(() => Array.from(document.querySelectorAll('.settings-capability-admin button'))
-        .some((node) => (node.textContent || '').trim() === ${JSON.stringify(next)}))()`,
-      timeoutMs,
-      `the phone ${text} result`,
-    );
-  };
-  await clickAdminButton('读取技能列表', '刷新技能列表');
-  await clickAdminButton('读取 MCP 列表', '刷新 MCP 列表');
+  const refreshed = await cdp.evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('#settings-skills .settings-capability-admin button'))
+      .find((node) => (node.textContent || '').trim() === '刷新技能列表');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!refreshed) fail('browser-check: phone capability button 刷新技能列表 is missing');
+  await sleep(100);
+  await waitForExpression(
+    cdp,
+    `document.querySelector('#settings-skills .settings-capability-admin')?.getAttribute('aria-busy') === 'false'`,
+    timeoutMs,
+    'the phone skills refresh to finish',
+  );
+  const refreshError = await cdp.evaluate(
+    `(document.querySelector('#settings-skills .settings-capability-admin .banner-error')?.textContent || '').trim()`,
+  );
+  if (refreshError !== '') fail(`browser-check: phone 刷新技能列表 failed: ${refreshError}`);
 
   const measure = async () => cdp.evaluate(`(() => {
     const admin = document.querySelector('.settings-capability-admin');
@@ -2299,44 +2330,45 @@ async function assertSettingsAdminPhone(cdp, timeoutMs, screenshotDir) {
     fail(`browser-check: the phone capability admin has no cards to judge: ${JSON.stringify(layout)}`);
   }
 
-  if (layout.search !== null) {
-    if (layout.search.width < 120 || layout.search.right > layout.viewport + 1) {
-      fail(`browser-check: phone capability search is unusable: ${JSON.stringify(layout)}`);
-    }
-    // Search is a real control, not a decorative input: typing narrows the list
-    // and the no-match state offers a way back.
-    const typed = await cdp.evaluate(`(() => {
-      const input = document.querySelector('.settings-capability-admin .settings-admin-search input');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(input, 'no-such-capability-xyz');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      return input.value;
-    })()`);
-    if (typed !== 'no-such-capability-xyz') {
-      fail('browser-check: phone capability search did not accept input');
-    }
-    await waitSelector(
-      cdp,
-      '.settings-capability-admin .settings-admin-empty[data-testid="settings-skills-nomatch"], .settings-capability-admin .settings-admin-empty[data-testid="settings-mcp-nomatch"]',
-      timeoutMs,
-      'a phone capability no-match state',
-    );
-    const cleared = await cdp.evaluate(`(() => {
-      const button = Array.from(document.querySelectorAll('.settings-capability-admin button'))
-        .find((node) => (node.textContent || '').trim() === '清除搜索');
-      if (!button) return false;
-      button.click();
-      return true;
-    })()`);
-    if (!cleared) fail('browser-check: phone capability search has no clear action');
-    await waitForExpression(
-      cdp,
-      `(() => !document.querySelector('.settings-capability-admin .settings-admin-empty[data-testid$="-nomatch"]'))()`,
-      timeoutMs,
-      'the phone capability search to clear',
-    );
-    layout = await measure();
+  if (layout.search === null) {
+    fail('browser-check: phone capability admin is missing the fixture skill search box');
   }
+  if (layout.search.width < 120 || layout.search.right > layout.viewport + 1) {
+    fail(`browser-check: phone capability search is unusable: ${JSON.stringify(layout)}`);
+  }
+  // Search is a real control, not a decorative input: typing narrows the list
+  // and the no-match state offers a way back.
+  const typed = await cdp.evaluate(`(() => {
+    const input = document.querySelector('#settings-skills .settings-admin-search input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'no-such-capability-xyz');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return input.value;
+  })()`);
+  if (typed !== 'no-such-capability-xyz') {
+    fail('browser-check: phone capability search did not accept input');
+  }
+  await waitSelector(
+    cdp,
+    '#settings-skills [data-testid="settings-skills-nomatch"]',
+    timeoutMs,
+    'a phone capability no-match state',
+  );
+  const cleared = await cdp.evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('#settings-skills .settings-capability-admin button'))
+      .find((node) => (node.textContent || '').trim() === '清除搜索');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!cleared) fail('browser-check: phone capability search has no clear action');
+  await waitForExpression(
+    cdp,
+    `!document.querySelector('#settings-skills [data-testid="settings-skills-nomatch"]')`,
+    timeoutMs,
+    'the phone capability search to clear',
+  );
+  layout = await measure();
 
   if (screenshotDir) {
     await cdp.evaluate(
@@ -2455,7 +2487,7 @@ async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
     `Array.from(document.querySelectorAll('.mo-host-right .mo-host-tab-label'))
       .map((node) => (node.textContent || '').trim())`,
   );
-  if (!tabs.includes('文件工作台') || !tabs.includes('浏览器预览')) {
+  if (!tabs.includes('文件') || !tabs.includes('改动') || !tabs.includes('浏览器')) {
     fail(`browser-check: Coding right rail tabs are ${JSON.stringify(tabs)}`);
   }
   const bottomTabs = await cdp.evaluate(
@@ -2563,7 +2595,7 @@ async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
   );
   if (
     JSON.stringify(panelLabels) !==
-    JSON.stringify(['文件工作台', '运行', '目标与定时', '轨迹', '后台任务', '改动', '浏览器预览', '终端'])
+    JSON.stringify(['文件工作台', '运行', '计划', '手稿', '目标与定时', '轨迹', '后台任务', '改动', '浏览器预览', '终端'])
   ) {
     fail(`browser-check: host panel menu is ${JSON.stringify(panelLabels)}`);
   }
@@ -2590,14 +2622,14 @@ async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
       fail(`browser-check: Run panel tabs are ${JSON.stringify(teamTabs)}`);
     }
   }
-  if (!teamRailTabs.includes('运行')) {
+  if (!teamRailTabs.includes('详情')) {
     fail(`browser-check: Run rail tabs are ${JSON.stringify(teamRailTabs)}`);
   }
   if (teamRailTabs.includes('交付清单')) {
     fail(`browser-check: delivery is still a top-level panel: ${JSON.stringify(teamRailTabs)}`);
   }
   const teamSelected = await cdp.evaluate(
-    `document.querySelector('[data-testid="session-details-tab-teams"]')?.getAttribute('aria-selected') === 'true'`,
+    `document.querySelector('[data-testid="session-details-tab-subagents"]')?.getAttribute('aria-selected') === 'true'`,
   );
   if (!teamSelected) fail('browser-check: the Run panel did not open on the team section');
   if (screenshotDir) {
@@ -2608,7 +2640,31 @@ async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
   // row must be able to start the next conversation in that exact folder, and
   // the composer that follows must carry the same path rather than the old
   // global workspace.
+  // The shipped default is the flat session list; switch to the workspace
+  // tree through the visible view-options menu before checking the
+  // folder-first entry points it owns.
   await waitSelector(cdp, '.sb-workspaces', timeoutMs, 'the host workspace rail');
+  await clickSelector(
+    cdp,
+    '.sb-workspaces .sb-workspace-icon[aria-label="视图选项"]',
+    timeoutMs,
+    'the host sidebar view options',
+  );
+  await waitSelector(cdp, '.sb-view-menu', timeoutMs, 'the host sidebar view menu');
+  const grouped = await cdp.evaluate(`(() => {
+    const item = Array.from(document.querySelectorAll('.sb-view-menu .sb-ctx-item'))
+      .find((node) => (node.textContent || '').trim() === '按工作区');
+    if (!item) return false;
+    item.click();
+    return true;
+  })()`);
+  if (!grouped) fail('browser-check: the host sidebar view menu has no workspace grouping option');
+  await waitForExpression(
+    cdp,
+    `document.querySelectorAll('.sb-workspace-group').length > 0`,
+    timeoutMs,
+    'the host workspace tree to render',
+  );
   const rail = await cdp.evaluate(`(() => {
     const rows = [...document.querySelectorAll('.sb-workspace')];
     const target = document.querySelector('.sb-workspace.is-active') || rows[0] || null;
@@ -2666,7 +2722,7 @@ async function capture(cdp, file) {
   return fs.statSync(file).size;
 }
 
-function consoleFailures(cdp, { allowAbortedWebSocket = false } = {}) {
+function consoleFailures(cdp, { allowAbortedWebSocket = false, after = [] } = {}) {
   const failures = [];
   for (const event of cdp.events) {
     if (event.method === 'Runtime.exceptionThrown') {
@@ -2691,7 +2747,10 @@ function consoleFailures(cdp, { allowAbortedWebSocket = false } = {}) {
     }
   }
   if (failures.length > 0) {
-    fail(`browser-check: browser console reported: ${failures.slice(0, 5).join(' | ')}`);
+    const trailing = after.length === 0 ? '' : ` (after: ${after.slice(-3).join(' | ')})`;
+    fail(
+      `browser-check: browser console reported: ${failures.slice(0, 5).join(' | ')}${trailing}`,
+    );
   }
 }
 
@@ -2810,7 +2869,7 @@ async function main() {
     checks.push(await assertPresentPreview(cdp, opts.timeoutMs));
     checks.push(await assertDeliveryAndTeams(cdp, opts.timeoutMs));
     checks.push(await assertWideLayout(cdp));
-    consoleFailures(cdp, { allowAbortedWebSocket: true });
+    consoleFailures(cdp, { allowAbortedWebSocket: true, after: checks });
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', '');
     const wideFile = path.join(evidenceDir, `browser-gate-${stamp}-1440.png`);
@@ -2831,7 +2890,7 @@ async function main() {
       mobile: false,
     });
     checks.push(await assertHostPanels(cdp, opts.timeoutMs, evidenceDir));
-    consoleFailures(cdp, { allowAbortedWebSocket: true });
+    consoleFailures(cdp, { allowAbortedWebSocket: true, after: checks });
 
     await cdp.send('Browser.close').catch(() => {});
     cdp.close();
