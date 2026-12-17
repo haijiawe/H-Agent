@@ -62,6 +62,11 @@ pub const SCRIPT_RUN_META: &str = "scriptRun";
 /// the queue before anything runs.
 pub const MAX_PARALLEL_AGENTS: usize = 4;
 
+/// The most agents one script may start in total across all `agent()` and
+/// `agents([...])` calls. The batch bound keeps one fan-out small; this bound
+/// keeps a loop from turning one script call into an unbounded run.
+pub const MAX_AGENTS_PER_SCRIPT: usize = 64;
+
 /// The longest prompt one agent may be given, in bytes. A prompt this large is
 /// usually a file pasted instead of named, and the child would spend its window
 /// reading what the parent already had.
@@ -165,7 +170,7 @@ impl Tool for RunScriptTool {
                 "remaining() reports {remainingMs, calls}. When the session has an agent ",
                 "runner, agent({prompt, name}) starts one child agent and answers ",
                 "{ok, name, text, note}, and agents([...]) runs up to 4 at once and answers ",
-                "one result per spec; a script may not start a background agent, because it ",
+                "one result per spec (at most 64 agents per script); a script may not start a background agent, because it ",
                 "may not outlive this call. The value of the last expression is the tool ",
                 "result; past 64 KiB it is cut. A script may not call run_script."
             )
@@ -526,6 +531,12 @@ impl Bridge for Script {
 
     /// One agent, waited for.
     fn agent(&mut self, spec: &str) -> std::result::Result<String, String> {
+        if self.agents_started >= MAX_AGENTS_PER_SCRIPT {
+            return Err(format!(
+                "agent(): this script already started {} agents; the limit is {MAX_AGENTS_PER_SCRIPT} per script",
+                self.agents_started
+            ));
+        }
         let runner = self.runner()?;
         let spec = AgentArgs::decode(spec)?.checked(self.agents_started)?;
         let index = self.agents_started;
@@ -567,6 +578,12 @@ impl Bridge for Script {
             return Err(format!(
                 "agents(): {} specs at once, and the limit is {MAX_PARALLEL_AGENTS}; call agents() again with the next batch",
                 items.len()
+            ));
+        }
+        if self.agents_started + items.len() > MAX_AGENTS_PER_SCRIPT {
+            return Err(format!(
+                "agents(): this script would start {} agents in total; the limit is {MAX_AGENTS_PER_SCRIPT} per script",
+                self.agents_started + items.len()
             ));
         }
         // Every spec is checked before any of them starts: a batch that is
@@ -1433,6 +1450,28 @@ mod tests {
             result.output
         );
         assert!(echo.seen().is_empty(), "nothing started, so nothing ran");
+    }
+
+    #[test]
+    fn a_script_over_the_total_agent_budget_is_refused() {
+        let echo = Arc::new(EchoAgents::new(Duration::ZERO));
+        let executor = executor_with_agents(vec![], "/ws", echo);
+        let result = run_script(
+            &executor,
+            "c1",
+            json!({"script": format!(
+                "for (let i = 0; i < {}; i++) {{ agent({{prompt: 'x'}}); }}",
+                MAX_AGENTS_PER_SCRIPT + 1
+            )}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert!(
+            result
+                .output
+                .contains(&format!("the limit is {MAX_AGENTS_PER_SCRIPT} per script")),
+            "{}",
+            result.output
+        );
     }
 
     #[test]

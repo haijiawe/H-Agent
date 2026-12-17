@@ -45,8 +45,9 @@ pub const CODE_WAIT_TIMEOUT: &str = "wait_timeout";
 pub const CODE_NO_CHILD: &str = "no_such_child";
 /// The caller is not a live ancestor of the target child.
 pub const CODE_NOT_AUTHORIZED: &str = "not_authorized";
-/// The child log is held by another process, so live inbox injection cannot
-/// append safely.
+/// The child log could not be written because another process owns it and
+/// sidecar delivery failed. Kept for API compatibility; live delivery to a
+/// running remote-process child normally succeeds through the sidecar.
 pub const CODE_BUSY: &str = "child_busy";
 
 /// How much of a log's head the parent check reads. A `session/start` line with

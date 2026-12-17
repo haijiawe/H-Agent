@@ -14,9 +14,11 @@ us — and a number nobody can re-derive is worse than no number. What replaces 
 - [`agent-gaps.md`](agent-gaps.md) is the ledger. It is itemised, each row names
   what is missing and what it costs, and it is the thing to update.
 - This file is the plan: each phase below says what landed, and each "not
-  building" row says why. Phases 0–5 are delivered; what remains is either a
-  decision someone has to make (the job ring) or a thing we have decided against
-  (a workflow DSL, type generation, foreign subagent backends).
+  building" row says why. Phases 0–5 and the kept parts of Phase 6 are
+  delivered; the job log ring, nested workflow steps, step-level
+  `maxParallel`, and the consumed-work projection are all landed. What remains
+  below is either a deliberate non-goal or an environment-limited validation,
+  not an unimplemented kernel feature.
 
 ## Three properties decide every design here
 
@@ -45,7 +47,7 @@ tests were honest, the wiring was missing, and nothing in the gate noticed.
 | `@file` with a search index and a URI scheme for sessions | `@path` read at request time; `session://` planned as a **fold of the log**, not a file read | The log already is the index. A URI that points at a file we wrote would be a second copy. |
 | PTC as a resident Node worker with RPC, REPL and `vm` module hooks | `rquickjs` in the loop process, 20 s wall, 64 MiB heap, one `run_script` | A REPL is a second way to run code with a second set of permissions. We want one. |
 | Other clients' subagent backends (ACP, Claude Code, Codex, DSH SDK) | Removed on 2026-12-17: only in-process and `ProcessBackend` (our own binary in worker mode) remain; `subagent.providers[].protocol` accepts empty/`jsonl` only | Delegation runs our own child agents; foreign wires and permission models were maintenance and trust surface without being our own capability |
-| Workflow as a first-class DSL with a guest realm | Nothing yet | `team` (board, task graph, mailbox) plus `goal` already express multi-agent work. A third vocabulary needs two concrete cases we cannot express today. |
+| Workflow as a first-class DSL with a guest realm | `team workflow` document: `steps` with `needs`, nested `steps`, step-level `maxParallel`, bounded `retries`/`timeoutMs`, `onFailure` and `when`; no guest realm, no dynamic branching | A workflow is a document refused before work starts; a script that decides next steps from earlier output is `run_script` or a model reading the board. A third DSL and guest realm are deliberately not built. |
 | TypeScript type generation for script bindings | `web/src/api/protocol.d.ts`, derived from `crates/protocol/src/protocol/mod.rs` by a test, checked in, gate-enforced | The UI keeps its own hand-maintained `core/protocol.ts` (constants, copy, `check-protocol` parity). The generated view is for client authors who speak the wire without building the UI, and it cannot rot: the gate compares it to the Rust shapes. |
 
 ## Phase 0 — landed with this commit: prompt-side context
@@ -197,15 +199,21 @@ are refused by name.
   the log by itself: `session` is the join key, and the log is still the truth
   about what the turn did.
 - **Workflow**: *done as a document, not a script.* `team workflow <file>` reads a
-  `v: 1` document of `steps` (`id`, `prompt`, optional `needs`, optional
-  `worker`), validates it whole — version, unique ids, non-empty prompts, every
-  `needs` naming a step that exists, no step needing itself, no ring, no two steps
-  in the same layer sharing a worker name — and only then dispatches level by
-  level. The reason it is a document: every one of those refusals happens *before*
-  a worker runs, which is not true of a script, where the same mistakes surface
-  after work has started. Re-running over an existing board resumes: a step the
-  board already holds as `Completed` is not re-dispatched and its report says so.
-  A failed level skips the rest with the level that failed named in `why`.
+  `v: 1` document of `steps` (`id`, `prompt`, optional `needs`, `worker`,
+  `retries`, `timeoutMs`, `when`, `onFailure`), including **nested steps**
+  (`steps`) with an optional step-level `maxParallel`, validates the whole tree
+  — version, unique ids per scope, non-empty prompts on leaves, every `needs`
+  naming a step in the same scope, no self-dependency, no ring, no two steps in
+  the same layer sharing a worker name, bounded nesting depth and total steps —
+  and only then dispatches level by level. A nested step runs as a composite
+  worker on its own board under `<root>/nested/<id>`; its report is carried as
+  JSON in the parent step's output, and re-running resumes completed inner
+  steps too. The reason it is a document: every one of those refusals happens
+  *before* a worker runs, which is not true of a script, where the same mistakes
+  surface after work has started. Re-running over an existing board resumes: a
+  step the board already holds as `Completed` is not re-dispatched and its report
+  says so. A failed level skips the rest with the level that failed named in
+  `why`.
 
 ## Phase 5 — polish where the reference is simply further along
 
@@ -274,14 +282,13 @@ own shape rather than the reference's:
 `team workflow <file>` runs a saved *document* of steps rather than a script,
 because a document can be refused before work starts (unknown field, a `needs`
 that names no step, a ring) while a script's failures all happen after it has
-begun. `market` verifies Ed25519 signatures against `trusted-keys.json` before it
-reads a tarball, because authenticity is a question about the index and asking it
-after unpacking is too late. `subagent` speaks ACP to a foreign agent as a second
-`Backend`, one process and one session per call — `session/new` for a fresh
-child, `session/load` for a resumed one, with the replayed history separated from
-this turn's answer — serving `fs/read_text_file` inside the child's own workspace
-and refusing a write, a terminal, a resume with no session id, a result schema,
-and a protocol version it does not know rather than papering over them.
+begun; nested steps and step-level `maxParallel` keep that shape without
+turning it into a second orchestration language. `market` verifies Ed25519
+signatures against `trusted-keys.json` before it reads a tarball, because
+authenticity is a question about the index and asking it after unpacking is too
+late. Foreign subagent backends (including the earlier ACP experiment) were
+removed on 2026-12-17: only the in-process agent and `ProcessBackend` remain,
+and configuration naming any other protocol is skipped with a note.
 
 Three query shapes over the same log now exist and each answers a different
 question: `session_trace` (rows), `session_summary` (counts), `session_find`
@@ -293,10 +300,11 @@ allowed in every mode, `not_found` rather than an empty answer.
 | Item | State | Waiting for |
 |---|---|---|
 | Job log as a ring (keep newest, drop oldest) | done | — (offsets kept their meaning by staying logical; see Phase 4) |
-| Workflow DSL | done as a document, not a script | richer needs: per-step `maxParallel`, nested workflows. Today it is `steps` (`needs`, `worker`, bounded `retries`, `when: "always"` gate) refused before it runs |
+| Workflow DSL | done as a document, not a script | — (nested steps, step-level `maxParallel`, bounded `retries`/`timeoutMs`, `when`, `onFailure`, and resume over nested boards are implemented; dynamic branching and a guest-realm DSL are deliberate non-goals) |
 | Foreign subagent backends (ACP, Codex, DSH SDK) | removed 2026-12-17 | Only this tree's in-process agent and `ProcessBackend` worker remain; configuration naming any other protocol is skipped with a note |
+| Third-party ACP agent / ACP `fs`+`terminal` | removed 2026-12-17 | The ACP client was removed together with the other foreign subagent backends; no ACP wire or tool requests remain in this tree |
 | Market package versions and signatures | done | version resolution is exact-or-`*` (`*` only when one version exists), and a signature is checked against `<root>/trusted-keys.json` or `--trusted-keys`; a keyring that lists an unknown key id is refused, not skipped |
 | Compaction beyond bands | not planned | nothing has asked for it; the map is enough to read a fold |
-| ACP `fs/write_text_file`, `terminal/*` | refused, deliberately | both would act with this process's identity and leave no row in the log; each is answered with a refusal that says exactly that |
-| Driving a real third-party ACP agent | not done | no `codex-acp`, `zed` or equivalent is installed on this machine, and fetching one is a system change, not a build step |
+| Consumed-work projection | done | `h_agent_agent::consumed::{ConsumedWork, TurnWork, fold_consumed_work}` mirrors `foldConsumedWork`; `crates/subagent` already consumes it for `stopReason` and canceled inputs |
+| Browser E2E, live model eval, strict bench | optional, not in the default gate | `check.ps1 -Browser` needs an installed browser; `-EvalGate` needs provider credentials/network; `-Bench` hits DLL-injection startup noise in this sandbox (see `docs/ops/bench.md`); real FFmpeg/ASR live tests remain ignored without the external engines |
 | TypeScript view of the wire types | done as a derived file | `web/src/api/protocol.d.ts` is generated from `crates/protocol/src/protocol/mod.rs` by `crates/protocol/tests/typescript.rs` and compared on every gate run; an unmappable field stops the generator instead of being dropped. The UI's own `core/protocol.ts` stays hand-maintained and is covered by `check-protocol` |

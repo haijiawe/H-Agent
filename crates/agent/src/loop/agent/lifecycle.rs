@@ -400,6 +400,42 @@ impl Agent {
     }
 
     /// The pending queues, folded out of the log.
+    /// Copy messages another process left in the sidecar into this agent's
+    /// durable queues. Runs under the sidecar lock and before any claim, so a
+    /// cross-process `next-step` message is visible to the same step boundary
+    /// as an in-process enqueue. No-op when the agent has no sidecar.
+    pub(super) fn drain_external_inbox(&self) -> Result<()> {
+        let Some(path) = self.opt.external_inbox.as_ref() else {
+            return Ok(());
+        };
+        let sidecar = crate::inbox_sidecar::Sidecar::new(path);
+        let _guard = sidecar.lock()?;
+        let records = sidecar.read_locked()?;
+        if records.is_empty() {
+            sidecar.clear_locked()?;
+            return Ok(());
+        }
+        self.ensure_session()?;
+        let mut pending = self.pending()?;
+        for record in &records {
+            let Some(target) = record.target() else {
+                continue;
+            };
+            let msg = record.msg();
+            if pending.find(&msg.id).is_some() {
+                // Already copied by an earlier attempt that failed after the
+                // append but before clearing the sidecar.
+                continue;
+            }
+            let event = crate::inbox::enqueue(&self.opt.session_id, target, &pending, &msg);
+            self.opt.log.append(&event)?;
+            crate::inbox::apply(&mut pending, &event);
+            self.emit_inbox_inserted(&msg);
+        }
+        sidecar.clear_locked()?;
+        Ok(())
+    }
+
     pub fn pending(&self) -> Result<Inbox> {
         let mut cursor = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         cursor.pending(self.opt.log.as_ref())
@@ -448,6 +484,7 @@ impl Agent {
     /// Claim the complete batch for one step boundary: every queued next-step
     /// message, plus the head of next-turn when `include_turn` is true.
     pub(super) fn claim_batch(&self, include_turn: bool) -> Result<Vec<(Target, Msg)>> {
+        self.drain_external_inbox()?;
         let pending = self.pending()?;
         if pending.paused {
             return Ok(Vec::new());

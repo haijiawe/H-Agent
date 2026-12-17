@@ -91,7 +91,16 @@ pub(crate) fn acquire(path: &Path, label: &str, wait: Duration) -> Result<LeaseG
                     file: Some(file),
                 });
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            // On Windows a lease that another thread is unlinking is briefly
+            // "delete pending": CreateFile with CREATE_NEW surfaces that race as
+            // ERROR_ACCESS_DENIED (5) rather than ERROR_FILE_EXISTS (80). Treat
+            // both as "someone else holds or is releasing it" and keep waiting;
+            // a real ACL failure still ends at the bounded timeout with the
+            // lease path and owner instead of being silently swallowed.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    || (cfg!(windows) && error.raw_os_error() == Some(5)) =>
+            {
                 if started.elapsed() >= wait {
                     let owner = std::fs::read_to_string(path)
                         .unwrap_or_default()
@@ -201,6 +210,27 @@ mod tests {
             path.exists(),
             "fail closed leaves the lease for an operator"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn contending_leases_do_not_fail_on_delete_pending() {
+        let root = scratch("contend");
+        let path = root.join("holder.lease");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    for _ in 0..100 {
+                        let lease = acquire(&path, "board", Duration::from_secs(2))
+                            .expect("contending acquire must wait, not fail");
+                        drop(lease);
+                    }
+                });
+            }
+        });
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

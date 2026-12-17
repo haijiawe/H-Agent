@@ -12,7 +12,7 @@ use common::*;
 use h_agent_agent::Cancel;
 use h_agent_core::{Event, EventType};
 use h_agent_subagent::{
-    CallContext, Mode, Options, Runner, SendReceipt, INTERRUPT_NAME, SEND_NAME,
+    CallContext, Delivery, Mode, Options, Runner, SendReceipt, INTERRUPT_NAME, SEND_NAME,
 };
 use h_agent_tool::Call;
 use serde_json::json;
@@ -386,6 +386,136 @@ fn interrupt_agent_on_an_idle_child_reports_that_nothing_was_interrupted() {
         "{}",
         out.output
     );
+}
+
+#[test]
+fn send_message_reaches_a_child_owned_by_another_process_through_the_sidecar() {
+    let dir = TempDir::new("live-cross-process");
+    let exe = std::env::current_exe().expect("test binary");
+    let mut helper = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("helper_runs_held_child_for_cross_process_live_inbox")
+        .arg("--ignored")
+        .arg("--nocapture")
+        .env("H_AGENT_CROSS_PROCESS_DIR", dir.path())
+        .spawn()
+        .expect("spawn helper process");
+
+    wait_for(
+        || dir.path().join("started").is_file() && child_ids(dir.path()).len() == 1,
+        "the helper process to hold a child in its first model call",
+    );
+    let id = child_ids(dir.path()).remove(0);
+    let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
+    let mut options = Options::new(
+        Arc::new(ScriptedProvider::new(vec![])),
+        dir.path(),
+        workspace,
+        "test-model",
+    );
+    options.parent_session_id = "parent".into();
+    let controller = Arc::new(Runner::new(options).expect("controller runner"));
+
+    let receipt = controller
+        .send_message(&id, "cross process steer", Delivery::Steer)
+        .expect("send to the other process's running child");
+    assert!(!receipt.started, "a running child is not woken anew");
+    let sidecar = dir.sessions().join(format!("{id}.inbox"));
+    assert!(
+        std::fs::read_to_string(&sidecar)
+            .expect("sidecar")
+            .contains("cross process steer"),
+        "the cross-process delivery must go through the sidecar"
+    );
+
+    std::fs::write(dir.path().join("go"), b"1").expect("release helper");
+    let status = helper.wait().expect("wait helper");
+    assert!(status.success(), "helper process failed: {status}");
+
+    let events = read_events_at(&dir.sessions().join(format!("{id}.jsonl")));
+    assert_eq!(
+        count(&events, "turn/start"),
+        2,
+        "the steer opens a new turn"
+    );
+    assert_eq!(count(&events, "turn/end"), 2);
+    assert!(
+        events.iter().any(|event| {
+            event.typ.as_str() == "user/message"
+                && payload(event)["text"].as_str() == Some("cross process steer")
+        }),
+        "the running child must log the cross-process message as user input"
+    );
+    assert!(
+        last(&events, "session/end").is_some(),
+        "one-shot child settles after draining the message"
+    );
+    assert!(
+        std::fs::read_to_string(&sidecar)
+            .unwrap_or_default()
+            .trim()
+            .is_empty(),
+        "the sidecar is empty once the agent copied the message into its log"
+    );
+}
+
+#[test]
+#[ignore]
+fn helper_runs_held_child_for_cross_process_live_inbox() {
+    let Ok(root) = std::env::var("H_AGENT_CROSS_PROCESS_DIR") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    std::fs::create_dir_all(root.join("sessions")).expect("sessions dir");
+    std::fs::create_dir_all(root.join("workspace")).expect("workspace dir");
+    let gate = Gate::default();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::BlockThen(gate.clone(), vec![text("first answer"), stop("stop")]),
+        text_response("steered answer"),
+    ]));
+    let workspace = root.join("workspace").to_string_lossy().into_owned();
+    let mut options = Options::new(
+        provider.clone(),
+        root.clone(),
+        workspace.clone(),
+        "test-model",
+    );
+    options.parent_session_id = "parent".into();
+    options.now = Arc::new(|| FIXED_NOW_MS);
+    options.clock = Arc::new(|| FIXED_NOW_MS);
+    let runner = Arc::new(Runner::new(options).expect("helper runner"));
+    let context = CallContext {
+        cancel: Cancel::default(),
+        parent_session_id: "parent".into(),
+        workspace,
+        ..CallContext::default()
+    };
+    let worker = Arc::clone(&runner);
+    let join = std::thread::spawn(move || {
+        worker.run_child(
+            &context,
+            "hold this child",
+            "",
+            "",
+            None,
+            Mode::OneShot,
+            None,
+        )
+    });
+    wait_for(
+        || provider.reached() >= 1,
+        "helper child to enter its first model call",
+    );
+    std::fs::write(root.join("started"), b"1").expect("started marker");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !root.join("go").is_file() {
+        assert!(Instant::now() < deadline, "timed out waiting for go marker");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    gate.open();
+    join.join()
+        .expect("helper thread")
+        .expect("helper child run");
 }
 
 #[allow(dead_code)]

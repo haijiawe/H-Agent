@@ -47,7 +47,10 @@ flags:
 stdout: the listing or the report. Diagnostics go to stderr.
 
 `workflow <file>` reads a JSON document with v, name and steps (each step has an
-id, a prompt and an optional needs list). It refuses an unknown field, a
+id and either a prompt or nested steps, plus an optional needs list). A nested
+step may declare `maxParallel` to cap concurrent workers inside its nested
+workflow; its board lives under <board>/nested/<step id> and is resumed
+independently. It refuses an unknown field, a
 dependency on a step that does not exist, or a ring of steps, then runs one level
 at a time. A step may declare `retries` (extra attempts after failure) or
 `when: always` (run after an earlier level failed). A step whose board task is

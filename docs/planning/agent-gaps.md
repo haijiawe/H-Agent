@@ -532,11 +532,11 @@ pi-ai 模型目录，桌面 CUA 也不在内核范围，不构成内核缺口。
 | 能力 | DSH 0.3.0-rc.2 语义与符号 | 本树现状 | 判断 |
 |---|---|---|---|
 | Agent 工厂 / 生命周期 | `core/agent` 的 `AgentFactory`、`CreateAgentOptions`、`ResumeAgentOptions`、`CreateAgentFromDataOptions`、`AgentHandle.dispose()`：按 owner/factory 创建，支持 `setup` 提交与初始化取消清理、发布前装配、显式 `createFromData(data,{mode:'create'\|'restore'})`，恢复时自动还原记录的模型选择 | `crates/agent/src/loop/registry.rs` 已提供 `AgentRegistry`、`AgentFactory`、`AgentHandle`、`AgentData` 与 `CreateMode::{Create,Restore}`：owner 作用域句柄 Drop/dispose 只移除自己且匹配实例的条目并取消；`create_from_data` 在 setup 失败或取消时清理已建实例、只在成功及取消检查后发布，Restore 不重复写模型选择；kernel_behavior 测试覆盖 owner 隔离、失败与取消清理 | **已实现（语义等价，API 形状按本树命名）** |
-| JS 工作流编排 | `packages/workflow/workflow`、`workflow-ptc`、`tool-workflow`：模型提交 JS 脚本体（顶层 `await`、`meta`/`args`），钩子 `agent()/parallel()/pipeline()/phase()/log()`，子结果可带 schema，前台等待全部完成，`run_in_background` 返回受管 `workflow` job 并流式暴露 phase/log，单次运行 `maxTotalAgents` 默认 1000，取消时终止进程并清理子代理 | 两条分开的路径：`crates/tool/src/ptc/tool.rs` 的 `run_script` 支持 JS、逐工具调用、`agent()` 与 `agents([...])`（最多 4 个并发、默认 20 秒墙钟，不能起后台代理，返回前等完所有子代理）；`crates/runtime/src/bridges/mod.rs` 的 `workflow` 工具执行工作区里的 JSON 工作流文档（走 task board）。没有 `parallel/pipeline/phase/log` 钩子契约、结构化 schema 结果、后台 workflow job 与实时 phase/log、per-run 总代理上限 | **部分实现 / 语义不同**。旧文 §H-Agent 说「对齐 DSH 的 workflow 编排」只成立于「脚本里能起子代理扇出」这一核心，不等于 DSH 的完整 workflow 引擎 |
+| JS 工作流编排 | `packages/workflow/workflow`、`workflow-ptc`、`tool-workflow`：模型提交 JS 脚本体（顶层 `await`、`meta`/`args`），钩子 `agent()/parallel()/pipeline()/phase()/log()`，子结果可带 schema，前台等待全部完成，`run_in_background` 返回受管 `workflow` job 并流式暴露 phase/log，单次运行 `maxTotalAgents` 默认 1000，取消时终止进程并清理子代理 | 两条分开的路径：`crates/tool/src/ptc/tool.rs` 的 `run_script` 支持 JS、逐工具调用、`agent()` 与 `agents([...])`（单批最多 4 个并发、每脚本累计最多 64 个代理、默认 20 秒墙钟，不能起后台代理，返回前等完所有子代理）；`crates/runtime/src/bridges/mod.rs` 的 `workflow` 工具执行工作区里的 JSON 工作流文档（走 task board，支持嵌套步骤与步骤级 `maxParallel`，嵌套板在 `<root>/nested/<id>` 上续跑） | **部分实现 / 语义不同（剩余差异按设计不做）**：本树坚持“工作流是文档、脚本是 PTC”，不提供 `parallel/pipeline/phase/log` 钩子契约、schema 结果、后台 workflow job 实时 phase/log；这些不再记为欠账，需要动态分支时用 `run_script` 或模型读板 |
 | 计划模式 | `packages/plan/plan-mode`：guidance + `exit_plan_mode` 审核流（Approve / Keep planning），激活状态可跨恢复与 fork 保留 | `crates/agent/src/loop/agent.rs` 的 `Options::plan_mode` + `PLAN_TOOLS` 白名单 + 循环自处理的 `exit_plan_mode`（宿主 `PlanReview` 审批，批准同一回合关掉模式并写 `plan_mode` 行，拒绝或缺失审核器 fail closed）；`PLAN_BRIEF` 临时 system 消息；开关随消息走 | **审核流已补齐**；本树仍比 DSH 更严格：计划期间写工具不广告、不执行，而不是全部可调用 |
 | 子代理 fork 后端 | `packages/subagent/subagent-fork-in-process`：`fork` provider 把父会话**已完成轮次**的对话快照作为子代理初始上下文，之后父会话新增内容不再进入子代理 | `crates/subagent/src/lifecycle/fork.rs` 与 `CallContext.inherit`/`DelegateArgs.inherit` 提供显式 `inherit:"fork"`：复制父日志截至最后一条 `turn/end` 的白名单历史，保留子代理自己的工具/权限/模型作用域，默认仍是 `fresh`；外部后端拒绝 fork | **已实现核心语义（不是 DSH 的 provider 注册形态）** |
 | DSH SDK 子代理后端 | `packages/subagent/subagent-dsh-sdk`：每次委派新起一个完整 DSH 子进程，带自己的 profile/session/model/tools | 本树只提供通用 `ProcessBackend` 与本树 worker 协议；不内置也不适配其他客户端的子代理后端 | **不做**（外部客户端子代理整体移除） |
-| 已消费工作投影 | `core/agent/src/consumed-work.ts` 的 `foldConsumedWork` / `foldConsumedWorkForEvent`：区分「进入过模型步骤或认领过 inbox 的轮次」「没有任何步骤的空转完成」与「inbox 中被取消、从未运行的输入」，供子代理生命周期计算 `stopReason` | 本树 `agent/inbox` 行有 `removed`/`inserted` 与 `outcome:"canceled"`，日志素材在；但 `crates/agent` 与 `crates/session` 没有对应 `foldConsumedWork` 投影/辅助函数 | **未实现（小组件）**。不影响主循环，但读取方需要自己重写同一套折叠才能得到等价结论 |
+| 已消费工作投影 | `core/agent/src/consumed-work.ts` 的 `foldConsumedWork` / `foldConsumedWorkForEvent`：区分「进入过模型步骤或认领过 inbox 的轮次」「没有任何步骤的空转完成」与「inbox 中被取消、从未运行的输入」，供子代理生命周期计算 `stopReason` | `crates/agent/src/events/consumed.rs` 提供 `ConsumedWork`、`TurnWork`、`fold_consumed_work`（`h_agent_agent::consumed` 公开导出），区分进入过模型步骤/认领 inbox 的轮次、空转完成、未完成轮次与 `canceled_inputs`；`crates/subagent/src/lifecycle/child.rs` 用它计算 `stopReason` 和取消输入计数 | **已实现（语义等价，API 形状按本树命名）** |
 
 ### 复核后仍成立的对齐
 
@@ -547,10 +547,13 @@ inbox（followup/steer/inject、pre-step 前置拒绝、cancel `keepInbox`）、
 resources/prompts/变更刷新、provider fallback 与提示注入信任层。它们不是「逐行移植」，但语义与
 可验证面已覆盖。
 
-**此轮未改代码**：只把 rc.2 复核结论写入本台账；上表四项未对齐能力保持「如实记录、未实现」，
-不做未经确认的抽象扩张。如果把 DSH 整个产品都算进来，差距更大且明确超出本树范围：`connector`、
-`client/ui-*`、`document`、语音、`browser-use`/`computer-use` 全套 CUA、`shared-texture` 等产品包
-本树都只有零散子集或没有对应实现。
+**复核状态**：上表中的 Agent 工厂、计划模式审核流、fork 后端和 consumed-work 投影均已补齐
+（`consumed.rs` 与子代理 `stopReason` 已有调用点）；剩余两项不是待实现欠账：JS 工作流引擎的
+DSH 脚本钩子契约按本树“工作流是文档、脚本是 PTC”的设计明确不做，DSH SDK 子代理后端随外部客户端
+子代理整体移除。`team workflow` 文档已补嵌套步骤、步骤级 `maxParallel` 与嵌套板续跑，`run_script`
+已补每脚本累计 64 个代理的上限。如果把 DSH 整个产品都算进来，差距更大且明确超出本树范围：
+`connector`、`client/ui-*`、`document`、语音、`browser-use`/`computer-use` 全套 CUA、
+`shared-texture` 等产品包本树都只有零散子集或没有对应实现。
 
 
 ## 2026-12-16 团队协同内核
@@ -559,7 +562,7 @@ resources/prompts/变更刷新、provider fallback 与提示注入信任层。�
 
 | 能力 | 承载符号 | 状态与边界 |
 |---|---|---|
-| 子代理模型侧实时控制 | `subagent/src/tool/control.rs` `SEND_NAME`/`INTERRUPT_NAME`、`runner.rs` `send_message`/`wake`/`interrupt`、`runtime/src/wiring` | 已实现四个控制工具：`list_agents`/`wait_agent`/`send_message`/`interrupt_agent`。`send_message` 在子日志排他锁内 fold+append `agent/inbox`（`steer`→next-step，`queue`→next-turn），运行中由 agent 的 step claim 或 `drain_queued`/`kick` 消费，空闲 continuable 子代理起 wake 线程并把结算写回父队列；已结束返回 `input_closed`，别进程持锁返回 `child_busy`。`interrupt_agent` 先撤销进程内 token，找不到写 `.cancel` marker。边界：跨进程 live inbox 仍拒绝（`Store::try_lock_exclusive` 不做跨进程轮询）；外部后端子代理不参与本地 wake |
+| 子代理模型侧实时控制 | `subagent/src/tool/control.rs` `SEND_NAME`/`INTERRUPT_NAME`、`runner.rs` `send_message`/`wake`/`interrupt`、`runtime/src/wiring` | 已实现四个控制工具：`list_agents`/`wait_agent`/`send_message`/`interrupt_agent`。`send_message` 在子日志排他锁内 fold+append `agent/inbox`（`steer`→next-step，`queue`→next-turn），运行中由 agent 的 step claim 或 `drain_queued`/`kick` 消费；另一进程持锁时，运行中的子代理改投 `<dataDir>/sessions/<child>.inbox` sidecar（`.inbox.lock` 串行化），由 `Agent::claim_batch` 在下一步/回合 drain 时复制成正式 `agent/inbox` 行并清空 sidecar；空闲 continuable 子代理等待日志锁后本地追加并起 wake 线程，结算写回父队列；已结束返回 `input_closed`。`interrupt_agent` 先撤销进程内 token，找不到写 `.cancel` marker。边界：外部后端子代理不参与本地 wake（其消息由后端自有协议管理） |
 | 子代理状态判定 | `control.rs` `status_of` / `peek` | 已修复：按 `turn/start`、`turn/end`、`session/end` 折叠状态，不再被尾随的 `agent/status` 等记账行误导；运行中/空闲 continuable 子代理的可写判定与 wait 一致 |
 | 团队运行中实时信箱 | `team/src/execution/worker.rs` `Call.mailbox`、`bridges/mod.rs` `SubagentWorkers`、`agent/src/loop/agent/step.rs` steering hook | 已实现：调度器把同一 `Mailbox` 克隆交给 runner，游标已越过启动前 drain；`SubagentWorkers` 每次下一次模型调用前增量 drain 新邮件，转成 `[team message from …]` steering 注入。边界：`CommandRunner` 不轮询，运行中消息留待下一次 dispatch；steering hook 从第二个模型步开始轮询（首次模型调用前的邮件仍由启动前 drain 投递） |
 | 团队活动 worker 取消 | `team/src/execution/run.rs` `Plan::cancel_handle`、`Call.cancel`、`SubagentWorkers` watcher | 已实现合作式取消：`Plan` 把同一 `AtomicBool` 交给在飞 worker，`SubagentWorkers` 监听并撤销子代理 cancel token。边界：不杀任意外部进程，`CommandRunner` 不轮询；未启动 worker 仍按原逻辑拒绝并重开任务 |

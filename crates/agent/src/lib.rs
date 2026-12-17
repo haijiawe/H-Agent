@@ -48,6 +48,8 @@ pub mod err;
 pub mod hooks;
 #[path = "events/inbox.rs"]
 pub mod inbox;
+#[path = "events/inbox_sidecar.rs"]
+pub mod inbox_sidecar;
 
 pub use agent::{
     exit_plan_spec, pending_from_log, plan_allows, Agent, AttachmentHook, Clock, ContextBudget,

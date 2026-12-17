@@ -361,8 +361,9 @@ impl Runner {
     ///
     /// The enqueue is a normal `agent/inbox` row on the child log, so the fact
     /// survives a restart and readers fold it without a second ledger. A child
-    /// owned by another process holds that log's lifetime write lock, so live
-    /// injection fails with `Conflict` instead of corrupting the log.
+    /// owned by another process holds that log's lifetime write lock; while it
+    /// is running, the message lands in the child's sidecar inbox instead and
+    /// the running agent copies it into the log at its next claim boundary.
     pub fn send_message(
         self: &Arc<Self>,
         child_id: &str,
@@ -395,44 +396,64 @@ impl Runner {
                 ..h_agent_session::Options::default()
             },
         )?;
+        // Stream the fold instead of cloning the whole child log into a Vec:
+        // live delivery runs against long-running children and only needs the
+        // inbox queues plus the last lifecycle boundary.
+        let (_, status) = read_child_inbox(&store)?;
+        if status == "finished" {
+            return Err(Error::new(
+                ErrorKind::Refused,
+                format!("subagent: child {child_id} already ended and cannot receive messages"),
+            ));
+        }
+        let mut msg = h_agent_agent::inbox::Msg::new(text)?;
+        if !self.options.parent_session_id.trim().is_empty() {
+            msg = msg.with_source(format!("agent:{}", self.options.parent_session_id));
+        }
+        let target = match delivery {
+            Delivery::Steer => h_agent_agent::inbox::Target::NextStep,
+            Delivery::Queue => h_agent_agent::inbox::Target::NextTurn,
+        };
+        let sidecar = h_agent_agent::inbox_sidecar::Sidecar::new(crate::child::child_inbox_path(
+            &self.options.data_dir,
+            child_id,
+        ));
         // Read-decide-append must be one transaction: another thread in this
         // process (the running child) may claim or enqueue between our fold and
         // append, and the splice index is relative to that snapshot. The
         // exclusive lock serialises both same-process handles and other
-        // processes; try_lock refuses a child owned elsewhere immediately.
-        let guard = store.try_lock_exclusive().map_err(|error| {
-            if error.kind() == ErrorKind::Conflict {
-                Error::new(
-                    ErrorKind::Conflict,
-                    format!(
-                        "subagent: child {child_id} is being written by another process; \
-                         live inbox delivery needs a child owned by this process"
-                    ),
-                )
-            } else {
-                error
+        // processes; if another process owns the child, fall back to its
+        // sidecar while it is running, or wait for the lock when it is idle.
+        let guard = match store.try_lock_exclusive() {
+            Ok(guard) => guard,
+            Err(error) if error.kind() == ErrorKind::Conflict => {
+                let side_guard = sidecar.lock()?;
+                let (_, current) = read_child_inbox(&store)?;
+                if current == "finished" {
+                    return Err(Error::new(
+                        ErrorKind::Refused,
+                        format!(
+                            "subagent: child {child_id} already ended and cannot receive messages"
+                        ),
+                    ));
+                }
+                if current == "running" || current == "empty" {
+                    let record = h_agent_agent::inbox_sidecar::Record::from_msg(&msg, target);
+                    sidecar.append_locked(&record)?;
+                    drop(side_guard);
+                    return Ok(SendReceipt {
+                        child_id: child_id.to_string(),
+                        message_id: msg.id.clone(),
+                        delivery,
+                        started: false,
+                    });
+                }
+                drop(side_guard);
+                store.lock_exclusive()?
             }
-        })?;
-        // Stream the fold instead of cloning the whole child log into a Vec:
-        // live delivery runs against long-running children and only needs the
-        // inbox queues plus the last lifecycle boundary.
-        let mut pending = h_agent_agent::inbox::Inbox::default();
-        let mut status = "empty";
-        let mut saw_event = false;
-        store.read_from(0, |event| {
-            if !saw_event {
-                saw_event = true;
-                status = "running";
-            }
-            match event.typ.as_str() {
-                "turn/start" => status = "running",
-                "turn/end" => status = "idle",
-                "session/end" => status = "finished",
-                _ => {}
-            }
-            h_agent_agent::inbox::apply(&mut pending, event);
-            Ok(())
-        })?;
+            Err(error) => return Err(error),
+        };
+        let (pending, status) = read_child_inbox(&store)?;
         if status == "finished" {
             return Err(Error::new(
                 ErrorKind::Refused,
@@ -445,14 +466,6 @@ impl Runner {
                 format!("subagent: child {child_id} is not ready to receive messages ({status})"),
             ));
         }
-        let mut msg = h_agent_agent::inbox::Msg::new(text)?;
-        if !self.options.parent_session_id.trim().is_empty() {
-            msg = msg.with_source(format!("agent:{}", self.options.parent_session_id));
-        }
-        let target = match delivery {
-            Delivery::Steer => h_agent_agent::inbox::Target::NextStep,
-            Delivery::Queue => h_agent_agent::inbox::Target::NextTurn,
-        };
         let event = h_agent_agent::inbox::enqueue(child_id, target, &pending, &msg);
         store.append(&event)?;
         let message_id = msg.id.clone();
@@ -1253,6 +1266,10 @@ impl Runner {
         agent_opt.max_steps = self.options.effective_max_steps();
         agent_opt.clock = Arc::clone(&self.options.clock);
         agent_opt.cancel = cancel.clone();
+        agent_opt.external_inbox = Some(crate::child::child_inbox_path(
+            &self.options.data_dir,
+            &out.id,
+        ));
         if let Some(steering) = steering {
             agent_opt.steering = Some(steering);
         }
@@ -1492,6 +1509,10 @@ impl Runner {
         agent_opt.clock = Arc::clone(&self.options.clock);
         let cancel = Cancel::default();
         agent_opt.cancel = cancel.clone();
+        agent_opt.external_inbox = Some(crate::child::child_inbox_path(
+            &self.options.data_dir,
+            &out.id,
+        ));
 
         let agent = h_agent_agent::Agent::new(agent_opt)?;
         Ok((out, store, agent, cancel, model))
@@ -2120,6 +2141,32 @@ fn guard(inner: Arc<dyn Tool>, terminated: Option<&Arc<AtomicBool>>) -> Arc<dyn 
         }),
         None => inner,
     }
+}
+
+/// Fold the child's durable inbox and its last lifecycle boundary in one
+/// streaming pass. Never takes a write lock, so a controller in another
+/// process can read the status before deciding where to deliver a message.
+fn read_child_inbox(
+    store: &h_agent_session::Store,
+) -> Result<(h_agent_agent::inbox::Inbox, &'static str)> {
+    let mut pending = h_agent_agent::inbox::Inbox::default();
+    let mut status = "empty";
+    let mut saw_event = false;
+    store.read_from(0, |event| {
+        if !saw_event {
+            saw_event = true;
+            status = "running";
+        }
+        match event.typ.as_str() {
+            "turn/start" => status = "running",
+            "turn/end" => status = "idle",
+            "session/end" => status = "finished",
+            _ => {}
+        }
+        h_agent_agent::inbox::apply(&mut pending, event);
+        Ok(())
+    })?;
+    Ok((pending, status))
 }
 
 /// Recover the child's structured result from its own log. A `tool/result`

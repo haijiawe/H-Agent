@@ -157,6 +157,12 @@ pub fn child_log_path(data_dir: &std::path::Path, child_id: &str) -> PathBuf {
     data_dir.join("sessions").join(format!("{child_id}.jsonl"))
 }
 
+/// `<data_dir>/sessions/<child_id>.inbox`: the cross-process live inbox
+/// sidecar a running child drains into its log at each claim boundary.
+pub fn child_inbox_path(data_dir: &std::path::Path, child_id: &str) -> PathBuf {
+    data_dir.join("sessions").join(format!("{child_id}.inbox"))
+}
+
 /// UTC civil timestamp `YYYYMMDD-HHMMSS` for an epoch-millisecond value.
 /// Implemented locally because there is no chrono in the workspace budget.
 /// Negative instants are clamped to the epoch; this only mints ids.

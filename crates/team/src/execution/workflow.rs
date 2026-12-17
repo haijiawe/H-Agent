@@ -31,7 +31,7 @@
 
 use crate::board::{Board, NewTask, Status};
 use crate::run::{run, Plan, Report, TaskCounts};
-use crate::worker::{WorkerRunner, WorkerSpec};
+use crate::worker::{Call, WorkerResult, WorkerRunner, WorkerSpec};
 use crate::{valid_name, MAX_NAME_LEN};
 use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,9 @@ pub const MAX_RETRIES: u32 = 8;
 /// Upper bound for a step's `timeoutMs`: one day.
 pub const MAX_TIMEOUT_MS: u64 = 86_400_000;
 
+/// How deeply workflow steps may nest other workflow steps.
+pub const MAX_WORKFLOW_DEPTH: usize = 8;
+
 /// A saved plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -84,13 +87,28 @@ pub struct Workflow {
 }
 
 /// One step: a prompt, an id, and what must finish first.
+///
+/// A step is either a leaf worker (`prompt` set, `steps` empty) or a nested
+/// workflow (`steps` set, `prompt` empty). The nested workflow runs on its own
+/// board below `<root>/nested/<id>` so its completed steps are reused on a
+/// retry without hiding them from the parent board.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Step {
     /// The board task id, and what `needs` refers to.
     pub id: String,
-    /// What the worker is asked to do.
+    /// What the worker is asked to do. Empty for a nested workflow.
+    #[serde(default)]
     pub prompt: String,
+    /// Nested steps. Empty for a leaf worker; non-empty makes this step a
+    /// composite whose success means the whole nested workflow succeeded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+    /// Cap on workers running at once inside this step's nested workflow. Only
+    /// valid on a step that has `steps`; defaults to the enclosing workflow's
+    /// effective parallel bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel: Option<usize>,
     /// Ids that must be `completed` before this step starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
@@ -163,6 +181,11 @@ impl Step {
             &self.worker
         }
     }
+
+    /// True when this step runs a nested workflow instead of a single worker.
+    pub fn is_nested(&self) -> bool {
+        !self.steps.is_empty()
+    }
 }
 
 impl Workflow {
@@ -206,19 +229,6 @@ impl Workflow {
                 self.name
             )));
         }
-        if self.steps.is_empty() {
-            return Err(invalid(format!(
-                "workflow {:?}: has no steps; a workflow with nothing to do is refused rather than reported as a success",
-                self.name
-            )));
-        }
-        if self.steps.len() > MAX_STEPS {
-            return Err(invalid(format!(
-                "workflow {:?}: has {} steps; this build runs at most {MAX_STEPS}",
-                self.name,
-                self.steps.len()
-            )));
-        }
         if let Some(max_parallel) = self.max_parallel {
             if !(1..=MAX_PARALLEL).contains(&max_parallel) {
                 return Err(invalid(format!(
@@ -227,132 +237,177 @@ impl Workflow {
                 )));
             }
         }
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        for step in &self.steps {
-            if !valid_name(&step.id) {
-                return Err(invalid(format!(
-                    "workflow {:?}: step id {:?} is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
-                    self.name, step.id
-                )));
-            }
-            if !seen.insert(step.id.as_str()) {
-                return Err(invalid(format!(
-                    "workflow {:?}: step {:?} appears twice; two steps with one id would share a board task",
-                    self.name, step.id
-                )));
-            }
-            if step.prompt.trim().is_empty() {
-                return Err(invalid(format!(
-                    "workflow {:?}: step {:?} has an empty prompt; a worker with nothing to do is refused",
-                    self.name, step.id
-                )));
-            }
-            if !step.worker.trim().is_empty() && !valid_name(step.worker.trim()) {
-                return Err(invalid(format!(
-                    "workflow {:?}: step {:?} names worker {:?}, which is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
-                    self.name, step.id, step.worker
-                )));
-            }
-            if step.retries > MAX_RETRIES {
-                return Err(invalid(format!(
-                    "workflow {:?}: step {:?} asks for {} retries; this build runs at most {MAX_RETRIES}",
-                    self.name, step.id, step.retries
-                )));
-            }
-            if let Some(timeout_ms) = step.timeout_ms {
-                if timeout_ms == 0 || timeout_ms > MAX_TIMEOUT_MS {
-                    return Err(invalid(format!(
-                        "workflow {:?}: step {:?} timeoutMs must be between 1 and {MAX_TIMEOUT_MS}, got {timeout_ms}",
-                        self.name, step.id
-                    )));
-                }
-            }
-            for need in &step.needs {
-                if need == &step.id {
-                    return Err(invalid(format!(
-                        "workflow {:?}: step {:?} needs itself; it would never start",
-                        self.name, step.id
-                    )));
-                }
-                if !seen.contains(need.as_str())
-                    && !self.steps.iter().any(|other| &other.id == need)
-                {
-                    return Err(invalid(format!(
-                        "workflow {:?}: step {:?} needs {need:?}, which is not a step in this document; \
-                         a dependency nothing can satisfy is refused, not reported later",
-                        self.name, step.id
-                    )));
-                }
-            }
-        }
-        // Levels are computed here so a ring is refused before the first child
-        // starts rather than discovered as "three steps that never became ready".
-        let levels = self.levels()?;
-        for (index, level) in levels.iter().enumerate() {
-            let mut names: BTreeMap<&str, &str> = BTreeMap::new();
-            for step in level {
-                if let Some(other) = names.insert(step.worker_name(), &step.id) {
-                    return Err(invalid(format!(
-                        "workflow {:?}: steps {other:?} and {:?} both run as worker {:?} in level {}; \
-                         one level is one dispatch, and two workers with one name would share a transcript",
-                        self.name,
-                        step.id,
-                        step.worker_name(),
-                        index + 1
-                    )));
-                }
-            }
-        }
-        Ok(())
+        let mut total = 0usize;
+        check_scope(&self.name, &self.steps, 1, &mut total)
     }
 
     /// The steps, grouped so every step's dependencies are in an earlier group.
     ///
     /// Members of one level are independent by construction; each level is sorted
     /// by id so two runs of one document dispatch in the same order. A ring of
-    /// steps is refused here, naming every member of it.
+    /// steps is refused here, naming every member of it. Nested workflows are
+    /// validated by [`Workflow::check`] and run as one composite worker.
     pub fn levels(&self) -> Result<Vec<Vec<&Step>>> {
-        let mut remaining: BTreeMap<&str, &Step> = self
-            .steps
-            .iter()
-            .map(|step| (step.id.as_str(), step))
-            .collect();
-        let mut done: BTreeSet<&str> = BTreeSet::new();
-        let mut levels: Vec<Vec<&Step>> = Vec::new();
-        while !remaining.is_empty() {
-            let mut level: Vec<&Step> = remaining
-                .values()
-                .filter(|step| step.needs.iter().all(|need| done.contains(need.as_str())))
-                .copied()
-                .collect();
-            if level.is_empty() {
-                // Everything left waits on something left: one ring, or a ring per
-                // component. Naming the whole remainder is honest — every one of
-                // them is unstartable, and narrowing it would mean guessing which
-                // member the reader meant to fix.
-                let mut stuck: Vec<&str> = remaining.keys().copied().collect();
-                stuck.sort_unstable();
+        levels_of(&self.name, &self.steps)
+    }
+}
+
+fn check_scope(name: &str, steps: &[Step], depth: usize, total: &mut usize) -> Result<()> {
+    if depth > MAX_WORKFLOW_DEPTH {
+        return Err(invalid(format!(
+            "workflow {name:?}: steps nest more than {MAX_WORKFLOW_DEPTH} levels deep"
+        )));
+    }
+    if steps.is_empty() {
+        return Err(invalid(format!(
+            "workflow {name:?}: has no steps; a workflow with nothing to do is refused rather than reported as a success"
+        )));
+    }
+    *total = (*total).saturating_add(steps.len());
+    if *total > MAX_STEPS {
+        return Err(invalid(format!(
+            "workflow {name:?}: has {} steps including nested steps; this build runs at most {MAX_STEPS}",
+            *total
+        )));
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for step in steps {
+        if !valid_name(&step.id) {
+            return Err(invalid(format!(
+                "workflow {name:?}: step id {:?} is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
+                step.id
+            )));
+        }
+        if !seen.insert(step.id.as_str()) {
+            return Err(invalid(format!(
+                "workflow {name:?}: step {:?} appears twice; two steps with one id would share a board task",
+                step.id
+            )));
+        }
+        if !step.worker.trim().is_empty() && !valid_name(step.worker.trim()) {
+            return Err(invalid(format!(
+                "workflow {name:?}: step {:?} names worker {:?}, which is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
+                step.id, step.worker
+            )));
+        }
+        if step.retries > MAX_RETRIES {
+            return Err(invalid(format!(
+                "workflow {name:?}: step {:?} asks for {} retries; this build runs at most {MAX_RETRIES}",
+                step.id, step.retries
+            )));
+        }
+        if let Some(timeout_ms) = step.timeout_ms {
+            if timeout_ms == 0 || timeout_ms > MAX_TIMEOUT_MS {
                 return Err(invalid(format!(
-                    "workflow {:?}: steps {} depend on each other in a ring and none can start",
-                    self.name,
-                    stuck
-                        .iter()
-                        .map(|id| format!("{id:?}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    "workflow {name:?}: step {:?} timeoutMs must be between 1 and {MAX_TIMEOUT_MS}, got {timeout_ms}",
+                    step.id
                 )));
             }
-            level.sort_by(|a, b| a.id.cmp(&b.id));
-            for step in &level {
-                done.insert(step.id.as_str());
-            }
-            for step in &level {
-                remaining.remove(step.id.as_str());
-            }
-            levels.push(level);
         }
-        Ok(levels)
+        if step.is_nested() {
+            if !step.prompt.trim().is_empty() {
+                return Err(invalid(format!(
+                    "workflow {name:?}: step {:?} has both prompt and nested steps; a step is either one worker or one nested workflow",
+                    step.id
+                )));
+            }
+            if let Some(max_parallel) = step.max_parallel {
+                if !(1..=MAX_PARALLEL).contains(&max_parallel) {
+                    return Err(invalid(format!(
+                        "workflow {name:?}: step {:?} maxParallel must be between 1 and {MAX_PARALLEL}, got {max_parallel}",
+                        step.id
+                    )));
+                }
+            }
+            let nested_name = format!("{name}.{}", step.id);
+            check_scope(&nested_name, &step.steps, depth + 1, total)?;
+        } else {
+            if step.prompt.trim().is_empty() {
+                return Err(invalid(format!(
+                    "workflow {name:?}: step {:?} has an empty prompt; a worker with nothing to do is refused",
+                    step.id
+                )));
+            }
+            if step.max_parallel.is_some() {
+                return Err(invalid(format!(
+                    "workflow {name:?}: step {:?} declares maxParallel without nested steps; put maxParallel on a step that has steps",
+                    step.id
+                )));
+            }
+        }
+        for need in &step.needs {
+            if need == &step.id {
+                return Err(invalid(format!(
+                    "workflow {name:?}: step {:?} needs itself; it would never start",
+                    step.id
+                )));
+            }
+            if !steps.iter().any(|other| &other.id == need) {
+                return Err(invalid(format!(
+                    "workflow {name:?}: step {:?} needs {need:?}, which is not a step in this document; \
+                     a dependency nothing can satisfy is refused, not reported later",
+                    step.id
+                )));
+            }
+        }
     }
+    // Levels are computed here so a ring is refused before the first child
+    // starts rather than discovered as "three steps that never became ready".
+    let levels = levels_of(name, steps)?;
+    for (index, level) in levels.iter().enumerate() {
+        let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+        for step in level {
+            if let Some(other) = names.insert(step.worker_name(), &step.id) {
+                return Err(invalid(format!(
+                    "workflow {name:?}: steps {other:?} and {:?} both run as worker {:?} in level {}; \
+                     one level is one dispatch, and two workers with one name would share a transcript",
+                    step.id,
+                    step.worker_name(),
+                    index + 1
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn levels_of<'a>(name: &str, steps: &'a [Step]) -> Result<Vec<Vec<&'a Step>>> {
+    let mut remaining: BTreeMap<&str, &Step> =
+        steps.iter().map(|step| (step.id.as_str(), step)).collect();
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    let mut levels: Vec<Vec<&Step>> = Vec::new();
+    while !remaining.is_empty() {
+        let mut level: Vec<&Step> = remaining
+            .values()
+            .filter(|step| step.needs.iter().all(|need| done.contains(need.as_str())))
+            .copied()
+            .collect();
+        if level.is_empty() {
+            // Everything left waits on something left: one ring, or a ring per
+            // component. Naming the whole remainder is honest — every one of
+            // them is unstartable, and narrowing it would mean guessing which
+            // member the reader meant to fix.
+            let mut stuck: Vec<&str> = remaining.keys().copied().collect();
+            stuck.sort_unstable();
+            return Err(invalid(format!(
+                "workflow {name:?}: steps {} depend on each other in a ring and none can start",
+                stuck
+                    .iter()
+                    .map(|id| format!("{id:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        level.sort_by(|a, b| a.id.cmp(&b.id));
+        for step in &level {
+            done.insert(step.id.as_str());
+        }
+        for step in &level {
+            remaining.remove(step.id.as_str());
+        }
+        levels.push(level);
+    }
+    Ok(levels)
 }
 
 /// One step's outcome.
@@ -414,6 +469,64 @@ impl WorkflowReport {
     }
 }
 
+/// A composite step runs its nested workflow through this wrapper, which
+/// delegates every leaf worker to the runner the caller supplied.
+struct NestedWorkflowRunner<'a> {
+    inner: &'a dyn WorkerRunner,
+    workflow: &'a Workflow,
+    parallel: usize,
+}
+
+impl WorkerRunner for NestedWorkflowRunner<'_> {
+    fn run(&self, call: &Call<'_>) -> Result<WorkerResult> {
+        let Some(step) =
+            self.workflow.steps.iter().find(|step| {
+                step.is_nested() && call.spec.task.as_deref() == Some(step.id.as_str())
+            })
+        else {
+            return self.inner.run(call);
+        };
+        let nested = Workflow {
+            v: WORKFLOW_VERSION,
+            name: step.id.clone(),
+            description: String::new(),
+            max_parallel: step.max_parallel,
+            steps: step.steps.clone(),
+        };
+        let nested_root = call.root.join("nested").join(&step.id);
+        let board = Board::open(&nested_root)?;
+        let report = run_workflow_with_cancel(
+            &nested,
+            &board,
+            &nested_root,
+            self.inner,
+            self.parallel,
+            Some(Arc::clone(&call.cancel)),
+        )?;
+        let ok_count = report.steps.iter().filter(|row| row.ok).count();
+        let note = format!(
+            "nested workflow {:?}: {} ok, {} failed, {} skipped across {} level(s)",
+            step.id,
+            ok_count,
+            report.steps.len().saturating_sub(ok_count),
+            report.skipped.len(),
+            report.levels
+        );
+        let text = serde_json::to_string(&report).map_err(|err| {
+            Error::new(
+                ErrorKind::Json,
+                format!("workflow {:?}: encode nested report: {err}", step.id),
+            )
+        })?;
+        let result = if report.ok() {
+            WorkerResult::ok(note)
+        } else {
+            WorkerResult::failed(note)
+        };
+        Ok(result.text(text))
+    }
+}
+
 /// Run a workflow against a board, one level at a time.
 ///
 /// Errors are the caller's own doing — a board that cannot be written. A step
@@ -462,6 +575,11 @@ pub fn run_workflow_with_cancel(
         cancel
             .as_ref()
             .is_some_and(|token| token.load(Ordering::SeqCst))
+    };
+    let nested_runner = NestedWorkflowRunner {
+        inner: runner,
+        workflow,
+        parallel: effective_parallel,
     };
 
     for level in &levels {
@@ -541,24 +659,33 @@ pub fn run_workflow_with_cancel(
                 // The task carries the prompt, so a reader of the board sees what
                 // each step was asked to do without the workflow file next to it.
                 if board.task(&step.id).is_none() {
+                    let description = if step.is_nested() {
+                        format!("nested workflow with {} step(s)", step.steps.len())
+                    } else {
+                        step.prompt.clone()
+                    };
                     let mut task =
                         NewTask::new(format!("workflow {:?}: {}", workflow.name, step.id))
                             .id(&step.id)
-                            .describe(&step.prompt);
+                            .describe(description);
                     if step.when != StepWhen::Always {
                         task = task.blocked_by(step.needs.clone());
                     }
                     board.add_task(task)?;
                 }
-                let mut spec =
-                    WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone());
+                let prompt = if step.is_nested() {
+                    format!("nested workflow {:?} ({} steps)", step.id, step.steps.len())
+                } else {
+                    step.prompt.clone()
+                };
+                let mut spec = WorkerSpec::new(step.worker_name(), prompt).task(step.id.clone());
                 if let Some(timeout_ms) = step.timeout_ms {
                     spec = spec.timeout_ms(timeout_ms);
                 }
                 plan = plan.worker(spec);
             }
 
-            let dispatched: Report = run(&plan, board, runner);
+            let dispatched: Report = run(&plan, board, &nested_runner);
             report.tasks.claimed += dispatched.tasks.claimed;
             report.tasks.completed += dispatched.tasks.completed;
             report.tasks.failed += dispatched.tasks.failed;

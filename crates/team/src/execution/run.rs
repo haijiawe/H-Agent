@@ -379,11 +379,13 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
             let interval = std::time::Duration::from_millis((lease_ms / 3).max(1));
             scope.spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
-                    std::thread::park_timeout(interval);
+                    // Renew once before the first wait: a tiny lease can expire
+                    // before a newly spawned heartbeat thread gets scheduled.
+                    let _ = board.renew_leases(&owners, lease_ms);
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
-                    let _ = board.renew_leases(&owners, lease_ms);
+                    std::thread::park_timeout(interval);
                 }
             })
         });

@@ -31,6 +31,8 @@ fn step(id: &str, prompt: &str, needs: &[&str]) -> Step {
     Step {
         id: id.to_string(),
         prompt: prompt.to_string(),
+        steps: Vec::new(),
+        max_parallel: None,
         needs: needs.iter().map(|need| need.to_string()).collect(),
         worker: String::new(),
         retries: 0,
@@ -371,6 +373,8 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
             Step {
                 id: "read".into(),
                 prompt: "read".into(),
+                steps: Vec::new(),
+                max_parallel: None,
                 needs: Vec::new(),
                 worker: String::new(),
                 retries: 0,
@@ -381,6 +385,8 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
             Step {
                 id: "write".into(),
                 prompt: "write".into(),
+                steps: Vec::new(),
+                max_parallel: None,
                 needs: vec!["read".into()],
                 worker: String::new(),
                 retries: 0,
@@ -418,6 +424,8 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
             Step {
                 id: "a".into(),
                 prompt: "a".into(),
+                steps: Vec::new(),
+                max_parallel: None,
                 needs: Vec::new(),
                 worker: String::new(),
                 retries: 0,
@@ -428,6 +436,8 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
             Step {
                 id: "b".into(),
                 prompt: "b".into(),
+                steps: Vec::new(),
+                max_parallel: None,
                 needs: Vec::new(),
                 worker: String::new(),
                 retries: 0,
@@ -462,6 +472,8 @@ fn a_step_report_carries_the_worker_output_text() {
     let plan = workflow(vec![Step {
         id: "ask".into(),
         prompt: "answer".into(),
+        steps: Vec::new(),
+        max_parallel: None,
         needs: Vec::new(),
         worker: String::new(),
         retries: 0,
@@ -556,4 +568,146 @@ fn on_failure_continue_runs_independent_steps_and_skips_dependents() {
         report.skipped[0].why
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_workflow_runs_on_its_own_board_and_respects_step_max_parallel() {
+    let dir = temp_dir("nested");
+    let board = Board::open(dir.join("board")).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "nested-flow",
+        "steps": [
+            {
+                "id": "research",
+                "maxParallel": 1,
+                "steps": [
+                    {"id": "gather", "prompt": "gather"},
+                    {"id": "check", "prompt": "check", "needs": ["gather"]}
+                ]
+            },
+            {"id": "summarize", "prompt": "summarize", "needs": ["research"]}
+        ]
+    }"#);
+    let runner = RecordingRunner::succeeding().with_delay(std::time::Duration::from_millis(20));
+    let report = run_workflow(&plan, &board, &dir, &runner, 4).expect("run");
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(runner.calls(), 3);
+    let names: Vec<String> = runner.seen().into_iter().map(|call| call.name).collect();
+    assert_eq!(names, vec!["gather", "check", "summarize"]);
+    assert_eq!(
+        runner.max_inside(),
+        1,
+        "step maxParallel caps nested workers"
+    );
+
+    let research = report
+        .steps
+        .iter()
+        .find(|row| row.id == "research")
+        .expect("composite step report");
+    assert!(research.ok, "{research:?}");
+    assert!(
+        research.output.contains("\"gather\""),
+        "nested report is preserved: {}",
+        research.output
+    );
+    assert!(dir
+        .join("nested")
+        .join("research")
+        .join("board.json")
+        .exists());
+    let nested = Board::open(dir.join("nested").join("research")).expect("nested board");
+    assert!(nested.task("gather").is_some());
+    assert!(nested.task("check").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_workflow_resume_reuses_completed_inner_steps() {
+    let dir = temp_dir("nested-resume");
+    let board = Board::open(dir.join("board")).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "nested-resume",
+        "steps": [
+            {
+                "id": "research",
+                "steps": [
+                    {"id": "gather", "prompt": "gather"},
+                    {"id": "check", "prompt": "check", "needs": ["gather"]}
+                ]
+            },
+            {"id": "summarize", "prompt": "summarize", "needs": ["research"]}
+        ]
+    }"#);
+    let check_calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&check_calls);
+    let runner = RecordingRunner::from_fn(move |call: &h_agent_team::Call| {
+        if call.name() == "check" && counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(h_agent_team::WorkerResult::failed("first check failed"))
+        } else {
+            Ok(h_agent_team::WorkerResult::ok("done"))
+        }
+    });
+    let first = run_workflow(&plan, &board, &dir, &runner, 2).expect("first run");
+    assert!(!first.ok(), "{first:?}");
+    assert_eq!(runner.calls(), 2);
+
+    let second = run_workflow(&plan, &board, &dir, &runner, 2).expect("second run");
+    assert!(second.ok(), "{second:?}");
+    assert_eq!(check_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(runner.calls(), 4, "only check and summarize run again");
+    let names: Vec<String> = runner.seen().into_iter().map(|call| call.name).collect();
+    assert_eq!(names, vec!["gather", "check", "check", "summarize"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_step_validation_refuses_ambiguous_shapes() {
+    let both = Workflow::parse(
+        br#"{
+        "v": 1,
+        "name": "bad",
+        "steps": [
+            {"id": "outer", "prompt": "oops", "steps": [{"id": "inner", "prompt": "ok"}]}
+        ]
+    }"#,
+    )
+    .expect_err("prompt plus steps is refused");
+    assert!(
+        both.message().contains("both prompt and nested steps"),
+        "{}",
+        both.message()
+    );
+
+    let cap_on_leaf = Workflow::parse(
+        br#"{
+        "v": 1,
+        "name": "bad",
+        "steps": [{"id": "leaf", "prompt": "work", "maxParallel": 2}]
+    }"#,
+    )
+    .expect_err("leaf maxParallel is refused");
+    assert!(
+        cap_on_leaf.message().contains("without nested steps"),
+        "{}",
+        cap_on_leaf.message()
+    );
+
+    let bad_need = Workflow::parse(
+        br#"{
+        "v": 1,
+        "name": "bad",
+        "steps": [
+            {"id": "outer", "steps": [{"id": "inner", "prompt": "work", "needs": ["missing"]}]}
+        ]
+    }"#,
+    )
+    .expect_err("unknown nested need is refused");
+    assert!(
+        bad_need.message().contains("not a step in this document"),
+        "{}",
+        bad_need.message()
+    );
 }

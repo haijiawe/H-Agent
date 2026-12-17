@@ -20,7 +20,7 @@ gate: cargo run -q -p archcheck --offline
 | --- | --- |
 | `src/loop/` | `Agent` 主循环、token 预算、取消、重复调用防护、`ToolRunner` 钩子、`AgentRegistry`/`AgentFactory` 与 `RunCoordinator` |
 | `src/context/` | 历史重建、wire payload、turn facts、摘要器和不可信输出包装 |
-| `src/events/` | `Dispatch` 观察者、`Hooks` 改写、持久 inbox、`ConsumedWork` 轮次消费投影和错误元数据 |
+| `src/events/` | `Dispatch` 观察者、`Hooks` 改写、持久 inbox 与跨进程 sidecar、`ConsumedWork` 轮次消费投影和错误元数据 |
 
 新增文件先选目录，再在 `lib.rs` 里加 `#[path = "<dir>/<file>.rs"] pub mod <name>;`；`Agent`、`Options`、`RunResult` 等公开面仍从 crate 根导出。
 

@@ -306,6 +306,10 @@ pub struct Options {
     /// After how many steps the turn's standing instruction is restated at the
     /// end of the request. `None` is off; the loop is byte-for-byte unchanged.
     pub remind_latest_after: Option<u32>,
+    /// Cross-process inbox sidecar drained into the durable queues at each
+    /// claim boundary. `None` means this agent has no cross-process sender;
+    /// in-process callers enqueue directly on the log.
+    pub external_inbox: Option<std::path::PathBuf>,
 }
 
 impl Options {
@@ -365,6 +369,7 @@ impl Options {
             sources: None,
             session_reader: None,
             remind_latest_after: None,
+            external_inbox: None,
         }
     }
 }

@@ -744,7 +744,7 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
     let seen = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&seen);
     let runner = RecordingRunner::from_fn(move |call: &Call<'_>| {
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(420));
         let other = Board::open(call.root)?;
         let reopened = other.recover_expired_leases(h_agent_core::now_millis().max(0) as u64)?;
         *sink.lock().expect("seen") = Some(reopened.is_empty());
@@ -752,7 +752,7 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
     });
     let plan = Plan::new(&dir)
         .worker(WorkerSpec::new("alpha", "work").task("t1"))
-        .task_lease_ms(30);
+        .task_lease_ms(100);
     let report = run(&plan, &board, &runner);
     assert!(report.ok(), "{report:?}");
     assert_eq!(*seen.lock().expect("seen"), Some(true));

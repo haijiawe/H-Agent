@@ -65,7 +65,9 @@ pub use backend::{
     DEFAULT_BACKEND_TIMEOUT,
 };
 pub use catalog::{CatalogEntry, CATALOG_META, SUBAGENT_CATALOG_VERSION};
-pub use child::{child_log_path, format_stamp, is_child_id, new_child_id, ChildRun};
+pub use child::{
+    child_inbox_path, child_log_path, format_stamp, is_child_id, new_child_id, ChildRun,
+};
 pub use continuation::{
     agent_message, settlement_notice, settlement_summary, with_result_guidance, RESULT_GUIDANCE,
 };
