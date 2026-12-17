@@ -79,7 +79,7 @@ pub use worker::{
 };
 pub use workflow::{
     run_workflow, run_workflow_with_cancel, Skipped, Step, StepReport, Workflow, WorkflowReport,
-    MAX_PARALLEL, MAX_STEPS, WORKFLOW_VERSION,
+    MAX_PARALLEL, MAX_RETRIES, MAX_STEPS, WORKFLOW_VERSION,
 };
 
 use std::sync::atomic::{AtomicU64, Ordering};

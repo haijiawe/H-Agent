@@ -56,6 +56,9 @@ pub const MAX_STEPS: usize = 64;
 /// Upper bound for a workflow-declared concurrency cap.
 pub const MAX_PARALLEL: usize = 64;
 
+/// Upper bound for extra attempts declared on one step.
+pub const MAX_RETRIES: u32 = 8;
+
 /// A saved plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -92,6 +95,13 @@ pub struct Step {
     /// step id, which is the common case: one step, one worker.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub worker: String,
+    /// Extra attempts after a failed dispatch. Zero means run once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retries: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl Step {
@@ -191,6 +201,12 @@ impl Workflow {
                 return Err(invalid(format!(
                     "workflow {:?}: step {:?} names worker {:?}, which is not usable (1..={MAX_NAME_LEN} chars of [A-Za-z0-9._-])",
                     self.name, step.id, step.worker
+                )));
+            }
+            if step.retries > MAX_RETRIES {
+                return Err(invalid(format!(
+                    "workflow {:?}: step {:?} asks for {} retries; this build runs at most {MAX_RETRIES}",
+                    self.name, step.id, step.retries
                 )));
             }
             for need in &step.needs {
@@ -296,6 +312,17 @@ pub struct StepReport {
     pub output: String,
     /// True when the board already had this step completed and it was not re-run.
     pub resumed: bool,
+    /// How many dispatch attempts this run spent on the step. Omitted when one.
+    #[serde(default = "one_attempt", skip_serializing_if = "is_one_attempt")]
+    pub attempts: u32,
+}
+
+fn one_attempt() -> u32 {
+    1
+}
+
+fn is_one_attempt(value: &u32) -> bool {
+    *value <= 1
 }
 
 /// A step that never ran, and why.
@@ -406,6 +433,7 @@ pub fn run_workflow_with_cancel(
                     note: "already completed on the board; not re-run".to_string(),
                     output: String::new(),
                     resumed: true,
+                    attempts: 1,
                 }),
                 _ => pending.push(step),
             }
@@ -414,71 +442,103 @@ pub fn run_workflow_with_cancel(
             continue;
         }
 
-        let mut plan = Plan::new(root).max_parallel(effective_parallel);
-        if let Some(token) = &cancel {
-            plan = plan.with_cancel(Arc::clone(token));
-        }
-        for step in &pending {
-            // The task carries the prompt, so a reader of the board sees what each
-            // step was asked to do without the workflow file next to it.
-            if board.task(&step.id).is_none() {
-                board.add_task(
-                    NewTask::new(format!("workflow {:?}: {}", workflow.name, step.id))
-                        .id(&step.id)
-                        .describe(&step.prompt)
-                        .blocked_by(step.needs.clone()),
-                )?;
+        let mut rows: BTreeMap<&str, StepReport> = BTreeMap::new();
+        let mut retries_left: BTreeMap<&str, u32> = pending
+            .iter()
+            .map(|step| (step.id.as_str(), step.retries))
+            .collect();
+        let mut attempts: BTreeMap<&str, u32> =
+            pending.iter().map(|step| (step.id.as_str(), 0)).collect();
+        let mut active: Vec<&Step> = pending.clone();
+        while !active.is_empty() {
+            let mut plan = Plan::new(root).max_parallel(effective_parallel);
+            if let Some(token) = &cancel {
+                plan = plan.with_cancel(Arc::clone(token));
             }
-            plan = plan.worker(
-                WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone()),
-            );
-        }
+            for step in &active {
+                // The task carries the prompt, so a reader of the board sees what
+                // each step was asked to do without the workflow file next to it.
+                if board.task(&step.id).is_none() {
+                    board.add_task(
+                        NewTask::new(format!("workflow {:?}: {}", workflow.name, step.id))
+                            .id(&step.id)
+                            .describe(&step.prompt)
+                            .blocked_by(step.needs.clone()),
+                    )?;
+                }
+                plan = plan.worker(
+                    WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone()),
+                );
+            }
 
-        let dispatched: Report = run(&plan, board, runner);
-        report.tasks.claimed += dispatched.tasks.claimed;
-        report.tasks.completed += dispatched.tasks.completed;
-        report.tasks.failed += dispatched.tasks.failed;
-        report.problems.extend(dispatched.problems.clone());
+            let dispatched: Report = run(&plan, board, runner);
+            report.tasks.claimed += dispatched.tasks.claimed;
+            report.tasks.completed += dispatched.tasks.completed;
+            report.tasks.failed += dispatched.tasks.failed;
+            report.problems.extend(dispatched.problems.clone());
 
-        let mut failed: Vec<String> = Vec::new();
-        for step in &pending {
-            let outcome = dispatched.worker(step.worker_name());
-            let row = match outcome {
-                Some(worker) => {
-                    if !worker.ok {
-                        failed.push(step.id.clone());
-                    }
-                    StepReport {
+            let mut next: Vec<&Step> = Vec::new();
+            for step in active {
+                let used = attempts.entry(step.id.as_str()).or_default();
+                *used += 1;
+                let used = *used;
+                let outcome = dispatched.worker(step.worker_name());
+                let mut row = match outcome {
+                    Some(worker) => StepReport {
                         id: step.id.clone(),
                         worker: step.worker_name().to_string(),
                         ok: worker.ok,
                         note: worker.note.clone(),
                         output: worker.text.clone(),
                         resumed: false,
-                    }
-                }
-                None => {
-                    // The dispatcher dropped this worker (a refused claim, a bad
-                    // name) and said why in `problems`. Reporting it as a success
-                    // would be the one thing this report must never do.
-                    failed.push(step.id.clone());
-                    StepReport {
+                        attempts: used,
+                    },
+                    None => StepReport {
                         id: step.id.clone(),
                         worker: step.worker_name().to_string(),
                         ok: false,
                         note: "the dispatcher did not report this worker; see problems".to_string(),
                         output: String::new(),
                         resumed: false,
+                        attempts: used,
+                    },
+                };
+                if !row.ok && !cancelled() {
+                    let left = retries_left.entry(step.id.as_str()).or_default();
+                    if *left > 0 {
+                        *left -= 1;
+                        next.push(step);
+                        continue;
+                    }
+                    if used > 1 {
+                        row.note = format!("{}; failed after {used} attempts", row.note);
                     }
                 }
-            };
-            report.steps.push(row);
+                rows.insert(step.id.as_str(), row);
+            }
+            active = next;
+        }
+        for step in &pending {
+            if let Some(row) = rows.remove(step.id.as_str()) {
+                report.steps.push(row);
+            }
         }
 
+        let mut failed: Vec<String> = pending
+            .iter()
+            .filter(|step| {
+                report
+                    .steps
+                    .iter()
+                    .find(|row| row.id == step.id)
+                    .is_some_and(|row| !row.ok)
+            })
+            .map(|step| step.id.clone())
+            .collect();
+        failed.sort();
         if cancelled() {
             stop = Some("run was cancelled before this level finished".to_string());
         } else if !failed.is_empty() {
-            failed.sort();
             stop = Some(format!(
                 "an earlier level failed at {}; this step was never started",
                 failed

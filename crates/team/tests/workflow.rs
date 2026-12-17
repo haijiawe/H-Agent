@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use agent_team::{
-    run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, Workflow,
-    MAX_NAME_LEN, WORKFLOW_VERSION,
+    run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, Workflow, MAX_NAME_LEN,
+    WORKFLOW_VERSION,
 };
 
 fn temp_dir(label: &str) -> std::path::PathBuf {
@@ -33,6 +33,7 @@ fn step(id: &str, prompt: &str, needs: &[&str]) -> Step {
         prompt: prompt.to_string(),
         needs: needs.iter().map(|need| need.to_string()).collect(),
         worker: String::new(),
+        retries: 0,
     }
 }
 
@@ -119,9 +120,9 @@ fn a_missing_generation_and_an_unknown_field_are_both_refused() {
         future.message()
     );
     let extra =
-        Workflow::parse(br#"{"v":1,"name":"x","steps":[{"id":"a","prompt":"a","retries":2}]}"#)
+        Workflow::parse(br#"{"v":1,"name":"x","steps":[{"id":"a","prompt":"a","bogus":2}]}"#)
             .expect_err("an unknown step field is refused");
-    assert!(extra.message().contains("retries"), "{}", extra.message());
+    assert!(extra.message().contains("bogus"), "{}", extra.message());
 }
 
 #[test]
@@ -240,6 +241,79 @@ fn a_second_run_retries_only_what_is_not_completed() {
 }
 
 #[test]
+fn a_step_retries_until_it_succeeds_and_reports_attempts() {
+    let dir = temp_dir("retry");
+    let board = Board::open(&dir).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "retry",
+        "steps": [
+            {"id": "flaky", "prompt": "try", "retries": 2},
+            {"id": "after", "prompt": "after", "needs": ["flaky"]}
+        ]
+    }"#);
+    let calls = AtomicUsize::new(0);
+    let runner = RecordingRunner::from_fn(move |call: &agent_team::Call| {
+        if call.name() == "flaky" {
+            let attempt = calls.fetch_add(1, Ordering::SeqCst);
+            if attempt < 2 {
+                Ok(agent_team::WorkerResult::failed(format!(
+                    "attempt {attempt} failed"
+                )))
+            } else {
+                let mut result = agent_team::WorkerResult::ok("done");
+                result.text = "done on third".into();
+                Ok(result)
+            }
+        } else {
+            Ok(agent_team::WorkerResult::ok("after done"))
+        }
+    });
+    let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(runner.calls(), 4, "flaky ran three times and after once");
+    let flaky = report
+        .steps
+        .iter()
+        .find(|row| row.id == "flaky")
+        .expect("flaky report");
+    assert!(flaky.ok);
+    assert_eq!(flaky.attempts, 3);
+    assert_eq!(flaky.output, "done on third");
+}
+
+#[test]
+fn retries_are_bounded_and_an_exhausted_step_reports_its_attempts() {
+    let dir = temp_dir("retry-exhausted");
+    let board = Board::open(&dir).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "retry",
+        "steps": [{"id": "flaky", "prompt": "try", "retries": 1}]
+    }"#);
+    let runner = RecordingRunner::failing("still failing");
+    let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
+    assert!(!report.ok());
+    assert_eq!(runner.calls(), 2);
+    let flaky = &report.steps[0];
+    assert_eq!(flaky.attempts, 2);
+    assert!(
+        flaky.note.contains("failed after 2 attempts"),
+        "{}",
+        flaky.note
+    );
+
+    let too_many =
+        Workflow::parse(br#"{"v":1,"name":"x","steps":[{"id":"a","prompt":"a","retries":99}]}"#)
+            .expect_err("an unbounded retry count is refused");
+    assert!(
+        too_many.message().contains("retries"),
+        "{}",
+        too_many.message()
+    );
+}
+
+#[test]
 fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
     let dir = temp_dir("cancel");
     let board = Board::open(dir.join("board")).expect("board");
@@ -254,12 +328,14 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
                 prompt: "read".into(),
                 needs: Vec::new(),
                 worker: String::new(),
+                retries: 0,
             },
             Step {
                 id: "write".into(),
                 prompt: "write".into(),
                 needs: vec!["read".into()],
                 worker: String::new(),
+                retries: 0,
             },
         ],
     };
@@ -293,12 +369,14 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
                 prompt: "a".into(),
                 needs: Vec::new(),
                 worker: String::new(),
+                retries: 0,
             },
             Step {
                 id: "b".into(),
                 prompt: "b".into(),
                 needs: Vec::new(),
                 worker: String::new(),
+                retries: 0,
             },
         ],
     };
@@ -310,7 +388,11 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
 
     plan.max_parallel = Some(0);
     let error = plan.check().expect_err("zero is refused");
-    assert!(error.message().contains("maxParallel"), "{}", error.message());
+    assert!(
+        error.message().contains("maxParallel"),
+        "{}",
+        error.message()
+    );
     plan.max_parallel = Some(agent_team::MAX_PARALLEL + 1);
     assert!(plan.check().is_err());
     let _ = std::fs::remove_dir_all(&dir);
@@ -325,6 +407,7 @@ fn a_step_report_carries_the_worker_output_text() {
         prompt: "answer".into(),
         needs: Vec::new(),
         worker: String::new(),
+        retries: 0,
     }]);
     let runner = RecordingRunner::from_fn(|_| {
         let mut result = agent_team::WorkerResult::ok("done");
