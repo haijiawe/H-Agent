@@ -53,6 +53,9 @@ pub const WORKFLOW_VERSION: u32 = 1;
 /// from a typo. A workflow that needs more is several workflows.
 pub const MAX_STEPS: usize = 64;
 
+/// Upper bound for a workflow-declared concurrency cap.
+pub const MAX_PARALLEL: usize = 64;
+
 /// A saved plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -67,6 +70,10 @@ pub struct Workflow {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// Optional cap on workers running at once inside one level. The effective
+    /// cap is the smaller of this and the dispatcher's own bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel: Option<usize>,
     pub steps: Vec<Step>,
 }
 
@@ -151,6 +158,14 @@ impl Workflow {
                 self.name,
                 self.steps.len()
             )));
+        }
+        if let Some(max_parallel) = self.max_parallel {
+            if !(1..=MAX_PARALLEL).contains(&max_parallel) {
+                return Err(invalid(format!(
+                    "workflow {:?}: maxParallel must be between 1 and {MAX_PARALLEL}, got {max_parallel}",
+                    self.name
+                )));
+            }
         }
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         for step in &self.steps {
@@ -275,6 +290,10 @@ pub struct StepReport {
     pub ok: bool,
     /// The dispatcher's note, or why this step was not dispatched.
     pub note: String,
+    /// The worker's text output, when it returned one. Omitted when empty so
+    /// older reports keep their exact JSON shape.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
     /// True when the board already had this step completed and it was not re-run.
     pub resumed: bool,
 }
@@ -351,6 +370,9 @@ pub fn run_workflow_with_cancel(
         problems: Vec::new(),
     };
     let mut stop: Option<String> = None;
+    let effective_parallel = workflow
+        .max_parallel
+        .map_or(max_parallel.max(1), |cap| cap.min(max_parallel.max(1)));
     let cancelled = || {
         cancel
             .as_ref()
@@ -382,6 +404,7 @@ pub fn run_workflow_with_cancel(
                     worker: step.worker_name().to_string(),
                     ok: true,
                     note: "already completed on the board; not re-run".to_string(),
+                    output: String::new(),
                     resumed: true,
                 }),
                 _ => pending.push(step),
@@ -391,7 +414,7 @@ pub fn run_workflow_with_cancel(
             continue;
         }
 
-        let mut plan = Plan::new(root).max_parallel(max_parallel);
+        let mut plan = Plan::new(root).max_parallel(effective_parallel);
         if let Some(token) = &cancel {
             plan = plan.with_cancel(Arc::clone(token));
         }
@@ -430,6 +453,7 @@ pub fn run_workflow_with_cancel(
                         worker: step.worker_name().to_string(),
                         ok: worker.ok,
                         note: worker.note.clone(),
+                        output: worker.text.clone(),
                         resumed: false,
                     }
                 }
@@ -443,6 +467,7 @@ pub fn run_workflow_with_cancel(
                         worker: step.worker_name().to_string(),
                         ok: false,
                         note: "the dispatcher did not report this worker; see problems".to_string(),
+                        output: String::new(),
                         resumed: false,
                     }
                 }

@@ -182,6 +182,10 @@ pub struct WorkerReport {
     /// none (a pure in-process runner) or when the worker never got that far.
     pub exit: Option<i32>,
     pub note: String,
+    /// The worker's text output, clipped to the transcript's 8000-character
+    /// budget. Omitted when empty so older reports keep their JSON shape.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
 }
 
 /// What one dispatch produced.
@@ -469,6 +473,7 @@ impl WorkerOutcome {
                 ok: false,
                 exit: None,
                 note: format!("panicked: {}", panic_text(payload)),
+                text: String::new(),
             },
             claimed: false,
             completed: false,
@@ -494,6 +499,7 @@ fn refused(worker: &WorkerSpec, workers_dir: &Path, note: String) -> WorkerOutco
             ok: false,
             exit: None,
             note,
+            text: String::new(),
         },
         claimed: false,
         completed: false,
@@ -534,6 +540,7 @@ fn cancelled(
             ok: false,
             exit: None,
             note,
+            text: String::new(),
         },
         claimed: claim.is_some(),
         completed: false,
@@ -664,6 +671,7 @@ fn dispatch_one(
             ok: result.ok && !failed_task && !dynamic_failed,
             exit: result.exit,
             note,
+            text: clip(&result.text, 8000),
         },
         claimed: claim.is_some(),
         completed,

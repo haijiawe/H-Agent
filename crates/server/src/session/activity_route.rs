@@ -169,6 +169,7 @@ pub fn activity(events: &[Event], limit: usize) -> Activity {
 /// settles that call. The first call carrying an id owns that id's state, and
 /// the last result for the id wins, matching `calls.iter_mut().find(..)` over
 /// the slice.
+#[derive(Default)]
 struct ActivityFold {
     calls: Vec<ActivityCall>,
     first_index: HashMap<String, usize>,
@@ -176,13 +177,21 @@ struct ActivityFold {
     limit: usize,
 }
 
+impl Projection for ActivityFold {
+    const KEY: &'static str = "activity";
+    const VERSION: u32 = 1;
+
+    fn apply(&mut self, event: &Event) -> agent_core::Result<()> {
+        self.push(event);
+        Ok(())
+    }
+}
+
 impl ActivityFold {
     fn new(limit: usize) -> ActivityFold {
         ActivityFold {
-            calls: Vec::new(),
-            first_index: HashMap::new(),
-            results: HashMap::new(),
             limit,
+            ..ActivityFold::default()
         }
     }
 
@@ -271,11 +280,18 @@ pub fn read_plan(path: &Path) -> Result<Plan, Problem> {
 
 /// Read one session log and fold its tool calls into an activity list.
 pub fn read_activity(path: &Path, limit: usize) -> Result<Activity, Problem> {
-    let mut fold = ActivityFold::new(limit);
-    if !visit_log(path, |event| fold.push(event))? {
+    let mut projections = ProjectionRegistry::new();
+    projections.register_with(ActivityFold::new(limit));
+    if !visit_log(path, |event| {
+        let _ = projections.apply(event);
+    })? {
         return Err(Problem::NotFound);
     }
-    Ok(fold.finish())
+    let folded = projections
+        .get_mut::<ActivityFold>()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    Ok(folded.finish())
 }
 
 /// Visit the readable records of one log, skipping the lines this build cannot

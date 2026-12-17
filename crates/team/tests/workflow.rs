@@ -41,6 +41,7 @@ fn workflow(steps: Vec<Step>) -> Workflow {
         v: WORKFLOW_VERSION,
         name: "audit".to_string(),
         description: String::new(),
+        max_parallel: None,
         steps,
     }
 }
@@ -246,6 +247,7 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
         v: WORKFLOW_VERSION,
         name: "cancelled".into(),
         description: String::new(),
+        max_parallel: None,
         steps: vec![
             Step {
                 id: "read".into(),
@@ -273,5 +275,64 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
         .skipped
         .iter()
         .all(|row| row.why.contains("cancelled")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
+    let dir = temp_dir("parallel-cap");
+    let board = Board::open(dir.join("board")).expect("board");
+    let mut plan = Workflow {
+        v: WORKFLOW_VERSION,
+        name: "capped".into(),
+        description: String::new(),
+        max_parallel: Some(1),
+        steps: vec![
+            Step {
+                id: "a".into(),
+                prompt: "a".into(),
+                needs: Vec::new(),
+                worker: String::new(),
+            },
+            Step {
+                id: "b".into(),
+                prompt: "b".into(),
+                needs: Vec::new(),
+                worker: String::new(),
+            },
+        ],
+    };
+    let runner = RecordingRunner::succeeding().with_delay(std::time::Duration::from_millis(30));
+    let report = run_workflow(&plan, &board, &dir, &runner, 4).expect("run");
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(runner.calls(), 2);
+    assert_eq!(runner.max_inside(), 1);
+
+    plan.max_parallel = Some(0);
+    let error = plan.check().expect_err("zero is refused");
+    assert!(error.message().contains("maxParallel"), "{}", error.message());
+    plan.max_parallel = Some(agent_team::MAX_PARALLEL + 1);
+    assert!(plan.check().is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_step_report_carries_the_worker_output_text() {
+    let dir = temp_dir("output");
+    let board = Board::open(dir.join("board")).expect("board");
+    let plan = workflow(vec![Step {
+        id: "ask".into(),
+        prompt: "answer".into(),
+        needs: Vec::new(),
+        worker: String::new(),
+    }]);
+    let runner = RecordingRunner::from_fn(|_| {
+        let mut result = agent_team::WorkerResult::ok("done");
+        result.text = "structured answer".into();
+        Ok(result)
+    });
+    let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
+    assert_eq!(report.steps.len(), 1);
+    assert_eq!(report.steps[0].output, "structured answer");
     let _ = std::fs::remove_dir_all(&dir);
 }
