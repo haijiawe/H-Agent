@@ -35,9 +35,14 @@
 //! also orders hosts sharing a filesystem whose create-new operation is atomic
 //! (`O_CREAT|O_EXCL` / `FILE_CREATE`). `seq` is strictly increasing and reflects
 //! call order across threads, processes, and cooperating hosts. A reopen
-//! continues from the highest `seq` already on disk, and a reader holds the same
-//! lock so it never observes another writer's half-written append. Lock and lease
-//! files are siblings of the journal and are never listed as a Lead.
+//! continues from the highest `seq` already on disk. Lock and lease files are
+//! siblings of the journal and are never listed as a Lead.
+//!
+//! Reads are lock-free and never create or wait on a writer's lease: a journal
+//! is append-only, and [`JournalRead::torn_tail`] reports a final line that a
+//! concurrent writer has not finished committing. This keeps inspection
+//! (`agent team view`, `last_seq`) read-only and responsive even while a writer
+//! holds a lease or a crashed host left a stale one behind.
 //!
 //! A crashed host can leave a `.lease` file behind. The next writer waits up to
 //! [`JOURNAL_LOCK_WAIT`] and then fails closed with the lock path and recorded
@@ -183,12 +188,7 @@ impl Journal {
     where
         F: FnOnce(&mut LeadTxn<'_>) -> Result<T>,
     {
-        if !valid_name(lead) {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                format!("team: lead name {lead:?} is not a usable worker name"),
-            ));
-        }
+        validate_lead(lead)?;
         let handle = self.lead_lock(lead);
         let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
         let _file = self.lock_file(lead)?;
@@ -209,32 +209,17 @@ impl Journal {
     }
 
     /// Read `lead`'s journal, reporting skipped corrupt lines and a torn tail
-    /// instead of hiding them.
+    /// instead of hiding them. Reads are lock-free and never touch writer
+    /// locks or leases.
     pub fn read(&self, lead: &str) -> Result<JournalRead> {
-        self.with_lead_lock(lead, |board| board.read_entries(lead))
+        validate_lead(lead)?;
+        self.read_entries(lead)
     }
 
     /// The highest `seq` recorded for `lead`, or `0` when the journal is empty.
     pub fn last_seq(&self, lead: &str) -> Result<u64> {
-        self.with_lead_lock(lead, |board| board.last_seq_unlocked(lead))
-    }
-
-    fn with_lead_lock<T>(
-        &self,
-        lead: &str,
-        f: impl FnOnce(&Self) -> Result<T>,
-    ) -> Result<T> {
-        if !valid_name(lead) {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                format!("team: lead name {lead:?} is not a usable worker name"),
-            ));
-        }
-        let handle = self.lead_lock(lead);
-        let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
-        let _file = self.lock_file(lead)?;
-        let _lease = self.acquire_lease(lead, JOURNAL_LOCK_WAIT)?;
-        f(self)
+        validate_lead(lead)?;
+        self.last_seq_unlocked(lead)
     }
 
     fn last_seq_unlocked(&self, lead: &str) -> Result<u64> {
@@ -411,6 +396,17 @@ struct JournalLock {
     _file: File,
 }
 
+fn validate_lead(lead: &str) -> Result<()> {
+    if valid_name(lead) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorKind::Invalid,
+            format!("team: lead name {lead:?} is not a usable worker name"),
+        ))
+    }
+}
+
 /// The staging area handed to a [`Journal::transact`] body.
 ///
 /// Entries recorded here get their `seq` assigned immediately, in order, but are
@@ -512,6 +508,29 @@ mod tests {
         assert!(error.message().contains(&path.display().to_string()));
         assert!(error.message().contains("unknown owner"));
         assert!(path.exists(), "fail closed leaves the lease for an operator");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_ignore_a_stale_writer_lease_and_leave_it_in_place() {
+        let root = scratch("read-stale");
+        let journal = Journal::open(&root).expect("journal");
+        journal
+            .record("lead-r", "claim", "t1")
+            .expect("seed entry");
+        std::fs::create_dir_all(root.join(JOURNAL_DIR)).expect("dir");
+        let lease = journal.lease_path("lead-r");
+        std::fs::write(&lease, "pid=999999 host=gone token=dead acquiredMs=0\n")
+            .expect("stale lease");
+        let started = std::time::Instant::now();
+        assert_eq!(journal.read("lead-r").expect("read").entries.len(), 1);
+        assert_eq!(journal.last_seq("lead-r").expect("last seq"), 1);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "reads must not wait for a writer lease"
+        );
+        assert!(lease.exists(), "reads must not delete an operator's lease file");
+        assert!(journal.read("../../escape").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
