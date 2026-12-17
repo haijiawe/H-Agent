@@ -132,6 +132,57 @@ pub struct Runner {
     lock: ChildLock,
 }
 
+/// Everything a fresh local child needs after validation and setup. Kept
+/// separate from execution so a background start can open the child log and
+/// return its id before the model call begins.
+struct PreparedLocal {
+    out: ChildRun,
+    store: Arc<agent_session::Store>,
+    agent: agent_agent::Agent,
+    cancel: Cancel,
+    worktree: Option<crate::worktree::Worktree>,
+    mode: Mode,
+}
+
+/// Validated inputs for a fresh child, before deciding local vs backend.
+struct NewChildPlan {
+    model: String,
+    system: String,
+    workspace: String,
+    tool_filter: Option<ToolFilter>,
+    persona: Option<String>,
+    parent: String,
+    depth: usize,
+    schema: Option<Value>,
+    worktree: Option<crate::worktree::Worktree>,
+    fork_history: Option<crate::fork::ParentHistory>,
+    mode: Mode,
+    label: Option<String>,
+    cancel: Cancel,
+    steering: Option<agent_agent::SteeringHook>,
+    backend: Option<Arc<dyn Backend>>,
+}
+
+/// A snapshot of a child that has been created but has not run a turn yet.
+/// Background starts return this to the parent immediately; the turn's result
+/// arrives later through the settlement notice.
+fn started_child(out: &ChildRun) -> ChildRun {
+    ChildRun {
+        id: out.id.clone(),
+        path: out.path.clone(),
+        model: out.model.clone(),
+        name: out.name.clone(),
+        catalog: out.catalog.clone(),
+        mode: out.mode,
+        depth: out.depth,
+        descriptor: out.descriptor.clone(),
+        workspace: out.workspace.clone(),
+        worktree: out.worktree.clone(),
+        worktree_branch: out.worktree_branch.clone(),
+        ..ChildRun::default()
+    }
+}
+
 /// The four tools that act on a session's own children. They are re-bound per
 /// child rather than inherited through the parent's tool runner.
 fn is_control_tool(name: &str) -> bool {
@@ -484,36 +535,91 @@ impl Runner {
         mode: Mode,
         label: Option<String>,
     ) -> Result<()> {
+        self.spawn_prepared(ctx, prompt, system, model, None, mode, label)
+            .map(|_| ())
+    }
+
+    /// Start a background child and return its created session snapshot
+    /// immediately. For a local child the log, id, reserved name and catalog
+    /// row exist before this returns, so the parent can list, steer, interrupt
+    /// or resume it without racing the worker thread. Setup failures are
+    /// returned synchronously; only the turn itself happens in the background.
+    ///
+    /// A configured external backend cannot know its child id before its call,
+    /// so that path still starts the backend in the thread and returns an empty
+    /// snapshot (no id/catalog); its settlement still arrives in the parent
+    /// queue.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_prepared(
+        self: &Arc<Self>,
+        ctx: CallContext,
+        prompt: impl Into<String>,
+        system: impl Into<String>,
+        model: impl Into<String>,
+        structured_schema: Option<Value>,
+        mode: Mode,
+        label: Option<String>,
+    ) -> Result<ChildRun> {
         if self.options.parent_log.is_none() {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 "subagent: spawn needs a parent log to deliver its notice to",
             ));
         }
-        let runner = Arc::clone(self);
         let prompt = prompt.into();
         let system = system.into();
         let model = model.into();
+        let plan = self.plan_new_child(
+            &ctx,
+            &system,
+            &model,
+            structured_schema,
+            mode,
+            label.as_deref(),
+        )?;
+
+        if let Some(backend) = plan.backend.clone() {
+            // No synchronous id exists for an external backend; refuse fork
+            // already happened in plan_new_child. Run the existing blocking
+            // backend call in the background and settle it when it returns.
+            let runner = Arc::clone(self);
+            std::thread::spawn(move || {
+                if !runner.acquire(&ctx.cancel) {
+                    let _ = runner.leave_settlement(&Err(agent_core::Error::new(
+                        ErrorKind::Refused,
+                        "subagent: the child was cancelled before it started",
+                    )));
+                    return;
+                }
+                let out = runner.run_backend_child(&prompt, plan, backend);
+                runner.semaphore().release();
+                let _ = runner.leave_settlement(&out);
+            });
+            return Ok(ChildRun {
+                mode,
+                ..ChildRun::default()
+            });
+        }
+
+        let prepared = self.prepare_local_child(plan)?;
+        let started = started_child(&prepared.out);
+        let runner = Arc::clone(self);
         std::thread::spawn(move || {
             // The slot is taken inside the thread, not by the caller: a caller
             // that acquired it and returned immediately would let every
             // background child run at once, which is exactly what the pool is
             // for. Queueing here means a background delegation waits its turn
             // like a foreground one.
-            if !runner.acquire(&ctx.cancel) {
-                let _ = runner.leave_settlement(&Err(agent_core::Error::new(
-                    ErrorKind::Refused,
-                    "subagent: the child was cancelled before it started",
-                )));
+            if !runner.acquire(&prepared.cancel) {
+                let out = runner.discard_prepared(prepared);
+                let _ = runner.leave_settlement(&Ok(out));
                 return;
             }
-            let out = runner.run_child(
-                &ctx, &prompt, &system, &model, None, mode, label.as_deref(),
-            );
+            let out = runner.execute_prepared(prepared, &prompt);
             runner.semaphore().release();
             let _ = runner.leave_settlement(&out);
         });
-        Ok(())
+        Ok(started)
     }
 
     /// Resume a continuable child on a background thread, delivering this
@@ -690,10 +796,37 @@ impl Runner {
         mode: Mode,
         label: Option<&str>,
     ) -> Result<ChildRun> {
+        let plan = self.plan_new_child(
+            ctx,
+            system_override,
+            model_override,
+            structured_schema,
+            mode,
+            label,
+        )?;
+        if let Some(backend) = plan.backend.clone() {
+            return self.run_backend_child(prompt, plan, backend);
+        }
+        let prepared = self.prepare_local_child(plan)?;
+        self.execute_prepared(prepared, prompt)
+    }
+
+    /// Validate inputs and do the side-effecting admission checks (cancel,
+    /// archive, fork snapshot, worktree) shared by foreground and background
+    /// starts.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_new_child(
+        &self,
+        ctx: &CallContext,
+        system_override: &str,
+        model_override: &str,
+        structured_schema: Option<Value>,
+        mode: Mode,
+        label: Option<&str>,
+    ) -> Result<NewChildPlan> {
         if ctx.cancel.is_cancelled() || self.options.canceller.is_cancelled() {
             return Err(agent_agent::cancelled_error());
         }
-
         let model = if model_override.trim().is_empty() {
             self.options.model.clone()
         } else {
@@ -754,54 +887,106 @@ impl Runner {
         } else {
             None
         };
+        Ok(NewChildPlan {
+            model,
+            system,
+            workspace,
+            tool_filter,
+            persona,
+            parent,
+            depth,
+            schema,
+            worktree,
+            fork_history,
+            mode,
+            label: label.map(ToOwned::to_owned),
+            cancel: ctx.cancel.clone(),
+            steering: ctx.steering.clone(),
+            backend,
+        })
+    }
 
-        // A configured backend runs the child somewhere else. We do not open a
-        // local child log for it: the worker owns that transcript. We still
-        // reserve the sibling name and hand back the catalog row, because those
-        // belong to the parent log, which is ours to read and the loop's to write.
-        if let Some(backend) = backend {
-            let mut request = crate::backend::BackendRequest::run(prompt, mode, workspace.clone())
-                .with_system(system.clone())
-                .with_model(model.clone());
-            if let Some(s) = &schema {
-                request = request.with_schema(s.clone());
-            }
-            let called = match backend.call(&request) {
-                Ok(outcome) => outcome.into_result(),
-                Err(error) => Err(error),
-            };
-            let mut out = match called {
-                Ok(out) => out,
-                Err(error) => {
-                    if let Some(tree) = &worktree {
-                        let _ = tree.discard();
-                    }
-                    return Err(error);
-                }
-            };
-            out.mode = mode;
-            if let Some(tree) = &worktree {
-                out.worktree = Some(tree.path.to_string_lossy().into_owned());
-                out.worktree_branch = Some(tree.branch.clone());
-                out.worktree_diff = tree.diff(64 * 1024).ok();
-            }
-            if let Some(parent_log) = &self.options.parent_log {
-                let committed: std::collections::BTreeSet<String> =
-                    crate::list::children_in_log(parent_log)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(|entry| entry.name)
-                        .collect();
-                if let Ok(name) = crate::names::reserve(&committed, None) {
-                    out.name = Some(name.clone());
-                    let entry =
-                        crate::catalog::CatalogEntry::new(out.id.clone(), mode).with_name(name);
-                    out.catalog = Some(entry.to_payload());
-                }
-            }
-            return Ok(out);
+    /// Run a fresh child through a configured external backend. No local child
+    /// log is opened: the worker owns that transcript. The parent catalog row
+    /// is still reserved here because it belongs to the parent log.
+    fn run_backend_child(
+        &self,
+        prompt: &str,
+        plan: NewChildPlan,
+        backend: Arc<dyn Backend>,
+    ) -> Result<ChildRun> {
+        let NewChildPlan {
+            model,
+            system,
+            workspace,
+            worktree,
+            schema,
+            mode,
+            ..
+        } = plan;
+        let mut request = crate::backend::BackendRequest::run(prompt, mode, workspace.clone())
+            .with_system(system.clone())
+            .with_model(model.clone());
+        if let Some(s) = &schema {
+            request = request.with_schema(s.clone());
         }
+        let called = match backend.call(&request) {
+            Ok(outcome) => outcome.into_result(),
+            Err(error) => Err(error),
+        };
+        let mut out = match called {
+            Ok(out) => out,
+            Err(error) => {
+                if let Some(tree) = &worktree {
+                    let _ = tree.discard();
+                }
+                return Err(error);
+            }
+        };
+        out.mode = mode;
+        if let Some(tree) = &worktree {
+            out.worktree = Some(tree.path.to_string_lossy().into_owned());
+            out.worktree_branch = Some(tree.branch.clone());
+            out.worktree_diff = tree.diff(64 * 1024).ok();
+        }
+        if let Some(parent_log) = &self.options.parent_log {
+            let committed: std::collections::BTreeSet<String> =
+                crate::list::children_in_log(parent_log)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|entry| entry.name)
+                    .collect();
+            if let Ok(name) = crate::names::reserve(&committed, None) {
+                out.name = Some(name.clone());
+                let entry = crate::catalog::CatalogEntry::new(out.id.clone(), mode).with_name(name);
+                out.catalog = Some(entry.to_payload());
+            }
+        }
+        Ok(out)
+    }
 
+    /// Open the local child log and build its agent without running a turn.
+    /// Everything that can fail synchronously (log creation, fork copy, name
+    /// reservation, tool construction) happens here, so a background start can
+    /// fail in the tool call instead of in a detached thread.
+    fn prepare_local_child(&self, plan: NewChildPlan) -> Result<PreparedLocal> {
+        let NewChildPlan {
+            model,
+            system,
+            workspace,
+            tool_filter,
+            persona,
+            parent,
+            depth,
+            schema,
+            worktree,
+            fork_history,
+            mode,
+            label,
+            cancel,
+            steering,
+            ..
+        } = plan;
         // Only an in-process child can act on a catalog: it is the one whose
         // tools this runner builds and whose `tool_search` adapter can load a
         // hidden schema. An external backend owns its own tool surface, so a
@@ -819,7 +1004,7 @@ impl Runner {
             &parent,
             depth,
             mode,
-            label,
+            label.as_deref(),
             tool_filter.as_ref(),
             persona.as_deref(),
             fork_point,
@@ -870,13 +1055,21 @@ impl Runner {
             }
         }
 
-        let tools = self.child_tools(
+        let tools = match self.child_tools(
             &out.id,
             &workspace,
             schema.as_ref(),
             depth,
             tool_filter.as_ref(),
-        )?;
+        ) {
+            Ok(tools) => tools,
+            Err(error) => {
+                if let Some(tree) = &worktree {
+                    let _ = tree.discard();
+                }
+                return Err(error);
+            }
+        };
 
         let store = Arc::new(store);
         let log: Arc<dyn EventLog> = store.clone();
@@ -891,26 +1084,54 @@ impl Runner {
         agent_opt.tools = tools;
         agent_opt.max_steps = self.options.effective_max_steps();
         agent_opt.clock = Arc::clone(&self.options.clock);
-        agent_opt.cancel = ctx.cancel.clone();
-        if let Some(steering) = &ctx.steering {
-            agent_opt.steering = Some(Arc::clone(steering));
+        agent_opt.cancel = cancel.clone();
+        if let Some(steering) = steering {
+            agent_opt.steering = Some(steering);
         }
+        let agent = match agent_agent::Agent::new(agent_opt) {
+            Ok(agent) => agent,
+            Err(error) => {
+                if let Some(tree) = &worktree {
+                    let _ = tree.discard();
+                }
+                return Err(error);
+            }
+        };
+        Ok(PreparedLocal {
+            out,
+            store,
+            agent,
+            cancel,
+            worktree,
+            mode,
+        })
+    }
 
-        let agent = agent_agent::Agent::new(agent_opt)?;
+    /// Execute an already-prepared local child. All log/name/tool setup has
+    /// happened; this is the part that talks to the model and settles.
+    fn execute_prepared(&self, prepared: PreparedLocal, prompt: &str) -> Result<ChildRun> {
+        let PreparedLocal {
+            mut out,
+            store,
+            agent,
+            cancel,
+            worktree,
+            mode,
+        } = prepared;
         self.options
             .canceller
-            .register(out.id.clone(), ctx.cancel.clone());
+            .register(out.id.clone(), cancel.clone());
         let (watch_done, watcher) = self.watch_cancel(&out.id);
         let (run_result, loop_error) = agent.run(prompt);
         let (run_result, loop_error) =
-            self.drain_queued(&agent, run_result, loop_error, ctx.cancel.is_cancelled());
+            self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
         self.options.canceller.unregister(&out.id);
         watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
 
         out.steps = run_result.steps;
         out.error = loop_error;
-        out.cancelled = ctx.cancel.is_cancelled()
+        out.cancelled = cancel.is_cancelled()
             || run_result.reason == agent_agent::TURN_CANCELLED
             || out
                 .error
@@ -938,6 +1159,34 @@ impl Runner {
             out.worktree_diff = tree.diff(64 * 1024).ok();
         }
         Ok(out)
+    }
+
+    /// A background child was cancelled while queued, before its first turn.
+    /// Keep the already-created log truthful: a one-shot child closes with
+    /// `session/end{aborted}`; a continuable one stays open so the parent can
+    /// resume it. Worktree is discarded because no work ran.
+    fn discard_prepared(&self, prepared: PreparedLocal) -> ChildRun {
+        let PreparedLocal {
+            mut out,
+            store,
+            cancel: _,
+            worktree,
+            mode,
+            ..
+        } = prepared;
+        if let Some(tree) = &worktree {
+            let _ = tree.discard();
+        }
+        out.worktree = None;
+        out.worktree_branch = None;
+        out.worktree_diff = None;
+        out.mode = mode;
+        out.cancelled = true;
+        out.error = Some(agent_agent::cancelled_error());
+        if mode == Mode::OneShot {
+            let _ = write_end(&store, &out.id, "aborted", 0);
+        }
+        out
     }
 
     /// Append another turn to a continuable child's existing log — a cold resume

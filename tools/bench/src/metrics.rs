@@ -574,7 +574,7 @@ fn row(name: &str, unit: &str, stat: Stat) -> MetricRow {
 }
 
 /// Name and unit of every metric, in the order a run reports them.
-pub const METRICS: [(&str, &str); 10] = [
+pub const METRICS: [(&str, &str); 12] = [
     ("version_startup", "ms"),
     ("session_append_fsync", "events/sec"),
     ("session_append_batch", "events/sec"),
@@ -585,6 +585,8 @@ pub const METRICS: [(&str, &str); 10] = [
     ("session_inbox_10k", "events/sec"),
     ("session_turn_facts_10k", "events/sec"),
     ("event_roundtrip", "ns/op"),
+    ("agent_loop_tools", "ms/turn"),
+    ("team_dispatch_four", "ms/dispatch"),
 ];
 
 /// Measure exactly one metric. This is the child half of process isolation:
@@ -625,6 +627,8 @@ pub fn run_metric(name: &str, root: &Path) -> Result<MetricRow, String> {
         "session_inbox_10k" => session_inbox_10k()?,
         "session_turn_facts_10k" => session_turn_facts_10k()?,
         "event_roundtrip" => event_roundtrip()?,
+        "agent_loop_tools" => crate::workload::agent_loop_tools()?,
+        "team_dispatch_four" => crate::workload::team_dispatch_four()?,
         _ => unreachable!("the name came from METRICS"),
     };
     Ok(row(name, unit, stat))

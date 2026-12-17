@@ -592,6 +592,44 @@ fn dispatch_one(
     }
 
     let task_board = TaskBoard::new(board, shared.tracker, &name, shared.lease_ms);
+    // A timed worker gets its own cancel token so its deadline does not stop
+    // the other workers in the same level. The watchdog mirrors the shared
+    // plan stop into that token while it waits for the deadline.
+    let (worker_stop, timed_out, watchdog) = match worker.timeout_ms {
+        Some(ms) => {
+            let worker_stop = Arc::new(AtomicBool::new(shared.stop.load(Ordering::SeqCst)));
+            let timed_out = Arc::new(AtomicBool::new(false));
+            let done = Arc::new(AtomicBool::new(false));
+            let stop = Arc::clone(shared.stop);
+            let token = Arc::clone(&worker_stop);
+            let flag = Arc::clone(&timed_out);
+            let finished = Arc::clone(&done);
+            let handle = std::thread::Builder::new()
+                .name(format!("team-timeout-{name}"))
+                .spawn(move || {
+                    let deadline = std::time::Instant::now()
+                        .checked_add(std::time::Duration::from_millis(ms))
+                        .unwrap_or_else(std::time::Instant::now);
+                    while !finished.load(Ordering::SeqCst) {
+                        if stop.load(Ordering::SeqCst) {
+                            token.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        let now = std::time::Instant::now();
+                        if now >= deadline {
+                            flag.store(true, Ordering::SeqCst);
+                            token.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        let slice = std::time::Duration::from_millis(5);
+                        std::thread::sleep((deadline - now).min(slice));
+                    }
+                })
+                .ok();
+            (worker_stop, timed_out, (done, handle))
+        }
+        None => (Arc::clone(shared.stop), Arc::new(AtomicBool::new(false)), (Arc::new(AtomicBool::new(true)), None)),
+    };
     let call = Call {
         spec: worker,
         task: claim.map(|claim| claim.task.clone()),
@@ -599,7 +637,7 @@ fn dispatch_one(
         transcript: &transcript,
         mail,
         mailbox: shared.mailbox.cloned(),
-        cancel: Arc::clone(shared.stop),
+        cancel: Arc::clone(&worker_stop),
         tasks: Some(task_board),
     };
     write_start(&transcript, worker, &mut problems);
@@ -609,7 +647,12 @@ fn dispatch_one(
     // honest here — the runner is shared immutably and the panic path only
     // records a note.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner.run(&call)));
-    let result = match outcome {
+    let (done, handle) = watchdog;
+    done.store(true, Ordering::SeqCst);
+    if let Some(handle) = handle {
+        let _ = handle.join();
+    }
+    let mut result = match outcome {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => WorkerResult::failed(format!("runner failed: {}", error.message())),
         Err(payload) => {
@@ -618,6 +661,17 @@ fn dispatch_one(
             WorkerResult::failed(note)
         }
     };
+    if timed_out.load(Ordering::SeqCst) {
+        if let Some(ms) = worker.timeout_ms {
+            let extra = if result.note.trim().is_empty() {
+                String::new()
+            } else {
+                format!("; runner reported: {}", clip(&result.note, 200))
+            };
+            result = WorkerResult::failed(format!("timed out after {ms} ms{extra}"));
+            problems.push(format!("worker {name:?} timed out after {ms} ms"));
+        }
+    }
     write_end(
         &transcript,
         worker,
@@ -630,7 +684,11 @@ fn dispatch_one(
 
     // Dynamic claims the runner did not close follow the same verdict as its
     // assigned task: completed when the runner said ok, reopened otherwise.
-    let dynamic_failed = task_board.close_open(result.ok, &mut problems);
+    let mut note = clip(&result.note, 400);
+    if !result.ok && note.trim().is_empty() {
+        note = "worker did not succeed and gave no note".to_string();
+    }
+    let dynamic_failed = task_board.close_open(result.ok, &note, &mut problems);
 
     let mut completed = false;
     let mut failed_task = false;
@@ -652,7 +710,7 @@ fn dispatch_one(
             }
         } else {
             failed_task = true;
-            if let Err(error) = board.reopen(id, claim.revision) {
+            if let Err(error) = board.fail(id, claim.revision, &note) {
                 problems.push(format!(
                     "worker {name:?} failed and task {id:?} could not be reopened: {}",
                     error.message()
@@ -661,10 +719,6 @@ fn dispatch_one(
         }
     }
 
-    let mut note = clip(&result.note, 400);
-    if !result.ok && note.trim().is_empty() {
-        note = "worker did not succeed and gave no note".to_string();
-    }
     WorkerOutcome {
         report: WorkerReport {
             name,

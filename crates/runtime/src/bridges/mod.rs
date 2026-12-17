@@ -1799,30 +1799,44 @@ impl WorkflowTool {
     /// A `running` record not owned by this process is only orphaned when
     /// its owner pid is gone or its lease expired. Another live process may
     /// still be working on it; claiming otherwise would turn a healthy run
-    /// into a false error.
+    /// into a false error. The decision and write happen under the run lock
+    /// in `RunStore::orphan_stale`, so a live owner settling concurrently is
+    /// never overwritten by a stale view.
     fn settle_if_stale(
         &self,
         store: &agent_team::RunStore,
         job_id: &str,
         record: &mut agent_team::RunRecord,
     ) {
+        if !record.is_orphan_candidate() {
+            return;
+        }
+        let message = format!(
+            "owner process {} is no longer tracking this run",
+            record.owner_pid.unwrap_or(0)
+        );
+        if store.record_path(job_id).map(|path| path.exists()).unwrap_or(false) {
+            match store.orphan_stale(
+                job_id,
+                agent_exec::process_alive,
+                |id| self.is_active(id),
+                &message,
+            ) {
+                Ok(Some(updated)) => {
+                    *record = updated;
+                    return;
+                }
+                Ok(None) => {}
+                Err(_) => return,
+            }
+        }
+        // Legacy `job.json` rows live outside the canonical store; settle them
+        // in memory when their owner is gone or their lease is stale.
         let live_owner_elsewhere = record.owner_pid.is_some_and(|pid| {
             pid != std::process::id() && agent_exec::process_alive(pid)
         });
-        let stale_lease = record.lease_expired_now();
-        if record.is_orphan_candidate()
-            && !self.is_active(job_id)
-            && (!live_owner_elsewhere || stale_lease)
-        {
-            record.settle(
-                agent_team::RunStatus::Orphaned,
-                None,
-                Some(format!(
-                    "owner process {} is no longer tracking this run",
-                    record.owner_pid.unwrap_or(0)
-                )),
-            );
-            let _ = store.save(record);
+        if !self.is_active(job_id) && (!live_owner_elsewhere || record.lease_expired_now()) {
+            record.settle(agent_team::RunStatus::Orphaned, None, Some(message));
         }
     }
 

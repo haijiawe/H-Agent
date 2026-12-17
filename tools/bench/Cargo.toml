@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 agent-agent = { path = "../../crates/agent" }
 agent-core = { path = "../../crates/core" }
+agent-llm = { path = "../../crates/llm" }
 agent-session = { path = "../../crates/session" }
+agent-team = { path = "../../crates/team" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

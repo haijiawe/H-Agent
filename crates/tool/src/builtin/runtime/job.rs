@@ -236,23 +236,16 @@ fn live_owner_record(workspace: &Path, id: &str) -> bool {
 fn sync_run_record(workspace: &Path, job: &JobRecord) -> Option<String> {
     let store = run_store(workspace);
     let record = run_record_from_job(job);
-    match store.load(&job.id) {
-        Ok(Some(existing)) if existing == record => None,
-        // A recovered view cannot speak for a live owner. Keep its lease,
-        // owner pid and pending cancellation request intact.
-        Ok(Some(existing))
-            if matches!(record.status, RunStatus::Running | RunStatus::Orphaned)
-                && existing.status == RunStatus::Running
-                && existing.owner_pid.is_some_and(agent_exec::process_alive)
-                && !existing.lease_expired(agent_core::now_millis()) =>
-        {
-            None
-        }
-        Ok(_) => store
-            .save(&record)
-            .err()
-            .map(|err| format!("could not write run record for {}: {err}", job.id)),
-        Err(err) => Some(format!("could not read run record for {}: {err}", job.id)),
+    // The guard runs under the run lock: a recovered view cannot overwrite a
+    // live owner's record, its lease, or its pending cancellation request.
+    match store.save_with_guard(&record, |existing, incoming| {
+        matches!(incoming.status, RunStatus::Running | RunStatus::Orphaned)
+            && existing.status == RunStatus::Running
+            && existing.owner_pid.is_some_and(agent_exec::process_alive)
+            && !existing.lease_expired(agent_core::now_millis())
+    }) {
+        Ok(_) => None,
+        Err(err) => Some(format!("could not write run record for {}: {err}", job.id)),
     }
 }
 

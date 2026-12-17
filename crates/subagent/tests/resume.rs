@@ -430,6 +430,18 @@ fn a_background_delegation_answers_later_through_the_queue() {
         out.meta.get("background").is_some(),
         "the result is marked so a reader can tell it did not wait"
     );
+    let started_id = out.meta["sessionId"]
+        .as_str()
+        .expect("background start returns the created session id immediately")
+        .to_string();
+    assert!(
+        dir.sessions().join(format!("{started_id}.jsonl")).exists(),
+        "the child log exists before the tool result is returned"
+    );
+    assert!(
+        out.meta.get("subagentCatalog").is_some(),
+        "the catalog row is handed to the parent loop on the start result"
+    );
 
     // A schema has no path back: the answer arrives as prose, not as a tool
     // result, so promising structured output would be a lie.
@@ -460,6 +472,11 @@ fn a_background_delegation_answers_later_through_the_queue() {
             assert!(
                 msg.text.contains("background answer"),
                 "the notice quotes the child: {}",
+                msg.text
+            );
+            assert!(
+                msg.text.contains(&started_id),
+                "the notice names the same session the start returned: {}",
                 msg.text
             );
             return;
@@ -511,6 +528,11 @@ fn a_background_delegation_honours_model_system_and_the_requested_mode() {
         dir.path().join("workspace").to_string_lossy().into_owned(),
     ));
     assert!(!out.is_error, "{}", out.output);
+    assert_eq!(
+        out.meta["sessionId"].as_str().map(|id| !id.is_empty()),
+        Some(true),
+        "the start result names the child before it finishes"
+    );
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let child_id = loop {

@@ -843,7 +843,7 @@ impl Server {
                     .unwrap_or(state.turns.max_turn()),
                 steps: state.turns.turn_steps,
                 workspace: state.meta.workspace.clone(),
-                session_id: state.id,
+                session_id: state.id.clone(),
             })
             .collect())
     }
@@ -868,7 +868,7 @@ impl Server {
                 matches!(state.status(), status::RUNNING | status::AWAITING_APPROVAL)
                     && same_path(&state.workspace, workspace)
             })
-            .map(|state| state.id))
+            .map(|state| state.id.clone()))
     }
 
     /// Convenience form of [`EventWriter::append`] for callers that do not

@@ -571,3 +571,49 @@ fn renewing_a_lease_touches_only_live_leases_of_named_owners() {
 fn ready_ids(board: &Board) -> Vec<String> {
     board.ready().into_iter().map(|task| task.id).collect()
 }
+
+
+#[test]
+fn a_failed_task_keeps_its_attempts_and_error_and_stops_at_its_budget() {
+    let dir = temp_dir("failure-budget");
+    let board = Board::open(&dir).expect("board");
+    let task = board
+        .add_task(NewTask::new("bounded").max_attempts(2))
+        .expect("add");
+    assert_eq!(task.attempts, 0);
+    assert_eq!(task.max_attempts, Some(2));
+
+    let first = board.try_claim(&task.id, "worker-a").expect("first claim");
+    assert_eq!(first.attempts, 1);
+    let reopened = board
+        .fail(&task.id, first.revision, "first try broke")
+        .expect("fail once");
+    assert_eq!(reopened.status, Status::Pending);
+    assert_eq!(reopened.attempts, 1);
+    assert_eq!(reopened.last_error.as_deref(), Some("first try broke"));
+    assert!(reopened.owner.is_none());
+
+    let second = board.try_claim(&task.id, "worker-b").expect("second claim");
+    assert_eq!(second.attempts, 2);
+    assert!(second.last_error.is_none(), "a new claim clears the stale error");
+    let failed = board
+        .fail(&task.id, second.revision, "second try broke too")
+        .expect("exhaust budget");
+    assert_eq!(failed.status, Status::Failed);
+    assert_eq!(failed.attempts, 2);
+    assert_eq!(failed.last_error.as_deref(), Some("second try broke too"));
+
+    let refused = board
+        .try_claim(&task.id, "worker-c")
+        .expect_err("a failed task is not automatically claimed");
+    assert_eq!(refused.kind(), ErrorKind::Conflict);
+    assert!(refused.message().contains("failed after 2 attempt"), "{}", refused.message());
+
+    let reopened = board.reopen(&task.id, failed.revision).expect("manual retry");
+    assert_eq!(reopened.status, Status::Pending);
+    let manual = board
+        .try_claim(&task.id, "worker-c")
+        .expect_err("budget is still spent until raised");
+    assert!(manual.message().contains("allowed attempt"), "{}", manual.message());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1050,3 +1050,45 @@ fn an_open_dynamic_claim_follows_the_workers_verdict() {
     assert_eq!(reopened.status, agent_team::Status::Pending);
     assert!(reopened.owner.is_none(), "a failed worker must release ownership");
 }
+
+
+#[test]
+fn a_timed_out_worker_flips_only_its_own_token_and_records_the_failure() {
+    let dir = temp_dir("timeout");
+    let board = Board::open(&dir).expect("board");
+    board.add_task(NewTask::new("slow task").id("slow")).expect("add");
+    board.add_task(NewTask::new("fast task").id("fast")).expect("add");
+    let runner = RecordingRunner::from_fn(|call: &Call| {
+        if call.name() == "slow" {
+            // Deliberately ignores cancel: the dispatcher must still call it
+            // a timeout when the late answer arrives.
+            std::thread::sleep(Duration::from_millis(120));
+            Ok(WorkerResult::ok("too late"))
+        } else {
+            assert!(!call.cancel.load(Ordering::SeqCst), "sibling token stays clean");
+            Ok(WorkerResult::ok("fast done"))
+        }
+    });
+    let plan = Plan::new(&dir)
+        .max_parallel(2)
+        .worker(WorkerSpec::new("slow", "wait").task("slow").timeout_ms(25))
+        .worker(WorkerSpec::new("fast", "go").task("fast"));
+    let report = run(&plan, &board, &runner);
+    let slow = report.worker("slow").expect("slow report");
+    assert!(!slow.ok);
+    assert!(slow.note.contains("timed out after 25 ms"), "{}", slow.note);
+    let fast = report.worker("fast").expect("fast report");
+    assert!(fast.ok, "the sibling was not cancelled: {}", fast.note);
+
+    let task = board.task("slow").expect("slow task");
+    assert_eq!(task.status, agent_team::Status::Pending);
+    assert_eq!(task.attempts, 1);
+    assert!(
+        task.last_error
+            .as_deref()
+            .is_some_and(|why| why.contains("timed out after 25 ms")),
+        "{:?}",
+        task.last_error
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

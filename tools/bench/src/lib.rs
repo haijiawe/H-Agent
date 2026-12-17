@@ -10,3 +10,4 @@ pub mod metrics;
 pub mod platform;
 pub mod stats;
 pub mod time;
+pub mod workload;

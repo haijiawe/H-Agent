@@ -47,6 +47,10 @@ pub struct WorkerSpec {
     /// When true the runner may claim further ready tasks from [`Call::tasks`]
     /// while it is running, not only the task assigned before dispatch.
     pub pull: bool,
+    /// Per-worker wall-clock budget. The dispatcher flips the worker's own
+    /// `call.cancel` token at the deadline and fails the worker even if the
+    /// runner ignores the token and returns later.
+    pub timeout_ms: Option<u64>,
 }
 
 impl WorkerSpec {
@@ -60,6 +64,7 @@ impl WorkerSpec {
             tools: None,
             persona: None,
             pull: false,
+            timeout_ms: None,
         }
     }
 
@@ -94,6 +99,12 @@ impl WorkerSpec {
         self
     }
 
+    /// Bound how long this worker may run. Zero is refused by `validate`.
+    pub fn timeout_ms(mut self, ms: u64) -> Self {
+        self.timeout_ms = Some(ms);
+        self
+    }
+
     /// Is this spec usable as it stands?
     ///
     /// Checked before anything is spawned: a bad name would otherwise be
@@ -123,6 +134,12 @@ impl WorkerSpec {
                     format!("team: worker {:?} names an empty task id", self.name),
                 ));
             }
+        }
+        if self.timeout_ms == Some(0) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("team: worker {:?} has timeoutMs=0", self.name),
+            ));
         }
         Ok(())
     }
@@ -232,9 +249,9 @@ impl<'a> TaskBoard<'a> {
         self.tracker.failed(self.owner, id);
     }
 
-    pub(crate) fn close_open(&self, ok: bool, problems: &mut Vec<String>) -> bool {
+    pub(crate) fn close_open(&self, ok: bool, note: &str, problems: &mut Vec<String>) -> bool {
         self.tracker
-            .close_open(self.board, self.owner, ok, problems)
+            .close_open(self.board, self.owner, ok, note, problems)
     }
 }
 
@@ -314,6 +331,7 @@ impl TaskTracker {
         board: &crate::Board,
         owner: &str,
         ok: bool,
+        note: &str,
         problems: &mut Vec<String>,
     ) -> bool {
         let open: Vec<(String, u32)> = {
@@ -348,7 +366,7 @@ impl TaskTracker {
                 }
             } else {
                 lock(&self.state).failed += 1;
-                if let Err(error) = board.reopen(&id, revision) {
+                if let Err(error) = board.fail(&id, revision, note) {
                     problems.push(format!(
                         "worker {owner:?} failed and task {id:?} could not be reopened: {}",
                         error.message()

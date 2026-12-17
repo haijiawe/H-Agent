@@ -285,6 +285,27 @@ impl RunStore {
         self.write_record(record)
     }
 
+    /// Compare-and-save under the run lock. `guard` sees the record currently
+    /// on disk and the incoming record; returning `true` keeps the existing
+    /// record and reports `Ok(false)` without writing. Returns `Ok(true)` when
+    /// the incoming record was written (or was identical to what was on disk).
+    pub fn save_with_guard<F>(&self, record: &RunRecord, guard: F) -> Result<bool>
+    where
+        F: FnOnce(&RunRecord, &RunRecord) -> bool,
+    {
+        let _lock = self.lock_run(&record.id)?;
+        if let Some(existing) = self.load_unlocked(&record.id)? {
+            if existing == *record {
+                return Ok(false);
+            }
+            if guard(&existing, record) {
+                return Ok(false);
+            }
+        }
+        self.write_record(record)?;
+        Ok(true)
+    }
+
     /// Load one record. `Ok(None)` means there is no record with that id.
     pub fn load(&self, id: &str) -> Result<Option<RunRecord>> {
         self.load_unlocked(id)
@@ -357,6 +378,161 @@ impl RunStore {
             self.write_record(&record)?;
         }
         Ok(Some(record))
+    }
+
+    /// Mark one record orphaned if its owner is gone or its lease expired,
+    /// re-checking under the run lock so a live owner settling concurrently
+    /// is not overwritten. `active_here` names runs this process is currently
+    /// driving; those are never called orphaned even if their lease is stale.
+    pub fn orphan_stale<F, A>(
+        &self,
+        id: &str,
+        process_alive: F,
+        active_here: A,
+        message: &str,
+    ) -> Result<Option<RunRecord>>
+    where
+        F: Fn(u32) -> bool,
+        A: Fn(&str) -> bool,
+    {
+        Ok(self.orphan_stale_inner(id, &process_alive, &active_here, message)?.map(|(record, _)| record))
+    }
+
+    fn orphan_stale_inner(
+        &self,
+        id: &str,
+        process_alive: &dyn Fn(u32) -> bool,
+        active_here: &dyn Fn(&str) -> bool,
+        message: &str,
+    ) -> Result<Option<(RunRecord, bool)>> {
+        let path = self.record_path(id)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let _lock = self.lock_run(id)?;
+        let Some(mut record) = self.load_unlocked(id)? else {
+            return Ok(None);
+        };
+        if !record.is_orphan_candidate() || active_here(id) {
+            return Ok(Some((record, false)));
+        }
+        let live_elsewhere = record
+            .owner_pid
+            .is_some_and(|pid| pid != std::process::id() && process_alive(pid));
+        if live_elsewhere && !record.lease_expired_now() {
+            return Ok(Some((record, false)));
+        }
+        record.settle(RunStatus::Orphaned, None, Some(message.to_string()));
+        self.write_record(&record)?;
+        Ok(Some((record, true)))
+    }
+
+    /// Shared orphan settlement for every running record under the root.
+    /// Returns only the records this call actually settled, so a caller can
+    /// report what changed without pretending it swept live runs.
+    pub fn reconcile_orphans<F, A>(
+        &self,
+        process_alive: F,
+        active_here: A,
+        message: &str,
+    ) -> Result<Vec<RunRecord>>
+    where
+        F: Fn(u32) -> bool,
+        A: Fn(&str) -> bool,
+    {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if entry.path().join(RUN_FILE).is_file() {
+                ids.push(name);
+            }
+        }
+        ids.sort();
+        let mut settled = Vec::new();
+        for id in ids {
+            if let Some((record, changed)) =
+                self.orphan_stale_inner(&id, &process_alive, &active_here, message)?
+            {
+                if changed {
+                    settled.push(record);
+                }
+            }
+        }
+        Ok(settled)
+    }
+
+    /// Remove terminal records whose `finished_at` is at or before the cutoff.
+    /// The record file is removed under the run lock; the lock file and the
+    /// run directory are removed after the lock is released, ignoring failures
+    /// when another reader has just created them. Running or undated records
+    /// are kept. Returns the ids whose record file was removed.
+    pub fn prune_terminal(&self, finished_at_or_before: i64) -> Result<Vec<String>> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if entry.path().join(RUN_FILE).is_file() {
+                ids.push(name);
+            }
+        }
+        ids.sort();
+        let mut removed = Vec::new();
+        for id in ids {
+            let record_path = self.record_path(&id)?;
+            let keep = {
+                let _lock = self.lock_run(&id)?;
+                let Some(record) = self.load_unlocked(&id)? else {
+                    continue;
+                };
+                if !record.status.is_terminal()
+                    || record.finished_at.is_none_or(|at| at > finished_at_or_before)
+                {
+                    true
+                } else {
+                    match std::fs::remove_file(&record_path) {
+                        Ok(()) => false,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            };
+            if keep {
+                continue;
+            }
+            if let Ok(dir) = self.run_dir(&id) {
+                let _ = std::fs::remove_file(dir.join("run.lock"));
+                let _ = std::fs::remove_dir(&dir);
+            }
+            removed.push(id);
+        }
+        Ok(removed)
+    }
+
+    /// Convenience wrapper: prune terminal records finished at least `age_ms`
+    /// before the current clock.
+    pub fn prune_terminal_older_than(&self, now_ms: i64, age_ms: i64) -> Result<Vec<String>> {
+        self.prune_terminal(now_ms.saturating_sub(age_ms.max(0)))
     }
 
     /// Every readable record under the root, sorted by id. A corrupt record is
@@ -466,6 +642,104 @@ mod tests {
         let again = store.load("run-2").expect("load").expect("present");
         assert_eq!(again, orphaned);
         assert!(store.load("run-missing").expect("missing").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn orphan_reconciliation_respects_live_owners_active_runs_and_leases() {
+        let root = scratch("reconcile");
+        let store = RunStore::new(&root);
+        let mut dead = RunRecord::new("dead-owner", "workflow", "dead");
+        dead.owner_pid = Some(424242);
+        store.save(&dead).expect("save dead");
+        let mut live = RunRecord::new("live-owner", "workflow", "live");
+        live.owner_pid = Some(424243);
+        store.save(&live).expect("save live");
+        let mut active = RunRecord::new("active-here", "workflow", "active");
+        active.owner_pid = Some(424242);
+        store.save(&active).expect("save active");
+        let mut expired = RunRecord::new("expired-live", "workflow", "expired");
+        expired.owner_pid = Some(424243);
+        expired.lease_until = Some(1);
+        store.save(&expired).expect("save expired");
+
+        let settled = store
+            .reconcile_orphans(
+                |pid| pid == 424243,
+                |id| id == "active-here",
+                "owner process is gone",
+            )
+            .expect("reconcile");
+        let ids: Vec<&str> = settled.iter().map(|record| record.id.as_str()).collect();
+        assert_eq!(ids, vec!["dead-owner", "expired-live"]);
+        assert!(settled.iter().all(|record| record.status == RunStatus::Orphaned));
+        assert_eq!(
+            store.load("live-owner").unwrap().unwrap().status,
+            RunStatus::Running
+        );
+        assert_eq!(
+            store.load("active-here").unwrap().unwrap().status,
+            RunStatus::Running
+        );
+        // A second sweep changes nothing.
+        assert!(store
+            .reconcile_orphans(|pid| pid == 424243, |id| id == "active-here", "again")
+            .unwrap()
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn terminal_pruning_keeps_running_and_recent_records() {
+        let root = scratch("prune");
+        let store = RunStore::new(&root);
+        let mut old_done = RunRecord::new("old-done", "workflow", "old");
+        old_done.settle(RunStatus::Completed, None, None);
+        old_done.finished_at = Some(100);
+        store.save(&old_done).expect("save old");
+        let mut new_done = RunRecord::new("new-done", "workflow", "new");
+        new_done.settle(RunStatus::Failed, None, Some("bad".into()));
+        new_done.finished_at = Some(500);
+        store.save(&new_done).expect("save new");
+        let mut running = RunRecord::new("still-running", "workflow", "run");
+        running.started_at = 1;
+        store.save(&running).expect("save running");
+
+        let removed = store.prune_terminal(200).expect("prune");
+        assert_eq!(removed, vec!["old-done"]);
+        assert!(store.load("old-done").unwrap().is_none());
+        assert!(!root.join("old-done").exists());
+        assert_eq!(store.load("new-done").unwrap().unwrap().status, RunStatus::Failed);
+        assert_eq!(
+            store.load("still-running").unwrap().unwrap().status,
+            RunStatus::Running
+        );
+        assert!(store.prune_terminal_older_than(1000, 500).unwrap().contains(&"new-done".to_string()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_guarded_save_keeps_a_live_owner_record_under_the_lock() {
+        let root = scratch("guard");
+        let store = RunStore::new(&root);
+        let mut owner = RunRecord::new("guarded", "process", "owner");
+        owner.renew_lease(60_000);
+        store.save(&owner).expect("save owner");
+        let mut stale_view = owner.clone();
+        stale_view.status = RunStatus::Failed;
+        stale_view.error = Some("recovered view".into());
+        let kept = store
+            .save_with_guard(&stale_view, |existing, incoming| {
+                existing.status == RunStatus::Running && incoming.status != RunStatus::Running
+            })
+            .expect("guarded save");
+        assert!(!kept);
+        assert_eq!(store.load("guarded").unwrap().unwrap().status, RunStatus::Running);
+        let written = store
+            .save_with_guard(&stale_view, |_, _| false)
+            .expect("forced save");
+        assert!(written);
+        assert_eq!(store.load("guarded").unwrap().unwrap().status, RunStatus::Failed);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -195,3 +195,43 @@ fn concurrent_records_for_one_lead_get_unique_ordered_sequences() {
         );
     }
 }
+
+
+#[test]
+fn two_independent_journal_instances_arbitrate_sequences_through_the_file_lock() {
+    let root = temp_dir("cross-process-like");
+    let threads = 24u64;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(threads as usize));
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for index in 0..threads {
+            let root = root.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(scope.spawn(move || {
+                // A separate Journal per thread means the process-local lock
+                // map is not shared: only the on-disk file lock can order them.
+                let journal = Journal::open(&root).expect("open journal");
+                barrier.wait();
+                journal
+                    .record("shared-lead", "op", &format!("{index}"))
+                    .expect("record")
+                    .seq
+            }));
+        }
+        let mut seqs: Vec<u64> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("join"))
+            .collect();
+        seqs.sort_unstable();
+        assert_eq!(seqs, (1..=threads).collect::<Vec<_>>(), "no repeats, no gaps");
+    });
+    let journal = Journal::open(&root).expect("open reader");
+    let entries = journal.entries("shared-lead").expect("entries");
+    assert_eq!(entries.len() as u64, threads);
+    assert_eq!(
+        entries.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+        (1..=threads).collect::<Vec<_>>(),
+        "file order follows the assigned sequence"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

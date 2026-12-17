@@ -1,25 +1,28 @@
 ---
 dir: tools/bench
 layer: L3
-role: ten-metric performance harness and per-platform baseline gate
+role: twelve-metric performance harness and per-platform baseline gate
 public: [agent-bench binary, baseline JSON shape, five flags, gate policy]
-may_import: [agent-agent, agent-core, agent-session, serde, serde_json]
+may_import: [agent-agent, agent-core, agent-llm, agent-session, agent-team, serde, serde_json]
 must_not: [edit crates/**, edit Makefile, edit root Cargo.toml, add third-party crates, tokio]
 gate: cargo fmt -p agent-bench -- --check && cargo clippy -p agent-bench --all-targets --offline -- -D warnings && cargo test -p agent-bench --offline
 ---
 
 # agent-bench
 
-退役 Go 树的 `scripts/bench` 的 Rust 版本。十项指标、一份基线文档、一条规矩：
+退役 Go 树的 `scripts/bench` 的 Rust 版本。十二项指标、一份基线文档、一条规矩：
 **只有 `-strict` 会让回归失败**。
 
 ## 做什么
 
-- 测十项：`version_startup`（毫秒，越低越好）、`session_append_fsync`、
+- 测十二项：`version_startup`（毫秒，越低越好）、`session_append_fsync`、
   `session_append_batch`、`session_append_shipped`、`session_open_10k`
   （毫秒，越低越好）、`session_replay_10k`、`session_projection_10k`、
   `session_inbox_10k`、`session_turn_facts_10k`（事件/秒，越高越好）、
-  `event_roundtrip`（纳秒/次，越低越好）。
+  `event_roundtrip`（纳秒/次，越低越好）、`agent_loop_tools`（脚本化
+  8 步 × 4 并行工具的完整 agent 轮次，毫秒/轮次）、`team_dispatch_four`
+  （4 worker 的团队扇出，毫秒/次）。后两项在 `workload` 模块里，每个阶段用
+  全新日志目录和 runner，只计循环本身的投影、调度与追加成本。
 - 每项跑 20 个阶段（编解码那项 5 个）。公开 p50、p95 以及**最快**那一阶段的值；
   容差就写在每个值旁边：I/O 那四项是 0.35，其余是 0.10。
 - 把一次运行并入一份语言中立的基线文档，按 `os`/`arch` 索引，并且**只**比较
@@ -48,8 +51,8 @@ bench 工作流失败的方式。
 - 基线形状：`{"version":1,"baselines":[{os,arch,rustVersion,timestamp,
   results:[{name,unit,value,samples,p50,p95,tolerance}]}]}`。顶层放一份旧式单次
   报告也接受，会被包一层。
-- 库模块 `args`、`baseline`、`gate`、`metrics`、`platform`、`stats`、`time` 为
-  单测而公开；操作者指南是 `docs/bench.md`。
+- 库模块 `args`、`baseline`、`gate`、`metrics`、`platform`、`stats`、`time`、
+  `workload` 为单测而公开；操作者指南是 `docs/bench.md`。
 
 ## 依赖与边界
 

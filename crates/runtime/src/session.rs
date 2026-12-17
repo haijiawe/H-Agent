@@ -9,8 +9,9 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
-use agent_core::Event;
+use agent_core::{Event, Result};
 use agent_session::history::fold::{self, ApprovalProjection, TurnState};
+use agent_session::history::registry::{Projection, ProjectionRegistry, ProjectionStats};
 use agent_session::{Approval, SessionMeta};
 use serde_json::Value;
 
@@ -20,10 +21,10 @@ pub type PendingState = Approval;
 
 pub use agent_session::history::fold::RetryTurn;
 
-/// The session projection. Fields are public because it is a read model; all
-/// mutation goes through [`SessionProjection::apply`].
+/// The host read model itself. Fields are public because readers consume it;
+/// writes enter through [`SessionProjection::apply`], which feeds the registry.
 #[derive(Debug, Clone)]
-pub struct SessionProjection {
+pub struct HostProjection {
     pub id: String,
     pub path: PathBuf,
     /// Session-level metadata folded by `agent_session::SessionMeta`: title
@@ -46,25 +47,11 @@ pub struct SessionProjection {
     pub inbox: agent_agent::Inbox,
 }
 
-impl Deref for SessionProjection {
-    type Target = SessionMeta;
-
-    fn deref(&self) -> &Self::Target {
-        &self.meta
-    }
-}
-
-impl DerefMut for SessionProjection {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.meta
-    }
-}
-
-impl SessionProjection {
-    pub fn new(id: impl Into<String>, path: PathBuf) -> Self {
+impl Default for HostProjection {
+    fn default() -> Self {
         Self {
-            id: id.into(),
-            path,
+            id: String::new(),
+            path: PathBuf::new(),
             meta: SessionMeta::new(),
             title: None,
             archived: false,
@@ -76,7 +63,23 @@ impl SessionProjection {
             inbox: agent_agent::Inbox::default(),
         }
     }
+}
 
+impl Deref for HostProjection {
+    type Target = SessionMeta;
+
+    fn deref(&self) -> &Self::Target {
+        &self.meta
+    }
+}
+
+impl DerefMut for HostProjection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.meta
+    }
+}
+
+impl HostProjection {
     /// The operator-visible title with the same precedence as `SessionView`:
     /// rename, then model-proposed title, then the first user message.
     pub fn display_title(&self) -> String {
@@ -99,12 +102,7 @@ impl SessionProjection {
         }
     }
 
-    pub fn apply(&mut self, event: &Event) {
-        // A repeated sequence row is a replay, not a second fact. The shared
-        // metadata fold owns the sequence gate so every reader skips it alike.
-        if self.meta.is_duplicate(event) {
-            return;
-        }
+    fn observe(&mut self, event: &Event) {
         if event.ts > 0 {
             if self.created_at == 0 || event.ts < self.created_at {
                 self.created_at = event.ts;
@@ -119,7 +117,7 @@ impl SessionProjection {
             let _ = self.meta.apply(event);
             match event.typ.as_str() {
                 "workbench/switch" | "session/approve" | "sandbox/mode" | "session/renamed" => {
-                    Self::remember_idem(self, payload, event.seq);
+                    self.remember_idem(payload, event.seq);
                 }
                 "session/end" => {
                     if !self.meta.ended {
@@ -186,6 +184,97 @@ impl SessionProjection {
             }
             _ => {}
         }
+    }
+}
+
+impl Projection for HostProjection {
+    const KEY: &'static str = "runtime-session";
+    const VERSION: u32 = 1;
+
+    fn apply(&mut self, event: &Event) -> Result<()> {
+        // The registry already skips repeated sequence rows before calling
+        // here; the meta cell still owns the duplicate counter readers compare.
+        if self.meta.is_duplicate(event) {
+            return Ok(());
+        }
+        self.observe(event);
+        Ok(())
+    }
+
+    fn on_duplicate(&mut self, event: &Event) {
+        let _ = self.meta.is_duplicate(event);
+    }
+}
+
+/// The session projection. Reads dereference to [`HostProjection`]; every
+/// event enters through [`SessionProjection::apply`], which is a thin adapter
+/// over the shared [`ProjectionRegistry`] (one cell today, extensible without
+/// changing callers).
+pub struct SessionProjection {
+    registry: ProjectionRegistry,
+}
+
+impl std::fmt::Debug for SessionProjection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionProjection")
+            .field("host", self.host())
+            .field("cells", &self.registry.keys())
+            .finish()
+    }
+}
+
+impl Deref for SessionProjection {
+    type Target = HostProjection;
+
+    fn deref(&self) -> &Self::Target {
+        self.registry
+            .get::<HostProjection>()
+            .expect("SessionProjection always registers its host cell")
+    }
+}
+
+impl DerefMut for SessionProjection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.registry
+            .get_mut::<HostProjection>()
+            .expect("SessionProjection always registers its host cell")
+    }
+}
+
+impl SessionProjection {
+    pub fn new(id: impl Into<String>, path: PathBuf) -> Self {
+        let mut registry = ProjectionRegistry::new();
+        registry.register_with(HostProjection {
+            id: id.into(),
+            path,
+            ..HostProjection::default()
+        });
+        Self { registry }
+    }
+
+    fn host(&self) -> &HostProjection {
+        self.registry
+            .get::<HostProjection>()
+            .expect("SessionProjection always registers its host cell")
+    }
+
+    /// Feed one committed event through the registry. The host cell never
+    /// returns an error; the return value stays `()` for existing callers.
+    pub fn apply(&mut self, event: &Event) {
+        let _ = self.registry.apply(event);
+    }
+
+    /// Per-cell counters from the registry, for diagnostics and tests.
+    pub fn projection_stats(&self) -> Vec<ProjectionStats> {
+        self.registry.stats()
+    }
+}
+
+impl Clone for SessionProjection {
+    fn clone(&self) -> Self {
+        let mut registry = ProjectionRegistry::new();
+        registry.register_with(self.host().clone());
+        Self { registry }
     }
 }
 
@@ -325,6 +414,12 @@ mod tests {
         assert_eq!(state.title.as_deref(), Some("first"));
         assert!(state.titled.is_empty());
         assert_eq!(state.display_title(), "first");
+        let stats = state.projection_stats();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].key, "runtime-session");
+        assert_eq!(stats[0].applied, 2);
+        assert_eq!(stats[0].skipped, 2, "duplicates are skipped by the registry");
+        assert_eq!(stats[0].failed, 0);
     }
 
     #[test]

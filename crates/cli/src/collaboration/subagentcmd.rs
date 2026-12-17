@@ -740,7 +740,8 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
             Ok(run) => {
                 let mut out = agent_subagent::BackendOutcome::success(
                     &run.id, &run.text, run.turns, run.steps,
-                );
+                )
+                .with_usage(run.usage.clone());
                 if let Some(value) = run.structured {
                     out = out.with_structured(value);
                 }
@@ -776,7 +777,8 @@ fn run_worker(request: &agent_subagent::BackendRequest) -> agent_subagent::Backe
         Ok(run) => {
             let _ = mode;
             let mut out =
-                agent_subagent::BackendOutcome::success(&run.id, &run.text, run.turns, run.steps);
+                agent_subagent::BackendOutcome::success(&run.id, &run.text, run.turns, run.steps)
+                    .with_usage(run.usage.clone());
             if let Some(value) = run.structured {
                 out = out.with_structured(value);
             }

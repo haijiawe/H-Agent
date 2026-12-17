@@ -28,15 +28,16 @@
 //!
 //! # Ordering guarantee
 //!
-//! Within one process, every operation of a single Lead passes through one
-//! per-Lead lock, so `seq` is strictly increasing and reflects call order. A
-//! reopen continues from the highest `seq` already on disk. Across processes the
-//! append is not arbitrated — the board makes the same promise — so two
-//! processes recording for one Lead at the same instant can pick the same `seq`.
-//! That is a real limitation, stated rather than hidden.
+//! Every operation of a single Lead passes through the process-local per-Lead
+//! lock *and* an OS file lock on `<root>/journal/<lead>.lock`, so `seq` is
+//! strictly increasing and reflects call order both across threads and across
+//! processes. A reopen continues from the highest `seq` already on disk, and a
+//! reader holds the same file lock so it never observes another process's
+//! half-written append. The lock file is a sibling of the journal and is never
+//! listed as a Lead. A process that exits releases the OS lock with its handle.
 
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -48,6 +49,9 @@ use crate::{now_millis, valid_name};
 
 /// Directory under the team root holding every Lead's journal.
 pub const JOURNAL_DIR: &str = "journal";
+
+/// How long one writer or reader waits for a Lead's cross-process lock.
+const JOURNAL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One recorded operation by one Lead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +183,7 @@ impl Journal {
         }
         let handle = self.lead_lock(lead);
         let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
+        let _file = self.lock_file(lead)?;
         let mut txn = LeadTxn {
             lead,
             next_seq: self.last_seq_unlocked(lead)? + 1,
@@ -218,6 +223,7 @@ impl Journal {
         }
         let handle = self.lead_lock(lead);
         let _held = handle.lock().unwrap_or_else(|poison| poison.into_inner());
+        let _file = self.lock_file(lead)?;
         f(self)
     }
 
@@ -321,6 +327,59 @@ impl Journal {
     fn lead_lock(&self, lead: &str) -> Arc<Mutex<()>> {
         crate::keyed_lock(&self.locks, lead)
     }
+
+    /// Cross-process lock for one Lead, a sibling of `<lead>.jsonl`. The file
+    /// handle releases the OS lock on drop or process exit.
+    fn lock_file(&self, lead: &str) -> Result<JournalLock> {
+        let dir = self.root.join(JOURNAL_DIR);
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            Error::new(
+                ErrorKind::Io,
+                format!("team: cannot create journal dir {}: {error}", dir.display()),
+            )
+        })?;
+        let path = dir.join(format!("{lead}.lock"));
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| {
+                Error::new(
+                    ErrorKind::Io,
+                    format!("team: cannot open journal lock {}: {error}", path.display()),
+                )
+            })?;
+        let started = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(JournalLock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if started.elapsed() > JOURNAL_LOCK_WAIT {
+                        return Err(Error::new(
+                            ErrorKind::Io,
+                            format!(
+                                "team: timed out waiting for journal lock {}",
+                                path.display()
+                            ),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(Error::new(
+                        ErrorKind::Io,
+                        format!("team: cannot lock journal {}: {error}", path.display()),
+                    ))
+                }
+            }
+        }
+    }
+}
+
+struct JournalLock {
+    _file: File,
 }
 
 /// The staging area handed to a [`Journal::transact`] body.

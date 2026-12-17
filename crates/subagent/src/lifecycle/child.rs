@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use agent_core::{new_id, Error, ErrorKind, Event, EventType, Result};
 use agent_session::Store;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::descriptor::{Descriptor, Mode, ToolFilter};
@@ -18,7 +18,7 @@ use crate::options::Options;
 /// Token usage folded from the child's own `assistant/message` records. The
 /// parent needs this to manage a long delegation budget; the numbers are read
 /// from the log after the run, never accumulated in a second ledger.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub input_tokens: i64,

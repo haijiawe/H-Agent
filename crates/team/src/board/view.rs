@@ -36,6 +36,12 @@ pub struct TaskView {
     pub waiting_on: Vec<String>,
     /// Blockers that name a task which is not on the board at all.
     pub missing: Vec<String>,
+    /// Claims spent on this task so far.
+    pub attempts: u32,
+    /// Why the last attempt failed, if it did.
+    pub last_error: Option<String>,
+    /// Claim budget, when the task has one.
+    pub max_attempts: Option<u32>,
 }
 
 impl TaskView {
@@ -51,11 +57,12 @@ pub struct Counts {
     pub pending: usize,
     pub in_progress: usize,
     pub completed: usize,
+    pub failed: usize,
 }
 
 impl Counts {
     pub fn total(self) -> usize {
-        self.pending + self.in_progress + self.completed
+        self.pending + self.in_progress + self.completed + self.failed
     }
 }
 
@@ -83,13 +90,14 @@ impl View {
     pub fn render(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
-            "board {}\nrevision {}\n{} task(s): {} pending, {} in progress, {} completed\n",
+            "board {}\nrevision {}\n{} task(s): {} pending, {} in progress, {} completed, {} failed\n",
             self.board,
             self.revision,
             self.counts.total(),
             self.counts.pending,
             self.counts.in_progress,
-            self.counts.completed
+            self.counts.completed,
+            self.counts.failed
         ));
         if self.tasks.is_empty() {
             out.push_str("no tasks\n");
@@ -109,6 +117,15 @@ impl View {
             }
             if !task.missing.is_empty() {
                 out.push_str(&format!(" missing {}", task.missing.join(", ")));
+            }
+            if task.attempts > 0 {
+                out.push_str(&format!(" attempts {}", task.attempts));
+                if let Some(max) = task.max_attempts {
+                    out.push_str(&format!("/{max}"));
+                }
+            }
+            if let Some(error) = &task.last_error {
+                out.push_str(&format!(" last error: {error}"));
             }
             out.push('\n');
         }
@@ -150,6 +167,7 @@ pub fn project(root: impl AsRef<Path>) -> Result<View> {
             Status::Pending => counts.pending += 1,
             Status::InProgress => counts.in_progress += 1,
             Status::Completed => counts.completed += 1,
+            Status::Failed => counts.failed += 1,
         }
     }
 
@@ -199,6 +217,9 @@ fn view_of(task: &Task, known: &std::collections::BTreeMap<String, Status>) -> T
         revision: task.revision,
         waiting_on,
         missing,
+        attempts: task.attempts,
+        last_error: task.last_error.clone(),
+        max_attempts: task.max_attempts,
     }
 }
 

@@ -15,7 +15,7 @@ use std::any::{Any, TypeId};
 use agent_core::{Error, Event, Result};
 
 /// One domain projection over committed session events.
-pub trait Projection: Default + Send + 'static {
+pub trait Projection: Default + Send + Sync + 'static {
     /// Stable identity used in diagnostics and snapshots.
     const KEY: &'static str;
     /// Bumped only when the same log now folds to a different state shape.
@@ -41,7 +41,7 @@ pub struct ProjectionStats {
     pub last_error: Option<String>,
 }
 
-trait ErasedProjection {
+trait ErasedProjection: Send + Sync {
     fn key(&self) -> &'static str;
     fn version(&self) -> u32;
     fn observed_seq(&self) -> u64;

@@ -33,14 +33,18 @@ gate: cargo test -p agent-run --offline
   `renew_lease`、`lease_expired`、`lease_expired_now`、`is_orphan_candidate`。
 - `RunStatus`：`running` / `completed` / `incomplete` / `failed` / `cancelled` /
   `orphaned`，`as_str` 与 `is_terminal`。
-- `RunStore`：`new`、`root`、`run_dir`、`record_path`、`save`、`load`、`list`、
-  `heartbeat`、`request_cancel`、`orphan`。
+- `RunStore`：`new`、`root`、`run_dir`、`record_path`、`save`、`save_with_guard`、
+  `load`、`list`、`heartbeat`、`request_cancel`、`orphan`、`orphan_stale`、
+  `reconcile_orphans`、`prune_terminal`、`prune_terminal_older_than`。
+  `save_with_guard` 在锁内比较旧记录后再写，供恢复视图避免覆盖活着的 owner；
+  `orphan_stale`/`reconcile_orphans` 在锁内按 owner 存活与租约统一结算孤儿；
+  `prune_terminal` 只删除完成时间早于截止点的终态记录文件（运行中与无时间记录保留）。
 - `valid_name` / `MAX_NAME_LEN`、常量 `RUN_FILE`、`DEFAULT_LEASE_MS`。
 
 ## 依赖与边界
 
-只依赖 `agent-core`（错误、时间）与 `serde`/`serde_json`。它不启动或杀死进程，不调度
-工作，也不理解工作流步骤或会话日志。各功能仍保留自己冻结的清单格式（例如
+只依赖 `agent-core`（错误、时间）与 `serde`/`serde_json`。进程存活由调用方以闭包传入，
+本 crate 不启动或杀死进程，不调度工作，也不理解工作流步骤或会话日志。各功能仍保留自己冻结的清单格式（例如
 `.agent/jobs/<id>.json`），但状态机与锁语义在这里统一。
 
 ## 不要做

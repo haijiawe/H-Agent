@@ -68,7 +68,7 @@ pub fn tool_schema() -> Value {
             },
             "background": {
                 "type": "boolean",
-                "description": "Start the child and return immediately instead of waiting for its answer. The answer arrives later as a message containing its session id, so you can keep working, steer it with send_message, or resume it later. With resume set, continues that session asynchronously. Cannot be combined with `schema`."
+                "description": "Start the child and return immediately with its session id instead of waiting for its answer. The answer arrives later as a message containing the same session id, so you can keep working, steer it with send_message, or resume it later. With resume set, continues that session asynchronously. Cannot be combined with `schema`."
             },
             "tools": {
                 "type": "array",
@@ -330,18 +330,56 @@ impl Tool for DelegateTool {
             } else {
                 crate::descriptor::Mode::OneShot
             };
-            return match self.runner.spawn_with(
+            return match self.runner.spawn_prepared(
                 ctx,
                 &args.prompt,
                 &args.system,
                 &args.model,
+                None,
                 mode,
                 label,
             ) {
-                Ok(()) => ToolResult::ok(
-                    "subagent: started in the background; its answer will arrive as a message in a later turn. Pass continuable:true to keep the session resumable; list_agents shows its session id while it runs.",
-                )
-                .with_meta("background", json!(true)),
+                Ok(started) => {
+                    let text = if started.id.is_empty() {
+                        "subagent: started in the background; its answer will arrive as a message in a later turn.".to_string()
+                    } else if mode == crate::descriptor::Mode::Continuable {
+                        format!(
+                            "subagent: started in the background as session {} (continuable). Its answer will arrive as a message in a later turn; steer or resume this same session with its id.",
+                            started.id
+                        )
+                    } else {
+                        format!(
+                            "subagent: started in the background as session {} (one-shot). Its answer will arrive as a message in a later turn.",
+                            started.id
+                        )
+                    };
+                    let mut out = ToolResult::ok(text)
+                        .with_meta("background", json!(true))
+                        .with_meta("mode", json!(mode.as_str()))
+                        .with_meta(
+                            "resumable",
+                            json!(mode == crate::descriptor::Mode::Continuable),
+                        );
+                    if !started.id.is_empty() {
+                        out = out.with_meta("sessionId", json!(started.id));
+                    }
+                    if !started.model.is_empty() {
+                        out = out.with_meta("model", json!(started.model));
+                    }
+                    if let Some(name) = &started.name {
+                        out = out.with_meta("name", json!(name));
+                    }
+                    if let Some(catalog) = &started.catalog {
+                        out = out.with_meta(crate::catalog::CATALOG_META, catalog.clone());
+                    }
+                    if let Some(worktree) = &started.worktree {
+                        out = out.with_meta("worktree", json!(worktree));
+                    }
+                    if let Some(branch) = &started.worktree_branch {
+                        out = out.with_meta("worktreeBranch", json!(branch));
+                    }
+                    out
+                }
                 Err(e) => result(ChildRun::default(), Some(e), false),
             };
         }

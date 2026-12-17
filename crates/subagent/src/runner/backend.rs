@@ -16,7 +16,7 @@
 //! both `BackendRequest`/`BackendOutcome` below. A worker that says anything
 //! other than one JSON line is a bug, and we fail loudly rather than guess.
 
-use crate::child::ChildRun;
+use crate::child::{ChildRun, Usage};
 use crate::descriptor::Mode;
 use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
@@ -159,6 +159,10 @@ pub struct BackendOutcome {
     pub turns: usize,
     #[serde(default)]
     pub steps: usize,
+    /// Token usage folded by the worker from its own child log. Optional so a
+    /// worker built before the field existed still parses under protocol v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,6 +184,7 @@ impl BackendOutcome {
             structured: None,
             turns,
             steps,
+            usage: None,
             error: None,
             code: None,
         }
@@ -194,6 +199,7 @@ impl BackendOutcome {
             structured: None,
             turns: 0,
             steps: 0,
+            usage: None,
             error: Some(message.into()),
             code: Some(code.into()),
         }
@@ -201,6 +207,12 @@ impl BackendOutcome {
 
     pub fn with_structured(mut self, value: Value) -> Self {
         self.structured = Some(value);
+        self
+    }
+
+    /// Attach the token usage the worker folded from its child log.
+    pub fn with_usage(mut self, usage: Usage) -> Self {
+        self.usage = Some(usage);
         self
     }
 
@@ -234,6 +246,7 @@ impl BackendOutcome {
                 structured: self.structured,
                 turns: self.turns,
                 steps: self.steps,
+                usage: self.usage.unwrap_or_default(),
                 ..ChildRun::default()
             })
         } else {
@@ -448,6 +461,28 @@ mod tests {
         assert_eq!(run.turns, 2);
         assert_eq!(run.steps, 3);
         assert!(run.structured.is_some());
+    }
+
+    #[test]
+    fn usage_round_trips_through_the_backend_response_and_stays_optional() {
+        let usage = Usage {
+            input_tokens: 120,
+            output_tokens: 45,
+            cache_read_tokens: 30,
+            cache_write_tokens: 7,
+        };
+        let outcome = BackendOutcome::success("s1", "hi", 1, 2).with_usage(usage.clone());
+        let line = serde_json::to_string(&outcome).unwrap();
+        let parsed = BackendOutcome::parse_line(&line).unwrap();
+        assert_eq!(parsed.usage.as_ref(), Some(&usage));
+        let run = parsed.into_result().unwrap();
+        assert_eq!(run.usage, usage);
+
+        let old = r#"{"v":1,"ok":true,"sessionId":"s2","text":"old","turns":1,"steps":1}"#;
+        let parsed = BackendOutcome::parse_line(old).unwrap();
+        assert!(parsed.usage.is_none());
+        let run = parsed.into_result().unwrap();
+        assert!(run.usage.is_empty(), "an older worker reports zero usage, not a parse error");
     }
 
     #[test]

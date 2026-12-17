@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use agent_team::{
+    FailurePolicy,
     run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, StepWhen, Workflow,
     MAX_NAME_LEN, WORKFLOW_VERSION,
 };
@@ -35,6 +36,8 @@ fn step(id: &str, prompt: &str, needs: &[&str]) -> Step {
         worker: String::new(),
         retries: 0,
         when: StepWhen::Success,
+        timeout_ms: None,
+        on_failure: FailurePolicy::Fail,
     }
 }
 
@@ -373,6 +376,8 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
                 worker: String::new(),
                 retries: 0,
                 when: StepWhen::Success,
+                timeout_ms: None,
+        on_failure: FailurePolicy::Fail,
             },
             Step {
                 id: "write".into(),
@@ -381,6 +386,8 @@ fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
                 worker: String::new(),
                 retries: 0,
                 when: StepWhen::Success,
+                timeout_ms: None,
+        on_failure: FailurePolicy::Fail,
             },
         ],
     };
@@ -416,6 +423,8 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
                 worker: String::new(),
                 retries: 0,
                 when: StepWhen::Success,
+                timeout_ms: None,
+        on_failure: FailurePolicy::Fail,
             },
             Step {
                 id: "b".into(),
@@ -424,6 +433,8 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
                 worker: String::new(),
                 retries: 0,
                 when: StepWhen::Success,
+                timeout_ms: None,
+        on_failure: FailurePolicy::Fail,
             },
         ],
     };
@@ -456,6 +467,8 @@ fn a_step_report_carries_the_worker_output_text() {
         worker: String::new(),
         retries: 0,
         when: StepWhen::Success,
+        timeout_ms: None,
+        on_failure: FailurePolicy::Fail,
     }]);
     let runner = RecordingRunner::from_fn(|_| {
         let mut result = agent_team::WorkerResult::ok("done");
@@ -465,5 +478,77 @@ fn a_step_report_carries_the_worker_output_text() {
     let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
     assert_eq!(report.steps.len(), 1);
     assert_eq!(report.steps[0].output, "structured answer");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn a_step_timeout_fails_a_late_answer_and_is_validated() {
+    let dir = temp_dir("step-timeout");
+    let board = Board::open(&dir).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "timeout",
+        "steps": [{"id": "slow", "prompt": "wait", "timeoutMs": 25}]
+    }"#);
+    let runner = RecordingRunner::from_fn(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        Ok(agent_team::WorkerResult::ok("late"))
+    });
+    let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
+    assert!(!report.ok());
+    let slow = &report.steps[0];
+    assert!(!slow.ok);
+    assert!(slow.note.contains("timed out after 25 ms"), "{}", slow.note);
+    assert_eq!(slow.attempts, 1);
+    let task = board.task("slow").expect("task");
+    assert!(task
+        .last_error
+        .as_deref()
+        .is_some_and(|why| why.contains("timed out after 25 ms")));
+
+    for bad in ["0", "86400001"] {
+        let text = format!(
+            r#"{{"v":1,"name":"bad","steps":[{{"id":"a","prompt":"a","timeoutMs":{bad}}}]}}"#
+        );
+        let error = Workflow::parse(text.as_bytes()).expect_err("bad timeout refused");
+        assert!(error.message().contains("timeoutMs"), "{}", error.message());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn on_failure_continue_runs_independent_steps_and_skips_dependents() {
+    let dir = temp_dir("continue-policy");
+    let board = Board::open(&dir).expect("board");
+    let plan = doc(r#"{
+        "v": 1,
+        "name": "resilient",
+        "steps": [
+            {"id": "a", "prompt": "a", "onFailure": "continue"},
+            {"id": "b", "prompt": "b"},
+            {"id": "after_a", "prompt": "needs a", "needs": ["a"]},
+            {"id": "after_b", "prompt": "needs b", "needs": ["b"]}
+        ]
+    }"#);
+    let runner = RecordingRunner::from_fn(|call: &agent_team::Call| {
+        if call.name() == "a" {
+            Ok(agent_team::WorkerResult::failed("a broke"))
+        } else {
+            Ok(agent_team::WorkerResult::ok("done"))
+        }
+    });
+    let report = run_workflow(&plan, &board, &dir, &runner, 2).expect("run");
+    assert!(!report.ok(), "the failed step is still a failure");
+    let ok_ids: Vec<&str> = report
+        .steps
+        .iter()
+        .filter(|row| row.ok)
+        .map(|row| row.id.as_str())
+        .collect();
+    assert!(ok_ids.contains(&"b") && ok_ids.contains(&"after_b"), "{ok_ids:?}");
+    let skipped: Vec<&str> = report.skipped.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(skipped, vec!["after_a"]);
+    assert!(report.skipped[0].why.contains("needs step \"a\""), "{}", report.skipped[0].why);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -59,6 +59,9 @@ pub const MAX_PARALLEL: usize = 64;
 /// Upper bound for extra attempts declared on one step.
 pub const MAX_RETRIES: u32 = 8;
 
+/// Upper bound for a step's `timeoutMs`: one day.
+pub const MAX_TIMEOUT_MS: u64 = 86_400_000;
+
 /// A saved plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -101,6 +104,32 @@ pub struct Step {
     /// When this step is allowed to run. Defaults to success only.
     #[serde(default, skip_serializing_if = "StepWhen::is_success")]
     pub when: StepWhen,
+    /// Wall-clock budget for one attempt of this step. The worker's cancel
+    /// token flips at the deadline and a late answer is still a timeout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// What the rest of the workflow does when this step exhausts its retries.
+    #[serde(default, skip_serializing_if = "FailurePolicy::is_fail")]
+    pub on_failure: FailurePolicy,
+}
+
+/// What a failed step does to later levels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FailurePolicy {
+    /// Stop the workflow; later steps are reported as skipped (the default).
+    #[default]
+    Fail,
+    /// Let independent later steps run. Steps that need the failed step are
+    /// still skipped, so `continue` never dispatches work against a missing
+    /// prerequisite.
+    Continue,
+}
+
+impl FailurePolicy {
+    fn is_fail(value: &Self) -> bool {
+        *value == Self::Fail
+    }
 }
 
 /// The gate that decides whether a step may run after an earlier level failed.
@@ -229,6 +258,14 @@ impl Workflow {
                     "workflow {:?}: step {:?} asks for {} retries; this build runs at most {MAX_RETRIES}",
                     self.name, step.id, step.retries
                 )));
+            }
+            if let Some(timeout_ms) = step.timeout_ms {
+                if timeout_ms == 0 || timeout_ms > MAX_TIMEOUT_MS {
+                    return Err(invalid(format!(
+                        "workflow {:?}: step {:?} timeoutMs must be between 1 and {MAX_TIMEOUT_MS}, got {timeout_ms}",
+                        self.name, step.id
+                    )));
+                }
             }
             for need in &step.needs {
                 if need == &step.id {
@@ -442,6 +479,22 @@ pub fn run_workflow_with_cancel(
                     continue;
                 }
             }
+            if stop.is_none() && step.when != StepWhen::Always && !cancelled() {
+                if let Some(missing) = step.needs.iter().find(|need| {
+                    board
+                        .task(need)
+                        .map(|task| task.status != Status::Completed)
+                        .unwrap_or(true)
+                }) {
+                    report.skipped.push(Skipped {
+                        id: step.id.clone(),
+                        why: format!(
+                            "needs step {missing:?}, which did not complete; an earlier failure was allowed to continue"
+                        ),
+                    });
+                    continue;
+                }
+            }
             eligible.push(step);
         }
         if eligible.is_empty() {
@@ -497,9 +550,12 @@ pub fn run_workflow_with_cancel(
                     }
                     board.add_task(task)?;
                 }
-                plan = plan.worker(
-                    WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone()),
-                );
+                let mut spec =
+                    WorkerSpec::new(step.worker_name(), step.prompt.clone()).task(step.id.clone());
+                if let Some(timeout_ms) = step.timeout_ms {
+                    spec = spec.timeout_ms(timeout_ms);
+                }
+                plan = plan.worker(spec);
             }
 
             let dispatched: Report = run(&plan, board, runner);
@@ -557,6 +613,7 @@ pub fn run_workflow_with_cancel(
 
         let mut failed: Vec<String> = pending
             .iter()
+            .filter(|step| step.on_failure == FailurePolicy::Fail)
             .filter(|step| {
                 report
                     .steps

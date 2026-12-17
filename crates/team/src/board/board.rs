@@ -59,6 +59,9 @@ pub enum Status {
     Pending,
     InProgress,
     Completed,
+    /// Failed on its final allowed attempt. A manual `reopen` can put it back
+    /// in `pending`; an automatic dispatch will not claim it again.
+    Failed,
 }
 
 impl Status {
@@ -68,6 +71,7 @@ impl Status {
             Status::Pending => "pending",
             Status::InProgress => "in_progress",
             Status::Completed => "completed",
+            Status::Failed => "failed",
         }
     }
 }
@@ -98,6 +102,17 @@ pub struct Task {
     /// expires on its own.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "leaseUntil")]
     pub lease_until: Option<u64>,
+    /// How many times this task has been claimed. A failed reopen keeps the
+    /// count so a caller can see the history without reading transcripts.
+    #[serde(default)]
+    pub attempts: u32,
+    /// Why the last attempt failed, cleared when a later claim succeeds.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "lastError")]
+    pub last_error: Option<String>,
+    /// Claim budget; `None` means unlimited. Once `attempts` reaches the
+    /// budget, a failure moves the task to `failed` instead of reopening it.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "maxAttempts")]
+    pub max_attempts: Option<u32>,
 }
 
 /// A task handed to [`Board::add_task`], before the board assigns identity.
@@ -110,6 +125,7 @@ pub struct NewTask {
     pub description: String,
     pub blocked_by: Vec<String>,
     pub write_scopes: Vec<String>,
+    pub max_attempts: Option<u32>,
 }
 
 impl NewTask {
@@ -146,6 +162,12 @@ impl NewTask {
     /// Declare advisory write scopes.
     pub fn scope(mut self, scope: impl Into<String>) -> Self {
         self.write_scopes.push(scope.into());
+        self
+    }
+
+    /// Bound how many claims this task gets. Zero is refused by `add_task`.
+    pub fn max_attempts(mut self, attempts: u32) -> Self {
+        self.max_attempts = Some(attempts);
         self
     }
 }
@@ -398,6 +420,12 @@ impl Board {
                 format!("team: task {id:?} needs a non-empty subject"),
             ));
         }
+        if new_task.max_attempts == Some(0) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("team: task {id:?} maxAttempts must be at least 1"),
+            ));
+        }
         let _file = self.lock_file()?;
         let mut guard = lock(&self.state);
         let next = read_state(&self.path())?;
@@ -417,6 +445,9 @@ impl Board {
             blocked_by: new_task.blocked_by,
             write_scopes: new_task.write_scopes,
             lease_until: None,
+            attempts: 0,
+            last_error: None,
+            max_attempts: new_task.max_attempts,
         };
         let mut next = next;
         next.tasks.insert(id, task.clone());
@@ -478,7 +509,32 @@ impl Board {
                         format!("team: task {id:?} is already completed"),
                     ))
                 }
+                Status::Failed => {
+                    return Err(Error::new(
+                        ErrorKind::Conflict,
+                        format!(
+                            "team: task {id:?} failed after {} attempt(s){}; reopen it explicitly to retry",
+                            task.attempts,
+                            task.last_error
+                                .as_deref()
+                                .map(|why| format!(" ({why})"))
+                                .unwrap_or_default()
+                        ),
+                    ))
+                }
             }
+            if let Some(max) = task.max_attempts {
+                if task.attempts >= max {
+                    return Err(Error::new(
+                        ErrorKind::Conflict,
+                        format!(
+                            "team: task {id:?} already used all {max} allowed attempt(s)"
+                        ),
+                    ));
+                }
+            }
+            task.attempts = task.attempts.saturating_add(1);
+            task.last_error = None;
             task.status = Status::InProgress;
             task.owner = Some(owner.trim().to_string());
             task.lease_until = lease_until;
@@ -530,7 +586,8 @@ impl Board {
             if task.status == Status::InProgress
                 && task.lease_until.is_some_and(|until| until <= now_ms)
             {
-                task.status = Status::Pending;
+                task.last_error = Some("claim lease expired before completion".to_string());
+                task.status = exhausted(task);
                 task.owner = None;
                 task.lease_until = None;
                 task.revision = task.revision.saturating_add(1);
@@ -589,6 +646,7 @@ impl Board {
             }
             task.status = Status::Completed;
             task.lease_until = None;
+            task.last_error = None;
             Ok(())
         })
     }
@@ -603,6 +661,32 @@ impl Board {
                 ));
             }
             task.status = Status::Pending;
+            task.owner = None;
+            task.lease_until = None;
+            Ok(())
+        })
+    }
+
+    /// Record a failed attempt and reopen the task, or mark it `failed` when
+    /// its claim budget is spent. The reason is stored on the task so a reader
+    /// does not have to open the worker transcript to learn why it stopped.
+    pub fn fail(&self, id: &str, expected_revision: u32, reason: &str) -> Result<Task> {
+        let reason = clipped(reason);
+        self.transition(id, expected_revision, |task| {
+            if task.status == Status::Completed {
+                return Err(Error::new(
+                    ErrorKind::Conflict,
+                    format!("team: task {id:?} is already completed"),
+                ));
+            }
+            if task.status == Status::Pending {
+                return Err(Error::new(
+                    ErrorKind::Conflict,
+                    format!("team: task {id:?} has no active claim to fail"),
+                ));
+            }
+            task.last_error = Some(reason.clone());
+            task.status = exhausted(task);
             task.owner = None;
             task.lease_until = None;
             Ok(())
@@ -860,6 +944,27 @@ fn now_epoch_ms() -> u64 {
 }
 
 /// Read and parse the board file; a missing file is an empty board.
+fn exhausted(task: &Task) -> Status {
+    match task.max_attempts {
+        Some(max) if task.attempts >= max => Status::Failed,
+        _ => Status::Pending,
+    }
+}
+
+fn clipped(reason: &str) -> String {
+    let trimmed = reason.trim();
+    if trimmed.is_empty() {
+        return "worker failed without a note".to_string();
+    }
+    if trimmed.chars().count() <= 1000 {
+        trimmed.to_string()
+    } else {
+        let mut out: String = trimmed.chars().take(1000).collect();
+        out.push_str("...");
+        out
+    }
+}
+
 fn read_state(path: &Path) -> Result<State> {
     match std::fs::read_to_string(path) {
         Ok(text) => parse(&text, path),
