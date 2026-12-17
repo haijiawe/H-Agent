@@ -2,16 +2,22 @@
 #
 # Why this file exists: this box has MSVC's nmake.exe but no GNU make, so
 # `make check` cannot run here — and a gate that only exists in CI is a gate
-# nobody runs while working. The order is deliberately identical to the
-# Makefile's, so a green run here means the same thing a green CI run means.
+# nobody runs while working. The order mirrors the Makefile's; the
+# environment-sensitive release benchmark is opt-in via -Bench so a loaded or
+# injected workstation can still run the deterministic gate.
 #
 # Usage:  pwsh -File check.ps1
 #         pwsh -File check.ps1 -SkipLint      (during a rename refactor)
 #         pwsh -File check.ps1 -Browser       (also run the real-browser gate)
 #         pwsh -File check.ps1 -EvalGate      (also run the live eval regression gate)
+#         pwsh -File check.ps1 -Bench         (also run the release benchmark gate)
 #
 # -Browser is opt-in because it needs Edge/Chrome. A missing browser is a
 # failure, not a skip; see tests/browser/README.md.
+#
+# -Bench is opt-in because strict performance baselines measure host noise; in
+# the injected sandbox runtime `version_startup` measures DLL injection rather
+# than product startup. Run it on an idle, uninstrumented machine.
 #
 # -EvalGate is opt-in because it needs a configured model and spends tokens.
 # It deliberately is not part of `make check`; use it before a risky commit.
@@ -20,6 +26,7 @@ param(
     [switch]$SkipLint,
     [switch]$Browser,
     [switch]$EvalGate,
+    [switch]$Bench,
     [string]$EvalBaseline = '.h-agent/general-baseline.json',
     [string]$EvalHistory = '.h-agent/eval-history'
 )
@@ -29,7 +36,7 @@ $failed = @()
 
 # The target directory must sit on an all-ASCII path when this checkout does
 # not: cl.exe encodes its command line in the ANSI code page, and a /Fo path
-# under D:\魔改版Agent框架\... cannot be represented there (error D8050; the
+# under a non-ASCII checkout path cannot be represented there (error D8050; the
 # long version of the story is in .cargo/config.toml). The setting cannot live
 # in the repository config because Linux treats "D:/..." as one path segment
 # containing ':', so it is derived here from the checkout instead. An explicit
@@ -40,7 +47,7 @@ if (-not $env:CARGO_TARGET_DIR) {
         if ([int]$ch -gt 127) { $nonAscii = $true; break }
     }
     if ($nonAscii) {
-        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'agent-target\agent'
+        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'h-agent-target\h-agent'
         Write-Host "CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR (the checkout path is not ASCII)" -ForegroundColor DarkGray
     }
 }
@@ -101,10 +108,19 @@ Step 'browser-syntax' { node --check tests/browser/check.mjs }
 Step 'arch' { cargo run -q -p archcheck --offline -- }
 Step 'test' { cargo test --workspace --offline }
 Step 'eval' { cargo run -q -p h-agent-cli --offline -- eval }
+Step 'web-audit-i18n' { Push-Location web; try { npm run audit:i18n } finally { Pop-Location } }
+Step 'web-audit-light' { Push-Location web; try { npm run audit:light } finally { Pop-Location } }
 Step 'web-typecheck' { Push-Location web; try { npm run typecheck } finally { Pop-Location } }
 Step 'web-test' { Push-Location web; try { npm test } finally { Pop-Location } }
 Step 'web-build' { Push-Location web; try { npm run build } finally { Pop-Location } }
 Step 'web-budget' { Push-Location web; try { npm run budget } finally { Pop-Location } }
+if ($Bench) {
+    Step 'bench-check' {
+        cargo build --release --offline
+        if ($LASTEXITCODE -ne 0) { return }
+        cargo run --release -q -p h-agent-bench --offline -- -strict
+    }
+}
 if ($EvalGate) {
     Step 'eval-gate' {
         if (-not (Test-Path -LiteralPath $EvalBaseline)) {
@@ -137,7 +153,7 @@ if ($Browser) {
         }
         # Chrome writes to its own directory so an Edge failure and a Chrome
         # failure leave two distinguishable sets of screenshots.
-        $shots = Join-Path $env:TEMP 'agent-chrome-gate'
+        $shots = Join-Path $env:TEMP 'h-agent-chrome-gate'
         node tests/browser/check.mjs --browser $chrome --screenshot-dir $shots
     }
     Step 'browser-tool' {

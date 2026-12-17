@@ -1,4 +1,4 @@
-# architecture.yaml — the crate-layer map for h.
+# architecture.yaml — the crate-layer map for H-Agent.
 #
 # Cargo can see that a dependency exists; it cannot see that the dependency
 # points the wrong way. This file supplies the missing half: a layer per crate,

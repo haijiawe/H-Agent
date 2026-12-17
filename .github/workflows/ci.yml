@@ -1,7 +1,8 @@
 name: ci
 
-# Runs on pushes and pull requests, but not on changes that cannot affect a
-# build: a `docs:` commit must not buy three operating systems of compilation.
+# Runs on pushes and pull requests. The `changes` job keeps documentation-only
+# changes from buying three operating systems of compilation, while still
+# running the cheap markdown link/translation checks.
 #
 # The cost model matters here. While this repository was private, GitHub billed
 # its hosted runners out of a shared monthly pool (2,000 minutes on the free and
@@ -33,18 +34,7 @@ name: ci
 on:
   push:
     branches: ["**"]
-    # A documentation-only commit leaves every source file byte-identical, so
-    # there is nothing for a compiler to disagree with. Markdown and docs/ are
-    # the only things skipped; anything else — including a workflow edit — runs.
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "LICENSE"
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "LICENSE"
   workflow_dispatch:
 
 permissions:

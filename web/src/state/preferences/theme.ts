@@ -47,7 +47,7 @@ export const DEFAULT_FONT_SIZES: Readonly<Record<FontRole, number>> = Object.fre
   terminal: 13,
 });
 
-/** localStorage 里承载整份主题偏好的键（命名空间即 h.ui-theme）。 */
+/** localStorage 里承载整份主题偏好的键（命名空间即 h-agent.ui-theme）。 */
 export const THEME_STORAGE_KEY = 'h-agent.ui-theme';
 
 /** 每个角色对应的 CSS 自定义属性名，直接写在 <html> 上供样式消费。 */

@@ -197,8 +197,8 @@ fn canonical_bytes(bytes: &[u8]) -> String {
 fn temp_root() -> PathBuf {
     env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| env::temp_dir().join("agent-target"))
-        .join("agent-ws-tmp")
+        .unwrap_or_else(|| env::temp_dir().join("h-agent-target"))
+        .join("h-agent-ws-tmp")
 }
 
 struct TempDir(PathBuf);

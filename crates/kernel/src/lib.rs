@@ -1,6 +1,6 @@
 //! The kernel, as one crate.
 //!
-//! A fork should not have to learn which of twenty-six crates holds `Agent`,
+//! A fork should not have to learn which of twenty-seven crates holds `Agent`,
 //! which holds the `Store`, and which one only exists to wire the other two.
 //! This crate is that answer: depend on it, `use h_agent_kernel::*`,
 //! and the surface below is the whole kernel.

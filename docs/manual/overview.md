@@ -13,7 +13,7 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 | 事实 | 取值（2026-12-02 本机实测） |
 | --- | --- |
 | 产品形态 | 单二进制 + loopback HTTP/WebSocket 服务 + 可选桌面壳 |
-| 产品 crate | 26 个（分层见 [架构与安全](architecture.md) 第 8 节），另有 2 个门禁 crate |
+| 产品 crate | 27 个（分层见 [架构与安全](architecture.md) 第 8 节），另有 2 个门禁 crate |
 | 跟踪文件 | 约 1500 个；以 `git ls-files | wc -l` 为准 |
 | 出身 | 独立的 Rust 实现，不依赖任何外部源码树；行为判据冻结在 `tests/` 与 `docs/contracts/` |
 

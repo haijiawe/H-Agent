@@ -34,6 +34,19 @@ const appRoot = blockBetween(fs.readFileSync(path.join(src, 'styles.css'), 'utf8
 for (const m of appRoot.matchAll(/^  --([a-z0-9-]+):\s*([^;]+);/gim)) vars[m[1]] = m[2].trim();
 
 function rgb(value) {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(value);
+  if (hex) {
+    let digits = hex[1];
+    if (digits.length === 3) {
+      digits = digits.split('').map((digit) => digit + digit).join('');
+    }
+    return {
+      r: parseInt(digits.slice(0, 2), 16),
+      g: parseInt(digits.slice(2, 4), 16),
+      b: parseInt(digits.slice(4, 6), 16),
+      a: digits.length === 8 ? parseInt(digits.slice(6, 8), 16) / 255 : 1,
+    };
+  }
   const m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(value);
   if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: 1 };
   const m2 = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/i.exec(value);

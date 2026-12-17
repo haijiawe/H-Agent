@@ -722,13 +722,29 @@ pub fn write_file(
     expected: Option<&str>,
 ) -> Result<Written, Problem> {
     let parts = components(relative)?;
-    if parts.is_empty() {
-        // The workspace root is a directory, and no buffer replaces one.
-        return Err(Problem::NotAFile);
-    }
+    let (leaf, parent_parts) = match parts.split_last() {
+        Some((leaf, parent)) => (leaf, parent),
+        None => {
+            // The workspace root is a directory, and no buffer replaces one.
+            return Err(Problem::NotAFile);
+        }
+    };
     if text.len() > MAX_WRITE_BYTES {
         return Err(Problem::TooLarge);
     }
+
+    // Take the per-path lock before `resolve` touches the target: on Windows a
+    // concurrent rename over `note.txt` can otherwise make canonicalize or the
+    // rename itself transiently fail while another writer holds the lock,
+    // turning what should be a Conflict into Read/BadPath/Write.
+    let mut lexical_parent = PathBuf::from(workspace);
+    for part in parent_parts {
+        lexical_parent.push(part);
+    }
+    let lock_parent = fs::canonicalize(&lexical_parent).unwrap_or_else(|_| lexical_parent.clone());
+    let lock = write_lock_for(&lock_parent.join(leaf));
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
     let (clean, path) = resolve(workspace, relative)?;
     let parent = match path.parent() {
         Some(parent) => parent.to_path_buf(),
@@ -744,14 +760,6 @@ pub fn write_file(
         }
         Err(_) => return Err(Problem::Read),
     }
-    let file_name = match path.file_name() {
-        Some(name) => name.to_os_string(),
-        None => return Err(Problem::BadPath),
-    };
-    let lock_parent = fs::canonicalize(&parent).unwrap_or_else(|_| parent.clone());
-    let lock = write_lock_for(&lock_parent.join(file_name));
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-
     let wanted = expected.filter(|text| !text.is_empty());
     match fs::metadata(&path) {
         Ok(meta) => {
