@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use agent_core::ErrorKind;
-use agent_schedule::{Registry, Task};
+use h_agent_core::ErrorKind;
+use h_agent_schedule::{Registry, Task};
 
 // 2026-11-17T00:00:00Z
 const TUE_0000: i64 = 1_794_873_600_000;

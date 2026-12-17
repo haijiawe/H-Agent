@@ -1,5 +1,5 @@
-//! The ten measurements. All session work goes through agent-core and
-//! agent-session; everything else is std plus the workspace's JSON door.
+//! The ten measurements. All session work goes through h-agent-core and
+//! h-agent-session; everything else is std plus the workspace's JSON door.
 //!
 //! A "phase" is one timing sample. `value` is the fastest phase, and
 //! `p50`/`p95` are computed over all phases (see `stats`).
@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use agent_core::{Error, ErrorKind, Event, EventType};
-use agent_session::{Options, Projection, Store};
+use h_agent_core::{Error, ErrorKind, Event, EventType};
+use h_agent_session::{Options, Projection, Store};
 use serde_json::json;
 
 use crate::baseline::MetricRow;
@@ -60,7 +60,7 @@ fn temp_dir(tag: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Build `agent-cli` and return the exact executable path cargo reports.
+/// Build `h-agent-cli` and return the exact executable path cargo reports.
 /// Guessing `target/release/h` would break under a custom CARGO_TARGET_DIR
 /// (this repository uses an ASCII target dir outside the source tree).
 pub fn find_agent_binary(root: &Path) -> Result<PathBuf, String> {
@@ -70,7 +70,7 @@ pub fn find_agent_binary(root: &Path) -> Result<PathBuf, String> {
             "build",
             "--release",
             "-p",
-            "agent-cli",
+            "h-agent-cli",
             "--message-format=json",
         ])
         .current_dir(root);
@@ -87,10 +87,10 @@ pub fn find_agent_binary(root: &Path) -> Result<PathBuf, String> {
     }
     let output = command
         .output()
-        .map_err(|e| format!("bench: cannot run cargo build agent-cli: {e}"))?;
+        .map_err(|e| format!("bench: cannot run cargo build h-agent-cli: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "bench: cargo build agent-cli failed: {}",
+            "bench: cargo build h-agent-cli failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
@@ -110,7 +110,7 @@ pub fn find_agent_binary(root: &Path) -> Result<PathBuf, String> {
     Err("bench: cargo build did not report a h executable".to_string())
 }
 
-/// 20 cold `agent --version` launches, one per phase. One unrecorded launch
+/// 20 cold `h-agent --version` launches, one per phase. One unrecorded launch
 /// first lets Windows Defender scan a freshly built binary; without it the
 /// first run after every rebuild reported 9–10 ms and failed a 6.4 ms baseline.
 /// Unit: ms (lower better).
@@ -204,7 +204,7 @@ pub fn session_append_batch() -> Result<Stat, String> {
 /// stay near the batched one, and the gate fails if it drifts back toward the
 /// per-event rate.
 pub fn session_append_shipped() -> Result<Stat, String> {
-    let options = agent_session::Options::default();
+    let options = h_agent_session::Options::default();
     append_throughput(
         "shipped",
         options.sync_every,
@@ -377,7 +377,7 @@ fn make_turn_facts_log(path: &Path, session: &str, turn: u32) -> Result<(), Stri
 }
 
 /// 10,000 events folded into one turn's usage, approvals and no-approver flag
-/// by the shipped `agent_agent::turn_facts` path. Unit: events/sec.
+/// by the shipped `h_agent_agent::turn_facts` path. Unit: events/sec.
 pub fn session_turn_facts_10k() -> Result<Stat, String> {
     let dir = temp_dir("turn-facts")?;
     let path = dir.join("log.jsonl");
@@ -393,7 +393,7 @@ pub fn session_turn_facts_10k() -> Result<Stat, String> {
     let mut samples = Vec::with_capacity(PHASES);
     for _ in 0..PHASES {
         let elapsed_ms = stats::measure_phase(|| {
-            let facts = agent_agent::turn_facts(&store, 1, "no_approver");
+            let facts = h_agent_agent::turn_facts(&store, 1, "no_approver");
             if facts.usage.input_tokens != 200
                 || facts.usage.output_tokens != 100
                 || facts.approvals.len() != 100
@@ -415,7 +415,7 @@ pub fn session_turn_facts_10k() -> Result<Stat, String> {
     Ok(stats::make_stat(&samples, "events/sec"))
 }
 
-/// 10,000 events read back through agent-session in phase. Unit: events/sec.
+/// 10,000 events read back through h-agent-session in phase. Unit: events/sec.
 pub fn session_replay_10k() -> Result<Stat, String> {
     let dir = temp_dir("replay")?;
     let path = dir.join("log.jsonl");
@@ -518,7 +518,7 @@ pub fn session_inbox_10k() -> Result<Stat, String> {
     let mut samples = Vec::with_capacity(PHASES);
     for _ in 0..PHASES {
         let elapsed_ms = stats::measure_phase(|| {
-            let inbox = agent_agent::InboxCursor::new()
+            let inbox = h_agent_agent::InboxCursor::new()
                 .pending(&store)
                 .map_err(|e| format!("bench: fold pending: {e}"))?;
             if !inbox.is_empty() {
@@ -590,7 +590,7 @@ pub const METRICS: [(&str, &str); 12] = [
 ];
 
 /// Measure exactly one metric. This is the child half of process isolation:
-/// each metric runs in a fresh `agent-bench`, so a previous metric's writes,
+/// each metric runs in a fresh `h-agent-bench`, so a previous metric's writes,
 /// page cache or disk queue cannot decide this one's number.
 ///
 /// `AGENT_BENCH_BINARY` is set by the parent to the path it already built;

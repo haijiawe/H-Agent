@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use agent_core::{Event, EventType};
-use agent_llm::{Delta, Provider, Request, Stream, ToolCall, ToolCallDelta, ToolSpec};
-use agent_session::{Options as StoreOptions, Store};
+use h_agent_core::{Event, EventType};
+use h_agent_llm::{Delta, Provider, Request, Stream, ToolCall, ToolCallDelta, ToolSpec};
+use h_agent_session::{Options as StoreOptions, Store};
 
 use crate::metrics::PHASES;
 use crate::stats::{self, Stat};
@@ -50,7 +50,7 @@ impl ToolHeavyProvider {
 struct Deltas(VecDeque<Delta>);
 
 impl Stream for Deltas {
-    fn recv(&mut self) -> agent_core::Result<Option<Delta>> {
+    fn recv(&mut self) -> h_agent_core::Result<Option<Delta>> {
         Ok(self.0.pop_front())
     }
 
@@ -58,7 +58,7 @@ impl Stream for Deltas {
 }
 
 impl Provider for ToolHeavyProvider {
-    fn stream(&self, _request: &Request) -> agent_core::Result<Box<dyn Stream>> {
+    fn stream(&self, _request: &Request) -> h_agent_core::Result<Box<dyn Stream>> {
         let turn = self.turns.fetch_add(1, Ordering::SeqCst);
         let left = self.remaining.fetch_sub(1, Ordering::SeqCst);
         if left == 0 {
@@ -94,7 +94,7 @@ impl Provider for ToolHeavyProvider {
 
 struct ParallelTools;
 
-impl agent_agent::ToolRunner for ParallelTools {
+impl h_agent_agent::ToolRunner for ParallelTools {
     fn specs(&self) -> Vec<ToolSpec> {
         TOOL_NAMES
             .iter()
@@ -106,8 +106,8 @@ impl agent_agent::ToolRunner for ParallelTools {
         TOOL_NAMES.contains(&name)
     }
 
-    fn run(&self, call: ToolCall) -> agent_core::Result<agent_agent::ToolResult> {
-        Ok(agent_agent::ToolResult {
+    fn run(&self, call: ToolCall) -> h_agent_core::Result<h_agent_agent::ToolResult> {
+        Ok(h_agent_agent::ToolResult {
             output: format!("{}:{}", call.name, call.id),
             ..Default::default()
         })
@@ -131,7 +131,7 @@ pub fn agent_loop_tools() -> Result<Stat, String> {
             )
             .map_err(|e| format!("bench: open loop log: {e}"))?;
             let provider = Arc::new(ToolHeavyProvider::new());
-            let mut opt = agent_agent::Options::new(
+            let mut opt = h_agent_agent::Options::new(
                 provider.clone(),
                 Arc::new(store),
                 "bench-model",
@@ -141,7 +141,7 @@ pub fn agent_loop_tools() -> Result<Stat, String> {
             opt.tools = Some(Arc::new(ParallelTools));
             opt.max_parallel = LOOP_TOOLS;
             let agent =
-                agent_agent::Agent::new(opt).map_err(|e| format!("bench: new agent: {e}"))?;
+                h_agent_agent::Agent::new(opt).map_err(|e| format!("bench: new agent: {e}"))?;
             let (_, error) = agent.run("run the tools");
             if let Some(error) = error {
                 return Err(format!("bench: agent turn failed: {error}"));
@@ -185,13 +185,13 @@ pub fn agent_loop_tools() -> Result<Stat, String> {
 }
 
 fn run_team_once(root: &Path) -> Result<(), String> {
-    let board = agent_team::Board::open(root).map_err(|e| format!("bench: open board: {e}"))?;
-    let mut plan = agent_team::Plan::new(root).max_parallel(TEAM_WORKERS);
+    let board = h_agent_team::Board::open(root).map_err(|e| format!("bench: open board: {e}"))?;
+    let mut plan = h_agent_team::Plan::new(root).max_parallel(TEAM_WORKERS);
     for index in 0..TEAM_WORKERS {
         plan = plan.member(format!("worker-{index}"), format!("do part {index}"));
     }
-    let runner = agent_team::RecordingRunner::succeeding();
-    let report = agent_team::run::run(&plan, &board, &runner);
+    let runner = h_agent_team::RecordingRunner::succeeding();
+    let report = h_agent_team::run::run(&plan, &board, &runner);
     if report.workers.len() != TEAM_WORKERS {
         return Err(format!(
             "bench: expected {} worker reports, saw {}",
@@ -230,7 +230,7 @@ pub fn smoke_loop_and_team() -> Result<(), String> {
     )
     .map_err(|e| format!("bench: open: {e}"))?;
     let provider = Arc::new(ToolHeavyProvider::new());
-    let mut opt = agent_agent::Options::new(
+    let mut opt = h_agent_agent::Options::new(
         provider.clone(),
         Arc::new(store),
         "bench-model",
@@ -238,7 +238,7 @@ pub fn smoke_loop_and_team() -> Result<(), String> {
         "/work/bench",
     );
     opt.tools = Some(Arc::new(ParallelTools));
-    let agent = agent_agent::Agent::new(opt).map_err(|e| format!("bench: new: {e}"))?;
+    let agent = h_agent_agent::Agent::new(opt).map_err(|e| format!("bench: new: {e}"))?;
     let (_, error) = agent.run("go");
     let _ = std::fs::remove_dir_all(&dir);
     if let Some(error) = error {

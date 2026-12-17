@@ -11,7 +11,7 @@
 //! DSH solves this with a resident agent: a long-lived object per session that
 //! owns an inbox and a phase, woken by events. This tree's web host is resident
 //! (one per live session), but the queue consumer is still
-//! [`agent_agent::Agent::kick`]: the host polls the log for work it did
+//! [`h_agent_agent::Agent::kick`]: the host polls the log for work it did
 //! not start, and a process that is not running loses nothing because the queue
 //! is rows. "Resident" here means a loop that keeps asking, not an inbox object
 //! that stays alive.
@@ -22,9 +22,9 @@
 //! is that stop, and [`Drained::capped`] says whether it was hit, so a caller can
 //! report "there is still work queued" rather than pretending the queue is empty.
 
-use agent_agent::Agent;
+use h_agent_agent::Agent;
 
-pub use agent_session::SessionLease;
+pub use h_agent_session::SessionLease;
 
 /// How many turns one drain may run before it stops and says so.
 ///
@@ -51,7 +51,7 @@ pub struct Drained {
     pub capped: bool,
     /// The first failure, if one stopped the drain early. A failed turn's error is
     /// already in the log; this is for the host to report, not to re-record.
-    pub error: Option<agent_core::Error>,
+    pub error: Option<h_agent_core::Error>,
 }
 
 impl Drained {
@@ -89,8 +89,8 @@ pub fn drain(agent: &Agent) -> Drained {
 /// provider that would only ever answer "pong".
 pub fn drain_with<P, K>(mut pending: P, mut kick: K) -> Drained
 where
-    P: FnMut() -> agent_core::Result<bool>,
-    K: FnMut() -> (usize, Option<agent_core::Error>),
+    P: FnMut() -> h_agent_core::Result<bool>,
+    K: FnMut() -> (usize, Option<h_agent_core::Error>),
 {
     let mut out = Drained::default();
     loop {
@@ -126,7 +126,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::{Error, ErrorKind};
+    use h_agent_core::{Error, ErrorKind};
     use std::cell::Cell;
 
     // The cap itself is guarded by the `const _: () = assert!(..)` above: a test

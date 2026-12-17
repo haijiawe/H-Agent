@@ -3,12 +3,12 @@ dir: crates/run
 layer: L2
 role: durable run records shared by workflows and process jobs
 public: [RunRecord, RunStatus, RunStore, RUN_FILE, DEFAULT_LEASE_MS, MAX_NAME_LEN, valid_name]
-may_import: [agent-core]
+may_import: [h-agent-core]
 must_not: [process spawning, model or session knowledge, scheduling policy]
-gate: cargo test -p agent-run --offline
+gate: cargo test -p h-agent-run --offline
 ---
 
-# agent-run
+# h-agent-run
 
 ## 目录
 
@@ -18,7 +18,7 @@ gate: cargo test -p agent-run --offline
 
 ## 做什么
 
-`agent-run` 拥有一件事：**一次后台运行整体处于什么状态**。它把运行记录原子写到
+`h-agent-run` 拥有一件事：**一次后台运行整体处于什么状态**。它把运行记录原子写到
 `<root>/<runId>/run.json`，回答运行名、种类、状态、起止时间、持有进程、租约、
 持久取消请求与结果；一次运行的进度细节仍由其任务板或进程表负责。
 
@@ -43,7 +43,7 @@ gate: cargo test -p agent-run --offline
 
 ## 依赖与边界
 
-只依赖 `agent-core`（错误、时间）与 `serde`/`serde_json`。进程存活由调用方以闭包传入，
+只依赖 `h-agent-core`（错误、时间）与 `serde`/`serde_json`。进程存活由调用方以闭包传入，
 本 crate 不启动或杀死进程，不调度工作，也不理解工作流步骤或会话日志。各功能仍保留自己冻结的清单格式（例如
 `.agent/jobs/<id>.json`），但状态机与锁语义在这里统一。
 

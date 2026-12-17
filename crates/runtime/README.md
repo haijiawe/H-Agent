@@ -3,9 +3,9 @@ dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
 public: [app, bridges, capability, context_tools, defaults, exec_sandbox, host, run, session, wiring, AgentDefaults, CapabilityDescriptor, CapabilitySource, Enforcement, Sandbox, SandboxPolicy, Workbench, WorkbenchSet, builtin_workbenches, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
-may_import: [agent-agent, agent-config, agent-context, agent-core, agent-exec, agent-experts, agent-llm, agent-mcp, agent-net, agent-plugin, agent-sandbox, agent-session, agent-skill, agent-subagent, agent-team, agent-tool, agent-workbench]
+may_import: [h-agent-agent, h-agent-config, h-agent-context, h-agent-core, h-agent-exec, h-agent-experts, h-agent-llm, h-agent-mcp, h-agent-net, h-agent-plugin, h-agent-sandbox, h-agent-session, h-agent-skill, h-agent-subagent, h-agent-team, h-agent-tool, h-agent-workbench]
 must_not:
-  - import agent-cli or agent-server
+  - import h-agent-cli or h-agent-server
   - own CLI argument parsing or UI state
   - claim a capability that is not registered by the caller
 gate: cargo run -q -p archcheck --offline
@@ -15,15 +15,15 @@ gate: cargo run -q -p archcheck --offline
 
 | 目录 | 放什么 |
 | --- | --- |
-| `app.rs` | CLI/HTTP 共用的会话写入用例：追加事件、重命名、归档与 fork |
-| `capability.rs` | 工具能力描述符 `CapabilityDescriptor`：来源分类、搜索长尾标记与延迟注册名单 |
-| `bridges/` | 把 MCP、插件、子代理等能力桥成工具 |
+| `session/mod.rs` | 会话日志的统一读模型 `SessionProjection`：标题、状态、审批、幂等键、重试回合与收件箱 |
+| `session/app.rs` | CLI/HTTP 共用的会话写入用例：追加事件、重命名、归档与 fork |
+| `host/mod.rs` | 把 `Runtime` 与一轮 `Agent` 绑成一个生命周期对象 `Host` |
+| `host/run.rs` | 转出 `RunCoordinator`（实现在 `h-agent-agent`，保持 `h_agent_runtime::run` 路径） |
+| `host/scope.rs` | 运行中注册、限制、遮蔽与移除工具和提示段的 `AgentScope` 作用域 |
+| `bridges/` | 把 MCP、插件、子代理等能力桥成工具；`exec_sandbox.rs` 把 sandbox crate 的 `Enforcer` 桥成 exec 的 `Sandbox` |
 | `context_tools/` | 上下文压缩/检索暴露给模型的工具 |
 | `defaults/` | `[context]`/`[cache]` 与 `session://` 引用的统一解析：`context.rs` 预算与提示缝、`cache.rs` 缓存策略与裁剪、`refs.rs` 会话引用读取；`AgentDefaults` 把三者与 provider 标签、数据目录绑在一起 |
-| `wiring/` | `build` 装配层：选项、MCP 认证、已接线工具的汇总；`options.rs` 拥有 `BuildOptions` 与 builder |
-| `exec_sandbox.rs` | 把 sandbox crate 的 `Enforcer` 桥成 exec 的 `Sandbox` |
-| `host.rs` | 把 `Runtime` 与一轮 `Agent` 绑成一个生命周期对象 |
-| `session.rs` | 会话日志的统一读模型 `SessionProjection`：标题、状态、审批、幂等键、重试回合与收件箱 |
+| `wiring/` | `build` 装配层：选项、MCP 认证、已接线工具的汇总；`options.rs` 拥有 `BuildOptions` 与 builder，`capability.rs` 拥有 `CapabilityDescriptor` |
 
 ## 做什么
 
@@ -41,7 +41,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
 `session::SessionProjection` 是 CLI 与 HTTP 共用的会话读模型，只从事件日志折叠，不另存一份状态。`apply` 现在经共享 `ProjectionRegistry` 分发给内部 `HostProjection` 单元（去重与跳过计数由注册表记账，`projection_stats()` 可查），读取仍通过 `Deref` 暴露原有公开字段。
-会话头/模型/计划模式/标题/工作台/审批/沙箱/结束等公共折叠统一复用 `agent_session::SessionMeta`；`Host` 会用运行时审批器自动补齐 `Options::plan_review`，让计划模式的 `exit_plan_mode` 走现有审批界面（有审批器才可批准，否则拒绝并保持计划模式）；
+会话头/模型/计划模式/标题/工作台/审批/沙箱/结束等公共折叠统一复用 `h_agent_session::SessionMeta`；`Host` 会用运行时审批器自动补齐 `Options::plan_review`，让计划模式的 `exit_plan_mode` 走现有审批界面（有审批器才可批准，否则拒绝并保持计划模式）；
 `SessionProjection` 只叠加宿主读模型额外需要的状态、幂等键、重试回合与收件箱，不要再复制一份公共折叠规则。
 默认值解析统一走 `Runtime::defaults` / `apply_agent_defaults`；生产 `Runtime` 都从 `Runtime::build` 构建，
 缺失默认值按宿主接线错误失败，不再在 CLI 里保留第二套回退解析。
@@ -56,7 +56,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 一个不依赖 CLI 的可运行样例在 `examples/headless_host.rs`：
 
 ```text
-cargo run -p agent-runtime --example headless_host -- --check
+cargo run -p h-agent-runtime --example headless_host -- --check
 ```
 
 **`runner()` 就是 CLI 用的那个 runner。** 三件事都在它里面，不再是宿主自己拼：`verify.after_edit`
@@ -86,6 +86,6 @@ cargo run -p agent-runtime --example headless_host -- --check
 
 ## 不要做
 
-- 不要 import `agent-cli` 或 `agent-server`；那会把产品壳重新拖回基础层。
+- 不要 import `h-agent-cli` 或 `h-agent-server`；那会把产品壳重新拖回基础层。
 - 不要在库里解析命令行、弹浏览器 OAuth 或打印到 stderr；这些由宿主适配器做。
 - 不要把 `memory` 直接接到 `server` 的路由上；memory 存储应下沉为独立接口或 L2 crate。

@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use agent_core::{Event, EventType};
-use agent_llm::Usage;
-use agent_session::history::fold::{self, ApprovalProjection, TurnState, UsageProjection};
-use agent_session::history::registry::{Projection, ProjectionRegistry};
+use h_agent_core::{Event, EventType};
+use h_agent_llm::Usage;
+use h_agent_session::history::fold::{self, ApprovalProjection, TurnState, UsageProjection};
+use h_agent_session::history::registry::{Projection, ProjectionRegistry};
 use serde_json::Value;
 
 use crate::payload::error_class;
@@ -77,7 +77,7 @@ impl Projection for TurnScopedUsage {
     const KEY: &'static str = "turn-scoped-usage";
     const VERSION: u32 = 1;
 
-    fn apply(&mut self, event: &Event) -> agent_core::Result<()> {
+    fn apply(&mut self, event: &Event) -> h_agent_core::Result<()> {
         if event.turn == self.turn {
             self.usage.record_message(event);
         }
@@ -89,7 +89,7 @@ impl Projection for TurnScopedUsage {
 ///
 /// `no_approver_code` is the tool-result code that means "no human was
 /// available"; the caller owns that vocabulary because this crate deliberately
-/// does not depend on `agent-tool`. A read error yields an empty summary, the
+/// does not depend on `h-agent-tool`. A read error yields an empty summary, the
 /// same answer the three old readers gave when the log could not be read.
 pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> TurnFacts {
     let mut projections = ProjectionRegistry::new();

@@ -1,11 +1,11 @@
 # 概述与快速开始
 
-> 本页说明 agent 的定位、技术栈与版本基线，并给出第一次构建和运行的路径。
+> 本页说明 H-Agent 的定位、技术栈与版本基线，并给出第一次构建和运行的路径。
 > 返回 [手册总览](../manual.md)｜下一篇 [使用与能力](using.md)
 
 ## 1. 概述
 
-`agent` 是一个本地通用的 Agent 宿主：一个可执行文件、一条只追加的事件日志、一个只监听
+`H-Agent` 是一个本地通用的 Agent 宿主：一个可执行文件、一条只追加的事件日志、一个只监听
 loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具跑在沙箱里，每个动作先过策略、
 需要时过审批；会话可以中断、恢复、分叉、压缩、导入和检索，也可以派生子代理。默认工作台是
 `general`；`coding`、`writing`、`chat` 和用户自己的 workbench 只是可切换的 profile。
@@ -24,7 +24,7 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 | 核心语言 | Rust 2021，MSRV 1.100.1，MSVC，离线构建 | 同步阻塞模型；不引入 async runtime |
 | 服务端 | 内置 HTTP/1.1 + WebSocket 服务 | 只监听 loopback；每连接一个线程 |
 | 数据层 | 只追加 JSONL 事件日志；可重建 SQLite 索引（FTS5） | 日志是唯一真相；索引删除后可重建 |
-| 模型接入 | OpenAI-compatible、Anthropic Messages、Gemini、Responses；SSE 流式 | provider 契约集中在 `agent-llm` |
+| 模型接入 | OpenAI-compatible、Anthropic Messages、Gemini、Responses；SSE 流式 | provider 契约集中在 `h-agent-llm` |
 | Web 前端 | React 19.3.1、TypeScript 7.0.2、Vite 8.3.8、Vitest 5.1.0 | 不使用 UI/CSS 框架；自研虚拟列表；Monaco 编辑器 |
 | 桌面壳 | Tauri 2 | 独立 Cargo workspace；不进入 `check.ps1` |
 | 沙箱 | Windows Job Object + `WRITE_RESTRICTED` 受限令牌 + Low 完整性标签；Linux bubblewrap 优先、Landlock 回退；macOS `sandbox-exec` | 约束不足时 fail closed |
@@ -41,16 +41,16 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 ### 2.1 构建
 
 ```powershell
-cargo build --release -p agent-cli --offline
+cargo build --release -p h-agent-cli --offline
 ```
 
-- `bin/agent.exe` **不是** cargo 产物，是手工重建的发布件（内嵌 `web/dist`），见 [bin/README.md](../../bin/README.md)。
+- `bin/h-agent.exe` **不是** cargo 产物，是手工重建的发布件（内嵌 `web/dist`），见 [bin/README.md](../../bin/README.md)。
 - 重新出一次发布件：
 
   ```powershell
   cd web; npx vite build; cd ..
-  cargo build --release -p agent-cli --offline
-  Copy-Item target\release\agent.exe bin\agent.exe
+  cargo build --release -p h-agent-cli --offline
+  Copy-Item target\release\h-agent.exe bin\h-agent.exe
   ```
 
   完成后核对两个文件的 SHA-256 一致，再拿它做任何真机验证。
@@ -60,7 +60,7 @@ cargo build --release -p agent-cli --offline
 ### 2.2 检查环境
 
 ```powershell
-agent doctor
+h-agent doctor
 ```
 
 11 项检查，每项给 `OK` / `WARN` / `SKIP` 和一句解释。**`SKIP` 不是 `OK`**：它说的是
@@ -74,9 +74,9 @@ agent doctor
 | git | 找到的 git 可执行文件 |
 | sandbox | 这台机器上的遏制由什么提供（Windows 是 job object + write-restricted token） |
 | disk | 数据目录所在卷的剩余空间 |
-| model | 有没有配置模型（没配会 `SKIP`，并且 `agent web` 会因此拒绝启动） |
+| model | 有没有配置模型（没配会 `SKIP`，并且 `h-agent web` 会因此拒绝启动） |
 | mcp | 配了哪些 MCP 服务器 |
-| proxy | 有没有走代理（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`；`agent_net` 会自动读取） |
+| proxy | 有没有走代理（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`；`h_agent_net` 会自动读取） |
 | pty | shell 走管道还是 pty（当前是管道：交互式程序不会渲染） |
 | office | docx/xlsx/pptx/转换各自可用不可用 |
 
@@ -86,7 +86,7 @@ agent doctor
 agent "解释一下工作区里策略默认拒绝的那条规则"
 ```
 
-`agent "<prompt>"` 是 `agent chat` 的简写。常用旗标：
+`h-agent "<prompt>"` 是 `h-agent chat` 的简写。常用旗标：
 
 | 旗标 | 作用 |
 | --- | --- |
@@ -102,19 +102,19 @@ agent "解释一下工作区里策略默认拒绝的那条规则"
 | `--json` | 输出一份结构化报告而不是正文 |
 | `--no-compact` | 不在 200 事件处压缩日志 |
 
-`--cache-friendly` 不会改变上游的缓存模式，也不会替你选会话；它只做两件本地事：跳过会重写历史的日志压缩，在请求发出前把 `systemFingerprint` 和 `toolsFingerprint` 与上一条 `request/context` 对比并报告漂移。要复用同一会话，和 `--continue` 或 `--resume` 连用。缓存 TTL 仍由线路决定，`agent cache probe` 测到的才是这一条线路的真实下界。
+`--cache-friendly` 不会改变上游的缓存模式，也不会替你选会话；它只做两件本地事：跳过会重写历史的日志压缩，在请求发出前把 `systemFingerprint` 和 `toolsFingerprint` 与上一条 `request/context` 对比并报告漂移。要复用同一会话，和 `--continue` 或 `--resume` 连用。缓存 TTL 仍由线路决定，`h-agent cache probe` 测到的才是这一条线路的真实下界。
 
-不带 prompt 时从 stdin 读到 EOF，所以 `echo hi | agent chat` 可用。
+不带 prompt 时从 stdin 读到 EOF，所以 `echo hi | h-agent chat` 可用。
 退出码：0 完成、1 错误、2 用法、130 取消。
 
 ### 2.4 开界面
 
 ```powershell
-agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve web
+h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve web
 ```
 
 - **必须给 `--model`**，否则进程打印
-  `agent web: no model configured: pass --model <name> or set "model" in config.json` 并退出 1。
+  `h-agent web: no model configured: pass --model <name> or set "model" in config.json` 并退出 1。
 - 只监听 loopback（默认 `127.0.0.1:8420`）；启动后打印一个带 token 的 URL，
   打开之后 token 被应用收进内存，地址栏里就看不到了。
 - 其它旗标：`--addr`、`--workbench`、`--no-browser`。`--ssh <target> --ssh-workspace <dir>
@@ -149,7 +149,7 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
   POST 给 collector（两个 sink 可同时开；导出失败只报一次、不影响回合）。要成本数字再设
   `AGENT_PRICE_INPUT_PER_M`、`AGENT_PRICE_OUTPUT_PER_M`、`AGENT_PRICE_CACHED_PER_M`
   （USD/百万 token）；没设价格时 span 写 `agent.cost.priced=false`，不编一个 0 美元。
-- 订阅线路由 `crates/config/src/subscription.rs` 的目录驱动：`provider` 或
+- 订阅线路由 `crates/config/src/subscription/mod.rs` 的目录驱动：`provider` 或
   `oauth.preset` 都可以直接写线路 id，目录同时决定 wire 协议、默认 `baseUrl` 和认证方式。
   已有 OAuth 预置：`anthropic`（Claude 订阅）、`openai-codex`（ChatGPT/Codex）、`kimi`、
   `xai`、`openrouter`、`github-copilot`。已经迁进 agent 的订阅：`workbuddy`；以及
@@ -161,12 +161,12 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
   `step-code-oversea`。别名（`qwen-token-plan`、`bailian-token-plan`、`ark`、
   `step-plan`、`opencode`、`codex-chatgpt` 等）会归一到目录里的规范 id。
 - API-key 线路：key 先放 `AGENT_API_KEY`，在 `oauth.preset` 选同名预置后执行
-  `agent auth login`，key 会写入 agent 自己的 token 文件（Windows 上是 DPAPI），
+  `h-agent auth login`，key 会写入 agent 自己的 token 文件（Windows 上是 DPAPI），
   之后启动不再需要这个环境变量。同一线路要并存多个账号时，登录/查状态/登出都加
   `--account <name>`，写的是该账号自己的文件；默认账号不加这个旗标。`--account`
   只对本次命令生效，不改 `config.json`。`claude-api` 走 Anthropic Messages；其余 API-key
   线路走 OpenAI Chat，`opencode-zen` 走 Responses。`workbuddy` 走 OpenAI Chat，
-  默认 CN 端点是 `https://copilot.tencent.com/v2`；`agent auth login` 会打开它的
+  默认 CN 端点是 `https://copilot.tencent.com/v2`；`h-agent auth login` 会打开它的
   浏览器授权页并轮询插件端点，token 与刷新都在 agent 内完成。WorkBuddy 的 chat
   路径是 `<backend>/v2/chat/completions`，不是 `/v1`。GLM Coding Plan 用
   `glm-coding-plan`（国区）/`glm-coding-plan-intl`（国际区）：登录先向
@@ -212,10 +212,10 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
   追加 forget 旧条目。面板会把新条目标成“已合并旧记忆”。比较不调用 embedding，没
   有共享词的两个事实仍可能并存。
 - 历史重复不会在读取时消失，但可以显式整理：
-  `agent memory compact --dry-run` 先看会忘记哪些；去掉 `--dry-run` 才追加 forget
+  `h-agent memory compact --dry-run` 先看会忘记哪些；去掉 `--dry-run` 才追加 forget
   行，原条目一个字节都不改。它默认整理 `global`，项目记忆要带
-  `--scope project --workspace <path>`；`agent memory list` 看当前活条目，
-  `agent memory forget <id>` 手动忘一条。Web 记忆面板的“整理重复”也先 dry-run
+  `--scope project --workspace <path>`；`h-agent memory list` 看当前活条目，
+  `h-agent memory forget <id>` 手动忘一条。Web 记忆面板的“整理重复”也先 dry-run
   列出“旧 #seq → 保留 #seq”，确认后才追加 forget 行。`compact` 只在没有近义重复时
   什么都不写。
 - `oauth`：`preset` 可选订阅目录里的任意 id；OAuth 预置会填入该订阅登录的公开端点
@@ -229,7 +229,7 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
   填写 `tokenFile` 就是单文件覆盖，不享有按账号分离，账号名不能与它同时使用。
   预置只负责协议，
   不包含任何账号凭据；登录仍要操作者在浏览器里完成。显式字段覆盖预置，方便把
-  预置指向本地测试服务。API-key 预置：先设 `AGENT_API_KEY`，`agent auth login`
+  预置指向本地测试服务。API-key 预置：先设 `AGENT_API_KEY`，`h-agent auth login`
   只把它写入 token 文件，不发起 OAuth；之后请求优先用 token 文件里的 key，
   没有配置预置时才回退到环境变量。`claude-api` 不会带 Claude Code 的 OAuth
   身份头，只有 `anthropic` 订阅预置才带。
@@ -244,13 +244,13 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
   `x-conversation-message-id`、`x-request-id`、`acp-connection-id` 这一组请求头，
   agent 会在构造客户端时生成。
   `glm-coding-plan` 也不是 RFC 6749：`region` 只用来选 `zai`（国际区）或
-  `bigmodel`（国区）provider；`agent auth login` 自己开 flow、打印授权页、
+  `bigmodel`（国区）provider；`h-agent auth login` 自己开 flow、打印授权页、
   轮询 flow、换 Coding Plan key，token 文件的 access token 是换出来的
   `{apiKeyId}.{secretKey}`。`minimax-code` 用标准设备码，但设备请求额外带
   PKCE S256 challenge，轮询带同一个 verifier；两个预置都不需要客户自己注册应用。
-  `agent auth login --manual-code` 为 Anthropic 这类使用远程 copy-code 回调的提供方
+  `h-agent auth login --manual-code` 为 Anthropic 这类使用远程 copy-code 回调的提供方
   提供手动路径：打印授权 URL，然后从 stdin 读浏览器给出的 `code#state`，不绑回环端口。
-  `agent auth login` 写入 token，`agent auth status/logout` 查看或删除；访问 token
+  `h-agent auth login` 写入 token，`h-agent auth status/logout` 查看或删除；访问 token
   在每次 LLM 请求前按需刷新，同一进程内用互斥锁、跨进程用 `<token>.lock` 文件锁
   串行化。Windows 上 token 文件用当前用户的 DPAPI 加密（文件前缀
   `AGENT_EVOLUTION-DPAPI-1`），Unix 上是 `0600`；旧明文 JSON 仍可读。
@@ -286,7 +286,7 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
 - `cache.prune`：`{"enabled":false,"keepRecent":3,"maxOutputBytes":2048}`。开了以后
   每次请求会把**较旧**的工具结果截到 `maxOutputBytes` 字节，**只影响发出去的字节**，
   日志与 `tool/result` 一个字符都不改。线路声明 `allowsHistoryRewrite:false` 时它
-  拒绝执行，并在 `request/context.pruneBlocked` 上写明；`agent trace` 会出一条
+  拒绝执行，并在 `request/context.pruneBlocked` 上写明；`h-agent trace` 会出一条
   `prune blocked on N requests (policy forbids history rewrite)`。
 - `context`：`{"contextWindowTokens":0,"compactAtTokens":0,"reserveOutputTokens":4096,
   "maxOutputTokens":0,"imageTokens":2048,"maxImages":20,"maxImageBytes":20971520}`。
@@ -325,12 +325,12 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
   在那台机器上 `D:/...` 是一个**含冒号的路径段**。所以 `.cargo/config.toml` 什么都不钉：
   `check.ps1` 在发现本 checkout 路径不是全 ASCII 时会推导 `CARGO_TARGET_DIR`，CI 每个 job 自己设，
   而裸 `cargo build` 需要你自己 export。它必须是环境变量而不能只是 `build.target-dir`，
-  因为 e2e 会 spawn 真的 `agent` 二进制、并通过 `CARGO_TARGET_DIR` 找到它。
+  因为 e2e 会 spawn 真的 `h-agent` 二进制、并通过 `CARGO_TARGET_DIR` 找到它。
 - **只能用 MSVC。** GNU 工具链装了但是坏的：
   `error calling dlltool 'dlltool.exe': program not found`。构建失败不许靠「换成 GNU」来「修」。
 - **只能离线。** crate 来自 `D:\Rust\.cargo\config.toml` 里的 rsproxy 镜像，本机连不上 `crates.io`。
   用 `--offline`。加一个不在本地缓存里的依赖会报一个看起来像证书错误的失败。
 - **交叉目标是编译检查，仅此而已。** 装了 `x86_64-unknown-linux-gnu` 与 `aarch64-apple-darwin`，
   本机没有这两个 triple 的链接器。`aarch64-unknown-linux-gnu` 与 `aarch64-pc-windows-msvc` 没装。
-  `make release` 检查除 `agent-cli` 之外的每个 crate；排除它是因为 `rustls`/`ring` 需要本机没有的
+  `make release` 检查除 `h-agent-cli` 之外的每个 crate；排除它是因为 `rustls`/`ring` 需要本机没有的
   目标 C 编译器（`cc`）。原生 CLI 由 `cargo build --release --offline` 覆盖。

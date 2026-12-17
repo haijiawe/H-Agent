@@ -229,8 +229,8 @@ impl Tool for BrowserSessionTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "browser_session".into(),
             description: "Drive one persistent headless browser for multi-step page work.\n\nActions: start (url), navigate (url), snapshot, click (selector), type (selector, text), press (key), screenshot (path), status, close.\n\nLocal to this harness process: restarting H loses the session. URL rules match browser_check — loopback or workspace file:// by default, ordinary http(s) only with allowRemote — and screenshots stay under the workspace. Use browser_check for a one-shot pass/fail check; use this only when several actions must share one page.".into(),
             schema: json!({

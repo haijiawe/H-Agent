@@ -1,4 +1,4 @@
-//! `agent web` — serve the browser UI on loopback.
+//! `h-agent web` — serve the browser UI on loopback.
 //!
 //! Layer L3. Ported from `forge-go/cmd/forge/web.go`. The server owns every log
 //! append; this runner owns only the model loop and answering approvals by
@@ -13,17 +13,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
-use agent_config::Config;
-use agent_core::{event::parse_log, Event, EventType, Result};
-use agent_llm::Provider;
-use agent_protocol::decision;
-use agent_protocol::{CreateSessionRequest, CreateSessionResponse};
-use agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
-use agent_server::{Options as ServerOptions, TurnContext, TurnRunner};
-use agent_session::DecisionWatcher;
+use h_agent_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
+use h_agent_config::Config;
+use h_agent_core::{event::parse_log, Event, EventType, Result};
+use h_agent_llm::Provider;
+use h_agent_protocol::decision;
+use h_agent_protocol::{CreateSessionRequest, CreateSessionResponse};
+use h_agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+use h_agent_server::{Options as ServerOptions, TurnContext, TurnRunner};
+use h_agent_session::DecisionWatcher;
 
-use agent_tool::{ApprovalRequest, Approver};
+use h_agent_tool::{ApprovalRequest, Approver};
 use serde_json::json;
 
 use crate::chat::{AlwaysApprover, RecordingApprover};
@@ -35,7 +35,7 @@ const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
-const WEB_USAGE: &str = "usage: agent web [flags]\n\n\
+const WEB_USAGE: &str = "usage: h-agent web [flags]\n\n\
 Serve the browser UI on loopback (default 127.0.0.1:8420).\n\n\
   --addr <host:port>  listen address (loopback only)\n\
   --model <name>      model to use (otherwise config.json's \"model\")\n\
@@ -129,9 +129,9 @@ mod tests {
         note_diagnostics(&dir, &["skill: root missing".to_string()]);
         note_diagnostics(&dir, &["mcp server skipped: boom".to_string()]);
         let text = std::fs::read_to_string(dir.join("web.log")).expect("diagnostics file");
-        assert!(text.contains("agent web: skill: root missing"), "{text}");
+        assert!(text.contains("h-agent web: skill: root missing"), "{text}");
         assert!(
-            text.contains("agent web: mcp server skipped: boom"),
+            text.contains("h-agent web: mcp server skipped: boom"),
             "{text}"
         );
         assert_eq!(
@@ -155,8 +155,8 @@ mod tests {
 
     #[test]
     fn child_approval_writes_one_parent_request_and_waits_for_the_click() {
-        use agent_session::{Options as StoreOptions, Store};
-        use agent_tool::Call;
+        use h_agent_session::{Options as StoreOptions, Store};
+        use h_agent_tool::Call;
 
         let dir =
             std::env::temp_dir().join(format!("agent-web-child-approval-{}", std::process::id()));
@@ -179,7 +179,7 @@ mod tests {
             log: Arc::clone(&store) as Arc<dyn EventLog>,
             session: "s-child".to_string(),
             path: path.clone(),
-            cancel: agent_agent::Cancel::default(),
+            cancel: h_agent_agent::Cancel::default(),
         };
         let clicker = {
             let store = Arc::clone(&store);
@@ -373,9 +373,9 @@ mod tests {
         text: Option<String>,
     }
 
-    impl agent_llm::Stream for FixedStream {
-        fn recv(&mut self) -> Result<Option<agent_llm::Delta>> {
-            Ok(self.text.take().map(|text| agent_llm::Delta {
+    impl h_agent_llm::Stream for FixedStream {
+        fn recv(&mut self) -> Result<Option<h_agent_llm::Delta>> {
+            Ok(self.text.take().map(|text| h_agent_llm::Delta {
                 text,
                 ..Default::default()
             }))
@@ -384,7 +384,7 @@ mod tests {
     }
 
     impl Provider for FixedProvider {
-        fn stream(&self, _request: &agent_llm::Request) -> Result<Box<dyn agent_llm::Stream>> {
+        fn stream(&self, _request: &h_agent_llm::Request) -> Result<Box<dyn h_agent_llm::Stream>> {
             Ok(Box::new(FixedStream {
                 text: Some(self.0.clone()),
             }))
@@ -394,12 +394,12 @@ mod tests {
     /// Records every request so a test can inspect the tools and system prompt
     /// the real wiring produced.
     struct CapturingProvider {
-        seen: Arc<Mutex<Vec<agent_llm::Request>>>,
+        seen: Arc<Mutex<Vec<h_agent_llm::Request>>>,
         text: String,
     }
 
     impl Provider for CapturingProvider {
-        fn stream(&self, request: &agent_llm::Request) -> Result<Box<dyn agent_llm::Stream>> {
+        fn stream(&self, request: &h_agent_llm::Request) -> Result<Box<dyn h_agent_llm::Stream>> {
             self.seen.lock().expect("requests").push(request.clone());
             Ok(Box::new(FixedStream {
                 text: Some(self.text.clone()),
@@ -416,9 +416,9 @@ mod tests {
         text: Option<String>,
     }
 
-    impl agent_llm::Stream for TurnAndMemoryStream {
-        fn recv(&mut self) -> Result<Option<agent_llm::Delta>> {
-            Ok(self.text.take().map(|text| agent_llm::Delta {
+    impl h_agent_llm::Stream for TurnAndMemoryStream {
+        fn recv(&mut self) -> Result<Option<h_agent_llm::Delta>> {
+            Ok(self.text.take().map(|text| h_agent_llm::Delta {
                 text,
                 ..Default::default()
             }))
@@ -427,7 +427,7 @@ mod tests {
     }
 
     impl Provider for TurnAndMemoryProvider {
-        fn stream(&self, request: &agent_llm::Request) -> Result<Box<dyn agent_llm::Stream>> {
+        fn stream(&self, request: &h_agent_llm::Request) -> Result<Box<dyn h_agent_llm::Stream>> {
             let system = request
                 .messages
                 .first()
@@ -465,7 +465,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -527,7 +527,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -597,7 +597,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -640,7 +640,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -669,7 +669,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -692,13 +692,13 @@ mod tests {
             server.append_event(session, &event).expect("open turn");
         }
         // Somebody else asks for work to happen after this turn.
-        let queued = agent_agent::inbox::Msg::new("work from another process")
+        let queued = h_agent_agent::inbox::Msg::new("work from another process")
             .expect("message id")
             .with_source("cli");
-        let empty = agent_agent::inbox::fold(&[]);
-        let enqueue = agent_agent::inbox::enqueue(
+        let empty = h_agent_agent::inbox::fold(&[]);
+        let enqueue = h_agent_agent::inbox::enqueue(
             session,
-            agent_agent::inbox::Target::NextTurn,
+            h_agent_agent::inbox::Target::NextTurn,
             &empty,
             &queued,
         );
@@ -717,7 +717,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -742,7 +742,7 @@ mod tests {
             asked.contains(&"work from another process"),
             "the drained prompt must reach the model, saw {asked:?}"
         );
-        let left = agent_agent::inbox::fold(&events);
+        let left = h_agent_agent::inbox::fold(&events);
         assert!(
             left.is_empty(),
             "a drained queue must be empty afterwards, saw {left:?}"
@@ -762,7 +762,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -797,7 +797,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -808,13 +808,13 @@ mod tests {
 
         // The host is now idle. A background child's settlement is appended by
         // the subagent runner, not by a request, so only the watcher can see it.
-        let queued = agent_agent::inbox::Msg::new("background child settled")
+        let queued = h_agent_agent::inbox::Msg::new("background child settled")
             .expect("message id")
             .with_source("subagent");
-        let empty = agent_agent::inbox::fold(&[]);
-        let enqueue = agent_agent::inbox::enqueue(
+        let empty = h_agent_agent::inbox::fold(&[]);
+        let enqueue = h_agent_agent::inbox::enqueue(
             session,
-            agent_agent::inbox::Target::NextTurn,
+            h_agent_agent::inbox::Target::NextTurn,
             &empty,
             &queued,
         );
@@ -854,7 +854,7 @@ mod tests {
             asked.contains(&"background child settled"),
             "the watcher's prompt must reach the model, saw {asked:?}"
         );
-        let left = agent_agent::inbox::fold(&events);
+        let left = h_agent_agent::inbox::fold(&events);
         assert!(
             left.is_empty(),
             "the watcher must consume the settlement, saw {left:?}"
@@ -879,7 +879,7 @@ mod tests {
         .expect("agents file");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -923,7 +923,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -967,7 +967,7 @@ mod tests {
         std::fs::create_dir_all(&workspace).expect("workspace");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1011,7 +1011,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1063,7 +1063,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1102,7 +1102,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1124,14 +1124,14 @@ mod tests {
         }
         let log = std::fs::read_to_string(&path).expect("auto-extracted memory file");
         assert!(log.contains("提交信息一律用中文"), "{log}");
-        let list = agent_server::memory_route::report(
+        let list = h_agent_server::memory_route::report(
             &dir,
-            agent_protocol::memory_scope::PROJECT,
+            h_agent_protocol::memory_scope::PROJECT,
             &dir.to_string_lossy(),
         )
         .expect("memory report");
         assert_eq!(list.entries.len(), 1);
-        assert_eq!(list.entries[0].scope, agent_protocol::memory_scope::PROJECT);
+        assert_eq!(list.entries[0].scope, h_agent_protocol::memory_scope::PROJECT);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1223,7 +1223,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1253,7 +1253,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1309,7 +1309,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = agent_server::Server::new(ServerOptions {
+        let server = h_agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1378,7 +1378,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = agent_server::Server::new(ServerOptions {
+        let server = h_agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1467,7 +1467,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = agent_server::Server::new(ServerOptions {
+        let server = h_agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1548,7 +1548,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let server = agent_server::Server::new(ServerOptions {
+        let server = h_agent_server::Server::new(ServerOptions {
             addr: "127.0.0.1:0".to_string(),
             data_dir: dir.clone(),
             version: "test".to_string(),
@@ -1574,7 +1574,7 @@ mod tests {
         let live = SessionLease::acquire(&dir, session).expect("live host lease");
         let conflict =
             recover_open_turn(&server, &dir, session).expect_err("live host must refuse");
-        assert_eq!(conflict.kind(), agent_core::ErrorKind::Conflict);
+        assert_eq!(conflict.kind(), h_agent_core::ErrorKind::Conflict);
         assert!(
             ensure_session_available(&dir, session).is_err(),
             "starting a second web UI over a live host must fail"
@@ -1612,7 +1612,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1648,7 +1648,7 @@ mod tests {
                     data_dir: dir.clone(),
                     system: String::new(),
                     workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                        agent_workbench::builtin().expect("built-in packs parse"),
+                        h_agent_workbench::builtin().expect("built-in packs parse"),
                     )),
                     selected: crate::workbenches::DEFAULT_SLUG.to_string(),
                 },
@@ -1664,7 +1664,7 @@ mod tests {
             Ok(_) => panic!("a live lease must refuse a second host"),
             Err(error) => error,
         };
-        assert_eq!(refused.kind(), agent_core::ErrorKind::Conflict);
+        assert_eq!(refused.kind(), h_agent_core::ErrorKind::Conflict);
         assert_eq!(
             second.host_builds.load(std::sync::atomic::Ordering::SeqCst),
             0,
@@ -1695,7 +1695,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1728,7 +1728,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1764,7 +1764,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1799,7 +1799,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },
@@ -1879,7 +1879,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         let server = Arc::new(
-            agent_server::Server::new(ServerOptions {
+            h_agent_server::Server::new(ServerOptions {
                 addr: "127.0.0.1:0".to_string(),
                 data_dir: dir.clone(),
                 version: "test".to_string(),
@@ -1909,7 +1909,7 @@ mod tests {
                 data_dir: dir.clone(),
                 system: String::new(),
                 workbenches: Arc::new(crate::workbenches::Packs::fixed(
-                    agent_workbench::builtin().expect("built-in packs parse"),
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
                 )),
                 selected: crate::workbenches::DEFAULT_SLUG.to_string(),
             },

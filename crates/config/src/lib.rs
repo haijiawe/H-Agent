@@ -18,7 +18,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
 pub mod subscription;
@@ -44,7 +44,7 @@ pub const MCP_TRANSPORT_STDIO: &str = "stdio";
 /// HTTP MCP transport.
 pub const MCP_TRANSPORT_HTTP: &str = "http";
 
-/// `cache.providers[].mode` names. They mirror `agent_llm::CacheMode`, which
+/// `cache.providers[].mode` names. They mirror `h_agent_llm::CacheMode`, which
 /// this crate cannot import (L0 must not know the LLM crate).
 pub const CACHE_MODE_AUTOMATIC: &str = "automatic";
 /// The client marks the break points itself.
@@ -52,7 +52,7 @@ pub const CACHE_MODE_EXPLICIT: &str = "explicit";
 /// Nothing was measured; the conservative answer.
 pub const CACHE_MODE_UNKNOWN: &str = "unknown";
 
-/// `cache.providers[].scope` names, mirroring `agent_llm::CacheScope`.
+/// `cache.providers[].scope` names, mirroring `h_agent_llm::CacheScope`.
 pub const CACHE_SCOPE_SHARED: &str = "shared";
 /// One cache per credential: a second account over the same bytes misses.
 pub const CACHE_SCOPE_ACCOUNT: &str = "account";
@@ -62,7 +62,7 @@ pub const CACHE_SCOPE_UNKNOWN: &str = "unknown";
 /// Unusable `mcp.servers` entries, reported by [`Config::validate`] as a
 /// distinct type.
 ///
-/// The distinction is load-bearing: `agent doctor` must fail on a typo in an
+/// The distinction is load-bearing: `h-agent doctor` must fail on a typo in an
 /// MCP server so the operator sees it, while the runtime starts anyway and
 /// drops exactly those servers. A caller that cannot tell this error apart
 /// would turn one typo into "agent does not start".
@@ -585,7 +585,7 @@ impl Default for ContextConfig {
     }
 }
 
-/// One operator declaration. Field names mirror `agent_llm::CachePolicy`, and
+/// One operator declaration. Field names mirror `h_agent_llm::CachePolicy`, and
 /// the strings mirror its enums; this crate is L0 and must not import the LLM
 /// crate to reuse its types.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -934,7 +934,7 @@ pub struct SearchConfig {
 
 /// Cross-session memory recall.
 ///
-/// The notebook itself is a host concern (`agent-server` owns the file); this
+/// The notebook itself is a host concern (`h-agent-server` owns the file); this
 /// section only decides how an explicit `memory` recall with a `query` ranks
 /// entries. The default is the lexical scorer, which is offline and
 /// deterministic. An embedding endpoint is opt-in because it leaves the
@@ -1042,7 +1042,7 @@ pub struct SessionConfig {
 pub struct OAuthConfig {
     /// Built-in subscription preset from [`subscription::LINES`]. OAuth lines
     /// fill their public endpoints; API-key lines only record the line and let
-    /// `agent auth login` store `AGENT_API_KEY`. Empty means a custom
+    /// `h-agent auth login` store `AGENT_API_KEY`. Empty means a custom
     /// registration.
     pub preset: String,
     /// Account name inside a built-in line. Empty is the historical default
@@ -1334,7 +1334,7 @@ impl OAuthConfig {
             }
             "relayone" => {
                 // An API-key line. Selecting the preset only gives the token
-                // store a name; `agent auth login` reads AGENT_API_KEY once
+                // store a name; `h-agent auth login` reads AGENT_API_KEY once
                 // and keeps it beside the OAuth tokens.
                 out.preset = "relayone".to_string();
             }

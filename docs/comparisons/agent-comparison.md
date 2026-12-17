@@ -46,7 +46,7 @@
 **后果**：DSH 可以在回合之间做后台维护、接受 wakeup、被外部驱动；代价是必须处理
 phase 竞争、activity 生命周期、dispose。agent 完全没有这类状态，代价是"回合之间"
 这个概念在它的模型里不存在——要做定时/续跑只能在回合外另起一次 `run()`（这正是
-`agent-goal` 与 `agent-schedule` 的做法，见第 8 节）。
+`h-agent-goal` 与 `h-agent-schedule` 的做法，见第 8 节）。
 
 ---
 
@@ -110,12 +110,12 @@ export interface AgentEventDispatch { emit; serial; waterfall }
   - `agent/request-error`：失败时派发，携带 `{failure, retryPolicy}`，插件返回 `retry` 才重来。
 
 **agent** 没有 listener 层。它延伸事件模型（`events-v1.md`，只追加）与只读投影
-（`agent-session` 的 `Projection::project`）——事件是**诊断记录**，不是可被监听改写的
+（`h-agent-session` 的 `Projection::project`）——事件是**诊断记录**，不是可被监听改写的
 钩子。没有任何插件能在请求发出前改掉它。扩展靠三条静态通道：
 
 1. **回调 hooks**：`TextHook`/`DeltaHook`/`SteeringHook`/`AttachmentHook`/`HiddenHook`/`Clock`/
    `Cancel`，全部在 `Options` 里，编译期定型；
-2. **工具注册表**：`Arc<dyn ToolExecutor>` + `agent-tool` 的 `Registry`；每个 step 的
+2. **工具注册表**：`Arc<dyn ToolExecutor>` + `h-agent-tool` 的 `Registry`；每个 step 的
    `ToolCatalog`（`describe`）决定这一请求广告什么，同一份目录装进 `ToolAdmission`，只允许执行
    广告过的名字（历史名字 `ToolRunner` 仍作为别名保留）；
 3. **接线**：`crates/runtime/src/wiring/mod.rs` 在启动时一次性把插件/MCP/技能/团队工具接进来。
@@ -189,7 +189,7 @@ run/controller 且**不支持 follow-up**（`requireLocalActivation` 报 `NOT_CO
 `one serial slot, one tool, fresh child logs`。`Semaphore` 用 `Mutex<bool>` + `Condvar`，
 acquire 时每次唤醒都重查 `Cancel`，无轮询 sleep。`run()`：
 open_child_log → child_tools（父工具按名包成 `AdaptedTool`，并在 depth+1 处挂嵌套 subagent
-工具；policy/limits 继承，**默认不继承 approver**；只有宿主显式注入时 child 才有审批器，Web 的注入会写父会话审批卡）→ `agent_agent::Agent::run(prompt)` →
+工具；policy/limits 继承，**默认不继承 approver**；只有宿主显式注入时 child 才有审批器，Web 的注入会写父会话审批卡）→ `h_agent_agent::Agent::run(prompt)` →
 从子日志派生 turns/text → write_end(reason=completed|aborted)。工具在 depth 上限时返回
 `DepthExceeded` 错误码，且**永不注销**。子代理是独立 session log，结果从日志派生。
 
@@ -210,7 +210,7 @@ names/options/providers/runner/structured/tool`），DSH 是 22 个文件 4,784 
 | `catalog.ts` 父目录投影 / `descriptor.ts` 子身份 | `catalog.rs` + `descriptor.rs`（版本 3，descriptor first-wins） |
 | `ChildLock.run` 每 child 串行 | `lock.rs` `ChildLock::run` |
 | 冷恢复 `create`/`resume` | `child.rs reopen_child_log` + `runner.rs resume`（跨进程读日志） |
-| `subagent.prompt`(queue/steer) / `subagent.interrupt` | `resume` 参数 + `agent subagent prompt`；进程内 `runner.interrupt` + 跨进程 `cancel_file` 标记 |
+| `subagent.prompt`(queue/steer) / `subagent.interrupt` | `resume` 参数 + `h-agent subagent prompt`；进程内 `runner.interrupt` + 跨进程 `cancel_file` 标记 |
 | `lifecycle.ts` 生命周期通知 | `Runner::spawn` + `leave_settlement` 把结算写进父的 `next-turn` 队列 |
 
 **仍然没有（2026-11-20 复核）**：`listDescendants` 树遍历与诊断行、`resolveAgentPath`
@@ -222,13 +222,13 @@ names/options/providers/runner/structured/tool`），DSH 是 22 个文件 4,784 
 
 ## 8. 团队与目标：事件驱动 race-fence vs 纯函数决策 + CLI 循环
 
-**团队**：DSH 的 `packages/team/agent-team` 有 task-board / task-graph / task-view /
+**团队**：DSH 的 `packages/team/h-agent-team` 有 task-board / task-graph / task-view /
 journal / projection 等一整套；agent 的 `crates/team/src/execution/run.rs`（670 行）把并发收敛成
 四条硬规则：① 所有线程在 `std::thread::scope` 内 join（panic 只影响本 worker）；② panic 用
 `catch_unwind` 计为 failed worker 并重开 task；③ report 有序（worker 按名排序、problems
 排序去重）；④ **claims 在任何 worker 启动前按名字顺序发生**，靠 board 的 CAS 排除其他
 进程，使 owner 是 plan 的属性而非线程调度的结果。并发上限由 permit 控制（worker 各一线程，
-进 runner 前等 permit），是 agent-subagent 单槽信号量的 N 倍推广。
+进 runner 前等 permit），是 h-agent-subagent 单槽信号量的 N 倍推广。
 
 **目标续跑**是两者哲学差异最集中的地方：
 
@@ -245,7 +245,7 @@ journal / projection 等一整套；agent 的 `crates/team/src/execution/run.rs`
   `max_rounds` 是**轮**预算（`goal/created` 就是第 1 轮），`rounds` 只数续跑次数——注释里
   专门写了"比 rounds 会多花一轮"。三个事件构造器 `goal_created/continued/ended`，
   `fold(&[Event])` 取最近 created、忽略异 goalId、跳过坏 payload。续跑循环不在 agent 层，
-  而在 CLI 层（`agent chat --goal`）。
+  而在 CLI 层（`h-agent chat --goal`）。
 
 **后果**：DSH 的续跑能在任意时刻被事件打断、重校验、恢复；agent 的续跑是一个可读的
 确定性决策，配合"日志是唯一真相"，重启后从日志 fold 就能知道 goal 状态（`/api/sessions/

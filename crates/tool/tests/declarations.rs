@@ -6,7 +6,7 @@
 //! built-in answer: a new tool cannot slip in without saying which side it is
 //! on.
 
-use agent_tool::builtin::{all, Options};
+use h_agent_tool::builtin::{all, Options};
 
 /// `true` means the tool hands the model something an outsider wrote.
 ///

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Run `agent chat`. Kept as a thin wrapper so the whole surface is testable.
+/// Run `h-agent chat`. Kept as a thin wrapper so the whole surface is testable.
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     match run_inner(args, stdout, stderr) {
         Ok(code) => code,
@@ -77,7 +77,7 @@ pub(super) fn run_inner(
     }
     let approve = approval_mode(&opts.approve)?;
     if approve == ApproveMode::Prompt && !std::io::stdin().is_terminal() {
-        return Err(runtime_error_str(stderr, "--approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run agent chat in a terminal"));
+        return Err(runtime_error_str(stderr, "--approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run h-agent chat in a terminal"));
     }
     opts.max_steps_cap = parse_max_steps(&opts.max_steps)?;
     opts.quote_seq = parse_quote(&opts.quote)?;
@@ -110,7 +110,7 @@ pub(super) fn run_inner(
     ) {
         Ok(remote) => remote,
         Err(err) => {
-            let _ = writeln!(stderr, "agent chat: {err}");
+            let _ = writeln!(stderr, "h-agent chat: {err}");
             return Err(EXIT_USAGE);
         }
     };
@@ -140,13 +140,13 @@ pub(super) fn run_inner(
                 opts.resume = id.clone();
                 let _ = writeln!(
                     stderr,
-                    "agent chat: cache: continuing session {id} (newest in this workspace)"
+                    "h-agent chat: cache: continuing session {id} (newest in this workspace)"
                 );
             }
             None => {
                 return Err(runtime_error_str(
                     stderr,
-                    "agent chat: --continue found no session in this workspace",
+                    "h-agent chat: --continue found no session in this workspace",
                 ));
             }
         }
@@ -161,8 +161,8 @@ pub(super) fn run_inner(
     } else {
         new_session_id().map_err(|e| runtime_error_str(stderr, &format!("{e}")))?
     };
-    // `agent chat` is a resident host too: it can append turns, recover an open
-    // one, and pursue a goal. Claim the same lease `agent web` claims so two
+    // `h-agent chat` is a resident host too: it can append turns, recover an open
+    // one, and pursue a goal. Claim the same lease `h-agent web` claims so two
     // processes cannot advance one session at the same time. The guard lives
     // until this command returns, not merely until the first turn ends.
     let _lease = match SessionLease::acquire(std::path::Path::new(&cfg.data_dir), &session_id) {
@@ -223,7 +223,7 @@ pub(super) fn run_inner(
             &workspace_str,
             approve,
             false,
-            agent_agent::Cancel::default(),
+            h_agent_agent::Cancel::default(),
             None,
             turn_attempt,
             retry_of,
@@ -246,13 +246,13 @@ pub(super) fn run_inner(
     )
 }
 
-/// `--max-rounds` as a budget. Absent means `agent_goal::DEFAULT_MAX_ROUNDS`;
+/// `--max-rounds` as a budget. Absent means `h_agent_goal::DEFAULT_MAX_ROUNDS`;
 /// zero would be a goal that can never run a turn, so it is refused rather than
 /// silently treated as "one".
 pub(super) fn parse_max_rounds(raw: &str) -> std::result::Result<u32, i32> {
     let text = raw.trim();
     if text.is_empty() {
-        return Ok(agent_goal::DEFAULT_MAX_ROUNDS);
+        return Ok(h_agent_goal::DEFAULT_MAX_ROUNDS);
     }
     match text.parse::<u32>() {
         Ok(0) => Err(usage_error_msg("--max-rounds must be at least 1")),
@@ -281,12 +281,12 @@ pub(super) fn parse_max_steps(raw: &str) -> std::result::Result<Option<usize>, i
 }
 
 pub(super) fn runtime_error_str(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "agent chat: {message}");
+    let _ = writeln!(stderr, "h-agent chat: {message}");
     EXIT_FAILURE
 }
 
 pub(super) fn usage_error_str(stderr: &mut dyn Write, message: &str) -> i32 {
-    let _ = writeln!(stderr, "agent chat: {message}");
+    let _ = writeln!(stderr, "h-agent chat: {message}");
     let _ = stderr.write_all(CHAT_USAGE.as_bytes());
     EXIT_USAGE
 }

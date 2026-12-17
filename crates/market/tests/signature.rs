@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agent_market::{
+use h_agent_market::{
     install, install_with, sha256_hex, signed_message, Bundle, Signature, SignaturePolicy, Store,
     TrustedKey, TrustedKeys, ERR_SIGNATURE_INVALID, ERR_SIGNATURE_MISSING,
     ERR_SIGNATURE_UNKNOWN_KEY, ERR_TRUSTED_KEYS,
@@ -50,7 +50,7 @@ impl Key {
     fn trusted(&self) -> TrustedKey {
         TrustedKey {
             id: self.id.clone(),
-            ed25519: agent_core::codec::base64_encode_padded(self.pair.public_key().as_ref()),
+            ed25519: h_agent_core::codec::base64_encode_padded(self.pair.public_key().as_ref()),
         }
     }
 
@@ -58,7 +58,7 @@ impl Key {
         let message = signed_message(name, version, sha256);
         Signature {
             key_id: self.id.clone(),
-            value: agent_market::encode_signature(self.pair.sign(message.as_bytes()).as_ref()),
+            value: h_agent_market::encode_signature(self.pair.sign(message.as_bytes()).as_ref()),
         }
     }
 
@@ -153,7 +153,7 @@ fn a_signature_over_a_different_version_is_refused() {
         },
     )
     .expect_err("a signature over other bytes is refused");
-    assert_eq!(error.kind(), agent_core::ErrorKind::Refused);
+    assert_eq!(error.kind(), h_agent_core::ErrorKind::Refused);
     assert!(
         error.message().contains(ERR_SIGNATURE_INVALID),
         "{}",
@@ -294,7 +294,7 @@ fn the_keyring_on_disk_is_what_install_reads() {
         Some(key.signature_over(&published.name, &published.version, &published.sha256));
     fs::write(
         store.root().join("trusted-keys.json"),
-        agent_market::encode_keys(&key.keyring()),
+        h_agent_market::encode_keys(&key.keyring()),
     )
     .expect("write the keyring");
     let loaded = TrustedKeys::load(&store)

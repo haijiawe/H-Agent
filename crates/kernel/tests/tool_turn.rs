@@ -2,7 +2,7 @@
 //!
 //! `minimal_agent.rs` proves a fork can run a reply. This file proves the next
 //! thing a fork does: advertise a tool, have the model call it, run it, and see
-//! the pair land in the log. Everything below is a name `agent_kernel`
+//! the pair land in the log. Everything below is a name `h_agent_kernel`
 //! re-exports, so the test is also the compile-time check that a host needs no
 //! hidden crate — in particular no `serde_json` — to build a `ToolSpec`.
 
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use agent_kernel::{
+use h_agent_kernel::{
     Agent, AgentOptions, Delta, Event, EventLog, EventType, Provider, Request, Result, Store,
     StoreOptions, Stream, ToolCall, ToolCallDelta, ToolResult, ToolRunner, ToolSpec,
 };

@@ -10,7 +10,7 @@ the Rust signatures live in the crates' README.md files.
 
 > 中文全文：[api.zh.md](api.zh.md)（HTTP + WebSocket 协议契约的完整翻译）。英文原文是规范；两者冲突时以本文件为准，并回去修译文。
 
-> **中文导读。** 这份契约管一件事：`agent web` 对外暴露的 HTTP + WebSocket 面（协议版本 1）。
+> **中文导读。** 这份契约管一件事：`h-agent web` 对外暴露的 HTTP + WebSocket 面（协议版本 1）。
 > 浏览器 UI、桌面壳、任何脚本客户端都只按这份文本工作；一旦有客户端按协议 1 发布，服务端就不能单方面改它。
 >
 > 怎么读：§1 是整个面的形状；§2 讲认证（loopback 之外一律拒绝、`?token=` 会换成 cookie）；
@@ -23,14 +23,14 @@ the Rust signatures live in the crates' README.md files.
 > **lastSeq** 是这条会话日志当前的最大 `seq`，客户端拿它判断自己有没有落后；
 > **「不只是 GET」** ——同一路径不同方法常常对应不同能力（`/file` 的 GET 读、PUT 存），405 是真实答案。
 >
-> 改动时必须同步四处：① `crates/protocol/src/protocol.rs` 的 wire 类型；
+> 改动时必须同步四处：① `crates/protocol/src/protocol/mod.rs` 的 wire 类型；
 > ② `web/src/api/core/protocol.ts`——**没有生成器**，是手工维护的镜像，必须同一次提交改；
 > ③ `crates/server/src/http/server.rs` 的 handler；
 > ④ `crates/server/src/http/routes.rs` 的 `ROUTES` 表——`crates/server/tests/routes_table.rs` 会逐行发真请求，
 > 声明了却服务不了会红，服务得了却没声明没人发现。再加一条 `tests/conformance/cases/http/` 用例。
 
 > **Implemented.** Protocol 1 shipped in M3 and is served today by
-> `agent web` (`docs/contracts/cli.md` §2.7), which also serves the browser UI from
+> `h-agent web` (`docs/contracts/cli.md` §2.7), which also serves the browser UI from
 > the same origin. `internal/server` is the implementation; `web/` is the
 > protocol-1 client, and `internal/protocol` + `web/src/api/core/protocol.ts` (generated
 > from it) are the shared wire types.
@@ -82,7 +82,7 @@ Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
 - On first start the server generates a **32-byte random token** (256 bits,
   base64url without padding) and stores it in `<dataDir>/token` with owner-only
   permissions (`0600`); a later start reuses that file. The server itself prints
-  nothing: `agent web` prints the UI URL with the token as its `token` query
+  nothing: `h-agent web` prints the UI URL with the token as its `token` query
   parameter on stderr, once per start, and that URL is a credential (§2.7 of
   `docs/contracts/cli.md`).
 - Every request must present the token, either as
@@ -95,7 +95,7 @@ Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
     `Set-Cookie: agent_token={token}; HttpOnly; SameSite=Strict; Path=/`. A wrong
     or absent `token` parameter still serves the shell, just without the cookie
     (the operator may also set it out of band; there is no auth endpoint in
-    protocol 1). This is what makes the URL `agent web` prints a working
+    protocol 1). This is what makes the URL `h-agent web` prints a working
     credential end to end, including the WebSocket, which a page cannot attach a
     header to.
 - Requests whose peer address is not a loopback address are rejected with
@@ -226,7 +226,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 77 | `GET` | `/api/github/credential` | Whether a GitHub token is saved; never the token | `200` |
 | 78 | `POST` | `/api/github/credential` | Save one GitHub token in the OS credential store | `200` |
 | 79 | `DELETE` | `/api/github/credential` | Delete the saved GitHub token | `200` |
-| 80 | `GET` | `/api/control/doctor.ts` | The same read-only environment checks as `agent doctor` | `200` |
+| 80 | `GET` | `/api/control/doctor.ts` | The same read-only environment checks as `h-agent doctor` | `200` |
 | 81 | `GET` | `/api/core/index.ts` | The totals of the derived session index, or `available:false` | `200` |
 | 82 | `POST` | `/api/index/rebuild` | Drop and re-derive the index from the session logs | `200` |
 | 83 | `POST` | `/api/sessions/{id}/retry` | Re-run the last failed turn as a new attempt | `202` |
@@ -781,7 +781,7 @@ it are not ones this layer may depend on.
 
 ### 4.13 `GET /api/collaboration/teams.ts` and `GET /api/teams/{board}`
 
-Describes the team boards on **this machine**, not one session. `agent team run`
+Describes the team boards on **this machine**, not one session. `h-agent team run`
 writes a run into `<dataDir>/teams/<slug>-<YYYYMMDD-HHMMSS>/`, and this route is
 the browser's window on it. It reads files and starts nothing: no worker process,
 no board repair, and no directory created on the request path.
@@ -824,7 +824,7 @@ no `boards` array.
   as RFC 3339 in UTC. A directory named otherwise (the `TeamTool` bridge names one
   after its call id) reports its own modification time and says so in
   `diagnostics`.
-- `parallel` is how many workers `agent team run` allowed at once. Nothing
+- `parallel` is how many workers `h-agent team run` allowed at once. Nothing
   persists it — `--max-parallel`, `team.max_parallel` and the default are resolved
   in the CLI and then dropped — so a board written by this build reports `null`
   rather than a number the server would have had to invent. A client must render
@@ -866,7 +866,7 @@ no `boards` array.
 
 The goal this session is working toward, folded from the `goal/created`,
 `goal/continued` and `goal/ended` records in its log — the same fold
-`agent goal status` prints. It is a read of the log and nothing else: a goal
+`h-agent goal status` prints. It is a read of the log and nothing else: a goal
 that lived in process memory would be a goal a restart loses, which is the
 thing a goal exists to survive.
 
@@ -904,14 +904,14 @@ A session that has one:
   goal — `complete`, `blocked`, `cancelled`, `exhausted` — because a round
   number there would promise a round nobody will run.
 - `nextRound` is a **round number**, the same numbering `maxRounds`, `rounds`
-  and `agent goal status` use, in which `goal/created` already spent round 1.
+  and `h-agent goal status` use, in which `goal/created` already spent round 1.
   So the example above (on its third turn) reports `nextRound: 4`, and a goal
   with `rounds: 0` reports `nextRound: 2`. `Goal::next_action` hands back a
   *continuation* index instead — one lower — and this route adds the one back.
   A client that mirrors this field must not also add it: `rounds + 2` is the
   round number, `rounds + 1` is the continuation index, and reporting the
   latter as a round is the off-by-one that makes the browser and
-  `agent goal status` disagree about the same log.
+  `h-agent goal status` disagree about the same log.
 - It is also **absent for an `active` goal whose budget is spent**: `fold` still
   says `active` because no `goal/ended` has been written yet, while
   `next_action` already says `Stop { Exhausted }`. `status: "active"` with no
@@ -921,7 +921,7 @@ A session that has one:
   continuation spent, `rounds: 1` and no `nextRound` is the truth, and
   `nextRound: 2` is precisely the lie the absent member avoids.
 - `status` is one of `active`, `complete`, `blocked`, `cancelled`, `exhausted`,
-  spelled as `agent_goal::Status::as_str()` spells them.
+  spelled as `h_agent_goal::Status::as_str()` spells them.
 - The most recent `goal/created` wins. A session that finished one goal and
   started another reports the live one, and a trailing `goal/ended` carrying an
   older `goalId` does not close the new goal.
@@ -940,7 +940,7 @@ A session that has one:
 - `404 not_found` — no such session. `405 method_not_allowed` — any method other
   than `GET` or `POST`; the `Allow` header is `GET, POST`. `500 log_read_failed` — the log exists but its bytes could not be
   read; that is not "no such session", because the session may be perfectly fine.
-- `agent goal status --json` folds the same records but names the id `goalId`
+- `h-agent goal status --json` folds the same records but names the id `goalId`
   and carries no `nextRound`. This route is the HTTP shape; a client porting one
   to the other renames the field rather than assuming they are byte-identical.
 
@@ -1094,7 +1094,7 @@ The workspace is taken from the session's own `session/start` record
 the agent was told it may touch.
 
 An implementation may resolve that workspace through a configured backend
-instead of the local filesystem: `agent web --ssh-fs` points §4.17–4.20, §4.21
+instead of the local filesystem: `h-agent web --ssh-fs` points §4.17–4.20, §4.21
 and the terminal at the SSH workspace the model's `fs_*` tools use. The wire
 shape is identical; in that mode `session/start.workspace` remains the local
 start path (a label, not a promise that the bytes are local), and every path and
@@ -1485,7 +1485,7 @@ Header: `Idempotency-Key` required, same rule as §4.6.
   session.
 - History is not rewritten: earlier turns keep the pack they ran under, and the
   next turn rebuilds its registry and system prompt from the new pack. In
-  `agent web` the resident host is cached per session **and per slug**, so a
+  `h-agent web` the resident host is cached per session **and per slug**, so a
   switch drops the old host (closing its MCP and plugin children) rather than
   serving the old tool set.
 - A pack subtracts tools; it never grants permission. Sandbox and approval move
@@ -1607,14 +1607,14 @@ on purpose:
   that never existed teaches a client its typos worked.
 
 `200` with `{sessionId, deleted: true}`. No index is purged here — this crate does not
-link `agent-store`, and the list route folds the logs it finds on disk. A caller that
+link `h-agent-store`, and the list route folds the logs it finds on disk. A caller that
 keeps its own index must rebuild it.
 
 ### 4.31 `GET /api/delivery/schedules.ts`
 
 The scheduled tasks this machine holds, and the next instant each rule produces.
 It answers from `<dataDir>/schedule/` — **singular**, matching what
-`agent schedule` writes; a plural path would read a directory nobody writes and
+`h-agent schedule` writes; a plural path would read a directory nobody writes and
 answer an empty list that looks correct.
 
 ```json
@@ -1640,7 +1640,7 @@ answer an empty list that looks correct.
 ```
 
 - `target` is the session a firing continues; `null` means a fresh session per
-  occurrence, the same distinction `agent schedule add` makes without
+  occurrence, the same distinction `h-agent schedule add` makes without
   `--target`.
 - `nextMs` is `null` when the rule has no further occurrence. That is a fact
   about the rule, not an error; `diagnostics` carries a sentence naming the task
@@ -1654,7 +1654,7 @@ answer an empty list that looks correct.
   not a file opened for append.
 - There is no route that **starts a turn**: a GET that opens one is a scheduler
   nobody asked for. `POST …/run` only queues a request, and firing still belongs
-  to `agent schedule run` or an external timer.
+  to `h-agent schedule run` or an external timer.
 
 ### 4.32 `GET /api/memory`
 
@@ -1877,7 +1877,7 @@ Record a goal at the end of the session log, as `goal/created`, and answer
 - `text` is required non-blank UTF-8 and is trimmed; blank is `422
   unprocessable_entity`, and a body whose shape does not carry `text` is `400
   bad_request`. `maxRounds` may be omitted and defaults to
-  `agent_goal::DEFAULT_MAX_ROUNDS` (10); `0` is `422`, because a goal that can
+  `h_agent_goal::DEFAULT_MAX_ROUNDS` (10); `0` is `422`, because a goal that can
   never run is not a budget.
 - The check for an existing `active` goal and the append run under one session
   lock. Two concurrent starts therefore cannot both write `goal/created`; the
@@ -1933,7 +1933,7 @@ the write.
   so and `500 internal` when it could not be read or written; neither is
   reported as an empty list.
 - This writes the registry; it does not fire the task. Firing still belongs to
-  `agent schedule run` or an external timer.
+  `h-agent schedule run` or an external timer.
 
 ### 4.42 `DELETE /api/schedules/{id}`
 
@@ -2102,7 +2102,7 @@ empty value keeps the configured model. A successful `200` is:
   "label": "GLM Coding Plan",
   "model": "glm-5",
   "restartRequired": true,
-  "message": "written; restart agent web to use this line"
+  "message": "written; restart h-agent web to use this line"
 }
 ```
 
@@ -2302,7 +2302,7 @@ produces after the write.
 
 Queue one manual delivery and answer `200` with the full report. The route does
 **not** open a turn: it writes `runRequestedMs` on the task, and the next
-`agent schedule run` tick delivers it even when the rule is not due or the task
+`h-agent schedule run` tick delivers it even when the rule is not due or the task
 is paused. `mark_run` clears the request and increments `runs`; the schedule
 itself is not otherwise rewritten. An unknown id is `404 not_found`.
 
@@ -2368,8 +2368,8 @@ A successful change appends exactly one `agent/inbox` control row and answers
 ### 4.58 `GET /api/sessions/{id}/delivery`
 
 The last verification and pull-request reports the CLI recorded for this
-session. `agent verify --session <id>` writes
-`<dataDir>/reports/sessions/<id>/verify.json`; `agent pr --session <id>` writes
+session. `h-agent verify --session <id>` writes
+`<dataDir>/reports/sessions/<id>/verify.json`; `h-agent pr --session <id>` writes
 `pr.json` beside it. Both files are wrappers: `{"version":1,"recordedAt":<ms>,
 "report":{…}}`.
 
@@ -2407,7 +2407,7 @@ transcripts and `board.json` stay on disk as the record of what ran.
 
 Append one turn to an existing **continuable** child. Body: `{"text":"…"}`, at
 most 16 KiB after trimming and not empty. `202` answers
-`{"child":…,"accepted":true}` once `agent subagent prompt` has been started;
+`{"child":…,"accepted":true}` once `h-agent subagent prompt` has been started;
 the model's answer belongs to the child log and is read through
 `GET …/subagents`. The parent/child relation comes from the parent's own
 `subagent/catalog` rows, never from the caller.
@@ -2438,7 +2438,7 @@ a valid answer.
 
 ### 4.64 `GET /api/teams/{board}/log`
 
-The stdout/stderr of one `agent team run`, read from
+The stdout/stderr of one `h-agent team run`, read from
 `<dataDir>/reports/teams/<board>.log`. `200` answers
 `{"board":…,"log":"…","truncated":false}`; at most 1 MiB is returned, and a
 larger file sets `truncated:true` while still answering `200`. `404` means the
@@ -2497,7 +2497,7 @@ zero because nothing was reported, and the UI must say "unknown", not "$0".
 
 ### 4.68 `POST /api/sessions/{id}/pr/publish`
 
-Start `agent pr --publish` for one session. Body:
+Start `h-agent pr --publish` for one session. Body:
 `{"repo":"owner/name","base":"main","token":"…","title":"…","draft":false}`.
 `repo`, `base` and a non-empty `token` are required; `title` and `draft` are
 optional. `202` answers `{"session","accepted":true,"log"}` once the writer
@@ -2516,7 +2516,7 @@ Start one conversational child and record it in the parent's catalog. Body:
 answers `{"session","child","name","accepted":true,"log"}`. The **server**
 chooses the child id and the next `agent-N` name, writes the
 `subagent/catalog` row into the parent log, and only then starts
-`agent subagent start`. The child is one-shot and has **no tools**: this route
+`h-agent subagent start`. The child is one-shot and has **no tools**: this route
 is a conversation branch, not a second agent with the parent's authority.
 
 `404` means the parent session is unknown, `422` means the prompt is empty,
@@ -2608,7 +2608,7 @@ Copy one local directory into the **first** configured skill root. Body:
 `rename` defaults to the source directory name, and an existing target is
 refused unless `force:true`. `201` answers `{"name","enabled":true,"message"}`.
 
-The copy is accepted only if `agent_skill::scan` then sees the skill; otherwise
+The copy is accepted only if `h_agent_skill::scan` then sees the skill; otherwise
 the new directory is removed and the route fails. The name may not contain a
 path separator. `422` means the source is missing, has no `SKILL.md`, or the
 name is invalid; `409` means the target exists; `501` means no CLI.
@@ -2744,7 +2744,7 @@ saved is also `200` with `saved:false`. `501` means no CLI; a store failure is
 
 ### 4.81 `GET /api/control/doctor.ts`
 
-The same read-only environment report as `agent doctor --json`. The server does
+The same read-only environment report as `h-agent doctor --json`. The server does
 not own the checks; the CLI installs a handle at startup and this route only
 serialises its answer.
 
@@ -2777,7 +2777,7 @@ serialises its answer.
 ### 4.82 `GET /api/core/index.ts`
 
 The totals of the derived SQLite index, read through the same CLI handle that
-implements `agent index`. The server never opens the database itself.
+implements `h-agent index`. The server never opens the database itself.
 
 - `available` is `true` only when an index file exists. A fresh install answers
   `200` with `available:false` and no `stats`; it does not report zero rows for a
@@ -2799,7 +2799,7 @@ implements `agent index`. The server never opens the database itself.
 ### 4.83 `POST /api/index/rebuild`
 
 Drops the index and re-derives it from `<dataDir>/sessions/*.jsonl`, exactly as
-`agent index --rebuild --json` does. The session logs are read-only inputs;
+`h-agent index --rebuild --json` does. The session logs are read-only inputs;
 nothing under `sessions/` is rewritten.
 
 - Requires `Origin` like every other `POST`; the body is ignored and may be
@@ -3107,7 +3107,7 @@ Switch the whole preset. Header: `Idempotency-Key` required, same rule as §4.6.
 - `422` — `preset` is empty or whitespace only. `428` — missing
   `Idempotency-Key`. `404` — unknown session.
 - History is not rewritten: earlier rows keep saying what was in force then.
-  `agent web` rebuilds the resident host when the folded sandbox
+  `h-agent web` rebuilds the resident host when the folded sandbox
   differs, and the execution sandbox for that session comes from the same
   folded value.
 
@@ -3227,10 +3227,10 @@ The server cancels any in-flight turns, waits up to five seconds for their
 that wait starts, so a supervisor sees the acknowledgement rather than a
 timeout. A non-`POST` is `405` with `Allow: POST`; a second request while the
 host is already stopping is also accepted. This route is how
-`agent daemon stop` ends a managed host; it is not a general restart
+`h-agent daemon stop` ends a managed host; it is not a general restart
 or configuration-reload primitive. The route is deliberately absent from
 `GET /api/capabilities`: it is a host-control endpoint, not a capability an
-agent session should discover and call. `daemon stop` knows the path directly.
+h-agent session should discover and call. `daemon stop` knows the path directly.
 
 ## 5. Error envelope
 
@@ -3285,7 +3285,7 @@ Codes and their HTTP statuses:
 >    `POST /api/sessions/{id}/messages` is limited. The budget is per *session*
 >    (not per peer: the listener is loopback-only, and one browser tab is one
 >    session), with a fixed window of **120 turns per 60 s** by default
->    (`agent_server::RateLimit::default()`). The response carries
+>    (`h_agent_server::RateLimit::default()`). The response carries
 >    `Retry-After: <seconds>`, rounded up and never below `1`, plus
 >    `details: {sessionId, limit, windowSeconds, retryAfterSeconds}`. A refused
 >    request appends **nothing** — the charge happens after the state checks and
@@ -3296,7 +3296,7 @@ Codes and their HTTP statuses:
 >    (the e2e harness, the benchmark) and know their own rate.
 >
 > `method_not_allowed` used to be deviation #1: `405` answers shipped with
-> `bad_request`. Fixed in M7 — `agent_protocol::code` now has the constant and
+> `bad_request`. Fixed in M7 — `h_agent_protocol::code` now has the constant and
 > the three sites use it.
 >
 > §2 and §3 gained the two browser mechanisms late: the shell sets the

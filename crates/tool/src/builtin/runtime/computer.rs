@@ -1,6 +1,6 @@
 //! `computer`: observe and drive the Windows desktop.
 //!
-//! The Win32 primitives live in `agent-exec::computer` because this crate
+//! The Win32 primitives live in `h-agent-exec::computer` because this crate
 //! forbids `unsafe`; this module owns the schema, argument checks and the
 //! user-facing report. It is registered only in `full-access` on Windows: real
 //! pointer and keyboard input cannot be confined by the process sandbox.
@@ -61,7 +61,7 @@ impl ComputerTool {
             .unwrap_or(0);
         let sequence = NEXT_SHOT.fetch_add(1, Ordering::Relaxed);
         let path = directory.join(format!("screen-{millis}-{sequence}.bmp"));
-        match agent_exec::computer::screenshot(&path) {
+        match h_agent_exec::computer::screenshot(&path) {
             Ok((width, height)) => {
                 let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
                 let mut out = ToolResult::ok(format!(
@@ -93,7 +93,7 @@ impl ComputerTool {
     }
 
     fn windows(&self) -> ToolResult {
-        match agent_exec::computer::windows() {
+        match h_agent_exec::computer::windows() {
             Ok(windows) => {
                 let total = windows.len();
                 let shown = total.min(MAX_WINDOWS);
@@ -152,7 +152,7 @@ impl ComputerTool {
                 )
             }
         };
-        match agent_exec::computer::focus(handle) {
+        match h_agent_exec::computer::focus(handle) {
             Ok(title) => {
                 let mut result = ToolResult::ok(format!("focused {handle}: {title}"));
                 result.meta.insert("handle".into(), json!(handle));
@@ -193,7 +193,7 @@ impl ComputerTool {
         }
         match action.as_str() {
             "move" => match point(args) {
-                Ok((x, y)) => match agent_exec::computer::move_to(x, y) {
+                Ok((x, y)) => match h_agent_exec::computer::move_to(x, y) {
                     Ok(()) => {
                         let mut out = ToolResult::ok(format!("moved the pointer to ({x},{y})"));
                         out.meta.insert("x".into(), json!(x));
@@ -214,9 +214,9 @@ impl ComputerTool {
                         .to_ascii_lowercase()
                         .as_str()
                     {
-                        "left" => agent_exec::computer::Button::Left,
-                        "right" => agent_exec::computer::Button::Right,
-                        "middle" => agent_exec::computer::Button::Middle,
+                        "left" => h_agent_exec::computer::Button::Left,
+                        "right" => h_agent_exec::computer::Button::Right,
+                        "middle" => h_agent_exec::computer::Button::Middle,
                         other => {
                             return ToolResult::error(
                                 ERR_BAD_ARGS,
@@ -227,7 +227,7 @@ impl ComputerTool {
                         }
                     };
                     let double = args.get("double").and_then(Value::as_bool).unwrap_or(false);
-                    match agent_exec::computer::click(x, y, button, double) {
+                    match h_agent_exec::computer::click(x, y, button, double) {
                         Ok(()) => {
                             let mut out = ToolResult::ok(format!(
                                 "clicked {} {}at ({x},{y})",
@@ -267,14 +267,14 @@ impl ComputerTool {
                 };
                 match optional_point(args) {
                     Ok(Some((x, y))) => {
-                        if let Err(message) = agent_exec::computer::move_to(x, y) {
+                        if let Err(message) = h_agent_exec::computer::move_to(x, y) {
                             return failed(message);
                         }
                     }
                     Ok(None) => {}
                     Err(message) => return ToolResult::error(ERR_BAD_ARGS, message),
                 }
-                match agent_exec::computer::scroll(amount) {
+                match h_agent_exec::computer::scroll(amount) {
                     Ok(()) => {
                         let mut out =
                             ToolResult::ok(format!("scrolled {amount} wheel clicks"));
@@ -295,7 +295,7 @@ impl ComputerTool {
                             ),
                         );
                     }
-                    match agent_exec::computer::type_text(text) {
+                    match h_agent_exec::computer::type_text(text) {
                         Ok(typed) => {
                             let mut out = ToolResult::ok(format!(
                                 "typed {typed} UTF-16 units into the focused window"
@@ -314,7 +314,7 @@ impl ComputerTool {
                     if !combo.trim().is_empty()
                         && combo.chars().count() <= MAX_KEY_CHARS =>
                 {
-                    match agent_exec::computer::press_key(combo) {
+                    match h_agent_exec::computer::press_key(combo) {
                         Ok(()) => {
                             let mut out = ToolResult::ok(format!("pressed {combo:?}"));
                             out.meta.insert("key".into(), json!(combo));
@@ -345,8 +345,8 @@ impl Tool for ComputerTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "computer".into(),
             description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.agent/screenshots and returns its path; move/click/scroll/type/key act at physical primary-screen coordinates. Focus, then screenshot, then act. Failures are errors, never silent no-ops.".into(),
             schema: json!({
@@ -384,11 +384,11 @@ fn failed(message: String) -> ToolResult {
     ToolResult::error(COMPUTER_CODE_FAILED, format!("computer: {message}"))
 }
 
-fn button_name(button: agent_exec::computer::Button) -> &'static str {
+fn button_name(button: h_agent_exec::computer::Button) -> &'static str {
     match button {
-        agent_exec::computer::Button::Left => "left",
-        agent_exec::computer::Button::Right => "right",
-        agent_exec::computer::Button::Middle => "middle",
+        h_agent_exec::computer::Button::Left => "left",
+        h_agent_exec::computer::Button::Right => "right",
+        h_agent_exec::computer::Button::Middle => "middle",
     }
 }
 
@@ -401,7 +401,7 @@ fn point(args: &serde_json::Map<String, Value>) -> Result<(i32, i32), String> {
         .get("y")
         .and_then(Value::as_i64)
         .ok_or_else(|| "computer: this action needs an integer \"y\"".to_string())?;
-    let (width, height) = agent_exec::computer::screen_size().map_err(|err| {
+    let (width, height) = h_agent_exec::computer::screen_size().map_err(|err| {
         format!("computer: {err}; coordinates cannot be checked on this platform")
     })?;
     if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {

@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_core::Result;
+use h_agent_core::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
@@ -280,8 +280,8 @@ impl Store {
                 return Ok(InstalledSet::default())
             }
             Err(err) => {
-                return Err(agent_core::Error::new(
-                    agent_core::ErrorKind::Io,
+                return Err(h_agent_core::Error::new(
+                    h_agent_core::ErrorKind::Io,
                     format!("market: cannot read {}: {err}", path.display()),
                 ))
             }
@@ -330,8 +330,8 @@ impl Store {
         // MOVEFILE_REPLACE_EXISTING), so the record is never half-written.
         fs::rename(&temporary, &path).map_err(|err| {
             let _ = fs::remove_file(&temporary);
-            agent_core::Error::new(
-                agent_core::ErrorKind::Io,
+            h_agent_core::Error::new(
+                h_agent_core::ErrorKind::Io,
                 format!("market: cannot replace {}: {err}", path.display()),
             )
         })?;
@@ -508,7 +508,7 @@ mod tests {
         fs::write(root.join(RECORD_NAME), br#"{"version":2,"bundles":[]}"#).expect("write");
         let err = Store::new(&root).load().unwrap_err();
         assert!(err.to_string().starts_with(ERR_RECORD_VERSION), "{err}");
-        assert_eq!(err.kind(), agent_core::ErrorKind::UnsupportedVersion);
+        assert_eq!(err.kind(), h_agent_core::ErrorKind::UnsupportedVersion);
         let _ = fs::remove_dir_all(&root);
     }
 

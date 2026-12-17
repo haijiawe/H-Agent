@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use agent_mcp::{dial, Client, Error, NoopLogger, Server, Transport};
+use h_agent_mcp::{dial, Client, Error, NoopLogger, Server, Transport};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -324,7 +324,7 @@ fn connect(mode: Mode, timeout_ms: u64) -> (FakeHttp, Box<dyn Client>) {
     (fake, client)
 }
 
-fn text(result: &agent_mcp::CallResult) -> String {
+fn text(result: &h_agent_mcp::CallResult) -> String {
     result
         .content
         .first()

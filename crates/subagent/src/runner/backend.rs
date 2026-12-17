@@ -1,14 +1,14 @@
 //! A second place a child can run.
 //!
 //! Until now every child ran inside this process: `Runner` opened a child log,
-//! built a set of tools and drove a fresh `agent_agent::Agent`. That is the
+//! built a set of tools and drove a fresh `h_agent_agent::Agent`. That is the
 //! simple case and it stays the default. This module names the *seam* that lets
 //! a child run somewhere else — another process on this machine, started by us,
 //! speaking one JSON object per line over stdio.
 //!
 //! The rule that keeps this honest: a backend is only worth the abstraction once
 //! there is a second real implementation. The one here spawns *our own binary*
-//! in worker mode (`agent subagent worker`), which is a genuine second process
+//! in worker mode (`h-agent subagent worker`), which is a genuine second process
 //! with its own memory, its own crash domain and its own environment. It is not
 //! a DSH or DS server; nothing here talks to one.
 //!
@@ -18,7 +18,7 @@
 
 use crate::child::{ChildRun, Usage};
 use crate::descriptor::Mode;
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};

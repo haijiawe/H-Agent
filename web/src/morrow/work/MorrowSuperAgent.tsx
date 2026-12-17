@@ -3,7 +3,7 @@
 // 数据来自 crates/server 的 /api/sessions/{id}/subagents 与 /api/teams。前者 fold
 // 父会话的 subagent/catalog，后者读磁盘上的 board.json。两条路由都只读，所以这里
 // 一个写按钮也不画：参考实现里的 stop / retry / reactivate / 插话 / 验收操作的是
-// Electron 主进程，H 的运行由 CLI 的 agent team 管理，画一个点了没用的按钮
+// Electron 主进程，H 的运行由 CLI 的 h-agent team 管理，画一个点了没用的按钮
 // 比少画一个按钮更糟。
 //
 // 四态严格分开：加载中 / 读失败（原文） / 没有成员也没有看板（一句陈述） / 有数据。
@@ -217,7 +217,7 @@ export function MorrowSuperAgent({ sessionId, source, onClose }: MorrowSuperAgen
       <div className="mo-canvas-body">
         <p className="mo-sa-note">
           {ui('morrow.sa.notePrefix')}
-          <code>agent team</code>
+          <code>h-agent team</code>
           {ui('morrow.sa.noteSuffix')}
         </p>
 

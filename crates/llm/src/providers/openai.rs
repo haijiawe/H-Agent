@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use rustls_pki_types::{pem::PemObject, CertificateDer, ServerName};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -350,7 +350,7 @@ impl Client {
     }
 
     /// Resolve the credential for this request. A token provider runs here, not
-    /// in `new`, so a long-lived `agent web` process cannot pin an expired
+    /// in `new`, so a long-lived `h-agent web` process cannot pin an expired
     /// access token for its whole lifetime.
     fn auth_key(&self) -> Result<String> {
         match &self.api_key_provider {
@@ -1126,7 +1126,7 @@ impl<R: Read> Read for HttpBody<R> {
 /// signature because the token came from a TLS token endpoint.
 fn jwt_chatgpt_account(token: &str) -> Option<String> {
     let payload = token.split('.').nth(1)?;
-    let bytes = agent_core::codec::base64_url_decode(payload)?;
+    let bytes = h_agent_core::codec::base64_url_decode(payload)?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     value
         .get("https://api.openai.com/auth")?
@@ -1741,12 +1741,12 @@ fn content_is_empty(value: &Value) -> bool {
 /// Separated from `encode_parts` so the base64 itself can be checked against
 /// values computed outside this crate: padding is where hand-written encoders go
 /// wrong, and an off-by-one there is invisible in a round-trip test. The
-/// encoder itself lives in `agent_core::codec`, shared with the WebSocket
+/// encoder itself lives in `h_agent_core::codec`, shared with the WebSocket
 /// handshake, because two copies of a padding rule will eventually disagree.
 pub(crate) fn encode_message_image_uri(media_type: &str, data: &[u8]) -> String {
     format!(
         "data:{media_type};base64,{}",
-        agent_core::codec::base64_encode_padded(data)
+        h_agent_core::codec::base64_encode_padded(data)
     )
 }
 
@@ -1771,7 +1771,7 @@ fn encode_parts(message: &Message) -> Value {
                 Some(format) => parts.push(json!({
                     "type": "input_audio",
                     "input_audio": {
-                        "data": agent_core::codec::base64_encode_padded(data),
+                        "data": h_agent_core::codec::base64_encode_padded(data),
                         "format": format,
                     },
                 })),

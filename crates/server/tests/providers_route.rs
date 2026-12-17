@@ -7,13 +7,13 @@
 
 mod common;
 
-use agent_server::providers_route::{
+use h_agent_server::providers_route::{
     Admin, AdminError, CatalogModel, CatalogReply, CatalogRequest, CurrentModelReply, CustomModel,
     CustomProvider, CustomProviderRequest, CustomProvidersReply, DefaultsReply, DefaultsRequest,
     DraftCatalogRequest, EffortReply, EffortRequest, KeyRequest, ModelDefaults, ModelSwitchReply,
     Mutation, OAuthRequest, OAuthStart, OAuthStatus, ProbeReply, ProbeRequest, SelectRequest,
 };
-use agent_server::{ProviderLine, ProviderReport, ProviderRoute};
+use h_agent_server::{ProviderLine, ProviderReport, ProviderRoute};
 use common::Fixture;
 use serde_json::Value;
 use std::sync::Arc;
@@ -272,12 +272,12 @@ fn snapshot() -> ProviderReport {
             auth: "oauth".into(),
             active: true,
             accounts: vec![
-                agent_server::ProviderAccount {
+                h_agent_server::ProviderAccount {
                     id: String::new(),
                     label: "默认".into(),
                     active: false,
                 },
-                agent_server::ProviderAccount {
+                h_agent_server::ProviderAccount {
                     id: "work".into(),
                     label: "work".into(),
                     active: true,

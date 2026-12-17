@@ -31,7 +31,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use agent_core::{Error, ErrorKind, Result as CoreResult};
+use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
 use crate::windows::{child_command_line, is_temp_dir};
@@ -1596,7 +1596,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     let spec: WrapperSpec = match serde_json::from_str(&raw) {
         Ok(spec) => spec,
         Err(error) => {
-            eprintln!("agent: sandbox wrapper: bad spec: {error}");
+            eprintln!("h-agent: sandbox wrapper: bad spec: {error}");
             return Some(1);
         }
     };
@@ -1604,7 +1604,7 @@ pub(crate) fn helper_code() -> Option<i32> {
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {
-        eprintln!("agent: sandbox wrapper: no program to run");
+        eprintln!("h-agent: sandbox wrapper: no program to run");
         return Some(1);
     };
     let args: Vec<String> = arguments
@@ -1613,7 +1613,7 @@ pub(crate) fn helper_code() -> Option<i32> {
     match run_in_restricted(&spec, &program, &args, spec.raw_cmd_line.as_deref()) {
         Ok(code) => Some(code as i32),
         Err(error) => {
-            eprintln!("agent: sandbox: {}", error.message());
+            eprintln!("h-agent: sandbox: {}", error.message());
             Some(1)
         }
     }

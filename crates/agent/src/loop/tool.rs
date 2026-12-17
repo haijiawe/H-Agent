@@ -1,4 +1,4 @@
-//! Consumer-owned hooks the agent loop needs, kept here so `agent-agent` never
+//! Consumer-owned hooks the agent loop needs, kept here so `h-agent-agent` never
 //! depends on the tool crate. The boundary is this trait, not an import.
 //!
 //! The runtime supplies [`ToolExecutor`] in production; tests use fakes. [`EventLog`] is
@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use agent_core::{Error, ErrorKind, Event, Result};
-use agent_llm::{ContentPart, ToolCall, ToolSpec};
+use h_agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_llm::{ContentPart, ToolCall, ToolSpec};
 
 /// A tool call whose execution errored without a trustworthy outcome. A
 /// result pair is still written so later history stays well-formed, and the
@@ -316,7 +316,7 @@ pub trait ToolInterceptor: Send + Sync {
 /// the default implementations make the views agree.
 pub trait ToolExecutor: Send + Sync {
     fn specs(&self) -> Vec<ToolSpec>;
-    fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult>;
+    fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult>;
 
     /// Wrap every individual call (including calls nested in `batch` or
     /// `run_script`) with `interceptor`. `None` means this runner cannot cover
@@ -347,7 +347,7 @@ pub trait ToolExecutor: Send + Sync {
 
     /// Run one call. The default keeps the historical runner contract; an
     /// executor that owns a batch pipeline may override this.
-    fn execute(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+    fn execute(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
         self.run(call)
     }
 
@@ -364,7 +364,7 @@ pub trait ToolExecutor: Send + Sync {
         &self,
         calls: &[ToolCall],
         max_parallel: usize,
-    ) -> Vec<agent_core::Result<ToolResult>> {
+    ) -> Vec<h_agent_core::Result<ToolResult>> {
         if calls.is_empty() {
             return Vec::new();
         }
@@ -374,7 +374,7 @@ pub trait ToolExecutor: Send + Sync {
         let width = max_parallel.max(1);
         let mut out = Vec::with_capacity(calls.len());
         for chunk in calls.chunks(width) {
-            let mut slot: Vec<Option<agent_core::Result<ToolResult>>> =
+            let mut slot: Vec<Option<h_agent_core::Result<ToolResult>>> =
                 (0..chunk.len()).map(|_| None).collect();
             std::thread::scope(|scope| {
                 let handles: Vec<_> = chunk
@@ -415,7 +415,7 @@ pub trait ToolExecutor: Send + Sync {
     ///
     /// Subagents use this: the child owns a git worktree, and a parent-owned
     /// `fs_write` must write there, not into the parent's tree.
-    fn run_in(&self, call: ToolCall, _workspace: &str) -> agent_core::Result<ToolResult> {
+    fn run_in(&self, call: ToolCall, _workspace: &str) -> h_agent_core::Result<ToolResult> {
         self.run(call)
     }
 
@@ -434,7 +434,7 @@ pub trait ToolExecutor: Send + Sync {
         call: ToolCall,
         workspace: &str,
         _approved_escalation: bool,
-    ) -> agent_core::Result<ToolResult> {
+    ) -> h_agent_core::Result<ToolResult> {
         self.run_in(call, workspace)
     }
 
@@ -464,10 +464,10 @@ pub trait ToolExecutor: Send + Sync {
 pub use ToolExecutor as ToolRunner;
 
 /// The slice of a session store the agent appends events to and reads identity
-/// from. The real `agent_session::Store` satisfies it; tests use the same type
+/// from. The real `h_agent_session::Store` satisfies it; tests use the same type
 /// so the loop is exercised against a real append-only log.
 pub trait EventLog: Send + Sync {
-    fn append(&self, event: &Event) -> agent_core::Result<u64>;
+    fn append(&self, event: &Event) -> h_agent_core::Result<u64>;
     fn last_seq(&self) -> u64;
     /// Force everything appended so far onto the device.
     ///
@@ -475,12 +475,12 @@ pub trait EventLog: Send + Sync {
     /// its flushes, so this call is what turns "the turn is over" into "the
     /// turn survives a power cut". A log with no device behind it says "done"
     /// and means it.
-    fn sync(&self) -> agent_core::Result<()> {
+    fn sync(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
     /// Read every event back, so history can be re-projected from the log
     /// every turn (invariant I1) without opening a second file handle.
-    fn read_all(&self) -> agent_core::Result<Vec<Event>>;
+    fn read_all(&self) -> h_agent_core::Result<Vec<Event>>;
 
     /// Read only what was appended after byte `offset`, and return the position
     /// just past the last complete line read.
@@ -492,8 +492,8 @@ pub trait EventLog: Send + Sync {
     fn read_after(
         &self,
         offset: u64,
-        f: &mut dyn FnMut(&Event) -> agent_core::Result<()>,
-    ) -> agent_core::Result<Option<u64>> {
+        f: &mut dyn FnMut(&Event) -> h_agent_core::Result<()>,
+    ) -> h_agent_core::Result<Option<u64>> {
         let _ = offset;
         for event in self.read_all()? {
             f(&event)?;
@@ -506,47 +506,47 @@ pub trait EventLog: Send + Sync {
     /// This is the cheap starting point for a resident cursor: it avoids a
     /// full replay just to learn where the tail begins. A log that cannot
     /// report byte positions says `None`, and callers fall back to a full fold.
-    fn tail_offset(&self) -> agent_core::Result<Option<u64>> {
+    fn tail_offset(&self) -> h_agent_core::Result<Option<u64>> {
         Ok(None)
     }
 }
 
-impl EventLog for agent_session::SqliteLog {
-    fn append(&self, event: &Event) -> agent_core::Result<u64> {
-        agent_session::SqliteLog::append(self, event)
+impl EventLog for h_agent_session::SqliteLog {
+    fn append(&self, event: &Event) -> h_agent_core::Result<u64> {
+        h_agent_session::SqliteLog::append(self, event)
     }
     fn last_seq(&self) -> u64 {
-        agent_session::SqliteLog::last_seq(self)
+        h_agent_session::SqliteLog::last_seq(self)
     }
-    fn sync(&self) -> agent_core::Result<()> {
-        agent_session::SqliteLog::sync(self)
+    fn sync(&self) -> h_agent_core::Result<()> {
+        h_agent_session::SqliteLog::sync(self)
     }
-    fn read_all(&self) -> agent_core::Result<Vec<Event>> {
-        agent_session::SqliteLog::read_all(self)
+    fn read_all(&self) -> h_agent_core::Result<Vec<Event>> {
+        h_agent_session::SqliteLog::read_all(self)
     }
     fn read_after(
         &self,
         offset: u64,
-        f: &mut dyn FnMut(&Event) -> agent_core::Result<()>,
-    ) -> agent_core::Result<Option<u64>> {
-        agent_session::SqliteLog::read_after(self, offset, f)
+        f: &mut dyn FnMut(&Event) -> h_agent_core::Result<()>,
+    ) -> h_agent_core::Result<Option<u64>> {
+        h_agent_session::SqliteLog::read_after(self, offset, f)
     }
-    fn tail_offset(&self) -> agent_core::Result<Option<u64>> {
-        agent_session::SqliteLog::tail_offset(self)
+    fn tail_offset(&self) -> h_agent_core::Result<Option<u64>> {
+        h_agent_session::SqliteLog::tail_offset(self)
     }
 }
 
-impl EventLog for agent_session::Store {
-    fn append(&self, event: &Event) -> agent_core::Result<u64> {
-        agent_session::Store::append(self, event)
+impl EventLog for h_agent_session::Store {
+    fn append(&self, event: &Event) -> h_agent_core::Result<u64> {
+        h_agent_session::Store::append(self, event)
     }
     fn last_seq(&self) -> u64 {
-        agent_session::Store::last_seq(self)
+        h_agent_session::Store::last_seq(self)
     }
-    fn sync(&self) -> agent_core::Result<()> {
-        agent_session::Store::sync(self)
+    fn sync(&self) -> h_agent_core::Result<()> {
+        h_agent_session::Store::sync(self)
     }
-    fn read_all(&self) -> agent_core::Result<Vec<Event>> {
+    fn read_all(&self) -> h_agent_core::Result<Vec<Event>> {
         let mut events = Vec::new();
         self.read_from(0, |e| {
             events.push(e.clone());
@@ -557,12 +557,12 @@ impl EventLog for agent_session::Store {
     fn read_after(
         &self,
         offset: u64,
-        f: &mut dyn FnMut(&Event) -> agent_core::Result<()>,
-    ) -> agent_core::Result<Option<u64>> {
-        agent_session::Store::read_after(self, offset, f).map(Some)
+        f: &mut dyn FnMut(&Event) -> h_agent_core::Result<()>,
+    ) -> h_agent_core::Result<Option<u64>> {
+        h_agent_session::Store::read_after(self, offset, f).map(Some)
     }
-    fn tail_offset(&self) -> agent_core::Result<Option<u64>> {
-        agent_session::Store::tail_offset(self).map(Some)
+    fn tail_offset(&self) -> h_agent_core::Result<Option<u64>> {
+        h_agent_session::Store::tail_offset(self).map(Some)
     }
 }
 
@@ -586,7 +586,7 @@ mod tests {
             vec![spec("read")]
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: format!("ran {}", call.name),
                 ..ToolResult::default()
@@ -601,7 +601,7 @@ mod tests {
             vec![spec("read"), spec("write")]
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             if let Some(delay) = call.args.get("delayMs").and_then(|v| v.as_u64()) {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
             }
@@ -625,7 +625,7 @@ mod tests {
             vec![spec("read")]
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: format!("ran {}", call.id),
                 ..ToolResult::default()
@@ -640,7 +640,7 @@ mod tests {
             &self,
             calls: &[ToolCall],
             _max_parallel: usize,
-        ) -> Vec<agent_core::Result<ToolResult>> {
+        ) -> Vec<h_agent_core::Result<ToolResult>> {
             self.batches
                 .lock()
                 .expect("batches")
@@ -711,7 +711,7 @@ mod tests {
             }]
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: format!("ran {}", call.name),
                 ..ToolResult::default()

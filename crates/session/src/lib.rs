@@ -1,4 +1,4 @@
-//! `agent-session`: the append-only log and the views built from it.
+//! `h-agent-session`: the append-only log and the views built from it.
 //!
 //! The log is the only truth. Everything else in this crate is a pure function
 //! of a prefix of that log: [`history::projection`] folds it into a snapshot,
@@ -14,7 +14,7 @@
 pub mod history;
 pub mod log;
 
-// Flat aliases keep the old `agent_session::<module>` paths working;
+// Flat aliases keep the old `h_agent_session::<module>` paths working;
 // the directories are the map, not a breaking change to the public surface.
 pub use history::{decision, meta, projection, regions, view};
 pub use log::{blobs, compact, fork, store};
@@ -47,4 +47,4 @@ pub use log::store::{
 
 // The envelope is shared vocabulary, not this crate's type: re-export it so a
 // caller can use one import for the store and the records it reads.
-pub use agent_core::{Error, ErrorKind, Event, EventType, Result, SessionId};
+pub use h_agent_core::{Error, ErrorKind, Event, EventType, Result, SessionId};

@@ -31,7 +31,7 @@ the Rust signatures live in the crates' README.md files.
 
 Status: **normative for the v1 on disk format.** This document is written so that
 a reimplementation in any language (Rust, TypeScript, Go, ...) can read and write
-`agent` session logs without looking at Go source. Where this document and the Go
+`H-Agent` session logs without looking at Go source. Where this document and the Go
 code disagree, the code and `tests/conformance/` are the truth and this document
 is the bug.
 
@@ -164,7 +164,7 @@ the condition, and the substring above is what the conformance suite asserts.
 
 ## 4. Event types
 
-The v1 type catalogue is **open**. These fifty-three types have producers in `agent` today:
+The v1 type catalogue is **open**. These fifty-three types have producers in `H-Agent` today:
 
 | `type` | Emitted when | Payload members in current producers |
 |     |     |     |
@@ -336,7 +336,7 @@ away" has lost the only thing it was for.
 
 **A retry is a new turn, not a rewritten one.** Retrying a turn that ended in `error` or `cancelled` opens the next turn number and records `attempt` (1 based; absent means the first attempt) and `retryOf` (the earlier turn number it repeats). The original rows stay untouched: a retry never edits the failed turn into a success. A reader that wants "how many times was this question tried" follows `retryOf` back; a reader that ignores both fields still sees a normal, unique turn.
 
-**`session/end` belongs to terminal sessions only.** A resumable session file is **resumable**: `agent chat   session X` appends turn 2 to the same log, and a later process may append turn 3. So "the session ended" is not a fact the harness can observe for those — the process exiting is an operator event, not a domain event. Writing `session/end` when a process detaches would be a lie the next process has to contradict. Readers must therefore treat absence of `session/end` as normal, and must not use it to decide whether a resumable session is complete.
+**`session/end` belongs to terminal sessions only.** A resumable session file is **resumable**: `h-agent chat   session X` appends turn 2 to the same log, and a later process may append turn 3. So "the session ended" is not a fact the harness can observe for those — the process exiting is an operator event, not a domain event. Writing `session/end` when a process detaches would be a lie the next process has to contradict. Readers must therefore treat absence of `session/end` as normal, and must not use it to decide whether a resumable session is complete.
 
 A process that dies **inside** a turn leaves a `turn/start` with no `turn/end`. That is not corruption: it is the honest record of a turn that never finished, and the reader's own projection sees a `running` turn. The next process to resume the log closes it by **appending** repair records (§5 forbids the rewrite that would otherwise be tempting): a `tool/result` for every call with no result (`ok=false`, `code="abandoned"`), a `step/end` for every step with no end, and a `turn/end` with `reason="interrupted"`. Each repair row carries `"synthetic": true`, so a reader can tell a recovery fact from something a model or tool actually produced. `interrupted` says the host disappeared; nobody cancelled the work. A fork cut inside a turn closes the copied tail the same way; its rows also say `synthetic: true`, and no parent byte changes. `POST /api/sessions/{id}/retry` does the same for a turn whose runner is gone; when the runner is still alive it refuses with `409` instead of closing a live turn. Older logs may have recorded the same situation as `reason="cancelled"` with `cancelledBy="cli:recovery"`; both spellings mean "the process died with this turn open", and a reader MUST accept either. No model output is invented: an assistant message that was never written stays absent, and a `tool/result` repair states that the real outcome is unknown rather than claiming the call succeeded. That text also tells the model how to decide: repeat a read-only or idempotent call, and verify external state or ask the operator before repeating one with side effects.
 
@@ -347,7 +347,7 @@ operator decided this session starts no new work; it does not say the session is
 finished, unreadable, or deletable. Three consequences follow, and all three are
 deliberate:
 
-  **At most once, and idempotent.** The only writer is `agent session archive`,
+  **At most once, and idempotent.** The only writer is `h-agent session archive`,
   which reads the log first and writes nothing if the record is already there. A
   second run reports `already archived` rather than appending a duplicate, so a
   reader never has to decide which of two records wins.
@@ -724,7 +724,7 @@ sent**: a `pre-step` or `request` hook may rewrite it, and when that happens thi
 row and `session/system` disagree on purpose — one says what went out, the other
 says what was configured. The fingerprint is a change detector,
 not a security boundary: an adversary who can choose the prompt already writes
-the log. Its definition is frozen (`agent_core::digest::fingerprint`) because
+the log. Its definition is frozen (`h_agent_core::digest::fingerprint`) because
 these values are written down and compared later — a digest that moved with a
 compiler upgrade would make every stored fingerprint a lie.
 
@@ -732,7 +732,7 @@ Two rows together are the difference between "the answer changed" and "the
 request changed", which is what a comparison between two runs needs.
 ### 4.1 Forked logs
 
-A fork (`agent chat   fork`, `agent session fork`) creates a **new** session whose
+A fork (`h-agent chat   fork`, `h-agent session fork`) creates a **new** session whose
 log is a copy of a prefix of another session's log. A forked log is an ordinary
 v1 log: it satisfies every invariant in §3, its `seq` runs densely from `1`, and
 every record carries the child's session id. A reader needs no fork awareness to
@@ -1165,7 +1165,7 @@ number describes the visible answer rather than an abandoned attempt.
 > undamaged. Code fences, headings and table rows were restored from the translation
 > and match it byte for byte; the English prose in those sections is a faithful
 > re-render rather than the original wording. `check-translations.cjs` and
-> `cargo test -p agent-core --test contract` both pass. Treat the rules and the
+> `cargo test -p h-agent-core --test contract` both pass. Treat the rules and the
 > payload tables as authoritative (they were reproduced exactly); treat the sentence
 > shapes from §5 onward as paraphrase.
 
@@ -1610,7 +1610,7 @@ tell a read-only turn from one that was allowed to write.
    complete record during recovery (§8). It never deletes a complete record.
 
 A writer MUST `fsync` before reporting success, or else state the durability window it
-accepts. `agent` fsyncs on every append by default, with an opt-out (`SyncEvery`,
+accepts. `H-Agent` fsyncs on every append by default, with an opt-out (`SyncEvery`,
 `NoFsync`) used only by benchmarks and tests.
 
 ### 5.1 Compaction (`compaction/summary`)
@@ -1720,7 +1720,7 @@ error, because dropping those is allowed.
   `unsupported event version`, do not guess, do not partially apply it.
   Event **types** are versioned by their `namespace` (`tool/call` in v1 stays compatible
   forever; a redesigned variant is `tool/call2`, or hides behind a `v` bump).
-  `agent` itself is still pre-1.0 (`0.0.0 dev`); the **event format is not** — v1 has
+  `H-Agent` itself is still pre-1.0 (`0.0.0 dev`); the **event format is not** — v1 has
   been frozen since the M0 conformance suite, and format changes after that follow the
   rules above.
 

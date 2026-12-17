@@ -134,7 +134,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "agent-models-{name}-{}-{}",
             std::process::id(),
-            agent_core::new_id().unwrap_or_default()
+            h_agent_core::new_id().unwrap_or_default()
         ));
         fs::create_dir_all(dir.join("sessions")).expect("create");
         dir

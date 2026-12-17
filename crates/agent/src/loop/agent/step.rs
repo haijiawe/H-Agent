@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use agent_core::{Error, EventType};
-use agent_llm::{Message, Request};
+use h_agent_core::{Error, EventType};
+use h_agent_llm::{Message, Request};
 use serde_json::{json, Map, Value};
 
 use crate::err::{cancelled_error, code_of, is_cancelled, refusal_error};
@@ -162,7 +162,7 @@ impl Agent {
             }
             if out.stop == STOP_TOOL_USE {
                 if out.calls.is_empty() {
-                    const MSG: &str = "agent: model stopped for tool calls but produced none";
+                    const MSG: &str = "h-agent: model stopped for tool calls but produced none";
                     self.record_error(MSG, "no_tool_calls", false);
                     return StepsOut {
                         count,
@@ -176,7 +176,7 @@ impl Agent {
                 let tools = match out.admission {
                     Some(t) => t,
                     None => {
-                        const MSG: &str = "agent: no tools are configured for this session";
+                        const MSG: &str = "h-agent: no tools are configured for this session";
                         self.record_error(MSG, "tool_unavailable", false);
                         return StepsOut {
                             count,
@@ -242,7 +242,7 @@ impl Agent {
                 error: None,
             };
         }
-        let msg = format!("agent: turn exceeded {} steps", self.opt.max_steps);
+        let msg = format!("h-agent: turn exceeded {} steps", self.opt.max_steps);
         self.record_error(&msg, "max_steps", false);
         StepsOut {
             count: self.opt.max_steps,
@@ -265,7 +265,7 @@ impl Agent {
     pub(super) fn context_fill(
         &self,
         messages: &[Message],
-        specs: &[agent_llm::ToolSpec],
+        specs: &[h_agent_llm::ToolSpec],
     ) -> Option<usize> {
         let fill = if self.opt.context.compact_at_tokens > 0 {
             let used =
@@ -306,7 +306,7 @@ impl Agent {
         };
         Some(refusal_error(
             format!(
-                "agent: this request is about {estimated_tokens} input tokens{reserve_note}; \
+                "h-agent: this request is about {estimated_tokens} input tokens{reserve_note}; \
                  the stated context window is {window}. Compact the session or raise \
                  context.contextWindowTokens. The request was not sent."
             ),
@@ -407,7 +407,7 @@ impl Agent {
             if let Some(limits) = self.opt.sources.as_ref() {
                 if flags.sources.is_none() {
                     let prompt = last_user_text(&messages);
-                    let need = agent_context::sources::Need {
+                    let need = h_agent_context::sources::Need {
                         workspace: &self.opt.workspace,
                         prompt: &prompt,
                         now_ms: (self.opt.clock)(),
@@ -447,7 +447,7 @@ impl Agent {
                     }
                     Err(e) => {
                         if code_of(&e) == CODE_HOOK_DENIED
-                            || matches!(e.kind(), agent_core::ErrorKind::Refused)
+                            || matches!(e.kind(), h_agent_core::ErrorKind::Refused)
                         {
                             // DSH: a rejected pre-step closes the turn `blocked`
                             // without an error row, step/start, user/message or
@@ -684,13 +684,13 @@ impl Agent {
             // that must be visible. `session/system` keeps reporting the configured
             // prompt, which is the other fact.
             let (system_bytes, system_fingerprint) = match req.messages.first() {
-                Some(message) if message.role == agent_llm::Role::System => (
+                Some(message) if message.role == h_agent_llm::Role::System => (
                     message.content.len(),
-                    agent_core::fingerprint(message.content.as_bytes()),
+                    h_agent_core::fingerprint(message.content.as_bytes()),
                 ),
                 // No system block above the prefix. Absence is one fact with one
                 // digest, not a missing measurement.
-                _ => (0, agent_core::fingerprint(b"")),
+                _ => (0, h_agent_core::fingerprint(b"")),
             };
             //
             // The tool table gets its own digest because a name list cannot see an
@@ -699,7 +699,7 @@ impl Agent {
             let tools_fingerprint = if req.tools.is_empty() {
                 String::new()
             } else {
-                agent_llm::tools_fingerprint(&req.tools)
+                h_agent_llm::tools_fingerprint(&req.tools)
             };
             let _ = self.emit(
                 turn,
@@ -857,7 +857,7 @@ impl Agent {
         // to describe, so the route is still updated without a notice row.
         if !history
             .iter()
-            .any(|message| matches!(message.role, agent_llm::Role::Assistant))
+            .any(|message| matches!(message.role, h_agent_llm::Role::Assistant))
         {
             return;
         }

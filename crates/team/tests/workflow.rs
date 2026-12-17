@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use agent_team::{
+use h_agent_team::{
     FailurePolicy,
     run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, StepWhen, Workflow,
     MAX_NAME_LEN, WORKFLOW_VERSION,
@@ -91,7 +91,7 @@ fn a_ring_of_steps_is_refused_before_anything_starts() {
         ]
     }"#;
     let error = Workflow::parse(bytes).expect_err("a ring is refused");
-    assert_eq!(error.kind(), agent_core::ErrorKind::Invalid);
+    assert_eq!(error.kind(), h_agent_core::ErrorKind::Invalid);
     let message = error.message();
     assert!(message.contains("\"a\""), "{message}");
     assert!(message.contains("\"b\""), "{message}");
@@ -169,11 +169,11 @@ fn a_run_dispatches_level_by_level_and_reports_each_step() {
     // The board now says both steps completed, which is what a resume reads.
     assert_eq!(
         board.task("read").map(|task| task.status),
-        Some(agent_team::Status::Completed)
+        Some(h_agent_team::Status::Completed)
     );
     assert_eq!(
         board.task("fix").map(|task| task.status),
-        Some(agent_team::Status::Completed)
+        Some(h_agent_team::Status::Completed)
     );
 }
 
@@ -218,11 +218,11 @@ fn a_second_run_retries_only_what_is_not_completed() {
     ]);
 
     // First run: the read succeeds, the fix fails. The board keeps the read.
-    let half = agent_team::RecordingRunner::from_fn(|call: &agent_team::Call| {
+    let half = h_agent_team::RecordingRunner::from_fn(|call: &h_agent_team::Call| {
         if call.name() == "fix" {
-            Ok(agent_team::WorkerResult::failed("no"))
+            Ok(h_agent_team::WorkerResult::failed("no"))
         } else {
-            Ok(agent_team::WorkerResult::ok("done"))
+            Ok(h_agent_team::WorkerResult::ok("done"))
         }
     });
     let first = run_workflow(&plan, &board, &dir, &half, 1).expect("first run");
@@ -257,20 +257,20 @@ fn a_step_retries_until_it_succeeds_and_reports_attempts() {
         ]
     }"#);
     let calls = AtomicUsize::new(0);
-    let runner = RecordingRunner::from_fn(move |call: &agent_team::Call| {
+    let runner = RecordingRunner::from_fn(move |call: &h_agent_team::Call| {
         if call.name() == "flaky" {
             let attempt = calls.fetch_add(1, Ordering::SeqCst);
             if attempt < 2 {
-                Ok(agent_team::WorkerResult::failed(format!(
+                Ok(h_agent_team::WorkerResult::failed(format!(
                     "attempt {attempt} failed"
                 )))
             } else {
-                let mut result = agent_team::WorkerResult::ok("done");
+                let mut result = h_agent_team::WorkerResult::ok("done");
                 result.text = "done on third".into();
                 Ok(result)
             }
         } else {
-            Ok(agent_team::WorkerResult::ok("after done"))
+            Ok(h_agent_team::WorkerResult::ok("after done"))
         }
     });
     let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
@@ -330,11 +330,11 @@ fn an_always_step_runs_after_a_failed_level_while_normal_steps_are_skipped() {
             {"id": "report", "prompt": "report", "needs": ["deploy"], "when": "always"}
         ]
     }"#);
-    let runner = RecordingRunner::from_fn(|call: &agent_team::Call| {
+    let runner = RecordingRunner::from_fn(|call: &h_agent_team::Call| {
         if call.name() == "build" {
-            Ok(agent_team::WorkerResult::failed("compile failed"))
+            Ok(h_agent_team::WorkerResult::failed("compile failed"))
         } else {
-            let mut result = agent_team::WorkerResult::ok("reported");
+            let mut result = h_agent_team::WorkerResult::ok("reported");
             result.text = "reported".into();
             Ok(result)
         }
@@ -451,7 +451,7 @@ fn a_workflow_parallel_cap_lowers_the_dispatcher_bound() {
         "{}",
         error.message()
     );
-    plan.max_parallel = Some(agent_team::MAX_PARALLEL + 1);
+    plan.max_parallel = Some(h_agent_team::MAX_PARALLEL + 1);
     assert!(plan.check().is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -471,7 +471,7 @@ fn a_step_report_carries_the_worker_output_text() {
         on_failure: FailurePolicy::Fail,
     }]);
     let runner = RecordingRunner::from_fn(|_| {
-        let mut result = agent_team::WorkerResult::ok("done");
+        let mut result = h_agent_team::WorkerResult::ok("done");
         result.text = "structured answer".into();
         Ok(result)
     });
@@ -493,7 +493,7 @@ fn a_step_timeout_fails_a_late_answer_and_is_validated() {
     }"#);
     let runner = RecordingRunner::from_fn(|_| {
         std::thread::sleep(std::time::Duration::from_millis(120));
-        Ok(agent_team::WorkerResult::ok("late"))
+        Ok(h_agent_team::WorkerResult::ok("late"))
     });
     let report = run_workflow(&plan, &board, &dir, &runner, 1).expect("run");
     assert!(!report.ok());
@@ -531,11 +531,11 @@ fn on_failure_continue_runs_independent_steps_and_skips_dependents() {
             {"id": "after_b", "prompt": "needs b", "needs": ["b"]}
         ]
     }"#);
-    let runner = RecordingRunner::from_fn(|call: &agent_team::Call| {
+    let runner = RecordingRunner::from_fn(|call: &h_agent_team::Call| {
         if call.name() == "a" {
-            Ok(agent_team::WorkerResult::failed("a broke"))
+            Ok(h_agent_team::WorkerResult::failed("a broke"))
         } else {
-            Ok(agent_team::WorkerResult::ok("done"))
+            Ok(h_agent_team::WorkerResult::ok("done"))
         }
     });
     let report = run_workflow(&plan, &board, &dir, &runner, 2).expect("run");

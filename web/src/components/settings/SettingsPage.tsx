@@ -517,7 +517,7 @@ export function SettingsPage({
       >
         <header className="settings-dialog-head">
           <div className="settings-dialog-title">
-            <span className="settings-dialog-eyebrow" aria-hidden="true">AGENT</span>
+            <span className="settings-dialog-eyebrow" aria-hidden="true">H-Agent</span>
             <h1 id="settings-dialog-title">{ui('ui.7debf9cb03')}</h1>
           </div>
           <div className="settings-dialog-head-actions">

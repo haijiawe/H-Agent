@@ -25,7 +25,7 @@ pub(crate) fn run_suite(
     let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(stderr, "agent eval: {} cards: {message}", suite.name);
+            let _ = writeln!(stderr, "h-agent eval: {} cards: {message}", suite.name);
             return EXIT_FAILURE;
         }
     };
@@ -33,7 +33,7 @@ pub(crate) fn run_suite(
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "agent eval: --{} --list cannot be combined with --task",
+                "h-agent eval: --{} --list cannot be combined with --task",
                 suite.flag
             );
             return EXIT_USAGE;

@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_exec::{Command, Pipe, Result as ExecResult, Runner};
+use h_agent_exec::{Command, Pipe, Result as ExecResult, Runner};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -205,8 +205,8 @@ impl Tool for BrowserCheck {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "browser_check".into(),
             description: "Open a page in headless Edge/Chrome and verify it: title, visible \
                 selectors, required text, action results, optional screenshot under the \
@@ -521,7 +521,7 @@ impl Tool for RemoteBrowserCheck {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
         let mut spec = BrowserCheck::new().spec();
         spec.description = format!(
             "Run a browser check on the SSH host {} in its workspace {}. The check, its screenshots and every file URL are remote: the Node 22 helper is written into the remote workspace, launched with `node`, and the page is loaded there. Only loopback HTTP(S), ordinary HTTP(S) when allowRemote is true, and file:/// URLs under the remote workspace are accepted. H does not run a local browser for this call, does not download the page, and does not fetch or inspect the remote screenshot; it reports the helper's JSON, including screenshot bytes and path. If the remote helper cannot start, the call says so instead of falling back to this machine.",
@@ -825,7 +825,7 @@ impl RemoteBrowserCheck {
         if !rest.starts_with('/') || rest.contains('?') || rest.contains('#') {
             return Err("browser_check: file URL must be an absolute file:/// path".into());
         }
-        let decoded = agent_core::codec::percent_decode(rest);
+        let decoded = h_agent_core::codec::percent_decode(rest);
         let workspace = self.fs.workspace().trim_end_matches('/');
         let workspace = if workspace.is_empty() { "/" } else { workspace };
         let relative = if decoded == workspace {
@@ -853,7 +853,7 @@ static REMOTE_NEXT: AtomicUsize = AtomicUsize::new(0);
 /// name, and Unix creates the file with private permissions from its first byte.
 pub(crate) fn write_helper(prefix: &str) -> std::io::Result<PathBuf> {
     for _ in 0..16 {
-        let id = agent_core::new_id().map_err(|error| std::io::Error::other(error.message()))?;
+        let id = h_agent_core::new_id().map_err(|error| std::io::Error::other(error.message()))?;
         let path =
             std::env::temp_dir().join(format!("{prefix}-{}-{id}.mjs", std::process::id()));
         let mut options = fs::OpenOptions::new();
@@ -928,7 +928,7 @@ pub(crate) fn validate_url(
         if !rest.starts_with('/') || rest.contains('?') || rest.contains('#') {
             return Err("browser_check: file URL must be an absolute file:/// path".into());
         }
-        let decoded = agent_core::codec::percent_decode(rest);
+        let decoded = h_agent_core::codec::percent_decode(rest);
         let path = file_url_path(&decoded);
         return match crate::path::resolve(workspace, &path) {
             Ok(_) => Ok(()),
@@ -981,12 +981,12 @@ mod tests {
 
     #[derive(Default)]
     struct FakeRunner {
-        result: Mutex<Option<agent_core::Result<ExecResult>>>,
+        result: Mutex<Option<h_agent_core::Result<ExecResult>>>,
         commands: Mutex<Vec<Command>>,
     }
 
     impl Runner for FakeRunner {
-        fn run(&self, command: Command) -> agent_core::Result<ExecResult> {
+        fn run(&self, command: Command) -> h_agent_core::Result<ExecResult> {
             self.commands
                 .lock()
                 .expect("commands")
@@ -996,8 +996,8 @@ mod tests {
                 .expect("result")
                 .take()
                 .unwrap_or_else(|| {
-                    Err(agent_core::Error::new(
-                        agent_core::ErrorKind::Io,
+                    Err(h_agent_core::Error::new(
+                        h_agent_core::ErrorKind::Io,
                         "no result",
                     ))
                 })
@@ -1237,9 +1237,9 @@ mod tests {
         #[derive(Default)]
         struct Missing;
         impl Runner for Missing {
-            fn run(&self, _command: Command) -> agent_core::Result<ExecResult> {
-                Err(agent_core::Error::new(
-                    agent_core::ErrorKind::Io,
+            fn run(&self, _command: Command) -> h_agent_core::Result<ExecResult> {
+                Err(h_agent_core::Error::new(
+                    h_agent_core::ErrorKind::Io,
                     "program not found",
                 ))
             }

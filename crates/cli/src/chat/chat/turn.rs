@@ -9,7 +9,7 @@ pub(super) struct DeltaState {
 }
 
 /// The JSON shape the chat surface has always reported. The fold itself lives
-/// in `agent_agent`; this type only names its fields for the wire.
+/// in `h_agent_agent`; this type only names its fields for the wire.
 #[derive(serde::Serialize)]
 pub(super) struct ChatApproval {
     #[serde(rename = "callId")]
@@ -20,8 +20,8 @@ pub(super) struct ChatApproval {
     pub(super) reason: String,
 }
 
-impl From<agent_agent::TurnApproval> for ChatApproval {
-    fn from(value: agent_agent::TurnApproval) -> Self {
+impl From<h_agent_agent::TurnApproval> for ChatApproval {
+    fn from(value: h_agent_agent::TurnApproval) -> Self {
         Self {
             call_id: value.call_id,
             tool: value.tool,
@@ -73,7 +73,7 @@ impl TurnBudget {
         }
     }
 
-    pub(super) fn observe(&mut self, view: &agent_agent::EventView<'_>) {
+    pub(super) fn observe(&mut self, view: &h_agent_agent::EventView<'_>) {
         if view.turn > 0 {
             self.turn = view.turn;
         }
@@ -120,7 +120,7 @@ impl TurnBudget {
             (true, _) => (
                 BudgetNotice::Landing,
                 format!(
-                    "agent chat: LANDING elapsed={seconds}s turn={} step={} tool={tool}: this turn already counts as a long turn (>= {}s); stop starting new steps and report, or end the turn now (no deadline will cancel it)",
+                    "h-agent chat: LANDING elapsed={seconds}s turn={} step={} tool={tool}: this turn already counts as a long turn (>= {}s); stop starting new steps and report, or end the turn now (no deadline will cancel it)",
                     self.turn,
                     self.step,
                     TURN_LANDING_MS / 1000
@@ -129,14 +129,14 @@ impl TurnBudget {
             (false, true) => (
                 BudgetNotice::Checkpoint,
                 format!(
-                    "agent chat: CHECKPOINT elapsed={seconds}s turn={} step={} tool={tool}: land the work before starting another step (no deadline will cancel the turn)",
+                    "h-agent chat: CHECKPOINT elapsed={seconds}s turn={} step={} tool={tool}: land the work before starting another step (no deadline will cancel the turn)",
                     self.turn, self.step
                 ),
             ),
             (false, false) => (
                 BudgetNotice::Heartbeat,
                 format!(
-                    "agent chat: elapsed={seconds}s turn={} step={} tool={tool} (checkpoint at {}s)",
+                    "h-agent chat: elapsed={seconds}s turn={} step={} tool={tool} (checkpoint at {}s)",
                     self.turn,
                     self.step,
                     TURN_CHECKPOINT_MS / 1000
@@ -212,12 +212,12 @@ impl TurnWatch {
         self.enabled
     }
 
-    pub(super) fn listener(&self) -> Option<agent_agent::dispatch::Listener> {
+    pub(super) fn listener(&self) -> Option<h_agent_agent::dispatch::Listener> {
         if !self.enabled {
             return None;
         }
         let state = Arc::clone(&self.state);
-        Some(Arc::new(move |view: &agent_agent::EventView<'_>| {
+        Some(Arc::new(move |view: &h_agent_agent::EventView<'_>| {
             let mut budget = state.lock().unwrap_or_else(|e| e.into_inner());
             budget.observe(view);
         }))
@@ -239,7 +239,7 @@ impl TurnWatch {
         };
         let _ = writeln!(
             std::io::stderr(),
-            "agent chat: elapsed={}s total checkpoint={} landing={}",
+            "h-agent chat: elapsed={}s total checkpoint={} landing={}",
             self.started.elapsed().as_secs(),
             if checkpointed { "yes" } else { "no" },
             if landed { "yes" } else { "no" }
@@ -259,30 +259,30 @@ struct TurnInputs<'a> {
     workspace: &'a str,
     approve: ApproveMode,
     goal_open: bool,
-    cancel: agent_agent::Cancel,
-    fence: Option<agent_goal::Reservation>,
+    cancel: h_agent_agent::Cancel,
+    fence: Option<h_agent_goal::Reservation>,
     turn_attempt: u32,
     retry_of: u32,
 }
 
 /// What the remote flag pair becomes before a turn starts.
 type TurnRemote = (
-    Option<agent_tool::RemoteShell>,
-    Option<agent_tool::RemoteSandbox>,
+    Option<h_agent_tool::RemoteShell>,
+    Option<h_agent_tool::RemoteSandbox>,
 );
 
 /// The approval and question surfaces a turn installs, if any.
 type TurnApprovers = (
     Option<Arc<dyn Approver>>,
-    Option<Arc<dyn agent_tool::Asker>>,
+    Option<Arc<dyn h_agent_tool::Asker>>,
 );
 
 /// Everything the output half of a turn reports. Keeping it one value stops
 /// the renderer from growing a parameter per wire field.
 struct TurnReport<'a> {
     json: bool,
-    result: &'a agent_agent::RunResult,
-    facts: &'a agent_agent::TurnFacts,
+    result: &'a h_agent_agent::RunResult,
+    facts: &'a h_agent_agent::TurnFacts,
     approvals: &'a [ChatApproval],
     appended: u64,
     tool_names: &'a [String],
@@ -292,12 +292,12 @@ struct TurnReport<'a> {
 /// What a turn has resolved before an agent can be built.
 struct TurnSetup {
     packs: crate::workbenches::Packs,
-    remote: Option<agent_tool::RemoteShell>,
-    remote_sandbox: Option<agent_tool::RemoteSandbox>,
-    provider: Arc<dyn agent_llm::Provider>,
+    remote: Option<h_agent_tool::RemoteShell>,
+    remote_sandbox: Option<h_agent_tool::RemoteSandbox>,
+    provider: Arc<dyn h_agent_llm::Provider>,
     provider_name: String,
     spec: SandboxSpec,
-    enforcer: Arc<dyn agent_sandbox::Enforcer>,
+    enforcer: Arc<dyn h_agent_sandbox::Enforcer>,
     data_dir: PathBuf,
     log_path: PathBuf,
     store: Arc<Store>,
@@ -307,7 +307,7 @@ struct TurnSetup {
     model: String,
     system: String,
     approver: Option<Arc<dyn Approver>>,
-    asker: Option<Arc<dyn agent_tool::Asker>>,
+    asker: Option<Arc<dyn h_agent_tool::Asker>>,
 }
 
 /// Execute one agent turn over the real provider and log, then report it.
@@ -324,8 +324,8 @@ pub(super) fn execute_turn(
     workspace: &str,
     approve: ApproveMode,
     goal_open: bool,
-    cancel: agent_agent::Cancel,
-    fence: Option<agent_goal::Reservation>,
+    cancel: h_agent_agent::Cancel,
+    fence: Option<h_agent_goal::Reservation>,
     turn_attempt: u32,
     retry_of: u32,
     stdout: &mut dyn Write,
@@ -402,7 +402,7 @@ fn prepare_packs(
     // known, because a pack recorded there wins over the flag.
     let packs = crate::workbenches::load(inputs.cfg);
     for note in packs.notes() {
-        let _ = writeln!(stderr, "agent chat: {note}");
+        let _ = writeln!(stderr, "h-agent chat: {note}");
     }
     let asked = inputs.opts.workbench.trim();
     let set = packs.set();
@@ -414,7 +414,7 @@ fn prepare_packs(
             .collect();
         let _ = writeln!(
             stderr,
-            "agent chat: unknown --workbench {asked:?}: this build offers {}",
+            "h-agent chat: unknown --workbench {asked:?}: this build offers {}",
             known.join(", ")
         );
         return Err(EXIT_USAGE);
@@ -442,14 +442,14 @@ fn prepare_remote(
     ) {
         Ok(remote) => remote,
         Err(err) => {
-            let _ = writeln!(stderr, "agent chat: {err}");
+            let _ = writeln!(stderr, "h-agent chat: {err}");
             return Err(EXIT_USAGE);
         }
     };
     if let Some(remote) = &remote {
         let _ = writeln!(
             stderr,
-            "agent chat: remote shell on {} at {}; {}",
+            "h-agent chat: remote shell on {} at {}; {}",
             remote.target(),
             remote.workspace(),
             if inputs.opts.ssh_fs {
@@ -463,17 +463,17 @@ fn prepare_remote(
         remote.as_ref().map(|remote| {
             let sandbox = remote.probe_sandbox();
             match &sandbox {
-                agent_tool::RemoteSandbox::Bubblewrap { .. } => {
+                h_agent_tool::RemoteSandbox::Bubblewrap { .. } => {
                     let _ = writeln!(
                         stderr,
-                        "agent chat: remote sandbox on {}: bubblewrap, workspace-write",
+                        "h-agent chat: remote sandbox on {}: bubblewrap, workspace-write",
                         remote.target()
                     );
                 }
-                agent_tool::RemoteSandbox::Unavailable { reason } => {
+                h_agent_tool::RemoteSandbox::Unavailable { reason } => {
                     let _ = writeln!(
                         stderr,
-                        "agent chat: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
+                        "h-agent chat: remote sandbox unavailable on {}: {reason}; shell will refuse to run",
                         remote.target()
                     );
                 }
@@ -489,7 +489,7 @@ fn prepare_remote(
 fn prepare_sandbox(
     inputs: &TurnInputs<'_>,
     stderr: &mut dyn Write,
-) -> std::result::Result<(SandboxSpec, Arc<dyn agent_sandbox::Enforcer>), i32> {
+) -> std::result::Result<(SandboxSpec, Arc<dyn h_agent_sandbox::Enforcer>), i32> {
     let mut spec = SandboxSpec::new(inputs.sandbox);
     spec.workspace = inputs.workspace.to_string();
     // Tools need their own configuration (`~/.gitconfig`, `%APPDATA%`) and a scratch
@@ -501,8 +501,8 @@ fn prepare_sandbox(
     // handed to the tool set below as well, so every child process the `shell`
     // tool starts is submitted to it — without that, `--sandbox` only decided
     // which calls were asked about.
-    let enforcer: Arc<dyn agent_sandbox::Enforcer> = Arc::from(
-        agent_sandbox::new(spec.clone(), None)
+    let enforcer: Arc<dyn h_agent_sandbox::Enforcer> = Arc::from(
+        h_agent_sandbox::new(spec.clone(), None)
             .map_err(|e| runtime_error_str(stderr, &format!("sandbox: {}", e.message())))?,
     );
     Ok((spec, enforcer))
@@ -532,17 +532,17 @@ fn open_turn_log(
                 ),
             ));
         }
-        let fork_opts = agent_session::fork::ForkOptions {
+        let fork_opts = h_agent_session::fork::ForkOptions {
             parent_path: parent,
             target_path: log_path.clone(),
             target_id: inputs.session_id.to_string(),
             at: 0,
         };
-        match agent_session::fork::fork(fork_opts) {
+        match h_agent_session::fork::fork(fork_opts) {
             Ok(result) => {
                 let _ = writeln!(
                     stderr,
-                    "agent chat: forked {} at seq {} into session {} ({} events)",
+                    "h-agent chat: forked {} at seq {} into session {} ({} events)",
                     inputs.opts.fork, result.forked_at_seq, inputs.session_id, result.events
                 );
             }
@@ -564,7 +564,7 @@ fn open_turn_log(
     }
 
     let store = Arc::new(
-        Store::open(&log_path, agent_session::store::configured())
+        Store::open(&log_path, h_agent_session::store::configured())
             .map_err(|e| runtime_error_str(stderr, &format!("open session: {}", e.message())))?,
     );
     Ok((data_dir, log_path, store))
@@ -573,7 +573,7 @@ fn open_turn_log(
 fn resume_before_turn(
     inputs: &TurnInputs<'_>,
     store: &Arc<Store>,
-    provider: &Arc<dyn agent_llm::Provider>,
+    provider: &Arc<dyn h_agent_llm::Provider>,
     stderr: &mut dyn Write,
 ) -> std::result::Result<u64, i32> {
     if !inputs.opts.resume.is_empty() {
@@ -583,7 +583,7 @@ fn resume_before_turn(
             return Err(runtime_error_str(
                 stderr,
                 &format!(
-                    "session {:?} is waiting for approval {:?}: answer it in `agent web`, or continue from a copy with `agent chat --fork {}`",
+                    "session {:?} is waiting for approval {:?}: answer it in `h-agent web`, or continue from a copy with `h-agent chat --fork {}`",
                     inputs.session_id, pending.id, inputs.session_id
                 ),
             ));
@@ -591,10 +591,10 @@ fn resume_before_turn(
         if let Some(last) = snapshot.turns.last() {
             if last.end_seq == 0 {
                 let tail =
-                    agent_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
+                    h_agent_session::log::repair::read_open_tail(store.as_ref()).map_err(|e| {
                         runtime_error_str(stderr, &format!("read open turn: {}", e.message()))
                     })?;
-                let repairs = agent_runtime::app::open_turn_recovery_events(
+                let repairs = h_agent_runtime::app::open_turn_recovery_events(
                     inputs.session_id,
                     last.number,
                     last.steps,
@@ -610,7 +610,7 @@ fn resume_before_turn(
                 }
                 let _ = writeln!(
                     stderr,
-                    "agent chat: recovered session {}: closed turn {}, which a dead process left open",
+                    "h-agent chat: recovered session {}: closed turn {}, which a dead process left open",
                     inputs.session_id, last.number
                 );
             }
@@ -622,18 +622,18 @@ fn resume_before_turn(
     // reported and the turn continues: the log is already correct either way.
     if !inputs.opts.no_compact && !inputs.opts.cache_friendly {
         let summarizer = ProviderSummarizer::new(Some(Arc::clone(provider)), inputs.model);
-        match agent_session::compact_log(store, &summarizer, 0, COMPACT_MESSAGE_EVENTS) {
+        match h_agent_session::compact_log(store, &summarizer, 0, COMPACT_MESSAGE_EVENTS) {
             Ok(true) => {
-                if let Some((from, to)) = agent_session::last_compacted_span(store) {
+                if let Some((from, to)) = h_agent_session::last_compacted_span(store) {
                     let _ = writeln!(
                         stderr,
-                        "agent chat: compacted seq {from}..{to} into a summary"
+                        "h-agent chat: compacted seq {from}..{to} into a summary"
                     );
                 }
             }
             Ok(false) => {}
             Err(e) => {
-                let _ = writeln!(stderr, "agent chat: compaction skipped: {}", e.message());
+                let _ = writeln!(stderr, "h-agent chat: compaction skipped: {}", e.message());
             }
         }
     }
@@ -663,7 +663,7 @@ fn prepare_approvers(inputs: &TurnInputs<'_>, store: &Arc<Store>) -> TurnApprove
     // A question needs a person on the other end of stdin. When stdin is a pipe,
     // the ask_user tool is not registered at all: a question nobody can answer
     // must be a missing tool, not a failing one.
-    let asker: Option<Arc<dyn agent_tool::Asker>> = if std::io::stdin().is_terminal() {
+    let asker: Option<Arc<dyn h_agent_tool::Asker>> = if std::io::stdin().is_terminal() {
         Some(Arc::new(StdinAsker::new(
             Arc::clone(&store_log),
             inputs.session_id.to_string(),
@@ -710,13 +710,13 @@ fn resolve_turn_system(
 fn build_provider(
     inputs: &TurnInputs<'_>,
     stderr: &mut dyn Write,
-) -> std::result::Result<(Arc<dyn agent_llm::Provider>, String), i32> {
+) -> std::result::Result<(Arc<dyn h_agent_llm::Provider>, String), i32> {
     crate::build_provider(inputs.cfg)
         .map_err(|e| runtime_error_str(stderr, &format!("no LLM provider: {}", e.message())))
 }
 
 struct PreparedTurn {
-    host: agent_runtime::Host,
+    host: h_agent_runtime::Host,
     tool_names: Vec<String>,
     delta: Arc<Mutex<DeltaState>>,
     watch: TurnWatch,
@@ -732,10 +732,10 @@ fn run_prepared_turn(
     let (result, run_err) = prepared.host.run(inputs.prompt);
     prepared.watch.finish();
     distill_turn(inputs, &prepared.host, &result, run_err.is_none(), stderr);
-    let facts = agent_agent::turn_facts(
+    let facts = h_agent_agent::turn_facts(
         setup.store.as_ref(),
         result.turn,
-        agent_tool::executor::CODE_NO_APPROVER,
+        h_agent_tool::executor::CODE_NO_APPROVER,
     );
     let approvals: Vec<ChatApproval> = facts.approvals.iter().cloned().map(Into::into).collect();
     let appended = setup.store.last_seq().saturating_sub(setup.before_seq);
@@ -768,7 +768,7 @@ fn build_agent(
     })?;
     let runtime = build_runtime(inputs, setup, pack, stderr)?;
     for note in runtime.notes() {
-        let _ = writeln!(stderr, "agent chat: {note}");
+        let _ = writeln!(stderr, "h-agent chat: {note}");
     }
     // A workbench that asks for no tools is a conversation pack. The executor
     // would still advertise its `batch` wrapper, so the adapter must not be
@@ -793,7 +793,7 @@ fn build_agent(
         &catalog,
         !tool_less,
     );
-    let tools: Option<Arc<dyn agent_agent::ToolRunner>> = if tool_less {
+    let tools: Option<Arc<dyn h_agent_agent::ToolRunner>> = if tool_less {
         None
     } else {
         // One runner, built by the layer that knows the pack and the config: it
@@ -818,7 +818,7 @@ fn build_agent(
     if watch.enabled() {
         let _ = writeln!(
             stderr,
-            "agent chat: budget: elapsed every {}s, checkpoint at {}s, landing at {}s (advisory; nothing is cancelled)",
+            "h-agent chat: budget: elapsed every {}s, checkpoint at {}s, landing at {}s (advisory; nothing is cancelled)",
             TURN_HEARTBEAT_MS / 1000,
             TURN_CHECKPOINT_MS / 1000,
             TURN_LANDING_MS / 1000
@@ -837,7 +837,7 @@ fn build_agent(
     if !runtime.apply_agent_defaults(&mut options) {
         return Err(runtime_error_str(
             stderr,
-            "agent: runtime carries no captured defaults",
+            "h-agent: runtime carries no captured defaults",
         ));
     }
     // `Host::from_runtime` treats `None` as "install the runtime executor";
@@ -845,11 +845,11 @@ fn build_agent(
     // 31-tool schema back on the wire after the prompt had already stopped
     // advertising it.
     let host = if tool_less {
-        agent_runtime::Host::from_runtime_without_default_runner(runtime, options)
+        h_agent_runtime::Host::from_runtime_without_default_runner(runtime, options)
     } else {
-        agent_runtime::Host::from_runtime(runtime, options)
+        h_agent_runtime::Host::from_runtime(runtime, options)
     }
-    .map_err(|e| runtime_error_str(stderr, &format!("agent: {}", e.message())))?;
+    .map_err(|e| runtime_error_str(stderr, &format!("h-agent: {}", e.message())))?;
     Ok(PreparedTurn {
         host,
         tool_names,
@@ -861,18 +861,18 @@ fn build_agent(
 fn build_runtime(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    pack: &agent_workbench::Workbench,
+    pack: &h_agent_workbench::Workbench,
     stderr: &mut dyn Write,
-) -> std::result::Result<agent_runtime::Runtime, i32> {
+) -> std::result::Result<h_agent_runtime::Runtime, i32> {
     // The registry, the policy and the external bridges (MCP servers, skills,
-    // subagent) are assembled in one place so `agent chat` and `agent web` cannot
+    // subagent) are assembled in one place so `h-agent chat` and `h-agent web` cannot
     // drift about which tools exist or which of them ask first.
     let child_approver = if inputs.approve == ApproveMode::Always {
         setup.approver.clone()
     } else {
         None
     };
-    let runtime = agent_runtime::RuntimeOptions::builder(
+    let runtime = h_agent_runtime::RuntimeOptions::builder(
         inputs.cfg,
         Arc::clone(&setup.provider),
         setup.model.clone(),
@@ -908,7 +908,7 @@ fn build_runtime(
     .workbench(Some(pack))
     .asker(setup.asker.clone())
     .build();
-    let runtime = agent_runtime::Runtime::build(runtime)
+    let runtime = h_agent_runtime::Runtime::build(runtime)
         .map_err(|e| runtime_error_str(stderr, &format!("wiring: {}", e.message())))?;
     Ok(runtime)
 }
@@ -921,7 +921,7 @@ fn write_turn_header(
 ) {
     let _ = writeln!(
         stderr,
-        "agent chat: model={} sandbox={} tools={} approve={}",
+        "h-agent chat: model={} sandbox={} tools={} approve={}",
         setup.model,
         inputs.sandbox.as_str(),
         tool_names.len(),
@@ -931,14 +931,14 @@ fn write_turn_header(
             ApproveMode::Prompt => "prompt",
         }
     );
-    let _ = writeln!(stderr, "agent chat: session={}", inputs.session_id);
-    let _ = writeln!(stderr, "agent chat: log={}", setup.log_path.display());
+    let _ = writeln!(stderr, "h-agent chat: session={}", inputs.session_id);
+    let _ = writeln!(stderr, "h-agent chat: log={}", setup.log_path.display());
 }
 
 fn build_agent_options(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    tools: Option<Arc<dyn agent_agent::ToolRunner>>,
+    tools: Option<Arc<dyn h_agent_agent::ToolRunner>>,
     system: String,
     delta: &Arc<Mutex<DeltaState>>,
     watch: &TurnWatch,
@@ -979,7 +979,7 @@ fn build_agent_options(
             setup
                 .remote
                 .clone()
-                .map(agent_tool::builtin::remote_fs::RemoteFs::new)
+                .map(h_agent_tool::builtin::remote_fs::RemoteFs::new)
         } else {
             None
         },
@@ -1026,7 +1026,7 @@ fn report_turn(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
     report: TurnReport<'_>,
-    run_err: Option<agent_core::Error>,
+    run_err: Option<h_agent_core::Error>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> std::result::Result<i32, i32> {
@@ -1034,10 +1034,10 @@ fn report_turn(
     let facts = report.facts;
     let cancelled = run_err
         .as_ref()
-        .map(agent_agent::is_cancelled)
+        .map(h_agent_agent::is_cancelled)
         .unwrap_or(false)
-        || result.reason == agent_agent::TURN_CANCELLED
-        || result.reason == agent_agent::STOP_CANCELLED;
+        || result.reason == h_agent_agent::TURN_CANCELLED
+        || result.reason == h_agent_agent::STOP_CANCELLED;
     emit_turn_output(&report, stdout);
     emit_turn_diagnostics(inputs, result, facts, stderr);
     extract_turn_memory(
@@ -1052,7 +1052,7 @@ fn report_turn(
         return Ok(EXIT_INTERRUPTED);
     }
     if let Some(err) = run_err {
-        let _ = writeln!(stderr, "agent chat: {}", err.message());
+        let _ = writeln!(stderr, "h-agent chat: {}", err.message());
         return Ok(EXIT_FAILURE);
     }
     Ok(EXIT_OK)
@@ -1122,13 +1122,13 @@ fn emit_turn_output(report: &TurnReport<'_>, stdout: &mut dyn Write) {
 
 fn emit_turn_diagnostics(
     inputs: &TurnInputs<'_>,
-    result: &agent_agent::RunResult,
-    facts: &agent_agent::TurnFacts,
+    result: &h_agent_agent::RunResult,
+    facts: &h_agent_agent::TurnFacts,
     stderr: &mut dyn Write,
 ) {
     let _ = writeln!(
         stderr,
-        "agent chat: turn={} steps={} reason={} usage in={} out={} total={}",
+        "h-agent chat: turn={} steps={} reason={} usage in={} out={} total={}",
         result.turn,
         result.steps,
         result.reason,
@@ -1141,7 +1141,7 @@ fn emit_turn_diagnostics(
             Some(denied) => {
                 let _ = writeln!(
                     stderr,
-                    "agent chat: {} needed approval for {} but --approve=never refused it: rerun with --approve=prompt to answer it, or --approve=always to allow every call (the turn itself succeeded)",
+                    "h-agent chat: {} needed approval for {} but --approve=never refused it: rerun with --approve=prompt to answer it, or --approve=always to allow every call (the turn itself succeeded)",
                     denied.tool, denied.target
                 );
             }
@@ -1153,7 +1153,7 @@ fn emit_turn_diagnostics(
     for error in &facts.errors {
         let _ = writeln!(
             stderr,
-            "agent chat: error category={} code={} retryable={} next={}",
+            "h-agent chat: error category={} code={} retryable={} next={}",
             error.category,
             if error.code.is_empty() {
                 "-"
@@ -1175,19 +1175,19 @@ fn emit_turn_diagnostics(
 /// its answer.
 fn distill_turn(
     inputs: &TurnInputs<'_>,
-    host: &agent_runtime::Host,
-    result: &agent_agent::RunResult,
+    host: &h_agent_runtime::Host,
+    result: &h_agent_agent::RunResult,
     ok: bool,
     stderr: &mut dyn Write,
 ) {
-    let wanted = agent_agent::Wanted {
+    let wanted = h_agent_agent::Wanted {
         title: inputs.cfg.session.titles,
         outline: inputs.cfg.session.outlines,
     };
     if !ok || !wanted.title && !wanted.outline {
         return;
     }
-    if result.reason != agent_agent::TURN_COMPLETED {
+    if result.reason != h_agent_agent::TURN_COMPLETED {
         return;
     }
     let answer = result
@@ -1202,14 +1202,14 @@ fn distill_turn(
             if let Some(seq) = report.titled {
                 let _ = writeln!(
                     stderr,
-                    "agent chat: session title {:?} recorded at seq {seq}",
+                    "h-agent chat: session title {:?} recorded at seq {seq}",
                     report.title.unwrap_or_default()
                 );
             }
             if let Some(seq) = report.outlined {
                 let _ = writeln!(
                     stderr,
-                    "agent chat: turn outline ({} point(s)) recorded at seq {seq}",
+                    "h-agent chat: turn outline ({} point(s)) recorded at seq {seq}",
                     report.points
                 );
             }
@@ -1217,7 +1217,7 @@ fn distill_turn(
         Err(error) => {
             let _ = writeln!(
                 stderr,
-                "agent chat: title/outline skipped: {}",
+                "h-agent chat: title/outline skipped: {}",
                 error.message()
             );
         }
@@ -1227,7 +1227,7 @@ fn distill_turn(
 fn extract_turn_memory(
     inputs: &TurnInputs<'_>,
     setup: &TurnSetup,
-    result: &agent_agent::RunResult,
+    result: &h_agent_agent::RunResult,
     completed: bool,
     stderr: &mut dyn Write,
 ) {
@@ -1235,7 +1235,7 @@ fn extract_turn_memory(
     // does not. This second, tool-free call is the safety net that makes
     // memory independent of the model remembering to use memory. It runs only
     // after a completed turn, and a failure is a note, never a failed turn.
-    if !completed || result.reason != agent_agent::TURN_COMPLETED {
+    if !completed || result.reason != h_agent_agent::TURN_COMPLETED {
         return;
     }
     if let Some(extractor) = crate::memory_extract::MemoryExtractor::from_config(
@@ -1255,7 +1255,7 @@ fn extract_turn_memory(
             Ok(entries) if !entries.is_empty() => {
                 let _ = writeln!(
                     stderr,
-                    "agent chat: memory auto-extract stored {} entr{}",
+                    "h-agent chat: memory auto-extract stored {} entr{}",
                     entries.len(),
                     if entries.len() == 1 { "y" } else { "ies" }
                 );
@@ -1264,7 +1264,7 @@ fn extract_turn_memory(
             Err(error) => {
                 let _ = writeln!(
                     stderr,
-                    "agent chat: memory auto-extract skipped: {}",
+                    "h-agent chat: memory auto-extract skipped: {}",
                     error.message()
                 );
             }

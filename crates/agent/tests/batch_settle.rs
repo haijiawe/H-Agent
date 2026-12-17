@@ -8,9 +8,9 @@ mod common;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent_agent::{Agent, Cancel, Options, ToolResult, ToolRunner};
-use agent_core::EventType;
-use agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use h_agent_agent::{Agent, Cancel, Options, ToolResult, ToolRunner};
+use h_agent_core::EventType;
+use h_agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
@@ -62,7 +62,7 @@ impl ToolRunner for Settler {
         }]
     }
 
-    fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
         self.runs.fetch_add(1, Ordering::SeqCst);
         if self.conclude_on.as_deref() == Some(call.id.as_str()) {
             self.after_conclude_ran.store(true, Ordering::SeqCst);
@@ -127,8 +127,8 @@ fn run_settler(
 ) -> (
     Arc<Settler>,
     Arc<ScriptedProvider>,
-    Vec<agent_core::Event>,
-    Option<agent_core::Error>,
+    Vec<h_agent_core::Event>,
+    Option<h_agent_core::Error>,
 ) {
     let path = temp_log(tag);
     let store = open_store(&path);
@@ -149,7 +149,7 @@ fn run_settler(
     (runner, provider, events, error)
 }
 
-fn results(events: &[agent_core::Event]) -> Vec<(String, bool, String)> {
+fn results(events: &[h_agent_core::Event]) -> Vec<(String, bool, String)> {
     events
         .iter()
         .filter(|e| e.typ == EventType::TOOL_RESULT.0)
@@ -209,7 +209,7 @@ fn cancellation_leaves_no_orphan_tool_call() {
         run_settler("settle-cancel", &["c0", "c1", "c2"], None, Some(cancel));
     let error = error.expect("a cancelled turn returns an error");
     assert!(
-        agent_agent::is_cancelled(&error),
+        h_agent_agent::is_cancelled(&error),
         "expected cancel: {error:?}"
     );
     assert_eq!(runner.ran(), vec!["c0", "c1"]);

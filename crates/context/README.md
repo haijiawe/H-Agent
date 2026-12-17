@@ -3,15 +3,15 @@ dir: crates/context
 layer: L2
 role: compressed blocks that can be named, restored and searched instead of being dropped
 public: [Block, Ledger, Hit, MAX_SUMMARY_BYTES, is_block_id, context_compressed, parse_block, EVENT_TYPE, ERR_BAD_BLOCK, ERR_OVERLAP, ERR_EMPTY_SUMMARY, ERR_BLOCK_TOO_LARGE, is_bad_block, is_overlap, is_empty_summary, is_block_too_large]
-may_import: [agent-core]
+may_import: [h-agent-core]
 must_not:
   - read a log, a file or a blob
   - call a model or start a process
   - hide a range that the log has not closed yet
-gate: cargo test -p agent-context --offline
+gate: cargo test -p h-agent-context --offline
 ---
 
-# agent-context
+# h-agent-context
 
 ## 做什么
 
@@ -28,6 +28,7 @@ gate: cargo test -p agent-context --offline
 | `compression/` | 可寻址压缩区间（`block`）和它的事件 wire 形状（`wire`） |
 | `ledger/` | 区间登记、重叠检查与摘要搜索 |
 | `prune/` | 工具输出的裁剪规则（`trim`） |
+| `sources/` | 提示侧上下文：当前时间与 `@path` 引用文件（`sources/mod.rs`） |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的 `block`/`wire` 顶层模块名仍由 `lib.rs` 重导出。
 
@@ -40,7 +41,7 @@ gate: cargo test -p agent-context --offline
 
 ## 依赖与边界
 
-只依赖 `agent-core`（事件、错误、id）。不读日志、不读文件、不起进程、不碰模型——把块应用到历史上是调用方的事（CLI 的 `crates/runtime/src/bridges/mod.rs` 附近），因为只有调用方手里有日志。
+只依赖 `h-agent-core`（事件、错误、id）。不读日志、不读文件、不起进程、不碰模型——把块应用到历史上是调用方的事（CLI 的 `crates/runtime/src/bridges/mod.rs` 附近），因为只有调用方手里有日志。
 
 三条规则都是"日志是唯一真相"的推论：
 

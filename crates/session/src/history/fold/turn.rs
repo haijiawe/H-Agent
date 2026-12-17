@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use agent_core::Event;
+use h_agent_core::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -455,7 +455,7 @@ impl TurnPreviews {
 mod tests {
     use super::super::decode::user_message;
     use super::*;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
     use serde_json::json;
 
     fn event(seq: u64, typ: EventType, turn: u32, payload: Value) -> Event {

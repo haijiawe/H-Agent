@@ -34,7 +34,7 @@ impl Default for Options {
 }
 
 pub fn usage() -> String {
-    "usage: agent-bench [flags]\n\
+    "usage: h-agent-bench [flags]\n\
        \n\
        Runs every metric and prints p50/p95, the fastest-phase value and its tolerance.\n\
        \n\

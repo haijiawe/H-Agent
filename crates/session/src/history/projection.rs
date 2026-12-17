@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_core::{Error, ErrorKind, Event, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -953,7 +953,7 @@ fn take_first_non_empty<const N: usize>(values: [String; N]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
     use serde_json::json;
 
     fn event(seq: u64, turn: u32, typ: EventType, payload: Value) -> Event {

@@ -17,8 +17,8 @@
 
 use std::sync::Arc;
 
-use agent_core::{Error, ErrorKind, Result};
-use agent_llm::{Message, Request, ToolCall, ToolSpec};
+use h_agent_core::{Error, ErrorKind, Result};
+use h_agent_llm::{Message, Request, ToolCall, ToolSpec};
 use serde_json::json;
 
 use crate::ToolResult;
@@ -661,7 +661,7 @@ impl Hooks {
 fn hook_failed(name: &str, error: Error) -> Error {
     Error::new(
         ErrorKind::Invalid,
-        format!("agent: hook {name:?} failed: {}", error.message()),
+        format!("h-agent: hook {name:?} failed: {}", error.message()),
     )
 }
 
@@ -669,7 +669,7 @@ fn hook_wrong_phase(name: &str, ran_as: &str, returned: &str) -> Error {
     Error::new(
         ErrorKind::Invalid,
         format!(
-            "agent: hook {name:?} ran as {ran_as} but returned a {returned} outcome; a hook must \
+            "h-agent: hook {name:?} ran as {ran_as} but returned a {returned} outcome; a hook must \
              answer the phase it was called in"
         ),
     )
@@ -678,7 +678,7 @@ fn hook_wrong_phase(name: &str, ran_as: &str, returned: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_llm::Message;
+    use h_agent_llm::Message;
 
     fn user(text: &str) -> Message {
         Message::user(text)

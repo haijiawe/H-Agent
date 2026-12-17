@@ -9,9 +9,9 @@ use std::path::Path;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_exec::{Pipe, Result as ExecResult};
-use agent_sandbox::Mode;
-use agent_tool::RemoteShell;
+use h_agent_exec::{Pipe, Result as ExecResult};
+use h_agent_sandbox::Mode;
+use h_agent_tool::RemoteShell;
 
 /// The four flag values that describe one remote shell. Empty strings mean the
 /// flag was absent; `port` is already parsed because a malformed port is a

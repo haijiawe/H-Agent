@@ -2,18 +2,18 @@
 
 **状态：** 预览壳已接入（2026-12-07）：`web/src/morrow` 当前 85 个文件，`#/morrow` 可打开，真实会话已接、画布仍为空态；生产 `AppFrame` 未替换。下面的分波计划保留为执行记录。
 **执行单：** [18 Morrow 壳移植执行单](../records/18-morrow-shell-execution.md)
-**目标：** 把 Morrow 的深色工作台外壳移植进 AGENT，保留 AGENT 的 React/Vite + Rust 服务 + Tauri 2 技术栈，不引入 Morrow 的 Electron、Zustand 和 `window.morrow` 运行时。
+**目标：** 把 Morrow 的深色工作台外壳移植进 H-Agent，保留 H-Agent 的 React/Vite + Rust 服务 + Tauri 2 技术栈，不引入 Morrow 的 Electron、Zustand 和 `window.morrow` 运行时。
 **依据：** 已从 GitHub 拉取 `youyuwangzi0001/Morrow` 的 `src/renderer` 全量源码与许可证（68 个文件，约 5.28 MB）到 `E:\GitHub\Morrow-src`，并逐个核对行数与导入；下表的行数是当前磁盘实测值，替换了上一轮记忆中的旧值。参考截图仍未回迁。
 
 ## 任务卡
 
 ```text
-goal:       AGENT web 里出现一个可运行的 Morrow 风格预览壳，视觉接近参考图，
+goal:       H-Agent web 里出现一个可运行的 Morrow 风格预览壳，视觉接近参考图，
             且不引入 Electron/Zustand/pdfjs 等 Morrow 运行时。
 scope:      web/src/morrow/**、web/src/App.tsx（只加预览路由）、必要的
             web/src/styles/ 与 web/package.json；不改 Rust 业务 crate。
 accept:     npm run typecheck、npx vitest run、npm run build 通过；
-            cargo build -p agent-cli 通过；
+            cargo build -p h-agent-cli 通过；
             http://127.0.0.1:9400/#/morrow 能打开预览；
             2560×1440 与 1280×800 两档截图无溢出、关键尺寸符合第 4 节。
 unknowns:   Morrow 源码/截图的当前可用路径；Morrow 许可证；
@@ -22,16 +22,16 @@ unknowns:   Morrow 源码/截图的当前可用路径；Morrow 许可证；
 
 ## 0. 先读结论
 
-这次不是“把 Morrow 项目搬过来”，而是“把 Morrow 的视觉层拆出来，装进 AGENT”。
+这次不是“把 Morrow 项目搬过来”，而是“把 Morrow 的视觉层拆出来，装进 H-Agent”。
 
 - **搬**：设计 token、布局几何、字体、CSS、纯展示 React 组件、demo fixture。
 - **不搬**：Electron 主进程、`window.morrow` IPC、Zustand store、Morrow 的文件系统/权限模型、`pdfjs-dist`、Office 预览、Morrow 的构建脚本。
-- **不改**：AGENT 的事件日志、HTTP/WS 协议、Rust 服务、Tauri 2 壳。前端只通过 adapter 读取 AGENT 已有的 session store 和 API。
+- **不改**：H-Agent 的事件日志、HTTP/WS 协议、Rust 服务、Tauri 2 壳。前端只通过 adapter 读取 H-Agent 已有的 session store 和 API。
 - **先预览，后替换**：先做 `#/morrow` 预览路由，视觉验收通过后再决定是否替换现有 DSH 风格工作台。不要一上来改生产壳。
 
 ## 1. 现状与差距
 
-### 1.1 当前 AGENT 前端
+### 1.1 当前 H-Agent 前端
 
 当前项目是 `E:\GitHub\我的项目\agent-master`。它已经有：
 
@@ -50,7 +50,7 @@ Morrow 是 Electron + React + TypeScript + Vite。它的 UI 文件已经是 Reac
 | --- | --- | --- |
 | `features/shell.tsx` | 972 行，57 处 `useAppStore`，6 处 `window.morrow` | 只取 JSX 结构和样式，状态改 props |
 | `features/chat.tsx` | 1549 行，20 处 store | 只取消息/工具/计划展示 |
-| `features/composer.tsx` | 1932 行，53 处 store，4 处 IPC | 只取外壳，发送逻辑接 AGENT |
+| `features/composer.tsx` | 1932 行，53 处 store，4 处 IPC | 只取外壳，发送逻辑接 H-Agent |
 | `features/artifacts.tsx` | 4017 行，32 处 store，7 处 IPC，依赖 `pdfjs-dist` | 第一版只取画布头/文档页，不搬 PDF/Office |
 | `components.tsx` | 2237 行，78.5 KB | 取 Button、IconButton、Markdown、CodeBlock 等基元 |
 | `store.ts` | 2726 行，104.9 KB | 完全不搬 |
@@ -59,24 +59,24 @@ Morrow 的默认侧栏是 264px、右画布是 420px；参考截图是用户拖�
 
 ## 2. 技术栈映射
 
-| Morrow 层 | AGENT 对应 | 处理 |
+| Morrow 层 | H-Agent 对应 | 处理 |
 | --- | --- | --- |
-| Electron main / preload | Rust `agent-server`、Tauri 2 | 不搬 |
+| Electron main / preload | Rust `h-agent-server`、Tauri 2 | 不搬 |
 | `window.morrow` IPC | HTTP `/api` + 每个会话的 WebSocket | 写 adapter |
 | Zustand `useAppStore` | `SessionStore` + `WorkbenchesStore` + `DockStore` | 写 selector/adapter |
 | `features/*.tsx` 里的状态 | `useSyncExternalStore` | 展示组件只收 props |
 | `styles.css` 等 CSS | `web/src/morrow/*.css` | 原样搬，scope 到 `.morrow-root` |
 | `@fontsource` 字体 | `web/package.json` 增加字体依赖 | 纯前端依赖，不影响栈 |
 | `pdfjs-dist` / Office 预览 | 第一版不做 | 后续单独评估 |
-| Electron 文件树 | AGENT `files` API / `DockPanel` | 第一版可只读文件列表 |
+| Electron 文件树 | H-Agent `files` API / `DockPanel` | 第一版可只读文件列表 |
 
 **硬约束：**
 
 1. 不新增 Zustand、Electron、`pdfjs-dist`。
 2. 不把 Morrow 的 `store.ts` 或 `features/*.tsx` 整文件复制进来。
-3. 不全局覆盖 AGENT 现有 `:root` 变量；Morrow token 只在 `.morrow-root` 下生效。
+3. 不全局覆盖 H-Agent 现有 `:root` 变量；Morrow token 只在 `.morrow-root` 下生效。
 4. 不修改 `tests/conformance/**` 让任何东西通过。
-5. 前端行为以 AGENT 的 API/事件为准，不以 Morrow demo 的假数据为准。
+5. 前端行为以 H-Agent 的 API/事件为准，不以 Morrow demo 的假数据为准。
 
 ## 3. 目标架构
 
@@ -100,7 +100,7 @@ web/src/morrow/
   morrow-canvas.css          # 右画布、文档页
   types.ts                   # ShellViewModel / Message / Canvas
   demo.ts                    # demo fixture
-  agentAdapter.ts           # AGENT store/API -> ShellViewModel
+  agentAdapter.ts           # H-Agent store/API -> ShellViewModel
 ```
 
 ### 3.2 组件层级
@@ -198,7 +198,7 @@ MorrowPreviewPage
 - `font-ui-size: 14px`
 - 字号：body 14 / ui 13 / base 12 / base-plus 12.5 / sm 11.5 / xs 11 / title 20 / h1 24 / display 34
 
-接入方式：在 `web/package.json` 增加 fontsource 依赖，在 `web/src/main.tsx` 或 `MorrowPreviewPage` 引入对应 CSS。不要从 CDN 拉字体；AGENT 的 Tauri 场景可能没有外网。
+接入方式：在 `web/package.json` 增加 fontsource 依赖，在 `web/src/main.tsx` 或 `MorrowPreviewPage` 引入对应 CSS。不要从 CDN 拉字体；H-Agent 的 Tauri 场景可能没有外网。
 
 ### 4.3 几何
 
@@ -256,26 +256,26 @@ interface MorrowShellProps {
 }
 ```
 
-`MorrowShell` 只决定布局，不直接读 AGENT store。
+`MorrowShell` 只决定布局，不直接读 H-Agent store。
 
 ### 5.2 `MorrowTitlebar`
 
 - 44px；左边当前工作区名/会话标题，右边模型、状态点、右画布开关。
-- 不使用 Morrow 的窗口控制按钮；AGENT 是浏览器/Tauri，窗口控制在宿主层。
-- 保留 AGENT 的“连接中 / 已断开 / resync”状态语义，但视觉换成 Morrow 的状态点。
+- 不使用 Morrow 的窗口控制按钮；H-Agent 是浏览器/Tauri，窗口控制在宿主层。
+- 保留 H-Agent 的“连接中 / 已断开 / resync”状态语义，但视觉换成 Morrow 的状态点。
 
 ### 5.3 `MorrowSidebar`
 
 - 输入 `sessions: NavSession[]`、`activeId`、`workspace`、`version`。
 - 分组：临时 / 项目 / 定时；第一版可以先只有“项目”和“临时”两组。
 - 行高 30px；新建按钮 34px；页脚设置行 30px。
-- 不做 Morrow 的 pin/unpin；AGENT 没有这个数据。
+- 不做 Morrow 的 pin/unpin；H-Agent 没有这个数据。
 
 ### 5.4 `MorrowConversation`
 
 - 输入 `messages: MorrowMessage[]`、`plan`、`running`。
 - 自动滚动到底部；用户向上滚动后不要强行拽回。
-- 空态显示 AGENT 的真实提示，不要用 Morrow 的营销文案。
+- 空态显示 H-Agent 的真实提示，不要用 Morrow 的营销文案。
 - 消息类型：
 
 ```ts
@@ -290,7 +290,7 @@ type MorrowMessage =
 ### 5.5 `MorrowComposer`
 
 - 第一版只做受控外壳：`value`、`onChange`、`onSend`、`disabled`、`running`、`onStop`。
-- 不复制 Morrow 的 53 处 store；附件、slash 命令、计划模式由 adapter 调 AGENT 现有 `Composer` 能力。
+- 不复制 Morrow 的 53 处 store；附件、slash 命令、计划模式由 adapter 调 H-Agent 现有 `Composer` 能力。
 - 如果现有 `Composer` 的状态逻辑难以拆开，先做一个 `useComposerDraft` 头less hook，再把 Morrow 壳套在外面；不要把发送逻辑写两遍。
 - 发送按钮三态必须与真实状态一致：空输入 disabled、有内容 gold gradient、运行中 rust stop。不要做“看起来能点但永远失败”的按钮。
 
@@ -331,9 +331,9 @@ export interface MorrowShellModel {
 }
 ```
 
-### 6.2 AGENT 来源
+### 6.2 H-Agent 来源
 
-| ViewModel 字段 | AGENT 来源 | 备注 |
+| ViewModel 字段 | H-Agent 来源 | 备注 |
 | --- | --- | --- |
 | `sessions` | `api.listSessions()` / `App.tsx` 的 `sessions` | 不要另建第三份会话列表 |
 | `activeSessionId` | hash 路由 `#/s/<id>` | 预览页可固定 demo id |
@@ -347,7 +347,7 @@ export interface MorrowShellModel {
 ### 6.3 Adapter 规则
 
 - `demo.ts` 和 `agentAdapter.ts` 必须输出同一个 `MorrowShellModel`；这样静态预览和真实会话只有数据源不同。
-- 真实 adapter 不直接依赖 `window.morrow`；所有 AGENT 访问走 `AgentClient` / `SessionStore`。
+- 真实 adapter 不直接依赖 `window.morrow`；所有 H-Agent 访问走 `AgentClient` / `SessionStore`。
 - 预览页默认 `demo`；只有显式 `?source=agent` 或路由开关才接真实 session。
 - 不要为了 demo 在 `sessionStore` 里加假事件；demo 数据只存在于 `web/src/morrow/shared/demo.ts`。
 
@@ -374,7 +374,7 @@ export interface MorrowShellModel {
 ### 第 2 步：左栏 + 标题栏
 
 - 复刻左栏的分组、行高、hover、active、页脚设置行。
-- 标题栏接 AGENT 的 workspace、version、status。
+- 标题栏接 H-Agent 的 workspace、version、status。
 - 预览数据全部来自 `demo.ts`。
 
 验收：左栏在 240px 和 280px 都不截断；设置按钮能打开现有 `SettingsPage` overlay（或预览页占位）。
@@ -405,7 +405,7 @@ export interface MorrowShellModel {
 
 验收：360 宽时文档页 padding 22、字号 14.5、行高 1.78；画布收起时中列扩展且不出现 0px 边线。
 
-### 第 6 步：接真实 AGENT
+### 第 6 步：接真实 H-Agent
 
 - 新增 `agentAdapter.ts`，把 `SessionStore` 的 rows 映射成 `MorrowMessage`。
 - 复用现有 `SessionView` 的发送、停止、审批、错误横幅逻辑；Morrow 壳只换外观。
@@ -436,7 +436,7 @@ npm run build
 
 cd E:\GitHub\我的项目\agent-master
 $env:CARGO_TARGET_DIR = 'E:\agent-target'
-cargo build -p agent-cli
+cargo build -p h-agent-cli
 ```
 
 当前项目路径含中文，Rust 的 C 依赖（rusqlite、ring）必须把 target 指到 ASCII 目录；不要用默认 `target/`。
@@ -456,7 +456,7 @@ cargo build -p agent-cli
 ### 8.3 行为
 
 - [ ] demo 路由不依赖后端也能显示。
-- [ ] 真实路由的发送/停止/审批/错误状态与 AGENT 现有行为一致。
+- [ ] 真实路由的发送/停止/审批/错误状态与 H-Agent 现有行为一致。
 - [ ] 刷新后真实路由能恢复 token 和会话；demo 路由不写真实日志。
 - [ ] 没有假的“已打开 PDF/已保存”状态；未接入的能力明确显示未接入。
 
@@ -464,12 +464,12 @@ cargo build -p agent-cli
 
 1. **参考截图缺失**：源码已到位，但 1866×993 参考图还没回迁；没有它，像素值只能做源码近似版，不能声称 1:1。
 2. **许可证已确认**：Morrow 为 MIT（`Copyright (c) 2026 Morrow Studio`）；复制实质代码时保留 `LICENSE` 与来源注释。
-3. **CSS 冲突**：Morrow 的 `styles.css` 可能与 AGENT 的 `styles.css`/`tokens.css` 撞名；所有 Morrow 选择器必须 scope 在 `.morrow-root` 下。
-4. **Composer 逻辑重复**：Morrow composer 的状态/附件/命令逻辑很重；优先抽 headless hook 或复用 AGENT `Composer`，不要写第二套发送逻辑。
+3. **CSS 冲突**：Morrow 的 `styles.css` 可能与 H-Agent 的 `styles.css`/`tokens.css` 撞名；所有 Morrow 选择器必须 scope 在 `.morrow-root` 下。
+4. **Composer 逻辑重复**：Morrow composer 的状态/附件/命令逻辑很重；优先抽 headless hook 或复用 H-Agent `Composer`，不要写第二套发送逻辑。
 5. **右画布范围膨胀**：`artifacts.tsx` 4236 行，PDF/Office/版本历史会把第一版拖死；第一版只做文档页壳。
 6. **生产壳回归**：Morrow 壳替换 `AppFrame` 会影响会话、设置、右栏、窄屏抽屉；必须保留回退开关，先预览后替换。
 7. **构建路径**：项目路径含中文，Rust target 必须在 ASCII 目录；否则 C 依赖会报 D8050。
-8. **模型占位**：当前 `agent web` 用 `local-dev` 只是占位；真实对话需要 provider，不要把 UI 启动成功当成 agent 可用。
+8. **模型占位**：当前 `h-agent web` 用 `local-dev` 只是占位；真实对话需要 provider，不要把 UI 启动成功当成 agent 可用。
 
 ## 10. 给下一个实现者的开场提示词
 
@@ -480,7 +480,7 @@ web/src/App.tsx、web/src/components/session/SessionView.tsx、
 web/src/components/session/Composer.tsx。
 
 任务：在 web/src/morrow/ 做 Morrow 风格预览壳，先挂 #/morrow，
-不要替换现有 AppFrame。保留 AGENT 的 React 19 + Vite + Rust 服务，
+不要替换现有 AppFrame。保留 H-Agent 的 React 19 + Vite + Rust 服务，
 不要引入 Electron、Zustand、window.morrow、pdfjs-dist。
 先做 Titlebar + Sidebar + Conversation + Composer 壳 + Canvas 壳，
 用 demo.ts 跑出静态状态；通过 typecheck/test/build 后再接 agentAdapter。
@@ -494,7 +494,7 @@ web/src/components/session/Composer.tsx。
 
 - 不要把 Morrow 的 `features/*.tsx` 整文件复制进来。
 - 不要为了视觉效果引入 Zustand、Electron、`pdfjs-dist`。
-- 不要全局改 AGENT 的 `:root` 变量。
+- 不要全局改 H-Agent 的 `:root` 变量。
 - 不要用 demo 数据冒充真实会话。
 - 不要让 `help`/界面列出未接通的按钮。
 - 不要为了通过测试改 `tests/conformance/**`。

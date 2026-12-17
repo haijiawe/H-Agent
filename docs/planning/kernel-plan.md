@@ -30,7 +30,7 @@ us — and a number nobody can re-derive is worse than no number. What replaces 
 3. **One binary, one process model.** A second runtime has to earn its keep with
    a capability we cannot get otherwise. Node was not chosen here; `rquickjs` is
    in-process, and where we need another process we already have
-   `agent-exec-helper`.
+   `h-agent-exec-helper`.
 
 A consequence worth stating as a rule, because we broke it once already: **no
 module ships without a call site and a test that fails when the call site is
@@ -41,16 +41,16 @@ tests were honest, the wiring was missing, and nothing in the gate noticed.
 
 | Reference mechanism | Our answer | Why |
 |---|---|---|
-| Context providers as nine independent packages | One pure function in `crates/context/src/sources.rs` | A registry makes the prompt a function of load order. One function makes it a function of (prompt, workspace, clock). |
+| Context providers as nine independent packages | One pure function in `crates/context/src/sources/mod.rs` | A registry makes the prompt a function of load order. One function makes it a function of (prompt, workspace, clock). |
 | `@file` with a search index and a URI scheme for sessions | `@path` read at request time; `session://` planned as a **fold of the log**, not a file read | The log already is the index. A URI that points at a file we wrote would be a second copy. |
 | PTC as a resident Node worker with RPC, REPL and `vm` module hooks | `rquickjs` in the loop process, 20 s wall, 64 MiB heap, one `run_script` | A REPL is a second way to run code with a second set of permissions. We want one. |
 | Other clients' subagent backends (ACP, Claude Code, Codex, DSH SDK) | Removed on 2026-12-17: only in-process and `ProcessBackend` (our own binary in worker mode) remain; `subagent.providers[].protocol` accepts empty/`jsonl` only | Delegation runs our own child agents; foreign wires and permission models were maintenance and trust surface without being our own capability |
 | Workflow as a first-class DSL with a guest realm | Nothing yet | `team` (board, task graph, mailbox) plus `goal` already express multi-agent work. A third vocabulary needs two concrete cases we cannot express today. |
-| TypeScript type generation for script bindings | `web/src/api/protocol.d.ts`, derived from `crates/protocol/src/protocol.rs` by a test, checked in, gate-enforced | The UI keeps its own hand-maintained `core/protocol.ts` (constants, copy, `check-protocol` parity). The generated view is for client authors who speak the wire without building the UI, and it cannot rot: the gate compares it to the Rust shapes. |
+| TypeScript type generation for script bindings | `web/src/api/protocol.d.ts`, derived from `crates/protocol/src/protocol/mod.rs` by a test, checked in, gate-enforced | The UI keeps its own hand-maintained `core/protocol.ts` (constants, copy, `check-protocol` parity). The generated view is for client authors who speak the wire without building the UI, and it cannot rot: the gate compares it to the Rust shapes. |
 
 ## Phase 0 — landed with this commit: prompt-side context
 
-**What.** `crates/context/src/sources.rs`: `Limits`, `Need`, `Segment`, `Refusal`,
+**What.** `crates/context/src/sources/mod.rs`: `Limits`, `Need`, `Segment`, `Refusal`,
 one `render` function. Two sources today: the clock (`time`), and `@path`
 references read from the user's message.
 
@@ -299,4 +299,4 @@ allowed in every mode, `not_found` rather than an empty answer.
 | Compaction beyond bands | not planned | nothing has asked for it; the map is enough to read a fold |
 | ACP `fs/write_text_file`, `terminal/*` | refused, deliberately | both would act with this process's identity and leave no row in the log; each is answered with a refusal that says exactly that |
 | Driving a real third-party ACP agent | not done | no `codex-acp`, `zed` or equivalent is installed on this machine, and fetching one is a system change, not a build step |
-| TypeScript view of the wire types | done as a derived file | `web/src/api/protocol.d.ts` is generated from `crates/protocol/src/protocol.rs` by `crates/protocol/tests/typescript.rs` and compared on every gate run; an unmappable field stops the generator instead of being dropped. The UI's own `core/protocol.ts` stays hand-maintained and is covered by `check-protocol` |
+| TypeScript view of the wire types | done as a derived file | `web/src/api/protocol.d.ts` is generated from `crates/protocol/src/protocol/mod.rs` by `crates/protocol/tests/typescript.rs` and compared on every gate run; an unmappable field stops the generator instead of being dropped. The UI's own `core/protocol.ts` stays hand-maintained and is covered by `check-protocol` |

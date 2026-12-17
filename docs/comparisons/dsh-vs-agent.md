@@ -13,7 +13,7 @@
 - 重构版：`D:\h\`，24 个 Rust crate（写作时；当前 26），MIT，rustc 1.100.1（MSRV 1.100.1）；交接时 HEAD 是 `f4ccae4`（88 个提交），当前值以 `git log` 为准。
 - 性能数字取自 `docs/comparisons/dsh-comparison.md`，那次实测用的是本机安装的 **0.2.2-rc.1** npm 包，不是这份 rc.5 源码。版本差一个 rc，数字只作量级参考。
 
-一个容易混淆的点：DSH 自己有个叫 **agent** 的子系统（`packages/experimental/h*`），它是 GitHub/GitLab 的 PR/MR 集成，跟本项目 `agent` 没有任何关系。下文说"agent"均指 `agent`。
+一个容易混淆的点：DSH 自己有个叫 **agent** 的子系统（`packages/experimental/h*`），它是 GitHub/GitLab 的 PR/MR 集成，跟本项目 `H-Agent` 没有任何关系。下文说"agent"均指 `H-Agent`。
 
 ## 1. 一句话结论
 
@@ -35,7 +35,7 @@ DSH 是一个**可重配置的插件操作系统**，agent 是一个**固定内�
 | 根依赖 | 0 runtime / 91 dev（依赖下沉到子包） | 9 条外部依赖 + windows-sys |
 | 发布形态 | Electron exe 246 MB + asar 209 MB；CLI 走 Node | 单 exe **8,767,488 B** |
 | 启动 `--version` | 冷 1,470 ms / 热 160 ms（rc.1 安装包） | **约 5 ms** |
-| 进程内存 | 桌面 10 进程合计 **4,914 MB** | `agent web` idle **6.3 MB / 6 线程** |
+| 进程内存 | 桌面 10 进程合计 **4,914 MB** | `h-agent web` idle **6.3 MB / 6 线程** |
 
 DSH 的 155 万行不是注水：393 个子包各自有 README、类型契约、测试和 i18n 文件（`README.md` / `README.zh.md` / `.i18n.yaml` 三件套）。把文件数除以包数，每个包平均不到 10 个源文件——这是刻意拆细的边界，不是巨石。
 
@@ -80,7 +80,7 @@ DSH 仓库的 `docs/architecture.md` 开篇：
 | --- | --- | --- |
 | 组织单元 | Cordis 插件（运行时注册） | Rust crate（编译期链接） |
 | 内核可替换 | 是，loop/session/tools 都是服务 | 否，内核是代码 |
-| 扩展方式 | `ctx.*` 上注册服务/监听事件/patch 配置 | 实现 trait + 在 `wiring.rs` 接线 |
+| 扩展方式 | `ctx.*` 上注册服务/监听事件/patch 配置 | 实现 trait + 在 `crates/runtime/src/wiring/mod.rs` 接线 |
 | 配置叠加 | 四层 patch，最后写入者胜 | 单一 `config.json`，缺字段回落默认值 |
 | 热重载 | 支持（HMR） | 不支持，改配置要重启 |
 | 边界检查 | 运行时服务依赖 + 文档约定 | `archcheck` 编译后静态检查 |
@@ -101,7 +101,7 @@ agent 对应的是 Rust trait：`Tool`、`Provider`、`Runner`、`Sandbox`、`Po
 **插件的含义也不同**：
 
 - DSH 插件 = 进程内的 Cordis 插件，可以贡献服务、事件、效果，卸载时效果回滚；可以换掉模型适配器。
-- agent 插件 = 进程外 stdio JSON-RPC 子进程，只能贡献工具（`<plugin>.<tool>`）、prompt、hook；协议是固定的，不能换内核。它复用 `agent-mcp` 的 L1 传输，符合"插件语言由作者决定，宿主只讲协议"。
+- agent 插件 = 进程外 stdio JSON-RPC 子进程，只能贡献工具（`<plugin>.<tool>`）、prompt、hook；协议是固定的，不能换内核。它复用 `h-agent-mcp` 的 L1 传输，符合"插件语言由作者决定，宿主只讲协议"。
 
 实测 stdio JSON-RPC 往返（Node 父↔Node 子 2,000 次）：空 result **80.6 µs**、4 KB **118.3 µs**、64 KB **343.7 µs**。对照一次模型往返 1,203 ms，一次插件调用占 **0.007%**——这就是 agent 敢把插件放进程外的依据。
 
@@ -160,9 +160,9 @@ context/compressed, …
 
 **DSH**：压缩是**可选能力**（capability seam），不是 agent loop 的脊椎。三个事件 `compaction/start` / `compaction/summary` / `compaction/end` 构成一把**日志记录的锁**——start 最先写，end 最后写，所以中途崩溃留下的是"孤立的 start"（可检测），而不是"谎称完成的 end"。摘要本身不走事件进模型，而是挂在一条 `user/message` 上，带 `surfaceOp: { op: 'replace', startSeq, endSeq }`——这是 surface 唯一的变更操作。此外还有 `compaction-image-offload`（图片卸载）和 `compaction-tool-result-pruner`（工具结果裁剪）两个兄弟 provider。token 数、模型、raw 输出、usage 全部记进 summary 事件，保证"一次请求可从日志+代码重建"。
 
-**agent**：`agent-context`（L2）用一条 `context/compressed` 事件寻址 **seq 闭区间**，payload 为 `{blockId, from, to, summary, messages?}`。不重叠、id 唯一且是 32 hex、区间必须已被日志闭合。三个工具 `compress` / `decompress` / `search_context` 放在 CLI 层（因为 archcheck 禁同层边），通过 `HiddenHook` 接进 agent；`to_llm_messages_hiding` 做**两遍配对闭合**——隐藏一次工具调用必须带走它的结果，反之亦然，否则会发出"有 tool 消息没 call"的请求被 provider 拒。取回是读，不是改写，日志永不缩小。
+**agent**：`h-agent-context`（L2）用一条 `context/compressed` 事件寻址 **seq 闭区间**，payload 为 `{blockId, from, to, summary, messages?}`。不重叠、id 唯一且是 32 hex、区间必须已被日志闭合。三个工具 `compress` / `decompress` / `search_context` 放在 CLI 层（因为 archcheck 禁同层边），通过 `HiddenHook` 接进 agent；`to_llm_messages_hiding` 做**两遍配对闭合**——隐藏一次工具调用必须带走它的结果，反之亦然，否则会发出"有 tool 消息没 call"的请求被 provider 拒。取回是读，不是改写，日志永不缩小。
 
-| | DSH compaction | agent agent-context |
+| | DSH compaction | agent h-agent-context |
 | --- | --- | --- |
 | 事件 | 3 个（start/summary/end）+ surface replace | 1 个（context/compressed） |
 | 并发安全 | 日志锁，崩溃可检测 | 工具侧拒绝重叠 + 区间闭合检查 |
@@ -202,19 +202,19 @@ context/compressed, …
 
 | 能力 | DSH | agent |
 | --- | --- | --- |
-| 模型适配 | `ctx.llm` + 多 adapter，运行时可换 | `agent-llm` 内 openai 兼容，静态 |
+| 模型适配 | `ctx.llm` + 多 adapter，运行时可换 | `h-agent-llm` 内 openai 兼容，静态 |
 | 工具 | 40+ 工具包，schema DSL + 输出契约 + UI presenter | 10 个无条件 + 3 个网络/上下文 + 插件/MCP/专家/团队等条件工具 |
-| 沙箱 | `sandbox` / `sandbox-local` / `sandbox-policy` / `sandbox-windows-acl` | `agent-sandbox`：Windows job object + AppContainer 优先 / write-restricted token 回退、Linux bwrap 优先 / Landlock 回退、macOS sandbox-exec |
-| MCP | `packages/mcp/*`（4 个） | `agent-mcp`，stdio + HTTP |
-| 技能 | `packages/skill/*`（5 个）、`ui-skill` | `agent-skill` + `agent skill` 命令 + Office skill |
-| 子代理 | `packages/subagent/*`（9 个）、4 种后端 | `agent-subagent` + `agent-team`，单一本地 runner |
-| 团队 | `team/agent-team` + 共享任务板 + `ui-agent-team` | `agent-team` + 共享板 + `GET /api/collaboration/teams.ts` + 浏览器面板 |
-| 目标 | `goal/goal` + event-sourced + CAS revision | `agent-goal`，事件+续跑循环 |
-| 定时 | `schedule/*`（2 个） | `agent-schedule`，rrule 子集 |
-| 压缩 | 4 个 compaction 包 | `agent-context` 单 crate + 3 工具 |
+| 沙箱 | `sandbox` / `sandbox-local` / `sandbox-policy` / `sandbox-windows-acl` | `h-agent-sandbox`：Windows job object + AppContainer 优先 / write-restricted token 回退、Linux bwrap 优先 / Landlock 回退、macOS sandbox-exec |
+| MCP | `packages/mcp/*`（4 个） | `h-agent-mcp`，stdio + HTTP |
+| 技能 | `packages/skill/*`（5 个）、`ui-skill` | `h-agent-skill` + `h-agent skill` 命令 + Office skill |
+| 子代理 | `packages/subagent/*`（9 个）、4 种后端 | `h-agent-subagent` + `h-agent-team`，单一本地 runner |
+| 团队 | `team/h-agent-team` + 共享任务板 + `ui-agent-team` | `h-agent-team` + 共享板 + `GET /api/collaboration/teams.ts` + 浏览器面板 |
+| 目标 | `goal/goal` + event-sourced + CAS revision | `h-agent-goal`，事件+续跑循环 |
+| 定时 | `schedule/*`（2 个） | `h-agent-schedule`，rrule 子集 |
+| 压缩 | 4 个 compaction 包 | `h-agent-context` 单 crate + 3 工具 |
 | 附件 | `packages/attachment/*`（2 个）、`ui-attachment` | 存 `blobs/` + 引用进日志 + 模型可见 + 浏览器上传 |
 | present | `deliverables/tool-present` + `ui-deliverables` + git 工作树差异 | `present` 工具 + `GET /api/delivery/presents.ts` + 浏览器面板 |
-| worktree | `experimental/tool-worktree` + worktree service | `agent worktree` 工具，经 `agent-exec` |
+| worktree | `experimental/tool-worktree` + worktree service | `agent worktree` 工具，经 `h-agent-exec` |
 | Web UI | 62 个 `ui-*` 包 | 少量组件：transcript、能力面板、团队板、goal 药丸、交接面板、附件 |
 | 桌面壳 | Electron 应用 + Desktop Host | 无，只有 CLI + 本地 Web |
 
@@ -222,13 +222,13 @@ context/compressed, …
 
 `fs_read` / `fs_write` / `fs_edit` / `fs_glob` / `fs_grep` / `shell` / `todo_write` / `worktree` / `present` / `read_image` 是无条件的；`web_fetch`（+ 配置后的 `web_search`）、`compress` / `decompress` / `search_context`（有会话日志时）、`expert`（有名册时）、`team`（有 team 且 maxParallel>0）、`skill`、`subagent`（maxDepth>0）、`goal_end`（只在 goal 循环内）、以及每个 MCP / 插件工具。
 
-DSH 的本会话可见原生工具超过 60 个（bash / pwsh / persistent 版本、LSP、terminal、jobs、browser、computer、office、workflow、agent、session-query、subagent 控制、agent-team、webhook 等）。
+DSH 的本会话可见原生工具超过 60 个（bash / pwsh / persistent 版本、LSP、terminal、jobs、browser、computer、office、workflow、agent、session-query、subagent 控制、h-agent-team、webhook 等）。
 
 ## 8. 沙箱与安全
 
 | | DSH | agent |
 | --- | --- | --- |
-| 抽象 | `ctx.sandbox` capability seam，backend 可换；`confine(argv, policy)` 逐调用收窄 | `Enforcer` trait，按 OS 编译期选择；`agent-exec::Sandbox::for_policy` 用同一 `Spec` 重建 enforcer，一次调用一个策略 |
+| 抽象 | `ctx.sandbox` capability seam，backend 可换；`confine(argv, policy)` 逐调用收窄 | `Enforcer` trait，按 OS 编译期选择；`h-agent-exec::Sandbox::for_policy` 用同一 `Spec` 重建 enforcer，一次调用一个策略 |
 | Windows | 4 个包含 `sandbox-windows-acl` | job object + AppContainer 优先（package SID 管读写、`internetClient` 管网络），不可用时回退 write-restricted token + Low IL；两条路径都手写 Win32 FFI，不用 windows-sys |
 | Linux | `sandbox-local`：bwrap 探针 + Landlock 回退 | `bwrap` 优先：用本次 `Spec` 的真实 profile（只读主机根、私有 `/dev`/PID、workspace rw bind、私有 `/tmp`、按 `allow_net` 与 `netAllowlist` 决定网络命名空间）加 `true` 预检，失败回退 Landlock；ABI≥4 时可断网 |
 | 拒绝诊断 | `ConfinedArgv.denialSignatures` + `runnerFailureRules` | `Enforcer::denial_signatures` / `runner_failure_signatures` 按后端给出 stderr 方言；`Enforcement` 是显式字段（`full`/`partial`/`none`），runner 失败可再按退出码与 informational-line 收窄，`shell` 把非零退出分成命令失败 / 沙箱拒绝 / runner 失败并写 meta |
@@ -255,7 +255,7 @@ agent 的独特之处在于**把限制的成本摆在明面上**：Windows 优�
 | 最好一次 | 5,491 ms | 1,044 ms |
 | `--version` 冷 | 1,470 ms | ~5 ms |
 | `--version` 热 | 160 ms | ~5 ms |
-| idle 内存 | 桌面进程组合计 4,914 MB | `agent web` 6.3 MB |
+| idle 内存 | 桌面进程组合计 4,914 MB | `h-agent web` 6.3 MB |
 
 注意这是**量级对比，不是公平基准**：DSH 那 5.7 秒包含 Node 启动、profile 组装和插件激活；agent 的 1.2 秒是原生 CLI 直连同端点。DSH 的 4.9 GB 是十个进程（主进程 1,558 + 渲染 825 + 本会话 node agent 1,510 + utility/GPU）之和，与单进程 RSS 不可直接比。
 
@@ -267,7 +267,7 @@ agent 自己的六项 bench（`bench -strict` 三平台全绿）记录：`fsync`
 | --- | --- | --- |
 | 安装 | npm / Electron 安装包 / Python wheel | 单二进制 + `scripts/install/install.ps1` / `.sh` |
 | 跨平台 | Electron 三平台 + Node 任意平台 | 六平台交叉编译产物（release workflow），CI 用 native runner 出 artifact |
-| 前端更新 | HMR 热重载（部分 profile） | 改 `web/src` 必须 `vite build` → `cargo build --release` → 手工复制 `bin/agent.exe`（它不是 cargo 产物）|
+| 前端更新 | HMR 热重载（部分 profile） | 改 `web/src` 必须 `vite build` → `cargo build --release` → 手工复制 `bin/h-agent.exe`（它不是 cargo 产物）|
 | 版本演进 | rc 阶段明确声明会有破坏性变更 | `0.0.0-dev`，契约冻结在 `docs/contracts/` + 语料 |
 | 可审查性 | 运行时组合需 `--dump-config` 才可见 | 源码即结构，archcheck 强制层图 |
 

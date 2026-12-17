@@ -18,9 +18,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_config::Config;
-use agent_net::{Client, ClientOptions};
-use agent_protocol::MemoryEntry;
+use h_agent_config::Config;
+use h_agent_net::{Client, ClientOptions};
+use h_agent_protocol::MemoryEntry;
 use serde_json::Value;
 
 /// Rank one recall. `Err` is advisory: the caller falls back to lexical

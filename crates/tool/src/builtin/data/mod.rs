@@ -88,8 +88,8 @@ impl Tool for DataInspectTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "data_inspect".into(),
             description: "Describe a CSV, TSV, JSON or Markdown table before querying it: \
                 row count, column names, inferred types, null counts and a bounded sample. \

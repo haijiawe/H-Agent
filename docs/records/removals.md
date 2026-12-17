@@ -46,6 +46,7 @@
 | 2026-12-15 | `h` | `jw` | 26 个 crate 名（`jw-core`…`jw-kernel`）、`jw_*` 模块路径、60 个 `JW_*` 环境变量、`~/.jw`、WS 子协议 `jw.v1`、协议头 `X-JW-Protocol`、`bin/` 下的 `jw.exe`、AppContainer profile 前缀 `jw.sandbox.*`、`localStorage` 的 `jw.*` 键、OpenTelemetry 的 `jw.turn`/`jw.cost.*` 属性名 |
 | 2026-12-16 | `jw` | `wen` | 26 个 crate 名（`wen-core`…`wen-kernel`）、`wen_*` 模块路径、60 个 `WEN_*` 环境变量、`~/.wen`、WS 子协议 `wen.v1`、协议头 `X-WEN-Protocol`、`bin/` 下的 `wen.exe`、AppContainer profile 前缀 `wen.sandbox.*`、`localStorage` 的 `wen.*` 键、OpenTelemetry 的 `wen.turn`/`wen.cost.*` 属性名、`web/package-lock.json` 的 `h-web` 一并归位为 `wen-web` |
 | 2026-12-16（同日） | `wen` | `agent`（大写 `AGENT`） | 26 个 crate 名（`agent-core`…`agent-kernel`）、`agent_*` 模块路径、`AGENT_*` 环境变量、`~/.agent`、WS 子协议 `agent.v1`、协议头 `X-AGENT-Protocol`、`bin/` 下的 `agent.exe`、AppContainer profile 前缀 `agent.sandbox.*`、`localStorage` 的 `agent.*` 键、OpenTelemetry 的 `agent.turn`/`agent.cost.*` 属性名、`web/package-lock.json` 的 `agent-web`（当时一并加入的底层名字锁定已在下一条移除） |
+| 2026-12-17 | `agent`（大写 `AGENT`） | `H-Agent`（机器名 `h-agent`） | 26 个 crate 名（`h-agent-core`…`h-agent-kernel`）、`h_agent_*` 模块路径、CLI 与 `bin/` 下的 `h-agent`/`h-agent.exe`、helper 二进制 `h-agent-exec-helper`/`h-agent-plugin-native`/`h-agent-sandbox-helper`、`web/package-lock.json` 的 `h-agent-web`、根目录 `agent-evolution` → `H-Agent` 及 README/文档/仓库链接；刻意保留 `AGENT_*` 环境变量、`~/.agent`、`X-AGENT-Protocol`、`agent.v1`、cookie `agent_token`、`agent.sandbox.*`、`agent.*` localStorage/OpenTelemetry 键与 DPAPI 魔数 `AGENT_EVOLUTION-DPAPI-1`；`tests/conformance/cases/**` 只读语料未改 |
 
 ## 2026-12-16：移除底层名字锁定
 

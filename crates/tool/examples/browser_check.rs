@@ -8,8 +8,8 @@
 
 use std::fs;
 
-use agent_tool::builtin::BrowserCheck;
-use agent_tool::{Call, Tool};
+use h_agent_tool::builtin::BrowserCheck;
+use h_agent_tool::{Call, Tool};
 
 fn run() -> Result<(), String> {
     if !BrowserCheck::available() {

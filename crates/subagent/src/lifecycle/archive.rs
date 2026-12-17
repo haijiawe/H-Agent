@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use agent_core::{Error, ErrorKind, EventType, Result};
+use h_agent_core::{Error, ErrorKind, EventType, Result};
 
 use crate::authority;
 
@@ -103,7 +103,7 @@ pub fn payload(reason: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::{new_id, Event};
+    use h_agent_core::{new_id, Event};
     use std::path::PathBuf;
 
     fn scratch(label: &str) -> PathBuf {

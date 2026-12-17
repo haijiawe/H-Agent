@@ -1,4 +1,4 @@
-//! Integration tests for `agent-session`.
+//! Integration tests for `h-agent-session`.
 //!
 //! These tests use the shared oracle under `tests/`: the five event fixtures
 //! and the golden projection. Fixtures are copied to a temporary directory
@@ -11,15 +11,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use agent_core::event::{parse_log, Event, EventType};
-use agent_core::json::canonical;
-use agent_core::ErrorKind;
+use h_agent_core::event::{parse_log, Event, EventType};
+use h_agent_core::json::canonical;
+use h_agent_core::ErrorKind;
 use serde_json::{json, Value};
 
-use agent_session::decision::DecisionWatcher;
-use agent_session::fork::{fork, ForkOptions};
-use agent_session::projection::{Projection, TURN_ABORTED};
-use agent_session::store::{
+use h_agent_session::decision::DecisionWatcher;
+use h_agent_session::fork::{fork, ForkOptions};
+use h_agent_session::projection::{Projection, TURN_ABORTED};
+use h_agent_session::store::{
     read_values_after, read_values_before, visit_values, Options, Store, Tail,
 };
 

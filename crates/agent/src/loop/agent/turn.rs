@@ -2,8 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
-use agent_core::{Error, EventType};
-use agent_llm::Message;
+use h_agent_core::{Error, EventType};
+use h_agent_llm::Message;
 use serde_json::json;
 
 use crate::err::code_of;
@@ -232,8 +232,8 @@ impl Agent {
                         .and_then(serde_json::Value::as_array),
                 ) {
                     if !attachments.is_empty() {
-                        let projected = agent_session::projection::Message {
-                            kind: agent_session::projection::MESSAGE_USER.to_string(),
+                        let projected = h_agent_session::projection::Message {
+                            kind: h_agent_session::projection::MESSAGE_USER.to_string(),
                             attachments: attachments
                                 .iter()
                                 .filter_map(|value| serde_json::from_value(value.clone()).ok())

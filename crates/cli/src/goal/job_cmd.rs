@@ -1,0 +1,415 @@
+//! `h-agent job daemon` — run the workspace-scoped background-job host.
+//!
+//! A job tool call is otherwise owned by the harness process that made it. This
+//! daemon is the one long-lived owner that lets a later harness process read the
+//! same manifest and ask for a kill. It is deliberately explicit: it is never
+//! started by a tool call, runs in the foreground unless `--detach` is given, and
+//! carries the same sandbox mode the tool set was built with.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+use h_agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+
+use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
+
+pub const USAGE: &str = "usage: h-agent job daemon [flags]
+       h-agent job stop [--workspace <dir>] [--json]
+
+Run or stop the background-job host for one workspace. While it is alive, the
+`job` tool submits starts and kills to it instead of owning the child in the
+harness process, so a later harness can still read the log and stop the child.
+
+`stop` writes one request, waits up to 5 seconds for the daemon pid to exit, and
+reports a timeout instead of claiming the daemon stopped.
+
+Flags:
+  --workspace <dir>   workspace whose .agent/jobs this command owns (default: .)
+  --sandbox <mode>    read-only | workspace-write | full-access (default: config)
+  --detach            start a detached copy and return (Windows)
+  --json              print one JSON object after a detached start or a stop
+
+exit: 0 daemon started (or stopped cleanly), 1 runtime error, 2 usage error
+";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Daemon,
+    Stop,
+}
+
+#[derive(Debug)]
+struct Options {
+    command: Command,
+    workspace: PathBuf,
+    sandbox: Option<String>,
+    detach: bool,
+    json: bool,
+}
+
+fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
+    let mut command: Option<Command> = None;
+    let mut workspace: Option<PathBuf> = None;
+    let mut sandbox: Option<String> = None;
+    let mut detach = false;
+    let mut json = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        index += 1;
+        match arg.as_str() {
+            "daemon" => {
+                if command.replace(Command::Daemon).is_some() {
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent job: only one subcommand is allowed\n\n{USAGE}"
+                    );
+                    return Err(EXIT_USAGE);
+                }
+            }
+            "stop" => {
+                if command.replace(Command::Stop).is_some() {
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent job: only one subcommand is allowed\n\n{USAGE}"
+                    );
+                    return Err(EXIT_USAGE);
+                }
+            }
+            "--workspace" => {
+                let Some(value) = args.get(index) else {
+                    let _ = writeln!(stderr, "h-agent job: --workspace needs a value\n\n{USAGE}");
+                    return Err(EXIT_USAGE);
+                };
+                workspace = Some(PathBuf::from(value));
+                index += 1;
+            }
+            "--sandbox" => {
+                let Some(value) = args.get(index) else {
+                    let _ = writeln!(stderr, "h-agent job: --sandbox needs a value\n\n{USAGE}");
+                    return Err(EXIT_USAGE);
+                };
+                sandbox = Some(value.clone());
+                index += 1;
+            }
+            "--detach" => detach = true,
+            "--json" => json = true,
+            "-h" | "-help" | "--help" => {
+                let _ = writeln!(stderr, "{USAGE}");
+                return Err(EXIT_USAGE);
+            }
+            other => {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent job: unexpected argument {other:?}\n\n{USAGE}"
+                );
+                return Err(EXIT_USAGE);
+            }
+        }
+    }
+    let Some(command) = command else {
+        let _ = writeln!(stderr, "h-agent job: expected `daemon` or `stop`\n\n{USAGE}");
+        return Err(EXIT_USAGE);
+    };
+    if command == Command::Stop && (sandbox.is_some() || detach) {
+        let _ = writeln!(
+            stderr,
+            "h-agent job: `stop` takes only --workspace and --json; the daemon's sandbox was fixed when it started\n\n{USAGE}"
+        );
+        return Err(EXIT_USAGE);
+    }
+    Ok(Options {
+        command,
+        workspace: workspace.unwrap_or_else(|| PathBuf::from(".")),
+        sandbox,
+        detach,
+        json,
+    })
+}
+
+/// The mode the daemon will enforce. It is the same resolution `chat` and `web`
+/// use: an explicit flag wins, then `config.json`, and an unknown value is a
+/// usage error rather than a silent fallback.
+fn resolve_mode(flag: Option<&str>, cfg: &h_agent_config::Config) -> Result<SandboxMode, i32> {
+    let raw = flag.unwrap_or(cfg.sandbox.as_str());
+    mode_from_str(raw).ok_or(EXIT_USAGE)
+}
+
+pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let options = match parse(args, stderr) {
+        Ok(options) => options,
+        Err(code) => return code,
+    };
+    if options.command == Command::Stop {
+        return stop(options.workspace.as_path(), options.json, stdout, stderr);
+    }
+    let path = match h_agent_config::default_path() {
+        Ok(path) => path,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "h-agent job: config path: {}",
+                one_line(&err.to_string())
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    let cfg = match h_agent_config::Config::load(&path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: config: {}", one_line(&err.to_string()));
+            return EXIT_FAILURE;
+        }
+    };
+    let mode = match resolve_mode(options.sandbox.as_deref(), &cfg) {
+        Ok(mode) => mode,
+        Err(code) => {
+            let _ = writeln!(
+                stderr,
+                "h-agent job: unknown sandbox {:?}; use read-only, workspace-write or full-access\n\n{USAGE}",
+                options.sandbox.as_deref().unwrap_or(cfg.sandbox.as_str())
+            );
+            return code;
+        }
+    };
+
+    if options.detach {
+        return detach(
+            options.workspace.as_path(),
+            mode,
+            options.json,
+            stdout,
+            stderr,
+        );
+    }
+
+    let mut spec = SandboxSpec::new(mode);
+    spec.workspace = options.workspace.to_string_lossy().into_owned();
+    let grants = crate::grants::effective(&cfg);
+    crate::grants::apply_to_spec(&mut spec, &grants);
+    let enforcer: Arc<dyn h_agent_sandbox::Enforcer> = match h_agent_sandbox::new(spec.clone(), None) {
+        Ok(enforcer) => Arc::from(enforcer),
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: sandbox: {}", one_line(err.message()));
+            return EXIT_FAILURE;
+        }
+    };
+    let sandbox = crate::exec_sandbox::tool_sandbox_with_spec(enforcer, spec);
+    let stop = Arc::new(AtomicBool::new(false));
+    match h_agent_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr) {
+        Ok(()) => EXIT_OK,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: {}", one_line(&err));
+            EXIT_FAILURE
+        }
+    }
+}
+
+/// Ask the daemon for `workspace` to stop and wait for its pid to disappear.
+fn stop(
+    workspace: &std::path::Path,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    match h_agent_tool::stop_job_daemon(workspace, Duration::from_secs(5)) {
+        Ok(()) => {
+            if json {
+                let body = serde_json::json!({
+                    "stopped": true,
+                    "workspace": workspace.to_string_lossy(),
+                });
+                let _ = writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&body).unwrap_or_default()
+                );
+            } else {
+                let _ = writeln!(
+                    stdout,
+                    "h-agent job daemon: stopped for {}",
+                    workspace.display()
+                );
+            }
+            EXIT_OK
+        }
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: {}", one_line(&err));
+            EXIT_FAILURE
+        }
+    }
+}
+
+/// Start a copy of this command without `--detach`, with null standard streams.
+/// The parent waits for the child's manifest and verifies its pid is alive, so a
+/// failed spawn is not reported as a running daemon.
+fn detach(
+    workspace: &std::path::Path,
+    mode: SandboxMode,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    #[cfg(not(windows))]
+    {
+        let _ = (workspace, mode, json, stdout);
+        let _ = writeln!(
+            stderr,
+            "h-agent job: --detach is implemented only on Windows; run `h-agent job daemon` in a terminal"
+        );
+        EXIT_FAILURE
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(err) => {
+                let _ = writeln!(stderr, "h-agent job: current exe: {err}");
+                return EXIT_FAILURE;
+            }
+        };
+        let mode_name = match mode {
+            SandboxMode::ReadOnly => "read-only",
+            SandboxMode::WorkspaceWrite => "workspace-write",
+            SandboxMode::FullAccess => "full-access",
+        };
+        let workspace = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+        let mut command = Command::new(exe);
+        command
+            .arg("job")
+            .arg("daemon")
+            .arg("--workspace")
+            .arg(&workspace)
+            .arg("--sandbox")
+            .arg(mode_name)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(DETACHED_PROCESS);
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                let _ = writeln!(stderr, "h-agent job: could not start the daemon: {err}");
+                return EXIT_FAILURE;
+            }
+        };
+        let manifest = workspace.join(".agent").join("jobs").join("daemon.json");
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(bytes) = std::fs::read(&manifest) {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    let pid = value.get("pid").and_then(|pid| pid.as_u64()).unwrap_or(0) as u32;
+                    if pid != 0 && h_agent_exec::process_alive(pid) {
+                        if json {
+                            let body = serde_json::json!({
+                                "pid": pid,
+                                "workspace": workspace.to_string_lossy(),
+                                "sandbox": mode_name,
+                            });
+                            let _ = writeln!(
+                                stdout,
+                                "{}",
+                                serde_json::to_string_pretty(&body).unwrap_or_default()
+                            );
+                        } else {
+                            let _ = writeln!(
+                                stdout,
+                                "h-agent job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
+                                workspace.display()
+                            );
+                        }
+                        return EXIT_OK;
+                    }
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent job: started pid {} but no live daemon manifest appeared at {}; \
+                     check whether another daemon owns this workspace",
+                    child.id(),
+                    manifest.display()
+                );
+                return EXIT_FAILURE;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn the_daemon_subcommand_accepts_its_flags() {
+        let mut err = Vec::new();
+        let parsed = parse(
+            &args(&[
+                "daemon",
+                "--workspace",
+                "repo",
+                "--sandbox",
+                "workspace-write",
+                "--detach",
+            ]),
+            &mut err,
+        )
+        .expect("flags parse");
+        assert_eq!(parsed.command, Command::Daemon);
+        assert_eq!(parsed.workspace, PathBuf::from("repo"));
+        assert_eq!(parsed.sandbox.as_deref(), Some("workspace-write"));
+        assert!(parsed.detach);
+    }
+
+    #[test]
+    fn stop_takes_a_workspace_but_not_a_sandbox() {
+        let mut err = Vec::new();
+        let parsed = parse(&args(&["stop", "--workspace", "repo"]), &mut err).expect("stop parses");
+        assert_eq!(parsed.command, Command::Stop);
+        assert_eq!(parsed.workspace, PathBuf::from("repo"));
+
+        let code = parse(&args(&["stop", "--sandbox", "read-only"]), &mut err).unwrap_err();
+        assert_eq!(code, EXIT_USAGE);
+        assert!(String::from_utf8_lossy(&err).contains("takes only --workspace"));
+    }
+
+    #[test]
+    fn a_missing_subcommand_is_a_usage_error() {
+        let mut err = Vec::new();
+        assert_eq!(parse(&args(&["--json"]), &mut err).unwrap_err(), EXIT_USAGE);
+        assert!(String::from_utf8_lossy(&err).contains("expected `daemon` or `stop`"));
+    }
+
+    #[test]
+    fn an_unknown_flag_is_a_usage_error() {
+        let mut err = Vec::new();
+        let code = parse(&args(&["daemon", "--nope"]), &mut err).unwrap_err();
+        assert_eq!(code, EXIT_USAGE);
+        assert!(String::from_utf8_lossy(&err).contains("unexpected argument"));
+    }
+
+    #[test]
+    fn an_unknown_sandbox_mode_is_refused() {
+        let mut err = Vec::new();
+        let parsed = parse(&args(&["daemon", "--sandbox", "wide-open"]), &mut err)
+            .expect("parse accepts any value");
+        let cfg = h_agent_config::Config::default();
+        assert_eq!(
+            resolve_mode(parsed.sandbox.as_deref(), &cfg),
+            Err(EXIT_USAGE)
+        );
+    }
+}

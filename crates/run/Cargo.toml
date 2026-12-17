@@ -1,5 +1,5 @@
 [package]
-name = "agent-run"
+name = "h-agent-run"
 description = "durable run records: status, lease, cancellation, orphan detection"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-core = { path = "../core" }
+h-agent-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true

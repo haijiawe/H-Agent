@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agent_core::ErrorKind;
-use agent_team::{Mailbox, Message};
+use h_agent_core::ErrorKind;
+use h_agent_team::{Mailbox, Message};
 
 fn temp_dir(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);

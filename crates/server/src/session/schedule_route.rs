@@ -1,6 +1,6 @@
 //! Scheduled tasks as a wire value and two small write operations.
 //!
-//! Layer L3. `agent-schedule` owns the registry (`<dataDir>/schedule/tasks.json`);
+//! Layer L3. `h-agent-schedule` owns the registry (`<dataDir>/schedule/tasks.json`);
 //! this module carries it to the browser and accepts the two writes the
 //! console needs: add one task, remove one task. Three rules follow:
 //!
@@ -18,8 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use agent_core::ErrorKind;
-use agent_schedule::{parse_rule, Registry, Task, DEFAULT_SANDBOX};
+use h_agent_core::ErrorKind;
+use h_agent_schedule::{parse_rule, Registry, Task, DEFAULT_SANDBOX};
 
 /// One row of the answer: the task as stored, plus the next instant the rule
 /// produces. `nextMs` is `null` when the rule has no further occurrence --
@@ -65,7 +65,7 @@ pub struct AddRequest {
     pub rule: String,
     pub prompt: String,
     /// Session to continue when the task fires; absent means a fresh session
-    /// per occurrence, exactly like `agent schedule add` without `--target`.
+    /// per occurrence, exactly like `h-agent schedule add` without `--target`.
     #[serde(default)]
     pub target: Option<String>,
     /// DTSTART in epoch milliseconds. Missing means "now, on the minute", the
@@ -113,8 +113,8 @@ pub enum Problem {
 /// A registry that will not parse answers an empty list plus one diagnostic:
 /// the route still explains itself, and the operator still learns the path.
 pub fn report(data_dir: &std::path::Path, now_ms: i64) -> Report {
-    // 目录名必须是单数 `schedule`：`agent schedule` 的 CLI 写的是
-    // `crates/cli/src/goal/schedulecmd.rs:208` 的 `dir.join("schedule")`。我第一版
+    // 目录名必须是单数 `schedule`：`h-agent schedule` 的 CLI 写的是
+    // `crates/cli/src/goal/schedule_cmd.rs:208` 的 `dir.join("schedule")`。我第一版
     // 写成复数 `schedules`，于是路由读的是一个永远没人写的目录 —— 空列表看着
     // 合理，实际是读错了地方。
     let registry = Registry::open(data_dir.join("schedule"));
@@ -224,7 +224,7 @@ pub fn add(
         // `<dataDir>/sessions/<target>.jsonl`. Accepting an arbitrary string
         // here stores a task that could name a path or fail on every tick;
         // reject it at the edge with the same shape the chat CLI enforces.
-        if !agent_core::SessionId::is_valid(target) {
+        if !h_agent_core::SessionId::is_valid(target) {
             return Err(Problem::Invalid(
                 "target must be 1-128 letters, digits, '.', '_' or '-', starting with a letter or digit"
                     .to_string(),

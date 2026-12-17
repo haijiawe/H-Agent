@@ -14,11 +14,11 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub(crate) use agent_core::now_millis;
+pub(crate) use h_agent_core::now_millis;
 
 /// The longest name accepted for a run, worker or task id.
 pub const MAX_NAME_LEN: usize = 64;

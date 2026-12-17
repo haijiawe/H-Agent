@@ -71,7 +71,7 @@ pub fn summarize(data_dir: &Path, session: &str) -> Result<Usage, SummaryError> 
             ))))
         }
     }
-    let store = agent_session::Store::open(&path, agent_session::store::configured())
+    let store = h_agent_session::Store::open(&path, h_agent_session::store::configured())
         .map_err(|error| SummaryError::Unreadable(Unreadable(error.message().to_string())))?;
     let mut usage = Usage {
         session: session.to_string(),
@@ -128,21 +128,21 @@ pub enum SummaryError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
     use serde_json::json;
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "agent-usage-{name}-{}-{}",
             std::process::id(),
-            agent_core::new_id().unwrap_or_default()
+            h_agent_core::new_id().unwrap_or_default()
         ));
         std::fs::create_dir_all(dir.join("sessions")).expect("create");
         dir
     }
 
-    fn append(store: &agent_session::Store, session: &str, typ: EventType, payload: Value) {
-        let event = agent_core::Event::new(session, typ, Some(payload));
+    fn append(store: &h_agent_session::Store, session: &str, typ: EventType, payload: Value) {
+        let event = h_agent_core::Event::new(session, typ, Some(payload));
         store.append(&event).expect("append");
     }
 
@@ -151,7 +151,7 @@ mod tests {
         let dir = scratch("totals");
         let path = dir.join("sessions").join("s1.jsonl");
         let store =
-            agent_session::Store::open(&path, agent_session::store::configured()).expect("open");
+            h_agent_session::Store::open(&path, h_agent_session::store::configured()).expect("open");
         append(
             &store,
             "s1",

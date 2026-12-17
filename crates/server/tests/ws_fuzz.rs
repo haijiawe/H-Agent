@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-use agent_server::WS_SUBPROTOCOL;
+use h_agent_server::WS_SUBPROTOCOL;
 use common::Fixture;
 
 mod common;

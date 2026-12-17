@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use agent_core::{Error, ErrorKind, Result as CoreResult};
+use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::{Mode, Platform, Spec, Support, ERR_CLOSED, ERR_UNAVAILABLE};
 

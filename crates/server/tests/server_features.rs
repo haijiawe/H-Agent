@@ -3,10 +3,10 @@
 //! loopback-only binding, and turn control. Everything runs against a real
 //! loopback listener with no model in the loop.
 
-use agent_core::{Event, EventType};
-use agent_protocol::SnapshotFrame;
-use agent_server::api::{Options, StaticSource, TurnContext, TurnRunner};
-use agent_server::{RateLimit, Server, WS_SUBPROTOCOL};
+use h_agent_core::{Event, EventType};
+use h_agent_protocol::SnapshotFrame;
+use h_agent_server::api::{Options, StaticSource, TurnContext, TurnRunner};
+use h_agent_server::{RateLimit, Server, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -56,14 +56,14 @@ impl TurnRunner for HoldRunner {
         context: &TurnContext,
         _session: &str,
         _text: &str,
-    ) -> agent_core::Result<()> {
+    ) -> h_agent_core::Result<()> {
         while !self.stop.load(Ordering::Relaxed) && !context.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())
     }
 
-    fn cancel(&self) -> agent_core::Result<()> {
+    fn cancel(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -310,7 +310,7 @@ impl TurnRunner for DeltaRunner {
         context: &TurnContext,
         _session: &str,
         _text: &str,
-    ) -> agent_core::Result<()> {
+    ) -> h_agent_core::Result<()> {
         context.reasoning(1, 1, "思考");
         thread::sleep(Duration::from_millis(300));
         context.delta(1, 1, "正文");
@@ -318,7 +318,7 @@ impl TurnRunner for DeltaRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> agent_core::Result<()> {
+    fn cancel(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -896,11 +896,11 @@ impl TurnRunner for QuickRunner {
         _context: &TurnContext,
         _session: &str,
         _text: &str,
-    ) -> agent_core::Result<()> {
+    ) -> h_agent_core::Result<()> {
         Ok(())
     }
 
-    fn cancel(&self) -> agent_core::Result<()> {
+    fn cancel(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -1366,15 +1366,15 @@ fn the_capability_report_is_served_before_any_session_exists() {
         addr: "127.0.0.1:0".to_string(),
         data_dir: unique_dir("capabilities"),
         version: "feature-test".to_string(),
-        capabilities: agent_server::Report {
+        capabilities: h_agent_server::Report {
             mode: "workspace-write".to_string(),
             workspace: "C:/work".to_string(),
             model: "m1".to_string(),
             plugins: vec![
-                agent_server::Entry::new("counter", "1.0.0 (node runtime)", true),
-                agent_server::Entry::inactive("ghost", "0.1.0 (node runtime), not enabled"),
+                h_agent_server::Entry::new("counter", "1.0.0 (node runtime)", true),
+                h_agent_server::Entry::inactive("ghost", "0.1.0 (node runtime), not enabled"),
             ],
-            skills: vec![agent_server::Entry::new("deploy", "ship it", true)],
+            skills: vec![h_agent_server::Entry::new("deploy", "ship it", true)],
             ..Default::default()
         },
         ..Options::default()
@@ -1475,7 +1475,7 @@ fn the_present_route_creates_nothing() {
 }
 
 /// A fixture whose data dir is a path the test already prepared, so a board can
-/// be written the way `agent team run` writes one before the server starts.
+/// be written the way `h-agent team run` writes one before the server starts.
 fn fixture_for(data_dir: &Path) -> Fixture {
     Fixture::start(Options {
         addr: "127.0.0.1:0".to_string(),
@@ -1578,7 +1578,7 @@ fn a_board_written_by_hand_is_listed() {
     let row = &boards[0];
     assert_eq!(row["board"], "release-squad-20261118-002223");
     assert_eq!(row["team"], "release-squad");
-    // Chosen by `agent team run` and persisted nowhere, so it is an honest null
+    // Chosen by `h-agent team run` and persisted nowhere, so it is an honest null
     // rather than a number this process would have had to invent.
     assert!(row.get("parallel").is_some(), "{row}");
     assert!(row["parallel"].is_null(), "{row}");
@@ -1883,9 +1883,9 @@ fn a_server_embedded_in_a_test_still_names_every_capability_group() {
 fn seed_child_log(root: &Path, child: &str, parent: &str, turns: u32) {
     let dir = root.join("sessions");
     fs::create_dir_all(&dir).expect("sessions dir");
-    let store = agent_session::Store::open(
+    let store = h_agent_session::Store::open(
         dir.join(format!("{child}.jsonl")),
-        agent_session::Options::default(),
+        h_agent_session::Options::default(),
     )
     .expect("open child log");
     let head = Event::new(
@@ -2052,7 +2052,7 @@ impl TurnRunner for PlanWatcher {
         context: &TurnContext,
         _session: &str,
         _text: &str,
-    ) -> agent_core::Result<()> {
+    ) -> h_agent_core::Result<()> {
         self.seen
             .lock()
             .expect("plan watcher poisoned")
@@ -2060,7 +2060,7 @@ impl TurnRunner for PlanWatcher {
         Ok(())
     }
 
-    fn cancel(&self) -> agent_core::Result<()> {
+    fn cancel(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -2347,13 +2347,13 @@ fn an_external_rename_invalidates_the_cached_fold() {
     let before: Value = serde_json::from_slice(&bytes).expect("detail");
     assert!(before["title"].as_str().unwrap_or_default().is_empty());
 
-    // A different Store handle is the same shape as `agent goal` appending
+    // A different Store handle is the same shape as `h-agent goal` appending
     // behind the server's back. The next read must notice the new length.
     let path = fixture
         .data_dir()
         .join("sessions")
         .join(format!("{session}.jsonl"));
-    let store = agent_session::Store::open(&path, agent_session::store::Options::default())
+    let store = h_agent_session::Store::open(&path, h_agent_session::store::Options::default())
         .expect("open second store");
     let event = Event::new(
         &session,

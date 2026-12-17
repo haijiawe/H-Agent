@@ -2,7 +2,7 @@
 //!
 //! This is deliberately narrower than a remote sandbox: it executes one
 //! command line on an SSH host, under a remote workspace, and returns the
-//! remote exit status and output through the same `agent-exec` pipe the local
+//! remote exit status and output through the same `h-agent-exec` pipe the local
 //! shell uses. The `fs_*` tools still read and write the local workspace; the
 //! caller must arrange for the remote workspace to be a live, writable copy of
 //! that tree (a shared mount or an operator-managed bidirectional sync). A
@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use agent_exec::{Command, Pipe};
+use h_agent_exec::{Command, Pipe};
 
 /// Stable text for an invalid SSH target or workspace.
 pub const ERR_REMOTE_INVALID: &str = "remote: invalid ssh target or workspace";

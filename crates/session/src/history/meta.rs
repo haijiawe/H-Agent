@@ -3,10 +3,10 @@
 //! The full [`Snapshot`](super::projection::Snapshot) and the server's
 //! lightweight session state both need the same answer for title, model,
 //! workbench, approval, sandbox, plan mode, workspace and end reason. Keeping a
-//! second copy of those rules in `agent-runtime` let the two drift. This module
+//! second copy of those rules in `h-agent-runtime` let the two drift. This module
 //! owns the fold; readers embed it instead of re-decoding the same rows.
 
-use agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_core::{Error, ErrorKind, Event, Result};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 

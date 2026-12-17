@@ -4,7 +4,7 @@
 //! `callId` / `call_id`, camel and snake usage keys) through these fields so a
 //! historical row reads the same everywhere.
 
-use agent_core::Event;
+use h_agent_core::Event;
 use serde::Deserialize;
 use serde_json::Value;
 

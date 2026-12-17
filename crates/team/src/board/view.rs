@@ -19,7 +19,7 @@
 
 use std::path::Path;
 
-use agent_core::Result;
+use h_agent_core::Result;
 
 use crate::board::{Board, Status, Task};
 use crate::journal::Journal;

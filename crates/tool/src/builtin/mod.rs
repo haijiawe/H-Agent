@@ -81,7 +81,7 @@ pub mod web;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_exec::{Runner, Sandbox};
+use h_agent_exec::{Runner, Sandbox};
 
 use crate::asker::Asker;
 use crate::remote::RemoteShell;
@@ -161,7 +161,7 @@ pub use worktree::{RemoteWorktreeTool, WorktreeTool};
 pub struct Options {
     pub limits: Limits,
     /// Network client. Without it, `web_fetch` and `web_search` are absent.
-    pub net: Option<Arc<agent_net::Client>>,
+    pub net: Option<Arc<h_agent_net::Client>>,
     /// Search endpoint and key. Both must be present for `web_search`.
     pub search: Option<SearchConfig>,
     /// Where `present` writes its manifest.
@@ -192,7 +192,7 @@ pub struct Options {
     /// has nothing to say in a turn nobody is looping over, and offering it
     /// would let the model believe a sentence it wrote stopped something.
     pub goal: bool,
-    /// Evaluation-only `final_answer`. The tool exists so `agent eval` can
+    /// Evaluation-only `final_answer`. The tool exists so `h-agent eval` can
     /// read an exact value from `meta.finalAnswer`; a normal chat has no
     /// evaluator and already ends with assistant text. Registering it in every
     /// turn let a model call it and leave the CLI with an empty final message.
@@ -370,7 +370,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // log, so every mode (and remote file mode) can offer it.
     tools.push(Arc::new(ProgressTool));
 
-    // Evaluation-only: `agent eval` needs a machine-readable answer, while a
+    // Evaluation-only: `h-agent eval` needs a machine-readable answer, while a
     // normal turn's assistant text is already the answer. Keeping this out of
     // the chat tool surface is what stops a model from ending a chat with an
     // 8 KiB value the CLI never renders.

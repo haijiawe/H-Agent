@@ -1,11 +1,11 @@
-//! The shell builtin. All process creation goes through `agent-exec`.
+//! The shell builtin. All process creation goes through `h-agent-exec`.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
+use h_agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -127,7 +127,7 @@ impl Tool for ShellTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
         let remote = self.remote.as_ref();
         let containment = match remote {
             Some(remote) => format!(
@@ -188,7 +188,7 @@ impl Tool for ShellTool {
                 json!({"type":"string","description":"Stable token for a side-effecting command. Reusing it after a crash returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
             );
         }
-        agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "shell".into(),
             description,
             schema: json!({
@@ -719,7 +719,7 @@ fn sandbox_notes(
 }
 
 fn compose_shell_result(
-    run_error: Option<agent_exec::Error>,
+    run_error: Option<h_agent_exec::Error>,
     executed: &ExecResult,
     prepared: &PreparedShell,
     note: &str,
@@ -883,7 +883,7 @@ fn classify_sandbox_outcome(
     if executed.exit_code == 0 {
         return None;
     }
-    let raw_stderr = agent_exec::decode_console_text(&executed.stderr);
+    let raw_stderr = h_agent_exec::decode_console_text(&executed.stderr);
     let stderr = raw_stderr.to_ascii_lowercase();
     let runner_codes = sandbox.runner_failure_exit_codes();
     if runner_codes.is_empty() || runner_codes.contains(&executed.exit_code) {
@@ -1053,7 +1053,7 @@ fn success_header(
     if result.truncated {
         lines.push(format!(
             "[note] the command wrote more than the {} MiB capture cap on a stream; what follows is a prefix",
-            agent_exec::DEFAULT_MAX_OUTPUT_BYTES >> 20
+            h_agent_exec::DEFAULT_MAX_OUTPUT_BYTES >> 20
         ));
     }
     lines.push(format!("[exit code {}]", result.exit_code));
@@ -1062,13 +1062,13 @@ fn success_header(
 
 fn compose(header: &str, stdout: &[u8], stderr: &[u8]) -> String {
     let mut out = header.to_string();
-    let stdout = agent_exec::decode_console_text(stdout);
+    let stdout = h_agent_exec::decode_console_text(stdout);
     let stdout = stdout.trim_end_matches('\n');
     if !stdout.is_empty() {
         out.push_str("\n\n");
         out.push_str(stdout);
     }
-    let stderr = agent_exec::decode_console_text(stderr);
+    let stderr = h_agent_exec::decode_console_text(stderr);
     let stderr = stderr.trim_end_matches('\n');
     if !stderr.is_empty() {
         out.push_str("\n\n");
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[derive(Default)]
     struct FakeRunner {
-        result: Mutex<Option<agent_core::Result<ExecResult>>>,
+        result: Mutex<Option<h_agent_core::Result<ExecResult>>>,
         calls: AtomicBool,
         saw_sandbox: AtomicBool,
         last_path: Mutex<String>,
@@ -1095,7 +1095,7 @@ mod tests {
     }
 
     impl Runner for FakeRunner {
-        fn run(&self, command: Command) -> agent_core::Result<ExecResult> {
+        fn run(&self, command: Command) -> h_agent_core::Result<ExecResult> {
             self.calls.store(true, Ordering::SeqCst);
             self.saw_sandbox
                 .store(command.sandbox.is_some(), Ordering::SeqCst);
@@ -1116,7 +1116,7 @@ mod tests {
             "fake"
         }
 
-        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> h_agent_core::Result<()> {
             Ok(())
         }
     }
@@ -1350,7 +1350,7 @@ mod tests {
             "signature-test"
         }
 
-        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> h_agent_core::Result<()> {
             Ok(())
         }
 
@@ -1374,7 +1374,7 @@ mod tests {
     /// Records the policy a one-call fork asked for, and returns a sandbox
     /// with no denial signatures so the command itself runs normally.
     struct ForkingSandbox {
-        seen: Mutex<Vec<agent_exec::SandboxPolicy>>,
+        seen: Mutex<Vec<h_agent_exec::SandboxPolicy>>,
     }
 
     impl ForkingSandbox {
@@ -1390,8 +1390,8 @@ mod tests {
             "forking-test"
         }
 
-        fn policy(&self) -> agent_exec::SandboxPolicy {
-            agent_exec::SandboxPolicy {
+        fn policy(&self) -> h_agent_exec::SandboxPolicy {
+            h_agent_exec::SandboxPolicy {
                 mode: "workspace-write".to_string(),
                 workspace: std::env::temp_dir().to_string_lossy().into_owned(),
                 extra_write: vec!["C:\\granted-base".to_string()],
@@ -1401,8 +1401,8 @@ mod tests {
 
         fn for_policy(
             &self,
-            policy: &agent_exec::SandboxPolicy,
-        ) -> agent_core::Result<Option<Arc<dyn Sandbox>>> {
+            policy: &h_agent_exec::SandboxPolicy,
+        ) -> h_agent_core::Result<Option<Arc<dyn Sandbox>>> {
             self.seen.lock().unwrap().push(policy.clone());
             Ok(Some(Arc::new(SignatureSandbox {
                 denial: &[],
@@ -1412,7 +1412,7 @@ mod tests {
             })))
         }
 
-        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> h_agent_core::Result<()> {
             Ok(())
         }
     }

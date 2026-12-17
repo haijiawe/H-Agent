@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use agent_core::Event;
+use h_agent_core::Event;
 use serde_json::Value;
 
 use super::decode::message_usage;
@@ -98,7 +98,7 @@ impl UsageProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
     use serde_json::json;
 
     #[test]

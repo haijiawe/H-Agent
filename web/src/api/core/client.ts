@@ -254,7 +254,7 @@ export interface ListSessionsOptions {
  *
  * It is the protocol's Attachment plus the two optional members the server's
  * own struct declares — `mediaType` and `name` at
- * crates/protocol/src/protocol.rs:180-193, both `Option<String>` and both
+ * crates/protocol/src/protocol/mod.rs:180-193, both `Option<String>` and both
  * recorded per attachment (`server.rs:2021-2022`). The generated
  * `protocol.ts` predates them and is owned elsewhere, so they are added here
  * rather than restated there: this is the `Attachment` type, not a copy of it,
@@ -509,7 +509,7 @@ export interface AgentApi {
   capabilities(): Promise<CapabilityReport>;
   /** The model line this process started with; a read-only snapshot. */
   providers(): Promise<ProviderReport>;
-  /** The same read-only environment report as `agent doctor`. */
+  /** The same read-only environment report as `h-agent doctor`. */
   doctor(): Promise<DoctorReport>;
   /** Totals from the derived session index; `available:false` before the first rebuild. */
   indexStats(): Promise<IndexReport>;
@@ -540,7 +540,7 @@ export interface AgentApi {
   providerOAuthStatus(id: string): Promise<ProviderOAuthStatus>;
   /** Make one minimal real request to a line; a failed probe is still a 200. */
   probeProvider(provider: string, model: string, account: string): Promise<ProviderProbe>;
-  /** Team boards `agent team run` left in the data dir; one GET, no session. */
+  /** Team boards `h-agent team run` left in the data dir; one GET, no session. */
   teams(): Promise<TeamBoardReport>;
   /** The goal a session pursues, or null when it pursues none. */
   getGoal(id: string): Promise<Goal | null>;
@@ -603,7 +603,7 @@ export interface AgentApi {
 
   /**
    * The last CLI-recorded verify and pull-request reports for one session.
-   * Read-only: this never starts `agent verify` or `agent pr`.
+   * Read-only: this never starts `h-agent verify` or `h-agent pr`.
    */
   delivery(id: string): Promise<DeliveryReport>;
   publishPr(id: string, request: PublishRequest): Promise<PublishAccepted>;

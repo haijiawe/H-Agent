@@ -13,7 +13,7 @@
 | **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config` |
 | **L1** | 与外界打交道的**机制**：起进程、关进程、连网络、说 MCP、读技能、读名册、读工作台 | 可以依赖 L0 | `exec`、`sandbox`、`mcp`、`skill`、`net`、`experts`、`workbench` |
 | **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`run`、`context` |
-| **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `agent` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
+| **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `h-agent` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
 
 分层图写在根目录 `architecture.yaml` 里，不是在某个人的脑子里；`crate.undeclared`（用了没声明的 crate）、
 `edge.upward`（依赖指向上层）、`edge.forbidden`（明确禁止的边，例如 `core` 不许依赖 `config`）都会让
@@ -52,7 +52,8 @@
 | [`context/`](context/README.md) | L2 | 可命名、可还原、可搜索的压缩块 |
 | [`server/`](server/README.md) | L3 | 日志之上的 HTTP/1.1 与 WebSocket |
 | [`runtime/`](runtime/README.md) | L3 | 可复用 agent 装配层：桥、上下文工具与 tool wiring |
-| [`cli/`](cli/README.md) | L3 | `agent` 这个可执行文件 |
+| [`kernel/`](kernel/README.md) | L3 | 门面：一行 `use` 拿到内核类型，不拥有逻辑 |
+| [`cli/`](cli/README.md) | L3 | `h-agent` 这个可执行文件 |
 
 ## crate 内的源码目录
 
@@ -61,31 +62,33 @@
 | crate | 源码目录 |
 | --- | --- |
 | `web/src` | `components/`、`morrow/`、`state/`、`api/`、`styles/`，共享解析层 `markdown/` 与测试 harness `test/` 留在根 |
-| `cli/src` | `chat/`、`memory/`、`office/`、`collaboration/`、`market/`、`admin/`、`delivery/`、`eval/`、`remote/`、`goal/`、`shared/`、`auth/`、`workspace/`、`web/` |
-| `server/src` | `http/`、`admin/`、`session/`、`collaboration/`、`workspace/`、`delivery/`、`knowledge/`；`api.rs` 仍是冻结契约 |
-| `tool/src` | `boundary/`、`execution/`、`safety/`、`lsp/`，内建工具在 `builtin/{files,runtime,media,web,workspace,session}/` |
-| `agent/src` | `loop/`、`context/`、`events/` |
+| `cli/src` | `chat/`、`memory/`、`office/`、`collaboration/`、`market/`、`admin/`、`delivery/`、`eval/`、`remote/`、`goal/`、`shared/`、`auth/`、`workspace/`、`web/`、`habit/`、`self_cmd/` |
+| `server/src` | `http/`、`admin/`、`session/`、`collaboration/`、`workspace/`、`delivery/`、`knowledge/`、`api/`；冻结契约在 `api/mod.rs` |
+| `tool/src` | `boundary/`、`execution/`（含 `state.rs`）、`safety/`、`lsp/`、`ptc/`，内建工具在 `builtin/{files,runtime,media,data,web,workspace,session}/` |
+| `agent/src` | `loop/`（含 `registry.rs`、`run_coordinator.rs`）、`context/`、`events/` |
 | `exec/src` | `process/`、`desktop/` |
 | `subagent/src` | `catalog/`、`lifecycle/`、`runner/`、`tool/` |
-| `market/src` | `archive/`、`install/`；`error.rs` 是共用拒绝词表 |
+| `market/src` | `archive/`、`install/`、`shared/`；`shared/error.rs` 是共用拒绝词表 |
 | `llm/src` | `providers/`、`routing/`、`contract/` |
 | `team/src` | `board/`、`execution/` |
 | `sandbox/src` | `platform/`、`policy/` |
 | `core/src` | `contract/`、`encoding/`、`primitives/` |
 | `session/src` | `log/`、`history/` |
 | `mcp/src` | `process/`、`transport/` |
-| `net/src` | `transport/`；`html.rs` 是根级内容转换 |
-| `experts/src` | `support/`；根级 `roster.rs` |
-| `skill/src` | `support/`；根级 `scanner.rs` |
-| `workbench/src` | `support/`；根级 `pack.rs` |
-| `context/src` | `compression/`、`ledger/`、`prune/` |
+| `config/src` | `subscription/` |
+| `protocol/src` | `protocol/`（wire 类型在 `protocol/mod.rs`） |
+| `net/src` | `transport/`、`convert/`（`html.rs` 是内容转换） |
+| `experts/src` | `support/`、`roster/` |
+| `skill/src` | `support/`、`scanner/` |
+| `workbench/src` | `support/`、`pack/`、`store/` |
+| `context/src` | `compression/`、`ledger/`、`prune/`、`sources/` |
 | `goal/src` | `model/`、`fold/`、`runtime/` |
-| `plugin/src` | `host/`、`manifest/`、`protocol/`；`error.rs` 是根级共用错误 |
+| `plugin/src` | `host/`、`manifest/`、`protocol/`、`shared/`；`shared/error.rs` 是共用错误 |
 | `schedule/src` | `rule/`、`registry/` |
 | `store/src` | `index/`、`search/` |
-| `runtime/src` | `bridges/`、`context_tools/`、`wiring/` |
+| `runtime/src` | `bridges/`（含 `exec_sandbox.rs`）、`context_tools/`、`defaults/`、`wiring/`（含 `capability.rs`）、`host/`、`session/` |
 
-原来那句“小 crate 不强行再拆”已经不适用于这 13 个 crate：`core`、`session`、`mcp`、`net`、`experts`、`skill`、`workbench` 有第二层职责，`context`、`goal`、`plugin`、`schedule`、`store`、`runtime` 也已按功能域拆开。仍保持根级平铺的只剩真正单域的 crate 或文件（例如 `protocol` 的 wire 契约），它们要么一个文件就是一层，要么根下不超过 8 个 `.rs`。
+所有产品 crate 的 `src/` 根现在只保留 `lib.rs`（`cli` 另有 `main.rs`），实现文件都归入功能域目录；单域 crate 也用目录收拢，不再把 `.rs` 平铺在根下。
 
 `archcheck` 的 `layout.*` 规则会拦住三类回退：`src/` 根下超过 8 个 `.rs`（`layout.root_files`）、空域目录（`layout.empty_dir`）、有 2 个以上源码域却缺 `AGENTS.md` 或 README `## 目录`（`layout.agents` / `layout.readme_dir`）。
 
@@ -96,12 +99,12 @@
 | 加一个模型能调用的工具 | `tool/src/builtin/<域>/` 新文件 + `builtin/mod.rs` 注册 | `tool/src/safety/policy.rs` 给它一个三档决策，否则它会被静默拒绝 |
 | 加一个 HTTP 路由 | `server/src/<域>/<名字>_route.rs` | `server/src/http/server.rs` 的 `handle_api` 加一个分支 + `docs/contracts/api.md` |
 | 加一种事件类型 | `core/src/event.rs` 的 `EventType::ALL` | 契约表格 + `tests/conformance/cases/events/` 一个用例；三处缺一不可 |
-| 加一种 wire 形状 | `protocol/src/protocol.rs` | `web/src/api/core/protocol.ts`（没有生成器，漂移是静默的） |
+| 加一种 wire 形状 | `protocol/src/protocol/mod.rs` | `web/src/api/core/protocol.ts`（没有生成器，漂移是静默的） |
 | 换一个沙箱后端 | `sandbox/src/platform/` | `docs/contracts/m6-surface.md` 的平台表；做不到就写 `false`，不要声称做到了 |
 | 改系统的说话方式 | `cli/src/lib.rs` 的 `USAGE` | `docs/contracts/cli.md`；`cli/tests/cli.rs` 逐字比对 usage |
 | 改界面 | `web/src/`（`components/` 放屏幕，`state/` 放 reducer） | `web/README.md`；没有 npm 依赖预算，加库要先问 |
 | 加一个平台集成 | 新建一个 L1 或 L2 crate | `architecture.yaml` 分层 + 七键 frontmatter + 四个中文小节 |
-| 让某个能力可开关 | `config/` 一个段 | `runtime/src/wiring.rs` 接线；**默认必须是关** |
+| 让某个能力可开关 | `config/` 一个段 | `runtime/src/wiring/mod.rs` 接线；**默认必须是关** |
 
 ## 把 agent 搬走：三层边界
 
@@ -112,22 +115,22 @@
 | --- | --- | --- | --- |
 | 只要 agent loop | `core`、`llm`、`session`、`context`、`agent` | 宿主自己实现 `ToolRunner`，并提供日志事件源；需要配置和数据目录时再加 `config` | 低 |
 | 要能跑工具 | 上面的，再加 `tool`、`exec`、`net` | `tool` 带注册表、策略与审批；需要沙箱时再加 `sandbox`，需要 HTTP/WS 或索引时再加 `protocol`、`store` | 中 |
-| 要完整产品 | 其余全部产品 crate（`sandbox`、`config`、`protocol`、`store`、`mcp`、`skill`、`experts`、`workbench`、`plugin`、`subagent`、`team`、`goal`、`schedule`、`market`、`server`、`cli`） | `runtime/src/wiring.rs` 是实际装配根；`web` 与 `apps/desktop` 是另外两个前端入口 | 高 |
+| 要完整产品 | 其余全部产品 crate（`sandbox`、`config`、`protocol`、`store`、`mcp`、`skill`、`experts`、`workbench`、`plugin`、`subagent`、`team`、`goal`、`schedule`、`market`、`server`、`cli`） | `runtime/src/wiring/mod.rs` 是实际装配根；`web` 与 `apps/desktop` 是另外两个前端入口 | 高 |
 
 先量依赖闭包：
 
 ```powershell
-cargo tree --offline -p agent-agent --edges normal --depth 2
-cargo tree --offline -p agent-cli --edges normal --depth 1
+cargo tree --offline -p h-agent-agent --edges normal --depth 2
+cargo tree --offline -p h-agent-cli --edges normal --depth 1
 ```
 
-第一条会显示 `agent-agent` 只依赖 `agent-context`、`agent-core`、`agent-llm`、`agent-session`
-这几个内部 crate；第二条会显示 `agent-cli` 直接依赖几乎所有产品 crate。**这意味着“搬 loop”很容易，
+第一条会显示 `h-agent-agent` 只依赖 `h-agent-context`、`h-agent-core`、`h-agent-llm`、`h-agent-session`
+这几个内部 crate；第二条会显示 `h-agent-cli` 直接依赖几乎所有产品 crate。**这意味着“搬 loop”很容易，
 “搬完整产品”不是目录复制，而是要用 `crates/runtime/src/wiring/mod.rs` 的装配层，而不是把 CLI 整个拖走。**
 
 `crates/runtime` 是独立的 L3 装配层，`Runtime::build`/`RuntimeOptions` 已经是稳定门面。
 门面负责工具装配；会话、循环和 provider 仍要按上表组合 crate，目前没有单独的 umbrella SDK。
-外部宿主可以依赖 `agent-runtime`，但不要依赖 `agent-cli`：那会把 server、UI 相关
+外部宿主可以依赖 `h-agent-runtime`，但不要依赖 `h-agent-cli`：那会把 server、UI 相关
 依赖一起拖进去。`protocol` 与 `web/src/api/core/protocol.ts` 是手工镜像，没有生成器；搬 UI 或改
 wire 类型时两边必须一起动。冻结契约 `docs/contracts/` 和语言中立的 `tests/` 应当随
 agent 一起带走，它们是兼容性的判据。

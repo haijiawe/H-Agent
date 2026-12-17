@@ -2,8 +2,8 @@
 //!
 //! Go's `Options` carries an `agent.ToolSet` (registry, policy, approver,
 //! limits) and receives a `context.Context` on every call. The frozen Rust
-//! `agent_agent::ToolRunner` exposes only `specs`/`run`, and
-//! `agent_tool::Tool::call` has no context parameter, so this port keeps the
+//! `h_agent_agent::ToolRunner` exposes only `specs`/`run`, and
+//! `h_agent_tool::Tool::call` has no context parameter, so this port keeps the
 //! policy and limits here, leaves the approver empty by default (a child that
 //! needs `Decision::Ask` fails closed), and carries cancellation in
 //! [`Canceller`]. A host that has an explicit standing grant — currently only
@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use agent_agent::{Cancel, RunCoordinator, ToolRunner};
-use agent_core::{Error, ErrorKind, Result};
-use agent_llm::{Provider, ToolSpec};
-use agent_tool::{Approver, Limits, Policy};
+use h_agent_agent::{Cancel, RunCoordinator, ToolRunner};
+use h_agent_core::{Error, ErrorKind, Result};
+use h_agent_llm::{Provider, ToolSpec};
+use h_agent_tool::{Approver, Limits, Policy};
 
 use crate::descriptor::ToolFilter;
 
-/// Epoch milliseconds, the same type `agent_agent` uses for event timestamps.
+/// Epoch milliseconds, the same type `h_agent_agent` uses for event timestamps.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 /// Epoch milliseconds used only to mint a fresh child session id. Kept
@@ -93,7 +93,7 @@ impl Canceller {
         self.root.store(true, Ordering::SeqCst);
         // The parent is going away; its children go with it.
         self.active
-            .for_each(|cancel| cancel.cancel_with(agent_agent::Cause::Parent));
+            .for_each(|cancel| cancel.cancel_with(h_agent_agent::Cause::Parent));
         Self::notify(&self.wake);
     }
 
@@ -240,8 +240,8 @@ impl Options {
             max_active: 0,
             parent_session_id: String::new(),
             parent_log: None,
-            clock: Arc::new(agent_core::now_millis),
-            now: Arc::new(agent_core::now_millis),
+            clock: Arc::new(h_agent_core::now_millis),
+            now: Arc::new(h_agent_core::now_millis),
             logger: Arc::new(NoopLogger),
             policy: None,
             approver: None,

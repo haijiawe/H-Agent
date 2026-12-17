@@ -5,14 +5,14 @@
 //! publication). And a switch is a log row, so it must be idempotent, refused
 //! while a turn is running, and folded by the reader that answers `GET detail`.
 //!
-//! The packs here are literals rather than files: `agent-server` may not depend
+//! The packs here are literals rather than files: `h-agent-server` may not depend
 //! on the crate that reads them, which is exactly why `Options` carries the
 //! catalog in from the CLI. A test that read real packs would be testing the
 //! wrong crate.
 
-use agent_core::{Event, EventType};
-use agent_server::api::Options;
-use agent_server::{Server, TurnContext, TurnRunner};
+use h_agent_core::{Event, EventType};
+use h_agent_server::api::Options;
+use h_agent_server::{Server, TurnContext, TurnRunner};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -42,8 +42,8 @@ fn unique_dir(label: &str) -> PathBuf {
     ))
 }
 
-fn pack(slug: &str, dock: &str, deny: &[&str]) -> agent_protocol::WorkbenchInfo {
-    agent_protocol::WorkbenchInfo {
+fn pack(slug: &str, dock: &str, deny: &[&str]) -> h_agent_protocol::WorkbenchInfo {
+    h_agent_protocol::WorkbenchInfo {
         slug: slug.to_string(),
         name: slug.to_string(),
         description: format!("the {slug} pack"),
@@ -61,7 +61,7 @@ fn pack(slug: &str, dock: &str, deny: &[&str]) -> agent_protocol::WorkbenchInfo 
     }
 }
 
-fn catalog() -> Vec<agent_protocol::WorkbenchInfo> {
+fn catalog() -> Vec<h_agent_protocol::WorkbenchInfo> {
     vec![
         pack("general", "none", &[]),
         pack("chat", "none", &[]),
@@ -85,7 +85,7 @@ impl TurnRunner for HoldRunner {
         context: &TurnContext,
         session: &str,
         _text: &str,
-    ) -> agent_core::Result<()> {
+    ) -> h_agent_core::Result<()> {
         while !self.stop.load(Ordering::Relaxed) && !context.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
         }
@@ -102,7 +102,7 @@ impl TurnRunner for HoldRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> agent_core::Result<()> {
+    fn cancel(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -281,7 +281,7 @@ fn offered(data_dir: PathBuf) -> Options {
         poll_interval: Duration::from_millis(2),
         delta_interval: Duration::from_millis(2),
         workspace_write: true,
-        capabilities: agent_server::capabilities::Report {
+        capabilities: h_agent_server::capabilities::Report {
             mode: "workspace-write".to_string(),
             ..Default::default()
         },

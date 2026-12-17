@@ -8,9 +8,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use agent_core::{Error, ErrorKind, Event, Result};
-use agent_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
-use agent_session::{Projection, Snapshot};
+use h_agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_llm::{Delta, Message, Provider, Request, Role, Stream, Usage};
+use h_agent_session::{Projection, Snapshot};
 use serde_json::{Map, Value};
 
 use crate::cancel::Cancel;
@@ -43,10 +43,10 @@ Rules:
 /// from the oracle: a larger default changes what a resumed session remembers.
 pub const DEFAULT_SUMMARY_BYTES: usize = 2048;
 
-pub const ERR_NO_SUMMARY_TEXT: &str = "agent: summarizer produced no text";
-pub const ERR_SUMMARY_TRUNCATED: &str = "agent: summarizer stopped at the token ceiling";
+pub const ERR_NO_SUMMARY_TEXT: &str = "h-agent: summarizer produced no text";
+pub const ERR_SUMMARY_TRUNCATED: &str = "h-agent: summarizer stopped at the token ceiling";
 pub const ERR_SUMMARY_TOOL_CALL: &str =
-    "agent: summarizer stream carried a tool call, but the summarizer offers no tools";
+    "h-agent: summarizer stream carried a tool call, but the summarizer offers no tools";
 
 /// The summary and the usage the call consumed (reported when the provider sent
 /// a usage delta). Callers use both for accounting.
@@ -138,14 +138,14 @@ impl ProviderSummarizer {
             None => {
                 return Err(Error::new(
                     ErrorKind::Invalid,
-                    "agent: summarizer has no provider",
+                    "h-agent: summarizer has no provider",
                 ))
             }
         };
         if self.model.is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: summarizer has no model",
+                "h-agent: summarizer has no model",
             ));
         }
         let req = Request {
@@ -311,7 +311,7 @@ fn summary_history(events: &[Event]) -> Result<Vec<Message>> {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 format!(
-                    "agent: summarizer history is out of sequence at event {} (seq {} after seq {}); refusing to summarize a partial range",
+                    "h-agent: summarizer history is out of sequence at event {} (seq {} after seq {}); refusing to summarize a partial range",
                     e.id, e.seq, prev
                 ),
             ));
@@ -434,11 +434,11 @@ impl Drop for SummarizerClose {
     }
 }
 
-/// `agent-session` owns the compaction writer and declares `Summarizer` in the
+/// `h-agent-session` owns the compaction writer and declares `Summarizer` in the
 /// consumer, exactly as Go's `session.Summarizer` interface does. This impl is
 /// the bridge: the provider-backed summary is one implementation of that trait,
 /// not a dependency of the session crate (which must not know a model exists).
-impl agent_session::Summarizer for ProviderSummarizer {
+impl h_agent_session::Summarizer for ProviderSummarizer {
     fn summarize(&self, events: &[Event]) -> Result<String> {
         ProviderSummarizer::summarize(self, events)
     }

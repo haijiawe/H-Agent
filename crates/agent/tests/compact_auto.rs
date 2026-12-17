@@ -10,9 +10,9 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_agent::{Agent, ContextBudget, Options};
-use agent_core::{Event, EventType};
-use agent_llm::{Delta, Request};
+use h_agent_agent::{Agent, ContextBudget, Options};
+use h_agent_core::{Event, EventType};
+use h_agent_llm::{Delta, Request};
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
 

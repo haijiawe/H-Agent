@@ -1,6 +1,6 @@
 //! The last verification and pull-request report for one session.
 //!
-//! `agent verify --session` and `agent pr` write a small wrapper under
+//! `h-agent verify --session` and `h-agent pr` write a small wrapper under
 //! `<dataDir>/reports/sessions/<id>/<kind>.json`. This module reads that
 //! wrapper for the browser; it never runs a command, opens a session log for
 //! writing, or talks to GitHub. The report is a cache of a CLI run, not a

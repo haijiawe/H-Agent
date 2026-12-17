@@ -12,7 +12,7 @@
 
 use std::any::{Any, TypeId};
 
-use agent_core::{Error, Event, Result};
+use h_agent_core::{Error, Event, Result};
 
 /// One domain projection over committed session events.
 pub trait Projection: Default + Send + Sync + 'static {
@@ -294,13 +294,13 @@ impl Projection for super::fold::UsageProjection {
 
 #[cfg(test)]
 fn invalid_key(message: &str) -> Error {
-    Error::new(agent_core::ErrorKind::Invalid, message)
+    Error::new(h_agent_core::ErrorKind::Invalid, message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
     use serde_json::json;
 
     #[derive(Default)]

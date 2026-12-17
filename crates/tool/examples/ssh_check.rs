@@ -5,7 +5,7 @@
 //! ```text
 //! set AGENT_SSH_TARGET=build-box
 //! set AGENT_SSH_WORKSPACE=/srv/repo
-//! cargo run -p agent-tool --example ssh_check -- "uname -a"
+//! cargo run -p h-agent-tool --example ssh_check -- "uname -a"
 //! ```
 //!
 //! It prints the exact argv and environment the tool would launch, then runs
@@ -14,8 +14,8 @@
 
 use std::time::Duration;
 
-use agent_exec::Pipe;
-use agent_tool::RemoteShell;
+use h_agent_exec::Pipe;
+use h_agent_tool::RemoteShell;
 
 fn main() {
     let target = std::env::var("AGENT_SSH_TARGET").unwrap_or_default();

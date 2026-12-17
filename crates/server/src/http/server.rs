@@ -1,4 +1,4 @@
-//! HTTP/1.1 and WebSocket surface for the agent session log.
+//! HTTP/1.1 and WebSocket surface for the h-agent session log.
 //!
 //! Layer L3. This module is the Rust half of `forge-go/internal/server`. The
 //! event log is the only state that survives a restart: every list, detail and
@@ -19,10 +19,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
-use agent_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
-use agent_protocol::*;
-use agent_session::{
+use h_agent_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
+use h_agent_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
+use h_agent_protocol::*;
+use h_agent_session::{
     read_values_after, read_values_before, title_from_text, visit_values, Blobs, Store, Tail,
 };
 use serde::de::DeserializeOwned;
@@ -106,7 +106,7 @@ const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const B32_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 // ---------------------------------------------------------------------------
-// Small encoders. Base64 lives in `agent_core::codec` because the server and
+// Small encoders. Base64 lives in `h_agent_core::codec` because the server and
 // the provider client both need a byte-for-byte identical implementation; the
 // old local copies disagreed about padding and only the WebSocket handshake
 // test noticed.
@@ -136,7 +136,7 @@ fn random_bytes(count: usize) -> Result<Vec<u8>> {
     // `new_id` is the workspace CSPRNG boundary; each call yields 16 bytes.
     let mut out = Vec::with_capacity(count);
     while out.len() < count {
-        let id = agent_core::new_id()?;
+        let id = h_agent_core::new_id()?;
         let mut bytes = hex_to_bytes(&id).ok_or_else(|| {
             Error::new(
                 ErrorKind::Invalid,
@@ -259,7 +259,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 /// walks the same directory and must apply the same rule about what a session id
 /// is, so one crate cannot end up with two answers to "is this a session".
 pub(crate) fn valid_session_id(id: &str) -> bool {
-    agent_core::SessionId::is_valid(id)
+    h_agent_core::SessionId::is_valid(id)
 }
 
 /// The three workspace routes share one translation from a filesystem problem
@@ -438,7 +438,7 @@ struct Shared {
     session_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// One open append handle per session, guarded by that session's write lock.
     /// The store itself serialises and refreshes its sequence from the file, so
-    /// a cached handle still notices writes from `agent goal` or a fork.
+    /// a cached handle still notices writes from `h-agent goal` or a fork.
     writers: Mutex<HashMap<String, Arc<Store>>>,
     /// Folded views keyed by session id. A hit is only valid while the file's
     /// length and mtime still match the values captured before the fold; any
@@ -590,8 +590,8 @@ fn restrict_token_permissions(path: &Path) {
         .status();
 }
 
-use agent_runtime::run::RunCoordinator;
-use agent_runtime::session::SessionProjection as SessionState;
+use h_agent_runtime::run::RunCoordinator;
+use h_agent_runtime::session::SessionProjection as SessionState;
 
 #[derive(Debug)]
 enum FoldError {
@@ -611,7 +611,7 @@ impl std::fmt::Display for FoldError {
 }
 
 /// A failure the caller cannot fix: the server's own storage broke.
-fn internal(error: agent_core::Error) -> ApiFailure {
+fn internal(error: h_agent_core::Error) -> ApiFailure {
     ApiFailure::new(500, code::INTERNAL, format!("storage: {}", error.message()))
 }
 
@@ -667,7 +667,7 @@ fn fork_failure(error: Error) -> ApiFailure {
 
 /// 标题按字符而不是字节截断：一个汉字占三个字节，按字节截会画出半个字，
 /// 而左栏的读者看到乱码只会以为日志坏了。60 是契约口径（api.md §4.2）。
-/// 规则本体在 `agent_session::view`，这里保留函数名只是为了调用点可读。
+/// 规则本体在 `h_agent_session::view`，这里保留函数名只是为了调用点可读。
 pub(crate) fn session_title(text: &str) -> String {
     title_from_text(text).unwrap_or_default()
 }
@@ -707,7 +707,7 @@ impl Server {
                 None => {
                     let store = Arc::new(Store::open(
                         path.clone(),
-                        agent_session::store::configured(),
+                        h_agent_session::store::configured(),
                     )?);
                     writers.insert(session_id.to_string(), Arc::clone(&store));
                     store
@@ -777,11 +777,11 @@ impl Server {
         // waiting for a stream subscriber to notice the event.
         if event.typ == EventType::APPROVAL_REQUEST.as_str() {
             if let Some(payload) = &event.payload {
-                let approval_id = agent_runtime::session::payload_str(
+                let approval_id = h_agent_runtime::session::payload_str(
                     Some(payload),
                     &["approvalId", "id", "approval_id"],
                 );
-                let timeout_ms = agent_runtime::session::payload_number(Some(payload), &["timeoutMs"]);
+                let timeout_ms = h_agent_runtime::session::payload_number(Some(payload), &["timeoutMs"]);
                 if !approval_id.is_empty() && timeout_ms > 0 {
                     self.arm_approval_timeout(session_id, &approval_id, timeout_ms);
                 }
@@ -810,7 +810,7 @@ impl EventWriter for Server {
 /// A newest turn that has a `turn/start` but no `turn/end` in its log.
 ///
 /// This is a fact about the log, not a claim that the turn is still running:
-/// the host may be alive, crashed, or gone. `agent web` pairs it with a lease
+/// the host may be alive, crashed, or gone. `h-agent web` pairs it with a lease
 /// probe before it writes anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTurn {
@@ -851,7 +851,7 @@ impl Server {
     /// The session that makes `POST /sessions` answer `409` for this workspace,
     /// if one exists.
     ///
-    /// `agent web` uses this after a `409` to find the crashed session whose
+    /// `h-agent web` uses this after a `409` to find the crashed session whose
     /// open turn must be closed before a new session can start. The same path
     /// comparison as session creation is used, so a caller cannot get a
     /// different answer from the two lookups.
@@ -897,7 +897,7 @@ impl Server {
     /// under the same session write lock, making "is this range already
     /// summarized?" and "write the summary" one critical section. `Ok(false)`
     /// means another summary already covers the range and nothing was written;
-    /// that is the same best-effort outcome [`agent_session::compact_log`]
+    /// that is the same best-effort outcome [`h_agent_session::compact_log`]
     /// reports, not an error.
     pub fn append_compaction_summary(
         &self,
@@ -922,7 +922,7 @@ impl Server {
         let _slot = self.session_lock(session_id);
         let _guard = lock_slot(&_slot);
         let path = self.session_path(session_id);
-        let store = Store::open(path, agent_session::store::configured())?;
+        let store = Store::open(path, h_agent_session::store::configured())?;
         let mut last_seq = 0u64;
         let mut log_session = String::new();
         let mut covered = false;
@@ -931,7 +931,7 @@ impl Server {
                 log_session = event.session.clone();
             }
             last_seq = last_seq.max(event.seq);
-            if let Some((span_from, span_to)) = agent_session::summary_range(event) {
+            if let Some((span_from, span_to)) = h_agent_session::summary_range(event) {
                 if from <= span_to && span_from <= to {
                     covered = true;
                 }

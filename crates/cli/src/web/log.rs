@@ -6,7 +6,7 @@ use super::*;
 /// WebSocket layers see the same lines the agent writes. `read_all` is a plain
 /// file read: the log is append-only and the server is the only writer.
 pub(super) struct ServerLog {
-    pub(super) server: Arc<agent_server::Server>,
+    pub(super) server: Arc<h_agent_server::Server>,
     pub(super) session: String,
     /// Kept with the log so the host cannot outlive its claim accidentally:
     /// dropping this handle releases the OS lock, and every append re-checks
@@ -31,8 +31,8 @@ impl EventLog for ServerLog {
             Ok(text) => parse_log(&text),
             // A brand-new session has no log yet; that is an empty projection.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(agent_core::Error::new(
-                agent_core::ErrorKind::Io,
+            Err(e) => Err(h_agent_core::Error::new(
+                h_agent_core::ErrorKind::Io,
                 format!("web: read log: {e}"),
             )),
         }
@@ -42,7 +42,7 @@ impl EventLog for ServerLog {
 
 /// Close a turn a dead process left open, but only when no live host owns it.
 ///
-/// `agent chat --resume` already does this for its own log. `agent web`
+/// `h-agent chat --resume` already does this for its own log. `h-agent web`
 /// starts a server that reuses an existing `running` session after a crash, so
 /// the same recovery has to happen before the browser can send another turn:
 /// otherwise the projection says a turn is running forever and every later
@@ -57,26 +57,26 @@ impl EventLog for ServerLog {
 /// different word from `cancelled`, because a reader that offers "retry the last
 /// failed turn" needs to know a person is not the one who stopped it.
 pub(super) fn recover_open_turn(
-    server: &agent_server::Server,
+    server: &h_agent_server::Server,
     data_dir: &Path,
     session_id: &str,
 ) -> Result<Option<(u32, usize)>> {
     let path = server.path(session_id);
-    agent_runtime::app::recover_open_turn_with(&path, data_dir, session_id, |_, events| {
+    h_agent_runtime::app::recover_open_turn_with(&path, data_dir, session_id, |_, events| {
         server.append_events(session_id, events)
     })
 }
 
-/// Close every turn a dead host left open, in one pass, at `agent web` start.
+/// Close every turn a dead host left open, in one pass, at `h-agent web` start.
 ///
 /// The 409 retry only sees the session that blocks the workspace the user is
 /// opening. Every other crashed session would keep reading `running` in the
 /// sidebar forever. The lease is still the gate: a live host answers
 /// `Conflict`, that session is skipped, and the next start tries again.
 pub(super) fn recover_dead_turns(
-    server: &agent_server::Server,
+    server: &h_agent_server::Server,
     data_dir: &Path,
-) -> Result<Vec<agent_server::OpenTurn>> {
+) -> Result<Vec<h_agent_server::OpenTurn>> {
     let mut recovered = Vec::new();
     for open in server.open_turns()? {
         match recover_open_turn(server, data_dir, &open.session_id) {
@@ -84,7 +84,7 @@ pub(super) fn recover_dead_turns(
             // A live host owns it, or it closed while we were looking. Either
             // way this process must not write to it.
             Ok(None) => {}
-            Err(error) if error.kind() == agent_core::ErrorKind::Conflict => {}
+            Err(error) if error.kind() == h_agent_core::ErrorKind::Conflict => {}
             Err(error) => return Err(error),
         }
     }
@@ -107,12 +107,12 @@ pub(super) fn ensure_session_available(data_dir: &Path, session_id: &str) -> Res
 /// Find the active session that made `POST /sessions` answer `409`, close the
 /// turn a dead host left open, and return its id plus that turn.
 ///
-/// A crash leaves the session status `running`, so the next `agent web`
+/// A crash leaves the session status `running`, so the next `h-agent web`
 /// process cannot create a session for the same workspace until this turn is
 /// closed. Recovering only the id returned by `create_session` never ran on
 /// that path: the create request failed before there was an id to recover.
 pub(super) fn recover_conflicting_session(
-    server: &agent_server::Server,
+    server: &h_agent_server::Server,
     data_dir: &Path,
     workspace: &str,
 ) -> Result<Option<(String, u32, usize)>> {
@@ -140,8 +140,8 @@ mod tests {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).expect("scratch dir");
-        let server = Arc::new(agent_server::Server::new(
-            agent_server::api::Options {
+        let server = Arc::new(h_agent_server::Server::new(
+            h_agent_server::api::Options {
                 data_dir: dir.clone(),
                 ..Default::default()
             },
@@ -170,7 +170,7 @@ mod tests {
                 Some(json!({ "number": 1 })),
             ))
             .expect_err("stale host must not append");
-        assert_eq!(error.kind(), agent_core::ErrorKind::Conflict);
+        assert_eq!(error.kind(), h_agent_core::ErrorKind::Conflict);
         drop(replacement);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -60,8 +60,8 @@ impl Tool for ReadImageTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "read_image".into(),
             description: format!(
                 "Read an image file so you can see it. Supports {} up to {} MiB. \
@@ -161,7 +161,7 @@ impl Tool for ReadImageTool {
             // absolute imagePath when the result carries it.
             result = result.with_meta("outsideWorkspace", json!(true));
         }
-        result.with_parts(vec![agent_llm::ContentPart::image(media_type, data)])
+        result.with_parts(vec![h_agent_llm::ContentPart::image(media_type, data)])
     }
 }
 
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(result.output, "read_image: shot.png (image/png, 8 bytes)");
         assert_eq!(result.parts.len(), 1);
         match &result.parts[0] {
-            agent_llm::ContentPart::Image { media_type, data } => {
+            h_agent_llm::ContentPart::Image { media_type, data } => {
                 assert_eq!(media_type, "image/png");
                 assert_eq!(data.as_slice(), PNG);
             }

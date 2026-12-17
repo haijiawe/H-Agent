@@ -1,7 +1,7 @@
 // The terminal drawer driven by a fake link: no server, no socket, no clock.
 //
 // Every test here is about what the panel does with frames the server really
-// sends (crates/protocol/src/protocol.rs Terminal*Frame), so the fake link only
+// sends (crates/protocol/src/protocol/mod.rs Terminal*Frame), so the fake link only
 // records what was sent and replays what arrives.
 import { describe, expect, it, vi } from 'vitest';
 import type { TerminalClientFrame, TerminalServerFrame } from '../../api/core/types';

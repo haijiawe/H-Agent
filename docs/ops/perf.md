@@ -62,7 +62,7 @@
 ## 同模型单轮：我们与 DSH
 
 同一个网关、同一个模型、同一个提示词 `Reply with exactly: COMPARE-OK`。我们跑
-`agent chat --no-tools`，DSH 跑 `--profile headless`，用一份临时 `--patch`
+`h-agent chat --no-tools`，DSH 跑 `--profile headless`，用一份临时 `--patch`
 把 DSH 的 provider 指到本地网关。DSH 的补丁与 `MAGPIE_API_KEY` 都只在测试进程里，
 没有写进安装目录。
 
@@ -138,7 +138,7 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 
 - DSH 的 headless 会把模型的 reasoning 打到 stderr（前缀 `dsh: reasoning:`），再带
   Electron/crashpad 的诊断行；我们只在 stderr 打
-  `agent chat: model=... session=... usage=...`，不回显 reasoning。
+  `h-agent chat: model=... session=... usage=...`，不回显 reasoning。
 - DSH `--json` 是 newline-delimited 的 run event 流；我们的 `chat --json` 是单份聚合
   报告。两者不是同一个 wire 形状。
 - 性能表里 DSH 用 `non-model` 而不是 `tool time`：它的 `tool/result` 会成批晚写，
@@ -209,7 +209,7 @@ node scripts/perf/collect.mjs dsh --limit 20 --dsh-sessions "$env:USERPROFILE\.d
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # CLI 启动
-node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\agent.exe" `
+node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\h-agent.exe" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 全部；没有 --yes 时模型段会拒绝发请求

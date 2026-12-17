@@ -11,7 +11,7 @@
 //! Tool schemas are charged too: they are part of the request and ignoring
 //! them is how a 25-tool surface quietly overflows a small window.
 
-use agent_llm::{ContentPart, Message, ToolSpec};
+use h_agent_llm::{ContentPart, Message, ToolSpec};
 
 /// Tokens charged for one image when the caller has no better number.
 ///

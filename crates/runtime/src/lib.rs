@@ -1,7 +1,7 @@
 //! Reusable agent runtime assembly.
 //!
 //! This crate owns the bridge tools, the context tools and the tool wiring that
-//! used to live in `agent-cli`. The CLI keeps its command parsing, OAuth login
+//! used to live in `h-agent-cli`. The CLI keeps its command parsing, OAuth login
 //! and memory prompt wiring; those are product adapters, not runtime policy.
 //!
 //! A host that wants the stable surface should call [`Runtime::build`] with
@@ -11,15 +11,22 @@
 //! `wiring::WiredTools` remain public as the low-level implementation, so an
 //! existing caller can migrate one name at a time without changing behaviour.
 
+#[path = "session/app.rs"]
 pub mod app;
 pub mod bridges;
+#[path = "wiring/capability.rs"]
 pub mod capability;
 pub mod context_tools;
 pub mod defaults;
+#[path = "bridges/exec_sandbox.rs"]
 pub mod exec_sandbox;
+#[path = "host/mod.rs"]
 pub mod host;
+#[path = "host/run.rs"]
 pub mod run;
+#[path = "host/scope.rs"]
 pub mod scope;
+#[path = "session/mod.rs"]
 pub mod session;
 pub mod wiring;
 
@@ -31,12 +38,12 @@ pub use scope::{AgentScope, ScopeRegistry, ScopedTool};
 pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
 
 // Environment surfaces a host needs to name without depending on L1 directly.
-pub use agent_exec::{Enforcement, Sandbox, SandboxPolicy};
-pub use agent_workbench::{builtin as builtin_workbenches, Set as WorkbenchSet, Workbench};
+pub use h_agent_exec::{Enforcement, Sandbox, SandboxPolicy};
+pub use h_agent_workbench::{builtin as builtin_workbenches, Set as WorkbenchSet, Workbench};
 
 use std::sync::Arc;
 
-use agent_tool::{Policy, Registry};
+use h_agent_tool::{Policy, Registry};
 
 /// The stable name for the inputs needed to assemble one runtime.
 ///
@@ -57,7 +64,7 @@ pub struct Runtime {
 
 impl Runtime {
     /// Build the full tool set for one turn.
-    pub fn build(options: RuntimeOptions<'_>) -> agent_core::Result<Self> {
+    pub fn build(options: RuntimeOptions<'_>) -> h_agent_core::Result<Self> {
         let defaults = AgentDefaults::new(
             options.cfg.clone(),
             options.provider_name.clone(),
@@ -87,7 +94,7 @@ impl Runtime {
     ///
     /// Returns `false` when the runtime was adopted through
     /// [`Runtime::from_wired`] and carries no captured configuration.
-    pub fn apply_agent_defaults(&self, options: &mut agent_agent::Options) -> bool {
+    pub fn apply_agent_defaults(&self, options: &mut h_agent_agent::Options) -> bool {
         let Some(defaults) = &self.defaults else {
             return false;
         };
@@ -106,13 +113,13 @@ impl Runtime {
     }
 
     /// The executor the loop runs tools through.
-    pub fn executor(&self) -> agent_tool::Executor {
+    pub fn executor(&self) -> h_agent_tool::Executor {
         self.inner.executor()
     }
 
     /// The executor as the agent loop's `ToolRunner`, for a host that wants to
-    /// hand it straight to [`agent_agent::Options::tools`].
-    pub fn runner(&self) -> Arc<dyn agent_agent::ToolRunner> {
+    /// hand it straight to [`h_agent_agent::Options::tools`].
+    pub fn runner(&self) -> Arc<dyn h_agent_agent::ToolRunner> {
         self.inner.runner()
     }
 
@@ -127,23 +134,23 @@ impl Runtime {
     }
 
     /// Every advertised tool with its description, sorted by name.
-    pub fn catalog(&self) -> Vec<agent_llm::ToolSpec> {
+    pub fn catalog(&self) -> Vec<h_agent_llm::ToolSpec> {
         self.inner.catalog()
     }
 
     /// The plugin host, if any plugin was loaded.
-    pub fn plugins(&self) -> Option<&Arc<agent_plugin::Host>> {
+    pub fn plugins(&self) -> Option<&Arc<h_agent_plugin::Host>> {
         self.inner.plugins()
     }
 
     /// The hook seams a loaded plugin contributed.
-    pub fn hooks(&self) -> &agent_agent::Hooks {
+    pub fn hooks(&self) -> &h_agent_agent::Hooks {
         self.inner.hooks()
     }
 
     /// The runtime approver adapted for `exit_plan_mode`; `None` when this
     /// runtime has no approver and plan exits must fail closed.
-    pub fn plan_review(&self) -> Option<agent_agent::PlanReview> {
+    pub fn plan_review(&self) -> Option<h_agent_agent::PlanReview> {
         self.inner.plan_review()
     }
 

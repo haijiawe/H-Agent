@@ -150,7 +150,7 @@ export interface MorrowShellModel {
    */
   goal: MorrowGoal | null;
   /**
-   * 团队工作板：这台机器上 `agent team run` 留下的运行记录。
+   * 团队工作板：这台机器上 `h-agent team run` 留下的运行记录。
    * 空数组表示「没跑过团队」，不是「还没读」。
    */
   boards: readonly MorrowBoard[];

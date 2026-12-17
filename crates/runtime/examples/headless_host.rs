@@ -12,27 +12,27 @@
 //! - `AGENT_SESSION` (optional; defaults to `headless`)
 //! - `AGENT_WORKSPACE` (optional; defaults to the current directory)
 //!
-//! Run it with `cargo run -p agent-runtime --example headless_host -- --check`
+//! Run it with `cargo run -p h-agent-runtime --example headless_host -- --check`
 //! to build the host without spending a model request, then pass a prompt to run
 //! one turn.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_agent::{EventLog, Options as AgentOptions};
-use agent_config::Config;
-use agent_llm::{Client, Options as LlmOptions, Provider};
-use agent_runtime::{
+use h_agent_agent::{EventLog, Options as AgentOptions};
+use h_agent_config::Config;
+use h_agent_llm::{Client, Options as LlmOptions, Provider};
+use h_agent_runtime::{
     exec_sandbox::tool_sandbox_with_spec, wiring::system_for_with_tools, Host, Runtime,
     RuntimeOptions,
 };
-use agent_sandbox::{Mode, Spec};
-use agent_session::{Options as StoreOptions, Store};
+use h_agent_sandbox::{Mode, Spec};
+use h_agent_session::{Options as StoreOptions, Store};
 
 fn main() {
     // The sandbox re-exec wrapper points back at this executable. It must be
     // the first statement so a wrapped child exits before any client work.
-    agent_sandbox::maybe_exec_helper();
+    h_agent_sandbox::maybe_exec_helper();
 
     if let Err(message) = run() {
         eprintln!("headless_host: {message}");
@@ -105,8 +105,8 @@ fn run() -> Result<(), String> {
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
     let enforcer =
-        agent_sandbox::new(spec.clone(), None).map_err(|e| format!("sandbox: {}", e.message()))?;
-    let enforcer: Arc<dyn agent_sandbox::Enforcer> = Arc::from(enforcer);
+        h_agent_sandbox::new(spec.clone(), None).map_err(|e| format!("sandbox: {}", e.message()))?;
+    let enforcer: Arc<dyn h_agent_sandbox::Enforcer> = Arc::from(enforcer);
     let exec_sandbox = tool_sandbox_with_spec(enforcer, spec);
 
     let store = Arc::new(

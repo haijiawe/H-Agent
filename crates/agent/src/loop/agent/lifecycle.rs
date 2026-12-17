@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use agent_core::{Error, ErrorKind, EventType, Result};
+use h_agent_core::{Error, ErrorKind, EventType, Result};
 use serde_json::json;
 
 use crate::cancel::{Cancel, Cause};
@@ -17,21 +17,21 @@ impl Agent {
     /// guaranteed by the type; model/session are checked to match the Go errors.
     pub fn new(opt: Options) -> Result<Self> {
         if opt.model.is_empty() {
-            return Err(Error::new(ErrorKind::Invalid, "agent: Model is required"));
+            return Err(Error::new(ErrorKind::Invalid, "h-agent: Model is required"));
         }
         if opt.session_id.is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: SessionID is required",
+                "h-agent: SessionID is required",
             ));
         }
         if opt.max_steps == 0 {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: MaxSteps must be positive",
+                "h-agent: MaxSteps must be positive",
             ));
         }
-        let system_fingerprint = agent_core::fingerprint(opt.system.as_bytes());
+        let system_fingerprint = h_agent_core::fingerprint(opt.system.as_bytes());
         let selection = ModelSelection {
             provider: (!opt.provider_name.trim().is_empty()).then(|| opt.provider_name.clone()),
             model: opt.model.clone(),
@@ -183,7 +183,7 @@ impl Agent {
         if model.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: Model is required when selecting a model",
+                "h-agent: Model is required when selecting a model",
             ));
         }
         let previous = {
@@ -207,7 +207,7 @@ impl Agent {
         if selection.model.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: Model is required when restoring a model selection",
+                "h-agent: Model is required when restoring a model selection",
             ));
         }
         let mut guard = self.selection.lock().unwrap_or_else(|e| e.into_inner());
@@ -230,19 +230,19 @@ impl Agent {
         if provider.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: Provider is required when selecting a provider",
+                "h-agent: Provider is required when selecting a provider",
             ));
         }
         if model.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "agent: Model is required when selecting a model",
+                "h-agent: Model is required when selecting a model",
             ));
         }
         if provider != self.opt.provider_name && !self.opt.providers.contains_key(&provider) {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                format!("agent: provider {provider:?} is not registered"),
+                format!("h-agent: provider {provider:?} is not registered"),
             ));
         }
         let previous = {
@@ -282,7 +282,7 @@ impl Agent {
     pub fn provider_for(
         &self,
         selection: &ModelSelection,
-    ) -> std::sync::Arc<dyn agent_llm::Provider> {
+    ) -> std::sync::Arc<dyn h_agent_llm::Provider> {
         if let Some(name) = &selection.provider {
             if let Some(provider) = self.opt.providers.get(name) {
                 return std::sync::Arc::clone(provider);
@@ -587,7 +587,7 @@ impl Agent {
             return Err(Error::new(
                 ErrorKind::Invalid,
                 format!(
-                    "agent: phase is {}; maintenance requires idle",
+                    "h-agent: phase is {}; maintenance requires idle",
                     self.phase()
                 ),
             ));

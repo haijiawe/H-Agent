@@ -10,9 +10,9 @@
 //! dialect it speaks, and *where* a credential was found. The catalogue is
 //! included so a reader can see the alternatives without opening the source.
 
-use agent_config::subscription::{self, SubscriptionLine};
-use agent_config::Config;
-use agent_server::{ModelDefaults, ProviderAccount, ProviderLine, ProviderReport, ProviderRoute};
+use h_agent_config::subscription::{self, SubscriptionLine};
+use h_agent_config::Config;
+use h_agent_server::{ModelDefaults, ProviderAccount, ProviderLine, ProviderReport, ProviderRoute};
 
 /// What a credential probe saw. Kept explicit so tests do not read the
 /// operator's real environment or token file.
@@ -268,7 +268,7 @@ fn credential_for(auth: &str, probe: CredentialProbe) -> String {
 /// variable, which is checked by name and never returned.
 fn custom_credential_for(
     cfg: &Config,
-    custom: &agent_config::CustomProviderConfig,
+    custom: &h_agent_config::CustomProviderConfig,
     probe: CredentialProbe,
 ) -> String {
     let mut target = cfg.clone();
@@ -297,13 +297,13 @@ fn custom_credential_for(
     "missing".to_string()
 }
 
-fn api_name(api: Option<agent_llm::Api>, id: &str) -> String {
+fn api_name(api: Option<h_agent_llm::Api>, id: &str) -> String {
     let name = match api {
-        Some(agent_llm::Api::OpenAi) => "openai",
-        Some(agent_llm::Api::Anthropic) => "anthropic",
-        Some(agent_llm::Api::Gemini) => "gemini",
-        Some(agent_llm::Api::Responses) => "responses",
-        Some(agent_llm::Api::Codex) => "codex",
+        Some(h_agent_llm::Api::OpenAi) => "openai",
+        Some(h_agent_llm::Api::Anthropic) => "anthropic",
+        Some(h_agent_llm::Api::Gemini) => "gemini",
+        Some(h_agent_llm::Api::Responses) => "responses",
+        Some(h_agent_llm::Api::Codex) => "codex",
         None => match id {
             "anthropic" => "anthropic",
             "openai-codex" => "codex",
@@ -323,7 +323,7 @@ fn endpoint_label(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_config::FallbackRouteConfig;
+    use h_agent_config::FallbackRouteConfig;
 
     fn config() -> Config {
         Config::defaults()
@@ -333,17 +333,17 @@ mod tests {
     fn a_report_carries_only_the_current_models_saved_defaults() {
         let mut cfg = Config::defaults();
         cfg.model = "model-a".into();
-        cfg.set_model_default(agent_config::ModelDefaultConfig {
+        cfg.set_model_default(h_agent_config::ModelDefaultConfig {
             model: "model-a".into(),
             temperature: Some(0.5),
             top_p: Some(0.7),
             max_output_tokens: 1024,
             reasoning_effort: "low".into(),
         });
-        cfg.set_model_default(agent_config::ModelDefaultConfig {
+        cfg.set_model_default(h_agent_config::ModelDefaultConfig {
             model: "model-b".into(),
             temperature: Some(1.0),
-            ..agent_config::ModelDefaultConfig::default()
+            ..h_agent_config::ModelDefaultConfig::default()
         });
         let report = report_with(
             &cfg,
@@ -470,13 +470,13 @@ mod tests {
     fn a_custom_platform_is_reported_from_its_own_row_not_the_builtin_catalog() {
         let mut cfg = config();
         cfg.provider = "company-gateway".into();
-        cfg.custom_providers = vec![agent_config::CustomProviderConfig {
+        cfg.custom_providers = vec![h_agent_config::CustomProviderConfig {
             id: "company-gateway".into(),
             label: "公司网关".into(),
             api: "anthropic".into(),
             base_url: "https://gateway.example.com/v1".into(),
             api_key_env: String::new(),
-            models: vec![agent_config::CustomModelConfig {
+            models: vec![h_agent_config::CustomModelConfig {
                 id: "deepseek-v4".into(),
                 name: "DeepSeek V4".into(),
             }],

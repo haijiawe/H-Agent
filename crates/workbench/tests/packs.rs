@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_workbench::{effective_tools, missing_tools, scan, Dock, ErrorKind, Set, Tab, PACK_FILE};
+use h_agent_workbench::{effective_tools, missing_tools, scan, Dock, ErrorKind, Set, Tab, PACK_FILE};
 
 /// A throwaway root, removed on drop. Each test uses its own tag so parallel
 /// tests never share a directory.
@@ -46,7 +46,7 @@ fn text(slug: &str) -> String {
     format!("---\nslug: {slug}\nname: Title\ntools: [\"*\"]\n---\nbody of {slug}\n")
 }
 
-fn refusal(root: &Path) -> agent_workbench::Error {
+fn refusal(root: &Path) -> h_agent_workbench::Error {
     scan(root).expect_err("must refuse")
 }
 
@@ -371,7 +371,7 @@ fn an_overlay_replaces_only_the_slugs_it_defines() {
         "---\nslug: coding\nname: Mine\ntools: [fs_read]\n---\nmy body\n",
     );
     let user = scan(temp.root()).expect("scan");
-    let set = agent_workbench::builtin().expect("builtin").overlay(user);
+    let set = h_agent_workbench::builtin().expect("builtin").overlay(user);
     // general, chat and writing survive: a user who writes their own coding
     // must not thereby lose the slug a session falls back to.
     assert_eq!(set.len(), 4);
@@ -389,7 +389,7 @@ fn an_overlay_replaces_only_the_slugs_it_defines() {
 
 #[test]
 fn an_overlay_of_an_empty_set_changes_nothing() {
-    let base = agent_workbench::builtin().expect("builtin");
+    let base = h_agent_workbench::builtin().expect("builtin");
     let before = base.catalog();
     let after = base.overlay(Set::empty()).catalog();
     assert_eq!(before.len(), after.len());

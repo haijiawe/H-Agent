@@ -7,7 +7,7 @@
 > **状态（2026-12-07 更新）**：路线图已执行完——W1/W3/W4/W5/W6 已交付并各有 commit（见
 > 下）；W2 经核对判定「冻结契约已满足，无需新代码」。原先刻意不做的 A 常驻 phase 机与
 > D attempt 级流记账，后来分别以 G3/G4（`49ab189`）与 G1（`09c255e`）交付；子代理的
-> 深移植（S1–S5）另见 [12-subagent-port.md](12-subagent-port.md)，后续 G/AGENT 波见
+> 深移植（S1–S5）另见 [12-subagent-port.md](12-subagent-port.md)，后续 G/H-Agent 波见
 > [agent-gaps.md](../planning/agent-gaps.md)。
 >
 > **口径**：缺口清单 `agent-gaps.md` 的事实全部来自源码（DSH `deepseek-harness-master/`
@@ -49,12 +49,12 @@
 
 | 波 | 主题 | 优先级 | 动到的 crate | 新增 crate？ | 是否动冻结契约 | 是否需拍板 |
 |---|---|---|---|---|---|---|
-| W1 | 子代理结构化输出 | P0 | `agent-subagent`、`agent-tool` | 否 | 否（复用 tool/result） | 否 |
+| W1 | 子代理结构化输出 | P0 | `h-agent-subagent`、`h-agent-tool` | 否 | 否（复用 tool/result） | 否 |
 | W2 | 持久输入队列 | — | 无需改动（核对后由冻结契约满足） | 否 | 否 | 否 |
-| W3 | 目标续跑 revision/CAS + 运行中打断 | P1 | `agent-goal`、`agent-cli`、`agent-agent` | 否 | **是**（`goal/*` payload 新形状） | 否 |
-| W4 | 压缩事务与结果裁剪 | P1 | `agent-context`、`agent-agent`(history) | 否 | **是**（`context/compressed` 增 `surfaceOp`） | 否 |
-| W5 | waterfall 扩展点 | P2 | `agent-agent`、`agent-plugin` | 否 | 是（新 hook 事件） | **是（改定位）** |
-| W6 | 团队依赖图 + journal | P2 | `agent-team` | 否 | 否 | 否 |
+| W3 | 目标续跑 revision/CAS + 运行中打断 | P1 | `h-agent-goal`、`h-agent-cli`、`h-agent-agent` | 否 | **是**（`goal/*` payload 新形状） | 否 |
+| W4 | 压缩事务与结果裁剪 | P1 | `h-agent-context`、`h-agent-agent`(history) | 否 | **是**（`context/compressed` 增 `surfaceOp`） | 否 |
+| W5 | waterfall 扩展点 | P2 | `h-agent-agent`、`h-agent-plugin` | 否 | 是（新 hook 事件） | **是（改定位）** |
+| W6 | 团队依赖图 + journal | P2 | `h-agent-team` | 否 | 否 | 否 |
 
 **交付状态（2026-11-20）**：W1=`5343e28`、W3=`d6c98b2`、W4=`6150b27`、W5=`69aa3c9`、W6=`fedd8fe` 均已交付并通过门禁；W2 见上（无需改动）。子代理深移植 S1–S5 见 `docs/records/12-subagent-port.md`（`47118db`/`cec20ec`/`a42df34`/`ea42128`/`cae8d74`）。
 
@@ -99,7 +99,7 @@ validator 依赖更小、更好审。"
 - 单元：校验器接受/拒绝（缺 required、类型不符、`items` 递归）。
 - 集成：脚本 provider 让子代理调 `structured_output` → 父侧 `ChildRun.structured` 拿到对象；
   子代理不调、直接回文本 → 父侧报 `bad_output`（不是成功）。
-- 门禁：`cargo test -p agent-subagent --offline`、clippy `-D warnings`、`archcheck: ok`。
+- 门禁：`cargo test -p h-agent-subagent --offline`、clippy `-D warnings`、`archcheck: ok`。
 
 **风险与回退**：校验器与真 JSON Schema 的偏差（只认子集）——在 `subagent/README.md` 的
 「不要做」里写明"不要以为这支持完整 JSON Schema"；回退就是删 `structured.rs` 与 `Options`
@@ -133,7 +133,7 @@ message gets its own turn … a second POST is accepted while the previous turn 
 `keepInbox`"这一**结构**；它能为"断点续接正在跑的那一轮"提供更强保证，但那一轮本身随进程结束，
 收益有限，故不列为待补缺口（见 `docs/planning/agent-gaps.md` B 节已按此改写）。
 
-**测试证据**：`cargo test -p agent-server --offline` 覆盖上述两个 http 语料；`handle_steer` 的
+**测试证据**：`cargo test -p h-agent-server --offline` 覆盖上述两个 http 语料；`handle_steer` 的
 `user/message{steering:true}` 由 `crates/server` 现有测试与投影测试覆盖。
 
 **语言**：Rust。
@@ -150,7 +150,7 @@ checkpoint 重校验的 race fence**（`goal-round-driver/src/index.ts` `validRe
 **范围**：
 - `crates/goal/src/lib.rs`：`Goal` 加 `revision: u64`；`next_action()` 带上当前 revision；
   fold 时从 `goal/created|continued|ended` 的 payload 恢复 revision；新增 `RoundIdentity`。
-- `crates/cli/src/goal/goalcmd.rs` / `crates/cli/src/chat/chat/goal.rs`：续跑前写 `goal/continued{round, revision: n}` 时用
+- `crates/cli/src/goal/goal_cmd.rs` / `crates/cli/src/chat/chat/goal.rs`：续跑前写 `goal/continued{round, revision: n}` 时用
   CAS——只有日志里最新 revision 与本地一致才继续，否则放弃本轮（另一个入口已经推进了）。
 - `crates/agent`：暴露一个取消钩子（已有 `Cancel`），供运行时在收到 pause 时触发。
 
@@ -174,7 +174,7 @@ checkpoint 重校验的 race fence**（`goal-round-driver/src/index.ts` `validRe
 
 ### W4 —— 压缩事务与结果裁剪（P1）
 
-**问题（AGENT 节）**：DSH 用三事件锁（`compaction/start`→`summary`→`end`）+ `surfaceOp:
+**问题（H-Agent 节）**：DSH 用三事件锁（`compaction/start`→`summary`→`end`）+ `surfaceOp:
 {op:'replace',startSeq,endSeq}` 做**唯一表层改写**，崩溃留可检测孤儿锁，摘要失败有恢复协议，
 另有 image-offload、tool-result-pruner；agent 是一条 `context/compressed` 事件按 seq 区间
 **隐藏**（不是 replace），无事务、无失败恢复、无专用裁剪器。
@@ -234,12 +234,12 @@ checkpoint 重校验的 race fence**（`goal-round-driver/src/index.ts` `validRe
 
 ### W6 —— 团队依赖图 + journal（P2）
 
-**问题（G 节）**：DSH 的 `team/agent-team` 有 `task-graph.ts`（`TeamTaskGraphError`：
+**问题（G 节）**：DSH 的 `team/h-agent-team` 有 `task-graph.ts`（`TeamTaskGraphError`：
 missing/duplicate/cycle 依赖校验）+ `journal.ts`（per-Lead 事务序）；agent 有 board（CAS）+
 mailbox + permits，但缺依赖图校验与 journal。
 
 **范围**：
-- `crates/team/src/board/task-graph.rs`（新文件）：对 `Plan` 里的任务依赖做 missing/duplicate/cycle
+- `crates/team/src/board/task_graph.rs`（新文件）：对 `Plan` 里的任务依赖做 missing/duplicate/cycle
   校验，plan 提交前跑。
 - `crates/team/src/board/journal.rs`（新文件）：per-Lead 的事务序记录（落 board 目录），保证同一
   Lead 的多次操作有序。
@@ -278,7 +278,7 @@ mailbox + permits，但缺依赖图校验与 journal。
 | W5 waterfall | **已交付** | ADR-0004 记录了这次定位变更：`pre-step`/`request`/`post-tool` 三个改写相位、`request-error` 一个"是否重试"的决定相位，以及工具生命周期的 `pre-tool` 否决（D 波 `01fd95b`；工具两相 2026-11-28）；见 [11-adr-agent-hooks.md](../decisions/11-adr-agent-hooks.md) |
 | 常驻 phase 机（A 节） | **已交付** | G3/G4 `49ab189`：`phase`/`kick`/`when_idle`/`run_maintenance` 与双持久队列 `agent/inbox`；见 [agent-gaps.md](../planning/agent-gaps.md) |
 | attempt 级流记账（D 节） | **已交付** | G1 `09c255e`：`request/header` + `assistant/attempt`；见 [agent-gaps.md](../planning/agent-gaps.md) |
-| 三事件锁孤儿检测（AGENT 节） | **已交付** | C 波 `e5c0b98`：start/summary/end 事务 + `summary-error` + `open_compaction()` 孤儿检测 |
+| 三事件锁孤儿检测（H-Agent 节） | **已交付** | C 波 `e5c0b98`：start/summary/end 事务 + `summary-error` + `open_compaction()` 孤儿检测 |
 | Windows 完整性标签 | 用户已说"留着" | 不在本路线图内 |
 | 工期 | 不给 | 只给顺序与验收；不承诺"DSP 完全等价" |
 

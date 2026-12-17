@@ -22,7 +22,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_core::sha256_hex;
+use h_agent_core::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 use crate::contract::Result as ToolResult;

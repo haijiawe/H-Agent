@@ -9,7 +9,7 @@
 use std::ffi::c_void;
 use std::io;
 
-use agent_core::{Error, ErrorKind, Result as CoreResult};
+use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::ERR_UNAVAILABLE;
 

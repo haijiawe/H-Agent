@@ -3,13 +3,13 @@
 //! `minimal_agent.rs` proves a turn runs and `host_skeleton.rs` proves tools
 //! wire; this file proves the seams a host implements itself (approval, ask,
 //! policy, sandbox), the defaults a host applies, and the session-work readers
-//! can all be named from `agent_kernel::*` without reaching into inner crates.
+//! can all be named from `h_agent_kernel::*` without reaching into inner crates.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use agent_kernel::*;
+use h_agent_kernel::*;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 

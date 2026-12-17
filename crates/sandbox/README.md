@@ -3,16 +3,16 @@ dir: crates/sandbox
 layer: L1
 role: containment enforcers for job objects plus AppContainer/write-restricted tokens, bwrap/Landlock, and sandbox-exec
 public: [Mode, Spec, Support, Enforcer, Logger, NoopLogger, UnavailableError, new, available, windows_acl_available, appcontainer_available, prune_appcontainer_profiles, maybe_exec_helper, mode_from_str]
-may_import: [agent-core]
-must_not: [agent-exec, agent-session, agent-llm, agent-tool, agent-protocol, agent-server, agent-cli]
+may_import: [h-agent-core]
+must_not: [h-agent-exec, h-agent-session, h-agent-llm, h-agent-tool, h-agent-protocol, h-agent-server, h-agent-cli]
 gate: make arch
 ---
 
-# agent-sandbox
+# h-agent-sandbox
 
 ## 做什么
 
-`agent-sandbox` 决定“这台机器能限制什么”，并安装对应的执行器。它有三种模式：
+`h-agent-sandbox` 决定“这台机器能限制什么”，并安装对应的执行器。它有三种模式：
 `read-only`、`workspace-write`、`full-access`。`full-access` 是一个明确声明的
 空操作（`enforced=false`）；其余模式必须真的执行，做不到就拒绝，绝不静默降级。
 
@@ -84,7 +84,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   `false`，唯一来源是配置里的 `sandboxAccess.network`。在 Linux/macOS 上它是真的
   开关；Windows 的 AppContainer 路径用 `internetClient` 能力实现它，回退的受限令牌
   路径不限制网络，所以此时 `Support.network` 为 `false`。`wrapper` 是“`main` 第一句调用
-  `maybe_exec_helper` 的可执行文件”，默认 `None` 表示本进程（`agent`
+  `maybe_exec_helper` 的可执行文件”，默认 `None` 表示本进程（`h-agent`
   自己）；把本 crate 当库嵌进别的宿主才需要设置它。
   `resources` 是 Linux cgroup v2 的 `memory.max` / `pids.max` / `cpu.max` 上限，
   默认 4 GiB / 512 pids / 不设 CPU；委派目录里仍有进程时先把它们下移到 leaf 子组，
@@ -133,7 +133,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   给出**当前后端自己的** stderr 方言（bwrap 的 `read-only file system`、Landlock 的
   `permission denied`、Seatbelt 的 `operation not permitted`、Windows 的
   `access is denied` 等），以及 runner 自身在命令启动前失败的签名（`bwrap:`、
-  `sandbox: landlock helper:`、`sandbox-exec:`、`agent: sandbox:`）。`shell` 工具用它们把一个非零退出
+  `sandbox: landlock helper:`、`sandbox-exec:`、`h-agent: sandbox:`）。`shell` 工具用它们把一个非零退出
   区分为“真命令失败”“沙箱拒绝了这次文件效果”“runner 根本没把命令跑起来”，
   后者优先；未经后端签名匹配的非零退出仍然只是命令数据。
   `enforcement()` 是正式字段（`full` / `partial` / `none`），不再让宿主从
@@ -142,7 +142,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   为空表示任意非零），`runner_failure_informational_lines()` 排除
   `bwrap: No permissions to create new namespace` 这类已知提示行，避免把可理解的
   降级提示误报成 runner 崩溃。两者都由 `shell` 的 `classify_sandbox_outcome`
-  在匹配签名之前使用。`for_policy()` 不在这里：一次性授权由 `agent-exec`
+  在匹配签名之前使用。`for_policy()` 不在这里：一次性授权由 `h-agent-exec`
   的 `Sandbox` 重新 `new` 一个 enforcer，crate 本身不保存跨调用状态。
 - `new(spec, logger) -> Result<Box<dyn Enforcer>>`：唯一安装入口。失败语义：
   非法 spec → `ErrorKind::Invalid`；本机不支持或安装后无法执行 → `ErrorKind::Refused`；
@@ -159,10 +159,10 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
 
 ## 依赖与边界
 
-只依赖 `agent-core` 和标准库；wrapper payload 用 workspace 的 serde/serde_json。
-不得依赖 `agent-exec`：`apply` 接收的是 `std::process::Command`，由 exec 调用。
+只依赖 `h-agent-core` 和标准库；wrapper payload 用 workspace 的 serde/serde_json。
+不得依赖 `h-agent-exec`：`apply` 接收的是 `std::process::Command`，由 exec 调用。
 不得知道会话、LLM、工具或 HTTP。本 crate 只负责“安装限制”，进程树的日常终止
-仍然由 `agent-exec` 负责；Windows 的 job object 与 AppContainer/受限令牌是额外限制。
+仍然由 `h-agent-exec` 负责；Windows 的 job object 与 AppContainer/受限令牌是额外限制。
 
 ## 不要做
 
@@ -198,7 +198,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   “父进程级别”和“自身镜像标签”中较低的那个：镜像放在打了 `Low` 标签的目录里
   （浏览器解压的下载常见），进程就以 Low 运行，而 Low 进程**写不了 `%LOCALAPPDATA%`**，
   profile 服务因此每次拒绝，连读 Medium 对象的 DACL 都会拒。本机栽过：项目树带
-  `Low` 标签，于是 `bin\agent.exe` 全部失败而 `%TEMP%` 下的同一份二进制正常，还
+  `Low` 标签，于是 `bin\h-agent.exe` 全部失败而 `%TEMP%` 下的同一份二进制正常，还
   被误诊成“中文路径”。`integrity_rid()` 现在把这种情况写进拒绝文案并给出
   `icacls <dir> /setintegritylevel (OI)(CI)M /T /C`；`available()` 在这种进程里
   直接返回 false，不让严格模式声称它做不到的遏制。

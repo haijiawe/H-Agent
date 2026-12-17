@@ -1,12 +1,12 @@
 //! `GET /api/sessions/{id}/delivery` against a real loopback listener.
 //!
-//! The fixture writes the same wrapper `agent verify --session` and `agent pr`
+//! The fixture writes the same wrapper `h-agent verify --session` and `h-agent pr`
 //! write under `<dataDir>/reports/sessions/<id>/`. No command is started and no
 //! session log is changed by the route; the session is created only so the
 //! route has something to ask about.
 
-use agent_server::api::Options;
-use agent_server::Server;
+use h_agent_server::api::Options;
+use h_agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};

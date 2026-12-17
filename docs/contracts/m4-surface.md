@@ -130,9 +130,9 @@ func FingerprintOf(dataDir string) (Fingerprint, error)
 - `Rebuild` 必须能在 1,000 个会话 / 100,000 事件上于 10 s 内完成（给实测数字）。
 
 命令行（装配由集成者做，单元提供函数）：
-`agent index [--rebuild] [--stats] [--search TEXT] [--json]`。
+`h-agent index [--rebuild] [--stats] [--search TEXT] [--json]`。
 
-`agent session list` 读这个索引：当前就直接答，落后就先重建，`--no-index` 走日志；
+`h-agent session list` 读这个索引：当前就直接答，落后就先重建，`--no-index` 走日志；
 索引用不了时退回读日志并在 stderr 说明。索引仍是缓存，日志仍是唯一事实。
 
 ## 3. U2：`internal/import`（旧 agent 会话只读导入）
@@ -180,7 +180,7 @@ func Write(ctx context.Context, src Source, plan Plan, dataDir string) (string, 
 - 无法映射的记录进 `Dropped` 而不是静默丢弃；命令行必须把它们打印出来。
 - 包名不能用 `import`（关键字）：用 `internal/import` 目录 + `package importold`。
 
-命令行：`agent import <旧目录> [--dry-run] [--json]`；`--dry-run` 只打印 Plan。
+命令行：`h-agent import <旧目录> [--dry-run] [--json]`；`--dry-run` 只打印 Plan。
 
 ## 4. U3：真实摘要器（替换 `TruncatingSummarizer` 作为默认）
 
@@ -210,4 +210,4 @@ type ProviderSummarizer struct {
 - 各目录 `README.md` 的 `may_import`（archcheck R3 会逼你加）。
 - `architecture.yaml`：新增 `internal/store`、`internal/import` 的层。
 - 已退役的 Go 树里的 `docs/deps.md`：`modernc.org/sqlite` 一行（版本、理由、替代方案、实测构建时间）。
-- `docs/contracts/cli.md`：`agent index` 一节。
+- `docs/contracts/cli.md`：`h-agent index` 一节。

@@ -28,7 +28,7 @@
 | `web/src/state/preferences/theme.ts` | dsh-client-ui-theme 的 theme-settings.ts（179 行） | light/dark/system 默认 system、字号 10..22 默认 14、三角色 text/code/terminal | DSH 走带 schema 校验的偏好传输（namespace ui-theme），agent 没有插件偏好层，存 localStorage 键 `agent.ui-theme`；单例 `themeStore()` 让启动与设置页共用一个实例——两个实例会在系统亮暗变化时按各自旧状态覆盖 DOM |
 | `web/src/components/nav/Sidebar.tsx`、`web/src/components/nav/NewSessionPage.tsx`、`web/src/styles/shell/nav.css` | dsh-client-ui-sidebar 的 README 与 locales.ts 键集 | 品牌 + 新建会话 + 工作区/会话分组 + 底部固定设置与版本号；zh 键集是真相 | 没有 seats（功能插件位）、没有 pin/unpin、没有会话搜索框（agent 的搜索在工作区文件层） |
 | `web/src/components/session/SessionHeader.tsx`、`web/src/components/session/WorkbenchPicker.tsx`、`web/src/styles/shell/header.css` | dsh-client-ui-agent-preset 的选择语义 + dsh-client-ui-sidebar-right 的「展开按钮放在会话头部」 | 头部 44px：状态点与词、标题、包切换器、模型、右栏开关；listbox 键盘导航（上下环形、Home/End、Enter/Space、Escape 还焦点） | agent 的包是 Markdown 能力包，不是 Cordis YAML 子插件；没有「查看配置」的插件清单页；**日志没记录工作台时显示「未记录」，即使清单里有 general 也不选**——缺失不是默认值 |
-| `web/src/components/settings/SettingsPage.tsx`、`web/src/components/settings/SectionShell.tsx`、`web/src/styles/panels/settings.css` | dsh-client-ui-settings 的分节形状；Morrow `SettingsModal` 的窗口级 dialog 组件壳（只借 DOM 结构与交互，不借命名与视觉） | 设置是覆盖在当前路由上的 dialog：1080×860 窗口壳、标题栏 + 关闭、184px 图标分类栏、单滚动面板、面板页头、设置卡、底栏说明 + 完成。按 DSH 的通用/模型/插件/智能体预设分组收成六节：通用设置（外观、语言、字号、对话显示、权限与沙箱、关于）、模型与线路、智能体预设（本地「工作台 + 模型」组合）、工作台、插件（技能与 MCP）、诊断与维护；`App` 保留最后一个非设置路由，所以底下会话继续挂着，关闭回到打开前的 hash | DSH 的 settings 包只管偏好传输与扩展点、自己不渲染界面；agent 没有插件偏好层，所以这一页自己渲染。DSH 的实际导航是账号/通用/模型/插件/智能体预设，其中账号、更新渠道、会话日志上传、快捷键编辑、链接打开方式这些能力 agent 没有对应后端，不画假开关。智能体预设没有做成 DSH 那种子插件列表：这里存的是 `workbench + model`，提示词与工具仍由工作台拥有；列表与默认项只写本机 `localStorage`，不新增 session 事件。未选中的节不挂载子组件（DSH `SettingsRoot` 的渲染方式），打开设置不再同时发能力/诊断/索引三条读。不引入 Morrow 的 21 个 tab、`st-*` 类名、黑金配色、serif 标题、lucide 图标、Zustand/Electron 依赖；左栏字形用 AGENT 自己的单字符线标 |
+| `web/src/components/settings/SettingsPage.tsx`、`web/src/components/settings/SectionShell.tsx`、`web/src/styles/panels/settings.css` | dsh-client-ui-settings 的分节形状；Morrow `SettingsModal` 的窗口级 dialog 组件壳（只借 DOM 结构与交互，不借命名与视觉） | 设置是覆盖在当前路由上的 dialog：1080×860 窗口壳、标题栏 + 关闭、184px 图标分类栏、单滚动面板、面板页头、设置卡、底栏说明 + 完成。按 DSH 的通用/模型/插件/智能体预设分组收成六节：通用设置（外观、语言、字号、对话显示、权限与沙箱、关于）、模型与线路、智能体预设（本地「工作台 + 模型」组合）、工作台、插件（技能与 MCP）、诊断与维护；`App` 保留最后一个非设置路由，所以底下会话继续挂着，关闭回到打开前的 hash | DSH 的 settings 包只管偏好传输与扩展点、自己不渲染界面；agent 没有插件偏好层，所以这一页自己渲染。DSH 的实际导航是账号/通用/模型/插件/智能体预设，其中账号、更新渠道、会话日志上传、快捷键编辑、链接打开方式这些能力 agent 没有对应后端，不画假开关。智能体预设没有做成 DSH 那种子插件列表：这里存的是 `workbench + model`，提示词与工具仍由工作台拥有；列表与默认项只写本机 `localStorage`，不新增 session 事件。未选中的节不挂载子组件（DSH `SettingsRoot` 的渲染方式），打开设置不再同时发能力/诊断/索引三条读。不引入 Morrow 的 21 个 tab、`st-*` 类名、黑金配色、serif 标题、lucide 图标、Zustand/Electron 依赖；左栏字形用 H-Agent 自己的单字符线标 |
 
 常量表（`web/src/components/frame/columns.ts`，与 DSH 同值）：CENTER_MIN 400、SIDEBAR_MIN 264、SIDEBAR_MAX 420、SIDEBAR_DEFAULT 280、SIDEBAR_COLLAPSED 56、SIDEBAR_DRAWER_BREAKPOINT 768、SIDEBAR_AUTO_COLLAPSE 1024、RIGHTBAR_MIN 300、RIGHTBAR_MAX_RATIO 0.7、RIGHTBAR_DEFAULT_RATIO 0.45。
 
@@ -108,7 +108,7 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 
 | 看到的 | 根因 | 修法 |
 | --- | --- | --- |
-| 左栏十几条会话全是截断的 `s_…` | `crates/protocol/src/protocol.rs` 的 `SessionSummary` **没有 title 字段**，`Sidebar.tsx` 直接把 id 当标题画 | 服务端从日志折标题：第一条**压完空白后非空**的 `user/message`，空白压成一个空格、按 **60 个 Unicode 字符**截断补 `…`；`title` 带 `skip_serializing_if`，**只进 HTTP 面**——WS 快照的 session 冻成八键 `StreamSession`（见下），所以 `tests/conformance/cases/ws/` 一个字节没改；左栏与头部画标题，无标题才退回 id。契约 §4.2/§4.4/§4.8 双语同步 |
+| 左栏十几条会话全是截断的 `s_…` | `crates/protocol/src/protocol/mod.rs` 的 `SessionSummary` **没有 title 字段**，`Sidebar.tsx` 直接把 id 当标题画 | 服务端从日志折标题：第一条**压完空白后非空**的 `user/message`，空白压成一个空格、按 **60 个 Unicode 字符**截断补 `…`；`title` 带 `skip_serializing_if`，**只进 HTTP 面**——WS 快照的 session 冻成八键 `StreamSession`（见下），所以 `tests/conformance/cases/ws/` 一个字节没改；左栏与头部画标题，无标题才退回 id。契约 §4.2/§4.4/§4.8 双语同步 |
 | 没发过消息的会话，中列只有一句「这个过程档位下没有可显示的内容——共 1 行事件都收在更细的档位里」 | `Transcript.tsx` 的空态判据是「有没有事件」而不是「有没有消息」，`session/start` 也算一行，于是「会话还没消息」被说成「档位藏了内容」 | 拆成纯函数 `emptyStateOf(rows, shownCount)` → `no-events / no-messages / detail-hidden`，第二种说「这个会话还没有消息。在下面发一条开始。」 |
 | 输入框只剩约 190px、占位文字折两行 | `styles.css` 的 `.composer{display:flex}` 把 textarea 与两个按钮塞在同一行，右栏一开中列只剩 480px | `styles/chat/composer.css` 覆盖成上下两段：textarea 整宽独占一行，工具条左附件右发送；占位改短，快捷键全文进 title 与小字 |
 | 「工具」面板常驻底部一大段「本次会话还没有 llm/call 事件…这里不做任何猜测」 | 写给调试者的解释被当成了界面主体 | 默认收起成一行摘要（「工具 · N 个」/「工具 · 还没有发起请求」），长解释与清单**一句未删**，折进 details |
@@ -119,7 +119,7 @@ after4 复跑 **54 PASS、2 FAIL**：头部切换器读到「未记录」，而�
 
 两个刻意的取舍要说清：行距落在 `.row-wrap` 的 inline `paddingTop` 而不是 `.transcript` 容器的 padding，因为 `maxScrollTop()=totalHeight−viewportHeight`，容器 padding 在 totalHeight 之外会把贴底与锚定算错；DSH 的 steering 批次 44px 间距**没有挂点**——agent 的 row kind 里没有这个概念，要做得先在投影层引入，属后续。
 
-还有一处是修标题时撞出来的契约问题：WS 快照与 HTTP 列表原本共用 `SessionSummary`，加 `title` 会让 `tests/conformance/cases/ws/` 八份冻结语料的逐字节比对全红。语料按法则是只读的，所以**不重录语料**，而是把快照的会话对象单独冻成 `StreamSession`（id/createdAt/updatedAt/status/lastSeq/turns/workspace/model 八键，`crates/protocol/src/protocol.rs`），HTTP 面继续用带 title 的 `SessionSummary`/`SessionDetail`。代价是两个面两种形状，收益是冻结判据继续冻着它该冻的东西；新判据 `tests/ws/src/lib.rs` 的 `snapshot_session_stays_frozen_while_http_gains_title` 同时断言快照无 title 而 HTTP 列表有。客户端因此必须**合并**快照而不是整体替换（`web/src/api/core/stream.ts` 的 `applySnapshot`），否则会把 HTTP 读到的 title/workbench 冲掉；标题的新鲜度靠 `sessionStore` 见到首条 `user/message` 且当前无标题时补读一次 detail。
+还有一处是修标题时撞出来的契约问题：WS 快照与 HTTP 列表原本共用 `SessionSummary`，加 `title` 会让 `tests/conformance/cases/ws/` 八份冻结语料的逐字节比对全红。语料按法则是只读的，所以**不重录语料**，而是把快照的会话对象单独冻成 `StreamSession`（id/createdAt/updatedAt/status/lastSeq/turns/workspace/model 八键，`crates/protocol/src/protocol/mod.rs`），HTTP 面继续用带 title 的 `SessionSummary`/`SessionDetail`。代价是两个面两种形状，收益是冻结判据继续冻着它该冻的东西；新判据 `tests/ws/src/lib.rs` 的 `snapshot_session_stays_frozen_while_http_gains_title` 同时断言快照无 title 而 HTTP 列表有。客户端因此必须**合并**快照而不是整体替换（`web/src/api/core/stream.ts` 的 `applySnapshot`），否则会把 HTTP 读到的 title/workbench 冲掉；标题的新鲜度靠 `sessionStore` 见到首条 `user/message` 且当前无标题时补读一次 detail。
 
 
 ### 4.6 把 DSH 的聊天呈现组件真搬进来（切片，已修）
@@ -427,7 +427,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 
 **代价，写在这里而不是留给下一个人发现**：ChatView 不分页也不虚拟化，长会话是整列渲染；老的 `Transcript` 有虚拟化。真要撑不住的会话，`agent.chatView=off` 一键退回去，不用重新构建。
 
-**本轮踩到的真坑**：`bin/agent.exe` 在服务器进程运行时被占用，`Copy-Item` 失败而命令序列继续往下走；我一度以为「内嵌资源没更新」，连着重构三次、还 touch 了 `crates/server/build.rs`。判据不是时间戳：搜二进制里有没有新的 `index-<hash>.js` 名字。以后拷 `bin/` 之前先停进程。
+**本轮踩到的真坑**：`bin/h-agent.exe` 在服务器进程运行时被占用，`Copy-Item` 失败而命令序列继续往下走；我一度以为「内嵌资源没更新」，连着重构三次、还 touch 了 `crates/server/build.rs`。判据不是时间戳：搜二进制里有没有新的 `index-<hash>.js` 名字。以后拷 `bin/` 之前先停进程。
 
 ### 4.19 用户说「UI 好像跟 dsh 的界面 UI 不一样」——对的是实测的颜色与左栏形状（已修）
 
@@ -478,15 +478,15 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 
 ### 4.22 长会话分页与回合尾分叉（已修）
 
-这两件原来被写进诚实清单的缺口，现在都接上了；没有另起一套服务，改的是 `agent web` 这个本地进程自己的 HTTP 面。
+这两件原来被写进诚实清单的缺口，现在都接上了；没有另起一套服务，改的是 `h-agent web` 这个本地进程自己的 HTTP 面。
 
 - **首屏不再读完整日志**。`GET /api/sessions/{id}/events?after=0&limit=N&before=lastSeq+1` 取最后 N 条，`EventsPage.from > 1` 就是「还有更早」。`web/src/state/session/sessionStore.ts` 用 `initialHistory: 'tail'` 走这条；老 `Transcript` 回退路径（`agent.chatView='off'`）仍用 `initialHistory: 'all'`，因为它没有「加载更早」的入口，不能只给它一截。
 - **向前翻页是契约的一部分，不是前端假按钮**。`crates/server/src/http/server.rs::handle_events` 增加 `before`（与 `after>0` 互斥），`read_raw_events_before` 取 `seq < before` 的最后 `limit` 条；客户端 `events(id, after, limit, before)` 只在这一个参数存在时拼进查询。新页 `from/to` 保持升序，`before` 用当前第一条的 seq 自然接着往前翻。
 - **投影层能 prepend**。`web/src/api/core/stream.ts` 新增 `initial-page` / `older-page`：首屏替换事件并把游标落在尾页，旧页只在 `page.to + 1 === 当前第一条` 时前插；不满足就报 `streamError`，不硬拼一份时间线。`SessionStore.loadOlder()` 成功后重建 `RowAccumulator` / `blockScan` 重放一次，这是为了不让每个行遍历器都学「前插」；代价是加载那一页时整列重投影一次。
 - **UI 用的是 DSH 原件自己的翻页口**。`ChatViewHost` 把 `hasOlder/loadingOlder/historyError` 映射成 `SessionSnapshot.hasMore/loadingOlder/historyLoadStatus`，`onLoadOlder` 接到 `ChatView` 的 `loadOlder`；`historyLoadStatus` 只有 `idle|complete|error` 三态，所以「还有更早」是 `idle + hasMore`，不是编一个不存在的 `more` 枚举。
-- **回合尾的分叉按钮真的有路由**。`POST /api/sessions/{id}/fork` 接收 `{atSeq}`，调用已有的 `agent_session::fork::fork`，返回 201 和新会话；`atSeq=0` 表示最后一个完整回合。`ChatTurnTail` 原来把 `data.seq` 填成时间戳、把 `branchUnavailable` 恒 true，所以按钮要么不在、要么切在日志里不存在的 seq；现在 `state/transcript/chatEntries.ts` 的 `TurnTail.endSeq` 来自 `turn/end`，`ChatTurnTail` 用它做切点，`useAccess('session/fork')` 只在 `onForkAt` 存在时放行。
+- **回合尾的分叉按钮真的有路由**。`POST /api/sessions/{id}/fork` 接收 `{atSeq}`，调用已有的 `h_agent_session::fork::fork`，返回 201 和新会话；`atSeq=0` 表示最后一个完整回合。`ChatTurnTail` 原来把 `data.seq` 填成时间戳、把 `branchUnavailable` 恒 true，所以按钮要么不在、要么切在日志里不存在的 seq；现在 `state/transcript/chatEntries.ts` 的 `TurnTail.endSeq` 来自 `turn/end`，`ChatTurnTail` 用它做切点，`useAccess('session/fork')` 只在 `onForkAt` 存在时放行。
 - **分叉后由 App 换路由**：`SessionStore.forkAt(seq)` 调 `api.forkSession`，成功后 `SessionView` 的 `onForked` 调 App 的 `open`，地址切到 `#/s/<child>`；失败走既有 `actionError`，不吞。
-- 验证：`npx tsc --noEmit` exit 0；`npx vitest run` **77 files / 820 passed**（本刀新增 3 条：`client` 的 `before`/fork 请求 2 条、`sessionStore` 的尾页 + prepend 1 条；`chatEntries` 补了 `endSeq` 断言）；`cargo test -p agent-server --test session_title` 6/6（含新加的向后读页与 fork 路由）；`npm run build` 1385 modules；`cargo build --bin agent` 通过。真机 560 事件会话首屏 500 条、第一条是 `history message 61`，点「加载更早」后变成 559 条用户消息、第一条变成 `history message 2`；真机点回合尾分支后地址从父会话切到子会话，子会话只保留被点的完整回合。
+- 验证：`npx tsc --noEmit` exit 0；`npx vitest run` **77 files / 820 passed**（本刀新增 3 条：`client` 的 `before`/fork 请求 2 条、`sessionStore` 的尾页 + prepend 1 条；`chatEntries` 补了 `endSeq` 断言）；`cargo test -p h-agent-server --test session_title` 6/6（含新加的向后读页与 fork 路由）；`npm run build` 1385 modules；`cargo build --bin agent` 通过。真机 560 事件会话首屏 500 条、第一条是 `history message 61`，点「加载更早」后变成 559 条用户消息、第一条变成 `history message 2`；真机点回合尾分支后地址从父会话切到子会话，子会话只保留被点的完整回合。
 
 ### 4.23 助手消息级分叉、压缩摘要卡与词条补齐（已修）
 
@@ -541,12 +541,12 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 - **侧栏 tooltip 先给完整标题**：折叠轨道和宽栏都把标题放第一行；折叠态第二行是相对时间与状态，第三行保留 id；宽栏第二行是工作区，第三行 id。1280/768 下被省略号截断的会话名现在 hover 能看全，id 仍可追溯。`Sidebar.test.tsx` 保留「id 仍可达」的断言，并新增折叠态 tooltip 必须含完整标题。
 - **验收截图**：`polish-final-settings-1280.png`、`polish-final-new-1280.png`、`polish-final-session-1280.png`、`polish-final-settings-768.png`、`polish-final-new-768.png`、`polish-final-session-768.png`、`polish-final-session-768-collapsed.png`、`polish-final-settings-560-stacked2.png`、`polish-final-settings-560-process2.png`、`polish-final-new-560.png`。560px 的字号行与过程卡另有 DevTools 注入预览图，作为改源码前的对照。
 
-### 4.29 设置页改成 Morrow 式 Modal 组件壳：结构照搬，命名与视觉换回 AGENT
+### 4.29 设置页改成 Morrow 式 Modal 组件壳：结构照搬，命名与视觉换回 H-Agent
 
-- **为什么重做**：上一版只借了 Morrow 的「左栏 + 单面板 + tablist」信息架构，仍然把设置做成 `#/settings` 全页表单，标题、关闭、图标分类、底栏与覆盖层都没了；用户对着 560px 截图指出「没用到这个组件 UI」。这一版把 `SettingsModal` 的壳真正落成 AGENT 的 `settings-dialog`：窗口级 `settings-layer` + `role="dialog"` 面板，标题栏（设置 + 关闭）、左侧分类栏（图标 + 名称）、右侧唯一滚动面板、面板页头、设置卡、底栏说明 + 「完成」。桌面 1080×820；900px 以下整屏，不把 1080 的固定宽塞进 560。
+- **为什么重做**：上一版只借了 Morrow 的「左栏 + 单面板 + tablist」信息架构，仍然把设置做成 `#/settings` 全页表单，标题、关闭、图标分类、底栏与覆盖层都没了；用户对着 560px 截图指出「没用到这个组件 UI」。这一版把 `SettingsModal` 的壳真正落成 H-Agent 的 `settings-dialog`：窗口级 `settings-layer` + `role="dialog"` 面板，标题栏（设置 + 关闭）、左侧分类栏（图标 + 名称）、右侧唯一滚动面板、面板页头、设置卡、底栏说明 + 「完成」。桌面 1080×820；900px 以下整屏，不把 1080 的固定宽塞进 560。
 - **打开与关闭**：设置不再是替换主内容的路由。`App` 记录最后一个非设置路由 `viewRoute`；`#/settings` 只负责挂覆盖层，`AppFrame` 继续按 `viewRoute` 渲染会话或新会话页，因此底下的会话不会被卸载、右栏与终端不会被掐断。关闭（X / 完成 / Escape / 点遮罩）回到打开设置前的 hash；直接以 `#/settings` 冷启动时背景回落到新会话页。`SettingsPage` 的 `role="dialog"`、`aria-modal`、`aria-labelledby` 与打开时焦点落在当前 tab 都已接上；关闭后焦点回到打开它的那个按钮，Tab 被圈在 dialog 内，四个关闭入口走同一个 `onBack`。
 - **组件层级**：`SectionShell` 现在把页头（h2 + 说明）放在卡外，内容放进 `.settings-section-card`。这是 Morrow 设置中心与普通表单最明显的差别：读者先看见「这一节是什么」，再看见「这一节能改什么」，不会每节都变成一张从头包到尾的大白纸。每个节仍是 `role="tabpanel"`、`hidden={!active}`、`tabIndex={active ? 0 : -1}`；tab 按钮带 `aria-selected`、`aria-controls`、`tabIndex`，方向键（上下左右）、Home、End 会同步切换面板并把焦点放到新 tab。
-- **视觉边界**：只使用 AGENT 的类名与令牌：`settings-dialog`、`settings-nav`、`settings-panel`、`settings-section`、`settings-section-card`、`settings-row`、`settings-choice`；选中项是 2px `--accent` 左线 + `--bg-raised` 底，面板头与卡是 `--bg` / `--bg-raised` 两层纸；图标是 AGENT 的单字符线标（`◐ ≡ ▦ ✦ ⚿ ⓘ`），不是 Morrow 的 lucide。没有 `st-*`、黑金、serif、Zustand 或 Electron 依赖。
+- **视觉边界**：只使用 H-Agent 的类名与令牌：`settings-dialog`、`settings-nav`、`settings-panel`、`settings-section`、`settings-section-card`、`settings-row`、`settings-choice`；选中项是 2px `--accent` 左线 + `--bg-raised` 底，面板头与卡是 `--bg` / `--bg-raised` 两层纸；图标是 H-Agent 的单字符线标（`◐ ≡ ▦ ✦ ⚿ ⓘ`），不是 Morrow 的 lucide。没有 `st-*`、黑金、serif、Zustand 或 Electron 依赖。
 - **层叠与窄屏**：设置层 `z-index: 80`，高于 AppFrame 的移动抽屉（sidebar 71、mask 70），否则 560px 打开侧栏时设置会被抽屉切成左右两半。`settings-panel` 在移动端 `flex: 1 1 auto` 填满剩余高度，短节不会把底栏顶到中间。900px 以下左栏变横向分类条；≤620px 让分类条换行，英文的六项不再被横向滚动条藏掉最后两节。`scrollbar-gutter: stable` 仍保留，从高的「外观」切到矮的「关于」时卡片不横跳。
 - **一处真实的层叠缺陷（保留）**：`studio.css` 里曾留着一整段旧设置页样式，与 `settings.css` 抢同一批选择器。第一次 768px 截图因此左栏消失、卡片占满整行；已从 `studio.css` 删掉整段设置样式与 1100/900px 下的设置规则，设置页布局只由 `settings.css` 定义。
 - **选中 chip 的 hover 层叠（保留）**：主题/语言按钮同时是 `.button`、`.button-ghost` 与 `.settings-choice`；`.button-ghost:hover:not(:disabled)` 的特异性高于 `.settings-choice[aria-checked='true']`，鼠标停在选中项上时会把选中边框改成透明。现在选中规则提到 `.button.settings-choice[aria-checked='true']` 并显式覆盖 `:hover` 的边框、底色与文字色，选中态在 hover 下仍然可见。
@@ -592,7 +592,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `node scripts/bundle-budget.cjs` | exit 0；eager 4 file 685170 raw / 208480 gzip（上限 2019227 raw / 614400 gzip）；total 96 files 1440184 gzip（上限 1638400）；lazy 92 files 是 Monaco 与语法，开文件才取。**raw 上限已于 2026-11-26 重新推导**：它是 gzip 承诺（614400）除以实测压缩比（0.3043），不是当年那个「写下来就没再算过」的 700000；推导过程写在 `web/scripts/bundle-budget.cjs` 的文件头，`--print-ratio` 可以随时重算 |
 | `npx vitest run`（web 全量） | **57 files / 626 passed**（阶段一之前是 42 / 413，阶段一是 52 / 531） |
 | 真机探针（Edge headless + CDP，1400×900 与 700×900） | 外壳 58 PASS / 0 FAIL；停靠与手稿 31 PASS / 0 FAIL；设置页与过程三档 22 PASS / 0 FAIL。脚本是一次性验收工具，在树外不入库 |
-| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，38.25s；两份 SHA-256 同为 `29CA775BC9B91E8F4F81146B14739C132D26474EA7253B92AA4DF8F39A3ABB63` |
+| `cargo build --release -p h-agent-cli --offline` + 拷进 `bin/h-agent.exe` | exit 0，38.25s；两份 SHA-256 同为 `29CA775BC9B91E8F4F81146B14739C132D26474EA7253B92AA4DF8F39A3ABB63` |
 | `pwsh .\check.ps1` | exit 0，69.3s，`check: ok`；Rust 聚合 **1621 passed / 0 failed / 117 套件**（本轮没有改 Rust）；links 287 相对链接 + 521 反引号路径 / 112 文件 |
 
 新增或重写的测试（按文件）：columns 13、AppFrame 25、Sidebar 9、NewSessionPage 9、SessionHeader 12、WorkbenchPicker 17、theme 14、api/workspace/workbenches.ts 12、state/workspace/workbenches.ts 15、state/workspace/dock.ts 12、DockPanel 7、state/manuscript/manuscript.ts 20、ManuscriptPage 13、state/preferences/preferences.ts 8、state/transcript/rows.ts 28、Transcript 13、SettingsPage 20、App 4（重写）、state/workspace/workbench.ts 46。后端判据见 [15-workbenches.md](15-workbenches.md) §9（1621 passed / 117 套件，check.ps1 ok）。
@@ -606,7 +606,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（web） | exit 0 |
 | `npx vitest run`（web 全量） | **59 files / 669 passed**（上一轮 57 / 626） |
 | `pwsh .\check.ps1` | exit 0，80.2s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**；links 287 相对链接 + 529 反引号路径；translations 3 对结构一致 |
-| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0；两份 SHA-256 同为 `57669A401CC2A0CC1CF2DA4ED3896977C46DBB86A1467CBE621492D731A8F135` |
+| `cargo build --release -p h-agent-cli --offline` + 拷进 `bin/h-agent.exe` | exit 0；两份 SHA-256 同为 `57669A401CC2A0CC1CF2DA4ED3896977C46DBB86A1467CBE621492D731A8F135` |
 | 真机探针 `verify-uifix.mjs`（Edge headless + CDP，1400×900 与 1000×900） | **19 PASS / 0 FAIL** |
 
 一次没复现的瞬时失败要记下来：第一轮探针的 02/03 截图里出现过一条「读取这个会话失败：http_400: Bad Request」横幅（带重试入口），而同一次运行里 WebSocket 仍把对话送齐、头部标题也补读成功；随后三次复跑（包括把每个 fetch 的状态与响应体都记下来的整轮探针）零失败请求、横幅不再出现。`http_400` 是客户端在响应体不是契约信封时的合成码，所以这一次失败的理由没有被服务端说出来；未复现就不编根因，记为待观察。
@@ -621,7 +621,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（web） | exit 0 |
 | `npx vitest run`（web 全量） | **61 files / 678 passed**（上一轮 59 / 669；新增 ChatSlice 7 条 + chatNodes 2 条） |
 | `pwsh .\check.ps1` | exit 0，83.4s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，37.86s；两份 SHA-256 同为 `9E0A8B0ED94A1D60ACA391F57194E4D1428E00390750BB6A9EE4FE5FA4F3662B` |
+| `cargo build --release -p h-agent-cli --offline` + 拷进 `bin/h-agent.exe` | exit 0，37.86s；两份 SHA-256 同为 `9E0A8B0ED94A1D60ACA391F57194E4D1428E00390750BB6A9EE4FE5FA4F3662B` |
 | 真机探针 `verify-dshslice.mjs`（Edge headless + CDP，1400×900） | **13 PASS / 0 FAIL** |
 
 探针读数：助手回复里的 fenced code 画出工具条（语言标签 `rs` + 换行 + 复制），复制按钮点完变「已复制」且 `clipboard.readText()` 以 `let needle = 42;` 开头（真剪贴板，不是只改 label）；换行点完 `pre` 带上 `md-pre-wrap` 且按钮变「不换行」；`**加粗**` 画成 strong、行内 code 画成 code、列表两条 li；用户气泡文字与发送原文逐字相同；思考行 **0**（agent 日志没有 reasoning 事件，这条断言是诚实的「暂无挂点」而不是假装有）；标准档序号/事件类型行 0；关右栏后中列行宽 **748px**。截图 `dshslice-01-fence.png`、`dshslice-02-wrap.png` 落在树外临时目录。
@@ -636,7 +636,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run`（web 全量） | **61 files / 682 passed**（上一轮 61 / 678；新增 ChatSlice 4 条） |
 | `npx vite build`（web） | exit 0，655ms |
 | `pwsh .\check.ps1` | exit 0，53s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，30.23s；两份 SHA-256 同为 `F100B2CE747E92CE5824C06AA6C2764D65412C417C7DCEB3AA7E114FA7434601` |
+| `cargo build --release -p h-agent-cli --offline` + 拷进 `bin/h-agent.exe` | exit 0，30.23s；两份 SHA-256 同为 `F100B2CE747E92CE5824C06AA6C2764D65412C417C7DCEB3AA7E114FA7434601` |
 | 真机探针 `verify-slice2.mjs`（Edge headless + CDP，1400×900） | **17 PASS / 0 FAIL** |
 
 探针先把假 provider 的 `GET /__delay?ms=6000` 打开，再发一条消息，才抓得到运行时钟：时钟出现时盒子与列同宽同左（490×40 @ x=280）、里面只有一个可见标签「正在思考 1秒」、`role=status` 的隐藏标签实测 1×1（读 `textContent` 会看到「正在思考正在思考 1秒」，那是给读屏器的那一份，屏上不重复）、分隔线宽 490；回合落地后时钟立刻消失。每行消息**只有一条**动作条（用户 1、助手 1，不是在每个事件行上都长一颗），点复制后标签变「已复制」且 `clipboard.readText()` 逐字等于发送原文。压缩标记这一轮**没有挂点**：这个会话的日志里没有压缩事件，断言写的是「本会话没有压缩标记」——诚实的空缺，不是假装接上了。截图 `slice2-01-running.png`、`slice2-02-actions.png` 落在树外临时目录。
@@ -649,7 +649,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run`（web 全量） | **63 files / 698 passed**（上一轮 61 / 682；新增 chatEntries 9、ChatFlow 6、Transcript 1 条直播回归，其余为既有用例改到新语义） |
 | `npx vite build`（web） | exit 0，548ms |
 | `pwsh .\check.ps1` | exit 0，46.4s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，32.36s；两份 SHA-256 同为 `8CC12ADFAA43FD673FF7CCCE342DE04BE377602187A5F175D448B550DC1DC41B` |
+| `cargo build --release -p h-agent-cli --offline` + 拷进 `bin/h-agent.exe` | exit 0，32.36s；两份 SHA-256 同为 `8CC12ADFAA43FD673FF7CCCE342DE04BE377602187A5F175D448B550DC1DC41B` |
 | 真机探针 `verify-slice3.mjs`（Edge headless + CDP，1400×900） | **23 PASS / 0 FAIL** |
 
 探针读数的过程本身就是证据链：第一次跑 **16 PASS / 5 FAIL**（其中三条是产品缺陷：直播不画行、`fs_write` 文案、「2 条回复」），修完复跑 **20 PASS / 1 FAIL**（剩下那条是分隔线，A/B 查明是 CSS 引入顺序），删掉组件内 import 后复跑 **23 PASS / 0 FAIL**。三次运行用的是同一个假 provider（`node:http` 8895：先回一次 `fs_write src/main.rs` 的工具调用，再回正文「写好了。」并带 `usage{prompt_tokens:1200,completion_tokens:45}`）与同一个演示工作区 `D:\agent-ui-refresh`。
@@ -662,7 +662,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run`（web 全量） | **63 files / 697 passed**（上一轮 63 / 698；净 −1：删 `processLabel` 1 条、加详细档 flat 1 条） |
 | `npx vite build`（web） | exit 0，678ms |
 | `pwsh .\check.ps1` | exit 0，60s，`check: ok`；Rust 聚合 **1627 passed / 0 failed / 118 套件**（本轮零 Rust 改动，跑只为记录）；日志落在树外临时目录 |
-| `cargo build --release -p agent-cli --offline` + 拷进 `bin/agent.exe` | exit 0，39.46s；两份 SHA-256 同为 `3723F9D52F2A83D3BF1D6292535208CAF2DF50048C4E66674A9D4E3DF8DA23BF` |
+| `cargo build --release -p h-agent-cli --offline` + 拷进 `bin/h-agent.exe` | exit 0，39.46s；两份 SHA-256 同为 `3723F9D52F2A83D3BF1D6292535208CAF2DF50048C4E66674A9D4E3DF8DA23BF` |
 | 真机探针 `verify-slice3.mjs`（同一脚本，端口换 9492） | **23 PASS / 0 FAIL** |
 
 读数：标准档过程头文本「写入文件」（既没有「· 1 次」，也没有 `fs_` 前缀）、`aria-expanded=false`、`bodyVisible=false` 而 `bodyRows=1`（CSS 替身把 body 留在 DOM 里，见 §4.9 与 §5）；回合尾「1 条回复 · 1 次工具调用 · 119 毫秒 · 1.2k tokens」；你/助手 chrome 计数 0；列 x=280 宽 490（`max-width:748px` 是上限，右栏开着只有这么多可用宽）；行分隔线 `border-style:none`。点开过程头得 `aria-expanded=true`、`bodyVisible=true`、展开体 1 行工具卡；再点收起。切详细档得 `[data-step-process]` 计数 **0**、`.row-tool` 直接平铺 1 条、事件行 11 条、你/助手 chrome 回来。截图 `slice3-01-collapsed.png`、`slice3-02-expanded.png`、`slice3-03-verbose.png` 落在树外临时目录。
@@ -676,7 +676,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **63 files / 698 passed**（上一轮 697，新增回合尾接线 1 条） |
 | `pwsh .\check.ps1` | exit 0，`check: ok` |
 | `node scripts/checks/check-links.cjs` / `check-translations.cjs` | 288 链接 + 558 反引号路径全解析；3 对译文结构一致 |
-| `bin/agent.exe` SHA-256 | `33A059CC38DDE1CDD22CE9DB6ECE05DDE6947403CCCD19093FEA31B7F2B7A0D7`（vite 643ms + cargo 33.74s） |
+| `bin/h-agent.exe` SHA-256 | `33A059CC38DDE1CDD22CE9DB6ECE05DDE6947403CCCD19093FEA31B7F2B7A0D7`（vite 643ms + cargo 33.74s） |
 
 **测试锁住的东西**：`ChatFlow.test.tsx` 新用例断言回合尾容器带 `data-turn-tail`、里面含我们的中文小结、且至少有一个按钮（原件的动作条）。收起/展开与用量面板的可见性由文件的 `aria-expanded` 与`详细档`决定，真机复验留到批次全部搬完之后统一做。
 
@@ -700,7 +700,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 前端测试 | `npx vitest run`（`web/`） | **63 files / 699 passed**（+1：过程组不被不可见行切碎） |
 | 前端构建 | `npx vite build`（`web/`） | exit 0（648ms） |
 | 全量门禁 | `pwsh ./check.ps1` | exit 0，`check: ok`（Rust 1627 passed / 118 套件） |
-| 二进制 | `cargo build --release -p agent-cli --offline` + 拷贝 | 37.95s；`bin/agent.exe` SHA-256 `3426E186AEBA3AC68C25F68F0B7B01FBEBF9C36446EDA5E78FE8D54DE00EEA1` |
+| 二进制 | `cargo build --release -p h-agent-cli --offline` + 拷贝 | 37.95s；`bin/h-agent.exe` SHA-256 `3426E186AEBA3AC68C25F68F0B7B01FBEBF9C36446EDA5E78FE8D54DE00EEA1` |
 
 真机读数（`D:\tmp-shots\shot-agent.mjs`，Edge headless + CDP，会话 `s_604wm8cyjkf6apqj9125w7yfsg`）：过程头一组「运行命令、读取文件、编辑文件」；回合尾「1 条回复 · 12 次工具调用 · 46.8 秒 · 7.9k tokens」；21 行；两条用户消息都是气泡形态。截图 `D:\tmp-shots\shell\agent-01-top.png`、`agent-02-bottom.png`、`agent-03-expanded.png`。
 
@@ -714,15 +714,15 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 前端测试 | `npx vitest run`（`web/`） | **63 files / 702 passed**（+3：`railItemsOf` 每轮一刻度、锚 key 真实存在、预览压平并按 160 字符截断） |
 | 前端构建 | `npx vite build`（`web/`） | exit 0（625ms） |
 | 全量门禁 | `pwsh ./check.ps1` | exit 0，`check: ok`（47s）；Rust 聚合 **1627 passed / 0 failed / 118 套件**；links 290 相对链接 + 586 反引号路径 / 112 文件；translations 3 对结构一致 |
-| 二进制 | `cargo build --release -p agent-cli --offline` + 拷贝 | 35.95s；`bin/agent.exe` SHA-256 `E0175EF6DEBEF2693F8FA1F472DADE8972FC6241239855ABFF3E88A4F4B32AE8`（与 `target/release/agent.exe` 逐字相同） |
+| 二进制 | `cargo build --release -p h-agent-cli --offline` + 拷贝 | 35.95s；`bin/h-agent.exe` SHA-256 `E0175EF6DEBEF2693F8FA1F472DADE8972FC6241239855ABFF3E88A4F4B32AE8`（与 `target/release/h-agent.exe` 逐字相同） |
 
 真机读数（`D:\tmp-shots\verify-rail.mjs`，Edge headless + CDP，1400×1000，会话 `s_604wm8cyjkf6apqj9125w7yfsg` 两轮）：`innerHeight 912px`（修前 288px）、`scrollHeight 912`、`clientHeight 727`、贴底 `scrollTop 185`；两个刻度 `{x:1360, w:28, agent:10}`，`aria-label` 为「跳到第 1 轮」「跳到第 2 轮」；点第 1 → `scrollTop 0`，点第 2 → `scrollTop 185`；悬停出预览浮层。截图 `D:\tmp-shots\shell\rail-03-scrolled.png`。
 
-必须如实说的又一次波动：第一次 `check.ps1` 在 test 阶段 FAILED，`tests/ws/src/lib.rs` 的 `golden_ws_transcripts` 报 `connection 0 close: 远程主机强迫关闭了一个现有的连接。 (os error 10054)`。那一次是我刚跑完 CDP 截图探针就紧接着跑门禁；单独重跑 `cargo test -p agent-ws` → 2 passed，空载重跑全量 → `check: ok`。与 §6.8 记的是同一类并行抖动（`docs/records/13-handover.md` 第 3 条），没有改断言。
+必须如实说的又一次波动：第一次 `check.ps1` 在 test 阶段 FAILED，`tests/ws/src/lib.rs` 的 `golden_ws_transcripts` 报 `connection 0 close: 远程主机强迫关闭了一个现有的连接。 (os error 10054)`。那一次是我刚跑完 CDP 截图探针就紧接着跑门禁；单独重跑 `cargo test -p h-agent-ws` → 2 passed，空载重跑全量 → `check: ok`。与 §6.8 记的是同一类并行抖动（`docs/records/13-handover.md` 第 3 条），没有改断言。
 
 **两条操作教训（都会让下一次排查走错路）：**
 
-1. **Windows 上不能覆盖正在运行的 exe。** `Copy-Item` 会失败，而那一行 stdout 只打出旧文件的哈希——我因此一度以为「编译没生效」，白查了一轮 `build.rs`。停进程、确认 `bin/agent.exe` 与 `target/release/agent.exe` 哈希一致、再启动，这三步不能省；`Copy-Item` 要带 `-ErrorAction Stop`。
+1. **Windows 上不能覆盖正在运行的 exe。** `Copy-Item` 会失败，而那一行 stdout 只打出旧文件的哈希——我因此一度以为「编译没生效」，白查了一轮 `build.rs`。停进程、确认 `bin/h-agent.exe` 与 `target/release/h-agent.exe` 哈希一致、再启动，这三步不能省；`Copy-Item` 要带 `-ErrorAction Stop`。
 2. **前端改了必须重建 exe 才看得到。** 界面是编进二进制的（`crates/server/build.rs` 把 `web/dist` 写进 `OUT_DIR`），所以顺序是 `vite build` → 触碰 `crates/server/build.rs` 强制重跑 build script → `cargo build --release` → 重启服务。只跑 `vite build` 再刷新页面，看到的还是旧包。
 
 ### 6.10 剩下两件这一轮（本机实测）
@@ -741,7 +741,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx tsc --noEmit`（workdir `web`） | exit 0 |
 | `npx vitest run` | **65 files / 711 passed**（+9：`sessionStats.test.ts` 6 条、`ChatStatsBar.test.tsx` 3 条） |
 | `pwsh .\check.ps1` | exit 0，`check: ok`（57.3s），Rust 聚合 **1627 passed / 0 failed**，日志 `D:\tmp-shots\check-stats2.log` |
-| `bin/agent.exe` 与 `target/release/agent.exe` | SHA-256 同为 `54CAC07D21D63339374E70362678D4CB44D6E30DC97436B51CA694058BAE8E44` |
+| `bin/h-agent.exe` 与 `target/release/h-agent.exe` | SHA-256 同为 `54CAC07D21D63339374E70362678D4CB44D6E30DC97436B51CA694058BAE8E44` |
 | 真机（Edge headless + CDP，端口 9520） | 统计条 `present:true / text:"2 轮 · 17 步" / isButton:true`；点开 `role=dialog` aria-label「会话活动」，两行「模型用时 35.2 秒」「工具用时 25.1 秒」 |
 | 独立核算（脚本读 jsonl） | `turns=2, steps=17, llmMs=35193, toolMs=25063` —— 与界面逐项一致 |
 
@@ -753,7 +753,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **65 files / 727 passed**（+16：思考 6 条、用量拆分 10 条） |
 | `pwsh .\check.ps1` | exit 0，`check: ok`（68.8s），Rust 聚合 **1633 passed / 0 failed / 118 套**，日志 `D:\tmp-shots\check-reasoning2.log` |
 | 首轮 `check.ps1` | **红**：`cargo fmt` 有差异 + clippy `clone_on_copy`（`crates/cli/src/chat/chat/turn.rs:1474`）。`cargo fmt --all`、去掉 `reported.clone()` 后重跑才绿 |
-| `bin/agent.exe` 与 `target/release/agent.exe` | SHA-256 同为 `41E8B1CD28BDAFD8E591459D07710A8A4478316F71B880190280C56B65A21063` |
+| `bin/h-agent.exe` 与 `target/release/h-agent.exe` | SHA-256 同为 `41E8B1CD28BDAFD8E591459D07710A8A4478316F71B880190280C56B65A21063` |
 | 真机（Edge headless + CDP，端口 9530，**14 PASS / 0 FAIL**） | 思考披露 `[data-variant="think"]` 1 处、默认收起、`data-state=ok`；点开后 `data-expanded=true` 且正文含「再决定要不要重排」 |
 | 真机用量条 | `[data-composer-stat="usage"]` 文本 `120 tokens·缓存命中 40%`；点开 `role=dialog`「用量」四行：`输入（未命中缓存） 60 tokens` / `缓存读取 40 tokens` / `输出 20 tokens` / `缓存命中 40%` |
 | 真机回合尾 | 一条回复的尾巴写 `1 条回复 · 36 毫秒 · 120 tokens`（60+40+20，不是 inputTokens+output 的 120+20） |
@@ -769,7 +769,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **67 files / 736 passed**（上一轮 727，+9：`chatSnapshot` 5 条、`ChatViewHost` 4 条） |
 | `npx vite build` | exit 0，633ms |
 | `pwsh .\check.ps1` | exit 0，102.2s，`check: ok`；Rust 聚合 **118 套 / 1633 passed / 0 failed**（本轮没改 Rust）；links 293 相对链接 + 604 反引号路径 / 112 文件；archcheck ok；日志 `D:\tmp-shots\check-chatview.log` |
-| `bin/agent.exe` | SHA-256 `F2177E7668101198898FF7D40D7978372D4AF085CF480E3293AA62DEDBC5026E`，14,598,656 B（与 `target/release/agent.exe` 同） |
+| `bin/h-agent.exe` | SHA-256 `F2177E7668101198898FF7D40D7978372D4AF085CF480E3293AA62DEDBC5026E`，14,598,656 B（与 `target/release/h-agent.exe` 同） |
 | 真机探针 `verify-chatview.mjs`（Edge headless + CDP，端口 9540–9544，1400×1000） | **15 PASS / 0 FAIL** |
 
 探针读数（都是实测）：默认就是新容器（老的 `.transcript-shell` 不在），`localStorage['agent.chatView']='off'` 后回到老容器、新容器不在；节点 4 个 = 日志 4 条消息（2 用户 2 助手）；`[data-slot="conversation.chat.flow"]` 在；列宽 **748**、x=459（滚动区 1120 宽、padding 16），`--chat-content-width` 读出来就是 `748px`；滚动区 671 高、内容 2462；初始 `[data-chat-following-tail]` 存在、`scrollTop=1791=2462−671`；把 `scrollTop` 设 0 后标记消失并出现「回到最新」；点它之后 `scrollTop` 回到 1791 且标记回来；回合轨 nav 的 aria-label 是「回合导航」，里面有 2 个 `button[data-index]`（两轮各一个）。
@@ -784,7 +784,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **69 files / 751 passed**（上一轮 736；本轮 +15：`openInWorkbench` 5 条、`chatScroll` 3 条、`Workbench` 1 条、`ChatViewHost` 2 条、`SessionView` 2 条，另有 `ChatViewHost` 的 2 条由旧语义改写） |
 | `npx vite build` | exit 0，1.58s |
 | `pwsh .\check.ps1` | exit 0，81s，`check: ok`；Rust 聚合 **118 套 / 1633 passed / 0 failed**（本轮没改 Rust）；日志 `D:\tmp-shots\check-link2.log`。首轮曾在 test 阶段以 `STATUS_STACK_BUFFER_OVERRUN` + `regex_syntax ... not available in rlib format` 失败，单跑同一条测试 6/6 通过、重跑门禁即绿——是构建环境的偶发，不是代码 |
-| `bin/agent.exe` | SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，14,598,656 B（与 `target/release/agent.exe` 同） |
+| `bin/h-agent.exe` | SHA-256 `267E322A329C3A047B7835C800133A2390EC5A84119DCD0354FEB007E1576F73`，14,598,656 B（与 `target/release/h-agent.exe` 同） |
 | 真机探针 `verify-link6.mjs`（端口 9558） | **8 PASS / 0 FAIL** |
 | 真机探针 `verify-link7.mjs`（端口 9560） | **6 PASS / 0 FAIL** |
 
@@ -802,7 +802,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **69 files / 752 passed**（上一轮 751；本轮 +1：`Sidebar.test.tsx` 的「分组标题写最后一段、完整路径留在 title」） |
 | `npx vite build` | exit 0，812ms |
 | `pwsh .\check.ps1` | exit 0，97s，`check: ok`（本轮源码上跑的；日志 `D:\tmp-shots\check-ui.log`） |
-| `bin/agent.exe` | SHA-256 `456B775A9443CC6EC458A45164C335F51D03432F94AE442F4DDA212B700FE37D`（与 `target/release/agent.exe` 同） |
+| `bin/h-agent.exe` | SHA-256 `456B775A9443CC6EC458A45164C335F51D03432F94AE442F4DDA212B700FE37D`（与 `target/release/h-agent.exe` 同） |
 | 真机截图 | `D:\tmp-shots\agent-chat-v2.png`（1936×1048，新外壳） |
 | 对照图 | `D:\tmp-shots\cmp-left2.png`（DSH 左栏与我们的并排） |
 
@@ -852,7 +852,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | `npx vitest run` | **77 files / 820 passed**（上一轮 77 / 817；新增 `client` 2 条、`sessionStore` 1 条，`chatEntries` 补 `endSeq` 断言） |
 | `npm run build` | exit 0，**1385 modules** |
 | `cargo build --bin agent` | exit 0 |
-| `cargo test -p agent-server --test session_title` | **6 passed**（新增向后读页与 fork 路由两条） |
+| `cargo test -p h-agent-server --test session_title` | **6 passed**（新增向后读页与 fork 路由两条） |
 | 向后读页 | 会话 `s_7e6ypp2r4qy744vjb8eyvkawrr`：`after=0&limit=10&before=36` 返回 `from=26,to=35`、10 条；再 `before=26` 返回 `from=16,to=25`，顺序升序 |
 | 560 事件会话首屏 | 真机首屏 500 条，第一条 `history message 61`；`[data-chat-history]` 可用，按钮可点 |
 | 加载更早 | 点一次后变成 559 条用户消息，第一条 `history message 2`；`[data-chat-history]` 消失（`from=1`），没有错误横幅 |
@@ -943,7 +943,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 词条审计 | `node web/scripts/audit-i18n.cjs` | `zhKeys 863 / cjkValues 810 / enValues 827 / missingEn [] / usedKeys 724 / unknown []` |
 | 亮色静态声明审计 | `node web/scripts/audit-light-css.mjs` | `declarations 1041 / files 16 / lowContrast [] / hardcoded [] / hardcodedCount 0` |
 | 前端构建 | `npx vite build` | exit 0，683ms；`index-*.css 141.12 kB`、`index-*.js 733.51 kB` |
-| 二进制 | `cargo build --bin agent --offline` | **未完成**：正在运行的 9400 进程锁住 `D:\h\target\debug\agent.exe`，cargo 报 `拒绝访问。 (os error 5)`。没有为了重编去杀进程或换 token。 |
+| 二进制 | `cargo build --bin agent --offline` | **未完成**：正在运行的 9400 进程锁住 `D:\h\target\debug\h-agent.exe`，cargo 报 `拒绝访问。 (os error 5)`。没有为了重编去杀进程或换 token。 |
 | 文档链接 | `node scripts/checks/check-links.cjs` | 325 相对链接 / 712 反引号路径 / 113 文件，全部解析 |
 | 契约译文 | `node scripts/checks/check-translations.cjs` | 3 组，结构一致 |
 | 真机 1280×960 | 亮色中文，5173 新前端 | dialog `1080×820`（x=100、y=70）；左栏 `184×693` 竖排；面板 client 879；外观卡 `819×486`；底栏 `1078×59`；六节 `scrollWidth ≤ clientWidth + 2` |
@@ -951,7 +951,7 @@ tsc 从 13 条收到 0 条，其中只有一类是真问题：React 19 把 `useR
 | 真机 560×900 | 同一页面 | 整屏 `560×900`；左栏中文一行 49px、英文两行 83px；面板 client 545、外观卡 521；底栏 51px（英文 54px），说明与「完成」均在视口内；恢复按钮保持内容宽 |
 | 覆盖层 | 从会话打开设置 | `AppFrame` 继续渲染 `viewRoute` 的会话，dialog 之上压暗；关闭回到打开前的 `#/sessions/<id>`，会话没有被卸载 |
 
-截图：`settings-dialog-1280-zh-final.png`（1280×960 亮色中文，dialog 覆盖当前会话）、`settings-dialog-1280-dark-final.png`（1280×960 暗色中文）、`settings-dialog-768-light-final.png`（768×900 亮色中文，整屏）、`settings-dialog-560-zh-final.png`（560×900 亮色中文，整屏、左栏一行）、`settings-dialog-560-en-final.png`（560×900 亮色英文，左栏两行）、`settings-dialog-1280-process-v1.png`（过程节）、`settings-dialog-1280-workbenches-v1.png`（工作台节）、`settings-dialog-560-process-v1.png`（560 英文过程节，面板填满）、`settings-dialog-over-session-v1.png`（从真实会话打开）。限制：最终验收在 5173 的 Vite dev server 上完成，9400 里的二进制仍是旧 build；因此这些截图只能证明前端源码，不代表已嵌入发布二进制。Rust 未改；`cargo build` 尝试过，但被运行中的 9400 锁住 `agent.exe`。
+截图：`settings-dialog-1280-zh-final.png`（1280×960 亮色中文，dialog 覆盖当前会话）、`settings-dialog-1280-dark-final.png`（1280×960 暗色中文）、`settings-dialog-768-light-final.png`（768×900 亮色中文，整屏）、`settings-dialog-560-zh-final.png`（560×900 亮色中文，整屏、左栏一行）、`settings-dialog-560-en-final.png`（560×900 亮色英文，左栏两行）、`settings-dialog-1280-process-v1.png`（过程节）、`settings-dialog-1280-workbenches-v1.png`（工作台节）、`settings-dialog-560-process-v1.png`（560 英文过程节，面板填满）、`settings-dialog-over-session-v1.png`（从真实会话打开）。限制：最终验收在 5173 的 Vite dev server 上完成，9400 里的二进制仍是旧 build；因此这些截图只能证明前端源码，不代表已嵌入发布二进制。Rust 未改；`cargo build` 尝试过，但被运行中的 9400 锁住 `h-agent.exe`。
 
 ## 7. 还没做
 

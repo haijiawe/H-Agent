@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
-use agent_core::Error;
-use agent_llm::{Aggregator, Request, Stream, Usage};
+use h_agent_core::Error;
+use h_agent_llm::{Aggregator, Request, Stream, Usage};
 
 use crate::err::{
     cancelled_error, code_of, is_cancelled, refusal_error, retry_delay, retryable_of,
@@ -22,7 +22,7 @@ use super::*;
 impl Agent {
     pub(super) fn stream(
         &self,
-        provider: &Arc<dyn agent_llm::Provider>,
+        provider: &Arc<dyn h_agent_llm::Provider>,
         req: &Request,
         first_token_ms: &mut Option<i64>,
         out_stream: &mut Vec<StreamRecord>,
@@ -324,7 +324,7 @@ impl Agent {
             calls: Vec::new(),
             stop: STOP_ERROR,
             error: Some(refusal_error(
-                "agent: provider retries exhausted",
+                "h-agent: provider retries exhausted",
                 "retry_exhausted",
             )),
         }
@@ -364,7 +364,7 @@ impl Agent {
         &self,
         attempt: usize,
         err: &Error,
-    ) -> agent_core::Result<bool> {
+    ) -> h_agent_core::Result<bool> {
         if self.opt.hooks.is_empty() || attempt >= self.opt.max_retries {
             return Ok(false);
         }

@@ -9,8 +9,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agent_core::ErrorKind;
-use agent_team::{
+use h_agent_core::ErrorKind;
+use h_agent_team::{
     validate_board, validate_plan, Board, NewTask, Plan, TeamTaskGraphError, TeamTaskGraphViolation,
 };
 

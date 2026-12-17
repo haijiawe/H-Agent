@@ -1,5 +1,5 @@
 # Build output is not committed. `target/` is cargo's; `bin/` holds the release
-# binary rebuilt by hand (`npx vite build` → `cargo build --release -p agent-cli`
+# binary rebuilt by hand (`npx vite build` → `cargo build --release -p h-agent-cli`
 # → copy), because the binary embeds web/dist and cargo knows nothing about that.
 # See docs/records/13-handover.md "Rebuilding the binary".
 #

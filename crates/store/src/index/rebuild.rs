@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
-use agent_core::{Error, ErrorKind, Event, Result};
-use agent_session::{Projection, SessionView};
+use h_agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_session::{Projection, SessionView};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Transaction};
 use serde_json::Value as JsonValue;
@@ -59,7 +59,7 @@ struct ScanJob {
 }
 
 fn valid_session_id(id: &str) -> bool {
-    agent_core::SessionId::is_valid(id)
+    h_agent_core::SessionId::is_valid(id)
 }
 
 fn field_string(payload: Option<&JsonValue>, names: &[&str]) -> String {
@@ -251,7 +251,7 @@ fn scan_session_log(id: &str, path: &Path) -> std::result::Result<Option<Scanned
     // Put's normalization rules also apply to Rebuild, so rows are identical
     // whichever path produced them.
     if session.status.is_empty() {
-        session.status = agent_protocol::status::IDLE.to_owned();
+        session.status = h_agent_protocol::status::IDLE.to_owned();
     }
     for message in &mut state.messages {
         message.session_id = id.to_owned();
@@ -490,9 +490,9 @@ mod tests {
 
     #[test]
     fn abort_reasons_are_case_insensitive() {
-        assert!(agent_session::projection::is_abort_reason("  Cancelled "));
-        assert!(agent_session::projection::is_abort_reason("timeout"));
-        assert!(!agent_session::projection::is_abort_reason("done"));
+        assert!(h_agent_session::projection::is_abort_reason("  Cancelled "));
+        assert!(h_agent_session::projection::is_abort_reason("timeout"));
+        assert!(!h_agent_session::projection::is_abort_reason("done"));
     }
 
     #[test]

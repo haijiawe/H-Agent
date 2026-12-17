@@ -476,7 +476,7 @@ impl TerminalSink for TermSink {
 
 /// The largest index at or below `limit` that does not split a character.
 fn floor_char_boundary(text: &str, limit: usize) -> usize {
-    agent_core::text::truncate_utf8(text, limit).len()
+    h_agent_core::text::truncate_utf8(text, limit).len()
 }
 
 /// Decode as much of `pending` as is whole UTF-8, leaving a split tail behind.

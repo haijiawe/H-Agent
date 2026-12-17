@@ -14,7 +14,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use agent_core::{new_id, Error, ErrorKind, Result};
+use h_agent_core::{new_id, Error, ErrorKind, Result};
 
 /// A directory of content-addressed-by-name file bodies.
 pub struct Blobs {

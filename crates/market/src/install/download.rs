@@ -24,8 +24,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use agent_core::{Error, ErrorKind, Result};
-use agent_net::Client;
+use h_agent_core::{Error, ErrorKind, Result};
+use h_agent_net::Client;
 
 use crate::error::{
     invalid_with, refuse_with, ERR_BODY_TOO_LARGE, ERR_CHECKSUM_MISMATCH, ERR_CLIENT_CAP,

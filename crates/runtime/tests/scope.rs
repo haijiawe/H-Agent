@@ -3,10 +3,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use agent_agent::{PromptSections, ToolResult, ToolRunner};
-use agent_core::Result;
-use agent_llm::{ToolCall, ToolSpec};
-use agent_runtime::{AgentScope, ScopeRegistry, ScopedTool};
+use h_agent_agent::{PromptSections, ToolResult, ToolRunner};
+use h_agent_core::Result;
+use h_agent_llm::{ToolCall, ToolSpec};
+use h_agent_runtime::{AgentScope, ScopeRegistry, ScopedTool};
 use serde_json::json;
 
 struct BaseRunner;

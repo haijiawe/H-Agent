@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use agent_core::event::FORMAT_VERSION;
-use agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_core::event::FORMAT_VERSION;
+use h_agent_core::{Error, ErrorKind, Event, Result};
 
 /// How often the store calls `fsync`.
 ///
@@ -425,13 +425,13 @@ impl Store {
             };
             let generated;
             let id = if event.id.is_empty() {
-                generated = agent_core::new_id()?;
+                generated = h_agent_core::new_id()?;
                 generated.as_str()
             } else {
                 event.id.as_str()
             };
             crate::log::validate::event(event)?;
-            let record = agent_core::event::RecordRef {
+            let record = h_agent_core::event::RecordRef {
                 v: FORMAT_VERSION,
                 seq: assigned_seq,
                 id,
@@ -506,12 +506,12 @@ impl Store {
             event.ts
         };
         let id = if event.id.is_empty() {
-            std::borrow::Cow::Owned(agent_core::new_id()?)
+            std::borrow::Cow::Owned(h_agent_core::new_id()?)
         } else {
             std::borrow::Cow::Borrowed(event.id.as_str())
         };
         crate::log::validate::event(event)?;
-        let record = agent_core::event::RecordRef {
+        let record = h_agent_core::event::RecordRef {
             v: FORMAT_VERSION,
             seq: assigned_seq,
             id: &id,
@@ -1400,7 +1400,7 @@ mod tests {
 
         let bad = Event::new(
             "s1",
-            agent_core::EventType::ASSISTANT_MESSAGE,
+            h_agent_core::EventType::ASSISTANT_MESSAGE,
             Some(serde_json::json!({"text": 7, "stopReason": "end_turn"})),
         );
         let error = writer
@@ -1411,7 +1411,7 @@ mod tests {
         writer
             .append(&Event::new(
                 "s1",
-                agent_core::EventType::ASSISTANT_MESSAGE,
+                h_agent_core::EventType::ASSISTANT_MESSAGE,
                 Some(serde_json::json!({"text": "ok", "stopReason": "end_turn"})),
             ))
             .expect("valid append");
@@ -1445,7 +1445,7 @@ mod tests {
         let writer = Store::open(&path, Options::default()).expect("open writer");
         for _ in 0..3 {
             writer
-                .append(&Event::new("s1", agent_core::EventType::USER_MESSAGE, None))
+                .append(&Event::new("s1", h_agent_core::EventType::USER_MESSAGE, None))
                 .expect("append");
         }
         // No `sync` and no `close`: the bytes are in the file, not yet on the
@@ -1511,12 +1511,12 @@ mod tests {
         let events = vec![
             Event::new(
                 "s1",
-                agent_core::EventType::AGENT_INBOX,
+                h_agent_core::EventType::AGENT_INBOX,
                 Some(serde_json::json!({"target": "next-turn"})),
             ),
             Event::new(
                 "s1",
-                agent_core::EventType::AGENT_INBOX,
+                h_agent_core::EventType::AGENT_INBOX,
                 Some(serde_json::json!({"target": "next-step"})),
             ),
         ];
@@ -1525,7 +1525,7 @@ mod tests {
         assert!(writer.append_many(&[]).expect("empty batch").is_empty());
 
         let next = writer
-            .append(&Event::new("s1", agent_core::EventType::TURN_START, None))
+            .append(&Event::new("s1", h_agent_core::EventType::TURN_START, None))
             .expect("next append");
         assert_eq!(next, 3, "a batch advances the dense sequence counter");
         drop(writer);

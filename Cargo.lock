@@ -9,346 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent-agent"
-version = "0.2.1"
-dependencies = [
- "agent-context",
- "agent-core",
- "agent-llm",
- "agent-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-bench"
-version = "0.2.1"
-dependencies = [
- "agent-agent",
- "agent-core",
- "agent-llm",
- "agent-session",
- "agent-team",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-cli"
-version = "0.2.1"
-dependencies = [
- "agent-agent",
- "agent-config",
- "agent-context",
- "agent-core",
- "agent-exec",
- "agent-experts",
- "agent-goal",
- "agent-llm",
- "agent-market",
- "agent-mcp",
- "agent-net",
- "agent-plugin",
- "agent-protocol",
- "agent-runtime",
- "agent-sandbox",
- "agent-schedule",
- "agent-server",
- "agent-session",
- "agent-skill",
- "agent-store",
- "agent-subagent",
- "agent-team",
- "agent-tool",
- "agent-workbench",
- "ctrlc",
- "getrandom 0.3.4",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
- "windows-sys 0.52.0",
- "zip",
-]
-
-[[package]]
-name = "agent-config"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-context"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "serde_json",
-]
-
-[[package]]
-name = "agent-core"
-version = "0.2.1"
-dependencies = [
- "base64",
- "getrandom 0.3.4",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-e2e"
-version = "0.2.1"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "agent-exec"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "agent-experts"
-version = "0.2.1"
-
-[[package]]
-name = "agent-goal"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "serde_json",
-]
-
-[[package]]
-name = "agent-kernel"
-version = "0.2.1"
-dependencies = [
- "agent-agent",
- "agent-config",
- "agent-core",
- "agent-llm",
- "agent-runtime",
- "agent-session",
- "agent-tool",
-]
-
-[[package]]
-name = "agent-llm"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "agent-market"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "agent-net",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-mcp"
-version = "0.2.1"
-dependencies = [
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "webpki-roots",
-]
-
-[[package]]
-name = "agent-net"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "agent-plugin"
-version = "0.2.1"
-dependencies = [
- "agent-mcp",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-protocol"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-run"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-runtime"
-version = "0.2.1"
-dependencies = [
- "agent-agent",
- "agent-config",
- "agent-context",
- "agent-core",
- "agent-exec",
- "agent-experts",
- "agent-llm",
- "agent-mcp",
- "agent-net",
- "agent-plugin",
- "agent-sandbox",
- "agent-session",
- "agent-skill",
- "agent-subagent",
- "agent-team",
- "agent-tool",
- "agent-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-sandbox"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-schedule"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-server"
-version = "0.2.1"
-dependencies = [
- "agent-agent",
- "agent-core",
- "agent-goal",
- "agent-protocol",
- "agent-runtime",
- "agent-schedule",
- "agent-session",
- "agent-subagent",
- "flate2",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-session"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-skill"
-version = "0.2.1"
-
-[[package]]
-name = "agent-store"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "agent-protocol",
- "agent-session",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-subagent"
-version = "0.2.1"
-dependencies = [
- "agent-agent",
- "agent-core",
- "agent-llm",
- "agent-session",
- "agent-tool",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-team"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "agent-exec",
- "agent-run",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-tool"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "agent-exec",
- "agent-llm",
- "agent-net",
- "agent-run",
- "flate2",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "agent-workbench"
-version = "0.2.1"
-
-[[package]]
-name = "agent-ws"
-version = "0.2.1"
-dependencies = [
- "agent-core",
- "agent-server",
- "serde_json",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -506,6 +166,346 @@ dependencies = [
  "libc",
  "r-efi",
  "wasip2",
+]
+
+[[package]]
+name = "h-agent-agent"
+version = "0.2.1"
+dependencies = [
+ "h-agent-context",
+ "h-agent-core",
+ "h-agent-llm",
+ "h-agent-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-bench"
+version = "0.2.1"
+dependencies = [
+ "h-agent-agent",
+ "h-agent-core",
+ "h-agent-llm",
+ "h-agent-session",
+ "h-agent-team",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-cli"
+version = "0.2.1"
+dependencies = [
+ "ctrlc",
+ "getrandom 0.3.4",
+ "h-agent-agent",
+ "h-agent-config",
+ "h-agent-context",
+ "h-agent-core",
+ "h-agent-exec",
+ "h-agent-experts",
+ "h-agent-goal",
+ "h-agent-llm",
+ "h-agent-market",
+ "h-agent-mcp",
+ "h-agent-net",
+ "h-agent-plugin",
+ "h-agent-protocol",
+ "h-agent-runtime",
+ "h-agent-sandbox",
+ "h-agent-schedule",
+ "h-agent-server",
+ "h-agent-session",
+ "h-agent-skill",
+ "h-agent-store",
+ "h-agent-subagent",
+ "h-agent-team",
+ "h-agent-tool",
+ "h-agent-workbench",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+ "windows-sys 0.52.0",
+ "zip",
+]
+
+[[package]]
+name = "h-agent-config"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-context"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-core"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-e2e"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-exec"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "h-agent-experts"
+version = "0.2.1"
+
+[[package]]
+name = "h-agent-goal"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-kernel"
+version = "0.2.1"
+dependencies = [
+ "h-agent-agent",
+ "h-agent-config",
+ "h-agent-core",
+ "h-agent-llm",
+ "h-agent-runtime",
+ "h-agent-session",
+ "h-agent-tool",
+]
+
+[[package]]
+name = "h-agent-llm"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "h-agent-market"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "h-agent-net",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-mcp"
+version = "0.2.1"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "webpki-roots",
+]
+
+[[package]]
+name = "h-agent-net"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "h-agent-plugin"
+version = "0.2.1"
+dependencies = [
+ "h-agent-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-protocol"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-run"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-runtime"
+version = "0.2.1"
+dependencies = [
+ "h-agent-agent",
+ "h-agent-config",
+ "h-agent-context",
+ "h-agent-core",
+ "h-agent-exec",
+ "h-agent-experts",
+ "h-agent-llm",
+ "h-agent-mcp",
+ "h-agent-net",
+ "h-agent-plugin",
+ "h-agent-sandbox",
+ "h-agent-session",
+ "h-agent-skill",
+ "h-agent-subagent",
+ "h-agent-team",
+ "h-agent-tool",
+ "h-agent-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-sandbox"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-schedule"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-server"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "h-agent-agent",
+ "h-agent-core",
+ "h-agent-goal",
+ "h-agent-protocol",
+ "h-agent-runtime",
+ "h-agent-schedule",
+ "h-agent-session",
+ "h-agent-subagent",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-session"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-skill"
+version = "0.2.1"
+
+[[package]]
+name = "h-agent-store"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "h-agent-protocol",
+ "h-agent-session",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-subagent"
+version = "0.2.1"
+dependencies = [
+ "h-agent-agent",
+ "h-agent-core",
+ "h-agent-llm",
+ "h-agent-session",
+ "h-agent-tool",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-team"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "h-agent-exec",
+ "h-agent-run",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-tool"
+version = "0.2.1"
+dependencies = [
+ "flate2",
+ "h-agent-core",
+ "h-agent-exec",
+ "h-agent-llm",
+ "h-agent-net",
+ "h-agent-run",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h-agent-workbench"
+version = "0.2.1"
+
+[[package]]
+name = "h-agent-ws"
+version = "0.2.1"
+dependencies = [
+ "h-agent-core",
+ "h-agent-server",
+ "serde_json",
 ]
 
 [[package]]

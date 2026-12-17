@@ -1,8 +1,8 @@
 //! Turning `[cache]` in `config.json` into the two facts the loop reads.
 
-use agent_agent::{Options as AgentOptions, PruneOptions};
-use agent_config::Config;
-use agent_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
+use h_agent_agent::{Options as AgentOptions, PruneOptions};
+use h_agent_config::Config;
+use h_agent_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
 
 /// The policy for one request target.
 ///
@@ -12,7 +12,7 @@ use agent_llm::{CacheMode, CachePolicy, CacheScope, UNKNOWN};
 /// built-in table says, and an unknown host stays [`UNKNOWN`], which denies the
 /// history rewrite.
 pub fn policy(cfg: &Config, provider: &str) -> CachePolicy {
-    let key = agent_llm::host_key(provider);
+    let key = h_agent_llm::host_key(provider);
     if key.is_empty() {
         return UNKNOWN;
     }
@@ -20,22 +20,22 @@ pub fn policy(cfg: &Config, provider: &str) -> CachePolicy {
         .cache
         .providers
         .iter()
-        .find(|decl| agent_llm::host_key(&decl.host) == key)
+        .find(|decl| h_agent_llm::host_key(&decl.host) == key)
     else {
-        return agent_llm::policy_for(provider);
+        return h_agent_llm::policy_for(provider);
     };
     // `Config::validate` rejects other spellings at load time; reaching this
     // fallback means someone built a `Config` in code and skipped validation,
     // and "unknown" is the safe answer there too.
     CachePolicy {
         mode: match decl.mode.as_str() {
-            agent_config::CACHE_MODE_AUTOMATIC => CacheMode::Automatic,
-            agent_config::CACHE_MODE_EXPLICIT => CacheMode::Explicit,
+            h_agent_config::CACHE_MODE_AUTOMATIC => CacheMode::Automatic,
+            h_agent_config::CACHE_MODE_EXPLICIT => CacheMode::Explicit,
             _ => CacheMode::Unknown,
         },
         scope: match decl.scope.as_str() {
-            agent_config::CACHE_SCOPE_SHARED => CacheScope::Shared,
-            agent_config::CACHE_SCOPE_ACCOUNT => CacheScope::Account,
+            h_agent_config::CACHE_SCOPE_SHARED => CacheScope::Shared,
+            h_agent_config::CACHE_SCOPE_ACCOUNT => CacheScope::Account,
             _ => CacheScope::Unknown,
         },
         ttl_ms: decl.ttl_ms,
@@ -70,13 +70,13 @@ pub fn apply(opts: &mut AgentOptions, cfg: &Config, provider: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_config::CacheProviderConfig;
+    use h_agent_config::CacheProviderConfig;
 
     fn declared(host: &str, allows: bool) -> CacheProviderConfig {
         CacheProviderConfig {
             host: host.into(),
-            mode: agent_config::CACHE_MODE_EXPLICIT.to_string(),
-            scope: agent_config::CACHE_SCOPE_ACCOUNT.to_string(),
+            mode: h_agent_config::CACHE_MODE_EXPLICIT.to_string(),
+            scope: h_agent_config::CACHE_SCOPE_ACCOUNT.to_string(),
             ttl_ms: Some(300_000),
             static_prefix: true,
             allows_history_rewrite: allows,

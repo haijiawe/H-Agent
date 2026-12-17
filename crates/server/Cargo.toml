@@ -1,5 +1,5 @@
 [package]
-name = "agent-server"
+name = "h-agent-server"
 description = "HTTP and WebSocket over the session log"
 version.workspace = true
 edition.workspace = true
@@ -7,14 +7,14 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-core = { path = "../core" }
-agent-session = { path = "../session" }
-agent-protocol = { path = "../protocol" }
-agent-agent = { path = "../agent" }
-agent-goal = { path = "../goal" }
-agent-schedule = { path = "../schedule" }
-agent-subagent = { path = "../subagent" }
-agent-runtime = { path = "../runtime" }
+h-agent-core = { path = "../core" }
+h-agent-session = { path = "../session" }
+h-agent-protocol = { path = "../protocol" }
+h-agent-agent = { path = "../agent" }
+h-agent-goal = { path = "../goal" }
+h-agent-schedule = { path = "../schedule" }
+h-agent-subagent = { path = "../subagent" }
+h-agent-runtime = { path = "../runtime" }
 serde.workspace = true
 serde_json.workspace = true
 # gzip for the embedded UI bundle. The standard library has no compressor, and

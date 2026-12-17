@@ -24,7 +24,7 @@
 //!
 //! `<root>/journal/<lead>.jsonl`, one JSON [`Entry`] per line, append-only, one
 //! file per Lead. A journal is a team file, not a session log: no session event
-//! is written here, and `agent-session` never opens it.
+//! is written here, and `h-agent-session` never opens it.
 //!
 //! # Ordering guarantee
 //!
@@ -41,7 +41,7 @@
 //! Reads are lock-free and never create or wait on a writer's lease: a journal
 //! is append-only, and [`JournalRead::torn_tail`] reports a final line that a
 //! concurrent writer has not finished committing. This keeps inspection
-//! (`agent team view`, `last_seq`) read-only and responsive even while a writer
+//! (`h-agent team view`, `last_seq`) read-only and responsive even while a writer
 //! holds a lease or a crashed host left a stale one behind.
 //!
 //! A crashed host can leave a `.lease` file behind. The next writer waits up to
@@ -54,7 +54,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::lease::LeaseGuard;

@@ -23,7 +23,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use agent_core::{Error, ErrorKind, Result as CoreResult};
+use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::appcontainer;
 use crate::job_windows::{
@@ -517,7 +517,7 @@ impl Enforcer for JobEnforcer {
     fn runner_failure_signatures(&self) -> &'static [&'static str] {
         // The restricted-token wrapper prints this before it fails to start
         // the child; the command never ran when this line is present.
-        &["agent: sandbox:", "agent: sandbox wrapper:"]
+        &["h-agent: sandbox:", "h-agent: sandbox wrapper:"]
     }
 
     fn runner_failure_exit_codes(&self) -> &'static [i32] {

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use agent_core::{Error, ErrorKind};
-use agent_store::{
+use h_agent_core::{Error, ErrorKind};
+use h_agent_store::{
     is_closed, Fingerprint, Hit, Index, Options, Query, Result, Session, Stats, Store,
 };
 

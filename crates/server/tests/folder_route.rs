@@ -3,13 +3,13 @@
 //!
 //! The route is a job handle, not a dialog: the fixture's admin answers at once
 //! and the test checks the two shapes and the four statuses the page branches
-//! on. The part that actually opens a window lives in `agent-cli`,
+//! on. The part that actually opens a window lives in `h-agent-cli`,
 //! where the desktop and the process are.
 
 mod common;
 
-use agent_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
-use agent_server::providers_route::AdminError;
+use h_agent_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
+use h_agent_server::providers_route::AdminError;
 use common::Fixture;
 use serde_json::Value;
 use std::sync::Arc;

@@ -1,7 +1,7 @@
 //! Registry, executor, policy, approvals and the built-in tools.
 //!
-//! Layer L2. The crate depends only on `agent-core`, `agent-exec`, `agent-llm`,
-//! `agent-net`, `serde` and `serde_json`. It writes no events: the loop owns the
+//! Layer L2. The crate depends only on `h-agent-core`, `h-agent-exec`, `h-agent-llm`,
+//! `h-agent-net`, `serde` and `serde_json`. It writes no events: the loop owns the
 //! session log.
 
 #![forbid(unsafe_code)]
@@ -31,6 +31,7 @@ mod receipt;
 pub mod registry;
 #[path = "execution/remote.rs"]
 pub mod remote;
+#[path = "execution/state.rs"]
 pub mod state;
 #[path = "execution/truncate.rs"]
 pub mod truncate;
@@ -86,13 +87,13 @@ pub use world::{ExecutionSurface, ExecutionWorld};
 /// adapter test below proves `Executor` satisfies the same specs/run contract.
 #[cfg(test)]
 trait ToolRunner {
-    fn specs(&self) -> Vec<agent_llm::ToolSpec>;
+    fn specs(&self) -> Vec<h_agent_llm::ToolSpec>;
     fn run(&self, call: Call) -> Result;
 }
 
 #[cfg(test)]
 impl ToolRunner for Executor {
-    fn specs(&self) -> Vec<agent_llm::ToolSpec> {
+    fn specs(&self) -> Vec<h_agent_llm::ToolSpec> {
         Executor::specs(self)
     }
 
@@ -110,8 +111,8 @@ mod tests {
     struct Echo;
 
     impl Tool for Echo {
-        fn spec(&self) -> agent_llm::ToolSpec {
-            agent_llm::ToolSpec {
+        fn spec(&self) -> h_agent_llm::ToolSpec {
+            h_agent_llm::ToolSpec {
                 name: "echo".into(),
                 description: "Echo the text argument".into(),
                 schema: json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}),
@@ -131,8 +132,8 @@ mod tests {
     struct ProgressEcho;
 
     impl Tool for ProgressEcho {
-        fn spec(&self) -> agent_llm::ToolSpec {
-            agent_llm::ToolSpec {
+        fn spec(&self) -> h_agent_llm::ToolSpec {
+            h_agent_llm::ToolSpec {
                 name: "progress_echo".into(),
                 description: "Emit a progress meta row".into(),
                 schema: json!({"type":"object"}),
@@ -415,11 +416,11 @@ mod tests {
     /// decided which calls were asked about and nothing about what ran.
     struct CountingSandbox(Arc<std::sync::atomic::AtomicUsize>);
 
-    impl agent_exec::Sandbox for CountingSandbox {
+    impl h_agent_exec::Sandbox for CountingSandbox {
         fn name(&self) -> &str {
             "counting"
         }
-        fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
+        fn apply(&self, _command: &mut std::process::Command) -> h_agent_core::Result<()> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
@@ -490,7 +491,7 @@ mod tests {
 
         let mut options = Options::new(DefaultLimits);
         let client = std::sync::Arc::new(
-            agent_net::Client::new(agent_net::ClientOptions::default()).expect("client"),
+            h_agent_net::Client::new(h_agent_net::ClientOptions::default()).expect("client"),
         );
         options.net = Some(std::sync::Arc::clone(&client));
         let with_fetch = names(&options);
@@ -513,8 +514,8 @@ mod tests {
     }
 
     impl Tool for Budgeted {
-        fn spec(&self) -> agent_llm::ToolSpec {
-            agent_llm::ToolSpec {
+        fn spec(&self) -> h_agent_llm::ToolSpec {
+            h_agent_llm::ToolSpec {
                 name: "budgeted".into(),
                 description: "Report the deadline it was given".into(),
                 schema: json!({"type":"object","properties":{}}),
@@ -577,8 +578,8 @@ mod tests {
     }
 
     impl Tool for Big {
-        fn spec(&self) -> agent_llm::ToolSpec {
-            agent_llm::ToolSpec {
+        fn spec(&self) -> h_agent_llm::ToolSpec {
+            h_agent_llm::ToolSpec {
                 name: "big".into(),
                 description: "Return a long line".into(),
                 schema: json!({"type":"object","properties":{}}),

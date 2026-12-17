@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_agent::{Agent, Options};
-use agent_core::EventType;
-use agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use h_agent_agent::{Agent, Options};
+use h_agent_core::EventType;
+use h_agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
@@ -57,7 +57,7 @@ impl ConcurrentRunner {
     }
 }
 
-impl agent_agent::ToolRunner for ConcurrentRunner {
+impl h_agent_agent::ToolRunner for ConcurrentRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
@@ -77,7 +77,7 @@ impl agent_agent::ToolRunner for ConcurrentRunner {
         name == "read"
     }
 
-    fn run(&self, call: ToolCall) -> agent_core::Result<agent_agent::ToolResult> {
+    fn run(&self, call: ToolCall) -> h_agent_core::Result<h_agent_agent::ToolResult> {
         let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_active.fetch_max(now, Ordering::SeqCst);
         let ms = self
@@ -96,7 +96,7 @@ impl agent_agent::ToolRunner for ConcurrentRunner {
             .lock()
             .expect("finished lock")
             .push(output.clone());
-        Ok(agent_agent::ToolResult {
+        Ok(h_agent_agent::ToolResult {
             output,
             ..Default::default()
         })
@@ -142,7 +142,7 @@ fn run_with(
     calls: &[(&str, &str)],
     delays: &[(&str, u64)],
     max_parallel: Option<usize>,
-) -> (Arc<ConcurrentRunner>, Vec<agent_core::Event>) {
+) -> (Arc<ConcurrentRunner>, Vec<h_agent_core::Event>) {
     let path = temp_log(name);
     let store = open_store(&path);
     let provider: Arc<ScriptedProvider> = Arc::new(ScriptedProvider::new(scripted(calls)));
@@ -159,7 +159,7 @@ fn run_with(
     (runner, events)
 }
 
-fn tool_result_call_ids(events: &[agent_core::Event]) -> Vec<String> {
+fn tool_result_call_ids(events: &[h_agent_core::Event]) -> Vec<String> {
     events
         .iter()
         .filter(|e| e.typ == EventType::TOOL_RESULT.0)

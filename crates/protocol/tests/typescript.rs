@@ -1,6 +1,6 @@
 //! One TypeScript view of the wire types, generated from the Rust ones.
 //!
-//! `crates/protocol/src/protocol.rs` is the only definition of the shapes the
+//! `crates/protocol/src/protocol/mod.rs` is the only definition of the shapes the
 //! server sends; the browser UI needs the same shapes in TypeScript. Keeping the
 //! two by hand means a field added on one side is discovered by a user, not by
 //! the gate. Keeping them by *generating* one from the other means the gate
@@ -13,7 +13,7 @@
 //! `map_type` the new spelling, then rewrite the golden with
 //!
 //! ```text
-//! UPDATE_GOLDEN=1 cargo test -p agent-protocol --test typescript
+//! UPDATE_GOLDEN=1 cargo test -p h-agent-protocol --test typescript
 //! ```
 //!
 //! Why a test and not a build script: the output is a checked-in file the web
@@ -35,7 +35,7 @@ const GOLDEN: &str = "web/src/api/protocol.d.ts";
 fn source_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src")
-        .join("protocol.rs")
+        .join("protocol").join("mod.rs")
 }
 
 fn golden_path() -> PathBuf {
@@ -282,9 +282,9 @@ fn unwrap_generic<'a>(ty: &'a str, name: &str) -> Option<&'a str> {
 
 fn render(shapes: &[Shape]) -> String {
     let mut out = String::new();
-    out.push_str("// Generated from crates/protocol/src/protocol.rs — do not edit by hand.\n");
+    out.push_str("// Generated from crates/protocol/src/protocol/mod.rs — do not edit by hand.\n");
     out.push_str("// Regenerate:\n");
-    out.push_str("//   UPDATE_GOLDEN=1 cargo test -p agent-protocol --test typescript\n");
+    out.push_str("//   UPDATE_GOLDEN=1 cargo test -p h-agent-protocol --test typescript\n");
     out.push_str("//\n");
     out.push_str(
         "// The Rust file is the definition; this is its TypeScript view. `?` means the\n",
@@ -312,7 +312,7 @@ fn render(shapes: &[Shape]) -> String {
 
 fn generate() -> String {
     let source =
-        std::fs::read_to_string(source_path()).expect("read crates/protocol/src/protocol.rs");
+        std::fs::read_to_string(source_path()).expect("read crates/protocol/src/protocol/mod.rs");
     let shapes = main_generate(&source);
     render(&shapes)
 }
@@ -323,7 +323,7 @@ fn normalize(text: &str) -> String {
 
 #[test]
 fn every_struct_in_the_protocol_has_a_typescript_shape() {
-    let source = std::fs::read_to_string(source_path()).expect("read protocol.rs");
+    let source = std::fs::read_to_string(source_path()).expect("read protocol/mod.rs");
     let declared = source
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub struct "))
@@ -369,7 +369,7 @@ fn the_checked_in_view_matches_the_rust_shapes() {
     assert_eq!(
         normalize(&actual),
         normalize(&generated),
-        "{} is stale; regenerate with UPDATE_GOLDEN=1 cargo test -p agent-protocol --test typescript",
+        "{} is stale; regenerate with UPDATE_GOLDEN=1 cargo test -p h-agent-protocol --test typescript",
         GOLDEN
     );
 }

@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agent_mcp::{
+use h_agent_mcp::{
     dial, CallResult, Client, Error, Logger, NoopLogger, Server, ServerInfo, Transport,
     PROTOCOL_VERSION,
 };
@@ -84,7 +84,7 @@ fn text(result: &CallResult) -> String {
         .unwrap_or_default()
 }
 
-fn notifications(client: &mut Box<dyn Client>) -> Vec<agent_mcp::Notification> {
+fn notifications(client: &mut Box<dyn Client>) -> Vec<h_agent_mcp::Notification> {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = client.notifications();

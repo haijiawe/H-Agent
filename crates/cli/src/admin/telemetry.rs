@@ -7,7 +7,7 @@
 //! - `AGENT_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
 //!   `http://127.0.0.1:4318/v1/traces`. This one used to be refused on the
 //!   grounds that it would grow a second network stack; that reason expired when
-//!   `agent-net` arrived for the market client, so the sink now reuses
+//!   `h-agent-net` arrived for the market client, so the sink now reuses
 //!   it and there is still exactly one HTTP client in the tree.
 //!
 //! Both may be set at once. A failed export never fails a turn: it is reported
@@ -26,11 +26,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent_agent::{Dispatch, EventView};
+use h_agent_agent::{Dispatch, EventView};
 use serde_json::{json, Value};
 
 /// The `service.name` every span carries.
-const SERVICE_NAME: &str = "agent";
+const SERVICE_NAME: &str = "h-agent";
 
 #[derive(Default, Clone, Copy)]
 struct Usage {
@@ -198,7 +198,7 @@ fn int(usage: &Value, key: &str) -> i64 {
 fn export(endpoint: &str, span: &Value, warned: &AtomicBool) {
     let payload = otlp_payload(span);
     let body = payload.to_string();
-    let client = match agent_net::Client::new(agent_net::ClientOptions::default()) {
+    let client = match h_agent_net::Client::new(h_agent_net::ClientOptions::default()) {
         Ok(client) => client,
         Err(error) => {
             warn_once(
@@ -284,7 +284,7 @@ fn now_nanos() -> u128 {
 /// until the operator stops reading stderr altogether.
 fn warn_once(flag: &AtomicBool, message: String) {
     if !flag.swap(true, Ordering::Relaxed) {
-        eprintln!("agent otel: {message}");
+        eprintln!("h-agent otel: {message}");
     }
 }
 
@@ -323,7 +323,7 @@ fn price(env: &str, tokens: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
 
     /// These tests read and write process-wide environment variables, and
     /// `cargo test` runs them on parallel threads. Serialising them is the only

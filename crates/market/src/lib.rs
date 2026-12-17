@@ -45,6 +45,7 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "shared/error.rs"]
 pub mod error;
 
 #[path = "archive/crc32.rs"]

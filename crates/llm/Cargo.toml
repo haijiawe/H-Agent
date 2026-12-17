@@ -1,5 +1,5 @@
 [package]
-name = "agent-llm"
+name = "h-agent-llm"
 description = "provider contract and the OpenAI-compatible SSE client"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-core = { path = "../core" }
+h-agent-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 rustls.workspace = true

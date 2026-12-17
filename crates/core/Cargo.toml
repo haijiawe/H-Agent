@@ -1,5 +1,5 @@
 [package]
-name = "agent-core"
+name = "h-agent-core"
 description = "The frozen vocabulary: event envelope, ids, canonical JSON"
 version.workspace = true
 edition.workspace = true

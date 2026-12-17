@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use agent_exec::{Runner, Sandbox};
+use h_agent_exec::{Runner, Sandbox};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -106,8 +106,8 @@ impl VerifyTool {
 }
 
 impl Tool for VerifyTool {
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "verify".into(),
             description: "Run declared test/lint/build. require:[...] fails on a missing group; no manifest is unavailable, never a pass.".into(),
             schema: json!({
@@ -466,13 +466,13 @@ mod tests {
         use std::collections::VecDeque;
         use std::sync::Mutex;
 
-        use agent_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+        use h_agent_exec::{Command as ExecCommand, Result as ExecResult, Runner};
 
         struct ScriptedRunner {
             bodies: Mutex<VecDeque<Vec<u8>>>,
         }
         impl Runner for ScriptedRunner {
-            fn run(&self, command: ExecCommand) -> agent_core::Result<ExecResult> {
+            fn run(&self, command: ExecCommand) -> h_agent_core::Result<ExecResult> {
                 let joined = command.args.join(" ");
                 let start = joined.find("__H_FS_").expect("script carries a marker");
                 let tail = &joined[start..];

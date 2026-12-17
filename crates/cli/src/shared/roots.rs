@@ -9,12 +9,12 @@ use std::path::PathBuf;
 pub(crate) fn from_config(
     explicit: &[String],
     data_dir: &str,
-    select: impl FnOnce(&agent_config::Config) -> Vec<String>,
+    select: impl FnOnce(&h_agent_config::Config) -> Vec<String>,
     default_dir: &str,
 ) -> Vec<PathBuf> {
-    let cfg = agent_config::default_path()
+    let cfg = h_agent_config::default_path()
         .ok()
-        .and_then(|path| agent_config::Config::load(&path).ok())
+        .and_then(|path| h_agent_config::Config::load(&path).ok())
         .unwrap_or_default();
     resolve(explicit, data_dir, select(&cfg), default_dir)
 }

@@ -2,7 +2,7 @@
 //!
 //! The route appends one `session/renamed` row and answers from it. These cases
 //! drive the wire, not the projection: the title a client sees is the one the
-//! reply carries, and the fold that prefers it lives in `agent-store`.
+//! reply carries, and the fold that prefers it lives in `h-agent-store`.
 
 mod common;
 

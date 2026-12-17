@@ -16,8 +16,8 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use agent_core::event::FORMAT_VERSION;
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::event::FORMAT_VERSION;
+use h_agent_core::{Error, ErrorKind, Result};
 use serde_json::Value;
 
 use super::store::{Options, Store};

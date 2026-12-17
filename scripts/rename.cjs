@@ -8,7 +8,7 @@
 // 误伤历史台账、许可证归属与第三方 vendor 代码，所以排除项写在这里，而不是靠人记。
 //
 // 用法：
-//   node scripts/rename.cjs --from agent --from-brand AGENT \
+//   node scripts/rename.cjs --from h-agent --from-brand H-Agent \
 //        --to newname --to-brand NEWBRAND              # 只统计（dry run）
 //   node scripts/rename.cjs ... --apply                  # 真改
 // 选项：--root <dir>（在别的仓库根上跑，自测用）、--allow-dirty（允许工作树不干净）。
@@ -41,7 +41,7 @@ function parseArgs(argv) {
     } else if (arg === '--allow-dirty') {
       opts.allowDirty = true;
     } else if (arg === '--help' || arg === '-h') {
-      console.log('usage: node scripts/rename.cjs --from <lower> --from-brand <UPPER> --to <lower> --to-brand <UPPER> [--apply] [--root <dir>] [--allow-dirty]');
+      console.log('usage: node scripts/rename.cjs --from <lower> --from-brand <Brand> --to <lower> --to-brand <Brand> [--apply] [--root <dir>] [--allow-dirty]');
       process.exit(0);
     } else if (takes.has(arg)) {
       const value = argv[++i];
@@ -54,11 +54,11 @@ function parseArgs(argv) {
   for (const key of ['from', 'fromBrand', 'to', 'toBrand']) {
     if (!opts[key]) fail(`missing --${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`);
   }
-  if (!/^[a-z][a-z0-9]*$/.test(opts.from) || !/^[a-z][a-z0-9]*$/.test(opts.to)) {
-    fail('--from / --to must be lowercase alphanumeric identifiers');
+  if (!/^[a-z][a-z0-9-]*$/.test(opts.from) || !/^[a-z][a-z0-9-]*$/.test(opts.to)) {
+    fail('--from / --to must be lowercase identifiers (letters, digits, hyphens)');
   }
-  if (!/^[A-Z][A-Z0-9]*$/.test(opts.fromBrand) || !/^[A-Z][A-Z0-9]*$/.test(opts.toBrand)) {
-    fail('--from-brand / --to-brand must be uppercase alphanumeric identifiers');
+  if (!/^[A-Z][A-Za-z0-9-]*$/.test(opts.fromBrand) || !/^[A-Z][A-Za-z0-9-]*$/.test(opts.toBrand)) {
+    fail('--from-brand / --to-brand must be brand identifiers starting uppercase');
   }
   if (opts.from === opts.to && opts.fromBrand === opts.toBrand) fail('old and new names are identical');
   opts.root = path.resolve(opts.root);
@@ -179,6 +179,7 @@ function buildRules(opts) {
   push(opts.fromBrand, opts.toBrand, 'uppercase brand');
   push(camel(opts.from), camel(opts.to), 'camel brand');
   push(opts.from, opts.to, 'lowercase name');
+  push(opts.from.replace(/-/g, '_'), opts.to.replace(/-/g, '_'), 'snake name');
   return rules;
 }
 

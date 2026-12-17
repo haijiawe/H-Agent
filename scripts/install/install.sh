@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install a built `agent` binary into a directory on your PATH.
+# Install a built `h-agent` binary into a directory on your PATH.
 #
 # Copies a binary you already have; downloads nothing. Run it after
 # `cargo build --release` (or point --source at a release artifact).
 #
-#   sh scripts/install/install.sh                          # copy target/release/agent
-#   sh scripts/install/install.sh --source dist/agent
+#   sh scripts/install/install.sh                          # copy target/release/h-agent
+#   sh scripts/install/install.sh --source dist/h-agent
 #   sh scripts/install/install.sh --add-to-path            # append to ~/.profile once
 #
 # Exits 0 when the installed copy answers --version, 1 otherwise.
@@ -31,7 +31,7 @@ done
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 if [ -z "$source_path" ]; then
-    for candidate in "$here/../target/release/agent" "$here/../bin/agent"; do
+    for candidate in "$here/../target/release/h-agent" "$here/../bin/h-agent"; do
         if [ -f "$candidate" ]; then
             source_path=$candidate
             break
@@ -39,22 +39,22 @@ if [ -z "$source_path" ]; then
     done
 fi
 if [ -z "$source_path" ] || [ ! -f "$source_path" ]; then
-    echo "install: no agent binary found; build one with 'cargo build --release' or pass --source" >&2
+    echo "install: no h-agent binary found; build one with 'cargo build --release' or pass --source" >&2
     exit 1
 fi
 
 # Read the version before touching anything, so a wrong file fails here.
 source_version=$("$source_path" --version 2>&1 | head -n 1)
 case "$source_version" in
-    agent\ *) ;;
-    *) echo "install: $source_path does not look like agent: '$source_version'" >&2; exit 1 ;;
+    h-agent\ *) ;;
+    *) echo "install: $source_path does not look like h-agent: '$source_version'" >&2; exit 1 ;;
 esac
 
 if [ -z "$prefix" ]; then
     prefix="${HOME}/.local/bin"
 fi
 mkdir -p "$prefix"
-target="$prefix/agent"
+target="$prefix/h-agent"
 
 if [ -e "$target" ] && [ "$force" -eq 0 ]; then
     # A running binary can be replaced on Unix; the flag exists anyway so the
@@ -82,10 +82,10 @@ case ":${PATH}:" in
         if [ "$add_to_path" -eq 1 ]; then
             profile="${HOME}/.profile"
             touch "$profile"
-            if ! grep -F "agent install: $prefix" "$profile" >/dev/null 2>&1; then
+            if ! grep -F "h-agent install: $prefix" "$profile" >/dev/null 2>&1; then
                 # Idempotent: the marker makes a second run a no-op, so nobody
                 # ends up with the same directory prepended five times.
-                printf '\n# agent install: %s\nexport PATH="%s:$PATH"\n' "$prefix" "$prefix" >>"$profile"
+                printf '\n# h-agent install: %s\nexport PATH="%s:$PATH"\n' "$prefix" "$prefix" >>"$profile"
                 echo "path:      appended $prefix to $profile (new shells only)"
             else
                 echo "path:      $profile already exports $prefix"
@@ -98,4 +98,4 @@ case ":${PATH}:" in
 esac
 
 echo ""
-echo "next: agent doctor"
+echo "next: h-agent doctor"

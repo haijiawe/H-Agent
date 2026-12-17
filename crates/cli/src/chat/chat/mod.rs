@@ -1,4 +1,4 @@
-//! `agent chat` — run one agent turn and stream the answer to stdout.
+//! `h-agent chat` — run one agent turn and stream the answer to stdout.
 //!
 //! Layer L3. Ported from `forge-go/cmd/forge/chat.go`. The event log is the only
 //! truth: every fact is appended before it is reported, so a restart never loses
@@ -13,12 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
-use agent_config::Config;
-use agent_core::{Event, EventType, Result};
-use agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
-use agent_session::{Projection, Store};
-use agent_tool::{ApprovalRequest, Approver};
+use h_agent_agent::{EventLog, Options as AgentOptions, ProviderSummarizer};
+use h_agent_config::Config;
+use h_agent_core::{Event, EventType, Result};
+use h_agent_sandbox::{mode_from_str, Mode as SandboxMode, Spec as SandboxSpec};
+use h_agent_session::{Projection, Store};
+use h_agent_tool::{ApprovalRequest, Approver};
 use serde_json::{json, Value};
 
 use crate::reorder_flags;

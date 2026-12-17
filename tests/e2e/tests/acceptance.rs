@@ -1,8 +1,8 @@
-//! Language-neutral end-to-end acceptance suite for the Rust `agent` port.
+//! Language-neutral end-to-end acceptance suite for the Rust `H-Agent` port.
 //!
 //! Everything runs on loopback with a scripted OpenAI-compatible SSE provider
 //! inside this test process: no real network, no API key, no external tools.
-//! The real compiled `agent` binary is spawned as a child process; its stdout,
+//! The real compiled `h-agent` binary is spawned as a child process; its stdout,
 //! stderr, event log and HTTP surface are checked against the Go oracle.
 
 use std::collections::{HashMap, VecDeque};
@@ -52,10 +52,10 @@ fn target_root() -> PathBuf {
         .unwrap_or_else(|| workspace_root().join("target"))
 }
 
-/// Cargo only sets `CARGO_BIN_EXE_agent` for tests in the crate that owns the
+/// Cargo only sets `CARGO_BIN_EXE_h-agent` for tests in the crate that owns the
 /// binary, so fall back to the shared target directory when it is absent.
 fn agent_bin() -> PathBuf {
-    if let Ok(value) = env::var("CARGO_BIN_EXE_agent") {
+    if let Ok(value) = env::var("CARGO_BIN_EXE_h-agent") {
         return PathBuf::from(value);
     }
     let profile = if cfg!(debug_assertions) {
@@ -63,11 +63,11 @@ fn agent_bin() -> PathBuf {
     } else {
         "release"
     };
-    let exe = if cfg!(windows) { "agent.exe" } else { "agent" };
+    let exe = if cfg!(windows) { "h-agent.exe" } else { "h-agent" };
     let path = target_root().join(profile).join(exe);
     assert!(
         path.is_file(),
-        "agent binary not found at {}; build it first with `cargo build -p agent-cli`",
+        "h-agent binary not found at {}; build it first with `cargo build -p h-agent-cli`",
         path.display()
     );
     path
@@ -397,15 +397,15 @@ impl CliRun {
     }
 
     fn session_id(&self) -> String {
-        self.stderr_line("agent chat: session=")
-            .trim_start_matches("agent chat: session=")
+        self.stderr_line("h-agent chat: session=")
+            .trim_start_matches("h-agent chat: session=")
             .to_owned()
     }
 
     fn log_path(&self) -> PathBuf {
         PathBuf::from(
-            self.stderr_line("agent chat: log=")
-                .trim_start_matches("agent chat: log="),
+            self.stderr_line("h-agent chat: log=")
+                .trim_start_matches("h-agent chat: log="),
         )
     }
 
@@ -796,10 +796,10 @@ fn start_web(home: &Path, workspace: &Path, provider: &FakeProvider) -> WebInfo 
         let line = receiver
             .recv_timeout(Duration::from_millis(500))
             .unwrap_or_default();
-        if line.contains("agent web: open ") {
-            break line.trim_start_matches("agent web: open ").to_string();
+        if line.contains("h-agent web: open ") {
+            break line.trim_start_matches("h-agent web: open ").to_string();
         }
-        if let Some(path) = line.trim_end().strip_prefix("agent web: open-url-file ") {
+        if let Some(path) = line.trim_end().strip_prefix("h-agent web: open-url-file ") {
             let url = fs::read_to_string(path.trim()).expect("read open-URL file");
             break url.trim().to_string();
         }
@@ -872,14 +872,14 @@ fn cli_plain_turn_streams_text_and_writes_dense_event_log() {
     let provider = FakeProvider::new(vec![Reply::Text(ANSWER.to_owned())]);
 
     let run = run_chat(&home, &workspace, &provider, &[], "say something");
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
     assert_eq!(
         run.stdout,
         format!("{ANSWER}\n"),
         "stdout must carry only the assistant text"
     );
     assert!(
-        run.stderr.contains("agent chat: model=fake sandbox="),
+        run.stderr.contains("h-agent chat: model=fake sandbox="),
         "missing model diagnostic:\n{}",
         run.stderr
     );
@@ -944,7 +944,7 @@ fn cli_shell_runs_in_workspace_write_without_asking_for_approval() {
         &["--approve=always"],
         "run a command",
     );
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
     assert!(
         run.stdout.contains(TOOL_MARKER),
         "final answer lacks tool output: {}",
@@ -1009,7 +1009,7 @@ fn cli_shell_runs_under_never_because_the_sandbox_is_the_boundary() {
         &["--approve=never"],
         "run a command",
     );
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1064,7 +1064,7 @@ fn cli_full_access_does_not_ask_for_a_redundant_escalation() {
         &["--sandbox", "full-access", "--approve=never"],
         "run a command",
     );
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1101,7 +1101,7 @@ fn cli_fs_write_escalates_an_outside_path_once() {
         &["--sandbox", "workspace-write", "--approve=always"],
         "write outside the workspace",
     );
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1151,7 +1151,7 @@ fn cli_full_access_writes_an_outside_path_without_an_approval() {
         &["--sandbox", "full-access", "--approve=never"],
         "write outside the workspace without an approval",
     );
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1191,7 +1191,7 @@ fn cli_read_image_escalates_an_outside_path_once() {
         &["--sandbox", "workspace-write", "--approve=always"],
         "look at the screenshot outside the workspace",
     );
-    assert!(run.status.success(), "agent chat failed:\n{}", run.stderr);
+    assert!(run.status.success(), "h-agent chat failed:\n{}", run.stderr);
 
     let events = run.events();
     assert_dense_log(&events);
@@ -1461,7 +1461,7 @@ fn cli_unknown_workbench_is_a_usage_error_and_creates_no_session() {
         run.stderr
     );
     assert!(
-        !run.stderr.contains("agent chat: session="),
+        !run.stderr.contains("h-agent chat: session="),
         "a usage error must not start a session:\n{}",
         run.stderr
     );

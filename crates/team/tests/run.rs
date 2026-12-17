@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
-use agent_core::ErrorKind;
-use agent_team::run::run;
-use agent_team::{
+use h_agent_core::ErrorKind;
+use h_agent_team::run::run;
+use h_agent_team::{
     Board, Call, Mailbox, NewTask, Plan, RecordingRunner, TaskCounts, WorkerResult, WorkerRunner,
     WorkerSpec, DEFAULT_MAX_PARALLEL, WORKERS_DIR,
 };
@@ -111,7 +111,7 @@ fn a_cancelled_plan_starts_nothing_and_reopens_its_claimed_task() {
     );
     assert_eq!(
         board.task("t-board").expect("task").status,
-        agent_team::Status::Pending,
+        h_agent_team::Status::Pending,
         "a cancelled worker's task must go back to pending, not stay in progress"
     );
     let text = transcript(&dir, "alpha");
@@ -158,7 +158,7 @@ fn two_workers_with_disjoint_scopes_both_complete_and_the_board_moves_by_transit
     for id in ["t-board", "t-mail"] {
         assert_eq!(
             board.task(id).expect("task on board").status,
-            agent_team::Status::Completed,
+            h_agent_team::Status::Completed,
             "task {id}"
         );
     }
@@ -302,7 +302,7 @@ fn two_workers_bound_to_one_task_produce_exactly_one_worker() {
     assert_eq!(runner.calls(), 1, "the loser must not run at all");
     assert_eq!(
         board.task("t1").expect("task").status,
-        agent_team::Status::Completed
+        h_agent_team::Status::Completed
     );
 }
 
@@ -335,7 +335,7 @@ fn a_failed_worker_reopens_its_task_so_the_board_is_not_left_occupied() {
     let report = run(&plan, &board, &RecordingRunner::failing("the build broke"));
 
     let task = board.task("t1").expect("task");
-    assert_eq!(task.status, agent_team::Status::Pending);
+    assert_eq!(task.status, h_agent_team::Status::Pending);
     assert_eq!(task.owner, None);
     assert!(task.revision > 1);
     assert!(!report.ok());
@@ -350,7 +350,7 @@ fn a_panicking_runner_becomes_one_failed_worker_and_the_others_still_report() {
     board
         .add_task(NewTask::new("doomed").id("t1"))
         .expect("add task");
-    let runner = RecordingRunner::from_fn(|call: &Call<'_>| -> agent_core::Result<WorkerResult> {
+    let runner = RecordingRunner::from_fn(|call: &Call<'_>| -> h_agent_core::Result<WorkerResult> {
         if call.name() == "beta" {
             panic!("the runner exploded");
         }
@@ -379,7 +379,7 @@ fn a_panicking_runner_becomes_one_failed_worker_and_the_others_still_report() {
     // The task is not stranded in_progress by the unwind.
     assert_eq!(
         board.task("t1").expect("task").status,
-        agent_team::Status::Pending
+        h_agent_team::Status::Pending
     );
     // The team is still usable afterwards: the board is not poisoned.
     let again = run(
@@ -395,7 +395,7 @@ fn a_runner_that_returns_an_error_fails_only_its_worker() {
     let (dir, board) = board("runner-error");
     let runner = RecordingRunner::from_fn(|call: &Call<'_>| {
         if call.name() == "alpha" {
-            return Err(agent_core::Error::new(
+            return Err(h_agent_core::Error::new(
                 ErrorKind::Refused,
                 "no provider configured",
             ));
@@ -722,7 +722,7 @@ fn a_plan_with_leases_recovers_an_expired_claim_and_finishes_it() {
         report.problems
     );
     let task = board.task("t1").expect("task");
-    assert_eq!(task.status, agent_team::Status::Completed);
+    assert_eq!(task.status, h_agent_team::Status::Completed);
     assert_eq!(task.owner.as_deref(), Some("alpha"));
     assert_eq!(task.lease_until, None);
 }
@@ -739,7 +739,7 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
         std::thread::sleep(Duration::from_millis(120));
         let other = Board::open(call.root)?;
         let reopened =
-            other.recover_expired_leases(agent_core::now_millis().max(0) as u64)?;
+            other.recover_expired_leases(h_agent_core::now_millis().max(0) as u64)?;
         *sink.lock().expect("seen") = Some(reopened.is_empty());
         Ok(WorkerResult::ok("done"))
     });
@@ -750,7 +750,7 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
     assert!(report.ok(), "{report:?}");
     assert_eq!(*seen.lock().expect("seen"), Some(true));
     let task = board.task("t1").expect("task");
-    assert_eq!(task.status, agent_team::Status::Completed);
+    assert_eq!(task.status, h_agent_team::Status::Completed);
     assert_eq!(task.lease_until, None);
 }
 
@@ -795,7 +795,7 @@ fn the_report_serializes_to_the_documented_wire_shape() {
 
     // The report round-trips: a caller can hand the JSON to a model and read it
     // back without a second schema.
-    let parsed: agent_team::Report = serde_json::from_value(value).expect("deserialize report");
+    let parsed: h_agent_team::Report = serde_json::from_value(value).expect("deserialize report");
     assert_eq!(parsed, report);
 }
 
@@ -816,7 +816,7 @@ fn a_boxed_runner_can_dispatch() {
 #[cfg(windows)]
 #[test]
 fn the_command_runner_shells_out_through_agent_exec() {
-    use agent_team::CommandRunner;
+    use h_agent_team::CommandRunner;
 
     let comspec =
         std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string());
@@ -853,7 +853,7 @@ fn the_command_runner_shells_out_through_agent_exec() {
 #[cfg(windows)]
 #[test]
 fn the_command_runner_refuses_an_empty_program() {
-    use agent_team::CommandRunner;
+    use h_agent_team::CommandRunner;
 
     let (dir, board) = board("command-empty");
     let report = run(
@@ -872,7 +872,7 @@ fn the_command_runner_refuses_an_empty_program() {
 #[cfg(windows)]
 #[test]
 fn the_command_runner_refuses_a_tool_filter_it_cannot_enforce() {
-    use agent_team::{CommandRunner, WorkerSpec};
+    use h_agent_team::{CommandRunner, WorkerSpec};
 
     let comspec =
         std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string());
@@ -943,7 +943,7 @@ fn a_running_worker_can_claim_and_complete_ready_tasks_from_the_board() {
     for id in ["t1", "t2", "t3"] {
         assert_eq!(
             board.task(id).expect("task").status,
-            agent_team::Status::Completed,
+            h_agent_team::Status::Completed,
             "{id} should be completed"
         );
     }
@@ -992,7 +992,7 @@ fn two_workers_racing_for_one_ready_task_only_one_claims_it() {
     assert_eq!(winner.lock().expect("lock").len(), 1);
     assert_eq!(
         board.task("t1").expect("task").status,
-        agent_team::Status::Completed
+        h_agent_team::Status::Completed
     );
 }
 
@@ -1020,7 +1020,7 @@ fn an_open_dynamic_claim_follows_the_workers_verdict() {
             failed: 0
         }
     );
-    assert_eq!(ok_board.task("t1").expect("task").status, agent_team::Status::Completed);
+    assert_eq!(ok_board.task("t1").expect("task").status, h_agent_team::Status::Completed);
 
     let (fail_dir, fail_board) = board("dynamic-open-fail");
     fail_board
@@ -1047,7 +1047,7 @@ fn an_open_dynamic_claim_follows_the_workers_verdict() {
         }
     );
     let reopened = fail_board.task("t1").expect("task");
-    assert_eq!(reopened.status, agent_team::Status::Pending);
+    assert_eq!(reopened.status, h_agent_team::Status::Pending);
     assert!(reopened.owner.is_none(), "a failed worker must release ownership");
 }
 
@@ -1081,7 +1081,7 @@ fn a_timed_out_worker_flips_only_its_own_token_and_records_the_failure() {
     assert!(fast.ok, "the sibling was not cancelled: {}", fast.note);
 
     let task = board.task("slow").expect("slow task");
-    assert_eq!(task.status, agent_team::Status::Pending);
+    assert_eq!(task.status, h_agent_team::Status::Pending);
     assert_eq!(task.attempts, 1);
     assert!(
         task.last_error

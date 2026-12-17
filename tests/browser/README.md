@@ -1,6 +1,6 @@
 # 浏览器验收门禁
 
-这是一条**真实浏览器**门禁，不是 jsdom 单测的替代品。它启动真正的 `agent web` 二进制，
+这是一条**真实浏览器**门禁，不是 jsdom 单测的替代品。它启动真正的 `h-agent web` 二进制，
 再用本机的 Edge/Chrome（headless）通过 CDP 打开会话页，检查只有浏览器才会暴露的契约：
 
 1. `agent_token` 是 `HttpOnly`、`SameSite=Strict`、`Path=/` 的 cookie；
@@ -22,7 +22,7 @@
 先构建二进制：
 
 ```powershell
-cargo build -p agent-cli --offline
+cargo build -p h-agent-cli --offline
 node tests/browser/check.mjs
 ```
 
@@ -36,7 +36,7 @@ node tests/browser/check.mjs
 也可以显式指定：
 
 ```powershell
-node tests/browser/check.mjs --binary C:\agent-target\agent\debug\agent.exe
+node tests/browser/check.mjs --binary C:\agent-target\agent\debug\h-agent.exe
 node tests/browser/check.mjs --browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
 ```
 
@@ -67,11 +67,11 @@ Node 22+ 与 Edge/Chrome/Chromium 缺一不可，所以工具只在两者都在�
 `check.ps1 -Browser` 会在上面的界面门禁之后自动跑：
 
 ```powershell
-cargo run -q -p agent-tool --offline --example browser_check
+cargo run -q -p h-agent-tool --offline --example browser_check
 ```
 
-这个示例用一张临时页面证明 Rust 包装、Node helper、`agent_exec::Pipe` 与本机浏览器
-能一起工作；它不替代上面的 AGENT 界面门禁，两者关心不同的页面。设置
+这个示例用一张临时页面证明 Rust 包装、Node helper、`h_agent_exec::Pipe` 与本机浏览器
+能一起工作；它不替代上面的 H-Agent 界面门禁，两者关心不同的页面。设置
 `AGENT_BROWSER_REMOTE_URL` 时，示例会额外打开一个真实远程页面，验证
 `allowRemote:true` 的路径；门禁不设置这个变量，离线机器仍然只跑本地页面。
 

@@ -19,17 +19,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_exec::Sandbox;
-use agent_llm::ToolSpec;
-use agent_tool::builtin::{
+use h_agent_exec::Sandbox;
+use h_agent_llm::ToolSpec;
+use h_agent_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, CheckpointTool, EnvironmentTool, FsApplyPatch,
     FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool, LspTool, PresentTool,
     ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig,
     SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
 };
-use agent_tool::lsp::LspServer;
-use agent_tool::truncate::Limits;
-use agent_tool::{AskRequest, Asker, Tool};
+use h_agent_tool::lsp::LspServer;
+use h_agent_tool::truncate::Limits;
+use h_agent_tool::{AskRequest, Asker, Tool};
 
 /// Ceiling for the whole default surface, in estimated tokens.
 ///
@@ -104,7 +104,7 @@ impl Sandbox for NamedSandbox {
         "budget"
     }
 
-    fn apply(&self, _command: &mut std::process::Command) -> agent_core::Result<()> {
+    fn apply(&self, _command: &mut std::process::Command) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -120,14 +120,14 @@ fn surface() -> Vec<Arc<dyn Tool>> {
     let data_dir = PathBuf::from("target").join("tool-surface-budget");
     let sandbox: Arc<dyn Sandbox> = Arc::new(NamedSandbox);
     let client = Arc::new(
-        agent_net::Client::new(agent_net::ClientOptions {
+        h_agent_net::Client::new(h_agent_net::ClientOptions {
             timeout: Duration::from_secs(1),
-            ..agent_net::ClientOptions::default()
+            ..h_agent_net::ClientOptions::default()
         })
         .expect("a client with default roots"),
     );
     let search = SearchConfig {
-        kind: agent_tool::SearchKind::Json,
+        kind: h_agent_tool::SearchKind::Json,
         endpoint: "http://127.0.0.1/search".to_string(),
         key: "budget".to_string(),
     };

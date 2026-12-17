@@ -3,7 +3,7 @@ dir: crates/protocol
 layer: L2
 role: the wire types shared by the server and the UI
 public: []
-may_import: [agent-core]
+may_import: [h-agent-core]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet
@@ -12,7 +12,13 @@ gate: cargo run -q -p archcheck --offline
 
 ## 做什么
 
-本地 API 的 JSON 形状：会话摘要、事件分页、审批 payload、WebSocket 帧、错误信封。形状冻结自已退役的 Go 树（`forge-go/internal/protocol/protocol.go`），两者有分歧时以 `docs/contracts/api.md` 和 `tests/` 下的金样为准。`protocol.rs` 只放形状，`lib.rs` 只声明模块。
+本地 API 的 JSON 形状：会话摘要、事件分页、审批 payload、WebSocket 帧、错误信封。形状冻结自已退役的 Go 树（`forge-go/internal/protocol/protocol.go`），两者有分歧时以 `docs/contracts/api.md` 和 `tests/` 下的金样为准。`protocol/mod.rs` 只放形状，`lib.rs` 只声明模块。
+
+## 目录
+
+| 目录 | 放什么 |
+| --- | --- |
+| `protocol/` | wire 类型、HTTP/WS 帧与错误信封（`protocol/mod.rs`） |
 
 ## 公开面
 

@@ -1,9 +1,9 @@
-//! agent-agent — the one-turn agent loop and transcript summarizer.
+//! h-agent-agent — the one-turn agent loop and transcript summarizer.
 //!
 //! A port of forge-go's `internal/agent` package. The event log is the only
-//! truth: every turn re-projects it through `agent-session` (invariant I1), and
+//! truth: every turn re-projects it through `h-agent-session` (invariant I1), and
 //! this crate never keeps a second copy of conversation history. The tool hook
-//! is consumer-owned so no `agent-tool` dependency is needed; the W3 tool crate
+//! is consumer-owned so no `h-agent-tool` dependency is needed; the W3 tool crate
 //! implements [`ToolExecutor`] later.
 
 #[path = "loop/agent.rs"]
@@ -12,11 +12,11 @@ pub mod agent;
 pub mod budget;
 #[path = "loop/cancel.rs"]
 pub mod cancel;
-#[path = "registry.rs"]
+#[path = "loop/registry.rs"]
 pub mod registry;
 #[path = "loop/repeat.rs"]
 pub mod repeat;
-#[path = "run_coordinator.rs"]
+#[path = "loop/run_coordinator.rs"]
 pub mod run_coordinator;
 #[path = "loop/search.rs"]
 pub mod search;

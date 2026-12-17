@@ -6,18 +6,18 @@ crates implement, and the language-neutral conformance corpora under
 tests/conformance/cases/ are what proves it. Read Go signatures as history:
 the Rust signatures live in the crates' README.md files.
 -->
-# agent CLI contract
+# H-Agent CLI contract
 
 > 中文全文：[cli.zh.md](cli.zh.md)（命令行契约的完整翻译）。英文原文是规范；两者冲突时以本文件为准，并回去修译文。
 
-> **中文导读。** 这份契约管一件事：`agent` 这个二进制的命令行面——哪些命令存在、每个命令输出什么、
+> **中文导读。** 这份契约管一件事：`h-agent` 这个二进制的命令行面——哪些命令存在、每个命令输出什么、
 > 退出码是什么。它**逐字**约束输出，因为脚本和 agent 会按字节比对。
 >
-> 怎么读：§1 是调用模型（`agent [命令] [参数]`、`--flag` 可以后置、`--` 结束选项）；
+> 怎么读：§1 是调用模型（`h-agent [命令] [参数]`、`--flag` 可以后置、`--` 结束选项）；
 > §2 是**今天存在的**命令，一条一节，给用法、输出、退出码；§3 是保留但**没实现**的名字
 > （写了也不许出现在 `help` 里）；§4 给实现者的兼容说明；§5–§10 是几个子命令族的细节。
 >
-> 几个术语：**usage 文本**指 `agent help` 打出的那段，它被测试逐字节比对；
+> 几个术语：**usage 文本**指 `h-agent help` 打出的那段，它被测试逐字节比对；
 > **退出码** 0 成功、1 失败、2 用法错误——三者都是契约的一部分；
 > **`--json`** 出现时输出稳定的键集而不是给人看的排版，脚本应该只用这种形态。
 >
@@ -43,16 +43,16 @@ agent <command> [flags]
 ```
 
 - Exactly one command per invocation. One command has a subcommand:
-  `agent session fork` (§2.6). Everything else is a leaf.
-- Global flags come after the command (`agent doctor --json`), never before it.
+  `h-agent session fork` (§2.6). Everything else is a leaf.
+- Global flags come after the command (`h-agent doctor --json`), never before it.
   A command's own flags and its positional arguments may appear in either
   order, because `cmd/forge/flags.go` moves flags ahead of positionals before
   `flag` parses them (§2.3 "Prompt"). `--` still ends flag parsing.
-- Output goes to **stdout** unless a rule below says stderr. `agent chat` splits
+- Output goes to **stdout** unless a rule below says stderr. `h-agent chat` splits
   the two: the answer is stdout, diagnostics are stderr (§2.3).
-- `agent` never prompts for input of its own accord. Two invocations read stdin:
-  `agent chat` with no prompt argument, which reads it to EOF (§2.3), and
-  `agent chat --approve=prompt`, which reads one line per tool approval
+- `h-agent` never prompts for input of its own accord. Two invocations read stdin:
+  `h-agent chat` with no prompt argument, which reads it to EOF (§2.3), and
+  `h-agent chat --approve=prompt`, which reads one line per tool approval
   (§2.3, "Tools and approvals").
   Every other command ignores stdin and never blocks waiting for input.
 - Version string: `0.2.1` (from the workspace package version). Commit: the
@@ -66,11 +66,11 @@ agent <command> [flags]
 | --- | --- | --- |
 | `0` | success | Command completed. Includes `--version`, `help`, `doctor` where no check has status `fail`, and a `chat` turn that ended `completed`. |
 | `1` | failure | `doctor` completed but at least one check reported `fail`; also used when the config path cannot be determined. For `chat`: the turn could not run or ended in `error` (§2.3), plus the three ways a `--resume`/`--fork` can be refused — the session id does not exist, the log has a turn waiting for an approval, or another process holds the session (§2.3 "Resume and fork"). Not a crash. |
-| `2` | usage error | Unknown command, unknown flag, flag parse failure, invalid `--session`, `--resume` or `--fork`, `--resume` together with `--fork`, `--resume` together with `--session`, empty prompt, unknown `--approve` value, `--no-tools` together with a non-default `--approve`, `--approve=prompt` with a stdin that is not a terminal, an unknown `--sandbox` value, an unknown `--workbench` value, `--ssh` without `--ssh-workspace` (or the reverse), `--ssh` with a `--sandbox` other than `full-access`, an invalid SSH target or remote workspace, `--ssh-port` outside `1..65535` or without `--ssh`, `--ssh-identity` without `--ssh`, `--ssh-fs` without `--ssh`/`--ssh-workspace`, `--ssh-sandbox` without `--ssh`/`--ssh-workspace`, and `agent web --approve=prompt` (the web approver is `web`, not a terminal). Always accompanied by a message on stderr. |
-| `130` | cancelled | `agent chat` interrupted by Ctrl+C. The turn is closed in the log with reason `cancelled` before the process exits (§2.3). |
+| `2` | usage error | Unknown command, unknown flag, flag parse failure, invalid `--session`, `--resume` or `--fork`, `--resume` together with `--fork`, `--resume` together with `--session`, empty prompt, unknown `--approve` value, `--no-tools` together with a non-default `--approve`, `--approve=prompt` with a stdin that is not a terminal, an unknown `--sandbox` value, an unknown `--workbench` value, `--ssh` without `--ssh-workspace` (or the reverse), `--ssh` with a `--sandbox` other than `full-access`, an invalid SSH target or remote workspace, `--ssh-port` outside `1..65535` or without `--ssh`, `--ssh-identity` without `--ssh`, `--ssh-fs` without `--ssh`/`--ssh-workspace`, `--ssh-sandbox` without `--ssh`/`--ssh-workspace`, and `h-agent web --approve=prompt` (the web approver is `web`, not a terminal). Always accompanied by a message on stderr. |
+| `130` | cancelled | `h-agent chat` interrupted by Ctrl+C. The turn is closed in the log with reason `cancelled` before the process exits (§2.3). |
 
 Any exit code outside this table (including a Go panic's `2` from the runtime) is
-a bug, not contract. `agent` does not use exit code `1` for "unknown command".
+a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 
 ---
 
@@ -78,108 +78,108 @@ a bug, not contract. `agent` does not use exit code `1` for "unknown command".
 
 | Command | Aliases | Output | Exit |
 | --- | --- | --- | --- |
-| `agent --version` | `-v`, `version` | one version line on stdout | `0` |
-| `agent chat [flags] [prompt]` | `agent "<prompt>"` | streamed answer on stdout, diagnostics on stderr | `0`, `1`, `2` or `130` |
-| `agent web [flags]` | — | `serving <baseURL>` and `session=…` on stderr, plus a credential handoff: an interactive terminal gets `open <url with token>`, a redirected stderr gets `open-url-file <path>` to a 0600 file instead — and the UI in the browser it opens | `0`, `1`, `2` or `130` |
-| `agent daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `agent session list [--json] [--no-index]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
-| `agent session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
-| `agent session format <id> [--json]` | — | the log's version, event count and per-class counts, or one JSON object, on stdout; read-only | `0`, `1` or `2` |
-| `agent session migrate <old-dir> [flags]` | — | alias for `import`: one new session id and path, or one JSON object | `0`, `1` or `2` |
-| `agent session export <id> [--out <path>]` | — | raw JSONL on stdout, or the `--out` file (stdout stays empty) | `0`, `1` or `2` |
-| `agent session fork <parentId> [flags]` | — | the new session id (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `agent session archive <sessionId> [flags]` | — | one sentence (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `agent config get [key] [--json]` | — | the effective value, or the whole effective config, on stdout | `0`, `1` or `2` |
-| `agent config set <key> <value>` | — | one `key = value` line on stdout, diagnostics on stderr | `0`, `1` or `2` |
-| `agent trace <sessionId> [flags]` | — | a summary and timeline (or one JSON object) on stdout | `0`, `1` or `2` |
-| `agent eval [flags]` | — | one line per task, or one JSON object, on stdout | `0`, `1` or `2` |
-| `agent verify [flags]` | — | one line per command, or one JSON object, on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `agent pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
-| `agent github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
-| `agent index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
-| `agent memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
-| `agent cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
-| `agent goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
-| `agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
-| `agent job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
-| `agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
-| `agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
-| `agent expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
-| `agent skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
-| `agent subagent <command>` | — | children of a session, the tree below one, name resolution, timing, resume, interrupt, backends, or the worker | `0`, `1` or `2` |
-| `agent team <command>` | — | team listings, a worker report, or a board description on stdout | `0`, `1` or `2` |
-| `agent market <command>` | — | installed bundles, search hits, an install result or drift on stdout | `0`, `1` or `2` |
-| `agent office <command>` | — | a document summary, a write report, or JSON on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `agent mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `agent help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
-| `agent doctor` | — | human-readable check report on stdout | `0` or `1` |
-| `agent doctor --json` | — | JSON report on stdout | `0` or `1` |
-| `agent doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
-| `agent doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
+| `h-agent --version` | `-v`, `version` | one version line on stdout | `0` |
+| `h-agent chat [flags] [prompt]` | `h-agent "<prompt>"` | streamed answer on stdout, diagnostics on stderr | `0`, `1`, `2` or `130` |
+| `h-agent web [flags]` | — | `serving <baseURL>` and `session=…` on stderr, plus a credential handoff: an interactive terminal gets `open <url with token>`, a redirected stderr gets `open-url-file <path>` to a 0600 file instead — and the UI in the browser it opens | `0`, `1`, `2` or `130` |
+| `h-agent daemon <command>` | — | `start`, `stop`, `status`; one human line (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent session list [--json] [--no-index]` | — | columns (`id`, `updated`, `status`, `title`) or a JSON array on stdout | `0`, `1` or `2` |
+| `h-agent session show <id> [--json]` | — | a projection summary, or one JSON object with `snapshot`, on stdout | `0`, `1` or `2` |
+| `h-agent session format <id> [--json]` | — | the log's version, event count and per-class counts, or one JSON object, on stdout; read-only | `0`, `1` or `2` |
+| `h-agent session migrate <old-dir> [flags]` | — | alias for `import`: one new session id and path, or one JSON object | `0`, `1` or `2` |
+| `h-agent session export <id> [--out <path>]` | — | raw JSONL on stdout, or the `--out` file (stdout stays empty) | `0`, `1` or `2` |
+| `h-agent session fork <parentId> [flags]` | — | the new session id (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent session archive <sessionId> [flags]` | — | one sentence (or one JSON object) on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent config get [key] [--json]` | — | the effective value, or the whole effective config, on stdout | `0`, `1` or `2` |
+| `h-agent config set <key> <value>` | — | one `key = value` line on stdout, diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent trace <sessionId> [flags]` | — | a summary and timeline (or one JSON object) on stdout | `0`, `1` or `2` |
+| `h-agent eval [flags]` | — | one line per task, or one JSON object, on stdout | `0`, `1` or `2` |
+| `h-agent verify [flags]` | — | one line per command, or one JSON object, on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
+| `h-agent github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
+| `h-agent index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
+| `h-agent memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
+| `h-agent cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
+| `h-agent goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
+| `h-agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
+| `h-agent job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
+| `h-agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
+| `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
+| `h-agent expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
+| `h-agent skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
+| `h-agent subagent <command>` | — | children of a session, the tree below one, name resolution, timing, resume, interrupt, backends, or the worker | `0`, `1` or `2` |
+| `h-agent team <command>` | — | team listings, a worker report, or a board description on stdout | `0`, `1` or `2` |
+| `h-agent market <command>` | — | installed bundles, search hits, an install result or drift on stdout | `0`, `1` or `2` |
+| `h-agent office <command>` | — | a document summary, a write report, or JSON on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
+| `h-agent doctor` | — | human-readable check report on stdout | `0` or `1` |
+| `h-agent doctor --json` | — | JSON report on stdout | `0` or `1` |
+| `h-agent doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
+| `h-agent doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
 
-`agent session` has five implemented subcommands today: `list`, `show`, `export`,
+`h-agent session` has five implemented subcommands today: `list`, `show`, `export`,
 `fork` and `archive`. `resume` is not a subcommand: resuming is
-`agent chat --resume <id>` (§2.3), because a resume is a chat turn on an existing
+`h-agent chat --resume <id>` (§2.3), because a resume is a chat turn on an existing
 log, not a separate operation.
 
 `--version` is a fast path: it does not touch the config file, the data
 directory, the workspace or the network, so it works in a broken environment.
 
-### 2.1 `agent --version`
+### 2.1 `h-agent --version`
 
 stdout, exactly one line:
 
 ```text
-agent 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
+h-agent 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
 ```
 
-Format: `agent {version} ({commit}) {os}/{arch} {rustVersion}` followed by
+Format: `h-agent {version} ({commit}) {os}/{arch} {rustVersion}` followed by
 `\n`. `{rustVersion}` is the Rust compiler version the binary was built with;
 a reimplementation should print its own runtime version in that slot, or
 `unknown` if it has none. Nothing is written to stderr.
 Exit `0`.
 
-### 2.2 `agent help`
+### 2.2 `h-agent help`
 
-`agent` with no arguments, `agent help`, `agent -h` and `agent --help` all print
+`h-agent` with no arguments, `h-agent help`, `h-agent -h` and `h-agent --help` all print
 the same text to **stdout** and exit `0`. The text is:
 
 ```text
-agent — an agent harness
+h-agent — an agent harness
 
 usage:
-  agent --version              print version (fast path, no config)
-  agent chat [flags] [prompt]  run one turn and stream the answer to stdout
-  agent "<prompt>"             shorthand for agent chat
-  agent web [flags]            serve the browser UI on loopback
-  agent daemon <command>       start, stop or inspect a resident host
-  agent session <command>      operate on a session log without running a turn
-  agent config <command>       read or write one config key
-  agent trace <sessionId>      summarize one session log for debugging
-  agent cost [flags]           aggregate tokens and optional cost across sessions
-  agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  agent auth <command>         log in to an OAuth provider (login|status|logout)
-  agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
-  agent eval [flags]           run the deterministic agent-loop eval
-  agent verify [flags]         run the repository's declared verify commands
-  agent pr [flags]             render a PR draft from a session log
-  agent github <command>       save or remove the GitHub token for PR publish
-  agent index [flags]          rebuild or query the search index
-  agent memory <command>       list, forget, or compact the memory notebook
-  agent goal <command>         record, inspect or close a goal
-  agent schedule <command>     record recurring prompts and run the ones due
-  agent job daemon [flags]     run the background-job host for a workspace
-  agent job stop [flags]       ask that host to stop and wait for it
-  agent plugin <command>       inspect the installed plugin set
-  agent expert <command>       list or show the expert roster
-  agent skill <command>        list or show the skills the model was offered
-  agent subagent <command>     list, walk, resume, stop, or run a child
-  agent team <command>         list teams, or run one over a shared board
-  agent market <command>       install or remove plugin bundles
-  agent office <command>       read or write Office documents natively
-  agent doctor [flags]         check the environment
-  agent help                   this message
+  h-agent --version              print version (fast path, no config)
+  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout
+  h-agent "<prompt>"             shorthand for h-agent chat
+  h-agent web [flags]            serve the browser UI on loopback
+  h-agent daemon <command>       start, stop or inspect a resident host
+  h-agent session <command>      operate on a session log without running a turn
+  h-agent config <command>       read or write one config key
+  h-agent trace <sessionId>      summarize one session log for debugging
+  h-agent cost [flags]           aggregate tokens and optional cost across sessions
+  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
+  h-agent auth <command>         log in to an OAuth provider (login|status|logout)
+  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
+  h-agent eval [flags]           run the deterministic agent-loop eval
+  h-agent verify [flags]         run the repository's declared verify commands
+  h-agent pr [flags]             render a PR draft from a session log
+  h-agent github <command>       save or remove the GitHub token for PR publish
+  h-agent index [flags]          rebuild or query the search index
+  h-agent memory <command>       list, forget, or compact the memory notebook
+  h-agent goal <command>         record, inspect or close a goal
+  h-agent schedule <command>     record recurring prompts and run the ones due
+  h-agent job daemon [flags]     run the background-job host for a workspace
+  h-agent job stop [flags]       ask that host to stop and wait for it
+  h-agent plugin <command>       inspect the installed plugin set
+  h-agent expert <command>       list or show the expert roster
+  h-agent skill <command>        list or show the skills the model was offered
+  h-agent subagent <command>     list, walk, resume, stop, or run a child
+  h-agent team <command>         list teams, or run one over a shared board
+  h-agent market <command>       install or remove plugin bundles
+  h-agent office <command>       read or write Office documents natively
+  h-agent doctor [flags]         check the environment
+  h-agent help                   this message
 
 docs: docs/README.md
 ```
@@ -193,19 +193,19 @@ Nothing is written to stderr, and no config or filesystem access happens.
 binary prints, so the two cannot drift: adding a command means editing the
 constant, this block and that test in one change.
 
-### 2.3 `agent chat [flags] [prompt]`
+### 2.3 `h-agent chat [flags] [prompt]`
 
 Runs one agent turn against the workspace and streams the model's answer to
-stdout. `agent "<prompt>"` is a shorthand for the same command (§2.5 explains
+stdout. `h-agent "<prompt>"` is a shorthand for the same command (§2.5 explains
 when a first argument is a prompt instead of a mistyped subcommand).
 
 ```text
-$ agent chat "summarize internal/session"
+$ h-agent chat "summarize internal/session"
 The session package owns the append-only event log…
-agent chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
-agent chat: session=20260101-120000-a1b2c3
-agent chat: log=C:\Users\Administrator\.agent\sessions\20260101-120000-a1b2c3.jsonl
-agent chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
+h-agent chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
+h-agent chat: session=20260101-120000-a1b2c3
+h-agent chat: log=C:\Users\Administrator\.agent\sessions\20260101-120000-a1b2c3.jsonl
+h-agent chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
 ```
 
 The stdout/stderr split is contract:
@@ -219,7 +219,7 @@ The stdout/stderr split is contract:
   `fs_read` result, a `shell` command's stdout and an approval question are
   diagnostics, not answers.
 - **stderr** carries every diagnostic, one line each, all prefixed
-  `agent chat: `. When `--ssh` is given, `remote shell on <target> at <workspace>; the fs.* tools still use the local workspace` comes first (with `--ssh-fs` the sentence ends `fs_* tools operate on that host`). In order: `model={id} sandbox={mode} tools={n} approve={mode}`,
+  `h-agent chat: `. When `--ssh` is given, `remote shell on <target> at <workspace>; the fs.* tools still use the local workspace` comes first (with `--ssh-fs` the sentence ends `fs_* tools operate on that host`). In order: `model={id} sandbox={mode} tools={n} approve={mode}`,
   `session=`, `log=`, then — only when stderr is a terminal and `--json` is absent —
   `budget: elapsed every 15s, checkpoint at 60s, landing at 120s (advisory; nothing is cancelled)`,
   then `turn={n} steps={n} reason={r} usage in={n} out={n} total={n}`, then a one-line
@@ -228,15 +228,15 @@ The stdout/stderr split is contract:
   refused because `--approve=never` left nobody to ask — one hint line naming the tool
   and target and pointing at `--approve=prompt` / `--approve=always`. The summary line is printed for
   every turn that started, including failures and Ctrl+C. A long interactive turn also
-  prints `agent chat: elapsed=15s turn=… step=… tool=…` every 15 seconds,
-  `agent chat: CHECKPOINT elapsed=60s …` once, and `agent chat: LANDING elapsed=120s …`
+  prints `h-agent chat: elapsed=15s turn=… step=… tool=…` every 15 seconds,
+  `h-agent chat: CHECKPOINT elapsed=60s …` once, and `h-agent chat: LANDING elapsed=120s …`
   once; the checkpoint and the landing notice are advisory and never cancel a call. The
   final line reports both:
-  `agent chat: elapsed=…s total checkpoint=yes|no landing=yes|no`. Approvals asked and
+  `h-agent chat: elapsed=…s total checkpoint=yes|no landing=yes|no`. Approvals asked and
   answered under `--approve=prompt` also go to stderr,
-  each followed by `agent chat: approval: allow`, `agent chat: approval: allow (session)`,
-  or `agent chat: approval: deny`.
-- `agent chat "q" > answer.txt` therefore captures only the answer, and
+  each followed by `h-agent chat: approval: allow`, `h-agent chat: approval: allow (session)`,
+  or `h-agent chat: approval: deny`.
+- `h-agent chat "q" > answer.txt` therefore captures only the answer, and
   `2> err.txt` captures only the diagnostics (plus any tool or approval text).
 
 `usage` counts tokens summed over the turn: `in` is prompt tokens, `out` is
@@ -245,7 +245,7 @@ completion tokens, `total` is their sum (cache tokens are not included).
 #### Prompt
 
 - Positional arguments after the flags are joined with single spaces:
-  `agent chat --model m fix the bug` has prompt `fix the bug`. Flags may come
+  `h-agent chat --model m fix the bug` has prompt `fix the bug`. Flags may come
   **before or after** the prompt: `cmd/forge/flags.go` (`reorderFlags`) moves
   flags ahead of the positionals before `flag` parses them, keeping each
   value-flag next to its value and honouring a `--` terminator (everything after
@@ -254,37 +254,37 @@ completion tokens, `total` is their sum (cache tokens are not included).
   `--approve`, `--sandbox`, `--ssh`, `--ssh-workspace` and `--daemon`; an unknown flag is still an error wherever it
   appears.
 - With no positional argument, stdin is read to EOF and trailing `\r`/`\n` are
-  removed: `echo hi | agent chat` and `agent chat < prompt.txt` both work. This
+  removed: `echo hi | h-agent chat` and `h-agent chat < prompt.txt` both work. This
   and the approval questions of `--approve=prompt` are the only paths on which
-  `agent` reads stdin.
+  `h-agent` reads stdin.
 - An empty or whitespace-only prompt is a usage error: exit `2`, stderr
-  `agent chat: empty prompt: pass it as an argument or pipe it on stdin`, and no
+  `h-agent chat: empty prompt: pass it as an argument or pipe it on stdin`, and no
   session file is created.
 - `-h` / `--help` anywhere before `--` prints this command's usage text
-  (`usage: agent chat [flags] [prompt]` …) to stdout and exits `0`.
+  (`usage: h-agent chat [flags] [prompt]` …) to stdout and exits `0`.
 
 #### Flags
 
 | Flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--model` | string | config `model` | Model id sent to the provider as-is. With neither flag nor config: exit `1`, `agent chat: no model configured: …`, before any network call. |
-| `--session` | string | generated | Session id, which is also the log file name. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; otherwise exit `2`, `agent chat: invalid --session "…": …`, decided before the config, stdin or any file access. An existing id appends to that session's log. |
+| `--model` | string | config `model` | Model id sent to the provider as-is. With neither flag nor config: exit `1`, `h-agent chat: no model configured: …`, before any network call. |
+| `--session` | string | generated | Session id, which is also the log file name. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; otherwise exit `2`, `h-agent chat: invalid --session "…": …`, decided before the config, stdin or any file access. An existing id appends to that session's log. |
 | `--system` | string | empty | Extra instructions for this turn, appended to the workbench prompt below a `---` rule. The composed prompt is sent as the first model message and recorded in `session/start` (`system`, clipped, with `systemTruncated` and `systemBytes` when it had to be cut). With an empty workbench prompt and no `--system` there is no system message at all. |
-| `--workbench` | string | `general` | Capability pack this session runs under: it supplies the system prompt and filters the tool registry (`docs/decisions/15-workbenches.md`). The pack recorded in the log wins over this flag, so `--resume` keeps a pack that was switched through the API. An unknown slug is a usage error: exit `2`, `agent chat: unknown --workbench "…": this build offers general, chat, coding, writing`. A pack naming a tool this build does not provide, or a log naming a pack this build does not offer, exits `1` before the turn. |
-| `--approve` | string enum | `never` | Consent for tool calls the sandbox policy marks as `ask`: `never` (deny, nobody is asked), `always` (allow every call, recorded as `flag:--approve=always`), `prompt` (ask on stderr, read one line from stdin). Any other value is a usage error: exit `2`, `agent chat: invalid --approve "…": use never, always or prompt`. |
+| `--workbench` | string | `general` | Capability pack this session runs under: it supplies the system prompt and filters the tool registry (`docs/decisions/15-workbenches.md`). The pack recorded in the log wins over this flag, so `--resume` keeps a pack that was switched through the API. An unknown slug is a usage error: exit `2`, `h-agent chat: unknown --workbench "…": this build offers general, chat, coding, writing`. A pack naming a tool this build does not provide, or a log naming a pack this build does not offer, exits `1` before the turn. |
+| `--approve` | string enum | `never` | Consent for tool calls the sandbox policy marks as `ask`: `never` (deny, nobody is asked), `always` (allow every call, recorded as `flag:--approve=always`), `prompt` (ask on stderr, read one line from stdin). Any other value is a usage error: exit `2`, `h-agent chat: invalid --approve "…": use never, always or prompt`. |
 | `--no-tools` | bool | `false` | Start the session with no tools at all: the request advertises none ("Tools and approvals", below). Combining it with any `--approve` value other than `never` is a usage error, exit `2`. |
 | `--json` | bool | `false` | Write one report object on stdout instead of streaming (below). Diagnostics still go to stderr. |
 | `--resume <id>` | string | — | Continue the existing session `<id>` instead of starting a new one: the next turn number is one greater than the highest turn in the log, and the model sees the prior conversation. Refused (exit `1`) for an unknown id, a log waiting for an approval, or a session another process is writing. Mutually exclusive with `--fork` and `--session`. |
-| `--continue` | bool | `false` | Resume the newest session whose `session/start.workspace` names the current working directory. The lookup reads only the first record of each `sessions/*.jsonl`; malformed logs and logs from other trees are skipped. No match is exit `1`: `agent chat: --continue found no session in this workspace`. Mutually exclusive with `--session`, `--resume` and `--fork`. |
+| `--continue` | bool | `false` | Resume the newest session whose `session/start.workspace` names the current working directory. The lookup reads only the first record of each `sessions/*.jsonl`; malformed logs and logs from other trees are skipped. No match is exit `1`: `h-agent chat: --continue found no session in this workspace`. Mutually exclusive with `--session`, `--resume` and `--fork`. |
 | `--retry-last` | bool | `false` | Re-run the last turn when it ended in `error`, was `cancelled`, was `interrupted`, or is still open; requires `--resume` or `--continue`, takes no prompt, and is mutually exclusive with `--goal`, `--fork` and `--session`. The prompt is the last user message of that turn. The new turn keeps its own number and records `attempt` (one more than the retried turn) and `retryOf`; the failed turn is never edited. An open turn is first closed as `interrupted`, the same rule used by `--resume`, then retried. A completed turn, or a turn with no user message, is refused with exit `1` before any model call. |
-| `--cache-friendly` | bool | `false` | Cache-hygiene preset: it skips the compaction pass like `--no-compact`, and before the first request it compares the current `systemFingerprint` / `toolsFingerprint` with the newest `request/context` row of the session, printing `agent chat: cache: prefix unchanged (…)` or `agent chat: cache: prefix drift: …`. It does not choose or continue a session — pair it with `--continue` or `--resume` for that — does not change the provider's declared cache mode, and sends no extra requests. |
-| `--daemon <url\|auto>` | string | — | Run the turn on an existing `agent web` host instead of building a local host. `auto` means `http://127.0.0.1:8420`; only an `http://` URL naming `127.0.0.1` or `localhost` is accepted. The token is read from `<dataDir>/token`, so a missing token or host exits `1`. The session and its log live on the host; this process opens no local log and takes no local session lock. `--model` selects the model only when a new host session is created; an existing session keeps its model, and `--model` with `--resume`, `--session` or `--continue` is a usage error. `--session` must name a session that already exists on the host, because the host assigns ids to new sessions. `--approve`, `--workbench` and `--json` are also honored. `--approve=never` puts the session under `never`; `prompt` and `always` use the host's `web` mode — `prompt` asks on stderr and needs a terminal, `always` answers allow without asking. `Ctrl+C` sends a cancel request to the host and exits `130`. `--goal`, `--fork`, `--retry-last`, `--system`, `--no-tools`, `--sandbox`, every `--ssh*` flag, `--max-steps`, `--max-rounds`, `--no-compact` and `--cache-friendly` are usage errors, because the host fixed those when it started. |
+| `--cache-friendly` | bool | `false` | Cache-hygiene preset: it skips the compaction pass like `--no-compact`, and before the first request it compares the current `systemFingerprint` / `toolsFingerprint` with the newest `request/context` row of the session, printing `h-agent chat: cache: prefix unchanged (…)` or `h-agent chat: cache: prefix drift: …`. It does not choose or continue a session — pair it with `--continue` or `--resume` for that — does not change the provider's declared cache mode, and sends no extra requests. |
+| `--daemon <url\|auto>` | string | — | Run the turn on an existing `h-agent web` host instead of building a local host. `auto` means `http://127.0.0.1:8420`; only an `http://` URL naming `127.0.0.1` or `localhost` is accepted. The token is read from `<dataDir>/token`, so a missing token or host exits `1`. The session and its log live on the host; this process opens no local log and takes no local session lock. `--model` selects the model only when a new host session is created; an existing session keeps its model, and `--model` with `--resume`, `--session` or `--continue` is a usage error. `--session` must name a session that already exists on the host, because the host assigns ids to new sessions. `--approve`, `--workbench` and `--json` are also honored. `--approve=never` puts the session under `never`; `prompt` and `always` use the host's `web` mode — `prompt` asks on stderr and needs a terminal, `always` answers allow without asking. `Ctrl+C` sends a cancel request to the host and exits `130`. `--goal`, `--fork`, `--retry-last`, `--system`, `--no-tools`, `--sandbox`, every `--ssh*` flag, `--max-steps`, `--max-rounds`, `--no-compact` and `--cache-friendly` are usage errors, because the host fixed those when it started. |
 | `--fork <id>` | string | — | Copy the session `<id>` up to its last `turn/end` into a new session and run the turn there; the parent log is never modified. `--session` names the copy (default: a generated id). Mutually exclusive with `--resume`. |
-| `--sandbox` | string enum | config `sandbox` | Containment mode for this process: `read-only`, `workspace-write` or `full-access`. Any other value is a usage error: exit `2`, `agent chat: invalid --sandbox "…": use read-only, workspace-write or full-access`, decided before any file access. A mode this host cannot enforce exits `1` before the turn with `sandbox: mode "…" cannot be enforced on this host: …`. A mode that is only partly enforced prints one warning line (§2.8). |
-| `--ssh <target>` | string | — | Send `shell` commands to an OpenSSH destination (`user@host` or an alias from `~/.ssh/config`) instead of starting them locally. Requires `--ssh-workspace` and `--sandbox full-access`: the remote process is outside AGENT's local sandbox, so a contained mode would overstate what is enforced (exit `2`). OpenSSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`; a missing host key or key is an error, never a prompt. By default `fs_*`, `read_image`, `read_media` and `read_pdf` still use the local workspace. Before the first turn, a two-way marker probe under `.agent` checks that both sides see the same tree; a mismatch exits `1` rather than pretending the trees are shared. Both sides must be writable: a read-only remote tree exits `1` with `remote workspace is not writable` and is not supported. With `--ssh-fs` the five `fs_*` tools operate on the remote host instead; see that row. |
+| `--sandbox` | string enum | config `sandbox` | Containment mode for this process: `read-only`, `workspace-write` or `full-access`. Any other value is a usage error: exit `2`, `h-agent chat: invalid --sandbox "…": use read-only, workspace-write or full-access`, decided before any file access. A mode this host cannot enforce exits `1` before the turn with `sandbox: mode "…" cannot be enforced on this host: …`. A mode that is only partly enforced prints one warning line (§2.8). |
+| `--ssh <target>` | string | — | Send `shell` commands to an OpenSSH destination (`user@host` or an alias from `~/.ssh/config`) instead of starting them locally. Requires `--ssh-workspace` and `--sandbox full-access`: the remote process is outside H-Agent's local sandbox, so a contained mode would overstate what is enforced (exit `2`). OpenSSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`; a missing host key or key is an error, never a prompt. By default `fs_*`, `read_image`, `read_media` and `read_pdf` still use the local workspace. Before the first turn, a two-way marker probe under `.agent` checks that both sides see the same tree; a mismatch exits `1` rather than pretending the trees are shared. Both sides must be writable: a read-only remote tree exits `1` with `remote workspace is not writable` and is not supported. With `--ssh-fs` the five `fs_*` tools operate on the remote host instead; see that row. |
 | `--ssh-workspace <dir>` | string | — | Absolute POSIX directory on the SSH host where each command runs (`cd <dir> && /bin/sh -lc <command>`). Must be given together with `--ssh`; without `--ssh-fs`, the remote tree must be the same live, writable tree as the local workspace by a shared mount or an operator-managed bidirectional sync. A one-time clone or a one-way sync is not enough. |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | Non-default OpenSSH port, `1..65535`; requires `--ssh` and `--ssh-workspace`. OpenSSH receives `-p <n>`. |
-| `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file for OpenSSH (`-i <path>`); requires `--ssh` and `--ssh-workspace`. The path is read by OpenSSH, not by AGENT. |
+| `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file for OpenSSH (`-i <path>`); requires `--ssh` and `--ssh-workspace`. The path is read by OpenSSH, not by H-Agent. |
 | `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.agent/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` is local-only and is not registered in this mode, so there is no remote PDF reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
 | `--ssh-sandbox` | bool | `false` | Ask for a real remote command sandbox, separate from `--sandbox` (which must still be `full-access` because it governs local tools). Probes the SSH host for `bubblewrap` and runs each `shell` command under `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`, with `HOME=<workspace>/.agent/sandbox-home` and `TMPDIR=/tmp`. A command deadline becomes a remote `/usr/bin/timeout -k 2 <seconds>`; the local SSH deadline is three seconds later only as a disconnected-client backstop. `remoteSandbox:"bubblewrap"` and `remoteSandboxFilesystem`/`remoteSandboxProcessTree` are recorded in tool meta. If the probe fails, `shell` returns `remote_sandbox_unavailable` and does not start the command; it never silently falls back to the unconfined remote account. Requires `--ssh` and `--ssh-workspace`. It does not isolate the network and does not constrain the browser terminal or the `fs_*` path checks. |
 | `--no-compact` | bool | `false` | Skip the compaction pass that runs before the turn (§2.3 "Compaction"). |
@@ -302,7 +302,7 @@ bytes. Two runs in the same second differ. The log path is
 Every turn appends to that log, which follows [`events-v1`](events-v1.md):
 `turn/start` … `turn/end` with `reason` equal to the value reported on stderr,
 and the assistant text in `assistant/message`. The log is append-only;
-`agent chat` never rewrites or deletes it.
+`h-agent chat` never rewrites or deletes it.
 
 #### Resume and fork
 
@@ -317,7 +317,7 @@ the normal reason to resume:
 
 - A torn final record — a crash in the middle of `write` — is dropped: the file is
   truncated back to its last complete record, and stderr says
-  `agent chat: recovered session <id>: dropped <n> bytes of a torn final record`.
+  `h-agent chat: recovered session <id>: dropped <n> bytes of a torn final record`.
   Every byte before that point is untouched.
 - A `turn/start` with no `turn/end` (the process died mid-turn) is closed by
   appending repair records: a failed `tool/result` for every unanswered call
@@ -326,21 +326,21 @@ the normal reason to resume:
   is a corrective event, never a rewrite. The next turn is then the one after
   it. Older logs may carry `reason="cancelled"` and `cancelledBy="cli:recovery"`
   for the same situation; both mean the host died with the turn open. stderr
-  says `agent chat: recovered session <id>: closed turn <n>, which a dead process left open`.
+  says `h-agent chat: recovered session <id>: closed turn <n>, which a dead process left open`.
   No model output is invented: an assistant message that was never written stays
   absent, and the synthetic result says the real tool outcome is unknown.
 
 #### Compaction
 
-Before the turn starts, `agent chat` runs one compaction pass over the log
+Before the turn starts, `h-agent chat` runs one compaction pass over the log
 (`session.CompactLog`) when a provider is configured and the log holds at least
 200 events (`compactMinEvents`; below that floor nothing is planned). It appends
 at most one `compaction/summary` event ([`events-v1`](events-v1.md) §5.1) and
 never rewrites a record. When the log has a summary span afterwards, stderr says
-`agent chat: compacted <n> events into a summary`, or
-`agent chat: compaction skipped: <err>` when the pass returned an error. A skip
+`h-agent chat: compacted <n> events into a summary`, or
+`h-agent chat: compaction skipped: <err>` when the pass returned an error. A skip
 is not a turn failure and does not change the exit code. `--no-compact` skips
-the pass entirely, and so does a run with no provider configured. `agent web`
+the pass entirely, and so does a run with no provider configured. `h-agent web`
 does not compact.
 
 `--resume` refuses rather than interleaves two writers into one log. Each of these
@@ -348,15 +348,15 @@ exits `1` and creates, truncates or appends nothing:
 
 | Situation | stderr | What the operator does |
 | --- | --- | --- |
-| `<id>.jsonl` does not exist | `agent chat: no such session "<id>": <path> does not exist` | Check the id, or start a new session. |
-| the newest turn is waiting for an approval | ``agent chat: session "<id>" is waiting for approval "<approvalId>": answer it in `agent web`, or continue from a copy that stops before that turn with `agent chat --fork <id>` `` | Answer it in the web UI, or fork past it. |
-| `<id>.lock` names a live pid | `agent chat: session is being written by another process: pid <n> is writing session "<id>": let that turn finish (or stop that process), then retry` | Wait for that turn, or stop that process. |
+| `<id>.jsonl` does not exist | `h-agent chat: no such session "<id>": <path> does not exist` | Check the id, or start a new session. |
+| the newest turn is waiting for an approval | ``h-agent chat: session "<id>" is waiting for approval "<approvalId>": answer it in `h-agent web`, or continue from a copy that stops before that turn with `h-agent chat --fork <id>` `` | Answer it in the web UI, or fork past it. |
+| `<id>.lock` names a live pid | `h-agent chat: session is being written by another process: pid <n> is writing session "<id>": let that turn finish (or stop that process), then retry` | Wait for that turn, or stop that process. |
 
 The lock is a sidecar file `<dataDir>/sessions/<id>.lock` holding the writer's
 pid, created with `O_CREATE|O_EXCL` and removed when the turn ends. A lock whose
 pid is dead, unparsable or this very process is stale and is taken over. It is
-advisory: it covers `agent chat --resume` against another `agent chat --resume`,
-not against `agent web`, whose turns live in the server's memory — a live web turn
+advisory: it covers `h-agent chat --resume` against another `h-agent chat --resume`,
+not against `h-agent web`, whose turns live in the server's memory — a live web turn
 looks like a stale lock to a separate CLI process. Nothing else in the data
 directory is touched, and the lock is not part of the log.
 
@@ -373,16 +373,16 @@ parent's torn tail.
 
 `--fork` refuses (exit `1`, nothing created) a parent that does not exist or a
 `--session` id whose log already exists — a copy never overwrites a log, so pick
-another id. `agent chat --fork` also prints
-`agent chat: forked <parent> at seq <n> into session <new> (<events> events)` on
+another id. `h-agent chat --fork` also prints
+`h-agent chat: forked <parent> at seq <n> into session <new> (<events> events)` on
 stderr before the turn's own lines.
 
 #### Tools and approvals
 
-`agent chat` builds the tool pipeline and advertises it on every model call. The
+`h-agent chat` builds the tool pipeline and advertises it on every model call. The
 workspace is the process's current directory, resolved with `os.Getwd` before
 the session log is opened; if that fails the command exits `1` with
-`agent chat: working directory: …` rather than falling back to an empty path.
+`h-agent chat: working directory: …` rather than falling back to an empty path.
 The same value is passed to the agent (recorded in `session/start`) and to the
 tool executor.
 
@@ -413,8 +413,8 @@ capabilities contribute. `tools={n}` on stderr is the count of everything in the
 registry, bridges included, so it grows with configuration; the advertised tool
 list, not a memorised number, is the authority on what this turn can do.
 
-- four more on any surface that writes a session log — which is `agent chat`
-  and `agent web`: `session_trace` reads the same append-only log, while
+- four more on any surface that writes a session log — which is `h-agent chat`
+  and `h-agent web`: `session_trace` reads the same append-only log, while
   `compress`, `decompress`, and `search_context` answer questions about the log
   being written and never edit it (§4.0.3 of [`events-v1`](events-v1.md)). A
   caller that hands wiring no log gets none of them, because a block is an
@@ -650,7 +650,7 @@ call, without asking; the file tools then follow `shell` instead of keeping a
 second containment boundary.
 
 One more tool, `goal_end`, is registered only when the turn belongs to a goal
-loop (`agent chat --goal`): it records the verdict the loop reads to decide
+loop (`h-agent chat --goal`): it records the verdict the loop reads to decide
 whether to open another round. Its policy is `allow` in every mode, because
 ending a goal touches no file — gating it would make a confined turn unable to
 stop the thing it was asked to finish.
@@ -678,16 +678,16 @@ on `--approve`:
 | --- | --- | --- |
 | `never` (default) | none | The ask is refused without asking anybody. `tool/result` has `ok=false`, `code="no_approver"`, and **no** `approval/request` or `approval/decision` is recorded — nobody was asked, so there is nothing to record. One stderr hint line (`--approve=always` / `--approve=prompt`) is printed after the summary line. |
 | `always` | allows everything | `approval/request` then `approval/decision` with `decidedBy="flag:--approve=always"` and `decision="allow"`. |
-| `prompt` | the human | One block per ask on stderr: `agent chat: approval needed`, then `tool:`, `target:`, `workspace:`, `reason:`, then `answer [y] once, [a] this target for the session, [N] deny: `. One line is read from stdin: `y` or `yes` allows once, `a` or `always` allows that tool+target for the rest of this process, anything else — including EOF — denies and prints a concrete substitute. `decidedBy="user"`. A refusal is `code="denied_refused"`. |
+| `prompt` | the human | One block per ask on stderr: `h-agent chat: approval needed`, then `tool:`, `target:`, `workspace:`, `reason:`, then `answer [y] once, [a] this target for the session, [N] deny: `. One line is read from stdin: `y` or `yes` allows once, `a` or `always` allows that tool+target for the rest of this process, anything else — including EOF — denies and prints a concrete substitute. `decidedBy="user"`. A refusal is `code="denied_refused"`. |
 
 `--approve=prompt` requires a terminal on stdin. Under a pipe, a redirection, or
 `go test` it is a usage error: exit `2`, stderr carries
 
 ```text
-agent chat: --approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run agent chat in a terminal
+h-agent chat: --approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run h-agent chat in a terminal
 ```
 
-and no session file is created. It never blocks on a pipe. Because `agent chat`
+and no session file is created. It never blocks on a pipe. Because `h-agent chat`
 with no prompt argument reads stdin to EOF, `--approve=prompt` needs the prompt as
 an argument; otherwise the approvals see EOF and deny.
 
@@ -702,11 +702,11 @@ tools there is nothing to approve — and that combination is a usage error.
 | --- | --- |
 | `AGENT_BASE_URL` | Provider base URL. Default `https://api.openai.com/v1`. |
 | `AGENT_API_KEY` | Provider API key, sent as `Authorization: Bearer …`. Unset means no `Authorization` header; it is not a usage error. |
-| `AGENT_HOME` | AGENT home, as for `doctor`; the data directory defaults to it, so it also decides where `sessions/` lands. |
+| `AGENT_HOME` | H-Agent home, as for `doctor`; the data directory defaults to it, so it also decides where `sessions/` lands. |
 
 Endpoint and key precedence is: explicit adapter option, then the environment
 variable, then the default. The CLI passes no explicit option, so these
-variables are the only way to point `agent chat` at a non-default endpoint.
+variables are the only way to point `h-agent chat` at a non-default endpoint.
 
 #### `--json`
 
@@ -762,7 +762,7 @@ below.
 | `2` | Usage error: unknown flag, invalid `--session`, empty prompt, unknown `--approve` value, unknown `--workbench` value, `--no-tools` combined with `--approve=always`/`--approve=prompt`, or `--approve=prompt` with a stdin that is not a terminal. No session file is created. |
 | `130` | Ctrl+C: the first signal cancels the turn, closes it in the log with reason `cancelled`, prints the summary line and exits `130`; a second Ctrl+C exits immediately without unwinding. |
 
-### 2.4 `agent doctor [flags]`
+### 2.4 `h-agent doctor [flags]`
 
 Runs environment checks and reports them. The checks are read-only except for the
 data-directory probe, which creates and deletes `.write-probe` inside the data
@@ -798,7 +798,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 9 | `lsp` | The LSP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped, `ok` listing the accepted names. |
 | 10 | `proxy` | HTTP(S) proxy environment variables, if any. |
 | 11 | `pty` | PTY availability. `skip` on windows/linux/darwin with the detail `shell runs on pipes, not a pty: interactive programs will not render` (the shell tool deliberately uses pipes; the M0 spike proved ConPTY works but no PTY is wired into the product); `warn` on any other platform. |
-| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write and read and PPTX title-and-bullet write/text read are compiled into `agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
+| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write and read and PPTX title-and-bullet write/text read are compiled into `h-agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
@@ -812,7 +812,7 @@ the exit code**; `warn` and `skip` do not.
 #### Text output
 
 ```text
-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
+h-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
 config     C:\Users\Administrator\.agent\config.json
 workspace  D:\魔改版Agent框架\h
 
@@ -844,7 +844,7 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
 
 Structure, line by line:
 
-1. `agent {version} ({commit})  {os}/{arch}  {rustVersion}` — two spaces
+1. `h-agent {version} ({commit})  {os}/{arch}  {rustVersion}` — two spaces
    between the three groups.
 2. `config     {configPath}` — the label is left-justified in an 11-column field,
    then the path. When no config file exists the path is the one that *would* be
@@ -950,7 +950,7 @@ Usage of doctor:
         move an unreadable config aside and use defaults
 ```
 
-`doctor` ignores positional arguments after its flags today: `agent doctor
+`doctor` ignores positional arguments after its flags today: `h-agent doctor
 junk` is **not** a usage error (never exit `2`) and the exit code follows the
 checks like any other `doctor` run — verified `1` with an unwritable data
 directory and `0` with a writable one. Do not rely on that: it is unspecified
@@ -960,32 +960,32 @@ and may become a usage error.
 
 ```text
 $ agent nope
-agent: unknown command "nope"
+h-agent: unknown command "nope"
 
 <usage text>
 ```
 
-The `agent: unknown command "nope"` line, a blank line and the full usage text go
+The `h-agent: unknown command "nope"` line, a blank line and the full usage text go
 to **stderr**, and the exit code is `2`. The usage text is byte-identical to
-`agent help` (which goes to stdout). The command name is quoted with `%q`
+`h-agent help` (which goes to stdout). The command name is quoted with `%q`
 semantics (JSON-style escaping for non-printable characters).
 
 Only a *single bare ASCII word* is treated as a mistyped subcommand this way.
 Anything containing whitespace or a non-ASCII character, or starting with `-`,
-is sent to `agent chat` instead (§2.3), so `agent fix the bug` and
-`agent 总结这个仓库` are chat turns while `agent fix` is exit `2`. A one-word
-prompt therefore needs the explicit form: `agent chat fix`.
+is sent to `h-agent chat` instead (§2.3), so `h-agent fix the bug` and
+`h-agent 总结这个仓库` are chat turns while `h-agent fix` is exit `2`. A one-word
+prompt therefore needs the explicit form: `h-agent chat fix`.
 
 ---
 
-### 2.6 `agent session fork <parentId> [flags]`
+### 2.6 `h-agent session fork <parentId> [flags]`
 
 Copies a session into a new one without running a turn, for scripts that want a
-branch point and will run the turn later (or through `agent chat --resume`).
-It is the same operation as `agent chat --fork`, minus the turn.
+branch point and will run the turn later (or through `h-agent chat --resume`).
+It is the same operation as `h-agent chat --fork`, minus the turn.
 
 ```text
-agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
+h-agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1000,8 +1000,8 @@ agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
   is the cut in the parent, `events` the number of copied records, `bytes` the
   size of the new log. Nothing else is written to stdout.
 - **stderr**: one summary line
-  `agent session fork: forked <parent> at seq <n> into <new> (<events> events, <bytes> bytes)`,
-  or one diagnosis line, always prefixed `agent session fork: `.
+  `h-agent session fork: forked <parent> at seq <n> into <new> (<events> events, <bytes> bytes)`,
+  or one diagnosis line, always prefixed `h-agent session fork: `.
 - **Exit `0`**: the new log was written and synced. **`1`**: the parent does not
   exist, the target id is taken, or the write failed — in every case the target
   log is not left behind. **`2`**: usage error — no parent or more than one,
@@ -1014,14 +1014,14 @@ bytes. The copy follows [`events-v1`](events-v1.md) §4.1: identical records,
 parent.
 
 ```text
-$ agent session fork 20260101-120000-a1b2c3 --id branch-1
+$ h-agent session fork 20260101-120000-a1b2c3 --id branch-1
 branch-1
-agent session fork: forked 20260101-120000-a1b2c3 at seq 12 into branch-1 (12 events, 3072 bytes)
+h-agent session fork: forked 20260101-120000-a1b2c3 at seq 12 into branch-1 (12 events, 3072 bytes)
 ```
 
 ---
 
-### 2.7 `agent session archive <sessionId> [flags]`
+### 2.7 `h-agent session archive <sessionId> [flags]`
 
 Records that a session starts no new work. This is the only writer of the
 `session/archived` event documented in [`events-v1.md`](events-v1.md), and it is
@@ -1029,7 +1029,7 @@ the mechanism behind "an archived session, or anything below it, starts no new
 subagent".
 
 ```text
-agent session archive <sessionId> [--reason <text>] [--json]
+h-agent session archive <sessionId> [--reason <text>] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1044,7 +1044,7 @@ an operator who re-ran after a failure asked for the same state.
 
 - **stdout**: `archived <id>`, or `archived <id> (already archived)`, or with
   `--json` one object `{"session":…,"archived":true,"already":bool,"reason":…}`.
-- **stderr**, always prefixed `agent session archive: `: `no such session log: <path>`
+- **stderr**, always prefixed `h-agent session archive: `: `no such session log: <path>`
   when the id names nothing (a named failure, not silence — otherwise a typo
   becomes a confident claim), or the storage error.
 - **Exit codes**: `0` archived or already archived; `1` the log is missing or
@@ -1052,16 +1052,16 @@ an operator who re-ran after a failure asked for the same state.
   time`, `unknown flag`, `--reason` with no value).
 
 ```console
-$ agent session archive 20260101-120000-a1b2c3 --reason "branch finished"
+$ h-agent session archive 20260101-120000-a1b2c3 --reason "branch finished"
 archived 20260101-120000-a1b2c3
 
-$ agent session archive 20260101-120000-a1b2c3
+$ h-agent session archive 20260101-120000-a1b2c3
 archived 20260101-120000-a1b2c3 (already archived)
 ```
 
 ---
 
-### 2.8 `agent web [flags]`
+### 2.8 `h-agent web [flags]`
 
 Starts the loopback HTTP + WebSocket server specified by
 [`api.md`](api.md) and serves the browser UI from the same origin: `/api/*` and
@@ -1069,7 +1069,7 @@ Starts the loopback HTTP + WebSocket server specified by
 until Ctrl+C and then shuts down with a 5 s grace period for in-flight work.
 
 ```text
-agent web [--addr host:port] [--model <name>] [--workspace <dir>]
+h-agent web [--addr host:port] [--model <name>] [--workspace <dir>]
           [--approve web|never|always] [--sandbox <mode>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--ssh-fs] [--ssh-sandbox] [--no-browser]
@@ -1078,9 +1078,9 @@ agent web [--addr host:port] [--model <name>] [--workspace <dir>]
 | Flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--addr` | string | `127.0.0.1:8420` | Listen address. Protocol 1 is loopback-only: a non-loopback host is refused with exit `1` (`server: refusing to bind "<addr>": protocol 1 is loopback only`). Port `0` picks a free port and prints it. |
-| `--model` | string | config `model` | Model id for the turns this server runs. With neither flag nor config: exit `1`, `agent web: no model configured: pass --model <name> or set "model" in config.json`. |
+| `--model` | string | config `model` | Model id for the turns this server runs. With neither flag nor config: exit `1`, `h-agent web: no model configured: pass --model <name> or set "model" in config.json`. |
 | `--workspace` | string | current directory | Workspace for the session the server opens. Must be an existing directory; otherwise exit `1`. |
-| `--approve` | string enum | `web` | Who answers tool asks: `web` (in the browser, `decidedBy` is `user`), `never` (deny, recorded as `no_approver` on the tool result), `always` (allow, `decidedBy="flag:--approve=always"`). `prompt` is a usage error — exit `2`, `agent web: --approve=prompt reads stdin, which `agent web` does not ask on: use --approve=web to answer in the browser`; any other value is exit `2`, `agent web: unknown --approve value "…": use web, never or always`. |
+| `--approve` | string enum | `web` | Who answers tool asks: `web` (in the browser, `decidedBy` is `user`), `never` (deny, recorded as `no_approver` on the tool result), `always` (allow, `decidedBy="flag:--approve=always"`). `prompt` is a usage error — exit `2`, `h-agent web: --approve=prompt reads stdin, which `h-agent web` does not ask on: use --approve=web to answer in the browser`; any other value is exit `2`, `h-agent web: unknown --approve value "…": use web, never or always`. |
 | `--sandbox` | string enum | config `sandbox` | As for `chat` (§2.3): `read-only`, `workspace-write` or `full-access`; an unknown value exits `2` and an unenforceable mode exits `1`, both before the listener opens. |
 | `--ssh <target>` | string | — | As for `chat` (§2.3): route `shell` to an OpenSSH host; requires `--ssh-workspace` and `--sandbox full-access`. Without `--ssh-fs`, the browser's file tree, editor, diff, search and terminal remain local and the two-way shared-tree marker probe runs before the listener opens; a mismatch or a non-writable side exits `1`, and a read-only remote tree is unsupported. |
 | `--ssh-workspace <dir>` | string | — | Absolute POSIX directory on the SSH host; must be given with `--ssh`. |
@@ -1091,27 +1091,27 @@ agent web [--addr host:port] [--model <name>] [--workspace <dir>]
 | `--no-browser` | bool | `false` | Print the URL instead of opening a browser. |
 | `-h`, `--help` | flag | — | Print usage on stdout, exit `0`. |
 
-`agent web` takes **no positional argument**: anything left over is a usage error,
-exit `2`, `agent web: unexpected argument "<arg>": the command takes flags only`.
+`h-agent web` takes **no positional argument**: anything left over is a usage error,
+exit `2`, `h-agent web: unexpected argument "<arg>": the command takes flags only`.
 
 - **stdout**: nothing.
 - **stderr**, in this order, once the listener is up and one session exists:
-  1. `agent web: serving <baseURL>`
-  2. `agent web: session=<id> model=<model> workspace=<workspace> sandbox=<mode> approve=<mode>`
+  1. `h-agent web: serving <baseURL>`
+  2. `h-agent web: session=<id> model=<model> workspace=<workspace> sandbox=<mode> approve=<mode>`
   3. A credential handoff. On an interactive terminal this is
-     `agent web: open <url>` — the URL carries the bearer token as a
+     `h-agent web: open <url>` — the URL carries the bearer token as a
      query parameter in front of the hash route
      (`<baseURL>/?token=<token>#/s/<sessionId>`). When stderr is redirected, the
      token must not enter a log: the URL is written to
      `<dataDir>/web-open-<sessionId>.url` with owner-only permissions, and stderr
-     prints `agent web: open-url-file <path>` instead.
+     prints `h-agent web: open-url-file <path>` instead.
 
-  With `--ssh` and without `--ssh-fs`, one `agent web: remote shell on <target> at
+  With `--ssh` and without `--ssh-fs`, one `h-agent web: remote shell on <target> at
   <workspace>; the fs.* tools and the browser terminal still use the local
   workspace` line precedes all three. With `--ssh-fs`, the line is
-  `agent web: remote workspace on <target> at <workspace>; the file panel, editor,
+  `h-agent web: remote workspace on <target> at <workspace>; the file panel, editor,
   diff, search, terminal and fs.* tools use it`.
-- **stderr**, only on failure: `agent web: <message>`, single line, prefixed.
+- **stderr**, only on failure: `h-agent web: <message>`, single line, prefixed.
 - **Exit `0`**: the listener closed cleanly (one Ctrl+C). **`1`**: the server could
   not start — config, workspace, model, sandbox, token file, bind, or the
   end-to-end session call. **`2`**: usage error. **`130`**: a second Ctrl+C while
@@ -1128,14 +1128,14 @@ HTTP API the browser uses, and it reuses an existing session whose workspace
 matches and whose status is `idle` or `running`; otherwise it creates one. The
 command therefore fails before printing the URL if routing, auth or the token file
 is broken. Closing a browser tab does not end anything: the server runs until it
-is interrupted, one turn per accepted message. Like `agent chat`, it makes one
+is interrupted, one turn per accepted message. Like `h-agent chat`, it makes one
 best-effort compaction pass before a turn when the log has at least 200 events; a
 failed or empty summary does not fail the turn.
 
 **One host per session.** Every resident host claims
 `<dataDir>/leases/<sessionId>.lease` before it builds an agent, runs compaction or
 calls a model. The claim is an OS file lock plus a monotonic `epoch` written inside
-the file. A second `agent web` process that asks to advance a live session gets
+the file. A second `h-agent web` process that asks to advance a live session gets
 `lease: session <id> is already owned by another host; close that host or wait for
 it to exit` and builds no agent, MCP client or plugin. When the owner exits, is
 evicted, or its process dies, the kernel releases the lock; the next host takes
@@ -1143,12 +1143,12 @@ over and increments the epoch. Before a turn the host re-reads the epoch and
 refuses to continue if it changed, so an old host cannot write into a session that
 has moved on. The lease is coordination state, not a conversation event: it is
 never appended to the JSONL log, and deleting it does not change history.
-`agent chat` claims the same lease for the lifetime of the command, including
+`h-agent chat` claims the same lease for the lifetime of the command, including
 `--resume`, `--continue` and every round of a goal, so a chat and a web host (or
 two chats) cannot advance one session at the same time.
 
 **Recovering after a crash.** A crash leaves its session `running`. Before it
-creates the session the browser opens, `agent web` folds every log and closes
+creates the session the browser opens, `h-agent web` folds every log and closes
 every newest turn that has no `turn/end` — not only the one for its workspace.
 Recovering just the 409 conflict left every other crashed session reading
 `running` in the sidebar forever. For each candidate it takes that session's
@@ -1158,8 +1158,8 @@ first look and the lock must not get a second ending), and appends
 including the workspace, then a count:
 
 ```
-agent web: recovered session <id>: closed turn <n> (<steps> step(s)) a dead process left open (workspace <dir>)
-agent web: recovered <k> unfinished turn(s); each session can retry it from the browser
+h-agent web: recovered session <id>: closed turn <n> (<steps> step(s)) a dead process left open (workspace <dir>)
+h-agent web: recovered <k> unfinished turn(s); each session can retry it from the browser
 ```
 
 A live host still owns the lease, so that session answers `Conflict` and is
@@ -1167,7 +1167,7 @@ skipped — start-up neither writes to it nor fails because of it. The workspace
 being opened is the exception: if its conflicting session is live, or is active
 with no open turn, start-up still fails instead of opening a second UI over it.
 After the sweep, session creation runs normally. If a `409` still appears
-because a host claimed a session in between, `agent web` finds the active
+because a host claimed a session in between, `h-agent web` finds the active
 session by workspace, recovers it the same way once, and retries the create.
 The new session is the one the browser opens; recovered sessions are idle in the
 sidebar and their page offers "retry the last turn". A second start cannot close
@@ -1206,14 +1206,14 @@ the same reason `file/write` is not one (see §4.0.11 of
   own: it issues one save per tab, in order, and keeps going after a failure so
   that one stale buffer does not strand the rest.
 
-### 2.9 `agent trace <sessionId> [flags]`
+### 2.9 `h-agent trace <sessionId> [flags]`
 
 Reads `<dataDir>/sessions/<sessionId>.jsonl` and reports what the log records.
 It is strictly read-only: no event is appended, no lock is taken, and a running
 session may be traced while its writer is still appending.
 
 ```text
-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
+h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1252,12 +1252,12 @@ writer can be between the record and its terminator); `partialTail` is `true`
 instead.
 
 - **stdout**: the report only.
-- **stderr**: `agent trace: <message>`, single line, prefixed.
+- **stderr**: `h-agent trace: <message>`, single line, prefixed.
 - **Exit `0`**: report written, including an empty log. **`1`**: the session log
   is missing or unreadable, or a record is invalid. **`2`**: usage error
   (missing or invalid session id, unknown flag, missing `--data-dir` value).
 
-### 2.10 `agent eval [flags]`
+### 2.10 `h-agent eval [flags]`
 
 Runs the deterministic agent-loop eval. By default the provider is scripted,
 not a real model: it exercises the real turn loop, append-only session log, tool
@@ -1333,7 +1333,7 @@ file shape:
  "stderrContains":[],"liveOnly":true}
 ```
 
-The runner starts this AGENT executable with `current_dir` set to the card
+The runner starts this H-Agent executable with `current_dir` set to the card
 workspace, then checks the exit code and the requested substrings. `path` is a
 report label, not a file path. A command check is normally `liveOnly: true`,
 because it proves the live binary did the work; an offline fixture run skips it.
@@ -1390,7 +1390,7 @@ prints the regression and exits `1`; equal or better rates pass. Without
 success.
 
 ```text
-agent eval [flags]
+h-agent eval [flags]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1589,7 +1589,7 @@ readable runs; `skipped` counts files that were not readable or had no tasks.
 the web client could not be built).
 
 - **stdout**: the human report, the task list, or one JSON document.
-- **stderr**: `agent eval: <message>`, one line, prefixed.
+- **stderr**: `h-agent eval: <message>`, one line, prefixed.
 - **Exit `0`**: every selected correctness task or GAIA row passed; a selected
   latency probe does not change this unless no correctness task was selected.
   **`1`**: at least one correctness task or the only selected latency probe
@@ -1609,7 +1609,7 @@ the web client could not be built).
   and `--baseline` or with a baseline file that does not exist, or `--list`
   together with `--task`).
 
-### 2.11 `agent verify [flags]`
+### 2.11 `h-agent verify [flags]`
 
 Reads `.agent/environment.json` from the workspace and runs the commands under
 `verify.test`, then `verify.lint`, then `verify.build`, in that order. This is
@@ -1619,7 +1619,7 @@ to run them. A missing manifest, or a section with no commands, is exit `1`,
 because "nothing to run" is not "verified".
 
 ```text
-agent verify [--workspace <dir>] [--sandbox <mode>] [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>] [--only <kind>] [--timeout-ms <n>] [--dry-run] [--remote-check] [--json]
+h-agent verify [--workspace <dir>] [--sandbox <mode>] [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>] [--only <kind>] [--timeout-ms <n>] [--dry-run] [--remote-check] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1649,7 +1649,7 @@ command runs even after a failure, so the report covers the whole section rather
 than stopping at the first red line. There is no approval prompt and no
 escalation: the operator typed the command, and `--sandbox` is the boundary.
 Nothing is appended to a session log. With `--ssh`, before the first command
-(and not on `--dry-run`), AGENT writes one marker under `.agent/` on each
+(and not on `--dry-run`), H-Agent writes one marker under `.agent/` on each
 side and reads it from the other side; if either direction is invisible it
 prints `remote workspace check: …` and exits `1`, because the manifest and the
 commands would otherwise describe different trees. A side that cannot be
@@ -1661,7 +1661,7 @@ not treated as read-only mode.
 `--ssh-workspace`, does not read `.agent/environment.json`, starts no command, and
 cannot be combined with `--dry-run`. The human form prints one line:
 `remote workspace check: ok (target=<target>, workspace=<remote>, local=<local>)`
-on stdout, or `agent verify: remote workspace check: <reason>` on stderr and
+on stdout, or `h-agent verify: remote workspace check: <reason>` on stderr and
 exit `1`. With `--json` the object is a single fact rather than a verify report:
 `{"ok": true, "workspace": "...", "remote": {target, workspace, port?}}` on
 success, and the same object with `"ok": false` and `"error"` on failure. A
@@ -1711,7 +1711,7 @@ config and sandbox setup errors are diagnostics on stderr instead, because no
 report can be named yet.
 
 - **stdout**: the human report or one JSON document.
-- **stderr**: `agent verify: <message>`, single line, prefixed.
+- **stderr**: `h-agent verify: <message>`, single line, prefixed.
 - **Exit `0`**: every selected command passed, `--remote-check` found one writable
   shared tree, or `--dry-run` planned at least one command. **`1`**: any selected
   command did not pass, the manifest is missing or invalid, the selection is
@@ -1721,7 +1721,7 @@ report can be named yet.
   `--ssh`/`--ssh-workspace`, `--remote-check` with `--dry-run`, or an
   unexpected positional).
 
-### 2.12 `agent pr [flags]`
+### 2.12 `h-agent pr [flags]`
 
 Renders a pull-request draft from one session. It is read-only by default: it
 reads `<dataDir>/sessions/<id>.jsonl`, asks git for the workspace state, and
@@ -1739,7 +1739,7 @@ already point at `HEAD`. `--publish` requires an explicit `--base` branch other
 than `HEAD`.
 
 ```text
-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
+h-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
           [--title <text>] [--verify] [--sandbox <mode>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--timeout-ms <n>] [--diff]
@@ -1753,7 +1753,7 @@ agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--data-dir <dir>` | string | config `dataDir` | Read sessions from this directory instead of the configured one. |
 | `--workspace <dir>` | string | session's recorded workspace, else current directory | Workspace to inspect. It must exist and be a directory; the git root may be a parent. |
 | `--base <ref>` | string | `HEAD` | Commit-ish to diff against. With `--publish` it is the base branch and is required; a value beginning with `-` or `HEAD` is a usage error there. |
-| `--title <text>` | string | session title, then goal text, then `AGENT session <id>` | Override the Markdown title. |
+| `--title <text>` | string | session title, then goal text, then `H-Agent session <id>` | Override the Markdown title. |
 | `--verify` | bool | `false` | Run `verify.test`, `verify.lint` and `verify.build`, in that order. |
 | `--sandbox <mode>` | string | config `sandbox` | `read-only`, `workspace-write` or `full-access`; only meaningful with `--verify`. |
 | `--ssh <target>` | string | — | Run the verify commands on an OpenSSH host; requires `--verify`, `--ssh-workspace`, and `--sandbox full-access`. Runs the same two-way workspace probe as `verify`; both sides must be writable. |
@@ -1771,7 +1771,7 @@ agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--json` | bool | `false` | One JSON object on stdout instead of the Markdown draft. |
 | `-h`, `--help` | flag | — | Print usage on stdout, exit `0`. |
 
-The session log is parsed with the same strict reader as `agent trace`: records
+The session log is parsed with the same strict reader as `h-agent trace`: records
 are checked against `FORMAT_VERSION` and the requested session id. A final
 record without a newline is reported as `partialTail` and ignored, not repaired.
 An unknown event type is data and does not fail the draft. A missing log, an
@@ -1797,7 +1797,7 @@ Publish preflight is fail closed:
 
 - The token comes from `--token-stdin`, else `GITHUB_PAT`, `GITHUB_TOKEN` or
   `GH_TOKEN`, else `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` in the file named by
-  `AGENT_CREDENTIALS`, else the one token saved by `agent github save`
+  `AGENT_CREDENTIALS`, else the one token saved by `h-agent github save`
   (§2.17). The token is sent only in the `Authorization` header and
   is never printed. For an HTTPS remote, the same token is supplied to the push
   as a scoped Git `http.extraheader` through the child environment, so it never
@@ -1890,9 +1890,9 @@ invented. Usage errors never produce JSON.
 
 - **stdout**: the Markdown draft, or one JSON object. On a successful human
   `--publish`, stdout is still only the Markdown body.
-- **stderr**: `agent pr: <message>`, single line, prefixed. A successful human
-  publish adds `agent pr: published #<n> <url>`; a publish failure adds
-  `agent pr: publish: <message>`.
+- **stderr**: `h-agent pr: <message>`, single line, prefixed. A successful human
+  publish adds `h-agent pr: published #<n> <url>`; a publish failure adds
+  `h-agent pr: publish: <message>`.
 - **Exit `0`**: the draft was written, every selected verification command
   passed and, with `--publish`, the pull request was created. **`1`**: the
   session, git, verification or publish failed; the draft is still printed when
@@ -1902,7 +1902,7 @@ invented. Usage errors never produce JSON.
   a base branch, invalid `--repo`/`--api`, SSH flags without `--verify` or
   without their pair, an invalid `--ssh-port`, or an unexpected positional).
 
-### 2.13 `agent auth <command>`
+### 2.13 `h-agent auth <command>`
 
 OAuth 2.0 login for a provider that accepts bearer access tokens. A preset may
 supply the public client registration; otherwise the operator supplies it in
@@ -1915,7 +1915,7 @@ supply the public client registration; otherwise the operator supplies it in
 | `logout [--account <name>]` | Removes this line and account's token file(s); a legacy file that belongs to another line is untouched. An absent file is still `0`. | `0` or `1` |
 
 Configuration: `oauth.preset` selects any built-in subscription id from
-`crates/config/src/subscription.rs` and fills that subscription's public endpoints
+`crates/config/src/subscription/mod.rs` and fills that subscription's public endpoints
 and client id when the line uses OAuth. The catalog also fixes the wire dialect
 and default base URL for both `oauth.preset` and `provider`; adding an API-key
 line does not require a client registration. Without a preset, `oauth.clientId` and
@@ -1933,7 +1933,7 @@ digits, `_` or `-`; empty is the default account). A named account writes
 `<dataDir>/oauth/<canonical-line>.<account>.json` and has no legacy fallback;
 the default account keeps the path above. `oauth.account` and `oauth.tokenFile`
 are mutually exclusive, because an explicit file is one shared override.
-`agent auth login|status|logout --account <name>` selects the account for that
+`h-agent auth login|status|logout --account <name>` selects the account for that
 invocation without editing `config.json`. The pre-multi-line `<dataDir>/oauth.json`
 is still read as a fallback for the default account when it records the same
 preset as the active line; it is never used for another line or a named account.
@@ -1944,7 +1944,7 @@ The token file holds the refresh token. It is written atomically and, on Unix,
 mode `0600`; on Windows it is encrypted with the current user's DPAPI key. The
 access token is resolved once per LLM request, not once per process, so an
 expired token is refreshed by the request that needs it. Refresh is serialized
-by an in-process mutex and a `<token>.lock` file lock, so two `agent web`
+by an in-process mutex and a `<token>.lock` file lock, so two `h-agent web`
 processes cannot rotate the same refresh token twice. Only `accessToken` is sent
 to the provider; no command prints it. A provider that expects
 `Authorization: Bearer` gets one even on the Anthropic or Gemini dialect; a
@@ -1952,7 +1952,7 @@ static API key keeps `x-api-key`/`x-goog-api-key`.
 
 The `anthropic` preset adds the Claude Code identity system prefix and the
 `anthropic-beta`/`user-agent`/`x-app` headers its subscription endpoint checks.
-`agent auth login --manual-code` uses Anthropic's copy-code redirect
+`h-agent auth login --manual-code` uses Anthropic's copy-code redirect
 (`https://platform.claude.com/oauth/code/callback`), prints the URL, and reads
 the pasted `code#state` from stdin, so a remote shell never needs a loopback
 port. The `openai-codex` preset uses ChatGPT's `/backend-api/codex/responses`,
@@ -1964,7 +1964,7 @@ catalog (`relayone`, `opencode-zen`, `claude-api`, `cline-pass`, `command-code`,
 `glm-coding-plan-key`, `glm-coding-plan-key-intl`, `xiaomi-mimo`,
 `volcengine-ark`, `qianfan-token-plan`, `longcat`, `opencode-go`,
 `ollama`, `step-code`, plus their regional variants) work the same way:
-`agent auth login` reads `AGENT_API_KEY` once and stores it in the token file,
+`h-agent auth login` reads `AGENT_API_KEY` once and stores it in the token file,
 and later requests use that file before the environment variable. `claude-api`
 speaks Anthropic Messages without the Claude Code OAuth identity headers;
 `opencode-zen` speaks Responses; the rest speak OpenAI Chat Completions. The
@@ -1979,7 +1979,7 @@ identity headers; the international deployment additionally needs the
 conversation-id header group, generated when the client is built.
 
 The `glm-coding-plan` and `glm-coding-plan-intl` presets also have no RFC 6749
-endpoints. `agent auth login` posts `{provider: "bigmodel"|"zai"}` to
+endpoints. `h-agent auth login` posts `{provider: "bigmodel"|"zai"}` to
 `https://zcode.z.ai/api/v1/oauth/cli/init`, prints the returned `authorize_url`,
 polls `GET .../oauth/cli/poll/{flow_id}` with the same 64-hex bearer, then
 exchanges the returned OAuth access token for a Coding Plan key
@@ -2011,7 +2011,7 @@ and disables the token-provided one.
 
 ---
 
-### 2.14 `agent mcp <command>`
+### 2.14 `h-agent mcp <command>`
 
 Two jobs share one name. `list`/`enable`/`disable`/`install`/`update`/`remove`
 edit the servers in `config.json`; `login`/`status`/`logout` manage OAuth 2.0 for
@@ -2019,21 +2019,21 @@ one HTTP server. The first bare word picks the owner, so an existing script keep
 its spelling.
 
 ```text
-agent mcp list [--json]
-agent mcp enable <name>
-agent mcp disable <name>
-agent mcp install --name <name> [--transport stdio|http]
+h-agent mcp list [--json]
+h-agent mcp enable <name>
+h-agent mcp disable <name>
+h-agent mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
+h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
                            [--timeout-ms <n>]
-agent mcp remove <name>
-agent mcp login <server> [--no-browser] [--manual]
-agent mcp status <server>
-agent mcp logout <server>
+h-agent mcp remove <name>
+h-agent mcp login <server> [--no-browser] [--manual]
+h-agent mcp status <server>
+h-agent mcp logout <server>
 ```
 
 **The roster.** `list` reports every configured entry, including disabled ones,
@@ -2106,7 +2106,7 @@ config validation error.
 - **stdout**: the human list or mutation line, or one JSON object after
   `--json`; for OAuth, the authorization URL and a login/status/logout line. The
   access token is never printed.
-- **stderr**: `agent mcp: <message>`, one line, prefixed.
+- **stderr**: `h-agent mcp: <message>`, one line, prefixed.
 - **Exit `0`**: the command completed. **`1`**: no such server, no OAuth section,
   discovery/registration/exchange failed, a duplicate name, an incomplete entry,
   or the token/config cannot be read or validated. **`2`**: usage error (unknown
@@ -2115,14 +2115,14 @@ config validation error.
 
 ---
 
-### 2.15 `agent job daemon [flags]`, `agent job stop [flags]`
+### 2.15 `h-agent job daemon [flags]`, `h-agent job stop [flags]`
 
 Runs or stops the workspace-scoped owner for background jobs. It is explicit:
 no tool call starts it, and without it the `job` tool remains process-local.
 
 ```text
-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
-agent job stop [--workspace <dir>] [--json]
+h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
+h-agent job stop [--workspace <dir>] [--json]
 ```
 
 The daemon writes `<workspace>/.agent/jobs/daemon.json` with its pid, canonical
@@ -2141,7 +2141,7 @@ same `grants` paths as `chat`, so a daemon started in one mode is not reused by
 a tool set in another. Stopping the daemon cancels the jobs it owns but cannot
 promise their children are gone; the manifests keep the last observed state.
 
-`agent job stop` reads the existing manifest and writes one `stop` request; it
+`h-agent job stop` reads the existing manifest and writes one `stop` request; it
 accepts only `--workspace` and `--json`, because the daemon's sandbox was fixed
 when it started. It waits up to five seconds for the manifest's pid to exit. A
 timeout is exit `1` and says the request may still be acted on later; it never
@@ -2150,7 +2150,7 @@ claims a daemon stopped.
 - **stdout**: the daemon startup line, or one JSON object after `--detach
   --json` with `pid`, `workspace` and `sandbox`; `stop` prints a stopped line or
   `{"stopped":true,"workspace":"..."}`.
-- **stderr**: `agent job daemon: <message>` for its own lifecycle and request
+- **stderr**: `h-agent job daemon: <message>` for its own lifecycle and request
   handling. Request files are deleted after handling; an unreadable request is
   deleted and logged.
 - **Exit `0`**: the daemon stopped cleanly, or a detached child was confirmed.
@@ -2159,14 +2159,14 @@ claims a daemon stopped.
   out. **`2`**: usage error (unknown flag, missing value, unknown sandbox mode,
   or a `stop` with `--sandbox`/`--detach`).
 
-### 2.16 `agent office <command>`
+### 2.16 `h-agent office <command>`
 
 Reads and writes OOXML packages natively. It does not invoke Python,
 LibreOffice, or an Office installation, and it does not shell out to one.
 
 ```text
-agent office read <path> [--sheet <name>] [--json]
-agent office write <path> --spec <file|-> [--json]
+h-agent office read <path> [--sheet <name>] [--json]
+h-agent office write <path> --spec <file|-> [--json]
 ```
 
 Supported today:
@@ -2244,14 +2244,14 @@ created.
 
 - **stdout**: the human summary, or one JSON object after `--json`. A write
   report always has `path`, `format` and `bytes`.
-- **stderr**: `agent office: <code>: <message>` for a format or I/O failure;
-  `agent office: <message>` plus the usage text for a usage error.
+- **stderr**: `h-agent office: <code>: <message>` for a format or I/O failure;
+  `h-agent office: <message>` plus the usage text for a usage error.
 - **Exit `0`**: the file was read or written and the summary was emitted.
   **`1`**: `office_format`, `office_spec`, `office_malformed` or `office_io`;
   the file is not claimed as written. **`2`**: missing path,
   missing `--spec`/its value, unknown flag, or more than one path.
 
-### 2.17 `agent github <command>`
+### 2.17 `h-agent github <command>`
 
 The one GitHub token that PR publishing can reuse. It lives in the operating
 system's credential store — Windows Credential Manager under the current Windows
@@ -2259,9 +2259,9 @@ account in this build, target `agent:github:token` — not in `config.json`, not
 in a file this crate writes, and never in argv.
 
 ```text
-agent github status [--json]
-agent github save --token-stdin [--json]
-agent github remove [--json]
+h-agent github status [--json]
+h-agent github save --token-stdin [--json]
+h-agent github remove [--json]
 ```
 
 `save` reads **one line from stdin**; `--token-stdin` is mandatory there, because
@@ -2278,23 +2278,23 @@ after the environment variables and the credentials file (§2.12).
 
 - **stdout**: one status line, or one JSON object with `available`, `saved`,
   `backend` and `note` after `--json`. The token is never on stdout.
-- **stderr**: `agent github: <message>`, one line, prefixed.
+- **stderr**: `h-agent github: <message>`, one line, prefixed.
 - **Exit `0`**: the status was read, the token was saved, or remove completed
   (including "nothing was saved"). **`1`**: the credential store is unavailable
   or failed, the token failed validation, or stdin was empty. **`2`**: unknown
   command/flag, `save` without `--token-stdin`, or `--token-stdin` outside
   `save`.
 
-### 2.18 `agent memory <command>`
+### 2.18 `h-agent memory <command>`
 
 The operator's door to the same `<dataDir>/memory/memory.jsonl` the model-facing
 `memory` tool writes. It never rewrites a row and never deletes a byte; every
 change is a new append.
 
 ```text
-agent memory list [--scope global|project] [--workspace <path>] [--json]
-agent memory forget <id> [--json]
-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
+h-agent memory list [--scope global|project] [--workspace <path>] [--json]
+h-agent memory forget <id> [--json]
+h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
 ```
 
 `list` folds the live entries on one side. `forget` appends one forget row; an
@@ -2326,7 +2326,7 @@ reader never fabricates a source.
   the `MemoryForgetRow`, and `compact` returns `{dryRun, considered, kept,
   forgotten, path}`; each forgotten item is `{id, seq, text, keptId, keptSeq,
   keptText}`.
-- **stderr**: `agent memory <command>: <message>`; a usage mistake also prints
+- **stderr**: `h-agent memory <command>: <message>`; a usage mistake also prints
   this command's usage.
 - **Exit `0`**: the read, forget, or compact completed (including a dry run and
   a compact with nothing to do). **`1`**: unknown id, or an I/O/corrupt/encode
@@ -2335,7 +2335,7 @@ reader never fabricates a source.
   success. **`2`**: unknown command/flag, missing
   flag value, unexpected positional, or a project scope without a workspace.
 
-### 2.19 `agent session list|show|export`
+### 2.19 `h-agent session list|show|export`
 
 All three read `<dataDir>/sessions/<id>.jsonl`; none runs a model or writes a log.
 `list` sorts by `updatedAt`, newest first; `show` and `export` accept one id. An id
@@ -2363,11 +2363,11 @@ digits, `.`, `_`, `-`; at most 128 bytes), otherwise exit `2`.
   existing snake_case field names). Unknown id or a read failure exits `1`.
 - **`session export <id> [--out <path>]`**: by default writes the exact JSONL
   bytes to stdout, with no reordering. With `--out`, stdout stays empty and stderr
-  prints `agent session export: exported <id> to <path> (<bytes> bytes)`.
+  prints `h-agent session export: exported <id> to <path> (<bytes> bytes)`.
   An `--out` that names the source log itself is refused with exit `2`; an unknown
   id exits `1`. Export never appends, repairs, or deletes a log.
 
-### 2.20 `agent config get|set`
+### 2.20 `h-agent config get|set`
 
 `config get` reads the **effective** configuration: `Config::load` fills defaults,
 so it is not limited to keys written in the file. `config set` patches the on-disk
@@ -2389,10 +2389,10 @@ atomically renamed over `config.json`, leaving the old file as `config.json.bak`
   and exits `1`; a missing key/value exits `2`. After `--`, the first word may be a
   value that starts with `-`.
 
-### 2.21 `agent daemon <command>`
+### 2.21 `h-agent daemon <command>`
 
 Owns the lifecycle of the resident host, never a second runtime. `start` runs the
-same `agent web` binary in the background, writes
+same `h-agent web` binary in the background, writes
 `<dataDir>/daemon.json` only after `/healthz` answers, and appends the child's
 stderr to `<dataDir>/daemon.log`. `status` trusts `/healthz`, not the pid file:
 a state file left behind by a crash reports `running=false`. `stop` sends
@@ -2424,7 +2424,7 @@ and removes the state file; it never guesses a stale pid.
   host, and they are not proxied through the daemon. Only commands that need a
   running agent loop (`chat --daemon`) use HTTP.
 
-### 2.22 `agent cost [flags]`
+### 2.22 `h-agent cost [flags]`
 
 Reads every `<dataDir>/sessions/*.jsonl`, folds `request/header`,
 `request/context`, `assistant/message.usage`, `turn/start` and `turn/end`, and
@@ -2432,7 +2432,7 @@ reports tokens. It never opens the store for repair, so a malformed line or an
 unknown event version fails the command instead of silently being rewritten.
 
 ```text
-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
+h-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
                       [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--json]
 ```
 
@@ -2466,17 +2466,17 @@ agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
 
 There are no reserved commands today. `session list`, `session show`, `session export`,
 `config get`, `config set` (§2.19, §2.20) and `doctor --fix` (§2.4) all shipped;
-`agent session resume <id>` is covered by `agent chat --resume <id>`
-(§2.3), so it is not planned as a separate subcommand. `agent "<prompt>"` is
-not reserved either: like `agent chat`, it shipped in M1 (§2.3), including
+`h-agent session resume <id>` is covered by `h-agent chat --resume <id>`
+(§2.3), so it is not planned as a separate subcommand. `h-agent "<prompt>"` is
+not reserved either: like `h-agent chat`, it shipped in M1 (§2.3), including
 the bare-prompt rule above.
 
-There is deliberately **no** `agent serve`: M3 shipped the local HTTP + WebSocket
-server as `agent web` (§2.8), which also serves the UI from the same origin, so a
+There is deliberately **no** `h-agent serve`: M3 shipped the local HTTP + WebSocket
+server as `h-agent web` (§2.8), which also serves the UI from the same origin, so a
 separate serve-only command is not planned and the name stays an unknown command.
 
 Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
-(performance harness). It may become `agent bench`.
+(performance harness). It may become `h-agent bench`.
 
 ---
 
@@ -2487,7 +2487,7 @@ Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
    Keep these stable.
 2. **stdout is for machines as well as humans.** `--version` prints one line and
    nothing else. `--json` prints one JSON document and nothing else. Diagnostics,
-   including usage errors, go to stderr. `agent chat` streams human-readable
+   including usage errors, go to stderr. `h-agent chat` streams human-readable
    text; pass `--json` when the answer must be machine-parsed.
 3. **No colour, no ANSI, no progress spinners** in current output. Any future
    spinner must not appear when stdout is not a terminal, and must never pollute
@@ -2502,7 +2502,7 @@ Also reserved but currently a script, not a subcommand: `go run ./scripts/bench`
 
 ---
 
-## 5. `agent index [flags]`
+## 5. `h-agent index [flags]`
 
 Builds, refreshes or reads the SQLite session index under the agent home. The
 index is derived data: `--rebuild` drops it and re-derives every session from
@@ -2512,7 +2512,7 @@ logs stay the only truth (law 1), and nothing here writes to a log.
 ### Usage
 
 ```text
-agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
+h-agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -2530,13 +2530,13 @@ agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 
 | Invocation | Effect | `mode` printed |
 | --- | --- | --- |
-| `agent index` | Read-only: totals plus the first 20 sessions. Writes nothing. | `read-only` |
-| `agent index --rebuild` | Rebuild, then print the same summary. | `rebuilt` |
-| `agent index --stats` | Totals only. | — |
-| `agent index --search TEXT` | Hits only. | — |
+| `h-agent index` | Read-only: totals plus the first 20 sessions. Writes nothing. | `read-only` |
+| `h-agent index --rebuild` | Rebuild, then print the same summary. | `rebuilt` |
+| `h-agent index --stats` | Totals only. | — |
+| `h-agent index --search TEXT` | Hits only. | — |
 
 Without `--rebuild`, a missing index is a failure, not an empty answer: exit
-`1` with a one-line hint to run `agent index --rebuild`. Asking about a data
+`1` with a one-line hint to run `h-agent index --rebuild`. Asking about a data
 directory must never create an index that claims it holds no sessions.
 
 ### stdout / stderr
@@ -2546,11 +2546,11 @@ directory must never create an index that claims it holds no sessions.
   `--search` prints `sessionId:seq  [type]  snippet` per hit; `--json` prints
   the document instead. Columns use a tabwriter: a two-space gap, no line ends
   in padding spaces.
-- **stderr**: diagnostics only, prefixed `agent index: `. Nothing else is
+- **stderr**: diagnostics only, prefixed `h-agent index: `. Nothing else is
   written there, so a clean run has empty stderr.
 
 ```text
-$ agent index --rebuild
+$ h-agent index --rebuild
 index       C:\Users\Administrator\.agent\index.db
 mode        rebuilt
 sessions    3
@@ -2579,7 +2579,7 @@ the default mode reports its `mode`.
 ### Example
 
 ```text
-$ agent index --search hello --json
+$ h-agent index --search hello --json
 [
   {
     "sessionId": "s1",
@@ -2601,12 +2601,12 @@ $ agent index --search hello --json
 A search that matches nothing prints nothing (text) or `[]` (JSON) and still
 exits `0`: an empty result is an answer, not a failure.
 
-## 6. `agent plugin <command>`
+## 6. `h-agent plugin <command>`
 
 ### Usage
 
 ```text
-usage: agent plugin <command> [flags]
+usage: h-agent plugin <command> [flags]
 
 commands:
   new <name>           write a working plugin skeleton under the plugin root
@@ -2636,7 +2636,7 @@ as it does on `list`.
 
 `list`, `doctor`, `start` and `call` read **two** roots: the plugin root
 (`<dataDir>/plugins`, or `--dir`) and the market's bundle directory
-(`<dataDir>/market/bundles`). A plugin installed by `agent market install` is
+(`<dataDir>/market/bundles`). A plugin installed by `h-agent market install` is
 therefore visible to `plugin list` and loadable by name without any extra step —
 the market's install promise does not end at a directory nothing loads. `new`
 writes only to the plugin root; it never writes into the market's store.
@@ -2675,7 +2675,7 @@ plugins:   <n>
 broken:    <n>
 runtime:   node     found | missing (<plugin names>) cannot start
 entry:     <plugin>  <entry> found | MISSING (this plugin cannot start)
-note:      this command starts nothing; `agent plugin start <name>` does.
+note:      this command starts nothing; `h-agent plugin start <name>` does.
 ```
 
 `--json` emits `{root, exists, plugins, broken, runtimes, entries}` where
@@ -2745,25 +2745,25 @@ distinction is the protocol's (`crates/plugin/PROTOCOL.md`), not this command's.
 ### Example
 
 ```text
-$ agent plugin new greeter --description "says hello to a name"
+$ h-agent plugin new greeter --description "says hello to a name"
 created node plugin greeter in <dataDir>/plugins/greeter
   README.md
   index.js
   plugin.json
 
-next: agent plugin call greeter hello --args '{"name":"world"}'
+next: h-agent plugin call greeter hello --args '{"name":"world"}'
       add "greeter" to plugins.enabled in config.json to let chat use it
 
-$ agent plugin call greeter hello --args '{"name":"world"}'
+$ h-agent plugin call greeter hello --args '{"name":"world"}'
 hello, world
 ```
 
-## 7. `agent market <command>`
+## 7. `h-agent market <command>`
 
 ### Usage
 
 ```text
-usage: agent market <command> [flags]
+usage: h-agent market <command> [flags]
 
 commands:
   list                 show the installed bundles and their versions
@@ -2816,7 +2816,7 @@ tarball is written with the market's own encoder, so the digest `pack` prints is
 the digest `install` verifies — the same codec, not a second implementation.
 
 ```text
-$ agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
+$ h-agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 packed hello 1.0.0 (3 file(s))
   dist/hello-1.0.0.tar.gz
   sha256 4070399c89c8…
@@ -2850,9 +2850,9 @@ bundle and a native build both fit the host, install refuses rather than guessin
 
 ### Installed bundles are plugins
 
-`install` unpacks into `<root>/bundles/<name>/`, and `agent plugin` reads that
+`install` unpacks into `<root>/bundles/<name>/`, and `h-agent plugin` reads that
 directory as a second root (§7). So an installed bundle is immediately visible to
-`agent plugin list` and loadable by name; no copy or link step is needed. `remove`
+`h-agent plugin list` and loadable by name; no copy or link step is needed. `remove`
 deletes only the files the install record lists, and refuses if any was edited.
 
 ### Exit codes
@@ -2863,9 +2863,9 @@ deletes only the files the install record lists, and refuses if any was edited.
 | `1` | A digest mismatch, a truncated/oversized body, no build for this platform, an ambiguous resolution, an edited file blocking remove, a failed download, or a `pack` whose source is missing/empty/unreadable. |
 | `2` | Usage error: unknown command or flag, a missing name, `search`/`install` without `--index`, `pack` without a directory, `--os` without `--arch` (or vice versa), or an os/arch outside the accepted sets. |
 
-## 8. `agent skill <command>`
+## 8. `h-agent skill <command>`
 
-The roster the scanner already reads, made visible. `agent_skill::scan` is the
+The roster the scanner already reads, made visible. `h_agent_skill::scan` is the
 source of truth for the `skill` tool, so this command runs the same scan and
 prints what it found: a `SKILL.md` with broken frontmatter is named on stderr
 instead of vanishing, and every listed skill carries the root it came from.
@@ -2873,7 +2873,7 @@ instead of vanishing, and every listed skill carries the root it came from.
 ### Usage
 
 ```text
-usage: agent skill <command> [flags]
+usage: h-agent skill <command> [flags]
 
 commands:
   list                 every skill the scanner accepted, with the root it came from
@@ -2903,7 +2903,7 @@ to stderr in that case.
 The one case that looks like success and is not: files were there and none
 parsed. Then `list` still prints `no skills under <root>`, still names every
 skipped entry on stderr, and exits `1` with
-`agent skill: nothing parsed; <n> entries were skipped (see above)` — the model
+`h-agent skill: nothing parsed; <n> entries were skipped (see above)` — the model
 was offered nothing while the operator believes otherwise. A roster where at
 least one skill parsed exits `0`; the skipped siblings are diagnostics.
 
@@ -2922,7 +2922,7 @@ string. `show` prints `skill: <name>`, `path:  <path>`, a blank line, then the
 body verbatim.
 
 stderr carries the scanner's own diagnostics — skipped entries and warnings —
-verbatim, each prefixed with `agent skill: ` and nothing else, because those
+verbatim, each prefixed with `h-agent skill: ` and nothing else, because those
 strings are the only record of *why* a skill is missing. They are not
 paraphrased. With `--json` the same strings also appear in the payload, under
 `skipped` and `warnings`.
@@ -2961,24 +2961,24 @@ file's text after the frontmatter.
 ### Example
 
 ```text
-$ agent skill list
+$ h-agent skill list
 skill                    description                                                      root
 office                   Write DOCX/XLSX and title-and-bullet PPTX with the native… D:/agent-target/skill-evidence/populated-home/skills
-agent skill: D:/agent-target/skill-evidence/populated-home/skills/broken: frontmatter is not closed by a second --- line
+h-agent skill: D:/agent-target/skill-evidence/populated-home/skills/broken: frontmatter is not closed by a second --- line
 
-$ agent skill show nope
-agent skill: no skill named "nope"; known: office
+$ h-agent skill show nope
+h-agent skill: no skill named "nope"; known: office
 $ echo $?
 1
 ```
 
-## 9. `agent subagent <command>`
+## 9. `h-agent subagent <command>`
 
 ```text
-usage: agent subagent <command> [flags]
+usage: h-agent subagent <command> [flags]
 ```
 
-`agent subagent` has eight commands. `list` reads the **direct children** a
+`h-agent subagent` has eight commands. `list` reads the **direct children** a
 session started, from the `subagent/catalog` events on that session's log
 (events-v1 §4.0.5) — the durable identity a later turn would use to name the
 same child again. `tree` walks the same rows recursively below one root, one
@@ -2996,7 +2996,7 @@ a child that already exists; `interrupt` checks who is asking and then writes a
 marker file that a `Runner` running that child honours; `worker` is normally
 spawned by the harness, not typed by a person.
 
-### `agent subagent list --session <id> [--json] [--data-dir <dir>]`
+### `h-agent subagent list --session <id> [--json] [--data-dir <dir>]`
 
 `--session <id>` is required: a child belongs to one parent log, and listing
 "all children anywhere" is a different (and unscoped) question. The log is
@@ -3016,7 +3016,7 @@ The columns are `name` (durable sibling name), `child` (child session id, and th
 `--json` prints a JSON array of catalog payloads, each `{version, childId, mode,
 label?, name?}` — the row shape from events-v1 §4.0.5.
 
-### `agent subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
+### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
 
 Appends one turn to a **continuable** child and prints its answer. This is the
 same cold resume the `subagent` tool's `resume` argument performs (a child is
@@ -3024,7 +3024,7 @@ driven entirely by its durable log, so a different process can continue it). A
 `one-shot` child, a child that already wrote `session/end`, or an id that is not
 a child id all fail before a single event is written. `--text` is required.
 
-### `agent subagent tree <root> [--json] [--data-dir <dir>]`
+### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 
 Walks every descendant below `<root>` in pre-order, one indented line per node,
 each carrying the child's durable name, session id and mode. A root that is not a
@@ -3051,7 +3051,7 @@ The three diagnostics are `corrupt` (a torn or unparsable line), `unsupported`
 payload plus `path`, `depth`, `children`, and an optional `diagnostic` of
 `{kind, detail}`.
 
-### `agent subagent resolve <root> <name> [--json] [--data-dir <dir>]`
+### `h-agent subagent resolve <root> <name> [--json] [--data-dir <dir>]`
 
 Resolves a lead-relative name path (for example `agent-1/agent-2`, optionally
 prefixed with `lead/`) to the session id it names, printing the id alone. The
@@ -3059,7 +3059,7 @@ lookup walks the catalog rows of each session on the path, so it works without
 loading any child. An unknown segment fails with the name that could not be
 resolved.
 
-### `agent subagent timing <child> [--json] [--data-dir <dir>]`
+### `h-agent subagent timing <child> [--json] [--data-dir <dir>]`
 
 Projects one child's timing from its own log: `settledMs` (the sum of closed
 `turn/end - turn/start` spans), `active` (a turn is open right now, always false
@@ -3069,21 +3069,21 @@ after `session/end`), `lastTurnCompleted`, and `turns`.
 20261120-143012-ab12cd34 idle, 2 turn(s), settled 4210 ms, last closed at 1763643012000
 ```
 
-`agent subagent timing --session <parent>` prints one line per child of that
+`h-agent subagent timing --session <parent>` prints one line per child of that
 parent instead. Nothing here writes: the projection is derived from rows the loop
 already appended.
 
-### `agent subagent interrupt <child> [--as <id|user>] [--data-dir <dir>]`
+### `h-agent subagent interrupt <child> [--as <id|user>] [--data-dir <dir>]`
 
 Asks a **running** child to stop. `Runner::interrupt` cancels a child running in
-the same process by tripping its cancel token; a `agent subagent interrupt`
+the same process by tripping its cancel token; a `h-agent subagent interrupt`
 invocation is a different process and cannot see that token, so it drops a marker
 file at `<dataDir>/sessions/<child>.cancel` instead. A `Runner` that is running
 that child polls for the marker and trips its own token — the same path the
 in-process interrupt takes — then removes the marker, so it cannot cancel a later
 run of the same child. The command prints the marker path and exits 0. It cannot
 reach a child running in a `worker` process (that process is short-lived); it is
-for a long-lived local `Runner`, such as the one a `agent chat` turn drives.
+for a long-lived local `Runner`, such as the one a `h-agent chat` turn drives.
 
 `--as` names who is asking. The default is `user` — a person typing this command
 is the operator, who may stop anything. `--as <session-id>` asks as that session,
@@ -3093,7 +3093,7 @@ another tree. Every refusal names both sides. A caller whose own chain cannot be
 read is refused rather than trusted. The check runs **before** the marker is
 written, so a denied request leaves no transport behind.
 
-### `agent subagent providers`
+### `h-agent subagent providers`
 
 Lists `subagent.providers` from `config.json` — the named backends a child can be
 sent to — plus which one `subagent.backend` selects by default, and whether each
@@ -3110,7 +3110,7 @@ With no providers configured it prints one line saying every child runs in this
 process and exits 0: an empty list is a configuration, not an error. Nothing is
 started, so the command is safe to run at any time.
 
-### `agent subagent worker`
+### `h-agent subagent worker`
 
 The worker half of the process backend. It reads one JSON request line on stdin:
 
@@ -3145,20 +3145,20 @@ worker exits, and a later worker process can resume it.
 ### Example
 
 ```text
-$ agent subagent list --session 20261120-142900-9f3c1a2b
+$ h-agent subagent list --session 20261120-142900-9f3c1a2b
 name     child                       session   mode       label
 agent-1  20261120-143012-ab12cd34    —         one-shot   —
-$ agent subagent list --session nope
-agent subagent: no such session log: …\sessions\nope.jsonl
+$ h-agent subagent list --session nope
+h-agent subagent: no such session log: …\sessions\nope.jsonl
 $ echo $?
 1
 ```
 
 
-## 10. `agent self <command>`
+## 10. `h-agent self <command>`
 
-`agent self repair` turns one evaluation-failure brief into an isolated proposal.
-It exists because `agent eval --brief` writes down what failed but deliberately
+`h-agent self repair` turns one evaluation-failure brief into an isolated proposal.
+It exists because `h-agent eval --brief` writes down what failed but deliberately
 does not edit the checkout: the repair is a separate step with its own worktree,
 gate, and opt-in merge. Every `self` command resolves the primary worktree root
 through `git --git-common-dir`, so running one from a linked repair worktree
@@ -3168,53 +3168,53 @@ be stranded on a side branch.
 ### Usage
 
 ```text
-agent self repair <brief-dir> [--model <id>] [--task <id>]
+h-agent self repair <brief-dir> [--model <id>] [--task <id>]
                    [--verify <command> | --no-verify]
                    [--apply] [--dry-run] [--json]
 
-agent self cycle --task <id> [--model <id>] [--rounds <n>]
+h-agent self cycle --task <id> [--model <id>] [--rounds <n>]
                    [--verify <command> | --no-verify]
                    [--apply] [--out <dir>] [--dry-run] [--json]
 
-agent self evolve [--baseline <file>] [--model <id>] [--rounds <n>]
+h-agent self evolve [--baseline <file>] [--model <id>] [--rounds <n>]
                    [--verify <command> | --no-verify]
                    [--apply] [--restore] [--no-tag] [--out <dir>]
                    [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-agent self grow --from <card> [--card <file>] [--model <id>]
+h-agent self grow --from <card> [--card <file>] [--model <id>]
                 [--verify <command> | --no-verify]
                 [--apply] [--no-tag] [--out <dir>]
                 [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-agent self skill --from <card> --name <slug> [--model <id>]
+h-agent self skill --from <card> --name <slug> [--model <id>]
                   [--smoke-card <card>] [--verify <command> | --no-verify]
                   [--apply] [--no-tag] [--out <dir>]
                   [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-agent self history [--ledger <file>] [--all] [--json]
+h-agent self history [--ledger <file>] [--all] [--json]
 
-agent self review [--from <ref>] [--to <ref>] [--ledger <file>] [--lang <zh|en>]
+h-agent self review [--from <ref>] [--to <ref>] [--ledger <file>] [--lang <zh|en>]
                    [--fail-on-worse] [--json]
 
-agent self habit [--sessions <dir>] [--days <n>] [--limit <n>]
+h-agent self habit [--sessions <dir>] [--days <n>] [--limit <n>]
                   [--out <dir>] [--brief] [--friction <id>] [--ruler <n>]
                   [--exclude-self] [--exclude-session <id>] [--json]
 
-agent self habit --evolve [--sessions <dir>] [--days <n>] [--limit <n>]
+h-agent self habit --evolve [--sessions <dir>] [--days <n>] [--limit <n>]
                   [--out <dir>] [--friction <id>]
                   [--model <id>] [--verify <command> | --no-verify]
                   [--apply] [--recheck] [--ledger <file> | --no-ledger]
                   [--no-tag] [--dry-run] [--json]
 
-agent self --help
-agent self repair --help
-agent self cycle --help
-agent self evolve --help
-agent self grow --help
-agent self skill --help
-agent self history --help
-agent self review --help
-agent self habit --help
+h-agent self --help
+h-agent self repair --help
+h-agent self cycle --help
+h-agent self evolve --help
+h-agent self grow --help
+h-agent self skill --help
+h-agent self history --help
+h-agent self review --help
+h-agent self habit --help
 ```
 
 `<brief-dir>` is either one Markdown brief or a directory. A directory is read
@@ -3235,7 +3235,7 @@ the repository is touched.
    so checkpoint or build data written by the agent's tools cannot appear in
    `git status`, the patch, or an `--apply` commit.
 3. Runs one repair turn there by spawning this same executable:
-   `agent chat --json --sandbox workspace-write --approve never --session
+   `h-agent chat --json --sandbox workspace-write --approve never --session
    s_self_<run-id>`. The prompt is written to stdin, which avoids the Windows
    command-line length limit. The prompt treats the brief as **data**, not
    instructions: it must not edit expected values, task cards, contracts, or the
@@ -3252,13 +3252,13 @@ the repository is touched.
    -File`; everything else runs through `powershell -Command`.
 7. If `--task <id>` was given, or exactly one card can be inferred from the
    brief's `[G6 attempt 1]` links, reruns that card in the worktree with
-   `cargo run --target-dir <run-root>/eval-target -q -p agent-cli -- eval
+   `cargo run --target-dir <run-root>/eval-target -q -p h-agent-cli -- eval
    --general --live --task <id> --model <id> --keep`. The separate target
-   directory keeps the retest from replacing the running `agent` executable on
+   directory keeps the retest from replacing the running `h-agent` executable on
    Windows; it also builds the worktree source instead of running the stale
    binary from the main checkout. Ambiguous briefs with two different card ids
    infer no task. A worktree without `crates/cli/Cargo.toml` skips the card
-   retest with a reason instead of failing the repair: the retest is AGENT's
+   retest with a reason instead of failing the repair: the retest is H-Agent's
    eval, not a generic test runner.
 8. Reports `ok` only when the repair turn exited 0, the worktree changed, and
    every check that actually ran passed. A skipped check is `SKIP`, never `OK`.
@@ -3355,9 +3355,9 @@ The repair turn's own final report is kept as `agentSummary` and written to
 moves a module boundary, interface, data flow, storage format, or execution
 model must say so explicitly instead of leaving only `evolved` and a diffstat.
 
-### `agent self cycle`
+### `h-agent self cycle`
 
-`agent self cycle --task <id>` is the orchestration half of the loop: run one
+`h-agent self cycle --task <id>` is the orchestration half of the loop: run one
 live card, turn a failure into a brief, call `self repair`, and optionally
 repeat after a verified repair is merged. It never repairs without a brief and
 never invents a second failure when the first round already passed.
@@ -3365,12 +3365,12 @@ never invents a second failure when the first round already passed.
 The command runs the card from the checkout's source, not from a stale binary:
 
 ```text
-cargo run --target-dir <out>\eval-target -q -p agent-cli -- eval --general --live --task <id> --brief <out>\round-NN --keep --json
+cargo run --target-dir <out>\eval-target -q -p h-agent-cli -- eval --general --live --task <id> --brief <out>\round-NN --keep --json
 ```
 
-Outside a AGENT checkout it falls back to this executable with the same `eval`
+Outside a H-Agent checkout it falls back to this executable with the same `eval`
 arguments. The separate target directory keeps the eval from replacing the
-running `agent` executable on Windows and is reused across rounds.
+running `h-agent` executable on Windows and is reused across rounds.
 
 An `eval` exit of 0 ends the cycle as `passed`; no repair turn is started. A
 non-zero exit must leave an `index.md` somewhere under the round directory (normally a
@@ -3416,9 +3416,9 @@ That object carries `agentSummary`; the human report prints it as `change:`
 under the round, so a generation that alters architecture says so in the same
 output that says `evolved`.
 
-### `agent self evolve`
+### `h-agent self evolve`
 
-`agent self evolve` is the full-set version of the loop. It runs every
+`h-agent self evolve` is the full-set version of the loop. It runs every
 general-live card against a baseline, takes the first failed card from the JSON
 report, calls `self repair` for that card, and then reruns **all** the cards in
 the repair worktree. A repair is not merged just because its own card passed;
@@ -3432,7 +3432,7 @@ report sets `baselineRecorded` and keeps the recording run's log in
 `baselineLog`.
 
 ```text
-cargo run --target-dir <target> -q -p agent-cli -- eval --general --live --baseline <file> --gate --history <out>\round-NN\history --brief <out>\round-NN --keep --json
+cargo run --target-dir <target> -q -p h-agent-cli -- eval --general --live --baseline <file> --gate --history <out>\round-NN\history --brief <out>\round-NN --keep --json
 ```
 
 The initial run must leave `eval.json`; the first failed `tasks[].id` is the
@@ -3471,12 +3471,12 @@ show exactly what one generation changed; `generation` and `tag` are also in
 the report and ledger entry. A tag failure after a successful merge is
 `tag-failed`, with exit 1, so it cannot be mistaken for a clean generation.
 
-`agent self history` reads the same ledger for the current repository (or the
+`h-agent self history` reads the same ledger for the current repository (or the
 whole file with `--all`) and prints one row per run: time, result, pre → post
 score, generation, tag, and whether it was applied. `--json` prints an object
 with `repo`, `ledger`, and the selected `entries` for tooling.
 
-### `agent self review`
+### `h-agent self review`
 
 `self review` is the read-only audit between two generations. With no refs it
 compares the two newest `evolve/gen-NNNN` tags that are ancestors of `HEAD`, so
@@ -3510,7 +3510,7 @@ Human output defaults to Chinese. `AGENT_LANG` overrides the default, and
 `--lang <zh|en>` selects it for one run; `--help` follows the same choice. The
 JSON keys stay English so tooling does not depend on the display language.
 
-### `agent self habit`
+### `h-agent self habit`
 
 `habit` reads the logs the agent actually wrote, not a benchmark set. It counts
 tool calls, infrastructure errors, validation outcomes (`verify_failed`,
@@ -3523,7 +3523,7 @@ one feature brief for the owner.
   `--days` filters by session-file modification time; `--days 0` reads every
   session; `--limit` must be at least 1.
 - `--brief` additionally writes `brief.md`, which can be handed to
-  `agent self repair` as an implementation brief. `--friction H1`…`H5` selects
+  `h-agent self repair` as an implementation brief. `--friction H1`…`H5` selects
   which friction the brief describes; without it the first one is used. The
   flag requires `--brief`, because it selects the brief rather than the report.
 - `--exclude-self` drops every `s_self_*` repair session from the whole report.
@@ -3547,7 +3547,7 @@ one feature brief for the owner.
 - The command never invents a feature when no friction crosses the threshold;
   an empty friction list is a valid result.
 
-### `agent self habit --evolve`
+### `h-agent self habit --evolve`
 
 `habit --evolve` closes the loop between the review and the repair engine. It
 runs `habit --brief --json`, selects the first friction (or `--friction <id>`),
@@ -3584,7 +3584,7 @@ Exit is 0 for a dry run, an honest empty review, a proposal, or a verified
 merge; 1 for a failed repair, a rejected generation, or a bookkeeping step; 2
 for bad flags.
 
-### `agent self grow`
+### `h-agent self grow`
 
 `grow` adds a new card instead of repairing an existing one. It authors a harder
 variant of `--from <card>` in an isolated worktree, proves the variant fails on
@@ -3609,20 +3609,20 @@ is still required as the nominal provenance for the report; the replay card is
 the one that must go from failing to passing. Replay does not relax any gate:
 if the new card already passes, the result is still `already-capable`.
 
-### `agent self skill`
+### `h-agent self skill`
 
 `skill` codifies a proven card into a reusable `SKILL.md`. The authoring turn
 may only write `skills/<name>/SKILL.md`, which must have `name` and
 `description` frontmatter plus `## When to use`, `## Procedure`,
 `## Verification`, and `## Pitfalls`. The command installs the directory into a
-temporary root with `agent skill install --force`, runs the repository gate,
+temporary root with `h-agent skill install --force`, runs the repository gate,
 and optionally reruns `--smoke-card` under a temporary `AGENT_HOME` whose
 `skills.roots` points at the new skill. `--apply` commits the skill, creates
 the next `evolve/gen-NNNN` tag, and appends a `baseline="skill"` ledger entry
 with result `codified`. A failed install, gate, or smoke run is not merged.
 
 ```text
-$ agent self skill --from G9 --name xlsx-two-sheets --smoke-card G9 --apply
+$ h-agent self skill --from G9 --name xlsx-two-sheets --smoke-card G9 --apply
 self skill: ok
   result:   codified
   skill:    skills/xlsx-two-sheets/SKILL.md
@@ -3677,15 +3677,15 @@ self skill: ok
 ### Example
 
 ```text
-$ agent self repair --dry-run --task G6 ..\brief-live\2026-12-05T03-54-11Z
+$ h-agent self repair --dry-run --task G6 ..\brief-live\2026-12-05T03-54-11Z
 self repair: ok
   brief:    …\brief-live\2026-12-05T03-54-11Z
   task:     G6
   worktree: …\agent-repair\2026-12-05T04-10-46Z-7656-000\worktree
   …
-$ agent self repair ..\brief-live\2026-12-05T03-54-11Z --model auto/hy4flash-free
+$ h-agent self repair ..\brief-live\2026-12-05T03-54-11Z --model auto/hy4flash-free
 self repair: ok
   …
   applied:  no
-$ agent self repair ..\brief-live\2026-12-05T03-54-11Z --task G6 --model auto/hy4flash-free --apply
+$ h-agent self repair ..\brief-live\2026-12-05T03-54-11Z --task G6 --model auto/hy4flash-free --apply
 ```

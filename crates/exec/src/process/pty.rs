@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use agent_core::Result as CoreResult;
+use h_agent_core::Result as CoreResult;
 
 use crate::Observer;
 
@@ -107,8 +107,8 @@ pub struct PtySession {
 #[cfg(not(windows))]
 impl PtySession {
     pub fn start(_options: PtyOptions) -> CoreResult<Self> {
-        Err(agent_core::Error::new(
-            agent_core::ErrorKind::Refused,
+        Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Refused,
             "exec: pty is only supported on Windows",
         ))
     }
@@ -147,9 +147,9 @@ impl PtySession {
 }
 
 #[cfg(not(windows))]
-fn unsupported() -> agent_core::Error {
-    agent_core::Error::new(
-        agent_core::ErrorKind::Refused,
+fn unsupported() -> h_agent_core::Error {
+    h_agent_core::Error::new(
+        h_agent_core::ErrorKind::Refused,
         "exec: pty is only supported on Windows",
     )
 }

@@ -33,7 +33,7 @@ use crate::board::{Board, NewTask, Status};
 use crate::run::{run, Plan, Report, TaskCounts};
 use crate::worker::{WorkerRunner, WorkerSpec};
 use crate::{valid_name, MAX_NAME_LEN};
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

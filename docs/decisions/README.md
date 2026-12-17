@@ -10,9 +10,9 @@
 | [14-adr-terminal.md](14-adr-terminal.md) | 终端为什么是行式命令通路而不是 shell 复用器 |
 | [15-workbenches.md](15-workbenches.md) | 工作台能力包的形状、工具收窄与日志选择 |
 | [16-chat-ui-port.md](16-chat-ui-port.md) | 从参考实现移植了哪些界面规则、没搬什么 |
-| [17-morrow-shell-port.md](17-morrow-shell-port.md) | Morrow 视觉壳如何接入 AGENT |
+| [17-morrow-shell-port.md](17-morrow-shell-port.md) | Morrow 视觉壳如何接入 H-Agent |
 | [19-adr-remote-workspace.md](19-adr-remote-workspace.md) | `--ssh` 为什么只接受双方可写的共享树 |
 | [20-adr-remote-filesystem.md](20-adr-remote-filesystem.md) | `--ssh-fs` 为什么把文件面与终端整体换成远端后端 |
-| [22-adr-agent-pty.md](22-adr-agent-pty.md) | PTY 为什么是 `agent-exec` 的会话原语 |
+| [22-adr-agent-pty.md](22-adr-agent-pty.md) | PTY 为什么是 `h-agent-exec` 的会话原语 |
 | [24-adr-prompt-cache.md](24-adr-prompt-cache.md) | 前缀缓存为什么不变量治理、哪些明确不做 |
 | [31-adr-host-boundary.md](31-adr-host-boundary.md) | Host 的拥有边界、并发/关闭与 hooks 顺序 |

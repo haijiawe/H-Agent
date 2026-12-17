@@ -1,7 +1,7 @@
 //! Fill the browser's capability snapshot from what is actually on disk.
 //!
-//! This lives in the CLI rather than in `agent-server` for the reason stated in
-//! `agent_server::capabilities`: only this crate is allowed to know about
+//! This lives in the CLI rather than in `h-agent-server` for the reason stated in
+//! `h_agent_server::capabilities`: only this crate is allowed to know about
 //! plugins, rosters, markets and skills. Everything here is a *read*: no child
 //! process is started, no plugin is loaded, and a root that does not exist is
 //! not an error — it just contributes no rows.
@@ -13,8 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_config::Config;
-use agent_server::{Entry, Report};
+use h_agent_config::Config;
+use h_agent_server::{Entry, Report};
 
 /// What the report needs to know about the session being served.
 pub struct Facts<'a> {
@@ -33,9 +33,9 @@ pub struct Facts<'a> {
 /// it builds the tool objects — so it is called once, at startup, while the
 /// report is being assembled.
 fn builtin_tools() -> Vec<Entry> {
-    let mut default = agent_tool::Options::new(agent_tool::DefaultLimits);
-    default.browser = agent_tool::builtin::BrowserCheck::available();
-    agent_tool::names(&default)
+    let mut default = h_agent_tool::Options::new(h_agent_tool::DefaultLimits);
+    default.browser = h_agent_tool::builtin::BrowserCheck::available();
+    h_agent_tool::names(&default)
         .into_iter()
         .map(|name| Entry::new(name.clone(), describe_tool(&name).to_string(), true))
         .collect()
@@ -75,7 +75,7 @@ fn describe_tool(name: &str) -> &'static str {
         "session_trace" => "按序号、类型或轮次读取当前会话的事件日志（只读）",
         "checkpoint" => "在 .agent/checkpoints/ 里建、列、恢复或丢弃工作区快照；写盘前自动快照",
         "repo_map" => "只读地把工作区的定义与文件排成一张有预算的结构图",
-        "job" => "启动、观察或停止后台命令；有 `agent job daemon` 时跨 harness 存活，否则随进程结束而失效",
+        "job" => "启动、观察或停止后台命令；有 `h-agent job daemon` 时跨 harness 存活，否则随进程结束而失效",
         "browser_check" => {
             "用本机无头 Edge/Chrome 打开并核对一个本机页面，可截图、点按、读控制台错误"
         }
@@ -107,8 +107,8 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
     };
 
     // The tool list first, because it is the part no one else can fill: building
-    // the tool objects is this crate's job, and `agent-server` sits a layer
-    // below `agent-tool`. The event types and the route table are *not* set
+    // the tool objects is this crate's job, and `h-agent-server` sits a layer
+    // below `h-agent-tool`. The event types and the route table are *not* set
     // here -- `Server::capability_report` fills those two from the build itself,
     // so there is one place that can be wrong instead of two.
     report.tools = builtin_tools();
@@ -122,7 +122,7 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    let mut host = agent_plugin::Host::start(Path::new(&cfg.plugin_root()));
+    let mut host = h_agent_plugin::Host::start(Path::new(&cfg.plugin_root()));
     let bundles = facts.data_dir.join("market").join("bundles");
     if bundles.is_dir() {
         host.add_root(&bundles);
@@ -156,9 +156,9 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .collect();
-    let mut roster = agent_experts::Set::empty();
+    let mut roster = h_agent_experts::Set::empty();
     for root in &roots {
-        match agent_experts::scan(root) {
+        match h_agent_experts::scan(root) {
             Ok(found) if !found.is_empty() => {
                 roster = found;
                 break;
@@ -197,7 +197,7 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
 
     // Bundles: a market install is a plugin the host already knows how to find,
     // so these rows say *where* it came from rather than duplicating the plugin.
-    let store = agent_market::Store::new(facts.data_dir.join("market"));
+    let store = h_agent_market::Store::new(facts.data_dir.join("market"));
     match store.list() {
         Ok(installed) => {
             for record in installed {
@@ -223,7 +223,7 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .collect();
-    match agent_skill::scan(&skill_roots) {
+    match h_agent_skill::scan(&skill_roots) {
         Ok(set) => {
             for skill in set.skills.iter() {
                 report.skills.push(Entry::new(
@@ -249,11 +249,11 @@ pub fn report(cfg: &Config, facts: &Facts<'_>) -> Report {
         let transport = if !server.transport.trim().is_empty() {
             server.transport.trim().to_string()
         } else if !server.url.trim().is_empty() {
-            agent_config::MCP_TRANSPORT_HTTP.to_string()
+            h_agent_config::MCP_TRANSPORT_HTTP.to_string()
         } else {
-            agent_config::MCP_TRANSPORT_STDIO.to_string()
+            h_agent_config::MCP_TRANSPORT_STDIO.to_string()
         };
-        let detail = if transport == agent_config::MCP_TRANSPORT_HTTP {
+        let detail = if transport == h_agent_config::MCP_TRANSPORT_HTTP {
             server.url.clone()
         } else {
             server.command.join(" ")
@@ -361,9 +361,9 @@ mod tests {
 
     #[test]
     fn every_builtin_tool_has_its_own_description() {
-        let mut default = agent_tool::Options::new(agent_tool::DefaultLimits);
-        default.browser = agent_tool::builtin::BrowserCheck::available();
-        for name in agent_tool::names(&default) {
+        let mut default = h_agent_tool::Options::new(h_agent_tool::DefaultLimits);
+        default.browser = h_agent_tool::builtin::BrowserCheck::available();
+        for name in h_agent_tool::names(&default) {
             assert_ne!(
                 describe_tool(&name),
                 UNDESCRIBED,

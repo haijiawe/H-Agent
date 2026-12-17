@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [`checks/README.md`](checks/README.md) | 文档链接、译文结构、协议形状、质量预算与示例插件检查 | `check.ps1` 与 CI |
 | [`install/README.md`](install/README.md) | `install.ps1` / `install.sh`：把构建好的二进制装到前缀目录 | 想在新机器上用它的人 |
-| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`agent-bench -strict` 的比对对象 | `agent-bench` |
+| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`h-agent-bench -strict` 的比对对象 | `h-agent-bench` |
 | [`perf/README.md`](perf/README.md) | 模型调用耗时采集与统计工具 | 性能负责人 |
 | [`sync.cjs`](sync.cjs) | 提交 → 走 API 推送 → 把远端新建的提交在本地重建并核对 SHA | 维护者 |
 | [`rename.cjs`](rename.cjs) | 一键改名：扫包名、路径、帮助文本、契约与 `web/package-lock.json`，默认只统计 | 二改/换品牌的人 |
@@ -48,17 +48,18 @@
 
 ```powershell
 # 先看会改哪些文件、多少处（不写盘）
-node scripts/rename.cjs --from agent --from-brand AGENT --to newname --to-brand NEWBRAND
+node scripts/rename.cjs --from h-agent --from-brand H-Agent --to newname --to-brand NEWBRAND
 
 # 确认后真改（要求工作树干净；加 --allow-dirty 可跳过检查）
-node scripts/rename.cjs --from agent --from-brand AGENT --to newname --to-brand NEWBRAND --apply
+node scripts/rename.cjs --from h-agent --from-brand H-Agent --to newname --to-brand NEWBRAND --apply
 ```
 
 自动处理的范围与排除项都写在脚本头注释里，记住这几条：
 
-- 改：所有 tracked 文本（包名、crate/二进制/helper 名、`AGENT_*` 环境变量、`.agent` 目录、
-  `X-AGENT-Protocol` 与 `agent.v1`、README/契约/测试夹具/帮助文本）、文件名与目录名、
-  `web/package-lock.json` 顶层的 `-web` 包名。
+- 改：所有 tracked 文本（包名、crate/二进制/helper 名、README/契约/测试夹具/帮助文本）、
+  文件名与目录名、`web/package-lock.json` 顶层的 `-web` 包名。
+- 兼容旧标识（`AGENT_*` 环境变量、`~/.agent`、`X-AGENT-Protocol`、`agent.v1`）不在默认替换范围，
+  需要保留还是改写由维护者按兼容性决定。
 - 不改（故意留给人）：`LICENSE`、`NOTICE`、`docs/records/removals.md`、`scripts/rename.cjs` 本身，
   以及 `web/src/vendor/` 等第三方代码、构建产物与本地状态目录。
 - 改完手动做：更新 `LICENSE`/`NOTICE` 的归属与联系地址；在 `docs/records/removals.md` 追加一行旧名→新名

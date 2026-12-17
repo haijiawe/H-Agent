@@ -1,13 +1,13 @@
 # apps/ — 图形外壳，不是产品的核心
 
-这里放**站在 `agent` 外面的东西**。核心永远是一个可执行文件加一个 loopback 服务；
+这里放**站在 `h-agent` 外面的东西**。核心永远是一个可执行文件加一个 loopback 服务；
 这一层只是给它开一扇窗。
 
 ## 里面有什么
 
 | 目录 | 是什么 | 说明书 |
 | --- | --- | --- |
-| [`desktop/`](desktop/README.md) | Tauri 2 桌面壳：起 `agent web --no-browser` 子进程，等它打印 URL，再开窗 | [desktop/README.md](desktop/README.md) |
+| [`desktop/`](desktop/README.md) | Tauri 2 桌面壳：起 `h-agent web --no-browser` 子进程，等它打印 URL，再开窗 | [desktop/README.md](desktop/README.md) |
 
 ## 三条设计约束
 

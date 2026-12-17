@@ -1,6 +1,6 @@
 //! Protocol mapping for the shared session projection.
 //!
-//! Folding lives in `agent_runtime::session::SessionProjection`; this file only
+//! Folding lives in `h_agent_runtime::session::SessionProjection`; this file only
 //! maps that read model onto HTTP wire types.
 
 use super::*;
@@ -31,7 +31,7 @@ impl SessionProtocolView for SessionState {
     }
 
     /// 快照用的冻结形状：不带 title/workbench/pendingApproval，理由见
-    /// `agent_protocol::StreamSession` 的注释。
+    /// `h_agent_protocol::StreamSession` 的注释。
     fn stream_session(&self) -> StreamSession {
         StreamSession {
             id: self.id.clone(),

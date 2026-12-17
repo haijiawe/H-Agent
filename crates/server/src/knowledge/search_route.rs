@@ -6,7 +6,7 @@
 //! single-session route can answer.
 //!
 //! The reader here parses each line into the shared event envelope with
-//! `agent_core` (`Event` is the format this crate already owns) but reads
+//! `h_agent_core` (`Event` is the format this crate already owns) but reads
 //! payload members as `serde_json::Value`, exactly as `crates/server/src/collaboration/teams.rs` does and
 //! for the same reason: the payload is described by the contract and never
 //! enforced by the reader, so a message written by a build that added a member
@@ -46,9 +46,9 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use agent_core::error::ErrorKind;
-use agent_core::{Event, EventType};
-use agent_protocol::{SearchHit, SearchReport};
+use h_agent_core::error::ErrorKind;
+use h_agent_core::{Event, EventType};
+use h_agent_protocol::{SearchHit, SearchReport};
 use serde_json::Value;
 
 use crate::server::{session_title, valid_session_id};
@@ -209,7 +209,7 @@ fn scan(id: &str, path: &Path, needle: &str, budget: usize) -> Result<Scanned, S
     // The title a session shows is folded by the same `SessionMeta` the HTTP
     // session state uses: rename, then model-proposed title, then the first
     // non-blank user message. `tests/search_route.rs` pins the two to agree.
-    let mut meta = agent_session::SessionMeta::default();
+    let mut meta = h_agent_session::SessionMeta::default();
     let mut first_message: Option<String> = None;
     let mut saw_event = false;
     let mut torn = 0usize;
@@ -256,7 +256,7 @@ fn scan(id: &str, path: &Path, needle: &str, budget: usize) -> Result<Scanned, S
             // type is skipped, counted nowhere, and never an error.
             continue;
         }
-        let text_body = agent_runtime::session::payload_str(event.payload.as_ref(), &["text"]);
+        let text_body = h_agent_runtime::session::payload_str(event.payload.as_ref(), &["text"]);
         if text_body.is_empty() {
             continue;
         }

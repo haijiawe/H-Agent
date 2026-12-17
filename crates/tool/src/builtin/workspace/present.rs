@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_llm::ToolSpec;
+use h_agent_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -122,7 +122,7 @@ impl Tool for PresentTool {
                 );
             }
         }
-        agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "present".to_string(),
             description,
             schema,

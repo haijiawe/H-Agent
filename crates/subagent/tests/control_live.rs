@@ -8,12 +8,12 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent_agent::Cancel;
-use agent_core::{Event, EventType};
-use agent_subagent::{
+use h_agent_agent::Cancel;
+use h_agent_core::{Event, EventType};
+use h_agent_subagent::{
     CallContext, Mode, Options, Runner, SendReceipt, INTERRUPT_NAME, SEND_NAME,
 };
-use agent_tool::Call;
+use h_agent_tool::Call;
 use common::*;
 use serde_json::json;
 
@@ -22,7 +22,7 @@ const FIXED_NOW_MS: i64 = 1_777_863_721_000;
 fn parent_log_path(dir: &TempDir) -> std::path::PathBuf {
     let path = dir.sessions().join("parent.jsonl");
     if !path.exists() {
-        let store = agent_session::Store::open(&path, agent_session::Options::default())
+        let store = h_agent_session::Store::open(&path, h_agent_session::Options::default())
             .expect("parent store");
         store
             .append(&Event::new(
@@ -42,7 +42,7 @@ fn parent_log_path(dir: &TempDir) -> std::path::PathBuf {
 fn runner_with_parent(
     dir: &TempDir,
     provider: Arc<ScriptedProvider>,
-    tools: Option<Arc<dyn agent_agent::ToolRunner>>,
+    tools: Option<Arc<dyn h_agent_agent::ToolRunner>>,
 ) -> Arc<Runner> {
     std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
     let parent_log = parent_log_path(dir);
@@ -86,7 +86,7 @@ fn only_child(dir: &TempDir) -> String {
     ids.remove(0)
 }
 
-fn control_tool(runner: &Arc<Runner>, name: &str) -> Arc<dyn agent_tool::Tool> {
+fn control_tool(runner: &Arc<Runner>, name: &str) -> Arc<dyn h_agent_tool::Tool> {
     runner
         .control_tools()
         .into_iter()
@@ -99,13 +99,13 @@ fn call_control(
     name: &str,
     args: serde_json::Value,
     workspace: &str,
-) -> agent_tool::Result {
+) -> h_agent_tool::Result {
     control_tool(runner, name).call(Call::new("ctl-1", name, args, workspace))
 }
 
-fn parent_inbox(dir: &TempDir) -> agent_agent::inbox::Inbox {
+fn parent_inbox(dir: &TempDir) -> h_agent_agent::inbox::Inbox {
     let events = read_events_at(&parent_log_path(dir));
-    agent_agent::inbox::fold(&events)
+    h_agent_agent::inbox::fold(&events)
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn send_message_steers_a_running_child_before_its_next_model_call() {
         ),
         text_response("steered answer"),
     ]));
-    let tools: Arc<dyn agent_agent::ToolRunner> =
+    let tools: Arc<dyn h_agent_agent::ToolRunner> =
         Arc::new(RecordingTools::new(vec![tool_spec("echo")]));
     let runner = runner_with_parent(&dir, provider.clone(), Some(tools));
     let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
@@ -150,7 +150,7 @@ fn send_message_steers_a_running_child_before_its_next_model_call() {
     // The row is durable before the child sees it.
     let events = read_events_at(&dir.sessions().join(format!("{id}.jsonl")));
     assert_eq!(count(&events, "agent/inbox"), 1, "durable inbox row");
-    let inbox = agent_agent::inbox::fold(&events);
+    let inbox = h_agent_agent::inbox::fold(&events);
     assert_eq!(inbox.next_step.len(), 1);
     assert_eq!(inbox.next_step[0].text, "please switch course");
 
@@ -174,7 +174,7 @@ fn send_message_steers_a_running_child_before_its_next_model_call() {
     );
     let after = read_events_at(&dir.sessions().join(format!("{id}.jsonl")));
     assert!(
-        agent_agent::inbox::fold(&after).is_empty(),
+        h_agent_agent::inbox::fold(&after).is_empty(),
         "the claimed steer must not stay queued"
     );
 }
@@ -312,7 +312,7 @@ fn send_message_refuses_a_finished_child() {
         &workspace,
     );
     assert!(out.is_error, "a finished child cannot receive input");
-    assert_eq!(out.code, agent_subagent::Code::InputClosed.as_str());
+    assert_eq!(out.code, h_agent_subagent::Code::InputClosed.as_str());
     assert!(out.output.contains("ended"), "{}", out.output);
 }
 

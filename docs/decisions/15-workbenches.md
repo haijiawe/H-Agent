@@ -29,7 +29,7 @@ agent 此前只有一种助手：同一份系统提示词、同一套工具，�
 | model | 否 | 无 | 点名一个模型；不写就用进程的 |
 | mcp | 否 | 空 | MCP 服务器名允许列表；空或 ["*"] 表示全部，非空只保留 `mcp__<server>__…` 中这些服务器；`*` 不能和其他名字混写 |
 
-解析是**拒绝式**的，读不懂就报错并指名文件与修法，三条理由都写在 `crates/workbench/src/pack.rs` 的模块头：
+解析是**拒绝式**的，读不懂就报错并指名文件与修法，三条理由都写在 `crates/workbench/src/pack/mod.rs` 的模块头：
 
 - `tools` 必填。漏写它等于「完全不限制」，于是一个只读评审者会变成能跑命令的角色，而作者以为自己写了限制。
 - key 是闭集。一个 typo（`tool:` 而不是 `tools:`）在警告式解析里会被忽略，效果同样是「完全不限制」。
@@ -118,12 +118,12 @@ dock 是这个工作台默认打开的右栏页，tabs 是它的停靠面允许�
 
 | 命令 | 结果 |
 | --- | --- |
-| cargo test -p agent-workbench --offline | 39 + 26 passed |
-| cargo test -p agent-session --offline | 30 passed（含 5 条工作台折叠用例） |
-| cargo test -p agent-core --offline | 契约 19 + 一致性 3 + 3 passed |
-| cargo test -p agent-cli --offline --lib | 213 passed（含两条 flag 拼写单测） |
-| cargo test -p agent-e2e --offline | 7 passed |
-| cargo test -p agent-server --offline --test workbench_route | 7 passed |
+| cargo test -p h-agent-workbench --offline | 39 + 26 passed |
+| cargo test -p h-agent-session --offline | 30 passed（含 5 条工作台折叠用例） |
+| cargo test -p h-agent-core --offline | 契约 19 + 一致性 3 + 3 passed |
+| cargo test -p h-agent-cli --offline --lib | 213 passed（含两条 flag 拼写单测） |
+| cargo test -p h-agent-e2e --offline | 7 passed |
+| cargo test -p h-agent-server --offline --test workbench_route | 7 passed |
 
 两条 e2e 用例是这件事的判据，不是数个数：
 
@@ -143,7 +143,7 @@ dock 是这个工作台默认打开的右栏页，tabs 是它的停靠面允许�
 
 最后那条重放用例抓到一个真缺陷：重放原本用「今天折叠出来的状态」重算 `from`，于是先切编程再切写作、之后重放第一个键，会拿到一个与原响应不同的 body。同一个幂等键返回两个 body，调用方两个都不能信。修法是重放时按 seq 把那一行读回来，body 取自记录；读不回来就 500，而不是编一个。
 
-真机另跑了一轮 29 条断言（`agent web` 加一个把每次请求记下来的假 provider），全过。其中三条是上面那层测试给不了的：
+真机另跑了一轮 29 条断言（`h-agent web` 加一个把每次请求记下来的假 provider），全过。其中三条是上面那层测试给不了的：
 
 - 目录、建会话、切换、重放、409、轮后切换在真实 HTTP 上的状态码与信封；
 - 假 provider 记下的工具清单：默认包与编程包各 14 个工具（含 shell 与 worktree），写作包 12 个、两者都不在；这条是当时 `general` 还广告全量 schema 的快照，现在 `general` 也走核心 + `tool_search`。

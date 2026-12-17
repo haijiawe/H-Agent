@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..', '..');
-const rustPath = path.join(root, 'crates', 'protocol', 'src', 'protocol.rs');
+const rustPath = path.join(root, 'crates', 'protocol', 'src', 'protocol', 'mod.rs');
 const tsPath = path.join(root, 'web', 'src', 'api', 'core', 'protocol.ts');
 const script = path.join(__dirname, 'check-protocol.cjs');
 

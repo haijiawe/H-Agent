@@ -56,7 +56,7 @@
 命令读给模型，执行仍走 `shell`，所以沙箱和审批规则照常生效。文件不存在是正常答案，
 模型应当说“没有声明”，而不是猜 `npm test` 或 `pytest`。
 
-操作者要让这些声明真的跑起来时用 `agent verify`：它按 `test` → `lint` → `build` 的顺序
+操作者要让这些声明真的跑起来时用 `h-agent verify`：它按 `test` → `lint` → `build` 的顺序
 逐条启动进程，仍然经过 `shell` 的危险检查与同一个沙箱；非零退出或沙箱拒绝都算失败，所有
 选中命令都会跑完再汇总。`--dry-run` 只列计划，`--json` 给机器读的报告；`--remote-check`
 只跑共享树探测并退出（不要求清单，必须与 `--ssh`/`--ssh-workspace` 同用），适合在
@@ -66,7 +66,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 `verify` 工具另有 `require` 参数：`{"require":["test","lint","build"]}` 要求这三个组都
 必须声明并全部通过；缺任一组返回 `verify_incomplete`，`meta.verified=false`，不会把
 “没声明”混进通过里。它不能和收窄的 `only` 同时用——`require` 是整项目的门禁，不是
-单组检查。新建项目的默认规则要求用这个形式收尾；`agent verify` CLI 的 `--only` 仍是
+单组检查。新建项目的默认规则要求用这个形式收尾；`h-agent verify` CLI 的 `--only` 仍是
 单组运行，不做整项目声明完整性判断。
 
 `verify.afterEdit=true` 时，`fs_write`、`fs_edit`、`fs_apply_patch` 成功后会再走一次同一个
@@ -76,7 +76,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 子代理自己的工具过滤结果里仍然有 `verify` 时；如果 persona/descriptor 没允许 `verify`，它不会
 绕过过滤去跑。这是操作者显式打开的选项，默认关闭。
 
-`agent pr --session <id>` 把同一份验证结果和会话、git 变更合成一份 PR 草稿：默认只读，
+`h-agent pr --session <id>` 把同一份验证结果和会话、git 变更合成一份 PR 草稿：默认只读，
 只读会话日志与 `git status`/`--stat`（可选 `--diff` 摘录）；带 `--verify` 时才启动进程，
 且仍走上面的同一套沙箱。`--publish` 是显式的写入路径：工作树必须干净、`--base` 必须是
 一个分支而不是 `HEAD`，token 来自 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` 或
@@ -108,15 +108,15 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 读成 `orphaned`。要在命令之间保住活句柄，显式启动一个工作区宿主：
 
 ```text
-agent job daemon --workspace <dir> --sandbox <mode> [--detach]
-agent job stop --workspace <dir>
+h-agent job daemon --workspace <dir> --sandbox <mode> [--detach]
+h-agent job stop --workspace <dir>
 ```
 
 它在 `.agent/jobs/daemon.json` 写 pid 与每秒心跳，并消费 `.agent/jobs/requests/`
 下的请求。只要 pid 活着、心跳不超过五秒，同一工作区、同一 sandbox 名的 `job`
 start/kill 就提交给它，后续 harness 能看到 running→killed 的真实状态。它不会自动
 启动，也没有崩溃重启；心跳过期或进程死了，job 又回到“只能读日志”的状态。
-`agent job stop` 写一个 `stop` 请求并最多等五秒看 pid 退出；超时会说明请求
+`h-agent job stop` 写一个 `stop` 请求并最多等五秒看 pid 退出；超时会说明请求
 可能之后仍被执行，不会谎称已经停下。
 `--detach` 只在 Windows 实现。
 
@@ -130,8 +130,8 @@ start/kill 就提交给它，后续 harness 能看到 running→killed 的真实
 有一条 error 就失败，可用 `allowConsole` 放行已知噪声。它在 shell 沙箱之外启动浏览器，
 所以在 `read-only` 与 `workspace-write` 下策略是 `ask`，`full-access` 才直接放行。
 Node helper 嵌入在二进制里（`crates/tool/src/builtin/web/browser_helper.mjs`），不依赖
-Playwright/Puppeteer；`check.ps1 -Browser` 会在 AGENT 自己的界面门禁之后再跑一次
-`cargo run -p agent-tool --example browser_check`，证明 Rust 包装、Node helper 与本机
+Playwright/Puppeteer；`check.ps1 -Browser` 会在 H-Agent 自己的界面门禁之后再跑一次
+`cargo run -p h-agent-tool --example browser_check`，证明 Rust 包装、Node helper 与本机
 浏览器真的能一起工作。设 `AGENT_BROWSER_REMOTE_URL` 时同一条示例会额外打开一个真实
 远程页面（门禁不会设置它，所以离线机器不受影响）。
 
@@ -205,24 +205,24 @@ TCP 代理 + 端口规则，UDP 与直连 DNS 不在约束内）；macOS 用 `sa
 只对那一次调用生效，结果里记 `escalated`、输出以 `[escalated]` 开头；下一条命令重新受沙箱约束，
 要再升级就再问一次。
 
-`shell` 也可以走 SSH：`agent chat|web|verify --ssh <target> --ssh-workspace /abs/path
+`shell` 也可以走 SSH：`h-agent chat|web|verify --ssh <target> --ssh-workspace /abs/path
 --sandbox full-access` 会把这一轮的命令交给 OpenSSH，在远端 `cd /abs/path && /bin/sh -lc
 "<command>"` 执行，输出、退出码和超时仍回到同一条事件日志与同一份工具结果。端口与私钥可以
 用 `--ssh-port <n>`、`--ssh-identity <path>` 显式给出，否则沿用 `~/.ssh/config`。OpenSSH 以
 `BatchMode=yes`、`StrictHostKeyChecking=yes` 运行，认证与 host key 交给你的 `~/.ssh/config`
-和 known_hosts；缺 key 或未知 host 是错误，不会变成交互提示。远端命令不在 AGENT 的本地沙箱
+和 known_hosts；缺 key 或未知 host 是错误，不会变成交互提示。远端命令不在 H-Agent 的本地沙箱
 里，所以只接受 `full-access`，结果 meta 记 `sandbox:"ssh"`、`remoteTarget`、`remoteWorkspace`。
-`agent verify` 的每条命令走同一条 SSH 路径，`agent pr --verify` 也把验证命令送远端；`verify`
+`h-agent verify` 的每条命令走同一条 SSH 路径，`h-agent pr --verify` 也把验证命令送远端；`verify`
 的 JSON 报告在远端模式下带 `remote.target`/`remote.workspace`（以及可选的 `remote.port`），
 `pr` 的 `verify.remote` 同样记录目标。**默认 `--ssh`** 下 `fs_*`、`read_image`、`read_media`、`read_pdf`、`worktree` 仍然只
 操作本地工作区；因此远端目录必须是一棵**双方都可写、实时共享**的树：共享挂载（SMB/NFS/SSHFS/Docker
 bind）或正在运行的双向同步，一次性 clone 不算。启动时（`verify --dry-run` 除外）会在两边 `.agent/`
 各写一个一次性标记并互相读回；任一方向看不见、或任一侧只读/不可写，就在第一轮前退 `1`，
-只读远端树明确不被支持。`agent verify --remote-check --ssh … --ssh-workspace …` 可以单独
+只读远端树明确不被支持。`h-agent verify --remote-check --ssh … --ssh-workspace …` 可以单独
 做同一项探测并退出，不要求 environment 清单。接法与失败模式见
 [19-adr-remote-workspace.md](../decisions/19-adr-remote-workspace.md)。
 
-`agent chat --ssh-fs` 与 `agent web --ssh-fs` 是另一种模式：`chat` 把 `fs_read`、`fs_write`、
+`h-agent chat --ssh-fs` 与 `h-agent web --ssh-fs` 是另一种模式：`chat` 把 `fs_read`、`fs_write`、
 `fs_edit`、`fs_glob`、`fs_grep` 五个工具换成远端后端，并补上远端 `read_image`、`read_media`、`environment`、
 `present` 与 `worktree`，直接读写 `--ssh-workspace`，不再要求本地共享树；`web` 还把文件树、打开/保存/还原、
 diff、搜索与浏览器终端接到同一棵远端树，所以面板里看到的文件就是模型 `fs_*` 改的文件。远端
@@ -247,7 +247,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 `shell` 的输出不是把字节直接当 UTF-8：纯 ASCII 与合法 UTF-8 原样通过，只有不可能为 UTF-8
 的流才按控制台代码页解码。Windows 上会依次尝试控制台输出页、ANSI 页和 OEM 页，双字节页先于
 单字节页；所以 `chcp 936 & type gbk.txt` 这类 GBK 程序输出会以“世界”而不是 `����` 进入 transcript
-和事件日志。解码器在 `agent-exec`，与终端的流式解码器分开：终端要跨管道读保留半个字符，`shell`
+和事件日志。解码器在 `h-agent-exec`，与终端的流式解码器分开：终端要跨管道读保留半个字符，`shell`
 拿到的是一条已经结束的流。
 
 `fs_read`/`fs_write`/`fs_edit`/`fs_glob`/`fs_grep`/`read_image`/`read_media`/`read_pdf` 也接受 `escalate:true`，但只在
@@ -271,9 +271,9 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 
 ### 5.4 目标、定时任务、任务清单
 
-- **目标**：`agent goal start|status|end`，或 `chat --goal`。目标是从日志折出来的状态，
+- **目标**：`h-agent goal start|status|end`，或 `chat --goal`。目标是从日志折出来的状态，
   有轮数上限（默认 10）；结束时必须给 `--reason`（complete / blocked）。
-- **定时任务**：`agent schedule add|list|remove|next|run`，规则是 RFC 5545 的子集
+- **定时任务**：`h-agent schedule add|list|remove|next|run`，规则是 RFC 5545 的子集
   （`FREQ`、`INTERVAL`、`BYDAY`、`BYHOUR`、`BYMINUTE`、`COUNT`、`UNTIL`）。
   `run` 只打开**到期**的轮，`--dry-run` 先说会做什么。
 - **任务清单**：`todo_write` 只维护本轮清单，不进会话日志。进展更新不同：`progress`
@@ -285,10 +285,10 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 | 能力 | 是什么 | 怎么用 |
 | --- | --- | --- |
 | 技能 | `SKILL.md`（frontmatter + 正文），**只在被要时才加载正文** | 随树发布的在 `skills/`；扫描根来自配置 |
-| 专家 / 团队 | Markdown 写的名册，描述一个 persona 或一组 persona | `agent expert list|show` |
+| 专家 / 团队 | Markdown 写的名册，描述一个 persona 或一组 persona | `h-agent expert list|show` |
 | MCP | 外部工具服务器，stdio 与 Streamable HTTP 两种传输 | 配置 `mcp.servers` |
-| 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `agent plugin new|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
-| 市场 | 带摘要校验的安装、能发现篡改的卸载 | `agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
+| 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `h-agent plugin new|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
+| 市场 | 带摘要校验的安装、能发现篡改的卸载 | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
 
 #### 市场：本地插件包
 
@@ -302,12 +302,12 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 技能或 MCP 配置保存成功后，本进程的 Web 宿主会在**下一回合**重建工具表；正在执行的回合保留旧工具。市场面板读自 `<dataDir>/market`，搜索与安装使用同一份由操作者填写的索引 URL，卸载同样拒绝被编辑过的文件。界面走 `/api/skills`、`/api/mcp`、`/api/market` 路由，不另建商店，也不保存账号。
 
 ```text
-agent market list
-agent market search hello --index https://example.com/index.json
-agent market install hello --index https://example.com/index.json
-agent market verify hello
-agent market remove hello
-agent market pack examples/plugins/hello --out dist
+h-agent market list
+h-agent market search hello --index https://example.com/index.json
+h-agent market install hello --index https://example.com/index.json
+h-agent market verify hello
+h-agent market remove hello
+h-agent market pack examples/plugins/hello --out dist
 ```
 
 版本要求是精确版本或 `*`；区间被拒绝，`*` 只在索引里该名字恰好一个版本时成立。`remove` 只删安装记录里的文件，任何文件被改过就拒绝；`verify` 报告摘要不再匹配的文件。信任边界是操作者选的索引 URL，不是任何第三方账号，也没有签名层。
@@ -318,25 +318,25 @@ agent market pack examples/plugins/hello --out dist
 简报 → 复现 → 最小修复 → 单卡与全量复测 → 把重复两次的流程固化成新技能”写成可执行
 步骤；它只描述流程，不会自动改代码，也不会凭空授予工具。
 
-`agent self repair <brief-dir>` 是这条流程的机器执行半段：它从当前 `HEAD` 开一个临时
-git 工作树，在工作树里跑一个 `agent chat` 修复回合，写出 `repair.patch` 与检查日志，
+`h-agent self repair <brief-dir>` 是这条流程的机器执行半段：它从当前 `HEAD` 开一个临时
+git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `repair.patch` 与检查日志，
 并在工作树里重跑 `--task` 指定的卡和仓库门禁。主 checkout 在 `--apply` 之前不会被改动，
 而 `--apply` 只有在修复回合确实改了东西、且每个实际跑过的检查都通过后才会 fast-forward。
 工作树无论成败都会保留，路径在报告里。
 
-`agent self cycle --task <id>` 再把“评测 → 失败简报 → 修复”串起来：它先跑一张 live
+`h-agent self cycle --task <id>` 再把“评测 → 失败简报 → 修复”串起来：它先跑一张 live
 卡，失败时把最新简报交给 `self repair`，默认留下一个验证过的提案；显式 `--apply` 后才
 合并，并按 `--rounds` 继续复测。没有简报就不修，已经通过也不硬造第二轮。它仍然需要人
 选择卡、模型和是否合并，所以是编排半段，不是无人值守的自主进化。
 
-`agent self evolve [--baseline <file>]` 把单卡循环扩到全量：先跑完整 general-live 卡集，
+`h-agent self evolve [--baseline <file>]` 把单卡循环扩到全量：先跑完整 general-live 卡集，
 取第一张失败卡交给 repair，然后在修复工作树里重跑**全部卡**。只有卡总数不变、通过数严格
 增加、且 baseline gate 通过，才允许 `--apply`；默认仍是 proposal。省略 `--baseline` 时
 使用 `<data-dir>/evolve/baselines/<repo>-<hash8>.json`；文件不存在就先跑一次全量记录，
 失败的全量运行不会被当成 baseline。它还会把每次运行写进
 `<data-dir>/evolve/ledger.jsonl`：以前合并过的最高分是同一仓库下一次运行的下限，低于它
 直接 `ledger-regressed`；确实要从低谷爬回来时用 `--restore`，但仍须回到最佳分并且比
-修复前更高。成功合并会打本地标签 `evolve/gen-NNNN`，`agent self history` 按仓库列出
+修复前更高。成功合并会打本地标签 `evolve/gen-NNNN`，`h-agent self history` 按仓库列出
 每一代的分数与标签，`git diff evolve/gen-0001..evolve/gen-0002` 就是两代之间的代码差异。
 它仍不会自己挑新能力或造新技能，但已经不会因为“单卡变绿”就误合并，也不会在别的卡
 退步时继续往前，而且每一代都能在本地 git 里对照。
@@ -357,9 +357,9 @@ git 工作树，在工作树里跑一个 `agent chat` 修复回合，写出 `rep
 
 - **MCP OAuth**：给 HTTP server 写 `"oauth": {}` 就表示按 RFC 9728/8414 自动发现端点；
   也可以显式填 `authorizationUrl`/`tokenUrl`/`registrationUrl`/`clientId`/`scopes`。
-  然后运行 `agent mcp login <server>`（`--no-browser` 只打印 URL；`--manual` 打印
+  然后运行 `h-agent mcp login <server>`（`--no-browser` 只打印 URL；`--manual` 打印
   URL 后释放回环端口，从 stdin 读完整 redirect URL，必须带匹配的 `state`），
-  `agent mcp status <server>` 看是否已登录，`agent mcp logout <server>` 删 token。
+  `h-agent mcp status <server>` 看是否已登录，`h-agent mcp logout <server>` 删 token。
   设置页的 MCP 卡也提供「登录 / 退出 / 刷新授权」：登录在后台线程起浏览器流程，HTTP 请求
   立即返回，前端随后查询状态；不用回到终端。
   没有 `clientId` 时走 RFC 7591 动态注册；授权码流用回环回调 + PKCE S256，
@@ -386,7 +386,7 @@ git 工作树，在工作树里跑一个 `agent chat` 修复回合，写出 `rep
 ### 5.6 子代理与团队
 
 - **子代理**：一次委派跑在全新的子日志上，有深度上限与并发上限。
-  `agent subagent list|tree|resolve|timing|prompt|interrupt`，
+  `h-agent subagent list|tree|resolve|timing|prompt|interrupt`，
   也可以进程外 worker 模式。设计见 [12-subagent-port.md](../records/12-subagent-port.md)。
 - **团队**：共享任务板 + 并行 worker，每个 worker 一个信箱；看板通过
   `GET /api/collaboration/teams.ts`、`GET /api/teams/{board}` 读。它不依赖某个 provider，也不依赖异步运行时。
@@ -447,7 +447,7 @@ git 工作树，在工作树里跑一个 `agent chat` 修复回合，写出 `rep
 `explicit` 只对 Messages 线路有意义：`api.anthropic.com` 已内置 `explicit/account`，请求会在 system、最后一个工具、最后一条消息的最后一个内容块各打一个 `{"type":"ephemeral"}` 断点（最多三个）；`automatic` 与 `unknown` 的请求字节不变。`ephemeral` 是短寿命缓存（默认 5 分钟），隔太久再发会冷，本树目前不发续热请求。
 `allowsHistoryRewrite` 管的是「这条线路改历史之后还能命中吗」，默认 `false`；打开它之前，先用下面第 ③ 步量出来。
 
-**② 读数。** `agent trace <sessionId>` 里和缓存有关的四行：
+**② 读数。** `h-agent trace <sessionId>` 里和缓存有关的四行：
 
 ```
 tokens input=21453 output=9 cacheRead=13824 cacheWrite=0 uncachedInput=7629 hit=0.64
@@ -466,17 +466,17 @@ prune 0 requests trimmed 0 results
 **②′ 让前缀别断。** 同一会话连跑用 `--continue`（或 `--resume <id>`）；要同时跳过压缩并看前缀报告，加 `--cache-friendly`：
 
 ```bash
-agent chat --continue --cache-friendly "继续上一件事"
+h-agent chat --continue --cache-friendly "继续上一件事"
 ```
 
 `--cache-friendly` 不选会话，只跳过压缩并比较上一条 `request/context` 的 `systemFingerprint` / `toolsFingerprint`：没变打印 `cache: prefix unchanged`，变了打印 `cache: prefix drift` 和第一处动过的指纹。动态内容（`AGENTS.md`、memory）在 system 末尾，工具表在同一会话里保持同一份，这两条是代码已经守住的；`--cache-friendly` 只是把「压缩改写历史」这个最大的本地漂移源关掉，并在发请求前把漂移说出来。
 
-**②″ 并发首步只让一个请求先冷启动。** 团队 worker、兄弟子代理如果在同一进程里同时起步，**且 system 与工具表逐字节相同**，本来会各自付一次冷启动。线路声明了 `staticPrefix: true` 时，`agent` 会让组内第一个请求先发，其余最多等 2.5 秒；第一个请求的首个流事件一到，其余立刻出发，吃到已经写好的前缀。它只协调**当前这一波**，不把历史消息算进缓存；没有 `ttlMs` 就不假定下一波还热，未声明 `staticPrefix` 的线路完全不受影响。分组键是完整的 system+tools 指纹；team worker 目前两者为空，所以不同专家的 worker 也会同组，是否命中取决于首条 user message 的公共前缀——同正文的 fan-out 才有实测的 3/4 命中。真实网关的 4 并发对照与 `GatedProvider` 的边界见 [24-adr-prompt-cache.md](../decisions/24-adr-prompt-cache.md) §5.5。
+**②″ 并发首步只让一个请求先冷启动。** 团队 worker、兄弟子代理如果在同一进程里同时起步，**且 system 与工具表逐字节相同**，本来会各自付一次冷启动。线路声明了 `staticPrefix: true` 时，`H-Agent` 会让组内第一个请求先发，其余最多等 2.5 秒；第一个请求的首个流事件一到，其余立刻出发，吃到已经写好的前缀。它只协调**当前这一波**，不把历史消息算进缓存；没有 `ttlMs` 就不假定下一波还热，未声明 `staticPrefix` 的线路完全不受影响。分组键是完整的 system+tools 指纹；team worker 目前两者为空，所以不同专家的 worker 也会同组，是否命中取决于首条 user message 的公共前缀——同正文的 fan-out 才有实测的 3/4 命中。真实网关的 4 并发对照与 `GatedProvider` 的边界见 [24-adr-prompt-cache.md](../decisions/24-adr-prompt-cache.md) §5.5。
 
 **③ 测量。** 要打开 `allowsHistoryRewrite`、或想知道一条线路的缓存能活多久，先量：
 
 ```bash
-agent cache probe --model <name> --wait 25m,30m,35m --yes
+h-agent cache probe --model <name> --wait 25m,30m,35m --yes
 ```
 
 它先发一个本轮唯一的前缀（保证基线是写入），再按绝对偏移重发，用 `cacheRead > 0` 判暖，最后只输出一个括号：`ttl between 25m and 35m` 或 `ttl >= 35m`。

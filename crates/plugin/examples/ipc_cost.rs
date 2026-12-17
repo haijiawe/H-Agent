@@ -9,7 +9,7 @@
 //! Run it with:
 //!
 //! ```text
-//! cargo run --release -p agent-plugin --example ipc_cost --offline
+//! cargo run --release -p h-agent-plugin --example ipc_cost --offline
 //! ```
 //!
 //! It writes a throwaway plugin, starts it once, and then times three payload
@@ -23,7 +23,7 @@
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use agent_plugin::Host;
+use h_agent_plugin::Host;
 use serde_json::{json, Value};
 
 /// Calls per payload size. Enough that a scheduler hiccup shows up in p95 rather
@@ -280,7 +280,7 @@ fn native_comparison() {
     let Some(exe) = native_plugin_path() else {
         println!();
         println!("native comparison skipped: build it first with");
-        println!("  cargo build --release -p agent-plugin --bin agent-plugin-native");
+        println!("  cargo build --release -p h-agent-plugin --bin h-agent-plugin-native");
         return;
     };
     let root = std::env::temp_dir().join(format!("agent-ipc-native-{}", std::process::id()));
@@ -382,9 +382,9 @@ fn native_plugin_path() -> Option<PathBuf> {
     let current = std::env::current_exe().ok()?;
     let profile = current.parent()?.parent()?;
     let name = if cfg!(windows) {
-        "agent-plugin-native.exe"
+        "h-agent-plugin-native.exe"
     } else {
-        "agent-plugin-native"
+        "h-agent-plugin-native"
     };
     let candidate = profile.join(name);
     candidate.is_file().then_some(candidate)

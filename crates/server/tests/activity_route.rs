@@ -7,9 +7,9 @@
 //! request helper. Events are appended through the server's own store, so every
 //! log this test reads is one this build could have written.
 
-use agent_core::{Event, EventType};
-use agent_server::api::Options;
-use agent_server::Server;
+use h_agent_core::{Event, EventType};
+use h_agent_server::api::Options;
+use h_agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};

@@ -2,7 +2,7 @@
 
 > **2026-12-02 更新。** 本文 §2.2 与 §5 的“Office = 技能 + 外部 Python 程序”已被
 > [27 通用 Agent 路线](../planning/27-general-agent-roadmap.md)取代：Office 走原生 Rust，
-> `agent office` 已实现 DOCX/XLSX 读写与 PPTX 标题/要点文本读写；图片、模板、
+> `h-agent office` 已实现 DOCX/XLSX 读写与 PPTX 标题/要点文本读写；图片、模板、
 > 备注等仍明确拒绝。本文其余决策不变；下文涉及 Office 的段落按当时决策读。
 
 - **状态：** 2026-11-17 接受，P1–P4 已交付。下面每一波的状态行都写明测了什么、没测什么。本 ADR 当时刻意没造纯 Rust 的文档写出器（§5，P4）；这个判断已在 2026-12-02 被 [27 号文档](../planning/27-general-agent-roadmap.md)改写为“原生 Rust、CLI 先行”。
@@ -69,20 +69,20 @@ ADR-0002 移植的是一组冻结的接口面（`docs/contracts/`），而不是
 
 | 缺口 | 决策 | 理由（以及落败的备选） |
 | --- | --- | --- |
-| `web_fetch`、`web_search`、市场抓取 | **Rust**，新的 L1 crate `agent-net` | TLS 已经在预算里了（`rustls`+`ring`+`webpki-roots`）。把 `crates/llm/src/providers/openai.rs` 里那个阻塞 HTTP 客户端的通用部分抽出来。*落败：* 单独一个 Go 辅助程序——没有吞吐量论据，而且会把工具链翻倍 |
+| `web_fetch`、`web_search`、市场抓取 | **Rust**，新的 L1 crate `h-agent-net` | TLS 已经在预算里了（`rustls`+`ring`+`webpki-roots`）。把 `crates/llm/src/providers/openai.rs` 里那个阻塞 HTTP 客户端的通用部分抽出来。*落败：* 单独一个 Go 辅助程序——没有吞吐量论据，而且会把工具链翻倍 |
 | `web_search` 后端 | **可配置端点 + 可选内置 DuckDuckGo/Bing HTML** | 通用端点仍是 `search.endpoint`/`search.key`；额外提供免 key 的 `search.provider:"duckduckgo"` 或 `"bing"`，但默认不启用——无 key 的 HTML 抓取会随页面改版静默坏掉，而且查询会离开本机，必须由操作者显式打开。JSON 端点、DDG 页面、Bing 页面、非 JSON 回复、无结果链接都有测试 |
 | `read_image` | **Rust**，P4 完成 | `Message` 多了 `parts: Vec<ContentPart>`（`serde(skip)`，所以冻结的契约 JSON 逐字节不变），OpenAI 构造器发出带 `data:` URI 的 `{"type":"image_url"}`，`read_image` 通过 `Result.parts` 返回字节——永不走日志，日志里留的是 `meta.imagePath`/`mediaType`/`bytes`，后续轮次重新读文件。端到端实测：第二个请求体里含 `data:image/png;base64,…`，21 行的日志里没有 `iVBOR`，删掉文件后下一轮报告没有图片 |
-| `worktree` | **Rust**，shell 出去调 `git` | `crates/tool/src/builtin/runtime/shell.rs` 已经通过 `agent-exec` spawn，所以树杀和沙箱免费继承 |
+| `worktree` | **Rust**，shell 出去调 `git` | `crates/tool/src/builtin/runtime/shell.rs` 已经通过 `h-agent-exec` spawn，所以树杀和沙箱免费继承 |
 | `present` | **Rust**，很小 | 写一份 Web UI 会读的 manifest；没有新依赖 |
-| 附件（文件/图片） | **Rust**，P1 完成 | 正文住在 `<dataDir>/blobs/`（`crates/session/src/log/blobs.rs`），事件只保留一个引用，`GET /api/sessions/{id}/attachments/{id}` 提供字节。像素在 P4 到达模型：同一份 `Attachment` 列表通过 `crates/cli/src/shared/attachments.rs` 读回来，以 `ContentPart::Image` 交给 `agent_llm` |
-| `schedule` | **Rust**，新的 L2 crate `agent-schedule` | rrule 是解析，不是算力。写一个**子集**（FREQ/INTERVAL/BYDAY/BYHOUR/BYMINUTE/COUNT/UNTIL），不要依赖。*落败：* 拉一个完整的 rrule crate（新依赖、新依赖边） |
-| `goal` | **Rust**，新的 L2 crate `agent-goal` | 一个状态机加一个续跑循环；持久化成事件，所以重启后还在 |
+| 附件（文件/图片） | **Rust**，P1 完成 | 正文住在 `<dataDir>/blobs/`（`crates/session/src/log/blobs.rs`），事件只保留一个引用，`GET /api/sessions/{id}/attachments/{id}` 提供字节。像素在 P4 到达模型：同一份 `Attachment` 列表通过 `crates/cli/src/shared/attachments.rs` 读回来，以 `ContentPart::Image` 交给 `h_agent_llm` |
+| `schedule` | **Rust**，新的 L2 crate `h-agent-schedule` | rrule 是解析，不是算力。写一个**子集**（FREQ/INTERVAL/BYDAY/BYHOUR/BYMINUTE/COUNT/UNTIL），不要依赖。*落败：* 拉一个完整的 rrule crate（新依赖、新依赖边） |
+| `goal` | **Rust**，新的 L2 crate `h-agent-goal` | 一个状态机加一个续跑循环；持久化成事件，所以重启后还在 |
 | 插件运行时 | **Rust 宿主 + 进程外插件，走 stdio JSON-RPC** | MCP 客户端（`crates/mcp`，L1）已经在做完全一样的事，而且 §2.3 在这套栈上测过往返开销：空载荷 37 µs / 4 KiB 56 µs，对照 1,203 ms 的模型调用。一个插件 = MCP 形状的服务器 + 生命周期钩子。*构造上*就与语言无关，零新依赖，而且沙箱已经能容住子进程。*落败：* 见 §2.4——嵌入引擎那几个选项被真正构建了一次重新定价，而当初用来反对它们的体积论据是错的 |
-| 插件市场 | **Rust**，L2 `agent-market` | HTTP 索引 + tarball + 校验和；`ring` 已经在为哈希服务 |
-| 专家、专家团队 | **Rust 加载器**（`agent-experts`，L1）读 **Markdown + YAML frontmatter** | 与技能同形状（`crates/skill` 今天就在读 frontmatter），所以格式已经被证明过。提示词是内容，不是代码 |
-| agent 团队 | **Rust**，把 `agent-subagent` 扩成 `agent-team` | 串行委派已经存在；团队加的是并行 worker、共享任务板和一个 inbox |
+| 插件市场 | **Rust**，L2 `h-agent-market` | HTTP 索引 + tarball + 校验和；`ring` 已经在为哈希服务 |
+| 专家、专家团队 | **Rust 加载器**（`h-agent-experts`，L1）读 **Markdown + YAML frontmatter** | 与技能同形状（`crates/skill` 今天就在读 frontmatter），所以格式已经被证明过。提示词是内容，不是代码 |
+| agent 团队 | **Rust**，把 `h-agent-subagent` 扩成 `h-agent-team` | 串行委派已经存在；团队加的是并行 worker、共享任务板和一个 inbox |
 | Office | **技能 + 外部程序**，运行时探测 | 不发布任何解析器。程序不在时技能就明说（fail closed），而不是写半个文件。*暂时落败：* 纯 Rust 的 `docx-rs`/`umya-spreadsheet`——只有当"单文件安装"变成硬需求时才重新讨论 |
-| ACP 式压缩 | **Rust**，新的 L2 `agent-context` | 有意思的部分是寻址模型（块 id、恢复、搜索）加缓存账本，不是吞吐量 |
+| ACP 式压缩 | **Rust**，新的 L2 `h-agent-context` | 有意思的部分是寻址模型（块 id、恢复、搜索）加缓存账本，不是吞吐量 |
 | 图像生成 | **MCP**，树内什么都不做 | 今天已经可行 |
 
 ### 2.3 一次往返要多少钱（在这套栈上测的）
@@ -94,7 +94,7 @@ ADR-0002 移植的是一组冻结的接口面（`docs/contracts/`），而不是
 真正的测量是 `crates/plugin/examples/ipc_cost.rs`：Rust 宿主启动一个 Node 插件，然后对每种载荷大小做 2,000 次串行 `tools/call` 往返（先丢掉 100 次预热），用 `Instant` 计时。进程内的那些行是对照组——同样的 `serde_json` 编码/解码，但没有边界——所以管道那些行读出来是*地板 + 边界*。
 
 ```text
-cargo run --release -p agent-plugin --example ipc_cost --offline
+cargo run --release -p h-agent-plugin --example ipc_cost --offline
 ```
 
 Windows，node v24.21.0，连续两轮（p50 / p95，µs）：
@@ -117,7 +117,7 @@ Windows，node v24.21.0，连续两轮（p50 / p95，µs）：
 
 **真正要紧的代价是启动，不是调用。** Spawn + 握手在两轮里测到 **44.9 ms** 与 **36.5 ms**——大约是**单次调用的 1,000×**。本机上光 `node --version` 就是 p50 17.8 ms，所以其中大约一半是解释器自己的启动，剩下是模块加载加我们的握手。这就是为什么 `chat` 为整个 turn 持有一个 `Host`，而 `Host::load` 是唯一会 spawn 的东西：一个每次调用都起子进程的设计，会把一个 1,000 次调用的 turn 从 37 ms 变成 45 秒。**在这里保护性能的那个决策是"让子进程活着"；不是传输方式的选择。**
 
-它同时让"想要快就用 Rust 写"变成一条可测的主张——而测量纠正了它。这一节的第一版说原生插件会快"大约一个数量级"。那是从 `node --version` 花 17.8 ms 推出的，而且**强了大约 2×**。把 `crates/plugin/src/bin/agent-plugin-native.rs` 构建出来并且通过 `runtime: "exec"` 加载之后，三轮给出：
+它同时让"想要快就用 Rust 写"变成一条可测的主张——而测量纠正了它。这一节的第一版说原生插件会快"大约一个数量级"。那是从 `node --version` 花 17.8 ms 推出的，而且**强了大约 2×**。把 `crates/plugin/src/bin/h-agent-plugin-native.rs` 构建出来并且通过 `runtime: "exec"` 加载之后，三轮给出：
 
 | | Node 插件 | 原生插件 |
 | --- | --- | --- |
@@ -247,7 +247,7 @@ name + version + os + arch，`resolve` 在选版本之前先按宿主平台过�
 （`crates/market/src/install/pack.rs`）用消费者读的同一套编解码写 tarball：读取器会检查的 ustar 头，包在 stored-block gzip 里，用索引校验器用的同一个 `sha256_hex` 算哈希。这是刻意的，不是为了方便——一个单独的打包器会是第二个实现，得靠人手跟第一个保持一，而往返测试把
 `pack_dir` 的输出直接喂给 `install_bytes`，所以漂移会让测试挂掉，而不是让发布者挂掉。
 
-命令是 `agent market pack <dir>`：它读 `plugin.json`，写出
+命令是 `h-agent market pack <dir>`：它读 `plugin.json`，写出
 `<name>-<version>[-os-arch].tar.gz`，带 `--base-url` 时把一条记录合并进
 `index.json`，用的就是索引强制的那个 name+version+os+arch 键（所以重新打包是替换而不是重复）。公开示例是
 `examples/plugins/hello/`——一个工具、零依赖，就是该复制的那份文件。
@@ -260,8 +260,8 @@ name + version + os + arch，`resolve` 在选版本之前先按宿主平台过�
 **TypeScript 也不需要构建步骤——这是一个选项，不是 agent 的默认。** 这是测出来的，不是假设的：Node 24.21.0 直接执行 `.ts`，而一个 manifest 写着 `runtime: "node"`、`entry: "index.ts"` 的插件——里面带 `interface`、类型标注和 `as Error`——在**发布二进制**上走完了整条路：
 
 ```
-agent plugin start tspeak   -> tspeak 0.1.0 speaks protocol 1
-agent plugin call tspeak greet --args {"name":"no build step"}
+h-agent plugin start tspeak   -> tspeak 0.1.0 speaks protocol 1
+h-agent plugin call tspeak greet --args {"name":"no build step"}
                             -> hello from typescript, no build step
 ```
 
@@ -289,7 +289,7 @@ agent plugin call tspeak greet --args {"name":"no build step"}
 | 将来：不可信的进程内脚本 | 嵌入引擎 | 见 §2.4：1.02 MB，但没有 `fetch`/`console`/`require`——另一个产品 | 未测 |
 | 一个产物、无解释器、任意语言 | **WASM** | 最强的未探索选项；**未测**，`wasmtime` 不在离线缓存里 | 未测 |
 
-Rust 那一行是真的、也测过：`crates/plugin/src/bin/agent-plugin-native.rs`
+Rust 那一行是真的、也测过：`crates/plugin/src/bin/h-agent-plugin-native.rs`
 是一个能用的原生插件，`crates/plugin/tests/host_it.rs` 里三个集成用例通过
 `exec` 加载它。在它存在之前，`Runtime::Exec` 只被当成一个能解析的字符串测过——其他每个用例都 spawn 一个解释器，所以一个坏掉的、不用解释器的 argv 会悄悄通过整个套件。
 
@@ -306,7 +306,7 @@ Rust 那一行是真的、也测过：`crates/plugin/src/bin/agent-plugin-native
 | 性能稳定 | **宿主/内核** | **Rust**（保持） | 实测：8.5 MB 二进制、启动约 5 ms、空闲约 6 MB、插件调用 37 µs。插件的语言动不了这些（§2.3） |
 | agent 好写 | **插件语言** | **解释型：JS / TS / Python** | 没有编译步骤、运行时立即反馈、agent 最熟练的语言 |
 | agent 能写的最简单的东西 | **技能** | **Markdown** | 完全没有代码；技能系统已经在加载它 |
-| 接上最大的既有存量 | **互操作** | **MCP** | 语言无关；10 个官方 SDK，而宿主已经在说它（`agent-mcp`） |
+| 接上最大的既有存量 | **互操作** | **MCP** | 语言无关；10 个官方 SDK，而宿主已经在说它（`h-agent-mcp`） |
 
 所以选择是 **Rust 宿主 + 解释型插件 + Markdown 技能，通过 MCP 互操作**。
 Rust *不是*默认的插件语言，而这正是要点："编译难"落在写宿主的人或者*选择*原生插件的人身上，永远不落在写 JS/Python 插件的 agent 身上，也永远不落在运行那个单一二进制的终端用户身上。
@@ -323,13 +323,13 @@ Rust *不是*默认的插件语言，而这正是要点："编译难"落在写�
 
 ### 2.7 一个插件要花多少内存（实测）
 
-§2.3 里每个数字都是*时间*。内存是另一条轴，而它正是这次重写赖以推销的那一条——`agent web` 空闲约 6 MB，而 Electron 原版占着好几个 GB。每个插件一个解释器可能悄悄花掉这个优势，所以它被测量了，而不是朝任何方向假设。
+§2.3 里每个数字都是*时间*。内存是另一条轴，而它正是这次重写赖以推销的那一条——`h-agent web` 空闲约 6 MB，而 Electron 原版占着好几个 GB。每个插件一个解释器可能悄悄花掉这个优势，所以它被测量了，而不是朝任何方向假设。
 
 复现方式：
 
 ```text
-cargo build --release -p agent-plugin --bins --offline
-cargo run --release -p agent-plugin --example memory_cost --offline -- 120 3
+cargo build --release -p h-agent-plugin --bins --offline
+cargo run --release -p h-agent-plugin --example memory_cost --offline -- 120 3
 ```
 
 它会保持子进程打开并打印自己的 pid；从另一个 shell 采样那个 pid 及其子进程（`Get-CimInstance Win32_Process -Filter "ParentProcessId=<pid>"`
@@ -371,16 +371,16 @@ Node 自己的记账对得上，也解释了钱花在哪：`rss 55.9 MB`、
 
 | crate | 层 | 可 import | 用途 |
 | --- | --- | --- | --- |
-| `agent-net` | L1 | `agent-core` | 通用阻塞 HTTP GET/POST：重定向、大小上限、超时。`agent-llm` 只保留 SSE/chat 那部分整形 |
-| `agent-experts` | L1 | — | 解析专家/团队定义（Markdown + frontmatter） |
-| `agent-schedule` | L2 | `agent-core` | rrule 子集、下一次触发、持久化 |
-| `agent-goal` | L2 | `agent-core`、`agent-session` | goal 状态机、续跑轮次 |
-| `agent-market` | L2 | `agent-core`、`agent-net`、`ring` | 索引抓取、安装、校验 |
-| `agent-plugin` | L2 | `agent-core`、`agent-mcp` | 插件宿主，走 stdio JSON-RPC；复用 MCP 传输 |
-| `agent-context` | L2 | `agent-core`、`agent-session` | 可寻址压缩块、恢复、搜索 |
-| `agent-team` | L2 | `agent-core`、`agent-session`、`agent-subagent` | 并行 worker + 共享任务板 |
+| `h-agent-net` | L1 | `h-agent-core` | 通用阻塞 HTTP GET/POST：重定向、大小上限、超时。`h-agent-llm` 只保留 SSE/chat 那部分整形 |
+| `h-agent-experts` | L1 | — | 解析专家/团队定义（Markdown + frontmatter） |
+| `h-agent-schedule` | L2 | `h-agent-core` | rrule 子集、下一次触发、持久化 |
+| `h-agent-goal` | L2 | `h-agent-core`、`h-agent-session` | goal 状态机、续跑轮次 |
+| `h-agent-market` | L2 | `h-agent-core`、`h-agent-net`、`ring` | 索引抓取、安装、校验 |
+| `h-agent-plugin` | L2 | `h-agent-core`、`h-agent-mcp` | 插件宿主，走 stdio JSON-RPC；复用 MCP 传输 |
+| `h-agent-context` | L2 | `h-agent-core`、`h-agent-session` | 可寻址压缩块、恢复、搜索 |
+| `h-agent-team` | L2 | `h-agent-core`、`h-agent-session`、`h-agent-subagent` | 并行 worker + 共享任务板 |
 
-`agent-mcp` 留在 L1，也不获得任何插件知识：是插件 crate 依赖它，不是反过来。`tools/archcheck` 与 `architecture.yaml` 在加每个 crate 的同一个提交里改——那是规则，不是建议。
+`h-agent-mcp` 留在 L1，也不获得任何插件知识：是插件 crate 依赖它，不是反过来。`tools/archcheck` 与 `architecture.yaml` 在加每个 crate 的同一个提交里改——那是规则，不是建议。
 
 新增工具（`crates/tool/src/builtin/`）：`web_fetch`、`web_search`、
 `read_image`、`worktree`、`present`。这把 builtin 数量从 7 变成 12，而这个数字写在四个必须一起动的地方：
@@ -409,41 +409,41 @@ Node 自己的记账对得上，也解释了钱花在哪：`rss 55.9 MB`、
 每一波都可独立发布、独立验证。上一波的门禁没绿，下一波不开始。
 
 **P1 —— 工具（最有用的最小一步，约一周）。**
-`agent-net`；`web_fetch`；`web_search` 挂在可配置端点后面；`worktree`；
+`h-agent-net`；`web_fetch`；`web_search` 挂在可配置端点后面；`worktree`；
 `present`；附件按 §1.1 描述的方式做完（正文移出日志）。
-*验收：* 在一个带本地 fixture 服务器的测试里通过 `agent-net` 真实抓取一个真实 URL；`web_search` 未配置时带着具名理由拒绝；`git worktree list` 显示出新树；
+*验收：* 在一个带本地 fixture 服务器的测试里通过 `h-agent-net` 真实抓取一个真实 URL；`web_search` 未配置时带着具名理由拒绝；`git worktree list` 显示出新树；
 `cargo test --workspace` + `check.ps1` 全绿；`Cargo.toml` 里没有新的依赖行。
-*状态：已交付（`a02e61f`、`abeb8cc`、`d218b03`）。`agent-net` 在零新依赖的情况下解析、抓取并渲染 HTML；八个端到端测试打在真实的 loopback 监听器上；附件正文租用 `<dataDir>/blobs/`，事件只留引用。*
+*状态：已交付（`a02e61f`、`abeb8cc`、`d218b03`）。`h-agent-net` 在零新依赖的情况下解析、抓取并渲染 HTML；八个端到端测试打在真实的 loopback 监听器上；附件正文租用 `<dataDir>/blobs/`，事件只留引用。*
 
 **P2 —— 时间与记忆（约两周）。**
-`agent-schedule` + `agent goal` + 续跑循环。*验收：* 对一份固定 rrule 语料的下一次触发表（rrule 子集就是 oracle）；一个 goal 能活过重启，因为它在日志里；续跑轮次有界，并在 `blocked` 停下。
+`h-agent-schedule` + `h-agent goal` + 续跑循环。*验收：* 对一份固定 rrule 语料的下一次触发表（rrule 子集就是 oracle）；一个 goal 能活过重启，因为它在日志里；续跑轮次有界，并在 `blocked` 停下。
 *状态：已交付（`608ce96`）。59 个 schedule 测试，rrule 表在
 `crates/schedule/tests/oracle.rs`；`goal/created|continued|ended` 在
 `EventType::ALL` 里，所以重启后读到同样的预算；`--max-rounds` 数的是 turn，不是续跑（验收跑发现的一个 bug：第一轮就是创建 goal 的那一轮）。*
 
 **P3 —— 平台层（1–2 个月）。**
-`agent-plugin`（协议文档 + 生命周期 + 一个用*非 Rust* 语言写的参照插件，用来证明那个主张）、`agent-market`、`agent-experts`、
-`agent-team`。*验收：***一个**完整的 Node 参照插件（DSH 的插件作者已经在用的语言，所以它的摩擦就是迁移路径）外加一个小的 Python 冒烟测试，只证明第二个运行时能加入协议——两个完整参照插件会是为了重复证明一条属性而买下两处维护面；一次市场安装校验一个校验和并拒绝被篡改的 tarball；一个专家团队派发两个成员并把他们的结果写到共享板。
+`h-agent-plugin`（协议文档 + 生命周期 + 一个用*非 Rust* 语言写的参照插件，用来证明那个主张）、`h-agent-market`、`h-agent-experts`、
+`h-agent-team`。*验收：***一个**完整的 Node 参照插件（DSH 的插件作者已经在用的语言，所以它的摩擦就是迁移路径）外加一个小的 Python 冒烟测试，只证明第二个运行时能加入协议——两个完整参照插件会是为了重复证明一条属性而买下两处维护面；一次市场安装校验一个校验和并拒绝被篡改的 tarball；一个专家团队派发两个成员并把他们的结果写到共享板。
 *状态：已交付（`2b90ab5`）。那四个 crate 全绿（plugin 30+12、market 110、
-experts 77、team 48），而 `agent plugin|expert|team|market` 是 CLI 命令。
+experts 77、team 48），而 `h-agent plugin|expert|team|market` 是 CLI 命令。
 验收证据，全部在本机跑过：* 参照 Node 插件应答
 `initialize`、四个工具、一个提示词和一个钩子；`crates/plugin/tests/reference-node/smoke.py`
 加入同一套协议——**18 行代码**（带注释块 31 行），不是验收句最初要求的十行，而这个差距是诚实的：那张封闭表加 id 回显加 `shutdown` 应答塞不进十行；市场的拒绝路径是对着真实的 `python -m http.server` 跑的，先用一个过大的、再用一个被篡改的 tarball（每次拒绝都点名两个数字，没有任何东西落进 `bundles/`）；
-`agent team run release-squad --max-parallel 2` 把三个名册成员派到一块板子上，每个任务由同名 worker 认领，转录在
+`h-agent team run release-squad --max-parallel 2` 把三个名册成员派到一块板子上，每个任务由同名 worker 认领，转录在
 `<board>/workers/` 下。
 
 **P4 —— 上下文与内容（可选）。**
-`agent-context`（可寻址压缩）、Office 技能、若"单文件安装"成为需求则写纯 Rust 文档写出器。
+`h-agent-context`（可寻址压缩）、Office 技能、若"单文件安装"成为需求则写纯 Rust 文档写出器。
 
 为什么这是最后而不是最先，三行：
 
 1. **P1–P3 做加法；P4 做改动。** 可寻址压缩需要在日志之上加块 id、恢复与
    搜索，这会动到 `projection`、`fork` 和转录的渲染语义。早先的波次是给日志加兄弟节点，不是给读它加新规则。
 2. **早先的波次改变它的输入。** 压缩策略是照着"哪些会话会变长"调的，而 `schedule`、`goal`、`team` 都会让会话更长。拿今天的增长曲线去优化明天的负载，就是压缩预算最终只对不需要它的会话正确的方式。
-3. **Office 是内容，不是架构。** 当时它是一个技能加一个程序探针；2026-12-02 已改为原生 `agent office` CLI，见 27 号文档 §1.4。
+3. **Office 是内容，不是架构。** 当时它是一个技能加一个程序探针；2026-12-02 已改为原生 `h-agent office` CLI，见 27 号文档 §1.4。
    零内核风险，任何时候都能做。它排在最后是因为不紧急，不是因为难。
 
-*状态（2026-11-17）：`agent-context` 已交付；Office 与文档写出器没有开始。2026-12-02 更新：Office 原生 CLI 已落地 DOCX/XLSX 读写与 PPTX 标题/要点读写，见 [27 号文档](../planning/27-general-agent-roadmap.md) §1.4。* 发出去的是 ADR 要求的那个寻址模型，之上的什么都没做：
+*状态（2026-11-17）：`h-agent-context` 已交付；Office 与文档写出器没有开始。2026-12-02 更新：Office 原生 CLI 已落地 DOCX/XLSX 读写与 PPTX 标题/要点读写，见 [27 号文档](../planning/27-general-agent-roadmap.md) §1.4。* 发出去的是 ADR 要求的那个寻址模型，之上的什么都没做：
 
 - 一个块是**一个封闭的 `seq` 区间加一份摘要**，写成一条
   `context/compressed` 事件（`crates/context/src/compression/block.rs`、`wire.rs`）。区间必须已经在日志里存在——块不能指向还没写下的记录——而且块不能重叠，所以"哪些块覆盖这个 seq"是单一答案而不是一条策略；
@@ -453,10 +453,10 @@ experts 77、team 48），而 `agent plugin|expert|team|market` 是 CLI 命令�
 - `compress` / `decompress` / `search_context` 住在 `crates/cli` 里并且永不写入：循环是唯一的写者，所以 `compress` 把载荷放在
   `result.meta.contextBlock` 里返回，循环去追加它，跟审批者返回一个决策完全一样。恢复是读；日志从不缩小。
 
-*证据：`agent-context` 14 个测试，`agent-cli` 133 个 lib 测试（其中 8 个是给那三个工具的），新事件类型一个 conformance 用例（23 个用例），以及
+*证据：`h-agent-context` 14 个测试，`h-agent-cli` 133 个 lib 测试（其中 8 个是给那三个工具的），新事件类型一个 conformance 用例（23 个用例），以及
 `archcheck: ok`。块工具在所有模式下都是 `allow`，因为它们既不碰 workspace、不碰网络，也不碰子进程。*
 
-**重新审视的触发器。** 如果长会话在模型的窗口填满之前就丢细节，`agent-context` 就移到 P2 前面——损失在上下文窗口里，不在渲染里（10,001 个事件已经能 60 fps 滚动，在 `docs/ops/web-ui.md` 里测的）。
+**重新审视的触发器。** 如果长会话在模型的窗口填满之前就丢细节，`h-agent-context` 就移到 P2 前面——损失在上下文窗口里，不在渲染里（10,001 个事件已经能 60 fps 滚动，在 `docs/ops/web-ui.md` 里测的）。
 
 **夹在 P3 与 P4 之间的一波，因为浏览器当时是瞎的。** §1.1 里 P1 没覆盖的四项最后是一件工作：harness 没法给模型看一张图，而 UI 没法给操作者看模型被提供了什么。
 
@@ -471,7 +471,7 @@ experts 77、team 48），而 `agent plugin|expert|team|market` 是 CLI 命令�
 一个真实缺陷：`expert` 工具注册时没有策略规则，于是模式兜底在三种模式里的两种里拒绝了它），74 个工具测试，14 个文件里 97 个 web 测试，`check.ps1` 全绿。端到端：第二次 provider 请求带着
 `data:image/png;base64,…`，21 行的会话日志里没有 `iVBOR`，删掉文件后下一轮报告没有图片——这就是"从磁盘重读，不存进日志"在它为真时的含义。*
 
-**M-09 的最终决策：插件工具 schema 走 CLI，HTTP 不暴露。** 能力面板报告的是上一次请求的工具列表和“配置了但未使用”的集合；它不显示插件自己的工具 schema，因为那不在能力快照里，而 HTTP 路由要拿到它就必须在请求路径上启动插件——这正是 `agent-server` 明确不做的事。CLI 侧是唯一入口：`agent plugin start <name> --json` 的 `toolSpecs` 带 `name`/`description`/`schema`，`tools` 仍是名字列表；`GET /api/control/capabilities.ts` 只回答“配置了哪些插件、是否启用”。这不是缺字段，是一个已经拍板的边界：要改 HTTP，必须先改 wire 形状并重新决定 server 是否允许走插件协议，不能顺手加一条路由。
+**M-09 的最终决策：插件工具 schema 走 CLI，HTTP 不暴露。** 能力面板报告的是上一次请求的工具列表和“配置了但未使用”的集合；它不显示插件自己的工具 schema，因为那不在能力快照里，而 HTTP 路由要拿到它就必须在请求路径上启动插件——这正是 `h-agent-server` 明确不做的事。CLI 侧是唯一入口：`h-agent plugin start <name> --json` 的 `toolSpecs` 带 `name`/`description`/`schema`，`tools` 仍是名字列表；`GET /api/control/capabilities.ts` 只回答“配置了哪些插件、是否启用”。这不是缺字段，是一个已经拍板的边界：要改 HTTP，必须先改 wire 形状并重新决定 server 是否允许走插件协议，不能顺手加一条路由。
 
 ## 6. 这个不买到什么
 

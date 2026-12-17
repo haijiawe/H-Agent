@@ -17,7 +17,7 @@ pub(crate) struct RecordingApprover {
     inner: Arc<dyn Approver>,
     name: String,
     /// When true a successful answer is recorded by somebody else (the HTTP
-    /// handler in `agent web`), so only the failure path is written here.
+    /// handler in `h-agent web`), so only the failure path is written here.
     inner_records_decision: bool,
     calls: CallLocator,
 }
@@ -42,10 +42,10 @@ impl RecordingApprover {
     }
 }
 
-/// `agent_core::new_id` is 16 random bytes (32 hex); the contract asks for a
+/// `h_agent_core::new_id` is 16 random bytes (32 hex); the contract asks for a
 /// fresh opaque id with exactly that shape.
 pub(crate) fn approval_id() -> std::result::Result<String, String> {
-    agent_core::new_id().map_err(|e| e.message().to_string())
+    h_agent_core::new_id().map_err(|e| e.message().to_string())
 }
 
 /// Classify a failed ask. The three values are different audit facts and must
@@ -204,7 +204,7 @@ impl Approver for RecordingApprover {
                 "callId": req.call.id,
                 "tool": req.call.name,
                 "args": args,
-                "target": agent_tool::call_target(&req.call),
+                "target": h_agent_tool::call_target(&req.call),
                 "reason": req.reason,
             }),
         );
@@ -243,7 +243,7 @@ impl Approver for RecordingApprover {
             payload["note"] = json!(note);
         }
         let decision_event =
-            agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
+            h_agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
         match self.log.append(&decision_event) {
             Ok(_) => answer,
             Err(_) if answer.is_err() => answer,
@@ -280,7 +280,7 @@ impl StdinAsker {
     }
 
     pub(super) fn record(&self, turn: u32, step: u32, payload: Value) {
-        let event = agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
+        let event = h_agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
         // A failed write must not pretend the answer was recorded. The
         // question has already been answered by the time this runs, so the
         // honest thing is to keep going and let the missing line be visible
@@ -289,8 +289,8 @@ impl StdinAsker {
     }
 }
 
-impl agent_tool::Asker for StdinAsker {
-    fn ask(&self, request: agent_tool::AskRequest) -> std::result::Result<String, String> {
+impl h_agent_tool::Asker for StdinAsker {
+    fn ask(&self, request: h_agent_tool::AskRequest) -> std::result::Result<String, String> {
         let id = approval_id()?;
         let (turn, step) = self.calls.locate(&request.call.id);
         let args = if request.call.args.is_null() {
@@ -320,7 +320,7 @@ impl agent_tool::Asker for StdinAsker {
             let mut stderr = std::io::stderr().lock();
             let _ = write!(
                 stderr,
-                "agent chat: the agent asks: {}\nanswer (empty line skips): ",
+                "h-agent chat: the agent asks: {}\nanswer (empty line skips): ",
                 request.question
             );
         }
@@ -393,7 +393,7 @@ impl PromptApprover {
         format!(
             "{}\u{0}{}",
             request.call.name,
-            agent_tool::call_target(&request.call)
+            h_agent_tool::call_target(&request.call)
         )
     }
 
@@ -428,18 +428,18 @@ pub(super) fn denial_substitute(request: &ApprovalRequest, target: &str) -> Stri
 
 impl Approver for PromptApprover {
     fn approve(&self, request: ApprovalRequest) -> std::result::Result<bool, String> {
-        let target = agent_tool::call_target(&request.call);
+        let target = h_agent_tool::call_target(&request.call);
         let key = Self::key(&request);
         let mut stderr = std::io::stderr().lock();
         if self.remembered(&key) {
             let _ = writeln!(
                 stderr,
-                "agent chat: approval: allow (session) {} {}",
+                "h-agent chat: approval: allow (session) {} {}",
                 request.call.name, target
             );
             return Ok(true);
         }
-        let _ = writeln!(stderr, "agent chat: approval needed");
+        let _ = writeln!(stderr, "h-agent chat: approval needed");
         let _ = writeln!(stderr, "  tool: {}", request.call.name);
         let _ = writeln!(stderr, "  target: {target}");
         let _ = writeln!(stderr, "  workspace: {}", request.call.workspace);
@@ -470,7 +470,7 @@ impl Approver for PromptApprover {
         }
         let _ = writeln!(
             stderr,
-            "agent chat: approval: {}",
+            "h-agent chat: approval: {}",
             match answer {
                 ApprovalAnswer::Once => "allow",
                 ApprovalAnswer::Session => "allow (session)",
@@ -480,7 +480,7 @@ impl Approver for PromptApprover {
         if answer == ApprovalAnswer::Deny {
             let _ = writeln!(
                 stderr,
-                "agent chat: denied: {}",
+                "h-agent chat: denied: {}",
                 denial_substitute(&request, &target)
             );
             return Ok(false);

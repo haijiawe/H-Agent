@@ -2,8 +2,8 @@
 //! request shapes the write routes accept.
 //!
 //! Layer L3. A goal is not server state: it is three `goal/*` lines in the
-//! session log, and `agent_goal::fold` is the state machine that turns them
-//! back into a [`agent_goal::Goal`]. This module carries that fold to the
+//! session log, and `h_agent_goal::fold` is the state machine that turns them
+//! back into a [`h_agent_goal::Goal`]. This module carries that fold to the
 //! browser and names what a write request must contain, so
 //! `GET /api/sessions/{id}/goal` answers on a box that has never run a turn
 //! and on a session whose model provider is dead.
@@ -11,7 +11,7 @@
 //! Three rules for what belongs here:
 //!
 //! 1. **Read, do not create.** A missing log is [`Problem::NotFound`], never a
-//!    file to open for append. `agent_session::Store::open` would create the
+//!    file to open for append. `h_agent_session::Store::open` would create the
 //!    file it cannot find, so this module reads the bytes itself and parses
 //!    them with `Event::parse_line`, the same way `fold_session` in
 //!    `server.rs` does for the other read-only routes.
@@ -35,8 +35,8 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
-use agent_core::{ErrorKind, Event};
-use agent_goal::{Action, Goal, GoalFold};
+use h_agent_core::{ErrorKind, Event};
+use h_agent_goal::{Action, Goal, GoalFold};
 use serde::{Deserialize, Serialize};
 
 /// Why [`read`] could not answer.
@@ -65,8 +65,8 @@ pub struct Reply {
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
     pub text: String,
-    /// The turn budget. Missing means [`agent_goal::DEFAULT_MAX_ROUNDS`], the
-    /// same default `agent goal start` uses.
+    /// The turn budget. Missing means [`h_agent_goal::DEFAULT_MAX_ROUNDS`], the
+    /// same default `h-agent goal start` uses.
     #[serde(default)]
     pub max_rounds: Option<u32>,
 }
@@ -113,7 +113,7 @@ pub struct GoalView {
 #[cfg(test)]
 pub fn report(events: &[Event]) -> Reply {
     Reply {
-        goal: agent_goal::fold(events).as_ref().map(view),
+        goal: h_agent_goal::fold(events).as_ref().map(view),
     }
 }
 
@@ -192,7 +192,7 @@ pub fn read_folded(path: &Path) -> Result<Option<Goal>, Problem> {
 /// count rounds, and `goal/created` already spent round 1. So a goal with
 /// `rounds: 0` is on round 1 and its next round is round 2 — `round + 1` here.
 /// Reporting the raw member would promise a round the loop has already
-/// numbered differently, and `agent goal status` would print "next round 2"
+/// numbered differently, and `h-agent goal status` would print "next round 2"
 /// while this route said "nextRound": 1 about the same log.
 fn view(goal: &Goal) -> GoalView {
     let next_round = match goal.next_action() {
@@ -214,8 +214,8 @@ fn view(goal: &Goal) -> GoalView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::EventType;
-    use agent_goal::{goal_continued, goal_created, goal_ended, StopReason};
+    use h_agent_core::EventType;
+    use h_agent_goal::{goal_continued, goal_created, goal_ended, StopReason};
     use serde_json::{json, Value};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};

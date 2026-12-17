@@ -98,7 +98,7 @@ impl LspClient {
             "initialize",
             json!({
                 "processId": null,
-                "clientInfo": {"name": "h", "version": env!("CARGO_PKG_VERSION")},
+                "clientInfo": {"name": "h-agent", "version": env!("CARGO_PKG_VERSION")},
                 "rootUri": root_uri,
                 "workspaceFolders": [{"uri": root_uri, "name": "workspace"}],
                 "capabilities": {

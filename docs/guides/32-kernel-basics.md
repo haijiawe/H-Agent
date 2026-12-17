@@ -7,14 +7,14 @@
 
 ## 完整运行时全景
 
-先给完整范围：这棵树的运行时不是只有一条最小调用链，它由四层组成；内核基础能力集中在前三层和宿主的 `agent-runtime` / `agent-kernel`，`agent-server` / `agent-cli` 是随仓库交付的宿主接口。下面第 1–8 节按能力域展开。
+先给完整范围：这棵树的运行时不是只有一条最小调用链，它由四层组成；内核基础能力集中在前三层和宿主的 `h-agent-runtime` / `h-agent-kernel`，`h-agent-server` / `h-agent-cli` 是随仓库交付的宿主接口。下面第 1–8 节按能力域展开。
 
 | 层 | 组成 | 在内核里负责什么 |
 | --- | --- | --- |
-| 契约基础层 | `agent-core`、`agent-config` | 事件信封与错误模型、配置与默认值 |
-| 平台能力层 | `agent-exec`、`agent-sandbox`、`agent-mcp`、`agent-skill`、`agent-net`、`agent-experts`、`agent-workbench` | 进程与沙箱、外部能力接入（MCP/技能/工作台/专家）、网络 |
-| 核心运行时层 | `agent-session`、`agent-llm`、`agent-tool`、`agent-protocol`、`agent-agent`、`agent-store`、`agent-subagent`、`agent-goal`、`agent-schedule`、`agent-market`、`agent-plugin`、`agent-team`、`agent-run`、`agent-context` | 日志与投影、模型协议、工具与安全、回合循环、索引存储、子代理、目标、调度、团队、上下文与扩展 |
-| 宿主装配与接口层 | `agent-runtime`、`agent-kernel`、`agent-server`、`agent-cli` | 把能力装配成可运行宿主、稳定门面，以及 HTTP/WS 与命令行接口 |
+| 契约基础层 | `h-agent-core`、`h-agent-config` | 事件信封与错误模型、配置与默认值 |
+| 平台能力层 | `h-agent-exec`、`h-agent-sandbox`、`h-agent-mcp`、`h-agent-skill`、`h-agent-net`、`h-agent-experts`、`h-agent-workbench` | 进程与沙箱、外部能力接入（MCP/技能/工作台/专家）、网络 |
+| 核心运行时层 | `h-agent-session`、`h-agent-llm`、`h-agent-tool`、`h-agent-protocol`、`h-agent-agent`、`h-agent-store`、`h-agent-subagent`、`h-agent-goal`、`h-agent-schedule`、`h-agent-market`、`h-agent-plugin`、`h-agent-team`、`h-agent-run`、`h-agent-context` | 日志与投影、模型协议、工具与安全、回合循环、索引存储、子代理、目标、调度、团队、上下文与扩展 |
+| 宿主装配与接口层 | `h-agent-runtime`、`h-agent-kernel`、`h-agent-server`、`h-agent-cli` | 把能力装配成可运行宿主、稳定门面，以及 HTTP/WS 与命令行接口 |
 
 一次嵌入最少只需要五个部件就能跑起来：**事件日志**（`Store` / `EventLog`）→ **模型 Provider**（`Provider` / `Stream`）→ **回合循环**（`Agent::run`）→ **工具执行面**（`ToolRunner` + `Executor`）→ **宿主装配**（`Runtime` / `Host`）。这是最短嵌入路径，不是内核的全部；其余能力（压缩、子代理、团队、目标、计划模式、扩展与多宿主接口）都在后面逐项列出。
 
@@ -88,7 +88,7 @@
 
 | 功能 | 做什么 | 主要归属 |
 | --- | --- | --- |
-| 会话注册与工厂 | `AgentRegistry`、`AgentFactory`、`AgentHandle`：装配完成才发布；`Create` / `Restore`；owner 作用域释放 | `crates/agent`（`registry.rs`） |
+| 会话注册与工厂 | `AgentRegistry`、`AgentFactory`、`AgentHandle`：装配完成才发布；`Create` / `Restore`；owner 作用域释放 | `crates/agent/src/loop/registry.rs` |
 | 持久队列 | `Inbox` / `Msg` / `Target`，队列行写进日志，重启后仍可认领 | `crates/agent`（`inbox`） |
 | 常驻循环 | `Agent::pending` / `enqueue` / `kick` / `when_idle` 与 `agent/status` 维护窗口 | `crates/agent` |
 | 目标（Goal） | 目标领域模型、目标事件折叠、运行时认领与续跑 fence | `crates/goal` |
@@ -128,7 +128,7 @@
 下面这些属于宿主或界面层，消费内核能力但不定义内核语义：
 
 - `crates/server`：HTTP/1.1 与 WebSocket 路由。
-- `crates/cli`：`agent` 二进制、命令解析与终端输出。
+- `crates/cli`：`h-agent` 二进制、命令解析与终端输出。
 - `web/`：浏览器界面与前端状态。
 - `apps/desktop`：Tauri 桌面壳，独立 workspace。
 - `tools/` 与 `scripts/`：构建期检查、基准与脚本，不进运行时二进制。
@@ -137,13 +137,13 @@
 
 | 看起来像重复 | 实际分工 | 是否共享实现 |
 | --- | --- | --- |
-| 完整历史投影（`agent_session::Projection`） ↔ 宿主轻量状态投影（`runtime::session::SessionProjection`） ↔ 轮次事实（`agent_agent::turn_facts`） | 前者恢复完整 transcript 供循环/界面渲染；中间者提供宿主需要的轻状态（幂等、重试、运行中轮次）；后者只扫描单个轮次的 usage/审批/错误 | 共享 `SessionMeta`、`agent_agent::Inbox`、`title_from_text`；事件 payload 解码集中在 `agent_session::history::fold::decode`，状态按领域拆成独立投影单元：`TurnState`（宿主与轮次事实用的 O(1) 轮次边界和最新重试信息）、`TurnHistory` / `TurnPreviews`（完整快照的轮次状态与预览）、`ApprovalProjection`（pending / answered / decisions）、`UsageProjection`（按轮次 usage 与总量）。三个读者只组合自己需要的单元，不再持有同一个组合折叠对象；`ProjectionRegistry` 统一分发事件并记录每个单元的 `observedSeq`/失败统计 |
+| 完整历史投影（`h_agent_session::Projection`） ↔ 宿主轻量状态投影（`runtime::session::SessionProjection`） ↔ 轮次事实（`h_agent_agent::turn_facts`） | 前者恢复完整 transcript 供循环/界面渲染；中间者提供宿主需要的轻状态（幂等、重试、运行中轮次）；后者只扫描单个轮次的 usage/审批/错误 | 共享 `SessionMeta`、`h_agent_agent::Inbox`、`title_from_text`；事件 payload 解码集中在 `h_agent_session::history::fold::decode`，状态按领域拆成独立投影单元：`TurnState`（宿主与轮次事实用的 O(1) 轮次边界和最新重试信息）、`TurnHistory` / `TurnPreviews`（完整快照的轮次状态与预览）、`ApprovalProjection`（pending / answered / decisions）、`UsageProjection`（按轮次 usage 与总量）。三个读者只组合自己需要的单元，不再持有同一个组合折叠对象；`ProjectionRegistry` 统一分发事件并记录每个单元的 `observedSeq`/失败统计 |
 | 会话压缩（`compaction/summary`） ↔ 可寻址压缩块（`context/compressed`） | 前者是窗口满时的一次性摘要替换；后者是模型可显式创建、恢复、搜索的 seq 区间块。一个不回头，一个可回头 | 不共享实现，但都只追加事件 |
-| 配置默认值（`agent-config`） ↔ 运行时默认值（`AgentDefaults`） ↔ 循环默认值（`Options::new`） | 配置是原始声明；`AgentDefaults` 把 `[context]`/`[cache]` 解析成循环要的数字和策略；`Options::new` 只保留循环自身安全默认值 | 单一解析入口在 runtime，宿主不再自行回退 |
+| 配置默认值（`h-agent-config`） ↔ 运行时默认值（`AgentDefaults`） ↔ 循环默认值（`Options::new`） | 配置是原始声明；`AgentDefaults` 把 `[context]`/`[cache]` 解析成循环要的数字和策略；`Options::new` 只保留循环自身安全默认值 | 单一解析入口在 runtime，宿主不再自行回退 |
 | `Hooks` ↔ `Dispatch` | `Hooks` 能改写请求/消息/工具结果或否决调用；`Dispatch` 只观察已写入事件，不能改日志、不能否决 | 两套独立接缝，互不替代 |
-| 会话 fork（`agent-session`） ↔ 子代理 fork 生命周期（`agent-subagent`） | `agent-session` 负责日志层的 fork 规则与复制；子代理层负责什么时候 fork、父子归属、恢复和归档 | 子代理复用日志层 fork |
+| 会话 fork（`h-agent-session`） ↔ 子代理 fork 生命周期（`h-agent-subagent`） | `h-agent-session` 负责日志层的 fork 规则与复制；子代理层负责什么时候 fork、父子归属、恢复和归档 | 子代理复用日志层 fork |
 | 计划模式（`agent`） ↔ 计划审核接线（`runtime`） | 循环负责模式状态、工具白名单、`exit_plan_mode` 处理和写事件；runtime 只把已有审批器适配成 `PlanReview` | 审核实现复用同一审批通道 |
-| 工作流工具（`runtime::bridges`） ↔ 团队（`agent-team`） ↔ 目标（`agent-goal`） | 工作流负责一次脚本/多 agent 编排的前后台执行；团队负责共享工作板、任务图和租约；目标负责长期目标与续跑 fence | 工作流可调用子代理/团队能力，但不复制它们的状态机 |
+| 工作流工具（`runtime::bridges`） ↔ 团队（`h-agent-team`） ↔ 目标（`h-agent-goal`） | 工作流负责一次脚本/多 agent 编排的前后台执行；团队负责共享工作板、任务图和租约；目标负责长期目标与续跑 fence | 工作流可调用子代理/团队能力，但不复制它们的状态机 |
 
 ## 几条跨功能的硬约束
 

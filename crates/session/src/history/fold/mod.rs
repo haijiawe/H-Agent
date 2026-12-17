@@ -1,6 +1,6 @@
 //! Shared event decoding and independent projections for session readers.
 //!
-//! `agent-session`, the runtime read model and `agent_agent`'s turn facts all
+//! `h-agent-session`, the runtime read model and `h_agent_agent`'s turn facts all
 //! read the same rows. The payload vocabulary lives in [`decode`]; each
 //! projection owns one domain and only the state its consumers need:
 //!

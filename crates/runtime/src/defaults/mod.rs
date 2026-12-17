@@ -1,4 +1,4 @@
-//! Config-to-loop defaults shared by `agent chat`, `agent web` and embedded hosts.
+//! Config-to-loop defaults shared by `h-agent chat`, `h-agent web` and embedded hosts.
 //!
 //! The loop takes resolved numbers and policies, never a config file. This
 //! module is the one place that turns `[context]` and `[cache]` plus the data
@@ -7,8 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_agent::Options as AgentOptions;
-use agent_config::Config;
+use h_agent_agent::Options as AgentOptions;
+use h_agent_config::Config;
 
 pub mod cache;
 pub mod context;
@@ -47,23 +47,23 @@ impl AgentDefaults {
         &self.data_dir
     }
 
-    pub fn context_budget(&self) -> agent_agent::ContextBudget {
+    pub fn context_budget(&self) -> h_agent_agent::ContextBudget {
         context::budget(&self.cfg)
     }
 
-    pub fn prompt_sources(&self) -> Option<agent_context::sources::Limits> {
+    pub fn prompt_sources(&self) -> Option<h_agent_context::sources::Limits> {
         context::prompt_sources(&self.cfg)
     }
 
-    pub fn cache_policy(&self) -> agent_llm::CachePolicy {
+    pub fn cache_policy(&self) -> h_agent_llm::CachePolicy {
         cache::policy(&self.cfg, &self.provider)
     }
 
-    pub fn prune(&self) -> Option<agent_agent::PruneOptions> {
+    pub fn prune(&self) -> Option<h_agent_agent::PruneOptions> {
         cache::prune(&self.cfg)
     }
 
-    pub fn session_reader(&self) -> agent_agent::sources_turn::SessionReader {
+    pub fn session_reader(&self) -> h_agent_agent::sources_turn::SessionReader {
         refs::reader(&self.data_dir)
     }
 
@@ -91,8 +91,8 @@ impl AgentDefaults {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_config::CacheProviderConfig;
-    use agent_llm::{CacheMode, CacheScope, UNKNOWN};
+    use h_agent_config::CacheProviderConfig;
+    use h_agent_llm::{CacheMode, CacheScope, UNKNOWN};
 
     #[test]
     fn agent_defaults_bundle_context_cache_and_provider_label() {
@@ -104,8 +104,8 @@ mod tests {
         cfg.cache.prune.enabled = true;
         cfg.cache.providers = vec![CacheProviderConfig {
             host: "gateway.example.com".into(),
-            mode: agent_config::CACHE_MODE_EXPLICIT.to_string(),
-            scope: agent_config::CACHE_SCOPE_ACCOUNT.to_string(),
+            mode: h_agent_config::CACHE_MODE_EXPLICIT.to_string(),
+            scope: h_agent_config::CACHE_SCOPE_ACCOUNT.to_string(),
             ttl_ms: Some(300_000),
             static_prefix: true,
             allows_history_rewrite: true,

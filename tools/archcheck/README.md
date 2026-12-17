@@ -4,9 +4,9 @@
 
 1. **依赖边只能指向下层或同层。** `Cargo.toml` 能证明依赖存在，证明不了方向对。
 2. **每个 crate 都有一份说明书**，写清它守的那条边界。
-3. **`agent help` 承诺的路径存在**，以及**每个容器目录都有那一页解释它的文字**。
+3. **`h-agent help` 承诺的路径存在**，以及**每个容器目录都有那一页解释它的文字**。
 
-它不是产品的一部分：`agent` 运行时不依赖它。它存在的理由是——一条只写在文档里的规则，
+它不是产品的一部分：`H-Agent` 运行时不依赖它。它存在的理由是——一条只写在文档里的规则，
 会在第一次赶时间的时候消失；一条会红的检查不会。
 
 ## 怎么用
@@ -25,8 +25,8 @@ cargo run -q -p archcheck --offline -- -root <路径>  # 检查另一棵树
 | 代码 | 意思 |
 | --- | --- |
 | `edge.upward` | 某个 crate 依赖了更高的层 |
-| `edge.forbidden` | 出现了 `architecture.yaml` 明确禁止的边（如 `agent-core → agent-config`） |
-| `edge.unknown` | 依赖了一个以 `agent-` 开头但分层图里没有的名字 |
+| `edge.forbidden` | 出现了 `architecture.yaml` 明确禁止的边（如 `h-agent-core → h-agent-config`） |
+| `edge.unknown` | 依赖了一个以 `h-agent-` 开头但分层图里没有的名字 |
 | `crate.undeclared` | 一个 crate 不在分层图里——它在门禁之外 |
 | `crate.duplicate` | 同一个包名被两个 crate 用，或一个 crate 被放进两层 |
 | `crate.missing` | 分层图声明了一个不存在的 crate（承诺了一个还没建的边界） |
@@ -37,7 +37,7 @@ cargo run -q -p archcheck --offline -- -root <路径>  # 检查另一棵树
 | `readme.layer` | README 里的 `layer` 与分层图不一致 |
 | `readme.section` | 缺 `做什么` / `公开面` / `依赖与边界` / `不要做` 里的某一节 |
 | `readme.dir` | README 里的 `dir` 与实际目录不一致 |
-| `docs.missing` | `agent help` 里提到的某个 `docs/*.md` 不存在 |
+| `docs.missing` | `h-agent help` 里提到的某个 `docs/*.md` 不存在 |
 | `docs.unreadable` | CLI 源码读不出来，无法核对那条承诺 |
 | `dirs.missing` | 一个被声明的容器目录没有 README |
 | `dirs.empty` | README 存在但只是占位（没有标题，或不足五行内容） |

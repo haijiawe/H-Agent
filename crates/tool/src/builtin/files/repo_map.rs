@@ -73,8 +73,8 @@ impl RepoMapTool {
 }
 
 impl Tool for RepoMapTool {
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "repo_map".into(),
             description: "Map definitions in the workspace without changing anything. Reads source files, extracts function/class/type/module definitions heuristically, and ranks them by name frequency and proximity to focus. Use it to find entry points before opening files; it is approximate and reports what it skipped or truncated.".into(),
             schema: json!({

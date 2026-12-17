@@ -9,13 +9,13 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_core::{Error, ErrorKind};
-use agent_subagent::error_code::{from_error, from_kind, Code, ALL};
-use agent_subagent::{
+use h_agent_core::{Error, ErrorKind};
+use h_agent_subagent::error_code::{from_error, from_kind, Code, ALL};
+use h_agent_subagent::{
     Backend, BackendOutcome, BackendRequest, Options, Runner, CODE_BAD_OUTPUT, CODE_DEPTH_EXCEEDED,
     CODE_FAILED, CODE_TERMINATED,
 };
-use agent_tool::Call;
+use h_agent_tool::Call;
 use common::{ScriptedProvider, TempDir};
 use serde_json::json;
 
@@ -214,7 +214,7 @@ impl Backend for OneModelRouter {
         "one-model"
     }
 
-    fn call(&self, request: &BackendRequest) -> agent_core::Result<BackendOutcome> {
+    fn call(&self, request: &BackendRequest) -> h_agent_core::Result<BackendOutcome> {
         let model = request.model.as_deref().unwrap_or("");
         if model == KNOWN_MODEL {
             return Ok(BackendOutcome::success(

@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use agent_llm::ToolSpec;
-use agent_skill::{Set as SkillSet, Skill};
-use agent_tool::{
+use h_agent_llm::ToolSpec;
+use h_agent_skill::{Set as SkillSet, Skill};
+use h_agent_tool::{
     decode_args, effective_limits, resolve, truncate, Call, Limits, Result as ToolResult, Tool,
     CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, ERR_BAD_ARGS,
 };
@@ -187,7 +187,7 @@ impl SkillTool {
         let path = match resolve(&skill.dir, want) {
             Ok(path) => path,
             Err(err) => {
-                if agent_tool::is_outside(&err) {
+                if h_agent_tool::is_outside(&err) {
                     return ToolResult::error(
                         CODE_OUTSIDE_WORKSPACE,
                         format!(
@@ -255,7 +255,7 @@ fn append_file_list(body: String, files: &[String]) -> String {
     out
 }
 
-fn describe(err: &agent_tool::PathError) -> String {
+fn describe(err: &h_agent_tool::PathError) -> String {
     format!("{err}")
 }
 

@@ -5,9 +5,9 @@
 //! 用户消息用 Server::append_event 直接写进日志：这恰好证明标题来自日志本身，
 //! 而不是来自某条只有跑过 runner 才会有的旁路。
 
-use agent_core::{Event, EventType};
-use agent_server::api::Options;
-use agent_server::Server;
+use h_agent_core::{Event, EventType};
+use h_agent_server::api::Options;
+use h_agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};

@@ -68,8 +68,8 @@ impl Tool for ReadPdfTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "read_pdf".into(),
             description: "Extract text from a PDF document. Reads the text layer, not a scan: \
                 a scanned PDF has no text and the result says so. `pages` is 1-based and accepts \
@@ -736,7 +736,7 @@ fn is_delimiter(byte: u8) -> bool {
     )
 }
 
-use agent_core::codec::hex_digit as hex_value;
+use h_agent_core::codec::hex_digit as hex_value;
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {

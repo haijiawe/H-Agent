@@ -10,7 +10,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::thread::{self, JoinHandle};
 
-use agent_core::{Error, ErrorKind, Result as CoreResult};
+use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };

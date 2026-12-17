@@ -5,11 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_config::{
+use h_agent_config::{
     Config, FSYNC_EVERY, FSYNC_TURN, MCP_TRANSPORT_HTTP, MCP_TRANSPORT_STDIO, SANDBOX_FULL_ACCESS,
     SANDBOX_WORKSPACE_WRITE,
 };
-use agent_core::ErrorKind;
+use h_agent_core::ErrorKind;
 
 struct TempDir {
     path: PathBuf,
@@ -132,7 +132,7 @@ fn invalid_sandbox_is_a_typed_error_with_the_go_message() {
 fn every_sandbox_mode_constant_validates() {
     let dir = TempDir::new("sandbox-modes");
     for mode in [
-        agent_config::SANDBOX_READ_ONLY,
+        h_agent_config::SANDBOX_READ_ONLY,
         SANDBOX_WORKSPACE_WRITE,
         SANDBOX_FULL_ACCESS,
     ] {
@@ -164,7 +164,7 @@ fn broken_mcp_entry_is_skipped_with_a_warning_and_the_rest_still_loads() {
         .expect_err("a bad MCP entry is reported by Validate, not by Load");
     assert_eq!(err.kind(), ErrorKind::Invalid);
     let mcp_err = std::error::Error::source(&err)
-        .and_then(|source| source.downcast_ref::<agent_config::MCPConfigError>())
+        .and_then(|source| source.downcast_ref::<h_agent_config::MCPConfigError>())
         .expect("the error carries the typed MCPConfigError");
     assert_eq!(mcp_err.problems.len(), 1);
     assert!(mcp_err.problems[0].contains("mcp.servers[1] (\"typo\")"));
@@ -206,7 +206,7 @@ fn duplicate_mcp_names_keep_the_first_declaration() {
 
 #[test]
 fn transport_is_inferred_from_command_or_url() {
-    let mut server = agent_config::MCPServerConfig {
+    let mut server = h_agent_config::MCPServerConfig {
         name: "local".to_string(),
         command: vec!["server".to_string()],
         ..Default::default()
@@ -663,7 +663,7 @@ fn subagent_providers_round_trip_with_their_arguments() {
             "subagent": {
                 "backend": "sandboxed",
                 "providers": [
-                    {"name": "sandboxed", "program": "h", "args": ["subagent", "worker"], "timeoutSecs": 900}
+                    {"name": "sandboxed", "program": "h-agent", "args": ["subagent", "worker"], "timeoutSecs": 900}
                 ]
             }
         }"#,
@@ -673,7 +673,7 @@ fn subagent_providers_round_trip_with_their_arguments() {
     assert_eq!(cfg.subagent.providers.len(), 1);
     let entry = &cfg.subagent.providers[0];
     assert_eq!(entry.name, "sandboxed");
-    assert_eq!(entry.program, "h");
+    assert_eq!(entry.program, "h-agent");
     assert_eq!(
         entry.args,
         vec!["subagent".to_string(), "worker".to_string()]
@@ -742,7 +742,7 @@ fn duplicate_provider_names_are_refused() {
     let path = dir.file(
         "config.json",
         r#"{"subagent": {"providers": [
-            {"name": "a", "program": "h"},
+            {"name": "a", "program": "h-agent"},
             {"name": "a", "program": "other"}
         ]}}"#,
     );
@@ -850,7 +850,7 @@ fn a_cache_declaration_is_read_and_the_trim_is_off_by_default() {
         .expect("a well-formed declaration is valid");
     let decl = &config.cache.providers[0];
     assert_eq!(decl.host, "gateway.example.com");
-    assert_eq!(decl.mode, agent_config::CACHE_MODE_EXPLICIT);
+    assert_eq!(decl.mode, h_agent_config::CACHE_MODE_EXPLICIT);
     assert_eq!(decl.ttl_ms, Some(300_000));
     assert!(decl.allows_history_rewrite);
     assert!(config.cache.prune.enabled);

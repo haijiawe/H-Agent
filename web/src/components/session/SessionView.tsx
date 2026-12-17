@@ -313,8 +313,8 @@ export function SessionView({
     };
   }, [api, sessionId, settled, subagentAttempt]);
 
-  // The delivery report is a cache written by `agent verify --session` and
-  // `agent pr`; it changes when a person runs one of those commands, never
+  // The delivery report is a cache written by `h-agent verify --session` and
+  // `h-agent pr`; it changes when a person runs one of those commands, never
   // during a turn. Read it on the same settle trigger as the subagent tree and
   // let a page reload be the only retry.
   const [delivery, setDelivery] = useState<DeliveryReport | null>(null);

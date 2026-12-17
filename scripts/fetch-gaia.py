@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the gated GAIA validation split into agent-evolution's local GAIA JSON shape.
+"""Fetch the gated GAIA validation split into H-Agent's local GAIA JSON shape.
 
 This script intentionally uses only the Python standard library. It never
 prints the token, and it only downloads the rows you ask for, plus their
@@ -11,7 +11,7 @@ Put the token in HF_TOKEN (or HUGGING_FACE_HUB_TOKEN); do not paste it into a
 chat or a command line that will be logged.
 
 Example:
-    python scripts/fetch-gaia.py --level 1 --limit 10 --out C:\\agent-evolution-target\\gaia-official
+    python scripts/fetch-gaia.py --level 1 --limit 10 --out C:\\H-Agent-target\\gaia-official
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ def token_from_environment() -> str:
 def request(url: str, token: str, *, retries: int = 3) -> urllib.request.addinfourl:
     headers = {
         "Authorization": f"Bearer {token}",
-        "User-Agent": "agent-evolution-gaia-fetch/0.1",
+        "User-Agent": "H-Agent-gaia-fetch/0.1",
     }
     last_error: Exception | None = None
     for attempt in range(retries):
@@ -285,7 +285,7 @@ def main(argv: list[str]) -> int:
 
         limit_flag = f" --gaia-limit {args.limit}" if args.limit else ""
         print(
-            f"next: agent-evolution eval --gaia {dataset_path} "
+            f"next: H-Agent eval --gaia {dataset_path} "
             f"--gaia-level {args.level}{limit_flag}"
         )
         return 0

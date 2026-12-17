@@ -12,9 +12,9 @@ mod common;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use agent_agent::{Agent, Options, ToolResult, ToolRunner};
-use agent_core::{Event, EventType};
-use agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
+use h_agent_agent::{Agent, Options, ToolResult, ToolRunner};
+use h_agent_core::{Event, EventType};
+use h_agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
 
 use common::{open_store, read_all, temp_log, Response, ScriptedProvider};
@@ -79,7 +79,7 @@ impl ToolRunner for Shrinking {
         specs
     }
 
-    fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
         self.ran.store(true, Ordering::SeqCst);
         Ok(ToolResult {
             output: format!("ran {}", call.name),

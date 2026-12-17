@@ -1,13 +1,13 @@
 //! Live `pty` tool acceptance. Run on Windows:
 //!
-//! `cargo test -p agent-tool --offline --test pty_live -- --ignored --nocapture`
+//! `cargo test -p h-agent-tool --offline --test pty_live -- --ignored --nocapture`
 
 use std::fs;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_tool::{Call, Limits, PtyTool, Tool};
+use h_agent_tool::{Call, Limits, PtyTool, Tool};
 use serde_json::{json, Value};
 
 fn scratch(tag: &str) -> PathBuf {

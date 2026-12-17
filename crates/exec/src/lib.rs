@@ -18,8 +18,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use agent_core::Result as CoreResult;
-pub use agent_core::{Error, ErrorKind};
+use h_agent_core::Result as CoreResult;
+pub use h_agent_core::{Error, ErrorKind};
 
 #[path = "process/buffer.rs"]
 mod buffer;
@@ -78,7 +78,7 @@ pub const ERR_SANDBOX: &str = "exec: sandbox refused the process";
 /// it before starting the child. An enforcer that wraps nothing never reads it,
 /// and the runner deletes it again in that case.
 ///
-/// `agent-sandbox` declares the same literal — the dependency direction (both
+/// `h-agent-sandbox` declares the same literal — the dependency direction (both
 /// sit above core, neither below the other) leaves no crate to share it with,
 /// so `crates/cli` holds a test that the two agree.
 pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
@@ -89,7 +89,7 @@ pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
 /// `Command` cannot report whether `env_clear` was called, so `wrap_command`
 /// cannot tell an isolated runner command from a normal one that inherits the
 /// host environment. The runner sets this marker before `apply`; a wrapper
-/// consumes and removes it. `agent-sandbox` declares the same literal and a
+/// consumes and removes it. `h-agent-sandbox` declares the same literal and a
 /// test in `crates/runtime` checks they agree.
 pub const ENV_ISOLATED_ENV: &str = "AGENT_EXEC_ENV_ISOLATED";
 

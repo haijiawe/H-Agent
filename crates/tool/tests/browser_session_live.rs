@@ -2,13 +2,13 @@
 //! Node helper, so it is ignored by default. Run it on a machine with Node 22
 //! and a Chromium browser:
 //!
-//! `cargo test -p agent-tool --offline --test browser_session_live -- --ignored --nocapture`
+//! `cargo test -p h-agent-tool --offline --test browser_session_live -- --ignored --nocapture`
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_tool::builtin::BrowserCheck;
-use agent_tool::{BrowserSessionTool, Call, Limits, Tool};
+use h_agent_tool::builtin::BrowserCheck;
+use h_agent_tool::{BrowserSessionTool, Call, Limits, Tool};
 use serde_json::json;
 
 fn scratch(tag: &str) -> PathBuf {

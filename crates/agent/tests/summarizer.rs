@@ -5,12 +5,12 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_agent::{
+use h_agent_agent::{
     clip_summary, strip_thinking, ProviderSummarizer, ERR_NO_SUMMARY_TEXT, ERR_SUMMARY_TOOL_CALL,
     ERR_SUMMARY_TRUNCATED,
 };
-use agent_core::{Event, EventType};
-use agent_llm::{Delta, Message, Role, ToolCallDelta, Usage};
+use h_agent_core::{Event, EventType};
+use h_agent_llm::{Delta, Message, Role, ToolCallDelta, Usage};
 use serde_json::json;
 
 use common::{Response, ScriptedProvider};
@@ -171,11 +171,11 @@ fn empty_history_skips_provider() {
 fn no_provider_or_model_is_an_error() {
     let no_provider = ProviderSummarizer::new(None, MODEL);
     let err = no_provider.summarize_messages(&two_messages()).unwrap_err();
-    assert_eq!(err.message(), "agent: summarizer has no provider");
+    assert_eq!(err.message(), "h-agent: summarizer has no provider");
 
     let no_model = ProviderSummarizer::new(Some(text_provider("x")), "");
     let err = no_model.summarize_messages(&two_messages()).unwrap_err();
-    assert_eq!(err.message(), "agent: summarizer has no model");
+    assert_eq!(err.message(), "h-agent: summarizer has no model");
 }
 
 #[test]

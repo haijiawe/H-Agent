@@ -4,7 +4,7 @@
 //! place that knows how to skip those flag values and honor `--`.
 
 /// Positional arguments of the subcommand, skipping flag values so that
-/// `agent plugin start --dir X foo` yields `foo` and not `X`.
+/// `h-agent plugin start --dir X foo` yields `foo` and not `X`.
 pub(crate) fn positional<'a>(args: &'a [String], command: &str, value_flags: &[&str]) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut i = 0;

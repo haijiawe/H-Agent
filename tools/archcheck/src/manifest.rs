@@ -130,7 +130,7 @@ fn parse_manifest(text: &str) -> Result<(String, Vec<Dependency>), String> {
                 if dependency_key.is_empty() {
                     continue;
                 }
-                // `core = { package = "agent-core", path = "../core" }`
+                // `core = { package = "h-agent-core", path = "../core" }`
                 // renames an internal crate; the architecture cares about the
                 // real crate name, not the local alias.
                 let real_name = inline_package_name(value).unwrap_or(dependency_key);
@@ -240,22 +240,22 @@ mod tests {
     fn reads_package_name_and_dependencies() {
         let (name, deps) = parse_manifest(
             "[package]\n\
-             name = \"agent-server\"\n\
+             name = \"h-agent-server\"\n\
              \n\
              [dependencies]\n\
-             agent-core = { path = \"../core\" }\n\
+             h-agent-core = { path = \"../core\" }\n\
              serde.workspace = true\n\
              \n\
              [dev-dependencies]\n\
-             agent-core = { path = \"../core\" }\n",
+             h-agent-core = { path = \"../core\" }\n",
         )
         .expect("valid manifest");
-        assert_eq!(name, "agent-server");
+        assert_eq!(name, "h-agent-server");
         assert_eq!(
             deps,
             vec![
                 Dependency {
-                    name: "agent-core".to_string(),
+                    name: "h-agent-core".to_string(),
                     line: 5
                 },
                 Dependency {
@@ -269,9 +269,9 @@ mod tests {
     #[test]
     fn follows_a_renamed_package() {
         let (_, deps) = parse_manifest(
-            "[package]\nname = \"agent-cli\"\n\n[dependencies]\ncore = { package = \"agent-core\", path = \"../core\" }\n",
+            "[package]\nname = \"h-agent-cli\"\n\n[dependencies]\ncore = { package = \"h-agent-core\", path = \"../core\" }\n",
         )
         .expect("valid manifest");
-        assert_eq!(deps[0].name, "agent-core");
+        assert_eq!(deps[0].name, "h-agent-core");
     }
 }

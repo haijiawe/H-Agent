@@ -19,7 +19,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use agent_sandbox::{available, new, Mode, Spec};
+use h_agent_sandbox::{available, new, Mode, Spec};
 
 fn scratch(name: &str) -> PathBuf {
     let path = std::env::temp_dir()
@@ -31,7 +31,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn helper() -> &'static str {
-    env!("CARGO_BIN_EXE_agent-sandbox-helper")
+    env!("CARGO_BIN_EXE_h-agent-sandbox-helper")
 }
 
 fn spec_in(mode: Mode, workspace: &Path) -> Spec {

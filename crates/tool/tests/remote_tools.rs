@@ -7,13 +7,13 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_exec::{Command as ExecCommand, Result as ExecResult, Runner};
-use agent_tool::builtin::environment::RemoteEnvironmentTool;
-use agent_tool::builtin::present::RemotePresentTool;
-use agent_tool::builtin::remote_fs::{RemoteFs, RemoteFsReadImage};
-use agent_tool::builtin::RemoteBrowserCheck;
-use agent_tool::truncate::DefaultLimits;
-use agent_tool::{Call, Tool};
+use h_agent_exec::{Command as ExecCommand, Result as ExecResult, Runner};
+use h_agent_tool::builtin::environment::RemoteEnvironmentTool;
+use h_agent_tool::builtin::present::RemotePresentTool;
+use h_agent_tool::builtin::remote_fs::{RemoteFs, RemoteFsReadImage};
+use h_agent_tool::builtin::RemoteBrowserCheck;
+use h_agent_tool::truncate::DefaultLimits;
+use h_agent_tool::{Call, Tool};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -41,7 +41,7 @@ impl ScriptedRunner {
 }
 
 impl Runner for ScriptedRunner {
-    fn run(&self, command: ExecCommand) -> agent_core::Result<ExecResult> {
+    fn run(&self, command: ExecCommand) -> h_agent_core::Result<ExecResult> {
         let joined = command.args.join(" ");
         let marker = Regex::new(r"__H_FS_[0-9]+_[0-9]+__")
             .expect("marker regex")
@@ -70,7 +70,7 @@ impl Runner for ScriptedRunner {
 }
 
 fn remote(replies: Vec<Reply>) -> RemoteFs {
-    let shell = agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
+    let shell = h_agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
     RemoteFs::new(shell).with_runner(Arc::new(ScriptedRunner::new(replies)))
 }
 
@@ -96,7 +96,7 @@ fn a_remote_png_arrives_as_an_image_part() {
     );
     assert_eq!(result.meta.get("remoteTarget"), Some(&json!("deploy@host")));
     match &result.parts[0] {
-        agent_llm::ContentPart::Image { media_type, data } => {
+        h_agent_llm::ContentPart::Image { media_type, data } => {
             assert_eq!(media_type, "image/png");
             assert_eq!(data.as_slice(), PNG);
         }
@@ -127,7 +127,7 @@ fn a_remote_environment_is_read_with_the_local_version_gate() {
     ]));
     let refused = bad.call(Call::new("c2", "environment", json!({}), "."));
     assert!(refused.is_error, "{}", refused.output);
-    assert_eq!(refused.code, agent_tool::CODE_UNSUPPORTED_ENVIRONMENT);
+    assert_eq!(refused.code, h_agent_tool::CODE_UNSUPPORTED_ENVIRONMENT);
 }
 
 #[test]
@@ -168,7 +168,7 @@ struct BrowserRunner {
 }
 
 impl Runner for BrowserRunner {
-    fn run(&self, command: ExecCommand) -> agent_core::Result<ExecResult> {
+    fn run(&self, command: ExecCommand) -> h_agent_core::Result<ExecResult> {
         let joined = command.args.join(" ");
         let stdout = if joined.contains("node ") {
             serde_json::to_vec(&self.report).expect("report json")
@@ -192,7 +192,7 @@ impl Runner for BrowserRunner {
 }
 
 fn browser_tool(report: Value) -> RemoteBrowserCheck {
-    let shell = agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
+    let shell = h_agent_tool::RemoteShell::new("deploy@host", "/srv/repo").expect("remote shell");
     let fs = RemoteFs::new(shell).with_runner(Arc::new(BrowserRunner { report }));
     RemoteBrowserCheck::new(fs)
 }
@@ -265,6 +265,6 @@ fn a_remote_browser_check_refuses_an_outside_file_url_before_ssh() {
         ".",
     ));
     assert!(result.is_error);
-    assert_eq!(result.code, agent_tool::builtin::CODE_BAD_URL);
+    assert_eq!(result.code, h_agent_tool::builtin::CODE_BAD_URL);
     assert!(result.output.contains("outside the remote workspace"));
 }

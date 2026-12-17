@@ -244,8 +244,8 @@ fn clean(values: &mut Vec<String>, field: &str) -> std::result::Result<(), Envir
     Ok(())
 }
 
-fn environment_spec(description: &str) -> agent_llm::ToolSpec {
-    agent_llm::ToolSpec {
+fn environment_spec(description: &str) -> h_agent_llm::ToolSpec {
+    h_agent_llm::ToolSpec {
         name: "environment".into(),
         description: description.into(),
         schema: json!({
@@ -264,7 +264,7 @@ impl Tool for EnvironmentTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
         environment_spec(
             "Read the repository's declared environment from .agent/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
         )
@@ -319,7 +319,7 @@ impl Tool for RemoteEnvironmentTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
         environment_spec(
             "Read the REMOTE repository's declared environment from .agent/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
         )

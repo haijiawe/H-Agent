@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use agent_core::Event;
+use h_agent_core::Event;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -76,8 +76,8 @@ impl Tool for SessionFind {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "session_find".into(),
             description: "Search the current session's append-only event log for a piece of text and return the events whose payload contains it, with the field it was found in and a short window around the match. Use this when you know what was said — an error message, a path, a command — but not when it happened; session_trace pages rows and session_summary counts them. Case-insensitive unless caseSensitive is true. Text is matched against the log's own payload, not against a rendering. It is read-only, reads the same fixed log as session_trace, and refuses a log from an unsupported version rather than searching part of it.\n\nExample: {\"query\":\"ENOENT\",\"type\":\"tool/result\",\"limit\":5}".into(),
             schema: json!({
@@ -342,7 +342,7 @@ fn snippet(text: &str, at: usize, needle_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::{Event, EventType};
+    use h_agent_core::{Event, EventType};
     use std::fs;
     use std::path::Path;
 

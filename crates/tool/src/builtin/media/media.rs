@@ -91,8 +91,8 @@ impl Tool for ReadMediaTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "read_media".into(),
             description: "Inspect an audio/video file: container, duration, codecs, resolution, \
                 sample rate and channels. `frames` needs an operator-supplied ffmpeg; `transcript` \
@@ -224,8 +224,8 @@ impl Tool for ReadMediaTool {
             }
             let bytes = data.len();
             result.parts.push(match wanted {
-                MediaKind::Audio => agent_llm::ContentPart::audio(media_type, data),
-                MediaKind::Video => agent_llm::ContentPart::video(media_type, data),
+                MediaKind::Audio => h_agent_llm::ContentPart::audio(media_type, data),
+                MediaKind::Video => h_agent_llm::ContentPart::video(media_type, data),
             });
             result = result
                 .with_meta("attached", json!(wanted.as_str()))
@@ -525,8 +525,8 @@ impl Tool for RemoteReadMediaTool {
         true
     }
 
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "read_media".into(),
             description: "Inspect an audio/video file in the REMOTE workspace: container, duration, \
                 codecs, resolution, sample rate and channels. `attach` returns the whole file (max 8 MiB) \
@@ -664,8 +664,8 @@ impl Tool for RemoteReadMediaTool {
                 };
             let bytes = data.len();
             result.parts.push(match wanted {
-                MediaKind::Audio => agent_llm::ContentPart::audio(media_type, data),
-                MediaKind::Video => agent_llm::ContentPart::video(media_type, data),
+                MediaKind::Audio => h_agent_llm::ContentPart::audio(media_type, data),
+                MediaKind::Video => h_agent_llm::ContentPart::video(media_type, data),
             });
             result = result
                 .with_meta("attached", json!(wanted.as_str()))
@@ -1312,7 +1312,7 @@ fn extract_frames(
     path: &Path,
     duration: f64,
     count: usize,
-) -> std::result::Result<(Vec<agent_llm::ContentPart>, Vec<String>), Result> {
+) -> std::result::Result<(Vec<h_agent_llm::ContentPart>, Vec<String>), Result> {
     let program = std::env::var("AGENT_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
     let mut parts = Vec::new();
     let mut notes = Vec::new();
@@ -1320,7 +1320,7 @@ fn extract_frames(
     for index in 0..count {
         let fraction = (index as f64 + 0.5) / count as f64;
         let at = (duration * fraction).max(0.0);
-        let command = agent_exec::Command::new(program.clone())
+        let command = h_agent_exec::Command::new(program.clone())
             .args(vec![
                 "-v".into(),
                 "error".into(),
@@ -1338,7 +1338,7 @@ fn extract_frames(
             ])
             .timeout(std::time::Duration::from_secs(30))
             .max_output_bytes(MAX_FRAME_BYTES);
-        let result = match agent_exec::Pipe.run(command) {
+        let result = match h_agent_exec::Pipe.run(command) {
             Ok(result) => result,
             Err(error) => {
                 return Err(Result::error(
@@ -1380,7 +1380,7 @@ fn extract_frames(
                 ),
             ));
         }
-        parts.push(agent_llm::ContentPart::image("image/png", result.stdout));
+        parts.push(h_agent_llm::ContentPart::image("image/png", result.stdout));
     }
     if parts.is_empty() {
         return Err(Result::error(
@@ -1414,11 +1414,11 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
             "read_media: AGENT_ASR_CMD must contain {input} so the audio path is passed explicitly",
         ));
     }
-    let command = agent_exec::Command::new(program)
+    let command = h_agent_exec::Command::new(program)
         .args(args)
         .timeout(std::time::Duration::from_secs(300))
         .max_output_bytes(4 << 20);
-    let result = agent_exec::Pipe.run(command).map_err(|error| {
+    let result = h_agent_exec::Pipe.run(command).map_err(|error| {
         Result::error(
             CODE_MEDIA_ASR,
             format!("read_media: cannot run AGENT_ASR_CMD: {}", error.message()),
@@ -1447,8 +1447,8 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_exec::Runner;
-    use agent_llm::ContentPart;
+    use h_agent_exec::Runner;
+    use h_agent_llm::ContentPart;
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     impl Runner for QueuedReplies {
-        fn run(&self, command: agent_exec::Command) -> agent_core::Result<agent_exec::Result> {
+        fn run(&self, command: h_agent_exec::Command) -> h_agent_core::Result<h_agent_exec::Result> {
             let joined = command.args.join(" ");
             let start = joined.find("__H_FS_").expect("script carries a marker");
             let rest = &joined[start..];
@@ -1475,7 +1475,7 @@ mod tests {
             let mut stdout = marker.as_bytes().to_vec();
             stdout.push(b'\n');
             stdout.extend_from_slice(&body);
-            Ok(agent_exec::Result {
+            Ok(h_agent_exec::Result {
                 stdout,
                 stderr: Vec::new(),
                 exit_code: 0,

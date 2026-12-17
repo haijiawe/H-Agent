@@ -8,11 +8,11 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex};
 
-use agent_agent::search::SearchingRunner;
-use agent_agent::{Cancel, EventLog, ToolResult, ToolRunner};
-use agent_core::{Error, ErrorKind, EventType, Result};
-use agent_llm::{ToolCall, ToolSpec};
-use agent_tool::{
+use h_agent_agent::search::SearchingRunner;
+use h_agent_agent::{Cancel, EventLog, ToolResult, ToolRunner};
+use h_agent_core::{Error, ErrorKind, EventType, Result};
+use h_agent_llm::{ToolCall, ToolSpec};
+use h_agent_tool::{
     Call as ToolCallInput, Executor, ExecutorOptions, Limits, Policy, Registry, Tool,
     CODE_CANCELLED, CODE_IO_ERROR,
 };
@@ -50,7 +50,7 @@ pub struct SendReceipt {
 }
 
 /// What a direct `Runner::run` call needs from its caller. The tool builds one
-/// of these internally; there is no context parameter on `agent_tool::Tool`.
+/// of these internally; there is no context parameter on `h_agent_tool::Tool`.
 #[derive(Clone, Default)]
 pub struct CallContext {
     /// Polled by the child agent at every stream boundary.
@@ -74,7 +74,7 @@ pub struct CallContext {
     /// Team workers use this to surface mailbox messages that arrive while the
     /// worker is running. Durable inbox rows remain the normal subagent path;
     /// this seam is for callers whose live channel lives outside the session log.
-    pub steering: Option<agent_agent::SteeringHook>,
+    pub steering: Option<h_agent_agent::SteeringHook>,
 }
 
 /// A counting semaphore with a cancellable wait: up to `capacity` children run
@@ -137,8 +137,8 @@ pub struct Runner {
 /// return its id before the model call begins.
 struct PreparedLocal {
     out: ChildRun,
-    store: Arc<agent_session::Store>,
-    agent: agent_agent::Agent,
+    store: Arc<h_agent_session::Store>,
+    agent: h_agent_agent::Agent,
     cancel: Cancel,
     worktree: Option<crate::worktree::Worktree>,
     mode: Mode,
@@ -194,7 +194,7 @@ struct NewChildPlan {
     mode: Mode,
     label: Option<String>,
     cancel: Cancel,
-    steering: Option<agent_agent::SteeringHook>,
+    steering: Option<h_agent_agent::SteeringHook>,
     backend: Option<Arc<dyn Backend>>,
 }
 
@@ -388,11 +388,11 @@ impl Runner {
                 format!("subagent: no such child session: {}", path.display()),
             ));
         }
-        let store = agent_session::Store::open(
+        let store = h_agent_session::Store::open(
             &path,
-            agent_session::Options {
+            h_agent_session::Options {
                 no_fsync: true,
-                ..agent_session::Options::default()
+                ..h_agent_session::Options::default()
             },
         )?;
         // Read-decide-append must be one transaction: another thread in this
@@ -416,7 +416,7 @@ impl Runner {
         // Stream the fold instead of cloning the whole child log into a Vec:
         // live delivery runs against long-running children and only needs the
         // inbox queues plus the last lifecycle boundary.
-        let mut pending = agent_agent::inbox::Inbox::default();
+        let mut pending = h_agent_agent::inbox::Inbox::default();
         let mut status = "empty";
         let mut saw_event = false;
         store.read_from(0, |event| {
@@ -430,7 +430,7 @@ impl Runner {
                 "session/end" => status = "finished",
                 _ => {}
             }
-            agent_agent::inbox::apply(&mut pending, event);
+            h_agent_agent::inbox::apply(&mut pending, event);
             Ok(())
         })?;
         if status == "finished" {
@@ -445,15 +445,15 @@ impl Runner {
                 format!("subagent: child {child_id} is not ready to receive messages ({status})"),
             ));
         }
-        let mut msg = agent_agent::inbox::Msg::new(text)?;
+        let mut msg = h_agent_agent::inbox::Msg::new(text)?;
         if !self.options.parent_session_id.trim().is_empty() {
             msg = msg.with_source(format!("agent:{}", self.options.parent_session_id));
         }
         let target = match delivery {
-            Delivery::Steer => agent_agent::inbox::Target::NextStep,
-            Delivery::Queue => agent_agent::inbox::Target::NextTurn,
+            Delivery::Steer => h_agent_agent::inbox::Target::NextStep,
+            Delivery::Queue => h_agent_agent::inbox::Target::NextTurn,
         };
-        let event = agent_agent::inbox::enqueue(child_id, target, &pending, &msg);
+        let event = h_agent_agent::inbox::enqueue(child_id, target, &pending, &msg);
         store.append(&event)?;
         let message_id = msg.id.clone();
         let started = status == "idle";
@@ -488,7 +488,7 @@ impl Runner {
 
     fn wake_locked(&self, child_id: &str) -> Result<Option<ChildRun>> {
         if self.options.canceller.is_cancelled() {
-            return Err(agent_agent::cancelled_error());
+            return Err(h_agent_agent::cancelled_error());
         }
         if self.resolve_backend()?.is_some() {
             return Err(Error::new(
@@ -516,11 +516,11 @@ impl Runner {
         out.steps = results.iter().map(|run| run.steps).sum();
         out.error = loop_error;
         out.cancelled = cancel.is_cancelled()
-            || last.reason == agent_agent::TURN_CANCELLED
+            || last.reason == h_agent_agent::TURN_CANCELLED
             || out
                 .error
                 .as_ref()
-                .map(agent_agent::is_cancelled)
+                .map(h_agent_agent::is_cancelled)
                 .unwrap_or(false);
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
@@ -638,7 +638,7 @@ impl Runner {
                         if let Some(tree) = &plan.worktree {
                             let _ = tree.discard();
                         }
-                        let _ = runner.leave_settlement(&Err(agent_core::Error::new(
+                        let _ = runner.leave_settlement(&Err(h_agent_core::Error::new(
                             ErrorKind::Refused,
                             format!("subagent: child {id} was cancelled before it started"),
                         )));
@@ -647,7 +647,7 @@ impl Runner {
                     let out = match runner.run_backend_child(&prompt, plan, backend, Some(identity))
                     {
                         Ok(out) => Ok(out),
-                        Err(error) if !error.message().contains(&id) => Err(agent_core::Error::new(
+                        Err(error) if !error.message().contains(&id) => Err(h_agent_core::Error::new(
                             error.kind(),
                             format!("child {id}: {}", error.message()),
                         )),
@@ -668,7 +668,7 @@ impl Runner {
                     if let Some(tree) = &plan.worktree {
                         let _ = tree.discard();
                     }
-                    let _ = runner.leave_settlement(&Err(agent_core::Error::new(
+                    let _ = runner.leave_settlement(&Err(h_agent_core::Error::new(
                         ErrorKind::Refused,
                         "subagent: the child was cancelled before it started",
                     )));
@@ -730,7 +730,7 @@ impl Runner {
         std::thread::spawn(move || {
             let cancel = Cancel::default();
             if !runner.acquire(&cancel) {
-                let _ = runner.leave_settlement(&Err(agent_core::Error::new(
+                let _ = runner.leave_settlement(&Err(h_agent_core::Error::new(
                     ErrorKind::Refused,
                     "subagent: the resumed child was cancelled before it started",
                 )));
@@ -784,16 +784,16 @@ impl Runner {
                 e.message()
             ),
         };
-        let store = agent_session::Store::open(path, agent_session::Options::default())?;
-        let mut pending = agent_agent::inbox::Inbox::default();
+        let store = h_agent_session::Store::open(path, h_agent_session::Options::default())?;
+        let mut pending = h_agent_agent::inbox::Inbox::default();
         store.read_from(0, |ev| {
-            agent_agent::inbox::apply(&mut pending, ev);
+            h_agent_agent::inbox::apply(&mut pending, ev);
             Ok(())
         })?;
-        let msg = agent_agent::inbox::Msg::new(notice)?.with_source("subagent");
-        let event = agent_agent::inbox::enqueue(
+        let msg = h_agent_agent::inbox::Msg::new(notice)?.with_source("subagent");
+        let event = h_agent_agent::inbox::enqueue(
             &self.options.parent_session_id,
-            agent_agent::inbox::Target::NextTurn,
+            h_agent_agent::inbox::Target::NextTurn,
             &pending,
             &msg,
         );
@@ -908,7 +908,7 @@ impl Runner {
         label: Option<&str>,
     ) -> Result<NewChildPlan> {
         if ctx.cancel.is_cancelled() || self.options.canceller.is_cancelled() {
-            return Err(agent_agent::cancelled_error());
+            return Err(h_agent_agent::cancelled_error());
         }
         let model = if model_override.trim().is_empty() {
             self.options.model.clone()
@@ -1242,7 +1242,7 @@ impl Runner {
 
         let store = Arc::new(store);
         let log: Arc<dyn EventLog> = store.clone();
-        let mut agent_opt = agent_agent::Options::new(
+        let mut agent_opt = h_agent_agent::Options::new(
             Arc::clone(&self.options.provider),
             log,
             model,
@@ -1257,7 +1257,7 @@ impl Runner {
         if let Some(steering) = steering {
             agent_opt.steering = Some(steering);
         }
-        let agent = match agent_agent::Agent::new(agent_opt) {
+        let agent = match h_agent_agent::Agent::new(agent_opt) {
             Ok(agent) => agent,
             Err(error) => {
                 if let Some(tree) = &worktree {
@@ -1301,11 +1301,11 @@ impl Runner {
         out.steps = run_result.steps;
         out.error = loop_error;
         out.cancelled = cancel.is_cancelled()
-            || run_result.reason == agent_agent::TURN_CANCELLED
+            || run_result.reason == h_agent_agent::TURN_CANCELLED
             || out
                 .error
                 .as_ref()
-                .map(agent_agent::is_cancelled)
+                .map(h_agent_agent::is_cancelled)
                 .unwrap_or(false);
 
         let facts = read_child_facts(&store);
@@ -1351,7 +1351,7 @@ impl Runner {
         out.worktree_diff = None;
         out.mode = mode;
         out.cancelled = true;
-        out.error = Some(agent_agent::cancelled_error());
+        out.error = Some(h_agent_agent::cancelled_error());
         if mode == Mode::OneShot {
             let _ = write_end(&store, &out.id, "aborted", 0);
         }
@@ -1385,7 +1385,7 @@ impl Runner {
         model_override: &str,
     ) -> Result<ChildRun> {
         if self.options.canceller.is_cancelled() {
-            return Err(agent_agent::cancelled_error());
+            return Err(h_agent_agent::cancelled_error());
         }
         // A backend resumes in the place the child actually ran. The local log
         // is only the truth for local children; a worker child's transcript is
@@ -1420,11 +1420,11 @@ impl Runner {
         out.steps = run_result.steps;
         out.error = loop_error;
         out.cancelled = cancel.is_cancelled()
-            || run_result.reason == agent_agent::TURN_CANCELLED
+            || run_result.reason == h_agent_agent::TURN_CANCELLED
             || out
                 .error
                 .as_ref()
-                .map(agent_agent::is_cancelled)
+                .map(h_agent_agent::is_cancelled)
                 .unwrap_or(false);
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
@@ -1442,8 +1442,8 @@ impl Runner {
         model_override: &str,
     ) -> Result<(
         ChildRun,
-        Arc<agent_session::Store>,
-        agent_agent::Agent,
+        Arc<h_agent_session::Store>,
+        h_agent_agent::Agent,
         Cancel,
         String,
     )> {
@@ -1480,7 +1480,7 @@ impl Runner {
         let tools = self.child_tools(&out.id, &workspace, None, out.depth, tool_filter.as_ref())?;
         let store = Arc::new(store);
         let log: Arc<dyn EventLog> = store.clone();
-        let mut agent_opt = agent_agent::Options::new(
+        let mut agent_opt = h_agent_agent::Options::new(
             Arc::clone(&self.options.provider),
             log,
             model.clone(),
@@ -1494,7 +1494,7 @@ impl Runner {
         let cancel = Cancel::default();
         agent_opt.cancel = cancel.clone();
 
-        let agent = agent_agent::Agent::new(agent_opt)?;
+        let agent = h_agent_agent::Agent::new(agent_opt)?;
         Ok((out, store, agent, cancel, model))
     }
 
@@ -1506,11 +1506,11 @@ impl Runner {
     /// uses, so claim/steer/empty-turn semantics have one implementation.
     fn drain_queued(
         &self,
-        agent: &agent_agent::Agent,
-        mut run_result: agent_agent::RunResult,
+        agent: &h_agent_agent::Agent,
+        mut run_result: h_agent_agent::RunResult,
         mut loop_error: Option<Error>,
         cancelled: bool,
-    ) -> (agent_agent::RunResult, Option<Error>) {
+    ) -> (h_agent_agent::RunResult, Option<Error>) {
         if cancelled {
             return (run_result, loop_error);
         }
@@ -1734,21 +1734,21 @@ impl Runner {
 #[cfg(test)]
 mod filter_tests {
     use super::*;
-    use agent_agent::ToolResult;
-    use agent_llm::Request;
+    use h_agent_agent::ToolResult;
+    use h_agent_llm::Request;
     use serde_json::json;
 
     struct NoProvider;
 
-    impl agent_llm::Provider for NoProvider {
-        fn stream(&self, _request: &Request) -> agent_core::Result<Box<dyn agent_llm::Stream>> {
+    impl h_agent_llm::Provider for NoProvider {
+        fn stream(&self, _request: &Request) -> h_agent_core::Result<Box<dyn h_agent_llm::Stream>> {
             Err(Error::new(ErrorKind::Refused, "no model in this test"))
         }
     }
 
     struct ParentTools;
 
-    impl agent_agent::ToolRunner for ParentTools {
+    impl h_agent_agent::ToolRunner for ParentTools {
         fn specs(&self) -> Vec<ToolSpec> {
             ["fs_read", "fs_write", TOOL_NAME]
                 .into_iter()
@@ -1760,7 +1760,7 @@ mod filter_tests {
                 .collect()
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: call.name,
                 is_error: false,
@@ -1772,11 +1772,11 @@ mod filter_tests {
         }
     }
 
-    fn runner(tools: Arc<dyn agent_agent::ToolRunner>) -> Arc<Runner> {
+    fn runner(tools: Arc<dyn h_agent_agent::ToolRunner>) -> Arc<Runner> {
         let dir = std::env::temp_dir().join(format!(
             "agent-subagent-filter-{}-{}",
             std::process::id(),
-            agent_core::now_millis()
+            h_agent_core::now_millis()
         ));
         let mut options = Options::new(
             Arc::new(NoProvider),
@@ -1790,7 +1790,7 @@ mod filter_tests {
 
     #[test]
     fn a_child_tool_filter_removes_tools_the_persona_did_not_allow() {
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ParentTools);
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ParentTools);
         let runner = runner(parent);
         let filter = ToolFilter {
             allow: Some(vec!["fs_read".into()]),
@@ -1810,7 +1810,7 @@ mod filter_tests {
 
     #[test]
     fn no_filter_keeps_the_old_inherit_everything_behaviour() {
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ParentTools);
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ParentTools);
         let runner = runner(parent);
         let child = runner
             .child_tools("child", "ws", None, 1, None)
@@ -1824,7 +1824,7 @@ mod filter_tests {
 
     struct ControlParentTools;
 
-    impl agent_agent::ToolRunner for ControlParentTools {
+    impl h_agent_agent::ToolRunner for ControlParentTools {
         fn specs(&self) -> Vec<ToolSpec> {
             ["fs_read", LIST_NAME, SEND_NAME]
                 .into_iter()
@@ -1836,7 +1836,7 @@ mod filter_tests {
                 .collect()
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             Ok(ToolResult {
                 output: format!("parent-bound:{}", call.name),
                 ..ToolResult::default()
@@ -1846,7 +1846,7 @@ mod filter_tests {
 
     #[test]
     fn a_child_does_not_inherit_control_tools_bound_to_its_parent() {
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ControlParentTools);
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ControlParentTools);
         let runner = runner(parent);
         // DEFAULT_MAX_DEPTH is 1: a child at depth 1 cannot have children, so it
         // must not see control tools at all — especially not the parent's copies.
@@ -1864,9 +1864,9 @@ mod filter_tests {
         let dir = std::env::temp_dir().join(format!(
             "agent-subagent-control-rebind-{}-{}",
             std::process::id(),
-            agent_core::now_millis()
+            h_agent_core::now_millis()
         ));
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ControlParentTools);
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ControlParentTools);
         let mut options = Options::new(
             Arc::new(NoProvider),
             &dir,
@@ -1906,11 +1906,11 @@ mod filter_tests {
 
     #[test]
     fn search_mode_keeps_core_and_loads_the_hidden_long_tail() {
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ParentTools);
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ParentTools);
         let dir = std::env::temp_dir().join(format!(
             "agent-subagent-search-{}-{}",
             std::process::id(),
-            agent_core::now_millis()
+            h_agent_core::now_millis()
         ));
         let mut options = Options::new(
             Arc::new(NoProvider),
@@ -1957,7 +1957,7 @@ mod filter_tests {
         struct WorkspaceParent {
             seen: Arc<Mutex<String>>,
         }
-        impl agent_agent::ToolRunner for WorkspaceParent {
+        impl h_agent_agent::ToolRunner for WorkspaceParent {
             fn specs(&self) -> Vec<ToolSpec> {
                 vec![ToolSpec {
                     name: "fs_write".to_string(),
@@ -1965,10 +1965,10 @@ mod filter_tests {
                     schema: json!({"type":"object"}),
                 }]
             }
-            fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
+            fn run(&self, _call: ToolCall) -> h_agent_core::Result<ToolResult> {
                 panic!("the child must retarget the workspace, not reuse the parent root")
             }
-            fn run_in(&self, _call: ToolCall, workspace: &str) -> agent_core::Result<ToolResult> {
+            fn run_in(&self, _call: ToolCall, workspace: &str) -> h_agent_core::Result<ToolResult> {
                 *self.seen.lock().expect("seen") = workspace.to_string();
                 Ok(ToolResult {
                     output: "written".to_string(),
@@ -1978,7 +1978,7 @@ mod filter_tests {
         }
 
         let seen = Arc::new(Mutex::new(String::new()));
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(WorkspaceParent {
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(WorkspaceParent {
             seen: Arc::clone(&seen),
         });
         let runner = runner(parent);
@@ -2008,7 +2008,7 @@ mod filter_tests {
         struct VerifyingParent {
             calls: Arc<Mutex<Vec<(String, String)>>>,
         }
-        impl agent_agent::ToolRunner for VerifyingParent {
+        impl h_agent_agent::ToolRunner for VerifyingParent {
             fn specs(&self) -> Vec<ToolSpec> {
                 ["fs_write", "verify"]
                     .into_iter()
@@ -2019,10 +2019,10 @@ mod filter_tests {
                     })
                     .collect()
             }
-            fn run(&self, _call: ToolCall) -> agent_core::Result<ToolResult> {
+            fn run(&self, _call: ToolCall) -> h_agent_core::Result<ToolResult> {
                 panic!("a child must go through run_in")
             }
-            fn run_in(&self, call: ToolCall, workspace: &str) -> agent_core::Result<ToolResult> {
+            fn run_in(&self, call: ToolCall, workspace: &str) -> h_agent_core::Result<ToolResult> {
                 self.calls
                     .lock()
                     .expect("calls")
@@ -2044,7 +2044,7 @@ mod filter_tests {
         }
 
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(VerifyingParent {
+        let parent: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(VerifyingParent {
             calls: Arc::clone(&calls),
         });
         let runner = runner(parent);
@@ -2128,10 +2128,10 @@ fn guard(inner: Arc<dyn Tool>, terminated: Option<&Arc<AtomicBool>>) -> Arc<dyn 
 /// successful `structured_output` result, then read `args` from the `tool/call`
 /// with that same `callId`. Only the last successful submission can exist
 /// because the guard rejects every later call.
-fn read_structured(store: &agent_session::Store) -> Option<Value> {
+fn read_structured(store: &h_agent_session::Store) -> Option<Value> {
     let mut accepted: std::collections::HashSet<String> = std::collections::HashSet::new();
     if store
-        .read_from(0, |event: &agent_core::Event| {
+        .read_from(0, |event: &h_agent_core::Event| {
             if event.typ.as_str() != EventType::TOOL_RESULT.as_str() {
                 return Ok(());
             }
@@ -2157,7 +2157,7 @@ fn read_structured(store: &agent_session::Store) -> Option<Value> {
 
     let mut structured = None;
     if store
-        .read_from(0, |event: &agent_core::Event| {
+        .read_from(0, |event: &h_agent_core::Event| {
             if event.typ.as_str() != EventType::TOOL_CALL.as_str() {
                 return Ok(());
             }
@@ -2180,7 +2180,7 @@ fn read_structured(store: &agent_session::Store) -> Option<Value> {
     structured
 }
 
-/// Adapt a parent `ToolRunner` tool into a `agent_tool::Tool` so it can sit in
+/// Adapt a parent `ToolRunner` tool into a `h_agent_tool::Tool` so it can sit in
 /// the child registry. The parent's own policy stays with the parent; the
 /// child executor applies its own policy around this call, using the same
 /// optional standing approver the host gave the runner.
@@ -2198,7 +2198,7 @@ impl Tool for AdaptedTool {
         self.spec.clone()
     }
 
-    fn call(&self, call: ToolCallInput) -> agent_tool::Result {
+    fn call(&self, call: ToolCallInput) -> h_agent_tool::Result {
         let call_id = call.id.clone();
         let tool_name = call.name.clone();
         let tc = ToolCall {
@@ -2211,7 +2211,7 @@ impl Tool for AdaptedTool {
                 .runner
                 .run_in_preapproved(tc, &self.workspace, call.approved_escalation)
             {
-                Ok(r) => agent_tool::Result {
+                Ok(r) => h_agent_tool::Result {
                     output: r.output,
                     truncated: r.truncated,
                     is_error: r.is_error,
@@ -2225,15 +2225,15 @@ impl Tool for AdaptedTool {
                     parts: r.parts,
                 },
                 Err(e) => {
-                    let code = if agent_agent::is_cancelled(&e) {
+                    let code = if h_agent_agent::is_cancelled(&e) {
                         CODE_CANCELLED
                     } else {
                         CODE_IO_ERROR
                     };
-                    agent_tool::Result::error(code, e.message())
+                    h_agent_tool::Result::error(code, e.message())
                 }
             };
-        if !result.is_error && self.verify_allowed && agent_tool::is_edit_tool(&tool_name) {
+        if !result.is_error && self.verify_allowed && h_agent_tool::is_edit_tool(&tool_name) {
             if let Some(only) = self.runner.auto_verify() {
                 let verify = ToolCall {
                     id: format!("{call_id}#verify"),
@@ -2245,7 +2245,7 @@ impl Tool for AdaptedTool {
                     .run_in_preapproved(verify, &self.workspace, false)
                 {
                     Ok(v) => {
-                        let verify = agent_tool::Result {
+                        let verify = h_agent_tool::Result {
                             output: v.output,
                             truncated: v.truncated,
                             is_error: v.is_error,
@@ -2273,14 +2273,14 @@ impl Tool for AdaptedTool {
     }
 }
 
-/// A `agent_tool::Executor` wrapped as the agent's `ToolRunner`. Executor owns
+/// A `h_agent_tool::Executor` wrapped as the agent's `ToolRunner`. Executor owns
 /// policy, limits and the optional host-supplied approver; it also records the
 /// tool decision and duration in the event payload via `tool/result` meta.
 struct ChildToolRunner {
     registry: Arc<Registry>,
     policy: Option<Arc<dyn Policy>>,
     /// `None` unless the host gave a standing grant. The child cannot prompt.
-    approver: Option<Arc<dyn agent_tool::Approver>>,
+    approver: Option<Arc<dyn h_agent_tool::Approver>>,
     limits: Limits,
     workspace: String,
 }
@@ -2294,14 +2294,14 @@ impl ChildToolRunner {
                 approver: self.approver.clone(),
                 limits: self.limits,
                 workspace: self.workspace.clone(),
-                spill_bytes: agent_tool::executor::DEFAULT_SPILL_BYTES,
-                batch_max: agent_tool::DEFAULT_BATCH_MAX,
+                spill_bytes: h_agent_tool::executor::DEFAULT_SPILL_BYTES,
+                batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },
         )
     }
 
-    fn adapt(result: agent_tool::Result) -> ToolResult {
+    fn adapt(result: h_agent_tool::Result) -> ToolResult {
         ToolResult {
             output: result.output,
             is_error: result.is_error,

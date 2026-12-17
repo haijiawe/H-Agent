@@ -1,4 +1,4 @@
-//! The server's own fold and `agent_session::SessionView` must answer the
+//! The server's own fold and `h_agent_session::SessionView` must answer the
 //! same title, status, turns, workspace and model for one log.
 //!
 //! The store's rebuild was moved onto `SessionView`; the server still keeps an
@@ -11,8 +11,8 @@
 use std::fs;
 use std::path::Path;
 
-use agent_core::Event;
-use agent_session::{Projection, SessionView};
+use h_agent_core::Event;
+use h_agent_session::{Projection, SessionView};
 use common::Fixture;
 use serde_json::{json, Value};
 

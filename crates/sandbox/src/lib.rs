@@ -15,8 +15,8 @@
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use agent_core::Result as CoreResult;
-pub use agent_core::{Error, ErrorKind};
+use h_agent_core::Result as CoreResult;
+pub use h_agent_core::{Error, ErrorKind};
 
 #[path = "platform/noop.rs"]
 mod noop;
@@ -61,7 +61,7 @@ pub const ERR_CLOSED: &str = "sandbox: enforcer is closed";
 /// `raw_arg` text is invisible to `Command::get_args` and a rebuild from program
 /// and args would re-quote it. The wrapper reads it, appends it verbatim to the
 /// child's line and removes it before starting the child. The literal is
-/// declared a second time in `agent-exec` (the two crates sit side by side and
+/// declared a second time in `h-agent-exec` (the two crates sit side by side and
 /// neither may depend on the other); `crates/cli` has a test that they agree.
 pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
 
@@ -76,7 +76,7 @@ pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
 /// `wrap_command` preserves their normal inheritance instead of dropping
 /// `SystemRoot` and failing every spawn.
 ///
-/// The literal is declared a second time in `agent-exec`, and a test in
+/// The literal is declared a second time in `h-agent-exec`, and a test in
 /// `crates/runtime` checks both spellings agree.
 pub const ENV_ISOLATED_ENV: &str = "AGENT_EXEC_ENV_ISOLATED";
 
@@ -93,7 +93,7 @@ pub enum Mode {
 
 impl Mode {
     /// The config spelling. This exact string is what appears in config files
-    /// and in `agent doctor` output, so it is part of the contract.
+    /// and in `h-agent doctor` output, so it is part of the contract.
     pub fn as_str(self) -> &'static str {
         match self {
             Mode::ReadOnly => "read-only",
@@ -185,7 +185,7 @@ pub struct Spec {
     pub net_allowlist: Vec<String>,
     /// The executable that hosts the re-exec wrapper, when that is not this
     /// process. The wrapper must call [`maybe_exec_helper`] as its first
-    /// statement; `agent` does, and so does the sandbox's own test child. A
+    /// statement; `h-agent` does, and so does the sandbox's own test child. A
     /// host library that embeds this crate points it at itself.
     pub wrapper: Option<String>,
 }
@@ -246,7 +246,7 @@ pub struct Support {
     /// Whether a restriction is actually installed right now. `false` from
     /// [`available`] is a statement about that call, not about the machine.
     pub enforced: bool,
-    /// Human-readable explanation, used by `agent doctor` and error messages.
+    /// Human-readable explanation, used by `h-agent doctor` and error messages.
     pub detail: String,
 }
 
@@ -271,7 +271,7 @@ impl Logger for NoopLogger {
 /// Implementations must be idempotent and safe to call from several threads:
 /// the tool layer can run concurrent commands under one enforcer.
 pub trait Enforcer: Send + Sync {
-    /// Stable name used in errors and `agent doctor`.
+    /// Stable name used in errors and `h-agent doctor`.
     fn name(&self) -> &str;
 
     /// What this enforcer actually installed.
@@ -455,7 +455,7 @@ fn new_with(
 }
 
 /// Report what this host can enforce without installing anything. Used by
-/// `agent doctor`; `enforced` is always `false` here because nothing was
+/// `h-agent doctor`; `enforced` is always `false` here because nothing was
 /// installed by this call.
 pub fn available() -> Support {
     current_platform().support()
@@ -521,7 +521,7 @@ pub fn maybe_exec_helper() {
 
 /// Whether this host can create the Windows write-restricted token. Consulted by
 /// the Windows enforcer so `support()` describes the machine, not a constant, and
-/// by `agent doctor`.
+/// by `h-agent doctor`.
 #[cfg(target_os = "windows")]
 pub fn windows_acl_available() -> bool {
     windows_acl::available()
@@ -541,7 +541,7 @@ pub fn appcontainer_available() -> bool {
 ///
 /// See `appcontainer::prune` for why this is maintenance rather than tidiness.
 #[cfg(target_os = "windows")]
-pub fn prune_appcontainer_profiles() -> agent_core::Result<appcontainer::PruneReport> {
+pub fn prune_appcontainer_profiles() -> h_agent_core::Result<appcontainer::PruneReport> {
     appcontainer::prune()
 }
 

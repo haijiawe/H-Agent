@@ -5,10 +5,10 @@
 //! this file carries the smallest fixture it needs: one temp data dir, one
 //! server on an ephemeral port, one authenticated JSON request helper.
 
-use agent_core::Event;
-use agent_goal::StopReason;
-use agent_server::api::Options;
-use agent_server::Server;
+use h_agent_core::Event;
+use h_agent_goal::StopReason;
+use h_agent_server::api::Options;
+use h_agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -228,9 +228,9 @@ fn a_session_with_no_goal_answers_null() {
 fn an_active_goal_is_reported_with_the_round_that_comes_next() {
     let fixture = Fixture::start("active");
     let session = fixture.create_session();
-    let goal = agent_goal::Goal::new("g1", "ship the goal route", 10);
-    fixture.append(&session, agent_goal::goal_created(&session, &goal));
-    fixture.append(&session, agent_goal::goal_continued(&session, &goal, 1));
+    let goal = h_agent_goal::Goal::new("g1", "ship the goal route", 10);
+    fixture.append(&session, h_agent_goal::goal_created(&session, &goal));
+    fixture.append(&session, h_agent_goal::goal_continued(&session, &goal, 1));
 
     let (status, body) = fixture.goal(&session);
     assert_eq!(status, 200);
@@ -256,12 +256,12 @@ fn an_active_goal_is_reported_with_the_round_that_comes_next() {
 fn a_finished_goal_has_no_next_round() {
     let fixture = Fixture::start("blocked");
     let session = fixture.create_session();
-    let goal = agent_goal::Goal::new("g1", "ship the goal route", 10);
-    fixture.append(&session, agent_goal::goal_created(&session, &goal));
-    fixture.append(&session, agent_goal::goal_continued(&session, &goal, 1));
+    let goal = h_agent_goal::Goal::new("g1", "ship the goal route", 10);
+    fixture.append(&session, h_agent_goal::goal_created(&session, &goal));
+    fixture.append(&session, h_agent_goal::goal_continued(&session, &goal, 1));
     fixture.append(
         &session,
-        agent_goal::goal_ended(&session, &goal, StopReason::Blocked, Some("no token")),
+        h_agent_goal::goal_ended(&session, &goal, StopReason::Blocked, Some("no token")),
     );
 
     let (status, body) = fixture.goal(&session);

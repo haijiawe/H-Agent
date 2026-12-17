@@ -6,8 +6,8 @@
 //! boundary at all. Interrupt is real: it writes the same marker file the
 //! runner polls.
 
-use agent_server::api::Options;
-use agent_server::control_route::{
+use h_agent_server::api::Options;
+use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply,
     McpReport, McpTool, McpUpdateRequest, MutationReply, PrPublishReply, PrPublishRequest, Problem,
     PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
@@ -15,8 +15,8 @@ use agent_server::control_route::{
     SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
     TeamStopReply,
 };
-use agent_server::Server;
-use agent_subagent::{CatalogEntry, Mode};
+use h_agent_server::Server;
+use h_agent_subagent::{CatalogEntry, Mode};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -638,7 +638,7 @@ fn a_new_subagent_gets_an_id_a_name_and_a_catalog_row_before_the_process_starts(
     // runner rejects ids containing `_`, so an `s_…` value would pass this
     // route, write a catalog row, and then fail in a process nobody can see.
     assert!(
-        agent_subagent::is_child_id(&child),
+        h_agent_subagent::is_child_id(&child),
         "spawn returned a non-child id: {child:?}"
     );
     assert_eq!(value["name"], json!("agent-1"));

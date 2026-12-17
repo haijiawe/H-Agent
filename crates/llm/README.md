@@ -3,7 +3,7 @@ dir: crates/llm
 layer: L2
 role: provider contract and SSE clients for OpenAI-compatible, Anthropic Messages, Gemini and Responses APIs
 public: [Provider, Stream, Request, Message, ToolSpec, Delta, Usage, Aggregator, ProviderError, Client, Options, Api, OpenAiStream, Canceller, CacheMode, CacheScope, CachePolicy, policy_for, host_key, tools_fingerprint, GatedProvider, prefix_group_key, GATE_WAIT]
-may_import: [agent-core]
+may_import: [h-agent-core]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet
@@ -22,13 +22,13 @@ Anthropic 适配器把 system 消息提到顶层 `system`，把连续 tool resul
 
 ### 短期 token
 
-`Options { api_key_provider: Some(Arc::new(|| ...)), .. }` 让每条请求在写头之前取一次凭证，而不是在 `Client::new` 时固定。`agent auth` 用它把 OAuth refresh token 换成 access token；长命的 `agent web` 不会在启动时钉住一个一小时后过期的 token。返回 `Err(String)` 会变成一条 `transport` 错误，消息只含提供方给的诊断，不含 token 本身。带 provider 时四种线路都发 `Authorization: Bearer`——OAuth 的凭证格式与静态 API key 不同，Anthropic 的静态 key 仍走 `x-api-key`，Gemini 仍走 `x-goog-api-key`。
+`Options { api_key_provider: Some(Arc::new(|| ...)), .. }` 让每条请求在写头之前取一次凭证，而不是在 `Client::new` 时固定。`h-agent auth` 用它把 OAuth refresh token 换成 access token；长命的 `h-agent web` 不会在启动时钉住一个一小时后过期的 token。返回 `Err(String)` 会变成一条 `transport` 错误，消息只含提供方给的诊断，不含 token 本身。带 provider 时四种线路都发 `Authorization: Bearer`——OAuth 的凭证格式与静态 API key 不同，Anthropic 的静态 key 仍走 `x-api-key`，Gemini 仍走 `x-goog-api-key`。
 
 订阅端点不是另一种线路，只是在同一方言上加约束：`Options.system_prefix` 在 Anthropic body 的 system 最前面放 Claude Code 身份语，`Options.extra_headers` 补 `anthropic-beta`/`user-agent`/`x-app`；`Api::Codex` 仍编 Responses body，但多写 `store:false`，并从 access token 的 `https://api.openai.com/auth.chatgpt_account_id` claim 生成 `chatgpt-account-id`，再加 `OpenAI-Beta: responses=experimental` 与 `originator`。这些值只在真实订阅登录时由 CLI 填入，普通 API key 路径不受影响。
 
 ### 前缀缓存的能力表
 
-`cache.rs` 只回答一个问题：**这条线路对前缀缓存承诺了什么**。`CacheMode`（automatic/explicit/unknown）、`CacheScope`（shared/account/unknown）、`CachePolicy`（再加 TTL、静态前缀、是否允许改写历史），内置表里只有厂商文档明确写过的三行（`api.openai.com`、`api.deepseek.com`、`api.anthropic.com`），**都不允许改写历史**；不认识的 host 一律是 `UNKNOWN`，也就是「不知道，因此不许可」。`host_key` 把 base URL 归一成 host（保留端口，IPv6 字面量不吃端口剥离），`tools_fingerprint` 按请求顺序串 name/description/规范 JSON schema 再取指纹。这张表是**声明**，不是探测：它不猜供应商行为，只让循环与 `agent trace` 有同一个可引用的答案。`mode = explicit` 时，`anthropic.rs` 在 system、最后一个工具、最后一条消息的最后一个内容块各发一个 `cache_control:{"type":"ephemeral"}` 断点；`automatic` 与 `unknown` 的请求字节不变。
+`cache.rs` 只回答一个问题：**这条线路对前缀缓存承诺了什么**。`CacheMode`（automatic/explicit/unknown）、`CacheScope`（shared/account/unknown）、`CachePolicy`（再加 TTL、静态前缀、是否允许改写历史），内置表里只有厂商文档明确写过的三行（`api.openai.com`、`api.deepseek.com`、`api.anthropic.com`），**都不允许改写历史**；不认识的 host 一律是 `UNKNOWN`，也就是「不知道，因此不许可」。`host_key` 把 base URL 归一成 host（保留端口，IPv6 字面量不吃端口剥离），`tools_fingerprint` 按请求顺序串 name/description/规范 JSON schema 再取指纹。这张表是**声明**，不是探测：它不猜供应商行为，只让循环与 `h-agent trace` 有同一个可引用的答案。`mode = explicit` 时，`anthropic.rs` 在 system、最后一个工具、最后一条消息的最后一个内容块各发一个 `cache_control:{"type":"ephemeral"}` 断点；`automatic` 与 `unknown` 的请求字节不变。
 
 ### 并发冷启动闸门
 
@@ -52,7 +52,7 @@ Anthropic 适配器把 system 消息提到顶层 `system`，把连续 tool resul
 
 ## 依赖与边界
 
-不要导入 `agent-session`：provider 不该知道日志存在，否则「重放一条流」就没法做单元测试。不要加 async 运行时；流在调用线程上读。
+不要导入 `h-agent-session`：provider 不该知道日志存在，否则「重放一条流」就没法做单元测试。不要加 async 运行时；流在调用线程上读。
 
 ## 不要做
 

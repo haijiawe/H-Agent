@@ -3,7 +3,7 @@ dir: crates/server
 layer: L3
 role: HTTP/1.1 and WebSocket over the session log
 public: [Server, OpenTurn, Call, Reply, Report, Entry]
-may_import: [agent-core, agent-session, agent-protocol, agent-agent, agent-goal, agent-subagent, agent-schedule, agent-runtime]
+may_import: [h-agent-core, h-agent-session, h-agent-protocol, h-agent-agent, h-agent-goal, h-agent-subagent, h-agent-schedule, h-agent-runtime]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet
@@ -16,10 +16,11 @@ gate: cargo run -q -p archcheck --offline
 
 ## 目录
 
-`src/` 根只放 `lib.rs` 和冻结的 `api.rs`。模块按 HTTP 传输、进程管理、会话投影、协作、工作区、交付、知识七个功能域归档；`lib.rs` 的 `#[path]` 保持 `crate::server`、`crate::workspace_route` 等原模块路径，外部 `agent_server::...` 不用改。
+`src/` 根只放 `lib.rs`；冻结的 API 边界收在 `src/api/`（`api/mod.rs`）。模块按 HTTP 传输、进程管理、会话投影、协作、工作区、交付、知识七个功能域归档；`lib.rs` 的 `#[path]` 保持 `crate::server`、`crate::workspace_route` 等原模块路径，外部 `h_agent_server::...` 不用改。
 
 | 目录 | 负责什么 |
 | --- | --- |
+| `src/api/` | 冻结的公开 API 边界：`Options`、`TurnRunner`、`EventWriter` 等（`api/mod.rs`） |
 | `src/http/` | HTTP/1.1 listener、请求分派、WebSocket 帧、限流、路由表；`src/http/server/` 是 listener 的静态资源、终端、读写和会话状态子模块 |
 | `src/admin/` | capabilities、doctor、index、provider、已见模型这些进程级管理面 |
 | `src/session/` | 单个会话的 plan、activity、goal、inbox、schedule 和 token 用量投影 |
@@ -45,7 +46,7 @@ gate: cargo run -q -p archcheck --offline
 impl Server {
     /// Validate options, prepare the data directory, load or create the bearer
     /// token, and prepare embedded assets. No listener is opened yet.
-    pub fn new(options: Options) -> agent_core::Result<Self>;
+    pub fn new(options: Options) -> h_agent_core::Result<Self>;
 
     /// The bearer token the service accepts (also written to `<dataDir>/token`).
     pub fn token(&self) -> &str;
@@ -55,39 +56,39 @@ impl Server {
     pub fn addr(&self) -> Option<String>;
 
     /// Like `addr()`, but returns an error instead of `None` before bind.
-    pub fn bound_addr(&self) -> agent_core::Result<String>;
+    pub fn bound_addr(&self) -> h_agent_core::Result<String>;
 
     /// Request graceful shutdown. Idempotent.
-    pub fn shutdown(&self) -> agent_core::Result<()>;
+    pub fn shutdown(&self) -> h_agent_core::Result<()>;
 
     /// Bind and serve on the current thread; returns when shutdown completes.
     /// This is **blocking** and does **not** own a thread — the caller decides
     /// how to schedule it (e.g. `std::thread::spawn`). A non-loopback bind is
     /// refused with `server: refusing to bind "<addr>": protocol 1 is loopback only`.
-    pub fn listen_and_serve(&self) -> agent_core::Result<()>;
+    pub fn listen_and_serve(&self) -> h_agent_core::Result<()>;
 
     /// Serve on an already-bound listener (useful for tests that bind first).
-    pub fn serve_listener(&self, listener: std::net::TcpListener) -> agent_core::Result<()>;
+    pub fn serve_listener(&self, listener: std::net::TcpListener) -> h_agent_core::Result<()>;
 
     /// Create a session directly, without going through HTTP. The HTTP
     /// `POST /api/sessions` route calls the same validation.
     pub fn create_session(
         &self,
-        request: &agent_protocol::CreateSessionRequest,
-    ) -> agent_core::Result<agent_protocol::CreateSessionResponse>;
+        request: &h_agent_protocol::CreateSessionRequest,
+    ) -> h_agent_core::Result<h_agent_protocol::CreateSessionResponse>;
 
     /// Append a fully-formed event to a session log and return its sequence.
     pub fn append_event(
         &self,
         session_id: &str,
-        event: &agent_core::Event,
-    ) -> agent_core::Result<u64>;
+        event: &h_agent_core::Event,
+    ) -> h_agent_core::Result<u64>;
     pub fn last_seq(&self, session_id: &str) -> u64;
     pub fn path(&self, session_id: &str) -> std::path::PathBuf;
 
     /// Every session whose newest turn is still open, newest session first.
     /// A fact about the logs, not a claim about which host owns them.
-    pub fn open_turns(&self) -> agent_core::Result<Vec<OpenTurn>>;
+    pub fn open_turns(&self) -> h_agent_core::Result<Vec<OpenTurn>>;
 }
 
 impl EventWriter for Server { /* append, last_seq, path */ }
@@ -106,7 +107,7 @@ impl EventWriter for Server { /* append, last_seq, path */ }
 
 ## 依赖与边界
 
-运行时依赖限于 `agent-core`、`agent-session`、`agent-protocol`、`agent-goal`、`agent-subagent`、`serde`、`serde_json`（见 `Cargo.toml`）。不要把 agent 逻辑放进来：服务端读日志、追加 intake 记录、把轮次交给 `TurnRunner`；它不得拥有 provider 或工具注册表。审批超时是一个由日志承诺下来的决定，所以这个决定在与其他所有变更相同的追加锁之下被追加。
+运行时依赖限于 `h-agent-core`、`h-agent-session`、`h-agent-protocol`、`h-agent-goal`、`h-agent-subagent`、`serde`、`serde_json`（见 `Cargo.toml`）。不要把 agent 逻辑放进来：服务端读日志、追加 intake 记录、把轮次交给 `TurnRunner`；它不得拥有 provider 或工具注册表。审批超时是一个由日志承诺下来的决定，所以这个决定在与其他所有变更相同的追加锁之下被追加。
 
 ### 内嵌 UI 的构建步骤
 

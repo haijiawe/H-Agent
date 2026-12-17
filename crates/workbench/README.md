@@ -4,18 +4,18 @@ layer: L1
 role: 把 Markdown 写的工作台能力包读成可校验的声明
 public: [Error, ErrorKind, Result, Workbench, Set, CatalogEntry, Dock, Tab, scan, builtin, prompt_for, missing_tools, effective_tools, valid_slug, ERROR_CODES, DOCKS, TABS, KEYS, PACK_FILE]
 may_import: []
-must_not: [agent-core, agent-config, agent-session, agent-tool, serde, tokio]
-gate: cargo test -p agent-workbench --offline
+must_not: [h-agent-core, h-agent-config, h-agent-session, h-agent-tool, serde, tokio]
+gate: cargo test -p h-agent-workbench --offline
 ---
 
-# agent-workbench
+# h-agent-workbench
 
 ## 做什么
 
 读 `workbenches/<slug>/WORKBENCH.md`：frontmatter 是声明，正文是系统提示词。
 产出一个被校验过的 `Set`，以及两个纯函数，把声明变成工具名单。
 
-三条决定，和 `agent-experts` 同源：
+三条决定，和 `h-agent-experts` 同源：
 
 1. **拒绝，不警告。** 读不懂的包是错误，文案里带文件路径和修法。警告会让半个包
    启动一个会话，而丢掉的那半通常正是约束它的那半。
@@ -29,7 +29,8 @@ gate: cargo test -p agent-workbench --offline
 | 目录 | 放什么 |
 | --- | --- |
 | `support/` | 共享的 frontmatter 解析、文件读取、错误和引用工具 |
-| 根目录 | `pack`：读取 `WORKBENCH.md`、内置包、工具收窄 |
+| `pack/` | 读取 `WORKBENCH.md`、内置包、工具收窄（`pack/mod.rs`） |
+| `store/` | 把工作台包写回磁盘：`Draft` 序列化并回读校验（`store/mod.rs`） |
 
 `src/lib.rs` 只放模块清单和 re-export。
 

@@ -34,29 +34,29 @@ crate 是 Cargo 在编译期唯一强制的依赖边，所以这张层图用 cra
 
 | Crate | 层 | 持有什么 | 不许做什么 |
 | --- | --- | --- | --- |
-| `agent-core` | L0 | 事件信封、id、规范 JSON、错误种类 | import 任何其他 agent crate |
-| `agent-config` | L0 | 配置文件、home 目录、默认值、校验 | 知道会话的存在 |
-| `agent-exec` | L1 | spawn、stdio、超时、进程树清理、沙箱钩子 | 知道工具或会话 |
-| `agent-sandbox` | L1 | 遏制：job object、bwrap/Landlock、`sandbox-exec` | 知道模型 |
-| `agent-session` | L2 | 只追加日志、投影、压缩、决策、fork | 在自己的日志之外做 I/O |
-| `agent-llm` | L2 | provider 契约、OpenAI 兼容的 SSE 客户端 | 知道会话 |
-| `agent-tool` | L2 | 注册表、执行器、策略、审批、内置工具 | 自己决定策略 |
-| `agent-protocol` | L2 | 服务端与 UI 共用的 wire 类型 | 依赖服务端 |
-| `agent-net` | L1 | 阻塞式 HTTP(S) 客户端、HTML 转文本、重定向 | 知道工具或模型 |
-| `agent-store` | L2 | SQLite 索引、FTS 搜索、重建 | 拥有事件日志 |
-| `agent-subagent` | L2 | 跑在自己日志上的嵌套 agent | 无深度限制地跑 |
-| `agent-mcp` | L1 | MCP stdio/HTTP 客户端 | 知道会话或工具 |
-| `agent-skill` | L1 | 技能 frontmatter 扫描 | import 任何 agent crate |
-| `agent-goal` | L2 | goal 生命周期作为事件、折叠、续跑提示词 | 自己写事件 |
-| `agent-schedule` | L2 | rrule 子集换算成时刻、任务注册表、到期时间 | 跑一个 turn |
-| `agent-market` | L2 | 索引解析、校验和验证安装、感知篡改的卸载 | 在消化 tarball 之前信任它 |
-| `agent-experts` | L1 | 带封闭 YAML 子集的 Markdown 专家/团队名册 | 伸手进技能或会话 |
-| `agent-plugin` | L2 | 走 stdio JSON-RPC 的插件宿主，一套协议，没有第二种传输 | 没有清单就跑插件 |
-| `agent-team` | L2 | 共享任务板上的并行 worker | 让两个 worker 写同一个 scope |
-| `agent-context` | L2 | 事件日志之上的可寻址块：区间、账本、事件 | 写日志 |
-| `agent-kernel` | L3 | 门面：把宿主必须拿到的类型重新导出一次，让二改只依赖一个箱子 | 有任何逻辑 |
-| `agent-server` | L3 | 日志之上的 HTTP/1.1 + WebSocket | 装 agent 逻辑 |
-| `agent-cli` | L3 | `agent` 二进制 | 持有本该属于某个 crate 的逻辑 |
+| `h-agent-core` | L0 | 事件信封、id、规范 JSON、错误种类 | import 任何其他 agent crate |
+| `h-agent-config` | L0 | 配置文件、home 目录、默认值、校验 | 知道会话的存在 |
+| `h-agent-exec` | L1 | spawn、stdio、超时、进程树清理、沙箱钩子 | 知道工具或会话 |
+| `h-agent-sandbox` | L1 | 遏制：job object、bwrap/Landlock、`sandbox-exec` | 知道模型 |
+| `h-agent-session` | L2 | 只追加日志、投影、压缩、决策、fork | 在自己的日志之外做 I/O |
+| `h-agent-llm` | L2 | provider 契约、OpenAI 兼容的 SSE 客户端 | 知道会话 |
+| `h-agent-tool` | L2 | 注册表、执行器、策略、审批、内置工具 | 自己决定策略 |
+| `h-agent-protocol` | L2 | 服务端与 UI 共用的 wire 类型 | 依赖服务端 |
+| `h-agent-net` | L1 | 阻塞式 HTTP(S) 客户端、HTML 转文本、重定向 | 知道工具或模型 |
+| `h-agent-store` | L2 | SQLite 索引、FTS 搜索、重建 | 拥有事件日志 |
+| `h-agent-subagent` | L2 | 跑在自己日志上的嵌套 agent | 无深度限制地跑 |
+| `h-agent-mcp` | L1 | MCP stdio/HTTP 客户端 | 知道会话或工具 |
+| `h-agent-skill` | L1 | 技能 frontmatter 扫描 | import 任何 agent crate |
+| `h-agent-goal` | L2 | goal 生命周期作为事件、折叠、续跑提示词 | 自己写事件 |
+| `h-agent-schedule` | L2 | rrule 子集换算成时刻、任务注册表、到期时间 | 跑一个 turn |
+| `h-agent-market` | L2 | 索引解析、校验和验证安装、感知篡改的卸载 | 在消化 tarball 之前信任它 |
+| `h-agent-experts` | L1 | 带封闭 YAML 子集的 Markdown 专家/团队名册 | 伸手进技能或会话 |
+| `h-agent-plugin` | L2 | 走 stdio JSON-RPC 的插件宿主，一套协议，没有第二种传输 | 没有清单就跑插件 |
+| `h-agent-team` | L2 | 共享任务板上的并行 worker | 让两个 worker 写同一个 scope |
+| `h-agent-context` | L2 | 事件日志之上的可寻址块：区间、账本、事件 | 写日志 |
+| `h-agent-kernel` | L3 | 门面：把宿主必须拿到的类型重新导出一次，让二改只依赖一个箱子 | 有任何逻辑 |
+| `h-agent-server` | L3 | 日志之上的 HTTP/1.1 + WebSocket | 装 agent 逻辑 |
+| `h-agent-cli` | L3 | `h-agent` 二进制 | 持有本该属于某个 crate 的逻辑 |
 
 `tools/archcheck` 读 `architecture.yaml` 和 crate 清单，当某条边指向上层时让构建失败。它和 Go 那个是同一个工具，是重新推导的而不是翻译的：在 Rust 里这个检查很便宜，因为 `Cargo.toml` 本来就说出了真相。
 
@@ -115,7 +115,7 @@ Go 树写的它，这棵树在测试里读它。Go 树现在已经没了，所�
 - **比字节相等，不比结构相等。** `ok_minimal_event` 断言的是精确的那一行，键序也算，因为它是 Go 写入器产出的。
 - **conformance 运行器是共用的，不是复制的。** 它读同一个目录；加一个用例就是同时加给两种语言。
 
-`cargo test -p agent-core` 已经跑通了全部 21 个用例，并逐字节复现了每一个 `canonical` 数组（W0，2026-11-16）。
+`cargo test -p h-agent-core` 已经跑通了全部 21 个用例，并逐字节复现了每一个 `canonical` 数组（W0，2026-11-16）。
 
 ## 6. 波次
 
@@ -123,26 +123,26 @@ Go 树写的它，这棵树在测试里读它。Go 树现在已经没了，所�
 
 | 波 | 交付 | 验收 | 状态（2026-11-16） |
 | --- | --- | --- | --- |
-| **W0** | workspace、`.cargo/config.toml`、`agent-core`（event、ids、规范 JSON、errors）、conformance 运行器、这份文档 | 21/21 用例；规范字节一致；`cargo test` 绿 | 已交付，`04ebb4f` |
-| **W1** | `agent-session`（存储、恢复、投影）、`agent-config`、`agent-exec`、`agent-sandbox`、`agent-cli`（version/help/doctor）、`tools/archcheck` | 5 份 fixture 日志重放出 golden 投影；撕裂尾部被修好；`--version` < 30 ms；`doctor` 打印十项检查 | 已交付，`1b5ef75` |
-| **W2** | `agent-llm`（SSE）、带重试/取消/转向的 agent 循环 | fixture 流驱动一整个 turn；事件顺序匹配 `tests/golden/agent/text-turn.json` | 已交付，`1242294` |
-| **W3** | `agent-tool`（注册表、执行器、策略、审批、7 个内置工具、危险清单） | 一次工具调用端到端执行；审批在询问之前就被记录；被拒路径产生 `denied`/`denied_refused` | 随 W2 一起交付，`1242294` |
-| **W4** | `agent-protocol`、`agent-server`（HTTP + WS）、内嵌 UI、`agent chat`/`agent web` | API 契约 §4 满足；WS 帧；React 构建从二进制里提供 | 已交付，`4002c60` |
-| **W5** | 索引（`rusqlite`）、import、MCP、skills、subagent | `agent index --rebuild` / `--search`；`agent import` 复现旧树；一个假 MCP 服务器的工具出现了 | 已交付，`4002c60` |
+| **W0** | workspace、`.cargo/config.toml`、`h-agent-core`（event、ids、规范 JSON、errors）、conformance 运行器、这份文档 | 21/21 用例；规范字节一致；`cargo test` 绿 | 已交付，`04ebb4f` |
+| **W1** | `h-agent-session`（存储、恢复、投影）、`h-agent-config`、`h-agent-exec`、`h-agent-sandbox`、`h-agent-cli`（version/help/doctor）、`tools/archcheck` | 5 份 fixture 日志重放出 golden 投影；撕裂尾部被修好；`--version` < 30 ms；`doctor` 打印十项检查 | 已交付，`1b5ef75` |
+| **W2** | `h-agent-llm`（SSE）、带重试/取消/转向的 agent 循环 | fixture 流驱动一整个 turn；事件顺序匹配 `tests/golden/agent/text-turn.json` | 已交付，`1242294` |
+| **W3** | `h-agent-tool`（注册表、执行器、策略、审批、7 个内置工具、危险清单） | 一次工具调用端到端执行；审批在询问之前就被记录；被拒路径产生 `denied`/`denied_refused` | 随 W2 一起交付，`1242294` |
+| **W4** | `h-agent-protocol`、`h-agent-server`（HTTP + WS）、内嵌 UI、`h-agent chat`/`h-agent web` | API 契约 §4 满足；WS 帧；React 构建从二进制里提供 | 已交付，`4002c60` |
+| **W5** | 索引（`rusqlite`）、import、MCP、skills、subagent | `h-agent index --rebuild` / `--search`；`agent import` 复现旧树；一个假 MCP 服务器的工具出现了 | 已交付，`4002c60` |
 | **W6** | bench、release、docs | 可移植的六指标 bench；三个原生发布 runner；本文的每一条主张都被测量 | 已交付，`4002c60` |
 
 ### W1 证据（在本机测的，不是从报告里引的）
 
 - `pwsh -File check.ps1`（fmt → clippy `-D warnings` → archcheck → workspace 测试）：**ok**。
-- `agent --version`：**10.5 ms**，二进制 **1.64 MB**（Go：11 ms / 13.1 MB）。
-- `agent doctor`：热态 **4 ms** 完成十项检查。Rust 移植最初为磁盘检查去 spawn PowerShell（664–1379 ms）；现在它从 `windows-sys 0.52` 调
+- `h-agent --version`：**10.5 ms**，二进制 **1.64 MB**（Go：11 ms / 13.1 MB）。
+- `h-agent doctor`：热态 **4 ms** 完成十项检查。Rust 移植最初为磁盘检查去 spawn PowerShell（664–1379 ms）；现在它从 `windows-sys 0.52` 调
   `GetDiskFreeSpaceExW`——这个依赖已经通过 `ring` 在 lock 文件里了，不是新加的。
 - 交叉检查：`x86_64-unknown-linux-gnu` 与 `aarch64-apple-darwin` 退出 0。
 - 测试：session 21、exec 25、sandbox 11、cli 12、config 11、core 15、
   archcheck 27。沙箱套件刻意分配 1 GiB 来证明 job object 的上限；它那句
   "memory allocation failed" 是预期的信号，不是失败的测试。
-- `tools/archcheck` 用故意违规来证明自己的规则：在 `crates/core/Cargo.toml` 里造一条向上的边，它报出 `edge.upward: agent-core (L0) depends on
-  agent-exec (L1)` 并以 1 退出。
+- `tools/archcheck` 用故意违规来证明自己的规则：在 `crates/core/Cargo.toml` 里造一条向上的边，它报出 `edge.upward: h-agent-core (L0) depends on
+  h-agent-exec (L1)` 并以 1 退出。
 
 本机没装 GNU `make`（只有 `nmake`，那只是把配方回显出来），所以 `check.ps1` 用与 Makefile 相同的顺序跑同样的四步。
 
@@ -150,7 +150,7 @@ Go 树写的它，这棵树在测试里读它。Go 树现在已经没了，所�
 
 `crates/llm/src/contract/contract.rs` 归消费方所有，不归写 provider 的那一波。它在三个 agent 并行开工之前就冻结了 `Role`、`Message`、`ToolCall`、`ToolSpec`、
 `Request::validate`、`Usage`、`Delta`、`Stream`、`Provider`、`ProviderError` 和
-`Aggregator`，好让 agent 循环和 SSE 客户端对着同一批形状编译。`agent-agent` 同样定义了自己那个窄的 `ToolExecutor`（`describe`/`execute`，历史别名 `ToolRunner`）；W3 的 `agent-tool` 后来去实现它，而不是两个 crate 互相等。`agent-agent` 在
+`Aggregator`，好让 agent 循环和 SSE 客户端对着同一批形状编译。`h-agent-agent` 同样定义了自己那个窄的 `ToolExecutor`（`describe`/`execute`，历史别名 `ToolRunner`）；W3 的 `h-agent-tool` 后来去实现它，而不是两个 crate 互相等。`h-agent-agent` 在
 `architecture.yaml` 里声明为 L2，这次拆分没有给 workspace 加任何新依赖。
 
 Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来，而那也是最便宜的证明——wire 契约守住了。
@@ -158,11 +158,11 @@ Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来�
 ### W2/W3 证据（在本机测的）
 
 - `pwsh -File check.ps1`：**ok**，W2/W3 落地后整个 workspace 都过。
-- `agent-llm`：35 个集成测试，包括 🚀 内部发生的 UTF-8 切分、一个 256 KiB 的工具参数片段、精确的 `[0, 1, 0, 1]` 调用索引、秒数与 HTTP-date 两种形式的 Retry-After、key 脱敏，以及 `[DONE]` 门控。`https://` base 用的是 workspace 冻结的 rustls 栈，不是只做 TCP 的桩。
-- `agent-agent`：8 个循环测试 + 9 个摘要器测试。剥掉 `ts`/`id` 之后，golden 的两步 turn 与
+- `h-agent-llm`：35 个集成测试，包括 🚀 内部发生的 UTF-8 切分、一个 256 KiB 的工具参数片段、精确的 `[0, 1, 0, 1]` 调用索引、秒数与 HTTP-date 两种形式的 Retry-After、key 脱敏，以及 `[DONE]` 门控。`https://` base 用的是 workspace 冻结的 rustls 栈，不是只做 TCP 的桩。
+- `h-agent-agent`：8 个循环测试 + 9 个摘要器测试。剥掉 `ts`/`id` 之后，golden 的两步 turn 与
   `tests/golden/agent/text-turn.json` 一致。冻结的
   `contract.rs` 没有被 provider 或循环的 agent 编辑过。
-- `agent-tool`：把任务书里那个手写正则换成 workspace 的 `regex`
+- `h-agent-tool`：把任务书里那个手写正则换成 workspace 的 `regex`
   crate 之后，31 个测试。那个更笨的匹配器会改变模型从 `fs_grep` 看到的东西——这是移植不能发出去的行为差异。
 - `DEFAULT_SUMMARY_BYTES` 最初被 agent 写成 8 KiB；负责人改成了 **2048**，与 Go 的 `session.DefaultSummaryBytes`
   （`forge-go/internal/session/compact.go:513`）和 `m4-surface.md` §4 一致。换一个默认值会静默改变一个被恢复的会话记住什么。
@@ -171,10 +171,10 @@ Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来�
 ### W4–W6 证据（在本机测的）
 
 - `cargo build --release --offline`：退出 0，原生二进制 **4,368,896 B**。Go 的 release 二进制是 13.1 MB；差距主要是 Go 的运行时加两套 HTTP/TLS 栈，不是缺功能。
-- `agent --version` 在 bench 测试台里 **5 ms** 返回；Go 树记录的数字是 7.21 ms。`agent doctor` 在热态个位数毫秒内打印十项检查；沙箱那项是一个 WARN，精确点名这台主机遏制了什么、没遏制什么。
+- `h-agent --version` 在 bench 测试台里 **5 ms** 返回；Go 树记录的数字是 7.21 ms。`h-agent doctor` 在热态个位数毫秒内打印十项检查；沙箱那项是一个 WARN，精确点名这台主机遏制了什么、没遏制什么。
 - 未改动的 React 树构建出的 Web 资源干净（`index-3Y85-UxI.js` 265.72 kB / gzip 81.64 kB），`crates/server/build.rs` 在下一次服务端重建时内嵌 `web/dist`。34 个 HTTP conformance 用例对着真实的 Rust loopback 服务器跑；另有六个服务端测试覆盖 WebSocket 帧、升级前策略、静态缓存头、内嵌 UI、cookie 认证，以及取消/转向。
-- `agent-store` 在反复运行中最好成绩是 **335 ms** 重建 1,000 个会话 / 100,000 个事件（预算 10 s）。`agent-mcp` 有 43 个测试覆盖 stdio 与 HTTP/SSE，`agent-skill` 21 个覆盖 fixture 与一次 golden 扫描，`agent-subagent` 22 个含嵌套委派。
-- `agent chat`/`agent web` 接进了 `crates/cli`，带上 Go 的开关、退出码、golden 事件顺序、`RecordingApprover` 和每 turn 的适配器。浏览器的答复由 HTTP 层写入，带 `decidedBy:"user"`；被取消/超时的询问由适配器写入，带 `decidedBy:"cancelled"|"timeout"|"error"`，与冻结契约一致。
+- `h-agent-store` 在反复运行中最好成绩是 **335 ms** 重建 1,000 个会话 / 100,000 个事件（预算 10 s）。`h-agent-mcp` 有 43 个测试覆盖 stdio 与 HTTP/SSE，`h-agent-skill` 21 个覆盖 fixture 与一次 golden 扫描，`h-agent-subagent` 22 个含嵌套委派。
+- `h-agent chat`/`h-agent web` 接进了 `crates/cli`，带上 Go 的开关、退出码、golden 事件顺序、`RecordingApprover` 和每 turn 的适配器。浏览器的答复由 HTTP 层写入，带 `decidedBy:"user"`；被取消/超时的询问由适配器写入，带 `decidedBy:"cancelled"|"timeout"|"error"`，与冻结契约一致。
 - `tools/bench` 在一棵稳定的树上把 **windows/amd64、rustc 1.96.0** 记进
   `scripts/bench/baseline.json`：version start 5.14 ms、append fsync 4,501/s、append batch 76,942/s、replay 10k 159,766/s、projection 10k 92,313/s、event roundtrip 2,843 ns/op。之后一次 `-strict` 运行六项指标全过（fsync 摆动了 18%，在它刻意设的 35% 存储容差之内）。debug 测试台的数字被丢弃了：它们量的是测试台，不是 release 构建。
 - `.github/workflows/release.yml` 用三个**原生** runner（Windows、
@@ -208,7 +208,7 @@ Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来�
 | 把"唯一性"当成全局的 | 同样的混淆会让 `session export` 拒绝一份 id 来自其他工具的日志，或者让 W5 的索引键在 `(session, id)` 而不是 `(session, seq)` 上。 | events-v1 §9 |
 | 一个"看起来已完成"的占位 | `crates/{llm,protocol,server,tool}` 里只有一句点名自己属于哪一波的文档注释。它们的 README 写着 `public: []` 并说明**计划**做什么，因为半成品比空的更难被发现。 | AGENTS.md 法则 3 |
 | 一个投影出空的 fixture | `web_compaction_folds_closed_turns_into_one_summary` 的第一版给每条记录都塞了 `{"turn": n}`。摘要器投影的是 `text`，所以历史出来是空的，`summarize_messages` 走了它那条"一条消息（系统提示词）"的分支，**返回了空字符串且没有报错**——测试败在载荷上，不是败在压缩上。塞产品真正会写的东西，否则 fixture 什么都没量。 | m4 表面（`text` 才是被投影的字段） |
-| 两个写者，一道守卫 | `agent_session::compact` 拒绝空摘要（`ERR_EMPTY_SUMMARY`），而 `agent chat` 通过 `compact_log` 继承了这道守卫。`agent web` 自己手工拼摘要事件并直接调摘要器，所以它没有守卫：一份记录投影不出任何消息的日志，会把几百条记录换成一个空摘要。现在守卫也在 `crates/cli/src/web/runner.rs` 里，由
+| 两个写者，一道守卫 | `h_agent_session::compact` 拒绝空摘要（`ERR_EMPTY_SUMMARY`），而 `h-agent chat` 通过 `compact_log` 继承了这道守卫。`h-agent web` 自己手工拼摘要事件并直接调摘要器，所以它没有守卫：一份记录投影不出任何消息的日志，会把几百条记录换成一个空摘要。现在守卫也在 `crates/cli/src/web/runner.rs` 里，由
 `web_compaction_refuses_an_empty_summary` 钉住（前后日志字节完全相同）。一个共用的 helper 本可以让这不可能发生；对同一个库的两次调用不是一条代码路径。 | 会话压缩不变量 |
 | 一个把被它守的 bug 编码进去的测试 | 握手测试断言 RFC 样例的 `Sec-WebSocket-Accept` 时**不带**它末尾的 `=`，而 WebSocket 语料在比较前把两边的 `=` 都裁掉了。于是一个丢掉填充的服务端能通过 100% 的套件，却对每个浏览器都失败：浏览器是逐字节比较 accept 的。SHA-1 是 20 字节，所以正确的值永远以单个 `=` 结尾。现在两处断言都要求它。当一个测试比较某种编码时，就比整个编码。 | RFC 6455 §4.2.2、api.md §3 |
 | 一个真实客户端做不出来的流程 | `api.md` 描述了一个浏览器：在 WebSocket 升级时发 `X-AGENT-Protocol`，并出示一个"带外设好的" cookie。页面两样都做不到：它不能设置握手头，而产品里也从来没有任何东西设过那个 cookie。所有测试都过了，因为测试自己写裸握手、想设什么头就设什么头。这个问题是靠把发出去的 bundle 放进真实浏览器驱动才发现的；见 `docs/ops/web-ui.md`。一个只有手写客户端才能执行的协议步骤，等于没实现，只是被写进了文档。 | api.md §2、§3 |
@@ -227,14 +227,14 @@ Windows AppContainer 又带来四个陷阱，全都对编译检查和只检查�
 | re-exec 上的 `env_clear()` 是个 bug | 包装层被以净化过的环境启动，于是它没有 `SystemRoot`，它自己的 `CreateProcessW` 以 `ERROR_ENVVAR_NOT_FOUND`（203）失败——而手工跑同一条命令却好的，因为手工的 shell 有环境。`env_clear` 的意思是"没有环境"，不是"没有额外变量"：改为复制调用方显式的 `env`/`env_remove` 调用。 | 先继承，再减。 |
 | 一个没有工具能用的正确沙箱 | 遏制生效了，而 `git` 坏了，因为 AppContainer 起来时什么都不能读，而 Go 树从来不需要授予**读**权限。内核层的修复（一个 `extra_read` 列表，按 `extra_write` 的方式解析）本身不够：得有人决定**哪些**路径，而那个决定属于一个可审的文件，不属于一个 C struct。 | 机制在
 `crates/sandbox`，策略在 `crates/cli/src/admin/grants.rs`，外加一个能替换它的配置键。 |
-| 悄悄禁用了严格路径的残留物 | 攒了 106 个 `agent.sandbox.*` profile，profile 服务开始拒绝新名字——沙箱于是退到共享身份，那比完全访问**窄**，但不再是每 workspace 一份。profile 服务没有枚举调用，所以这些残留物直到去数目录才被发现。 | `agent doctor --prune-profiles`，以及一个被公告出来而不是悄悄采取的退路。 |
+| 悄悄禁用了严格路径的残留物 | 攒了 106 个 `agent.sandbox.*` profile，profile 服务开始拒绝新名字——沙箱于是退到共享身份，那比完全访问**窄**，但不再是每 workspace 一份。profile 服务没有枚举调用，所以这些残留物直到去数目录才被发现。 | `h-agent doctor --prune-profiles`，以及一个被公告出来而不是悄悄采取的退路。 |
 | 一个正确但不可用的授权 | 只给 `~/.gitconfig` 授读仍然失败：工具会先 stat 路径的每一段，所以 `AppData\Local` 上缺一个 `FILE_TRAVERSE`，就在 `git` 打开任何东西之前把它杀了。缺的那个权限在**另一个对象**上，不是被授权的那个。 | 授权要走上层目录，而测试的文件放在三层之下。 |
 | 一次要花几分钟的权限变更 | 让那次上行在**写**的时候变便宜才是陷阱：设置 DACL 会让 Windows 重新评估整个子树的继承——`%TEMP%` 9 s，`AppData` 20 s，profile 根 25 s，`E:\` 160 s。每条命令要花几分钟的正确代码，是一个带着合理借口的坏产品。 | 跳过 ACL 已经给了权限的目录（通过 `GetEffectiveRightsFromAclW` 询问）、永不碰卷根、把 workspace 授权限制在目录本身，并且当真发生停顿时把停顿打印出来。 |
 | 一个活得比真相更久的重试 | 清理 57 个残留 profile 花了 182 s 却一个都没删掉：每个名字都被 `0x80070005` 拒绝，因为 profile 服务在那一刻拒绝**一切**，而一次全新的创建证明了这一点。按项重试把一个共享条件当成了 57 个独立失败。 | 用完整预算探一次，第一次探测失败且什么都没删时就停下，并说明服务正在拒绝——3.9 s 和一个运维能据以行动的答案。 |
 | 一个你没测过的相关性 | 两个变量一起动：在 `D:\魔改版Agent框架\...` 下 profile 失败，在 `%TEMP%` 下成功，于是路径里的非 ASCII 字符看起来像原因，还造了一个**永远不可能生效**的绕法（从 ASCII 副本 re-exec）——失败的那个进程连副本的目录都建不出来。真正的变量是强制完整性标签：项目树被标成 `Low`，它的二进制以 Low 完整性运行，而一个 Low 进程既不能写 `%LOCALAPPDATA%`，也不能读一个 Medium 对象的 DACL。每个"语言"实验都是在带标签的树里跑的；每个"对照"都在树外。 | 一次只改一个变量；当一个假设预言了某个机制时，去看那个机制（`whoami /groups` 显示出 `Mandatory Label\Low` 只差一条命令）。然后让失败点名那个条件、并打印修法，而不是留一个把它藏起来的绕法。 |
 | 一个用错边界去比较的身份检查 | `integrity_rid() < 0x1000` 永远不会触发，因为 Low **就是** `0x1000`；那条提示恰好在它为它而写的那台主机上保持沉默。 | 对着你真正想表达的那条边界比较（`< Medium, 0x2000`），并用含义而不是例子给常量命名。 |
 | 一个清理自己父目录的测试 | 桥接测试把插件根目录直接建在 `%TEMP%` 里，结束时删掉 `root.parent()`——那正是 `TEMP` 本身。Windows 拒绝删除打开的文件，所以这个破坏几个月都不可见；托管的 Linux 作业拥有 `/tmp`，把它删了，顺手带走其他每个测试的临时目录。 | 每测试一个 base 目录（`<base>/plugins`、`<base>/experts`）；测试只许删自己的。 |
-| 一个把某台机器网络状况编码进去的构建开关 | `agent-bench` 会调 `cargo build -p agent-cli` 并总是带 `--offline`，这在有镜像的开发机上是对的，在 registry 为空的 runner 上是致命的（`failed to download aho-corasick`）。 | 由调用方决定：离线机上 `AGENT_BENCH_OFFLINE=1`，工作流里不设。 |
+| 一个把某台机器网络状况编码进去的构建开关 | `h-agent-bench` 会调 `cargo build -p h-agent-cli` 并总是带 `--offline`，这在有镜像的开发机上是对的，在 registry 为空的 runner 上是致命的（`failed to download aho-corasick`）。 | 由调用方决定：离线机上 `AGENT_BENCH_OFFLINE=1`，工作流里不设。 |
 | 一个在这里是一段、在那里是两段的路径 | `.cargo/config.toml` 钉了 `target-dir = "D:/agent-target/h"` 来躲 MSVC 的 `D8050`。对 Linux 的加载器来说那是一段含冒号的字符串，ubuntu 作业于是死在 `failed to join paths from $LD_LIBRARY_PATH together`。 | 受版本管理的文件里不钉任何机器相关路径；在本地脚本里推导，让 CI 设自己的。 |
 
 ## 9. 风险

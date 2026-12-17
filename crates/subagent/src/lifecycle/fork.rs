@@ -17,8 +17,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use agent_core::{Error, ErrorKind, Event, EventType, Result};
-use agent_session::Store;
+use h_agent_core::{Error, ErrorKind, Event, EventType, Result};
+use h_agent_session::Store;
 use serde_json::Value;
 
 use crate::child::{child_log_path, is_session_id};
@@ -105,9 +105,9 @@ pub(crate) fn read_completed(opt: &Options, parent_id: &str) -> Result<ParentHis
     }
     let store = Store::open(
         &path,
-        agent_session::Options {
+        h_agent_session::Options {
             no_fsync: true,
-            ..agent_session::Options::default()
+            ..h_agent_session::Options::default()
         },
     )?;
 

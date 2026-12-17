@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agent_core::ErrorKind;
-use agent_team::{Journal, JOURNAL_DIR};
+use h_agent_core::ErrorKind;
+use h_agent_team::{Journal, JOURNAL_DIR};
 
 fn temp_dir(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -128,9 +128,9 @@ fn a_transaction_writes_all_entries_or_none() {
     );
 
     // Aborted transaction: the staged entry is discarded, nothing is appended.
-    let refused: agent_core::Result<()> = journal.transact("lead-t", |txn| {
+    let refused: h_agent_core::Result<()> = journal.transact("lead-t", |txn| {
         txn.record("should-not-land", "")?;
-        Err(agent_core::Error::new(ErrorKind::Refused, "abort"))
+        Err(h_agent_core::Error::new(ErrorKind::Refused, "abort"))
     });
     assert!(refused.is_err());
     assert_eq!(

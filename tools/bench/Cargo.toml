@@ -1,5 +1,5 @@
 [package]
-name = "agent-bench"
+name = "h-agent-bench"
 description = "cross-platform performance harness and per-platform baseline gate"
 version.workspace = true
 edition.workspace = true
@@ -7,14 +7,14 @@ rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "agent-bench"
+name = "h-agent-bench"
 path = "src/main.rs"
 
 [dependencies]
-agent-agent = { path = "../../crates/agent" }
-agent-core = { path = "../../crates/core" }
-agent-llm = { path = "../../crates/llm" }
-agent-session = { path = "../../crates/session" }
-agent-team = { path = "../../crates/team" }
+h-agent-agent = { path = "../../crates/agent" }
+h-agent-core = { path = "../../crates/core" }
+h-agent-llm = { path = "../../crates/llm" }
+h-agent-session = { path = "../../crates/session" }
+h-agent-team = { path = "../../crates/team" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

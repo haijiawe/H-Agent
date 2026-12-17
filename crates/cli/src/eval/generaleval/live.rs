@@ -37,13 +37,13 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     } = options;
     if gate {
         let Some(path) = baseline else {
-            let _ = writeln!(stderr, "agent eval: --gate requires --baseline <file>");
+            let _ = writeln!(stderr, "h-agent eval: --gate requires --baseline <file>");
             return EXIT_USAGE;
         };
         if !path.exists() {
             let _ = writeln!(
                 stderr,
-                "agent eval: --gate requires an existing baseline; record one first with --baseline"
+                "h-agent eval: --gate requires an existing baseline; record one first with --baseline"
             );
             return EXIT_USAGE;
         }
@@ -51,7 +51,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     let cards = match cards_for(suite) {
         Ok(cards) => cards,
         Err(message) => {
-            let _ = writeln!(stderr, "agent eval: {} cards: {message}", suite.name);
+            let _ = writeln!(stderr, "h-agent eval: {} cards: {message}", suite.name);
             return EXIT_FAILURE;
         }
     };
@@ -59,7 +59,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         if task.is_some() {
             let _ = writeln!(
                 stderr,
-                "agent eval: --{} --list cannot be combined with --task",
+                "h-agent eval: --{} --list cannot be combined with --task",
                 suite.flag
             );
             return EXIT_USAGE;
@@ -70,17 +70,17 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         Ok(selected) => selected,
         Err(code) => return code,
     };
-    let path = match agent_config::default_path() {
+    let path = match h_agent_config::default_path() {
         Ok(path) => path,
         Err(err) => {
-            let _ = writeln!(stderr, "agent eval: config: {}", err.message());
+            let _ = writeln!(stderr, "h-agent eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
-    let cfg = match agent_config::Config::load(&path) {
+    let cfg = match h_agent_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "agent eval: config: {}", err.message());
+            let _ = writeln!(stderr, "h-agent eval: config: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -92,14 +92,14 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     if model.is_empty() {
         let _ = writeln!(
             stderr,
-            "agent eval: no model configured; pass --model or set config.json model"
+            "h-agent eval: no model configured; pass --model or set config.json model"
         );
         return EXIT_USAGE;
     }
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
-            let _ = writeln!(stderr, "agent eval: provider: {}", err.message());
+            let _ = writeln!(stderr, "h-agent eval: provider: {}", err.message());
             return EXIT_FAILURE;
         }
     };
@@ -127,7 +127,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                         mode: suite.live_mode,
                         agent_ran: true,
                         model: &model,
-                        recorded_at: Some(agent_market::store::now_rfc3339()),
+                        recorded_at: Some(h_agent_market::store::now_rfc3339()),
                         repeat,
                         passed,
                         total,
@@ -138,18 +138,18 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                     };
                     if let Some(dir) = history {
                         if let Err(history_message) = write_history(dir, &doc) {
-                            let _ = writeln!(stderr, "agent eval: history: {history_message}");
+                            let _ = writeln!(stderr, "h-agent eval: history: {history_message}");
                             return EXIT_FAILURE;
                         }
                     }
                     if let Some(brief_dir) = brief {
                         if let Err(brief_message) = write_briefs(brief_dir, &doc) {
-                            let _ = writeln!(stderr, "agent eval: brief: {brief_message}");
+                            let _ = writeln!(stderr, "h-agent eval: brief: {brief_message}");
                             return EXIT_FAILURE;
                         }
                     }
                 }
-                let _ = writeln!(stderr, "agent eval: baseline: {message}");
+                let _ = writeln!(stderr, "h-agent eval: baseline: {message}");
                 return EXIT_USAGE;
             }
         },
@@ -164,7 +164,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         mode: suite.live_mode,
         agent_ran: true,
         model: &model,
-        recorded_at: Some(agent_market::store::now_rfc3339()),
+        recorded_at: Some(h_agent_market::store::now_rfc3339()),
         repeat,
         passed,
         total,
@@ -175,21 +175,21 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
     };
     if let Some(dir) = history {
         if let Err(message) = write_history(dir, &doc) {
-            let _ = writeln!(stderr, "agent eval: history: {message}");
+            let _ = writeln!(stderr, "h-agent eval: history: {message}");
             return EXIT_FAILURE;
         }
     }
     if let Some(record) = &doc.baseline {
         if record.recorded {
             if let Err(message) = write_baseline(&record.path, &doc) {
-                let _ = writeln!(stderr, "agent eval: baseline: {message}");
+                let _ = writeln!(stderr, "h-agent eval: baseline: {message}");
                 return EXIT_FAILURE;
             }
         }
     }
     if let Some(dir) = brief {
         if let Err(message) = write_briefs(dir, &doc) {
-            let _ = writeln!(stderr, "agent eval: brief: {message}");
+            let _ = writeln!(stderr, "h-agent eval: brief: {message}");
             return EXIT_FAILURE;
         }
     }
@@ -389,7 +389,7 @@ pub(super) fn run_live_card_inner(
 pub(super) fn live_system(suite: &Suite, card: &TaskCard, workspace: &Path) -> String {
     let exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "agent".to_string());
+        .unwrap_or_else(|_| "h-agent".to_string());
     format!(
         "You are running the {} acceptance card {} ({}). Work only inside the \
          workspace {}. Use the tools you are offered. This card allows at most {} steps \
@@ -428,12 +428,12 @@ pub(super) fn verify_allowed_tools(
 
 pub(super) fn install_agent_shim(workspace: &Path) -> Result<(), String> {
     let exe = std::env::current_exe()
-        .map_err(|err| format!("resolve current executable for the agent shim: {err}"))?;
+        .map_err(|err| format!("resolve current executable for the H-Agent shim: {err}"))?;
     let exe = exe.to_string_lossy();
     #[cfg(windows)]
-    let (name, body) = ("agent.cmd", format!("@echo off\r\n\"{exe}\" %*\r\n"));
+    let (name, body) = ("h-agent.cmd", format!("@echo off\r\n\"{exe}\" %*\r\n"));
     #[cfg(not(windows))]
-    let (name, body) = ("agent", format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"));
+    let (name, body) = ("h-agent", format!("#!/bin/sh\nexec \"{exe}\" \"$@\"\n"));
     let path = workspace.join(name);
     fs::write(&path, body).map_err(|err| format!("write {}: {err}", path.display()))?;
     #[cfg(not(windows))]
@@ -503,7 +503,7 @@ impl CardTools {
         &self,
         call: LlmCall,
         workspace: Option<&str>,
-    ) -> agent_core::Result<ToolResult> {
+    ) -> h_agent_core::Result<ToolResult> {
         let name = call.name.clone();
         {
             let mut calls = self
@@ -547,11 +547,11 @@ impl ToolRunner for CardTools {
             .collect()
     }
 
-    fn run(&self, call: LlmCall) -> agent_core::Result<ToolResult> {
+    fn run(&self, call: LlmCall) -> h_agent_core::Result<ToolResult> {
         self.run_guarded(call, None)
     }
 
-    fn run_in(&self, call: LlmCall, workspace: &str) -> agent_core::Result<ToolResult> {
+    fn run_in(&self, call: LlmCall, workspace: &str) -> h_agent_core::Result<ToolResult> {
         self.run_guarded(call, Some(workspace))
     }
 

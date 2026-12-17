@@ -1,6 +1,6 @@
 //! Teams: several workers at once, one board they share, one mailbox each.
 //!
-//! This crate is what a single `subagent` call cannot be. `agent-subagent` is
+//! This crate is what a single `subagent` call cannot be. `h-agent-subagent` is
 //! serial by design — capacity one, one child at a time — because its job is
 //! "delegate one self-contained task". A team is a different shape of work:
 //! several workers run at the same time, they must not fight over the same
@@ -55,7 +55,7 @@ pub(crate) mod lease;
 pub mod mailbox;
 #[path = "execution/run.rs"]
 pub mod run;
-#[path = "board/task-graph.rs"]
+#[path = "board/task_graph.rs"]
 pub mod task_graph;
 #[path = "board/view.rs"]
 pub mod view;
@@ -64,7 +64,7 @@ pub mod worker;
 #[path = "execution/workflow.rs"]
 pub mod workflow;
 
-pub use agent_run::{
+pub use h_agent_run::{
     valid_name, RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, MAX_NAME_LEN, RUN_FILE,
 };
 pub use board::{
@@ -95,7 +95,7 @@ use std::sync::{Mutex, MutexGuard};
 /// A clock that cannot be read is reported as `0` rather than as an error: a
 /// timestamp is context for a human reading the file, and losing it must not
 /// lose the message it describes.
-pub(crate) use agent_core::now_millis;
+pub(crate) use h_agent_core::now_millis;
 
 /// Take a lock, recovering from poisoning.
 ///
@@ -139,7 +139,7 @@ pub(crate) fn temp_sibling(path: &std::path::Path) -> std::path::PathBuf {
 /// targets, so a reader sees either the old bytes or the new ones. Truncating
 /// in place would let a crash leave a half-written file, which for a board
 /// means a half-written claim.
-pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> agent_core::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> h_agent_core::Result<()> {
     use std::io::Write;
 
     let temp = temp_sibling(path);

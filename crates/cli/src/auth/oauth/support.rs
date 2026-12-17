@@ -29,7 +29,7 @@ pub(super) fn status(runtime: &Runtime, stdout: &mut dyn Write, stderr: &mut dyn
             EXIT_OK
         }
         Err(message) => {
-            let _ = writeln!(stderr, "agent auth: {message}");
+            let _ = writeln!(stderr, "h-agent auth: {message}");
             EXIT_FAILURE
         }
     }
@@ -47,7 +47,7 @@ pub(super) fn logout(runtime: &Runtime, stdout: &mut dyn Write, stderr: &mut dyn
             EXIT_OK
         }
         Err(err) => {
-            let _ = writeln!(stderr, "agent auth: {err}");
+            let _ = writeln!(stderr, "h-agent auth: {err}");
             EXIT_FAILURE
         }
     }
@@ -415,7 +415,7 @@ pub(super) fn parse_workbuddy_credential(
 }
 
 pub(super) fn encode_query(value: &str) -> String {
-    agent_core::codec::percent_encode(value)
+    h_agent_core::codec::percent_encode(value)
 }
 
 pub(crate) fn open_browser(url: &str) -> std::result::Result<(), String> {
@@ -503,11 +503,11 @@ pub(crate) fn form_encode(fields: &[(&str, &str)]) -> String {
 }
 
 pub(crate) fn url_encode(value: &str) -> String {
-    agent_core::codec::percent_encode(value)
+    h_agent_core::codec::percent_encode(value)
 }
 
-pub(crate) use agent_core::codec::percent_decode;
-pub(crate) use agent_core::codec::base64_url_decode as base64url_decode;
+pub(crate) use h_agent_core::codec::percent_decode;
+pub(crate) use h_agent_core::codec::base64_url_decode as base64url_decode;
 
 pub(super) fn unix_now() -> i64 {
     SystemTime::now()

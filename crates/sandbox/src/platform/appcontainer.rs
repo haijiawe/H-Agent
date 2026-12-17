@@ -30,7 +30,7 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use agent_core::{Error, ErrorKind, Result as CoreResult};
+use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
 use crate::windows::{child_command_line, is_temp_dir};
@@ -725,7 +725,7 @@ fn grant_path(
         // pause is instead of looking hung.
         if elapsed.as_millis() > 2000 {
             eprintln!(
-                "agent: sandbox: granting read access to {} for the first time ({} ms)",
+                "h-agent: sandbox: granting read access to {} for the first time ({} ms)",
                 directory.display(),
                 elapsed.as_millis()
             );
@@ -1362,18 +1362,18 @@ pub(crate) fn helper_code() -> Option<i32> {
     let spec: WrapperSpec = match serde_json::from_str(&raw) {
         Ok(spec) => spec,
         Err(error) => {
-            eprintln!("agent: sandbox wrapper: bad spec: {error}");
+            eprintln!("h-agent: sandbox wrapper: bad spec: {error}");
             debug_log(&format!("bad spec: {error}"));
             return Some(1);
         }
     };
-    // Not inherited by the tool: a `agent` spawned inside the sandbox must not
+    // Not inherited by the tool: an `h-agent` spawned inside the sandbox must not
     // think it is a wrapper too.
     std::env::remove_var(HELPER_ENV);
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {
-        eprintln!("agent: sandbox wrapper: no program to run");
+        eprintln!("h-agent: sandbox wrapper: no program to run");
         debug_log("no program to run");
         return Some(1);
     };
@@ -1402,7 +1402,7 @@ pub(crate) fn helper_code() -> Option<i32> {
         }
         Err(error) => {
             // Fail closed: the caller's contract is "either confined or refused".
-            eprintln!("agent: sandbox: {}", error.message());
+            eprintln!("h-agent: sandbox: {}", error.message());
             debug_log(&format!("refused: {}", error.message()));
             Some(1)
         }
@@ -1419,7 +1419,7 @@ fn debug_log(line: &str) {
     if std::env::var_os("AGENT_SANDBOX_DEBUG").is_none() {
         return;
     }
-    eprintln!("agent: sandbox debug: {line}");
+    eprintln!("h-agent: sandbox debug: {line}");
     let path = std::env::temp_dir().join("agent-sandbox-wrapper.log");
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -1436,7 +1436,7 @@ fn debug_log(line: &str) {
 }
 
 /// Whether this machine can create an AppContainer at all. Used by the enforcer
-/// so `support()` describes the host instead of a constant, and by `agent doctor`.
+/// so `support()` describes the host instead of a constant, and by `h-agent doctor`.
 ///
 /// Deriving is a capability probe, not a state change: it answers "does this
 /// Windows know what an AppContainer is" without leaving a profile behind, and it

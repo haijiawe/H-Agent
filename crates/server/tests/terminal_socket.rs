@@ -5,8 +5,8 @@
 //! frames, cancellation, and the read-only refusal. Whether a process actually
 //! starts is the CLI's test to make, and it does.
 
-use agent_server::api::{Options, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
-use agent_server::{Server, WS_SUBPROTOCOL};
+use h_agent_server::api::{Options, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
+use h_agent_server::{Server, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -45,7 +45,7 @@ impl TerminalRunner for EchoRunner {
         &self,
         _request: &TerminalRequest,
         sink: Arc<dyn TerminalSink>,
-    ) -> agent_core::Result<TerminalOutcome> {
+    ) -> h_agent_core::Result<TerminalOutcome> {
         sink.output("stdout", b"hello\n");
         sink.output("stderr", b"oops\n");
         Ok(TerminalOutcome {
@@ -68,7 +68,7 @@ impl TerminalRunner for HoldRunner {
         &self,
         request: &TerminalRequest,
         sink: Arc<dyn TerminalSink>,
-    ) -> agent_core::Result<TerminalOutcome> {
+    ) -> h_agent_core::Result<TerminalOutcome> {
         sink.output("stdout", b"started\n");
         while !request.cancel.is_cancelled() {
             thread::sleep(Duration::from_millis(5));
@@ -329,7 +329,7 @@ fn echo() -> TerminalFactory {
 
 #[test]
 fn a_read_only_session_has_no_terminal() {
-    // None is what "agent web --sandbox read-only" passes: the refusal happens
+    // None is what "h-agent web --sandbox read-only" passes: the refusal happens
     // before the upgrade, so a client learns why instead of watching a socket
     // open and immediately close.
     let fixture = Fixture::start(None);

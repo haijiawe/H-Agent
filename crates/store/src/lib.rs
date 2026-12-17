@@ -5,7 +5,7 @@
 //! [`Store::rebuild`]. Keep that property when changing anything in this crate.
 //!
 //! The public surface mirrors `docs/contracts/m4-surface.md` §2 with snake_case
-//! names. Errors are `agent_core::Error`; see `crates/core/README.md` for the
+//! names. Errors are `h_agent_core::Error`; see `crates/core/README.md` for the
 //! error vocabulary. Timestamps are i64 milliseconds since the Unix epoch.
 
 #![forbid(unsafe_code)]
@@ -23,4 +23,4 @@ pub use store::{
 };
 
 /// The result type used by every fallible operation in this crate.
-pub type Result<T> = std::result::Result<T, agent_core::Error>;
+pub type Result<T> = std::result::Result<T, h_agent_core::Error>;

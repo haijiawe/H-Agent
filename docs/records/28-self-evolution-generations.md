@@ -2,7 +2,7 @@
 
 这篇是记录，不是新的承诺。它回答两个问题：**每一次 `evolve/gen-NNNN` 到底改了什么**，
 以及**凭什么说后一代比前一代强**。判断依据只有三样：全量卡分数、本地 git 标签之间的
-diff、以及 `agent self history` 读出的账本。没有第四样。
+diff、以及 `h-agent self history` 读出的账本。没有第四样。
 
 ## 先看结论
 
@@ -25,19 +25,19 @@ diff、以及 `agent self history` 读出的账本。没有第四样。
 
 `grow-command-repo-4` 从主仓库 `82af552` 克隆。回放卡 G10 的要求是：
 
-1. 用 `agent office write` 写一个含 `Budget` 和 `Notes` 两张 sheet 的 `budget.xlsx`；
-2. 用 `agent office read budget.xlsx --sheet Budget --json` 只读 `Budget`；
+1. 用 `h-agent office write` 写一个含 `Budget` 和 `Notes` 两张 sheet 的 `budget.xlsx`；
+2. 用 `h-agent office read budget.xlsx --sheet Budget --json` 只读 `Budget`；
 3. 写 `selected.json`，内容为 `{"sheet":"Budget","rows":4,"total":135}`。
 
 修复前的真实结果是 `8/9`：旧卡全过，G10 失败，失败原因是
 `office read --sheet Budget: command exited 2 ... unknown flag "--sheet"`。这个失败不是
 “模型不会写文件”，而是“产品没有这个 CLI 能力”；命令检查把这两件事分开了。
 
-`self repair` 在隔离工作树里只改了 `crates/cli/src/office/officecmd.rs`：解析 `--sheet`，按名字
+`self repair` 在隔离工作树里只改了 `crates/cli/src/office/office_cmd.rs`：解析 `--sheet`，按名字
 筛选 `summary.sheets`，未知名字返回退出码 2，并补了两个单测。修复后的全量是 `9/9`，
 旧卡没有退步，`--apply` 合并并打了 `evolve/gen-0001`。
 
-关键点：G10 的 `command` 检查要求当前 AGENT 二进制真的执行 `office read ... --sheet`，
+关键点：G10 的 `command` 检查要求当前 H-Agent 二进制真的执行 `office read ... --sheet`，
 并从 stdout 读到 `Budget`、`Hosting`、`Domain`。模型不能靠提前写一个 `selected.json`
 绕过它，因为命令本身会以退出码 2 失败。
 
@@ -46,9 +46,9 @@ diff、以及 `agent self history` 读出的账本。没有第四样。
 G10 全绿之后，`self skill --from G10 --name xlsx-sheet-selection --smoke-card G10`
 让模型只写 `skills/xlsx-sheet-selection/SKILL.md`。命令依次检查：
 
-- `agent skill install --force` 能把技能装进临时 root；
+- `h-agent skill install --force` 能把技能装进临时 root；
 - 正文有 `When to use / Procedure / Verification / Pitfalls` 四段；
-- `cargo test --offline -p agent-cli` 通过；
+- `cargo test --offline -p h-agent-cli` 通过；
 - 在临时 `AGENT_HOME` 下重跑 G10，技能被同一个扫描器加载，卡仍然 `PASS`。
 
 全部通过后才提交、打 `evolve/gen-0002`、写一条 `baseline="skill"` 的账本。技能正文明确
@@ -62,17 +62,17 @@ G10 的隐性知识变成了下一次可复用的程序。
 - `04f304e`（标签 `milestone/self-evolve-command-check`）：命令级检查、`grow --card`、
   G10 卡、`office read --sheet` 与 `xlsx-sheet-selection` 技能一起进主线。
 - 全量门禁 `check.ps1`：`check: ok`，日志 `E:\agent-build\check-final-gen2.log`。
-- `cargo test --offline -p agent-cli`：495 passed；`cargo clippy --workspace
+- `cargo test --offline -p h-agent-cli`：495 passed；`cargo clippy --workspace
   --all-targets --offline -- -D warnings` 通过。
-- 离线 `agent eval --general`：9/9；G10 的 5 项全是 `liveOnly`，离线按设计
+- 离线 `h-agent eval --general`：9/9；G10 的 5 项全是 `liveOnly`，离线按设计
   `checks=0 skipped=5`。
-- 主线单卡 live：`agent eval --general --live --task G10` 返回 1/1、`checks=5`，
+- 主线单卡 live：`h-agent eval --general --live --task G10` 返回 1/1、`checks=5`，
   说明主线二进制真的执行了 `office read --sheet`，不是只把卡和技能放进仓库。
 
 ## gen-0003：把“日常习惯”做成可检查的器官
 
 前两代回答的是“给一张卡，能不能变强”。这一代换了一个入口：不问评测，先问自己每天
-把时间花在哪。新增 `agent self habit`，它读 `<data-dir>/sessions/*.jsonl`，不调用
+把时间花在哪。新增 `h-agent self habit`，它读 `<data-dir>/sessions/*.jsonl`，不调用
 模型，输出 `report.md` / `report.json`，`--brief` 再写一份可以交给 `self repair` 的
 功能简报。
 
@@ -88,7 +88,7 @@ G10 的隐性知识变成了下一次可复用的程序。
 这一步刻意把三类失败分开：`verify_failed` 是检查的结论，不是工具坏了；`no_approver`
 是策略/审批摩擦，不是参数错误。把它们混成一个“错误率”会得出错误的改进方向。
 
-同代还新增 `skills/self-habit-review/SKILL.md`，把“先读日志 → 只选一个 AGENT → 核实 →
+同代还新增 `skills/self-habit-review/SKILL.md`，把“先读日志 → 只选一个 H-Agent → 核实 →
 最小实现 → 复跑同一份复盘 → 交给主人”写成可加载的流程，并安装了
 `self-improvement` 的 0.5 节指向它。
 
@@ -105,7 +105,7 @@ self habit: this is my work log, not a scorecard.
 ```
 
 产物：`C:\Users\MSUser\.agent\habit\habit-1796474317489-18844-000\report.md`。
-这是本机真实日志的摘要，不是基准排名；下一次复跑同一个 AGENT 的计数是否下降，才是这一代
+这是本机真实日志的摘要，不是基准排名；下一次复跑同一个 H-Agent 的计数是否下降，才是这一代
 是否有效的判据。
 
 ## gen-0004：把 H1–H4 从提案变成运行时能力（2026-12-05）
@@ -151,10 +151,10 @@ friction 也从“错误没有分类”改成“旧日志里的错误没有分�
 验证命令与结果：
 
 ```text
-cargo test --offline -p agent-tool -p agent-agent -p agent-cli   ok
+cargo test --offline -p h-agent-tool -p h-agent-agent -p h-agent-cli   ok
 cargo clippy -- -D warnings                                        ok
 .\check.ps1                                                        check: ok
-.\target\debug\agent.exe self habit --days 30 --limit 300 --brief  exit 0
+.\target\debug\h-agent.exe self habit --days 30 --limit 300 --brief  exit 0
 ```
 
 诚实边界：
@@ -170,14 +170,14 @@ cargo clippy -- -D warnings                                        ok
 
 gen-0004 让 `self habit` 能提出 H1–H4，也让 `self repair` 能在隔离工作树里修一张
 已知失败的卡；但两件事之间仍要人把 `brief.md` 复制到 `self repair`。这一代补上
-`agent self habit --evolve`：它读自己的复盘、选中一条摩擦、生成 brief、调用
+`h-agent self habit --evolve`：它读自己的复盘、选中一条摩擦、生成 brief、调用
 `repair --from-habit`，门禁通过后才允许合并，并写账本、打代际标签。
 
 改动：
 
 - **`crates/cli/src/habit/mod.rs`**（当时还是单文件 `habit.rs`）：`Friction` 增加 `count`（长回合数、拒绝数、未分类错误
   数等原始计数）；`--friction H1…H5` 可以选择 brief 写哪一条，且必须与 `--brief` 同用。
-- **`crates/cli/src/selfcmd/`**：新增 `habit_evolve` 与 `HABIT_EVOLVE_USAGE`。它复用
+- **`crates/cli/src/self_cmd/`**：新增 `habit_evolve` 与 `HABIT_EVOLVE_USAGE`。它复用
   `habit::run` 生成 `report.json` / `brief.md`，解析 JSON 选摩擦，再拼
   `self repair <brief> --from-habit --json`。`--dry-run` 只选摩擦、写 brief，不调模型。
 - **`repair --from-habit`**：修复 prompt 从“修 failed check”改成“实现 brief 里的
@@ -193,7 +193,7 @@ gen-0004 让 `self habit` 能提出 H1–H4，也让 `self repair` 能在隔离�
 同一批日志上的真实 dry-run：
 
 ```text
-$ agent self habit --evolve --dry-run --friction H1 --json
+$ h-agent self habit --evolve --dry-run --friction H1 --json
 result        dry-run
 friction      H1 "Turns still run past two minutes"
 count         11
@@ -216,7 +216,7 @@ web 测试抖动”逐条变成了编排器或环境修复。
    `cmd /C` 的逐参数引号规则拆坏（`Invalid switch - "GitHub"`），工作树没建起来。
    改成一条 `raw_arg` 命令行后通过；单测在临时仓库上建 junction 并读回源文件。
 3. **`repair-failed`，max_steps。** 第三次模型换了实现路径，在第 64 步被
-   `agent: turn exceeded 64 steps` 终止；它没有写出可解析的 repair JSON，也没有合并。
+   `h-agent: turn exceeded 64 steps` 终止；它没有写出可解析的 repair JSON，也没有合并。
    工作树保留在
    `C:\Users\MSUser\AppData\Local\Temp\agent-repair\2026-12-05T14-03-50Z-30552-000\`。
    这次暴露的是 repair 回合的步数预算，而不是门禁造假；`--from-habit` prompt 已加
@@ -248,10 +248,10 @@ web 测试抖动”逐条变成了编排器或环境修复。
 验证命令与结果：
 
 ```text
-cargo test --offline -p agent-cli --lib                 509 passed; 0 failed
-cargo test --offline -p agent-cli --lib habit_evolve    1 passed
-cargo test --offline -p agent-cli --lib friction_is...  1 passed
-cargo test --offline -p agent-cli --lib a_worktree...   1 passed
+cargo test --offline -p h-agent-cli --lib                 509 passed; 0 failed
+cargo test --offline -p h-agent-cli --lib habit_evolve    1 passed
+cargo test --offline -p h-agent-cli --lib friction_is...  1 passed
+cargo test --offline -p h-agent-cli --lib a_worktree...   1 passed
 .\check.ps1                                              check: ok
 ```
 
@@ -291,10 +291,10 @@ cargo test --offline -p agent-cli --lib a_worktree...   1 passed
 ## gen-0006：第一次由 habit 自己合并的一代
 
 这是主仓库的第一条 `evolve/gen-0001`，也是第一次不需要人把 `brief.md` 复制给
-`self repair`：`agent self habit --evolve --apply --recheck --friction H1` 自己完成了
+`self repair`：`h-agent self habit --evolve --apply --recheck --friction H1` 自己完成了
 选摩擦、写 brief、建工作树、改代码、跑全量门禁、合并、打标签、写账本。
 
-- 提交：`1a91900`（`agent self repair: apply verified worktree change`），父提交
+- 提交：`1a91900`（`h-agent self repair: apply verified worktree change`），父提交
   `9b702e4`；标签 `evolve/gen-0001`。
 - 改动：4 文件 `+104/-41`，核心是 `chat.rs` 的两分钟 `LANDING` 通知与一个单测；
   `habit.rs` 的 H1 证据/feature 同步描述这条通知。
@@ -352,11 +352,11 @@ v2 之前，采集、判定、渲染和账本是同一个 `habit.rs`（1473 行�
 
 同一张 G10 卡前两次没有成功，原因不是卡坏，而是工具链还缺东西：
 
-1. **`grow-command-repo-2`：`repair-failed`。** 模型尝试实现公式求值，`officefmt.rs`
+1. **`grow-command-repo-2`：`repair-failed`。** 模型尝试实现公式求值，`office_fmt.rs`
    出现 3 个 Rust 编译错误；补丁没有合并。证据：
    `C:\Users\MSUser\AppData\Local\Temp\agent-repair\2026-12-05T11-14-50Z-22924-000\`。
 2. **`grow-command-repo-3`：`repair-failed`。** 修复后的 G10 单卡已经 `PASS`，但
-   `cargo test -p agent-cli` 失败：三个测试硬编码“正好 8 张卡”，而工作树里多了 G10。
+   `cargo test -p h-agent-cli` 失败：三个测试硬编码“正好 8 张卡”，而工作树里多了 G10。
    这不是修复补丁的错，是评测测试不允许运行时加卡。主仓库随后改成“基线 8 张必须在、
    id 唯一、额外 live-only 卡允许”，`82af552` 提交。
 3. **`grow-command-repo`：`invalid-card`。** 克隆基线早于命令检查，工作树里的旧二进制
@@ -372,12 +372,12 @@ git -C E:\agent-target\grow-command-repo-4 log --oneline --decorate --graph -5
 git -C E:\agent-target\grow-command-repo-4 diff --stat evolve/gen-0001..evolve/gen-0002
 git -C E:\GitHub\我的项目\agent-master log --oneline --decorate -3
 E:\agent-build\agent-command-driver.exe self history --json
-cargo test --offline -p agent-cli --lib habit::
-E:\agent-build\debug\agent.exe self habit --days 0 --ruler 1 --json
-E:\agent-build\debug\agent.exe self habit --days 0 --ruler 2 --json
+cargo test --offline -p h-agent-cli --lib habit::
+E:\agent-build\debug\h-agent.exe self habit --days 0 --ruler 1 --json
+E:\agent-build\debug\h-agent.exe self habit --days 0 --ruler 2 --json
 ```
 
-期望看到：`grow-command-repo-4` 的 `gen-0001` 改 `officecmd.rs`，`gen-0002` 只加一个
+期望看到：`grow-command-repo-4` 的 `gen-0001` 改 `office_cmd.rs`，`gen-0002` 只加一个
 `SKILL.md`；主仓库 `1a91900` 带 `evolve/gen-0001`，`self history` 里有一条
 `H1=14 -> H1=15` 的 `evolved`；账本里 `grow-command-repo-4` 有 `8/9 -> 9/9` 的
 `grown` 和一条 `codified`，`agent-master` 有一条旧 v1 的 `habit:H1` 的 `evolved`；
@@ -425,7 +425,7 @@ v2 之后新写的条目会用 `habit/v2:H1`，旧条目不改写。`habit::` �
 （节选：完整输出还包含每代 result / change / files 和 ledger 路径）
 self review（只读审核）: evolve/gen-0001..evolve/gen-0002
   提交: 5 (1a919001f1f8..3b2c7d0e9fff)
-    3b2c7d0  agent self repair: apply verified worktree change
+    3b2c7d0  h-agent self repair: apply verified worktree change
     5e8e0e8  fix(session): keep messages outside a compaction range
     f32c4f7  ci: drop needless return in non-Windows detach
     237e4ef  ci: fix linux-only clippy failures

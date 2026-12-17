@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use agent_core::ErrorKind;
-use agent_team::{Board, NewTask, ProblemKind, Status, TaskPatch};
+use h_agent_core::ErrorKind;
+use h_agent_team::{Board, NewTask, ProblemKind, Status, TaskPatch};
 
 fn temp_dir(label: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);

@@ -1,5 +1,5 @@
 [package]
-name = "agent-tool"
+name = "h-agent-tool"
 description = "registry, executor, policy, approvals, builtin tools"
 version.workspace = true
 edition.workspace = true
@@ -7,16 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-core = { path = "../core" }
-agent-exec = { path = "../exec" }
-agent-llm = { path = "../llm" }
-agent-net = { path = "../net" }
-agent-run = { path = "../run" }
+h-agent-core = { path = "../core" }
+h-agent-exec = { path = "../exec" }
+h-agent-llm = { path = "../llm" }
+h-agent-net = { path = "../net" }
+h-agent-run = { path = "../run" }
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
 # PDF text is usually inside FlateDecode streams. std has no inflate, and this
-# is already in the lock file as a dependency of `agent-server`, so it adds no
+# is already in the lock file as a dependency of `h-agent-server`, so it adds no
 # new crate to the graph. It is used only by `read_pdf`.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Statement-level tool binding needs a real script engine; there is nothing in

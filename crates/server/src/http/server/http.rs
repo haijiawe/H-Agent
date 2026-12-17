@@ -154,7 +154,7 @@ pub(super) fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
         Some((path, raw_query)) => {
             for pair in raw_query.split('&') {
                 if let Some((key, value)) = pair.split_once('=') {
-                    query.insert(agent_core::codec::percent_decode(key), agent_core::codec::percent_decode(value));
+                    query.insert(h_agent_core::codec::percent_decode(key), h_agent_core::codec::percent_decode(value));
                 }
             }
             path.to_string()

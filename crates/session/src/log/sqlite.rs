@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_core::event::{RecordRef, FORMAT_VERSION};
-use agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_core::event::{RecordRef, FORMAT_VERSION};
+use h_agent_core::{Error, ErrorKind, Event, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::validate;
@@ -84,7 +84,7 @@ impl SqliteLog {
                 .unwrap_or(1)
         };
         let id = if event.id.is_empty() {
-            agent_core::new_id()?
+            h_agent_core::new_id()?
         } else {
             event.id.clone()
         };
@@ -191,7 +191,7 @@ fn sqlite_err(error: rusqlite::Error) -> Error {
 mod tests {
     use super::*;
 
-    fn event(typ: agent_core::EventType) -> Event {
+    fn event(typ: h_agent_core::EventType) -> Event {
         Event::new("s1", typ, Some(serde_json::json!({"k": 1})))
     }
 
@@ -199,12 +199,12 @@ mod tests {
     fn append_assigns_dense_sequences_and_read_all_round_trips() {
         let log = SqliteLog::open_in_memory().expect("open");
         assert_eq!(
-            log.append(&event(agent_core::EventType::SESSION_START))
+            log.append(&event(h_agent_core::EventType::SESSION_START))
                 .expect("append"),
             1
         );
         assert_eq!(
-            log.append(&event(agent_core::EventType::TURN_START))
+            log.append(&event(h_agent_core::EventType::TURN_START))
                 .expect("append"),
             2
         );
@@ -219,9 +219,9 @@ mod tests {
     fn read_after_uses_sequence_as_cursor() {
         let log = SqliteLog::open_in_memory().expect("open");
         for typ in [
-            agent_core::EventType::SESSION_START,
-            agent_core::EventType::TURN_START,
-            agent_core::EventType::USER_MESSAGE,
+            h_agent_core::EventType::SESSION_START,
+            h_agent_core::EventType::TURN_START,
+            h_agent_core::EventType::USER_MESSAGE,
         ] {
             log.append(&event(typ)).expect("append");
         }
@@ -244,7 +244,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         {
             let log = SqliteLog::open(&path).expect("open");
-            log.append(&event(agent_core::EventType::SESSION_START))
+            log.append(&event(h_agent_core::EventType::SESSION_START))
                 .expect("append");
             log.sync().expect("sync");
         }

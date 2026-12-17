@@ -3,10 +3,10 @@ dir: crates/kernel
 layer: L3
 role: the one crate a fork depends on; re-exports the pieces a host needs and owns no logic
 public: [Agent, AgentOptions, AgentRegistry, AgentFactory, AgentHandle, AgentData, CreateMode, EventLog, AgentDefaults, RunResult, Inbox, Msg, Target, ConsumedWork, TurnConsumption, TurnWork, fold_consumed_work, is_empty_completion, ContextBudget, PruneOptions, Pruned, Clock, AttachmentHook, DeltaHook, ReasoningHook, SteeringHook, TextHook, Cancel, Cause, ModelSelection, PromptSections, ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolRunner, ToolResult, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, Config, Error, ErrorKind, Event, EventType, Result, Provider, ToolSpec, ToolCall, ToolCallDelta, Request, Stream, Delta, Message, Role, CacheMode, CachePolicy, CacheScope, UNKNOWN, Host, Runtime, RuntimeOptions, build, BuildOptions, BuildOptionsBuilder, WiredTools, AgentScope, ScopeRegistry, ScopedTool, Store, StoreOptions, SqliteLog, Migration, MigrationReport, MIGRATIONS, migrate_file, migrate_value, open_migrated, Call, CallResult, Class, Executor, Registry, Rule, Rules, Tool, ToolMiddleware, Limits, DefaultLimits, Policy, Decision, ApprovalRequest, Approver, AskRequest, Asker, RemoteSandbox, RemoteShell, Sandbox, SandboxPolicy, Enforcement, Workbench, WorkbenchSet, builtin_workbenches, McpAuth, CapabilityDescriptor, CapabilitySource, SessionLease, SessionMeta, Dispatch, EventView, Listener, Problem, Hook, HookCall, HookOutcome, Hooks]
-may_import: [agent-agent, agent-config, agent-core, agent-llm, agent-runtime, agent-session, agent-tool]
+may_import: [h-agent-agent, h-agent-config, h-agent-core, h-agent-llm, h-agent-runtime, h-agent-session, h-agent-tool]
 must_not:
   - own logic of any kind; this crate is `pub use` and nothing else
-  - import agent-cli, agent-server or agent-store
+  - import h-agent-cli, h-agent-server or h-agent-store
 gate: cargo run -q -p archcheck --offline
 ---
 
@@ -18,7 +18,7 @@ gate: cargo run -q -p archcheck --offline
 重新导出一次，让二改只需要依赖一个箱子：
 
 ```rust
-use agent_kernel::*;
+use h_agent_kernel::*;
 
 let log = Store::open(path, StoreOptions { sync_every: 1, no_fsync: true })?;
 let mut options = AgentOptions::new(provider, Arc::new(log), model, session, workspace);
@@ -27,7 +27,7 @@ let agent = Agent::new(options)?;
 let (result, error) = agent.run("ping");
 ```
 
-这段不是示意：`crates/kernel/tests/minimal_agent.rs` 就是它，`cargo test -p agent-kernel` 会编译并跑
+这段不是示意：`crates/kernel/tests/minimal_agent.rs` 就是它，`cargo test -p h-agent-kernel` 会编译并跑
 起来——一个自带流式 provider、写真实事件日志、跑完一个回合的最小装配。写在这里的代码过期了，测试先红。
 
 它回答的是「我要嵌入这个内核，第一行 `use` 写什么」，而不是「这个仓库一共有什么」。
@@ -50,7 +50,7 @@ let (result, error) = agent.run("ping");
   `is_empty_completion` 读取，不要求宿主自己重读原始事件。
 - **缓存与跨进程所有权**：`CachePolicy`、`CacheMode`、`CacheScope`、`UNKNOWN`、`SessionLease`、`SessionMeta`。
 
-`crates/kernel/tests/facade_surface.rs` 只用 `agent_kernel::*` 编译并运行这些小接缝：自定义审批/追问/策略/沙箱、
+`crates/kernel/tests/facade_surface.rs` 只用 `h_agent_kernel::*` 编译并运行这些小接缝：自定义审批/追问/策略/沙箱、
 内置工作台、默认值应用、租约获取与消费折叠。少导出一个参数类型，它就会先编译失败。
 
 装配也是承诺的一部分。只导出 `Tool` 而不导出 `build`，宿主就只能自己复制一遍 wiring——那正是这个 crate
@@ -63,7 +63,7 @@ let (result, error) = agent.run("ping");
 
 - `Class`——`BuildOptions::builder(..).tool(tool, class)` 的第二个参数。宿主说不出分类，就等于把工具放进目录
   再让每个受限模式拒绝它。
-- `CallResult`——`Tool::call` 的返回类型（`agent_tool::Result`），在门面上改这个名字是因为
+- `CallResult`——`Tool::call` 的返回类型（`h_agent_tool::Result`），在门面上改这个名字是因为
   `Result` 已经被错误类型占着。少了它，`impl Tool for MyTool` 写不出来。
 
 `Provider` 不在这个列表里实现不了任何东西——它的入参和出参（`Request`、`Stream`、`Delta`）必须一起导出，
@@ -96,5 +96,5 @@ tool/call → tool/result → turn/end，且一个会 panic 的监听器拖不�
 
 - 不要在这里写逻辑。加了逻辑就有两个地方要改，而这个 crate 存在的唯一理由是「只有一个地方」。
 - 不要为了「有人可能会用」而加名字。加一个名字是承诺稳定性，也是最容易承诺过头的一步。
-- 不要 import `agent-cli`、`agent-server` 或 `agent-store`；门面一旦拖进
+- 不要 import `h-agent-cli`、`h-agent-server` 或 `h-agent-store`；门面一旦拖进
   产品壳或索引，它就不再是内核。

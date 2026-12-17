@@ -42,7 +42,7 @@ morrow/
 | `shell/` | 宿主入口、可停靠壳、标题栏、左栏、右轨、团队页、画布拖拽、全局搜索/命令面、基础 CSS | 具体业务数据源 |
 | `shared/` | 跨面板共享的类型、图标、inline 渲染、字体、demo、真实会话 adapter | 只被一个面板使用的组件 |
 | `conversation/` | 中列对话流、输入区 | 会话页的生产 `Composer` |
-| `workspace/` | 项目、文件树、Git、终端、工作区搜索、检查点、画布与文档页 | AGENT 的生产工作台 `components/ide/` |
+| `workspace/` | 项目、文件树、Git、终端、工作区搜索、检查点、画布与文档页 | H-Agent 的生产工作台 `components/ide/` |
 | `work/` | 目标、待办、进展、团队板、子代理、技能、连接器 | `crates/team`、`crates/subagent` 的运行时 |
 | `memory/` | 记忆与定时任务 | `crates/schedule` 的规则引擎 |
 | `delivery/` | 交付清单 | 生产交付面板 `components/delivery/` |

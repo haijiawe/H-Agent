@@ -4,8 +4,8 @@
 //! compatibility break. Every builder here returns a `serde_json::Value` whose
 //! object has exactly the members the contract lists.
 
-use agent_core::EventType;
-use agent_llm::{CachePolicy, Request, Usage};
+use h_agent_core::EventType;
+use h_agent_llm::{CachePolicy, Request, Usage};
 use serde_json::{json, Map, Value};
 
 use crate::stream::StreamRecord;
@@ -113,7 +113,7 @@ pub fn clip_system(s: &str, cap: usize) -> (String, bool) {
     if s.len() <= cap {
         return (s.to_string(), false);
     }
-    let end = agent_core::text::truncate_utf8(s, cap).len();
+    let end = h_agent_core::text::truncate_utf8(s, cap).len();
     (s[..end].to_string(), true)
 }
 
@@ -283,7 +283,7 @@ pub(crate) struct RequestFacts<'a> {
     pub policy: &'a CachePolicy,
     /// The prompt-side context block this request carried, as one row per
     /// segment. Empty when the turn had no block.
-    pub context_parts: &'a [agent_context::sources::Segment],
+    pub context_parts: &'a [h_agent_context::sources::Segment],
     /// How many references the block refused. Zero omits the member.
     pub context_refused: usize,
 }
@@ -351,7 +351,7 @@ pub(crate) fn request_context(facts: RequestFacts<'_>) -> (EventType, Value) {
     if !facts.tools_fingerprint.is_empty() {
         m.insert("toolsFingerprint".into(), json!(facts.tools_fingerprint));
     }
-    // The policy this request was actually built under. `agent trace` prefers
+    // The policy this request was actually built under. `h-agent trace` prefers
     // these three members over its own built-in table, because a log has to be
     // readable on a machine that never saw the operator's `[cache]` section:
     // re-deriving the policy there would make the same bytes mean two things.
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn an_error_event_carries_a_category_and_a_next_action() {
-        let (_, value) = error_event("agent: turn exceeded 3 steps", "max_steps", false);
+        let (_, value) = error_event("h-agent: turn exceeded 3 steps", "max_steps", false);
         assert_eq!(value["category"], json!("terminal"));
         assert!(value["nextAction"]
             .as_str()

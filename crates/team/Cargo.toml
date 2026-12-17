@@ -1,5 +1,5 @@
 [package]
-name = "agent-team"
+name = "h-agent-team"
 description = "parallel workers, one shared task board, one mailbox per worker"
 version.workspace = true
 edition.workspace = true
@@ -7,8 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-core = { path = "../core" }
-agent-exec = { path = "../exec" }
-agent-run = { path = "../run" }
+h-agent-core = { path = "../core" }
+h-agent-exec = { path = "../exec" }
+h-agent-run = { path = "../run" }
 serde.workspace = true
 serde_json.workspace = true

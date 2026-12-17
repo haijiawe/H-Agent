@@ -14,11 +14,11 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_cli::{reorder_flags, run, USAGE};
-use agent_core::{Event, EventType};
-use agent_session::{Options as StoreOptions, Store as SessionStore};
+use h_agent_cli::{reorder_flags, run, USAGE};
+use h_agent_core::{Event, EventType};
+use h_agent_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "agent — an agent harness\n\nusage:\n  agent --version              print version (fast path, no config)\n  agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  agent \"<prompt>\"             shorthand for agent chat\n  agent web [flags]            serve the browser UI on loopback\n  agent daemon <command>       start, stop or inspect a resident host\n  agent session <command>      operate on a session log without running a turn\n  agent config <command>       read or write one config key\n  agent trace <sessionId>      summarize one session log for debugging\n  agent cost [flags]           aggregate tokens and optional cost across sessions\n  agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  agent auth <command>         log in to an OAuth provider (login|status|logout)\n  agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  agent eval [flags]           run the deterministic agent-loop eval\n  agent verify [flags]         run the repository's declared verify commands\n  agent pr [flags]             render a PR draft from a session log\n  agent github <command>       save or remove the GitHub token for PR publish\n  agent index [flags]          rebuild or query the search index\n  agent memory <command>       list, forget, or compact the memory notebook\n  agent goal <command>         record, inspect or close a goal\n  agent schedule <command>     record recurring prompts and run the ones due\n  agent job daemon [flags]     run the background-job host for a workspace\n  agent job stop [flags]       ask that host to stop and wait for it\n  agent plugin <command>       inspect the installed plugin set\n  agent expert <command>       list or show the expert roster\n  agent skill <command>        list or show the skills the model was offered\n  agent self <command>         repair an eval failure in an isolated worktree\n  agent subagent <command>     list, walk, resume, stop, or run a child\n  agent team <command>         list teams, or run one over a shared board\n  agent market <command>       install or remove plugin bundles\n  agent office <command>       read or write Office documents natively\n  agent doctor [flags]         check the environment\n  agent help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -455,7 +455,7 @@ fn spawn_web_with_args(
     extra_args: &[&str],
 ) -> std::process::Child {
     let stderr = fs::File::create(stderr_path).expect("create web stderr log");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_agent"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_h-agent"));
     command
         .args([
             "web",
@@ -478,7 +478,7 @@ fn spawn_web_with_args(
     for (name, value) in extra_env {
         command.env(name, value);
     }
-    command.spawn().expect("spawn agent web")
+    command.spawn().expect("spawn h-agent web")
 }
 
 fn wait_for_web_port(stderr_path: &Path) -> u16 {
@@ -487,7 +487,7 @@ fn wait_for_web_port(stderr_path: &Path) -> u16 {
         if let Ok(text) = fs::read_to_string(stderr_path) {
             if let Some(port) = text.lines().find_map(|line| {
                 line.trim()
-                    .strip_prefix("agent web: serving http://127.0.0.1:")
+                    .strip_prefix("h-agent web: serving http://127.0.0.1:")
                     .and_then(|port| port.trim().parse::<u16>().ok())
             }) {
                 return port;
@@ -650,7 +650,7 @@ fn write_session(dir: &TempDir, id: &str, workspace: &Path) -> PathBuf {
     path
 }
 
-/// A child log that `agent subagent prompt` can resume: session start,
+/// A child log that `h-agent subagent prompt` can resume: session start,
 /// continuable descriptor, and one finished turn, with no terminal end.
 fn write_child_session(dir: &TempDir, id: &str, workspace: &Path) -> PathBuf {
     let sessions = dir.path.join("sessions");
@@ -1499,7 +1499,7 @@ fn pr_help_prints_its_usage() {
     let (code, stdout, stderr) = run_cli(&["pr", "--help"]);
     assert_eq!(code, 0);
     assert!(
-        stdout.contains("usage: agent pr --session <id> [flags]"),
+        stdout.contains("usage: h-agent pr --session <id> [flags]"),
         "{stdout}"
     );
     assert!(stdout.contains("--publish"), "{stdout}");
@@ -1557,7 +1557,7 @@ fn pr_publish_pushes_and_creates_a_pull_request() {
     assert!(value["markdown"]
         .as_str()
         .expect("markdown")
-        .contains("agent pr --publish"));
+        .contains("h-agent pr --publish"));
 
     let request = api.request();
     assert!(
@@ -1848,7 +1848,7 @@ fn version_is_a_fast_path_that_does_not_read_a_broken_config() {
         let (code, stdout, stderr) = run_cli(&[flag]);
         assert_eq!(code, 0, "{flag}");
         assert!(stderr.is_empty(), "{flag} wrote stderr: {stderr}");
-        let expected = format!("agent {} (unknown) ", env!("CARGO_PKG_VERSION"));
+        let expected = format!("h-agent {} (unknown) ", env!("CARGO_PKG_VERSION"));
         assert!(stdout.starts_with(&expected), "{flag}: {stdout}");
         assert!(stdout.ends_with('\n'));
         assert_eq!(stdout.lines().count(), 1);
@@ -1859,13 +1859,13 @@ fn version_is_a_fast_path_that_does_not_read_a_broken_config() {
 fn mcp_help_prints_its_usage_and_missing_command_is_usage_error() {
     let (code, stdout, stderr) = run_cli(&["mcp", "--help"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("agent mcp login <server>"), "{stdout}");
+    assert!(stdout.contains("h-agent mcp login <server>"), "{stdout}");
     assert!(stderr.is_empty(), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["mcp"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("agent mcp login <server>"), "{stderr}");
+    assert!(stderr.contains("h-agent mcp login <server>"), "{stderr}");
 }
 
 #[test]
@@ -1902,14 +1902,14 @@ fn mcp_update_can_move_an_entry_key_without_dropping_state() {
 fn github_help_and_usage_errors() {
     let (code, stdout, stderr) = run_cli(&["github", "--help"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("agent github <command>"), "{stdout}");
+    assert!(stdout.contains("h-agent github <command>"), "{stdout}");
     assert!(stdout.contains("save --token-stdin"), "{stdout}");
     assert!(stderr.is_empty(), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["github"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("agent github <command>"), "{stderr}");
+    assert!(stderr.contains("h-agent github <command>"), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["github", "save"]);
     assert_eq!(code, 2);
@@ -1935,7 +1935,7 @@ fn office_help_and_usage_errors() {
     let (code, stdout, stderr) = run_cli(&["office"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("agent office <command>"), "{stderr}");
+    assert!(stderr.contains("h-agent office <command>"), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["office", "read"]);
     assert_eq!(code, 2);
@@ -2047,7 +2047,7 @@ fn session_list_reads_the_index_and_refreshes_it_when_a_log_appears() {
     )
     .expect("log s1");
 
-    let exe = env!("CARGO_BIN_EXE_agent");
+    let exe = env!("CARGO_BIN_EXE_h-agent");
     let list = |extra: &[&str]| -> Vec<String> {
         let output = Command::new(exe)
             .args(["session", "list", "--json"])
@@ -2109,7 +2109,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
         listener.local_addr().expect("free address").port()
     };
     let addr = format!("127.0.0.1:{port}");
-    let exe = env!("CARGO_BIN_EXE_agent");
+    let exe = env!("CARGO_BIN_EXE_h-agent");
     let output = Command::new(exe)
         .args([
             "daemon",
@@ -2199,7 +2199,7 @@ fn unknown_command_is_exit_two_with_usage_on_stderr() {
     let (code, stdout, stderr) = run_cli(&["nope"]);
     assert_eq!(code, 2);
     assert!(stdout.is_empty());
-    assert!(stderr.starts_with("agent: unknown command \"nope\"\n\n"));
+    assert!(stderr.starts_with("h-agent: unknown command \"nope\"\n\n"));
     assert!(stderr.ends_with(EXPECTED_USAGE));
 }
 
@@ -2209,7 +2209,7 @@ fn bare_config_is_usage_not_a_chat_prompt() {
     assert_eq!(code, 2);
     assert!(stdout.is_empty());
     assert!(
-        stderr.starts_with("usage: agent config <command> [flags]"),
+        stderr.starts_with("usage: h-agent config <command> [flags]"),
         "{stderr}"
     );
 }
@@ -2325,7 +2325,7 @@ fn doctor_text_table_names_the_same_checks_in_the_same_order() {
     assert_eq!(code, 0, "unexpected failure: {stdout}\n{stderr}");
     // The table is the human form of the same report, so a check that only
     // exists in `--json` would be invisible to the operator who runs
-    // `agent doctor`. A row starts with the status label; the name column is
+    // `h-agent doctor`. A row starts with the status label; the name column is
     // padded, so the name is the first run between two spaces.
     let mut names: Vec<&str> = Vec::new();
     for line in stdout.lines() {
@@ -2884,7 +2884,7 @@ fn web_turns_apply_the_declared_cache_policy() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "agent web did not become ready on 127.0.0.1:{port}"
+            "h-agent web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3192,7 +3192,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "agent web did not become ready on 127.0.0.1:{port}"
+            "h-agent web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3240,7 +3240,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
 
     // This is the same write the post-turn extractor makes. It must not touch
     // the prompt of the still-resident host.
-    agent_server::memory_route::remember(
+    h_agent_server::memory_route::remember(
         &home.path,
         "global",
         "",
@@ -3344,7 +3344,7 @@ fn web_subagent_prompt_starts_a_real_child_turn() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "agent web did not become ready on 127.0.0.1:{port}"
+            "h-agent web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }
@@ -3432,7 +3432,7 @@ fn web_provider_probe_makes_one_real_request_and_never_echoes_the_key() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "agent web did not become ready on 127.0.0.1:{port}"
+            "h-agent web did not become ready on 127.0.0.1:{port}"
         );
         thread::sleep(Duration::from_millis(50));
     }

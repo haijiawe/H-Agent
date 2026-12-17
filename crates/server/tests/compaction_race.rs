@@ -2,9 +2,9 @@
 //! server must make the overlap check and the append one critical section, or
 //! both summaries land and the log claims the same history twice.
 
-use agent_core::{Event, EventType};
-use agent_server::api::Options;
-use agent_server::Server;
+use h_agent_core::{Event, EventType};
+use h_agent_server::api::Options;
+use h_agent_server::Server;
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;

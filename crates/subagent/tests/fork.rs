@@ -7,8 +7,8 @@ mod common;
 
 use std::sync::Arc;
 
-use agent_core::{Event, EventType};
-use agent_subagent::{CallContext, Inherit, Options, Runner};
+use h_agent_core::{Event, EventType};
+use h_agent_subagent::{CallContext, Inherit, Options, Runner};
 use common::*;
 use serde_json::json;
 
@@ -36,7 +36,7 @@ fn ctx(inherit: Inherit) -> CallContext {
     }
 }
 
-fn parent_log(dir: &TempDir) -> agent_core::Event {
+fn parent_log(dir: &TempDir) -> h_agent_core::Event {
     let path = dir.sessions().join("parent.jsonl");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("sessions dir");
@@ -187,7 +187,7 @@ fn fork_copies_only_completed_parent_turns_and_records_provenance() {
     assert_eq!(child.usage.output_tokens, 0);
     assert_eq!(child.turns, 1, "copied parent turns are context, not child turns");
     assert_eq!(child.text, "forked answer");
-    let timing = agent_subagent::of_child(dir.path(), &child.id).expect("child timing");
+    let timing = h_agent_subagent::of_child(dir.path(), &child.id).expect("child timing");
     assert_eq!(timing.turns, 1, "timing counts only the child's own turns");
     assert!(child.structured.is_none());
     assert_eq!(count(&events, "tool/call"), 1, "only the ordinary parent tool call survives");
@@ -421,9 +421,9 @@ fn fork_carries_a_parent_compaction_summary_and_translates_its_range() {
 
 #[test]
 fn tool_schema_advertises_inherit_and_decode_keeps_it() {
-    let schema = agent_subagent::tool_schema();
+    let schema = h_agent_subagent::tool_schema();
     assert_eq!(schema["properties"]["inherit"]["enum"], json!(["fresh", "fork"]));
-    let parsed: agent_subagent::DelegateArgs =
+    let parsed: h_agent_subagent::DelegateArgs =
         serde_json::from_value(json!({"prompt": "x", "inherit": "fork"})).expect("args");
     assert_eq!(parsed.inherit.as_deref(), Some("fork"));
 }

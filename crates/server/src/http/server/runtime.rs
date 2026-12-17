@@ -307,7 +307,7 @@ impl Server {
     /// instead of hanging or pretending the turn started.
     ///
     /// ```no_run
-    /// # use agent_server::{api::{Call, Options}, Server};
+    /// # use h_agent_server::{api::{Call, Options}, Server};
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// # let options = Options::default();
     /// let server = Server::new(options)?;

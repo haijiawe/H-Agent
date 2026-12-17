@@ -2,7 +2,7 @@
 
 **状态：** 部分执行（2026-12-07）：`#/morrow` 预览壳已接（85 个文件；真实会话已接、画布仍为空态）；生产 `AppFrame` 未替换。
 **早期状态（保留作记录）：** 可开工，尚未改业务代码。
-**执行对象：** AGENT 的 `web/` 前端，不碰 Rust crate、Tauri 宿主和事件协议
+**执行对象：** H-Agent 的 `web/` 前端，不碰 Rust crate、Tauri 宿主和事件协议
 **源码基线：** `youyuwangzi0001/Morrow@1cc508d`（`release: Morrow v0.2.0`，MIT）
 **本地参考树：** `E:\GitHub\Morrow-src`，68 个文件，约 5.28 MB（含 renderer 源码、品牌图与 LICENSE）
 **视觉规格：** 见 `docs/decisions/17-morrow-shell-port.md`；本单只定义顺序、文件、命令和验收
@@ -12,11 +12,11 @@
 ```text
 goal:       web 里出现一个可运行的 #/morrow 预览壳：
             标题栏 44、左栏 240/264、中列 800、右画布 360/420，
-            视觉接近 Morrow，数据仍来自 AGENT。
+            视觉接近 Morrow，数据仍来自 H-Agent。
 scope:      web/src/morrow/**、web/src/App.tsx、web/src/main.tsx、
             web/package.json（只加字体）；不改 crates/**、apps/desktop/**。
 accept:     npm run typecheck、npm test、npm run build 通过；
-            cargo build -p agent-cli 通过；
+            cargo build -p h-agent-cli 通过；
             http://127.0.0.1:9400/#/morrow 可打开；
             1280×800 与 2560×1440 无横向滚动，关键尺寸符合 §8。
 unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
@@ -40,7 +40,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 | `src/renderer/components.css` | 1725 | 上者的样式，含 `.resize-handle` 一节 | 用到的选择器加 `.morrow-root` 前缀 |
 | `src/renderer/features/shell.tsx` | 1044 | TitleBar、Sidebar、Toasts、Welcome | 取 TitleBar/Sidebar 的 JSX 与 class，去 store/IPC |
 | `src/renderer/features/chat.tsx` | 1642 | 对话流、消息、工具组、计划条 | 取展示结构与状态色，去 store |
-| `src/renderer/features/composer.tsx` | 2024 | 输入区、附件、slash、发送/停止 | 只取外壳；状态逻辑复用 AGENT |
+| `src/renderer/features/composer.tsx` | 2024 | 输入区、附件、slash、发送/停止 | 只取外壳；状态逻辑复用 H-Agent |
 | `src/renderer/features/artifacts.tsx` | 4236 | 右画布、文档页、PDF、版本历史 | 第一版只取画布头与文档页壳 |
 | `src/renderer/store.ts` | 2887 | Zustand store、IPC 调用 | **完全不搬** |
 
@@ -51,7 +51,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 那是更早一版的数字；下面那段"上一版文档记的是…旧值作废"当时也写反了顺序。以本表为准，
 判据是上面这组行数，逐文件用 `Get-Content <file>).Count` 数出来的。
 
-### 1.2 当前 AGENT 基线
+### 1.2 当前 H-Agent 基线
 
 - React 19.3.1、Vite 8.3.8、TypeScript 7.0.2；无 UI 框架、无 CSS 框架。
 - `web/src/App.tsx` 已有 `#/new`、`#/s/<id>`、`#/settings` 三条路由和 `AppFrame` 三栏。
@@ -62,7 +62,7 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 ### 1.3 已知缺口
 
 - 参考截图 `1866×993` 不在本机；没有它，只能做“源码近似版”，不能声称 1:1。
-- 当前 `agent web` 使用 `--model local-dev` 占位；界面能开不等于真实 agent 可对话。
+- 当前 `h-agent web` 使用 `--model local-dev` 占位；界面能开不等于真实 agent 可对话。
 
   **2026-11-26 端到端实测（不是推断）：** 用真实 token 建了一个会话
   `s_w6e8c99vze8x2vxjp5vp7vxrjr`（workspace `E:\agent-target\e2e-workspace`），发出一条消息，
@@ -95,9 +95,9 @@ unknowns:   1866×993 参考截图仍未回迁；字体依赖需要批准；
 ## 2. 不能越过的线
 
 1. 不新增 Zustand、Electron、`pdfjs-dist`、Office 预览依赖。
-2. 不把 `features/*.tsx` 整文件复制进 AGENT；只抽展示结构与 class。
-3. 不全局改 AGENT 的 `:root`；Morrow token 只作用于 `.morrow-root`。
-4. 不复制 Morrow 的 `store.ts`；AGENT 的 `SessionStore` 仍然是唯一会话状态来源。
+2. 不把 `features/*.tsx` 整文件复制进 H-Agent；只抽展示结构与 class。
+3. 不全局改 H-Agent 的 `:root`；Morrow token 只作用于 `.morrow-root`。
+4. 不复制 Morrow 的 `store.ts`；H-Agent 的 `SessionStore` 仍然是唯一会话状态来源。
 5. 不用 demo 数据冒充真实会话；demo 只存在于 `web/src/morrow/shared/demo.ts`。
 6. 不在预览验收前替换生产 `AppFrame`。
 7. 不为了让检查通过去改 `tests/conformance/**`。
@@ -176,14 +176,14 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 
 `MorrowResizeHandle.tsx` 与 `canvasWidth.ts` 还有 Morrow 对应：前者据 §5 Wave 5 记的出处搬自 `components.tsx` 的 ResizeHandle（本次没有回查 Morrow 源码），后者搬自 `store.ts:345-362` 的四个宽度常量与两个钳位函数（写在 `web/src/morrow/shell/canvasWidth.ts` 的文件头）。
 
-剩下五个没有对应源码，是接 AGENT 真实路由长出来的：`MorrowBoards.tsx`（`GET /api/collaboration/teams.ts`）、`MorrowPresents.tsx`（`GET /api/delivery/presents.ts`）、`MorrowSchedules.tsx`（`GET /api/delivery/schedules.ts`）、`MorrowPalette.tsx`（命令面板，数据来源本文未核实）、`icons.tsx`（图标，来源本文未核实）。
+剩下五个没有对应源码，是接 H-Agent 真实路由长出来的：`MorrowBoards.tsx`（`GET /api/collaboration/teams.ts`）、`MorrowPresents.tsx`（`GET /api/delivery/presents.ts`）、`MorrowSchedules.tsx`（`GET /api/delivery/schedules.ts`）、`MorrowPalette.tsx`（命令面板，数据来源本文未核实）、`icons.tsx`（图标，来源本文未核实）。
 
 还有两类是原表里没有的：`MorrowConversation.tsx` 一个文件承担了原计划的 `MorrowConversation.tsx` 与 `MorrowMessage.tsx` 两份活；原计划的 `MorrowPrimitives.tsx` 没有建，基元只剩 `morrow-primitives.css` 里那批样式规则。
 | `demo.ts`（新写） | `demo.ts` | 参考图同构：左栏 240、右画布 360、计划 5/5 | 任何假后端调用 |
 
 ### CSS 的拷贝规则
 
-不直接 `import` Morrow 的整份 CSS。它包含 `html`、`body`、`#root`、`*`、`::selection` 等全局选择器，直接进 AGENT 会污染登录页、设置页和亮色主题。
+不直接 `import` Morrow 的整份 CSS。它包含 `html`、`body`、`#root`、`*`、`::selection` 等全局选择器，直接进 H-Agent 会污染登录页、设置页和亮色主题。
 
 第一批只搬被组件用到的选择器，统一加 `.morrow-root` 前缀：
 
@@ -195,7 +195,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 .morrow-root .app { ... }
 ```
 
-`.app` 与 AGENT 现有 class 重名，必须前缀；`.titlebar`、`.sidebar`、`.composer-shell` 等同理。选择器清单以 `shell.css`、`chat.css`、`composer.css`、`artifacts.css` 中实际被 JSX 引用的 class 为准，不整文件照搬。
+`.app` 与 H-Agent 现有 class 重名，必须前缀；`.titlebar`、`.sidebar`、`.composer-shell` 等同理。选择器清单以 `shell.css`、`chat.css`、`composer.css`、`artifacts.css` 中实际被 JSX 引用的 class 为准，不整文件照搬。
 
 ## 5. 实施波次
 
@@ -209,7 +209,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 | 3 对话流 | 已做 | 五种消息都在 `MorrowConversation.tsx` 里；`MorrowMessage` 已长到七支（多 `error`、`turn`） |
 | 4 Composer | 已做 | `web/src/state/composer/composerDraft.ts` 的 `useComposerDraft` 由 `web/src/components/session/Composer.tsx` 与 `web/src/morrow/conversation/MorrowComposer.tsx` 共用 |
 | 5 右画布 | 已做 | `MorrowCanvas.tsx` + `MorrowResizeHandle.tsx` + `canvasWidth.ts`；真机读数见本节 Wave 5 |
-| 6 接真实 AGENT | 已做（画布那一路仍是空态） | `agentAdapter.ts` 与 `useAgentModel` 在；状态词抽到 `web/src/state/session/sessionStatus.ts` 共用 |
+| 6 接真实 H-Agent | 已做（画布那一路仍是空态） | `agentAdapter.ts` 与 `useAgentModel` 在；状态词抽到 `web/src/state/session/sessionStatus.ts` 共用 |
 | 7 替换生产壳 | 不做 | 见 §10 D |
 
 ### Wave 0 —— 固源与基线（0.5 天）
@@ -281,7 +281,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 做什么：
 
 1. 先从 `Composer.tsx` 抽出 `useComposerDraft`：草稿、附件、slash、计划模式、发送/停止的纯状态与回调，不包含 DOM。
-2. `Composer.tsx` 改为调用这个 hook，再渲染现有 AGENT 外观；行为保持不变。
+2. `Composer.tsx` 改为调用这个 hook，再渲染现有 H-Agent 外观；行为保持不变。
 3. `MorrowComposer.tsx` 只做受控外壳：`value`、`onChange`、`onSend`、`onStop`、`disabled`、`running`。
 4. 发送按钮三态：空输入 disabled、有内容金色渐变、运行中 rust 停止。
 5. 附件入口第一版隐藏；不做一个点了没反应的按钮。
@@ -317,7 +317,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 
 1. 写一个最小的 OpenAI 兼容 SSE 端点（`stream-stub.mjs`，本机 9411），把一句话切成
    6 个 delta、每 120ms 发一个，最后发 `[DONE]`。
-2. AGENT 认 `AGENT_BASE_URL` / `AGENT_API_KEY`（`crates/llm/src/providers/openai.rs:33-34`），
+2. H-Agent 认 `AGENT_BASE_URL` / `AGENT_API_KEY`（`crates/llm/src/providers/openai.rs:33-34`），
    所以把它指向这个端点，模型名 `local-stream`。
 3. 建真实会话、发真实消息，从三个角度看证据：
 
@@ -339,22 +339,22 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 
 **2026-11-26 新增：`GET /api/delivery/schedules.ts`（本轮改了 `crates/**`，已获批准）。**
 
-`agent-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due 计算、
+`h-agent-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due 计算、
 表驱动测试），但 `crates/server` 从来没有暴露过它——所以界面上「定时任务」这一块一直是空的。
 本轮补上：
 
 - `crates/server/src/session/schedule_route.rs`（新）：读 `<dataDir>/schedule/tasks.json`，
   每条任务带上 `next_after_ms()` 算出的下一次触发时刻。**目录名是单数 `schedule`**，
-  与 `crates/cli/src/goal/schedulecmd.rs:208` 一致——第一版写成复数 `schedules`，
+  与 `crates/cli/src/goal/schedule_cmd.rs:208` 一致——第一版写成复数 `schedules`，
   路由读的是一个永远没人写的目录，空列表看着完全合理。
 - `crates/server/src/http/server.rs`：`GET /api/delivery/schedules.ts`，与 `teams`、`presents` 并排。
   **只读，不触发**：一个会开启回合的 GET 是没人要求的调度器。
 - `crates/server/src/http/routes.rs`：路由表加一行（`crates/server/tests/routes_table.rs` 会真的去请求它）。
-- `crates/server/README.md`：`may_import` 加 `agent-schedule`，否则 `archcheck` 会红。
+- `crates/server/README.md`：`may_import` 加 `h-agent-schedule`，否则 `archcheck` 会红。
 - 前端：`web/src/api/delivery/schedules.ts`（防御式解析）、`MorrowSchedules.tsx` 面板、
   左栏「定时任务」入口。
 
-真机验证：`agent schedule add` 写一条真实任务 → `GET /api/delivery/schedules.ts` 返回
+真机验证：`h-agent schedule add` 写一条真实任务 → `GET /api/delivery/schedules.ts` 返回
 `nextMs: 1795683600000` → 浏览器面板显示「下一次 2026-11-26 17:00 / 已跑 0 次」。
 
 **2026-11-26 补齐记录（字体 + 标题栏 + CSS 细节状态，两个子代理 + 主线）：**
@@ -386,7 +386,7 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 > 判据是 `web/src/morrow/shell/canvasWidth.test.ts` 里 `maxCanvasWidth(1280, 240) === 480`。
 > 如果确实要 600，那是**否决源码行为**的产品决定，要改的是 `CANVAS_CHAT_MIN`，不是这条注释。
 
-### Wave 6 —— 接真实 AGENT（2 天）
+### Wave 6 —— 接真实 H-Agent（2 天）
 
 做什么：
 
@@ -407,7 +407,7 @@ sessionStore），但「逐字增长」这个观感在本机这条 120ms/帧的�
 
 第一版 adapter 只需覆盖：
 
-| AGENT 来源 | Morrow 形状 | 备注 |
+| H-Agent 来源 | Morrow 形状 | 备注 |
 | --- | --- | --- |
 | `rows` 里的 user 行 | `{ kind: 'user', text }` | 附件先显示文件名 |
 | `rows` 里的 assistant 行 | `{ kind: 'assistant', text, streaming }` | 流式按现有 store 版本驱动 |
@@ -480,7 +480,7 @@ export type MorrowMessage =
 
 三条规则：
 
-1. `MorrowShell` 只决定布局，不直接读 AGENT store。
+1. `MorrowShell` 只决定布局，不直接读 H-Agent store。
 2. `demo.ts` 与 `agentAdapter.ts` 输出同一个模型；组件内不出现 `if (demo)`。
 3. 真实 adapter 不依赖 `window.morrow`；所有访问走 `AgentClient` / `SessionStore`。
 
@@ -495,7 +495,7 @@ npm run budget
 
 cd E:\GitHub\我的项目\agent-master
 $env:CARGO_TARGET_DIR = 'E:\agent-target'
-cargo build -p agent-cli
+cargo build -p h-agent-cli
 ```
 
 每波至少记录：
@@ -569,7 +569,7 @@ raw 这条线）仍然没做。
 出现以下任一情况，停下来报告，不继续往下堆：
 
 1. `npm run typecheck` 或 `npm test` 在 Wave 0/1 就红，先修基线，不带着红走。
-2. Morrow CSS 前缀化后仍与 AGENT 的 `.app`、`.sidebar`、`.composer` 冲突，且 30 分钟内无法收敛。
+2. Morrow CSS 前缀化后仍与 H-Agent 的 `.app`、`.sidebar`、`.composer` 冲突，且 30 分钟内无法收敛。
 3. `Composer` 抽 hook 后现有测试需要改测试才能过——这说明抽象改变了行为，回退到“先只做受控外壳”。
 4. 字体依赖被拒绝，视觉验收只能按系统字体近似；在报告里写明“不是 1:1”。
 5. 右画布拖拽导致中列宽度抖动或横向滚动，先关掉拖拽，保留固定 360/420。
@@ -577,7 +577,7 @@ raw 这条线）仍然没做。
 
 风险排序：
 
-- **CSS 冲突**：Morrow 的全局选择器和 AGENT 重名，前缀化是硬要求。
+- **CSS 冲突**：Morrow 的全局选择器和 H-Agent 重名，前缀化是硬要求。
 - **Composer 分叉**：最容易被“先复制一份”诱惑，必须走 hook 复用。
 - **范围膨胀**：`artifacts.tsx` 4017 行，PDF/Office/版本历史会把第一波拖死。
 - **视觉基准缺失**：没有 1866×993 截图，只能源码近似，不能声称 1:1。
@@ -612,7 +612,7 @@ raw 这条线）仍然没做。
 - `#/morrow` 不依赖后端也能显示与参考图同构的静态壳。
 - `#/morrow?source=agent` 能显示真实会话的用户气泡、assistant 文本、工具组、计划条。
 - 现有 `#/s/<id>`、`#/settings`、`#/new` 三条路由行为不变。
-- `npm run typecheck`、`npm test`、`npm run build`、`cargo build -p agent-cli` 全绿。
+- `npm run typecheck`、`npm test`、`npm run build`、`cargo build -p h-agent-cli` 全绿。
 - 每波都有命令输出和截图/尺寸记录；没有跑过的门禁不写“通过”。
 - 报告按 `done / evidence / open / risk` 四段写，未接入的 PDF/Office 明确写“未接入”。
 
@@ -628,7 +628,7 @@ raw 这条线）仍然没做。
 
 ### 12.1 定时任务：`GET /api/delivery/schedules.ts`（动了 `crates/**`）
 
-`agent-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due
+`h-agent-schedule` 这个 crate 一直是完整的（rrule 解析 985 行、registry 313 行、due
 计算、表驱动测试），但 `crates/server` 从来没有暴露过它，所以界面上「定时任务」
 这一块一直是空的——不是没做，是**读不到**。
 
@@ -637,12 +637,12 @@ raw 这条线）仍然没做。
 | 只读路由模块 | `crates/server/src/session/schedule_route.rs` |
 | `GET /api/delivery/schedules.ts` | `crates/server/src/http/server.rs`，与 `teams`、`presents` 并排 |
 | 路由表一行 | `crates/server/src/http/routes.rs`（`crates/server/tests/routes_table.rs` 会真的请求它） |
-| 架构面声明 | `crates/server/README.md` 的 `may_import` 加 `agent-schedule` |
+| 架构面声明 | `crates/server/README.md` 的 `may_import` 加 `h-agent-schedule` |
 | 集成测试 | `crates/server/tests/schedule_route.rs`，3 条 |
 | 前端 | `web/src/api/delivery/schedules.ts`（防御式解析）、`MorrowSchedules.tsx` |
 
 **两个坑值得记。** 第一，registry 的目录名是**单数** `schedule`
-（`crates/cli/src/goal/schedulecmd.rs:208`）；我第一版写成复数 `schedules`，路由读的是
+（`crates/cli/src/goal/schedule_cmd.rs:208`）；我第一版写成复数 `schedules`，路由读的是
 一个永远没人写的目录，返回空列表看着完全合理。第二，新依赖不写进 README 的
 `may_import` 时 `archcheck` 会红，报的是「a boundary narrower than the manifest
 teaches the next reader the wrong thing」。
@@ -664,7 +664,7 @@ teaches the next reader the wrong thing」。
 | 投影 | `crates/session/src/history/projection.rs`：`renamed_to`，最后一条赢 |
 | 索引 | `crates/store/src/index/rebuild.rs`：改名压过第一条用户消息，重启后不变 |
 | 路由 | `crates/server/src/http/server.rs` 的 `handle_rename`：幂等键、422 拒空标题、重放答 200 |
-| 协议 | `RenameSessionRequest/Response`，`protocol.rs` 与 `web/src/api/core/protocol.ts` 同一次改 |
+| 协议 | `RenameSessionRequest/Response`，`protocol/mod.rs` 与 `web/src/api/core/protocol.ts` 同一次改 |
 | 前端 | 左栏双击就地编辑 → `client.renameSession()` |
 
 **一个设计判断：** 改名后左栏用的是**服务端返回的折叠标题**，不是用户输入。
@@ -706,7 +706,7 @@ GitHub `agent/h` 返回 404（同接口 `yoyuwangzi0001/Morrow` 是 200，说明
 
 最后按 `events-v1.zh.md`（未受损）重建：代码围栏、标题层级、表格行数都能精确复原，
 **散文是我按中文意思重写的**。文件里有一条 `Provenance note` 标明这一点。
-`check-translations.cjs` 与 `cargo test -p agent-core --test contract` 都通过，
+`check-translations.cjs` 与 `cargo test -p h-agent-core --test contract` 都通过，
 但 §5 之后的英文不再是原文。
 
 **教训：** 改已有文件用 `edit` 定点替换，绝不用 `read`+`write`；而且在没有 `.git`
@@ -731,8 +731,8 @@ GitHub `agent/h` 返回 404（同接口 `yoyuwangzi0001/Morrow` 是 200，说明
   「删一个不会带走另一个」这条独立性。
 - **不级联子会话。** 唯一的父子链接是子会话 `session/start` 里的 `parent` 成员，
   子会话有自己的日志。删父会毁掉没人要求删的工作。
-- **没有索引要清。** `crates/server` 根本不依赖 `agent-store`，
-  `GET /api/sessions` 直接折叠磁盘上的日志。但跑 `agent index` 的用户得自己重建，
+- **没有索引要清。** `crates/server` 根本不依赖 `h-agent-store`，
+  `GET /api/sessions` 直接折叠磁盘上的日志。但跑 `h-agent index` 的用户得自己重建，
   这一点写在 `handle_delete` 的注释里。
 
 ### 12.6 三个环境陷阱（都实测踩过）
@@ -751,7 +751,7 @@ GBK 字节，而文件前面是 UTF-8。结果：`morrow-shell.css` 在 75 字�
 所以改完前端只重启进程是没用的——页面还是旧的那份。必须 `cargo build` 重新嵌入。
 这一点在排查「CSS 改了但页面没变」时最容易误判成缓存问题。
 
-**三、服务进程锁着 `agent.exe`，`cargo test --workspace` 会以 `os error 5` 失败。**
+**三、服务进程锁着 `h-agent.exe`，`cargo test --workspace` 会以 `os error 5` 失败。**
 这不是代码问题。先 `Stop-Process` 再跑测试。
 
 ### 12.7 连接器 / 记忆 / 项目三个面板，以及契约的补记
@@ -797,7 +797,7 @@ GBK 字节，而文件前面是 UTF-8。结果：`morrow-shell.css` 在 75 字�
 
 > **2026-12-07 注：** 这张表是 2026-11-26 的缺口快照；`checkpoints`、`memory`、`skills`、`superagent`、`terminal` 等后来已经补上面板，当前文件清单以 `web/src/morrow/` 与顶部状态为准，不要拿这张表当待办。
 
-不是凭印象，是按「Morrow 的每个功能模块 → AGENT 有没有对应」逐个数行数。参考实现在
+不是凭印象，是按「Morrow 的每个功能模块 → H-Agent 有没有对应」逐个数行数。参考实现在
 `E:/GitHub/Morrow-src`（MIT），29 个 `features/*.tsx` 合计 44,421 行。
 
 | | 模块 | 行数 |
@@ -807,12 +807,12 @@ GBK 字节，而文件前面是 UTF-8。结果：`morrow-shell.css` 在 75 字�
 | 未做 | 9 | 16,821 |
 
 **未做的九个里，`studio` 一个就占 11,497 行**——Morrow 作为 AI 创作产品的工作台。
-AGENT 没有这个概念，照着画就是编。其余：`superagent` 1433、`progress` 794、
+H-Agent 没有这个概念，照着画就是编。其余：`superagent` 1433、`progress` 794、
 `browser` 785、`onboarding` 519、`island` 456、`pairing` 353、`sidechat` 348、
 `checkpoints` 324、`research` 312。
 
 **其中真正「该做但没做」的只有 `checkpoints`**：参考实现是「回滚到某个检查点」，
-AGENT 有 `fork`（复制到新会话）但没有回滚，这是能力缺口不是界面缺口。其余八个要么是
+H-Agent 有 `fork`（复制到新会话）但没有回滚，这是能力缺口不是界面缺口。其余八个要么是
 别的产品能力（`studio`/`superagent`/`browser`/`research`），要么是桌面壳特有
 （`onboarding`/`pairing`/`island`），Web 版没有安装流程和配对。
 

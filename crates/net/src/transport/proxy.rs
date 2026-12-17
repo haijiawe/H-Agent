@@ -7,8 +7,8 @@
 
 use std::fmt;
 
-use agent_core::codec::base64_encode_padded;
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::codec::base64_encode_padded;
+use h_agent_core::{Error, ErrorKind, Result};
 
 use crate::url::{host_without_port, port_from_authority};
 
@@ -52,7 +52,7 @@ impl Proxy {
             if user.is_empty() {
                 None
             } else {
-                let mut credential = agent_core::codec::percent_decode_bytes(user.as_bytes());
+                let mut credential = h_agent_core::codec::percent_decode_bytes(user.as_bytes());
                 // Basic credentials are `user:password`; a URL that names only
                 // a user still needs the separator.
                 if !credential.contains(&b':') {

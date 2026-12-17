@@ -5,7 +5,7 @@
 //! malformed URL is reported once, at parse time, instead of producing a
 //! request line the server reads as a different resource.
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 
 /// A parsed absolute HTTP(S) URL.
 ///

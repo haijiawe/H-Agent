@@ -19,7 +19,7 @@ node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
 node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.agent\sessions"
 
 # 量一次真正的无工具前缀（应看到 prefix 0t）
-& 'E:\path\to\agent.exe' chat --no-tools --session perf-no-tools `
+& 'E:\path\to\h-agent.exe' chat --no-tools --session perf-no-tools `
   'Reply with exactly: COMPARE-OK'
 node scripts/perf/collect.mjs agent --limit 1
 
@@ -28,7 +28,7 @@ node scripts/perf/collect.mjs dsh --dsh-sessions "$env:USERPROFILE\.dsh\sessions
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 启动开销
-node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\agent.exe" `
+node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\h-agent.exe" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 全部；模型只在 --yes 时跑

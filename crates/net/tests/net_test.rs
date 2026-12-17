@@ -13,7 +13,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_net::{Client, ClientOptions, Proxy};
+use h_agent_net::{Client, ClientOptions, Proxy};
 
 /// A one-shot HTTP server: each accepted connection is answered by `handler`,
 /// which receives the request head and returns the raw bytes to write.

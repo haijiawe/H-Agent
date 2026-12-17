@@ -6,16 +6,16 @@
 
 use std::sync::{Arc, Mutex};
 
-use agent_agent::{ToolInterceptor, ToolResult as AgentToolResult};
-use agent_config::Config;
-use agent_llm::{ToolCall, ToolSpec};
-use agent_tool::{is_edit_tool, Call, Executor, Registry, ToolMiddleware};
+use h_agent_agent::{ToolInterceptor, ToolResult as AgentToolResult};
+use h_agent_config::Config;
+use h_agent_llm::{ToolCall, ToolSpec};
+use h_agent_tool::{is_edit_tool, Call, Executor, Registry, ToolMiddleware};
 use serde_json::Value;
 
 use super::Notes;
 
 /// A logger that collects diagnostics for the caller to print. Both
-/// `agent-mcp` and `agent-subagent` define their own narrow `Logger` trait on
+/// `h-agent-mcp` and `h-agent-subagent` define their own narrow `Logger` trait on
 /// purpose (neither may depend on a CLI type), so this implements both.
 #[derive(Clone, Default)]
 pub struct NoteLogger {
@@ -37,7 +37,7 @@ impl NoteLogger {
     }
 }
 
-impl agent_mcp::Logger for NoteLogger {
+impl h_agent_mcp::Logger for NoteLogger {
     fn debug(&self, message: &str) {
         // Debug output is protocol chatter; it is only interesting when
         // something is wrong, and then the warning says so.
@@ -49,7 +49,7 @@ impl agent_mcp::Logger for NoteLogger {
     }
 }
 
-impl agent_subagent::Logger for NoteLogger {
+impl h_agent_subagent::Logger for NoteLogger {
     fn info(&self, message: &str) {
         self.push("subagent", message);
     }
@@ -73,7 +73,7 @@ pub(super) struct ExecutorRunner {
     pub(super) auto_verify: Option<String>,
 }
 
-impl agent_agent::ToolRunner for ExecutorRunner {
+impl h_agent_agent::ToolRunner for ExecutorRunner {
     fn specs(&self) -> Vec<ToolSpec> {
         self.executor.specs()
     }
@@ -93,7 +93,7 @@ impl agent_agent::ToolRunner for ExecutorRunner {
     fn with_tool_interceptor(
         &self,
         interceptor: Arc<dyn ToolInterceptor>,
-    ) -> Option<Arc<dyn agent_agent::ToolExecutor>> {
+    ) -> Option<Arc<dyn h_agent_agent::ToolExecutor>> {
         let wrapped = self
             .executor
             .with_middleware(Arc::new(AgentMiddleware { inner: interceptor }));
@@ -103,7 +103,7 @@ impl agent_agent::ToolRunner for ExecutorRunner {
         }))
     }
 
-    fn run(&self, call: agent_llm::ToolCall) -> agent_core::Result<agent_agent::ToolResult> {
+    fn run(&self, call: h_agent_llm::ToolCall) -> h_agent_core::Result<h_agent_agent::ToolResult> {
         let input = Call::from_tool_call(&call, self.executor.workspace());
         let mut out = self.executor.run(input);
         self.verify_after_edit(&call, &mut out);
@@ -112,9 +112,9 @@ impl agent_agent::ToolRunner for ExecutorRunner {
 
     fn execute_batch(
         &self,
-        calls: &[agent_llm::ToolCall],
+        calls: &[h_agent_llm::ToolCall],
         max_parallel: usize,
-    ) -> Vec<agent_core::Result<agent_agent::ToolResult>> {
+    ) -> Vec<h_agent_core::Result<h_agent_agent::ToolResult>> {
         // A batch group is read-only by construction, but this adapter owns the
         // auto-verify behaviour, so a single call or a group containing an edit
         // goes through `run` and cannot skip it.
@@ -134,9 +134,9 @@ impl agent_agent::ToolRunner for ExecutorRunner {
 
     fn run_in(
         &self,
-        call: agent_llm::ToolCall,
+        call: h_agent_llm::ToolCall,
         workspace: &str,
-    ) -> agent_core::Result<agent_agent::ToolResult> {
+    ) -> h_agent_core::Result<h_agent_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         Ok(agent_result(
             self.executor
@@ -147,10 +147,10 @@ impl agent_agent::ToolRunner for ExecutorRunner {
 
     fn run_in_preapproved(
         &self,
-        call: agent_llm::ToolCall,
+        call: h_agent_llm::ToolCall,
         workspace: &str,
         approved_escalation: bool,
-    ) -> agent_core::Result<agent_agent::ToolResult> {
+    ) -> h_agent_core::Result<h_agent_agent::ToolResult> {
         let input = Call::from_tool_call(&call, workspace);
         let executor = self.executor.with_workspace(workspace.to_string());
         let executor = if approved_escalation {
@@ -169,9 +169,9 @@ impl ExecutorRunner {
     /// gets it from `Runtime::runner()` instead of from an adapter it would have
     /// to write. *When* to run — the turn opted in, the call was an edit, the
     /// edit succeeded — is decided here; *how* the answer folds into the result
-    /// is `agent_tool::Result::with_auto_verify`, because the subagent
+    /// is `h_agent_tool::Result::with_auto_verify`, because the subagent
     /// and team runners apply the same contract and it must not drift.
-    fn verify_after_edit(&self, call: &agent_llm::ToolCall, result: &mut agent_tool::Result) {
+    fn verify_after_edit(&self, call: &h_agent_llm::ToolCall, result: &mut h_agent_tool::Result) {
         let Some(only) = &self.auto_verify else {
             return;
         };
@@ -219,16 +219,16 @@ fn middleware_call(call: &Call) -> ToolCall {
     }
 }
 
-fn tool_to_agent(out: agent_tool::Result) -> AgentToolResult {
+fn tool_to_agent(out: h_agent_tool::Result) -> AgentToolResult {
     agent_result(out)
 }
 
-fn agent_to_tool(result: AgentToolResult) -> agent_tool::Result {
+fn agent_to_tool(result: AgentToolResult) -> h_agent_tool::Result {
     let mut meta = serde_json::Map::new();
     if let Some(Value::Object(map)) = result.meta {
         meta = map;
     }
-    agent_tool::Result {
+    h_agent_tool::Result {
         output: result.output,
         is_error: result.is_error,
         code: result.code,
@@ -239,19 +239,19 @@ fn agent_to_tool(result: AgentToolResult) -> agent_tool::Result {
 }
 
 impl ToolMiddleware for AgentMiddleware {
-    fn before(&self, call: &Call) -> Option<agent_tool::Result> {
+    fn before(&self, call: &Call) -> Option<h_agent_tool::Result> {
         let tc = middleware_call(call);
         self.inner.before(&tc).map(agent_to_tool)
     }
 
-    fn after(&self, call: &Call, result: agent_tool::Result) -> agent_tool::Result {
+    fn after(&self, call: &Call, result: h_agent_tool::Result) -> h_agent_tool::Result {
         let tc = middleware_call(call);
         agent_to_tool(self.inner.after(&tc, tool_to_agent(result)))
     }
 }
 
-pub(super) fn agent_result(out: agent_tool::Result) -> agent_agent::ToolResult {
-    agent_agent::ToolResult {
+pub(super) fn agent_result(out: h_agent_tool::Result) -> h_agent_agent::ToolResult {
+    h_agent_agent::ToolResult {
         output: out.output,
         is_error: out.is_error,
         code: out.code,

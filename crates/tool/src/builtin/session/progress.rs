@@ -28,8 +28,8 @@ struct ProgressArgs {
 }
 
 impl Tool for ProgressTool {
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "progress".into(),
             description: "Progress for a long task. Call it when a stage ends, not between every tool; it is for the operator, never a model message. `percent` only with a countable end.".into(),
             schema: json!({
@@ -60,7 +60,7 @@ impl Tool for ProgressTool {
             );
         }
         let text = if text.len() > MAX_TEXT_BYTES {
-            format!("{}…", agent_core::truncate_utf8(text, MAX_TEXT_BYTES - 3))
+            format!("{}…", h_agent_core::truncate_utf8(text, MAX_TEXT_BYTES - 3))
         } else {
             text.to_string()
         };

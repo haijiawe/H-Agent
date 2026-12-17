@@ -6,7 +6,7 @@
 //! never run. This projection keeps those rules in one place and reuses the
 //! inbox fold for every queue change.
 
-use agent_core::Event;
+use h_agent_core::Event;
 
 use crate::inbox::{self, Inbox, Msg};
 use crate::payload::TURN_COMPLETED;
@@ -210,7 +210,7 @@ fn payload_u32(event: &Event, key: &str) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::payload::TURN_INTERRUPTED;
-    use agent_core::EventType;
+    use h_agent_core::EventType;
     use serde_json::json;
 
     fn event(seq: u64, typ: &str, turn: u32, payload: serde_json::Value) -> Event {

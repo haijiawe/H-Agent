@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use agent_kernel::{
+use h_agent_kernel::{
     Agent, AgentOptions, Delta, Event, EventLog, EventType, Provider, Request, Result, Store,
     StoreOptions, Stream,
 };

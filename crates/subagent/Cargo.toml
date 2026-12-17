@@ -1,5 +1,5 @@
 [package]
-name = "agent-subagent"
+name = "h-agent-subagent"
 description = "delegated child agents: fresh logs, chained parents, fail-closed tools"
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-core = { path = "../core" }
-agent-session = { path = "../session" }
-agent-llm = { path = "../llm" }
-agent-agent = { path = "../agent" }
-agent-tool = { path = "../tool" }
+h-agent-core = { path = "../core" }
+h-agent-session = { path = "../session" }
+h-agent-llm = { path = "../llm" }
+h-agent-agent = { path = "../agent" }
+h-agent-tool = { path = "../tool" }
 serde.workspace = true
 serde_json.workspace = true

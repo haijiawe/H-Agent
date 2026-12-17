@@ -14,7 +14,7 @@ must_not:
   - depend on any agent crate or any external crate
   - recurse into skill directories or write any file
   - guess at YAML structure that is not a scalar key: value pair
-gate: cargo test -p agent-skill --offline
+gate: cargo test -p h-agent-skill --offline
 ---
 
 ## 做什么
@@ -28,7 +28,7 @@ gate: cargo test -p agent-skill --offline
 | 目录 | 放什么 |
 | --- | --- |
 | `support/` | 共享的 frontmatter 解析、文件读取、错误和引用工具 |
-| 根目录 | `scanner`：扫描 `SKILL.md`、去重并构造 `Set` |
+| `scanner/` | 扫描 `SKILL.md`、去重并构造 `Set`（`scanner/mod.rs`） |
 
 `src/lib.rs` 只放模块清单和 re-export。
 

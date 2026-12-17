@@ -1,5 +1,5 @@
 [package]
-name = "agent-mcp"
+name = "h-agent-mcp"
 description = "MCP client: stdio and Streamable HTTP transports, with no agent-internal dependencies"
 version.workspace = true
 edition.workspace = true

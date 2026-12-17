@@ -2,7 +2,7 @@
 //!
 //! A fork should not have to learn which of twenty-six crates holds `Agent`,
 //! which holds the `Store`, and which one only exists to wire the other two.
-//! This crate is that answer: depend on it, `use agent_kernel::*`,
+//! This crate is that answer: depend on it, `use h_agent_kernel::*`,
 //! and the surface below is the whole kernel.
 //!
 //! What is here is a promise: these names keep their meaning across minor
@@ -17,7 +17,7 @@
 //! crate that owns it is one `pub use` away, and the layer map in
 //! `architecture.yaml` says which way dependencies are allowed to point.
 
-pub use agent_agent::{
+pub use h_agent_agent::{
     fold_consumed_work, is_empty_completion, Agent, AgentData, AgentFactory, AgentHandle,
     AgentRegistry, AttachmentHook, Cancel, Cause,
     Clock, ConsumedWork, ContextBudget, DeltaHook, EventLog, Inbox, ModelSelection, Msg, Options as AgentOptions,
@@ -37,13 +37,13 @@ pub use agent_agent::{
 // these names on the façade a fork can start a turn and read its result, but
 // cannot show a spinner, redact a result, or refuse a call — which is most of
 // what a second-party UI does all day.
-pub use agent_agent::{Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem};
-pub use agent_config::Config;
-pub use agent_core::{Error, ErrorKind, Event, EventType, Result};
+pub use h_agent_agent::{Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem};
+pub use h_agent_config::Config;
+pub use h_agent_core::{Error, ErrorKind, Event, EventType, Result};
 // `Message` and `Role` are here because a `pre-step` hook receives a
 // `&[Message]` and returns a replacement `Vec<Message>`: a seam whose subject
 // cannot be named from the façade is a seam a fork cannot use.
-pub use agent_llm::{
+pub use h_agent_llm::{
     CacheMode, CachePolicy, CacheScope, Delta, Message, Provider, Request, Role, Stream, ToolCall,
     ToolCallDelta, ToolSpec, UNKNOWN,
 };
@@ -52,12 +52,12 @@ pub use agent_llm::{
 // registry, the policy that gates it, and the executor the loop runs through.
 // A fork that could name `Tool` but not `build` would have to copy the wiring,
 // which is the one thing this crate exists to prevent.
-pub use agent_runtime::{
+pub use h_agent_runtime::{
     build, AgentDefaults, AgentScope, BuildOptions, BuildOptionsBuilder, CapabilityDescriptor,
     CapabilitySource, Enforcement, Host, McpAuth, Runtime, RuntimeOptions, Sandbox, SandboxPolicy,
     ScopeRegistry, ScopedTool, WiredTools, Workbench, WorkbenchSet, builtin_workbenches,
 };
-pub use agent_session::{
+pub use h_agent_session::{
     migrate_file, migrate_value, open_migrated, Migration, MigrationReport,
     Options as StoreOptions, SessionLease, SessionMeta, SqliteLog, Store, MIGRATIONS,
 };
@@ -65,11 +65,11 @@ pub use agent_session::{
 // a host adding its own tool cannot call that setter without naming the class,
 // and a class picked from a private table is how a tool ends up unrunnable.
 //
-// `CallResult` is `agent_tool::Result` — what `Tool::call` returns —
+// `CallResult` is `h_agent_tool::Result` — what `Tool::call` returns —
 // renamed at this boundary so it does not collide with the `Result` a fallible
 // function returns. Without it a host can import `Tool` and still not write an
 // `impl Tool for MyTool`, which is the shortest path to a silent fork.
-pub use agent_tool::{
+pub use h_agent_tool::{
     ApprovalRequest, Approver, AskRequest, Asker, Call, Class, Decision, DefaultLimits, Executor,
     Limits, Policy, Registry, RemoteSandbox, RemoteShell, Result as CallResult, Rule, Rules, Tool,
     ToolMiddleware,

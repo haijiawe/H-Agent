@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, test))]
 use std::time::Duration;
 
-use agent_core::Result;
+use h_agent_core::Result;
 
 use crate::error::{
     conflict_with, invalid_with, not_found_with, refuse_with, ERR_EMPTY_BUNDLE, ERR_EXTRA_FILES,
@@ -816,7 +816,7 @@ mod tests {
             err.to_string().starts_with(crate::error::ERR_NOT_INSTALLED),
             "{err}"
         );
-        assert_eq!(err.kind(), agent_core::ErrorKind::NotFound);
+        assert_eq!(err.kind(), h_agent_core::ErrorKind::NotFound);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -2,13 +2,13 @@
 //! final answer back out of the log.
 //!
 //! A subagent child is a NEW session with a FRESH id. It never borrows event
-//! ids from its parent (that rule belongs to `agent_session::fork`, not here).
+//! ids from its parent (that rule belongs to `h_agent_session::fork`, not here).
 //! The only parent link is the `parent` member of `session/start`.
 
 use std::path::PathBuf;
 
-use agent_core::{new_id, Error, ErrorKind, Event, EventType, Result};
-use agent_session::Store;
+use h_agent_core::{new_id, Error, ErrorKind, Event, EventType, Result};
+use h_agent_session::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -73,7 +73,7 @@ pub struct ChildRun {
     pub structured: Option<Value>,
     /// Set when the agent loop started and then failed. Setup failures are
     /// returned as `Err` from `Runner::run` instead.
-    pub error: Option<agent_core::Error>,
+    pub error: Option<h_agent_core::Error>,
     pub cancelled: bool,
     /// The sibling name reserved in the parent catalog, when there was a parent
     /// log to reserve it against.
@@ -133,8 +133,8 @@ impl ChildRun {
             "aborted".to_string()
         } else {
             match facts.last_work {
-                Some(agent_agent::TurnWork::Empty) => "empty",
-                Some(agent_agent::TurnWork::Unfinished) => "aborted",
+                Some(h_agent_agent::TurnWork::Empty) => "empty",
+                Some(h_agent_agent::TurnWork::Unfinished) => "aborted",
                 _ => "completed",
             }
             .to_string()
@@ -148,7 +148,7 @@ pub(crate) struct ChildFacts {
     pub turns: usize,
     pub text: String,
     pub usage: Usage,
-    pub last_work: Option<agent_agent::TurnWork>,
+    pub last_work: Option<h_agent_agent::TurnWork>,
     pub canceled_inputs: usize,
 }
 
@@ -219,8 +219,8 @@ pub(crate) fn open_child_log(
 ) -> Result<(ChildRun, Store)> {
     let sessions = opt.data_dir.join("sessions");
     std::fs::create_dir_all(&sessions).map_err(|e| {
-        agent_core::Error::new(
-            agent_core::ErrorKind::Io,
+        h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Io,
             format!(
                 "subagent: cannot create sessions dir {}: {e}",
                 sessions.display()
@@ -251,17 +251,17 @@ pub(crate) fn open_child_log(
         };
         let path = child_log_path(&opt.data_dir, &id);
         if path.exists() {
-            last = Some(agent_core::Error::new(
-                agent_core::ErrorKind::Conflict,
+            last = Some(h_agent_core::Error::new(
+                h_agent_core::ErrorKind::Conflict,
                 format!("subagent: child log id collision: {id}"),
             ));
             continue;
         }
-        let store = agent_session::Store::open(
+        let store = h_agent_session::Store::open(
             &path,
-            agent_session::Options {
+            h_agent_session::Options {
                 no_fsync: true,
-                ..agent_session::Options::default()
+                ..h_agent_session::Options::default()
             },
         )?;
         write_head(&store, &id, workspace, model, system, parent, depth)?;
@@ -303,8 +303,8 @@ pub(crate) fn open_child_log(
         ));
     }
     Err(last.unwrap_or_else(|| {
-        agent_core::Error::new(
-            agent_core::ErrorKind::Io,
+        h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Io,
             "subagent: could not mint a unique child id",
         )
     }))
@@ -335,7 +335,7 @@ pub(crate) fn write_head(
         payload.insert("parent".into(), json!(parent));
     }
     if !system.is_empty() {
-        let (kept, truncated) = agent_agent::clip_system(system, agent_agent::MAX_SYSTEM_BYTES);
+        let (kept, truncated) = h_agent_agent::clip_system(system, h_agent_agent::MAX_SYSTEM_BYTES);
         payload.insert("system".into(), json!(kept));
         if truncated {
             payload.insert("systemTruncated".into(), json!(true));
@@ -366,7 +366,7 @@ pub(crate) fn write_end(store: &Store, child_id: &str, reason: &str, turns: usiz
 /// the run) — mirrored from Go's `readChildFacts`.
 pub(crate) fn read_child_facts(store: &Store) -> ChildFacts {
     let mut facts = ChildFacts::default();
-    let mut consumed = agent_agent::consumed::ConsumedWork::default();
+    let mut consumed = h_agent_agent::consumed::ConsumedWork::default();
     let mut boundary: Option<u64> = None;
     let read = store.read_from(0, |event: &Event| {
         if let Some(end) = crate::fork::fork_boundary(event) {
@@ -452,9 +452,9 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
     }
     let store = Store::open(
         &path,
-        agent_session::Options {
+        h_agent_session::Options {
             no_fsync: true,
-            ..agent_session::Options::default()
+            ..h_agent_session::Options::default()
         },
     )?;
 
@@ -541,7 +541,7 @@ pub(crate) fn reopen_child_log(opt: &Options, child_id: &str) -> Result<(ChildRu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_session::Options;
+    use h_agent_session::Options;
 
     #[test]
     fn child_facts_fold_usage_from_the_log() {
@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(facts.usage.output_tokens, 5);
         assert_eq!(facts.usage.cache_read_tokens, 2);
         assert_eq!(facts.usage.cache_write_tokens, 1);
-        assert_eq!(facts.last_work, Some(agent_agent::TurnWork::Empty));
+        assert_eq!(facts.last_work, Some(h_agent_agent::TurnWork::Empty));
         assert_eq!(facts.canceled_inputs, 0);
 
         let mut run = ChildRun::default();
@@ -606,16 +606,16 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("child.jsonl"), Options::default()).expect("store");
         let child = "20260101-000000-abcdef";
-        let msg = agent_agent::Msg::new("never run").expect("msg");
-        let inbox = agent_agent::Inbox::default();
-        let enqueue = agent_agent::inbox::enqueue(
+        let msg = h_agent_agent::Msg::new("never run").expect("msg");
+        let inbox = h_agent_agent::Inbox::default();
+        let enqueue = h_agent_agent::inbox::enqueue(
             child,
-            agent_agent::Target::NextTurn,
+            h_agent_agent::Target::NextTurn,
             &inbox,
             &msg,
         );
         store.append(&enqueue).expect("enqueue");
-        let cleared = agent_agent::inbox::clear(child, &agent_agent::inbox::fold(&[enqueue]));
+        let cleared = h_agent_agent::inbox::clear(child, &h_agent_agent::inbox::fold(&[enqueue]));
         store.append(&cleared[0]).expect("clear");
         let mut turn_start = Event::new(child, EventType::TURN_START, Some(json!({"number": 1})));
         turn_start.turn = 1;

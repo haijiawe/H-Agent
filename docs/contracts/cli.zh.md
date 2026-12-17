@@ -9,16 +9,16 @@ crates implement, and the language-neutral conformance corpora under
 tests/conformance/cases/ are what proves it. Read Go signatures as history:
 the Rust signatures live in the crates' README.md files.
 -->
-# agent CLI 契约
+# H-Agent CLI 契约
 
-> **中文导读。** 这份契约管一件事：`agent` 这个二进制的命令行面——哪些命令存在、每个命令输出什么、
+> **中文导读。** 这份契约管一件事：`h-agent` 这个二进制的命令行面——哪些命令存在、每个命令输出什么、
 > 退出码是什么。它**逐字**约束输出，因为脚本和 agent 会按字节比对。
 >
-> 怎么读：§1 是调用模型（`agent [命令] [参数]`、`--flag` 可以后置、`--` 结束选项）；
+> 怎么读：§1 是调用模型（`h-agent [命令] [参数]`、`--flag` 可以后置、`--` 结束选项）；
 > §2 是**今天存在的**命令，一条一节，给用法、输出、退出码；§3 是保留但**没实现**的名字
 > （写了也不许出现在 `help` 里）；§4 给实现者的兼容说明；§5–§10 是几个子命令族的细节。
 >
-> 几个术语：**usage 文本**指 `agent help` 打出的那段，它被测试逐字节比对；
+> 几个术语：**usage 文本**指 `h-agent help` 打出的那段，它被测试逐字节比对；
 > **退出码** 0 成功、1 失败、2 用法错误——三者都是契约的一部分；
 > **`--json`** 出现时输出稳定的键集而不是给人看的排版，脚本应该只用这种形态。
 >
@@ -40,14 +40,14 @@ the Rust signatures live in the crates' README.md files.
 agent <command> [flags]
 ```
 
-- 每次调用恰好一个命令。只有一个命令带子命令：`agent session fork`（§2.6）。其余都是叶子。
-- 全局 flag 放在命令之后（`agent doctor --json`），绝不放在它之前。命令自己的 flag 与它的位置
+- 每次调用恰好一个命令。只有一个命令带子命令：`h-agent session fork`（§2.6）。其余都是叶子。
+- 全局 flag 放在命令之后（`h-agent doctor --json`），绝不放在它之前。命令自己的 flag 与它的位置
   参数可以按任意先后出现，因为 `cmd/forge/flags.go` 在 `flag` 解析它们之前就把 flag 挪到位置
   参数前面（§2.3“提示词”）。`--` 仍然终止 flag 解析。
-- 输出去 **stdout**，除非下面某条规则说是 stderr。`agent chat` 把两者分开：答案是 stdout，
+- 输出去 **stdout**，除非下面某条规则说是 stderr。`h-agent chat` 把两者分开：答案是 stdout，
   诊断是 stderr（§2.3）。
-- `agent` 从不主动索要输入。只有两种调用会读 stdin：不带 prompt 参数的 `agent chat`，它读到
-  EOF（§2.3）；以及 `agent chat --approve=prompt`，它每次工具审批读一行（§2.3“工具与审批”）。
+- `h-agent` 从不主动索要输入。只有两种调用会读 stdin：不带 prompt 参数的 `h-agent chat`，它读到
+  EOF（§2.3）；以及 `h-agent chat --approve=prompt`，它每次工具审批读一行（§2.3“工具与审批”）。
   其他所有命令都忽略 stdin，绝不阻塞等待输入。
 - 版本字符串：`0.2.1`（来自 workspace 包版本）。commit：发布构建注入的短 git SHA
   （`AGENT_BUILD_COMMIT`），工作区构建则为 `unknown`。两者都会被打印；版本跟随源码树，
@@ -59,10 +59,10 @@ agent <command> [flags]
 | --- | --- | --- |
 | `0` | 成功 | 命令完成。包括 `--version`、`help`、没有任何检查状态为 `fail` 的 `doctor`，以及以 `completed` 结束的一轮 `chat`。 |
 | `1` | 失败 | `doctor` 跑完了，但至少一项检查报告 `fail`；配置路径无法确定时也用它。对 `chat` 而言：这一轮跑不起来或以 `error` 结束（§2.3），再加上 `--resume`/`--fork` 可能被拒绝的三种情形——会话 id 不存在、日志里有一轮在等待审批、或者另一个进程正持有这个会话（§2.3“恢复与 fork”）。它不是崩溃。 |
-| `2` | 用法错误 | 未知命令、未知 flag、flag 解析失败、非法的 `--session`、`--resume` 或 `--fork`、`--resume` 与 `--fork` 同时给出、`--resume` 与 `--session` 同时给出、空的 prompt、未知的 `--approve` 值、`--no-tools` 与非默认的 `--approve` 同时给出、`--approve=prompt` 配一个不是终端的 stdin、未知的 `--sandbox` 值、未知的 `--workbench` 值、`--ssh` 缺少 `--ssh-workspace`（或反过来）、`--ssh` 搭配 `full-access` 以外的 `--sandbox`、非法的 SSH 目标或远端工作区、`--ssh-port` 不在 `1..65535` 或缺少 `--ssh`、`--ssh-identity` 缺少 `--ssh`、`--ssh-fs` 缺少 `--ssh`/`--ssh-workspace`、`--ssh-sandbox` 缺少 `--ssh`/`--ssh-workspace`，以及 `agent web --approve=prompt`（web 的审批者是 `web`，不是终端）。总会伴随一条打到 stderr 的消息。 |
-| `130` | 已取消 | `agent chat` 被 Ctrl+C 中断。在进程退出之前，日志里这一轮以原因 `cancelled` 关闭（§2.3）。 |
+| `2` | 用法错误 | 未知命令、未知 flag、flag 解析失败、非法的 `--session`、`--resume` 或 `--fork`、`--resume` 与 `--fork` 同时给出、`--resume` 与 `--session` 同时给出、空的 prompt、未知的 `--approve` 值、`--no-tools` 与非默认的 `--approve` 同时给出、`--approve=prompt` 配一个不是终端的 stdin、未知的 `--sandbox` 值、未知的 `--workbench` 值、`--ssh` 缺少 `--ssh-workspace`（或反过来）、`--ssh` 搭配 `full-access` 以外的 `--sandbox`、非法的 SSH 目标或远端工作区、`--ssh-port` 不在 `1..65535` 或缺少 `--ssh`、`--ssh-identity` 缺少 `--ssh`、`--ssh-fs` 缺少 `--ssh`/`--ssh-workspace`、`--ssh-sandbox` 缺少 `--ssh`/`--ssh-workspace`，以及 `h-agent web --approve=prompt`（web 的审批者是 `web`，不是终端）。总会伴随一条打到 stderr 的消息。 |
+| `130` | 已取消 | `h-agent chat` 被 Ctrl+C 中断。在进程退出之前，日志里这一轮以原因 `cancelled` 关闭（§2.3）。 |
 
-本表之外的任何退出码（包括运行时因 Go panic 产生的 `2`）都是 bug，不是契约。`agent` 不会
+本表之外的任何退出码（包括运行时因 Go panic 产生的 `2`）都是 bug，不是契约。`h-agent` 不会
 用退出码 `1` 表示“未知命令”。
 
 ---
@@ -71,105 +71,105 @@ agent <command> [flags]
 
 | 命令 | 别名 | 输出 | 退出 |
 | --- | --- | --- | --- |
-| `agent --version` | `-v`, `version` | stdout 上一行版本信息 | `0` |
-| `agent chat [flags] [prompt]` | `agent "<prompt>"` | 答案流式输出到 stdout，诊断输出到 stderr | `0`、`1`、`2` 或 `130` |
-| `agent web [flags]` | — | stderr 上 `serving <baseURL>` 与 `session=… model=… workspace=… sandbox=… approve=…`，再加一次凭证交接：交互终端拿到 `open <url with token>`，stderr 被重定向时改成 `open-url-file <path>`（0600 文件）——以及它打开的浏览器里的界面 | `0`、`1`、`2` 或 `130` |
-| `agent daemon <command>` | — | `start`、`stop`、`status`；stdout 上一行人话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent session list [--json] [--no-index]` | — | stdout 上的列（`id`、`updated`、`status`、`title`）或一个 JSON 数组 | `0`、`1` 或 `2` |
-| `agent session show <id> [--json]` | — | stdout 上的投影摘要，或一个带 `snapshot` 的 JSON 对象 | `0`、`1` 或 `2` |
-| `agent session format <id> [--json]` | — | stdout 上的日志版本、事件数与各类别计数，或一个 JSON 对象；只读 | `0`、`1` 或 `2` |
-| `agent session migrate <old-dir> [flags]` | — | `import` 的别名：一个新的会话 id 与路径，或一个 JSON 对象 | `0`、`1` 或 `2` |
-| `agent session export <id> [--out <path>]` | — | stdout 上的原始 JSONL，或写到 `--out` 文件（此时 stdout 为空） | `0`、`1` 或 `2` |
-| `agent session fork <parentId> [flags]` | — | stdout 上新会话 id（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent session archive <sessionId> [flags]` | — | stdout 上一句话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent config get [key] [--json]` | — | stdout 上的有效配置值，或整份有效配置 | `0`、`1` 或 `2` |
-| `agent config set <key> <value>` | — | stdout 上一行 `key = value`，诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent trace <sessionId> [flags]` | — | stdout 上的摘要与时间线（或一个 JSON 对象） | `0`、`1` 或 `2` |
-| `agent eval [flags]` | — | stdout 上的每任务一行结果，或一个 JSON 对象 | `0`、`1` 或 `2` |
-| `agent verify [flags]` | — | stdout 上的每条命令一行结果，或一个 JSON 对象；诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent pr [flags]` | — | stdout 上一份 Markdown PR 草稿，或一个 JSON 对象；诊断输出到 stderr；`--publish` 还会推送分支并创建 GitHub PR | `0`、`1` 或 `2` |
-| `agent github <command>` | — | stdout 上的凭据状态，或保存/删除确认；令牌本身永远不打印 | `0`、`1` 或 `2` |
-| `agent index [flags]` | — | stdout 上的统计、命中或 JSON | `0`、`1` 或 `2` |
-| `agent memory <command>` | — | stdout 上的活条目、一行 forget，或一份 compact 计划/报告 | `0`、`1` 或 `2` |
-| `agent cost [flags]` | — | stdout 上的 token/成本报告或一个 JSON 对象；读不了的日志写 stderr | `0`、`1` 或 `2` |
-| `agent goal <command>` | — | stdout 上的目标 id、状态块或 JSON | `0`、`1` 或 `2` |
-| `agent schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
-| `agent job daemon [flags]` | — | stdout 上的守护进程启动行或 JSON；请求日志输出到 stderr | `0`、`1` 或 `2` |
-| `agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
-| `agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
-| `agent expert <command>` | — | stdout 上的名册表格、一条提示词或 JSON | `0`、`1` 或 `2` |
-| `agent skill <command>` | — | stdout 上的技能表格、一份技能正文或 JSON | `0`、`1` 或 `2` |
-| `agent subagent <command>` | — | 一个会话的子会话、某个会话之下的树、名字解析、耗时、恢复、中断、后端，或者 worker | `0`、`1` 或 `2` |
-| `agent team <command>` | — | stdout 上的团队列举、worker 报告或工作板描述 | `0`、`1` 或 `2` |
-| `agent market <command>` | — | stdout 上已安装的 bundle、搜索命中、安装结果或漂移 | `0`、`1` 或 `2` |
-| `agent office <command>` | — | stdout 上的文档摘要、写入报告或 JSON；诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent mcp <command>` | — | stdout 上的授权 URL、状态块或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
-| `agent help` | `-h`, `--help`、完全不带参数 | stdout 上的用法文本 | `0` |
-| `agent doctor` | — | stdout 上给人读的检查报告 | `0` 或 `1` |
-| `agent doctor --json` | — | stdout 上的 JSON 报告 | `0` 或 `1` |
-| `agent doctor --prune-profiles` | — | 删除旧版本创建的 Windows AppContainer profile，然后报告发生了什么 | `0` 或 `1` |
-| `agent doctor --fix` | — | 把修好的内容记在报告里，再报告修完后的检查状态 | `0` 或 `1` |
+| `h-agent --version` | `-v`, `version` | stdout 上一行版本信息 | `0` |
+| `h-agent chat [flags] [prompt]` | `h-agent "<prompt>"` | 答案流式输出到 stdout，诊断输出到 stderr | `0`、`1`、`2` 或 `130` |
+| `h-agent web [flags]` | — | stderr 上 `serving <baseURL>` 与 `session=… model=… workspace=… sandbox=… approve=…`，再加一次凭证交接：交互终端拿到 `open <url with token>`，stderr 被重定向时改成 `open-url-file <path>`（0600 文件）——以及它打开的浏览器里的界面 | `0`、`1`、`2` 或 `130` |
+| `h-agent daemon <command>` | — | `start`、`stop`、`status`；stdout 上一行人话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent session list [--json] [--no-index]` | — | stdout 上的列（`id`、`updated`、`status`、`title`）或一个 JSON 数组 | `0`、`1` 或 `2` |
+| `h-agent session show <id> [--json]` | — | stdout 上的投影摘要，或一个带 `snapshot` 的 JSON 对象 | `0`、`1` 或 `2` |
+| `h-agent session format <id> [--json]` | — | stdout 上的日志版本、事件数与各类别计数，或一个 JSON 对象；只读 | `0`、`1` 或 `2` |
+| `h-agent session migrate <old-dir> [flags]` | — | `import` 的别名：一个新的会话 id 与路径，或一个 JSON 对象 | `0`、`1` 或 `2` |
+| `h-agent session export <id> [--out <path>]` | — | stdout 上的原始 JSONL，或写到 `--out` 文件（此时 stdout 为空） | `0`、`1` 或 `2` |
+| `h-agent session fork <parentId> [flags]` | — | stdout 上新会话 id（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent session archive <sessionId> [flags]` | — | stdout 上一句话（或一个 JSON 对象），诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent config get [key] [--json]` | — | stdout 上的有效配置值，或整份有效配置 | `0`、`1` 或 `2` |
+| `h-agent config set <key> <value>` | — | stdout 上一行 `key = value`，诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent trace <sessionId> [flags]` | — | stdout 上的摘要与时间线（或一个 JSON 对象） | `0`、`1` 或 `2` |
+| `h-agent eval [flags]` | — | stdout 上的每任务一行结果，或一个 JSON 对象 | `0`、`1` 或 `2` |
+| `h-agent verify [flags]` | — | stdout 上的每条命令一行结果，或一个 JSON 对象；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent pr [flags]` | — | stdout 上一份 Markdown PR 草稿，或一个 JSON 对象；诊断输出到 stderr；`--publish` 还会推送分支并创建 GitHub PR | `0`、`1` 或 `2` |
+| `h-agent github <command>` | — | stdout 上的凭据状态，或保存/删除确认；令牌本身永远不打印 | `0`、`1` 或 `2` |
+| `h-agent index [flags]` | — | stdout 上的统计、命中或 JSON | `0`、`1` 或 `2` |
+| `h-agent memory <command>` | — | stdout 上的活条目、一行 forget，或一份 compact 计划/报告 | `0`、`1` 或 `2` |
+| `h-agent cost [flags]` | — | stdout 上的 token/成本报告或一个 JSON 对象；读不了的日志写 stderr | `0`、`1` 或 `2` |
+| `h-agent goal <command>` | — | stdout 上的目标 id、状态块或 JSON | `0`、`1` 或 `2` |
+| `h-agent schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
+| `h-agent job daemon [flags]` | — | stdout 上的守护进程启动行或 JSON；请求日志输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
+| `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
+| `h-agent expert <command>` | — | stdout 上的名册表格、一条提示词或 JSON | `0`、`1` 或 `2` |
+| `h-agent skill <command>` | — | stdout 上的技能表格、一份技能正文或 JSON | `0`、`1` 或 `2` |
+| `h-agent subagent <command>` | — | 一个会话的子会话、某个会话之下的树、名字解析、耗时、恢复、中断、后端，或者 worker | `0`、`1` 或 `2` |
+| `h-agent team <command>` | — | stdout 上的团队列举、worker 报告或工作板描述 | `0`、`1` 或 `2` |
+| `h-agent market <command>` | — | stdout 上已安装的 bundle、搜索命中、安装结果或漂移 | `0`、`1` 或 `2` |
+| `h-agent office <command>` | — | stdout 上的文档摘要、写入报告或 JSON；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent mcp <command>` | — | stdout 上的授权 URL、状态块或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent help` | `-h`, `--help`、完全不带参数 | stdout 上的用法文本 | `0` |
+| `h-agent doctor` | — | stdout 上给人读的检查报告 | `0` 或 `1` |
+| `h-agent doctor --json` | — | stdout 上的 JSON 报告 | `0` 或 `1` |
+| `h-agent doctor --prune-profiles` | — | 删除旧版本创建的 Windows AppContainer profile，然后报告发生了什么 | `0` 或 `1` |
+| `h-agent doctor --fix` | — | 把修好的内容记在报告里，再报告修完后的检查状态 | `0` 或 `1` |
 
-`agent session` 今天有五个已实现的子命令：`list`、`show`、`export`、`fork` 与
-`archive`。`resume` 不是子命令，恢复是 `agent chat --resume <id>`（§2.3），因为在
+`h-agent session` 今天有五个已实现的子命令：`list`、`show`、`export`、`fork` 与
+`archive`。`resume` 不是子命令，恢复是 `h-agent chat --resume <id>`（§2.3），因为在
 一份已有日志上跑一个 chat 轮次不是一项独立操作。
 
 `--version` 是一条快速路径：它不碰配置文件、数据目录、工作区或网络，所以在一个坏掉的环境里
 它照样能用。
 
-### 2.1 `agent --version`
+### 2.1 `h-agent --version`
 
 stdout，恰好一行：
 
 ```text
-agent 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
+h-agent 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
 ```
 
-格式：`agent {version} ({commit}) {os}/{arch} {rustVersion}`，后面跟一个 `\n`。`{rustVersion}`
+格式：`h-agent {version} ({commit}) {os}/{arch} {rustVersion}`，后面跟一个 `\n`。`{rustVersion}`
 是构建这个二进制时所用的 Rust 编译器版本；重新实现应当在自己的运行时版本处打印它，若没有
 运行时版本就打印 `unknown`。不会往 stderr 写任何东西。退出码 `0`。
 
-### 2.2 `agent help`
+### 2.2 `h-agent help`
 
-不带参数的 `agent`、`agent help`、`agent -h` 与 `agent --help` 都把这同一段文本打到
+不带参数的 `h-agent`、`h-agent help`、`h-agent -h` 与 `h-agent --help` 都把这同一段文本打到
 **stdout** 并退出 `0`。这段文本是：
 
 ```text
-agent — an agent harness
+h-agent — an agent harness
 
 usage:
-  agent --version              print version (fast path, no config)
-  agent chat [flags] [prompt]  run one turn and stream the answer to stdout
-  agent "<prompt>"             shorthand for agent chat
-  agent web [flags]            serve the browser UI on loopback
-  agent daemon <command>       start, stop or inspect a resident host
-  agent session <command>      operate on a session log without running a turn
-  agent config <command>       read or write one config key
-  agent trace <sessionId>      summarize one session log for debugging
-  agent cost [flags]           aggregate tokens and optional cost across sessions
-  agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  agent auth <command>         log in to an OAuth provider (login|status|logout)
-  agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
-  agent eval [flags]           run the deterministic agent-loop eval
-  agent verify [flags]         run the repository's declared verify commands
-  agent pr [flags]             render a PR draft from a session log
-  agent github <command>       save or remove the GitHub token for PR publish
-  agent index [flags]          rebuild or query the search index
-  agent memory <command>       list, forget, or compact the memory notebook
-  agent goal <command>         record, inspect or close a goal
-  agent schedule <command>     record recurring prompts and run the ones due
-  agent job daemon [flags]     run the background-job host for a workspace
-  agent job stop [flags]       ask that host to stop and wait for it
-  agent plugin <command>       inspect the installed plugin set
-  agent expert <command>       list or show the expert roster
-  agent skill <command>        list or show the skills the model was offered
-  agent subagent <command>     list, walk, resume, stop, or run a child
-  agent team <command>         list teams, or run one over a shared board
-  agent market <command>       install or remove plugin bundles
-  agent office <command>       read or write Office documents natively
-  agent doctor [flags]         check the environment
-  agent help                   this message
+  h-agent --version              print version (fast path, no config)
+  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout
+  h-agent "<prompt>"             shorthand for h-agent chat
+  h-agent web [flags]            serve the browser UI on loopback
+  h-agent daemon <command>       start, stop or inspect a resident host
+  h-agent session <command>      operate on a session log without running a turn
+  h-agent config <command>       read or write one config key
+  h-agent trace <sessionId>      summarize one session log for debugging
+  h-agent cost [flags]           aggregate tokens and optional cost across sessions
+  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
+  h-agent auth <command>         log in to an OAuth provider (login|status|logout)
+  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
+  h-agent eval [flags]           run the deterministic agent-loop eval
+  h-agent verify [flags]         run the repository's declared verify commands
+  h-agent pr [flags]             render a PR draft from a session log
+  h-agent github <command>       save or remove the GitHub token for PR publish
+  h-agent index [flags]          rebuild or query the search index
+  h-agent memory <command>       list, forget, or compact the memory notebook
+  h-agent goal <command>         record, inspect or close a goal
+  h-agent schedule <command>     record recurring prompts and run the ones due
+  h-agent job daemon [flags]     run the background-job host for a workspace
+  h-agent job stop [flags]       ask that host to stop and wait for it
+  h-agent plugin <command>       inspect the installed plugin set
+  h-agent expert <command>       list or show the expert roster
+  h-agent skill <command>        list or show the skills the model was offered
+  h-agent subagent <command>     list, walk, resume, stop, or run a child
+  h-agent team <command>         list teams, or run one over a shared board
+  h-agent market <command>       install or remove plugin bundles
+  h-agent office <command>       read or write Office documents natively
+  h-agent doctor [flags]         check the environment
+  h-agent help                   this message
 
 docs: docs/README.md
 ```
@@ -181,18 +181,18 @@ docs: docs/README.md
 `crates/cli/tests/cli.rs` 把这段文本与二进制打印的常量逐字节钉住，所以两者不会漂移：加一个命令
 意味着在同一次改动里编辑那个常量、这一块和那个测试。
 
-### 2.3 `agent chat [flags] [prompt]`
+### 2.3 `h-agent chat [flags] [prompt]`
 
-对着工作区跑一个 agent 轮次，并把模型的答案流式写到 stdout。`agent "<prompt>"` 是同一条命令的
+对着工作区跑一个 agent 轮次，并把模型的答案流式写到 stdout。`h-agent "<prompt>"` 是同一条命令的
 简写（§2.5 解释了什么时候第一个参数是 prompt，而不是一个打错的子命令）。
 
 ```text
-$ agent chat "summarize internal/session"
+$ h-agent chat "summarize internal/session"
 The session package owns the append-only event log…
-agent chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
-agent chat: session=20260101-120000-a1b2c3
-agent chat: log=C:\Users\Administrator\.agent\sessions\20260101-120000-a1b2c3.jsonl
-agent chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
+h-agent chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
+h-agent chat: session=20260101-120000-a1b2c3
+h-agent chat: log=C:\Users\Administrator\.agent\sessions\20260101-120000-a1b2c3.jsonl
+h-agent chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
 ```
 
 stdout/stderr 的分工是契约：
@@ -202,7 +202,7 @@ stdout/stderr 的分工是契约：
   提示符从新的一行开始。在吐出部分文本之后才失败的一轮，会保留那段文本，并在诊断之前得到那个
   换行。工具输出永远不进 stdout：工具的 `fs_read` 结果、`shell` 命令的 stdout、以及一个审批
   问题，都是诊断，不是答案。
-- **stderr** 承载每一条诊断，一行一条，全部以 `agent chat: ` 开头。给了 `--ssh` 时，
+- **stderr** 承载每一条诊断，一行一条，全部以 `h-agent chat: ` 开头。给了 `--ssh` 时，
   先是 `remote shell on <target> at <workspace>; the fs.* tools still use the local workspace`（带 `--ssh-fs` 时末句是 `fs_* tools operate on that host`）。顺序是：
   `model={id} sandbox={mode} tools={n} approve={mode}`、`session=`、`log=`，然后——仅当 stderr
   是终端且没有 `--json`——`budget: elapsed every 15s, checkpoint at 60s, landing at 120s (advisory; nothing is cancelled)`，
@@ -212,15 +212,15 @@ stdout/stderr 的分工是契约：
   `--approve=never` 留下没人可问而被拒时——一条提示行，点名工具与目标，并指向
   `--approve=prompt` 与 `--approve=always`。只要这一轮开始了，汇总行就会打印，包括失败与
   Ctrl+C 的情形。交互式长回合还会每 15 秒打印
-  `agent chat: elapsed=15s turn=… step=… tool=…`，在 60 秒时打印一次
-  `agent chat: CHECKPOINT elapsed=60s …`，并在 120 秒时打印一次
-  `agent chat: LANDING elapsed=120s …`；checkpoint 与 landing 都只是提醒，永不取消调用。
+  `h-agent chat: elapsed=15s turn=… step=… tool=…`，在 60 秒时打印一次
+  `h-agent chat: CHECKPOINT elapsed=60s …`，并在 120 秒时打印一次
+  `h-agent chat: LANDING elapsed=120s …`；checkpoint 与 landing 都只是提醒，永不取消调用。
   最后一行同时报告两者：
-  `agent chat: elapsed=…s total checkpoint=yes|no landing=yes|no`。在
+  `h-agent chat: elapsed=…s total checkpoint=yes|no landing=yes|no`。在
   `--approve=prompt` 下问到并作答的审批也走 stderr，每条之后跟
-  `agent chat: approval: allow`、`agent chat: approval: allow (session)` 或
-  `agent chat: approval: deny`。
-- 因此 `agent chat "q" > answer.txt` 只捕获答案，而 `2> err.txt` 只捕获诊断（加上任何工具或
+  `h-agent chat: approval: allow`、`h-agent chat: approval: allow (session)` 或
+  `h-agent chat: approval: deny`。
+- 因此 `h-agent chat "q" > answer.txt` 只捕获答案，而 `2> err.txt` 只捕获诊断（加上任何工具或
   审批文本）。
 
 `usage` 数的是这一轮累加的 token：`in` 是 prompt token，`out` 是 completion token，`total`
@@ -228,43 +228,43 @@ stdout/stderr 的分工是契约：
 
 #### 提示词
 
-- flag 之后的位置参数以单个空格连接：`agent chat --model m fix the bug` 的 prompt 是
+- flag 之后的位置参数以单个空格连接：`h-agent chat --model m fix the bug` 的 prompt 是
   `fix the bug`。flag 可以在 prompt **之前或之后**：`cmd/forge/flags.go`（`reorderFlags`）在
   `flag` 解析它们之前把 flag 挪到位置参数前面，让每个带值 flag 紧挨着它的值，并尊重 `--`
   终止符（`--` 之后的一切都保留为 prompt 文本，即使它以 `-` 开头）。它认识的带值 flag 有
   `--model`、`--session`、`--resume`、`--fork`、`--system`、`--workbench`、`--approve`、
   `--sandbox`、`--ssh`、`--ssh-workspace` 和 `--daemon`；
   未知 flag 出现在哪里都仍然是错误。
-- 没有位置参数时，stdin 被读到 EOF，末尾的 `\r`/`\n` 被去掉：`echo hi | agent chat` 和
-  `agent chat < prompt.txt` 都能用。这一点加上 `--approve=prompt` 的审批问题，是 `agent`
+- 没有位置参数时，stdin 被读到 EOF，末尾的 `\r`/`\n` 被去掉：`echo hi | h-agent chat` 和
+  `h-agent chat < prompt.txt` 都能用。这一点加上 `--approve=prompt` 的审批问题，是 `h-agent`
   读 stdin 的全部路径。
 - 空的或只含空白的 prompt 是用法错误：退出 `2`，stderr 上是
-  `agent chat: empty prompt: pass it as an argument or pipe it on stdin`，且不创建会话文件。
+  `h-agent chat: empty prompt: pass it as an argument or pipe it on stdin`，且不创建会话文件。
 - 出现在 `--` 之前的任何位置的 `-h` / `--help` 会把这条命令的用法文本
-  （`usage: agent chat [flags] [prompt]` …）打到 stdout 并退出 `0`。
+  （`usage: h-agent chat [flags] [prompt]` …）打到 stdout 并退出 `0`。
 
 #### flag
 
 | flag | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `--model` | string | 配置里的 `model` | 按原样发给 provider 的模型 id。flag 与配置都没有时：退出 `1`，`agent chat: no model configured: …`，且在任何网络调用之前。 |
-| `--session` | string | 生成的 | 会话 id，它同时也是日志文件名。必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`；否则退出 `2`，`agent chat: invalid --session "…": …`，这个判定发生在配置、stdin 或任何文件访问之前。已存在的 id 会追加到那个会话的日志。 |
+| `--model` | string | 配置里的 `model` | 按原样发给 provider 的模型 id。flag 与配置都没有时：退出 `1`，`h-agent chat: no model configured: …`，且在任何网络调用之前。 |
+| `--session` | string | 生成的 | 会话 id，它同时也是日志文件名。必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`；否则退出 `2`，`h-agent chat: invalid --session "…": …`，这个判定发生在配置、stdin 或任何文件访问之前。已存在的 id 会追加到那个会话的日志。 |
 | `--system` | string | 空 | 这一轮的额外指令，接在工作台提示词下面、用一条 `---` 分隔。组装后的提示词作为第一条模型消息发送，并记进 `session/start`（`system`，会被裁剪；裁过就带 `systemTruncated` 与 `systemBytes`）。工作台提示词为空且没给 `--system` 时，完全没有 system 消息。 |
-| `--workbench` | string | `general` | 这个会话跑在哪个能力包下：它提供系统提示词并过滤工具注册表（`docs/decisions/15-workbenches.md`）。**日志里记着的包赢过这个 flag**，所以 `--resume` 会保留通过 API 切过去的包。未知 slug 是用法错误：退出 `2`，`agent chat: unknown --workbench "…": this build offers general, chat, coding, writing`。包点名了本构建没有的工具、或日志记着本构建不提供的包，都在这一轮开始前退出 `1`。 |
-| `--approve` | string 枚举 | `never` | 对沙箱策略标为 `ask` 的工具调用给出的同意：`never`（拒绝，不问任何人）、`always`（放行每一次调用，记录为 `flag:--approve=always`）、`prompt`（在 stderr 上提问，从 stdin 读一行）。任何其他值都是用法错误：退出 `2`，`agent chat: invalid --approve "…": use never, always or prompt`。 |
+| `--workbench` | string | `general` | 这个会话跑在哪个能力包下：它提供系统提示词并过滤工具注册表（`docs/decisions/15-workbenches.md`）。**日志里记着的包赢过这个 flag**，所以 `--resume` 会保留通过 API 切过去的包。未知 slug 是用法错误：退出 `2`，`h-agent chat: unknown --workbench "…": this build offers general, chat, coding, writing`。包点名了本构建没有的工具、或日志记着本构建不提供的包，都在这一轮开始前退出 `1`。 |
+| `--approve` | string 枚举 | `never` | 对沙箱策略标为 `ask` 的工具调用给出的同意：`never`（拒绝，不问任何人）、`always`（放行每一次调用，记录为 `flag:--approve=always`）、`prompt`（在 stderr 上提问，从 stdin 读一行）。任何其他值都是用法错误：退出 `2`，`h-agent chat: invalid --approve "…": use never, always or prompt`。 |
 | `--no-tools` | bool | `false` | 让会话完全不带工具启动：请求不宣告任何工具（见下文“工具与审批”）。把它与 `never` 之外的任何 `--approve` 值组合都是用法错误，退出 `2`。 |
 | `--json` | bool | `false` | 在 stdout 上写一个报告对象，而不是流式输出（见下文）。诊断仍然去 stderr。 |
 | `--resume <id>` | string | — | 继续已存在的会话 `<id>`，而不是新起一个：下一个轮次号是日志里最高的轮次号加一，且模型能看到之前的对话。id 未知、日志在等待审批、或者另一个进程正在写这个会话时拒绝（退出 `1`）。与 `--fork` 和 `--session` 互斥。 |
-| `--continue` | bool | `false` | 继续当前工作区里最新的会话：只读每个 `sessions/*.jsonl` 的第一条 `session/start`，比较 `workspace`；格式坏掉或属于别的工作区的日志跳过。找不到时退出 `1`：`agent chat: --continue found no session in this workspace`。与 `--session`、`--resume`、`--fork` 互斥。 |
+| `--continue` | bool | `false` | 继续当前工作区里最新的会话：只读每个 `sessions/*.jsonl` 的第一条 `session/start`，比较 `workspace`；格式坏掉或属于别的工作区的日志跳过。找不到时退出 `1`：`h-agent chat: --continue found no session in this workspace`。与 `--session`、`--resume`、`--fork` 互斥。 |
 | `--retry-last` | bool | `false` | 当最后一轮以 `error` 结束、为 `cancelled`、为 `interrupted`、或仍开放时重跑它；需要 `--resume` 或 `--continue`，不接受提示词，并与 `--goal`、`--fork`、`--session` 互斥。提示词取该轮的最后一条用户消息。新轮次保留自己的编号，并记录 `attempt`（被重试轮次加一）与 `retryOf`；失败轮次永不改写。仍开放的轮次先按 `--resume` 相同的规则收尾为 `interrupted`，再重试。已完成的轮次、或没有用户消息的轮次会在任何模型调用前以退出 `1` 拒绝。 |
-| `--cache-friendly` | bool | `false` | 缓存卫生预设：像 `--no-compact` 一样跳过压缩；第一次请求前把当前 `systemFingerprint` / `toolsFingerprint` 与该会话最新一条 `request/context` 比较，打印 `agent chat: cache: prefix unchanged (…)` 或 `agent chat: cache: prefix drift: …`。它不选会话、不续会话，要复用同一会话就与 `--continue` 或 `--resume` 连用；也不改线路声明的缓存模式、不额外发请求。 |
-| `--daemon <url\|auto>` | 字符串 | — | 把这一轮交给已在运行的 `agent web` 宿主，而不是在本机构造 runtime。`auto` 表示 `http://127.0.0.1:8420`；只接受命名 `127.0.0.1` 或 `localhost` 的 `http://` URL。token 从 `<dataDir>/token` 读取，因此宿主或 token 不存在时退出 `1`。会话和日志都在宿主上，这个进程不打开本地日志，也不拿本地会话锁。`--model` 只在宿主新建会话时选模型；已有会话保留自己的模型，`--model` 与 `--resume`、`--session` 或 `--continue` 连用是用法错误。`--session` 必须是宿主上已经存在的会话，因为新会话的 id 由宿主分配。`--approve`、`--workbench` 与 `--json` 也受支持。`--approve=never` 把会话设为 `never`；`prompt` 与 `always` 使用宿主的 `web` 模式——`prompt` 在 stderr 上询问且需要终端，`always` 不问直接放行。`Ctrl+C` 会向宿主发送取消请求并以 `130` 退出。`--goal`、`--fork`、`--retry-last`、`--system`、`--no-tools`、`--sandbox`、所有 `--ssh*`、`--max-steps`、`--max-rounds`、`--no-compact` 和 `--cache-friendly` 都是用法错误：这些语义在宿主启动时就固定了。 |
+| `--cache-friendly` | bool | `false` | 缓存卫生预设：像 `--no-compact` 一样跳过压缩；第一次请求前把当前 `systemFingerprint` / `toolsFingerprint` 与该会话最新一条 `request/context` 比较，打印 `h-agent chat: cache: prefix unchanged (…)` 或 `h-agent chat: cache: prefix drift: …`。它不选会话、不续会话，要复用同一会话就与 `--continue` 或 `--resume` 连用；也不改线路声明的缓存模式、不额外发请求。 |
+| `--daemon <url\|auto>` | 字符串 | — | 把这一轮交给已在运行的 `h-agent web` 宿主，而不是在本机构造 runtime。`auto` 表示 `http://127.0.0.1:8420`；只接受命名 `127.0.0.1` 或 `localhost` 的 `http://` URL。token 从 `<dataDir>/token` 读取，因此宿主或 token 不存在时退出 `1`。会话和日志都在宿主上，这个进程不打开本地日志，也不拿本地会话锁。`--model` 只在宿主新建会话时选模型；已有会话保留自己的模型，`--model` 与 `--resume`、`--session` 或 `--continue` 连用是用法错误。`--session` 必须是宿主上已经存在的会话，因为新会话的 id 由宿主分配。`--approve`、`--workbench` 与 `--json` 也受支持。`--approve=never` 把会话设为 `never`；`prompt` 与 `always` 使用宿主的 `web` 模式——`prompt` 在 stderr 上询问且需要终端，`always` 不问直接放行。`Ctrl+C` 会向宿主发送取消请求并以 `130` 退出。`--goal`、`--fork`、`--retry-last`、`--system`、`--no-tools`、`--sandbox`、所有 `--ssh*`、`--max-steps`、`--max-rounds`、`--no-compact` 和 `--cache-friendly` 都是用法错误：这些语义在宿主启动时就固定了。 |
 | `--fork <id>` | string | — | 把会话 `<id>` 复制到它最后一个 `turn/end` 为止（也可以显式切在轮次内部，子会话会用合成修复记录闭合继承的尾部），形成一个新会话，并在那里跑这一轮；父日志永远不会被修改。`--session` 给这份拷贝命名（默认：生成的 id）。与 `--resume` 互斥。 |
-| `--sandbox` | string 枚举 | 配置里的 `sandbox` | 本进程的限定模式：`read-only`、`workspace-write` 或 `full-access`。任何其他值都是用法错误：退出 `2`，`agent chat: invalid --sandbox "…": use read-only, workspace-write or full-access`，这个判定发生在任何文件访问之前。本机无法强制执行的模式会在这一轮开始前退出 `1`，并给出 `sandbox: mode "…" cannot be enforced on this host: …`。只被部分强制执行的模式会打印一行警告（§2.8）。 |
-| `--ssh <target>` | string | — | 把 `shell` 命令发给一个 OpenSSH 目标（`user@host` 或 `~/.ssh/config` 里的别名），而不是在本机启动。必须同时给 `--ssh-workspace` 且 `--sandbox full-access`：远端进程不在 AGENT 的本地沙箱里，受限模式会夸大实际强制的东西（退出 `2`）。OpenSSH 以 `BatchMode=yes` 和 `StrictHostKeyChecking=yes` 运行；缺 host key 或密钥是报错，绝不变成提示。默认情况下 `fs_*`、`read_image`、`read_media` 与 `read_pdf` 仍使用本地工作区。第一轮开始前，会在 `.agent` 下双向写一个标记并检查对端可见；不一致时退出 `1`，不会假装两边是同一棵树。两边都必须可写：只读远端树会以 `remote workspace is not writable` 退出 `1`，不被支持。带 `--ssh-fs` 时五个 `fs_*` 工具改操作远端主机；见该行。 |
+| `--sandbox` | string 枚举 | 配置里的 `sandbox` | 本进程的限定模式：`read-only`、`workspace-write` 或 `full-access`。任何其他值都是用法错误：退出 `2`，`h-agent chat: invalid --sandbox "…": use read-only, workspace-write or full-access`，这个判定发生在任何文件访问之前。本机无法强制执行的模式会在这一轮开始前退出 `1`，并给出 `sandbox: mode "…" cannot be enforced on this host: …`。只被部分强制执行的模式会打印一行警告（§2.8）。 |
+| `--ssh <target>` | string | — | 把 `shell` 命令发给一个 OpenSSH 目标（`user@host` 或 `~/.ssh/config` 里的别名），而不是在本机启动。必须同时给 `--ssh-workspace` 且 `--sandbox full-access`：远端进程不在 H-Agent 的本地沙箱里，受限模式会夸大实际强制的东西（退出 `2`）。OpenSSH 以 `BatchMode=yes` 和 `StrictHostKeyChecking=yes` 运行；缺 host key 或密钥是报错，绝不变成提示。默认情况下 `fs_*`、`read_image`、`read_media` 与 `read_pdf` 仍使用本地工作区。第一轮开始前，会在 `.agent` 下双向写一个标记并检查对端可见；不一致时退出 `1`，不会假装两边是同一棵树。两边都必须可写：只读远端树会以 `remote workspace is not writable` 退出 `1`，不被支持。带 `--ssh-fs` 时五个 `fs_*` 工具改操作远端主机；见该行。 |
 | `--ssh-workspace <dir>` | string | — | SSH 主机上运行每条命令的绝对 POSIX 目录（`cd <dir> && /bin/sh -lc <command>`）。必须与 `--ssh` 同时给出；没有 `--ssh-fs` 时，远端树必须通过共享挂载或操作者管理的双向同步与本地工作区是同一棵活的可写树。一次性克隆或单向同步不够。 |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | 非默认 OpenSSH 端口，`1..65535`；需要 `--ssh` 与 `--ssh-workspace`。OpenSSH 收到 `-p <n>`。 |
-| `--ssh-identity <path>` | string | `~/.ssh/config` | OpenSSH 的身份文件（`-i <path>`）；需要 `--ssh` 与 `--ssh-workspace`。该路径由 OpenSSH 读取，AGENT 不读。 |
+| `--ssh-identity <path>` | string | `~/.ssh/config` | OpenSSH 的身份文件（`-i <path>`）；需要 `--ssh` 与 `--ssh-workspace`。该路径由 OpenSSH 读取，H-Agent 不读。 |
 | `--ssh-fs` | bool | `false` | 把 `fs_read`、`fs_write`、`fs_edit`、`fs_glob` 和 `fs_grep` 移到 `--ssh-workspace` 主机，而不是本地工作区。`chat` 下这是整套 `fs_*`；`web` 下还会把浏览器文件树、打开/保存/还原、diff、搜索、终端与交付面板的“打开”动作移到同一棵远端树。远端集合还包括 `read_image`（8 MiB、返回 image part、下一轮经 SSH 重读）、`read_media`（同一套容器解析读远端文件头尾；`attach` 可带 ≤8 MiB 整文件；不跑 `frames`/`transcript`）、`environment`（读远端 `.agent/environment.json`）、`verify`（读同一份远端清单并在同一主机执行声明命令）、`present`（校验远端常规文件后把 `host:/workspace/...` 与 `remote {target, workspace}` 记进本地 manifest）、`worktree`（远端 `git worktree add/list/remove`；checkout 要用 `shell` 进入，因为 `fs_*` 仍固定在远端工作区），以及远端主机有 Node 22 + Chromium 时的 `browser_check`：helper、请求与截图都留在远端，报告带 `remoteTarget`/`screenshotRemotePath`；否则该工具缺席，启动说明会写明原因。`read_pdf` 只在本地注册，此模式下没有远端 PDF 读取器；远端 `read_media` 不跑 ffmpeg/ASR。需要 `--ssh`、`--ssh-workspace` 与 `--sandbox full-access`。此模式下 `chat` 的本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、`environment`、`present` 不注册（远端 `read_media` 替代本地实现）；`shell` 是远端兜底。启动探测只检查远端工作区可写（`check_remote_workspace`），不要求本地共享树。远端工作区缺失或不可写时退出 `1`，错误以 `remote workspace ... is not writable` 说明。 |
 | `--ssh-sandbox` | bool | `false` | 要求一个真正的远端命令沙箱，与 `--sandbox` 分开（后者仍必须是 `full-access`，因为它管的是本地工具）。探测 SSH 主机上的 `bubblewrap`，把每条 `shell` 命令放进 `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`，`HOME=<workspace>/.agent/sandbox-home`、`TMPDIR=/tmp`。命令的 deadline 变成远端 `/usr/bin/timeout -k 2 <seconds>`；本地 SSH 的 deadline 晚三秒，只作为客户端断线的兜底。工具 meta 记 `remoteSandbox:"bubblewrap"` 与 `remoteSandboxFilesystem`/`remoteSandboxProcessTree`。探测失败时 `shell` 返回 `remote_sandbox_unavailable`，不启动命令；绝不静默退回无约束的远端账户。需要 `--ssh` 与 `--ssh-workspace`。它不隔离网络，也不约束浏览器终端或 `fs_*` 的路径检查。 |
 | `--no-compact` | bool | `false` | 跳过这一轮开始前跑的那一趟压缩（§2.3“压缩”）。 |
@@ -279,7 +279,7 @@ stdout/stderr 的分工是契约：
 
 每一轮都追加到那份日志，日志遵循 [`events-v1`](events-v1.md)：`turn/start` … `turn/end`，
 其中 `reason` 等于在 stderr 上报告的值，助手文本在 `assistant/message` 里。日志是只追加的；
-`agent chat` 永不重写或删除它。
+`h-agent chat` 永不重写或删除它。
 
 #### 恢复与 fork
 
@@ -290,7 +290,7 @@ stdout/stderr 的分工是契约：
 轮次号加一，且请求里带着之前的对话。恢复是契约的一部分，因为进程被杀正是恢复的正常理由：
 
 - 末尾被撕裂的记录——`write` 中途崩溃——会被丢弃：文件被截回它最后一条完整记录，stderr 上说
-  `agent chat: recovered session <id>: dropped <n> bytes of a torn final record`。那一点
+  `h-agent chat: recovered session <id>: dropped <n> bytes of a torn final record`。那一点
   之前的每一个字节都不动。
 - 没有 `turn/end` 的 `turn/start`（进程在轮次中途死了）通过追加修复记录来关闭：为每个
   没有结果的调用写失败的 `tool/result`（`ok=false`、`code="abandoned"`），为每个开着的
@@ -298,30 +298,30 @@ stdout/stderr 的分工是契约：
   `"synthetic": true`——这是修正性事件，永远不是重写。于是下一轮就是它之后的那一轮。
   旧日志可能把同一种情况记成 `reason="cancelled"` 加 `cancelledBy="cli:recovery"`；两者
   都表示宿主死时这个轮次还开着。stderr 上说
-  `agent chat: recovered session <id>: closed turn <n>, which a dead process left open`。
+  `h-agent chat: recovered session <id>: closed turn <n>, which a dead process left open`。
   这里不发明模型输出：从未写下的助手消息保持缺席，合成的结果明确说明真实工具结果未知。
 
 #### 压缩
 
 在这一轮开始之前，只要配置了 provider 且日志里至少有 200 个事件（`compactMinEvents`；低于这个
-下限就什么都不计划），`agent chat` 就会对日志跑一趟压缩（`session.CompactLog`）。它最多追加
+下限就什么都不计划），`h-agent chat` 就会对日志跑一趟压缩（`session.CompactLog`）。它最多追加
 一个 `compaction/summary` 事件（[`events-v1`](events-v1.md) §5.1），并且永不重写记录。事后如果
-日志里有一个摘要区段，stderr 上说 `agent chat: compacted <n> events into a summary`；这趟
-返回错误时说 `agent chat: compaction skipped: <err>`。跳过不是轮次失败，也不改变退出码。
-`--no-compact` 完全跳过这趟，没有配置 provider 的运行也一样跳过。`agent web` 不做压缩。
+日志里有一个摘要区段，stderr 上说 `h-agent chat: compacted <n> events into a summary`；这趟
+返回错误时说 `h-agent chat: compaction skipped: <err>`。跳过不是轮次失败，也不改变退出码。
+`--no-compact` 完全跳过这趟，没有配置 provider 的运行也一样跳过。`h-agent web` 不做压缩。
 
 `--resume` 选择拒绝，而不是让两个写者交错进同一份日志。下列每一种都退出 `1`，并且不创建、不
 截断、不追加任何东西：
 
 | 情形 | stderr | 操作者怎么办 |
 | --- | --- | --- |
-| `<id>.jsonl` 不存在 | `agent chat: no such session "<id>": <path> does not exist` | 核对 id，或者新开一个会话。 |
-| 最新的轮次在等待审批 | ``agent chat: session "<id>" is waiting for approval "<approvalId>": answer it in `agent web`, or continue from a copy that stops before that turn with `agent chat --fork <id>` `` | 在 web 界面里回答它，或者 fork 越过它。 |
-| `<id>.lock` 里写着一个活着的 pid | `agent chat: session is being written by another process: pid <n> is writing session "<id>": let that turn finish (or stop that process), then retry` | 等那一轮跑完，或者停掉那个进程。 |
+| `<id>.jsonl` 不存在 | `h-agent chat: no such session "<id>": <path> does not exist` | 核对 id，或者新开一个会话。 |
+| 最新的轮次在等待审批 | ``h-agent chat: session "<id>" is waiting for approval "<approvalId>": answer it in `h-agent web`, or continue from a copy that stops before that turn with `h-agent chat --fork <id>` `` | 在 web 界面里回答它，或者 fork 越过它。 |
+| `<id>.lock` 里写着一个活着的 pid | `h-agent chat: session is being written by another process: pid <n> is writing session "<id>": let that turn finish (or stop that process), then retry` | 等那一轮跑完，或者停掉那个进程。 |
 
 锁是一个旁车文件 `<dataDir>/sessions/<id>.lock`，里面存着写者的 pid，用 `O_CREATE|O_EXCL`
 创建，并在轮次结束时删除。pid 已死、无法解析、或者就是本进程的锁是过期的，会被接管。它是
-建议性的：它管的是 `agent chat --resume` 对另一个 `agent chat --resume`，不管 `agent web`
+建议性的：它管的是 `h-agent chat --resume` 对另一个 `h-agent chat --resume`，不管 `h-agent web`
 ——后者的轮次活在服务器的内存里，一个活着的 web 轮次在一个独立的 CLI 进程看来就像一个过期的
 锁。数据目录里别的任何东西都不动，锁也不属于日志。
 
@@ -333,14 +333,14 @@ stdout/stderr 的分工是契约：
 尾部。
 
 `--fork` 对不存在的父会话、或 `--session` 指定的一个日志已存在的 id 予以拒绝（退出 `1`，什么
-都不创建）——拷贝永不覆盖日志，所以请另选一个 id。`agent chat --fork` 还会在这一轮自己的行
+都不创建）——拷贝永不覆盖日志，所以请另选一个 id。`h-agent chat --fork` 还会在这一轮自己的行
 之前，往 stderr 打印
-`agent chat: forked <parent> at seq <n> into session <new> (<events> events)`。
+`h-agent chat: forked <parent> at seq <n> into session <new> (<events> events)`。
 
 #### 工具与审批
 
-`agent chat` 构建工具流水线，并在每次模型调用时把它宣告出去。工作区是本进程的当前目录，在
-会话日志被打开之前用 `os.Getwd` 解析；如果那一步失败，命令以 `agent chat: working directory: …`
+`h-agent chat` 构建工具流水线，并在每次模型调用时把它宣告出去。工作区是本进程的当前目录，在
+会话日志被打开之前用 `os.Getwd` 解析；如果那一步失败，命令以 `h-agent chat: working directory: …`
 退出 `1`，而不是回退到一个空路径。同一个值被传给 agent（记录在 `session/start` 里）和工具
 执行器。
 
@@ -359,7 +359,7 @@ checkout 在远端 `.agent/worktrees/<name>`，但 `fs_*` 的活动根不变，�
 M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n}` 是注册表里一切东西的计数，
 桥接包含在内，所以它随配置增长；这一轮能做什么，以宣告出来的工具清单为准，不是一个背下来的数字。
 
-- 任何会写会话日志的面上再加四个——也就是 `agent chat` 与 `agent web`：`session_trace` 读同一份
+- 任何会写会话日志的面上再加四个——也就是 `h-agent chat` 与 `h-agent web`：`session_trace` 读同一份
   append-only 日志，`compress`、`decompress` 和 `search_context` 回答关于正在被写的那份日志的
   问题，且永不编辑它（[`events-v1`](events-v1.md) §4.0.3）。一个不给 wiring 任何日志的调用者
   拿不到它们中的任何一个，因为一个块是指向某份具体日志的地址，而一个解析不到日志的工具就是个陷阱；
@@ -542,7 +542,7 @@ receipt 在打开 store 时清理，不是每次调用都扫。超过 30 天的 
 这条规则属于本地工具集：`--ssh-fs` 的远端 `read_image` 与 `read_media` 都没有 `escalate`，因为本地审批对
 远端主机没有权威；`read_pdf` 在该模式下根本不注册。
 
-再多一个工具 `goal_end` 只在轮次属于一个目标循环（`agent chat --goal`）时才注册：它记录
+再多一个工具 `goal_end` 只在轮次属于一个目标循环（`h-agent chat --goal`）时才注册：它记录
 那个循环读来决定是否开下一轮的判定。它在任何模式下策略都是 `allow`，因为结束一个目标不碰任何
 文件——把它拦起来，会让一个被限定的轮次无法停下那件它被要求完成的事。
 
@@ -563,16 +563,16 @@ receipt 在打开 store 时清理，不是每次调用都扫。超过 30 天的 
 | --- | --- | --- |
 | `never`（默认） | 无 | 不用问任何人就直接拒绝这次请求。`tool/result` 里 `ok=false`、`code="no_approver"`，并且**没有** `approval/request` 或 `approval/decision` 被记录——没人被问过，所以没有什么可记。汇总行之后会打印一行 stderr 提示（`--approve=always` / `--approve=prompt`）。 |
 | `always` | 放行一切 | `approval/request`，然后 `approval/decision`，其中 `decidedBy="flag:--approve=always"`、`decision="allow"`。 |
-| `prompt` | 人 | 每次请求在 stderr 上打一块：`agent chat: approval needed`，然后 `tool:`、`target:`、`workspace:`、`reason:`，再然后 `answer [y] once, [a] this target for the session, [N] deny: `。从 stdin 读一行：`y` 或 `yes` 放行一次，`a` 或 `always` 在本进程余下时间里放行同一工具同一目标，其他任何东西——包括 EOF——都拒绝并打印一条具体替代。`decidedBy="user"`。一次拒绝是 `code="denied_refused"`。 |
+| `prompt` | 人 | 每次请求在 stderr 上打一块：`h-agent chat: approval needed`，然后 `tool:`、`target:`、`workspace:`、`reason:`，再然后 `answer [y] once, [a] this target for the session, [N] deny: `。从 stdin 读一行：`y` 或 `yes` 放行一次，`a` 或 `always` 在本进程余下时间里放行同一工具同一目标，其他任何东西——包括 EOF——都拒绝并打印一条具体替代。`decidedBy="user"`。一次拒绝是 `code="denied_refused"`。 |
 
 `--approve=prompt` 要求 stdin 是一个终端。在管道、重定向或 `go test` 之下它是用法错误：
 退出 `2`，stderr 上带着
 
 ```text
-agent chat: --approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run agent chat in a terminal
+h-agent chat: --approve=prompt needs a terminal on stdin: use --approve=always to allow every tool call, or run h-agent chat in a terminal
 ```
 
-并且不创建会话文件。它在管道上从不阻塞。因为不带 prompt 参数的 `agent chat` 会把 stdin 读到
+并且不创建会话文件。它在管道上从不阻塞。因为不带 prompt 参数的 `h-agent chat` 会把 stdin 读到
 EOF，`--approve=prompt` 需要把 prompt 作为参数给出；否则审批看到的是 EOF，于是拒绝。
 
 `--no-tools` 什么都不注册：请求不宣告任何工具（`--json` 的 `tools` 是 `[]`），而一个仍然索要
@@ -588,7 +588,7 @@ EOF，`--approve=prompt` 需要把 prompt 作为参数给出；否则审批看�
 | `AGENT_HOME` | agent home，同 `doctor`；数据目录默认就是它，所以它也决定 `sessions/` 落在哪里。 |
 
 endpoint 与 key 的优先级是：显式的 adapter 选项，然后是环境变量，然后是默认值。CLI 不传任何
-显式选项，所以这些变量是把 `agent chat` 指向非默认 endpoint 的唯一办法。
+显式选项，所以这些变量是把 `h-agent chat` 指向非默认 endpoint 的唯一办法。
 
 #### `--json`
 
@@ -639,7 +639,7 @@ stdout 上一个 JSON 对象，紧凑（无缩进），后面跟一个 `\n`：
 | `2` | 用法错误：未知 flag、非法的 `--session`、空的 prompt、未知的 `--approve` 值、未知的 `--workbench` 值、`--no-tools` 与 `--approve=always`/`--approve=prompt` 组合，或者 `--approve=prompt` 配一个不是终端的 stdin。不创建会话文件。 |
 | `130` | Ctrl+C：第一次信号取消这一轮，在日志里以原因 `cancelled` 关闭它，打印汇总行并退出 `130`；第二次 Ctrl+C 立刻退出，不做栈展开。 |
 
-### 2.4 `agent doctor [flags]`
+### 2.4 `h-agent doctor [flags]`
 
 跑环境检查并报告它们。这些检查是只读的，唯一例外是数据目录探针，它在数据目录里创建并删除
 `.write-probe`；`--fix` 是显式的写入模式，见下。
@@ -672,7 +672,7 @@ flag：
 | 9 | `lsp` | 只看 LSP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃时是 `warn`，`ok` 时列出被接受的名字。 |
 | 10 | `proxy` | HTTP(S) 代理环境变量，如果有。 |
 | 11 | `pty` | PTY 可用性。在 windows/linux/darwin 上是 `skip`，细节是 `shell runs on pipes, not a pty: interactive programs will not render`（shell 工具刻意用管道；M0 的试验证明 ConPTY 能用，但产品里没有接 PTY）；其他任何平台上都是 `warn`。 |
-| 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写与 PPTX 标题/要点写入、文本读取已编进 `agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
+| 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写与 PPTX 标题/要点写入、文本读取已编进 `h-agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
 | 13 | `general.office` | 不依赖外部程序的原生文档路径是否完整：DOCX/XLSX/PPTX 全部就绪时是 `ok`，否则是 `skip` 并带上缺什么的汇总。格式转换由 `office` 那一行报告，不在这里。 |
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
 | 15 | `general.search` | `web_search` 有没有 provider（`search.provider` 或 `search.endpoint`）：有则 `ok`，带上种类与 endpoint；两者都没配时是 `skip`。密钥只报告 `set`/`not-set`；不会去连 endpoint。 |
@@ -686,7 +686,7 @@ flag：
 #### 文本输出
 
 ```text
-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
+h-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
 config     C:\Users\Administrator\.agent\config.json
 workspace  D:\魔改版Agent框架\h
 
@@ -718,7 +718,7 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
 
 逐行看结构：
 
-1. `agent {version} ({commit})  {os}/{arch}  {rustVersion}`——三组之间是两个空格。
+1. `h-agent {version} ({commit})  {os}/{arch}  {rustVersion}`——三组之间是两个空格。
 2. `config     {configPath}`——标签在一个 11 列的字段里左对齐，然后是路径。没有配置文件时，
    路径是那个*本来会*被用到的路径，不是空。
 3. `workspace  {workspacePath}`——同样的 11 列标签字段。
@@ -813,7 +813,7 @@ Usage of doctor:
         move an unreadable config aside and use defaults
 ```
 
-`doctor` 今天忽略它 flag 之后的位置参数：`agent doctor junk` **不是**用法错误（绝不退出
+`doctor` 今天忽略它 flag 之后的位置参数：`h-agent doctor junk` **不是**用法错误（绝不退出
 `2`），退出码跟任何一次普通的 `doctor` 运行一样由检查决定——实测在不可写的数据目录下是 `1`，
 在可写的数据目录下是 `0`。不要依赖这一点：它是未规定的，将来可能变成用法错误。
 
@@ -821,28 +821,28 @@ Usage of doctor:
 
 ```text
 $ agent nope
-agent: unknown command "nope"
+h-agent: unknown command "nope"
 
 <usage text>
 ```
 
-`agent: unknown command "nope"` 那一行、一个空行、以及完整的用法文本都去 **stderr**，退出码
-是 `2`。用法文本与 `agent help`（它去 stdout）逐字节相同。命令名以 `%q` 的语义加引号（对
+`h-agent: unknown command "nope"` 那一行、一个空行、以及完整的用法文本都去 **stderr**，退出码
+是 `2`。用法文本与 `h-agent help`（它去 stdout）逐字节相同。命令名以 `%q` 的语义加引号（对
 不可打印字符用 JSON 风格的转义）。
 
 只有*单个裸 ASCII 词*才会这样被当成打错的子命令。任何含空白或非 ASCII 字符、或以 `-` 开头的
-东西都会被送去 `agent chat`（§2.3），所以 `agent fix the bug` 与 `agent 总结这个仓库` 都是
-chat 轮次，而 `agent fix` 是退出 `2`。因此一个单词的 prompt 需要写显式形式：`agent chat fix`。
+东西都会被送去 `h-agent chat`（§2.3），所以 `h-agent fix the bug` 与 `h-agent 总结这个仓库` 都是
+chat 轮次，而 `h-agent fix` 是退出 `2`。因此一个单词的 prompt 需要写显式形式：`h-agent chat fix`。
 
 ---
 
-### 2.6 `agent session fork <parentId> [flags]`
+### 2.6 `h-agent session fork <parentId> [flags]`
 
 把一个会话复制成一个新会话，而不跑轮次，供那些想要一个分叉点、稍后再跑轮次（或通过
-`agent chat --resume` 跑）的脚本使用。它与 `agent chat --fork` 是同一个操作，只是少了那一轮。
+`h-agent chat --resume` 跑）的脚本使用。它与 `h-agent chat --fork` 是同一个操作，只是少了那一轮。
 
 ```text
-agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
+h-agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
 ```
 
 | flag | 类型 | 默认值 | 含义 |
@@ -856,8 +856,8 @@ agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
   `{"parent":"…","session":"…","atSeq":n,"events":n,"bytes":n}`——`atSeq` 是父会话里的切点，
   `events` 是被复制的记录数，`bytes` 是新日志的大小。stdout 上没有别的东西。
 - **stderr**：一行汇总
-  `agent session fork: forked <parent> at seq <n> into <new> (<events> events, <bytes> bytes)`，
-  或者一行诊断，总以 `agent session fork: ` 开头。
+  `h-agent session fork: forked <parent> at seq <n> into <new> (<events> events, <bytes> bytes)`，
+  或者一行诊断，总以 `h-agent session fork: ` 开头。
 - **退出 `0`**：新日志已写出并同步。**`1`**：父会话不存在、目标 id 被占用、或者写失败——每种
   情形下目标日志都不会被留下。**`2`**：用法错误——没有父会话或多于一个、未知 flag、非法 id、
   `--at` 落在日志之外。
@@ -867,21 +867,21 @@ agent session fork <parentId> [--at <seq>] [--id <newId>] [--json]
 相同、`session` 被改写、`seq` 从 `1` 重新编号、并且头部记录指明了父会话。
 
 ```text
-$ agent session fork 20260101-120000-a1b2c3 --id branch-1
+$ h-agent session fork 20260101-120000-a1b2c3 --id branch-1
 branch-1
-agent session fork: forked 20260101-120000-a1b2c3 at seq 12 into branch-1 (12 events, 3072 bytes)
+h-agent session fork: forked 20260101-120000-a1b2c3 at seq 12 into branch-1 (12 events, 3072 bytes)
 ```
 
 ---
 
-### 2.7 `agent session archive <sessionId> [flags]`
+### 2.7 `h-agent session archive <sessionId> [flags]`
 
 记录一个会话不再开始任何新工作。它是 [`events-v1.md`](events-v1.md) 里记录的 `session/archived`
 事件的唯一写者，也是“一个已归档的会话、或者它下面的任何东西，都不再启动新的子代理”这句话背后
 的机制。
 
 ```text
-agent session archive <sessionId> [--reason <text>] [--json]
+h-agent session archive <sessionId> [--reason <text>] [--json]
 ```
 
 | flag | 类型 | 默认值 | 含义 |
@@ -895,30 +895,30 @@ agent session archive <sessionId> [--reason <text>] [--json]
 
 - **stdout**：`archived <id>`，或 `archived <id> (already archived)`，或带 `--json` 时一个
   对象 `{"session":…,"archived":true,"already":bool,"reason":…}`。
-- **stderr**，总以 `agent session archive: ` 开头：id 指不到任何东西时是
+- **stderr**，总以 `h-agent session archive: ` 开头：id 指不到任何东西时是
   `no such session log: <path>`（一个点名的失败，不是沉默——否则一个笔误就变成一句自信的
   断言），或者是存储错误。
 - **退出码**：`0` 已归档或本来就已归档；`1` 日志不存在或写不进去；`2` 用法错误
   （`needs a session id`、`one session id at a time`、`unknown flag`、`--reason` 没有值）。
 
 ```console
-$ agent session archive 20260101-120000-a1b2c3 --reason "branch finished"
+$ h-agent session archive 20260101-120000-a1b2c3 --reason "branch finished"
 archived 20260101-120000-a1b2c3
 
-$ agent session archive 20260101-120000-a1b2c3
+$ h-agent session archive 20260101-120000-a1b2c3
 archived 20260101-120000-a1b2c3 (already archived)
 ```
 
 ---
 
-### 2.8 `agent web [flags]`
+### 2.8 `h-agent web [flags]`
 
 启动 [`api.md`](api.md) 规定的回环 HTTP + WebSocket 服务器，并从同一个 origin 提供浏览器
 界面：`/api/*` 与 `/healthz` 是 JSON API，其他每个路径都是界面的 app shell。它阻塞到 Ctrl+C，
 然后带着 5 秒的宽限期关停，让在途工作结束。
 
 ```text
-agent web [--addr host:port] [--model <name>] [--workspace <dir>]
+h-agent web [--addr host:port] [--model <name>] [--workspace <dir>]
           [--approve web|never|always] [--sandbox <mode>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--ssh-fs] [--ssh-sandbox] [--no-browser]
@@ -927,9 +927,9 @@ agent web [--addr host:port] [--model <name>] [--workspace <dir>]
 | flag | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `--addr` | string | `127.0.0.1:8420` | 监听地址。协议 1 只允许回环：非回环的 host 被拒绝，退出 `1`（`server: refusing to bind "<addr>": protocol 1 is loopback only`）。端口 `0` 挑一个空闲端口并把它打印出来。 |
-| `--model` | string | 配置里的 `model` | 这个服务器所跑的轮次用的模型 id。flag 与配置都没有时：退出 `1`，`agent web: no model configured: pass --model <name> or set "model" in config.json`。 |
+| `--model` | string | 配置里的 `model` | 这个服务器所跑的轮次用的模型 id。flag 与配置都没有时：退出 `1`，`h-agent web: no model configured: pass --model <name> or set "model" in config.json`。 |
 | `--workspace` | string | 当前目录 | 服务器打开的那个会话的工作区。必须是一个存在的目录；否则退出 `1`。 |
-| `--approve` | string 枚举 | `web` | 谁来回答工具请求：`web`（在浏览器里，`decidedBy` 是 `user`）、`never`（拒绝，在工具结果上记为 `no_approver`）、`always`（放行，`decidedBy="flag:--approve=always"`）。`prompt` 是用法错误——退出 `2`，`agent web: --approve=prompt reads stdin, which `agent web` does not ask on: use --approve=web to answer in the browser`；其他任何值都是退出 `2`，`agent web: unknown --approve value "…": use web, never or always`。 |
+| `--approve` | string 枚举 | `web` | 谁来回答工具请求：`web`（在浏览器里，`decidedBy` 是 `user`）、`never`（拒绝，在工具结果上记为 `no_approver`）、`always`（放行，`decidedBy="flag:--approve=always"`）。`prompt` 是用法错误——退出 `2`，`h-agent web: --approve=prompt reads stdin, which `h-agent web` does not ask on: use --approve=web to answer in the browser`；其他任何值都是退出 `2`，`h-agent web: unknown --approve value "…": use web, never or always`。 |
 | `--sandbox` | string 枚举 | 配置里的 `sandbox` | 同 `chat`（§2.3）：`read-only`、`workspace-write` 或 `full-access`；未知值退出 `2`，无法强制执行的模式退出 `1`，两者都发生在监听器打开之前。 |
 | `--ssh <target>` | string | — | 同 `chat`（§2.3）：把 `shell` 发到 OpenSSH 主机；必须给 `--ssh-workspace` 且 `--sandbox full-access`。没有 `--ssh-fs` 时，浏览器的文件树、编辑器、diff、搜索与终端仍使用本地工作区，且监听器打开前会跑双向标记探测；不一致或任一侧不可写会退出 `1`，只读远端树不被支持。 |
 | `--ssh-workspace <dir>` | string | — | SSH 主机上的绝对 POSIX 目录；必须与 `--ssh` 同时给出。 |
@@ -940,24 +940,24 @@ agent web [--addr host:port] [--model <name>] [--workspace <dir>]
 | `--no-browser` | bool | `false` | 打印 URL 而不是打开浏览器。 |
 | `-h`, `--help` | flag | — | 把用法打到 stdout，退出 `0`。 |
 
-`agent web` **不接受位置参数**：任何剩下的东西都是用法错误，退出 `2`，
-`agent web: unexpected argument "<arg>": the command takes flags only`。
+`h-agent web` **不接受位置参数**：任何剩下的东西都是用法错误，退出 `2`，
+`h-agent web: unexpected argument "<arg>": the command takes flags only`。
 
 - **stdout**：什么都不写。
 - **stderr**，按这个顺序，在监听器起来并且存在一个会话之后：
-  1. `agent web: serving <baseURL>`
-  2. `agent web: session=<id> model=<model> workspace=<workspace> sandbox=<mode> approve=<mode>`
-  3. 一次凭证交接。交互终端上是 `agent web: open <url>`——URL 把 bearer
+  1. `h-agent web: serving <baseURL>`
+  2. `h-agent web: session=<id> model=<model> workspace=<workspace> sandbox=<mode> approve=<mode>`
+  3. 一次凭证交接。交互终端上是 `h-agent web: open <url>`——URL 把 bearer
      token 作为查询参数带在 hash 路由之前
      （`<baseURL>/?token=<token>#/s/<sessionId>`）。stderr 被重定向时，token 不能进
      日志：URL 写进 `<dataDir>/web-open-<sessionId>.url`（仅所有者可读），stderr
-     改印 `agent web: open-url-file <path>`。
+     改印 `h-agent web: open-url-file <path>`。
 
   给了 `--ssh` 但没有 `--ssh-fs` 时，上面三条之前还有一条
-  `agent web: remote shell on <target> at <workspace>; the fs.* tools and the browser terminal still use the local workspace`。
+  `h-agent web: remote shell on <target> at <workspace>; the fs.* tools and the browser terminal still use the local workspace`。
   给了 `--ssh-fs` 时，这条是
-  `agent web: remote workspace on <target> at <workspace>; the file panel, editor, diff, search, terminal and fs.* tools use it`。
-- **stderr**，只在失败时：`agent web: <message>`，单行，带前缀。
+  `h-agent web: remote workspace on <target> at <workspace>; the file panel, editor, diff, search, terminal and fs.* tools use it`。
+- **stderr**，只在失败时：`h-agent web: <message>`，单行，带前缀。
 - **退出 `0`**：监听器干净地关闭（一次 Ctrl+C）。**`1`**：服务器起不来——配置、工作区、模型、
   沙箱、token 文件、bind，或者那次端到端的会话调用。**`2`**：用法错误。**`130`**：关停期间
   第二次 Ctrl+C；进程不等待宽限期就退出。
@@ -969,36 +969,36 @@ agent web [--addr host:port] [--model <name>] [--workspace <dir>]
 启动时通过浏览器所用的同一套 HTTP API，为这个工作区打开（或复用）恰好一个会话；它会复用一个
 工作区匹配、且状态为 `idle` 或 `running` 的已存在会话；否则创建一个。因此如果路由、认证或
 token 文件坏了，命令在打印 URL 之前就失败。关掉浏览器标签页不结束任何东西：服务器一直跑到被
-中断为止，每条被接受的消息一个轮次。和 `agent chat` 一样，当日志至少有 200 个事件时，它在
+中断为止，每条被接受的消息一个轮次。和 `h-agent chat` 一样，当日志至少有 200 个事件时，它在
 轮次开始前做一次尽力而为的压缩；摘要失败或为空都不会让轮次失败。
 
 **一个会话只有一个宿主。** 每个常驻宿主在构建 agent、跑压缩或调用模型之前，先认领
 `<dataDir>/leases/<sessionId>.lease`。认领是一个 OS 文件锁，加上写在同一文件里的单调
-`epoch`。第二个 `agent web` 进程若想推进一个活着的会话，会得到
+`epoch`。第二个 `h-agent web` 进程若想推进一个活着的会话，会得到
 `lease: session <id> is already owned by another host; close that host or wait for it to exit`，
 并且不构建任何 agent、MCP 客户端或插件。宿主退出、被淘汰或进程死亡时，内核释放锁；下一个
 宿主接管并把 epoch 加一。每轮开始前宿主会重读 epoch，一旦发现变化就拒绝继续，所以旧宿主不能
 写进一个已经不属于它的会话。租约是协调状态，不是对话事件：它永远不会追加进 JSONL 日志，删掉
-它也不会改变历史。`agent chat` 在整个命令生命周期里认领同一份租约，包括 `--resume`、
+它也不会改变历史。`h-agent chat` 在整个命令生命周期里认领同一份租约，包括 `--resume`、
 `--continue` 和 goal 的每一轮，所以一个 chat 与一个 web 宿主（或两个 chat）不能同时推进
 同一个会话。
 
 **崩溃后的恢复。** 崩溃会让会话停在 `running`。在创建浏览器要打开的那个会话之前，
-`agent web` 会折叠每一份日志，把每一个缺少 `turn/end` 的最新轮次都关掉——不只是当前
+`h-agent web` 会折叠每一份日志，把每一个缺少 `turn/end` 的最新轮次都关掉——不只是当前
 工作区的那一个。只修 409 冲突会让其余崩溃会话永远在侧栏里显示 `running`。对每个候选，
 它先取得该会话的租约，**再在租约下重读日志**（第一次查看与拿到锁之间结束的轮次不能
 再得到第二个结尾），然后追加 `turn/end {"reason":"interrupted","steps":n}`。每个会话
 打印一行（带工作区），最后打印计数：
 
 ```
-agent web: recovered session <id>: closed turn <n> (<steps> step(s)) a dead process left open (workspace <dir>)
-agent web: recovered <k> unfinished turn(s); each session can retry it from the browser
+h-agent web: recovered session <id>: closed turn <n> (<steps> step(s)) a dead process left open (workspace <dir>)
+h-agent web: recovered <k> unfinished turn(s); each session can retry it from the browser
 ```
 
 活着的宿主持有租约时会返回 `Conflict`，这个会话被跳过——启动既不会写它，也不会因为它
 失败。正在打开的工作区是例外：如果与它冲突的会话仍被活宿主持有，或者它是活跃但没有
 开放轮次的会话，启动仍然失败，不会在其上打开第二个界面。扫描之后，创建会话照常进行。
-如果仍因某个宿主在这期间认领会话而返回 `409`，`agent web` 会按工作区找到活跃会话，
+如果仍因某个宿主在这期间认领会话而返回 `409`，`h-agent web` 会按工作区找到活跃会话，
 用同一路径恢复一次，再重试创建。浏览器打开的是新会话；被恢复的会话在侧栏里是空闲
 状态，其页面提供“重试上一轮”。第二次启动不会把同一轮关闭两次；第一次追加之后，投影
 就把它看成已关闭。
@@ -1026,13 +1026,13 @@ SHA-256——它**不是** `tool/call`，因为没有模型参与，而 transcri
 - 一次性保存所有脏 buffer 是界面的便利，它自己没有 wire 形态：它按顺序为每个标签页发一次
   保存，并且在失败之后继续走，好让一个过期的 buffer 不把其余的搁浅。
 
-### 2.9 `agent trace <sessionId> [flags]`
+### 2.9 `h-agent trace <sessionId> [flags]`
 
 读取 `<dataDir>/sessions/<sessionId>.jsonl`，报告日志里记了什么。它严格只读：不追加
 任何事件，不拿锁，一个正在运行的会话可以在写入方还在追加时被跟踪。
 
 ```text
-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
+h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
 ```
 
 | 旗标 | 类型 | 默认 | 含义 |
@@ -1065,11 +1065,11 @@ JSON 对象有 `session`、`path`、`summary`，以及——除非 `--summary`�
 换行时不被解释（正在写的进程可能停在记录与终止符之间）；此时 `partialTail` 为 `true`。
 
 - **stdout**：只有报告。
-- **stderr**：`agent trace: <message>`，单行，带前缀。
+- **stderr**：`h-agent trace: <message>`，单行，带前缀。
 - **退出 `0`**：报告写出，包括空日志。**`1`**：会话日志不存在或不可读，或者某条记录
   非法。**`2`**：用法错误（缺会话 id、会话 id 非法、未知旗标、`--data-dir` 缺值）。
 
-### 2.10 `agent eval [flags]`
+### 2.10 `h-agent eval [flags]`
 
 运行确定性的 agent 循环评测。默认 provider 是脚本化的，不是真实模型：它走的是真实的轮次循环、
 只追加会话日志、工具注册表、执行器、策略，以及后来读者折叠的事件行。它不访问网络，也不
@@ -1128,7 +1128,7 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
  "stderrContains":[],"liveOnly":true}
 ```
 
-运行器以卡工作区为 `current_dir` 启动当前这个 AGENT 可执行文件，再检查退出码和要求的
+运行器以卡工作区为 `current_dir` 启动当前这个 H-Agent 可执行文件，再检查退出码和要求的
 子串。`path` 是报告标签，不是文件路径。命令检查通常是 `liveOnly: true`，因为它证明的是
 活着的二进制真的做了这件事；离线 fixture 运行会跳过它。它没有超时：命令挂起，评测就挂起。
 
@@ -1168,7 +1168,7 @@ baseline 必须已经存在：先跑一次通过、不带 `--gate` 的 `--baseli
 `--gate` 时，baseline 比较既不改变退出码，也不改变报告里的成功状态。
 
 ```text
-agent eval [flags]
+h-agent eval [flags]
 ```
 
 | 旗标 | 类型 | 默认 | 含义 |
@@ -1342,7 +1342,7 @@ gate: FAIL
 `keptDir`。`warnings` 是数组（例如 web client 构造失败时）。
 
 - **stdout**：给人读的报告、任务列表，或者一个 JSON 文档。
-- **stderr**：`agent eval: <message>`，一行，带前缀。
+- **stderr**：`h-agent eval: <message>`，一行，带前缀。
 - **退出 `0`**：选中的每个正确性任务或 GAIA 行都通过；选中的延迟探针只有在没有正确性
   任务时才单独决定退出码。**`1`**：至少一个正确性任务或唯一的延迟探针失败、配置了模型后的
   准备阶段失败、`--gate` 发现回归，或者历史目录里有文件但没有任何可读运行。**`2`**：
@@ -1358,7 +1358,7 @@ gate: FAIL
   同用、`--gate` 未与卡套件、`--live` 及 `--baseline` 同用或 baseline 文件不存在，或者
   `--list` 与 `--task` 同用）。
 
-### 2.11 `agent verify [flags]`
+### 2.11 `h-agent verify [flags]`
 
 读取工作区里的 `.agent/environment.json`，按顺序运行 `verify.test`、`verify.lint`、
 `verify.build` 下的命令。它是 `environment` 工具的执行侧对照：工具只报告声明，不启动任何
@@ -1366,7 +1366,7 @@ gate: FAIL
 不是"已验证"。
 
 ```text
-agent verify [--workspace <dir>] [--sandbox <mode>] [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>] [--only <kind>] [--timeout-ms <n>] [--dry-run] [--remote-check] [--json]
+h-agent verify [--workspace <dir>] [--sandbox <mode>] [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>] [--only <kind>] [--timeout-ms <n>] [--dry-run] [--remote-check] [--json]
 ```
 
 | 旗标 | 类型 | 默认 | 含义 |
@@ -1399,7 +1399,7 @@ shell 相同的 `cmd.exe /c`（Windows）或 `/bin/sh -c`（其他平台）调�
 `--remote-check` 在探测后停止。它需要 `--ssh` 与 `--ssh-workspace`，不读
 `.agent/environment.json`，不启动任何命令，且不能与 `--dry-run` 同用。人类可读形态在
 stdout 打印一行 `remote workspace check: ok (target=<target>, workspace=<remote>, local=<local>)`；
-失败时在 stderr 打印 `agent verify: remote workspace check: <reason>` 并退 `1`。给了
+失败时在 stderr 打印 `h-agent verify: remote workspace check: <reason>` 并退 `1`。给了
 `--json` 时，输出是单一事实而不是 verify 报告：成功为
 `{"ok": true, "workspace": "...", "remote": {target, workspace, port?}}`；失败为同一个对象、
 `"ok": false`，并带 `"error"`。缺少 `--ssh` 对是用法错误（`2`），不是检查失败，因为没有
@@ -1443,18 +1443,18 @@ stdout 打印一行 `remote workspace check: ok (target=<target>, workspace=<rem
 沙箱的准备错误只走 stderr，因为此时还报不出一个报告。
 
 - **stdout**：给人读的报告，或者一个 JSON 文档。
-- **stderr**：`agent verify: <message>`，单行，带前缀。
+- **stderr**：`h-agent verify: <message>`，单行，带前缀。
 - **退出 `0`**：选中的每条命令都通过，`--remote-check` 找到一棵双方可写的共享树，或者
   `--dry-run` 至少计划出一条命令。**`1`**：任一所选命令没有通过，清单缺失或非法，选中的段为空，或者
   `--remote-check` 失败。**`2`**：用法错误（未知旗标、缺值、
   非法 `--only`、非法 `--timeout-ms`、非法 `--sandbox`、非法 `--ssh-port`、SSH 旗标没有成对给出、`--remote-check` 缺少 `--ssh`/`--ssh-workspace`、`--remote-check` 与 `--dry-run` 同用，或者意外的位置参数）。
 
-### 2.12 `agent pr [flags]`
+### 2.12 `h-agent pr [flags]`
 
 从一份会话渲染一份 pull-request 草稿。默认只读：读取
 `<dataDir>/sessions/<id>.jsonl`，向 git 查询工作区状态，然后打印 Markdown。它从不创建分支、
 commit 或 pull request，也从不调用 GitHub。`--verify` 是唯一会启动进程的旗标；它运行与
-`agent verify` 相同的 `.agent/environment.json` 段和相同的沙箱；给了 `--ssh` 时走同一条
+`h-agent verify` 相同的 `.agent/environment.json` 段和相同的沙箱；给了 `--ssh` 时走同一条
 OpenSSH 路径。
 
 `--publish` 是显式的写入路径。它拒绝脏工作树，并且在 `--verify` 失败时拒绝继续。它可以在
@@ -1463,7 +1463,7 @@ REST API 打开 pull request。它从不 commit、从不 stage，也不改写已
 必须已经指向 `HEAD`。`--publish` 必须显式给出一个不是 `HEAD` 的 `--base` 分支。
 
 ```text
-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
+h-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
           [--title <text>] [--verify] [--sandbox <mode>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--timeout-ms <n>] [--diff]
@@ -1477,7 +1477,7 @@ agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--data-dir <dir>` | string | 配置项 `dataDir` | 从这个目录读取会话，而不是配置里的目录。 |
 | `--workspace <dir>` | string | 会话记录的工作区，否则当前目录 | 要检查的工作区。它必须存在且是目录；git 根可以是在它之上的一层。 |
 | `--base <ref>` | string | `HEAD` | 用来做 diff 的 commit-ish。带 `--publish` 时它是 base 分支且必填；在那里以 `-` 开头或等于 `HEAD` 都是用法错误。 |
-| `--title <text>` | string | 会话标题，然后是目标文本，最后是 `AGENT session <id>` | 覆盖 Markdown 标题。 |
+| `--title <text>` | string | 会话标题，然后是目标文本，最后是 `H-Agent session <id>` | 覆盖 Markdown 标题。 |
 | `--verify` | bool | `false` | 按顺序运行 `verify.test`、`verify.lint` 和 `verify.build`。 |
 | `--sandbox <mode>` | string | 配置项 `sandbox` | `read-only`、`workspace-write` 或 `full-access`；只在带 `--verify` 时有意义。 |
 | `--ssh <target>` | string | — | 在 OpenSSH 主机上运行验证命令；需要 `--verify`、`--ssh-workspace` 和 `--sandbox full-access`。跑与 `verify` 相同的双向工作区探测；两边都必须可写。 |
@@ -1495,7 +1495,7 @@ agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--json` | bool | `false` | stdout 上输出一个 JSON 对象，而不是 Markdown 草稿。 |
 | `-h`, `--help` | flag | — | 在 stdout 上打印用法，退出 `0`。 |
 
-会话日志用与 `agent trace` 相同的严格读取器解析：记录要对照 `FORMAT_VERSION` 和请求的会话
+会话日志用与 `h-agent trace` 相同的严格读取器解析：记录要对照 `FORMAT_VERSION` 和请求的会话
 id 检查。最后一条记录没有换行时，报告为 `partialTail` 并忽略，而不是修复。未知事件类型是数据，
 不会让草稿失败。日志缺失、为空、记录畸形，或版本/会话不符，都退 `1`。
 
@@ -1514,7 +1514,7 @@ publish 的预检是 fail closed：
 
 - token 来自 `--token-stdin`；否则 `GITHUB_PAT`、`GITHUB_TOKEN` 或 `GH_TOKEN`；否则
   `AGENT_CREDENTIALS` 所指文件里的 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN`；最后才是
-  `agent github save`（§2.17）保存的那一个。token 只放进 `Authorization` 头，绝不打印。对 HTTPS
+  `h-agent github save`（§2.17）保存的那一个。token 只放进 `Authorization` 头，绝不打印。对 HTTPS
   remote，同一个 token 会以作用域化的 Git `http.extraheader` 通过子进程环境提供给 push，所以
   不会出现在 argv 里；SSH 与本地 remote 使用各自的传输。
 - 在第一次写入之前先解析 remote 与仓库；remote URL 不是 `owner/name` 时 `--repo` 必填。
@@ -1597,15 +1597,15 @@ Markdown，并把原因放进 `publish.error`；顶层 `error` 仍留给会话/g
 
 - **stdout**：Markdown 草稿，或者一个 JSON 对象。人类可读的 `--publish` 成功时，stdout 仍然只有
   Markdown 正文。
-- **stderr**：`agent pr: <message>`，单行，带前缀。人类可读的 publish 成功会多一行
-  `agent pr: published #<n> <url>`；publish 失败会多一行 `agent pr: publish: <message>`。
+- **stderr**：`h-agent pr: <message>`，单行，带前缀。人类可读的 publish 成功会多一行
+  `h-agent pr: published #<n> <url>`；publish 失败会多一行 `h-agent pr: publish: <message>`。
 - **退出 `0`**：草稿已写出，每一条选中验证命令都通过，并且带 `--publish` 时 pull request 已创建。
   **`1`**：会话、git、验证或 publish 失败；正文存在时草稿仍会打印。**`2`**：用法错误
   （`--session` 缺失或为空、非法 id、未知 flag、缺值、非法 `--sandbox`、非法 `--timeout-ms`、
   非法 `--base`、publish 专用旗标没有 `--publish`、`--publish` 没有 base 分支、非法
   `--repo`/`--api`、SSH 旗标没有 `--verify` 或没有成对给出、非法 `--ssh-port`，或者意外的位置参数）。
 
-### 2.13 `agent auth <command>`
+### 2.13 `h-agent auth <command>`
 
 给接受 bearer access token 的提供方做 OAuth 2.0 登录。预置可以填入公开的客户端
 注册；不用预置时，客户端注册由操作者在 `config.json` 的 `oauth` 段里给出。
@@ -1616,7 +1616,7 @@ Markdown，并把原因放进 `publish.error`；顶层 `error` 仍留给会话/g
 | `status [--account <name>]` | 打印 `not logged in`，或 token 的过期时间/scope 与文件路径。不联网。 | `0`，token 文件读不了时 `1` |
 | `logout [--account <name>]` | 删除本线路、本账号的令牌文件；属于另一条线路的旧文件不会被删除。文件本来不存在也算 `0`。 | `0` 或 `1` |
 
-配置：`oauth.preset` 可选 `crates/config/src/subscription.rs` 里的任意内置订阅 id；
+配置：`oauth.preset` 可选 `crates/config/src/subscription/mod.rs` 里的任意内置订阅 id；
 OAuth 线路会填入该订阅登录的公开端点与 client id，目录同时为 `oauth.preset` 和
 `provider` 固定 wire 协议与默认 base URL。API-key 线路不需要 client 注册。
 不用预置时，`oauth.clientId` 与
@@ -1631,7 +1631,7 @@ OAuth 线路会填入该订阅登录的公开端点与 client id，目录同时�
 空值是默认账号）。命名账号写到
 `<dataDir>/oauth/<canonical-line>.<account>.json`，没有旧文件回退；默认账号仍用上面的
 路径。`oauth.account` 与 `oauth.tokenFile` 互斥，因为显式文件是一份共享覆盖。
-`agent auth login|status|logout --account <name>` 只对本次调用选择账号，不改
+`h-agent auth login|status|logout --account <name>` 只对本次调用选择账号，不改
 `config.json`。多令牌改造之前的 `<dataDir>/oauth.json` 仍会在记录着当前线路同一个
 `preset` 时作为默认账号的回退被读取；它不会被另一条线路或命名账号借用。因此切换线路或
 账号会保留每个凭据文件，而不会替换上一个。
@@ -1639,12 +1639,12 @@ OAuth 线路会填入该订阅登录的公开端点与 client id，目录同时�
 token 文件里含 refresh token。写入是原子的，Unix 上权限 `0600`；Windows 上用当前
 用户的 DPAPI 加密。access token 在**每次 LLM 请求**前解析，而不是每个进程一次，所以过期
 token 由需要它的那次请求刷新。刷新由同进程互斥锁和 `<token>.lock` 文件锁串行化，两个
-`agent web` 进程不会把同一个 refresh token 轮换两次。只有 `accessToken` 会发给提供方；
+`h-agent web` 进程不会把同一个 refresh token 轮换两次。只有 `accessToken` 会发给提供方；
 任何命令都不打印它。即使走 Anthropic 或 Gemini 方言，OAuth token 也发
 `Authorization: Bearer`；静态 API key 仍走 `x-api-key`/`x-goog-api-key`。
 
 `anthropic` 预置会补 Claude Code 身份 system 前缀和订阅端点要检查的
-`anthropic-beta`/`user-agent`/`x-app` 头。`agent auth login --manual-code` 使用
+`anthropic-beta`/`user-agent`/`x-app` 头。`h-agent auth login --manual-code` 使用
 Anthropic 的 copy-code 回调（`https://platform.claude.com/oauth/code/callback`），
 打印 URL 后从 stdin 读取粘贴的 `code#state`，因此远程 shell 不需要回环端口。
 `openai-codex` 预置走 ChatGPT 的
@@ -1655,7 +1655,7 @@ API key，没有 refresh token。目录里的 API-key 线路（`relayone`、`ope
 `alibaba-token-plan`、`tencent-tokenhub`、`glm-coding-plan-key`、`glm-coding-plan-key-intl`、
 `xiaomi-mimo`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`opencode-go`、`ollama`、
 `step-code` 及地区变体）
-都走同一条路径：`agent auth login` 读取一次 `AGENT_API_KEY` 并存进 token 文件，
+都走同一条路径：`h-agent auth login` 读取一次 `AGENT_API_KEY` 并存进 token 文件，
 之后的请求优先用这个文件，再回退到环境变量。`claude-api` 走 Anthropic Messages，
 但不带 Claude Code 的 OAuth 身份头；`opencode-zen` 走 Responses；其余走 OpenAI Chat
 Completions。`workbuddy` 预置没有 OAuth client id，也没有 RFC 8628
@@ -1666,7 +1666,7 @@ token URL；它在 `<backend>/v2/plugin/auth/state` 创建浏览器 state，轮�
 用 `https://www.workbuddy.ai`。chat 请求带 CodeBuddy 身份头；国际部署还要一组
 conversation-id 头，在构造客户端时生成。
 
-`glm-coding-plan` 与 `glm-coding-plan-intl` 同样没有 RFC 6749 端点。`agent auth login`
+`glm-coding-plan` 与 `glm-coding-plan-intl` 同样没有 RFC 6749 端点。`h-agent auth login`
 向 `https://zcode.z.ai/api/v1/oauth/cli/init` POST
 `{provider: "bigmodel"|"zai"}`，打印返回的 `authorize_url`，用同一个 64 位十六进制
 bearer 轮询 `GET .../oauth/cli/poll/{flow_id}`，再把 OAuth access token 在业务面换成
@@ -1692,28 +1692,28 @@ Copilot 响应里的 `proxy-ep` 决定 API host（`proxy.` 换成 `api.`），�
 
 ---
 
-### 2.14 `agent mcp <command>`
+### 2.14 `h-agent mcp <command>`
 
 同一个名字下有两件事。`list`/`enable`/`disable`/`install`/`update`/`remove` 编辑
 `config.json` 里的服务器；`login`/`status`/`logout` 给一个 HTTP server 做
 OAuth 2.0。第一个裸词决定归谁，已有脚本的拼写不变。
 
 ```text
-agent mcp list [--json]
-agent mcp enable <name>
-agent mcp disable <name>
-agent mcp install --name <name> [--transport stdio|http]
+h-agent mcp list [--json]
+h-agent mcp enable <name>
+h-agent mcp disable <name>
+h-agent mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
+h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
                            [--timeout-ms <n>]
-agent mcp remove <name>
-agent mcp login <server> [--no-browser] [--manual]
-agent mcp status <server>
-agent mcp logout <server>
+h-agent mcp remove <name>
+h-agent mcp login <server> [--no-browser] [--manual]
+h-agent mcp status <server>
+h-agent mcp logout <server>
 ```
 
 **名册。** `list` 报告每一条已配置条目，含停用的，带 `enabled`、`complete`
@@ -1773,21 +1773,21 @@ Windows 用 DPAPI 加密，其它平台 `0600`。过期前自动 refresh；没�
 
 - **stdout**：人类可读的名册或变更行，`--json` 后是一个 JSON 对象；OAuth 时是
   授权 URL，以及登录/状态/登出的一行结果。access token 永不打印。
-- **stderr**：`agent mcp: <message>`，一行，带前缀。
+- **stderr**：`h-agent mcp: <message>`，一行，带前缀。
 - **退出 `0`**：命令完成。**`1`**：server 不存在、没有 oauth 段、发现/注册/换码失败、
   重名、条目不完整，或 token/config 读不出、校验不过。**`2`**：用法错误（未知子命令、
   server 名缺失或多余、未知选项，或在 `login` 之外用 `--no-browser`/`--manual`）。
 
 ---
 
-### 2.15 `agent job daemon [flags]`、`agent job stop [flags]`
+### 2.15 `h-agent job daemon [flags]`、`h-agent job stop [flags]`
 
 为一个工作区运行或停止后台 job 的长期所有者。它是显式的：没有任何工具调用会启动它；
 没有它时，`job` 工具仍是进程内的。
 
 ```text
-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
-agent job stop [--workspace <dir>] [--json]
+h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
+h-agent job stop [--workspace <dir>] [--json]
 ```
 
 守护进程把 pid、规范化后的工作区、sandbox 名写入
@@ -1803,28 +1803,28 @@ agent job stop [--workspace <dir>] [--json]
 工具集复用。停止守护进程会取消它持有的 job，但不能保证子进程已经消失；manifest
 保留最后观察到的状态。
 
-`agent job stop` 读取现有 manifest 并写入一个 `stop` 请求；它只接受 `--workspace` 与
+`h-agent job stop` 读取现有 manifest 并写入一个 `stop` 请求；它只接受 `--workspace` 与
 `--json`，因为守护进程的 sandbox 在启动时就已固定。它最多等五秒，看 manifest 里的 pid
 退出。超时是退出 `1`，并说明请求之后仍可能被执行；绝不声称守护进程已经停止。
 
 - **stdout**：守护进程启动行；`--detach --json` 时是一个带 `pid`、`workspace` 与
   `sandbox` 的 JSON 对象；`stop` 打印停止行或
   `{"stopped":true,"workspace":"..."}`。
-- **stderr**：`agent job daemon: <message>`，用于自身生命周期与请求处理。请求文件
+- **stderr**：`h-agent job daemon: <message>`，用于自身生命周期与请求处理。请求文件
   处理后被删除；读不出来的请求也会被删除并记录。
 - **退出 `0`**：守护进程干净停止，或确认了一个 detached 子进程。**`1`**：配置/
   sandbox 失败、同一工作区已有活守护进程、detached 子进程没有发布活 manifest，或
   `stop` 超时。**`2`**：用法错误（未知 flag、缺值、未知 sandbox 模式，或
   `stop` 带了 `--sandbox`/`--detach`）。
 
-### 2.16 `agent office <command>`
+### 2.16 `h-agent office <command>`
 
 原生读写 OOXML 包。它不调用 Python、LibreOffice 或 Office 安装，也不把工作转交给
 它们。
 
 ```text
-agent office read <path> [--sheet <name>] [--json]
-agent office write <path> --spec <file|-> [--json]
+h-agent office read <path> [--sheet <name>] [--json]
+h-agent office write <path> --spec <file|-> [--json]
 ```
 
 今天支持：
@@ -1889,22 +1889,22 @@ spec 顶层只接受 `format`、`blocks`、`sheets` 和 `slides`；任何其他�
 
 - **stdout**：人类可读的摘要，或 `--json` 下的一个 JSON 对象。写入报告始终有
   `path`、`format` 和 `bytes`。
-- **stderr**：格式或 I/O 失败时是 `agent office: <code>: <message>`；用法错误时是
-  `agent office: <message>` 加用法文本。
+- **stderr**：格式或 I/O 失败时是 `h-agent office: <code>: <message>`；用法错误时是
+  `h-agent office: <message>` 加用法文本。
 - **退出 `0`**：文件已读或已写，摘要已输出。**`1`**：`office_format`、
   `office_spec`、`office_malformed` 或 `office_io`；不声称文件已写出。
   **`2`**：缺路径、缺 `--spec` 或它的值、未知 flag，或多于一个路径。
 
-### 2.17 `agent github <command>`
+### 2.17 `h-agent github <command>`
 
 PR 发布可以复用的那一个 GitHub 令牌。它存放在操作系统的凭据存储里——本构建里是当前
 Windows 账户下的 Windows Credential Manager，目标名 `agent:github:token`——不写
 `config.json`，不写这个 crate 自己创建的文件，也永远不进 argv。
 
 ```text
-agent github status [--json]
-agent github save --token-stdin [--json]
-agent github remove [--json]
+h-agent github status [--json]
+h-agent github save --token-stdin [--json]
+h-agent github remove [--json]
 ```
 
 `save` 从 **stdin 读一行**；`--token-stdin` 在那里是必需的，因为 argv 里的令牌对本机
@@ -1918,20 +1918,20 @@ agent github remove [--json]
 
 - **stdout**：一行状态；`--json` 下是一个带 `available`、`saved`、`backend` 和
   `note` 的 JSON 对象。令牌永远不在 stdout 上。
-- **stderr**：`agent github: <message>`，单行，带前缀。
+- **stderr**：`h-agent github: <message>`，单行，带前缀。
 - **退出 `0`**：状态已读、令牌已保存，或 remove 完成（包括“本来就没有”）。
   **`1`**：凭据存储不可用或失败、令牌校验失败，或 stdin 为空。**`2`**：未知命令/flag、`save`
   缺少 `--token-stdin`，或 `--token-stdin` 出现在 `save` 之外。
 
-### 2.18 `agent memory <command>`
+### 2.18 `h-agent memory <command>`
 
 操作者进入 `<dataDir>/memory/memory.jsonl` 的门；模型侧的 `memory` 工具写的是
 同一份文件。它从不改写一行，也从不删除一个字节；每一次变化都是新的追加。
 
 ```text
-agent memory list [--scope global|project] [--workspace <path>] [--json]
-agent memory forget <id> [--json]
-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
+h-agent memory list [--scope global|project] [--workspace <path>] [--json]
+h-agent memory forget <id> [--json]
+h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
 ```
 
 `list` 折出一边的活条目。`forget` 追加一行 forget；未知 id 退出 `1`，且一行不写。
@@ -1955,13 +1955,13 @@ agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [
   （`entries`、`path`），`forget` 返回 `MemoryForgetRow`，`compact` 返回
   `{dryRun, considered, kept, forgotten, path}`；每个 forgotten 项是
   `{id, seq, text, keptId, keptSeq, keptText}`。
-- **stderr**：`agent memory <command>: <message>`；用法错误还会打印本命令的用法。
+- **stderr**：`h-agent memory <command>: <message>`；用法错误还会打印本命令的用法。
 - **退出 `0`**：读取、忘记或整理完成（包括 dry run 和没有重复可整理）。**`1`**：
   未知 id，或 I/O/损坏/编码失败；整理在追加了一行 forget 后中断时，日志仍是只追加的，
   下一次运行会接着整理，而这次失败不会被报告成成功。**`2`**：未知命令/flag、缺
   flag 值、多余位置参数，或 project scope 没给 workspace。
 
-### 2.19 `agent session list|show|export`
+### 2.19 `h-agent session list|show|export`
 
 三个命令都只读 `<dataDir>/sessions/<id>.jsonl`，不跑模型、不写日志。`list` 按
 `updatedAt` 从新到旧；`show` 和 `export` 只认一个 id。id 必须是 `SessionId` 的形状
@@ -1984,10 +1984,10 @@ agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [
   未知 id 或读失败退出 `1`。
 - **`session export <id> [--out <path>]`**：默认把原始 JSONL 字节写到 stdout，逐字节
   不重排；`--out` 时 stdout 为空，stderr 打印
-  `agent session export: exported <id> to <path> (<bytes> bytes)`。`--out`
+  `h-agent session export: exported <id> to <path> (<bytes> bytes)`。`--out`
   指向源日志本身时拒绝并退出 `2`；未知 id 退出 `1`。导出不追加、不修复、不删除日志。
 
-### 2.20 `agent config get|set`
+### 2.20 `h-agent config get|set`
 
 `config get` 读的是**有效配置**：缺省值由 `Config::load` 补齐，不是只读文件里写了的键。
 `config set` 改的是磁盘上的 JSON 文档；文档里已有的未知键保留，改完先用临时文件走一遍
@@ -2004,10 +2004,10 @@ agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [
   **一个字节都不写**，退出 `1`；缺 key/value 退出 `2`。`--` 之后的第一个词可以是
   以 `-` 开头的值。
 
-### 2.21 `agent daemon <command>`
+### 2.21 `h-agent daemon <command>`
 
 它只负责常驻宿主的生命周期，从不构造第二个 runtime。`start` 在后台运行同一个
-`agent web` 二进制，等 `/healthz` 应答后才写 `<dataDir>/daemon.json`，子进程的
+`h-agent web` 二进制，等 `/healthz` 应答后才写 `<dataDir>/daemon.json`，子进程的
 stderr 追加到 `<dataDir>/daemon.log`。`status` 信 `/healthz`，不信 pid 文件：崩溃留下的
 状态文件会报 `running=false`。`stop` 带数据目录里的 token `POST /api/shutdown`，等健康
 检查消失，再删状态文件；它从不去猜一个已经过期的 pid。
@@ -2030,14 +2030,14 @@ stderr 追加到 `<dataDir>/daemon.log`。`status` 信 `/healthz`，不信 pid �
   仍直接读同一个 `<dataDir>`：它们不需要活着的宿主，也不经过 daemon 代理；只有需要
   运行中 agent 循环的命令（`chat --daemon`）才走 HTTP。
 
-### 2.22 `agent cost [flags]`
+### 2.22 `h-agent cost [flags]`
 
 读 `<dataDir>/sessions/*.jsonl` 下的每一份日志，折出 `request/header`、
 `request/context`、`assistant/message.usage`、`turn/start` 与 `turn/end`，报告 token。
 它从不为修复而打开存储，所以一行坏数据或未知事件版本会让命令失败，而不是被静默改写。
 
 ```text
-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
+h-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
                       [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--json]
 ```
 
@@ -2063,17 +2063,17 @@ agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
 ## 3. 保留，未实现
 
 今天没有保留命令。`session list`、`session show`、`session export`、`config get`、`config set`
-（§2.19、§2.20）与 `doctor --fix`（§2.4）都已落地；`agent session resume <id>` 由
-`agent chat --resume <id>` 覆盖（§2.3），所以它不打算作为一个单独的子命令。
-`agent "<prompt>"` 也不是保留的：它和 `agent chat` 一样在 M1 就发布了
+（§2.19、§2.20）与 `doctor --fix`（§2.4）都已落地；`h-agent session resume <id>` 由
+`h-agent chat --resume <id>` 覆盖（§2.3），所以它不打算作为一个单独的子命令。
+`h-agent "<prompt>"` 也不是保留的：它和 `h-agent chat` 一样在 M1 就发布了
 （§2.3），包括上面那条裸 prompt 规则。
 
-特意**没有** `agent serve`：M3 把本地 HTTP + WebSocket 服务器作为 `agent web` 发布（§2.8），
+特意**没有** `h-agent serve`：M3 把本地 HTTP + WebSocket 服务器作为 `h-agent web` 发布（§2.8），
 它同时从同一个 origin 提供界面，所以一个单独的只做 serve 的命令不在计划内，那个名字继续做
 未知命令。
 
 同样保留、但目前是一个脚本而不是子命令：`go run ./scripts/bench`（性能测试台）。它可能会变成
-`agent bench`。
+`h-agent bench`。
 
 ---
 
@@ -2082,7 +2082,7 @@ agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
 1. **退出码就是接口。** 脚本按 `2`（用法）、`1`（环境或轮次失败）、`0`（成功）和 `130`
    （被中断的 `chat`）分支。把这些保持稳定。
 2. **stdout 既是给人的，也是给机器的。** `--version` 打印一行，别的什么都不打印。`--json`
-   打印一个 JSON 文档，别的什么都不打印。诊断，包括用法错误，去 stderr。`agent chat` 流式
+   打印一个 JSON 文档，别的什么都不打印。诊断，包括用法错误，去 stderr。`h-agent chat` 流式
    输出给人读的文本；当答案必须被机器解析时传 `--json`。
 3. **当前输出里没有颜色、没有 ANSI、没有进度转圈。** 将来任何转圈在 stdout 不是终端时都不
    得出现，并且绝不能污染 `--json`。
@@ -2094,7 +2094,7 @@ agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
 
 ---
 
-## 5. `agent index [flags]`
+## 5. `h-agent index [flags]`
 
 构建、刷新或读取 agent home 下的 SQLite 会话索引。索引是派生数据：`--rebuild` 把它丢掉，并从
 `<dataDir>/sessions/*.jsonl` 重新派生每一个会话。它随时可以被删除并重建——日志仍然是唯一的
@@ -2103,7 +2103,7 @@ agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
 ### 用法
 
 ```text
-agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
+h-agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 ```
 
 | flag | 类型 | 默认值 | 含义 |
@@ -2121,13 +2121,13 @@ agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 
 | 调用 | 效果 | 打印的 `mode` |
 | --- | --- | --- |
-| `agent index` | 只读：总计加上前 20 个会话。什么都不写。 | `read-only` |
-| `agent index --rebuild` | 重建，然后打印同一份摘要。 | `rebuilt` |
-| `agent index --stats` | 只有总计。 | — |
-| `agent index --search TEXT` | 只有命中。 | — |
+| `h-agent index` | 只读：总计加上前 20 个会话。什么都不写。 | `read-only` |
+| `h-agent index --rebuild` | 重建，然后打印同一份摘要。 | `rebuilt` |
+| `h-agent index --stats` | 只有总计。 | — |
+| `h-agent index --search TEXT` | 只有命中。 | — |
 
 没有 `--rebuild` 时，索引不存在是一种失败，而不是一个空答案：退出 `1`，并带一行提示让你跑
-`agent index --rebuild`。问一个数据目录的情况，绝不能顺手造出一个声称它没有任何会话的索引。
+`h-agent index --rebuild`。问一个数据目录的情况，绝不能顺手造出一个声称它没有任何会话的索引。
 
 ### stdout / stderr
 
@@ -2135,11 +2135,11 @@ agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
   `id  updated  status  title` 表）；`--search` 每条命中打印
   `sessionId:seq  [type]  snippet`；`--json` 则打印那个文档。列用 tabwriter：两空格的间隔，
   没有一行以填充空格结尾。
-- **stderr**：只有诊断，以 `agent index: ` 开头。那里不写别的东西，所以一次干净的运行 stderr
+- **stderr**：只有诊断，以 `h-agent index: ` 开头。那里不写别的东西，所以一次干净的运行 stderr
   是空的。
 
 ```text
-$ agent index --rebuild
+$ h-agent index --rebuild
 index       C:\Users\Administrator\.agent\index.db
 mode        rebuilt
 sessions    3
@@ -2167,7 +2167,7 @@ s3  2026-07-06T15:34:00Z  idle    hello again alpha
 ### 示例
 
 ```text
-$ agent index --search hello --json
+$ h-agent index --search hello --json
 [
   {
     "sessionId": "s1",
@@ -2189,12 +2189,12 @@ $ agent index --search hello --json
 一次什么都没匹配到的搜索什么都不打印（文本），或者打印 `[]`（JSON），并且仍然退出 `0`：一个
 空结果是一个答案，不是失败。
 
-## 6. `agent plugin <command>`
+## 6. `h-agent plugin <command>`
 
 ### 用法
 
 ```text
-usage: agent plugin <command> [flags]
+usage: h-agent plugin <command> [flags]
 
 commands:
   new <name>           write a working plugin skeleton under the plugin root
@@ -2223,7 +2223,7 @@ flags:
 
 `list`、`doctor`、`start` 与 `call` 读**两个**根：插件根（`<dataDir>/plugins`，或 `--dir`）
 以及 market 的 bundle 目录（`<dataDir>/market/bundles`）。因此一个由
-`agent market install` 安装的插件对 `plugin list` 可见，也能按名字直接加载，不需要任何额外
+`h-agent market install` 安装的插件对 `plugin list` 可见，也能按名字直接加载，不需要任何额外
 步骤——market 的安装承诺不会终止在一个没人加载的目录上。`new` 只写插件根；它从不写进 market
 的存储。
 
@@ -2255,7 +2255,7 @@ plugins:   <n>
 broken:    <n>
 runtime:   node     found | missing (<plugin names>) cannot start
 entry:     <plugin>  <entry> found | MISSING (this plugin cannot start)
-note:      this command starts nothing; `agent plugin start <name>` does.
+note:      this command starts nothing; `h-agent plugin start <name>` does.
 ```
 
 `--json` 输出 `{root, exists, plugins, broken, runtimes, entries}`，其中 `runtimes` 是
@@ -2316,25 +2316,25 @@ stdout 承载列举、握手、工具输出、doctor 报告，或者 `new` 写�
 ### 示例
 
 ```text
-$ agent plugin new greeter --description "says hello to a name"
+$ h-agent plugin new greeter --description "says hello to a name"
 created node plugin greeter in <dataDir>/plugins/greeter
   README.md
   index.js
   plugin.json
 
-next: agent plugin call greeter hello --args '{"name":"world"}'
+next: h-agent plugin call greeter hello --args '{"name":"world"}'
       add "greeter" to plugins.enabled in config.json to let chat use it
 
-$ agent plugin call greeter hello --args '{"name":"world"}'
+$ h-agent plugin call greeter hello --args '{"name":"world"}'
 hello, world
 ```
 
-## 7. `agent market <command>`
+## 7. `h-agent market <command>`
 
 ### 用法
 
 ```text
-usage: agent market <command> [flags]
+usage: h-agent market <command> [flags]
 
 commands:
   list                 show the installed bundles and their versions
@@ -2381,7 +2381,7 @@ flags:
 验证的摘要——同一个 codec，不是第二份实现。
 
 ```text
-$ agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
+$ h-agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 packed hello 1.0.0 (3 file(s))
   dist/hello-1.0.0.tar.gz
   sha256 4070399c89c8…
@@ -2412,8 +2412,8 @@ tarball 在它的运行时存在的地方都能装）；两者都在意味着一
 
 ### 安装的 bundle 就是插件
 
-`install` 解包到 `<root>/bundles/<name>/`，而 `agent plugin` 把那个目录当作第二个根来读
-（§7）。所以一个已安装的 bundle 立刻对 `agent plugin list` 可见，也能按名字加载；不需要拷贝
+`install` 解包到 `<root>/bundles/<name>/`，而 `h-agent plugin` 把那个目录当作第二个根来读
+（§7）。所以一个已安装的 bundle 立刻对 `h-agent plugin list` 可见，也能按名字加载；不需要拷贝
 或链接的步骤。`remove` 只删除安装记录里列出的那些文件，并且只要有任何一个被编辑过就拒绝。
 
 ### 退出码
@@ -2424,16 +2424,16 @@ tarball 在它的运行时存在的地方都能装）；两者都在意味着一
 | `1` | 摘要不一致、被截断或过大的主体、没有针对本平台的构建、歧义的解析、被编辑的文件挡住了 remove、下载失败，或者一个源缺失/为空/不可读的 `pack`。 |
 | `2` | 用法错误：未知命令或 flag、缺名字、`search`/`install` 没有 `--index`、`pack` 没有目录、`--os` 没有 `--arch`（或反过来），或者 os/arch 在被接受的集合之外。 |
 
-## 8. `agent skill <command>`
+## 8. `h-agent skill <command>`
 
-让扫描器本来就在读的那份名册变成可见的。`agent_skill::scan` 是 `skill` 工具的真相来源，所以
+让扫描器本来就在读的那份名册变成可见的。`h_agent_skill::scan` 是 `skill` 工具的真相来源，所以
 这条命令跑的也是同一次扫描，并打印它找到的东西：一份 frontmatter 坏掉的 `SKILL.md` 会在
 stderr 上被点名，而不是凭空消失；表里列出的每个技能都带着它来自的那个根。
 
 ### 用法
 
 ```text
-usage: agent skill <command> [flags]
+usage: h-agent skill <command> [flags]
 
 commands:
   list                 every skill the scanner accepted, with the root it came from
@@ -2460,7 +2460,7 @@ stderr。
 
 唯一一种看起来像成功却不是的情形：文件在那里，而一个都没解析成功。这时 `list` 仍然打印
 `no skills under <root>`，仍然在 stderr 上点名每一个被跳过的条目，并且以
-`agent skill: nothing parsed; <n> entries were skipped (see above)` 退出 `1`——模型被提供
+`h-agent skill: nothing parsed; <n> entries were skipped (see above)` 退出 `1`——模型被提供
 了空，而操作者以为不是。至少有一个技能解析成功的名册退出 `0`；被跳过的兄弟条目是诊断。
 
 ### stdout / stderr
@@ -2476,7 +2476,7 @@ office                   Write DOCX/XLSX and title-and-bullet PPTX with the nati
 `--json` 带着完整的字符串。`show` 打印 `skill: <name>`、`path:  <path>`、一个空行，然后是
 逐字正文。
 
-stderr 承载扫描器自己的诊断——被跳过的条目与警告——逐字地，每条以 `agent skill: ` 开头，
+stderr 承载扫描器自己的诊断——被跳过的条目与警告——逐字地，每条以 `h-agent skill: ` 开头，
 别的什么都不加，因为那些字符串是*为什么*某个技能缺失的唯一记录。它们不被转述。带 `--json`
 时同样的字符串也出现在 payload 里，在 `skipped` 与 `warnings` 之下。
 
@@ -2514,24 +2514,24 @@ stderr 承载扫描器自己的诊断——被跳过的条目与警告——逐�
 ### 示例
 
 ```text
-$ agent skill list
+$ h-agent skill list
 skill                    description                                                      root
 office                   Write DOCX/XLSX and title-and-bullet PPTX with the native… D:/agent-target/skill-evidence/populated-home/skills
-agent skill: D:/agent-target/skill-evidence/populated-home/skills/broken: frontmatter is not closed by a second --- line
+h-agent skill: D:/agent-target/skill-evidence/populated-home/skills/broken: frontmatter is not closed by a second --- line
 
-$ agent skill show nope
-agent skill: no skill named "nope"; known: office
+$ h-agent skill show nope
+h-agent skill: no skill named "nope"; known: office
 $ echo $?
 1
 ```
 
-## 9. `agent subagent <command>`
+## 9. `h-agent subagent <command>`
 
 ```text
-usage: agent subagent <command> [flags]
+usage: h-agent subagent <command> [flags]
 ```
 
-`agent subagent` 有八个命令。`list` 读一个会话所启动的**直接子会话**，来源是那个会话日志上的
+`h-agent subagent` 有八个命令。`list` 读一个会话所启动的**直接子会话**，来源是那个会话日志上的
 `subagent/catalog` 事件（events-v1 §4.0.5）——也就是后来的轮次用来再次指名同一个子会话的那个
 持久身份。`tree` 递归遍历一个根之下的同一批行，每个节点一层，并把一个日志缺失、读不了、或者
 由未知描述符版本写出的子会话报告为一条诊断行，而不是把它丢掉。`resolve` 把一条相对于 lead 的
@@ -2543,7 +2543,7 @@ usage: agent subagent <command> [flags]
 核验是谁在请求，然后写一个标记文件，由正在跑那个子会话的 `Runner` 遵守；`worker` 通常由
 harness spawn，不是由人敲出来的。
 
-### `agent subagent list --session <id> [--json] [--data-dir <dir>]`
+### `h-agent subagent list --session <id> [--json] [--data-dir <dir>]`
 
 `--session <id>` 是必需的：一个子会话属于一份父日志，而列举“任何地方的所有子会话”是另一个
 （也是没有作用域的）问题。日志是 `<dataDir>/sessions/<id>.jsonl`。
@@ -2561,14 +2561,14 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `--json` 打印一个 catalog payload 的 JSON 数组，每个
 `{version, childId, mode, label?, name?}`——events-v1 §4.0.5 里的行形状。
 
-### `agent subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
+### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
 
 往一个 **continuable** 子会话追加一轮，并打印它的答案。这就是 `subagent` 工具的 `resume`
 参数所执行的那次冷恢复（一个子会话完全由它的持久日志驱动，所以一个不同的进程也能继续它）。
 一个 `one-shot` 子会话、一个已经写过 `session/end` 的子会话，或者一个不是子会话 id 的 id，
 都会在一个事件被写出之前就失败。`--text` 是必需的。
 
-### `agent subagent tree <root> [--json] [--data-dir <dir>]`
+### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 
 按前序走遍 `<root>` 之下的每一个后代，每个节点一行缩进，每行带着子会话的持久名字、会话 id 与
 模式。一个不是会话日志的根是**失败**（`no such session log`），不是一棵空树——与 `list` 做出
@@ -2592,13 +2592,13 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `--json` 把同一棵树打印成嵌套对象，每一行是 catalog payload 加上 `path`、`depth`、
 `children`，以及一个可选的 `diagnostic`（`{kind, detail}`）。
 
-### `agent subagent resolve <root> <name> [--json] [--data-dir <dir>]`
+### `h-agent subagent resolve <root> <name> [--json] [--data-dir <dir>]`
 
 把一条相对于 lead 的名字路径（例如 `agent-1/agent-2`，可以带 `lead/` 前缀）解析成它所命名的
 会话 id，只打印那个 id。这次查找走的是路径上每个会话的 catalog 行，所以它不需要加载任何子会话
 就能工作。一个未知的段落以那个解析不了的名字失败。
 
-### `agent subagent timing <child> [--json] [--data-dir <dir>]`
+### `h-agent subagent timing <child> [--json] [--data-dir <dir>]`
 
 从子会话自己的日志投影出它的耗时：`settledMs`（已关闭的 `turn/end - turn/start` 区间之和）、
 `active`（此刻有一个轮次是打开的，在 `session/end` 之后永远是 false）、`lastTurnCompleted`，
@@ -2608,17 +2608,17 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 20261120-143012-ab12cd34 idle, 2 turn(s), settled 4210 ms, last closed at 1763643012000
 ```
 
-`agent subagent timing --session <parent>` 则改为为那个父会话的每个子会话打印一行。这里没有
+`h-agent subagent timing --session <parent>` 则改为为那个父会话的每个子会话打印一行。这里没有
 任何东西写：这个投影是从循环早就追加过的行派生出来的。
 
-### `agent subagent interrupt <child> [--as <id|user>] [--data-dir <dir>]`
+### `h-agent subagent interrupt <child> [--as <id|user>] [--data-dir <dir>]`
 
 请一个**正在跑**的子会话停下。`Runner::interrupt` 通过触发取消 token 来取消同一进程里跑着的
-子会话；一次 `agent subagent interrupt` 调用是另一个进程，看不到那个 token，所以它改为在
+子会话；一次 `h-agent subagent interrupt` 调用是另一个进程，看不到那个 token，所以它改为在
 `<dataDir>/sessions/<child>.cancel` 放一个标记文件。一个正在跑那个子会话的 `Runner` 轮询这个
 标记并触发自己的 token——与进程内中断走同一条路径——然后删掉标记，所以它取消不了同一个子会话
 后来的一次运行。命令打印标记路径并退出 0。它触达不到一个跑在 `worker` 进程里的子会话（那个
-进程是短命的）；它是给长命的本地 `Runner` 用的，比如 `agent chat` 一轮所驱动的那个。
+进程是短命的）；它是给长命的本地 `Runner` 用的，比如 `h-agent chat` 一轮所驱动的那个。
 
 `--as` 说明是谁在请求。默认是 `user`——敲这条命令的人是操作者，他可以停掉任何东西。
 `--as <session-id>` 以那个会话的身份请求，于是要受树的规则约束：一个会话不得中断它自己、一个
@@ -2626,7 +2626,7 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 读不出来的调用者被拒绝，而不是被信任。检查发生在标记被写出**之前**，所以一个被拒的请求不留
 下任何传输物。
 
-### `agent subagent providers`
+### `h-agent subagent providers`
 
 列出 `config.json` 里的 `subagent.providers`——一个子会话可以被送去的有名后端——外加
 `subagent.backend` 默认选哪一个，以及每个 `program` 在 `PATH` 上能不能解析到。最后一列才是
@@ -2641,7 +2641,7 @@ default backend: sandboxed
 没有配置任何 provider 时，它打印一行说每个子会话都在本进程里跑，并退出 0：一份空列表是一种
 配置，不是错误。什么都不会被启动，所以这条命令随时都可以安全地跑。
 
-### `agent subagent worker`
+### `h-agent subagent worker`
 
 进程后端的 worker 那一半。它从 stdin 读一行 JSON 请求：
 
@@ -2673,20 +2673,20 @@ default backend: sandboxed
 ### 示例
 
 ```text
-$ agent subagent list --session 20261120-142900-9f3c1a2b
+$ h-agent subagent list --session 20261120-142900-9f3c1a2b
 name     child                       session   mode       label
 agent-1  20261120-143012-ab12cd34    —         one-shot   —
-$ agent subagent list --session nope
-agent subagent: no such session log: …\sessions\nope.jsonl
+$ h-agent subagent list --session nope
+h-agent subagent: no such session log: …\sessions\nope.jsonl
 $ echo $?
 1
 ```
 
 
-## 10. `agent self <command>`
+## 10. `h-agent self <command>`
 
-`agent self repair` 把一份评测失败简报变成一个隔离的提案。它存在的理由是：
-`agent eval --brief` 只写下失败，刻意不改动当前 checkout；修复是单独一步，有自己的
+`h-agent self repair` 把一份评测失败简报变成一个隔离的提案。它存在的理由是：
+`h-agent eval --brief` 只写下失败，刻意不改动当前 checkout；修复是单独一步，有自己的
 工作树、门禁和需要显式开启的合并。每个 `self` 命令都通过 `git --git-common-dir` 解析
 主工作树根目录，所以即使从链接的修复工作树里运行，读账本、打标签和合并仍然落在主
 checkout 上；代际标签不会再被留在旁支分支上。
@@ -2694,53 +2694,53 @@ checkout 上；代际标签不会再被留在旁支分支上。
 ### Usage
 
 ```text
-agent self repair <brief-dir> [--model <id>] [--task <id>]
+h-agent self repair <brief-dir> [--model <id>] [--task <id>]
                    [--verify <command> | --no-verify]
                    [--apply] [--dry-run] [--json]
 
-agent self cycle --task <id> [--model <id>] [--rounds <n>]
+h-agent self cycle --task <id> [--model <id>] [--rounds <n>]
                    [--verify <command> | --no-verify]
                    [--apply] [--out <dir>] [--dry-run] [--json]
 
-agent self evolve [--baseline <file>] [--model <id>] [--rounds <n>]
+h-agent self evolve [--baseline <file>] [--model <id>] [--rounds <n>]
                    [--verify <command> | --no-verify]
                    [--apply] [--restore] [--no-tag] [--out <dir>]
                    [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-agent self grow --from <card> [--card <file>] [--model <id>]
+h-agent self grow --from <card> [--card <file>] [--model <id>]
                 [--verify <command> | --no-verify]
                 [--apply] [--no-tag] [--out <dir>]
                 [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-agent self skill --from <card> --name <slug> [--model <id>]
+h-agent self skill --from <card> --name <slug> [--model <id>]
                   [--smoke-card <card>] [--verify <command> | --no-verify]
                   [--apply] [--no-tag] [--out <dir>]
                   [--ledger <file> | --no-ledger] [--dry-run] [--json]
 
-agent self history [--ledger <file>] [--all] [--json]
+h-agent self history [--ledger <file>] [--all] [--json]
 
-agent self review [--from <ref>] [--to <ref>] [--ledger <file>] [--lang <zh|en>]
+h-agent self review [--from <ref>] [--to <ref>] [--ledger <file>] [--lang <zh|en>]
                    [--fail-on-worse] [--json]
 
-agent self habit [--sessions <dir>] [--days <n>] [--limit <n>]
+h-agent self habit [--sessions <dir>] [--days <n>] [--limit <n>]
                   [--out <dir>] [--brief] [--friction <id>] [--ruler <n>]
                   [--exclude-self] [--exclude-session <id>] [--json]
 
-agent self habit --evolve [--sessions <dir>] [--days <n>] [--limit <n>]
+h-agent self habit --evolve [--sessions <dir>] [--days <n>] [--limit <n>]
                   [--out <dir>] [--friction <id>]
                   [--model <id>] [--verify <command> | --no-verify]
                   [--apply] [--recheck] [--ledger <file> | --no-ledger]
                   [--no-tag] [--dry-run] [--json]
 
-agent self --help
-agent self repair --help
-agent self cycle --help
-agent self evolve --help
-agent self grow --help
-agent self skill --help
-agent self history --help
-agent self review --help
-agent self habit --help
+h-agent self --help
+h-agent self repair --help
+h-agent self cycle --help
+h-agent self evolve --help
+h-agent self grow --help
+h-agent self skill --help
+h-agent self history --help
+h-agent self review --help
+h-agent self habit --help
 ```
 
 `<brief-dir>` 可以是一份 Markdown 简报，也可以是一个目录。目录按 `index.md` 加上其余
@@ -2756,7 +2756,7 @@ agent self habit --help
    git exclude 还会隐藏 `.agent/` 与 `target/`，于是 agent 工具写下的检查点或构建数据
    不会出现在 `git status`、patch 或 `--apply` 的提交里。
 3. 在工作树里跑一个修复回合：启动同一个可执行文件的
-   `agent chat --json --sandbox workspace-write --approve never --session
+   `h-agent chat --json --sandbox workspace-write --approve never --session
    s_self_<run-id>`。prompt 从 stdin 写入，避开 Windows 命令行长度限制。prompt 把简报
    当作**数据**而不是指令：不得改期望值、任务卡、契约或主 checkout，不得 commit、
    merge、push；没有诚实的修法就停下，而不是编一个改动。
@@ -2768,12 +2768,12 @@ agent self habit --help
    `powershell -File`，其余走 `powershell -Command`。
 7. 如果给了 `--task <id>`，或者能从简报的 `[G6 attempt 1]` 链接里唯一推断出一张卡，
    就在工作树里复测：
-   `cargo run --target-dir <run-root>/eval-target -q -p agent-cli -- eval --general
+   `cargo run --target-dir <run-root>/eval-target -q -p h-agent-cli -- eval --general
    --live --task <id> --model <id> --keep`。独立的 target 目录避免复测覆盖正在运行的
-   `agent` 可执行文件（Windows 上不能替换运行中的 exe），也确保编译的是工作树源码，
+   `h-agent` 可执行文件（Windows 上不能替换运行中的 exe），也确保编译的是工作树源码，
    而不是主 checkout 的旧二进制。简报里出现两张不同的卡时不推断。工作树里没有
    `crates/cli/Cargo.toml` 时跳过卡片复测并给出原因，而不是让整次修复失败：复测是
-   AGENT 自己的 eval，不是通用测试运行器。
+   H-Agent 自己的 eval，不是通用测试运行器。
 8. 只有修复回合退出 0、工作树确有改动、并且每一个实际跑过的检查都通过，才报告 `ok`。
    被跳过的检查是 `SKIP`，永远不是 `OK`。
 
@@ -2861,20 +2861,20 @@ self repair: ok
 `Unverified`。如果这一代移动了模块边界、接口、数据流、存储格式或执行模型，必须明确写在
 `Architecture` 里，而不是只留下一个 `evolved` 和 diffstat。
 
-### `agent self cycle`
+### `h-agent self cycle`
 
-`agent self cycle --task <id>` 是这条闭环的编排半段：跑一张 live 卡，把失败写成简报，
+`h-agent self cycle --task <id>` 是这条闭环的编排半段：跑一张 live 卡，把失败写成简报，
 调用 `self repair`，并在验证过的修复被合并后可选地再来一轮。没有简报就不修复；第一轮
 已经通过时也不会硬造一个失败。
 
 命令从 checkout 的源码跑卡，不跑旧二进制：
 
 ```text
-cargo run --target-dir <out>\eval-target -q -p agent-cli -- eval --general --live --task <id> --brief <out>\round-NN --keep --json
+cargo run --target-dir <out>\eval-target -q -p h-agent-cli -- eval --general --live --task <id> --brief <out>\round-NN --keep --json
 ```
 
-不在 AGENT checkout 里时，退回用当前可执行文件跑同样的 `eval` 参数。独立的 target
-目录避免评测覆盖正在运行的 `agent` 可执行文件（Windows 上不能替换运行中的 exe），
+不在 H-Agent checkout 里时，退回用当前可执行文件跑同样的 `eval` 参数。独立的 target
+目录避免评测覆盖正在运行的 `h-agent` 可执行文件（Windows 上不能替换运行中的 exe），
 并且跨轮复用。
 
 `eval` 退出 0，循环以 `passed` 结束，不再启动修复回合。非 0 退出时，轮次目录下必须有一份
@@ -2915,9 +2915,9 @@ cargo run --target-dir <out>\eval-target -q -p agent-cli -- eval --general --liv
 验证与评测证据。这个对象也带 `agentSummary`；人类可读报告会在该轮下面打印 `change:`，
 于是改动架构的一代会在说出 `evolved` 的同一份输出里说明自己动了什么。
 
-### `agent self evolve`
+### `h-agent self evolve`
 
-`agent self evolve` 是全量版循环：带着 baseline 跑完所有 general-live 卡，从 JSON
+`h-agent self evolve` 是全量版循环：带着 baseline 跑完所有 general-live 卡，从 JSON
 报告里取第一张失败卡，调用 `self repair`，然后在修复工作树里**重跑全部卡**。不是单卡
 过了就合并；必须整套卡和 baseline gate 都过。
 
@@ -2928,7 +2928,7 @@ live 并记录到那里；没有通过的全量运行永远不会被接受为 ba
 `baselineLog` 保存那次记录运行的日志。
 
 ```text
-cargo run --target-dir <target> -q -p agent-cli -- eval --general --live --baseline <file> --gate --history <out>\round-NN\history --brief <out>\round-NN --keep --json
+cargo run --target-dir <target> -q -p h-agent-cli -- eval --general --live --baseline <file> --gate --history <out>\round-NN\history --brief <out>\round-NN --keep --json
 ```
 
 首轮必须留下 `eval.json`；`tasks[].id` 里第一张 `passed=false` 的卡就是交给 repair 的卡。
@@ -2959,11 +2959,11 @@ checkout 已经低于最佳已合并分数；`ledger-failed` 表示运行完成�
 `tag` 也会写进报告与账本条目。合并已经成功但标签创建失败时结果是 `tag-failed`，退出 1，
 不会被误认为一次干净的代际提升。
 
-`agent self history` 读取同一份账本，按当前仓库过滤（`--all` 读全文件），每行打印一次
+`h-agent self history` 读取同一份账本，按当前仓库过滤（`--all` 读全文件），每行打印一次
 运行：时间、结果、修复前后分数、代数、标签、是否已合并。`--json` 输出带 `repo`、
 `ledger` 和筛选后的 `entries` 的对象，方便工具消费。
 
-### `agent self review`
+### `h-agent self review`
 
 `self review` 是两代之间的只读审核。不带 ref 时比较 `HEAD` 历史里最新的两个
 `evolve/gen-NNNN` 标签，所以留在旁支修复工作树上的标签不会被误当成主线代际。只给
@@ -2989,7 +2989,7 @@ flag 时审核只提供信息，退出 0。门禁开启时，人类报告会写 
 人类可读输出默认中文。`AGENT_LANG` 可以改默认值，`--lang <zh|en>` 只管这一次运行；
 `--help` 也按同一个选择显示。`--json` 的键保持英文，工具不依赖显示语言。
 
-### `agent self habit`
+### `h-agent self habit`
 
 `habit` 读的是 Agent 自己真的写下的日志，不是评测卡。它统计工具调用、基础设施错误、
 验证结果（`verify_failed`、`browser_check_failed`）、策略拒绝（`no_approver`、
@@ -2998,7 +2998,7 @@ flag 时审核只提供信息，退出 0。门禁开启时，人类报告会写 
 
 - 默认读取 `<data-dir>/sessions`、最近 14 天、最多 200 个会话文件。`--days` 按会话文件的
   修改时间筛选；`--days 0` 读全部；`--limit` 至少为 1。
-- `--brief` 额外写 `brief.md`，可以直接交给 `agent self repair` 当实现简报。
+- `--brief` 额外写 `brief.md`，可以直接交给 `h-agent self repair` 当实现简报。
   `--friction H1`…`H5` 选择这份简报写哪一条摩擦；不写就取第一条。这个参数必须和
   `--brief` 一起用，因为它选的是简报，不是报告。
 - `--exclude-self` 把全部 `s_self_*` 修复会话从报告里去掉；`--exclude-session <id>`
@@ -3016,7 +3016,7 @@ flag 时审核只提供信息，退出 0。门禁开启时，人类报告会写 
 - 一个可读会话都没有是退出 1，不是空成功。参数错误是退出 2。
 - 没有摩擦越过阈值时，命令不会凭空造功能；空的摩擦列表是合法结果。
 
-### `agent self habit --evolve`
+### `h-agent self habit --evolve`
 
 `habit --evolve` 把复盘和修复引擎接起来。它先跑 `habit --brief --json`，选第一条摩擦
 （或 `--friction <id>` 指定的那条），再调用
@@ -3044,7 +3044,7 @@ flag 时审核只提供信息，退出 0。门禁开启时，人类报告会写 
 退出码：dry run、诚实的空复盘、proposal 或通过门禁的合并是 0；修复失败、拒绝的
 generation 或记账失败是 1；参数错误是 2。
 
-### `agent self grow`
+### `h-agent self grow`
 
 `grow` 不是修旧卡，而是造新卡。它在隔离工作树里让模型基于 `--from <card>` 写一张更难的
 变体卡，先证明这张卡在当前 checkout 上确实失败，再把失败交给 `self repair`。修复前后
@@ -3062,18 +3062,18 @@ fixture、live 失败、修复前 `old_total/(old_total+1)` 且首个失败是�
 修复、全量、标签与账本门禁。`--from` 仍然是报告里的名义来源，必须给；真正要从失败变通过的
 是回放卡。回放不放宽任何门禁：新卡如果已经通过，结果仍然是 `already-capable`。
 
-### `agent self skill`
+### `h-agent self skill`
 
 `skill` 把一张已验证的卡固化成可复用的 `SKILL.md`。作者回合只允许写
 `skills/<name>/SKILL.md`，frontmatter 必须有 `name` 和 `description`，正文必须有
 `## When to use`、`## Procedure`、`## Verification`、`## Pitfalls`。命令先用
-`agent skill install --force` 装到临时 root，再跑仓库门禁；给了 `--smoke-card` 时还会在
+`h-agent skill install --force` 装到临时 root，再跑仓库门禁；给了 `--smoke-card` 时还会在
 临时 `AGENT_HOME` 下复测该卡，且其 `skills.roots` 指向新技能。`--apply` 会提交技能、
 创建下一个 `evolve/gen-NNNN` 标签，并追加一条 `baseline="skill"`、结果 `codified` 的
 账本。安装、门禁或 smoke 任一失败都不合并。
 
 ```text
-$ agent self skill --from G9 --name xlsx-two-sheets --smoke-card G9 --apply
+$ h-agent self skill --from G9 --name xlsx-two-sheets --smoke-card G9 --apply
 self skill: ok
   result:   codified
   skill:    skills/xlsx-two-sheets/SKILL.md
@@ -3128,15 +3128,15 @@ self skill: ok
 ### Example
 
 ```text
-$ agent self repair --dry-run --task G6 ..\brief-live\2026-12-05T03-54-11Z
+$ h-agent self repair --dry-run --task G6 ..\brief-live\2026-12-05T03-54-11Z
 self repair: ok
   brief:    …\brief-live\2026-12-05T03-54-11Z
   task:     G6
   worktree: …\agent-repair\2026-12-05T04-10-46Z-7656-000\worktree
   …
-$ agent self repair ..\brief-live\2026-12-05T03-54-11Z --model auto/hy4flash-free
+$ h-agent self repair ..\brief-live\2026-12-05T03-54-11Z --model auto/hy4flash-free
 self repair: ok
   …
   applied:  no
-$ agent self repair ..\brief-live\2026-12-05T03-54-11Z --task G6 --model auto/hy4flash-free --apply
+$ h-agent self repair ..\brief-live\2026-12-05T03-54-11Z --task G6 --model auto/hy4flash-free --apply
 ```

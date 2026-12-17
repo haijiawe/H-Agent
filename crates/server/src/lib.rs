@@ -23,20 +23,20 @@ pub mod api;
 /// serves should not have to read `server.rs`.
 #[path = "admin/capabilities.rs"]
 pub mod capabilities;
-/// Prompt and team control. Public because `agent-cli` implements the
+/// Prompt and team control. Public because `h-agent-cli` implements the
 /// process-spawning half and hands it to [`api::Options`].
 #[path = "collaboration/control_route.rs"]
 pub mod control_route;
-/// The last `agent verify` and `agent pr` reports recorded for one session.
+/// The last `h-agent verify` and `h-agent pr` reports recorded for one session.
 /// Private: a wire shape for one route, not part of this crate's boundary.
 #[path = "delivery/delivery_route.rs"]
 mod delivery_route;
-/// The environment report from `agent doctor`, produced by a CLI-installed
+/// The environment report from `h-agent doctor`, produced by a CLI-installed
 /// handle. Public because the trait is implemented outside this crate.
 #[path = "admin/doctor_route.rs"]
 pub mod doctor_route;
 /// Choosing a workspace folder with the platform's own dialog. Public because
-/// `agent-cli` implements [`folder_route::Admin`] and hands it over in
+/// `h-agent-cli` implements [`folder_route::Admin`] and hands it over in
 /// [`api::Options`]; this crate only owns the two routes and their wire shape.
 #[path = "admin/folder_route.rs"]
 pub mod folder_route;
@@ -49,16 +49,16 @@ mod goal_route;
 /// wire shape for one route, not part of this crate's public boundary.
 #[path = "session/inbox_route.rs"]
 mod inbox_route;
-/// The session index behind `agent index`, produced by a CLI-installed handle.
+/// The session index behind `h-agent index`, produced by a CLI-installed handle.
 /// Public for the same reason as `doctor_route`.
 #[path = "admin/index_route.rs"]
 pub mod index_route;
-/// Workspace worktrees and pre-edit checkpoints. Public because `agent-cli`
+/// Workspace worktrees and pre-edit checkpoints. Public because `h-agent-cli`
 /// implements the process-spawning half and hands it to [`api::Options`].
 #[path = "workspace/maintenance_route.rs"]
 pub mod maintenance_route;
 /// The cross-session memory store and the two routes over it. Public because
-/// the model-facing `memory` tool in `agent-cli` must read and append the same
+/// the model-facing `memory` tool in `h-agent-cli` must read and append the same
 /// file; a tool with its own copy would be a second source of truth.
 #[path = "knowledge/memory_route.rs"]
 pub mod memory_route;
@@ -71,7 +71,7 @@ mod model_route;
 #[path = "delivery/present_route.rs"]
 mod present_route;
 /// The model line this process started with, as a snapshot the CLI builds.
-/// Public because `agent-cli` fills these types before handing them to
+/// Public because `h-agent-cli` fills these types before handing them to
 /// [`api::Options`]; the HTTP layer only serialises them.
 #[path = "admin/providers_route.rs"]
 pub mod providers_route;
@@ -102,7 +102,7 @@ pub mod server;
 /// a wire shape for one route, not part of this crate's boundary.
 #[path = "collaboration/subagent_route.rs"]
 mod subagent_route;
-/// Reads the boards `agent team run` leaves in the data dir. Private: it is
+/// Reads the boards `h-agent team run` leaves in the data dir. Private: it is
 /// a wire shape for one route, not part of this crate's public boundary.
 #[path = "collaboration/teams.rs"]
 mod teams;
@@ -111,7 +111,7 @@ mod teams;
 #[path = "session/usage_route.rs"]
 mod usage_route;
 /// The workspace a session was started in: list, read, diff, search, save and
-/// revert. Public because `agent web --ssh-fs` implements
+/// revert. Public because `h-agent web --ssh-fs` implements
 /// [`workspace_route::WorkspaceBackend`] in the CLI and hands it to
 /// [`api::Options`]; the local functions stay here so a server without that
 /// backend behaves exactly as before.

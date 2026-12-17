@@ -8,7 +8,7 @@
 //!
 //! Both were reachable only through a model tool or the CLI. This module is the
 //! shape the browser needs, plus the trait boundary that keeps process spawning
-//! in `agent-cli`: the server never learns how to run `git`, and a server
+//! in `h-agent-cli`: the server never learns how to run `git`, and a server
 //! embedded without a CLI answers 501 rather than pretending it can.
 //!
 //! The workspace is always the one recorded in the session's `session/start`
@@ -130,7 +130,7 @@ impl Problem {
 }
 
 /// The write and list half of the maintenance panel. Implemented by
-/// `agent-cli`, which owns the process runner and the sandbox. The server
+/// `h-agent-cli`, which owns the process runner and the sandbox. The server
 /// validates HTTP shape and maps errors; it never reads git or checkpoint
 /// bodies itself.
 pub trait Admin: Send + Sync {

@@ -1,4 +1,4 @@
-//! Every row of `agent_server::routes::ROUTES` must be served.
+//! Every row of `h_agent_server::routes::ROUTES` must be served.
 //!
 //! The table in `crates/server/src/http/routes.rs` is a declaration: it is what
 //! `GET /api/capabilities` prints when an agent asks "what can I call here". A
@@ -12,8 +12,8 @@
 //! a missing board, a missing attachment, a rejected upgrade and a required
 //! header are all correct answers from a route that is there.
 
-use agent_server::api::Options;
-use agent_server::{Server, ROUTES};
+use h_agent_server::api::Options;
+use h_agent_server::{Server, ROUTES};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -298,9 +298,9 @@ fn the_report_names_every_event_type() {
     let events = report["events"].as_array().expect("events array").len();
     assert_eq!(
         events,
-        agent_core::EventType::ALL.len(),
+        h_agent_core::EventType::ALL.len(),
         "the report lists {events} event types, the code knows {}",
-        agent_core::EventType::ALL.len()
+        h_agent_core::EventType::ALL.len()
     );
 
     // `tools` is filled by whoever wired the tools, which in this fixture is

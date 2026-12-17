@@ -1,5 +1,5 @@
 [package]
-name = "agent-kernel"
+name = "h-agent-kernel"
 description = "the one crate a fork depends on: the kernel's public surface, re-exported"
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-agent = { path = "../agent" }
-agent-config = { path = "../config" }
-agent-core = { path = "../core" }
-agent-llm = { path = "../llm" }
-agent-runtime = { path = "../runtime" }
-agent-session = { path = "../session" }
-agent-tool = { path = "../tool" }
+h-agent-agent = { path = "../agent" }
+h-agent-config = { path = "../config" }
+h-agent-core = { path = "../core" }
+h-agent-llm = { path = "../llm" }
+h-agent-runtime = { path = "../runtime" }
+h-agent-session = { path = "../session" }
+h-agent-tool = { path = "../tool" }

@@ -17,7 +17,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use agent_sandbox::{available, new, Enforcement, ErrorKind, Mode, Spec};
+use h_agent_sandbox::{available, new, Enforcement, ErrorKind, Mode, Spec};
 
 fn scratch(name: &str) -> PathBuf {
     scratch_at(std::env::temp_dir(), name)
@@ -38,14 +38,14 @@ fn scratch_at(base: impl AsRef<Path>, name: &str) -> PathBuf {
 }
 
 fn helper() -> &'static str {
-    env!("CARGO_BIN_EXE_agent-sandbox-helper")
+    env!("CARGO_BIN_EXE_h-agent-sandbox-helper")
 }
 
 fn spec_in(mode: Mode, workspace: &Path) -> Spec {
     let mut spec = Spec::new(mode);
     spec.workspace = workspace.display().to_string();
     // The wrapper must be a program whose first statement is `maybe_exec_helper`;
-    // in production that is `agent`, and here it is the helper child. The test
+    // in production that is `h-agent`, and here it is the helper child. The test
     // binary itself would answer its own argument parser instead.
     spec.wrapper = Some(helper().to_string());
     spec

@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_experts::Set as ExpertSet;
-use agent_skill::scan;
-use agent_tool::{Registry, Rule, Tool, ACTION_ALLOW};
+use h_agent_experts::Set as ExpertSet;
+use h_agent_skill::scan;
+use h_agent_tool::{Registry, Rule, Tool, ACTION_ALLOW};
 
 use crate::bridges;
 
@@ -35,7 +35,7 @@ pub(super) fn find_experts(options: &BuildOptions<'_>, notes: &mut Notes) -> Opt
         .collect();
     if !expert_roots.is_empty() {
         for root in &expert_roots {
-            match agent_experts::scan(root) {
+            match h_agent_experts::scan(root) {
                 Ok(set) => {
                     if set.is_empty() {
                         continue;
@@ -167,7 +167,7 @@ pub(super) fn apply_workbench(
     registry: Arc<Registry>,
     team_wanted: bool,
     notes: &mut Notes,
-) -> agent_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
+) -> h_agent_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
     let Some(pack) = options.workbench else {
         return Ok((registry, None));
     };
@@ -182,7 +182,7 @@ pub(super) fn apply_workbench(
     );
     available.sort();
     available.dedup();
-    let missing = agent_workbench::missing_tools(pack, &available);
+    let missing = h_agent_workbench::missing_tools(pack, &available);
     if !missing.is_empty() {
         let listed = missing
             .iter()
@@ -200,12 +200,12 @@ pub(super) fn apply_workbench(
                 pack.slug
             )
         };
-        return Err(agent_core::Error::new(
-            agent_core::ErrorKind::Invalid,
+        return Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
             message,
         ));
     }
-    let mut keep = agent_workbench::effective_tools(pack, &available);
+    let mut keep = h_agent_workbench::effective_tools(pack, &available);
     // A pack may narrow MCP to a named set of servers. The connection phase has
     // already registered every configured server, so the filter is applied here,
     // before the registry is handed to team and subagent bridges. Empty means

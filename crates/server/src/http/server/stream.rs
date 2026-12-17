@@ -337,7 +337,7 @@ impl Server {
         };
         response = response.header("Cache-Control", cache);
         response = response.header("X-Content-Type-Options", "nosniff");
-        // The URL `agent web` prints carries the token as a query parameter, and
+        // The URL `h-agent web` prints carries the token as a query parameter, and
         // the contract's browser mechanism is the HttpOnly `agent_token` cookie.
         // Nothing bridged the two, so the UI could read history over REST (it
         // sets `Authorization` from the URL) and never open its stream: a

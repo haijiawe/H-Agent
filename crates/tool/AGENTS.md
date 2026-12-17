@@ -4,7 +4,7 @@
 
 ## 放置
 
-- 工具契约放 `src/boundary/`；审批、asker、batch、executor、registry、远端 shell、截断放 `src/execution/`；路径、策略、receipt 放 `src/safety/`；LSP 放 `src/lsp/`。
+- 工具契约放 `src/boundary/`；审批、asker、batch、executor、registry、远端 shell、截断、状态目录常量 `state.rs` 放 `src/execution/`；路径、策略、receipt 放 `src/safety/`；LSP 放 `src/lsp/`。
 - 内建工具先选 `src/builtin/files/`、`src/builtin/runtime/`、`src/builtin/media/`、`src/builtin/web/`、`src/builtin/workspace/`、`src/builtin/session/` 中的一个。
 - `src/lib.rs` 只保留模块清单和公开 re-export；`src/builtin/mod.rs` 只保留内建工具清单、`Options`、`all()` 和跨工具 re-export；不要往两个根新增实现文件。
 - 多个工具共用的纯 helper 放到被最多工具使用的目录，优先 `src/execution/` 或 `src/safety/`；不要为了“共享”把它放回 `src/` 根。
@@ -22,4 +22,4 @@
 - 新增工具要同时在 `src/safety/policy.rs` 里给规则；没被点名的工具会被兜底规则拒绝。
 - 工具结果必须经过 `truncate`；不要产出无界输出。
 - 没有对应能力时不要注册平台工具：缺一个工具是可发现的，一个永远失败的工具不是。
-- 门禁：`cargo test -p agent-tool`、`cargo clippy -p agent-tool -- -D warnings`、`cargo run -q -p archcheck --offline`。
+- 门禁：`cargo test -p h-agent-tool`、`cargo clippy -p h-agent-tool -- -D warnings`、`cargo run -q -p archcheck --offline`。

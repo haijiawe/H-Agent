@@ -36,8 +36,8 @@ impl LspTool {
 }
 
 impl Tool for LspTool {
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "lsp".into(),
             description: "Ask an operator-configured language server for read-only code intelligence: document symbols, definition, references, hover, or diagnostics. The server is never discovered from PATH by this tool; an empty lsp.servers config means the tool is absent. Positions are 1-based line and UTF-16 column. The tool opens the document, asks one question, and closes it; it never writes files.".into(),
             schema: json!({
@@ -497,7 +497,7 @@ fn display_uri(uri: &str, workspace: &Path) -> String {
     let Some(rest) = uri.strip_prefix("file://") else {
         return uri.to_string();
     };
-    let decoded = agent_core::codec::percent_decode(rest);
+    let decoded = h_agent_core::codec::percent_decode(rest);
     let path = if decoded.starts_with('/')
         && decoded
             .get(1..3)

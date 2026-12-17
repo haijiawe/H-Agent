@@ -1,4 +1,4 @@
-//! Captures the compiler version and release commit for `agent --version`.
+//! Captures the compiler version and release commit for `h-agent --version`.
 //!
 //! Why a build script: the Go build stamped `runtime.Version()` at build time.
 //! Rust has no runtime version string, and printing a hard-coded one would go

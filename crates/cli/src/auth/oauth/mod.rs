@@ -15,7 +15,7 @@
 //! active line, so an old single-file login keeps working without becoming a
 //! credential another line can borrow. The access token is refreshed lazily by
 //! [`token_source`], which is called once per LLM request: a long-lived
-//! `agent web` process does not pin an expired token.
+//! `h-agent web` process does not pin an expired token.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use agent_config::{Config, OAuthConfig};
+use h_agent_config::{Config, OAuthConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -286,7 +286,7 @@ mod tests {
             .expect("verifier");
         assert_eq!(
             challenge,
-            base64url(&agent_core::sha256_bytes(verifier.as_bytes()))
+            base64url(&h_agent_core::sha256_bytes(verifier.as_bytes()))
         );
     }
 
@@ -767,7 +767,7 @@ mod tests {
     fn pkce_challenge_is_base64url_of_sha256() {
         // RFC 7636 Appendix B.
         assert_eq!(
-            base64url(&agent_core::sha256_bytes(
+            base64url(&h_agent_core::sha256_bytes(
                 b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
             )),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"

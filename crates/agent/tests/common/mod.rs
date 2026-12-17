@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_core::{Error, ErrorKind, Event, Result};
-use agent_llm::{Delta, Provider, Request, Stream, ToolCall, ToolSpec};
-use agent_session::{Options as StoreOptions, Store};
+use h_agent_core::{Error, ErrorKind, Event, Result};
+use h_agent_llm::{Delta, Provider, Request, Stream, ToolCall, ToolSpec};
+use h_agent_session::{Options as StoreOptions, Store};
 use serde_json::json;
 
-use agent_agent::{cancelled_error, provider_error, Cancel, ToolResult, ToolRunner};
+use h_agent_agent::{cancelled_error, provider_error, Cancel, ToolResult, ToolRunner};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -248,7 +248,7 @@ pub fn canonical_stable(ev: &Event) -> String {
         obj.remove("ts");
         obj.remove("id");
     }
-    agent_core::canonical(&v).expect("canonical event")
+    h_agent_core::canonical(&v).expect("canonical event")
 }
 
 /// Read all events from a store.

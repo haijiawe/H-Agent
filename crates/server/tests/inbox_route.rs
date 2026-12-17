@@ -6,10 +6,10 @@
 //! are appended through `Server::append_event`, which assigns the same `seq`
 //! and `ts` a running turn would.
 
-use agent_agent::inbox::{enqueue, Inbox, Msg, Target};
-use agent_core::{Event, EventType, Result};
-use agent_server::api::{Options, TurnContext, TurnRunner};
-use agent_server::Server;
+use h_agent_agent::inbox::{enqueue, Inbox, Msg, Target};
+use h_agent_core::{Event, EventType, Result};
+use h_agent_server::api::{Options, TurnContext, TurnRunner};
+use h_agent_server::Server;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};

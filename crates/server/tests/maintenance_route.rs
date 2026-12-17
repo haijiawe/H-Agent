@@ -6,7 +6,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use agent_server::maintenance_route::{
+use h_agent_server::maintenance_route::{
     Admin, CheckpointReport, CheckpointRow, Problem, RestoreReply, WorktreeReport, WorktreeRow,
 };
 use common::Fixture;
@@ -121,7 +121,7 @@ fn fixture(label: &str, admin: Arc<FakeAdmin>, write: bool) -> Fixture {
         "maintenance-route-test",
         move |options| {
             options.workspace_write = write;
-            options.maintenance_admin = Some(admin as agent_server::maintenance_route::AdminHandle);
+            options.maintenance_admin = Some(admin as h_agent_server::maintenance_route::AdminHandle);
         },
     )
 }

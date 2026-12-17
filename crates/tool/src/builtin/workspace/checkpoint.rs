@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_core::{new_id, sha256_hex};
+use h_agent_core::{new_id, sha256_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -674,8 +674,8 @@ fn failure(prefix: &str, error: CheckpointError) -> ToolResult {
 }
 
 impl Tool for CheckpointTool {
-    fn spec(&self) -> agent_llm::ToolSpec {
-        agent_llm::ToolSpec {
+    fn spec(&self) -> h_agent_llm::ToolSpec {
+        h_agent_llm::ToolSpec {
             name: "checkpoint".into(),
             description: "Create, list, restore, or discard a pre-edit checkpoint in the workspace. Every fs_write, fs_edit, and fs_apply_patch call creates one automatically. A checkpoint stores the bytes that were on disk before the write, so checkpoint restore {id} puts them back; a path that did not exist is removed on restore. Covers file tools, not arbitrary shell commands. Example: {\"action\":\"list\"} or {\"action\":\"restore\",\"id\":\"...\"}.".into(),
             schema: json!({

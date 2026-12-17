@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 
 /// One worktree created for a child.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Worktree {
         out.push_str("\ngit diff HEAD:\n");
         out.push_str(&diff);
         if out.len() > max_bytes {
-            let cut = agent_core::truncate_utf8(&out, max_bytes);
+            let cut = h_agent_core::truncate_utf8(&out, max_bytes);
             let mut clipped = cut.to_string();
             clipped.push_str("\n[worktree diff truncated]\n");
             return Ok(clipped);
@@ -184,7 +184,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "agent-worktree-{tag}-{}-{}",
             std::process::id(),
-            agent_core::now_millis()
+            h_agent_core::now_millis()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");

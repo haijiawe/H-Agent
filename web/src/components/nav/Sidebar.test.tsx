@@ -62,7 +62,7 @@ describe('Sidebar', () => {
 
     // Collapse is CSS (nav.css hides the wide-only spans in the rail); the DOM
     // keeps the labels so the same markup serves both widths.
-    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('h');
+    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('H-Agent');
     expect(container.querySelectorAll('.nav-session-time').length).toBe(sessions.length);
 
     // Every button in the rail has a title, so a glyph is never an unlabelled box.
@@ -77,7 +77,7 @@ describe('Sidebar', () => {
   it('expanded shows the brand word, the new-session hint and the version', () => {
     live = mount(<Sidebar {...props()} />);
     const { container } = live;
-    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('h');
+    expect(container.querySelector('.nav-brand-text')?.textContent).toBe('H-Agent');
     expect(container.querySelector('.nav-new')?.textContent).toContain('Alt+N');
     expect(container.querySelector('.nav-version')?.textContent).toBe('v0.3.1');
   });

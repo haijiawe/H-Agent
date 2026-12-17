@@ -38,7 +38,7 @@ pub const ErrProtocolVersion: &str = ERR_PROTOCOL_VERSION;
 
 const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 const MAX_TOOL_PAGES: usize = 100;
-const CLIENT_NAME: &str = "h";
+const CLIENT_NAME: &str = "h-agent";
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Sink for child stderr and protocol diagnostics. Defined here so this crate

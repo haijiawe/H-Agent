@@ -1732,7 +1732,7 @@
         ]),
         child('child_b2', 'tester', 'one-shot', 'lead/agent-2', 'done', 3, 1840, [
           { kind: 'task', text: '补充认证模块边界用例并运行离线测试。', time: '09:41' },
-          { kind: 'tool', name: 'shell', text: 'cargo test --offline -p agent-cli --lib', time: '09:41' },
+          { kind: 'tool', name: 'shell', text: 'cargo test --offline -p h-agent-cli --lib', time: '09:41' },
           { kind: 'tool', name: 'edit_file', text: 'crates/cli/src/web/runner.rs · +3 tests', time: '09:42' },
           { kind: 'assistant', text: '新增 3 条用例并全部通过，覆盖过期租约、重复认领和空目录边界。', time: '09:42' }
         ])
@@ -1765,8 +1765,8 @@
       queue: [{ id: 'q1', text: '顺便把 reviewer 的结论同步到 PR 草稿', queue: 'nextTurn' }],
       attachments: [],
       terminalLines: [
-        { text: '$ cargo test --offline -p agent-cli --lib', cls: 'cmd' },
-        { text: '   Compiling agent-cli v0.1.0 (E:\\workspace\\demo)', cls: '' },
+        { text: '$ cargo test --offline -p h-agent-cli --lib', cls: 'cmd' },
+        { text: '   Compiling h-agent-cli v0.1.0 (E:\\workspace\\demo)', cls: '' },
         { text: '    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.42s', cls: '' },
         { text: '     Running unittests src\\lib.rs', cls: '' },
         { text: 'test web::runner::tests::a_second_host_cannot_claim_a_live_session ... ok', cls: 'ok' },
@@ -2631,7 +2631,7 @@
     var notice = s.teamNotice ? '<div class="banner ok">' + icon('check', 'ico-sm') + '<span>' + esc(s.teamNotice) + '</span></div>' : '';
     return '<div class="teams-view">' +
       '<div class="section-head"><span class="section-title">团队</span><span class="spacer"></span><button type="button" class="btn sm" data-action="teams-refresh">' + icon('refresh', 'ico-xs') + '<span>刷新</span></button></div>' +
-      '<p class="panel-note" style="margin-top:-2px">这里展示 <code>agent team run</code> 留下的看板；并行数未持久化时显示“未知”，不从旧数据推导百分比。</p>' +
+      '<p class="panel-note" style="margin-top:-2px">这里展示 <code>h-agent team run</code> 留下的看板；并行数未持久化时显示“未知”，不从旧数据推导百分比。</p>' +
       notice +
       '<form class="dispatch-form" data-form="team-dispatch">' +
         '<label>队伍<input id="teamSlugInput" list="teamRoster" value="' + esc(s.teamSlug) + '" placeholder="队名 slug" /></label>' +
@@ -2966,7 +2966,7 @@
                 '<p class="approval-risk-scope">作用域：当前工作区 · 默认工作区</p>' +
                 '<ul><li>命令会读取工作区内的构建产物</li><li>不会修改工作区之外的文件</li></ul></div>' +
               '<dl class="approval-meta"><dt>工具</dt><dd class="mono">shell</dd><dt>callId</dt><dd class="mono">call_7f3a91</dd><dt>approvalId</dt><dd class="mono">apr_2c84</dd></dl>' +
-              '<pre class="approval-args mono">cargo test --offline -p agent-tool</pre>' +
+              '<pre class="approval-args mono">cargo test --offline -p h-agent-tool</pre>' +
               '<label class="approval-note"><span>备注（可选）</span><textarea class="mono" rows="2" placeholder="写入会话日志的批准说明"></textarea></label>' +
               '<div class="approval-actions"><button type="button" class="btn danger" data-action="approval-deny">拒绝</button><button type="button" class="btn primary" data-action="approval-allow">允许本次</button></div>' +
             '</div>' +

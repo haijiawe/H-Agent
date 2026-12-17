@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use agent_llm::{Message, Role};
+use h_agent_llm::{Message, Role};
 use serde_json::Value;
 
 /// The occurrences that get an advisory. Equality, not `>=`: the 4th call is
@@ -153,7 +153,7 @@ mod tests {
 
     fn call(id: &str, name: &str, args: Value) -> Message {
         let mut m = Message::assistant("");
-        m.tool_calls = vec![agent_llm::ToolCall {
+        m.tool_calls = vec![h_agent_llm::ToolCall {
             id: id.to_string(),
             name: name.to_string(),
             args,

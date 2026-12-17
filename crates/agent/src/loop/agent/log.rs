@@ -2,9 +2,9 @@
 
 use std::sync::atomic::Ordering;
 
-use agent_core::{Error, Event, EventType, Result};
-use agent_llm::ToolCall;
-use agent_session::{Projection, Snapshot};
+use h_agent_core::{Error, Event, EventType, Result};
+use h_agent_llm::ToolCall;
+use h_agent_session::{Projection, Snapshot};
 use serde_json::{json, Map, Value};
 
 use crate::err::{code_of, retryable_of};

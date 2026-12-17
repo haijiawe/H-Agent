@@ -1,5 +1,5 @@
 import { t as tx } from '../../i18n';
-// The protocol shapes the browser speaks, mirroring `crates/protocol/src/protocol.rs`.
+// The protocol shapes the browser speaks, mirroring `crates/protocol/src/protocol/mod.rs`.
 // Protocol version: 1.
 //
 // This file used to be generated (`scripts/gen-protocol` over the Go oracle).
@@ -808,7 +808,7 @@ export interface ErrorResponse {
  * exactly these eight members. title / workbench / pendingApproval live on the
  * HTTP surface only (SessionDetail); the ws recording corpus freezes these
  * bytes, so they must not leak into the snapshot. Mirrors
- * crates/protocol/src/protocol.rs StreamSession.
+ * crates/protocol/src/protocol/mod.rs StreamSession.
  */
 export interface StreamSession {
   id: string;

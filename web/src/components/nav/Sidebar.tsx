@@ -472,12 +472,12 @@ export function Sidebar(props: SidebarProps) {
       aria-label={ui('ui.3c21a680d8')}
       data-collapsed={collapsed ? 'true' : 'false'}
     >
-      <div className="nav-brand" title="h">
+      <div className="nav-brand" title="H-Agent">
         <span className="nav-brand-mark" aria-hidden="true">
           ae
         </span>
         <span className="nav-brand-lockup">
-          <span className="nav-brand-text">h</span>
+          <span className="nav-brand-text">H-Agent</span>
           <span className="nav-brand-sub">operator console</span>
         </span>
         {props.onToggleCollapsed !== undefined && (

@@ -1,4 +1,4 @@
-"""Draw the agent-evolution mark, so the icon is reproducible instead of a mystery blob.
+"""Draw the H-Agent mark, so the icon is reproducible instead of a mystery blob.
 
 Run from the repository root:
 
@@ -6,7 +6,7 @@ Run from the repository root:
 
 Writes `icon.ico` (16/32/48/64/128/256) and the four PNG sizes Tauri's config
 lists. The shape is deliberately simple: a flame is unreadable at 16 px, so the
-mark is an arch (the agent-evolution opening) with an ember in it, drawn with plain
+mark is an arch (the H-Agent opening) with an ember in it, drawn with plain
 shapes and no fonts. Every number below is chosen for legibility at small sizes,
 which is why the arch is thick and the ember is bigger than it looks like it
 should be.
@@ -39,7 +39,7 @@ def draw(size: int) -> Image.Image:
     radius = int(box * 0.22)
     draw.rounded_rectangle([0, 0, box - 1, box - 1], radius=radius, fill=BACKGROUND)
 
-    # The agent-evolution opening: a thick arch, open at the bottom, standing on the
+    # The H-Agent opening: a thick arch, open at the bottom, standing on the
     # baseline of the mark. The fire goes *inside* it -- an ember that overlaps
     # the arch reads as a face at small sizes.
     stroke = max(2, int(box * 0.075))

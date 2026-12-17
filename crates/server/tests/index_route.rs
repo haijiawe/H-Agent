@@ -4,7 +4,7 @@
 
 mod common;
 
-use agent_server::index_route::{Admin, Report, Stats};
+use h_agent_server::index_route::{Admin, Report, Stats};
 use common::Fixture;
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};

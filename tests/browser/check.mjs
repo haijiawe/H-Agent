@@ -7,7 +7,7 @@
 // browser: the HTTP-only token query never became a cookie, the WebSocket
 // version header could not be set by a browser, and the padded
 // Sec-WebSocket-Accept was required. This gate drives a real Chromium page over
-// CDP against the real `agent web` binary, so the browser's own cookie and
+// CDP against the real `h-agent web` binary, so the browser's own cookie and
 // WebSocket rules are part of the judgement.
 //
 // It is deliberately dependency-free. Node 22 has a global WebSocket, and CDP
@@ -16,7 +16,7 @@
 //
 // Usage:
 //   node tests/browser/check.mjs
-//   node tests/browser/check.mjs --binary C:\agent-target\agent\debug\agent.exe
+//   node tests/browser/check.mjs --binary C:\agent-target\agent\debug\h-agent.exe
 //   node tests/browser/check.mjs --browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
 //
 // Exit: 0 every assertion passed, 1 a check or the browser/server failed,
@@ -36,11 +36,11 @@ const IS_WINDOWS = process.platform === 'win32';
 // Ctrl+K or Cmd+K; use the platform's own command key so the gate tests the
 // gesture a user would actually make.
 const COMMAND_MODIFIER = process.platform === 'darwin' ? 4 : 2;
-const EXE = IS_WINDOWS ? 'agent.exe' : 'h';
+const EXE = IS_WINDOWS ? 'h-agent.exe' : 'h-agent';
 
 const USAGE = `usage: node tests/browser/check.mjs [flags]
 
-Starts a real \`agent web\` process with a temporary home and workspace, opens
+Starts a real \`h-agent web\` process with a temporary home and workspace, opens
 it in a real headless Chromium browser, and checks the browser-only contracts.
 
 Flags:
@@ -162,7 +162,7 @@ function hBinary(explicit) {
   }
   fail(
     `browser-check: no h binary found (looked at ${candidates.join(', ')}); ` +
-      'build it with `cargo build -p agent-cli` or pass --binary',
+      'build it with `cargo build -p h-agent-cli` or pass --binary',
   );
 }
 
@@ -585,9 +585,9 @@ async function startServer(binary, temp, timeoutMs, provider) {
 
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    let match = stderr.match(/agent web: open (http:\/\/[^\s]+)/);
+    let match = stderr.match(/h-agent web: open (http:\/\/[^\s]+)/);
     if (!match) {
-      const file = stderr.match(/agent web: open-url-file ([^\r\n]+)/);
+      const file = stderr.match(/h-agent web: open-url-file ([^\r\n]+)/);
       if (file) {
         try {
           const url = fs.readFileSync(file[1].trim(), 'utf8').trim();
@@ -626,7 +626,7 @@ async function startServer(binary, temp, timeoutMs, provider) {
     }
     if (child.exitCode !== null) {
       fail(
-        `browser-check: agent web exited ${child.exitCode}: ` +
+        `browser-check: h-agent web exited ${child.exitCode}: ` +
           `${redactToken(stderr.trim().slice(-2000))}`,
       );
     }
@@ -634,7 +634,7 @@ async function startServer(binary, temp, timeoutMs, provider) {
   }
   killTree(child);
   fail(
-    `browser-check: agent web did not print its open URL: ` +
+    `browser-check: h-agent web did not print its open URL: ` +
       `${redactToken(stderr.trim().slice(-2000))}`,
   );
 }
@@ -1595,8 +1595,8 @@ async function assertDeliveryAndTeams(cdp, timeoutMs) {
   for (const expected of [
     'verify 仍由命令行运行',
     '创建 PR',
-    'agent verify --session',
-    'agent pr --session',
+    'h-agent verify --session',
+    'h-agent pr --session',
     'GitHub 系统凭据',
   ]) {
     if (!deliveryText.includes(expected)) {

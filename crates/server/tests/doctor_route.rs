@@ -3,7 +3,7 @@
 
 mod common;
 
-use agent_server::doctor_route::Admin;
+use h_agent_server::doctor_route::Admin;
 use common::Fixture;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -41,7 +41,7 @@ impl Admin for FakeDoctor {
 fn returns_the_cli_report_verbatim() {
     let fixture = Fixture::with("doctor", "report", "doctor-test", |options| {
         options.doctor_admin =
-            Some(Arc::new(FakeDoctor) as agent_server::doctor_route::AdminHandle);
+            Some(Arc::new(FakeDoctor) as h_agent_server::doctor_route::AdminHandle);
     });
     let (status, body) = fixture.call("GET", "/api/doctor", None);
     assert_eq!(status, 200, "{body}");
@@ -67,7 +67,7 @@ fn without_a_cli_the_route_says_501() {
 fn only_get_is_allowed() {
     let fixture = Fixture::with("doctor", "method", "doctor-test", |options| {
         options.doctor_admin =
-            Some(Arc::new(FakeDoctor) as agent_server::doctor_route::AdminHandle);
+            Some(Arc::new(FakeDoctor) as h_agent_server::doctor_route::AdminHandle);
     });
     let (status, body) = fixture.call("POST", "/api/doctor", Some(&json!({})));
     assert_eq!(status, 405, "{body}");

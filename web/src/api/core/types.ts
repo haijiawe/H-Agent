@@ -1,6 +1,6 @@
 // The one boundary to the protocol module.
 //
-// web/src/api/core/protocol.ts mirrors crates/protocol/src/protocol.rs. It is no
+// web/src/api/core/protocol.ts mirrors crates/protocol/src/protocol/mod.rs. It is no
 // longer generated — the Go generator behind it did not come across — so the two
 // sides change together, in one commit. Nothing under web/src may restate a
 // protocol shape: everything imports it through this file, and the imports are

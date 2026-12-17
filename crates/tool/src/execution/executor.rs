@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use agent_llm::ToolSpec;
+use h_agent_llm::ToolSpec;
 use serde_json::json;
 
 use crate::approval::{ApprovalRequest, Approver, Policy};

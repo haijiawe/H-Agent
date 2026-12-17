@@ -2,7 +2,7 @@
 
 use super::*;
 
-use agent_runtime::app as session_app;
+use h_agent_runtime::app as session_app;
 
 type RunnerFactory = Arc<dyn Fn(&str) -> Arc<dyn TurnRunner> + Send + Sync>;
 
@@ -221,7 +221,7 @@ impl Server {
         approved: &Approved,
     ) -> std::result::Result<CreateSessionResponse, CreateProblem> {
         let id = new_session_id().map_err(|error| CreateProblem::Internal(error.to_string()))?;
-        agent_core::SessionId::parse(&id)
+        h_agent_core::SessionId::parse(&id)
             .map_err(|error| CreateProblem::Internal(error.to_string()))?;
         let mut payload = json!({
             "workspace": approved.workspace,
@@ -509,8 +509,8 @@ impl Server {
                 ));
             }
             let target = match mode {
-                "prompt" | "queue" => agent_agent::inbox::Target::NextTurn,
-                "steer" => agent_agent::inbox::Target::NextStep,
+                "prompt" | "queue" => h_agent_agent::inbox::Target::NextTurn,
+                "steer" => h_agent_agent::inbox::Target::NextStep,
                 _ => {
                     return Err(ApiFailure::bad(format!(
                         "unknown message mode {mode:?}; expected prompt, queue or steer"
@@ -526,14 +526,14 @@ impl Server {
                 return Err(ApiFailure::new(409, code::CONFLICT, message)
                     .with_details(json!({ "status": state.status() })));
             }
-            let mut msg = agent_agent::inbox::Msg::new(&body.text).map_err(internal)?;
+            let mut msg = h_agent_agent::inbox::Msg::new(&body.text).map_err(internal)?;
             msg.source = Some("web".to_string());
-            if target == agent_agent::inbox::Target::NextTurn {
+            if target == h_agent_agent::inbox::Target::NextTurn {
                 msg.plan = Some(body.plan);
                 let attachments = self.prepare_attachments(body)?;
                 msg.attachments = attachment_values(attachments);
             }
-            let mut event = agent_agent::inbox::enqueue(id, target, &state.inbox, &msg);
+            let mut event = h_agent_agent::inbox::enqueue(id, target, &state.inbox, &msg);
             if let Some(payload) = event
                 .payload
                 .as_mut()
@@ -819,7 +819,7 @@ impl Server {
             let end = session_app::turn_end_event(
                 id,
                 last.number,
-                agent_agent::TURN_INTERRUPTED,
+                h_agent_agent::TURN_INTERRUPTED,
                 state.turns.turn_steps,
             );
             self.append_locked(id, &end).map_err(|error| {
@@ -1002,9 +1002,9 @@ impl Server {
         if key.len() > MAX_KEY {
             return Err(ApiFailure::bad("the idempotency key is too long"));
         }
-        let body: agent_protocol::SwitchWorkbenchRequest =
+        let body: h_agent_protocol::SwitchWorkbenchRequest =
             self.parse_json(request)?
-                .unwrap_or(agent_protocol::SwitchWorkbenchRequest {
+                .unwrap_or(h_agent_protocol::SwitchWorkbenchRequest {
                     workbench: String::new(),
                 });
         let slug = body.workbench.trim();
@@ -1061,7 +1061,7 @@ impl Server {
                 .map(str::to_string);
             return Ok(Response::json(
                 200,
-                &agent_protocol::SwitchWorkbenchResponse {
+                &h_agent_protocol::SwitchWorkbenchResponse {
                     session_id: id.to_string(),
                     workbench: recorded.to_string(),
                     from,
@@ -1102,7 +1102,7 @@ impl Server {
         })?;
         Ok(Response::json(
             201,
-            &agent_protocol::SwitchWorkbenchResponse {
+            &h_agent_protocol::SwitchWorkbenchResponse {
                 session_id: id.to_string(),
                 workbench: slug.to_string(),
                 from,
@@ -1137,9 +1137,9 @@ impl Server {
         if key.len() > MAX_KEY {
             return Err(ApiFailure::bad("the idempotency key is too long"));
         }
-        let body: agent_protocol::SetApproveRequest =
+        let body: h_agent_protocol::SetApproveRequest =
             self.parse_json(request)?
-                .unwrap_or(agent_protocol::SetApproveRequest {
+                .unwrap_or(h_agent_protocol::SetApproveRequest {
                     approve: String::new(),
                 });
         let mode = body.approve.trim();
@@ -1204,7 +1204,7 @@ impl Server {
                 .map(str::to_string);
             return Ok(Response::json(
                 200,
-                &agent_protocol::SetApproveResponse {
+                &h_agent_protocol::SetApproveResponse {
                     session_id: id.to_string(),
                     approve: recorded.to_string(),
                     from,
@@ -1237,7 +1237,7 @@ impl Server {
         })?;
         Ok(Response::json(
             201,
-            &agent_protocol::SetApproveResponse {
+            &h_agent_protocol::SetApproveResponse {
                 session_id: id.to_string(),
                 approve: mode.to_string(),
                 from,
@@ -1271,9 +1271,9 @@ impl Server {
         if key.len() > MAX_KEY {
             return Err(ApiFailure::bad("the idempotency key is too long"));
         }
-        let body: agent_protocol::SetPermissionRequest =
+        let body: h_agent_protocol::SetPermissionRequest =
             self.parse_json(request)?
-                .unwrap_or(agent_protocol::SetPermissionRequest {
+                .unwrap_or(h_agent_protocol::SetPermissionRequest {
                     preset: String::new(),
                     confirm: false,
                 });
@@ -1345,7 +1345,7 @@ impl Server {
             }
             return Ok(Response::json(
                 200,
-                &agent_protocol::SetPermissionResponse {
+                &h_agent_protocol::SetPermissionResponse {
                     session_id: id.to_string(),
                     preset: recorded_preset,
                     sandbox: recorded_sandbox
@@ -1356,7 +1356,7 @@ impl Server {
                         .as_ref()
                         .map(|(value, _)| value.clone())
                         .unwrap_or(target_approve),
-                    seqs: agent_protocol::PermissionChangeSeqs {
+                    seqs: h_agent_protocol::PermissionChangeSeqs {
                         sandbox: recorded_sandbox.map(|(_, seq)| seq),
                         approve: recorded_approve.map(|(_, seq)| seq),
                     },
@@ -1386,12 +1386,12 @@ impl Server {
         if !sandbox_changed && !approve_changed {
             return Ok(Response::json(
                 200,
-                &agent_protocol::SetPermissionResponse {
+                &h_agent_protocol::SetPermissionResponse {
                     session_id: id.to_string(),
                     preset,
                     sandbox: target_sandbox,
                     approve: target_approve,
-                    seqs: agent_protocol::PermissionChangeSeqs {
+                    seqs: h_agent_protocol::PermissionChangeSeqs {
                         sandbox: None,
                         approve: None,
                     },
@@ -1415,7 +1415,7 @@ impl Server {
             })));
         }
 
-        let mut seqs = agent_protocol::PermissionChangeSeqs {
+        let mut seqs = h_agent_protocol::PermissionChangeSeqs {
             sandbox: None,
             approve: None,
         };
@@ -1459,7 +1459,7 @@ impl Server {
         }
         Ok(Response::json(
             201,
-            &agent_protocol::SetPermissionResponse {
+            &h_agent_protocol::SetPermissionResponse {
                 session_id: id.to_string(),
                 preset,
                 sandbox: target_sandbox,
@@ -1480,9 +1480,9 @@ impl Server {
     /// token. Stopping a turn is `cancel`, a different verb with its own record.
     pub(super) fn handle_archive(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let body: agent_protocol::ArchiveSessionRequest =
+        let body: h_agent_protocol::ArchiveSessionRequest =
             self.parse_json(request)?
-                .unwrap_or(agent_protocol::ArchiveSessionRequest {
+                .unwrap_or(h_agent_protocol::ArchiveSessionRequest {
                     reason: String::new(),
                 });
         let _slot = self.session_lock(id);
@@ -1491,7 +1491,7 @@ impl Server {
         if state.archived {
             return Ok(Response::json(
                 200,
-                &agent_protocol::ArchiveSessionResponse {
+                &h_agent_protocol::ArchiveSessionResponse {
                     session_id: id.to_string(),
                     archived: true,
                     seq: state.last_seq,
@@ -1508,7 +1508,7 @@ impl Server {
         })?;
         Ok(Response::json(
             201,
-            &agent_protocol::ArchiveSessionResponse {
+            &h_agent_protocol::ArchiveSessionResponse {
                 session_id: id.to_string(),
                 archived: true,
                 seq,
@@ -1536,9 +1536,9 @@ impl Server {
     ///   **A missing log is `404`, not a silent success.** A delete that answers
     ///   `204` for an id that never existed teaches a client its typos worked.
     ///
-    /// There is no index to purge here: this crate does not link `agent-store`,
+    /// There is no index to purge here: this crate does not link `h-agent-store`,
     /// and `GET /api/sessions` folds the logs it finds on disk. A caller that
-    /// keeps its own index (`agent index`) must rebuild it; that is the index
+    /// keeps its own index (`h-agent index`) must rebuild it; that is the index
     /// owner's job, not this route's.
     pub(super) fn handle_delete(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
@@ -1569,7 +1569,7 @@ impl Server {
         }
         Ok(Response::json(
             200,
-            &agent_protocol::DeleteSessionResponse {
+            &h_agent_protocol::DeleteSessionResponse {
                 session_id: id.to_string(),
                 deleted: true,
             },
@@ -1601,9 +1601,9 @@ impl Server {
         if key.len() > MAX_KEY {
             return Err(ApiFailure::bad("the idempotency key is too long"));
         }
-        let body: agent_protocol::RenameSessionRequest =
+        let body: h_agent_protocol::RenameSessionRequest =
             self.parse_json(request)?
-                .unwrap_or(agent_protocol::RenameSessionRequest {
+                .unwrap_or(h_agent_protocol::RenameSessionRequest {
                     title: String::new(),
                 });
         let title = session_title(body.title.trim());
@@ -1644,7 +1644,7 @@ impl Server {
                 .to_string();
             return Ok(Response::json(
                 200,
-                &agent_protocol::RenameSessionResponse {
+                &h_agent_protocol::RenameSessionResponse {
                     session_id: id.to_string(),
                     title: recorded,
                     seq,
@@ -1663,7 +1663,7 @@ impl Server {
         })?;
         Ok(Response::json(
             201,
-            &agent_protocol::RenameSessionResponse {
+            &h_agent_protocol::RenameSessionResponse {
                 session_id: id.to_string(),
                 title,
                 seq,
@@ -1761,7 +1761,7 @@ impl Server {
             let recorded_name = payload.get("name").and_then(Value::as_str).unwrap_or(name);
             return Ok(Response::json(
                 200,
-                &agent_protocol::CommandResponse {
+                &h_agent_protocol::CommandResponse {
                     session_id: id.to_string(),
                     command: recorded.to_string(),
                     name: recorded_name.to_string(),
@@ -1795,7 +1795,7 @@ impl Server {
         })?;
         Ok(Response::json(
             201,
-            &agent_protocol::CommandResponse {
+            &h_agent_protocol::CommandResponse {
                 session_id: id.to_string(),
                 command: command.to_string(),
                 name: name.to_string(),
@@ -1878,7 +1878,7 @@ impl Server {
             let payload = row.get("payload").cloned().unwrap_or(Value::Null);
             return Ok(Response::json(
                 200,
-                &agent_protocol::FeedbackResponse {
+                &h_agent_protocol::FeedbackResponse {
                     session_id: id.to_string(),
                     target_seq: payload
                         .get("targetSeq")
@@ -1937,7 +1937,7 @@ impl Server {
         })?;
         Ok(Response::json(
             201,
-            &agent_protocol::FeedbackResponse {
+            &h_agent_protocol::FeedbackResponse {
                 session_id: id.to_string(),
                 target_seq: body.target_seq,
                 rating,
@@ -2202,7 +2202,7 @@ mod tests {
         fs::create_dir_all(&log_dir).expect("create the sessions dir");
         let log_path = log_dir.join(format!("{id}.jsonl"));
         let store =
-            Store::open(log_path, agent_session::store::configured()).expect("open the log");
+            Store::open(log_path, h_agent_session::store::configured()).expect("open the log");
         store
             .append(&Event::new(
                 id,
@@ -2236,7 +2236,7 @@ mod tests {
         fs::create_dir_all(&log_dir).expect("create the sessions dir");
         let store = Store::open(
             log_dir.join(format!("{id}.jsonl")),
-            agent_session::store::configured(),
+            h_agent_session::store::configured(),
         )
         .expect("open the log");
         let mut events = [

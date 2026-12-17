@@ -4,9 +4,9 @@
 //! edits them. A scripted `TurnRunner` replaces the model so no network or
 //! credentials are needed.
 
-use agent_core::{Event, EventType};
-use agent_server::api::{CancelToken, Options, TurnContext, TurnRunner};
-use agent_server::Server;
+use h_agent_core::{Event, EventType};
+use h_agent_server::api::{CancelToken, Options, TurnContext, TurnRunner};
+use h_agent_server::Server;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -332,7 +332,7 @@ impl TurnRunner for FakeRunner {
         context: &TurnContext,
         session_id: &str,
         _text: &str,
-    ) -> agent_core::Result<()> {
+    ) -> h_agent_core::Result<()> {
         let control = self
             .controls
             .lock()
@@ -415,8 +415,8 @@ impl TurnRunner for FakeRunner {
                     1,
                     json!({ "index": 0, "model": "fake" }),
                 );
-                return Err(agent_core::Error::new(
-                    agent_core::ErrorKind::Io,
+                return Err(h_agent_core::Error::new(
+                    h_agent_core::ErrorKind::Io,
                     "fake runner exploded",
                 ));
             }
@@ -439,7 +439,7 @@ impl TurnRunner for FakeRunner {
         Ok(())
     }
 
-    fn cancel(&self) -> agent_core::Result<()> {
+    fn cancel(&self) -> h_agent_core::Result<()> {
         Ok(())
     }
 }
@@ -466,7 +466,7 @@ struct World {
     vars: HashMap<String, Value>,
     controls: Arc<Mutex<HashMap<String, RunnerControl>>>,
     releases: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
-    serve_thread: Option<JoinHandle<agent_core::Result<()>>>,
+    serve_thread: Option<JoinHandle<h_agent_core::Result<()>>>,
     _temp: TempGuard,
 }
 

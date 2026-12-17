@@ -5,7 +5,7 @@
 //! new branch. That is what makes "edit and build without dirtying the main
 //! workspace" cheap enough to do per turn.
 //!
-//! Every process goes through `agent-exec`, exactly like `shell`: the harness
+//! Every process goes through `h-agent-exec`, exactly like `shell`: the harness
 //! never builds a shell command line, so a worktree name is an argv element and
 //! never a fragment of a command string.
 //!
@@ -19,8 +19,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
-use agent_llm::ToolSpec;
+use h_agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
+use h_agent_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::{json, Value};
 

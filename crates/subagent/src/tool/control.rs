@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent_core::{Event, EventType};
-use agent_llm::ToolSpec;
-use agent_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
+use h_agent_core::{Event, EventType};
+use h_agent_llm::ToolSpec;
+use h_agent_tool::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -146,7 +146,7 @@ impl Control {
         } else {
             match crate::list::resolve_name(&self.data_dir, &self.parent, raw) {
                 Ok(id) => id,
-                Err(error) if error.kind() == agent_core::ErrorKind::Invalid => {
+                Err(error) if error.kind() == h_agent_core::ErrorKind::Invalid => {
                     return Err(ToolResult::error(
                         ERR_BAD_ARGS,
                         format!("{tool}: invalid target {raw:?}: {}", error.message()),
@@ -644,15 +644,15 @@ impl Tool for SendMessage {
                     .with_meta("mode", json!(mode))
                     .with_meta("state", json!(state))
             }
-            Err(error) if error.kind() == agent_core::ErrorKind::Conflict => ToolResult::error(
+            Err(error) if error.kind() == h_agent_core::ErrorKind::Conflict => ToolResult::error(
                 CODE_BUSY,
                 format!("{SEND_NAME}: {}", error.message()),
             ),
-            Err(error) if error.kind() == agent_core::ErrorKind::NotFound => ToolResult::error(
+            Err(error) if error.kind() == h_agent_core::ErrorKind::NotFound => ToolResult::error(
                 CODE_NO_CHILD,
                 format!("{SEND_NAME}: {}", error.message()),
             ),
-            Err(error) if error.kind() == agent_core::ErrorKind::Refused => ToolResult::error(
+            Err(error) if error.kind() == h_agent_core::ErrorKind::Refused => ToolResult::error(
                 crate::error_code::Code::InputClosed.as_str(),
                 format!("{SEND_NAME}: {}", error.message()),
             ),
@@ -997,7 +997,7 @@ fn read_head(path: &Path) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_session::Store;
+    use h_agent_session::Store;
 
     /// A data directory with `sessions/`, and a writer for child logs that uses
     /// the real store so the test reads what production writes.
@@ -1020,7 +1020,7 @@ mod tests {
 
         fn catalog(&self, parent: &str, child_id: &str, name: &str) {
             let path = child_log_path(&self.dir, parent);
-            let store = Store::open(&path, agent_session::store::configured()).expect("parent");
+            let store = Store::open(&path, h_agent_session::store::configured()).expect("parent");
             let entry = crate::catalog::CatalogEntry::new(
                 child_id,
                 crate::descriptor::Mode::Continuable,
@@ -1031,7 +1031,7 @@ mod tests {
 
         fn long_child(&self, id: &str, parent: &str, steps: usize, text_size: usize) {
             let path = child_log_path(&self.dir, id);
-            let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+            let store = Store::open(&path, h_agent_session::store::configured()).expect("open child");
             store
                 .append(&Event::new(
                     id,
@@ -1084,7 +1084,7 @@ mod tests {
 
         fn child(&self, id: &str, parent: &str, finish: bool, text: &str) {
             let path = child_log_path(&self.dir, id);
-            let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+            let store = Store::open(&path, h_agent_session::store::configured()).expect("open child");
             store
                 .append(&Event::new(
                     id,
@@ -1210,7 +1210,7 @@ mod tests {
         let scratch = Scratch::new("incremental");
         let id = "20260101-12345678";
         let path = child_log_path(&scratch.dir, id);
-        let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+        let store = Store::open(&path, h_agent_session::store::configured()).expect("open child");
         store
             .append(&Event::new(
                 id,
@@ -1316,7 +1316,7 @@ mod tests {
         let parent = "s_me";
         scratch.catalog(parent, id, "worker");
         let path = child_log_path(&scratch.dir, id);
-        let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+        let store = Store::open(&path, h_agent_session::store::configured()).expect("open child");
         for event in [
             Event::new(
                 id,

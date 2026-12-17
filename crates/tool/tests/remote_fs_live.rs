@@ -6,7 +6,7 @@
 //! $env:AGENT_SSH_TEST_WORKSPACE='/workspace'
 //! $env:AGENT_SSH_TEST_PORT='2222'
 //! $env:AGENT_SSH_TEST_IDENTITY='C:\agent-target\agent-ssh-fs\id_ed25519'
-//! cargo test -p agent-tool --test remote_fs_live -- --ignored
+//! cargo test -p h-agent-tool --test remote_fs_live -- --ignored
 //! ```
 //!
 //! The test proves the operations run in the remote directory and refuse a
@@ -16,13 +16,13 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use agent_exec::Pipe;
-use agent_tool::builtin::{
+use h_agent_exec::Pipe;
+use h_agent_tool::builtin::{
     RemoteBrowserCheck, RemoteEnvironmentTool, RemoteFs, RemoteFsEdit, RemoteFsGlob, RemoteFsGrep,
     RemoteFsRead, RemoteFsReadImage, RemoteFsWrite, RemotePresentTool, RemoteWorktreeTool,
 };
-use agent_tool::truncate::DefaultLimits;
-use agent_tool::{Call, RemoteSandbox, RemoteShell, Tool};
+use h_agent_tool::truncate::DefaultLimits;
+use h_agent_tool::{Call, RemoteSandbox, RemoteShell, Tool};
 use serde_json::json;
 
 fn remote() -> (RemoteShell, String) {
@@ -178,7 +178,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
     assert_eq!(image.meta.get("imagePath").unwrap(), &json!("shot.png"));
     assert_eq!(image.parts.len(), 1);
     match &image.parts[0] {
-        agent_llm::ContentPart::Image { media_type, data } => {
+        h_agent_llm::ContentPart::Image { media_type, data } => {
             assert_eq!(media_type, "image/png");
             assert!(data.starts_with(&[0x89, b'P', b'N', b'G']), "{data:?}");
         }

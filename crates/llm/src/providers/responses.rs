@@ -5,7 +5,7 @@
 //! roles, and the stream ends with `response.completed` rather than `[DONE]`.
 
 
-use agent_core::{Error, ErrorKind, Result};
+use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -67,14 +67,14 @@ fn user_content(message: &Message) -> Value {
                 "type": "input_image",
                 "image_url": format!(
                     "data:{media_type};base64,{}",
-                    agent_core::codec::base64_encode_padded(data)
+                    h_agent_core::codec::base64_encode_padded(data)
                 ),
             })),
             ContentPart::Audio { media_type, data } => match audio_format(media_type) {
                 Some(format) => parts.push(json!({
                     "type": "input_audio",
                     "input_audio": {
-                        "data": agent_core::codec::base64_encode_padded(data),
+                        "data": h_agent_core::codec::base64_encode_padded(data),
                         "format": format,
                     },
                 })),

@@ -3,12 +3,12 @@ dir: crates/net
 layer: L1
 role: blocking HTTP and HTTPS client, plus HTML to text
 public: [Client, ClientOptions, Response, Url, Roots, Connection, Head, Body, BodyMode, connect, connect_via, Proxy, read_head, read_bounded, parse_pem_certificates, parse_status, status_slug, to_text, host_without_port, port_from_authority, DEFAULT_TIMEOUT, DEFAULT_MAX_BYTES, MAX_REDIRECTS, ERR_ABORTED]
-may_import: [agent-core]
+may_import: [h-agent-core]
 must_not:
   - import any crate above L1
   - depend on an async runtime
   - decide that a non-2xx status is an error
-gate: cargo test -p agent-net --offline
+gate: cargo test -p h-agent-net --offline
 ---
 
 ## 做什么
@@ -22,7 +22,7 @@ gate: cargo test -p agent-net --offline
 | 目录 | 放什么 |
 | --- | --- |
 | `transport/` | HTTP 客户端循环（`client`）、响应 framing（`http`）、代理（`proxy`）、TLS（`tls`）、URL 规则（`url`） |
-| 根目录 | `html`：HTML 到文本的转换，不属于传输层 |
+| `convert/` | `html`：HTML 到文本的转换，不属于传输层 |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的顶层模块名由 `lib.rs` 重导出。
 
@@ -32,7 +32,7 @@ gate: cargo test -p agent-net --offline
 
 ## 依赖与边界
 
-依赖预算是有意为之的：`rustls` + `rustls-pki-types` + `webpki-roots`，别的一概不要。这正是 `agent-llm` 用的那套栈，所以二进制里只有一份 TLS 实现，而不是两份。
+依赖预算是有意为之的：`rustls` + `rustls-pki-types` + `webpki-roots`，别的一概不要。这正是 `h-agent-llm` 用的那套栈，所以二进制里只有一份 TLS 实现，而不是两份。
 
 非 2xx 状态码是**数据**，不是错误：响应带着状态码返回，由调用方决定。只有传输层失败——DNS、TLS、连接、deadline——才是 `Err`。已经到达一些字节后在传输中途断掉的响应体，以 `truncated` 返回而不是被丢弃，因为一个「大体成功了」的 200 比什么都没有更有用。
 

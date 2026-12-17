@@ -1,7 +1,7 @@
 //! Tool admission, the hook seams around it, and the shape of what comes back.
 
-use agent_core::{Error, ErrorKind, Event, EventType, Result};
-use agent_llm::{ContentPart, Message, ToolCall};
+use h_agent_core::{Error, ErrorKind, Event, EventType, Result};
+use h_agent_llm::{ContentPart, Message, ToolCall};
 use serde_json::{json, Map, Value};
 
 use crate::dispatch::Dispatch;

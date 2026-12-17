@@ -2,8 +2,8 @@
 //! and the diagnostic an unreadable registry produces.
 //!
 //! The route is a read of `<dataDir>/schedules/tasks.json`; these cases build
-//! that file with `agent_schedule::Registry` so they exercise the answer,
-//! not `agent schedule add`.
+//! that file with `h_agent_schedule::Registry` so they exercise the answer,
+//! not `h-agent schedule add`.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_schedule::{Registry, Task};
-use agent_server::api::Options;
-use agent_server::Server;
+use h_agent_schedule::{Registry, Task};
+use h_agent_server::api::Options;
+use h_agent_server::Server;
 use serde_json::{json, Value};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -159,7 +159,7 @@ fn a_missing_registry_is_an_empty_list_and_still_names_the_path() {
 #[test]
 fn a_recorded_task_reports_its_rule_and_a_next_occurrence() {
     let fixture = Fixture::start("one");
-    // 与 CLI 一致：单数 `schedule`（crates/cli/src/goal/schedulecmd.rs:208）。
+    // 与 CLI 一致：单数 `schedule`（crates/cli/src/goal/schedule_cmd.rs:208）。
     let registry = Registry::open(fixture.data_dir.join("schedule"));
     let task = Task::new(
         "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",

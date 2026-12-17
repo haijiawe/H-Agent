@@ -8,7 +8,7 @@
 //! frozen contract the assertion fails, and the disagreement is reported to the
 //! lead rather than weakened here.
 //!
-//! Only `std::net` and `serde_json` are used for the client. `agent-server` is a
+//! Only `std::net` and `serde_json` are used for the client. `h-agent-server` is a
 //! path dependency on the crate under test, not a new external dependency; the
 //! runner needs it to set `ping_interval`/`delta_interval` without wall-clock
 //! flake.
@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use agent_core::Result as AgentResult;
-use agent_server::{Options, Server, TurnContext, TurnRunner};
+use h_agent_core::Result as AgentResult;
+use h_agent_server::{Options, Server, TurnContext, TurnRunner};
 use serde_json::Value;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";

@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use agent_llm::{ToolCall, ToolSpec};
+use h_agent_llm::{ToolCall, ToolSpec};
 use serde_json::{json, Value};
 
 use crate::tool::{ToolInterceptor, ToolResult, ToolRunner};
@@ -125,7 +125,7 @@ impl SearchingRunner {
             || self.loaded().iter().any(|loaded| loaded == name)
     }
 
-    fn list(&self) -> agent_core::Result<ToolResult> {
+    fn list(&self) -> h_agent_core::Result<ToolResult> {
         let mut rows: Vec<Value> = self
             .catalog
             .iter()
@@ -152,7 +152,7 @@ impl SearchingRunner {
         })
     }
 
-    fn search(&self, call: &ToolCall) -> agent_core::Result<ToolResult> {
+    fn search(&self, call: &ToolCall) -> h_agent_core::Result<ToolResult> {
         if call
             .args
             .get("list")
@@ -271,7 +271,7 @@ impl SearchingRunner {
 impl SearchingRunner {
     /// Handle the search tool and the not-advertised refusal that both entry
     /// points share; `None` means the wrapped tool owns the call.
-    fn intercept(&self, call: &ToolCall) -> Option<agent_core::Result<ToolResult>> {
+    fn intercept(&self, call: &ToolCall) -> Option<h_agent_core::Result<ToolResult>> {
         if call.name == SEARCH_TOOL {
             return Some(self.search(call));
         }
@@ -333,14 +333,14 @@ impl ToolRunner for SearchingRunner {
         out
     }
 
-    fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+    fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
         if let Some(result) = self.intercept(&call) {
             return result;
         }
         self.inner.run(call)
     }
 
-    fn run_in(&self, call: ToolCall, workspace: &str) -> agent_core::Result<ToolResult> {
+    fn run_in(&self, call: ToolCall, workspace: &str) -> h_agent_core::Result<ToolResult> {
         if let Some(result) = self.intercept(&call) {
             return result;
         }
@@ -425,7 +425,7 @@ mod tests {
             self.specs.clone()
         }
 
-        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+        fn run(&self, call: ToolCall) -> h_agent_core::Result<ToolResult> {
             self.calls
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())

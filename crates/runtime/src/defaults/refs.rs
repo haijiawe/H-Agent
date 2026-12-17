@@ -13,8 +13,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_agent::sources_turn::SessionReader;
-use agent_session::{Event, Store};
+use h_agent_agent::sources_turn::SessionReader;
+use h_agent_session::{Event, Store};
 
 /// The longest session id we will turn into a file name. The same 64 the
 /// `session://` grammar allows.
@@ -36,7 +36,7 @@ pub fn reader(data_dir: &Path) -> SessionReader {
                     "no session log named {id} in this data directory, so the reference was not read"
                 ));
             }
-            let store = Store::open(&path, agent_session::store::configured())
+            let store = Store::open(&path, h_agent_session::store::configured())
                 .map_err(|error| format!("open {}: {}", path.display(), error.message()))?;
             let mut out = String::new();
             let mut truncated = false;
@@ -138,8 +138,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&sessions).expect("dirs");
         let path = sessions.join("s1.jsonl");
-        let store = Store::open(&path, agent_session::store::configured()).expect("open");
-        let base = agent_core::Event {
+        let store = Store::open(&path, h_agent_session::store::configured()).expect("open");
+        let base = h_agent_core::Event {
             v: 1,
             seq: 0,
             id: "e".to_string(),

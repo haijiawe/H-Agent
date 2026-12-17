@@ -99,7 +99,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 参数：
 
 ```json
-{ "protocolVersion": 1, "client": { "name": "agent", "version": "0.1.0" } }
+{ "protocolVersion": 1, "client": { "name": "h-agent", "version": "0.1.0" } }
 ```
 
 结果：

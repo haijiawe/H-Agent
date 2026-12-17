@@ -1,4 +1,4 @@
-// The last `agent verify` and `agent pr` reports recorded for one session.
+// The last `h-agent verify` and `h-agent pr` reports recorded for one session.
 //
 // The server reads two cache files written by the CLI and returns their report
 // bodies with a `recordedAt` stamp. Nothing here is a live run: a missing field
