@@ -109,14 +109,20 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 
 ```text
 h-agent job daemon --workspace <dir> --sandbox <mode> [--detach]
+h-agent job ensure --workspace <dir> --sandbox <mode>
 h-agent job stop --workspace <dir>
 h-agent job prune --workspace <dir>
 ```
 
-它在 `.h-agent/jobs/daemon.json` 写 pid 与每秒心跳，并消费 `.h-agent/jobs/requests/`
-下的请求。只要 pid 活着、心跳不超过五秒，同一工作区、同一 sandbox 名的 `job`
-start/kill 就提交给它，后续 harness 能看到 running→killed 的真实状态。它不会自动
-启动，也没有崩溃重启；心跳过期或进程死了，job 又回到“只能读日志”的状态。
+它在 `.h-agent/jobs/daemon.json` 原子写入 pid、后端名、实际执行的 sandbox 策略
+（模式、额外可写路径、网络开关）与每秒心跳，并消费 `.h-agent/jobs/requests/`
+下的请求。只要 pid 活着、心跳不超过五秒、后端与策略都匹配，同一工作区的 `job`
+start/kill 就提交给它，后续 harness 能看到 running→killed 的真实状态；只比较后端名
+会让 read-only 误用 workspace-write 的守护进程。`h-agent job ensure` 是幂等的初始化/
+重启入口：复用策略匹配的活守护进程，manifest 缺失或 pid 已死时启动一个 detached
+副本；pid 仍活但心跳过期、manifest 不可读或策略不匹配时拒绝启动第二个。
+`h-agent job daemon --detach` 也走同一套复用与拒绝规则。它仍不是操作系统服务：
+工具调用不会自动启动它，崩溃后再运行一次 `ensure` 恢复，也没有跨机器协调。
 `h-agent job stop` 写一个 `stop` 请求并最多等五秒看 pid 退出；超时会说明请求
 可能之后仍被执行，不会谎称已经停下。
 `h-agent job prune` 清理终态或孤儿的清单、日志、终态 run 记录和过期请求文件；它不会

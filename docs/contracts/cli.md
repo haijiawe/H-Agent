@@ -102,6 +102,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
+| `h-agent job ensure [flags]` | — | a daemon reuse/start line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job prune [flags]` | — | a prune summary or JSON on stdout | `0`, `1` or `2` |
 | `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
@@ -171,6 +172,7 @@ usage:
   h-agent goal <command>         record, inspect or close a goal
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
+  h-agent job ensure [flags]     start or reuse the background-job host for a workspace
   h-agent job stop [flags]       ask that host to stop and wait for it
   h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
@@ -2117,34 +2119,45 @@ config validation error.
 
 ---
 
-### 2.15 `h-agent job daemon [flags]`, `h-agent job stop [flags]`, `h-agent job prune [flags]`
+### 2.15 `h-agent job daemon [flags]`, `h-agent job ensure [flags]`, `h-agent job stop [flags]`, `h-agent job prune [flags]`
 
-Runs, stops or prunes the workspace-scoped owner for background jobs. It is
-explicit: no tool call starts it, and without it the `job` tool remains
+Runs, ensures, stops or prunes the workspace-scoped owner for background jobs.
+It is explicit: no tool call starts it, and without it the `job` tool remains
 process-local.
 
 ```text
 h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
+h-agent job ensure [--workspace <dir>] [--sandbox <mode>] [--json]
 h-agent job stop [--workspace <dir>] [--json]
 h-agent job prune [--workspace <dir>] [--json]
 ```
 
-The daemon writes `<workspace>/.h-agent/jobs/daemon.json` with its pid, canonical
-workspace, sandbox name and a heartbeat every second, and consumes request files
-under `<workspace>/.h-agent/jobs/requests`. While its pid is alive and the
-heartbeat is at most five seconds old, a `job` start or kill from any harness
-process for the same workspace and the same sandbox name is submitted to it
-instead of being owned by that harness. A stale heartbeat or a different
-sandbox name is not adopted: the job stays process-local, or is reported as
-`orphaned`, rather than claiming a live handle this process does not have.
+The daemon writes `<workspace>/.h-agent/jobs/daemon.json` atomically with its
+pid, canonical workspace, sandbox backend name, enforced policy (mode,
+additional writable roots and network flag) and a heartbeat every second, and
+consumes request files under `<workspace>/.h-agent/jobs/requests`. While its pid
+is alive and the heartbeat is at most five seconds old, a `job` start or kill
+from any harness process for the same workspace with the same backend and policy
+is submitted to it instead of being owned by that harness. A stale heartbeat, a
+different backend or a different policy is not adopted: the job stays
+process-local, or is reported as `orphaned`, rather than claiming a live handle
+this process does not have. The policy check is required because backend names
+such as `windows-job-object+appcontainer` are shared across modes.
 
 `--detach` starts a copy with null standard streams and a detached process/group
 (Windows `DETACHED_PROCESS`; Unix new process group via `process_group(0)`), and
-returns after the child pid is visible and alive. The daemon holds
-the enforcer built for `--sandbox` (default: `config.json`'s `sandbox`) and the
-same `grants` paths as `chat`, so a daemon started in one mode is not reused by
-a tool set in another. Stopping the daemon cancels the jobs it owns but cannot
-promise their children are gone; the manifests keep the last observed state.
+returns after the child pid is visible and alive. `ensure` uses the same
+detached spawn but is the idempotent bootstrap/restart entry: it reuses an active
+daemon whose policy matches, starts one when the manifest is missing or names a
+dead pid, and refuses a live pid with a stale heartbeat, an unreadable manifest,
+or a policy/sandbox mismatch. `daemon --detach` follows the same reuse and
+refusal rules. It does not make the daemon an OS service: a crash is recovered
+by running `ensure` again, and a tool call never starts it implicitly. The
+daemon holds the enforcer built for `--sandbox` (default: `config.json`'s
+`sandbox`) and the same `grants` paths as `chat`, so a daemon started in one
+policy is not reused by a tool set in another. Stopping the daemon cancels the
+jobs it owns but cannot promise their children are gone; the manifests keep the
+last observed state.
 
 `h-agent job stop` reads the existing manifest and writes one `stop` request; it
 accepts only `--workspace` and `--json`, because the daemon's sandbox was fixed
@@ -2159,21 +2172,23 @@ request files left when no daemon is alive. It accepts only `--workspace` and
 keeps a job whose run record still has a live owner and unexpired lease, and
 reports live or unreadable entries separately.
 
-- **stdout**: the daemon startup line, or one JSON object after `--detach
-  --json` with `pid`, `workspace` and `sandbox`; `stop` prints a stopped line or
-  `{"stopped":true,"workspace":"..."}`; `prune` prints a summary or a JSON
-  object with `pruned`, `count`, `requestsRemoved`, `runRecordsRemoved`,
-  `skippedLive` and `skippedUnreadable`.
+- **stdout**: the daemon startup line; after `--detach --json` or `ensure
+  --json`, one JSON object with `pid`, `workspace`, `sandbox` and `reused`;
+  `stop` prints a stopped line or `{"stopped":true,"workspace":"..."}`; `prune`
+  prints a summary or a JSON object with `pruned`, `count`, `requestsRemoved`,
+  `runRecordsRemoved`, `skippedLive` and `skippedUnreadable`.
 - **stderr**: `h-agent job daemon: <message>` for its own lifecycle and request
   handling. Request files are deleted after handling; an unreadable request is
   deleted and logged.
 - **Exit `0`**: the daemon stopped cleanly, pruning completed, or a detached
-  child was confirmed. **`1`**: config/sandbox failure, another live daemon for
-  the workspace, a detached child that did not publish a live manifest, a `stop`
-  that timed out, or a prune refused/failed while a daemon is alive or a record
-  could not be read or removed. **`2`**: usage error (unknown flag, missing
-  value, unknown sandbox mode, or a `stop`/`prune` with
-  `--sandbox`/`--detach`).
+  child was confirmed or an active matching daemon was reused. **`1`**:
+  config/sandbox failure, another live daemon with a conflicting policy for the
+  workspace, a live pid with a stale heartbeat, an unreadable manifest, a
+  detached child that did not publish a live manifest, a `stop` that timed out,
+  or a prune refused/failed while a daemon is alive or a record could not be
+  read or removed. **`2`**: usage error (unknown flag, missing value, unknown
+  sandbox mode, a `stop`/`prune` with `--sandbox`/`--detach`, or `ensure` with
+  `--detach`).
 
 ### 2.16 `h-agent office <command>`
 

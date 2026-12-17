@@ -128,6 +128,31 @@ struct DaemonRequest {
     requested_unix_ms: u64,
 }
 
+/// The part of a sandbox policy that decides what a daemon's children may do.
+/// A backend name alone (`windows-job-object+appcontainer`) is shared by every
+/// mode, so adoption must compare this policy too; otherwise a read-only tool
+/// set could submit work to a workspace-write daemon.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobDaemonPolicy {
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub extra_write: Vec<String>,
+    #[serde(default)]
+    pub allow_net: bool,
+}
+
+impl JobDaemonPolicy {
+    pub fn from_policy(policy: &h_agent_exec::SandboxPolicy) -> Self {
+        Self {
+            mode: policy.mode.clone(),
+            extra_write: policy.extra_write.clone(),
+            allow_net: policy.allow_net,
+        }
+    }
+}
+
 /// The daemon's claim to be alive for one workspace. `pid` is checked before
 /// the heartbeat age, because a clock jump must not revive a dead process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,8 +163,25 @@ struct DaemonManifest {
     pid: u32,
     workspace: String,
     sandbox: String,
+    #[serde(default)]
+    policy: JobDaemonPolicy,
     started_unix_ms: u64,
     heartbeat_unix_ms: u64,
+}
+
+/// What `h-agent job ensure` needs to know about a workspace's daemon without
+/// guessing from a pid alone.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobDaemonStatus {
+    /// `missing`, `unreadable`, `dead`, `stale` or `active`.
+    pub state: &'static str,
+    pub pid: Option<u32>,
+    pub sandbox: Option<String>,
+    pub policy: Option<JobDaemonPolicy>,
+    pub heartbeat_age_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 fn now_unix_ms() -> u64 {
@@ -261,12 +303,66 @@ fn daemon_manifest_path(workspace: &Path) -> PathBuf {
     jobs_dir(workspace).join("daemon.json")
 }
 
+fn read_daemon_manifest(workspace: &Path) -> Result<Option<DaemonManifest>, String> {
+    let path = daemon_manifest_path(workspace);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("could not read {}: {err}", path.display())),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|err| format!("unreadable daemon manifest {}: {err}", path.display()))
+}
+
+/// Report whether the manifest describes an active daemon, a live process
+/// whose heartbeat is stale, a dead pid, unreadable bytes, or no manifest.
+/// Callers can therefore refuse to start a second daemon when the pid is still
+/// alive even though a clock jump or suspension made the heartbeat stale.
+pub fn job_daemon_status(workspace: &Path) -> JobDaemonStatus {
+    match read_daemon_manifest(workspace) {
+        Ok(None) => JobDaemonStatus {
+            state: "missing",
+            pid: None,
+            sandbox: None,
+            policy: None,
+            heartbeat_age_ms: None,
+            detail: None,
+        },
+        Err(detail) => JobDaemonStatus {
+            state: "unreadable",
+            pid: None,
+            sandbox: None,
+            policy: None,
+            heartbeat_age_ms: None,
+            detail: Some(detail),
+        },
+        Ok(Some(manifest)) => {
+            let age = now_unix_ms().saturating_sub(manifest.heartbeat_unix_ms);
+            let state = if manifest.pid == 0 || !h_agent_exec::process_alive(manifest.pid) {
+                "dead"
+            } else if age > DAEMON_STALE.as_millis() as u64 {
+                "stale"
+            } else {
+                "active"
+            };
+            JobDaemonStatus {
+                state,
+                pid: Some(manifest.pid),
+                sandbox: Some(manifest.sandbox),
+                policy: Some(manifest.policy),
+                heartbeat_age_ms: Some(age),
+                detail: None,
+            }
+        }
+    }
+}
+
 /// The live daemon for this workspace, if its pid is still alive and its last
 /// heartbeat is recent. A stale heartbeat is not a daemon: an unreachable live
 /// handle is exactly what "orphaned" exists to describe.
 fn daemon_active(workspace: &Path) -> Option<DaemonManifest> {
-    let bytes = fs::read(daemon_manifest_path(workspace)).ok()?;
-    let manifest: DaemonManifest = serde_json::from_slice(&bytes).ok()?;
+    let manifest = read_daemon_manifest(workspace).ok().flatten()?;
     if manifest.pid == 0 || !h_agent_exec::process_alive(manifest.pid) {
         return None;
     }
@@ -280,6 +376,7 @@ fn write_daemon_manifest(
     workspace: &Path,
     pid: u32,
     sandbox: &str,
+    policy: &JobDaemonPolicy,
     started_unix_ms: u64,
 ) -> Result<(), String> {
     let path = daemon_manifest_path(workspace);
@@ -290,12 +387,22 @@ fn write_daemon_manifest(
             .to_string_lossy()
             .into_owned(),
         sandbox: sandbox.to_string(),
+        policy: policy.clone(),
         started_unix_ms,
         heartbeat_unix_ms: now_unix_ms(),
     };
     let body = serde_json::to_vec_pretty(&manifest)
         .map_err(|err| format!("could not encode {}: {err}", path.display()))?;
-    fs::write(&path, body).map_err(|err| format!("could not write {}: {err}", path.display()))
+    // A reader must never observe a half-written heartbeat. Publish through a
+    // process-owned temporary file and replace the manifest in one rename.
+    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&temporary, body)
+        .map_err(|err| format!("could not write {}: {err}", temporary.display()))?;
+    if let Err(err) = fs::rename(&temporary, &path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("could not publish {}: {err}", path.display()));
+    }
+    Ok(())
 }
 
 fn write_daemon_request(workspace: &Path, request: &DaemonRequest) -> Result<(), String> {
@@ -420,6 +527,23 @@ impl JobManager {
             .as_ref()
             .map(|sandbox| sandbox.name())
             .unwrap_or("none")
+    }
+
+    fn daemon_policy(&self) -> JobDaemonPolicy {
+        self.sandbox
+            .as_ref()
+            .map(|sandbox| JobDaemonPolicy::from_policy(&sandbox.policy()))
+            .unwrap_or_default()
+    }
+
+    /// A daemon is only adopted when both its backend and its enforced policy
+    /// match: the backend name is shared across modes on most platforms.
+    fn daemon_matches(&self, daemon: &DaemonManifest) -> bool {
+        daemon.sandbox == self.sandbox_name() && daemon.policy == self.daemon_policy()
+    }
+
+    fn active_daemon(&self, workspace: &Path) -> Option<DaemonManifest> {
+        daemon_active(workspace).filter(|daemon| self.daemon_matches(daemon))
     }
 
     /// Hand a start to the live daemon. The request is durable before this
@@ -562,9 +686,7 @@ impl JobManager {
             Ok(entries) => entries,
             Err(_) => return,
         };
-        let daemon_owned = daemon_active(workspace)
-            .map(|daemon| daemon.sandbox == self.sandbox_name())
-            .unwrap_or(false);
+        let daemon_owned = self.active_daemon(workspace).is_some();
         let mut found = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -705,10 +827,8 @@ impl JobManager {
                 format!("job: blocked: {reason}; nothing was started"),
             );
         }
-        if let Some(daemon) = daemon_active(workspace) {
-            if daemon.sandbox == self.sandbox_name() {
-                return self.daemon_start(command, description, timeout_ms, workspace);
-            }
+        if self.active_daemon(workspace).is_some() {
+            return self.daemon_start(command, description, timeout_ms, workspace);
         }
         self.start_with_id(command, description, timeout_ms, workspace, next_job_id())
     }
@@ -1201,8 +1321,7 @@ impl JobManager {
     }
 
     fn kill(&self, id: &str, workspace: &Path) -> ToolResult {
-        let daemon =
-            daemon_active(workspace).filter(|daemon| daemon.sandbox == self.sandbox_name());
+        let daemon = self.active_daemon(workspace);
         // A job owned by this tool instance is cancelled in memory.
         {
             let mut jobs = match self.jobs.lock() {
@@ -1577,19 +1696,41 @@ pub fn serve_daemon(
         .map(|sandbox| sandbox.name())
         .unwrap_or("none")
         .to_string();
-    if let Some(existing) = daemon_active(&workspace) {
-        return Err(format!(
-            "a job daemon is already running for {} as pid {} (sandbox {})",
-            workspace.display(),
-            existing.pid,
-            existing.sandbox
-        ));
+    let policy = sandbox
+        .as_ref()
+        .map(|sandbox| JobDaemonPolicy::from_policy(&sandbox.policy()))
+        .unwrap_or_default();
+    match read_daemon_manifest(&workspace) {
+        Ok(Some(existing)) if existing.pid != 0 && h_agent_exec::process_alive(existing.pid) => {
+            let age = now_unix_ms().saturating_sub(existing.heartbeat_unix_ms);
+            if age <= DAEMON_STALE.as_millis() as u64 {
+                return Err(format!(
+                    "a job daemon is already running for {} as pid {} (sandbox {})",
+                    workspace.display(),
+                    existing.pid,
+                    existing.sandbox
+                ));
+            }
+            return Err(format!(
+                "a job daemon for {} (pid {}, sandbox {}) is still alive but its heartbeat is stale ({} ms old); refusing to start a second daemon. Run `h-agent job stop` first, or wait for it to recover",
+                workspace.display(),
+                existing.pid,
+                existing.sandbox,
+                age
+            ));
+        }
+        Err(detail) => {
+            return Err(format!(
+                "{detail}; refusing to start a second daemon. Move the unreadable manifest aside only after confirming no daemon is running"
+            ));
+        }
+        _ => {}
     }
     let directory = requests_dir(&workspace);
     fs::create_dir_all(&directory)
         .map_err(|err| format!("could not create {}: {err}", directory.display()))?;
     let started = now_unix_ms();
-    write_daemon_manifest(&workspace, std::process::id(), &name, started)?;
+    write_daemon_manifest(&workspace, std::process::id(), &name, &policy, started)?;
     let manager = Arc::new(JobManager::new(sandbox));
     let _ = writeln!(
         log,
@@ -1605,7 +1746,8 @@ pub fn serve_daemon(
             break;
         }
         if last_beat.elapsed() >= DAEMON_HEARTBEAT {
-            if let Err(err) = write_daemon_manifest(&workspace, std::process::id(), &name, started)
+            if let Err(err) =
+                write_daemon_manifest(&workspace, std::process::id(), &name, &policy, started)
             {
                 let _ = writeln!(log, "h-agent job daemon: heartbeat failed: {err}");
             }
@@ -2073,6 +2215,7 @@ mod tests {
             pid: u32::MAX,
             workspace: canonical_workspace(&dir).to_string_lossy().into_owned(),
             sandbox: "none".into(),
+            policy: JobDaemonPolicy::default(),
             started_unix_ms: now_unix_ms(),
             heartbeat_unix_ms: now_unix_ms(),
         };
@@ -2095,6 +2238,190 @@ mod tests {
             .expect("load run record")
             .expect("discovered job is mirrored into the run store");
         assert_eq!(record.status, RunStatus::Orphaned);
+    }
+
+    #[test]
+    fn daemon_status_distinguishes_missing_dead_stale_and_active() {
+        let dir = scratch("daemon-status");
+        assert_eq!(job_daemon_status(&dir).state, "missing");
+        let jobs = jobs_dir(&dir);
+        fs::create_dir_all(&jobs).expect("jobs dir");
+        let pid = std::process::id();
+        let write = |pid: u32, heartbeat: u64, sandbox: &str| {
+            let manifest = DaemonManifest {
+                version: manifest_version(),
+                pid,
+                workspace: canonical_workspace(&dir).to_string_lossy().into_owned(),
+                sandbox: sandbox.into(),
+                policy: JobDaemonPolicy {
+                    mode: sandbox.into(),
+                    ..JobDaemonPolicy::default()
+                },
+                started_unix_ms: heartbeat,
+                heartbeat_unix_ms: heartbeat,
+            };
+            fs::write(
+                daemon_manifest_path(&dir),
+                serde_json::to_vec(&manifest).expect("manifest"),
+            )
+            .expect("write manifest");
+        };
+        write(pid, now_unix_ms().saturating_sub(60_000), "workspace-write");
+        let stale = job_daemon_status(&dir);
+        assert_eq!(stale.state, "stale");
+        assert_eq!(stale.pid, Some(pid));
+        assert_eq!(stale.sandbox.as_deref(), Some("workspace-write"));
+
+        write(u32::MAX, now_unix_ms(), "workspace-write");
+        assert_eq!(job_daemon_status(&dir).state, "dead");
+
+        write(pid, now_unix_ms(), "read-only");
+        assert_eq!(job_daemon_status(&dir).state, "active");
+
+        fs::write(daemon_manifest_path(&dir), b"{not json").expect("broken manifest");
+        let unreadable = job_daemon_status(&dir);
+        assert_eq!(unreadable.state, "unreadable");
+        assert!(unreadable
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("unreadable daemon manifest")));
+
+        write_daemon_manifest(
+            &dir,
+            pid,
+            "windows-job-object+appcontainer",
+            &JobDaemonPolicy {
+                mode: "workspace-write".into(),
+                ..JobDaemonPolicy::default()
+            },
+            now_unix_ms(),
+        )
+        .expect("atomic manifest write");
+        let active = job_daemon_status(&dir);
+        assert_eq!(active.state, "active");
+        assert_eq!(
+            active.sandbox.as_deref(),
+            Some("windows-job-object+appcontainer")
+        );
+        assert_eq!(
+            active.policy.as_ref().map(|policy| policy.mode.as_str()),
+            Some("workspace-write")
+        );
+        let leftovers: Vec<_> = fs::read_dir(&jobs)
+            .expect("jobs dir")
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "atomic manifest writes must not leave temporary files"
+        );
+    }
+
+    #[test]
+    fn adoption_requires_the_same_backend_and_enforced_policy() {
+        struct PolicySandbox {
+            mode: &'static str,
+            extra_write: Vec<String>,
+        }
+        impl h_agent_exec::Sandbox for PolicySandbox {
+            fn name(&self) -> &str {
+                "same-backend"
+            }
+            fn policy(&self) -> h_agent_exec::SandboxPolicy {
+                h_agent_exec::SandboxPolicy {
+                    mode: self.mode.into(),
+                    workspace: String::new(),
+                    extra_write: self.extra_write.clone(),
+                    allow_net: false,
+                }
+            }
+            fn apply(&self, _command: &mut std::process::Command) -> h_agent_core::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = scratch("policy-match");
+        fs::create_dir_all(jobs_dir(&dir)).expect("jobs dir");
+        let now = now_unix_ms();
+        let manifest = DaemonManifest {
+            version: manifest_version(),
+            pid: std::process::id(),
+            workspace: canonical_workspace(&dir).to_string_lossy().into_owned(),
+            sandbox: "same-backend".into(),
+            policy: JobDaemonPolicy {
+                mode: "workspace-write".into(),
+                extra_write: Vec::new(),
+                allow_net: false,
+            },
+            started_unix_ms: now,
+            heartbeat_unix_ms: now,
+        };
+        fs::write(
+            daemon_manifest_path(&dir),
+            serde_json::to_vec(&manifest).expect("manifest"),
+        )
+        .expect("write manifest");
+
+        let tool = |mode: &'static str, extra_write: Vec<String>| {
+            JobTool::new(
+                Limits::default(),
+                Some(Arc::new(PolicySandbox { mode, extra_write })),
+            )
+        };
+        assert!(
+            tool("read-only", Vec::new())
+                .manager
+                .active_daemon(&dir)
+                .is_none(),
+            "a read-only tool set must not adopt a workspace-write daemon"
+        );
+        assert!(
+            tool("workspace-write", vec!["/tmp/extra".into()])
+                .manager
+                .active_daemon(&dir)
+                .is_none(),
+            "different writable grants must not be adopted"
+        );
+        assert!(
+            tool("workspace-write", Vec::new())
+                .manager
+                .active_daemon(&dir)
+                .is_some(),
+            "a matching backend and policy is adopted"
+        );
+    }
+
+    #[test]
+    fn a_second_daemon_refuses_while_the_pid_is_alive_even_with_a_stale_heartbeat() {
+        let dir = scratch("stale-refuse");
+        fs::create_dir_all(jobs_dir(&dir)).expect("jobs dir");
+        let heartbeat = now_unix_ms().saturating_sub(60_000);
+        let manifest = DaemonManifest {
+            version: manifest_version(),
+            pid: std::process::id(),
+            workspace: canonical_workspace(&dir).to_string_lossy().into_owned(),
+            sandbox: "none".into(),
+            policy: JobDaemonPolicy::default(),
+            started_unix_ms: heartbeat,
+            heartbeat_unix_ms: heartbeat,
+        };
+        fs::write(
+            daemon_manifest_path(&dir),
+            serde_json::to_vec(&manifest).expect("manifest"),
+        )
+        .expect("write manifest");
+        let mut log = Vec::new();
+        let err = serve_daemon(&dir, None, Arc::new(AtomicBool::new(false)), &mut log)
+            .expect_err("a live pid must not be duplicated");
+        assert!(err.contains("heartbeat is stale"), "{err}");
+        assert!(err.contains("refusing to start a second daemon"), "{err}");
+        assert_eq!(job_daemon_status(&dir).state, "stale");
+
+        fs::write(daemon_manifest_path(&dir), b"{not json").expect("broken manifest");
+        let err = serve_daemon(&dir, None, Arc::new(AtomicBool::new(false)), &mut log)
+            .expect_err("an unreadable manifest must fail closed");
+        assert!(err.contains("refusing to start a second daemon"), "{err}");
     }
 
     #[test]
@@ -2723,8 +3050,14 @@ mod tests {
     fn prune_refuses_while_a_daemon_pid_is_alive() {
         let workspace = scratch("prune-daemon");
         fs::create_dir_all(jobs_dir(&workspace)).expect("jobs dir");
-        write_daemon_manifest(&workspace, std::process::id(), "none", now_unix_ms())
-            .expect("daemon manifest");
+        write_daemon_manifest(
+            &workspace,
+            std::process::id(),
+            "none",
+            &JobDaemonPolicy::default(),
+            now_unix_ms(),
+        )
+        .expect("daemon manifest");
         write_test_manifest(&jobs_dir(&workspace), "done", "exited");
         let error = prune_jobs(&workspace).expect_err("daemon must block prune");
         assert!(error.contains("still alive"), "{error}");

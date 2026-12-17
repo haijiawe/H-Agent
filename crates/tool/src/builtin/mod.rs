@@ -118,8 +118,8 @@ pub use fs::{FsEdit, FsGlob, FsGrep, FsRead, FsWrite, CODE_AMBIGUOUS, CODE_BINAR
 pub use goal::{GoalEndTool, GOAL_META_KEY};
 pub use image::{ReadImageTool, ALLOWED_MEDIA_TYPES, MAX_IMAGE_BYTES};
 pub use job::{
-    prune_jobs, serve_daemon as serve_job_daemon, stop_daemon as stop_job_daemon, JobTool,
-    PruneReport,
+    job_daemon_status, prune_jobs, serve_daemon as serve_job_daemon,
+    stop_daemon as stop_job_daemon, JobDaemonPolicy, JobDaemonStatus, JobTool, PruneReport,
 };
 pub use lsp::{
     LspTool, LSP_CODE_BAD_POSITION, LSP_CODE_FAILED, LSP_CODE_NO_SERVER, LSP_CODE_UNSUPPORTED,

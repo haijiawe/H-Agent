@@ -18,7 +18,7 @@ use h_agent_cli::{reorder_flags, run, USAGE};
 use h_agent_core::{Event, EventType};
 use h_agent_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent job prune [flags]      remove terminal or orphaned job records\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job ensure [flags]     start or reuse the background-job host for a workspace\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent job prune [flags]      remove terminal or orphaned job records\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -2238,6 +2238,119 @@ fn job_daemon_detach_confirms_a_live_daemon_and_stop_ends_it() {
         !h_agent_exec::process_alive(pid as u32),
         "detached job daemon {pid} should be gone after stop"
     );
+}
+
+#[test]
+fn job_ensure_starts_reuses_conflicts_and_restarts_after_stop() {
+    let home = TempDir::new("job-ensure-home");
+    let workspace = TempDir::new("job-ensure-workspace");
+    home.write(
+        "config.json",
+        r#"{"model":"job-test-model","sandbox":"workspace-write"}"#,
+    );
+    let exe = env!("CARGO_BIN_EXE_h-agent");
+    let workspace_arg = workspace.path.to_str().expect("workspace utf8");
+    let ensure = |sandbox: &str| {
+        Command::new(exe)
+            .args([
+                "job",
+                "ensure",
+                "--workspace",
+                workspace_arg,
+                "--sandbox",
+                sandbox,
+                "--json",
+            ])
+            .env("H_AGENT_HOME", &home.path)
+            .output()
+            .expect("run job ensure")
+    };
+    let stop = || {
+        Command::new(exe)
+            .args(["job", "stop", "--workspace", workspace_arg, "--json"])
+            .env("H_AGENT_HOME", &home.path)
+            .output()
+            .expect("run job stop")
+    };
+
+    let output = ensure("workspace-write");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let started: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("job ensure json");
+    let pid = started["pid"].as_u64().expect("daemon pid");
+    assert_ne!(pid, 0);
+    assert_eq!(started["sandbox"], "workspace-write");
+    assert_eq!(started["reused"], false);
+    assert!(workspace.path.join(".h-agent/jobs/daemon.json").is_file());
+
+    let output = ensure("workspace-write");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reused: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("job ensure reuse json");
+    assert_eq!(reused["pid"].as_u64(), Some(pid));
+    assert_eq!(reused["reused"], true);
+
+    let output = ensure("read-only");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already running"), "{stderr}");
+    assert!(stderr.contains("workspace-write"), "{stderr}");
+    assert!(stderr.contains("read-only"), "{stderr}");
+    assert!(
+        h_agent_exec::process_alive(pid as u32),
+        "a sandbox conflict must not replace the live daemon"
+    );
+
+    let output = stop();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !h_agent_exec::process_alive(pid as u32),
+        "detached job daemon {pid} should be gone after stop"
+    );
+
+    // Once the old manifest/pid is gone, ensure is the restart entry point.
+    let output = ensure("workspace-write");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let restarted: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("job ensure restart json");
+    let pid2 = restarted["pid"].as_u64().expect("restarted daemon pid");
+    assert_ne!(pid2, pid);
+    assert_eq!(restarted["reused"], false);
+    assert!(h_agent_exec::process_alive(pid2 as u32));
+
+    let output = stop();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!h_agent_exec::process_alive(pid2 as u32));
 }
 
 #[test]

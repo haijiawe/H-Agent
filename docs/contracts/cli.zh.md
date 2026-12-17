@@ -95,6 +95,7 @@ agent <command> [flags]
 | `h-agent goal <command>` | — | stdout 上的目标 id、状态块或 JSON | `0`、`1` 或 `2` |
 | `h-agent schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
 | `h-agent job daemon [flags]` | — | stdout 上的守护进程启动行或 JSON；请求日志输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent job ensure [flags]` | — | stdout 上的守护进程复用/启动行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job prune [flags]` | — | stdout 上的清理结果或 JSON | `0`、`1` 或 `2` |
 | `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
@@ -161,6 +162,7 @@ usage:
   h-agent goal <command>         record, inspect or close a goal
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
+  h-agent job ensure [flags]     start or reuse the background-job host for a workspace
   h-agent job stop [flags]       ask that host to stop and wait for it
   h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
@@ -1782,29 +1784,36 @@ Windows 用 DPAPI 加密，其它平台 `0600`。过期前自动 refresh；没�
 
 ---
 
-### 2.15 `h-agent job daemon [flags]`、`h-agent job stop [flags]`、`h-agent job prune [flags]`
+### 2.15 `h-agent job daemon [flags]`、`h-agent job ensure [flags]`、`h-agent job stop [flags]`、`h-agent job prune [flags]`
 
-为一个工作区运行、停止或清理后台 job 的长期所有者。它是显式的：没有任何工具调用会启动它；
-没有它时，`job` 工具仍是进程内的。
+为一个工作区运行、确保、停止或清理后台 job 的长期所有者。它是显式的：没有任何工具
+调用会启动它；没有它时，`job` 工具仍是进程内的。
 
 ```text
 h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
+h-agent job ensure [--workspace <dir>] [--sandbox <mode>] [--json]
 h-agent job stop [--workspace <dir>] [--json]
 h-agent job prune [--workspace <dir>] [--json]
 ```
 
-守护进程把 pid、规范化后的工作区、sandbox 名写入
-`<workspace>/.h-agent/jobs/daemon.json`，并每秒写一次心跳；它消费
+守护进程把 pid、规范化后的工作区、sandbox 后端名、实际执行的策略（模式、额外可写路径、
+网络开关）原子写入 `<workspace>/.h-agent/jobs/daemon.json`，并每秒写一次心跳；它消费
 `<workspace>/.h-agent/jobs/requests` 下的请求文件。只要 pid 仍存活、心跳不超过五秒，
-任何 harness 进程对同一工作区、同一 sandbox 名的 `job` 启动或 kill 都会提交给它，
-而不是由那个 harness 持有。过期心跳或不同的 sandbox 名不会被接管：job 保持进程内，
-或被报告为 `orphaned`，绝不声称一个本进程没有的活句柄。
+任何 harness 进程对同一工作区、同一后端且同一策略的 `job` 启动或 kill 都会提交给它，
+而不是由那个 harness 持有。过期心跳、不同后端或不同策略不会被接管：job 保持进程内，
+或被报告为 `orphaned`，绝不声称一个本进程没有的活句柄。必须比较策略，因为
+`windows-job-object+appcontainer` 之类的后端名被多个模式共用。
 
 `--detach` 启动一个标准流为空的副本（Windows 使用 `DETACHED_PROCESS`，Unix 使用
-`process_group(0)` 建立独立进程组），等子进程 pid 可见且仍存活后返回。守护进程持有为 `--sandbox` 构建的 enforcer（默认取 `config.json` 的 `sandbox`）
-以及与 `chat` 相同的 `grants` 路径，所以用一种模式启动的守护进程不会被另一种模式的
-工具集复用。停止守护进程会取消它持有的 job，但不能保证子进程已经消失；manifest
-保留最后观察到的状态。
+`process_group(0)` 建立独立进程组），等子进程 pid 可见且仍存活后返回。`ensure` 走同一
+套 detached 启动路径，但它是幂等的初始化/重启入口：策略匹配的活守护进程直接复用；
+manifest 不存在或 pid 已死时启动一个新的；pid 仍活但心跳过期、manifest 读不出来或
+策略/sandbox 不匹配时拒绝启动第二个。`daemon --detach` 也遵循同样的复用和拒绝规则。
+它仍不把守护进程变成操作系统服务：崩溃后再运行一次 `ensure` 即可恢复，工具调用不会隐式
+启动它。守护进程持有为 `--sandbox` 构建的 enforcer（默认取 `config.json` 的 `sandbox`）
+以及与 `chat` 相同的 `grants` 路径，所以用一种策略启动的守护进程不会被另一种策略的工具集
+复用。停止守护进程会取消它持有的 job，但不能保证子进程已经消失；manifest 保留最后观察到
+的状态。
 
 `h-agent job stop` 读取现有 manifest 并写入一个 `stop` 请求；它只接受 `--workspace` 与
 `--json`，因为守护进程的 sandbox 在启动时就已固定。它最多等五秒，看 manifest 里的 pid
@@ -1816,16 +1825,17 @@ manifest、日志、对应终态 run 记录，以及没有活守护进程时遗�
 记录显示 owner 仍存活且租约未过期的 job 会保留并在结果里单列，读不出来的 manifest 也会
 保留并单独报告。
 
-- **stdout**：守护进程启动行；`--detach --json` 时是一个带 `pid`、`workspace` 与
-  `sandbox` 的 JSON 对象；`stop` 打印停止行或
+- **stdout**：守护进程启动行；`--detach --json` 或 `ensure --json` 时是一个带 `pid`、
+  `workspace`、`sandbox` 与 `reused` 的 JSON 对象；`stop` 打印停止行或
   `{"stopped":true,"workspace":"..."}`；`prune` 打印清理摘要或一个带 `pruned`、`count`、
   `requestsRemoved`、`runRecordsRemoved`、`skippedLive`、`skippedUnreadable` 的 JSON 对象。
 - **stderr**：`h-agent job daemon: <message>`，用于自身生命周期与请求处理。请求文件
   处理后被删除；读不出来的请求也会被删除并记录。
-- **退出 `0`**：守护进程干净停止、清理完成，或确认了一个 detached 子进程。**`1`**：配置/
-  sandbox 失败、同一工作区已有活守护进程、detached 子进程没有发布活 manifest、`stop`
+- **退出 `0`**：守护进程干净停止、清理完成，或确认了 detached 子进程 / 复用了一个活且
+  策略匹配的守护进程。**`1`**：配置/sandbox 失败、同一工作区已有策略冲突的活守护进程、
+  pid 仍活但心跳过期、manifest 不可读、detached 子进程没有发布活 manifest、`stop`
   超时，或清理时仍有活守护进程/读写失败。**`2`**：用法错误（未知 flag、缺值、未知
-  sandbox 模式，或 `stop`/`prune` 带了 `--sandbox`/`--detach`）。
+  sandbox 模式，`stop`/`prune` 带了 `--sandbox`/`--detach`，或 `ensure` 带了 `--detach`）。
 
 ### 2.16 `h-agent office <command>`
 

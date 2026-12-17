@@ -45,12 +45,13 @@ pub use approval::{
 pub use asker::{AskRequest, Asker};
 pub use batch::{BatchCall, BATCH_MAX_CALLS, BATCH_TOOL, CODE_BATCH_NESTED, DEFAULT_BATCH_MAX};
 pub use builtin::{
-    all, dangerous, names, prune_jobs, serve_job_daemon, stop_job_daemon, AskUserTool,
-    BrowserSessionTool, CheckpointTool, Dangerous, EnvironmentLoad, EnvironmentManifest,
-    EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool,
-    LspTool, Options, PresentTool, PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
-    RemoteBrowserCheck, RemoteReadMediaTool, RepoMapTool, SearchConfig, SearchKind, SessionTrace,
-    ShellTool, TodoWriteTool, WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES,
+    all, dangerous, job_daemon_status, names, prune_jobs, serve_job_daemon, stop_job_daemon,
+    AskUserTool, BrowserSessionTool, CheckpointTool, Dangerous, EnvironmentLoad,
+    EnvironmentManifest, EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite,
+    GoalEndTool, JobDaemonPolicy, JobDaemonStatus, JobTool, LspTool, Options, PresentTool,
+    PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RemoteBrowserCheck,
+    RemoteReadMediaTool, RepoMapTool, SearchConfig, SearchKind, SessionTrace, ShellTool,
+    TodoWriteTool, WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES,
     ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID, CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT,
     CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE,
     CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE, CODE_AMBIGUOUS, CODE_BAD_ENVIRONMENT, CODE_BINARY,
