@@ -18,7 +18,7 @@ use h_agent_cli::{reorder_flags, run, USAGE};
 use h_agent_core::{Event, EventType};
 use h_agent_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent job prune [flags]      remove terminal or orphaned job records\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -2237,6 +2237,60 @@ fn job_daemon_detach_confirms_a_live_daemon_and_stop_ends_it() {
     assert!(
         !h_agent_exec::process_alive(pid as u32),
         "detached job daemon {pid} should be gone after stop"
+    );
+}
+
+#[test]
+fn job_prune_removes_orphaned_and_terminal_records_and_rejects_flags() {
+    let workspace = TempDir::new("job-prune-workspace");
+    let jobs = workspace.path.join(".h-agent").join("jobs");
+    fs::create_dir_all(&jobs).expect("jobs dir");
+    for (id, status) in [("orphan", "running"), ("done", "exited")] {
+        let manifest = serde_json::json!({
+            "id": id,
+            "command": format!("echo {id}"),
+            "startedUnixMs": 1,
+            "status": status,
+            "timeoutMs": 0,
+        });
+        fs::write(
+            jobs.join(format!("{id}.json")),
+            serde_json::to_vec(&manifest).expect("encode manifest"),
+        )
+        .expect("write manifest");
+        fs::write(jobs.join(format!("{id}.log")), format!("{id} output\n")).expect("write log");
+    }
+    let workspace_arg = workspace.path.to_str().expect("workspace utf8");
+    let exe = env!("CARGO_BIN_EXE_h-agent");
+    let output = Command::new(exe)
+        .args(["job", "prune", "--workspace", workspace_arg, "--json"])
+        .output()
+        .expect("run job prune");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("job prune json");
+    assert_eq!(report["count"], 2);
+    assert_eq!(report["pruned"], serde_json::json!(["done", "orphan"]));
+    for id in ["orphan", "done"] {
+        assert!(!jobs.join(format!("{id}.json")).exists());
+        assert!(!jobs.join(format!("{id}.log")).exists());
+    }
+
+    let output = Command::new(exe)
+        .args(["job", "prune", "--workspace", workspace_arg, "--detach"])
+        .output()
+        .expect("run job prune --detach");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("`prune` takes only --workspace and --json"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

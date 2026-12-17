@@ -18,6 +18,7 @@ use crate::{one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
 pub const USAGE: &str = "usage: h-agent job daemon [flags]
        h-agent job stop [--workspace <dir>] [--json]
+       h-agent job prune [--workspace <dir>] [--json]
 
 Run or stop the background-job host for one workspace. While it is alive, the
 `job` tool submits starts and kills to it instead of owning the child in the
@@ -26,19 +27,24 @@ harness process, so a later harness can still read the log and stop the child.
 `stop` writes one request, waits up to 5 seconds for the daemon pid to exit, and
 reports a timeout instead of claiming the daemon stopped.
 
+`prune` removes terminal and orphaned job manifests, logs and run records after
+checking that no live owner or daemon still needs them; it never kills a process
+and refuses while a job daemon pid is alive.
+
 Flags:
   --workspace <dir>   workspace whose .h-agent/jobs this command owns (default: .)
   --sandbox <mode>    read-only | workspace-write | full-access (default: config)
   --detach            start a detached copy and return
-  --json              print one JSON object after a detached start or a stop
+  --json              print one JSON object after a detached start, stop or prune
 
-exit: 0 daemon started (or stopped cleanly), 1 runtime error, 2 usage error
+exit: 0 daemon started, stopped or pruned cleanly, 1 runtime error, 2 usage error
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     Daemon,
     Stop,
+    Prune,
 }
 
 #[derive(Debug)]
@@ -72,6 +78,15 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             }
             "stop" => {
                 if command.replace(Command::Stop).is_some() {
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent job: only one subcommand is allowed\n\n{USAGE}"
+                    );
+                    return Err(EXIT_USAGE);
+                }
+            }
+            "prune" => {
+                if command.replace(Command::Prune).is_some() {
                     let _ = writeln!(
                         stderr,
                         "h-agent job: only one subcommand is allowed\n\n{USAGE}"
@@ -113,7 +128,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     let Some(command) = command else {
         let _ = writeln!(
             stderr,
-            "h-agent job: expected `daemon` or `stop`\n\n{USAGE}"
+            "h-agent job: expected `daemon`, `stop` or `prune`\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     };
@@ -121,6 +136,13 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         let _ = writeln!(
             stderr,
             "h-agent job: `stop` takes only --workspace and --json; the daemon's sandbox was fixed when it started\n\n{USAGE}"
+        );
+        return Err(EXIT_USAGE);
+    }
+    if command == Command::Prune && (sandbox.is_some() || detach) {
+        let _ = writeln!(
+            stderr,
+            "h-agent job: `prune` takes only --workspace and --json; it never starts or signals a process\n\n{USAGE}"
         );
         return Err(EXIT_USAGE);
     }
@@ -148,6 +170,9 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     };
     if options.command == Command::Stop {
         return stop(options.workspace.as_path(), options.json, stdout, stderr);
+    }
+    if options.command == Command::Prune {
+        return prune(options.workspace.as_path(), options.json, stdout, stderr);
     }
     let path = match h_agent_config::default_path() {
         Ok(path) => path,
@@ -241,6 +266,80 @@ fn stop(
                     "h-agent job daemon: stopped for {}",
                     workspace.display()
                 );
+            }
+            EXIT_OK
+        }
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: {}", one_line(&err));
+            EXIT_FAILURE
+        }
+    }
+}
+
+/// Remove terminal and orphaned job records after verifying no live daemon or
+/// owner still depends on them. Never signals or kills a process.
+fn prune(
+    workspace: &std::path::Path,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    match h_agent_tool::prune_jobs(workspace) {
+        Ok(report) => {
+            if json {
+                let body = serde_json::json!({
+                    "workspace": workspace.to_string_lossy(),
+                    "pruned": &report.pruned,
+                    "count": report.pruned.len(),
+                    "requestsRemoved": report.requests_removed,
+                    "runRecordsRemoved": report.run_records_removed,
+                    "skippedLive": &report.skipped_live,
+                    "skippedUnreadable": &report.skipped_unreadable,
+                });
+                let _ = writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&body).unwrap_or_default()
+                );
+            } else {
+                if report.pruned.is_empty() {
+                    let _ = writeln!(
+                        stdout,
+                        "h-agent job: nothing to prune for {}",
+                        workspace.display()
+                    );
+                } else {
+                    let _ = writeln!(
+                        stdout,
+                        "h-agent job: pruned {} job(s) for {}: {}",
+                        report.pruned.len(),
+                        workspace.display(),
+                        report.pruned.join(", ")
+                    );
+                }
+                if report.requests_removed > 0 {
+                    let _ = writeln!(
+                        stdout,
+                        "h-agent job: removed {} stale request(s)",
+                        report.requests_removed
+                    );
+                }
+                if !report.skipped_live.is_empty() {
+                    let _ = writeln!(
+                        stdout,
+                        "h-agent job: kept {} live job(s): {}",
+                        report.skipped_live.len(),
+                        report.skipped_live.join(", ")
+                    );
+                }
+                if !report.skipped_unreadable.is_empty() {
+                    let _ = writeln!(
+                        stdout,
+                        "h-agent job: kept {} unreadable manifest(s): {}",
+                        report.skipped_unreadable.len(),
+                        report.skipped_unreadable.join(", ")
+                    );
+                }
             }
             EXIT_OK
         }
@@ -395,7 +494,19 @@ mod tests {
     fn a_missing_subcommand_is_a_usage_error() {
         let mut err = Vec::new();
         assert_eq!(parse(&args(&["--json"]), &mut err).unwrap_err(), EXIT_USAGE);
-        assert!(String::from_utf8_lossy(&err).contains("expected `daemon` or `stop`"));
+        assert!(String::from_utf8_lossy(&err).contains("expected `daemon`, `stop` or `prune`"));
+    }
+
+    #[test]
+    fn prune_takes_a_workspace_but_not_detach_or_sandbox() {
+        let mut err = Vec::new();
+        let parsed =
+            parse(&args(&["prune", "--workspace", "repo"]), &mut err).expect("prune parses");
+        assert_eq!(parsed.command, Command::Prune);
+        assert_eq!(parsed.workspace, PathBuf::from("repo"));
+        let code = parse(&args(&["prune", "--detach"]), &mut err).unwrap_err();
+        assert_eq!(code, EXIT_USAGE);
+        assert!(String::from_utf8_lossy(&err).contains("`prune` takes only --workspace"));
     }
 
     #[test]

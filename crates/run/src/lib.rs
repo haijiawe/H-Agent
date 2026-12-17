@@ -538,6 +538,34 @@ impl RunStore {
         self.prune_terminal(now_ms.saturating_sub(age_ms.max(0)))
     }
 
+    /// Remove one named record only when it is already terminal. Used by
+    /// owners that clean up a specific job manifest: running or undated
+    /// records are kept and reported as `false`, never deleted.
+    pub fn remove_terminal(&self, id: &str) -> Result<bool> {
+        let record_path = self.record_path(id)?;
+        let removed = {
+            let _lock = self.lock_run(id)?;
+            let Some(record) = self.load_unlocked(id)? else {
+                return Ok(false);
+            };
+            if !record.status.is_terminal() {
+                return Ok(false);
+            }
+            match std::fs::remove_file(&record_path) {
+                Ok(()) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(error) => return Err(error.into()),
+            }
+        };
+        if removed {
+            if let Ok(dir) = self.run_dir(id) {
+                let _ = std::fs::remove_file(dir.join("run.lock"));
+                let _ = std::fs::remove_dir(&dir);
+            }
+        }
+        Ok(removed)
+    }
+
     /// Every readable record under the root, sorted by id. A corrupt record is
     /// an error rather than silently skipped: a list that hides a file is a
     /// confident answer about the wrong directory.
@@ -725,6 +753,30 @@ mod tests {
             .prune_terminal_older_than(1000, 500)
             .unwrap()
             .contains(&"new-done".to_string()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removing_one_record_keeps_live_and_missing_ids_untouched() {
+        let root = scratch("remove-terminal");
+        let store = RunStore::new(&root);
+        let mut done = RunRecord::new("done", "process", "done");
+        done.settle(RunStatus::Cancelled, None, Some("killed".into()));
+        store.save(&done).expect("save done");
+        let mut live = RunRecord::new("live", "process", "live");
+        live.renew_lease(60_000);
+        store.save(&live).expect("save live");
+
+        assert!(store.remove_terminal("done").expect("remove done"));
+        assert!(store.load("done").unwrap().is_none());
+        assert!(!root.join("done").exists());
+
+        assert!(!store.remove_terminal("live").expect("keep live"));
+        assert_eq!(
+            store.load("live").unwrap().unwrap().status,
+            RunStatus::Running
+        );
+        assert!(!store.remove_terminal("missing").expect("missing"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

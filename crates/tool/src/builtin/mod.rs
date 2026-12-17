@@ -117,7 +117,10 @@ pub use final_answer::FinalAnswerTool;
 pub use fs::{FsEdit, FsGlob, FsGrep, FsRead, FsWrite, CODE_AMBIGUOUS, CODE_BINARY};
 pub use goal::{GoalEndTool, GOAL_META_KEY};
 pub use image::{ReadImageTool, ALLOWED_MEDIA_TYPES, MAX_IMAGE_BYTES};
-pub use job::{serve_daemon as serve_job_daemon, stop_daemon as stop_job_daemon, JobTool};
+pub use job::{
+    prune_jobs, serve_daemon as serve_job_daemon, stop_daemon as stop_job_daemon, JobTool,
+    PruneReport,
+};
 pub use lsp::{
     LspTool, LSP_CODE_BAD_POSITION, LSP_CODE_FAILED, LSP_CODE_NO_SERVER, LSP_CODE_UNSUPPORTED,
 };

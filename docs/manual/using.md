@@ -110,6 +110,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 ```text
 h-agent job daemon --workspace <dir> --sandbox <mode> [--detach]
 h-agent job stop --workspace <dir>
+h-agent job prune --workspace <dir>
 ```
 
 它在 `.h-agent/jobs/daemon.json` 写 pid 与每秒心跳，并消费 `.h-agent/jobs/requests/`
@@ -118,7 +119,10 @@ start/kill 就提交给它，后续 harness 能看到 running→killed 的真实
 启动，也没有崩溃重启；心跳过期或进程死了，job 又回到“只能读日志”的状态。
 `h-agent job stop` 写一个 `stop` 请求并最多等五秒看 pid 退出；超时会说明请求
 可能之后仍被执行，不会谎称已经停下。
-`--detach` 只在 Windows 实现。
+`h-agent job prune` 清理终态或孤儿的清单、日志、终态 run 记录和过期请求文件；它不会
+杀进程，只在守护进程 pid 不存活且没有 live owner 时删除，仍活着的 job 会保留并报告。
+`--detach` 在 Windows 与 Unix 都支持（Windows 使用 `DETACHED_PROCESS`，Unix 使用独立
+进程组）。
 
 `browser_check` 是 Agent 可调用的浏览器验收，不是通用上网入口：默认只接受 loopback
 `http(s)`（`localhost`、`127.0.0.1`、`[::1]`）或工作区内的 `file://` URL，默认模式下

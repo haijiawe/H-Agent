@@ -103,6 +103,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
 | `h-agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
+| `h-agent job prune [flags]` | — | a prune summary or JSON on stdout | `0`, `1` or `2` |
 | `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
 | `h-agent expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
@@ -171,6 +172,7 @@ usage:
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
   h-agent job stop [flags]       ask that host to stop and wait for it
+  h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
   h-agent expert <command>       list or show the expert roster
   h-agent skill <command>        list or show the skills the model was offered
@@ -2115,14 +2117,16 @@ config validation error.
 
 ---
 
-### 2.15 `h-agent job daemon [flags]`, `h-agent job stop [flags]`
+### 2.15 `h-agent job daemon [flags]`, `h-agent job stop [flags]`, `h-agent job prune [flags]`
 
-Runs or stops the workspace-scoped owner for background jobs. It is explicit:
-no tool call starts it, and without it the `job` tool remains process-local.
+Runs, stops or prunes the workspace-scoped owner for background jobs. It is
+explicit: no tool call starts it, and without it the `job` tool remains
+process-local.
 
 ```text
 h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
 h-agent job stop [--workspace <dir>] [--json]
+h-agent job prune [--workspace <dir>] [--json]
 ```
 
 The daemon writes `<workspace>/.h-agent/jobs/daemon.json` with its pid, canonical
@@ -2148,17 +2152,28 @@ when it started. It waits up to five seconds for the manifest's pid to exit. A
 timeout is exit `1` and says the request may still be acted on later; it never
 claims a daemon stopped.
 
+`h-agent job prune` removes manifests, logs and terminal run records for
+terminal (`exited`/`failed`/`timeout`/`killed`) or orphaned jobs, plus stale
+request files left when no daemon is alive. It accepts only `--workspace` and
+`--json`. It never kills a process: it refuses while a job daemon pid is alive,
+keeps a job whose run record still has a live owner and unexpired lease, and
+reports live or unreadable entries separately.
+
 - **stdout**: the daemon startup line, or one JSON object after `--detach
   --json` with `pid`, `workspace` and `sandbox`; `stop` prints a stopped line or
-  `{"stopped":true,"workspace":"..."}`.
+  `{"stopped":true,"workspace":"..."}`; `prune` prints a summary or a JSON
+  object with `pruned`, `count`, `requestsRemoved`, `runRecordsRemoved`,
+  `skippedLive` and `skippedUnreadable`.
 - **stderr**: `h-agent job daemon: <message>` for its own lifecycle and request
   handling. Request files are deleted after handling; an unreadable request is
   deleted and logged.
-- **Exit `0`**: the daemon stopped cleanly, or a detached child was confirmed.
-  **`1`**: config/sandbox failure, another live daemon for the workspace, a
-  detached child that did not publish a live manifest, or a `stop` that timed
-  out. **`2`**: usage error (unknown flag, missing value, unknown sandbox mode,
-  or a `stop` with `--sandbox`/`--detach`).
+- **Exit `0`**: the daemon stopped cleanly, pruning completed, or a detached
+  child was confirmed. **`1`**: config/sandbox failure, another live daemon for
+  the workspace, a detached child that did not publish a live manifest, a `stop`
+  that timed out, or a prune refused/failed while a daemon is alive or a record
+  could not be read or removed. **`2`**: usage error (unknown flag, missing
+  value, unknown sandbox mode, or a `stop`/`prune` with
+  `--sandbox`/`--detach`).
 
 ### 2.16 `h-agent office <command>`
 

@@ -1687,6 +1687,132 @@ pub fn stop_daemon(workspace: &Path, timeout: Duration) -> Result<(), String> {
     }
 }
 
+/// Result of `prune_jobs`. `pruned` names job records whose manifest, log and
+/// terminal run record were removed; live or unreadable entries are reported
+/// separately so a caller can tell cleanup from a skipped or failed attempt.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneReport {
+    pub pruned: Vec<String>,
+    pub skipped_live: Vec<String>,
+    pub skipped_unreadable: Vec<String>,
+    pub requests_removed: usize,
+    pub run_records_removed: usize,
+}
+
+/// Remove terminal and orphaned job manifests, their logs, and stale daemon
+/// request files. Never kills a process: a job with a live owner record (or a
+/// live daemon for the workspace) is kept and reported, not guessed at.
+pub fn prune_jobs(workspace: &Path) -> Result<PruneReport, String> {
+    let workspace = canonical_workspace(workspace);
+    if let Ok(bytes) = fs::read(daemon_manifest_path(&workspace)) {
+        if let Ok(manifest) = serde_json::from_slice::<DaemonManifest>(&bytes) {
+            if manifest.pid != 0 && h_agent_exec::process_alive(manifest.pid) {
+                return Err(format!(
+                    "the job daemon for {} is still alive (pid {}); stop it with `h-agent job stop` before pruning",
+                    workspace.display(),
+                    manifest.pid
+                ));
+            }
+        }
+    }
+    let mut report = PruneReport::default();
+    let dir = jobs_dir(&workspace);
+    match fs::read_dir(&dir) {
+        Ok(entries) => {
+            let mut manifests: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.is_file()
+                        && path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                        && path.file_name().and_then(|name| name.to_str()) != Some("daemon.json")
+                })
+                .collect();
+            manifests.sort();
+            let store = run_store(&workspace);
+            for path in manifests {
+                let stem = path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let bytes = match fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        report.skipped_unreadable.push(stem);
+                        continue;
+                    }
+                };
+                let manifest: JobManifest = match serde_json::from_slice(&bytes) {
+                    Ok(manifest) => manifest,
+                    Err(_) => {
+                        report.skipped_unreadable.push(stem);
+                        continue;
+                    }
+                };
+                if manifest.id != stem || !h_agent_run::valid_name(&stem) {
+                    report.skipped_unreadable.push(stem);
+                    continue;
+                }
+                if live_owner_record(&workspace, &stem) {
+                    report.skipped_live.push(stem);
+                    continue;
+                }
+                fs::remove_file(&path)
+                    .map_err(|err| format!("could not remove {}: {err}", path.display()))?;
+                let log = dir.join(format!("{stem}.log"));
+                match fs::remove_file(&log) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(err) => {
+                        return Err(format!("could not remove {}: {err}", log.display()));
+                    }
+                }
+                if store
+                    .remove_terminal(&stem)
+                    .map_err(|err| format!("could not remove run record for {stem}: {err}"))?
+                {
+                    report.run_records_removed += 1;
+                }
+                report.pruned.push(stem);
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(format!(
+                "could not read jobs directory {}: {err}",
+                dir.display()
+            ));
+        }
+    }
+    if let Ok(entries) = fs::read_dir(requests_dir(&workspace)) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if !matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("json" | "tmp")
+            ) {
+                continue;
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => report.requests_removed += 1,
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(format!(
+                        "could not remove request {}: {err}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(report)
+}
+
 fn process_daemon_requests(
     manager: &Arc<JobManager>,
     workspace: &Path,
@@ -2525,5 +2651,84 @@ mod tests {
         ));
         assert!(refused.is_error, "{}", refused.output);
         assert_eq!(refused.code, ERR_BAD_ARGS);
+    }
+
+    fn write_test_manifest(dir: &Path, id: &str, status: &str) {
+        let manifest = JobManifest {
+            version: manifest_version(),
+            id: id.to_string(),
+            command: format!("echo {id}"),
+            description: String::new(),
+            started_unix_ms: 1,
+            finished_unix_ms: (status != "running").then_some(2),
+            status: status.to_string(),
+            exit_code: None,
+            error: None,
+            timeout_ms: 0,
+        };
+        fs::write(
+            dir.join(format!("{id}.json")),
+            serde_json::to_vec_pretty(&manifest).expect("encode manifest"),
+        )
+        .expect("write manifest");
+        fs::write(dir.join(format!("{id}.log")), format!("{id} output\n")).expect("write log");
+    }
+
+    #[test]
+    fn prune_reaps_terminal_and_orphaned_jobs_but_keeps_live_owners() {
+        let workspace = scratch("prune-jobs");
+        let jobs = jobs_dir(&workspace);
+        let requests = requests_dir(&workspace);
+        fs::create_dir_all(&requests).expect("requests dir");
+        write_test_manifest(&jobs, "done", "exited");
+        write_test_manifest(&jobs, "orphan", "running");
+        write_test_manifest(&jobs, "live", "running");
+        fs::write(jobs.join("bad.json"), b"not json").expect("bad manifest");
+        fs::write(requests.join("req-1.json"), b"{}").expect("request");
+        fs::write(requests.join("req-2.tmp"), b"{}").expect("request temp");
+        fs::write(requests.join("keep.txt"), b"note").expect("unrelated file");
+
+        let store = run_store(&workspace);
+        let mut done = RunRecord::new("done", "process", "done");
+        done.settle(RunStatus::Completed, None, None);
+        store.save(&done).expect("save terminal run");
+        let mut live = RunRecord::new("live", "process", "live");
+        live.owner_pid = Some(std::process::id());
+        live.renew_lease(h_agent_run::DEFAULT_LEASE_MS);
+        store.save(&live).expect("save live run");
+
+        let report = prune_jobs(&workspace).expect("prune");
+        assert_eq!(report.pruned, vec!["done", "orphan"]);
+        assert_eq!(report.skipped_live, vec!["live"]);
+        assert_eq!(report.skipped_unreadable, vec!["bad"]);
+        assert_eq!(report.requests_removed, 2);
+        assert_eq!(report.run_records_removed, 1);
+        for id in ["done", "orphan"] {
+            assert!(!jobs.join(format!("{id}.json")).exists());
+            assert!(!jobs.join(format!("{id}.log")).exists());
+        }
+        assert!(jobs.join("live.json").is_file());
+        assert!(jobs.join("live.log").is_file());
+        assert!(jobs.join("bad.json").is_file());
+        assert!(requests.join("keep.txt").is_file());
+        assert!(store.load("done").unwrap().is_none());
+        assert_eq!(
+            store.load("live").unwrap().unwrap().status,
+            RunStatus::Running
+        );
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn prune_refuses_while_a_daemon_pid_is_alive() {
+        let workspace = scratch("prune-daemon");
+        fs::create_dir_all(jobs_dir(&workspace)).expect("jobs dir");
+        write_daemon_manifest(&workspace, std::process::id(), "none", now_unix_ms())
+            .expect("daemon manifest");
+        write_test_manifest(&jobs_dir(&workspace), "done", "exited");
+        let error = prune_jobs(&workspace).expect_err("daemon must block prune");
+        assert!(error.contains("still alive"), "{error}");
+        assert!(jobs_dir(&workspace).join("done.json").is_file());
+        let _ = fs::remove_dir_all(&workspace);
     }
 }

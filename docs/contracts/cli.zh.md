@@ -96,6 +96,7 @@ agent <command> [flags]
 | `h-agent schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
 | `h-agent job daemon [flags]` | — | stdout 上的守护进程启动行或 JSON；请求日志输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
+| `h-agent job prune [flags]` | — | stdout 上的清理结果或 JSON | `0`、`1` 或 `2` |
 | `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
 | `h-agent expert <command>` | — | stdout 上的名册表格、一条提示词或 JSON | `0`、`1` 或 `2` |
 | `h-agent skill <command>` | — | stdout 上的技能表格、一份技能正文或 JSON | `0`、`1` 或 `2` |
@@ -161,6 +162,7 @@ usage:
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
   h-agent job stop [flags]       ask that host to stop and wait for it
+  h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
   h-agent expert <command>       list or show the expert roster
   h-agent skill <command>        list or show the skills the model was offered
@@ -1780,14 +1782,15 @@ Windows 用 DPAPI 加密，其它平台 `0600`。过期前自动 refresh；没�
 
 ---
 
-### 2.15 `h-agent job daemon [flags]`、`h-agent job stop [flags]`
+### 2.15 `h-agent job daemon [flags]`、`h-agent job stop [flags]`、`h-agent job prune [flags]`
 
-为一个工作区运行或停止后台 job 的长期所有者。它是显式的：没有任何工具调用会启动它；
+为一个工作区运行、停止或清理后台 job 的长期所有者。它是显式的：没有任何工具调用会启动它；
 没有它时，`job` 工具仍是进程内的。
 
 ```text
 h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
 h-agent job stop [--workspace <dir>] [--json]
+h-agent job prune [--workspace <dir>] [--json]
 ```
 
 守护进程把 pid、规范化后的工作区、sandbox 名写入
@@ -1807,15 +1810,22 @@ h-agent job stop [--workspace <dir>] [--json]
 `--json`，因为守护进程的 sandbox 在启动时就已固定。它最多等五秒，看 manifest 里的 pid
 退出。超时是退出 `1`，并说明请求之后仍可能被执行；绝不声称守护进程已经停止。
 
+`h-agent job prune` 删除已经终态（`exited`/`failed`/`timeout`/`killed`）或孤儿的 job
+manifest、日志、对应终态 run 记录，以及没有活守护进程时遗留的请求文件。它只接受
+`--workspace` 与 `--json`。它绝不杀进程：只要有 job daemon 的 pid 仍存活就拒绝清理；run
+记录显示 owner 仍存活且租约未过期的 job 会保留并在结果里单列，读不出来的 manifest 也会
+保留并单独报告。
+
 - **stdout**：守护进程启动行；`--detach --json` 时是一个带 `pid`、`workspace` 与
   `sandbox` 的 JSON 对象；`stop` 打印停止行或
-  `{"stopped":true,"workspace":"..."}`。
+  `{"stopped":true,"workspace":"..."}`；`prune` 打印清理摘要或一个带 `pruned`、`count`、
+  `requestsRemoved`、`runRecordsRemoved`、`skippedLive`、`skippedUnreadable` 的 JSON 对象。
 - **stderr**：`h-agent job daemon: <message>`，用于自身生命周期与请求处理。请求文件
   处理后被删除；读不出来的请求也会被删除并记录。
-- **退出 `0`**：守护进程干净停止，或确认了一个 detached 子进程。**`1`**：配置/
-  sandbox 失败、同一工作区已有活守护进程、detached 子进程没有发布活 manifest，或
-  `stop` 超时。**`2`**：用法错误（未知 flag、缺值、未知 sandbox 模式，或
-  `stop` 带了 `--sandbox`/`--detach`）。
+- **退出 `0`**：守护进程干净停止、清理完成，或确认了一个 detached 子进程。**`1`**：配置/
+  sandbox 失败、同一工作区已有活守护进程、detached 子进程没有发布活 manifest、`stop`
+  超时，或清理时仍有活守护进程/读写失败。**`2`**：用法错误（未知 flag、缺值、未知
+  sandbox 模式，或 `stop`/`prune` 带了 `--sandbox`/`--detach`）。
 
 ### 2.16 `h-agent office <command>`
 

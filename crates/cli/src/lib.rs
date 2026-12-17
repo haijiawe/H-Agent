@@ -394,6 +394,7 @@ usage:
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
   h-agent job stop [flags]       ask that host to stop and wait for it
+  h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
   h-agent expert <command>       list or show the expert roster
   h-agent skill <command>        list or show the skills the model was offered
