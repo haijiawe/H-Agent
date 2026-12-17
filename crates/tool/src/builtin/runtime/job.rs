@@ -222,11 +222,32 @@ fn run_record_from_job(job: &JobRecord) -> RunRecord {
     record
 }
 
+fn live_owner_record(workspace: &Path, id: &str) -> bool {
+    match run_store(workspace).load(id) {
+        Ok(Some(record)) => {
+            record.status == RunStatus::Running
+                && record.owner_pid.is_some_and(agent_exec::process_alive)
+                && !record.lease_expired(agent_core::now_millis())
+        }
+        _ => false,
+    }
+}
+
 fn sync_run_record(workspace: &Path, job: &JobRecord) -> Option<String> {
     let store = run_store(workspace);
     let record = run_record_from_job(job);
     match store.load(&job.id) {
         Ok(Some(existing)) if existing == record => None,
+        // A recovered view cannot speak for a live owner. Keep its lease,
+        // owner pid and pending cancellation request intact.
+        Ok(Some(existing))
+            if matches!(record.status, RunStatus::Running | RunStatus::Orphaned)
+                && existing.status == RunStatus::Running
+                && existing.owner_pid.is_some_and(agent_exec::process_alive)
+                && !existing.lease_expired(agent_core::now_millis()) =>
+        {
+            None
+        }
         Ok(_) => store
             .save(&record)
             .err()
@@ -590,7 +611,13 @@ impl JobManager {
                     bytes = kept;
                 }
             }
-            let status = JobStatus::from_manifest(&manifest.status, daemon_owned);
+            let mut status = JobStatus::from_manifest(&manifest.status, daemon_owned);
+            if status == JobStatus::Orphaned
+                && !daemon_owned
+                && live_owner_record(workspace, &manifest.id)
+            {
+                status = JobStatus::Running;
+            }
             if let Some(existing) = jobs.get_mut(&manifest.id) {
                 if existing.owned {
                     continue;
@@ -2123,6 +2150,13 @@ mod tests {
             .to_string();
 
         let second = JobTool::new(Limits::default(), None);
+        let observed = second.call(call(&dir, json!({"action":"status","id":id})));
+        assert!(!observed.is_error, "{}", observed.output);
+        assert!(observed.output.contains(": running"), "{}", observed.output);
+        let live = run_store(&dir).load(&id).expect("load").expect("record");
+        assert_eq!(live.status, RunStatus::Running);
+        assert_eq!(live.owner_pid, Some(std::process::id()));
+
         let killed = second.call(call(&dir, json!({"action":"kill","id":id})));
         assert!(!killed.is_error, "{}", killed.output);
         assert_eq!(
