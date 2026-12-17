@@ -1,6 +1,6 @@
 //! CLI surface tests: no process spawning, because `run` takes its streams.
 //! Env-mutating tests share one lock; the config path is the only global state
-//! doctor reads, and leaking a test's `AGENT_HOME` into another would make the
+//! doctor reads, and leaking a test's `H_AGENT_HOME` into another would make the
 //! suite lie about what it exercised.
 
 use std::ffi::OsString;
@@ -44,7 +44,7 @@ impl TempDir {
             .expect("clock before epoch")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "agent-cli-test-{}-{tag}-{unique}",
+            "h-agent-cli-test-{}-{tag}-{unique}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -72,8 +72,8 @@ impl AgentHome {
         let lock = env_lock()
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let old = std::env::var_os("AGENT_HOME");
-        std::env::set_var("AGENT_HOME", &dir.path);
+        let old = std::env::var_os("H_AGENT_HOME");
+        std::env::set_var("H_AGENT_HOME", &dir.path);
         AgentHome { old, _lock: lock }
     }
 }
@@ -81,8 +81,8 @@ impl AgentHome {
 impl Drop for AgentHome {
     fn drop(&mut self) {
         match &self.old {
-            Some(value) => std::env::set_var("AGENT_HOME", value),
-            None => std::env::remove_var("AGENT_HOME"),
+            Some(value) => std::env::set_var("H_AGENT_HOME", value),
+            None => std::env::remove_var("H_AGENT_HOME"),
         }
     }
 }
@@ -127,7 +127,7 @@ fn token_env(token: Option<&str>) -> EnvVars {
         ("GITHUB_PAT", token),
         ("GITHUB_TOKEN", None),
         ("GH_TOKEN", None),
-        ("AGENT_CREDENTIALS", None),
+        ("H_AGENT_CREDENTIALS", None),
     ])
 }
 
@@ -412,7 +412,7 @@ fn web_request(
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect web");
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-AGENT-Protocol: 1\r\nAuthorization: Bearer {token}\r\n{extra_headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-H-Agent-Protocol: 1\r\nAuthorization: Bearer {token}\r\n{extra_headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream
@@ -470,9 +470,9 @@ fn spawn_web_with_args(
             "never",
         ])
         .args(extra_args)
-        .env("AGENT_HOME", home)
-        .env("AGENT_BASE_URL", base_url)
-        .env("AGENT_API_KEY", "test-key")
+        .env("H_AGENT_HOME", home)
+        .env("H_AGENT_BASE_URL", base_url)
+        .env("H_AGENT_API_KEY", "test-key")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::from(stderr));
     for (name, value) in extra_env {
@@ -1217,9 +1217,9 @@ fn verify_reads_the_manifest_and_dry_run_executes_nothing() {
     let home = TempDir::new("verify-home");
     let _home = AgentHome::set(&home);
     let workspace = TempDir::new("verify-workspace");
-    fs::create_dir_all(workspace.path.join(".agent")).expect("manifest dir");
+    fs::create_dir_all(workspace.path.join(".h-agent")).expect("manifest dir");
     fs::write(
-        workspace.path.join(".agent/environment.json"),
+        workspace.path.join(".h-agent/environment.json"),
         r#"{"version":1,"verify":{"test":["echo test"],"lint":["echo lint"]}}"#,
     )
     .expect("manifest");
@@ -1318,9 +1318,9 @@ fn pr_verify_runs_commands_and_reports_a_pass() {
     let data = TempDir::new("pr-verify-data");
     let repo = TempDir::new("pr-verify-repo");
     init_dirty_repo(&repo);
-    fs::create_dir_all(repo.path.join(".agent")).expect("manifest dir");
+    fs::create_dir_all(repo.path.join(".h-agent")).expect("manifest dir");
     fs::write(
-        repo.path.join(".agent/environment.json"),
+        repo.path.join(".h-agent/environment.json"),
         r#"{"version":1,"verify":{"test":["echo test-ok"],"lint":["echo lint-ok"]}}"#,
     )
     .expect("manifest");
@@ -1358,9 +1358,9 @@ fn pr_verify_exits_one_when_a_command_fails_and_keeps_the_draft() {
     let data = TempDir::new("pr-fail-data");
     let repo = TempDir::new("pr-fail-repo");
     init_dirty_repo(&repo);
-    fs::create_dir_all(repo.path.join(".agent")).expect("manifest dir");
+    fs::create_dir_all(repo.path.join(".h-agent")).expect("manifest dir");
     fs::write(
-        repo.path.join(".agent/environment.json"),
+        repo.path.join(".h-agent/environment.json"),
         r#"{"version":1,"verify":{"test":["echo test-ok"],"lint":["exit 3"]}}"#,
     )
     .expect("manifest");
@@ -1765,13 +1765,13 @@ fn pr_publish_does_not_push_when_verification_failed() {
     let repo = TempDir::new("pr-publish-verify-repo");
     let bare = TempDir::new("pr-publish-verify-bare");
     init_publish_repo(&repo, &bare);
-    fs::create_dir_all(repo.path.join(".agent")).expect("manifest dir");
+    fs::create_dir_all(repo.path.join(".h-agent")).expect("manifest dir");
     fs::write(
-        repo.path.join(".agent/environment.json"),
+        repo.path.join(".h-agent/environment.json"),
         r#"{"version":1,"verify":{"test":["exit 3"]}}"#,
     )
     .expect("manifest");
-    git(&repo.path, &["add", ".agent/environment.json"]);
+    git(&repo.path, &["add", ".h-agent/environment.json"]);
     git(&repo.path, &["commit", "-m", "manifest"]);
     write_session(&data, "pr-publish-verify", &repo.path);
 
@@ -2052,7 +2052,7 @@ fn session_list_reads_the_index_and_refreshes_it_when_a_log_appears() {
         let output = Command::new(exe)
             .args(["session", "list", "--json"])
             .args(extra)
-            .env("AGENT_HOME", &home.path)
+            .env("H_AGENT_HOME", &home.path)
             .output()
             .expect("run session list");
         assert_eq!(
@@ -2120,9 +2120,9 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
             workspace.path.to_str().expect("workspace"),
             "--json",
         ])
-        .env("AGENT_HOME", &home.path)
-        .env("AGENT_API_KEY", "daemon-test-key")
-        .env("AGENT_BASE_URL", "http://127.0.0.1:1/v1")
+        .env("H_AGENT_HOME", &home.path)
+        .env("H_AGENT_API_KEY", "daemon-test-key")
+        .env("H_AGENT_BASE_URL", "http://127.0.0.1:1/v1")
         .output()
         .expect("run daemon start");
     assert_eq!(
@@ -2140,7 +2140,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 
     let output = Command::new(exe)
         .args(["daemon", "status", "--json"])
-        .env("AGENT_HOME", &home.path)
+        .env("H_AGENT_HOME", &home.path)
         .output()
         .expect("run daemon status");
     assert_eq!(
@@ -2157,7 +2157,7 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 
     let output = Command::new(exe)
         .args(["daemon", "stop", "--json"])
-        .env("AGENT_HOME", &home.path)
+        .env("H_AGENT_HOME", &home.path)
         .output()
         .expect("run daemon stop");
     assert_eq!(
@@ -2614,9 +2614,9 @@ fn a_second_chat_turn_reports_its_provider_cache_hits_in_the_trace() {
     let fake = FakeLlm::start();
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("AGENT_HOME", Some(home.as_str())),
-        ("AGENT_BASE_URL", Some(fake.base_url())),
-        ("AGENT_API_KEY", Some("test-key")),
+        ("H_AGENT_HOME", Some(home.as_str())),
+        ("H_AGENT_BASE_URL", Some(fake.base_url())),
+        ("H_AGENT_API_KEY", Some("test-key")),
     ]);
     // This test counts the agent's requests and cache fields; the post-turn
     // memory extractor is a second provider call and is exercised separately.
@@ -2649,9 +2649,9 @@ fn retry_last_opens_a_new_attempt_instead_of_rewriting_the_error_turn() {
     let fake = FakeLlm::start();
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("AGENT_HOME", Some(home.as_str())),
-        ("AGENT_BASE_URL", Some(fake.base_url())),
-        ("AGENT_API_KEY", Some("test-key")),
+        ("H_AGENT_HOME", Some(home.as_str())),
+        ("H_AGENT_BASE_URL", Some(fake.base_url())),
+        ("H_AGENT_API_KEY", Some("test-key")),
     ]);
     // The retry itself is one provider call; memory extraction is tested on its
     // own and would otherwise make the count two.
@@ -2726,9 +2726,9 @@ fn no_tools_reports_zero_tools_and_an_empty_json_list() {
     let fake = FakeLlm::start();
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("AGENT_HOME", Some(home.as_str())),
-        ("AGENT_BASE_URL", Some(fake.base_url())),
-        ("AGENT_API_KEY", Some("test-key")),
+        ("H_AGENT_HOME", Some(home.as_str())),
+        ("H_AGENT_BASE_URL", Some(fake.base_url())),
+        ("H_AGENT_API_KEY", Some("test-key")),
     ]);
     // "No tools" is about the agent request; the extractor is a separate,
     // tool-free call with its own test.
@@ -2789,9 +2789,9 @@ fn a_trim_on_a_line_that_allows_it_reaches_the_wire_and_the_trace() {
     );
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("AGENT_HOME", Some(home.as_str())),
-        ("AGENT_BASE_URL", Some(fake.base_url())),
-        ("AGENT_API_KEY", Some("test-key")),
+        ("H_AGENT_HOME", Some(home.as_str())),
+        ("H_AGENT_BASE_URL", Some(fake.base_url())),
+        ("H_AGENT_API_KEY", Some("test-key")),
     ]);
 
     let (code, _, stderr) = run_cli(&["chat", "--model", "fake", "--session", "p1", "read it"]);
@@ -2827,9 +2827,9 @@ fn a_declared_cache_policy_reaches_the_trace() {
     );
     let home = dir.path.to_str().expect("utf8 temp path").to_string();
     let _env = EnvVars::set(&[
-        ("AGENT_HOME", Some(home.as_str())),
-        ("AGENT_BASE_URL", Some(fake.base_url())),
-        ("AGENT_API_KEY", Some("test-key")),
+        ("H_AGENT_HOME", Some(home.as_str())),
+        ("H_AGENT_BASE_URL", Some(fake.base_url())),
+        ("H_AGENT_API_KEY", Some("test-key")),
     ]);
 
     let (code, _, stderr) = run_cli(&["chat", "--model", "fake", "--session", "c2", "hello"]);
@@ -3409,7 +3409,7 @@ fn web_provider_probe_makes_one_real_request_and_never_echoes_the_key() {
         &workspace,
         fake.base_url(),
         &web_stderr,
-        &[("AGENT_PROBE_DEBUG", "1")],
+        &[("H_AGENT_PROBE_DEBUG", "1")],
     );
     let port = wait_for_web_port(&web_stderr);
     let _child = WebChild(child);

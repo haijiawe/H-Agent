@@ -19,15 +19,15 @@
 | `fs_grep` | 按正则搜索文件内容；可对一次工作区外搜索请求审批 |
 | `read_image` | 把一张图片读进对话；可对一次工作区外读取请求审批 |
 | `read_pdf` | 提取 PDF 的文本层，可用 `pages` 选页、`max_chars` 限预算；加密文件拒绝，扫描件明确说没有文本；不做 OCR、解密或页面渲染 |
-| `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
+| `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `H_AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
 | `shell` | 在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制 |
 | `todo_write` | 维护本轮的任务清单 |
 | `progress` | 给操作者写一行长任务进展；只进会话日志，不进下一轮的模型历史 |
-| `environment` | 读 `.agent/environment.json` 里声明的 setup / maintenance / verify 命令，只读不执行 |
-| `verify` | 真正运行 `.agent/environment.json` 的 verify.test/lint/build；失败返回 `verify_failed`，声明存在但所选组没有命令返回 `verify_unavailable`，缺清单返回 `ok` 且 `meta.verified=false`，都不把“没声明”说成通过；带 `require:["test","lint","build"]` 时，任一必需组没有命令返回 `verify_incomplete` 且 `verified=false`；`--ssh-fs` 下从远端读同一份清单并在远端执行 |
+| `environment` | 读 `.h-agent/environment.json` 里声明的 setup / maintenance / verify 命令，只读不执行 |
+| `verify` | 真正运行 `.h-agent/environment.json` 的 verify.test/lint/build；失败返回 `verify_failed`，声明存在但所选组没有命令返回 `verify_unavailable`，缺清单返回 `ok` 且 `meta.verified=false`，都不把“没声明”说成通过；带 `require:["test","lint","build"]` 时，任一必需组没有命令返回 `verify_incomplete` 且 `verified=false`；`--ssh-fs` 下从远端读同一份清单并在远端执行 |
 | `present` | 把一个文件交给操作者（登记路径，不改内容） |
 | `worktree` | 在 git 里建、列、删、合并、回收工作树；`merge` 要求父/子树 clean，`reclaim` 只删已合并且 clean 的树；同时识别 `<dataDir>/worktrees` 下的子代理工作树，合并/回收按子树的真实分支名操作 |
-| `checkpoint` | 在 `.agent/checkpoints/` 里建/列/恢复/丢弃工作区快照；文件工具写盘前自动调用，恢复是破坏性动作 |
+| `checkpoint` | 在 `.h-agent/checkpoints/` 里建/列/恢复/丢弃工作区快照；文件工具写盘前自动调用，恢复是破坏性动作 |
 | `repo_map` | 只读地把工作区的定义与文件排成一张有预算的结构图；启发式，不是编译器索引 |
 
 `checkpoint` 的自动快照最多 64 个文件、单文件 32 MiB、合计 128 MiB，保留最近 64 份；快照外置在
@@ -36,7 +36,7 @@
 源码扩展名，跳过 `.git`/`target`/`node_modules` 等目录，按引用计数与 `focus` 排序；`maxFiles`
 是展示上限，不是提前停止扫描的文件数上限，扫描本身受 64 MiB / 20 秒预算约束。
 
-`.agent/environment.json` 是仓库自己的环境声明，不是可执行配置：
+`.h-agent/environment.json` 是仓库自己的环境声明，不是可执行配置：
 
 ```json
 {
@@ -71,7 +71,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 
 `verify.afterEdit=true` 时，`fs_write`、`fs_edit`、`fs_apply_patch` 成功后会再走一次同一个
 `verify` 工具；`verify.only` 默认 `test`，可选 `all`/`test`/`lint`/`build`。验证输出附在编辑
-结果后面，验证失败不会把已经成功的编辑改写成失败；没有 `.agent/environment.json` 时只记
+结果后面，验证失败不会把已经成功的编辑改写成失败；没有 `.h-agent/environment.json` 时只记
 `meta.autoVerify.ran=false`，不制造一条“已通过”。子代理与 team worker 也继承这个行为，但只在
 子代理自己的工具过滤结果里仍然有 `verify` 时；如果 persona/descriptor 没允许 `verify`，它不会
 绕过过滤去跑。这是操作者显式打开的选项，默认关闭。
@@ -80,7 +80,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 只读会话日志与 `git status`/`--stat`（可选 `--diff` 摘录）；带 `--verify` 时才启动进程，
 且仍走上面的同一套沙箱。`--publish` 是显式的写入路径：工作树必须干净、`--base` 必须是
 一个分支而不是 `HEAD`，token 来自 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` 或
-`AGENT_CREDENTIALS` 文件；同一个 token 也用于 HTTPS push（通过子进程的 Git
+`H_AGENT_CREDENTIALS` 文件；同一个 token 也用于 HTTPS push（通过子进程的 Git
 `http.extraheader`，不进 argv），它在 `HEAD` 处创建 `--branch`（不切换、不 commit、不 force），
 推送后用 GitHub REST 创建 PR。验证失败或工作树脏都会在推送前停下；推送成功但 API 失败时
 分支已在远端，报告会把两件事分开说。`--json` 的 `markdown` 字段就是那份草稿，`publish`
@@ -104,7 +104,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `web_search` | 配置了搜索提供方 |
 | 子代理桥（`subagent` / `team`） | 注册了 runner |
 
-`job` 默认仍是进程内的：manifest 与日志留在 `.agent/jobs/`，harness 重启后只能把它们
+`job` 默认仍是进程内的：manifest 与日志留在 `.h-agent/jobs/`，harness 重启后只能把它们
 读成 `orphaned`。要在命令之间保住活句柄，显式启动一个工作区宿主：
 
 ```text
@@ -112,7 +112,7 @@ h-agent job daemon --workspace <dir> --sandbox <mode> [--detach]
 h-agent job stop --workspace <dir>
 ```
 
-它在 `.agent/jobs/daemon.json` 写 pid 与每秒心跳，并消费 `.agent/jobs/requests/`
+它在 `.h-agent/jobs/daemon.json` 写 pid 与每秒心跳，并消费 `.h-agent/jobs/requests/`
 下的请求。只要 pid 活着、心跳不超过五秒，同一工作区、同一 sandbox 名的 `job`
 start/kill 就提交给它，后续 harness 能看到 running→killed 的真实状态。它不会自动
 启动，也没有崩溃重启；心跳过期或进程死了，job 又回到“只能读日志”的状态。
@@ -132,7 +132,7 @@ start/kill 就提交给它，后续 harness 能看到 running→killed 的真实
 Node helper 嵌入在二进制里（`crates/tool/src/builtin/web/browser_helper.mjs`），不依赖
 Playwright/Puppeteer；`check.ps1 -Browser` 会在 H-Agent 自己的界面门禁之后再跑一次
 `cargo run -p h-agent-tool --example browser_check`，证明 Rust 包装、Node helper 与本机
-浏览器真的能一起工作。设 `AGENT_BROWSER_REMOTE_URL` 时同一条示例会额外打开一个真实
+浏览器真的能一起工作。设 `H_AGENT_BROWSER_REMOTE_URL` 时同一条示例会额外打开一个真实
 远程页面（门禁不会设置它，所以离线机器不受影响）。
 
 `browser_session` 是同一份 Node helper 的 `--serve` 模式：一个进程最多一个持久页面，
@@ -149,7 +149,7 @@ loopback 与工作区 `file://`，`allowRemote:true` 才放开普通 `http(s)`�
 语言服务器的 stderr 当前被丢弃，不进日志——这是本实现的已知缺口。
 
 `pty` 是 Windows ConPTY 上的真实终端，不是管道模拟：`start`/`read`/`write`/`resize`/
-`kill`/`status`/`list`，输出按字节偏移写到 `.agent/pty/<id>.log`（8 MiB 封顶），最多
+`kill`/`status`/`list`，输出按字节偏移写到 `.h-agent/pty/<id>.log`（8 MiB 封顶），最多
 4 个会话。它只在 `full-access` 注册，因为 Windows enforcer 需要重写
 `std::process::Command` 才能装受限令牌，而 ConPTY 需要带 pseudoconsole 属性的
 `CreateProcessW`；与其给一个未受约束却自称受约束的终端，不如让它缺席。Unix 上
@@ -159,7 +159,7 @@ loopback 与工作区 `file://`，`allowRemote:true` 才放开普通 `http(s)`�
 `windows`/`focus`/`screenshot`/`move`/`click`/`scroll`/`type`/`key`；`windows` 列出可见顶层
 窗口的 handle、标题、进程号、矩形与最小化状态（最多 200 条），`focus` 按 handle 尝试切前台，
 Windows 拒绝时返回 `computer_failed` 而不是假装成功。`screenshot` 把主屏写成
-`<workspace>/.agent/screenshots/screen-<time>-<n>.bmp`（32 位 BMP），返回 `path` 与像素尺寸，
+`<workspace>/.h-agent/screenshots/screen-<time>-<n>.bmp`（32 位 BMP），返回 `path` 与像素尺寸，
 可用 `read_image` 读回。坐标是主屏物理像素；越界坐标在输入前拒绝。`click` 可选
 `left`/`right`/`middle` 与 `double`，`scroll` 的 `amount` 是滚轮格数（正数向上，±100 内），
 `key` 接受 `ENTER`、`TAB`、`ESC`、方向键、`F1`-`F12`、单字母/数字以及 `CTRL+S` 这类组合。
@@ -216,7 +216,7 @@ TCP 代理 + 端口规则，UDP 与直连 DNS 不在约束内）；macOS 用 `sa
 的 JSON 报告在远端模式下带 `remote.target`/`remote.workspace`（以及可选的 `remote.port`），
 `pr` 的 `verify.remote` 同样记录目标。**默认 `--ssh`** 下 `fs_*`、`read_image`、`read_media`、`read_pdf`、`worktree` 仍然只
 操作本地工作区；因此远端目录必须是一棵**双方都可写、实时共享**的树：共享挂载（SMB/NFS/SSHFS/Docker
-bind）或正在运行的双向同步，一次性 clone 不算。启动时（`verify --dry-run` 除外）会在两边 `.agent/`
+bind）或正在运行的双向同步，一次性 clone 不算。启动时（`verify --dry-run` 除外）会在两边 `.h-agent/`
 各写一个一次性标记并互相读回；任一方向看不见、或任一侧只读/不可写，就在第一轮前退 `1`，
 只读远端树明确不被支持。`h-agent verify --remote-check --ssh … --ssh-workspace …` 可以单独
 做同一项探测并退出，不要求 environment 清单。接法与失败模式见
@@ -229,7 +229,7 @@ diff、搜索与浏览器终端接到同一棵远端树，所以面板里看到�
 `read_image` 读 8 MiB 内的图片，下一轮仍从远端按相对路径重读；远端 `read_media` 用同一套容器解析读远端文件
 头尾，`attach` 可把 ≤8 MiB 整文件变成 audio/video part，但远端不跑 ffmpeg/ASR，`frames`/`transcript` 会明确拒绝；`present` 记录
 `host:/workspace/...` 到本地 manifest，不复制字节；`worktree` 用远端 `git` 在
-`.agent/worktrees/<name>` 建 checkout，模型要用 `shell` `cd` 进去（`fs_*` 的活动根不变）。它要求
+`.h-agent/worktrees/<name>` 建 checkout，模型要用 `shell` `cd` 进去（`fs_*` 的活动根不变）。它要求
 `--ssh`、`--ssh-workspace` 与 `--sandbox full-access`；启动时只检查远端目录可写
 （`check_remote_workspace`），失败退 `1`。远端模式的工具集不注册本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、
 `environment`、`present`；它会在远端具备 Node 22 + Chromium 时注册远端 `browser_check`，

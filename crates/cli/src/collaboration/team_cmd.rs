@@ -555,7 +555,11 @@ fn run_team(
         if completed.contains(name) {
             continue;
         }
-        plan = plan.worker(h_agent_team::WorkerSpec::new(name, prompt).task(name).pull(opt.pull));
+        plan = plan.worker(
+            h_agent_team::WorkerSpec::new(name, prompt)
+                .task(name)
+                .pull(opt.pull),
+        );
     }
 
     // The cancel file is the cross-process half of the handle: a supervisor
@@ -731,14 +735,14 @@ fn workflow_run(
         h_agent_team::DEFAULT_MAX_PARALLEL
     };
 
-    let report = match h_agent_team::run_workflow(&workflow, &board, &board_root, &workers, parallel)
-    {
-        Ok(report) => report,
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent team: {}", err.message());
-            return EXIT_FAILURE;
-        }
-    };
+    let report =
+        match h_agent_team::run_workflow(&workflow, &board, &board_root, &workers, parallel) {
+            Ok(report) => report,
+            Err(err) => {
+                let _ = writeln!(stderr, "h-agent team: {}", err.message());
+                return EXIT_FAILURE;
+            }
+        };
     if opt.json {
         return crate::write_json(
             stdout,
@@ -831,7 +835,6 @@ fn known(sets: &[h_agent_experts::Set]) -> String {
     names.join(", ")
 }
 
-
 fn now_secs() -> i64 {
     h_agent_core::now_millis() / 1000
 }
@@ -915,7 +918,8 @@ mod tests {
     #[test]
     fn a_lease_flag_keeps_the_millisecond_budget() {
         let mut err = Vec::new();
-        let opt = parse(&args(&["run", "reviewers", "--lease-ms", "2500"]), &mut err).expect("parse");
+        let opt =
+            parse(&args(&["run", "reviewers", "--lease-ms", "2500"]), &mut err).expect("parse");
         assert_eq!(opt.lease_ms, Some(2500));
     }
 

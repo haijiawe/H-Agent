@@ -83,8 +83,6 @@ pub fn record(
     Ok(target)
 }
 
-
-
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -104,7 +104,8 @@ fn parse(args: &[String], usage: &str, stderr: &mut dyn Write) -> std::result::R
                 let value = match value {
                     Some(value) => value,
                     None => {
-                        let _ = writeln!(stderr, "h-agent schedule: flag needs an argument: -{name}");
+                        let _ =
+                            writeln!(stderr, "h-agent schedule: flag needs an argument: -{name}");
                         let _ = stderr.write_all(usage.as_bytes());
                         return Err(EXIT_USAGE);
                     }
@@ -193,7 +194,6 @@ fn parse_instant(text: &str) -> std::result::Result<i64, String> {
         year, month, day, hour, minute, second,
     ))
 }
-
 
 fn registry(dir: &Path) -> Registry {
     Registry::open(dir.join("schedule"))
@@ -428,7 +428,11 @@ fn remove(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i3
     };
     let registry = registry(&dir);
     if let Err(err) = registry.remove(&id) {
-        let _ = writeln!(stderr, "h-agent schedule remove: {}", one_line(err.message()));
+        let _ = writeln!(
+            stderr,
+            "h-agent schedule remove: {}",
+            one_line(err.message())
+        );
         return EXIT_FAILURE;
     }
     if flags.json {

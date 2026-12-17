@@ -38,12 +38,12 @@ pub mod summarizer;
 #[path = "context/untrusted.rs"]
 pub mod untrusted;
 
+#[path = "events/consumed.rs"]
+pub mod consumed;
 #[path = "events/dispatch.rs"]
 pub mod dispatch;
 #[path = "events/err.rs"]
 pub mod err;
-#[path = "events/consumed.rs"]
-pub mod consumed;
 #[path = "events/hooks.rs"]
 pub mod hooks;
 #[path = "events/inbox.rs"]
@@ -57,6 +57,9 @@ pub use agent::{
 };
 pub use agent::{DistillError, DistillReport, Distiller, Wanted};
 pub use cancel::{Cancel, Cause};
+pub use consumed::{
+    fold_consumed_work, is_empty_completion, ConsumedWork, TurnConsumption, TurnWork,
+};
 pub use dispatch::{Dispatch, EventView, Listener, Problem};
 pub use err::{
     cancelled_error, code_of, is_cancelled, provider_error, refusal_error, retry_after_of,
@@ -70,9 +73,6 @@ pub use history::{
 pub use hooks::{
     is_hook_phase, Hook, HookCall, HookOutcome, Hooks, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
     HOOK_PHASES,
-};
-pub use consumed::{
-    fold_consumed_work, is_empty_completion, ConsumedWork, TurnConsumption, TurnWork,
 };
 pub use inbox::{Inbox, Msg, Target};
 pub use payload::{

@@ -489,7 +489,7 @@ mod tests {
         cfg.memory.embedding.endpoint = "http://127.0.0.1:9/v1/embeddings".to_string();
         cfg.memory.embedding.model = "test-embedding".to_string();
         cfg.memory.embedding.api_key_env = format!(
-            "AGENT_TEST_MISSING_KEY_{}_{}",
+            "H_AGENT_TEST_MISSING_KEY_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

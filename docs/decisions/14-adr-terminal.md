@@ -20,7 +20,7 @@ ConPTY 买得到的是 `vim`、`htop`、进度条原地刷新。这些是**人�
 
 ## 3. 形态
 
-- 传输：`GET /api/sessions/{id}/terminal`，WebSocket 升级，子协议 `agent.v1`。它与事件流共用同一个握手函数 `ws_upgrade`——升级头、Origin 检查、`Sec-WebSocket-Accept`、子协议回声都在那里，所以两条 socket 的鉴权规则不会走散。
+- 传输：`GET /api/sessions/{id}/terminal`，WebSocket 升级，子协议 `h-agent.v1`。它与事件流共用同一个握手函数 `ws_upgrade`——升级头、Origin 检查、`Sec-WebSocket-Accept`、子协议回声都在那里，所以两条 socket 的鉴权规则不会走散。
 - 客户端 → 服务端，两种帧：`{"kind":"run","command":"…","cwd":"…"}`、`{"kind":"cancel"}`。判别字段是 `kind`。
 - 服务端 → 客户端，四种帧，都带 `protocol: 1`：`start{command,cwd}`、`output{stream:"stdout"|"stderr",text}`、`exit{exitCode,durationMs,cancelled,stdoutTail,stderrTail}`、`denied{reason}`。一条 `output` 帧只装一条流，stdout 与 stderr 各有各的帧。
 - `start` 在进程启动之前发出：客户端没收到 `start`，就说明什么都没跑。`exitCode` 为 `-1` 表示进程没跑起来（被拒或起不来），原因在 `terminal/end` 的 `message` 里——`exit` 帧不带 `message`，它只报数字。

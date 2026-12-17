@@ -1073,7 +1073,6 @@ impl ClientImpl {
             self.name
         )))
     }
-
 }
 
 impl Client for ClientImpl {

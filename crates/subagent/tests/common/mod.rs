@@ -134,7 +134,10 @@ impl Provider for ScriptedProvider {
             .expect("responses lock")
             .pop_front()
             .ok_or_else(|| {
-                h_agent_core::Error::new(h_agent_core::ErrorKind::Invalid, "no more scripted responses")
+                h_agent_core::Error::new(
+                    h_agent_core::ErrorKind::Invalid,
+                    "no more scripted responses",
+                )
             })?;
         match response {
             Response::Deltas(deltas) => Ok(Box::new(ScriptedStream {

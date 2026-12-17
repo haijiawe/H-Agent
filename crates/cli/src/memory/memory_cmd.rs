@@ -136,7 +136,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return EXIT_USAGE;
     };
     if command.starts_with('-') {
-        let _ = writeln!(stderr, "h-agent memory: expected a command, got {command:?}");
+        let _ = writeln!(
+            stderr,
+            "h-agent memory: expected a command, got {command:?}"
+        );
         let _ = stderr.write_all(USAGE.as_bytes());
         return EXIT_USAGE;
     }

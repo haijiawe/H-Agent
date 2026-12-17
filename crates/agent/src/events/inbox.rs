@@ -201,7 +201,7 @@ pub fn splice_with_outcome(
     if let Some(outcome) = outcome {
         payload["outcome"] = json!(outcome);
     }
-    let mut ev = Event::new(session, EventType::AGENT_INBOX, Some(payload));
+    let mut ev = Event::new(session, EventType::H_AGENT_INBOX, Some(payload));
     // The queue belongs to no turn or step, so the envelope leaves both zero.
     ev.turn = 0;
     ev.step = 0;
@@ -230,7 +230,7 @@ pub fn claim(session: &str, target: Target, existing: &Inbox) -> Option<Event> {
 pub fn set_paused(session: &str, paused: bool) -> Event {
     let mut ev = Event::new(
         session,
-        EventType::AGENT_INBOX,
+        EventType::H_AGENT_INBOX,
         Some(json!({"paused": paused})),
     );
     ev.turn = 0;
@@ -402,7 +402,7 @@ pub fn apply_change(inbox: &mut Inbox, ev: &Event) -> InboxChange {
         }
         return InboxChange::default();
     }
-    if ev.typ != EventType::AGENT_INBOX.as_str() {
+    if ev.typ != EventType::H_AGENT_INBOX.as_str() {
         return InboxChange::default();
     }
     let Some(payload) = ev.payload.as_ref() else {
@@ -643,7 +643,7 @@ mod tests {
         );
         let mut bad = Event::new(
             "s",
-            EventType::AGENT_INBOX,
+            EventType::H_AGENT_INBOX,
             Some(json!({
                 "target": Target::NextTurn.as_str(),
                 "start": 1,
@@ -814,7 +814,7 @@ mod tests {
         // not invent a source or a 1970 timestamp for it.
         let legacy = Event::new(
             "s",
-            EventType::AGENT_INBOX,
+            EventType::H_AGENT_INBOX,
             Some(json!({
                 "target": "next-turn",
                 "start": 2,

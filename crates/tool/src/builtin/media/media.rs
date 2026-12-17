@@ -96,7 +96,7 @@ impl Tool for ReadMediaTool {
             name: "read_media".into(),
             description: "Inspect an audio/video file: container, duration, codecs, resolution, \
                 sample rate and channels. `frames` needs an operator-supplied ffmpeg; `transcript` \
-                needs AGENT_ASR_CMD; `attach` returns the whole file (max 8 MiB) as a media part. \
+                needs H_AGENT_ASR_CMD; `attach` returns the whole file (max 8 MiB) as a media part. \
                 Missing engines fail with an explicit code, never an empty answer. Paths outside \
                 the workspace need \"escalate\":true."
                 .into(),
@@ -105,7 +105,7 @@ impl Tool for ReadMediaTool {
                 "properties":{
                     "path":{"type":"string","description":"Workspace-relative path; absolute needs escalate:true."},
                     "frames":{"type":"integer","minimum":1,"maximum":12,"description":"Video stills; needs ffmpeg."},
-                    "transcript":{"type":"boolean","description":"Audio transcript; needs AGENT_ASR_CMD."},
+                    "transcript":{"type":"boolean","description":"Audio transcript; needs H_AGENT_ASR_CMD."},
                     "attach":{"type":"string","enum":["auto","audio","video"],"description":"Whole file as a media part; max 8 MiB."},
                     "escalate":{"type":"boolean","description":"Approve this one read outside the workspace."}
                 },
@@ -979,9 +979,13 @@ fn find_mp3_frame(data: &[u8]) -> Option<usize> {
 
 fn mp3_bitrate(version: u8, index: u8) -> u32 {
     let table: [u32; 16] = if version == 3 {
-        [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
+        ]
     } else {
-        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
+        [
+            0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
+        ]
     };
     table.get(usize::from(index)).copied().unwrap_or(0)
 }
@@ -1076,7 +1080,8 @@ fn walk_moov(
     for (kind, payload, payload_end) in boxes(data, start, end) {
         match &kind {
             b"mvhd" => {
-                if let Some((timescale, duration)) = parse_time_header(&data[payload..payload_end]) {
+                if let Some((timescale, duration)) = parse_time_header(&data[payload..payload_end])
+                {
                     if timescale > 0 && duration > 0 {
                         info.duration_seconds = Some(duration as f64 / f64::from(timescale));
                     }
@@ -1111,7 +1116,8 @@ fn walk_mdia(data: &[u8], start: usize, end: usize, track: &mut Mp4Track) {
     for (kind, payload, payload_end) in boxes(data, start, end) {
         match &kind {
             b"mdhd" => {
-                if let Some((timescale, duration)) = parse_time_header(&data[payload..payload_end]) {
+                if let Some((timescale, duration)) = parse_time_header(&data[payload..payload_end])
+                {
                     track.timescale = timescale;
                     track.duration = duration;
                 }
@@ -1313,7 +1319,7 @@ fn extract_frames(
     duration: f64,
     count: usize,
 ) -> std::result::Result<(Vec<h_agent_llm::ContentPart>, Vec<String>), Result> {
-    let program = std::env::var("AGENT_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+    let program = std::env::var("H_AGENT_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
     let mut parts = Vec::new();
     let mut notes = Vec::new();
     let mut total = 0usize;
@@ -1344,7 +1350,7 @@ fn extract_frames(
                 return Err(Result::error(
                     CODE_MEDIA_DECODER,
                     format!(
-                    "read_media: cannot run ffmpeg ({program}): {}; install ffmpeg or set AGENT_FFMPEG",
+                    "read_media: cannot run ffmpeg ({program}): {}; install ffmpeg or set H_AGENT_FFMPEG",
                     error.message()
                 ),
                 ))
@@ -1392,10 +1398,10 @@ fn extract_frames(
 }
 
 fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result> {
-    let template = std::env::var("AGENT_ASR_CMD").map_err(|_| {
+    let template = std::env::var("H_AGENT_ASR_CMD").map_err(|_| {
         Result::error(
             CODE_MEDIA_ASR,
-            "read_media: transcription needs an operator-supplied command; set AGENT_ASR_CMD \
+            "read_media: transcription needs an operator-supplied command; set H_AGENT_ASR_CMD \
              (use {input} where the audio path goes, e.g. \"whisper-cli -f {input} -otxt\")",
         )
     })?;
@@ -1403,7 +1409,7 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
     let Some(program) = words.next() else {
         return Err(Result::error(
             CODE_MEDIA_ASR,
-            "read_media: AGENT_ASR_CMD is empty",
+            "read_media: H_AGENT_ASR_CMD is empty",
         ));
     };
     let input = path.display().to_string();
@@ -1411,7 +1417,7 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
     if !template.contains("{input}") {
         return Err(Result::error(
             CODE_MEDIA_ASR,
-            "read_media: AGENT_ASR_CMD must contain {input} so the audio path is passed explicitly",
+            "read_media: H_AGENT_ASR_CMD must contain {input} so the audio path is passed explicitly",
         ));
     }
     let command = h_agent_exec::Command::new(program)
@@ -1421,7 +1427,10 @@ fn transcribe(path: &Path, display: &str) -> std::result::Result<String, Result>
     let result = h_agent_exec::Pipe.run(command).map_err(|error| {
         Result::error(
             CODE_MEDIA_ASR,
-            format!("read_media: cannot run AGENT_ASR_CMD: {}", error.message()),
+            format!(
+                "read_media: cannot run H_AGENT_ASR_CMD: {}",
+                error.message()
+            ),
         )
     })?;
     if result.exit_code != 0 {
@@ -1459,7 +1468,10 @@ mod tests {
     }
 
     impl Runner for QueuedReplies {
-        fn run(&self, command: h_agent_exec::Command) -> h_agent_core::Result<h_agent_exec::Result> {
+        fn run(
+            &self,
+            command: h_agent_exec::Command,
+        ) -> h_agent_core::Result<h_agent_exec::Result> {
             let joined = command.args.join(" ");
             let start = joined.find("__H_FS_").expect("script carries a marker");
             let rest = &joined[start..];
@@ -1649,12 +1661,12 @@ mod tests {
         }
     }
 
-    /// Run manually against a producer the parser did not write. `AGENT_MEDIA_MP4`
+    /// Run manually against a producer the parser did not write. `H_AGENT_MEDIA_MP4`
     /// names the file; without it the test is a no-op-by-ignore.
     #[test]
-    #[ignore = "reads a real MP4 named by AGENT_MEDIA_MP4; run with --ignored"]
+    #[ignore = "reads a real MP4 named by H_AGENT_MEDIA_MP4; run with --ignored"]
     fn a_real_mp4_reports_its_tracks() {
-        let Ok(path) = std::env::var("AGENT_MEDIA_MP4") else {
+        let Ok(path) = std::env::var("H_AGENT_MEDIA_MP4") else {
             return;
         };
         let workspace = Path::new(&path)
@@ -1745,12 +1757,12 @@ mod tests {
     fn a_missing_frame_engine_is_named_not_silently_omitted() {
         let root = scratch("frames-missing");
         fs::write(root.join("clip.mp4"), mp4_bytes()).expect("write mp4");
-        let old = std::env::var_os("AGENT_FFMPEG");
-        std::env::set_var("AGENT_FFMPEG", "agent-no-such-ffmpeg");
+        let old = std::env::var_os("H_AGENT_FFMPEG");
+        std::env::set_var("H_AGENT_FFMPEG", "agent-no-such-ffmpeg");
         let result = run_args(&root, json!({"path": "clip.mp4", "frames": 1}));
         match old {
-            Some(value) => std::env::set_var("AGENT_FFMPEG", value),
-            None => std::env::remove_var("AGENT_FFMPEG"),
+            Some(value) => std::env::set_var("H_AGENT_FFMPEG", value),
+            None => std::env::remove_var("H_AGENT_FFMPEG"),
         }
         assert!(result.is_error, "{}", result.output);
         assert_eq!(result.code, CODE_MEDIA_DECODER);
@@ -1761,12 +1773,12 @@ mod tests {
     fn a_missing_asr_engine_is_named_not_faked() {
         let root = scratch("asr-missing");
         fs::write(root.join("tone.wav"), wav_bytes(1, 8_000, 16, 8_000)).expect("write wav");
-        let old = std::env::var_os("AGENT_ASR_CMD");
-        std::env::set_var("AGENT_ASR_CMD", "agent-no-such-asr {input}");
+        let old = std::env::var_os("H_AGENT_ASR_CMD");
+        std::env::set_var("H_AGENT_ASR_CMD", "agent-no-such-asr {input}");
         let result = run_args(&root, json!({"path": "tone.wav", "transcript": true}));
         match old {
-            Some(value) => std::env::set_var("AGENT_ASR_CMD", value),
-            None => std::env::remove_var("AGENT_ASR_CMD"),
+            Some(value) => std::env::set_var("H_AGENT_ASR_CMD", value),
+            None => std::env::remove_var("H_AGENT_ASR_CMD"),
         }
         assert!(result.is_error, "{}", result.output);
         assert_eq!(result.code, CODE_MEDIA_ASR);
@@ -1779,30 +1791,30 @@ mod tests {
     /// transcription — only that an installed engine's output reaches the
     /// caller instead of being dropped on a code path no test ever entered.
     #[test]
-    #[ignore = "needs AGENT_STUB_MEDIA_ENGINE; run with --ignored"]
+    #[ignore = "needs H_AGENT_STUB_MEDIA_ENGINE; run with --ignored"]
     fn the_configured_engines_output_reaches_the_result() {
-        let Ok(engine) = std::env::var("AGENT_STUB_MEDIA_ENGINE") else {
+        let Ok(engine) = std::env::var("H_AGENT_STUB_MEDIA_ENGINE") else {
             return;
         };
         let root = scratch("engines-stub");
         fs::write(root.join("clip.mp4"), mp4_bytes()).expect("write mp4");
         fs::write(root.join("tone.wav"), wav_bytes(1, 8_000, 16, 8_000)).expect("write wav");
 
-        let old_ffmpeg = std::env::var_os("AGENT_FFMPEG");
-        let old_asr = std::env::var_os("AGENT_ASR_CMD");
-        std::env::set_var("AGENT_FFMPEG", &engine);
-        std::env::set_var("AGENT_ASR_CMD", format!("{engine} --asr {{input}}"));
+        let old_ffmpeg = std::env::var_os("H_AGENT_FFMPEG");
+        let old_asr = std::env::var_os("H_AGENT_ASR_CMD");
+        std::env::set_var("H_AGENT_FFMPEG", &engine);
+        std::env::set_var("H_AGENT_ASR_CMD", format!("{engine} --asr {{input}}"));
 
         let frames = run_args(&root, json!({"path": "clip.mp4", "frames": 2}));
         let transcript = run_args(&root, json!({"path": "tone.wav", "transcript": true}));
 
         match old_ffmpeg {
-            Some(value) => std::env::set_var("AGENT_FFMPEG", value),
-            None => std::env::remove_var("AGENT_FFMPEG"),
+            Some(value) => std::env::set_var("H_AGENT_FFMPEG", value),
+            None => std::env::remove_var("H_AGENT_FFMPEG"),
         }
         match old_asr {
-            Some(value) => std::env::set_var("AGENT_ASR_CMD", value),
-            None => std::env::remove_var("AGENT_ASR_CMD"),
+            Some(value) => std::env::set_var("H_AGENT_ASR_CMD", value),
+            None => std::env::remove_var("H_AGENT_ASR_CMD"),
         }
 
         assert!(!frames.is_error, "{}", frames.output);

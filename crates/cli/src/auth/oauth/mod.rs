@@ -36,11 +36,11 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Refresh five minutes before the reported expiry so a token cannot die
 /// between the expiry check and the provider receiving the request.
 const REFRESH_SKEW_SECS: i64 = 5 * 60;
-/// Header of the DPAPI blob this CLI has always written. It keeps its old
-/// spelling because it is a file format marker, not the product name: changing
-/// it would make every credential file on disk unreadable, and the reader below
-/// distinguishes an encrypted blob from plaintext by exactly these bytes.
-const DPAPI_MAGIC: &[u8] = b"AGENT_EVOLUTION-DPAPI-1\n";
+/// Header of the DPAPI blob written by this CLI. The reader distinguishes an
+/// encrypted blob from plaintext by exactly these bytes, so this marker moves
+/// with the H-Agent rename and there is no compatibility layer for the old
+/// spelling: 0.2.x uses `~/.h-agent` and a fresh credential file format.
+const DPAPI_MAGIC: &[u8] = b"H_AGENT_DPAPI_1\n";
 const CHATGPT_AUTH_CLAIM: &str = "https://api.openai.com/auth";
 /// GitHub Copilot names an account host in the short-lived token's `proxy-ep`
 /// parameter. This is the documented individual fallback when it does not.

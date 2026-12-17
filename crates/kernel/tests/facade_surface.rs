@@ -152,13 +152,20 @@ fn host_authoring_seams_and_defaults_are_on_the_facade() {
         .expect("at least one builtin workbench");
     assert!(!workbench.slug.is_empty());
 
-    let _builder = BuildOptions::builder(&cfg, Arc::clone(&provider), "model", &temp.path, ".", "read-only")
-        .provider_name("stub")
-        .approver(Some(Arc::clone(&approver)))
-        .asker(Some(Arc::clone(&asker)))
-        .exec_sandbox(Some(Arc::clone(&sandbox)))
-        .limits(DefaultLimits)
-        .workbench(Some(workbench));
+    let _builder = BuildOptions::builder(
+        &cfg,
+        Arc::clone(&provider),
+        "model",
+        &temp.path,
+        ".",
+        "read-only",
+    )
+    .provider_name("stub")
+    .approver(Some(Arc::clone(&approver)))
+    .asker(Some(Arc::clone(&asker)))
+    .exec_sandbox(Some(Arc::clone(&sandbox)))
+    .limits(DefaultLimits)
+    .workbench(Some(workbench));
 
     let log_path = temp.path.join("session.log");
     let store = Store::open(
@@ -170,13 +177,7 @@ fn host_authoring_seams_and_defaults_are_on_the_facade() {
     )
     .expect("open log");
     let log: Arc<dyn EventLog> = Arc::new(store);
-    let mut options = AgentOptions::new(
-        provider,
-        log,
-        "test-model",
-        "facade-session",
-        ".",
-    );
+    let mut options = AgentOptions::new(provider, log, "test-model", "facade-session", ".");
     let defaults = AgentDefaults::new(Config::defaults(), "stub", &temp.path);
     let _: ContextBudget = defaults.context_budget();
     let _: CachePolicy = defaults.cache_policy();

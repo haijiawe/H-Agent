@@ -398,7 +398,7 @@ impl DaemonClient {
     fn headers(&self, idempotency: Option<&str>) -> Vec<(String, String)> {
         let mut headers = vec![
             ("Authorization".into(), format!("Bearer {}", self.token)),
-            ("X-AGENT-Protocol".into(), "1".into()),
+            ("X-H-Agent-Protocol".into(), "1".into()),
             ("Origin".into(), self.origin.clone()),
         ];
         if let Some(key) = idempotency {

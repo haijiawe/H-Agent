@@ -8,7 +8,7 @@ import { installRuntimeDiagnostics } from './state/app/runtimeDiagnostics';
 // 展示字体走系统衬线（Georgia / Palatino / 宋体），不把 Web Font 塞进首屏。
 import './styles/base/tokens.css';
 import './styles.css';
-// 字号接线：放在 styles.css 之后，用 --agent-font-size-* 覆盖主要文字表面。
+// 字号接线：放在 styles.css 之后，用 --h-agent-font-size-* 覆盖主要文字表面。
 // 覆盖了哪些、没覆盖哪些写在文件头（settings 那一轮实测的清单）。
 import './styles/base/typography.css';
 // composer/状态栏/工具面板的版式修复：必须排在 styles.css 之后才能覆盖它。

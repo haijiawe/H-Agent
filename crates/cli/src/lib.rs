@@ -363,7 +363,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Commit hash injected by the release workflow; `unknown` for a working-tree
 /// build. `build.rs` shortens a full SHA to twelve hex characters.
-pub const COMMIT: &str = match option_env!("AGENT_BUILD_COMMIT") {
+pub const COMMIT: &str = match option_env!("H_AGENT_BUILD_COMMIT") {
     Some(commit) => commit,
     None => "unknown",
 };
@@ -410,7 +410,7 @@ docs: docs/README.md
 
 /// The compiler that built this binary, captured by `build.rs`.
 pub fn rust_version() -> &'static str {
-    option_env!("AGENT_RUSTC_VERSION").unwrap_or("unknown")
+    option_env!("H_AGENT_RUSTC_VERSION").unwrap_or("unknown")
 }
 
 /// The platform name used on the wire: Go spelled macOS `darwin`, and the
@@ -615,7 +615,7 @@ fn llm_api(api: h_agent_config::subscription::WireApi) -> h_agent_llm::Api {
 /// Build LLM client options from the operator config.
 ///
 /// `provider` selects the wire dialect; an empty value keeps the historical
-/// `AGENT_PROVIDER` fallback inside `h-agent-llm`. `caFile` is passed here and
+/// `H_AGENT_PROVIDER` fallback inside `h-agent-llm`. `caFile` is passed here and
 /// nowhere else: the tool HTTP client already honoured it, but the LLM client
 /// used to be built with `Options::default()` and silently ignored a private CA.
 /// Whether the configured OAuth section belongs to the provider this process
@@ -674,7 +674,7 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
             _ => None,
         });
     let effective_api = explicit_api.or(preset_api);
-    let env_base = std::env::var("AGENT_BASE_URL").unwrap_or_default();
+    let env_base = std::env::var("H_AGENT_BASE_URL").unwrap_or_default();
     let preset_base = if explicit_api.is_some() && explicit_api != preset_api {
         ""
     } else {
@@ -687,7 +687,7 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
     let base_url = if !cfg.base_url.trim().is_empty() {
         cfg.base_url.trim().to_string()
     } else if !env_base.trim().is_empty() {
-        // The client reads AGENT_BASE_URL itself; keeping this empty preserves
+        // The client reads H_AGENT_BASE_URL itself; keeping this empty preserves
         // the documented env-over-preset order.
         String::new()
     } else if !provider_base.is_empty() {
@@ -787,7 +787,7 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         cache,
         api_key_provider: if let Some(name) = custom_key_env {
             // A custom platform may point at a dedicated variable instead of
-            // the process-wide AGENT_API_KEY. The variable wins, but
+            // the process-wide H_AGENT_API_KEY. The variable wins, but
             // a stored token is still the fallback so rotating by environment
             // does not strand an existing installation when the variable is
             // temporarily absent.
@@ -801,7 +801,7 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
                 if let Some(source) = &fallback {
                     return source();
                 }
-                if let Ok(value) = std::env::var("AGENT_API_KEY") {
+                if let Ok(value) = std::env::var("H_AGENT_API_KEY") {
                     if !value.trim().is_empty() {
                         return Ok(value);
                     }
@@ -947,7 +947,10 @@ pub fn build_provider(
         }
         routes.push(built);
     }
-    Ok((std::sync::Arc::new(h_agent_llm::Fallback::new(routes)), label))
+    Ok((
+        std::sync::Arc::new(h_agent_llm::Fallback::new(routes)),
+        label,
+    ))
 }
 
 #[cfg(test)]

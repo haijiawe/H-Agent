@@ -196,7 +196,6 @@ fn concurrent_records_for_one_lead_get_unique_ordered_sequences() {
     }
 }
 
-
 #[test]
 fn two_independent_journal_instances_arbitrate_sequences_through_the_file_lock() {
     let root = temp_dir("cross-process-like");
@@ -223,7 +222,11 @@ fn two_independent_journal_instances_arbitrate_sequences_through_the_file_lock()
             .map(|handle| handle.join().expect("join"))
             .collect();
         seqs.sort_unstable();
-        assert_eq!(seqs, (1..=threads).collect::<Vec<_>>(), "no repeats, no gaps");
+        assert_eq!(
+            seqs,
+            (1..=threads).collect::<Vec<_>>(),
+            "no repeats, no gaps"
+        );
     });
     let journal = Journal::open(&root).expect("open reader");
     let entries = journal.entries("shared-lead").expect("entries");

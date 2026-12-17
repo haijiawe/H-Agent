@@ -120,7 +120,7 @@ impl BrowserCheck {
 }
 
 pub(crate) fn node_program() -> String {
-    std::env::var("AGENT_NODE").unwrap_or_else(|_| "node".to_string())
+    std::env::var("H_AGENT_NODE").unwrap_or_else(|_| "node".to_string())
 }
 
 fn node_is_new_enough() -> bool {
@@ -142,12 +142,12 @@ fn node_is_new_enough() -> bool {
         .is_some_and(|major| major >= 22)
 }
 
-/// The Chromium browser this machine will use. `AGENT_BROWSER` wins; the
+/// The Chromium browser this machine will use. `H_AGENT_BROWSER` wins; the
 /// fallback mirrors the helper's own discovery order so the tool list and the
 /// runtime agree.
 pub(crate) fn find_browser() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(explicit) = std::env::var_os("AGENT_BROWSER") {
+    if let Some(explicit) = std::env::var_os("H_AGENT_BROWSER") {
         candidates.push(PathBuf::from(explicit));
     }
     #[cfg(windows)]
@@ -613,7 +613,7 @@ impl Tool for RemoteBrowserCheck {
 
         let index = REMOTE_NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = format!(
-            ".agent/browser-checks/{}-{}-{}",
+            ".h-agent/browser-checks/{}-{}-{}",
             std::process::id(),
             index,
             std::time::SystemTime::now()
@@ -854,8 +854,7 @@ static REMOTE_NEXT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn write_helper(prefix: &str) -> std::io::Result<PathBuf> {
     for _ in 0..16 {
         let id = h_agent_core::new_id().map_err(|error| std::io::Error::other(error.message()))?;
-        let path =
-            std::env::temp_dir().join(format!("{prefix}-{}-{id}.mjs", std::process::id()));
+        let path = std::env::temp_dir().join(format!("{prefix}-{}-{id}.mjs", std::process::id()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]

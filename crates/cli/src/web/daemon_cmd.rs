@@ -100,7 +100,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "stop" => run_stop(&args[1..], stdout, stderr),
         "status" => run_status(&args[1..], stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent daemon: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent daemon: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -658,7 +661,7 @@ fn request_shutdown(addr: &str, token: &str) -> std::io::Result<u16> {
     .map_err(|err| std::io::Error::other(one_line(err.message())))?;
     let headers = vec![
         ("Authorization".to_string(), format!("Bearer {token}")),
-        ("X-AGENT-Protocol".to_string(), "1".to_string()),
+        ("X-H-Agent-Protocol".to_string(), "1".to_string()),
         ("Origin".to_string(), format!("http://{addr}")),
     ];
     let response = client

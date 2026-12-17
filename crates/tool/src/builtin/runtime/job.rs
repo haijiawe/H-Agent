@@ -162,7 +162,7 @@ fn next_job_id() -> String {
 }
 
 /// Canonical kernel run records for process jobs live beside the frozen
-/// `.agent/jobs/<id>.json` CLI manifests, under `.agent/runs/<id>/run.json`.
+/// `.h-agent/jobs/<id>.json` CLI manifests, under `.h-agent/runs/<id>/run.json`.
 fn run_store(workspace: &Path) -> RunStore {
     RunStore::new(crate::state::dir(workspace).join("runs"))
 }
@@ -456,7 +456,7 @@ impl JobManager {
                 if let Ok(record) = serde_json::from_slice::<JobManifest>(&bytes) {
                     let status = record.status;
                     let mut out = ToolResult::ok(format!(
-                        "job submitted to the daemon: {id}\ncommand: {command}\nlog: .agent/jobs/{id}.log\nstatus: {status}\n{JOB_SCOPE_NOTE}\nuse action=status or action=output with id={id}"
+                        "job submitted to the daemon: {id}\ncommand: {command}\nlog: .h-agent/jobs/{id}.log\nstatus: {status}\n{JOB_SCOPE_NOTE}\nuse action=status or action=output with id={id}"
                     ));
                     out.meta.insert("action".into(), json!("start"));
                     out.meta.insert("id".into(), json!(id));
@@ -475,7 +475,7 @@ impl JobManager {
                     "job_daemon_unacknowledged",
                     format!(
                         "job: wrote the daemon request for {id}, but no manifest appeared within {}s; \
-                         the request is still in .agent/jobs/requests and may yet run. Check action=status before retrying, \
+                         the request is still in .h-agent/jobs/requests and may yet run. Check action=status before retrying, \
                          or remove the request if the daemon is gone",
                         DAEMON_ACK.as_secs()
                     ),
@@ -1423,7 +1423,7 @@ impl Tool for JobTool {
         }
         h_agent_llm::ToolSpec {
             name: "job".into(),
-            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .agent/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `h-agent job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
+            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .h-agent/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `h-agent job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
             schema,
         }
     }
@@ -1488,7 +1488,7 @@ impl Tool for JobTool {
                     }
                     Ok(Lookup::Ambiguous) => ToolResult::error(
                         receipt::CODE_AMBIGUOUS,
-                        "job: this idempotencyKey was claimed but no result was recorded; a job may have started. Check action=list and the .agent/jobs manifests before doing anything else. Nothing started now. Use a new key only if you intend to start another job.",
+                        "job: this idempotencyKey was claimed but no result was recorded; a job may have started. Check action=list and the .h-agent/jobs manifests before doing anything else. Nothing started now. Use a new key only if you intend to start another job.",
                     ),
                     Ok(Lookup::Conflict) => ToolResult::error(
                         receipt::CODE_CONFLICT,
@@ -1671,7 +1671,8 @@ pub fn stop_daemon(workspace: &Path, timeout: Duration) -> Result<(), String> {
         // and has cancelled its owned jobs. Checking it as well as the pid lets
         // an in-process host (tests, embedders) report a clean stop; the CLI's
         // daemon is a separate process, so normally the pid also exits.
-        if !h_agent_exec::process_alive(manifest.pid) || !daemon_manifest_path(&workspace).exists() {
+        if !h_agent_exec::process_alive(manifest.pid) || !daemon_manifest_path(&workspace).exists()
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -2260,7 +2261,7 @@ mod tests {
     #[test]
     fn a_log_past_the_cap_keeps_the_newest_bytes_and_counts_the_rest() {
         let dir = scratch("dropped");
-        let jobs = dir.join(".agent").join("jobs");
+        let jobs = dir.join(".h-agent").join("jobs");
         fs::create_dir_all(&jobs).expect("jobs dir");
         let extra = 4321usize;
         // The head and the tail are distinguishable, so "kept the newest" is a
@@ -2348,7 +2349,7 @@ mod tests {
     #[test]
     fn a_manifest_from_an_earlier_process_is_orphaned_not_running() {
         let dir = scratch("recover");
-        let jobs = dir.join(".agent").join("jobs");
+        let jobs = dir.join(".h-agent").join("jobs");
         fs::create_dir_all(&jobs).expect("jobs dir");
         fs::write(jobs.join("jold.log"), b"old output\n").expect("log");
         fs::write(
@@ -2410,7 +2411,7 @@ mod tests {
         );
         assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
 
-        let manifests = fs::read_dir(dir.join(".agent").join("jobs"))
+        let manifests = fs::read_dir(dir.join(".h-agent").join("jobs"))
             .expect("jobs dir")
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
@@ -2446,7 +2447,7 @@ mod tests {
         assert!(refused.is_error, "{}", refused.output);
         assert_eq!(refused.code, receipt::CODE_AMBIGUOUS);
         assert!(
-            !dir.join(".agent").join("jobs").exists(),
+            !dir.join(".h-agent").join("jobs").exists(),
             "nothing may start under an ambiguous key"
         );
     }
@@ -2475,7 +2476,7 @@ mod tests {
         ));
         assert!(second.is_error, "{}", second.output);
         assert_eq!(second.code, receipt::CODE_CONFLICT);
-        let manifests = fs::read_dir(dir.join(".agent").join("jobs"))
+        let manifests = fs::read_dir(dir.join(".h-agent").join("jobs"))
             .expect("jobs dir")
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
@@ -2497,7 +2498,7 @@ mod tests {
         ));
         assert!(refused.is_error, "{}", refused.output);
         assert_eq!(refused.code, receipt::CODE_UNAVAILABLE);
-        assert!(!dir.join(".agent").join("jobs").exists());
+        assert!(!dir.join(".h-agent").join("jobs").exists());
     }
 
     #[test]

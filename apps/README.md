@@ -27,6 +27,6 @@
 
 ## 相关
 
-- [desktop/README.md](desktop/README.md) — 构建方式、`AGENT_BIN`、两个窗口缺陷的完整复盘
+- [desktop/README.md](desktop/README.md) — 构建方式、`H_AGENT_BIN`、两个窗口缺陷的完整复盘
 - [web/](../web/README.md) — 壳里显示的那份界面
 - [docs/records/13-handover.md](../docs/records/13-handover.md) — 坑清单，含这两条窗口事故

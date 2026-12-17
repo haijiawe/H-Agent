@@ -5,7 +5,7 @@
 //! stale the moment the toolchain changes, so the value is read once from the
 //! compiler that actually builds this binary.
 //!
-//! The commit is injected by the release workflow as `AGENT_BUILD_COMMIT`.
+//! The commit is injected by the release workflow as `H_AGENT_BUILD_COMMIT`.
 //! A working-tree build leaves it unset, which is why `--version` prints
 //! `unknown` there. The release job verifies the short hash it injected, so a
 //! release cannot silently go back to claiming a working-tree build.
@@ -13,7 +13,7 @@
 use std::process::Command;
 
 fn build_commit() -> String {
-    let raw = std::env::var("AGENT_BUILD_COMMIT")
+    let raw = std::env::var("H_AGENT_BUILD_COMMIT")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -27,8 +27,8 @@ fn build_commit() -> String {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=AGENT_BUILD_COMMIT");
-    println!("cargo:rustc-env=AGENT_BUILD_COMMIT={}", build_commit());
+    println!("cargo:rerun-if-env-changed=H_AGENT_BUILD_COMMIT");
+    println!("cargo:rustc-env=H_AGENT_BUILD_COMMIT={}", build_commit());
     let version = Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string()))
         .arg("--version")
         .output()
@@ -43,5 +43,5 @@ fn main() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
-    println!("cargo:rustc-env=AGENT_RUSTC_VERSION={version}");
+    println!("cargo:rustc-env=H_AGENT_RUSTC_VERSION={version}");
 }

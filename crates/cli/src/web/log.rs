@@ -39,7 +39,6 @@ impl EventLog for ServerLog {
     }
 }
 
-
 /// Close a turn a dead process left open, but only when no live host owns it.
 ///
 /// `h-agent chat --resume` already does this for its own log. `h-agent web`
@@ -132,7 +131,7 @@ mod tests {
     #[test]
     fn a_stale_host_log_refuses_to_append_after_the_lease_moves() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-web-log-lease-{}-{}",
+            "h-agent-web-log-lease-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -140,13 +139,13 @@ mod tests {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).expect("scratch dir");
-        let server = Arc::new(h_agent_server::Server::new(
-            h_agent_server::api::Options {
+        let server = Arc::new(
+            h_agent_server::Server::new(h_agent_server::api::Options {
                 data_dir: dir.clone(),
                 ..Default::default()
-            },
-        )
-        .expect("server"));
+            })
+            .expect("server"),
+        );
         let id = "s_01weblease0000000000000000001";
         let lease = Arc::new(SessionLease::acquire(&dir, id).expect("first lease"));
         let log = ServerLog {

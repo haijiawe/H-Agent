@@ -95,7 +95,7 @@ export interface WorkspaceHostApi {
   reset(): void;
 }
 
-export const HOST_STORAGE_KEY = 'agent.morrow.host.v2';
+export const HOST_STORAGE_KEY = 'h-agent.morrow.host.v2';
 // v2 is kept so existing custom layouts survive. Normalization maps the retired
 // team / presents tabs into 'run' and drops search / checkpoints.
 const HOST_STORAGE_VERSION = 2;

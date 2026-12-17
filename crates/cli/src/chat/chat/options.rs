@@ -225,10 +225,9 @@ pub(super) fn parse_chat_flags(
                     "ssh" => opts.ssh = val,
                     "ssh-workspace" => opts.ssh_workspace = val,
                     "ssh-port" => {
-                        opts.ssh_port =
-                            Some(crate::remote::parse_port(&val).map_err(|err| {
-                                usage_error(stderr, &format!("h-agent chat: {err}\n"))
-                            })?)
+                        opts.ssh_port = Some(crate::remote::parse_port(&val).map_err(|err| {
+                            usage_error(stderr, &format!("h-agent chat: {err}\n"))
+                        })?)
                     }
                     "ssh-identity" => opts.ssh_identity = val,
                     "goal" => opts.goal = val,

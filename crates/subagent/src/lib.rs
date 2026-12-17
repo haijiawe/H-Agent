@@ -29,10 +29,10 @@ pub mod names;
 pub mod cancel_file;
 #[path = "lifecycle/child.rs"]
 pub mod child;
-#[path = "lifecycle/fork.rs"]
-pub(crate) mod fork;
 #[path = "lifecycle/continuation.rs"]
 pub mod continuation;
+#[path = "lifecycle/fork.rs"]
+pub(crate) mod fork;
 #[path = "lifecycle/lock.rs"]
 pub mod lock;
 #[path = "lifecycle/options.rs"]
@@ -70,7 +70,7 @@ pub use continuation::{
     agent_message, settlement_notice, settlement_summary, with_result_guidance, RESULT_GUIDANCE,
 };
 pub use control::{
-    control_tools, CODE_BUSY, CODE_NO_CHILD, CODE_NOT_AUTHORIZED, CODE_WAIT_TIMEOUT,
+    control_tools, CODE_BUSY, CODE_NOT_AUTHORIZED, CODE_NO_CHILD, CODE_WAIT_TIMEOUT,
     INTERRUPT_NAME, LIST_NAME, SEND_NAME, WAIT_NAME,
 };
 pub use descriptor::{Descriptor, Inherit, Mode, ToolFilter, SUBAGENT_DESCRIPTOR_VERSION};

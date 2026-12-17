@@ -627,9 +627,9 @@ fn the_patch_contains_a_new_source_file_but_not_agent_scratch() {
     create_worktree(&root, &worktree, "agent-repair-patch", &base).expect("worktree");
     exclude_agent_scratch(&worktree).expect("exclude");
     fs::write(worktree.join("new.py"), "print('new')\n").expect("new file");
-    fs::create_dir_all(worktree.join(".agent").join("checkpoints")).expect("scratch dir");
+    fs::create_dir_all(worktree.join(".h-agent").join("checkpoints")).expect("scratch dir");
     fs::write(
-        worktree.join(".agent").join("checkpoints").join("0.bin"),
+        worktree.join(".h-agent").join("checkpoints").join("0.bin"),
         "x",
     )
     .expect("scratch");
@@ -638,7 +638,7 @@ fn the_patch_contains_a_new_source_file_but_not_agent_scratch() {
     let patch = write_patch(&run_root, &worktree, &base, &status).expect("patch");
     let body = fs::read_to_string(&patch).expect("patch body");
     assert!(body.contains("new.py"), "{body}");
-    assert!(!body.contains(".agent"), "{body}");
+    assert!(!body.contains(".h-agent"), "{body}");
     let worktree_arg = worktree.to_string_lossy().to_string();
     git_text(&root, &["worktree", "remove", "--force", &worktree_arg]).expect("remove worktree");
     let _ = fs::remove_dir_all(root);
@@ -712,9 +712,9 @@ fn agent_checkpoints_are_excluded_from_the_repair_diff() {
     let worktree = root.join("repair-worktree");
     create_worktree(&root, &worktree, "agent-repair-scratch", &base).expect("worktree");
     exclude_agent_scratch(&worktree).expect("exclude");
-    fs::create_dir_all(worktree.join(".agent").join("checkpoints")).expect("scratch dir");
+    fs::create_dir_all(worktree.join(".h-agent").join("checkpoints")).expect("scratch dir");
     fs::write(
-        worktree.join(".agent").join("checkpoints").join("0.bin"),
+        worktree.join(".h-agent").join("checkpoints").join("0.bin"),
         "x",
     )
     .expect("scratch");

@@ -51,7 +51,7 @@ pub(crate) const GENERAL: Suite = Suite {
     name: "general",
     flag: "general",
     dir_name: "general",
-    env_var: "AGENT_GENERAL_CARDS",
+    env_var: "H_AGENT_GENERAL_CARDS",
     embedded: &[
         include_str!("../../../../../tests/golden/general/g1-research.json"),
         include_str!("../../../../../tests/golden/general/g2-document.json"),
@@ -73,7 +73,7 @@ pub(crate) const KERNEL: Suite = Suite {
     name: "kernel",
     flag: "kernel",
     dir_name: "kernel",
-    env_var: "AGENT_KERNEL_CARDS",
+    env_var: "H_AGENT_KERNEL_CARDS",
     embedded: &[
         include_str!("../../../../../tests/golden/kernel/k1-constraint.json"),
         include_str!("../../../../../tests/golden/kernel/k2-tool-recovery.json"),

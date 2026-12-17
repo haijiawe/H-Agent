@@ -181,14 +181,14 @@ impl RemoteShell {
              bwrap --ro-bind / / --bind {workspace} {workspace} --tmpfs /tmp --dev /dev --proc /proc \
              --unshare-pid --die-with-parent --new-session --chdir {workspace} \
              --setenv HOME {home} --setenv TMPDIR /tmp \
-             /bin/sh -lc 'printf %s AGENT_SANDBOX_OK'\n",
+             /bin/sh -lc 'printf %s H_AGENT_SANDBOX_OK'\n",
             home = shell_quote(&home),
             workspace = shell_quote(&self.workspace),
         );
         let exec = self.ssh_command(script, Some(Duration::from_secs(20)));
         match Pipe.run(exec) {
             Ok(result)
-                if result.exit_code == 0 && result.stdout.starts_with(b"AGENT_SANDBOX_OK") =>
+                if result.exit_code == 0 && result.stdout.starts_with(b"H_AGENT_SANDBOX_OK") =>
             {
                 RemoteSandbox::Bubblewrap {
                     workspace: self.workspace.clone(),
@@ -349,7 +349,7 @@ impl RemoteShell {
 /// The writable HOME a sandboxed command gets. It lives inside the workspace
 /// because nothing outside the workspace may be written.
 fn sandbox_home(workspace: &str) -> String {
-    format!("{}/.agent/sandbox-home", workspace.trim_end_matches('/'))
+    format!("{}/.h-agent/sandbox-home", workspace.trim_end_matches('/'))
 }
 
 /// One line from a failed probe, preferring stderr.
@@ -450,7 +450,7 @@ mod tests {
             .expect("remote")
             .with_sandbox(RemoteSandbox::Bubblewrap {
                 workspace: "/srv/it's here".into(),
-                home: "/srv/it's here/.agent/sandbox-home".into(),
+                home: "/srv/it's here/.h-agent/sandbox-home".into(),
             });
         let command = remote.command("printf '%s\\n' hi", Duration::from_secs(9));
         let last = command.args.last().expect("remote command");

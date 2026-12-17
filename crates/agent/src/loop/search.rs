@@ -286,7 +286,6 @@ impl SearchingRunner {
         }
         None
     }
-
 }
 
 impl ToolRunner for SearchingRunner {

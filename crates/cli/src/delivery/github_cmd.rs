@@ -52,7 +52,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "save" => save(&opt, stdout, stderr),
         "remove" => remove(&opt, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent github: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent github: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }

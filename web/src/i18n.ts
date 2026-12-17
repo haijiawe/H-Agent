@@ -432,7 +432,7 @@ const ZH: Record<string, string> = {
   "settings.custom.protocol.anthropic": "Anthropic Messages",
   "settings.custom.baseUrl": "API 地址",
   "settings.custom.apiKeyEnv": "凭据环境变量",
-  "settings.custom.apiKeyEnvHint": "可选。填写后从该变量读取 key，缺失时回退到已保存的令牌或全局 AGENT_API_KEY。",
+  "settings.custom.apiKeyEnvHint": "可选。填写后从该变量读取 key，缺失时回退到已保存的令牌或全局 H_AGENT_API_KEY。",
   "settings.custom.key": "API 密钥",
   "settings.custom.keyPlaceholder": "sk-…（留空则稍后单独设置）",
   "settings.custom.keyKeepPlaceholder": "留空则保留现有凭据",
@@ -2967,7 +2967,7 @@ const listeners = new Set<() => void>();
 
 function readLocale(): Locale {
   try {
-    const stored = globalThis.localStorage?.getItem('agent.ui-locale');
+    const stored = globalThis.localStorage?.getItem('h-agent.ui-locale');
     return stored === 'en' ? 'en' : 'zh';
   } catch {
     return 'zh';
@@ -2985,7 +2985,7 @@ export async function setLocale(next: Locale): Promise<void> {
   if (next === 'en' && english === null) await loadEnglish();
   locale = next;
   try {
-    globalThis.localStorage?.setItem('agent.ui-locale', next);
+    globalThis.localStorage?.setItem('h-agent.ui-locale', next);
   } catch {
     // A browser that refuses storage still gets the in-memory switch.
   }

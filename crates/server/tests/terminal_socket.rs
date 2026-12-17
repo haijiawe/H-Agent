@@ -5,7 +5,9 @@
 //! frames, cancellation, and the read-only refusal. Whether a process actually
 //! starts is the CLI's test to make, and it does.
 
-use h_agent_server::api::{Options, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
+use h_agent_server::api::{
+    Options, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink,
+};
 use h_agent_server::{Server, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::fs;
@@ -191,7 +193,7 @@ impl Fixture {
         let origin = format!("http://{}", self.addr);
         let content_type = "application/json; charset=utf-8";
         let mut headers = vec![
-            ("X-AGENT-Protocol", "1"),
+            ("X-H-Agent-Protocol", "1"),
             ("Origin", origin.as_str()),
             ("Authorization", bearer.as_str()),
             ("Content-Type", content_type),
@@ -221,7 +223,7 @@ impl Fixture {
     }
 
     /// Open the terminal socket the way a browser does: cookie credential and
-    /// subprotocol, no Authorization and no X-AGENT-Protocol header.
+    /// subprotocol, no Authorization and no X-H-Agent-Protocol header.
     fn upgrade(&self, session: &str) -> TcpStream {
         let mut stream = TcpStream::connect(&self.addr).expect("connect ws");
         stream
@@ -236,7 +238,7 @@ impl Fixture {
              Sec-WebSocket-Version: 13\r\n\
              Sec-WebSocket-Protocol: {WS_SUBPROTOCOL}\r\n\
              Origin: http://{}\r\n\
-             Cookie: agent_token={}\r\n\r\n",
+             Cookie: h_agent_token={}\r\n\r\n",
             self.addr, self.addr, self.token
         );
         stream.write_all(request.as_bytes()).expect("send upgrade");

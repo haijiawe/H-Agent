@@ -942,13 +942,18 @@ impl SubagentWorkers {
             // A setup failure is the runner's problem, not this worker's: the
             // dispatcher records it as a failed worker either way, but the note
             // names who to blame.
-            Err(err) => Ok(h_agent_team::WorkerResult::failed(err.message().to_string())),
+            Err(err) => Ok(h_agent_team::WorkerResult::failed(
+                err.message().to_string(),
+            )),
         }
     }
 }
 
 impl h_agent_team::WorkerRunner for SubagentWorkers {
-    fn run(&self, call: &h_agent_team::Call<'_>) -> h_agent_core::Result<h_agent_team::WorkerResult> {
+    fn run(
+        &self,
+        call: &h_agent_team::Call<'_>,
+    ) -> h_agent_core::Result<h_agent_team::WorkerResult> {
         // Mail that arrived before the run is part of the prompt, which is what
         // makes a worker's starting state reproducible from its transcript.
         let mut prompt = call.prompt().to_string();
@@ -1003,9 +1008,10 @@ impl h_agent_team::WorkerRunner for SubagentWorkers {
                     // The assigned task already succeeded. A board read error
                     // while looking for optional extra work must not flip the
                     // whole worker to failed and reopen that completed task.
-                    total
-                        .note
-                        .push_str(&format!("; could not claim the next board task: {}", error.message()));
+                    total.note.push_str(&format!(
+                        "; could not claim the next board task: {}",
+                        error.message()
+                    ));
                     break;
                 }
             };
@@ -1046,7 +1052,9 @@ impl h_agent_team::WorkerRunner for SubagentWorkers {
                 total.note.push_str(&format!("; {failure}"));
                 break;
             }
-            total.note.push_str(&format!("; task {}: {}", task.id, result.note));
+            total
+                .note
+                .push_str(&format!("; task {}: {}", task.id, result.note));
             if !result.text.is_empty() {
                 if !total.text.is_empty() {
                     total.text.push_str("\n\n");
@@ -1099,7 +1107,8 @@ impl h_agent_tool::ptc::ScriptAgents for WorkerAgents {
         &self,
         spec: &h_agent_tool::ptc::AgentSpec,
     ) -> std::result::Result<h_agent_tool::ptc::AgentRun, String> {
-        let mut worker = h_agent_team::WorkerSpec::new(worker_name(&spec.name), spec.prompt.clone());
+        let mut worker =
+            h_agent_team::WorkerSpec::new(worker_name(&spec.name), spec.prompt.clone());
         worker.tools = spec.tools.clone();
         worker.persona = Some(spec.persona.clone()).filter(|slug| !slug.trim().is_empty());
         worker.isolate = spec.isolate;
@@ -1209,7 +1218,10 @@ pub fn empty_schema() -> Value {
 /// bytes are never written, which is what lets a decorator redact a secret without
 /// putting it back into the log. Image `parts` are not in the payload and are
 /// preserved by the loop.
-pub fn plugin_hook(host: Arc<h_agent_plugin::Host>, plugin: impl Into<String>) -> h_agent_agent::Hook {
+pub fn plugin_hook(
+    host: Arc<h_agent_plugin::Host>,
+    plugin: impl Into<String>,
+) -> h_agent_agent::Hook {
     let plugin = plugin.into();
     let name = plugin.clone();
     h_agent_agent::Hook::new(name, move |call| run_plugin_hook(&host, &plugin, call))
@@ -1407,7 +1419,6 @@ fn tool_result_from_json(
     })
 }
 
-
 // ---------------------------------------------------------------------------
 // Workflows
 // ---------------------------------------------------------------------------
@@ -1562,7 +1573,10 @@ impl WorkflowTool {
         is_active(&self.root, job_id)
     }
 
-    fn load_record(&self, job_id: &str) -> std::result::Result<Option<h_agent_team::RunRecord>, String> {
+    fn load_record(
+        &self,
+        job_id: &str,
+    ) -> std::result::Result<Option<h_agent_team::RunRecord>, String> {
         let store = self.store();
         match store.load(job_id) {
             Ok(Some(record)) => return Ok(Some(record)),
@@ -1666,7 +1680,11 @@ impl WorkflowTool {
                 let _ = store.save(&record);
                 return ToolResult::error(
                     CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: run {}: {}", workflow.name, err.message()),
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: run {}: {}",
+                        workflow.name,
+                        err.message()
+                    ),
                 );
             }
             Err(_) => {
@@ -1678,7 +1696,10 @@ impl WorkflowTool {
                 let _ = store.save(&record);
                 return ToolResult::error(
                     CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: run {}: worker panicked", workflow.name),
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: run {}: worker panicked",
+                        workflow.name
+                    ),
                 );
             }
         };
@@ -1725,7 +1746,8 @@ impl WorkflowTool {
         let mut out = ToolResult::ok(text);
         out.truncated = cut;
         out.meta.insert("jobId".into(), json!(job_id));
-        out.meta.insert("status".into(), json!(record.status.as_str()));
+        out.meta
+            .insert("status".into(), json!(record.status.as_str()));
         out.meta.insert("workflow".into(), json!(record.name));
         attach_report_meta(&mut out, &report);
         match record.status {
@@ -1759,20 +1781,17 @@ impl WorkflowTool {
                 )
             }
             Err(why) => {
-                return ToolResult::error(
-                    CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
-                )
+                return ToolResult::error(CODE_IO_ERROR, format!("{WORKFLOW_TOOL_NAME}: {why}"))
             }
         };
         self.settle_if_stale(&store, job_id, &mut record);
-        let report = record
-            .result
-            .as_ref()
-            .and_then(|value| serde_json::from_value::<h_agent_team::WorkflowReport>(value.clone()).ok());
+        let report = record.result.as_ref().and_then(|value| {
+            serde_json::from_value::<h_agent_team::WorkflowReport>(value.clone()).ok()
+        });
         let mut out = ToolResult::ok(render_run(&record, report.as_ref()));
         out.meta.insert("jobId".into(), json!(record.id));
-        out.meta.insert("status".into(), json!(record.status.as_str()));
+        out.meta
+            .insert("status".into(), json!(record.status.as_str()));
         out.meta.insert("workflow".into(), json!(record.name));
         if let Some(report) = &report {
             attach_report_meta(&mut out, report);
@@ -1815,7 +1834,11 @@ impl WorkflowTool {
             "owner process {} is no longer tracking this run",
             record.owner_pid.unwrap_or(0)
         );
-        if store.record_path(job_id).map(|path| path.exists()).unwrap_or(false) {
+        if store
+            .record_path(job_id)
+            .map(|path| path.exists())
+            .unwrap_or(false)
+        {
             match store.orphan_stale(
                 job_id,
                 h_agent_exec::process_alive,
@@ -1832,9 +1855,9 @@ impl WorkflowTool {
         }
         // Legacy `job.json` rows live outside the canonical store; settle them
         // in memory when their owner is gone or their lease is stale.
-        let live_owner_elsewhere = record.owner_pid.is_some_and(|pid| {
-            pid != std::process::id() && h_agent_exec::process_alive(pid)
-        });
+        let live_owner_elsewhere = record
+            .owner_pid
+            .is_some_and(|pid| pid != std::process::id() && h_agent_exec::process_alive(pid));
         if !self.is_active(job_id) && (!live_owner_elsewhere || record.lease_expired_now()) {
             record.settle(h_agent_team::RunStatus::Orphaned, None, Some(message));
         }
@@ -1845,10 +1868,7 @@ impl WorkflowTool {
         let mut records = match store.list() {
             Ok(records) => records,
             Err(error) => {
-                return ToolResult::error(
-                    CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: {error}"),
-                )
+                return ToolResult::error(CODE_IO_ERROR, format!("{WORKFLOW_TOOL_NAME}: {error}"))
             }
         };
         records.retain(|record| record.kind == "workflow");
@@ -1900,7 +1920,12 @@ impl WorkflowTool {
     /// Re-run a terminal workflow job on its existing board synchronously.
     /// Completed steps stay completed; steps that failed, were skipped, or
     /// were cut off by cancellation run again.
-    fn resume(&self, job_id: &str, workflow: &h_agent_team::Workflow, background: bool) -> ToolResult {
+    fn resume(
+        &self,
+        job_id: &str,
+        workflow: &h_agent_team::Workflow,
+        background: bool,
+    ) -> ToolResult {
         if background {
             return ToolResult::error(
                 ERR_BAD_ARGS,
@@ -1926,10 +1951,7 @@ impl WorkflowTool {
                 )
             }
             Err(why) => {
-                return ToolResult::error(
-                    CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
-                )
+                return ToolResult::error(CODE_IO_ERROR, format!("{WORKFLOW_TOOL_NAME}: {why}"))
             }
         };
         if record.kind != "workflow" {
@@ -1984,7 +2006,11 @@ impl WorkflowTool {
             Err(err) => {
                 return ToolResult::error(
                     CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: resume {}: {}", workflow.name, err.message()),
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: resume {}: {}",
+                        workflow.name,
+                        err.message()
+                    ),
                 )
             }
         };
@@ -2022,7 +2048,8 @@ impl WorkflowTool {
         let mut out = ToolResult::ok(text);
         out.truncated = cut;
         out.meta.insert("jobId".into(), json!(job_id));
-        out.meta.insert("status".into(), json!(record.status.as_str()));
+        out.meta
+            .insert("status".into(), json!(record.status.as_str()));
         out.meta.insert("workflow".into(), json!(record.name));
         out.meta.insert("resumed".into(), json!(true));
         attach_report_meta(&mut out, &report);
@@ -2050,10 +2077,7 @@ impl WorkflowTool {
                 )
             }
             Err(error) => {
-                return ToolResult::error(
-                    CODE_IO_ERROR,
-                    format!("{WORKFLOW_TOOL_NAME}: {error}"),
-                )
+                return ToolResult::error(CODE_IO_ERROR, format!("{WORKFLOW_TOOL_NAME}: {error}"))
             }
         };
         if record.status != h_agent_team::RunStatus::Running {
@@ -2100,7 +2124,8 @@ impl WorkflowTool {
         };
         drop(board);
         let store = self.store();
-        let mut record = h_agent_team::RunRecord::new(job_id.clone(), "workflow", workflow.name.clone());
+        let mut record =
+            h_agent_team::RunRecord::new(job_id.clone(), "workflow", workflow.name.clone());
         record.renew_lease(h_agent_team::DEFAULT_LEASE_MS);
         if let Err(err) = store.save(&record) {
             return ToolResult::error(
@@ -2243,7 +2268,10 @@ fn attach_report_meta(out: &mut ToolResult, report: &h_agent_team::WorkflowRepor
     }
 }
 
-fn render_run(record: &h_agent_team::RunRecord, report: Option<&h_agent_team::WorkflowReport>) -> String {
+fn render_run(
+    record: &h_agent_team::RunRecord,
+    report: Option<&h_agent_team::WorkflowReport>,
+) -> String {
     let mut out = format!(
         "workflow job {} ({}): {}\n",
         record.id,
@@ -2707,7 +2735,10 @@ mod tests {
             problems: Vec::new(),
         };
         let rendered = render_workflow(&report);
-        assert!(rendered.contains("  output:\n    first line\n    second line\n"), "{rendered}");
+        assert!(
+            rendered.contains("  output:\n    first line\n    second line\n"),
+            "{rendered}"
+        );
     }
 
     #[test]
@@ -2765,13 +2796,7 @@ mod tests {
 
         let succeeding = Arc::new(h_agent_team::RecordingRunner::succeeding());
         let runner: Arc<dyn h_agent_team::WorkerRunner> = succeeding.clone();
-        let resumer = WorkflowTool::new(
-            runner,
-            boards.clone(),
-            base.clone(),
-            2,
-            Limits::default(),
-        );
+        let resumer = WorkflowTool::new(runner, boards.clone(), base.clone(), 2, Limits::default());
         let resumed = resumer.call(workflow_call(json!({
             "path": "flows/resume.json",
             "resume": job_id
@@ -2779,16 +2804,26 @@ mod tests {
         assert!(!resumed.is_error, "{}", resumed.output);
         assert_eq!(resumed.meta.get("status"), Some(&json!("completed")));
         assert_eq!(resumed.meta.get("resumed"), Some(&json!(true)));
-        assert!(resumed.output.contains("read (reused)"), "{}", resumed.output);
+        assert!(
+            resumed.output.contains("read (reused)"),
+            "{}",
+            resumed.output
+        );
         assert!(resumed.output.contains("test (ok)"), "{}", resumed.output);
-        assert_eq!(succeeding.calls(), 1, "the completed step must not run again");
+        assert_eq!(
+            succeeding.calls(),
+            1,
+            "the completed step must not run again"
+        );
         let record = h_agent_team::RunStore::new(&boards)
             .load(&job_id)
             .expect("load")
             .expect("record");
         assert_eq!(record.status, h_agent_team::RunStatus::Completed);
 
-        let running = resumer.call(workflow_call(json!({"path": "flows/resume.json", "resume": job_id, "background": true})));
+        let running = resumer.call(workflow_call(
+            json!({"path": "flows/resume.json", "resume": job_id, "background": true}),
+        ));
         assert!(running.is_error);
         assert_eq!(running.code, ERR_BAD_ARGS);
         let _ = std::fs::remove_dir_all(&base);
@@ -2868,7 +2903,11 @@ mod tests {
         let polled = tool.call(workflow_call(json!({"job": "wf-orphan"})));
         assert!(polled.is_error, "{}", polled.output);
         assert_eq!(polled.meta.get("status"), Some(&json!("orphaned")));
-        assert!(polled.output.contains("no longer tracking"), "{}", polled.output);
+        assert!(
+            polled.output.contains("no longer tracking"),
+            "{}",
+            polled.output
+        );
         let saved = store.load("wf-orphan").expect("load").expect("record");
         assert_eq!(saved.status, h_agent_team::RunStatus::Orphaned);
         assert!(saved.finished_at.is_some());
@@ -3148,7 +3187,10 @@ mod tests {
                 .pull(true),
         );
         let report = h_agent_team::run::run(&plan, &board, &workers);
-        assert!(!report.ok(), "a failed pulled task must still fail the report: {report:?}");
+        assert!(
+            !report.ok(),
+            "a failed pulled task must still fail the report: {report:?}"
+        );
         assert_eq!(
             report.tasks,
             h_agent_team::TaskCounts {
@@ -3206,13 +3248,14 @@ mod tests {
     fn the_team_tool_passes_pull_defaults_and_member_overrides_to_workers() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        let runner: Arc<dyn h_agent_team::WorkerRunner> =
-            Arc::new(h_agent_team::RecordingRunner::from_fn(move |call: &h_agent_team::Call<'_>| {
+        let runner: Arc<dyn h_agent_team::WorkerRunner> = Arc::new(
+            h_agent_team::RecordingRunner::from_fn(move |call: &h_agent_team::Call<'_>| {
                 sink.lock()
                     .expect("seen")
                     .push((call.name().to_string(), call.spec.pull));
                 Ok(h_agent_team::WorkerResult::ok("done"))
-            }));
+            }),
+        );
         let base = scratch("team-tool-pull");
         let tool = TeamTool::new(runner, base.join("teams"), 2, Limits::default());
         let mut request = call(json!({
@@ -3227,7 +3270,10 @@ mod tests {
         assert!(!out.is_error, "{}", out.output);
         let mut seen = seen.lock().expect("seen").clone();
         seen.sort();
-        assert_eq!(seen, vec![("alpha".to_string(), true), ("beta".to_string(), false)]);
+        assert_eq!(
+            seen,
+            vec![("alpha".to_string(), true), ("beta".to_string(), false)]
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

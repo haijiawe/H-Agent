@@ -39,7 +39,7 @@
   `crates/sandbox/tests/linux.rs`，在工作区内写成功、在外被拒、在 `read-only` 下写被拒、
   按名字授权的 `extra_write` 路径可用、`allow_net = false` 时不能连到宿主监听器
   （`allow_net = true` 时 `connected`）；本机 WSL 上分别用默认 bwrap 和
-  `AGENT_BWRAP=` 强制 Landlock 各跑过五个用例。
+  `H_AGENT_BWRAP=` 强制 Landlock 各跑过五个用例。
   macOS 的 `sandbox-exec` 受同样待遇：`sandbox macos-latest` job 在 `crates/{sandbox,exec}/**`
   或依赖解析改动时跑 `crates/sandbox/tests/macos.rs`，在真 macOS 内核上断言模式矩阵、工作区
   写范围、`read-only`、`extra_write` 与两个方向的网络。
@@ -70,7 +70,7 @@
   实测 `%TEMP%` 9 s、`AppData\Local` 11 s、`AppData` 20 s、用户目录根 25 s。每个目录每个身份只付一次——
   重复授权靠先问 ACL 来跳过，超过两秒的停顿会打印它在做什么。`%TEMP%` 的写 ACE 有一个刻意的例外：
   它不授给每个工作区自己的 package SID，也不是共享 capability，而是把子进程的 `TEMP`/`TMP`
-  指到一个每工作区私有的 `%TEMP%\agent-scratch\<profile-hash>`，只授权那个小目录；否则每来一个
+  指到一个每工作区私有的 `%TEMP%\h-agent-scratch\<profile-hash>`，只授权那个小目录；否则每来一个
   新工作区都会重写整个临时目录并永久多一条 `S-1-15-2-*` ACE。本机曾在 `%TEMP%` 上积累 278 条
   这样的 ACE，单次授权从 9 s 涨到 80–100 s；共享 capability 的版本又会让所有工作区读到彼此的
   临时文件，被 `windows_reads_are_granted_only_where_asked` 当场抓住。工作区路径会在

@@ -235,12 +235,7 @@ impl Claim {
     /// Finish a receipt and fold the "could not record" consequence into the
     /// tool result in one place: mark the result failed, keep the existing
     /// output, and tell the caller not to retry the key.
-    pub fn finish_tool(
-        self,
-        mut result: ToolResult,
-        outcome: &str,
-        remedy: &str,
-    ) -> ToolResult {
+    pub fn finish_tool(self, mut result: ToolResult, outcome: &str, remedy: &str) -> ToolResult {
         match self.finish(&result) {
             Ok(()) => {
                 result

@@ -2,9 +2,9 @@
 //!
 //! Two sinks, both off until an environment variable names one:
 //!
-//! - `AGENT_OTEL_FILE` writes JSON Lines to a file. A collector's
+//! - `H_AGENT_OTEL_FILE` writes JSON Lines to a file. A collector's
 //!   `filelog` receiver can read it, and a local operator can read it with `jq`.
-//! - `AGENT_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
+//! - `H_AGENT_OTLP_ENDPOINT` POSTs OTLP/JSON to that URL, e.g.
 //!   `http://127.0.0.1:4318/v1/traces`. This one used to be refused on the
 //!   grounds that it would grow a second network stack; that reason expired when
 //!   `h-agent-net` arrived for the market client, so the sink now reuses
@@ -14,8 +14,8 @@
 //! on stderr once and then dropped, because a collector being down is not a
 //! reason to lose the answer the user already paid for.
 //!
-//! Prices are opt-in too: `AGENT_PRICE_INPUT_PER_M`,
-//! `AGENT_PRICE_OUTPUT_PER_M` and `AGENT_PRICE_CACHED_PER_M` are USD per
+//! Prices are opt-in too: `H_AGENT_PRICE_INPUT_PER_M`,
+//! `H_AGENT_PRICE_OUTPUT_PER_M` and `H_AGENT_PRICE_CACHED_PER_M` are USD per
 //! million tokens. With no price set, the span says `priced: false` rather than
 //! inventing a zero-dollar cost.
 
@@ -47,12 +47,12 @@ struct Usage {
 }
 
 pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
-    let file = std::env::var("AGENT_OTEL_FILE")
+    let file = std::env::var("H_AGENT_OTEL_FILE")
         .ok()
         .map(|path| path.trim().to_string())
         .filter(|path| !path.is_empty())
         .map(PathBuf::from);
-    let otlp = match std::env::var("AGENT_OTLP_ENDPOINT") {
+    let otlp = match std::env::var("H_AGENT_OTLP_ENDPOINT") {
         Ok(endpoint) if !endpoint.trim().is_empty() => {
             let endpoint = endpoint.trim().to_string();
             if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
@@ -62,7 +62,7 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 // neither http nor https would fail on every export later, and a
                 // warning nobody sees until then is not a warning.
                 eprintln!(
-                    "agent otel: AGENT_OTLP_ENDPOINT={endpoint:?} is not an \
+                    "agent otel: H_AGENT_OTLP_ENDPOINT={endpoint:?} is not an \
                      http(s) URL; OTLP export is off"
                 );
                 None
@@ -124,14 +124,14 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 };
                 let cache_write = if split_known { usage.cache_write } else { 0 };
                 let cache_read = if split_known { usage.cache_read } else { 0 };
-                let priced = price("AGENT_PRICE_INPUT_PER_M", billed_input)
-                    + price("AGENT_PRICE_INPUT_PER_M", cache_write)
-                    + price("AGENT_PRICE_OUTPUT_PER_M", usage.output)
-                    + price("AGENT_PRICE_CACHED_PER_M", cache_read);
+                let priced = price("H_AGENT_PRICE_INPUT_PER_M", billed_input)
+                    + price("H_AGENT_PRICE_INPUT_PER_M", cache_write)
+                    + price("H_AGENT_PRICE_OUTPUT_PER_M", usage.output)
+                    + price("H_AGENT_PRICE_CACHED_PER_M", cache_read);
                 let priced_any = [
-                    "AGENT_PRICE_INPUT_PER_M",
-                    "AGENT_PRICE_OUTPUT_PER_M",
-                    "AGENT_PRICE_CACHED_PER_M",
+                    "H_AGENT_PRICE_INPUT_PER_M",
+                    "H_AGENT_PRICE_OUTPUT_PER_M",
+                    "H_AGENT_PRICE_CACHED_PER_M",
                 ]
                 .iter()
                 .any(|name| {
@@ -147,22 +147,22 @@ pub fn dispatch(session: &str, model: &str, provider: &str) -> Dispatch {
                 let span = json!({
                     "traceId": trace_id(&session),
                     "spanId": span_id(&session, event.turn),
-                    "name": "agent.turn",
+                    "name": "h-agent.turn",
                     "kind": "internal",
                     "attributes": {
                         "session.id": session,
-                        "agent.session.id": session,
+                        "h-agent.session.id": session,
                         "gen_ai.system": provider,
                         "gen_ai.request.model": model,
                         "gen_ai.usage.input_tokens": usage.input,
                         "gen_ai.usage.output_tokens": usage.output,
                         "gen_ai.usage.cache_read_tokens": usage.cache_read,
                         "gen_ai.usage.cache_write_tokens": usage.cache_write,
-                        "agent.turn": event.turn,
-                        "agent.turn.reason": payload.get("reason").cloned().unwrap_or(Value::Null),
-                        "agent.turn.steps": payload.get("steps").cloned().unwrap_or(Value::Null),
-                        "agent.cost.usd": priced,
-                        "agent.cost.priced": priced_any,
+                        "h-agent.turn": event.turn,
+                        "h-agent.turn.reason": payload.get("reason").cloned().unwrap_or(Value::Null),
+                        "h-agent.turn.steps": payload.get("steps").cloned().unwrap_or(Value::Null),
+                        "h-agent.cost.usd": priced,
+                        "h-agent.cost.priced": priced_any,
                     }
                 });
                 if let Some(path) = &file {
@@ -338,13 +338,13 @@ mod tests {
         let span = json!({
             "traceId": "0123456789abcdef0123456789abcdef",
             "spanId": "0123456789abcdef",
-            "name": "agent.turn",
+            "name": "h-agent.turn",
             "attributes": {
                 "gen_ai.usage.input_tokens": 12,
-                "agent.cost.usd": 0.5,
-                "agent.cost.priced": true,
+                "h-agent.cost.usd": 0.5,
+                "h-agent.cost.priced": true,
                 "gen_ai.system": "openai",
-                "agent.turn.reason": Value::Null,
+                "h-agent.turn.reason": Value::Null,
             }
         });
         let payload = otlp_payload(&span);
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(resource[0]["value"]["stringValue"], SERVICE_NAME);
 
         let exported = &payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
-        assert_eq!(exported["name"], "agent.turn");
+        assert_eq!(exported["name"], "h-agent.turn");
         assert_eq!(exported["traceId"], "0123456789abcdef0123456789abcdef");
         assert_eq!(exported["kind"], 1);
         let attributes = exported["attributes"].as_array().expect("attributes");
@@ -369,8 +369,8 @@ mod tests {
             by_key("gen_ai.usage.input_tokens").unwrap()["intValue"],
             "12"
         );
-        assert_eq!(by_key("agent.cost.usd").unwrap()["doubleValue"], 0.5);
-        assert_eq!(by_key("agent.cost.priced").unwrap()["boolValue"], true);
+        assert_eq!(by_key("h-agent.cost.usd").unwrap()["doubleValue"], 0.5);
+        assert_eq!(by_key("h-agent.cost.priced").unwrap()["boolValue"], true);
         assert_eq!(by_key("gen_ai.system").unwrap()["stringValue"], "openai");
     }
 
@@ -417,7 +417,7 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/traces");
-        std::env::set_var("AGENT_OTLP_ENDPOINT", &endpoint);
+        std::env::set_var("H_AGENT_OTLP_ENDPOINT", &endpoint);
         let dispatch = dispatch("s_otlp", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         dispatch.emit(&EventView::new(
@@ -432,7 +432,7 @@ mod tests {
             1,
             Some(&json!({"reason": "completed", "steps": 1})),
         ));
-        std::env::remove_var("AGENT_OTLP_ENDPOINT");
+        std::env::remove_var("H_AGENT_OTLP_ENDPOINT");
 
         let request = collector.join().expect("collector");
         let text = String::from_utf8_lossy(&request);
@@ -442,7 +442,7 @@ mod tests {
             text.lines().next().unwrap_or_default()
         );
         assert!(text.contains("\"resourceSpans\""), "body: {text}");
-        assert!(text.contains("\"agent.turn\""), "body: {text}");
+        assert!(text.contains("\"h-agent.turn\""), "body: {text}");
         assert!(
             text.contains("\"gen_ai.usage.input_tokens\""),
             "body: {text}"
@@ -452,10 +452,10 @@ mod tests {
     #[test]
     fn price_is_per_million_and_never_negative() {
         let _env = env_guard();
-        std::env::set_var("AGENT_TEST_PRICE", "10");
-        assert!((price("AGENT_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
-        assert_eq!(price("AGENT_TEST_PRICE", 0), 0.0);
-        std::env::remove_var("AGENT_TEST_PRICE");
+        std::env::set_var("H_AGENT_TEST_PRICE", "10");
+        assert!((price("H_AGENT_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
+        assert_eq!(price("H_AGENT_TEST_PRICE", 0), 0.0);
+        std::env::remove_var("H_AGENT_TEST_PRICE");
     }
 
     #[test]
@@ -470,8 +470,8 @@ mod tests {
                 .unwrap_or(0)
         ));
         let _ = std::fs::remove_file(&path);
-        std::env::set_var("AGENT_OTEL_FILE", &path);
-        std::env::set_var("AGENT_PRICE_INPUT_PER_M", "1");
+        std::env::set_var("H_AGENT_OTEL_FILE", &path);
+        std::env::set_var("H_AGENT_PRICE_INPUT_PER_M", "1");
         let dispatch = dispatch("s_test", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         let usage = json!({
@@ -492,10 +492,10 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("span file");
         let span: Value = serde_json::from_str(text.trim()).expect("one JSON span");
         assert_eq!(span["attributes"]["gen_ai.usage.input_tokens"], 1_000_000);
-        assert_eq!(span["attributes"]["agent.cost.priced"], true);
-        assert!((span["attributes"]["agent.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
-        std::env::remove_var("AGENT_OTEL_FILE");
-        std::env::remove_var("AGENT_PRICE_INPUT_PER_M");
+        assert_eq!(span["attributes"]["h-agent.cost.priced"], true);
+        assert!((span["attributes"]["h-agent.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        std::env::remove_var("H_AGENT_OTEL_FILE");
+        std::env::remove_var("H_AGENT_PRICE_INPUT_PER_M");
         let _ = std::fs::remove_file(&path);
     }
 }

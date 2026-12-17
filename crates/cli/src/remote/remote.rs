@@ -83,7 +83,7 @@ fn run_probe(remote: &RemoteShell, script: &str) -> Result<ExecResult, String> {
 
 /// Fail closed unless the local and remote directories are actually one tree.
 ///
-/// Both sides write a uniquely named marker under `.agent/` and read each
+/// Both sides write a uniquely named marker under `.h-agent/` and read each
 /// other's marker. A live shared mount or a bidirectional sync passes; two
 /// independent trees do not, and a one-time clone is not enough. The markers
 /// are removed on every path, including failure, but a killed process can leave
@@ -97,8 +97,8 @@ where
     F: Fn(&str) -> Result<ExecResult, String>,
 {
     let nonce = marker_nonce();
-    let local_rel = format!(".agent/.ssh-workspace-check-{nonce}-local");
-    let remote_rel = format!(".agent/.ssh-workspace-check-{nonce}-remote");
+    let local_rel = format!(".h-agent/.ssh-workspace-check-{nonce}-local");
+    let remote_rel = format!(".h-agent/.ssh-workspace-check-{nonce}-remote");
     let local_marker = local.join(&local_rel);
     let remote_marker_in_local = local.join(&remote_rel);
     let local_token = format!("local-{nonce}");
@@ -136,7 +136,7 @@ where
         }
 
         let write = run(&format!(
-            "mkdir -p .agent && printf '%s' '{remote_token}' > {remote_rel}"
+            "mkdir -p .h-agent && printf '%s' '{remote_token}' > {remote_rel}"
         ))?;
         if write.exit_code != 0 {
             return Err(format!(
@@ -179,10 +179,10 @@ where
     F: Fn(&str) -> Result<ExecResult, String>,
 {
     let nonce = marker_nonce();
-    let marker = format!(".agent/.ssh-fs-check-{nonce}");
+    let marker = format!(".h-agent/.ssh-fs-check-{nonce}");
     let token = format!("remote-fs-{nonce}");
     let script = format!(
-        "mkdir -p .agent || exit 7; printf '%s' '{token}' > {marker} || exit 7; cat {marker} || exit 4; rm -f {marker} || true"
+        "mkdir -p .h-agent || exit 7; printf '%s' '{token}' > {marker} || exit 7; cat {marker} || exit 4; rm -f {marker} || true"
     );
     let result = run(&script)?;
     if result.exit_code != 0 {
@@ -294,7 +294,7 @@ mod tests {
                     }),
                 };
             }
-            if script.starts_with("mkdir -p .agent && printf '%s' '") {
+            if script.starts_with("mkdir -p .h-agent && printf '%s' '") {
                 let token = script
                     .split("printf '%s' '")
                     .nth(1)
@@ -360,8 +360,8 @@ mod tests {
         let remote = RemoteShell::new("host", "/remote").expect("remote");
         check_shared_workspace_with(&remote, &dir.0, shared_runner(dir.0.clone()))
             .expect("a shared tree passes");
-        let leftovers = fs::read_dir(dir.0.join(".agent"))
-            .expect("the check creates .agent")
+        let leftovers = fs::read_dir(dir.0.join(".h-agent"))
+            .expect("the check creates .h-agent")
             .filter_map(|entry| entry.ok())
             .filter(|entry| {
                 entry
@@ -400,8 +400,8 @@ mod tests {
             .expect_err("independent trees must not pass");
         assert!(error.contains("does not see the marker"), "{error}");
         assert!(
-            !dir.0.join(".agent").exists()
-                || fs::read_dir(dir.0.join(".agent"))
+            !dir.0.join(".h-agent").exists()
+                || fs::read_dir(dir.0.join(".h-agent"))
                     .expect("dir")
                     .filter_map(|entry| entry.ok())
                     .all(|entry| !entry
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn a_local_workspace_that_cannot_be_written_is_refused() {
         let dir = TempDir::new("local-read-only");
-        fs::write(dir.0.join(".agent"), b"not a directory").expect("fixture");
+        fs::write(dir.0.join(".h-agent"), b"not a directory").expect("fixture");
         let remote = RemoteShell::new("host", "/remote").expect("remote");
         let runner = |_script: &str| Ok(ok_result(Vec::new()));
         let error = check_shared_workspace_with(&remote, &dir.0, runner)

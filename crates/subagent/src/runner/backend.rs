@@ -79,11 +79,7 @@ pub struct BackendRequest {
     /// A child id the parent already minted and recorded in its catalog. Only
     /// sent to backends that advertise `preallocates_child_id`; the worker must
     /// use this exact id in its response.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        rename = "childId"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "childId")]
     pub child_id: Option<String>,
     /// The parent's data directory, so the worker opens the child log (and the
     /// cross-process interrupt marker) in the same place as the parent.
@@ -421,7 +417,9 @@ impl Backend for ProcessBackend {
             }
         };
 
-        let (outcome, join_reader) = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        let (outcome, join_reader) = match rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
             Ok((read, buf)) => (
                 (|| {
                     let n = read.map_err(|e| {
@@ -513,10 +511,8 @@ mod tests {
         assert_eq!(back.data_dir.as_deref(), Some("/data"));
         assert_eq!(back.parent.as_deref(), Some("parent-1"));
         // An older worker ignores the extra field and still parses the request.
-        let old: BackendRequest = serde_json::from_str(
-            r#"{"v":1,"op":"run","prompt":"hi","mode":"one-shot"}"#,
-        )
-        .unwrap();
+        let old: BackendRequest =
+            serde_json::from_str(r#"{"v":1,"op":"run","prompt":"hi","mode":"one-shot"}"#).unwrap();
         assert!(old.child_id.is_none());
         assert!(old.data_dir.is_none());
     }
@@ -561,7 +557,10 @@ mod tests {
         let parsed = BackendOutcome::parse_line(old).unwrap();
         assert!(parsed.usage.is_none());
         let run = parsed.into_result().unwrap();
-        assert!(run.usage.is_empty(), "an older worker reports zero usage, not a parse error");
+        assert!(
+            run.usage.is_empty(),
+            "an older worker reports zero usage, not a parse error"
+        );
     }
 
     #[test]

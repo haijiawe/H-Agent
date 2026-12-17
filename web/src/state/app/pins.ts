@@ -2,7 +2,7 @@
 // about them, and a browser that clears storage simply loses the pins. That is
 // deliberate — pinning must not become a second, hidden source of truth about
 // which work matters.
-const KEY = 'agent.nav.pins.v1';
+const KEY = 'h-agent.nav.pins.v1';
 
 export function loadPins(storage: Pick<Storage, 'getItem'> | undefined = storageOrUndefined()): Set<string> {
   if (storage === undefined) return new Set();

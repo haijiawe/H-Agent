@@ -375,11 +375,11 @@ export function loadConfig(configPath) {
 }
 
 export function defaultConfigPath() {
-  return path.join(os.homedir(), ".agent", "config.json");
+  return path.join(os.homedir(), ".h-agent", "config.json");
 }
 
 export function defaultAgentSessionsDir() {
-  return path.join(os.homedir(), ".agent", "sessions");
+  return path.join(os.homedir(), ".h-agent", "sessions");
 }
 
 export function defaultDshSessionsDir() {

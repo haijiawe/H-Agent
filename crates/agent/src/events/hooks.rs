@@ -657,7 +657,6 @@ impl Hooks {
     }
 }
 
-
 fn hook_failed(name: &str, error: Error) -> Error {
     Error::new(
         ErrorKind::Invalid,

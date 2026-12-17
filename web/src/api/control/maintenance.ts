@@ -14,7 +14,7 @@ export interface WorktreeRow {
 
 export interface WorktreeReport {
   worktrees: WorktreeRow[];
-  /** `<workspace>/.agent/worktrees`. */
+  /** `<workspace>/.h-agent/worktrees`. */
   root: string;
   diagnostics: string[];
 }
@@ -32,7 +32,7 @@ export interface CheckpointRow {
 
 export interface CheckpointReport {
   checkpoints: CheckpointRow[];
-  /** `<workspace>/.agent/checkpoints`. */
+  /** `<workspace>/.h-agent/checkpoints`. */
   path: string;
   diagnostics: string[];
 }

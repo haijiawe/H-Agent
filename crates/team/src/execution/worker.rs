@@ -287,7 +287,9 @@ impl TaskTracker {
     fn claimed(&self, owner: &str, id: &str, revision: u32) {
         let mut state = lock(&self.state);
         state.claimed += 1;
-        state.open.push((owner.to_string(), id.to_string(), revision));
+        state
+            .open
+            .push((owner.to_string(), id.to_string(), revision));
     }
 
     fn note_scopes(&self, warnings: Vec<crate::ScopeWarning>) {
@@ -423,8 +425,8 @@ pub struct Call<'a> {
     /// this still works; the message stays in the inbox until the next dispatch.
     pub mailbox: Option<crate::Mailbox>,
     /// The plan's cancellation flag. A runner that can stop an in-flight worker
-/// should poll it (and cancel its child when it flips); a runner that cannot
-/// still lets the dispatcher stop work that has not begun.
+    /// should poll it (and cancel its child when it flips); a runner that cannot
+    /// still lets the dispatcher stop work that has not begun.
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Live board handle for claiming more ready tasks while the worker runs.
     /// `None` for calls outside a dispatch (for example a script-spawned

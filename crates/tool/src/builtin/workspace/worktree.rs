@@ -1,7 +1,7 @@
 //! `worktree`: give one turn its own isolated copy of the workspace.
 //!
 //! The copy is a git worktree, so nothing is copied: `git worktree add` checks
-//! the same repository out again at `<workspace>/.agent/worktrees/<name>` on a
+//! the same repository out again at `<workspace>/.h-agent/worktrees/<name>` on a
 //! new branch. That is what makes "edit and build without dirtying the main
 //! workspace" cheap enough to do per turn.
 //!
@@ -19,7 +19,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use h_agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
+use h_agent_exec::{
+    Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT,
+};
 use h_agent_llm::ToolSpec;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -55,7 +57,7 @@ pub const WORKTREE_CODE_SANDBOX: &str = "sandbox_refused";
 /// The executable is looked up on `PATH`; the minimal child environment keeps
 /// `PATH`, so this is the same git a terminal would run.
 const GIT_PROGRAM: &str = "git";
-/// Fixed location: `<workspace>/.agent/worktrees/<name>`.
+/// Fixed location: `<workspace>/.h-agent/worktrees/<name>`.
 pub(crate) const WORKTREE_DIR: [&str; 2] = [crate::state::DIR, "worktrees"];
 /// The name becomes one path component and one branch name. ASCII-only, and
 /// short enough for every filesystem this runs on to keep the full path usable.
@@ -145,7 +147,7 @@ impl WorktreeTool {
     /// with the exec layer's own words and nothing else.
     fn exec_failure(&self, message: &str) -> Result {
         if message.contains(ERR_TIMEOUT) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 CODE_TIMEOUT,
                 format!(
@@ -156,7 +158,7 @@ impl WorktreeTool {
             );
         }
         if message.contains(ERR_SANDBOX) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_SANDBOX,
                 format!(
@@ -175,7 +177,8 @@ impl WorktreeTool {
         } else {
             "git could not be started, so nothing changed. Read the message above"
         };
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             true,
             code,
             format!("worktree: could not run git: {message}\n[hint] {hint}\n"),
@@ -194,15 +197,9 @@ impl WorktreeTool {
     ) -> Result {
         let code = classify_git_failure(&executed.stdout, &executed.stderr);
         let details = git_output_text(executed);
-        let output = git_failure_body(
-            action,
-            argv,
-            executed.exit_code,
-            &details,
-            code,
-            extra,
-        );
-        bounded_result(self.effective_limits(), 
+        let output = git_failure_body(action, argv, executed.exit_code, &details, code, extra);
+        bounded_result(
+            self.effective_limits(),
             true,
             code,
             output,
@@ -213,7 +210,8 @@ impl WorktreeTool {
     /// Reject output this tool cannot read instead of pretending the list is
     /// empty: "no worktrees" and "I could not parse git" are different answers.
     fn bad_content(&self, message: &str, text: &str) -> Result {
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             true,
             WORKTREE_CODE_BAD_CONTENT,
             bad_content_output(message, text, false),
@@ -251,7 +249,7 @@ impl WorktreeTool {
         }
         let branch = String::from_utf8_lossy(&executed.stdout).trim().to_string();
         if branch.is_empty() || branch == "HEAD" {
-            return Err(bounded_result(self.effective_limits(), 
+            return Err(bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_GIT_FAILED,
                 format!(
@@ -268,7 +266,7 @@ impl WorktreeTool {
         let path = worktree_path(workspace, name);
         let path_text = path.to_string_lossy().into_owned();
         if path_exists(&path) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_NAME_EXISTS,
                 format!(
@@ -280,7 +278,7 @@ impl WorktreeTool {
 
         // The relative path keeps git's printed path and this tool's idea of the
         // location identical: cwd is the workspace.
-        let relative = format!(".agent/worktrees/{name}");
+        let relative = format!(".h-agent/worktrees/{name}");
         let branch_arg = name.to_string();
         let argv = ["worktree", "add", relative.as_str(), "-b", &branch_arg];
         let executed = match self.run_git(workspace, &argv) {
@@ -299,7 +297,7 @@ impl WorktreeTool {
         // git exited 0. Verify before claiming success: a worktree that git
         // registered elsewhere is not the directory the next call will use.
         if !path_exists(&path) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_GIT_FAILED,
                 format!(
@@ -320,7 +318,8 @@ impl WorktreeTool {
         output.push_str(&format!(
             "[hint] pass this path as the workspace of later tool calls to work in isolation; commit on branch {name} and merge it from the main workspace with the shell tool. Remove it with {{\"action\":\"remove\",\"name\":{name:?}}} when done\n"
         ));
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             false,
             "",
             output,
@@ -385,7 +384,13 @@ impl WorktreeTool {
             output.push('\n');
             output
         };
-        bounded_result(self.effective_limits(), false, "", output, vec![("count", json!(count))])
+        bounded_result(
+            self.effective_limits(),
+            false,
+            "",
+            output,
+            vec![("count", json!(count))],
+        )
     }
 
     fn remove(&self, workspace: &Path, name: &str) -> Result {
@@ -419,7 +424,7 @@ impl WorktreeTool {
                     ));
                 }
                 Err(err) => {
-                    return bounded_result(self.effective_limits(), 
+                    return bounded_result(self.effective_limits(),
                         true,
                         WORKTREE_CODE_GIT_FAILED,
                         format!(
@@ -442,7 +447,13 @@ impl WorktreeTool {
             output.push_str(&details);
             output.push('\n');
         }
-        bounded_result(self.effective_limits(), false, "", output, vec![("path", json!(path_text))])
+        bounded_result(
+            self.effective_limits(),
+            false,
+            "",
+            output,
+            vec![("path", json!(path_text))],
+        )
     }
 
     /// Merge the worktree's branch into the branch the parent is on.
@@ -455,7 +466,7 @@ impl WorktreeTool {
         let path = self.path_for(workspace, name);
         let path_text = path.to_string_lossy().into_owned();
         if !path_exists(&path) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 CODE_NOT_FOUND,
                 format!(
@@ -472,11 +483,11 @@ impl WorktreeTool {
             Err(result) => return result,
         };
         if !clean_except_untracked_h(&String::from_utf8_lossy(&parent_status.stdout)) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
-                    "worktree: the parent checkout has uncommitted changes; {name:?} was not merged.\n[hint] commit or stash the parent first, so the merge result has one attributable base. Untracked files under .agent/ (the tool's own worktrees) are ignored; tracked .agent/ changes are not\n"
+                    "worktree: the parent checkout has uncommitted changes; {name:?} was not merged.\n[hint] commit or stash the parent first, so the merge result has one attributable base. Untracked files under .h-agent/ (the tool's own worktrees) are ignored; tracked .h-agent/ changes are not\n"
                 ),
                 vec![("name", json!(name))],
             );
@@ -492,7 +503,7 @@ impl WorktreeTool {
             .trim()
             .is_empty()
         {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
@@ -532,7 +543,13 @@ impl WorktreeTool {
         output.push_str(&format!(
             "[hint] the worktree is kept for review; reclaim it with {{\"action\":\"reclaim\",\"name\":{name:?}}} once the merged result is accepted\n"
         ));
-        bounded_result(self.effective_limits(), false, "", output, vec![("name", json!(name))])
+        bounded_result(
+            self.effective_limits(),
+            false,
+            "",
+            output,
+            vec![("name", json!(name))],
+        )
     }
 
     /// Remove a worktree whose branch is already fully merged. Uncommitted work
@@ -542,7 +559,7 @@ impl WorktreeTool {
         let path = self.path_for(workspace, name);
         let path_text = path.to_string_lossy().into_owned();
         if !path_exists(&path) {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 CODE_NOT_FOUND,
                 format!(
@@ -559,7 +576,7 @@ impl WorktreeTool {
             Err(result) => return result,
         };
         if !String::from_utf8_lossy(&status.stdout).trim().is_empty() {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_DIRTY,
                 format!(
@@ -580,7 +597,7 @@ impl WorktreeTool {
             Err(result) => return result,
         };
         if merged.exit_code != 0 {
-            return bounded_result(self.effective_limits(), 
+            return bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_UNMERGED,
                 format!(
@@ -622,7 +639,8 @@ impl WorktreeTool {
             output.push_str(&details);
             output.push('\n');
         }
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             false,
             "",
             output,
@@ -661,7 +679,7 @@ impl RemoteWorktreeTool {
     }
 
     fn rel(&self, name: &str) -> String {
-        format!(".agent/worktrees/{name}")
+        format!(".h-agent/worktrees/{name}")
     }
 
     fn relative_error(&self, action: &str, error: RemoteFsError) -> Result {
@@ -689,7 +707,8 @@ impl RemoteWorktreeTool {
                 "the remote host could not be reached or did not answer; the worktree action did not complete",
             ),
         };
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             true,
             code,
             format!(
@@ -714,15 +733,9 @@ impl RemoteWorktreeTool {
     ) -> Result {
         let code = classify_remote_git_failure(&executed.stdout, &executed.stderr);
         let details = remote_git_output_text(executed);
-        let output = git_failure_body(
-            action,
-            argv,
-            executed.exit_code,
-            &details,
-            code,
-            extra,
-        );
-        bounded_result(self.effective_limits(), 
+        let output = git_failure_body(action, argv, executed.exit_code, &details, code, extra);
+        bounded_result(
+            self.effective_limits(),
             true,
             code,
             output,
@@ -735,7 +748,7 @@ impl RemoteWorktreeTool {
         let path = self.path(name);
         match self.fs.stat(&rel) {
             Ok(_) => {
-                return bounded_result(self.effective_limits(), 
+                return bounded_result(self.effective_limits(),
                     true,
                     WORKTREE_CODE_NAME_EXISTS,
                     format!(
@@ -748,7 +761,7 @@ impl RemoteWorktreeTool {
             Err(error) => return self.relative_error("create", error),
         }
 
-        let relative = format!(".agent/worktrees/{name}");
+        let relative = format!(".h-agent/worktrees/{name}");
         let argv = ["worktree", "add", relative.as_str(), "-b", name];
         let executed = match self.run_git("create", &argv) {
             Ok(executed) => executed,
@@ -766,7 +779,7 @@ impl RemoteWorktreeTool {
         match self.fs.stat(&rel) {
             Ok(stat) if stat.kind == RemoteKind::Dir => {}
             Ok(_) => {
-                return bounded_result(self.effective_limits(), 
+                return bounded_result(self.effective_limits(),
                     true,
                     WORKTREE_CODE_GIT_FAILED,
                     format!(
@@ -776,7 +789,7 @@ impl RemoteWorktreeTool {
                 );
             }
             Err(_) => {
-                return bounded_result(self.effective_limits(), 
+                return bounded_result(self.effective_limits(),
                     true,
                     WORKTREE_CODE_GIT_FAILED,
                     format!(
@@ -800,7 +813,8 @@ impl RemoteWorktreeTool {
             self.fs.target(),
             self.fs.workspace()
         ));
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             false,
             "",
             output,
@@ -862,7 +876,8 @@ impl RemoteWorktreeTool {
             output.push('\n');
             output
         };
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             false,
             "",
             output,
@@ -887,7 +902,7 @@ impl RemoteWorktreeTool {
         }
 
         match self.fs.stat(&rel) {
-            Ok(_) => bounded_result(self.effective_limits(), 
+            Ok(_) => bounded_result(self.effective_limits(),
                 true,
                 WORKTREE_CODE_GIT_FAILED,
                 format!(
@@ -904,7 +919,7 @@ impl RemoteWorktreeTool {
                     output.push_str(&details);
                     output.push('\n');
                 }
-                bounded_result(self.effective_limits(), 
+                bounded_result(self.effective_limits(),
                     false,
                     "",
                     output,
@@ -916,7 +931,8 @@ impl RemoteWorktreeTool {
     }
 
     fn bad_content(&self, message: &str, text: &str) -> Result {
-        bounded_result(self.effective_limits(), 
+        bounded_result(
+            self.effective_limits(),
             true,
             WORKTREE_CODE_BAD_CONTENT,
             bad_content_output(message, text, true),
@@ -938,7 +954,7 @@ impl Tool for RemoteWorktreeTool {
         );
         let description = format!(
             "Create, list or remove an isolated git worktree of the remote workspace.\n\n\
-When to use: edit, build or experiment on the --ssh-fs host without dirtying its main checkout, or keep two remote jobs from seeing each other's uncommitted changes. The copy is a git worktree on its own branch at <remote-workspace>/.agent/worktrees/<name>: committed content only — untracked files are absent, nothing is stashed, and results are not merged back.\n\n\
+When to use: edit, build or experiment on the --ssh-fs host without dirtying its main checkout, or keep two remote jobs from seeing each other's uncommitted changes. The copy is a git worktree on its own branch at <remote-workspace>/.h-agent/worktrees/<name>: committed content only — untracked files are absent, nothing is stashed, and results are not merged back.\n\n\
 How to reach it: the remote fs_* tools stay rooted at --ssh-workspace and cannot enter a worktree, so run commands there with the shell tool and `cd <path>`.\n\n\
 Actions: create needs name and returns the absolute path and branch; list prints name<TAB>path<TAB>branch for worktrees under that directory; remove needs name and discards uncommitted changes there with `git worktree remove --force`, so commit first.\n\n\
 Name: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\"; it becomes both the directory and the branch name.\n\n\
@@ -953,7 +969,7 @@ Every failure is is_error and carries git's own message; read it before retrying
                     "action": {
                         "type": "string",
                         "enum": ["create", "list", "remove"],
-                        "description": "What to do: create a remote worktree, list the ones under <remote-workspace>/.agent/worktrees/, or remove one."
+                        "description": "What to do: create a remote worktree, list the ones under <remote-workspace>/.h-agent/worktrees/, or remove one."
                     },
                     "name": {
                         "type": "string",
@@ -998,10 +1014,10 @@ Every failure is is_error and carries git's own message; read it before retrying
     }
 }
 
-/// The remote half of `<workspace>/.agent/worktrees`, without a local
+/// The remote half of `<workspace>/.h-agent/worktrees`, without a local
 /// `PathBuf`: the string is a POSIX path on the SSH host.
 fn remote_worktree_root(workspace: &str) -> String {
-    format!("{}/.agent/worktrees", workspace.trim_end_matches('/'))
+    format!("{}/.h-agent/worktrees", workspace.trim_end_matches('/'))
 }
 
 /// Exact spelling comparison for remote POSIX paths. `name_under` folds case on
@@ -1076,7 +1092,7 @@ impl Tool for WorktreeTool {
         };
         let description = format!(
             "Create, list, remove, merge or reclaim an isolated workspace git worktree, one per turn.\n\n\
-When to use: edit, build or experiment without dirtying the main working tree, or keep two turns from seeing each other's uncommitted changes. It is a git worktree on its own branch at <workspace>/.agent/worktrees/<name>, or under <dataDir>/worktrees/<name> for a subagent: committed content only — untracked files are absent and nothing is stashed. A child that committed on the branch can be merged back explicitly; uncommitted changes are never merged.\n\n\
+When to use: edit, build or experiment without dirtying the main working tree, or keep two turns from seeing each other's uncommitted changes. It is a git worktree on its own branch at <workspace>/.h-agent/worktrees/<name>, or under <dataDir>/worktrees/<name> for a subagent: committed content only — untracked files are absent and nothing is stashed. A child that committed on the branch can be merged back explicitly; uncommitted changes are never merged.\n\n\
 When not to use: the workspace is not a git repository (the call fails and says so), or the job is one file fs_edit can handle in place. Not a backup and not a way to copy files.\n\n\
 Actions: create needs name and returns the absolute path and branch; list prints name<TAB>path<TAB>branch for worktrees under that directory; remove needs name and discards uncommitted changes there with `git worktree remove --force`, so commit first; merge needs name, requires clean parent and child checkouts, and merges the branch into the current branch with `git merge --no-ff`; reclaim needs name and removes it only when the child is clean and its branch is already an ancestor of HEAD.\n\n\
 Name: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\"; it becomes both the directory and the branch name.\n\n\
@@ -1091,7 +1107,7 @@ Every failure is is_error and carries git's own message; read it before retrying
                     "action": {
                         "type": "string",
                         "enum": ["create", "list", "remove", "merge", "reclaim"],
-                        "description": "What to do: create a worktree, list the ones under <workspace>/.agent/worktrees/, remove one destructively, merge its branch into the current branch, or reclaim a clean already-merged one."
+                        "description": "What to do: create a worktree, list the ones under <workspace>/.h-agent/worktrees/, remove one destructively, merge its branch into the current branch, or reclaim a clean already-merged one."
                     },
                     "name": {
                         "type": "string",
@@ -1290,12 +1306,12 @@ fn fold_case(text: &str) -> String {
 }
 
 /// Is `git status --porcelain` clean apart from untracked entries under
-/// `.agent/`?
+/// `.h-agent/`?
 ///
-/// The tool creates `<workspace>/.agent/worktrees/...`, so a literal "empty
-/// status" would make `merge` permanently refuse. Excluding the whole `.agent`
+/// The tool creates `<workspace>/.h-agent/worktrees/...`, so a literal "empty
+/// status" would make `merge` permanently refuse. Excluding the whole `.h-agent`
 /// path is too broad: a tracked file there is real work. This ignores only `??`
-/// entries whose path is exactly `.agent` or starts with `.agent/`.
+/// entries whose path is exactly `.h-agent` or starts with `.h-agent/`.
 fn clean_except_untracked_h(status: &str) -> bool {
     for line in status.lines() {
         let line = line.trim_end();
@@ -1307,7 +1323,7 @@ fn clean_except_untracked_h(status: &str) -> bool {
         }
         let (code, rest) = line.split_at(2);
         let path = rest.trim_start().trim_matches('"');
-        if code == "??" && (path == ".agent" || path.starts_with(".agent/")) {
+        if code == "??" && (path == ".h-agent" || path.starts_with(".h-agent/")) {
             continue;
         }
         return false;
@@ -1371,7 +1387,6 @@ fn name_under_impl(path: &str, roots: &[String], fold: bool) -> Option<String> {
     }
     None
 }
-
 
 /// Explain unreadable `git worktree list --porcelain` output without
 /// pretending the worktree list is empty.
@@ -1639,7 +1654,7 @@ mod tests {
         // The budget diet moved the exact git command lines into the code and
         // kept the facts a caller must know before running one: where the
         // checkout lands, what it does not carry, and that failures are data.
-        assert!(description.contains(".agent/worktrees/"), "{description}");
+        assert!(description.contains(".h-agent/worktrees/"), "{description}");
         assert!(
             description.contains("<dataDir>/worktrees/"),
             "a subagent root is discoverable from the tool text: {description}"
@@ -1659,7 +1674,7 @@ mod tests {
         }
         let workspace = scratch("roundtrip");
         init_repo(&workspace);
-        let worktree = workspace.join(".agent").join("worktrees").join("wt-one");
+        let worktree = workspace.join(".h-agent").join("worktrees").join("wt-one");
 
         let created = tool().call(call(&workspace, json!({"action":"create","name":"wt-one"})));
         assert!(!created.is_error, "create failed: {}", created.output);
@@ -1729,7 +1744,10 @@ mod tests {
         }
         let workspace = scratch("merge");
         init_repo(&workspace);
-        let worktree = workspace.join(".agent").join("worktrees").join("wt-merge");
+        let worktree = workspace
+            .join(".h-agent")
+            .join("worktrees")
+            .join("wt-merge");
 
         let created = tool().call(call(
             &workspace,
@@ -1819,11 +1837,11 @@ mod tests {
     #[test]
     fn untracked_dot_h_is_ignored_but_tracked_changes_are_not() {
         assert!(clean_except_untracked_h(
-            "?? .agent/\n?? .agent/worktrees/wt\n"
+            "?? .h-agent/\n?? .h-agent/worktrees/wt\n"
         ));
-        assert!(!clean_except_untracked_h(" M .agent/state.json\n"));
+        assert!(!clean_except_untracked_h(" M .h-agent/state.json\n"));
         assert!(!clean_except_untracked_h("?? notes.txt\n"));
-        assert!(!clean_except_untracked_h("A  .agent/new.txt\n"));
+        assert!(!clean_except_untracked_h("A  .h-agent/new.txt\n"));
     }
 
     #[test]
@@ -1834,19 +1852,19 @@ mod tests {
         }
         let workspace = scratch("agent-tracked");
         init_repo(&workspace);
-        std::fs::create_dir_all(workspace.join(".agent")).expect("create .agent");
-        std::fs::write(workspace.join(".agent").join("state.txt"), "one\n").expect("write");
-        git(&workspace, &["add", ".agent/state.txt"]);
+        std::fs::create_dir_all(workspace.join(".h-agent")).expect("create .h-agent");
+        std::fs::write(workspace.join(".h-agent").join("state.txt"), "one\n").expect("write");
+        git(&workspace, &["add", ".h-agent/state.txt"]);
         git(&workspace, &["commit", "-q", "-m", "track h state"]);
 
         let created = tool().call(call(&workspace, json!({"action":"create","name":"wt-h"})));
         assert!(!created.is_error, "create failed: {}", created.output);
-        let worktree = workspace.join(".agent").join("worktrees").join("wt-h");
+        let worktree = workspace.join(".h-agent").join("worktrees").join("wt-h");
         std::fs::write(worktree.join("child.txt"), "child\n").expect("write");
         git(&worktree, &["add", "child.txt"]);
         git(&worktree, &["commit", "-q", "-m", "child work"]);
 
-        std::fs::write(workspace.join(".agent").join("state.txt"), "two\n").expect("modify");
+        std::fs::write(workspace.join(".h-agent").join("state.txt"), "two\n").expect("modify");
         let merged = tool().call(call(&workspace, json!({"action":"merge","name":"wt-h"})));
         assert!(merged.is_error, "{}", merged.output);
         assert_eq!(merged.code, WORKTREE_CODE_DIRTY, "{}", merged.output);
@@ -1866,7 +1884,10 @@ mod tests {
         }
         let workspace = scratch("reclaim-guard");
         init_repo(&workspace);
-        let worktree = workspace.join(".agent").join("worktrees").join("wt-guard");
+        let worktree = workspace
+            .join(".h-agent")
+            .join("worktrees")
+            .join("wt-guard");
 
         let created = tool().call(call(
             &workspace,
@@ -1969,7 +1990,7 @@ mod tests {
         assert!(
             same_dir(
                 columns[1],
-                &workspace.join(".agent").join("worktrees").join("cn-one")
+                &workspace.join(".h-agent").join("worktrees").join("cn-one")
             ),
             "listed path {:?} lost its spaces or non-ASCII bytes",
             columns[1]
@@ -1978,7 +1999,7 @@ mod tests {
         let removed = tool().call(call(&workspace, json!({"action":"remove","name":"cn-one"})));
         assert!(!removed.is_error, "remove failed: {}", removed.output);
         assert!(!workspace
-            .join(".agent")
+            .join(".h-agent")
             .join("worktrees")
             .join("cn-one")
             .exists());
@@ -2035,7 +2056,7 @@ mod tests {
         let created = tool().call(call(&workspace, json!({"action":"create","name":"nope"})));
         assert!(created.is_error, "create must fail outside a repo");
         assert!(
-            !workspace.join(".agent").exists(),
+            !workspace.join(".h-agent").exists(),
             "nothing should be left behind"
         );
 
@@ -2046,29 +2067,29 @@ mod tests {
     fn remote_paths_are_exact_posix_names_under_the_worktree_root() {
         assert_eq!(
             remote_worktree_root("/srv/repo"),
-            "/srv/repo/.agent/worktrees"
+            "/srv/repo/.h-agent/worktrees"
         );
         assert_eq!(
             remote_worktree_root("/srv/repo/"),
-            "/srv/repo/.agent/worktrees"
+            "/srv/repo/.h-agent/worktrees"
         );
         assert_eq!(
             remote_worktree_root("/"),
-            "/.agent/worktrees",
+            "/.h-agent/worktrees",
             "the root must not become an empty prefix"
         );
 
-        let roots = vec!["/srv/repo/.agent/worktrees".to_string()];
+        let roots = vec!["/srv/repo/.h-agent/worktrees".to_string()];
         assert_eq!(
-            remote_name_under("/srv/repo/.agent/worktrees/turn-1", &roots),
+            remote_name_under("/srv/repo/.h-agent/worktrees/turn-1", &roots),
             Some("turn-1".to_string())
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.agent/worktrees/turn-1/", &roots),
+            remote_name_under("/srv/repo/.h-agent/worktrees/turn-1/", &roots),
             Some("turn-1".to_string())
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.agent/worktrees/TURN-1", &roots),
+            remote_name_under("/srv/repo/.h-agent/worktrees/TURN-1", &roots),
             Some("TURN-1".to_string()),
             "the entry keeps the name the remote filesystem actually has"
         );
@@ -2078,12 +2099,12 @@ mod tests {
             "a differently-cased root is not this worktree root on a POSIX host"
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.agent/worktrees/../escape", &roots),
+            remote_name_under("/srv/repo/.h-agent/worktrees/../escape", &roots),
             None,
             "only a direct child of the root is a worktree name"
         );
         assert_eq!(
-            remote_name_under("/srv/repo/.agent/worktrees/turn/child", &roots),
+            remote_name_under("/srv/repo/.h-agent/worktrees/turn/child", &roots),
             None,
             "nested paths are not worktree names"
         );

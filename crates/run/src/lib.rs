@@ -189,8 +189,7 @@ impl RunRecord {
 
     /// True when a running record carried a lease and that lease is past.
     pub fn lease_expired(&self, now_ms: i64) -> bool {
-        self.status == RunStatus::Running
-            && self.lease_until.is_some_and(|until| now_ms > until)
+        self.status == RunStatus::Running && self.lease_until.is_some_and(|until| now_ms > until)
     }
 
     /// [`RunRecord::lease_expired`] against the current wall clock.
@@ -233,7 +232,7 @@ impl RunStore {
     }
 
     /// Lock one run's mutation gate. The file handle is released when dropped
-/// (including on process exit), so a crashed owner never leaves a stale lock.
+    /// (including on process exit), so a crashed owner never leaves a stale lock.
     fn lock_run(&self, id: &str) -> Result<std::fs::File> {
         use std::fs::OpenOptions;
         let dir = self.run_dir(id)?;
@@ -395,7 +394,9 @@ impl RunStore {
         F: Fn(u32) -> bool,
         A: Fn(&str) -> bool,
     {
-        Ok(self.orphan_stale_inner(id, &process_alive, &active_here, message)?.map(|(record, _)| record))
+        Ok(self
+            .orphan_stale_inner(id, &process_alive, &active_here, message)?
+            .map(|(record, _)| record))
     }
 
     fn orphan_stale_inner(
@@ -506,7 +507,9 @@ impl RunStore {
                     continue;
                 };
                 if !record.status.is_terminal()
-                    || record.finished_at.is_none_or(|at| at > finished_at_or_before)
+                    || record
+                        .finished_at
+                        .is_none_or(|at| at > finished_at_or_before)
                 {
                     true
                 } else {
@@ -603,7 +606,10 @@ mod tests {
             .expect("heartbeat")
             .expect("present");
         assert!(renewed.lease_until >= loaded.lease_until);
-        assert!(store.heartbeat("missing", DEFAULT_LEASE_MS).expect("missing").is_none());
+        assert!(store
+            .heartbeat("missing", DEFAULT_LEASE_MS)
+            .expect("missing")
+            .is_none());
         let requested = store
             .request_cancel("run-1")
             .expect("request cancel")
@@ -612,11 +618,7 @@ mod tests {
         let reloaded = store.load("run-1").expect("load").expect("present");
         assert!(reloaded.cancel_requested);
 
-        record.settle(
-            RunStatus::Completed,
-            Some(json!({"steps": 2})),
-            None,
-        );
+        record.settle(RunStatus::Completed, Some(json!({"steps": 2})), None);
         store.save(&record).expect("save done");
         let loaded = store.load("run-1").expect("load").expect("present");
         assert_eq!(loaded.status, RunStatus::Completed);
@@ -672,7 +674,9 @@ mod tests {
             .expect("reconcile");
         let ids: Vec<&str> = settled.iter().map(|record| record.id.as_str()).collect();
         assert_eq!(ids, vec!["dead-owner", "expired-live"]);
-        assert!(settled.iter().all(|record| record.status == RunStatus::Orphaned));
+        assert!(settled
+            .iter()
+            .all(|record| record.status == RunStatus::Orphaned));
         assert_eq!(
             store.load("live-owner").unwrap().unwrap().status,
             RunStatus::Running
@@ -709,12 +713,18 @@ mod tests {
         assert_eq!(removed, vec!["old-done"]);
         assert!(store.load("old-done").unwrap().is_none());
         assert!(!root.join("old-done").exists());
-        assert_eq!(store.load("new-done").unwrap().unwrap().status, RunStatus::Failed);
+        assert_eq!(
+            store.load("new-done").unwrap().unwrap().status,
+            RunStatus::Failed
+        );
         assert_eq!(
             store.load("still-running").unwrap().unwrap().status,
             RunStatus::Running
         );
-        assert!(store.prune_terminal_older_than(1000, 500).unwrap().contains(&"new-done".to_string()));
+        assert!(store
+            .prune_terminal_older_than(1000, 500)
+            .unwrap()
+            .contains(&"new-done".to_string()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -734,12 +744,18 @@ mod tests {
             })
             .expect("guarded save");
         assert!(!kept);
-        assert_eq!(store.load("guarded").unwrap().unwrap().status, RunStatus::Running);
+        assert_eq!(
+            store.load("guarded").unwrap().unwrap().status,
+            RunStatus::Running
+        );
         let written = store
             .save_with_guard(&stale_view, |_, _| false)
             .expect("forced save");
         assert!(written);
-        assert_eq!(store.load("guarded").unwrap().unwrap().status, RunStatus::Failed);
+        assert_eq!(
+            store.load("guarded").unwrap().unwrap().status,
+            RunStatus::Failed
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

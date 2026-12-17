@@ -86,7 +86,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
               usage: h-agent auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
               \x20      h-agent auth status [--account <name>]\n\
               \x20      h-agent auth logout [--account <name>]\n\
-              For API-key lines set AGENT_API_KEY before login (run `h-agent auth status` to see the line).\n",
+              For API-key lines set H_AGENT_API_KEY before login (run `h-agent auth status` to see the line).\n",
         );
         return EXIT_USAGE;
     };
@@ -181,7 +181,7 @@ pub(super) fn login(
               --no-browser   print the URL instead of opening a browser\n\
               --manual-code  paste the provider's code#state instead of binding a loopback port\n\
               \n\
-              For API-key lines set AGENT_API_KEY before login.\n\
+              For API-key lines set H_AGENT_API_KEY before login.\n\
               WorkBuddy uses its own browser state/poll flow; the flags above do not apply.\n",
         );
         return EXIT_OK;
@@ -477,7 +477,7 @@ pub(super) fn login_api_key(
     runtime: &Runtime,
     stdout: &mut dyn Write,
 ) -> std::result::Result<StoredToken, String> {
-    let key = std::env::var("AGENT_API_KEY").unwrap_or_default();
+    let key = std::env::var("H_AGENT_API_KEY").unwrap_or_default();
     login_api_key_value(runtime, key.trim(), stdout)
 }
 
@@ -488,7 +488,7 @@ pub(super) fn login_api_key_value(
 ) -> std::result::Result<StoredToken, String> {
     if key.is_empty() {
         return Err(
-            "API-key line: set AGENT_API_KEY to the provider key, then rerun `h-agent auth login`"
+            "API-key line: set H_AGENT_API_KEY to the provider key, then rerun `h-agent auth login`"
                 .to_string(),
         );
     }

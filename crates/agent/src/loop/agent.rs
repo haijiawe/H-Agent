@@ -369,7 +369,6 @@ impl Options {
     }
 }
 
-
 /// The model-facing part of an Agent's selection. Provider wiring is fixed by
 /// `Options`; this is what a resident host may move between steps.
 #[derive(Debug, Clone, PartialEq, Eq)]

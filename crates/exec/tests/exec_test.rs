@@ -274,23 +274,23 @@ fn working_directory_is_respected() {
 
 #[test]
 fn default_env_is_the_minimal_whitelist() {
-    std::env::set_var("AGENT_EXEC_LEAK_DEFAULT", "1");
+    std::env::set_var("H_AGENT_EXEC_LEAK_DEFAULT", "1");
     let result = Pipe.run(helper("printenv")).unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(output.contains("PATH="), "PATH missing:\n{output}");
     assert!(
-        !output.contains("AGENT_EXEC_LEAK_DEFAULT"),
+        !output.contains("H_AGENT_EXEC_LEAK_DEFAULT"),
         "default env leaked a parent variable:\n{output}"
     );
 }
 
 #[test]
 fn empty_env_is_loader_minimum_only() {
-    std::env::set_var("AGENT_EXEC_LEAK_EMPTY", "1");
+    std::env::set_var("H_AGENT_EXEC_LEAK_EMPTY", "1");
     let result = Pipe.run(helper("printenv").env(Vec::new())).unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
-        !output.contains("AGENT_EXEC_LEAK_EMPTY"),
+        !output.contains("H_AGENT_EXEC_LEAK_EMPTY"),
         "empty env leaked a parent variable:\n{output}"
     );
     assert!(
@@ -301,17 +301,17 @@ fn empty_env_is_loader_minimum_only() {
 
 #[test]
 fn explicit_env_is_exactly_that() {
-    std::env::set_var("AGENT_EXEC_LEAK_EXPLICIT", "1");
+    std::env::set_var("H_AGENT_EXEC_LEAK_EXPLICIT", "1");
     let result = Pipe
-        .run(helper("printenv").env(vec!["AGENT_ONLY=42".to_string()]))
+        .run(helper("printenv").env(vec!["H_AGENT_ONLY=42".to_string()]))
         .unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
-        output.contains("AGENT_ONLY=42"),
+        output.contains("H_AGENT_ONLY=42"),
         "explicit var missing:\n{output}"
     );
     assert!(
-        !output.contains("AGENT_EXEC_LEAK_EXPLICIT"),
+        !output.contains("H_AGENT_EXEC_LEAK_EXPLICIT"),
         "explicit env leaked a parent variable:\n{output}"
     );
     assert!(
@@ -322,17 +322,17 @@ fn explicit_env_is_exactly_that() {
 
 #[test]
 fn env_inherit_is_the_only_opt_in() {
-    std::env::set_var("AGENT_EXEC_LEAK_INHERIT", "1");
+    std::env::set_var("H_AGENT_EXEC_LEAK_INHERIT", "1");
     let result = Pipe
-        .run(helper("printenv").env(vec![ENV_INHERIT.to_string(), "AGENT_ONLY=7".to_string()]))
+        .run(helper("printenv").env(vec![ENV_INHERIT.to_string(), "H_AGENT_ONLY=7".to_string()]))
         .unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
-        output.contains("AGENT_EXEC_LEAK_INHERIT"),
+        output.contains("H_AGENT_EXEC_LEAK_INHERIT"),
         "EnvInherit did not inherit the parent:\n{output}"
     );
     assert!(
-        output.contains("AGENT_ONLY=7"),
+        output.contains("H_AGENT_ONLY=7"),
         "explicit override missing:\n{output}"
     );
     assert!(
@@ -492,7 +492,10 @@ impl Sandbox for FakeSandbox {
         self.seen_env_count
             .store(command.get_envs().count(), Ordering::SeqCst);
         if let Some(message) = &self.apply_error {
-            return Err(h_agent_core::Error::new(ErrorKind::Refused, message.clone()));
+            return Err(h_agent_core::Error::new(
+                ErrorKind::Refused,
+                message.clone(),
+            ));
         }
         Ok(())
     }
@@ -504,7 +507,10 @@ impl Sandbox for FakeSandbox {
     fn after_start(&self, _pid: u32) -> h_agent_core::Result<()> {
         self.started.fetch_add(1, Ordering::SeqCst);
         if let Some(message) = &self.hook_error {
-            return Err(h_agent_core::Error::new(ErrorKind::Refused, message.clone()));
+            return Err(h_agent_core::Error::new(
+                ErrorKind::Refused,
+                message.clone(),
+            ));
         }
         Ok(())
     }

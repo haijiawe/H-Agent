@@ -50,7 +50,7 @@ import { setExternalLinkOpener } from '../ui/Markdown';
 // 老的虚拟化转录退到 'off' 后面。留这个键是因为两者代价不同：DSH 的容器没有
 // 虚拟化也没有分页，长会话是整列渲染；真遇到撑不住的会话，一个键就换回去，
 // 不用重新构建。带上 'off' 才回到老容器，其它值（含没写过）都走新容器。
-const CHAT_VIEW_FLAG = 'agent.chatView';
+const CHAT_VIEW_FLAG = 'h-agent.chatView';
 
 function chatViewEnabled(): boolean {
   try {

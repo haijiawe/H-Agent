@@ -21,7 +21,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use h_agent_core::Result;
-use h_agent_exec::{console_code_pages, decode_pages, is_lead_byte, Command, Pipe, Stream as ExecStream};
+use h_agent_exec::{
+    console_code_pages, decode_pages, is_lead_byte, Command, Pipe, Stream as ExecStream,
+};
 use h_agent_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
 
 /// How much of each stream `terminal/end` keeps.

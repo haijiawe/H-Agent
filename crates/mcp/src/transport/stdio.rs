@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::jsonrpc::{self, WireMessage};
-use crate::transport::compact_params;
 use crate::process::{self, SpawnSpec};
+use crate::transport::compact_params;
 use crate::{Conn, Error, Logger, Notification, Server};
 
 pub(crate) const MAX_MESSAGE_BYTES: usize = 8 << 20;

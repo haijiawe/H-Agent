@@ -5,7 +5,7 @@
 // "I am not going to retry this one", and writing a new event just to record a
 // UI preference would rewrite the meaning of the transcript. The log stays the
 // log; this file only remembers which closed turn the reader dismissed.
-const PREFIX = 'agent.dismissed-turn.';
+const PREFIX = 'h-agent.dismissed-turn.';
 
 /** The two methods this store needs, so tests can pass an in-memory object. */
 export interface AttentionStorage {

@@ -103,7 +103,11 @@ pub struct Task {
     /// Epoch milliseconds after which an `in_progress` claim may be recovered
     /// by another dispatcher. Absent means the claim has no lease and never
     /// expires on its own.
-    #[serde(default, skip_serializing_if = "Option::is_none", rename = "leaseUntil")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "leaseUntil"
+    )]
     pub lease_until: Option<u64>,
     /// How many times this task has been claimed. A failed reopen keeps the
     /// count so a caller can see the history without reading transcripts.
@@ -114,7 +118,11 @@ pub struct Task {
     pub last_error: Option<String>,
     /// Claim budget; `None` means unlimited. Once `attempts` reaches the
     /// budget, a failure moves the task to `failed` instead of reopening it.
-    #[serde(default, skip_serializing_if = "Option::is_none", rename = "maxAttempts")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "maxAttempts"
+    )]
     pub max_attempts: Option<u32>,
 }
 
@@ -1025,10 +1033,7 @@ impl FileLock {
                     if started.elapsed() > LOCK_WAIT_LIMIT {
                         return Err(Error::new(
                             ErrorKind::Io,
-                            format!(
-                                "team: timed out waiting for board lock {}",
-                                path.display()
-                            ),
+                            format!("team: timed out waiting for board lock {}", path.display()),
                         ));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(2));

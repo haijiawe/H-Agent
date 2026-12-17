@@ -133,7 +133,10 @@ mod tests {
             limits.file_bytes(),
             h_agent_context::sources::DEFAULT_MAX_FILE_BYTES
         );
-        assert_eq!(limits.total(), h_agent_context::sources::DEFAULT_TOTAL_BYTES);
+        assert_eq!(
+            limits.total(),
+            h_agent_context::sources::DEFAULT_TOTAL_BYTES
+        );
     }
 
     #[test]

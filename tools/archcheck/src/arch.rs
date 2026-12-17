@@ -405,8 +405,9 @@ mod tests {
 
     #[test]
     fn accepts_an_empty_forbidden_edges_list() {
-        let architecture = parse("version: 1\nlayers:\n  L0: [h-agent-core]\nforbidden_edges: []\n")
-            .expect("empty forbidden_edges is valid");
+        let architecture =
+            parse("version: 1\nlayers:\n  L0: [h-agent-core]\nforbidden_edges: []\n")
+                .expect("empty forbidden_edges is valid");
         assert!(architecture.forbidden_edges.is_empty());
     }
 }

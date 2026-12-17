@@ -118,7 +118,7 @@ impl Agent {
             _ => "idle",
         };
         let out = self
-            .emit(0, 0, (EventType::AGENT_STATUS, json!({"phase": name})))
+            .emit(0, 0, (EventType::H_AGENT_STATUS, json!({"phase": name})))
             .map(|_| ());
         self.notify_phase(next);
         out

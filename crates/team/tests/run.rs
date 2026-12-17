@@ -350,12 +350,13 @@ fn a_panicking_runner_becomes_one_failed_worker_and_the_others_still_report() {
     board
         .add_task(NewTask::new("doomed").id("t1"))
         .expect("add task");
-    let runner = RecordingRunner::from_fn(|call: &Call<'_>| -> h_agent_core::Result<WorkerResult> {
-        if call.name() == "beta" {
-            panic!("the runner exploded");
-        }
-        Ok(WorkerResult::ok("finished"))
-    });
+    let runner =
+        RecordingRunner::from_fn(|call: &Call<'_>| -> h_agent_core::Result<WorkerResult> {
+            if call.name() == "beta" {
+                panic!("the runner exploded");
+            }
+            Ok(WorkerResult::ok("finished"))
+        });
     let plan = Plan::new(&dir)
         .worker(WorkerSpec::new("beta", "explode").task("t1"))
         .member("alpha", "keep working")
@@ -712,7 +713,14 @@ fn a_plan_with_leases_recovers_an_expired_claim_and_finishes_it() {
         .task_lease_ms(5_000);
     let report = run(&plan, &board, &runner);
     assert!(report.ok(), "{report:?}");
-    assert_eq!(report.tasks, TaskCounts { claimed: 1, completed: 1, failed: 0 });
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 1,
+            completed: 1,
+            failed: 0
+        }
+    );
     assert!(
         report
             .problems
@@ -738,8 +746,7 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
     let runner = RecordingRunner::from_fn(move |call: &Call<'_>| {
         std::thread::sleep(Duration::from_millis(120));
         let other = Board::open(call.root)?;
-        let reopened =
-            other.recover_expired_leases(h_agent_core::now_millis().max(0) as u64)?;
+        let reopened = other.recover_expired_leases(h_agent_core::now_millis().max(0) as u64)?;
         *sink.lock().expect("seen") = Some(reopened.is_empty());
         Ok(WorkerResult::ok("done"))
     });
@@ -939,7 +946,10 @@ fn a_running_worker_can_claim_and_complete_ready_tasks_from_the_board() {
             failed: 0
         }
     );
-    assert_eq!(*claimed.lock().expect("lock"), vec!["t2".to_string(), "t3".to_string()]);
+    assert_eq!(
+        *claimed.lock().expect("lock"),
+        vec!["t2".to_string(), "t3".to_string()]
+    );
     for id in ["t1", "t2", "t3"] {
         assert_eq!(
             board.task(id).expect("task").status,
@@ -1010,7 +1020,11 @@ fn an_open_dynamic_claim_follows_the_workers_verdict() {
         // Leave it open on purpose: the dispatcher closes it from the verdict.
         Ok(WorkerResult::ok("claimed and returned"))
     });
-    let report = run(&Plan::new(&dir).member("alpha", "work"), &ok_board, &ok_runner);
+    let report = run(
+        &Plan::new(&dir).member("alpha", "work"),
+        &ok_board,
+        &ok_runner,
+    );
     assert!(report.ok(), "report: {report:?}");
     assert_eq!(
         report.tasks,
@@ -1020,7 +1034,10 @@ fn an_open_dynamic_claim_follows_the_workers_verdict() {
             failed: 0
         }
     );
-    assert_eq!(ok_board.task("t1").expect("task").status, h_agent_team::Status::Completed);
+    assert_eq!(
+        ok_board.task("t1").expect("task").status,
+        h_agent_team::Status::Completed
+    );
 
     let (fail_dir, fail_board) = board("dynamic-open-fail");
     fail_board
@@ -1048,16 +1065,22 @@ fn an_open_dynamic_claim_follows_the_workers_verdict() {
     );
     let reopened = fail_board.task("t1").expect("task");
     assert_eq!(reopened.status, h_agent_team::Status::Pending);
-    assert!(reopened.owner.is_none(), "a failed worker must release ownership");
+    assert!(
+        reopened.owner.is_none(),
+        "a failed worker must release ownership"
+    );
 }
-
 
 #[test]
 fn a_timed_out_worker_flips_only_its_own_token_and_records_the_failure() {
     let dir = temp_dir("timeout");
     let board = Board::open(&dir).expect("board");
-    board.add_task(NewTask::new("slow task").id("slow")).expect("add");
-    board.add_task(NewTask::new("fast task").id("fast")).expect("add");
+    board
+        .add_task(NewTask::new("slow task").id("slow"))
+        .expect("add");
+    board
+        .add_task(NewTask::new("fast task").id("fast"))
+        .expect("add");
     let runner = RecordingRunner::from_fn(|call: &Call| {
         if call.name() == "slow" {
             // Deliberately ignores cancel: the dispatcher must still call it
@@ -1065,7 +1088,10 @@ fn a_timed_out_worker_flips_only_its_own_token_and_records_the_failure() {
             std::thread::sleep(Duration::from_millis(120));
             Ok(WorkerResult::ok("too late"))
         } else {
-            assert!(!call.cancel.load(Ordering::SeqCst), "sibling token stays clean");
+            assert!(
+                !call.cancel.load(Ordering::SeqCst),
+                "sibling token stays clean"
+            );
             Ok(WorkerResult::ok("fast done"))
         }
     });

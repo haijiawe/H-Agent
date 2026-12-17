@@ -511,4 +511,3 @@ fn display_uri(uri: &str, workspace: &Path) -> String {
     };
     crate::path::rel(workspace, &path).unwrap_or(decoded)
 }
-

@@ -211,11 +211,11 @@ Web UI **没有**移植。它是 TypeScript，讲 HTTP：原封不动搬过来�
 | 两个写者，一道守卫 | `h_agent_session::compact` 拒绝空摘要（`ERR_EMPTY_SUMMARY`），而 `h-agent chat` 通过 `compact_log` 继承了这道守卫。`h-agent web` 自己手工拼摘要事件并直接调摘要器，所以它没有守卫：一份记录投影不出任何消息的日志，会把几百条记录换成一个空摘要。现在守卫也在 `crates/cli/src/web/runner.rs` 里，由
 `web_compaction_refuses_an_empty_summary` 钉住（前后日志字节完全相同）。一个共用的 helper 本可以让这不可能发生；对同一个库的两次调用不是一条代码路径。 | 会话压缩不变量 |
 | 一个把被它守的 bug 编码进去的测试 | 握手测试断言 RFC 样例的 `Sec-WebSocket-Accept` 时**不带**它末尾的 `=`，而 WebSocket 语料在比较前把两边的 `=` 都裁掉了。于是一个丢掉填充的服务端能通过 100% 的套件，却对每个浏览器都失败：浏览器是逐字节比较 accept 的。SHA-1 是 20 字节，所以正确的值永远以单个 `=` 结尾。现在两处断言都要求它。当一个测试比较某种编码时，就比整个编码。 | RFC 6455 §4.2.2、api.md §3 |
-| 一个真实客户端做不出来的流程 | `api.md` 描述了一个浏览器：在 WebSocket 升级时发 `X-AGENT-Protocol`，并出示一个"带外设好的" cookie。页面两样都做不到：它不能设置握手头，而产品里也从来没有任何东西设过那个 cookie。所有测试都过了，因为测试自己写裸握手、想设什么头就设什么头。这个问题是靠把发出去的 bundle 放进真实浏览器驱动才发现的；见 `docs/ops/web-ui.md`。一个只有手写客户端才能执行的协议步骤，等于没实现，只是被写进了文档。 | api.md §2、§3 |
+| 一个真实客户端做不出来的流程 | `api.md` 描述了一个浏览器：在 WebSocket 升级时发 `X-H-Agent-Protocol`，并出示一个"带外设好的" cookie。页面两样都做不到：它不能设置握手头，而产品里也从来没有任何东西设过那个 cookie。所有测试都过了，因为测试自己写裸握手、想设什么头就设什么头。这个问题是靠把发出去的 bundle 放进真实浏览器驱动才发现的；见 `docs/ops/web-ui.md`。一个只有手写客户端才能执行的协议步骤，等于没实现，只是被写进了文档。 | api.md §2、§3 |
 | 把抖动 API 怪到优化器头上 | 一次重建之后，release 二进制创建包 profile 时以 `ERROR_ACCESS_DENIED` 失败，而 debug 二进制好好的——而且发生了两次，于是"thin LTO 加一个 codegen unit 会误编译我们的 FFI"看起来已经坐实。隔离矩阵随后显示每种配置都过：那两次失败是**同一个**瞬时的 profile 服务错误，而且只有在新路径上的第一次运行才会触发它。之后十六次新路径运行：十六次成功。破绽在于那个"永久"失败在没有改代码的情况下消失了。在拿 profile 去钉一个疑似 codegen bug 之前，先复现 N 次；codegen 假设形成起来很便宜，发出去很贵。 | |
 | 一个会改动被测对象的探针 | `appcontainer_available()` 会创建一个以临时目录命名的包 profile。几个测试进程同时问，一个拿到 `ERROR_PATH_NOT_FOUND`，于是执行器在一台能正常建容器的机器上报出 `filesystem: false`——有十分钟沙箱看起来是坏的，`read-only` 被无缘无故拒绝。探针现在只从固定名字**推导**一个 SID：一个答案，不是副作用。能力检查不能有能力改变答案。 | m6 表面（§Windows） |
 | 一个还没工作就先给答案的 API | `DeriveAppContainerSidFromAppContainerName` 对一个**没有** profile 的名字返回 `S_OK` 和一个 SID。把这个 SID 交给 `CreateProcessW` 会以 `ERROR_FILE_NOT_FOUND`（2）失败——一条既不点名 profile 也不点名 SID 的消息——或者以 `ERROR_INVALID_PARAMETER`（87）失败。所以 `package_sid` 先创建 profile，只在 `ERROR_ALREADY_EXISTS` 时才去推导。当两个 Win32 调用描述同一个对象时，那个不创建它的一侧可能什么也没在描述。 | m6 表面、`crates/sandbox/src/platform/appcontainer.rs` |
-| 一个以权限错误形式出现的配额 | 攒够 `agent.sandbox.*` profile 之后（大约九十个），`CreateAppContainerProfile` 开始对**新**名字报 `ERROR_ACCESS_DENIED`，而每个已存在的名字继续可用，几分钟后自己恢复了。消息里没有一个字说"被限流"；它读起来就像权限问题，所以头一个小时花在审 ACL 和 token 上。修法在结构上，不是更大的重试预算：靠目录查找收养已存在的 profile、永不重建它，对新名字重试大约 8 s，然后退到一个共享身份，而不是拒绝执行任何命令。一个每个名字只能**创建**一次的资源，让创建变成一次性成本而不是每次运行的成本——这么对待它，失败模式就缩小到第一次运行。 | m6 表面（§Windows）、`crates/sandbox/src/platform/appcontainer.rs` |
+| 一个以权限错误形式出现的配额 | 攒够 `h-agent.sandbox.*` profile 之后（大约九十个），`CreateAppContainerProfile` 开始对**新**名字报 `ERROR_ACCESS_DENIED`，而每个已存在的名字继续可用，几分钟后自己恢复了。消息里没有一个字说"被限流"；它读起来就像权限问题，所以头一个小时花在审 ACL 和 token 上。修法在结构上，不是更大的重试预算：靠目录查找收养已存在的 profile、永不重建它，对新名字重试大约 8 s，然后退到一个共享身份，而不是拒绝执行任何命令。一个每个名字只能**创建**一次的资源，让创建变成一次性成本而不是每次运行的成本——这么对待它，失败模式就缩小到第一次运行。 | m6 表面（§Windows）、`crates/sandbox/src/platform/appcontainer.rs` |
 
 Windows AppContainer 又带来四个陷阱，全都对编译检查和只检查自己参数的测试不可见：
 
@@ -227,14 +227,14 @@ Windows AppContainer 又带来四个陷阱，全都对编译检查和只检查�
 | re-exec 上的 `env_clear()` 是个 bug | 包装层被以净化过的环境启动，于是它没有 `SystemRoot`，它自己的 `CreateProcessW` 以 `ERROR_ENVVAR_NOT_FOUND`（203）失败——而手工跑同一条命令却好的，因为手工的 shell 有环境。`env_clear` 的意思是"没有环境"，不是"没有额外变量"：改为复制调用方显式的 `env`/`env_remove` 调用。 | 先继承，再减。 |
 | 一个没有工具能用的正确沙箱 | 遏制生效了，而 `git` 坏了，因为 AppContainer 起来时什么都不能读，而 Go 树从来不需要授予**读**权限。内核层的修复（一个 `extra_read` 列表，按 `extra_write` 的方式解析）本身不够：得有人决定**哪些**路径，而那个决定属于一个可审的文件，不属于一个 C struct。 | 机制在
 `crates/sandbox`，策略在 `crates/cli/src/admin/grants.rs`，外加一个能替换它的配置键。 |
-| 悄悄禁用了严格路径的残留物 | 攒了 106 个 `agent.sandbox.*` profile，profile 服务开始拒绝新名字——沙箱于是退到共享身份，那比完全访问**窄**，但不再是每 workspace 一份。profile 服务没有枚举调用，所以这些残留物直到去数目录才被发现。 | `h-agent doctor --prune-profiles`，以及一个被公告出来而不是悄悄采取的退路。 |
+| 悄悄禁用了严格路径的残留物 | 攒了 106 个 `h-agent.sandbox.*` profile，profile 服务开始拒绝新名字——沙箱于是退到共享身份，那比完全访问**窄**，但不再是每 workspace 一份。profile 服务没有枚举调用，所以这些残留物直到去数目录才被发现。 | `h-agent doctor --prune-profiles`，以及一个被公告出来而不是悄悄采取的退路。 |
 | 一个正确但不可用的授权 | 只给 `~/.gitconfig` 授读仍然失败：工具会先 stat 路径的每一段，所以 `AppData\Local` 上缺一个 `FILE_TRAVERSE`，就在 `git` 打开任何东西之前把它杀了。缺的那个权限在**另一个对象**上，不是被授权的那个。 | 授权要走上层目录，而测试的文件放在三层之下。 |
 | 一次要花几分钟的权限变更 | 让那次上行在**写**的时候变便宜才是陷阱：设置 DACL 会让 Windows 重新评估整个子树的继承——`%TEMP%` 9 s，`AppData` 20 s，profile 根 25 s，`E:\` 160 s。每条命令要花几分钟的正确代码，是一个带着合理借口的坏产品。 | 跳过 ACL 已经给了权限的目录（通过 `GetEffectiveRightsFromAclW` 询问）、永不碰卷根、把 workspace 授权限制在目录本身，并且当真发生停顿时把停顿打印出来。 |
 | 一个活得比真相更久的重试 | 清理 57 个残留 profile 花了 182 s 却一个都没删掉：每个名字都被 `0x80070005` 拒绝，因为 profile 服务在那一刻拒绝**一切**，而一次全新的创建证明了这一点。按项重试把一个共享条件当成了 57 个独立失败。 | 用完整预算探一次，第一次探测失败且什么都没删时就停下，并说明服务正在拒绝——3.9 s 和一个运维能据以行动的答案。 |
 | 一个你没测过的相关性 | 两个变量一起动：在 `D:\魔改版Agent框架\...` 下 profile 失败，在 `%TEMP%` 下成功，于是路径里的非 ASCII 字符看起来像原因，还造了一个**永远不可能生效**的绕法（从 ASCII 副本 re-exec）——失败的那个进程连副本的目录都建不出来。真正的变量是强制完整性标签：项目树被标成 `Low`，它的二进制以 Low 完整性运行，而一个 Low 进程既不能写 `%LOCALAPPDATA%`，也不能读一个 Medium 对象的 DACL。每个"语言"实验都是在带标签的树里跑的；每个"对照"都在树外。 | 一次只改一个变量；当一个假设预言了某个机制时，去看那个机制（`whoami /groups` 显示出 `Mandatory Label\Low` 只差一条命令）。然后让失败点名那个条件、并打印修法，而不是留一个把它藏起来的绕法。 |
 | 一个用错边界去比较的身份检查 | `integrity_rid() < 0x1000` 永远不会触发，因为 Low **就是** `0x1000`；那条提示恰好在它为它而写的那台主机上保持沉默。 | 对着你真正想表达的那条边界比较（`< Medium, 0x2000`），并用含义而不是例子给常量命名。 |
 | 一个清理自己父目录的测试 | 桥接测试把插件根目录直接建在 `%TEMP%` 里，结束时删掉 `root.parent()`——那正是 `TEMP` 本身。Windows 拒绝删除打开的文件，所以这个破坏几个月都不可见；托管的 Linux 作业拥有 `/tmp`，把它删了，顺手带走其他每个测试的临时目录。 | 每测试一个 base 目录（`<base>/plugins`、`<base>/experts`）；测试只许删自己的。 |
-| 一个把某台机器网络状况编码进去的构建开关 | `h-agent-bench` 会调 `cargo build -p h-agent-cli` 并总是带 `--offline`，这在有镜像的开发机上是对的，在 registry 为空的 runner 上是致命的（`failed to download aho-corasick`）。 | 由调用方决定：离线机上 `AGENT_BENCH_OFFLINE=1`，工作流里不设。 |
+| 一个把某台机器网络状况编码进去的构建开关 | `h-agent-bench` 会调 `cargo build -p h-agent-cli` 并总是带 `--offline`，这在有镜像的开发机上是对的，在 registry 为空的 runner 上是致命的（`failed to download aho-corasick`）。 | 由调用方决定：离线机上 `H_AGENT_BENCH_OFFLINE=1`，工作流里不设。 |
 | 一个在这里是一段、在那里是两段的路径 | `.cargo/config.toml` 钉了 `target-dir = "D:/agent-target/h"` 来躲 MSVC 的 `D8050`。对 Linux 的加载器来说那是一段含冒号的字符串，ubuntu 作业于是死在 `failed to join paths from $LD_LIBRARY_PATH together`。 | 受版本管理的文件里不钉任何机器相关路径；在本地脚本里推导，让 CI 设自己的。 |
 
 ## 9. 风险

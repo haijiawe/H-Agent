@@ -317,7 +317,7 @@ web/src/morrow/            # 原 85 个文件中 84 个移入 7 个功能目录�
 
 1. 写一个最小的 OpenAI 兼容 SSE 端点（`stream-stub.mjs`，本机 9411），把一句话切成
    6 个 delta、每 120ms 发一个，最后发 `[DONE]`。
-2. H-Agent 认 `AGENT_BASE_URL` / `AGENT_API_KEY`（`crates/llm/src/providers/openai.rs:33-34`），
+2. H-Agent 认 `H_AGENT_BASE_URL` / `H_AGENT_API_KEY`（`crates/llm/src/providers/openai.rs:33-34`），
    所以把它指向这个端点，模型名 `local-stream`。
 3. 建真实会话、发真实消息，从三个角度看证据：
 

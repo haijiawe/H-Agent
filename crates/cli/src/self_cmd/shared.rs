@@ -942,7 +942,7 @@ pub(super) fn run_eval_card_with_home(
     log: &Path,
 ) -> Check {
     let command = format!(
-        "AGENT_HOME={} cargo run --target-dir {} -q -p h-agent-cli -- eval --general --live --task {task} --model {model} --json",
+        "H_AGENT_HOME={} cargo run --target-dir {} -q -p h-agent-cli -- eval --general --live --task {task} --model {model} --json",
         home.display(),
         target.display()
     );
@@ -965,7 +965,7 @@ pub(super) fn run_eval_card_with_home(
             "--json",
         ])
         .current_dir(worktree)
-        .env("AGENT_HOME", home)
+        .env("H_AGENT_HOME", home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

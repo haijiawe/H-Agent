@@ -4,15 +4,13 @@
 //! owns the request body and the event vocabulary. Keeping it separate means a
 //! new dialect can be tested from a JSON transcript without a socket.
 
-
 use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::sse::{clip, MAX_ERROR_BODY};
 use crate::{
-    CacheMode, CachePolicy, ContentPart, Delta, Message, Request, Role,
-    ToolCallDelta, Usage,
+    CacheMode, CachePolicy, ContentPart, Delta, Message, Request, Role, ToolCallDelta, Usage,
 };
 
 const DEFAULT_MAX_TOKENS: i64 = 4096;

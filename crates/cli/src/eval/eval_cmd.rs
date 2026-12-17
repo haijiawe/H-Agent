@@ -25,7 +25,9 @@ use h_agent_agent::{
 use h_agent_core::EventType;
 use h_agent_llm::{Delta, Provider, Request, Role, Stream, ToolCallDelta, Usage};
 use h_agent_session::{Options as StoreOptions, Store};
-use h_agent_tool::{AllowAll, Call as ToolCall, DefaultLimits, Executor, ExecutorOptions, Registry};
+use h_agent_tool::{
+    AllowAll, Call as ToolCall, DefaultLimits, Executor, ExecutorOptions, Registry,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -235,8 +237,13 @@ fn parse_option(
         }
         "--live-task" => {
             raw.live_task = Some(
-                take_value(args, index, "h-agent eval: --live-task needs a value", stderr)?
-                    .to_string(),
+                take_value(
+                    args,
+                    index,
+                    "h-agent eval: --live-task needs a value",
+                    stderr,
+                )?
+                .to_string(),
             );
         }
         "--task" => parse_task(raw, args, index, stderr)?,
@@ -249,7 +256,10 @@ fn parse_option(
             parse_path_option(raw, arg, args, index, stderr)?;
         }
         other if other.starts_with('-') => {
-            return Err(fail(stderr, &format!("h-agent eval: unknown flag {other:?}")));
+            return Err(fail(
+                stderr,
+                &format!("h-agent eval: unknown flag {other:?}"),
+            ));
         }
         other => {
             return Err(fail(
@@ -384,7 +394,10 @@ fn parse_path_option(
 ) -> Result<(), i32> {
     let (message, slot): (&str, &mut Option<PathBuf>) = match arg {
         "--baseline" => ("h-agent eval: --baseline needs a file", &mut raw.baseline),
-        "--history" => ("h-agent eval: --history needs a directory", &mut raw.history),
+        "--history" => (
+            "h-agent eval: --history needs a directory",
+            &mut raw.history,
+        ),
         "--brief" => ("h-agent eval: --brief needs a directory", &mut raw.brief),
         _ => unreachable!("caller only sends path flags"),
     };
@@ -609,7 +622,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             return EXIT_USAGE;
         };
         let Some(suite) = options.card_suite() else {
-            let _ = writeln!(stderr, "h-agent eval: --trend requires --general or --kernel");
+            let _ = writeln!(
+                stderr,
+                "h-agent eval: --trend requires --general or --kernel"
+            );
             return EXIT_USAGE;
         };
         return crate::generaleval::trend_for(suite, options.json, dir, stdout, stderr);

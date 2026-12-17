@@ -277,9 +277,7 @@ impl Tool for DelegateTool {
                 None => {
                     return ToolResult::error(
                         ERR_BAD_ARGS,
-                        format!(
-                            "subagent: inherit must be \"fresh\" or \"fork\", got {text:?}"
-                        ),
+                        format!("subagent: inherit must be \"fresh\" or \"fork\", got {text:?}"),
                     )
                 }
             },
@@ -570,8 +568,7 @@ pub(crate) fn result(
             ),
         )
     } else if let Some(e) = &out.error {
-        let guidance =
-            crate::continuation::settlement_guidance("aborted", out.mode, &out.id);
+        let guidance = crate::continuation::settlement_guidance("aborted", out.mode, &out.id);
         ToolResult::error(
             CODE_FAILED,
             format!(
@@ -585,8 +582,7 @@ pub(crate) fn result(
     } else if expects_structured && out.structured.is_none() {
         // A schema was supplied, so free text is not an acceptable answer even
         // though the child ran fine. This is the whole point of the contract.
-        let guidance =
-            crate::continuation::settlement_guidance("completed", out.mode, &out.id);
+        let guidance = crate::continuation::settlement_guidance("completed", out.mode, &out.id);
         ToolResult::error(
             CODE_BAD_OUTPUT,
             format!(

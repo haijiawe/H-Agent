@@ -535,7 +535,7 @@ impl Fixture {
         let bytes = body.map(|body| serde_json::to_vec(body).expect("encode"));
         let length = bytes.as_ref().map(Vec::len).unwrap_or(0);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Agent-Protocol: 1\r\nOrigin: {origin}\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");
@@ -565,7 +565,7 @@ impl Fixture {
         let bytes = body.map(|body| serde_json::to_vec(body).expect("encode"));
         let length = bytes.as_ref().map(Vec::len).unwrap_or(0);
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-AGENT-Protocol: 1\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-H-Agent-Protocol: 1\r\nAuthorization: {bearer}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {length}\r\n\r\n",
             self.addr
         );
         let mut stream = TcpStream::connect(&self.addr).expect("connect");

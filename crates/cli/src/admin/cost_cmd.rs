@@ -36,16 +36,16 @@ Flags:
   --json               print one JSON object instead of the human table
 
 Price env (USD per million tokens; same names as the OTel span):
-  AGENT_PRICE_INPUT_PER_M
-  AGENT_PRICE_OUTPUT_PER_M
-  AGENT_PRICE_CACHED_PER_M
+  H_AGENT_PRICE_INPUT_PER_M
+  H_AGENT_PRICE_OUTPUT_PER_M
+  H_AGENT_PRICE_CACHED_PER_M
 
 exit: 0 report written, 1 a session log is unreadable, 2 usage error
 ";
 
-const PRICE_INPUT: &str = "AGENT_PRICE_INPUT_PER_M";
-const PRICE_OUTPUT: &str = "AGENT_PRICE_OUTPUT_PER_M";
-const PRICE_CACHED: &str = "AGENT_PRICE_CACHED_PER_M";
+const PRICE_INPUT: &str = "H_AGENT_PRICE_INPUT_PER_M";
+const PRICE_OUTPUT: &str = "H_AGENT_PRICE_OUTPUT_PER_M";
+const PRICE_CACHED: &str = "H_AGENT_PRICE_CACHED_PER_M";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupBy {

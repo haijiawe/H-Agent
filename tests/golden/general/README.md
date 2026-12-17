@@ -53,7 +53,7 @@ live 会花 token、会调用真实工具。它证明的是“这个模型在这
 单轮全过不能说明稳定。要测稳定性、留历史并做回归门禁：
 
 ```text
-h-agent eval --general --live --repeat 3 --baseline tests/golden/general/baseline.json --history .agent/eval-history --gate
+h-agent eval --general --live --repeat 3 --baseline tests/golden/general/baseline.json --history .h-agent/eval-history --gate
 ```
 
 - `--repeat 3` 把当前卡集每张跑三次；2026-12-04 的八卡基线是 24 次尝试，九卡卡集则是
@@ -61,7 +61,7 @@ h-agent eval --general --live --repeat 3 --baseline tests/golden/general/baselin
 - `--baseline` 第一次运行在全部尝试通过后写入 baseline；以后同一模型再跑，会打印每张卡
   的 `旧 passed/total -> 新 passed/total`。
 - `--history` 把这次运行（包括失败）归档到目录；`h-agent eval --general --history
-  .agent/eval-history --trend` 只读打印最新十次，不调用模型。
+  .h-agent/eval-history --trend` 只读打印最新十次，不调用模型。
 - `--gate` 把比较变成门禁：任一张卡的通过率低于 baseline 就退 `1`；baseline 必须先
   用一次通过的 `--baseline` 运行录好，gate 不会拿第一次运行自己当基线。不加 `--gate`
   时 baseline 仍只供阅读。

@@ -108,11 +108,7 @@ impl Session {
         })
     }
 
-    fn request(
-        &mut self,
-        request: &Value,
-        wait: Duration,
-    ) -> std::result::Result<Value, String> {
+    fn request(&mut self, request: &Value, wait: Duration) -> std::result::Result<Value, String> {
         let line = serde_json::to_string(request)
             .map_err(|err| format!("browser_session: encode request: {err}"))?;
         if let Err(err) = self
@@ -181,7 +177,6 @@ impl Drop for Session {
         let _ = fs::remove_file(&self.helper_path);
     }
 }
-
 
 pub struct BrowserSessionTool {
     limits: Limits,
@@ -322,7 +317,7 @@ impl BrowserSessionTool {
         if find_browser().is_none() {
             return Result::error(
                 crate::builtin::CODE_BROWSER_MISSING,
-                "browser_session: no Chromium browser found; install Edge/Chrome/Chromium or set AGENT_BROWSER",
+                "browser_session: no Chromium browser found; install Edge/Chrome/Chromium or set H_AGENT_BROWSER",
             );
         }
         let mut guard = match self.session.lock() {
@@ -742,7 +737,10 @@ mod tests {
             .request(&json!({"action": "status"}), Duration::from_secs(1))
             .expect_err("helper error must surface");
         assert!(error.contains("browser_bad_args"), "{error}");
-        assert!(!session.dead, "a protocol-level error keeps the stream in sync");
+        assert!(
+            !session.dead,
+            "a protocol-level error keeps the stream in sync"
+        );
         let response = session
             .request(&json!({"action": "status"}), Duration::from_secs(1))
             .expect("next response still matches the next request");

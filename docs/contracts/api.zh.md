@@ -15,11 +15,11 @@ the Rust signatures live in the crates' README.md files.
 > 浏览器 UI、桌面壳、任何脚本客户端都只按这份文本工作；一旦有客户端按协议 1 发布，服务端就不能单方面改它。
 >
 > 怎么读：§1 是整个面的形状；§2 讲认证（loopback 之外一律拒绝、`?token=` 会换成 cookie）；
-> §3 讲协议协商（`X-AGENT-Protocol: 1`，WebSocket 上等价的是子协议 `agent.v1`）；
+> §3 讲协议协商（`X-H-Agent-Protocol: 1`，WebSocket 上等价的是子协议 `h-agent.v1`）；
 > §4 一条路由一节，每节给方法、请求体、成功响应、以及每种失败的状态码与错误码；
 > §5 是错误信封（`{code, message, details?}`）；§6 讲哪些还能改、哪些不能。
 >
-> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `agent_token` cookie；
+> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `h_agent_token` cookie；
 > **Idempotency-Key** 是 `POST /messages` 的必填头，缺了返回 428 而不是默默重放；
 > **lastSeq** 是这条会话日志当前的最大 `seq`，客户端拿它判断自己有没有落后；
 > **「不只是 GET」** ——同一路径不同方法常常对应不同能力（`/file` 的 GET 读、PUT 存），405 是真实答案。
@@ -41,7 +41,7 @@ the Rust signatures live in the crates' README.md files.
 > 底下的事件格式是冻结的：`docs/contracts/events-v1.md`。这套 API 是那些事件的传输层，
 > 它绝不能暴露无法从日志派生的状态。
 
-版本：**1**。通过 `X-AGENT-Protocol` 头协商（§3）。
+版本：**1**。通过 `X-H-Agent-Protocol` 头协商（§3）。
 
 ---
 
@@ -53,7 +53,7 @@ the Rust signatures live in the crates' README.md files.
 - 内容类型：每个请求体与响应体都是 `application/json; charset=utf-8`。请求体内容类型不是
   它的请求是 `415 unsupported_media_type`。
 - 请求体是 UTF-8 JSON 对象。未知的请求成员必须被忽略（前向兼容与事件格式同理）。
-- 每个响应都携带 `X-AGENT-Protocol: 1`。
+- 每个响应都携带 `X-H-Agent-Protocol: 1`。
 - 服务器是单用户、本机的：没有多租户概念，没有用户 id。
 - 所有状态都从事件日志派生。API 可以缓存投影，但重启后必须仅凭日志重现完全相同的响应。
 
@@ -76,11 +76,11 @@ the Rust signatures live in the crates' README.md files.
   服务器本身什么都不打印：`h-agent web` 把 UI 的 URL 打到 stderr，令牌作为它的 `token` 查询
   参数，每次启动打一次，而那个 URL 就是一份凭据（`docs/contracts/cli.md` §2.7）。
 - 每个请求都必须出示令牌：或者用 `Authorization: Bearer {token}`，或者（对浏览器客户端）
-  用 `HttpOnly` cookie `agent_token`。缺失或错误的令牌 → `401 unauthorized`。令牌以
+  用 `HttpOnly` cookie `h_agent_token`。缺失或错误的令牌 → `401 unauthorized`。令牌以
   恒定时间比较。
   - 浏览器在 `GET /` 导航时无法设置 `Authorization`，所以由服务器自己设置 cookie：当它为一个
     `token` 查询参数匹配的请求提供外壳时，响应携带
-    `Set-Cookie: agent_token={token}; HttpOnly; SameSite=Strict; Path=/`。`token` 参数错误
+    `Set-Cookie: h_agent_token={token}; HttpOnly; SameSite=Strict; Path=/`。`token` 参数错误
     或缺席时仍然提供外壳，只是不带 cookie（操作者也可以带外设置它；协议 1 里没有认证路由）。
     正是这一点让 `h-agent web` 打印的那个 URL 端到端可用：包括页面无法附带请求头的
     WebSocket。
@@ -98,8 +98,8 @@ the Rust signatures live in the crates' README.md files.
 
 | 头 | 方向 | 必需 | 值 |
 | --- | --- | --- | --- |
-| `X-AGENT-Protocol` | 请求 | 是 | `1` |
-| `X-AGENT-Protocol` | 响应 | 总是 | `1` |
+| `X-H-Agent-Protocol` | 请求 | 是 | `1` |
+| `X-H-Agent-Protocol` | 响应 | 总是 | `1` |
 
 - `/api/*` 请求缺少这个头 → `400`，错误码 `protocol_required`。
 - 服务器不讲的版本（例如 `2`）→ `400`，错误码 `protocol_unsupported`。服务器不会回落到
@@ -112,9 +112,9 @@ the Rust signatures live in the crates' README.md files.
 - WebSocket 客户端在升级请求上发送这个头；每个服务器帧也携带 `"protocol": 1`，这样剥离
   头的代理无法悄悄降级一条流。
   - 浏览器根本无法在 WebSocket 握手上发送请求头。因此这类客户端改为在
-    `Sec-WebSocket-Protocol` 里提供子协议 `agent.v1`，而不是发送 `X-AGENT-Protocol`；
+    `Sec-WebSocket-Protocol` 里提供子协议 `h-agent.v1`，而不是发送 `X-H-Agent-Protocol`；
     服务器接受提供了它的握手，并在 `101` 里回显
-    `Sec-WebSocket-Protocol: agent.v1`（RFC 6455 §4.2.2 要求把选中的子协议点名，否则浏览器
+    `Sec-WebSocket-Protocol: h-agent.v1`（RFC 6455 §4.2.2 要求把选中的子协议点名，否则浏览器
     会判定连接失败）。两种信号任一都满足协商；一个都不带的握手仍然是
     `400 protocol_required`。
 
@@ -240,7 +240,7 @@ the Rust signatures live in the crates' README.md files.
 
 ### 4.1 `GET /healthz`
 
-无认证，无 `X-AGENT-Protocol`，无请求体。`200`，内容为：
+无认证，无 `X-H-Agent-Protocol`，无请求体。`200`，内容为：
 
 ```json
 {"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
@@ -499,7 +499,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
 
 策略失败**不是**关闭码：令牌错误或缺失、`Origin` 外来或缺失、非回环地址的对端，全都在升级
 *之前*被拒绝，所以客户端看到的是普通的 HTTP 状态——`401 unauthorized`、`403 forbidden`，
-或者（`X-AGENT-Protocol` 缺失/不匹配时）`400 protocol_required` /
+或者（`X-H-Agent-Protocol` 缺失/不匹配时）`400 protocol_required` /
 `protocol_unsupported`（§2、§3）。协议 1 没有 `1008` 帧：等到套接字打开时，每一项策略检查
 都已经通过了。
 
@@ -867,7 +867,7 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
   `{"presents":[],"skipped":0,"truncated":false}`——“什么都没被呈现过”是一个事实，不是
   错误，也不是 `404`。一个能凭空造出文件的 `GET` 会回答它自己的问题。
 - 路由只从配置的数据目录回答。没有配置数据目录时 `present` 使用的回落路径
-  `<workspace>/.agent/presented.jsonl` 是另一个路径，在这里提供它会报告这台主机的数据目录
+  `<workspace>/.h-agent/presented.jsonl` 是另一个路径，在这里提供它会报告这台主机的数据目录
   从未记录过的交接。
 - 仅 `GET`；其他任何方法都是 `405 method_not_allowed`。
 
@@ -1124,12 +1124,12 @@ GET /api/sessions/{id}/search?q=needle&limit=50
 
 ```
 GET /api/sessions/{id}/terminal
-Sec-WebSocket-Protocol: agent.v1
+Sec-WebSocket-Protocol: h-agent.v1
 ```
 
 与 §4.8 同一个 base URL 上升级，且走**同一个**握手函数（`ws_upgrade`）：认证、`Origin`、
-`X-AGENT-Protocol` 与 `Sec-WebSocket-Accept` 的检查只写一遍，所以一条规则不可能在事件
-socket 上成立、在这个 socket 上被忘掉。`agent.v1` 被提供了才会回声。
+`X-H-Agent-Protocol` 与 `Sec-WebSocket-Accept` 的检查只写一遍，所以一条规则不可能在事件
+socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才会回声。
 
 **客户端 → 服务端，两种帧。** 判别字段是 `kind`：
 
@@ -1872,7 +1872,7 @@ active，也不带 `nextRound`。
 写路由在每个构建里都存在。内嵌启动、没有 CLI provider 所有者的服务器回答
 `501 not_implemented`，`error.code: "not_implemented"`；它绝不假装写过文件。所有者
 存在时，每次写都要经过与其他 POST 路由相同的回环 `Origin`、`Authorization`、
-`X-AGENT-Protocol` 与 `Content-Type: application/json` 检查。
+`X-H-Agent-Protocol` 与 `Content-Type: application/json` 检查。
 
 ### 4.50 `GET` / `POST` `/api/sessions/{id}/worktrees`
 
@@ -1882,9 +1882,9 @@ active，也不带 `nextRound`。
 ```json
 {
   "worktrees": [
-    {"name": "turn-1", "path": "C:/work/.agent/worktrees/turn-1", "branch": "turn-1", "managed": false}
+    {"name": "turn-1", "path": "C:/work/.h-agent/worktrees/turn-1", "branch": "turn-1", "managed": false}
   ],
-  "root": "C:/work/.agent/worktrees",
+  "root": "C:/work/.h-agent/worktrees",
   "diagnostics": []
 }
 ```
@@ -1898,18 +1898,18 @@ argv 元素，不是 shell 文本。
 - 内嵌启动、没有 CLI 维护所有者的服务器回答 `501 not_implemented`；它不会返回
   一个会被读成「没有工作树」的空列表。
 - 非 `GET`/`POST` 是 `405`，`Allow` 为 `GET, POST`。
-- 读路由不会为了回答而创建 `.agent/worktrees`；根不存在就是空列表。
+- 读路由不会为了回答而创建 `.h-agent/worktrees`；根不存在就是空列表。
 
 ### 4.51 `GET /api/sessions/{id}/checkpoints`
 
-列出 `<workspace>/.agent/checkpoints` 下的文件级快照，最新的在前：
+列出 `<workspace>/.h-agent/checkpoints` 下的文件级快照，最新的在前：
 
 ```json
 {
   "checkpoints": [
     {"id": "0123456789abcdef0123456789abcdef", "createdAt": 1794873600000, "reason": "edit", "source": "fs_edit", "files": 1, "bytes": 12}
   ],
-  "path": "C:/work/.agent/checkpoints",
+  "path": "C:/work/.h-agent/checkpoints",
   "diagnostics": []
 }
 ```
@@ -1928,7 +1928,7 @@ argv 元素，不是 shell 文本。
   "removed": [],
   "partial": false,
   "failed": null,
-  "checkpoints": {"checkpoints": [], "path": "C:/work/.agent/checkpoints", "diagnostics": []}
+  "checkpoints": {"checkpoints": [], "path": "C:/work/.h-agent/checkpoints", "diagnostics": []}
 }
 ```
 
@@ -2339,11 +2339,11 @@ CLI；存储失败是 `500`。
   "os": "windows",
   "arch": "x86_64",
   "rustVersion": "rustc 1.85.0",
-  "configPath": "C:/Users/me/.agent/config.json",
+  "configPath": "C:/Users/me/.h-agent/config.json",
   "workspace": "D:/work/demo",
   "durationMs": 55,
   "checks": [
-    { "name": "config", "status": "ok", "detail": "C:/Users/me/.agent/config.json" },
+    { "name": "config", "status": "ok", "detail": "C:/Users/me/.h-agent/config.json" },
     { "name": "model", "status": "ok", "detail": "HTTP 200 from the configured base URL" },
     { "name": "mcp", "status": "skip", "detail": "not configured", "hint": "install one to see it here" }
   ]
@@ -2364,7 +2364,7 @@ CLI；存储失败是 `500`。
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.agent/index.db",
+  "db": "C:/Users/me/.h-agent/index.db",
   "mode": "read-only",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -2383,7 +2383,7 @@ CLI；存储失败是 `500`。
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.agent/index.db",
+  "db": "C:/Users/me/.h-agent/index.db",
   "mode": "rebuilt",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -2746,7 +2746,7 @@ bundle 返回 `404`。
 
 ### 4.98 `POST /api/shutdown`
 
-不要求请求体。认证、`X-AGENT-Protocol: 1` 与 loopback 的 `Origin`
+不要求请求体。认证、`X-H-Agent-Protocol: 1` 与 loopback 的 `Origin`
 都是必需的，和其他 `POST` 一样。成功回答 `202`：
 
 ```json
@@ -2785,7 +2785,7 @@ bundle 返回 `404`。
 | `code` | 状态 | 何时 |
 | --- | --- | --- |
 | `bad_request` | 400 | JSON 格式错误、成员缺失/无效、查询值非法。 |
-| `protocol_required` | 400 | `/api/*` 请求缺少 `X-AGENT-Protocol`。 |
+| `protocol_required` | 400 | `/api/*` 请求缺少 `X-H-Agent-Protocol`。 |
 | `protocol_unsupported` | 400 | 头存在，但不是服务器讲的版本。 |
 | `unauthorized` | 401 | 令牌缺失/错误。 |
 | `forbidden` | 403 | 非回环地址的对端，或 POST 上坏的 `Origin`。 |
@@ -2820,8 +2820,8 @@ bundle 返回 `404`。
 > `method_not_allowed` 曾经是第 1 号偏差：`405` 的回答曾经发的是 `bad_request`。在 M7 修好
 > 了——`h_agent_protocol::code` 现在有这个常量，三个地方都在用它。
 >
-> §2 与 §3 很晚才补上两个浏览器机制：外壳为打印出来的 `?token=` URL 设置 `agent_token`
-> cookie，而 WebSocket 握手可以用 `agent.v1` 子协议而不是 `X-AGENT-Protocol` 来表明它的
+> §2 与 §3 很晚才补上两个浏览器机制：外壳为打印出来的 `?token=` URL 设置 `h_agent_token`
+> cookie，而 WebSocket 握手可以用 `h-agent.v1` 子协议而不是 `X-H-Agent-Protocol` 来表明它的
 > 版本。两者都不是线协议偏差——两个都是增量的，而不带任一信号的握手仍然是 `400`。它们存在
 > 是因为更早的文本描述了一个任何浏览器都做不出来的浏览器流程：在这些落地之前，UI 的流在
 > 真实的 Edge 窗口上对着 `401` 永远重试。
@@ -2839,7 +2839,7 @@ bundle 返回 `404`。
 - 协议 **1** 只做增量。新的路由、新的响应成员、新的事件类型和新的 `error.code` 取值都是
   兼容的，不提升版本号。
 - 破坏性改动（删除/重命名成员、改变类型或语义、改变状态码、丢掉一个路由）需要
-  `X-AGENT-Protocol: 2`，以及一个有文档记载的重叠窗口，在窗口里服务器同时接受两个头值。
+  `X-H-Agent-Protocol: 2`，以及一个有文档记载的重叠窗口，在窗口里服务器同时接受两个头值。
 - 响应可以随时增加成员；客户端必须忽略未知成员。客户端不得因为未知的事件 `type` 而失败
   （它是透传的）。
 - `/healthz` 里的 `version` 字段是构建版本（`0.2.1` 那种）而**不是**协议版本；不要用

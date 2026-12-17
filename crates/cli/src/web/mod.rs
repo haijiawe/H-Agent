@@ -116,7 +116,7 @@ mod tests {
     /// create one.
     #[test]
     fn diagnostics_go_to_a_file_and_not_to_stderr() {
-        let dir = std::env::temp_dir().join(format!("agent-web-notes-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -159,7 +159,7 @@ mod tests {
         use h_agent_tool::Call;
 
         let dir =
-            std::env::temp_dir().join(format!("agent-web-child-approval-{}", std::process::id()));
+            std::env::temp_dir().join(format!("h-agent-web-child-approval-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("session.jsonl");
@@ -460,7 +460,7 @@ mod tests {
     /// projection. Nothing is deferred to the next turn.
     #[test]
     fn web_compaction_folds_closed_turns_into_one_summary() {
-        let dir = std::env::temp_dir().join(format!("agent-web-compact-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-compact-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -592,7 +592,7 @@ mod tests {
     /// gains no account of it.
     #[test]
     fn web_compaction_refuses_an_empty_summary() {
-        let dir = std::env::temp_dir().join(format!("agent-web-empty-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-empty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -664,7 +664,7 @@ mod tests {
     /// timer or a background thread: `run_turn` simply asks after it is done.
     #[test]
     fn a_message_queued_by_another_process_is_drained_after_the_turn() {
-        let dir = std::env::temp_dir().join(format!("agent-web-drain-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-drain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -757,7 +757,7 @@ mod tests {
     /// was already queued" and "the host is resident".
     #[test]
     fn an_idle_host_is_woken_by_a_queue_written_after_its_turn() {
-        let dir = std::env::temp_dir().join(format!("agent-web-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -868,7 +868,7 @@ mod tests {
     /// function; this one covers the wiring a real web turn goes through.
     #[test]
     fn a_chat_session_sends_no_tools_and_no_repository_instructions() {
-        let dir = std::env::temp_dir().join(format!("agent-web-chat-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-chat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -961,7 +961,7 @@ mod tests {
     #[test]
     fn a_coding_session_starts_with_core_tools_and_tool_search() {
         let dir =
-            std::env::temp_dir().join(format!("agent-web-coding-search-{}", std::process::id()));
+            std::env::temp_dir().join(format!("h-agent-web-coding-search-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -1058,7 +1058,7 @@ mod tests {
     #[test]
     fn a_web_turn_extracts_memory_after_the_answer() {
         let dir =
-            std::env::temp_dir().join(format!("agent-web-memory-extract-{}", std::process::id()));
+            std::env::temp_dir().join(format!("h-agent-web-memory-extract-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -1131,7 +1131,10 @@ mod tests {
         )
         .expect("memory report");
         assert_eq!(list.entries.len(), 1);
-        assert_eq!(list.entries[0].scope, h_agent_protocol::memory_scope::PROJECT);
+        assert_eq!(
+            list.entries[0].scope,
+            h_agent_protocol::memory_scope::PROJECT
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1218,7 +1221,7 @@ mod tests {
     #[test]
     fn a_session_keeps_one_agent_across_turns() {
         let _epoch = epoch_guard();
-        let dir = std::env::temp_dir().join(format!("agent-web-resident-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-resident-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -1301,7 +1304,7 @@ mod tests {
     #[test]
     fn a_dead_turns_open_turn_is_recovered_once() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-web-recover-{}-{}",
+            "h-agent-web-recover-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1370,7 +1373,7 @@ mod tests {
     #[test]
     fn startup_sweep_closes_every_dead_open_turn_but_not_a_live_one() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-web-sweep-{}-{}",
+            "h-agent-web-sweep-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1459,7 +1462,7 @@ mod tests {
     #[test]
     fn a_crashed_session_is_found_by_workspace_and_recovered() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-web-conflict-{}-{}",
+            "h-agent-web-conflict-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1540,7 +1543,7 @@ mod tests {
     #[test]
     fn recovery_refuses_a_live_hosts_turn() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-web-recover-live-{}-{}",
+            "h-agent-web-recover-live-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1602,7 +1605,7 @@ mod tests {
     #[test]
     fn a_second_host_cannot_claim_a_live_session() {
         let dir = std::env::temp_dir().join(format!(
-            "agent-web-lease-{}-{}",
+            "h-agent-web-lease-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1689,8 +1692,10 @@ mod tests {
     #[test]
     fn a_capability_epoch_change_rebuilds_the_next_host() {
         let _epoch = epoch_guard();
-        let dir =
-            std::env::temp_dir().join(format!("agent-web-capability-epoch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-web-capability-epoch-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -1759,7 +1764,7 @@ mod tests {
     #[test]
     fn a_capacity_limit_evicts_and_rebuilds_a_session() {
         let _epoch = epoch_guard();
-        let dir = std::env::temp_dir().join(format!("agent-web-evict-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-evict-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 
@@ -1874,7 +1879,7 @@ mod tests {
     /// answers nothing, and the log says the operator stopped it.
     #[test]
     fn a_cancelled_turn_does_not_cancel_the_next_one() {
-        let dir = std::env::temp_dir().join(format!("agent-web-reset-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("h-agent-web-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
 

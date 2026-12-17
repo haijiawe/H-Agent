@@ -49,7 +49,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "get" => run_get(&args[1..], stdout, stderr),
         "set" => run_set(&args[1..], stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent config: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent config: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }

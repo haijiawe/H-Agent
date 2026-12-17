@@ -13,13 +13,13 @@ use h_agent_core::{Error, ErrorKind, Event, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use super::fold::{
-    is_abort_reason, preview, Approval, Turn, PROMPT_PREVIEW_CHARS, RESPONSE_PREVIEW_CHARS,
-    TURN_ABORTED, TURN_COMPLETE, TURN_RUNNING,
-};
 use super::fold::{
     self, ApprovalDecisionFields, ApprovalProjection, ApprovalRequestFields, TurnEndFields,
     TurnHistory, TurnPreviews, TurnStartFields, UsageProjection,
+};
+pub use super::fold::{
+    is_abort_reason, preview, Approval, Turn, PROMPT_PREVIEW_CHARS, RESPONSE_PREVIEW_CHARS,
+    TURN_ABORTED, TURN_COMPLETE, TURN_RUNNING,
 };
 use super::meta::{decode, SessionMeta};
 
@@ -272,9 +272,6 @@ struct MessagePayload {
     quote_seq: Option<u64>,
 }
 
-
-
-
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ToolCallPayload {
@@ -310,8 +307,6 @@ struct ToolResultPayload {
     /// without re-parsing the whole log line.
     meta: Option<Value>,
 }
-
-
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -452,8 +447,12 @@ impl Projection {
         match event.typ.as_str() {
             "turn/start" => {
                 let payload: TurnStartFields = decode(event)?;
-                self.turn_history
-                    .start_turn(event, payload.number, payload.attempt, payload.retry_of());
+                self.turn_history.start_turn(
+                    event,
+                    payload.number,
+                    payload.attempt,
+                    payload.retry_of(),
+                );
                 self.turn_previews.start_turn(event, payload.number);
             }
             "turn/end" => {
@@ -842,10 +841,7 @@ impl Projection {
             ended: self.meta.ended,
             end_reason: self.meta.end_reason.clone(),
             last_seq: self.meta.last_seq,
-            turns: self
-                .turn_history
-                .clone()
-                .into_turns(&self.turn_previews),
+            turns: self.turn_history.clone().into_turns(&self.turn_previews),
             messages: self.messages.clone(),
             tool_calls: self.tool_calls.clone(),
             pending_approvals: self.approvals.pending_sorted(),

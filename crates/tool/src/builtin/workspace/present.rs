@@ -85,7 +85,6 @@ impl PresentTool {
             None => self,
         }
     }
-
 }
 
 impl Tool for PresentTool {
@@ -378,7 +377,6 @@ impl RemotePresentTool {
             None => self,
         }
     }
-
 }
 
 impl Tool for RemotePresentTool {
@@ -1399,7 +1397,7 @@ mod tests {
 
         assert!(result.is_ok(), "{}", result.output);
         assert!(
-            result.output.contains(".agent"),
+            result.output.contains(".h-agent"),
             "the fallback location is named: {}",
             result.output
         );
@@ -1409,7 +1407,7 @@ mod tests {
             result.output
         );
         assert_eq!(result.meta.get("fallbackToWorkspace"), Some(&json!(true)));
-        let manifest = workspace.join(".agent").join("presented.jsonl");
+        let manifest = workspace.join(".h-agent").join("presented.jsonl");
         assert!(manifest.is_file(), "manifest at {}", manifest.display());
         assert_eq!(manifest_records(&manifest).len(), 1);
     }

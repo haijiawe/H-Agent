@@ -186,7 +186,7 @@ cargo run -p h-agent-runtime --example headless_host -- --check
 cargo run -p h-agent-runtime --example headless_host -- "回答这个问题"
 ```
 
-`--check` 只构建 host，不发模型请求；真跑一轮需要先设置 `AGENT_MODEL`。
+`--check` 只构建 host，不发模型请求；真跑一轮需要先设置 `H_AGENT_MODEL`。
 并发、关闭顺序、`into_parts()` 与“无工具”的精确边界见
 [`31 Host 边界`](../decisions/31-adr-host-boundary.md)。
 
@@ -208,7 +208,7 @@ h-agent daemon stop
 在终端逐条问，`never` 让宿主拒绝需要审批的工具。
 
 `session`、`config` 等不依赖活宿主的命令仍直接读同一个数据目录：宿主停了它们也应该能工作；
-把它们改道只会让只读命令多一个失败点。跨 profile 时通过 `AGENT_HOME` 选不同的配置与
+把它们改道只会让只读命令多一个失败点。跨 profile 时通过 `H_AGENT_HOME` 选不同的配置与
 数据目录。
 
 ## 5. 给插件声明权限
@@ -355,12 +355,12 @@ impl Tool for FsRead {
 代价是类别一改会同时挪动一批工具，而挪动安全默认值是无声的。所以 `crates/tool/tests/policy_decisions.rs`
 把三档模式的每条决策单独抄了一遍：改表导致决策变化，先红的是它。
 
-还有一处名字现在只有一个定义：工作区里的 `.agent/`。jobs、pty 日志、截图、checkpoint、worktree、
+还有一处名字现在只有一个定义：工作区里的 `.h-agent/`。jobs、pty 日志、截图、checkpoint、worktree、
 spill 文件全挂在它下面，路径会出现在工具输出里，`worktree` 还按这个前缀过滤 `git status` 的噪音。`crates/tool/src/execution/state.rs` 的 `DIR` 是唯一定义，拼路径走 `state::dir(workspace)`。多段常量（`CHECKPOINT_DIR`、
 `ENVIRONMENT_PATH`、`SPILL_DIR`、`WORKTREE_DIR`）没法从常量 `concat!` 出来，所以由同文件的测试钉住：
 改了 `DIR` 而漏了它们，测试先红，而不是把一个工作区的状态劈成两个目录。
 
-`config::home_dir()` 里的 `~/.agent` 是另一件事：产品自己的根目录，`AGENT_HOME` 可以覆盖它，
+`config::home_dir()` 里的 `~/.h-agent` 是另一件事：产品自己的根目录，`H_AGENT_HOME` 可以覆盖它，
 改名是破坏性的——仓库自己的说法是“这是改名，不是兼容层”，既有本地会话按测试数据处理。
 
 ## 9. 换一个索引后端
@@ -401,7 +401,7 @@ let server = Server::new(Options::default())?;
 let reply = server.call(
     Call::get("/api/sessions")
         .bearer(token)                                   // authorize 用的就是它
-        .header("X-AGENT-Protocol", "1"),
+        .header("X-H-Agent-Protocol", "1"),
 );
 assert_eq!(reply.status, 200);
 ```

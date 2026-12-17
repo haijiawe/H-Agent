@@ -8,13 +8,13 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::*;
 use h_agent_agent::Cancel;
 use h_agent_core::{Event, EventType};
 use h_agent_subagent::{
     CallContext, Mode, Options, Runner, SendReceipt, INTERRUPT_NAME, SEND_NAME,
 };
 use h_agent_tool::Call;
-use common::*;
 use serde_json::json;
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
@@ -193,7 +193,10 @@ fn send_message_queue_extends_a_running_child_before_it_settles() {
     runner
         .spawn(ctx(&dir), "long task", Some("worker".into()))
         .expect("spawn");
-    wait_for(|| provider.reached() >= 1 && only_child_safe(&dir), "first call");
+    wait_for(
+        || provider.reached() >= 1 && only_child_safe(&dir),
+        "first call",
+    );
     let id = only_child(&dir);
 
     let out = call_control(
@@ -271,8 +274,13 @@ fn send_message_wakes_an_idle_continuable_child_and_reports_the_settlement() {
     assert_eq!(out.meta["sessionId"], json!(child.id));
 
     wait_for(
-        || count(&read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id))), "turn/end") >= 2
-            && !parent_inbox(&dir).next_turn.is_empty(),
+        || {
+            count(
+                &read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id))),
+                "turn/end",
+            ) >= 2
+                && !parent_inbox(&dir).next_turn.is_empty()
+        },
         "the woken child to settle",
     );
     let after = read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id)));
@@ -295,15 +303,7 @@ fn send_message_refuses_a_finished_child() {
     let runner = runner_with_parent(&dir, provider, None);
     let workspace = dir.path().join("workspace").to_string_lossy().into_owned();
     let child = runner
-        .run_child(
-            &ctx(&dir),
-            "one shot",
-            "",
-            "",
-            None,
-            Mode::OneShot,
-            None,
-        )
+        .run_child(&ctx(&dir), "one shot", "", "", None, Mode::OneShot, None)
         .expect("one-shot run");
     let out = call_control(
         &runner,
@@ -336,12 +336,7 @@ fn interrupt_agent_stops_a_running_child_without_the_next_model_call() {
     );
     let id = only_child(&dir);
 
-    let out = call_control(
-        &runner,
-        INTERRUPT_NAME,
-        json!({"agent": id}),
-        &workspace,
-    );
+    let out = call_control(&runner, INTERRUPT_NAME, json!({"agent": id}), &workspace);
     assert!(!out.is_error, "interrupt_agent failed: {}", out.output);
     assert_eq!(out.meta["interrupted"], json!(true));
     assert_eq!(out.meta["method"], json!("in_process"));
@@ -386,7 +381,11 @@ fn interrupt_agent_on_an_idle_child_reports_that_nothing_was_interrupted() {
     assert!(!out.is_error, "{}", out.output);
     assert_eq!(out.meta["interrupted"], json!(false));
     assert_eq!(out.meta["status"], json!("idle"));
-    assert!(out.output.contains("nothing was interrupted"), "{}", out.output);
+    assert!(
+        out.output.contains("nothing was interrupted"),
+        "{}",
+        out.output
+    );
 }
 
 #[allow(dead_code)]

@@ -14,7 +14,7 @@ afterEach(() => {
 function report(overrides: Partial<IndexReport> = {}): IndexReport {
   return {
     available: true,
-    db: 'C:\\Users\\test\\.agent\\index.db',
+    db: 'C:\\Users\\test\\.h-agent\\index.db',
     mode: 'read-only',
     stats: { sessions: 7, events: 91, bytes: 4096 },
     message: '',

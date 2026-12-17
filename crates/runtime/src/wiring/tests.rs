@@ -2635,9 +2635,9 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
     }
 
     let base = scratch("auto-verify-manifest");
-    std::fs::create_dir_all(base.join(".agent")).expect("create manifest dir");
+    std::fs::create_dir_all(base.join(".h-agent")).expect("create manifest dir");
     std::fs::write(
-        base.join(".agent/environment.json"),
+        base.join(".h-agent/environment.json"),
         r#"{"version":1,"verify":{"test":["echo auto-verify-ran"]}}"#,
     )
     .expect("write the manifest");
@@ -2697,10 +2697,7 @@ fn runtime_plan_review_routes_exit_plan_mode_through_the_approver() {
         answer: bool,
     }
     impl h_agent_tool::Approver for Capture {
-        fn approve(
-            &self,
-            req: h_agent_tool::ApprovalRequest,
-        ) -> std::result::Result<bool, String> {
+        fn approve(&self, req: h_agent_tool::ApprovalRequest) -> std::result::Result<bool, String> {
             self.seen.lock().expect("seen lock").push(req);
             Ok(self.answer)
         }
@@ -2746,16 +2743,16 @@ fn external_subagent_protocols_are_rejected_with_a_note() {
     let options = build_options(&cfg, &base, &workspace);
     let wired = crate::wiring::build(options).expect("build");
     assert!(
-        wired.notes.iter().any(|note| note.contains("external agent protocol \"acp\"")
-            && note.contains("not supported")),
+        wired
+            .notes
+            .iter()
+            .any(|note| note.contains("external agent protocol \"acp\"")
+                && note.contains("not supported")),
         "notes did not explain the refusal: {:?}",
         wired.notes
     );
     assert!(
-        !wired
-            .notes
-            .iter()
-            .any(|note| note.contains("registered")),
+        !wired.notes.iter().any(|note| note.contains("registered")),
         "the external provider must not be registered: {:?}",
         wired.notes
     );

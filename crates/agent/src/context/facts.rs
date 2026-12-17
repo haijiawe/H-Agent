@@ -141,7 +141,7 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
             if !call_id.is_empty() {
                 calls.insert(call_id, (tool, target));
             }
-                } else if event.typ == EventType::TOOL_RESULT.as_str() && !ask_denied {
+        } else if event.typ == EventType::TOOL_RESULT.as_str() && !ask_denied {
             if let Some(payload) = &event.payload {
                 if payload.get("ok").and_then(Value::as_bool) == Some(false)
                     && payload.get("code").and_then(Value::as_str) == Some(no_approver_code)

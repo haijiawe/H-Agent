@@ -16,7 +16,7 @@
 node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
 
 # 折我们自己的会话日志
-node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.agent\sessions"
+node scripts/perf/collect.mjs agent --h-agent-sessions "$env:USERPROFILE\.h-agent\sessions"
 
 # 量一次真正的无工具前缀（应看到 prefix 0t）
 & 'E:\path\to\h-agent.exe' chat --no-tools --session perf-no-tools `
@@ -28,7 +28,7 @@ node scripts/perf/collect.mjs dsh --dsh-sessions "$env:USERPROFILE\.dsh\sessions
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 启动开销
-node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\h-agent.exe" `
+node scripts/perf/collect.mjs startup --h-agent-bin "E:\path\to\h-agent.exe" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 全部；模型只在 --yes 时跑
@@ -91,7 +91,7 @@ $env:MAGPIE_API_KEY = 'magpie'
 
 ## 边界
 
-- 模型探针复用 `~/.agent/config.json` 的 `baseUrl`、`model` 和
+- 模型探针复用 `~/.h-agent/config.json` 的 `baseUrl`、`model` 和
   `modelDefaults[].reasoningEffort`；不读也不打印密钥。需要网关在跑。
 - DSH 历史日志是 zstd 多帧追加。Node 的 `zstdDecompressSync` 只解第一帧，所以这里先
   按 magic 切帧再逐帧解；不切帧只会看到一条 session 头。

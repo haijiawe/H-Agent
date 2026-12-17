@@ -5,7 +5,7 @@
 //! call this module before their first write; if a snapshot cannot be made the
 //! write is refused rather than becoming an un-undoable change.
 //!
-//! A snapshot is a directory under `.agent/checkpoints/<id>` with a manifest
+//! A snapshot is a directory under `.h-agent/checkpoints/<id>` with a manifest
 //! and one content file per path. It is deliberately outside the event log:
 //! bodies can be large, and the log is not a file store. The tool call/result
 //! around the snapshot names the id, so a reader can still find it.
@@ -27,7 +27,7 @@ use crate::contract::{decode_args, Call as ToolCall, Result as ToolResult, ERR_B
 use crate::path;
 use crate::Tool;
 
-pub const CHECKPOINT_DIR: &str = ".agent/checkpoints";
+pub const CHECKPOINT_DIR: &str = ".h-agent/checkpoints";
 pub const MAX_FILES: usize = 64;
 pub const MAX_FILE_BYTES: u64 = 32 << 20;
 pub const MAX_TOTAL_BYTES: u64 = 128 << 20;

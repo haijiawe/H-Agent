@@ -76,7 +76,11 @@ fn run(
     compact_at: usize,
     max_tokens: Option<i64>,
     text: &str,
-) -> (Request, Option<h_agent_core::Error>, Vec<h_agent_core::Event>) {
+) -> (
+    Request,
+    Option<h_agent_core::Error>,
+    Vec<h_agent_core::Event>,
+) {
     let store = open_store(path);
     let provider = Arc::new(ScriptedProvider::new(vec![final_text("done")]));
     let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);

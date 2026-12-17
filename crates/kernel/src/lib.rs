@@ -19,10 +19,9 @@
 
 pub use h_agent_agent::{
     fold_consumed_work, is_empty_completion, Agent, AgentData, AgentFactory, AgentHandle,
-    AgentRegistry, AttachmentHook, Cancel, Cause,
-    Clock, ConsumedWork, ContextBudget, DeltaHook, EventLog, Inbox, ModelSelection, Msg, Options as AgentOptions,
-    PlanDecision, PlanReview, PromptSections, PruneOptions, Pruned, ReasoningHook, RunResult,
-    SteeringHook, Target, TextHook,
+    AgentRegistry, AttachmentHook, Cancel, Cause, Clock, ConsumedWork, ContextBudget, DeltaHook,
+    EventLog, Inbox, ModelSelection, Msg, Options as AgentOptions, PlanDecision, PlanReview,
+    PromptSections, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, Target, TextHook,
     ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult, ToolRunner,
     TurnConsumption, TurnWork, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
     CODE_PLAN_REVIEW, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, EXIT_PLAN_TOOL,
@@ -37,7 +36,9 @@ pub use h_agent_agent::{
 // these names on the façade a fork can start a turn and read its result, but
 // cannot show a spinner, redact a result, or refuse a call — which is most of
 // what a second-party UI does all day.
-pub use h_agent_agent::{Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem};
+pub use h_agent_agent::{
+    Dispatch, EventView, Hook, HookCall, HookOutcome, Hooks, Listener, Problem,
+};
 pub use h_agent_config::Config;
 pub use h_agent_core::{Error, ErrorKind, Event, EventType, Result};
 // `Message` and `Role` are here because a `pre-step` hook receives a
@@ -53,9 +54,9 @@ pub use h_agent_llm::{
 // A fork that could name `Tool` but not `build` would have to copy the wiring,
 // which is the one thing this crate exists to prevent.
 pub use h_agent_runtime::{
-    build, AgentDefaults, AgentScope, BuildOptions, BuildOptionsBuilder, CapabilityDescriptor,
-    CapabilitySource, Enforcement, Host, McpAuth, Runtime, RuntimeOptions, Sandbox, SandboxPolicy,
-    ScopeRegistry, ScopedTool, WiredTools, Workbench, WorkbenchSet, builtin_workbenches,
+    build, builtin_workbenches, AgentDefaults, AgentScope, BuildOptions, BuildOptionsBuilder,
+    CapabilityDescriptor, CapabilitySource, Enforcement, Host, McpAuth, Runtime, RuntimeOptions,
+    Sandbox, SandboxPolicy, ScopeRegistry, ScopedTool, WiredTools, Workbench, WorkbenchSet,
 };
 pub use h_agent_session::{
     migrate_file, migrate_value, open_migrated, Migration, MigrationReport,

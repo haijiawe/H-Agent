@@ -489,7 +489,10 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
         let Some(base) = repair_json["base"].as_str() else {
             report.ok = false;
             report.result = "apply-failed".to_string();
-            let _ = writeln!(stderr, "h-agent self habit --evolve: repair reported no base");
+            let _ = writeln!(
+                stderr,
+                "h-agent self habit --evolve: repair reported no base"
+            );
             return render_habit_evolve(options.json, &report, stdout, stderr);
         };
         match apply_repair(&repo, Path::new(worktree), branch, base) {

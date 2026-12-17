@@ -161,11 +161,7 @@ pub(crate) fn read_completed(opt: &Options, parent_id: &str) -> Result<ParentHis
             }
         }
         if event.typ.as_str() == EventType::TOOL_RESULT.as_str() {
-            let id = event
-                .payload
-                .as_ref()
-                .and_then(call_id)
-                .map(str::to_string);
+            let id = event.payload.as_ref().and_then(call_id).map(str::to_string);
             if id.is_some_and(|id| structured.contains(&id)) {
                 continue;
             }

@@ -262,10 +262,7 @@ mod tests {
             event(1, "turn/start", 1, json!({"number": 1})),
             event(2, "turn/end", 1, json!({"reason": TURN_INTERRUPTED})),
         ]);
-        assert_eq!(
-            aborted.turn(1).expect("turn").status,
-            TurnWork::Unfinished
-        );
+        assert_eq!(aborted.turn(1).expect("turn").status, TurnWork::Unfinished);
         assert!(aborted.turn(1).expect("turn").finished);
     }
 
@@ -319,7 +316,12 @@ mod tests {
         let cleared = inbox::clear("s1", &inbox);
         let events = vec![
             enqueue,
-            event(2, &cleared[0].typ, 0, cleared[0].payload.clone().expect("payload")),
+            event(
+                2,
+                &cleared[0].typ,
+                0,
+                cleared[0].payload.clone().expect("payload"),
+            ),
         ];
         let work = ConsumedWork::fold(&events);
         assert_eq!(work.canceled_inputs.len(), 1);

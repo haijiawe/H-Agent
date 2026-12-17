@@ -118,10 +118,7 @@ pub fn log_path(data_dir: &Path, session_id: &str) -> PathBuf {
 
 /// Resolve the configured data directory for the goal and schedule commands,
 /// naming the subcommand in the diagnostic so failures point at the right call.
-pub(crate) fn data_dir(
-    stderr: &mut dyn Write,
-    command: &str,
-) -> std::result::Result<PathBuf, i32> {
+pub(crate) fn data_dir(stderr: &mut dyn Write, command: &str) -> std::result::Result<PathBuf, i32> {
     match crate::default_data_dir() {
         Ok(dir) => Ok(dir),
         Err(err) => {
@@ -209,7 +206,10 @@ pub fn round_verdict(events: &[h_agent_core::Event]) -> Option<(StopReason, Opti
         let Some(meta) = payload.get("meta") else {
             continue;
         };
-        let Some(raw) = meta.get(h_agent_tool::GOAL_META_KEY).and_then(|v| v.as_str()) else {
+        let Some(raw) = meta
+            .get(h_agent_tool::GOAL_META_KEY)
+            .and_then(|v| v.as_str())
+        else {
             continue;
         };
         let Some(reason) = StopReason::parse(raw) else {

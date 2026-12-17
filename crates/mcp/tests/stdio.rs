@@ -422,21 +422,21 @@ fn minimal_environment_is_used_by_default() {
     wait_for(&rx, "tool:env");
     let env = text(&result);
     assert!(env.contains("PATH="), "env was {env}");
-    assert!(!env.contains("AGENT_SECRET"), "env was {env}");
+    assert!(!env.contains("H_AGENT_SECRET"), "env was {env}");
     let _ = client.close();
 }
 
 #[test]
 fn explicit_environment_is_exact() {
     let mut config = server("plain", None, 0);
-    config.env = vec!["AGENT_SECRET=only".into(), "EMPTY=".into()];
+    config.env = vec!["H_AGENT_SECRET=only".into(), "EMPTY=".into()];
     let (logger, rx) = CapturingLogger::new();
     let mut client = dial(&config, logger).expect("dial");
     client.initialize().expect("initialize");
     let result = client.call("env", json!({})).expect("env");
     wait_for(&rx, "tool:env");
     let env = text(&result);
-    assert!(env.contains("AGENT_SECRET=only"), "env was {env}");
+    assert!(env.contains("H_AGENT_SECRET=only"), "env was {env}");
     assert!(!env.contains("PATH="), "env was {env}");
     let _ = client.close();
 }

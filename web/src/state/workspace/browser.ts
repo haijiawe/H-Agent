@@ -17,7 +17,7 @@ export interface BrowserStorage {
   write(key: string, value: string): void;
 }
 
-const KEY_PREFIX = 'agent.browser.';
+const KEY_PREFIX = 'h-agent.browser.';
 const MAX_ENTRIES = 40;
 
 /** 未访问过任何页面时的历史。冻结，调用方不能把它当成可写数组。 */

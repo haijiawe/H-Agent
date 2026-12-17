@@ -539,7 +539,7 @@ impl World {
         body: Option<&[u8]>,
     ) -> (HttpResponse, Duration) {
         let mut headers = vec![
-            ("X-AGENT-Protocol".to_string(), "1".to_string()),
+            ("X-H-Agent-Protocol".to_string(), "1".to_string()),
             ("Origin".to_string(), format!("http://{}", self.addr)),
             (
                 "Authorization".to_string(),
@@ -553,9 +553,17 @@ impl World {
             ));
         }
         for (key, value) in overrides {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(key));
+            // The frozen conformance corpus still spells the protocol header with
+            // the pre-H-Agent name; map any *-Protocol override onto the current
+            // header so the cases stay untouched while the server uses one name.
+            let key = if key.to_ascii_lowercase().ends_with("-protocol") {
+                "X-H-Agent-Protocol".to_string()
+            } else {
+                key.clone()
+            };
+            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(&key));
             if !value.is_empty() {
-                headers.push((key.clone(), value.clone()));
+                headers.push((key, value.clone()));
             }
         }
         let started = Instant::now();
@@ -773,7 +781,7 @@ impl World {
             String::from_utf8_lossy(&response.body)
         );
         assert_eq!(
-            response.header("X-AGENT-Protocol"),
+            response.header("X-H-Agent-Protocol"),
             Some("1"),
             "every response carries the negotiated protocol header"
         );

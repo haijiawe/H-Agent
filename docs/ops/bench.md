@@ -381,7 +381,7 @@ bench 自己在同一轮的对照（`cargo run --offline --release -q -p h-agent
 命令：
 
 ```powershell
-$env:AGENT_BENCH_OFFLINE = "1"
+$env:H_AGENT_BENCH_OFFLINE = "1"
 cargo run --release -q -p h-agent-bench --offline -- -metric event_roundtrip
 cargo run --release -q -p h-agent-bench --offline -- -metric session_projection_10k
 ```
@@ -403,7 +403,7 @@ cargo run --release -q -p h-agent-bench --offline -- -metric session_projection_
 | 第一次（刚构建完） | 10.1259 ms | 11.2583 ms | 17.3498 ms | 20 |
 | 第二次（构建已热） | 5.4716 ms | 6.1398 ms | 6.5069 ms | 20 |
 
-第二次落在原有 6.37 ms 基线附近，p95 也低于基线的 7.59 ms；第一次的高 p95 是刚重建后的 Defender 扫描，不是 `main` 变慢。对照组和同一时刻从注入进程里跑出的 4,013 ms 停顿差别三个数量级，足以确认慢启动来自注入，不是这棵树。命令形状（计划任务的动作指向一个临时 `.cmd`，不在树里；它设置 `PATH`、`CARGO_TARGET_DIR`、`AGENT_BENCH_OFFLINE=1`，`cd` 到仓库后运行 `h-agent-bench -metric version_startup`，把输出写到 `agent-version-clean.json`）：
+第二次落在原有 6.37 ms 基线附近，p95 也低于基线的 7.59 ms；第一次的高 p95 是刚重建后的 Defender 扫描，不是 `main` 变慢。对照组和同一时刻从注入进程里跑出的 4,013 ms 停顿差别三个数量级，足以确认慢启动来自注入，不是这棵树。命令形状（计划任务的动作指向一个临时 `.cmd`，不在树里；它设置 `PATH`、`CARGO_TARGET_DIR`、`H_AGENT_BENCH_OFFLINE=1`，`cd` 到仓库后运行 `h-agent-bench -metric version_startup`，把输出写到 `agent-version-clean.json`）：
 
 ```powershell
 $action = New-ScheduledTaskAction -Execute 'C:\agent-target\agent-version-bench.cmd'

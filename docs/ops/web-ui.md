@@ -27,8 +27,8 @@
 
 三个缺陷对仓库里的每个测试都不可见，而每一个都让真实浏览器里的 UI 实时流失效：
 
-1. **cookie 从来没被设过。** `api.md` §2 说浏览器出示 `HttpOnly` 的 `agent_token` cookie，并且"操作者带外设置它"——但 `h-agent web` 打印的 URL 带 `?token=…`，两者之间没有任何桥接，于是流在每次重试时都答 `401`。现在当 `token` 查询参数匹配时，shell 会回 `Set-Cookie: agent_token=…; HttpOnly; SameSite=Strict; Path=/`（token 不对时仍然返回 shell，只是不带 cookie）。
-2. **握手带不了版本。** `api.md` §3 说 WebSocket 客户端在升级时发 `X-AGENT-Protocol`——一个浏览器设不了的请求头。现在客户端可以改为提议 `agent.v1` 子协议，服务端在 `101` 里回显它（RFC 6455 §4.2.2）。两个信号都没有时仍然是 `400`。
+1. **cookie 从来没被设过。** `api.md` §2 说浏览器出示 `HttpOnly` 的 `h_agent_token` cookie，并且"操作者带外设置它"——但 `h-agent web` 打印的 URL 带 `?token=…`，两者之间没有任何桥接，于是流在每次重试时都答 `401`。现在当 `token` 查询参数匹配时，shell 会回 `Set-Cookie: h_agent_token=…; HttpOnly; SameSite=Strict; Path=/`（token 不对时仍然返回 shell，只是不带 cookie）。
+2. **握手带不了版本。** `api.md` §3 说 WebSocket 客户端在升级时发 `X-H-Agent-Protocol`——一个浏览器设不了的请求头。现在客户端可以改为提议 `h-agent.v1` 子协议，服务端在 `101` 里回显它（RFC 6455 §4.2.2）。两个信号都没有时仍然是 `400`。
 3. **`Sec-WebSocket-Accept` 没有补位。** 服务端的 `base64_encode` 从不补位，因为其他调用方都要无补位的 base64url（token、游标）。SHA-1 是 20 字节，所以正确的 accept 总以一个 `=` 结尾——而浏览器是逐字节比较的。仓库自己的测试把这一点藏了两次：对 RFC 规范样例 key 的断言*去掉了*它的 `=`，WebSocket 语料在比较前把两边的 `=` 都裁掉了。现在两处断言都要求补位，并且 `a_browser_style_upgrade_authenticates_by_cookie_and_names_its_subprotocol` 钉住了一个 accept 必须补位的 key。
 
 ## 这篇没有测什么
@@ -49,8 +49,8 @@ node tests/browser/check.mjs
 
 它不用 Playwright/Puppeteer，也不加 npm 依赖：Node 22+ 自带 `WebSocket`（CI 的浏览器作业用 26.14.0），门禁自己启动真实 `h-agent web` 二进制，再用本机 Edge/Chrome 的 headless 模式通过 CDP 打开会话页。它断言的是浏览器自己的规则，而不是测试客户端替身：
 
-1. `agent_token` cookie 存在，且是 `HttpOnly`、`SameSite=Strict`、`Path=/`；
-2. 会话 WebSocket 握手为 `101`，回显 `agent.v1` 子协议；
+1. `h_agent_token` cookie 存在，且是 `HttpOnly`、`SameSite=Strict`、`Path=/`；
+2. 会话 WebSocket 握手为 `101`，回显 `h-agent.v1` 子协议；
 3. 三列外壳、会话头、消息输入框、空转录都实际挂上；
 4. 从真实输入框发一条消息，经本地脚本化 provider 返回，assistant 回复出现在 transcript；
 5. 再触发一次工作区外 `fs_write`，审批框出现，批准后工具执行、tool result 回到 provider，最终回复显示；

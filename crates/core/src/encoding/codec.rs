@@ -64,7 +64,8 @@ pub fn percent_encode_path(text: &str) -> String {
 fn percent_encode_allowing(text: &str, extra: &[u8]) -> String {
     let mut out = String::with_capacity(text.len());
     for &byte in text.as_bytes() {
-        let unreserved = matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~');
+        let unreserved =
+            matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~');
         if unreserved || extra.contains(&byte) {
             out.push(char::from(byte));
         } else {
@@ -186,5 +187,4 @@ mod tests {
         assert_eq!(percent_encode("a b/c?d=e"), "a%20b%2Fc%3Fd%3De");
         assert_eq!(percent_encode_path("a b/c:d"), "a%20b/c:d");
     }
-
 }

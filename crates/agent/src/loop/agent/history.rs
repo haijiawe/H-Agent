@@ -299,7 +299,9 @@ impl Agent {
         let outputs: Vec<h_agent_context::ToolOutput> = snap
             .messages
             .iter()
-            .filter(|m| m.kind == h_agent_session::projection::MESSAGE_TOOL && !m.call_id.is_empty())
+            .filter(|m| {
+                m.kind == h_agent_session::projection::MESSAGE_TOOL && !m.call_id.is_empty()
+            })
             .map(|m| h_agent_context::ToolOutput {
                 seq: m.seq,
                 call_id: m.call_id.clone(),

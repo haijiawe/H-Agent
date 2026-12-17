@@ -401,7 +401,10 @@ fn a_body_longer_than_declared_is_refused() {
     let root = scratch("too-long");
     let err = download(&client(), &bundle, &root.join("downloads")).unwrap_err();
     let text = err.to_string();
-    assert!(text.starts_with(h_agent_market::ERR_BODY_TOO_LARGE), "{text}");
+    assert!(
+        text.starts_with(h_agent_market::ERR_BODY_TOO_LARGE),
+        "{text}"
+    );
     // Both numbers are in the message, so the operator sees which side lied.
     assert!(text.contains(&TARBALL_GZ.len().to_string()), "{text}");
     assert!(text.contains(&longer.len().to_string()), "{text}");

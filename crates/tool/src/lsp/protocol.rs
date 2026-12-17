@@ -66,4 +66,3 @@ pub fn file_uri(path: &Path) -> String {
         format!("file:///{body}")
     }
 }
-

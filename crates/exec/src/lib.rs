@@ -81,7 +81,7 @@ pub const ERR_SANDBOX: &str = "exec: sandbox refused the process";
 /// `h-agent-sandbox` declares the same literal — the dependency direction (both
 /// sit above core, neither below the other) leaves no crate to share it with,
 /// so `crates/cli` holds a test that the two agree.
-pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
+pub const RAW_CMDLINE_ENV: &str = "H_AGENT_EXEC_RAW_CMDLINE";
 
 /// Name of the variable that tells a wrapper the env policy was applied with
 /// `env_clear` and only explicit entries should survive.
@@ -91,7 +91,7 @@ pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
 /// host environment. The runner sets this marker before `apply`; a wrapper
 /// consumes and removes it. `h-agent-sandbox` declares the same literal and a
 /// test in `crates/runtime` checks they agree.
-pub const ENV_ISOLATED_ENV: &str = "AGENT_EXEC_ENV_ISOLATED";
+pub const ENV_ISOLATED_ENV: &str = "H_AGENT_EXEC_ENV_ISOLATED";
 
 /// How long we keep draining a pipe after the child was reaped.
 ///

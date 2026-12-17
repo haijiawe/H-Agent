@@ -3,8 +3,8 @@
 
 mod common;
 
-use h_agent_server::doctor_route::Admin;
 use common::Fixture;
+use h_agent_server::doctor_route::Admin;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ impl Admin for FakeDoctor {
             "os": "windows",
             "arch": "x86_64",
             "rustVersion": "rustc 1.85.0",
-            "configPath": "C:\\Users\\test\\.agent\\config.json",
+            "configPath": "C:\\Users\\test\\.h-agent\\config.json",
             "workspace": "C:\\work",
             "durationMs": 55,
             "checks": [

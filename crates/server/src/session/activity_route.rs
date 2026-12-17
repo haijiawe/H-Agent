@@ -95,7 +95,10 @@ impl PlanFold {
                 }
                 self.candidates.push(PlanCandidate {
                     seq: event.seq,
-                    call_id: h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"]),
+                    call_id: h_agent_runtime::session::payload_string(
+                        event.payload.as_ref(),
+                        &["callId"],
+                    ),
                     items,
                 });
             }
@@ -103,7 +106,9 @@ impl PlanFold {
                 if !rejecting_todo_result(event) {
                     return;
                 }
-                let Some(call_id) = h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"]) else {
+                let Some(call_id) =
+                    h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"])
+                else {
                     return;
                 };
                 let slot = self.rejected_at.entry(call_id).or_insert(event.seq);
@@ -198,12 +203,16 @@ impl ActivityFold {
     fn push(&mut self, event: &Event) {
         match event.typ.as_str() {
             typ if typ == EventType::TOOL_CALL.0 => {
-                let Some(call_id) = h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"]) else {
+                let Some(call_id) =
+                    h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"])
+                else {
                     // 没有 callId 的 tool/call 配不上任何 result，也就说不出状态。跳过它，
                     // 而不是编一个 id 让读者去追一条不存在的调用。
                     return;
                 };
-                let tool = h_agent_runtime::session::payload_string(event.payload.as_ref(), &["tool"]).unwrap_or_default();
+                let tool =
+                    h_agent_runtime::session::payload_string(event.payload.as_ref(), &["tool"])
+                        .unwrap_or_default();
                 self.first_index
                     .entry(call_id.clone())
                     .or_insert(self.calls.len());
@@ -216,7 +225,9 @@ impl ActivityFold {
                 });
             }
             typ if typ == EventType::TOOL_RESULT.0 => {
-                let Some(call_id) = h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"]) else {
+                let Some(call_id) =
+                    h_agent_runtime::session::payload_string(event.payload.as_ref(), &["callId"])
+                else {
                     return;
                 };
                 self.results.insert(call_id, ok_of(event.payload.as_ref()));
@@ -251,7 +262,8 @@ impl ActivityFold {
 /// Only an explicit `ok: true` lands a call; a missing `ok` is not success.
 /// This is the same rule `rejected_todo` applied to the slice fold.
 fn rejecting_todo_result(event: &Event) -> bool {
-    h_agent_runtime::session::payload_string(event.payload.as_ref(), &["tool"]).as_deref() == Some(TODO_TOOL)
+    h_agent_runtime::session::payload_string(event.payload.as_ref(), &["tool"]).as_deref()
+        == Some(TODO_TOOL)
         && event
             .payload
             .as_ref()
@@ -368,7 +380,6 @@ fn items_of(payload: Option<&Value>) -> Vec<PlanItem> {
     }
     out
 }
-
 
 /// `tool/result.ok`. Absent means "this build cannot tell", and a result nobody can
 /// read must never look like a pass.

@@ -11,6 +11,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
+use common::TempDir;
 use h_agent_core::event::{Event, EventType};
 use h_agent_core::ErrorKind;
 use h_agent_session::{Options as StoreOptions, Store};
@@ -18,7 +19,6 @@ use h_agent_subagent::catalog::CatalogEntry;
 use h_agent_subagent::child::child_log_path;
 use h_agent_subagent::descriptor::{Descriptor, Mode};
 use h_agent_subagent::list::{self, Diagnostic};
-use common::TempDir;
 use serde_json::json;
 
 /// A data dir with the `sessions/` directory the store writes into.

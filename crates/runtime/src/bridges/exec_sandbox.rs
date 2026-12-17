@@ -128,7 +128,9 @@ impl h_agent_exec::Sandbox for ExecSandbox {
 }
 
 /// The same enforcer, as the handle the tool layer holds.
-pub fn tool_sandbox(enforcer: Arc<dyn h_agent_sandbox::Enforcer>) -> Arc<dyn h_agent_exec::Sandbox> {
+pub fn tool_sandbox(
+    enforcer: Arc<dyn h_agent_sandbox::Enforcer>,
+) -> Arc<dyn h_agent_exec::Sandbox> {
     Arc::new(ExecSandbox::new(enforcer))
 }
 
@@ -193,7 +195,10 @@ mod tests {
     /// sees both, so it is where the two spellings are held together.
     #[test]
     fn the_raw_command_line_variable_is_spelled_the_same_on_both_sides() {
-        assert_eq!(h_agent_exec::RAW_CMDLINE_ENV, h_agent_sandbox::RAW_CMDLINE_ENV);
+        assert_eq!(
+            h_agent_exec::RAW_CMDLINE_ENV,
+            h_agent_sandbox::RAW_CMDLINE_ENV
+        );
     }
 
     #[test]

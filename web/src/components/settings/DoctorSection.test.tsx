@@ -17,7 +17,7 @@ function report(overrides: Partial<DoctorReport> = {}): DoctorReport {
     os: 'windows',
     arch: 'x86_64',
     rustVersion: 'rustc 1.85.0',
-    configPath: 'C:\\Users\\test\\.agent\\config.json',
+    configPath: 'C:\\Users\\test\\.h-agent\\config.json',
     workspace: 'C:\\work',
     durationMs: 55,
     checks: [

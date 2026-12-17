@@ -7,7 +7,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use h_agent_workbench::{effective_tools, missing_tools, scan, Dock, ErrorKind, Set, Tab, PACK_FILE};
+use h_agent_workbench::{
+    effective_tools, missing_tools, scan, Dock, ErrorKind, Set, Tab, PACK_FILE,
+};
 
 /// A throwaway root, removed on drop. Each test uses its own tag so parallel
 /// tests never share a directory.

@@ -884,7 +884,9 @@ fn factory_publishes_only_after_setup_and_is_owner_scoped() {
 
     // Creating the same live id is a conflict rather than replacing it.
     let duplicate = factory
-        .create("factory_session", |_| panic!("setup must not run for a live id"))
+        .create("factory_session", |_| {
+            panic!("setup must not run for a live id")
+        })
         .expect_err("duplicate id");
     assert_eq!(duplicate.kind(), ErrorKind::Conflict);
 

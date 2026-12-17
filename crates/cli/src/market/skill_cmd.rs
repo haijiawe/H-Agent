@@ -117,7 +117,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "enable" => toggle(&set, &roots, &reordered, true, stdout, stderr),
         "install" => install(&opt, &roots, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent skill: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent skill: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -275,7 +278,10 @@ fn list(
         } else {
             format!("{count} entries were skipped")
         };
-        let _ = writeln!(stderr, "h-agent skill: nothing parsed; {entries} (see above)");
+        let _ = writeln!(
+            stderr,
+            "h-agent skill: nothing parsed; {entries} (see above)"
+        );
         return EXIT_FAILURE;
     }
     EXIT_OK
@@ -331,7 +337,6 @@ fn show(
     }
     EXIT_OK
 }
-
 
 /// The root a skill came from.
 ///
@@ -464,7 +469,11 @@ fn toggle(
         return EXIT_FAILURE;
     }
     if let Err(error) = std::fs::rename(&source, &target) {
-        let _ = writeln!(stderr, "h-agent skill: rename {}: {error}", source.display());
+        let _ = writeln!(
+            stderr,
+            "h-agent skill: rename {}: {error}",
+            source.display()
+        );
         return EXIT_FAILURE;
     }
     let _ = writeln!(stdout, "disabled {name} ({})", target.display());
@@ -527,7 +536,11 @@ fn install(
     }
     let source = PathBuf::from(opt.from.trim());
     if !source.join("SKILL.md").is_file() {
-        let _ = writeln!(stderr, "h-agent skill: {} has no SKILL.md", source.display());
+        let _ = writeln!(
+            stderr,
+            "h-agent skill: {} has no SKILL.md",
+            source.display()
+        );
         return EXIT_FAILURE;
     }
     let Some(root) = roots.first() else {

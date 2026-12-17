@@ -24,7 +24,7 @@ HTTP/WS 服务并把带 token 的 URL 打到 stderr；所有日志追加由 serv
 `chat`/`web`/`verify` 的 `--ssh <target> --ssh-workspace <dir>` 只把 `shell` 命令交给
 OpenSSH（`full-access` 才接受，远端账号就是边界）；`--ssh-port`/`--ssh-identity` 可显式指定
 端口与身份文件，否则沿用 `~/.ssh/config`。默认模式下文件工具、`worktree` 与会话日志仍在本机，所以远端
-目录必须是一棵双方都可写的活的共享树（共享挂载或正在运行的双向同步；一次性 clone 不算），启动时（`verify --dry-run` 除外）会在两边 `.agent` 各写一个标记并互相读回，不一致或只读就退 `1`。
+目录必须是一棵双方都可写的活的共享树（共享挂载或正在运行的双向同步；一次性 clone 不算），启动时（`verify --dry-run` 除外）会在两边 `.h-agent` 各写一个标记并互相读回，不一致或只读就退 `1`。
 `h-agent chat --ssh-fs` 与 `h-agent web --ssh-fs` 是另一个模式：`chat` 把
 `fs_read`/`fs_write`/`fs_edit`/`fs_glob`/`fs_grep` 整套换成远端后端，并把 `read_image`、
 `read_media`、`environment`、`present`、`worktree` 换成远端实现，直接操作 `--ssh-workspace`，不要求共享树；`web` 还把
@@ -40,7 +40,7 @@ ADR-0007。
 进程的旗标。`pr --verify` 也接受同一组 `--ssh*` 旗标，把验证命令送到远端，并在草稿的
 `verify.remote` 里记录目标。`--publish` 是显式写入路径：要求干净工作树和显式 `--base <branch>`，在 `HEAD`
 处创建/校验 `--branch`，`git push --set-upstream`（不 commit、不 force）后调用 GitHub REST
-创建 PR；token 只从环境或 `AGENT_CREDENTIALS` 读，绝不打印；HTTPS remote 的 push 也用它
+创建 PR；token 只从环境或 `H_AGENT_CREDENTIALS` 读，绝不打印；HTTPS remote 的 push 也用它
 （子进程的 Git `http.extraheader`，不进 argv），SSH/本地 remote 走自己的传输。推送成功而
 API 失败时，分支仍在远端，报告的 `pushed` 与 `error` 不互相掩盖。`--json` 给稳定对象，
 Markdown 在 `markdown` 字段里。
@@ -124,7 +124,7 @@ Markdown 在 `markdown` 字段里。
   GLM Coding Plan 走 ZCode 的 `oauth/cli/init` + `poll/{flow_id}`，再把 OAuth token
   在业务面换成一个 `agent-glm-coding-plan` key；MiniMax Code 走带 PKCE 的设备码。
   `-key`/`-key-intl` 是 GLM 的手动 key 版本，给不想开浏览器的操作者。
-  API-key 线路在登录时把 `AGENT_API_KEY` 存进 token 文件。token 原子写入
+  API-key 线路在登录时把 `H_AGENT_API_KEY` 存进 token 文件。token 原子写入
   `<dataDir>/oauth.json`（Unix `0600`，Windows 当前用户 DPAPI 加密），access token 在
   每次 LLM 请求前按需刷新；同一进程内用互斥锁、跨进程用 `<token>.lock` 文件锁串行化，
   避免并发请求用同一个旧 refresh token 各刷一次。

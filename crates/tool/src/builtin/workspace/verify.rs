@@ -163,7 +163,7 @@ impl Tool for VerifyTool {
             Ok(EnvironmentLoad::Present(manifest)) => manifest,
             Ok(EnvironmentLoad::Missing) => {
                 return Result::ok(
-                    "verify: no .agent/environment.json; this repository declares no test, lint or build commands. Inspect it before guessing.",
+                    "verify: no .h-agent/environment.json; this repository declares no test, lint or build commands. Inspect it before guessing.",
                 )
                 .with_meta("present", json!(false))
                 .with_meta("verified", json!(false))
@@ -346,12 +346,12 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("agent-verify-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".agent")).unwrap();
+        fs::create_dir_all(dir.join(".h-agent")).unwrap();
         dir
     }
 
     fn write_manifest(dir: &Path, body: &str) {
-        fs::write(dir.join(".agent/environment.json"), body).unwrap();
+        fs::write(dir.join(".h-agent/environment.json"), body).unwrap();
     }
 
     #[test]

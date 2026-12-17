@@ -39,7 +39,7 @@ Windows 的首选后端是 AppContainer：`CreateAppContainerProfile` 得到 pac
 或远程执行器，而不是把本地令牌说成“沙箱”。`Support.detail` 与 `enforcement()`
 必须说明当前是 AppContainer（`full`）还是受限令牌（`partial`）。
 
-Linux 照 DSH 的 runner 链：先在 PATH 或 `AGENT_BWRAP` 覆盖路径上探测
+Linux 照 DSH 的 runner 链：先在 PATH 或 `H_AGENT_BWRAP` 覆盖路径上探测
 `bwrap`，再用**本次 `Spec` 真正要跑的 profile** 加 `true` 做一次有界预检。
 只读模式预检 `--ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent`；
 workspace-write 还会实际带上 `--tmpfs /tmp`、workspace 与 `extra_write` 的 `--bind`，
@@ -107,7 +107,7 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   放行；Windows 的 AppContainer 每条授权给 package SID，回退的受限令牌则授给
   workspace SID。如果其中
   包含 `%TEMP%`，回退令牌不会改写共享的 `%TEMP%` 根，而是把子进程的 `TEMP`/`TMP`
-  指向一个每次运行私有的 scratch 目录（`%LOCALAPPDATA%\agent-scratch\...`），
+  指向一个每次运行私有的 scratch 目录（`%LOCALAPPDATA%\h-agent-scratch\...`），
   只授权这个目录；AppContainer 用包自己的 `AC\Temp`。`%TEMP%` 在本机带有数百条从
   AppContainer profile 继承来的 `S-1-15-2-*` ACE，Low 令牌即使拿到
   `Everyone: FullControl` 也写不进去；这是它被排除在默认 scratch 根之外的原因。
@@ -149,10 +149,9 @@ true，因为 PID 命名空间加 `--die-with-parent` 会在 runner 退出时收
   enforcer 已关闭 → `ErrorKind::Conflict`。
 - `maybe_exec_helper()`：wrapper 子进程入口（Linux 的 Landlock 回退、Linux 严格网络
   relay、Windows 写受限令牌），`main` 必须最先调用；其他平台为空操作。
-- `prune_appcontainer_profiles() -> Result<PruneReport>`（Windows，历史维护）：删掉本
-  工具早期版本在该用户下创建的 `agent.sandbox.*` 包身份，返回
-  `{found, removed, failed, stopped_early}`。新后端不再创建 profile；这个入口只用于
-  清掉旧版本留下的目录。profile 服务没有枚举 API，所以索引就是
+- `prune_appcontainer_profiles() -> Result<PruneReport>`（Windows，维护）：删掉本
+  工具在该用户下创建的 `h-agent.sandbox.*` 包身份，返回
+  `{found, removed, failed, stopped_early}`。这个入口用于清掉运行过程中累积的目录。profile 服务没有枚举 API，所以索引就是
   `%LOCALAPPDATA%\Packages` 里的目录名。服务会成段时间拒绝新名字，删除撞的是同一个
   限流，所以它只给第一个名字完整重试预算作探针，失败且一个都没删成就置
   `stopped_early` 并停手。

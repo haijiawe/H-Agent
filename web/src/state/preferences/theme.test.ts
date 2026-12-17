@@ -178,8 +178,8 @@ describe('applyTheme', () => {
     );
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(document.documentElement.dataset.motion).toBe('full');
-    expect(document.documentElement.style.getPropertyValue('--agent-font-size-text')).toBe('12px');
-    expect(document.documentElement.style.getPropertyValue('--agent-font-size-terminal')).toBe('16px');
+    expect(document.documentElement.style.getPropertyValue('--h-agent-font-size-text')).toBe('12px');
+    expect(document.documentElement.style.getPropertyValue('--h-agent-font-size-terminal')).toBe('16px');
   });
 
   it('anime 直接写到 data-theme，不经过系统亮暗', () => {

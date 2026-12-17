@@ -2,9 +2,9 @@
 //!
 //! Two things already exist below the HTTP surface:
 //!
-//! * `checkpoint` snapshots file bytes under `.agent/checkpoints/<id>` before
+//! * `checkpoint` snapshots file bytes under `.h-agent/checkpoints/<id>` before
 //!   a write, and can restore them;
-//! * `worktree` creates a git checkout under `.agent/worktrees/<name>`.
+//! * `worktree` creates a git checkout under `.h-agent/worktrees/<name>`.
 //!
 //! Both were reachable only through a model tool or the CLI. This module is the
 //! shape the browser needs, plus the trait boundary that keeps process spawning
@@ -38,7 +38,7 @@ pub struct WorktreeRow {
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeReport {
     pub worktrees: Vec<WorktreeRow>,
-    /// `<workspace>/.agent/worktrees`, the directory the rows are relative to.
+    /// `<workspace>/.h-agent/worktrees`, the directory the rows are relative to.
     pub root: String,
     /// Human sentences; absent when the list is healthy. Never parsed.
     pub diagnostics: Vec<String>,
@@ -62,7 +62,7 @@ pub struct CheckpointRow {
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointReport {
     pub checkpoints: Vec<CheckpointRow>,
-    /// `<workspace>/.agent/checkpoints`, so an operator can find the bodies.
+    /// `<workspace>/.h-agent/checkpoints`, so an operator can find the bodies.
     pub path: String,
     /// A directory that exists but could not be read is a diagnostic, not an
     /// empty list that would read as "nothing was ever saved".

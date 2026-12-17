@@ -628,7 +628,11 @@ fn dispatch_one(
                 .ok();
             (worker_stop, timed_out, (done, handle))
         }
-        None => (Arc::clone(shared.stop), Arc::new(AtomicBool::new(false)), (Arc::new(AtomicBool::new(true)), None)),
+        None => (
+            Arc::clone(shared.stop),
+            Arc::new(AtomicBool::new(false)),
+            (Arc::new(AtomicBool::new(true)), None),
+        ),
     };
     let call = Call {
         spec: worker,

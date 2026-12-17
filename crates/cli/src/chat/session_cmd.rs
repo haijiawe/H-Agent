@@ -415,7 +415,10 @@ fn run_show(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         }
     }
     let Some(raw_id) = id else {
-        let _ = writeln!(stderr, "h-agent session show: needs a session id\n\n{USAGE}");
+        let _ = writeln!(
+            stderr,
+            "h-agent session show: needs a session id\n\n{USAGE}"
+        );
         return EXIT_USAGE;
     };
     let id = match SessionId::parse(raw_id.clone()) {
@@ -1126,21 +1129,21 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
     let sessions = data_dir.join("sessions");
     let parent_path = sessions.join(format!("{parent}.jsonl"));
     let target_path = sessions.join(format!("{new_id}.jsonl"));
-    let result = match h_agent_runtime::app::fork_session(&parent_path, &target_path, &new_id, opt.at)
-    {
-        Ok(result) => result,
-        Err(err) => {
-            let message = describe_fork_error(&err, &parent, &new_id);
-            let _ = writeln!(stderr, "h-agent session fork: {}", one_line(&message));
-            // A missing parent or a bad cut is the caller's mistake, not a
-            // runtime failure: exit 2 tells a script not to retry it as-is.
-            return if is_usage_error(&err) {
-                EXIT_USAGE
-            } else {
-                EXIT_FAILURE
-            };
-        }
-    };
+    let result =
+        match h_agent_runtime::app::fork_session(&parent_path, &target_path, &new_id, opt.at) {
+            Ok(result) => result,
+            Err(err) => {
+                let message = describe_fork_error(&err, &parent, &new_id);
+                let _ = writeln!(stderr, "h-agent session fork: {}", one_line(&message));
+                // A missing parent or a bad cut is the caller's mistake, not a
+                // runtime failure: exit 2 tells a script not to retry it as-is.
+                return if is_usage_error(&err) {
+                    EXIT_USAGE
+                } else {
+                    EXIT_FAILURE
+                };
+            }
+        };
 
     if opt.json {
         let doc = ForkDoc {

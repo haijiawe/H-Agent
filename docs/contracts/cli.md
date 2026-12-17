@@ -56,7 +56,7 @@ agent <command> [flags]
   (§2.3, "Tools and approvals").
   Every other command ignores stdin and never blocks waiting for input.
 - Version string: `0.2.1` (from the workspace package version). Commit: the
-  short git SHA injected by the release build (`AGENT_BUILD_COMMIT`), or
+  short git SHA injected by the release build (`H_AGENT_BUILD_COMMIT`), or
   `unknown` for a working-tree build. Both are printed; the version follows the
   source tree, the release commit is stamped at build time.
 
@@ -204,7 +204,7 @@ $ h-agent chat "summarize internal/session"
 The session package owns the append-only event log…
 h-agent chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
 h-agent chat: session=20260101-120000-a1b2c3
-h-agent chat: log=C:\Users\Administrator\.agent\sessions\20260101-120000-a1b2c3.jsonl
+h-agent chat: log=C:\Users\Administrator\.h-agent\sessions\20260101-120000-a1b2c3.jsonl
 h-agent chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
 ```
 
@@ -281,12 +281,12 @@ completion tokens, `total` is their sum (cache tokens are not included).
 | `--daemon <url\|auto>` | string | — | Run the turn on an existing `h-agent web` host instead of building a local host. `auto` means `http://127.0.0.1:8420`; only an `http://` URL naming `127.0.0.1` or `localhost` is accepted. The token is read from `<dataDir>/token`, so a missing token or host exits `1`. The session and its log live on the host; this process opens no local log and takes no local session lock. `--model` selects the model only when a new host session is created; an existing session keeps its model, and `--model` with `--resume`, `--session` or `--continue` is a usage error. `--session` must name a session that already exists on the host, because the host assigns ids to new sessions. `--approve`, `--workbench` and `--json` are also honored. `--approve=never` puts the session under `never`; `prompt` and `always` use the host's `web` mode — `prompt` asks on stderr and needs a terminal, `always` answers allow without asking. `Ctrl+C` sends a cancel request to the host and exits `130`. `--goal`, `--fork`, `--retry-last`, `--system`, `--no-tools`, `--sandbox`, every `--ssh*` flag, `--max-steps`, `--max-rounds`, `--no-compact` and `--cache-friendly` are usage errors, because the host fixed those when it started. |
 | `--fork <id>` | string | — | Copy the session `<id>` up to its last `turn/end` into a new session and run the turn there; the parent log is never modified. `--session` names the copy (default: a generated id). Mutually exclusive with `--resume`. |
 | `--sandbox` | string enum | config `sandbox` | Containment mode for this process: `read-only`, `workspace-write` or `full-access`. Any other value is a usage error: exit `2`, `h-agent chat: invalid --sandbox "…": use read-only, workspace-write or full-access`, decided before any file access. A mode this host cannot enforce exits `1` before the turn with `sandbox: mode "…" cannot be enforced on this host: …`. A mode that is only partly enforced prints one warning line (§2.8). |
-| `--ssh <target>` | string | — | Send `shell` commands to an OpenSSH destination (`user@host` or an alias from `~/.ssh/config`) instead of starting them locally. Requires `--ssh-workspace` and `--sandbox full-access`: the remote process is outside H-Agent's local sandbox, so a contained mode would overstate what is enforced (exit `2`). OpenSSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`; a missing host key or key is an error, never a prompt. By default `fs_*`, `read_image`, `read_media` and `read_pdf` still use the local workspace. Before the first turn, a two-way marker probe under `.agent` checks that both sides see the same tree; a mismatch exits `1` rather than pretending the trees are shared. Both sides must be writable: a read-only remote tree exits `1` with `remote workspace is not writable` and is not supported. With `--ssh-fs` the five `fs_*` tools operate on the remote host instead; see that row. |
+| `--ssh <target>` | string | — | Send `shell` commands to an OpenSSH destination (`user@host` or an alias from `~/.ssh/config`) instead of starting them locally. Requires `--ssh-workspace` and `--sandbox full-access`: the remote process is outside H-Agent's local sandbox, so a contained mode would overstate what is enforced (exit `2`). OpenSSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`; a missing host key or key is an error, never a prompt. By default `fs_*`, `read_image`, `read_media` and `read_pdf` still use the local workspace. Before the first turn, a two-way marker probe under `.h-agent` checks that both sides see the same tree; a mismatch exits `1` rather than pretending the trees are shared. Both sides must be writable: a read-only remote tree exits `1` with `remote workspace is not writable` and is not supported. With `--ssh-fs` the five `fs_*` tools operate on the remote host instead; see that row. |
 | `--ssh-workspace <dir>` | string | — | Absolute POSIX directory on the SSH host where each command runs (`cd <dir> && /bin/sh -lc <command>`). Must be given together with `--ssh`; without `--ssh-fs`, the remote tree must be the same live, writable tree as the local workspace by a shared mount or an operator-managed bidirectional sync. A one-time clone or a one-way sync is not enough. |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | Non-default OpenSSH port, `1..65535`; requires `--ssh` and `--ssh-workspace`. OpenSSH receives `-p <n>`. |
 | `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file for OpenSSH (`-i <path>`); requires `--ssh` and `--ssh-workspace`. The path is read by OpenSSH, not by H-Agent. |
-| `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.agent/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` is local-only and is not registered in this mode, so there is no remote PDF reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
-| `--ssh-sandbox` | bool | `false` | Ask for a real remote command sandbox, separate from `--sandbox` (which must still be `full-access` because it governs local tools). Probes the SSH host for `bubblewrap` and runs each `shell` command under `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`, with `HOME=<workspace>/.agent/sandbox-home` and `TMPDIR=/tmp`. A command deadline becomes a remote `/usr/bin/timeout -k 2 <seconds>`; the local SSH deadline is three seconds later only as a disconnected-client backstop. `remoteSandbox:"bubblewrap"` and `remoteSandboxFilesystem`/`remoteSandboxProcessTree` are recorded in tool meta. If the probe fails, `shell` returns `remote_sandbox_unavailable` and does not start the command; it never silently falls back to the unconfined remote account. Requires `--ssh` and `--ssh-workspace`. It does not isolate the network and does not constrain the browser terminal or the `fs_*` path checks. |
+| `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.h-agent/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` is local-only and is not registered in this mode, so there is no remote PDF reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
+| `--ssh-sandbox` | bool | `false` | Ask for a real remote command sandbox, separate from `--sandbox` (which must still be `full-access` because it governs local tools). Probes the SSH host for `bubblewrap` and runs each `shell` command under `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`, with `HOME=<workspace>/.h-agent/sandbox-home` and `TMPDIR=/tmp`. A command deadline becomes a remote `/usr/bin/timeout -k 2 <seconds>`; the local SSH deadline is three seconds later only as a disconnected-client backstop. `remoteSandbox:"bubblewrap"` and `remoteSandboxFilesystem`/`remoteSandboxProcessTree` are recorded in tool meta. If the probe fails, `shell` returns `remote_sandbox_unavailable` and does not start the command; it never silently falls back to the unconfined remote account. Requires `--ssh` and `--ssh-workspace`. It does not isolate the network and does not constrain the browser terminal or the `fs_*` path checks. |
 | `--no-compact` | bool | `false` | Skip the compaction pass that runs before the turn (§2.3 "Compaction"). |
 
 Both `-flag` and `--flag` spellings are accepted (`flag` package). An undefined
@@ -297,7 +297,7 @@ The generated session id is `YYYYMMDD-HHMMSS-xxxxxx`: local time formatted
 `20060102-150405`, a hyphen, then six lowercase hex digits from three random
 bytes. Two runs in the same second differ. The log path is
 `<dataDir>/sessions/<id>.jsonl`, where `<dataDir>` comes from the config
-(default: `$AGENT_HOME`, else `~/.agent`) — the path printed on stderr.
+(default: `$H_AGENT_HOME`, else `~/.h-agent`) — the path printed on stderr.
 
 Every turn appends to that log, which follows [`events-v1`](events-v1.md):
 `turn/start` … `turn/end` with `reason` equal to the value reported on stderr,
@@ -402,7 +402,7 @@ the SSH host probes positive for Node 22 and `/usr/bin/google-chrome`, and the
 startup notes say why when it does not. `checkpoint`, `repo_map`, `lsp`,
 `browser_session`, `pty`, and local `read_media`/`read_pdf` do not join that set; `job` is absent too, because
 there is no local enforcer for it. The remote `worktree` creates a checkout under
-the remote `.agent/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
+the remote `.h-agent/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
 so the model enters the checkout with `shell`. The remote `present` still
 appends to the local data directory's manifest; its recorded path is
 `host:/workspace/...`, with `remote {target, workspace}` so the delivered-files
@@ -494,7 +494,7 @@ enforcer; its children get the same confinement as `shell`. `worktree` still ask
 files the shell can reach.
 
 `job` has no event type of its own. Each job writes a manifest at
-`.agent/jobs/<id>.json` and a log at `.agent/jobs/<id>.log`; `list`, `status`
+`.h-agent/jobs/<id>.json` and a log at `.h-agent/jobs/<id>.log`; `list`, `status`
 and `output` read those manifests after a restart. A record owned by an earlier
 process is reported as `orphaned`, never as `running` or `exited`; a child that
 outlived the old process is not adoptable, resumable or killable by the new one.
@@ -578,7 +578,7 @@ stderr is discarded, not logged.
 
 `pty` is a real Windows ConPTY, not a pipe pretending to be a terminal:
 `start`/`read`/`write`/`resize`/`kill`/`status`/`list`, at most four sessions,
-output in `.agent/pty/<id>.log` capped at 8 MiB and read by byte offset. It is
+output in `.h-agent/pty/<id>.log` capped at 8 MiB and read by byte offset. It is
 registered only under `full-access` because the current Windows enforcer cannot
 be installed around the pseudoconsole `CreateProcessW`; `read-only` and
 `workspace-write` deny it explicitly. Unix returns a typed unsupported error
@@ -700,9 +700,9 @@ tools there is nothing to approve — and that combination is a usage error.
 
 | Variable | Effect |
 | --- | --- |
-| `AGENT_BASE_URL` | Provider base URL. Default `https://api.openai.com/v1`. |
-| `AGENT_API_KEY` | Provider API key, sent as `Authorization: Bearer …`. Unset means no `Authorization` header; it is not a usage error. |
-| `AGENT_HOME` | H-Agent home, as for `doctor`; the data directory defaults to it, so it also decides where `sessions/` lands. |
+| `H_AGENT_BASE_URL` | Provider base URL. Default `https://api.openai.com/v1`. |
+| `H_AGENT_API_KEY` | Provider API key, sent as `Authorization: Bearer …`. Unset means no `Authorization` header; it is not a usage error. |
+| `H_AGENT_HOME` | H-Agent home, as for `doctor`; the data directory defaults to it, so it also decides where `sessions/` lands. |
 
 Endpoint and key precedence is: explicit adapter option, then the environment
 variable, then the default. The CLI passes no explicit option, so these
@@ -773,7 +773,7 @@ Flags:
 | Flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `-json` / `--json` | bool | `false` | Emit the JSON report instead of the text report. Both spellings are accepted (`flag` package). |
-| `-prune-profiles` / `--prune-profiles` | bool | `false` | Windows only: delete every `agent.sandbox.*` package profile this tool created, then print a one-line summary (or a JSON object with `--json`). Runs *instead of* the checks, because it changes the machine and the checks must stay read-only. Exit `1` if any profile could not be deleted. |
+| `-prune-profiles` / `--prune-profiles` | bool | `false` | Windows only: delete every `h-agent.sandbox.*` package profile this tool created, then print a one-line summary (or a JSON object with `--json`). Runs *instead of* the checks, because it changes the machine and the checks must stay read-only. Exit `1` if any profile could not be deleted. |
 | `-fix` / `--fix` | bool | `false` | Repair what can be repaired safely, then run the checks and report the post-repair state. One repair exists today: when the config file cannot be parsed (bad JSON) or fails `validate()`, rename it to `config.json.invalid-<epoch>` in the same directory (with `-1`, `-2` suffixes if needed) and reload the defaults. The bytes of the original file are never changed; the backup stays put. Read I/O errors and errors a schema cannot decide automatically are not guessed at, so the `fail` stays a `fail`. |
 
 What `--fix` repaired: the human report prints one `fixed  {message}` line after the
@@ -793,7 +793,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 4 | `git` | A `git` executable is on `PATH`. |
 | 5 | `sandbox` | The verifier constructs the real enforcer for the configured mode and reports its capabilities. `skip` under `full-access` (nothing is enforced by design) or an invalid spec; `fail` when the host cannot enforce the mode; `warn` when the mode is only partly enforced. |
 | 6 | `disk` | Free space on the data directory's volume: `fail` below 512 MiB, `warn` below 2 GiB. |
-| 7 | `model` | One `HEAD` request against the provider base URL, 2 s timeout. Never `fail`: `warn` on 401/403 (pointing at `AGENT_API_KEY`), `warn` on transport trouble, `skip` when no model is configured. |
+| 7 | `model` | One `HEAD` request against the provider base URL, 2 s timeout. Never `fail`: `warn` on 401/403 (pointing at `H_AGENT_API_KEY`), `warn` on transport trouble, `skip` when no model is configured. |
 | 8 | `mcp` | The MCP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped or duplicated (the reasons are in the hint), `ok` listing the accepted names. |
 | 9 | `lsp` | The LSP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped, `ok` listing the accepted names. |
 | 10 | `proxy` | HTTP(S) proxy environment variables, if any. |
@@ -802,7 +802,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
-| 16 | `general.asr` | Whether `AGENT_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (`read_media` transcript is unavailable). |
+| 16 | `general.asr` | Whether `H_AGENT_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (`read_media` transcript is unavailable). |
 | 17 | `general.ocr` | Whether `tesseract` is on `PATH`: `ok` with its path (reachable through the shell; there is no first-class OCR tool), `skip` otherwise. |
 | 18 | `general.data` | Whether `sqlite3` is on `PATH`: `ok` with its path, `skip` otherwise. CSV/JSON are readable through `fs_read` plus the shell in either case; this row reports the SQLite gap, it is not a harness failure. |
 
@@ -813,17 +813,17 @@ the exit code**; `warn` and `skip` do not.
 
 ```text
 h-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
-config     C:\Users\Administrator\.agent\config.json
+config     C:\Users\Administrator\.h-agent\config.json
 workspace  D:\魔改版Agent框架\h
 
 OK    config     using defaults (no config file)
-FAIL  data dir   config: data dir C:\Users\Administrator\.agent is not writable: open C:\Users\Administrator\.agent\.write-probe: Access is denied.
-                 -> pick a writable dataDir in C:\Users\Administrator\.agent\config.json
+FAIL  data dir   config: data dir C:\Users\Administrator\.h-agent is not writable: open C:\Users\Administrator\.h-agent\.write-probe: Access is denied.
+                 -> pick a writable dataDir in C:\Users\Administrator\.h-agent\config.json
 OK    workspace  D:\魔改版Agent框架\h (git repo)
 OK    git        E:\Tools\PortableGit\cmd\git.exe
 WARN  sandbox    windows-job-object: windows job object: process tree (KILL_ON_JOB_CLOSE), process memory 1 GiB, job memory 2 GiB, active processes 64 — filesystem and network are NOT confined
                  -> the enforcer installed, but filesystem writes are not confined on this host; the detail is its own account of what it does enforce
-OK    disk       38.5 GiB free of 149.1 GiB on the volume holding C:\Users\Administrator\.agent
+OK    disk       38.5 GiB free of 149.1 GiB on the volume holding C:\Users\Administrator\.h-agent
 SKIP  model      no model configured
 SKIP  mcp        no MCP servers configured
 SKIP  lsp        no LSP servers configured
@@ -835,7 +835,7 @@ WARN  office     docx=native xlsx=native pptx=native convert=missing
 OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
-SKIP  general.asr      no AGENT_ASR_CMD; read_media transcript is unavailable
+SKIP  general.asr      no H_AGENT_ASR_CMD; read_media transcript is unavailable
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 
@@ -877,7 +877,7 @@ A single JSON object, 2-space indented, followed by one `\n`:
   "os": "windows",
   "arch": "amd64",
   "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-  "configPath": "C:\\Users\\Administrator\\.agent\\config.json",
+  "configPath": "C:\\Users\\Administrator\\.h-agent\\config.json",
   "workspace": "D:\\魔改版Agent框架\\h",
   "durationMs": 16,
   "checks": [
@@ -889,8 +889,8 @@ A single JSON object, 2-space indented, followed by one `\n`:
     {
       "name": "data dir",
       "status": "fail",
-      "detail": "config: data dir C:\\Users\\Administrator\\.agent is not writable: open C:\\Users\\Administrator\\.agent\\.write-probe: Access is denied.",
-      "hint": "pick a writable dataDir in C:\\Users\\Administrator\\.agent\\config.json"
+      "detail": "config: data dir C:\\Users\\Administrator\\.h-agent is not writable: open C:\\Users\\Administrator\\.h-agent\\.write-probe: Access is denied.",
+      "hint": "pick a writable dataDir in C:\\Users\\Administrator\\.h-agent\\config.json"
     }
   ]
 }
@@ -925,8 +925,8 @@ members. Exit code is the same as the text mode: `1` iff some check has status
 
 | Variable | Effect |
 | --- | --- |
-| `AGENT_HOME` | Overrides the agent home directory. Config path becomes `$AGENT_HOME/config.json`; the default data directory is `$AGENT_HOME`. |
-| *(unset)* | Home is `~/.agent`; config path `~/.agent/config.json`. |
+| `H_AGENT_HOME` | Overrides the agent home directory. Config path becomes `$H_AGENT_HOME/config.json`; the default data directory is `$H_AGENT_HOME`. |
+| *(unset)* | Home is `~/.h-agent`; config path `~/.h-agent/config.json`. |
 
 If the config path cannot be determined (no home directory at all), `doctor`
 exits `1`. The filesystem sandbox this project is developed under allows writes
@@ -1511,7 +1511,7 @@ run, not a stable latency distribution.
 `--trend` prints the newest ten archived runs without calling a model:
 
 ```text
-history: .agent/eval-history (2 runs)
+history: .h-agent/eval-history (2 runs)
   2026-12-04T09:00:00Z  auto/deepseek-v4.1-flash  repeat=1  8/8
   2026-12-04T10:30:00Z  auto/deepseek-v4.1-flash  repeat=3  23/24
 ```
@@ -1611,7 +1611,7 @@ the web client could not be built).
 
 ### 2.11 `h-agent verify [flags]`
 
-Reads `.agent/environment.json` from the workspace and runs the commands under
+Reads `.h-agent/environment.json` from the workspace and runs the commands under
 `verify.test`, then `verify.lint`, then `verify.build`, in that order. This is
 the executing counterpart of the `environment` tool: the tool reports the
 declarations and starts nothing; this command is the operator's explicit request
@@ -1649,7 +1649,7 @@ command runs even after a failure, so the report covers the whole section rather
 than stopping at the first red line. There is no approval prompt and no
 escalation: the operator typed the command, and `--sandbox` is the boundary.
 Nothing is appended to a session log. With `--ssh`, before the first command
-(and not on `--dry-run`), H-Agent writes one marker under `.agent/` on each
+(and not on `--dry-run`), H-Agent writes one marker under `.h-agent/` on each
 side and reads it from the other side; if either direction is invisible it
 prints `remote workspace check: …` and exits `1`, because the manifest and the
 commands would otherwise describe different trees. A side that cannot be
@@ -1658,7 +1658,7 @@ written (a read-only mount or a permission failure) also exits `1` with
 not treated as read-only mode.
 
 `--remote-check` stops after that probe. It requires `--ssh` and
-`--ssh-workspace`, does not read `.agent/environment.json`, starts no command, and
+`--ssh-workspace`, does not read `.h-agent/environment.json`, starts no command, and
 cannot be combined with `--dry-run`. The human form prints one line:
 `remote workspace check: ok (target=<target>, workspace=<remote>, local=<local>)`
 on stdout, or `h-agent verify: remote workspace check: <reason>` on stderr and
@@ -1680,7 +1680,7 @@ planned.
 ```json
 {
   "workspace": "E:\\work",
-  "manifest": ".agent/environment.json",
+  "manifest": ".h-agent/environment.json",
   "sandbox": "workspace-write",
   "dryRun": false,
   "passed": 2,
@@ -1727,7 +1727,7 @@ Renders a pull-request draft from one session. It is read-only by default: it
 reads `<dataDir>/sessions/<id>.jsonl`, asks git for the workspace state, and
 prints Markdown. It never creates a branch, commit or pull request, and never
 calls GitHub. `--verify` is the only flag that starts processes; it runs
-the same `.agent/environment.json` sections and the same sandbox as `agent
+the same `.h-agent/environment.json` sections and the same sandbox as `agent
 verify`, or the same OpenSSH path when `--ssh` is given.
 
 `--publish` is the explicit write path. It refuses a dirty working tree, and it
@@ -1797,7 +1797,7 @@ Publish preflight is fail closed:
 
 - The token comes from `--token-stdin`, else `GITHUB_PAT`, `GITHUB_TOKEN` or
   `GH_TOKEN`, else `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` in the file named by
-  `AGENT_CREDENTIALS`, else the one token saved by `h-agent github save`
+  `H_AGENT_CREDENTIALS`, else the one token saved by `h-agent github save`
   (§2.17). The token is sent only in the `Authorization` header and
   is never printed. For an HTTPS remote, the same token is supplied to the push
   as a scoped Git `http.extraheader` through the child environment, so it never
@@ -1910,7 +1910,7 @@ supply the public client registration; otherwise the operator supplies it in
 
 | Subcommand | Behaviour | Exit |
 | --- | --- | --- |
-| `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | Runs RFC 8628 device authorization, or the loopback authorization-code + PKCE flow when only `authorizeUrl` is set. `--manual-code` uses the provider's copy-code redirect and reads `code#state` from stdin instead of binding a loopback port. Prints the URL (and user code) before waiting; `--no-browser` never tries to open one. The `workbuddy` and `glm-coding-plan` presets use browser flows of their own; API-key lines store `AGENT_API_KEY`. `--account <name>` selects one stored account inside a built-in line; an empty name is the default account. | `0` logged in, `1` provider/IO failure, `2` bad flags |
+| `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | Runs RFC 8628 device authorization, or the loopback authorization-code + PKCE flow when only `authorizeUrl` is set. `--manual-code` uses the provider's copy-code redirect and reads `code#state` from stdin instead of binding a loopback port. Prints the URL (and user code) before waiting; `--no-browser` never tries to open one. The `workbuddy` and `glm-coding-plan` presets use browser flows of their own; API-key lines store `H_AGENT_API_KEY`. `--account <name>` selects one stored account inside a built-in line; an empty name is the default account. | `0` logged in, `1` provider/IO failure, `2` bad flags |
 | `status [--account <name>]` | Prints `not logged in`, or the token's expiry/scope and file path. No network. | `0`, or `1` for an unreadable token file |
 | `logout [--account <name>]` | Removes this line and account's token file(s); a legacy file that belongs to another line is untouched. An absent file is still `0`. | `0` or `1` |
 
@@ -1964,7 +1964,7 @@ catalog (`relayone`, `opencode-zen`, `claude-api`, `cline-pass`, `command-code`,
 `glm-coding-plan-key`, `glm-coding-plan-key-intl`, `xiaomi-mimo`,
 `volcengine-ark`, `qianfan-token-plan`, `longcat`, `opencode-go`,
 `ollama`, `step-code`, plus their regional variants) work the same way:
-`h-agent auth login` reads `AGENT_API_KEY` once and stores it in the token file,
+`h-agent auth login` reads `H_AGENT_API_KEY` once and stores it in the token file,
 and later requests use that file before the environment variable. `claude-api`
 speaks Anthropic Messages without the Claude Code OAuth identity headers;
 `opencode-zen` speaks Responses; the rest speak OpenAI Chat Completions. The
@@ -1988,7 +1988,7 @@ uses the raw access token; the international one first exchanges it at
 `/api/auth/z/login`. The key is created under the name
 `agent-glm-coding-plan` and stored as the token file's `accessToken`; its
 `expiresAt` is zero because the key has no expiry field. The `-key` and
-`-key-intl` variants skip the browser flow and store `AGENT_API_KEY`.
+`-key-intl` variants skip the browser flow and store `H_AGENT_API_KEY`.
 
 The `minimax-code` and `minimax-code-global` presets use RFC 8628 device
 authorization against `account.minimax.cn` / `account.minimax.io` with the
@@ -2006,7 +2006,7 @@ kept as the refresh token; expiry uses `expires_at` (Unix seconds), not
 `expires_in`. The Copilot response's `proxy-ep` selects the API host
 (`proxy.` becomes `api.`), falling back to
 `https://api.individual.githubcopilot.com`. Requests carry the published editor
-and integration headers. An explicit `baseUrl`/`AGENT_BASE_URL` pins the host
+and integration headers. An explicit `baseUrl`/`H_AGENT_BASE_URL` pins the host
 and disables the token-provided one.
 
 ---
@@ -2125,9 +2125,9 @@ h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
 h-agent job stop [--workspace <dir>] [--json]
 ```
 
-The daemon writes `<workspace>/.agent/jobs/daemon.json` with its pid, canonical
+The daemon writes `<workspace>/.h-agent/jobs/daemon.json` with its pid, canonical
 workspace, sandbox name and a heartbeat every second, and consumes request files
-under `<workspace>/.agent/jobs/requests`. While its pid is alive and the
+under `<workspace>/.h-agent/jobs/requests`. While its pid is alive and the
 heartbeat is at most five seconds old, a `job` start or kill from any harness
 process for the same workspace and the same sandbox name is submitted to it
 instead of being owned by that harness. A stale heartbeat or a different
@@ -2440,7 +2440,7 @@ h-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
   request header/context of the turn, `day` is the UTC date of `turn/start`.
   `--since`/`--until` are UTC dates and inclusive.
 - **Pricing**: the same three environment variables as the OTel span
-  (`AGENT_PRICE_INPUT_PER_M`, `_OUTPUT_PER_M`, `_CACHED_PER_M`,
+  (`H_AGENT_PRICE_INPUT_PER_M`, `_OUTPUT_PER_M`, `_CACHED_PER_M`,
   USD per million tokens). If none is set, `priced=false` and `costUsd` is
   absent. If some turns are priced and others are not, `pricedTurns` and
   `unpricedTurns` say so; a partial sum is never presented as the whole bill.
@@ -2551,7 +2551,7 @@ directory must never create an index that claims it holds no sessions.
 
 ```text
 $ h-agent index --rebuild
-index       C:\Users\Administrator\.agent\index.db
+index       C:\Users\Administrator\.h-agent\index.db
 mode        rebuilt
 sessions    3
 events      7
@@ -3231,7 +3231,7 @@ the repository is touched.
 2. Records `HEAD` as the base and creates a temporary git worktree at
    `<temp>/agent-repair/<run-id>/worktree`, on branch
    `agent-repair-<run-id>`. The current checkout is never the place the model
-   edits. The worktree's local git exclude also hides `.agent/` and `target/`,
+   edits. The worktree's local git exclude also hides `.h-agent/` and `target/`,
    so checkpoint or build data written by the agent's tools cannot appear in
    `git status`, the patch, or an `--apply` commit.
 3. Runs one repair turn there by spawning this same executable:
@@ -3506,7 +3506,7 @@ makes the exit code 1. Without the flag the audit remains informational and
 exits 0. When the gate is active, the human report says `门禁: 失败` or
 `gate: failed`; a clean pair says it passed.
 
-Human output defaults to Chinese. `AGENT_LANG` overrides the default, and
+Human output defaults to Chinese. `H_AGENT_LANG` overrides the default, and
 `--lang <zh|en>` selects it for one run; `--help` follows the same choice. The
 JSON keys stay English so tooling does not depend on the display language.
 
@@ -3616,7 +3616,7 @@ may only write `skills/<name>/SKILL.md`, which must have `name` and
 `description` frontmatter plus `## When to use`, `## Procedure`,
 `## Verification`, and `## Pitfalls`. The command installs the directory into a
 temporary root with `h-agent skill install --force`, runs the repository gate,
-and optionally reruns `--smoke-card` under a temporary `AGENT_HOME` whose
+and optionally reruns `--smoke-card` under a temporary `H_AGENT_HOME` whose
 `skills.roots` points at the new skill. `--apply` commits the skill, creates
 the next `evolve/gen-NNNN` tag, and appends a `baseline="skill"` ledger entry
 with result `codified`. A failed install, gate, or smoke run is not merged.
@@ -3643,7 +3643,7 @@ self skill: ok
   "result": "evolved",
   "applied": true,
   "runRoot": "…\\agent-evolve\\…",
-  "ledger": "…\\.agent\\evolve\\ledger.jsonl",
+  "ledger": "…\\.h-agent\\evolve\\ledger.jsonl",
   "bestBefore": "6/8",
   "generation": 2,
   "tag": "evolve/gen-0002",

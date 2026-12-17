@@ -23,7 +23,7 @@ use crate::Tool;
 /// The workspace-relative file this tool reads. Fixed on purpose: an argument
 /// that selected any path would duplicate `fs_read` and make the tool's name
 /// stop meaning "the environment declaration".
-pub const ENVIRONMENT_PATH: &str = ".agent/environment.json";
+pub const ENVIRONMENT_PATH: &str = ".h-agent/environment.json";
 /// A declaration larger than this is a mistake, not a document.
 pub const MAX_ENVIRONMENT_BYTES: u64 = 512 * 1024;
 /// Stable tool codes, kept distinct so a caller can tell a typo from a future
@@ -41,7 +41,7 @@ pub struct VerifyCommands {
     pub build: Vec<String>,
 }
 
-/// The parsed `.agent/environment.json`.
+/// The parsed `.h-agent/environment.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct EnvironmentManifest {
@@ -266,7 +266,7 @@ impl Tool for EnvironmentTool {
 
     fn spec(&self) -> h_agent_llm::ToolSpec {
         environment_spec(
-            "Read the repository's declared environment from .agent/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
+            "Read the repository's declared environment from .h-agent/environment.json: setup, maintenance, verify.test/lint/build and notes. Call it before planning a coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
         )
     }
 
@@ -321,7 +321,7 @@ impl Tool for RemoteEnvironmentTool {
 
     fn spec(&self) -> h_agent_llm::ToolSpec {
         environment_spec(
-            "Read the REMOTE repository's declared environment from .agent/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
+            "Read the REMOTE repository's declared environment from .h-agent/environment.json on the SSH host: setup, maintenance, verify.test/lint/build and notes. Call it before planning a remote coding task. The commands are declarations, not execution; run them through shell. A missing file is a normal answer: say so instead of guessing npm/pytest.",
         )
     }
 
@@ -398,7 +398,7 @@ mod tests {
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".agent")).unwrap();
+        fs::create_dir_all(dir.join(".h-agent")).unwrap();
         dir
     }
 

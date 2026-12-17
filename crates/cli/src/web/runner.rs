@@ -786,13 +786,7 @@ impl WebRunner {
         // Evict before lookup: a host idle past its TTL should be rebuilt even
         // when this session is the one asking, not only when another session
         // happens to arrive. Only hosts whose turn lock is free are candidates.
-        let evicted = hosts.evict(
-            now,
-            max,
-            idle,
-            |host| host.try_retire().is_some(),
-            |_| {},
-        );
+        let evicted = hosts.evict(now, max, idle, |host| host.try_retire().is_some(), |_| {});
         if evicted > 0 {
             self.host_evictions
                 .fetch_add(evicted, std::sync::atomic::Ordering::SeqCst);
@@ -1081,13 +1075,7 @@ impl WebRunner {
         host.start_inbox_watcher(self.env.data_dir.clone());
         hosts.insert(session_id.to_string(), Arc::clone(&host), now);
         host.in_flight.fetch_add(1, Ordering::SeqCst);
-        let evicted = hosts.evict(
-            now,
-            max,
-            idle,
-            |host| host.try_retire().is_some(),
-            |_| {},
-        );
+        let evicted = hosts.evict(now, max, idle, |host| host.try_retire().is_some(), |_| {});
         if evicted > 0 {
             self.host_evictions
                 .fetch_add(evicted, std::sync::atomic::Ordering::SeqCst);

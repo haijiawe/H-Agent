@@ -44,7 +44,7 @@ Starts a real \`h-agent web\` process with a temporary home and workspace, opens
 it in a real headless Chromium browser, and checks the browser-only contracts.
 
 Flags:
-  --binary <path>        h executable (default: $AGENT_BIN, then cargo target)
+  --binary <path>        h executable (default: $H_AGENT_BIN, then cargo target)
   --browser <path>       Chromium executable (default: Edge or Chrome on this host)
   --screenshot-dir <dir> where PNG evidence is written (default: target/browser-gate)
   --timeout-ms <n>       per-step timeout, 1000..120000 (default: 15000)
@@ -94,8 +94,8 @@ function unquote(value) {
 
 function parseArgs(argv) {
   const opts = {
-    binary: process.env.AGENT_BIN || '',
-    browser: process.env.AGENT_BROWSER || '',
+    binary: process.env.H_AGENT_BIN || '',
+    browser: process.env.H_AGENT_BROWSER || '',
     screenshotDir: path.join(ROOT, 'target', 'browser-gate'),
     timeoutMs: 15_000,
     keep: false,
@@ -567,11 +567,11 @@ async function startServer(binary, temp, timeoutMs, provider) {
       cwd: workspace,
       env: {
         ...process.env,
-        AGENT_HOME: home,
+        H_AGENT_HOME: home,
         // The gate sends a real turn; it goes to the scripted provider above,
         // never to a configured provider.
-        AGENT_BASE_URL: provider.url,
-        AGENT_API_KEY: 'browser-gate',
+        H_AGENT_BASE_URL: provider.url,
+        H_AGENT_API_KEY: 'browser-gate',
       },
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
@@ -738,17 +738,17 @@ async function assertCookie(cdp, timeoutMs) {
   while (Date.now() - started < timeoutMs) {
     const result = await cdp.send('Network.getAllCookies');
     cookies = result.cookies || [];
-    if (cookies.some((cookie) => cookie.name === 'agent_token')) break;
+    if (cookies.some((cookie) => cookie.name === 'h_agent_token')) break;
     await sleep(100);
   }
-  const cookie = cookies.find((entry) => entry.name === 'agent_token');
-  if (!cookie) fail('browser-check: the shell did not set the agent_token cookie');
-  if (!cookie.httpOnly) fail('browser-check: agent_token cookie is not HttpOnly');
+  const cookie = cookies.find((entry) => entry.name === 'h_agent_token');
+  if (!cookie) fail('browser-check: the shell did not set the h_agent_token cookie');
+  if (!cookie.httpOnly) fail('browser-check: h_agent_token cookie is not HttpOnly');
   if (cookie.sameSite !== 'Strict') {
-    fail(`browser-check: agent_token cookie SameSite is ${cookie.sameSite || '(unset)'}, expected Strict`);
+    fail(`browser-check: h_agent_token cookie SameSite is ${cookie.sameSite || '(unset)'}, expected Strict`);
   }
-  if (cookie.path !== '/') fail(`browser-check: agent_token cookie path is ${cookie.path}, expected /`);
-  return `cookie agent_token HttpOnly SameSite=${cookie.sameSite || '(unset)'} path=${cookie.path}`;
+  if (cookie.path !== '/') fail(`browser-check: h_agent_token cookie path is ${cookie.path}, expected /`);
+  return `cookie h_agent_token HttpOnly SameSite=${cookie.sameSite || '(unset)'} path=${cookie.path}`;
 }
 
 async function assertWebSocket(cdp, timeoutMs) {
@@ -775,8 +775,8 @@ async function assertWebSocket(cdp, timeoutMs) {
     );
   }
   const protocol = headerValue(response.response.headers, 'sec-websocket-protocol');
-  if (!protocol.includes('agent.v1')) {
-    fail(`browser-check: WebSocket subprotocol is ${JSON.stringify(protocol)}, expected agent.v1`);
+  if (!protocol.includes('h-agent.v1')) {
+    fail(`browser-check: WebSocket subprotocol is ${JSON.stringify(protocol)}, expected h-agent.v1`);
   }
   return `websocket 101 subprotocol=${protocol.trim()}`;
 }

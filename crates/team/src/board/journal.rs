@@ -45,7 +45,7 @@
 //! holds a lease or a crashed host left a stale one behind.
 //!
 //! A crashed host can leave a `.lease` file behind. The next writer waits up to
-//! [`JOURNAL_LOCK_WAIT`] and then fails closed with the lock path and recorded
+//! `JOURNAL_LOCK_WAIT` and then fails closed with the lock path and recorded
 //! owner metadata instead of stealing the lease or corrupting sequence order.
 
 use std::collections::BTreeMap;
@@ -478,12 +478,16 @@ mod tests {
             .acquire_lease("lead-a", std::time::Duration::from_millis(20))
             .expect_err("second lease must time out, not steal");
         assert!(
-            error.message().contains("timed out waiting for journal lease"),
+            error
+                .message()
+                .contains("timed out waiting for journal lease"),
             "{}",
             error.message()
         );
         assert!(
-            error.message().contains(&format!("pid={}", std::process::id())),
+            error
+                .message()
+                .contains(&format!("pid={}", std::process::id())),
             "the timeout names the recorded owner: {}",
             error.message()
         );
@@ -507,7 +511,10 @@ mod tests {
             .expect_err("stale lease is not stolen");
         assert!(error.message().contains(&path.display().to_string()));
         assert!(error.message().contains("unknown owner"));
-        assert!(path.exists(), "fail closed leaves the lease for an operator");
+        assert!(
+            path.exists(),
+            "fail closed leaves the lease for an operator"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -515,9 +522,7 @@ mod tests {
     fn reads_ignore_a_stale_writer_lease_and_leave_it_in_place() {
         let root = scratch("read-stale");
         let journal = Journal::open(&root).expect("journal");
-        journal
-            .record("lead-r", "claim", "t1")
-            .expect("seed entry");
+        journal.record("lead-r", "claim", "t1").expect("seed entry");
         std::fs::create_dir_all(root.join(JOURNAL_DIR)).expect("dir");
         let lease = journal.lease_path("lead-r");
         std::fs::write(&lease, "pid=999999 host=gone token=dead acquiredMs=0\n")
@@ -529,7 +534,10 @@ mod tests {
             started.elapsed() < std::time::Duration::from_secs(1),
             "reads must not wait for a writer lease"
         );
-        assert!(lease.exists(), "reads must not delete an operator's lease file");
+        assert!(
+            lease.exists(),
+            "reads must not delete an operator's lease file"
+        );
         assert!(journal.read("../../escape").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }

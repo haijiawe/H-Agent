@@ -647,10 +647,12 @@ impl Runner {
                     let out = match runner.run_backend_child(&prompt, plan, backend, Some(identity))
                     {
                         Ok(out) => Ok(out),
-                        Err(error) if !error.message().contains(&id) => Err(h_agent_core::Error::new(
-                            error.kind(),
-                            format!("child {id}: {}", error.message()),
-                        )),
+                        Err(error) if !error.message().contains(&id) => {
+                            Err(h_agent_core::Error::new(
+                                error.kind(),
+                                format!("child {id}: {}", error.message()),
+                            ))
+                        }
                         Err(error) => Err(error),
                     };
                     runner.semaphore().release();
@@ -766,11 +768,8 @@ impl Runner {
                 // notice so the parent can steer or resume the same child
                 // instead of starting a fresh one from memory.
                 notice.push_str(&format!("\nsession: {}", run.id));
-                let guidance = crate::continuation::settlement_guidance(
-                    run.stop_reason(),
-                    run.mode,
-                    &run.id,
-                );
+                let guidance =
+                    crate::continuation::settlement_guidance(run.stop_reason(), run.mode, &run.id);
                 if !guidance.is_empty() {
                     notice.push('\n');
                     notice.push_str(&guidance);

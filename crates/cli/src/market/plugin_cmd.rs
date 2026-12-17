@@ -110,7 +110,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "call" => call(&opt, &reordered, stdout, stderr),
         "doctor" => doctor(&opt, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent plugin: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent plugin: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -188,7 +191,6 @@ fn host_of(opt: &Options) -> h_agent_core::Result<Arc<h_agent_plugin::Host>> {
     }
     Ok(Arc::new(host))
 }
-
 
 /// `new`: write a plugin, then say what to do with it.
 ///
@@ -763,11 +765,20 @@ mod tests {
     fn positionals_skip_flag_values() {
         // `--dir X` must not make X look like the plugin name.
         let source = args(&["start", "--dir", "/plugins", "alpha"]);
-        assert_eq!(crate::positional::positional(&source, "start", VALUE_FLAGS), vec!["alpha"]);
+        assert_eq!(
+            crate::positional::positional(&source, "start", VALUE_FLAGS),
+            vec!["alpha"]
+        );
         let source = args(&["call", "--args", "{}", "alpha", "echo"]);
-        assert_eq!(crate::positional::positional(&source, "call", VALUE_FLAGS), vec!["alpha", "echo"]);
+        assert_eq!(
+            crate::positional::positional(&source, "call", VALUE_FLAGS),
+            vec!["alpha", "echo"]
+        );
         let source = args(&["start", "--dir=/plugins", "alpha"]);
-        assert_eq!(crate::positional::positional(&source, "start", VALUE_FLAGS), vec!["alpha"]);
+        assert_eq!(
+            crate::positional::positional(&source, "start", VALUE_FLAGS),
+            vec!["alpha"]
+        );
         let source = args(&["list", "--json"]);
         assert!(crate::positional::positional(&source, "list", VALUE_FLAGS).is_empty());
     }

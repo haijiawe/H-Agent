@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  AGENT_PRESETS_STORAGE_KEY,
+  H_AGENT_PRESETS_STORAGE_KEY,
   MAX_AGENT_PRESETS,
   createAgentPresetsStore,
   loadAgentPresets,
@@ -40,17 +40,17 @@ describe('agent presets', () => {
     expect(loadAgentPresets(null)).toEqual({ presets: [], defaultId: null });
     const storage = new MemoryStorage();
     expect(loadAgentPresets(storage)).toEqual({ presets: [], defaultId: null });
-    storage.setItem(AGENT_PRESETS_STORAGE_KEY, '{not json');
+    storage.setItem(H_AGENT_PRESETS_STORAGE_KEY, '{not json');
     expect(loadAgentPresets(storage)).toEqual({ presets: [], defaultId: null });
-    storage.setItem(AGENT_PRESETS_STORAGE_KEY, '[]');
+    storage.setItem(H_AGENT_PRESETS_STORAGE_KEY, '[]');
     expect(loadAgentPresets(storage)).toEqual({ presets: [], defaultId: null });
-    storage.setItem(AGENT_PRESETS_STORAGE_KEY, JSON.stringify({ presets: [null, 3, {}] }));
+    storage.setItem(H_AGENT_PRESETS_STORAGE_KEY, JSON.stringify({ presets: [null, 3, {}] }));
     expect(loadAgentPresets(storage)).toEqual({ presets: [], defaultId: null });
   });
 
   it('读回时去重、丢掉坏条目，默认落空就选第一个', () => {
     const storage = new MemoryStorage();
-    storage.setItem(AGENT_PRESETS_STORAGE_KEY, JSON.stringify({
+    storage.setItem(H_AGENT_PRESETS_STORAGE_KEY, JSON.stringify({
       presets: [
         { id: 'a', name: '甲', workbench: 'general', description: '一', model: 'm1' },
         { id: 'a', name: '重复', workbench: 'coding' },
@@ -79,7 +79,7 @@ describe('agent presets', () => {
     expect(store.getSnapshot()).not.toBe(before);
     expect(store.getSnapshot().defaultId).toBe('p1');
     expect(seen).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(storage.getItem(AGENT_PRESETS_STORAGE_KEY) ?? '{}').presets).toHaveLength(1);
+    expect(JSON.parse(storage.getItem(H_AGENT_PRESETS_STORAGE_KEY) ?? '{}').presets).toHaveLength(1);
 
     at = 200;
     const second = store.create({ ...input, name: '写代码', workbench: 'coding' });
@@ -151,7 +151,7 @@ describe('agent presets', () => {
     store.create(input);
     store.reset();
     expect(store.getSnapshot()).toEqual({ presets: [], defaultId: null });
-    expect(storage.getItem(AGENT_PRESETS_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(H_AGENT_PRESETS_STORAGE_KEY)).toBeNull();
   });
 
   it('存储写不进去时，内存里的预设仍然生效', () => {

@@ -129,7 +129,7 @@
 **实测记录（2026-11-29，本机）。** 线路：本机 `magpie` 网关（`http://127.0.0.1:3425/v1`）转 `auto/deepseek-v4.1-flash`。
 
 ```powershell
-$env:AGENT_BASE_URL='http://127.0.0.1:3425/v1'; $env:AGENT_API_KEY='magpie'
+$env:H_AGENT_BASE_URL='http://127.0.0.1:3425/v1'; $env:H_AGENT_API_KEY='magpie'
 h-agent cache probe --model auto/deepseek-v4.1-flash --yes
 ```
 
@@ -209,7 +209,7 @@ W1–W7 只让 `h-agent trace` 看得见策略、断裂与裁剪，界面一个�
 
 这组数字证明网关确实存在“并发全冷、串行后热”的窗口；`GatedProvider` 的单测用假 provider 证明同一窗口在代码路径上被关掉。2026-12-03 另外用真实 `GatedProvider` 对同一网关发了 4 个并发请求（同一个 6k 级 system 前缀，无工具），`cacheRead` 依次为 `6016, 0, 6016, 6016`：1 个 leader 冷启动，3 个 follower 命中。
 
-**真实 H-Agent 团队对照（2026-12-03）。** 用临时 `AGENT_HOME` 和四份正文逐字节相同的专家简报（slug 不同，正文相同；无工具），`h-agent team ... --max-parallel 4` 同时起四个 worker，线路声明 `staticPrefix:true`、`ttlMs=600000`。四个 worker 都是 `1 turn`、答案 `ok`，用量为：
+**真实 H-Agent 团队对照（2026-12-03）。** 用临时 `H_AGENT_HOME` 和四份正文逐字节相同的专家简报（slug 不同，正文相同；无工具），`h-agent team ... --max-parallel 4` 同时起四个 worker，线路声明 `staticPrefix:true`、`ttlMs=600000`。四个 worker 都是 `1 turn`、答案 `ok`，用量为：
 
 ```text
 gate on    6113 input, 5888 cacheRead  (worker 1)
@@ -235,7 +235,7 @@ gate off   7915 input,    0 cacheRead  (four workers, four cold starts)
 - **W2 的盲区**（hook 层漂移）已在上面写明；不要把它当成「全覆盖的漂移检测」。
 - **W3 的收益依赖真实缓存行为。** 如果某条线路其实是「按内容哈希、跨账号共享」，那么「改历史 = 全价重建」这个判断对它不成立；`scope` 字段就是为这件事留的，别把它当成装饰。
 - **探针只在一条线路上跑过一次。** 已覆盖：真实往返、`prompt_cache_hit_tokens` 映射、基线写入、25/30/35m 命中、`ttl >= 35m` 这一个分支。未覆盖：`ttl between` 与 `ttl < 25m` 两个分支的真实触发、`cacheWriteTokens` 非零的线路（要先有显式断点 wire）、以及网关改写 `usage` 的情形。如果某条线路只报总数不报命中，括号会失真——那时改判定，不改数字。
-- **接线的测试覆盖到哪：** `cachewire` 的三条单测证明「声明替换内置行」「未声明落到内置表」「修剪默认关」；`chat.rs` 里那行调用**已有自动化端到端用例**（`FakeLlm` + 两轮 `chat --resume` + `trace`，见 §5.2），声明与未声明两条分支都覆盖；另有 2026-11-29 一份手工真实线路记录（magpie 网关，`hit=0.49`，第二轮 6912/7056 命中）作为它不只对假 provider 成立的旁证。**`web.rs` 那一行现在有一条起真服务的用例**（见 §5.2 第四条）：临时 `AGENT_HOME`、随机回环端口、`token` 文件、`POST /api/sessions` + `/messages`，然后读日志断言策略。**没覆盖的是 WebSocket 流**——那属于另一层，和 `[cache]` 无关；界面本身有七条前端单测与 §5.3 的一张真实截图，但没有自动化浏览器门禁。另外 `cachewire::apply` 改成接收 provider 标签并自己写 `opts.provider_name`：标签与策略由同一次调用产生，先设哪一个的顺序问题不再存在。W3 修剪的「允许裁剪」分支也由 §5.2 的第三条用例端到端触发（声明允许 + `prune` 打开 + 一次真实的 `fs_read`）。
+- **接线的测试覆盖到哪：** `cachewire` 的三条单测证明「声明替换内置行」「未声明落到内置表」「修剪默认关」；`chat.rs` 里那行调用**已有自动化端到端用例**（`FakeLlm` + 两轮 `chat --resume` + `trace`，见 §5.2），声明与未声明两条分支都覆盖；另有 2026-11-29 一份手工真实线路记录（magpie 网关，`hit=0.49`，第二轮 6912/7056 命中）作为它不只对假 provider 成立的旁证。**`web.rs` 那一行现在有一条起真服务的用例**（见 §5.2 第四条）：临时 `H_AGENT_HOME`、随机回环端口、`token` 文件、`POST /api/sessions` + `/messages`，然后读日志断言策略。**没覆盖的是 WebSocket 流**——那属于另一层，和 `[cache]` 无关；界面本身有七条前端单测与 §5.3 的一张真实截图，但没有自动化浏览器门禁。另外 `cachewire::apply` 改成接收 provider 标签并自己写 `opts.provider_name`：标签与策略由同一次调用产生，先设哪一个的顺序问题不再存在。W3 修剪的「允许裁剪」分支也由 §5.2 的第三条用例端到端触发（声明允许 + `prune` 打开 + 一次真实的 `fs_read`）。
 
 ## 7. 这次改动本身
 

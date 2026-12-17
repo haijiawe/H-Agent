@@ -489,7 +489,6 @@ fn render_hits(hits: Vec<Hit>, limits: Limits) -> Result {
 
 // ------------------------------------------------- DuckDuckGo HTML results
 
-
 /// Read one attribute from an opening tag. Attribute names are ASCII.
 fn attribute(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
@@ -625,7 +624,11 @@ fn bing_hit(block: &str) -> Option<Hit> {
             let start = tag_end + close + start;
             let open_end = start + block[start..].find('>')? + 1;
             let end = open_end + block[open_end..].find("</p>")?;
-            Some(h_agent_net::to_text(&block[open_end..end]).trim().to_string())
+            Some(
+                h_agent_net::to_text(&block[open_end..end])
+                    .trim()
+                    .to_string(),
+            )
         })
         .unwrap_or_default();
     Some(Hit {
@@ -656,4 +659,3 @@ fn bing_target(href: &str) -> String {
     }
     String::new()
 }
-

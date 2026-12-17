@@ -120,7 +120,7 @@ pub fn agent_loop_tools() -> Result<Stat, String> {
         let dir = temp_seq("loop-tools");
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("bench: create {}: {e}", dir.display()))?;
-        let log = dir.join("agent.jsonl");
+        let log = dir.join("h-agent.jsonl");
         let elapsed_ms = stats::measure_phase(|| {
             let store = Store::open(
                 &log,

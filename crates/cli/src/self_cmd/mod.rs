@@ -243,7 +243,7 @@ flags:
   --to <ref>           newer ref (default: the latest generation tag; when
                        --from is given alone, HEAD)
   --ledger <file>      ledger to read (default: <data-dir>/evolve/ledger.jsonl)
-  --lang <zh|en>       human output language (default: AGENT_LANG, else zh)
+  --lang <zh|en>       human output language (default: H_AGENT_LANG, else zh)
   --fail-on-worse      exit 1 after printing the report when any side is worse
   --json               print one JSON object instead of the human report
   -h, --help           print this message
@@ -270,7 +270,7 @@ checkout、不跑门禁、不合并、不打标签。分数按指标方向报“
   --from <ref>         较旧的 ref（默认：--to 前面的标签，或上一代标签）
   --to <ref>           较新的 ref（默认：最新的代际标签；只给 --from 时是 HEAD）
   --ledger <file>      要读的账本（默认：<data-dir>/evolve/ledger.jsonl）
-  --lang <zh|en>       人类可读输出的语言（默认：AGENT_LANG，否则 zh）
+  --lang <zh|en>       人类可读输出的语言（默认：H_AGENT_LANG，否则 zh）
   --fail-on-worse      打印报告后，只要有一代变差就以 1 退出
   --json               输出一个 JSON 对象，不打印人类报告
   -h, --help           打印这条帮助
@@ -334,7 +334,7 @@ command then refuses to merge unless:
    verification, pitfalls);
 3. the repository verify command passes;
 4. with --smoke-card, one real live card passes when the skill is installed in
-   an isolated AGENT_HOME (so the skill is loaded by the same scanner).
+   an isolated H_AGENT_HOME (so the skill is loaded by the same scanner).
 
 Nothing is merged without --apply.
 

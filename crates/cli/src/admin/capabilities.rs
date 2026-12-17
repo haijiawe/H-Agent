@@ -70,10 +70,10 @@ fn describe_tool(name: &str) -> &'static str {
         "present" => "把一个文件交给操作者（登记路径，不改内容）",
         "todo_write" => "维护本轮的任务清单",
         "progress" => "向操作者报告长任务的阶段进度；它不是一条对话消息",
-        "environment" => "读 .agent/environment.json 的 setup / verify 声明（只读，不执行）",
-        "verify" => "跑 .agent/environment.json 声明的 test/lint/build；没有声明就是 unavailable，不是通过",
+        "environment" => "读 .h-agent/environment.json 的 setup / verify 声明（只读，不执行）",
+        "verify" => "跑 .h-agent/environment.json 声明的 test/lint/build；没有声明就是 unavailable，不是通过",
         "session_trace" => "按序号、类型或轮次读取当前会话的事件日志（只读）",
-        "checkpoint" => "在 .agent/checkpoints/ 里建、列、恢复或丢弃工作区快照；写盘前自动快照",
+        "checkpoint" => "在 .h-agent/checkpoints/ 里建、列、恢复或丢弃工作区快照；写盘前自动快照",
         "repo_map" => "只读地把工作区的定义与文件排成一张有预算的结构图",
         "job" => "启动、观察或停止后台命令；有 `h-agent job daemon` 时跨 harness 存活，否则随进程结束而失效",
         "browser_check" => {

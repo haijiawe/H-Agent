@@ -33,7 +33,7 @@ const SKIPPED_DIRS: &[&str] = &[
     "target",
     "node_modules",
     "bin",
-    ".agent",
+    ".h-agent",
     "dist",
     "build",
     ".cache",

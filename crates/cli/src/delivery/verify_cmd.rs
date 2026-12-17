@@ -1,7 +1,7 @@
 //! `h-agent verify` — run the commands a repository declares.
 //!
 //! This is the executing counterpart of the `environment` tool. The tool
-//! reports `.agent/environment.json` as data and never starts a process; this
+//! reports `.h-agent/environment.json` as data and never starts a process; this
 //! command is the operator's explicit request to run the `verify.test`,
 //! `verify.lint` and `verify.build` sections, in that order.
 //!
@@ -27,7 +27,7 @@ use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
 pub const USAGE: &str = "usage: h-agent verify [flags]
 
-Reads .agent/environment.json in the workspace and runs its verify.test,
+Reads .h-agent/environment.json in the workspace and runs its verify.test,
 verify.lint and verify.build commands in order, inside the sandbox. A missing
 manifest, or a section with no commands, is a failure: \"nothing to run\" is not
 \"verified\".
@@ -52,7 +52,7 @@ exit: 0 every selected command passed, 1 a command failed or nothing could be
       run, 2 usage error
 ";
 
-const MANIFEST: &str = ".agent/environment.json";
+const MANIFEST: &str = ".h-agent/environment.json";
 const HUMAN_OUTPUT_BYTES: i64 = 4096;
 const HUMAN_OUTPUT_LINES: i64 = 80;
 
@@ -875,7 +875,7 @@ mod tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::SeqCst)
             ));
-            fs::create_dir_all(path.join(".agent")).expect("workspace");
+            fs::create_dir_all(path.join(".h-agent")).expect("workspace");
             Self { path }
         }
 
@@ -1307,7 +1307,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(stdout.is_empty(), "{stdout}");
         assert!(
-            stderr.contains("no environment manifest at .agent/environment.json"),
+            stderr.contains("no environment manifest at .h-agent/environment.json"),
             "{stderr}"
         );
     }

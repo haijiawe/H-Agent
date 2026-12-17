@@ -409,7 +409,7 @@ pub(super) fn review_lang(value: &str) -> Option<ReviewLang> {
 }
 
 pub(super) fn review_default_lang() -> ReviewLang {
-    std::env::var("AGENT_LANG")
+    std::env::var("H_AGENT_LANG")
         .ok()
         .as_deref()
         .and_then(review_lang)

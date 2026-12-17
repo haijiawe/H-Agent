@@ -8,9 +8,9 @@
 
 mod common;
 
+use common::Fixture;
 use h_agent_server::folder_route::{Admin, PickRequest, PickStart, PickStatus};
 use h_agent_server::providers_route::AdminError;
-use common::Fixture;
 use serde_json::Value;
 use std::sync::Arc;
 

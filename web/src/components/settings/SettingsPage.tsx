@@ -10,7 +10,7 @@
 // 三条设计约束，写在源代码里因为它们会被读者质疑：
 //
 //   1. 字号现在真的改像素：改一个角色就调 themeStore().setFontSize，store 落盘并
-//      把 --agent-font-size-* 写到 <html>；web/src/styles/base/typography.css 里有选择器
+//      把 --h-agent-font-size-* 写到 <html>；web/src/styles/base/typography.css 里有选择器
 //      读这些变量。typography.css 的覆盖范围由它自己的文件头列清单——它没有覆盖的
 //      表面（大多数 11px 的次要标签）仍然写死像素，这一点在那一节里也说了出来。
 //   2. 沙箱与审批这一节一个可写的控件都没有，理由画在屏幕上：一个能在界面上放宽
@@ -705,7 +705,7 @@ export function SettingsPage({
                   ))}
                 </div>
 
-                <p className="settings-note" role="note" data-testid="settings-font-coverage">{ui('ui.99b77f39be')}<code className="settings-pack-code">--agent-font-size-*</code>{ui('ui.5141ce6edb')}{' '}
+                <p className="settings-note" role="note" data-testid="settings-font-coverage">{ui('ui.99b77f39be')}<code className="settings-pack-code">--h-agent-font-size-*</code>{ui('ui.5141ce6edb')}{' '}
                   <code className="settings-pack-code">web/src/styles/base/typography.css</code>{ui('ui.15611b7e19')}</p>
               </section>
 

@@ -117,7 +117,10 @@ mod tests {
         let clean = settlement_guidance("completed", Mode::Continuable, "c1");
         assert!(clean.contains("resume=c1"), "{clean}");
         let interrupted = settlement_guidance("aborted", Mode::Continuable, "c1");
-        assert!(interrupted.contains("incomplete (aborted)"), "{interrupted}");
+        assert!(
+            interrupted.contains("incomplete (aborted)"),
+            "{interrupted}"
+        );
         assert!(interrupted.contains("same session"), "{interrupted}");
         assert!(interrupted.contains("resume=c1"), "{interrupted}");
         let ended = settlement_guidance("aborted", Mode::OneShot, "c1");

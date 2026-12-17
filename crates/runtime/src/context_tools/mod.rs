@@ -533,11 +533,15 @@ mod tests {
     fn a_second_block_cannot_overlap_the_first() {
         let log = scratch("overlap");
         let store = seed(&log, 6);
-        let first =
-            h_agent_context::Block::new("d1b2c3d4e5f60718293a4b5c6d7e8f93", 1, 3, "the first three")
-                .expect("block");
-        let event =
-            h_agent_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &first).expect("event");
+        let first = h_agent_context::Block::new(
+            "d1b2c3d4e5f60718293a4b5c6d7e8f93",
+            1,
+            3,
+            "the first three",
+        )
+        .expect("block");
+        let event = h_agent_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &first)
+            .expect("event");
         store.append(&event).expect("append");
 
         let tool = CompressTool::new(Limits::default(), &log);
@@ -562,8 +566,8 @@ mod tests {
             "two messages about a message",
         )
         .expect("block");
-        let event =
-            h_agent_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block).expect("event");
+        let event = h_agent_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block)
+            .expect("event");
         store.append(&event).expect("append");
 
         let tool = DecompressTool::new(Limits::default(), &log);
@@ -612,8 +616,8 @@ mod tests {
             "we settled the bench tolerance question",
         )
         .expect("block");
-        let event =
-            h_agent_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block).expect("event");
+        let event = h_agent_context::context_compressed("s_01jya7c9q3r5t7v9w1x3y5z7", &block)
+            .expect("event");
         store.append(&event).expect("append");
 
         let tool = SearchContextTool::new(Limits::default(), &log);

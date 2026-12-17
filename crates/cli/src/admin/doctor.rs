@@ -485,9 +485,8 @@ fn check_config(options: &DoctorOptions<'_>) -> Check {
     }
     match config.validate() {
         Ok(()) => Check::new("config", Status::Ok, "valid"),
-        Err(err) => {
-            Check::new("config", Status::Fail, err.to_string()).with_hint("run: h-agent doctor --fix")
-        }
+        Err(err) => Check::new("config", Status::Fail, err.to_string())
+            .with_hint("run: h-agent doctor --fix"),
     }
 }
 
@@ -678,13 +677,13 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
     let base = if !options.base_url.trim().is_empty() {
         options.base_url
     } else {
-        std::env::var("AGENT_BASE_URL")
+        std::env::var("H_AGENT_BASE_URL")
             .ok()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "https://api.openai.com/v1".to_string())
     };
     let url = format!("{}/models", base.trim_end_matches('/'));
-    match http_head(&url, std::env::var("AGENT_API_KEY").ok().as_deref()) {
+    match http_head(&url, std::env::var("H_AGENT_API_KEY").ok().as_deref()) {
         Err(HeadError::Build(err)) => Check::new(
             "model",
             Status::Warn,
@@ -694,7 +693,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
             ),
         )
         .with_hint(
-            "check baseUrl in config.json (or AGENT_BASE_URL): it must be an http(s) base URL \
+            "check baseUrl in config.json (or H_AGENT_BASE_URL): it must be an http(s) base URL \
              such as https://api.openai.com/v1",
         ),
         Err(HeadError::Transport(err)) => Check::new(
@@ -704,7 +703,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
         )
         .with_hint(
             "offline is supported; start the endpoint (or fix baseUrl in config.json / \
-             AGENT_BASE_URL) before the first turn",
+             H_AGENT_BASE_URL) before the first turn",
         ),
         Ok(status) if (200..300).contains(&status) => Check::new(
             "model",
@@ -720,7 +719,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
             ),
         )
         .with_hint(
-            "set AGENT_API_KEY to a key the endpoint accepts; the request either had no key \
+            "set H_AGENT_API_KEY to a key the endpoint accepts; the request either had no key \
              or a rejected one",
         ),
         Ok(status) => Check::new(
@@ -730,7 +729,7 @@ fn check_model(options: &DoctorOptions<'_>) -> Check {
         )
         .with_hint(format!(
             "the endpoint is reachable but {url} did not succeed; check baseUrl in config.json \
-             (or AGENT_BASE_URL) points at an OpenAI-compatible API"
+             (or H_AGENT_BASE_URL) points at an OpenAI-compatible API"
         )),
     }
 }
@@ -968,16 +967,16 @@ fn check_general_search(options: &DoctorOptions<'_>) -> Check {
 
 /// Whether `read_media` can transcribe: it needs an operator command.
 fn check_general_asr() -> Check {
-    match std::env::var("AGENT_ASR_CMD") {
+    match std::env::var("H_AGENT_ASR_CMD") {
         Ok(value) if !value.trim().is_empty() => Check::new(
             "general.asr",
             Status::Ok,
-            "AGENT_ASR_CMD is set; read_media transcript can run",
+            "H_AGENT_ASR_CMD is set; read_media transcript can run",
         ),
         _ => Check::new(
             "general.asr",
             Status::Skip,
-            "no AGENT_ASR_CMD; read_media transcript is unavailable",
+            "no H_AGENT_ASR_CMD; read_media transcript is unavailable",
         ),
     }
 }

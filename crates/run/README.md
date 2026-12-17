@@ -45,7 +45,7 @@ gate: cargo test -p h-agent-run --offline
 
 只依赖 `h-agent-core`（错误、时间）与 `serde`/`serde_json`。进程存活由调用方以闭包传入，
 本 crate 不启动或杀死进程，不调度工作，也不理解工作流步骤或会话日志。各功能仍保留自己冻结的清单格式（例如
-`.agent/jobs/<id>.json`），但状态机与锁语义在这里统一。
+`.h-agent/jobs/<id>.json`），但状态机与锁语义在这里统一。
 
 ## 不要做
 

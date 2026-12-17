@@ -5,7 +5,11 @@
 
 /// Positional arguments of the subcommand, skipping flag values so that
 /// `h-agent plugin start --dir X foo` yields `foo` and not `X`.
-pub(crate) fn positional<'a>(args: &'a [String], command: &str, value_flags: &[&str]) -> Vec<&'a str> {
+pub(crate) fn positional<'a>(
+    args: &'a [String],
+    command: &str,
+    value_flags: &[&str],
+) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut i = 0;
     let mut seen_command = false;

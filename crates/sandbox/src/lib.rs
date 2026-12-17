@@ -63,7 +63,7 @@ pub const ERR_CLOSED: &str = "sandbox: enforcer is closed";
 /// child's line and removes it before starting the child. The literal is
 /// declared a second time in `h-agent-exec` (the two crates sit side by side and
 /// neither may depend on the other); `crates/cli` has a test that they agree.
-pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
+pub const RAW_CMDLINE_ENV: &str = "H_AGENT_EXEC_RAW_CMDLINE";
 
 /// Name of the variable that tells a wrapper the original command asked for
 /// an empty environment plus only the entries it names.
@@ -78,7 +78,7 @@ pub const RAW_CMDLINE_ENV: &str = "AGENT_EXEC_RAW_CMDLINE";
 ///
 /// The literal is declared a second time in `h-agent-exec`, and a test in
 /// `crates/runtime` checks both spellings agree.
-pub const ENV_ISOLATED_ENV: &str = "AGENT_EXEC_ENV_ISOLATED";
+pub const ENV_ISOLATED_ENV: &str = "H_AGENT_EXEC_ENV_ISOLATED";
 
 /// The three policy names from the config file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -726,8 +726,8 @@ mod tests {
     #[cfg(any(unix, windows))]
     #[test]
     fn wrap_command_does_not_inherit_harness_environment() {
-        let secret = "AGENT_WRAP_LEAK_SENTINEL";
-        let allowed = "AGENT_WRAP_ALLOWED_TEST";
+        let secret = "H_AGENT_WRAP_LEAK_SENTINEL";
+        let allowed = "H_AGENT_WRAP_ALLOWED_TEST";
         std::env::set_var(secret, "must-not-leak");
 
         let mut command = std::process::Command::new("unused");

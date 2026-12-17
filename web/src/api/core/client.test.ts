@@ -1,7 +1,7 @@
 // The client's two security-critical behaviours, and its wire headers:
 //   * ?token= is read once, kept in sessionStorage (never localStorage) and
 //     removed from the URL, so it cannot leak into history or a screenshot.
-//   * every request carries X-AGENT-Protocol, and the Bearer header only when
+//   * every request carries X-H-Agent-Protocol, and the Bearer header only when
 //     a token exists (the server also accepts an HttpOnly cookie).
 import { describe, expect, it, vi } from 'vitest';
 import {

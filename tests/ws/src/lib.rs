@@ -319,7 +319,7 @@ impl Harness {
     fn post_message(&self, session_id: &str, text: &str) {
         let body = format!("{{\"text\":{}}}", serde_json::to_string(text).unwrap());
         let request = format!(
-            "POST /api/sessions/{session_id}/messages HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-AGENT-Protocol: 1\r\nOrigin: http://{addr}\r\nIdempotency-Key: ws-golden-{session_id}\r\nConnection: close\r\n\r\n{body}",
+            "POST /api/sessions/{session_id}/messages HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-H-Agent-Protocol: 1\r\nOrigin: http://{addr}\r\nIdempotency-Key: ws-golden-{session_id}\r\nConnection: close\r\n\r\n{body}",
             self.addr,
             body.len(),
             addr = self.addr
@@ -396,7 +396,7 @@ fn dial(addr: &str, session_id: &str, after: u64, token: &str) -> (Option<WsClie
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let key = format!("ws-golden-{session_id}-{after}");
     let request = format!(
-        "GET /api/sessions/{session_id}/stream?after={after} HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nX-AGENT-Protocol: 1\r\nOrigin: http://{addr}\r\nAuthorization: Bearer {token}\r\n\r\n"
+        "GET /api/sessions/{session_id}/stream?after={after} HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nX-H-Agent-Protocol: 1\r\nOrigin: http://{addr}\r\nAuthorization: Bearer {token}\r\n\r\n"
     );
     stream
         .write_all(request.as_bytes())
@@ -406,7 +406,10 @@ fn dial(addr: &str, session_id: &str, after: u64, token: &str) -> (Option<WsClie
         return (None, response);
     }
     assert_eq!(
-        response.headers.get("x-agent-protocol").map(String::as_str),
+        response
+            .headers
+            .get("x-h-agent-protocol")
+            .map(String::as_str),
         Some("1")
     );
     let accept = response
@@ -802,7 +805,7 @@ fn snapshot_session_stays_frozen_while_http_gains_title() {
     );
 
     let request = format!(
-        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-AGENT-Protocol: 1\r\nConnection: close\r\n\r\n",
+        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {TOKEN}\r\nX-H-Agent-Protocol: 1\r\nConnection: close\r\n\r\n",
         harness.addr
     );
     let mut stream = TcpStream::connect(&harness.addr).expect("connect GET");

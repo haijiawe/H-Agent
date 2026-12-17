@@ -31,7 +31,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 | 每会话 worktree | `worktree` 工具可由 agent 调用；会话级路由与面板已接 | **已做** | 路由复用同一 `WorktreeTool`，工作区来自 `session/start`；写动作受 `workspace_write` 约束 |
 | Team 控制 | `GET /api/collaboration/teams.ts`、`GET /api/teams/{board}` 只读；`GET /api/teams/roster` 名册、`GET /api/teams/{board}/log` 后台日志；`POST /api/collaboration/teams.ts` 派工、`POST /api/teams/{board}/stop` 停止、`POST /api/teams/{board}/retry` 重跑；板 JSON 带 `blockedBy`，前端有“依赖”列与“重试待办” | **已做（runner 级）** | 派工进程带 `--cancel-file`，停止先写取消文件，运行器在下一个 worker 边界停住并把未开始 worker 的任务退回 pending；3 秒内没退出才杀进程树。重跑复用同一板，跳过 `completed`，重新认领 `pending`/`failed`。旧板停止只写取消文件并回 `requested:true`，服务不猜 pid |
 | Team 名册与日志 | CLI 的 `h-agent team list --json` 被同步调用，日志来自 `<dataDir>/reports/teams/<board>.log` | **已做** | 名册只读 Markdown 扫描；日志最多 1 MiB，超长标 `truncated`，缺失 404，板名拒绝路径穿越 |
-| Checkpoint / 文件级回滚 | `checkpoint` 工具写 `.agent/checkpoints`；会话级 `/fork` 已有；列出/恢复/丢弃已接 | **已做** | 复用 `checkpoint::list/restore/discard`，不另写一套快照规则；部分恢复如实返回 `partial` |
+| Checkpoint / 文件级回滚 | `checkpoint` 工具写 `.h-agent/checkpoints`；会话级 `/fork` 已有；列出/恢复/丢弃已接 | **已做** | 复用 `checkpoint::list/restore/discard`，不另写一套快照规则；部分恢复如实返回 `partial` |
 | Memory / 子代理控制 | 记忆读写路由已有；子代理只读树、追加一轮、取消标记；`POST /api/sessions/{id}/subagents` 新建纯对话子代理，服务端先写目录行 | **已做** | 派工对 `continuable` 子代理启动 `h-agent subagent prompt` 进程；停止写 `<child>.cancel`，运行器在下一次轮询时停；新建的 child 是 one-shot 且没有工具，浏览器不伪造 runner 协议 |
 | 消息队列界面 | 持久 inbox 与 `agent/inbox` 折叠已在后端；面板可查看、单条撤回、在队列内上移/下移、暂停/恢复投递 | **已做** | 全部只读日志再追加一行；暂停是一行控制行，只阻止下一次领取，不取消已运行回合 |
 
@@ -521,7 +521,7 @@ h-agent-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成�
 `agent:github:token`。`h-agent github status|save --token-stdin|remove` 负责保存与撤销；
 `GET/POST/DELETE /api/github/credential` 供控制台读写状态，所有响应只含
 `available/saved/backend/note`；`pr --publish` 在请求没带令牌时按
-`--token-stdin` → 环境变量 → `AGENT_CREDENTIALS` → 系统凭据的顺序取用。非 Windows
+`--token-stdin` → 环境变量 → `H_AGENT_CREDENTIALS` → 系统凭据的顺序取用。非 Windows
 只有 `available:false` 的显式拒绝，没有文件兜底。
 
 | 项 | 命令 | 结果 |
@@ -532,7 +532,7 @@ h-agent-sandbox` 的其余 workspace 全部通过。不要把整仓全绿写成�
 | 控制路由 | `cargo test --offline -p h-agent-server --test control_route` | 16 条通过；凭据路由保存/读取/删除且不回显令牌、无 CLI 501 |
 | 路由表 | `cargo test --offline -p h-agent-server --test routes_table` | 3 条通过；三条凭据路由都能被 `GET /api/control/capabilities.ts` 问到 |
 | 真实 CLI A/B | `h-agent github save --token-stdin --json` 后 `status`、`remove` | 保存后 `saved:true`，`cmdkey /list:agent:github:token` 能看到目标；删除后回到 `saved:false`；测试令牌用完即删 |
-| 真实 Web A/B | 临时 `AGENT_HOME` 启动 `h-agent web`，GET/POST/GET/DELETE 凭据路由 | `before=False saved=True after=True removed=False`；响应正文 `token_leaked=False`，说明服务端确实落到同一个系统凭据；过短令牌返回 422 且 `saved` 仍为 false |
+| 真实 Web A/B | 临时 `H_AGENT_HOME` 启动 `h-agent web`，GET/POST/GET/DELETE 凭据路由 | `before=False saved=True after=True removed=False`；响应正文 `token_leaked=False`，说明服务端确实落到同一个系统凭据；过短令牌返回 422 且 `saved` 仍为 false |
 | 前端 | `cd web; npm run typecheck`、`npx vitest run DeliveryPanel/SessionView` | typecheck 通过；两文件 17 条通过（DeliveryPanel 7、SessionView 10） |
 | 全量前端 | `check.ps1` 内的 `npm test` | 124 个文件、1193 条测试全绿 |
 | 浏览器门禁 | `node tests/browser/check.mjs --binary D:\agent-target\debug\h-agent.exe` | 16/16 PASS；交付面板新增 `GitHub 系统凭据`、状态行与 token 输入框断言 |

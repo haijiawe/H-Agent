@@ -370,7 +370,12 @@ mod tests {
                 "sandbox": "workspace-write"
             }),
         ));
-        state.apply(&event(2, "user/message", 1, json!({"text": "first message"})));
+        state.apply(&event(
+            2,
+            "user/message",
+            1,
+            json!({"text": "first message"}),
+        ));
         assert_eq!(state.display_title(), "first message");
 
         state.apply(&event(
@@ -418,7 +423,10 @@ mod tests {
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].key, "runtime-session");
         assert_eq!(stats[0].applied, 2);
-        assert_eq!(stats[0].skipped, 2, "duplicates are skipped by the registry");
+        assert_eq!(
+            stats[0].skipped, 2,
+            "duplicates are skipped by the registry"
+        );
         assert_eq!(stats[0].failed, 0);
     }
 

@@ -66,13 +66,13 @@ use self::http::*;
 #[path = "server/session_state.rs"]
 mod session_state;
 use self::session_state::*;
-const TOKEN_COOKIE: &str = "agent_token";
+const TOKEN_COOKIE: &str = "h_agent_token";
 /// The subprotocol a browser offers on the upgrade, and the one this server
 /// selects. It exists because `new WebSocket(url, protocols)` is the only field
-/// a page can set on a handshake: no `Authorization`, no `X-AGENT-Protocol`.
+/// a page can set on a handshake: no `Authorization`, no `X-H-Agent-Protocol`.
 /// A real browser proved it — the UI's stream answered `401` forever, and would
 /// have answered `400 protocol_required` even with a cookie.
-pub const WS_SUBPROTOCOL: &str = "agent.v1";
+pub const WS_SUBPROTOCOL: &str = "h-agent.v1";
 const TOKEN_FILE: &str = "token";
 const SESSIONS_DIR: &str = "sessions";
 /// Attachment bodies, beside the log rather than inside it.
@@ -781,7 +781,8 @@ impl Server {
                     Some(payload),
                     &["approvalId", "id", "approval_id"],
                 );
-                let timeout_ms = h_agent_runtime::session::payload_number(Some(payload), &["timeoutMs"]);
+                let timeout_ms =
+                    h_agent_runtime::session::payload_number(Some(payload), &["timeoutMs"]);
                 if !approval_id.is_empty() && timeout_ms > 0 {
                     self.arm_approval_timeout(session_id, &approval_id, timeout_ms);
                 }

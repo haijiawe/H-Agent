@@ -58,8 +58,9 @@ node scripts/rename.cjs --from h-agent --from-brand H-Agent --to newname --to-br
 
 - 改：所有 tracked 文本（包名、crate/二进制/helper 名、README/契约/测试夹具/帮助文本）、
   文件名与目录名、`web/package-lock.json` 顶层的 `-web` 包名。
-- 兼容旧标识（`AGENT_*` 环境变量、`~/.agent`、`X-AGENT-Protocol`、`agent.v1`）不在默认替换范围，
-  需要保留还是改写由维护者按兼容性决定。
+- 环境变量（`H_AGENT_*`）、数据目录（`~/.h-agent`）、协议头（`X-H-Agent-Protocol`）、
+  WebSocket 子协议（`h-agent.v1`）、cookie、沙箱 profile 与 localStorage/OpenTelemetry 键也按同一套
+  规则处理，没有单独保留的旧标识兼容层。
 - 不改（故意留给人）：`LICENSE`、`NOTICE`、`docs/records/removals.md`、`scripts/rename.cjs` 本身，
   以及 `web/src/vendor/` 等第三方代码、构建产物与本地状态目录。
 - 改完手动做：更新 `LICENSE`/`NOTICE` 的归属与联系地址；在 `docs/records/removals.md` 追加一行旧名→新名
@@ -82,7 +83,7 @@ node scripts/sync.cjs --message-file msg.txt
 node scripts/sync.cjs --no-commit "..."   # 只推送已有的 HEAD
 ```
 
-token 从 `$env:GITHUB_PAT` 或 `$env:AGENT_CREDENTIALS` 指向的 YAML 里的
+token 从 `$env:GITHUB_PAT` 或 `$env:H_AGENT_CREDENTIALS` 指向的 YAML 里的
 `GITHUB_PAT:` 读，从不打印；没有默认凭证路径，两个都没设时直接报错。这个脚本现在只是
 API 流程的备用路径；`git push` 可用时不必经过它。
 

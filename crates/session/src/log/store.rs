@@ -330,10 +330,7 @@ impl Store {
     /// Serialize one write through the process-wide writer state and this
     /// handle's mutex, take the OS lock once, and bump the shared generation
     /// after any attempt that reached the write path.
-    fn with_writer<T>(
-        &self,
-        write: impl FnOnce(&mut Inner) -> Result<T>,
-    ) -> Result<T> {
+    fn with_writer<T>(&self, write: impl FnOnce(&mut Inner) -> Result<T>) -> Result<T> {
         if self.external_lock.load(Ordering::Acquire) {
             // `lock_exclusive` already holds the process-wide writer state and
             // the sidecar lock. Re-taking either here would deadlock.
@@ -1445,7 +1442,11 @@ mod tests {
         let writer = Store::open(&path, Options::default()).expect("open writer");
         for _ in 0..3 {
             writer
-                .append(&Event::new("s1", h_agent_core::EventType::USER_MESSAGE, None))
+                .append(&Event::new(
+                    "s1",
+                    h_agent_core::EventType::USER_MESSAGE,
+                    None,
+                ))
                 .expect("append");
         }
         // No `sync` and no `close`: the bytes are in the file, not yet on the
@@ -1511,12 +1512,12 @@ mod tests {
         let events = vec![
             Event::new(
                 "s1",
-                h_agent_core::EventType::AGENT_INBOX,
+                h_agent_core::EventType::H_AGENT_INBOX,
                 Some(serde_json::json!({"target": "next-turn"})),
             ),
             Event::new(
                 "s1",
-                h_agent_core::EventType::AGENT_INBOX,
+                h_agent_core::EventType::H_AGENT_INBOX,
                 Some(serde_json::json!({"target": "next-step"})),
             ),
         ];

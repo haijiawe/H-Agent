@@ -4,8 +4,8 @@
 
 .PHONY: web web-check build test fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch eval eval-gate browser-check check bench bench-run bench-record bench-check release
 
-EVAL_BASELINE ?= .agent/general-baseline.json
-EVAL_HISTORY ?= .agent/eval-history
+EVAL_BASELINE ?= .h-agent/general-baseline.json
+EVAL_HISTORY ?= .h-agent/eval-history
 
 # npm uses POSIX ';' here; the managed shell runs this recipe through bash/Git-Bash.
 web:

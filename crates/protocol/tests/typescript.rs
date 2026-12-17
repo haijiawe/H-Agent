@@ -35,7 +35,8 @@ const GOLDEN: &str = "web/src/api/protocol.d.ts";
 fn source_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src")
-        .join("protocol").join("mod.rs")
+        .join("protocol")
+        .join("mod.rs")
 }
 
 fn golden_path() -> PathBuf {

@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-use h_agent_server::WS_SUBPROTOCOL;
 use common::Fixture;
+use h_agent_server::WS_SUBPROTOCOL;
 
 mod common;
 
@@ -27,7 +27,7 @@ fn upgrade(fixture: &Fixture, session: &str) -> TcpStream {
          Sec-WebSocket-Version: 13\r\n\
          Sec-WebSocket-Protocol: {WS_SUBPROTOCOL}\r\n\
          Origin: http://{}\r\n\
-         Cookie: agent_token={}\r\n\r\n",
+         Cookie: h_agent_token={}\r\n\r\n",
         fixture.addr, fixture.addr, fixture.token
     );
     stream.write_all(request.as_bytes()).expect("send upgrade");

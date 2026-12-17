@@ -33,14 +33,14 @@ use std::path::{Path, PathBuf};
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
-use crate::windows::{child_command_line, is_temp_dir};
 #[cfg(test)]
 use crate::windows::quote_argument;
+use crate::windows::{child_command_line, is_temp_dir};
 
 /// The channel the harness uses to tell its own re-executed self what to confine.
 /// Mirrors `linux.rs`'s `HELPER_ENV`; the environment is the only thing that
 /// survives a spawn without a second binary.
-pub(crate) const HELPER_ENV: &str = "AGENT_SANDBOX_APPCONTAINER_SPEC";
+pub(crate) const HELPER_ENV: &str = "H_AGENT_SANDBOX_APPCONTAINER_SPEC";
 
 type Sid = *mut c_void;
 type Acl = *mut c_void;
@@ -81,10 +81,10 @@ const ERROR_PATH_NOT_FOUND: u32 = 3;
 const PROFILE_ATTEMPTS: usize = 8;
 /// One identity for the whole user, used only when the profile service refuses to
 /// create new names. See `package_sid`.
-const SHARED_PROFILE: &str = "agent.sandbox";
+const SHARED_PROFILE: &str = "h-agent.sandbox";
 /// Every profile this crate creates starts with this, which is what makes pruning
 /// possible: the profile service cannot enumerate its own profiles.
-const PROFILE_PREFIX: &str = "agent.sandbox.";
+const PROFILE_PREFIX: &str = "h-agent.sandbox.";
 /// What `GetStdHandle` returns for a stream the parent does not have.
 const INVALID_HANDLE_VALUE: isize = -1;
 
@@ -453,7 +453,7 @@ fn profile_name(workspace: &str) -> String {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    format!("agent.sandbox.{hash:016x}")
+    format!("h-agent.sandbox.{hash:016x}")
 }
 
 /// Create the package profile (or adopt the existing one) and return its SID.
@@ -478,7 +478,7 @@ fn package_sid(workspace: &str) -> CoreResult<Sid> {
     }
     // Fallback: a single identity for this user. This exists because the profile
     // service on a busy host starts refusing *new* names outright — measured here
-    // after roughly ninety `agent.sandbox.*` profiles had accumulated: fresh
+    // after roughly ninety `h-agent.sandbox.*` profiles had accumulated: fresh
     // workspaces were denied for minutes at a time while the ones whose profile
     // already existed kept working. A shared identity still confines the command to
     // the directories granted to it; what it gives up is the guarantee that two
@@ -676,7 +676,7 @@ fn capability_sid(text: &str) -> CoreResult<Sid> {
 fn scratch_dir(workspace: &str) -> PathBuf {
     let name = profile_name(workspace);
     let hash = name.strip_prefix(PROFILE_PREFIX).unwrap_or(&name);
-    std::env::temp_dir().join("agent-scratch").join(hash)
+    std::env::temp_dir().join("h-agent-scratch").join(hash)
 }
 
 fn grant_path(
@@ -731,7 +731,7 @@ fn grant_path(
             );
         }
         if let Err(error) = step {
-            if std::env::var_os("AGENT_SANDBOX_DEBUG").is_some() {
+            if std::env::var_os("H_AGENT_SANDBOX_DEBUG").is_some() {
                 eprintln!(
                     "sandbox: appcontainer: traverse on {} skipped: {}",
                     directory.display(),
@@ -1409,14 +1409,14 @@ pub(crate) fn helper_code() -> Option<i32> {
     }
 }
 
-/// Append one line to `%TEMP%/agent-sandbox-wrapper.log` when `AGENT_SANDBOX_DEBUG`
+/// Append one line to `%TEMP%/agent-sandbox-wrapper.log` when `H_AGENT_SANDBOX_DEBUG`
 /// is set, and do nothing otherwise.
 ///
 /// The wrapper's stderr is not always a place a message survives: a test harness, a
 /// service manager or a closed pipe discards it, and all that remains is a command
 /// that never ran. A file is the one channel that works in every one of those cases.
 fn debug_log(line: &str) {
-    if std::env::var_os("AGENT_SANDBOX_DEBUG").is_none() {
+    if std::env::var_os("H_AGENT_SANDBOX_DEBUG").is_none() {
         return;
     }
     eprintln!("h-agent: sandbox debug: {line}");
@@ -1453,7 +1453,7 @@ pub fn available() -> bool {
     if integrity_rid().is_some_and(|rid| rid < MEDIUM_INTEGRITY_RID) {
         return false;
     }
-    let probe = wide(OsStr::new("agent.sandbox.probe"));
+    let probe = wide(OsStr::new("h-agent.sandbox.probe"));
     let mut sid: Sid = std::ptr::null_mut();
     let derived = unsafe { DeriveAppContainerSidFromAppContainerName(probe.as_ptr(), &mut sid) };
     if derived < 0 || sid.is_null() {
@@ -1602,13 +1602,13 @@ mod tests {
         let stopped = PruneReport {
             found: 57,
             removed: Vec::new(),
-            failed: vec![("agent.sandbox.aa".to_string(), -2147024891)],
+            failed: vec![("h-agent.sandbox.aa".to_string(), -2147024891)],
             stopped_early: true,
         };
         assert!(!stopped.clean());
         let finished = PruneReport {
             found: 1,
-            removed: vec!["agent.sandbox.aa".to_string()],
+            removed: vec!["h-agent.sandbox.aa".to_string()],
             failed: Vec::new(),
             stopped_early: false,
         };

@@ -10,11 +10,11 @@
 只在构建稳定之后记录：
 
 ```powershell
-$env:AGENT_BENCH_OFFLINE = "1"   # 工具会自己 shell 出去跑 `cargo build -p h-agent-cli`
+$env:H_AGENT_BENCH_OFFLINE = "1"   # 工具会自己 shell 出去跑 `cargo build -p h-agent-cli`
 cargo run --release -q -p h-agent-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 ```
 
-`AGENT_BENCH_OFFLINE` 之所以存在，是因为工具要自己构建 `h-agent-cli`。在托管 runner
+`H_AGENT_BENCH_OFFLINE` 之所以存在，是因为工具要自己构建 `h-agent-cli`。在托管 runner
 上 registry 是空的、必须允许下载，所以那个变量是刻意不设的（见
 `.github/workflows/bench.yml`）。
 

@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use h_agent_exec::{Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT};
+use h_agent_exec::{
+    Command, Pipe, Result as ExecResult, Runner, Sandbox, ERR_SANDBOX, ERR_TIMEOUT,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -1742,7 +1744,7 @@ mod tests {
             .expect("remote")
             .with_sandbox(RemoteSandbox::Bubblewrap {
                 workspace: "/srv/repo".into(),
-                home: "/srv/repo/.agent/sandbox-home".into(),
+                home: "/srv/repo/.h-agent/sandbox-home".into(),
             });
         let tool = ShellTool::new(Limits::default())
             .with_runner(runner)

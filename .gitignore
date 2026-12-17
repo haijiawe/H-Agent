@@ -47,28 +47,18 @@ web/debug.log
 /apps/desktop/target
 /apps/desktop/gen
 
-# Agent runtime spill is per-machine and not source; `.agent/environment.json`
+# Agent runtime spill is per-machine and not source; `.h-agent/environment.json`
 # still belongs to the project when it exists.
-/.agent/spill/
+/.h-agent/spill/
 # Tests run inside crate directories create the same spill under their own
-# `.agent`; it is test output, not source.
-**/.agent/spill/
+# `.h-agent`; it is test output, not source.
+**/.h-agent/spill/
 # Background job logs are process-local runtime output, not project source.
-/.agent/jobs/
+/.h-agent/jobs/
 # Pre-edit checkpoints are local recovery data for this machine, not source.
-/.agent/checkpoints/
+/.h-agent/checkpoints/
 # PTY transcripts are process-local runtime output, not project source.
-/.agent/pty/
-# The state directory under its retired name. A machine that ran 0.1 still has
-# one (spill, eval history); it is local data, never source — and the rename did
-# not carry a migration, so this line is the only thing that keeps it out of a
-# commit.
-# Retired state directory name from the previous rename (same reason as
-# `.agent-evolution` below): old spill output on this machine is local data,
-# never source, and must not be pulled back in by a broad `git add -A`.
-**/.wen/spill/
-/.wen/
-/.agent-evolution/
+/.h-agent/pty/
 # Design-skill runs are local evidence (screenshots and generated pages), not a
 # deliverable the repository carries.
 /ui-design-runs/

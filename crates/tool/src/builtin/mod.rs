@@ -421,7 +421,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     }
 
     // Registered unconditionally in local mode: with no data directory the
-    // tool falls back to `<workspace>/.agent/presented.jsonl` and says so.
+    // tool falls back to `<workspace>/.h-agent/presented.jsonl` and says so.
     // Remote mode omits it because its paths are local and the file tools
     // deliberately never write a local path.
     if !files_remote {

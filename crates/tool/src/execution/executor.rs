@@ -91,7 +91,7 @@ fn is_path_tool(name: &str) -> bool {
 }
 
 /// Where spilled outputs go, relative to the workspace root.
-pub const SPILL_DIR: &str = ".agent/spill";
+pub const SPILL_DIR: &str = ".h-agent/spill";
 
 /// The threshold the harness wires in: wide enough that ordinary results stay
 /// inline, narrow enough that a runaway listing cannot eat the context window.
@@ -560,7 +560,11 @@ impl Executor {
         policy_ran: &mut bool,
         policy_reason: &mut String,
     ) -> Result {
-        let registry = match self.registry.as_ref().and_then(|registry| registry.strong()) {
+        let registry = match self
+            .registry
+            .as_ref()
+            .and_then(|registry| registry.strong())
+        {
             Some(registry) => registry,
             None => return unknown_tool(call, &Registry::default()),
         };
@@ -1235,7 +1239,9 @@ mod tests {
             },
         );
         assert_eq!(executor.specs().len(), 1);
-        assert!(executor.run(Call::new("c1", "echo", json!({}), "/ws")).is_ok());
+        assert!(executor
+            .run(Call::new("c1", "echo", json!({}), "/ws"))
+            .is_ok());
 
         drop(registry);
         assert!(executor.specs().is_empty());

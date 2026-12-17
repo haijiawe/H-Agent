@@ -2016,12 +2016,12 @@ export class AgentClient implements AgentApi {
 
 /**
  * The WebSocket subprotocol that carries the protocol version. A page cannot
- * set `X-AGENT-Protocol` on a handshake, so the version rides here and the
+ * set `X-H-Agent-Protocol` on a handshake, so the version rides here and the
  * server echoes the choice in the 101 (RFC 6455 §4.2.2). The token cannot ride
- * here too: the server sets the HttpOnly `agent_token` cookie when it serves the
+ * here too: the server sets the HttpOnly `h_agent_token` cookie when it serves the
  * shell for the printed URL.
  */
-export const WS_SUBPROTOCOL = 'agent.v1';
+export const WS_SUBPROTOCOL = 'h-agent.v1';
 
 /**
  * WebSocket origin for a session socket, same origin unless baseUrl overrides.
@@ -2059,7 +2059,7 @@ export function terminalUrl(baseUrl: string, sessionId: string): string {
   return `${wsOrigin(baseUrl)}/api/sessions/${encodeURIComponent(sessionId)}/terminal`;
 }
 
-export const TOKEN_STORAGE_KEY = 'agent.token';
+export const TOKEN_STORAGE_KEY = 'h-agent.token';
 
 export interface TokenCaptureSources {
   /** Location-like object; defaults to the real window.location. */

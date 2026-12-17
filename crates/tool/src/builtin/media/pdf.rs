@@ -2196,9 +2196,9 @@ trailer << /Root 1 0 R >>\n",
     }
 
     #[test]
-    #[ignore = "needs AGENT_PDF_FIXTURE pointing at a real PDF"]
+    #[ignore = "needs H_AGENT_PDF_FIXTURE pointing at a real PDF"]
     fn a_real_pdf_fixture_reads_cleanly() {
-        let path = std::env::var("AGENT_PDF_FIXTURE").expect("AGENT_PDF_FIXTURE");
+        let path = std::env::var("H_AGENT_PDF_FIXTURE").expect("H_AGENT_PDF_FIXTURE");
         let path = std::path::PathBuf::from(path);
         let dir = path.parent().expect("fixture parent").to_path_buf();
         let name = path.file_name().unwrap().to_string_lossy().to_string();

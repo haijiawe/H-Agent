@@ -586,9 +586,10 @@ impl Server {
 
     fn handle_workbench_create(&self, request: &Request) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let body: h_agent_protocol::WorkbenchDraft = self.parse_json(request)?.ok_or_else(|| {
-            ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
-        })?;
+        let body: h_agent_protocol::WorkbenchDraft =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
         let admin = self.workbench_admin()?;
         let detail = admin.save_workbench(&body).map_err(control_failure)?;
         Ok(Response::json(201, &detail))
@@ -1716,7 +1717,7 @@ impl Server {
 
     /// `GET /api/sessions/{id}/checkpoints`.
     ///
-    /// A missing `.agent/checkpoints` directory is an empty list; a directory
+    /// A missing `.h-agent/checkpoints` directory is an empty list; a directory
     /// that exists but cannot be read is a diagnostic, because those are
     /// different facts and one of them means "your snapshots are still there".
     pub(super) fn handle_checkpoints(&self, id: &str) -> ApiResult<Response> {
@@ -2158,8 +2159,9 @@ impl Server {
         let reply = admin
             .spawn_subagent(parent, &child, &name, &request)
             .map_err(control_failure)?;
-        let entry = h_agent_subagent::CatalogEntry::new(child.clone(), h_agent_subagent::Mode::OneShot)
-            .with_name(name.clone());
+        let entry =
+            h_agent_subagent::CatalogEntry::new(child.clone(), h_agent_subagent::Mode::OneShot)
+                .with_name(name.clone());
         let mut event = Event::new(
             parent,
             EventType::SUBAGENT_CATALOG,

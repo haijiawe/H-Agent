@@ -27,7 +27,7 @@ harness process, so a later harness can still read the log and stop the child.
 reports a timeout instead of claiming the daemon stopped.
 
 Flags:
-  --workspace <dir>   workspace whose .agent/jobs this command owns (default: .)
+  --workspace <dir>   workspace whose .h-agent/jobs this command owns (default: .)
   --sandbox <mode>    read-only | workspace-write | full-access (default: config)
   --detach            start a detached copy and return (Windows)
   --json              print one JSON object after a detached start or a stop
@@ -111,7 +111,10 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         }
     }
     let Some(command) = command else {
-        let _ = writeln!(stderr, "h-agent job: expected `daemon` or `stop`\n\n{USAGE}");
+        let _ = writeln!(
+            stderr,
+            "h-agent job: expected `daemon` or `stop`\n\n{USAGE}"
+        );
         return Err(EXIT_USAGE);
     };
     if command == Command::Stop && (sandbox.is_some() || detach) {
@@ -160,7 +163,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let cfg = match h_agent_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            let _ = writeln!(stderr, "h-agent job: config: {}", one_line(&err.to_string()));
+            let _ = writeln!(
+                stderr,
+                "h-agent job: config: {}",
+                one_line(&err.to_string())
+            );
             return EXIT_FAILURE;
         }
     };
@@ -190,13 +197,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     spec.workspace = options.workspace.to_string_lossy().into_owned();
     let grants = crate::grants::effective(&cfg);
     crate::grants::apply_to_spec(&mut spec, &grants);
-    let enforcer: Arc<dyn h_agent_sandbox::Enforcer> = match h_agent_sandbox::new(spec.clone(), None) {
-        Ok(enforcer) => Arc::from(enforcer),
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent job: sandbox: {}", one_line(err.message()));
-            return EXIT_FAILURE;
-        }
-    };
+    let enforcer: Arc<dyn h_agent_sandbox::Enforcer> =
+        match h_agent_sandbox::new(spec.clone(), None) {
+            Ok(enforcer) => Arc::from(enforcer),
+            Err(err) => {
+                let _ = writeln!(stderr, "h-agent job: sandbox: {}", one_line(err.message()));
+                return EXIT_FAILURE;
+            }
+        };
     let sandbox = crate::exec_sandbox::tool_sandbox_with_spec(enforcer, spec);
     let stop = Arc::new(AtomicBool::new(false));
     match h_agent_tool::serve_job_daemon(options.workspace.as_path(), Some(sandbox), stop, stderr) {
@@ -301,7 +309,7 @@ fn detach(
                 return EXIT_FAILURE;
             }
         };
-        let manifest = workspace.join(".agent").join("jobs").join("daemon.json");
+        let manifest = workspace.join(".h-agent").join("jobs").join("daemon.json");
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
             if let Ok(bytes) = std::fs::read(&manifest) {

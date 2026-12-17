@@ -129,7 +129,6 @@ pub(crate) fn non_empty_value(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

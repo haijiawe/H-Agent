@@ -640,7 +640,7 @@ pub(super) fn share_web_dependencies(repo: &Path, worktree: &Path) -> Result<(),
     Ok(())
 }
 
-/// The agent's checkpoint tool writes `.agent/` into its workspace. That is
+/// The agent's checkpoint tool writes `.h-agent/` into its workspace. That is
 /// session state, not part of a repair: exclude it in this worktree so neither
 /// `git status` nor `git add -A` can turn a checkpoint into a committed source
 /// change. The exclude is per-worktree and never touches the main checkout.
@@ -658,11 +658,11 @@ pub(super) fn exclude_agent_scratch(worktree: &Path) -> Result<(), String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(format!("read {}: {err}", path.display())),
     };
-    if !body.lines().any(|line| line.trim() == ".agent/") {
+    if !body.lines().any(|line| line.trim() == ".h-agent/") {
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
         }
-        body.push_str(".agent/\n");
+        body.push_str(".h-agent/\n");
     }
     if !body.lines().any(|line| line.trim() == "target/") {
         if !body.is_empty() && !body.ends_with('\n') {
@@ -850,7 +850,7 @@ pub(super) fn write_patch(
     fs::create_dir_all(run_root).map_err(|err| format!("create {}: {err}", run_root.display()))?;
     let patch = run_root.join("repair.patch");
     // `git diff` alone omits a file the repair created. Stage first, with the
-    // worktree's local exclude hiding `.agent/`, then diff the index against
+    // worktree's local exclude hiding `.h-agent/`, then diff the index against
     // the base so new files are in the artifact a human reviews.
     let add = Command::new("git")
         .args(["add", "-A"])

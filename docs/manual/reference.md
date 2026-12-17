@@ -16,7 +16,7 @@
 | `h-agent trace <sessionId>` | 只读汇总一份会话日志：工具、错误、token、序号缺口与时间线（`--json` / `--summary`） |
 | `h-agent cache probe` | 量一条线路的前缀缓存寿命：先发一个固定前缀，再按 `--wait 25m,30m,35m` 重发同一个前缀，用 `cacheRead` 判定冷暖，输出 `ttl between X and Y` 括号。**会真实花 token**，不带 `--yes` 只打印计划并退出 2 |
 | `h-agent eval [flags]` | 跑脚本化的确定性 agent 循环评测（`--json` / `--list` / `--task` / `--keep`）；`--live [--model <id>] [--live-task <n>]` 改用配置里的真实 provider 冒烟；`--gaia <file> [--gaia-level <n>] [--gaia-limit <n>]` 用本地 GAIA 风格数据集跑真实 provider，评分是归一化精确匹配 |
-| `h-agent verify [flags]` | 按 `.agent/environment.json` 的 `verify.test|lint|build` 逐条跑验证命令，走沙箱；`--dry-run` 只列计划，`--json` 给稳定报告，`--remote-check` 只跑 SSH 共享树探测 |
+| `h-agent verify [flags]` | 按 `.h-agent/environment.json` 的 `verify.test|lint|build` 逐条跑验证命令，走沙箱；`--dry-run` 只列计划，`--json` 给稳定报告，`--remote-check` 只跑 SSH 共享树探测 |
 | `h-agent pr [flags]` | 从会话日志 + git status/stat 生成 PR 草稿；默认只读，`--verify` 跑验证，`--publish` 在干净工作树上推分支并创建 GitHub PR |
 | `h-agent index` | 读或重建 SQLite 索引（`--rebuild` / `--stats` / `--search`） |
 | `h-agent goal start|status|end` | 记录、查看、结束目标 |
@@ -58,7 +58,7 @@ image/audio/video 还原成 `ContentPart`，`diff` 仍按文本引用处理。We
 ### 6.3 协议与认证
 
 - 除健康检查外的 API 要 `Authorization: Bearer <token>`。
-- 部分端点（如 `/api/control/capabilities.ts`）还要求 `X-AGENT-Protocol: 1` 与**同源** `Origin`，
+- 部分端点（如 `/api/control/capabilities.ts`）还要求 `X-H-Agent-Protocol: 1` 与**同源** `Origin`，
   否则 400。
 - WS 升级需要子协议或协议头。
 - `h_agent_net` 从 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 读取的代理会自动绕过 loopback；
@@ -99,7 +99,7 @@ pwsh -File check.ps1 -Browser         # 全量门禁后再跑界面门禁（Edge
 ```
 
 它启动真实 `h-agent web` 二进制，用 Edge/Chrome headless + CDP 断言 cookie、WebSocket
-`101`/`agent.v1`、三列外壳与窄窗抽屉；还会从输入框发一条消息到本地脚本化 provider，
+`101`/`h-agent.v1`、三列外壳与窄窗抽屉；还会从输入框发一条消息到本地脚本化 provider，
 并触发一次工作区外 `fs_write` 审批，核对 tool card、审批框和 tool result 回到模型。它把
 1440×900 与 700×900 两张 PNG 落到 `target/browser-gate/`。`browser_check` 示例再用内置
 工具打开一张临时 `file://` 页面，核对 selector/文本/click/type、截图与控制台，证明 Rust

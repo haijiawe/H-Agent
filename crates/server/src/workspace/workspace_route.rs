@@ -696,7 +696,9 @@ fn write_lock_for(path: &Path) -> Arc<Mutex<()>> {
     } else {
         path.to_path_buf()
     };
-    let mut map = table.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut map = table
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     map.retain(|_, weak| weak.strong_count() > 0);
     if let Some(lock) = map.get(&key).and_then(Weak::upgrade) {
         return lock;
@@ -1729,7 +1731,10 @@ mod tests {
         let workspace = nested.to_str().expect("utf8");
         let changes = list_diff(workspace).expect("changes");
         assert_eq!(
-            changes.iter().map(|change| change.path.as_str()).collect::<Vec<_>>(),
+            changes
+                .iter()
+                .map(|change| change.path.as_str())
+                .collect::<Vec<_>>(),
             vec!["中文 文件.txt"],
         );
         let diff = diff_for(workspace, "中文 文件.txt").expect("diff");

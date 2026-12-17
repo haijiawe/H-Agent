@@ -106,7 +106,7 @@ cargo run --release -q -p h-agent-bench -- -out "baseline-<os>.json" -baseline "
 
 这个工作流头两次运行各抓到一个缺陷，而且两个在有热 target 目录和可用 registry 的开发机上都看不见：
 
-1. **内层构建被钉成离线。** `h-agent-bench` 会调 `cargo build -p h-agent-cli` 拿一个可启动的二进制，而那次调用总是带 `--offline`。开发机什么 crate 都缓存着；托管 runner 从空 registry 起步，于是死在 `aho-corasick` 上。现在这个开关取决于 `AGENT_BENCH_OFFLINE=1`，所以网络策略归调用方管（Makefile 设它，工作流不设）。
+1. **内层构建被钉成离线。** `h-agent-bench` 会调 `cargo build -p h-agent-cli` 拿一个可启动的二进制，而那次调用总是带 `--offline`。开发机什么 crate 都缓存着；托管 runner 从空 registry 起步，于是死在 `aho-corasick` 上。现在这个开关取决于 `H_AGENT_BENCH_OFFLINE=1`，所以网络策略归调用方管（Makefile 设它，工作流不设）。
 2. **构建被算进了测量预算。** `version_startup` 在冷 runner 上要付那次构建的钱；它花了大约六十秒，把测试台六十秒的运行预算耗尽，于是第二次运行六项指标只记了一项。`run_all` 现在在开始计时之前先构建一次，产物里六项齐全。
 
 `record macos-14` 最初是 `cancelled`，没有步骤也没有 runner 名字：那个标签无法分配给这个账号，而 `release.yml` 的 `macos-latest` 作业在 2026-11-20 确实跑过。所以 bench 矩阵现在要 `macos-latest`；能不能产出一份 `darwin/arm64` 记录，由下一次触发决定，而不是假定这两个标签可以互换。

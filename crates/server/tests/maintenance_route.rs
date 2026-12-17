@@ -6,10 +6,10 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use common::Fixture;
 use h_agent_server::maintenance_route::{
     Admin, CheckpointReport, CheckpointRow, Problem, RestoreReply, WorktreeReport, WorktreeRow,
 };
-use common::Fixture;
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -26,11 +26,11 @@ impl FakeAdmin {
         WorktreeReport {
             worktrees: vec![WorktreeRow {
                 name: "turn-1".into(),
-                path: format!("{workspace}/.agent/worktrees/turn-1"),
+                path: format!("{workspace}/.h-agent/worktrees/turn-1"),
                 branch: "turn-1".into(),
                 managed: false,
             }],
-            root: format!("{workspace}/.agent/worktrees"),
+            root: format!("{workspace}/.h-agent/worktrees"),
             diagnostics: Vec::new(),
         }
     }
@@ -45,7 +45,7 @@ impl FakeAdmin {
                 files: 1,
                 bytes: 12,
             }],
-            path: format!("{workspace}/.agent/checkpoints"),
+            path: format!("{workspace}/.h-agent/checkpoints"),
             diagnostics: Vec::new(),
         }
     }
@@ -121,7 +121,8 @@ fn fixture(label: &str, admin: Arc<FakeAdmin>, write: bool) -> Fixture {
         "maintenance-route-test",
         move |options| {
             options.workspace_write = write;
-            options.maintenance_admin = Some(admin as h_agent_server::maintenance_route::AdminHandle);
+            options.maintenance_admin =
+                Some(admin as h_agent_server::maintenance_route::AdminHandle);
         },
     )
 }
@@ -137,7 +138,7 @@ fn a_list_reads_the_workspace_from_the_session_log() {
     assert_eq!(status, 200, "{body}");
     let value: Value = serde_json::from_str(&body).expect("json");
     assert_eq!(value["worktrees"][0]["name"], "turn-1");
-    assert_eq!(value["root"], format!("{workspace}/.agent/worktrees"));
+    assert_eq!(value["root"], format!("{workspace}/.h-agent/worktrees"));
 
     let calls = admin.calls();
     assert_eq!(calls.len(), 1);

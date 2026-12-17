@@ -253,10 +253,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock after epoch")
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "agent-lease-{name}-{}-{nanos}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("agent-lease-{name}-{}-{nanos}", std::process::id()))
     }
 
     #[test]

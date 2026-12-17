@@ -4,13 +4,12 @@
 //! under the same host: tool calls and results are input *items*, not message
 //! roles, and the stream ends with `response.completed` rather than `[DONE]`.
 
-
 use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::sse::{clip, MAX_ERROR_BODY};
 use crate::openai::audio_format;
+use crate::sse::{clip, MAX_ERROR_BODY};
 use crate::{ContentPart, Delta, Message, Request, Role, ToolCallDelta, Usage};
 
 #[derive(Serialize)]

@@ -439,7 +439,9 @@ fn a_v1_board_without_lease_fields_still_opens() {
     let task = board.task("t1").expect("task");
     assert_eq!(task.status, Status::Pending);
     assert_eq!(task.lease_until, None);
-    board.try_claim_with_lease("t1", "alpha", 1000).expect("claim");
+    board
+        .try_claim_with_lease("t1", "alpha", 1000)
+        .expect("claim");
     let text = std::fs::read_to_string(board.path()).expect("read");
     let value: serde_json::Value = serde_json::from_str(&text).expect("json");
     assert_eq!(value["version"], 2, "the next write uses the current shape");
@@ -537,7 +539,10 @@ fn an_expired_lease_returns_the_claim_to_pending() {
         .try_claim_with_lease("t1", "alpha", 1_000)
         .expect("claim");
     let expiry = claimed.lease_until.expect("lease recorded");
-    assert_eq!(board.recover_expired_leases(expiry - 1).expect("early"), vec![]);
+    assert_eq!(
+        board.recover_expired_leases(expiry - 1).expect("early"),
+        vec![]
+    );
     let reopened = board.recover_expired_leases(expiry).expect("recover");
     assert_eq!(reopened.len(), 1);
     assert_eq!(reopened[0].status, Status::Pending);
@@ -559,11 +564,24 @@ fn renewing_a_lease_touches_only_live_leases_of_named_owners() {
     let claimed = board
         .try_claim_with_lease("t1", "alpha", 10_000)
         .expect("claim");
-    assert_eq!(board.renew_leases(&["beta".to_string()], 60_000).expect("other"), 0);
-    assert_eq!(board.renew_leases(&["alpha".to_string()], 60_000).expect("own"), 1);
+    assert_eq!(
+        board
+            .renew_leases(&["beta".to_string()], 60_000)
+            .expect("other"),
+        0
+    );
+    assert_eq!(
+        board
+            .renew_leases(&["alpha".to_string()], 60_000)
+            .expect("own"),
+        1
+    );
     let renewed = board.task("t1").expect("task");
     assert!(renewed.lease_until > claimed.lease_until);
-    assert_eq!(renewed.revision, claimed.revision, "a heartbeat is not a transition");
+    assert_eq!(
+        renewed.revision, claimed.revision,
+        "a heartbeat is not a transition"
+    );
     assert_eq!(
         board
             .recover_expired_leases(claimed.lease_until.expect("old expiry"))
@@ -575,7 +593,6 @@ fn renewing_a_lease_touches_only_live_leases_of_named_owners() {
 fn ready_ids(board: &Board) -> Vec<String> {
     board.ready().into_iter().map(|task| task.id).collect()
 }
-
 
 #[test]
 fn a_failed_task_keeps_its_attempts_and_error_and_stops_at_its_budget() {
@@ -599,7 +616,10 @@ fn a_failed_task_keeps_its_attempts_and_error_and_stops_at_its_budget() {
 
     let second = board.try_claim(&task.id, "worker-b").expect("second claim");
     assert_eq!(second.attempts, 2);
-    assert!(second.last_error.is_none(), "a new claim clears the stale error");
+    assert!(
+        second.last_error.is_none(),
+        "a new claim clears the stale error"
+    );
     let failed = board
         .fail(&task.id, second.revision, "second try broke too")
         .expect("exhaust budget");
@@ -611,13 +631,23 @@ fn a_failed_task_keeps_its_attempts_and_error_and_stops_at_its_budget() {
         .try_claim(&task.id, "worker-c")
         .expect_err("a failed task is not automatically claimed");
     assert_eq!(refused.kind(), ErrorKind::Conflict);
-    assert!(refused.message().contains("failed after 2 attempt"), "{}", refused.message());
+    assert!(
+        refused.message().contains("failed after 2 attempt"),
+        "{}",
+        refused.message()
+    );
 
-    let reopened = board.reopen(&task.id, failed.revision).expect("manual retry");
+    let reopened = board
+        .reopen(&task.id, failed.revision)
+        .expect("manual retry");
     assert_eq!(reopened.status, Status::Pending);
     let manual = board
         .try_claim(&task.id, "worker-c")
         .expect_err("budget is still spent until raised");
-    assert!(manual.message().contains("allowed attempt"), "{}", manual.message());
+    assert!(
+        manual.message().contains("allowed attempt"),
+        "{}",
+        manual.message()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

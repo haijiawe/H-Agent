@@ -126,7 +126,10 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
         match arg.as_str() {
             "--task" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h-agent self: --task needs a value\n\n{CYCLE_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --task needs a value\n\n{CYCLE_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || task.is_some() {
@@ -141,7 +144,10 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h-agent self: --model needs a value\n\n{CYCLE_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --model needs a value\n\n{CYCLE_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -469,7 +475,10 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
         match arg.as_str() {
             "--from" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h-agent self: --from needs a card id\n\n{GROW_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --from needs a card id\n\n{GROW_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || from.is_some() {
@@ -502,7 +511,10 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--model" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h-agent self: --model needs a value\n\n{GROW_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --model needs a value\n\n{GROW_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 };
                 model = value.clone();
@@ -546,11 +558,17 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
             }
             "--ledger" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h-agent self: --ledger needs a file\n\n{GROW_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --ledger needs a file\n\n{GROW_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() {
-                    let _ = writeln!(stderr, "h-agent self: --ledger needs a file\n\n{GROW_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --ledger needs a file\n\n{GROW_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 }
                 ledger = Some(PathBuf::from(value));
@@ -567,7 +585,10 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 return Err(EXIT_OK);
             }
             other if other.starts_with('-') => {
-                let _ = writeln!(stderr, "h-agent self: unknown flag {other:?}\n\n{GROW_USAGE}");
+                let _ = writeln!(
+                    stderr,
+                    "h-agent self: unknown flag {other:?}\n\n{GROW_USAGE}"
+                );
                 return Err(EXIT_USAGE);
             }
             other => {
@@ -656,7 +677,10 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
             }
             "--name" => {
                 let Some(value) = args.get(index) else {
-                    let _ = writeln!(stderr, "h-agent self: --name needs a value\n\n{CODIFY_USAGE}");
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent self: --name needs a value\n\n{CODIFY_USAGE}"
+                    );
                     return Err(EXIT_USAGE);
                 };
                 if value.trim().is_empty() || name.is_some() {

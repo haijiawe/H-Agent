@@ -45,7 +45,7 @@ cargo build --offline --release  # 要发布的就是这个
 所有参数都会转给 `h-agent web`。壳自己加上 `--no-browser`，所以窗口就是浏览器，
 Edge 不会在后面再开一个。
 
-`AGENT_BIN` 用来改写启动哪个二进制。不设它时，壳先用与自己同目录的
+`H_AGENT_BIN` 用来改写启动哪个二进制。不设它时，壳先用与自己同目录的
 `h-agent.exe`/`h-agent`，再退到 `PATH`。一个靠猜的壳会启动**另一个**构建，而不是
 它旁边那个——这正是「修好的缺陷看起来没修」那类故障。
 
@@ -71,7 +71,7 @@ Edge 不会在后面再开一个。
   `webview-data-url` 特性；失败发生在建窗那一刻，于是那张「专门用来报告问题」的页
   什么都没报，进程退出一片空白。现在用 `initialization_script`：它没有这个前置条件，
   在兜底页自己的脚本之前、每次加载都跑，所以消息不可能早于或晚于它描述的文档。
-  实测：把 `AGENT_BIN` 指向一个不存在的路径，窗口里出现
+  实测：把 `H_AGENT_BIN` 指向一个不存在的路径，窗口里出现
   `H-Agent 没能启动 | could not start D:\nope\missing-h-agent.exe: 系统找不到指定的路径。 (os error 3)`。
 * 从等待线程里创建窗口，页面确实会加载（用 WebView2 的调试端口读过：`#root`
   里有 7,819 字节 markup，样式表有 267 条规则，`errors` 是空的），然后只画出一片

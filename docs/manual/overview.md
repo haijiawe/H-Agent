@@ -124,16 +124,16 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
 
 ### 2.5 配置与数据目录
 
-- home 目录：`$AGENT_HOME`，没设就是 `~/.agent`。
-- 线路：`AGENT_BASE_URL`（默认 OpenAI 官方地址）、`AGENT_API_KEY`；
-  `AGENT_PROVIDER` 把同一个客户端切到别的线格式：
+- home 目录：`$H_AGENT_HOME`，没设就是 `~/.h-agent`。
+- 线路：`H_AGENT_BASE_URL`（默认 OpenAI 官方地址）、`H_AGENT_API_KEY`；
+  `H_AGENT_PROVIDER` 把同一个客户端切到别的线格式：
   `anthropic`（或 `claude`）→ `POST <base>/messages`，`x-api-key` + `anthropic-version: 2023-06-01`；
   `gemini`（或 `google`）→ `POST <base>/models/{model}:streamGenerateContent?alt=sse`，`x-goog-api-key`；
   `responses`（或 `openai-responses`）→ `POST <base>/responses`，Bearer。
   不设就是 OpenAI 兼容 `/chat/completions`。四条线路共用同一套传输、取消、缓存读数与日志字段。
   同一个选择也能写进 `config.json` 的 `provider`（`openai`、`anthropic`、`gemini`、
   `responses`、`codex`，或订阅目录里的任意 id）；配置里非空时优先于
-  `AGENT_PROVIDER`。`baseUrl` 非空时覆盖预设与默认端点，否则 `AGENT_BASE_URL` 仍优先于预设。
+  `H_AGENT_PROVIDER`。`baseUrl` 非空时覆盖预设与默认端点，否则 `H_AGENT_BASE_URL` 仍优先于预设。
   `caFile` 现在同时作用于 LLM 客户端与工具 HTTP 客户端，私有 CA 前置的端点不再需要关闭校验。
 - 配置里的 `fallback` 是一串有序线路：`chat`、`web`、`team`、`subagent` 都走它。下一条会在两种情况接手：
   当前线路的流**打开失败**，或流已打开但**还没有发出任何 delta** 就失败；一旦已经发出内容，中途失败不会重放，
@@ -142,13 +142,13 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   primary 的 OAuth 与 primary base URL，避免把 A 的 token 或端点当成 B 的。换 provider 的路由
   要用 `apiKeyEnv` 提供自己的凭据（或端点本身不要求认证），否则请求会失败，而不是偷用 primary
   的 token。`provider_name` 仍只标 primary，不把实际切换过的线路说成 primary。
-- 可观测性默认关闭。设 `AGENT_OTEL_FILE=<path>` 后，每个回合结束追加一行
-  OpenTelemetry 形状的 JSON（`agent.turn`，含 `gen_ai.*` token 与 `agent.turn.*`）；
+- 可观测性默认关闭。设 `H_AGENT_OTEL_FILE=<path>` 后，每个回合结束追加一行
+  OpenTelemetry 形状的 JSON（`h-agent.turn`，含 `gen_ai.*` token 与 `h-agent.turn.*`）；
   collector 的 filelog receiver 或 `jq` 都能读。也可以直接设
-  `AGENT_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces`，同一个 span 会以 OTLP/JSON
+  `H_AGENT_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces`，同一个 span 会以 OTLP/JSON
   POST 给 collector（两个 sink 可同时开；导出失败只报一次、不影响回合）。要成本数字再设
-  `AGENT_PRICE_INPUT_PER_M`、`AGENT_PRICE_OUTPUT_PER_M`、`AGENT_PRICE_CACHED_PER_M`
-  （USD/百万 token）；没设价格时 span 写 `agent.cost.priced=false`，不编一个 0 美元。
+  `H_AGENT_PRICE_INPUT_PER_M`、`H_AGENT_PRICE_OUTPUT_PER_M`、`H_AGENT_PRICE_CACHED_PER_M`
+  （USD/百万 token）；没设价格时 span 写 `h-agent.cost.priced=false`，不编一个 0 美元。
 - 订阅线路由 `crates/config/src/subscription/mod.rs` 的目录驱动：`provider` 或
   `oauth.preset` 都可以直接写线路 id，目录同时决定 wire 协议、默认 `baseUrl` 和认证方式。
   已有 OAuth 预置：`anthropic`（Claude 订阅）、`openai-codex`（ChatGPT/Codex）、`kimi`、
@@ -160,7 +160,7 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   `alibaba-token-plan-intl`、`xiaomi-mimo-sgp`、`volcengine-ark-agent`、
   `step-code-oversea`。别名（`qwen-token-plan`、`bailian-token-plan`、`ark`、
   `step-plan`、`opencode`、`codex-chatgpt` 等）会归一到目录里的规范 id。
-- API-key 线路：key 先放 `AGENT_API_KEY`，在 `oauth.preset` 选同名预置后执行
+- API-key 线路：key 先放 `H_AGENT_API_KEY`，在 `oauth.preset` 选同名预置后执行
   `h-agent auth login`，key 会写入 agent 自己的 token 文件（Windows 上是 DPAPI），
   之后启动不再需要这个环境变量。同一线路要并存多个账号时，登录/查状态/登出都加
   `--account <name>`，写的是该账号自己的文件；默认账号不加这个旗标。`--account`
@@ -174,12 +174,12 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   `.../poll/{flow_id}` 拿到 OAuth token，再在业务面换出一把
   `agent-glm-coding-plan` 的 Coding Plan key，全部写入 agent 的 token 文件。
   不想走浏览器时可用 `glm-coding-plan-key`/`-key-intl`，把 BigModel/Z.ai 的
-  Coding Plan key 放进 `AGENT_API_KEY`。MiniMax Code 用 `minimax-code`（CN）/
+  Coding Plan key 放进 `H_AGENT_API_KEY`。MiniMax Code 用 `minimax-code`（CN）/
   `minimax-code-global` 的 RFC 8628 设备码，客户端是公开的 `mcode-public`，
   设备请求带 PKCE S256；模型面是 Anthropic Messages，base 为
   `https://agent.minimax.cn/mavis/api/v1/llm/v1`。Qoder、Antigravity、AWS Quick
   仍依赖各自的浏览器授权或本机登录态：Qoder 的推理面是 COSY 签名私有协议，
-  agent 目前没有对应的 wire 客户端，不能只靠 `AGENT_API_KEY` 启动。
+  agent 目前没有对应的 wire 客户端，不能只靠 `H_AGENT_API_KEY` 启动。
 - 配置：`<home>/config.json`。顶层键：
   `profile`、`model`、`provider`、`baseUrl`、`caFile`、`dataDir`、`sandbox`、`debug`、`mcp`、`skills`、
   `subagent`、`sandboxAccess`、`search`、`memory`、`plugins`、`experts`、`workbench`、`team`、
@@ -229,7 +229,7 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   填写 `tokenFile` 就是单文件覆盖，不享有按账号分离，账号名不能与它同时使用。
   预置只负责协议，
   不包含任何账号凭据；登录仍要操作者在浏览器里完成。显式字段覆盖预置，方便把
-  预置指向本地测试服务。API-key 预置：先设 `AGENT_API_KEY`，`h-agent auth login`
+  预置指向本地测试服务。API-key 预置：先设 `H_AGENT_API_KEY`，`h-agent auth login`
   只把它写入 token 文件，不发起 OAuth；之后请求优先用 token 文件里的 key，
   没有配置预置时才回退到环境变量。`claude-api` 不会带 Claude Code 的 OAuth
   身份头，只有 `anthropic` 订阅预置才带。
@@ -253,7 +253,7 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   `h-agent auth login` 写入 token，`h-agent auth status/logout` 查看或删除；访问 token
   在每次 LLM 请求前按需刷新，同一进程内用互斥锁、跨进程用 `<token>.lock` 文件锁
   串行化。Windows 上 token 文件用当前用户的 DPAPI 加密（文件前缀
-  `AGENT_EVOLUTION-DPAPI-1`），Unix 上是 `0600`；旧明文 JSON 仍可读。
+  `H_AGENT_DPAPI_1`），Unix 上是 `0600`；旧明文 JSON 仍可读。
   `anthropic` 预置在请求上补 Claude Code 身份头与 system 前缀；`openai-codex`
   用 ChatGPT 后端 `/backend-api/codex/responses`，并从 access token 的
   `https://api.openai.com/auth.chatgpt_account_id` 取账户头发
@@ -262,7 +262,7 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   用浏览器 state/poll 登录并按 `x-refresh-token` 刷新；其余 OAuth 预置按 refresh token 刷新。
   `github-copilot` 先用 GitHub 设备码拿
   GitHub access token，再换短期 Copilot token；GitHub token 作为 refresh token 保存，
-  `proxy-ep` 决定动态 API host，显式 `baseUrl`/`AGENT_BASE_URL` 会覆盖它。
+  `proxy-ep` 决定动态 API host，显式 `baseUrl`/`H_AGENT_BASE_URL` 会覆盖它。
   设备码流程要求 `github.com:443` 可达；如果 `api.github.com` 能通而 `github.com`
   超时，`auth login` 会在设备码轮询处报连接超时，这不是 token 交换代码的问题。
   需要走代理时设置 `HTTPS_PROXY=http://host:port`（也认 `HTTP_PROXY`/`ALL_PROXY`）；

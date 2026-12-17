@@ -20,8 +20,8 @@ param(
     [switch]$SkipLint,
     [switch]$Browser,
     [switch]$EvalGate,
-    [string]$EvalBaseline = '.agent/general-baseline.json',
-    [string]$EvalHistory = '.agent/eval-history'
+    [string]$EvalBaseline = '.h-agent/general-baseline.json',
+    [string]$EvalHistory = '.h-agent/eval-history'
 )
 
 $ErrorActionPreference = 'Stop'

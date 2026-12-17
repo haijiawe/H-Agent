@@ -348,7 +348,7 @@ impl Tool for ComputerTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "computer".into(),
-            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.agent/screenshots and returns its path; move/click/scroll/type/key act at physical primary-screen coordinates. Focus, then screenshot, then act. Failures are errors, never silent no-ops.".into(),
+            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.h-agent/screenshots and returns its path; move/click/scroll/type/key act at physical primary-screen coordinates. Focus, then screenshot, then act. Failures are errors, never silent no-ops.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {

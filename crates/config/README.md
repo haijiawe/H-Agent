@@ -12,7 +12,7 @@ gate: make arch
 
 ## 做什么
 
-`h-agent-config` 负责 `~/.agent/config.json`（或 `AGENT_HOME` 指向的目录）的读取、默认值与校验。
+`h-agent-config` 负责 `~/.h-agent/config.json`（或 `H_AGENT_HOME` 指向的目录）的读取、默认值与校验。
 配置里的未知成员被忽略，这样更新的配置可以交给旧版本加载；缺失文件不是错误，直接返回默认值。
 MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记录到 `warnings()`，其余服务器照常可用。
 这个选择是刻意的——一个服务器的拼写错误不能阻止整个运行时启动。
@@ -62,10 +62,10 @@ MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记�
   空 provider + 空 endpoint 仍然表示“没有 `web_search`”，默认不会把查询发出去。
 - `subscription`：内置订阅线路目录。每条线路固定 `id`、wire 协议、默认 base URL 和认证
   方式；`OAuthConfig::resolved()` 与 `h-agent auth login` 都读这一张表。API-key 线路不需要
-  OAuth 注册，`h-agent auth login` 只把 `AGENT_API_KEY` 存进 token 文件。
+  OAuth 注册，`h-agent auth login` 只把 `H_AGENT_API_KEY` 存进 token 文件。
   `glm-coding-plan` 与 `workbuddy` 是没有 RFC 6749 端点的浏览器流，`oauth.rs` 为它们各留
   一条分支；`minimax-code` 仍是标准设备码，只是设备请求多带 PKCE。
-- `home_dir()` 与 `default_path()`：先看 `AGENT_HOME`，否则用户主目录下的 `.agent`。
+- `home_dir()` 与 `default_path()`：先看 `H_AGENT_HOME`，否则用户主目录下的 `.h-agent`。
 - 沙箱模式常量 `SANDBOX_READ_ONLY`、`SANDBOX_WORKSPACE_WRITE`、`SANDBOX_FULL_ACCESS`。
 
 ## 依赖与边界

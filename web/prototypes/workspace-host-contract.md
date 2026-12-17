@@ -76,7 +76,7 @@ WorkspaceHost
 }
 ```
 
-当前实现把这个状态存在 `localStorage["agent.morrow.host.v1"]`，拖 tab、关闭、resize、切 preset 都会写入。顶栏「面板 → 复制布局 JSON」可以导出，格式与上面的对象一致。
+当前实现把这个状态存在 `localStorage["h-agent.morrow.host.v1"]`，拖 tab、关闭、resize、切 preset 都会写入。顶栏「面板 → 复制布局 JSON」可以导出，格式与上面的对象一致。
 
 ## 4. 原型里的 Host API
 
@@ -139,7 +139,7 @@ v0.1 只允许：
 
 - 左栏 `MorrowSidebar` 与中列 `MorrowConversation` 是固定轨道；右栏/底栏是可停靠区。
 - 面板注册表目前是 `HOST_PANELS` 常量，18 个面板；`terminal` 默认底栏，其余默认右栏。
-- 布局 key 是 `agent.morrow.host.v1`；`v` 不匹配或面板 id 不认识时回退 Mission，不渲染空标签。
+- 布局 key 是 `h-agent.morrow.host.v1`；`v` 不匹配或面板 id 不认识时回退 Mission，不渲染空标签。
 - 拖拽时会出现右/底两个边缘投放区，所以空 dock 也能接收 tab；这补上了单文件原型的一个缺口。
 - `#/host` 默认找真实会话；`#/host?s=<demo-id>` 才是 demo。`#/s/<id>` 现在也由路由层直接交给宿主，带当前会话；`#/classic/<id>` 保留旧壳作为回退。
 - 命令面板（Ctrl+K）新增「打开工作台宿主」，不用记 URL；`#/host` 无参数会自动跳到最近一条有回合的真实会话。

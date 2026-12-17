@@ -7,6 +7,7 @@
 
 mod common;
 
+use common::Fixture;
 use h_agent_server::providers_route::{
     Admin, AdminError, CatalogModel, CatalogReply, CatalogRequest, CurrentModelReply, CustomModel,
     CustomProvider, CustomProviderRequest, CustomProvidersReply, DefaultsReply, DefaultsRequest,
@@ -14,7 +15,6 @@ use h_agent_server::providers_route::{
     Mutation, OAuthRequest, OAuthStart, OAuthStatus, ProbeReply, ProbeRequest, SelectRequest,
 };
 use h_agent_server::{ProviderLine, ProviderReport, ProviderRoute};
-use common::Fixture;
 use serde_json::Value;
 use std::sync::Arc;
 

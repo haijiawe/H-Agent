@@ -412,7 +412,7 @@ static BWRAP: OnceLock<Option<PathBuf>> = OnceLock::new();
 fn bwrap_path() -> Option<PathBuf> {
     BWRAP
         .get_or_init(|| {
-            if let Some(raw) = std::env::var_os("AGENT_BWRAP") {
+            if let Some(raw) = std::env::var_os("H_AGENT_BWRAP") {
                 if raw.is_empty() {
                     return None;
                 }
@@ -837,9 +837,9 @@ struct HelperPayload {
     net_relay_socket: Option<String>,
 }
 
-const HELPER_ENV: &str = "AGENT_SANDBOX_LANDLOCK_SPEC";
-const CGROUP_ENV: &str = "AGENT_SANDBOX_CGROUP";
-const RELAY_ENV: &str = "AGENT_SANDBOX_NET_RELAY";
+const HELPER_ENV: &str = "H_AGENT_SANDBOX_LANDLOCK_SPEC";
+const CGROUP_ENV: &str = "H_AGENT_SANDBOX_CGROUP";
+const RELAY_ENV: &str = "H_AGENT_SANDBOX_NET_RELAY";
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_int = 9;
 

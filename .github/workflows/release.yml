@@ -133,10 +133,10 @@ jobs:
         # keeps the dependency set reproducible without needing the private
         # local mirror. Building the workspace also builds the `h-agent` binary
         # in crates/cli, and runs crates/server/build.rs against web/dist.
-        # AGENT_BUILD_COMMIT is the one build input that cannot come from the
+        # H_AGENT_BUILD_COMMIT is the one build input that cannot come from the
         # source tree: it is the commit this tag actually points at.
         env:
-          AGENT_BUILD_COMMIT: ${{ github.sha }}
+          H_AGENT_BUILD_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked
 
       - name: Stage artifact under its release name
@@ -154,7 +154,7 @@ jobs:
       #   2. its bytes contain the hashed asset marker, proving build.rs embedded
       #      the real UI and not the placeholder page.
       # VERSION is env!("CARGO_PKG_VERSION"), so it is the workspace package
-      # version. COMMIT comes from AGENT_BUILD_COMMIT, which the build step
+      # version. COMMIT comes from H_AGENT_BUILD_COMMIT, which the build step
       # sets to the tag's commit; a working-tree build leaves it `unknown`.
       # The publish job also refuses a tag whose number differs from the
       # workspace version.

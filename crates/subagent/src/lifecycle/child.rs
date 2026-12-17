@@ -557,11 +557,7 @@ mod tests {
         let path = dir.join("child.jsonl");
         let store = Store::open(&path, Options::default()).expect("store");
         let child = "20260101-000000-abcdef";
-        let mut turn_start = Event::new(
-            child,
-            EventType::TURN_START,
-            Some(json!({"number": 1})),
-        );
+        let mut turn_start = Event::new(child, EventType::TURN_START, Some(json!({"number": 1})));
         turn_start.turn = 1;
         store.append(&turn_start).expect("turn");
         store
@@ -574,7 +570,11 @@ mod tests {
                 })),
             ))
             .expect("message");
-        let mut turn_end = Event::new(child, EventType::TURN_END, Some(json!({"reason": "completed"})));
+        let mut turn_end = Event::new(
+            child,
+            EventType::TURN_END,
+            Some(json!({"reason": "completed"})),
+        );
         turn_end.turn = 1;
         store.append(&turn_end).expect("end");
         let facts = read_child_facts(&store);
@@ -608,12 +608,8 @@ mod tests {
         let child = "20260101-000000-abcdef";
         let msg = h_agent_agent::Msg::new("never run").expect("msg");
         let inbox = h_agent_agent::Inbox::default();
-        let enqueue = h_agent_agent::inbox::enqueue(
-            child,
-            h_agent_agent::Target::NextTurn,
-            &inbox,
-            &msg,
-        );
+        let enqueue =
+            h_agent_agent::inbox::enqueue(child, h_agent_agent::Target::NextTurn, &inbox, &msg);
         store.append(&enqueue).expect("enqueue");
         let cleared = h_agent_agent::inbox::clear(child, &h_agent_agent::inbox::fold(&[enqueue]));
         store.append(&cleared[0]).expect("clear");
@@ -623,7 +619,11 @@ mod tests {
         let mut step_start = Event::new(child, EventType::STEP_START, None);
         step_start.turn = 1;
         store.append(&step_start).expect("step start");
-        let mut turn_end = Event::new(child, EventType::TURN_END, Some(json!({"reason": "completed"})));
+        let mut turn_end = Event::new(
+            child,
+            EventType::TURN_END,
+            Some(json!({"reason": "completed"})),
+        );
         turn_end.turn = 1;
         store.append(&turn_end).expect("turn end");
         let mut run = ChildRun::default();

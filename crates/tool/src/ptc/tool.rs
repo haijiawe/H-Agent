@@ -69,7 +69,7 @@ pub const MAX_AGENT_PROMPT_BYTES: usize = 8 * 1024;
 
 /// The most of an agent's answer copied into its log row. The full text goes
 /// back to the script; the row is the audit trail.
-pub const AGENT_ROW_BYTES: usize = 2048;
+pub const H_AGENT_ROW_BYTES: usize = 2048;
 
 /// The most a script may return. Above this the model would be paying context
 /// for bytes it cannot act on; the note says how to ask for less.
@@ -644,7 +644,7 @@ impl Script {
         if !run.ok {
             self.agents_failed += 1;
         }
-        let (note, cut) = head_at(&run.note, AGENT_ROW_BYTES);
+        let (note, cut) = head_at(&run.note, H_AGENT_ROW_BYTES);
         let row = json!({
             "index": index,
             "name": spec.name,

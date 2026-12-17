@@ -78,7 +78,7 @@ describe('per-session URL memory', () => {
     expect(readBrowserUrl('s1')).toBe('http://127.0.0.1:5173/');
     expect(readBrowserUrl('s2')).toBe('https://example.com/');
 
-    window.localStorage.setItem('agent.browser.s3', 'javascript:alert(1)');
+    window.localStorage.setItem('h-agent.browser.s3', 'javascript:alert(1)');
     expect(readBrowserUrl('s3')).toBeNull();
   });
 });

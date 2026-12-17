@@ -2,10 +2,10 @@
 //! server; run with:
 //!
 //! ```powershell
-//! $env:AGENT_SSH_TEST_TARGET='h@127.0.0.1'
-//! $env:AGENT_SSH_TEST_WORKSPACE='/workspace'
-//! $env:AGENT_SSH_TEST_PORT='2222'
-//! $env:AGENT_SSH_TEST_IDENTITY='C:\agent-target\agent-ssh-fs\id_ed25519'
+//! $env:H_AGENT_SSH_TEST_TARGET='h@127.0.0.1'
+//! $env:H_AGENT_SSH_TEST_WORKSPACE='/workspace'
+//! $env:H_AGENT_SSH_TEST_PORT='2222'
+//! $env:H_AGENT_SSH_TEST_IDENTITY='C:\agent-target\agent-ssh-fs\id_ed25519'
 //! cargo test -p h-agent-tool --test remote_fs_live -- --ignored
 //! ```
 //!
@@ -26,11 +26,12 @@ use h_agent_tool::{Call, RemoteSandbox, RemoteShell, Tool};
 use serde_json::json;
 
 fn remote() -> (RemoteShell, String) {
-    let target = std::env::var("AGENT_SSH_TEST_TARGET").expect("AGENT_SSH_TEST_TARGET");
-    let workspace = std::env::var("AGENT_SSH_TEST_WORKSPACE").expect("AGENT_SSH_TEST_WORKSPACE");
-    let identity = std::env::var("AGENT_SSH_TEST_IDENTITY").expect("AGENT_SSH_TEST_IDENTITY");
-    let port: u16 = std::env::var("AGENT_SSH_TEST_PORT")
-        .expect("AGENT_SSH_TEST_PORT")
+    let target = std::env::var("H_AGENT_SSH_TEST_TARGET").expect("H_AGENT_SSH_TEST_TARGET");
+    let workspace =
+        std::env::var("H_AGENT_SSH_TEST_WORKSPACE").expect("H_AGENT_SSH_TEST_WORKSPACE");
+    let identity = std::env::var("H_AGENT_SSH_TEST_IDENTITY").expect("H_AGENT_SSH_TEST_IDENTITY");
+    let port: u16 = std::env::var("H_AGENT_SSH_TEST_PORT")
+        .expect("H_AGENT_SSH_TEST_PORT")
         .parse()
         .expect("a numeric port");
     let shell = RemoteShell::new(target, workspace.clone())
@@ -59,7 +60,7 @@ fn reset(shell: &RemoteShell) {
 }
 
 #[test]
-#[ignore = "requires AGENT_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
+#[ignore = "requires H_AGENT_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
 fn remote_file_tools_round_trip_and_refuse_an_escaping_symlink() {
     let _guard = WORKSPACE_LOCK.lock().expect("workspace lock");
     let (shell, workspace) = remote();
@@ -156,7 +157,7 @@ fn remote_file_tools_round_trip_and_refuse_an_escaping_symlink() {
 }
 
 #[test]
-#[ignore = "requires AGENT_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
+#[ignore = "requires H_AGENT_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
 fn remote_image_environment_and_present_use_the_same_workspace() {
     let _guard = WORKSPACE_LOCK.lock().expect("workspace lock");
     let (shell, workspace) = remote();
@@ -188,7 +189,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
     let environment = RemoteFsWrite::new(fs.clone()).call(call(
         "fs_write",
         json!({
-            "path": ".agent/environment.json",
+            "path": ".h-agent/environment.json",
             "content": "{\"version\":1,\"verify\":{\"test\":[\"printf remote-ok\"]}}"
         }),
     ));
@@ -237,7 +238,7 @@ fn remote_image_environment_and_present_use_the_same_workspace() {
 }
 
 #[test]
-#[ignore = "requires AGENT_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
+#[ignore = "requires H_AGENT_SSH_TEST_TARGET, WORKSPACE, PORT and IDENTITY"]
 fn remote_worktree_create_list_remove_runs_on_the_ssh_host() {
     let _guard = WORKSPACE_LOCK.lock().expect("workspace lock");
     let (shell, workspace) = remote();
@@ -259,7 +260,7 @@ fn remote_worktree_create_list_remove_runs_on_the_ssh_host() {
     assert!(!created.is_error, "{}", created.output);
     assert_eq!(
         created.meta.get("path").unwrap(),
-        &json!(format!("{workspace}/.agent/worktrees/turn-1"))
+        &json!(format!("{workspace}/.h-agent/worktrees/turn-1"))
     );
     assert_eq!(created.meta.get("remote").unwrap(), &json!(true));
 
@@ -270,7 +271,10 @@ fn remote_worktree_create_list_remove_runs_on_the_ssh_host() {
 
     let removed = tool.call(call("worktree", json!({"action":"remove","name":"turn-1"})));
     assert!(!removed.is_error, "{}", removed.output);
-    let gone = shell.command("test ! -e .agent/worktrees/turn-1", Duration::from_secs(10));
+    let gone = shell.command(
+        "test ! -e .h-agent/worktrees/turn-1",
+        Duration::from_secs(10),
+    );
     let gone = Pipe.run(gone).expect("ssh");
     assert_eq!(gone.exit_code, 0, "{:?}", gone.stderr);
 

@@ -14,11 +14,11 @@ the Rust signatures live in the crates' README.md files.
 > 浏览器 UI、桌面壳、任何脚本客户端都只按这份文本工作；一旦有客户端按协议 1 发布，服务端就不能单方面改它。
 >
 > 怎么读：§1 是整个面的形状；§2 讲认证（loopback 之外一律拒绝、`?token=` 会换成 cookie）；
-> §3 讲协议协商（`X-AGENT-Protocol: 1`，WebSocket 上等价的是子协议 `agent.v1`）；
+> §3 讲协议协商（`X-H-Agent-Protocol: 1`，WebSocket 上等价的是子协议 `h-agent.v1`）；
 > §4 一条路由一节，每节给方法、请求体、成功响应、以及每种失败的状态码与错误码；
 > §5 是错误信封（`{code, message, details?}`）；§6 讲哪些还能改、哪些不能。
 >
-> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `agent_token` cookie；
+> 几个术语：**token** 是启动时打印到 stderr 的凭据，`GET /?token=` 之后变成 `h_agent_token` cookie；
 > **Idempotency-Key** 是 `POST /messages` 的必填头，缺了返回 428 而不是默默重放；
 > **lastSeq** 是这条会话日志当前的最大 `seq`，客户端拿它判断自己有没有落后；
 > **「不只是 GET」** ——同一路径不同方法常常对应不同能力（`/file` 的 GET 读、PUT 存），405 是真实答案。
@@ -45,7 +45,7 @@ the Rust signatures live in the crates' README.md files.
 > a transport for those events, and it must never expose state that cannot be
 > derived from the log.
 
-Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
+Version: **1**. Negotiated with the `X-H-Agent-Protocol` header (§3).
 
 ---
 
@@ -59,7 +59,7 @@ Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
   body. A request with any other body content type is `415 unsupported_media_type`.
 - Bodies are UTF-8 JSON objects. Unknown request members MUST be ignored
   (forward compatibility mirrors the event format).
-- Every response carries `X-AGENT-Protocol: 1`.
+- Every response carries `X-H-Agent-Protocol: 1`.
 - The server is single-user and local: no multi-tenant concepts, no user ids.
 - All state is derived from the event log. The API may cache projections, but a
   restart must reproduce identical responses from the log alone.
@@ -87,12 +87,12 @@ Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
   `docs/contracts/cli.md`).
 - Every request must present the token, either as
   `Authorization: Bearer {token}` or, for browser clients, as the `HttpOnly`
-  cookie `agent_token`. Missing or wrong token → `401 unauthorized`. The token is
+  cookie `h_agent_token`. Missing or wrong token → `401 unauthorized`. The token is
   compared in constant time.
   - A browser cannot set `Authorization` on a `GET /` navigation, so the server
     itself sets the cookie: when it serves the shell for a request whose `token`
     query parameter matches, the response carries
-    `Set-Cookie: agent_token={token}; HttpOnly; SameSite=Strict; Path=/`. A wrong
+    `Set-Cookie: h_agent_token={token}; HttpOnly; SameSite=Strict; Path=/`. A wrong
     or absent `token` parameter still serves the shell, just without the cookie
     (the operator may also set it out of band; there is no auth endpoint in
     protocol 1). This is what makes the URL `h-agent web` prints a working
@@ -114,8 +114,8 @@ Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
 
 | Header | Direction | Required | Value |
 | --- | --- | --- | --- |
-| `X-AGENT-Protocol` | request | yes | `1` |
-| `X-AGENT-Protocol` | response | always | `1` |
+| `X-H-Agent-Protocol` | request | yes | `1` |
+| `X-H-Agent-Protocol` | response | always | `1` |
 
 - Missing header on an `/api/*` request → `400` with code `protocol_required`.
 - A version the server does not speak (e.g. `2`) → `400` with code
@@ -130,10 +130,10 @@ Version: **1**. Negotiated with the `X-AGENT-Protocol` header (§3).
   also carries `"protocol": 1` so a proxy that strips headers cannot silently
   downgrade a stream.
   - A browser cannot send a request header on a WebSocket handshake at all. Such
-    a client therefore offers the subprotocol `agent.v1` in
-    `Sec-WebSocket-Protocol` instead of sending `X-AGENT-Protocol`; the server
+    a client therefore offers the subprotocol `h-agent.v1` in
+    `Sec-WebSocket-Protocol` instead of sending `X-H-Agent-Protocol`; the server
     accepts a handshake that offers it and echoes
-    `Sec-WebSocket-Protocol: agent.v1` in the `101` (RFC 6455 §4.2.2 requires the
+    `Sec-WebSocket-Protocol: h-agent.v1` in the `101` (RFC 6455 §4.2.2 requires the
     selection to be named, or the browser fails the connection). Either signal
     satisfies negotiation; a handshake carrying neither is still
     `400 protocol_required`.
@@ -260,7 +260,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 
 ### 4.1 `GET /healthz`
 
-No auth, no `X-AGENT-Protocol`, no body. `200` with:
+No auth, no `X-H-Agent-Protocol`, no body. `200` with:
 
 ```json
 {"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
@@ -567,7 +567,7 @@ slow"). Server pings every 30 s; a client that misses two pings is dropped with
 Policy failures are **not** close codes: a bad or missing token, a foreign or
 missing `Origin`, and a non-loopback peer are all rejected *before* the upgrade,
 so the client sees an ordinary HTTP status — `401 unauthorized`, `403 forbidden`
-or, for a missing/mismatched `X-AGENT-Protocol`, `400 protocol_required` /
+or, for a missing/mismatched `X-H-Agent-Protocol`, `400 protocol_required` /
 `protocol_unsupported` (§2, §3). Protocol 1 has no `1008` frame: by the time the
 socket is open, every policy check has already passed.
 
@@ -1013,7 +1013,7 @@ is the read side of that manifest, and the only reader of it.
   is a fact, not an error, and not a `404`. A `GET` that manufactured the file
   would answer its own question.
 - The route answers from the configured data directory only. The
-  `<workspace>/.agent/presented.jsonl` fallback `present` uses when no data
+  `<workspace>/.h-agent/presented.jsonl` fallback `present` uses when no data
   directory is configured is a different path, and serving it here would report
   handoffs this host's data directory never recorded.
 - `GET` only; anything else is `405 method_not_allowed`.
@@ -1320,13 +1320,13 @@ interactive stdin (see `docs/decisions/14-adr-terminal.md` §6).
 
 ```
 GET /api/sessions/{id}/terminal
-Sec-WebSocket-Protocol: agent.v1
+Sec-WebSocket-Protocol: h-agent.v1
 ```
 
 An upgrade on the same base URL as §4.8, through the *same* handshake function
-(`ws_upgrade`): the auth, `Origin`, `X-AGENT-Protocol` and `Sec-WebSocket-Accept`
+(`ws_upgrade`): the auth, `Origin`, `X-H-Agent-Protocol` and `Sec-WebSocket-Accept`
 checks are written once, so a rule cannot hold on the event socket and be forgotten
-on this one. `agent.v1` is echoed back when it was offered.
+on this one. `h-agent.v1` is echoed back when it was offered.
 
 **Client to server — two frames.** `kind` is the discriminator:
 
@@ -2202,7 +2202,7 @@ The write routes exist in every build. A server embedded without the CLI's
 provider owner answers `501 not_implemented` with
 `error.code: "not_implemented"`; it never pretends to have written a file. When
 the owner is present, every write requires the same loopback `Origin`,
-`Authorization`, `X-AGENT-Protocol` and `Content-Type: application/json` checks
+`Authorization`, `X-H-Agent-Protocol` and `Content-Type: application/json` checks
 as the other POST routes.
 
 ### 4.50 `GET` / `POST` `/api/sessions/{id}/worktrees`
@@ -2213,9 +2213,9 @@ harness-owned root `<dataDir>/worktrees`:
 ```json
 {
   "worktrees": [
-    {"name": "turn-1", "path": "C:/work/.agent/worktrees/turn-1", "branch": "turn-1", "managed": false}
+    {"name": "turn-1", "path": "C:/work/.h-agent/worktrees/turn-1", "branch": "turn-1", "managed": false}
   ],
-  "root": "C:/work/.agent/worktrees",
+  "root": "C:/work/.h-agent/worktrees",
   "diagnostics": []
 }
 ```
@@ -2229,12 +2229,12 @@ cannot name another directory. `name` is one argv element, not shell text.
 - A server embedded without the CLI's maintenance owner answers `501
   not_implemented`; it does not return an empty list that would read as "none".
 - A non-`GET`/`POST` is `405` with `Allow: GET, POST`.
-- The route never creates `.agent/worktrees` just to answer a read. A missing
+- The route never creates `.h-agent/worktrees` just to answer a read. A missing
   root is an empty list.
 
 ### 4.51 `GET /api/sessions/{id}/checkpoints`
 
-Lists the file-level snapshots under `<workspace>/.agent/checkpoints`, newest
+Lists the file-level snapshots under `<workspace>/.h-agent/checkpoints`, newest
 first:
 
 ```json
@@ -2242,7 +2242,7 @@ first:
   "checkpoints": [
     {"id": "0123456789abcdef0123456789abcdef", "createdAt": 1794873600000, "reason": "edit", "source": "fs_edit", "files": 1, "bytes": 12}
   ],
-  "path": "C:/work/.agent/checkpoints",
+  "path": "C:/work/.h-agent/checkpoints",
   "diagnostics": []
 }
 ```
@@ -2263,7 +2263,7 @@ whole restore worked:
   "removed": [],
   "partial": false,
   "failed": null,
-  "checkpoints": {"checkpoints": [], "path": "C:/work/.agent/checkpoints", "diagnostics": []}
+  "checkpoints": {"checkpoints": [], "path": "C:/work/.h-agent/checkpoints", "diagnostics": []}
 }
 ```
 
@@ -2763,11 +2763,11 @@ serialises its answer.
   "os": "windows",
   "arch": "x86_64",
   "rustVersion": "rustc 1.85.0",
-  "configPath": "C:/Users/me/.agent/config.json",
+  "configPath": "C:/Users/me/.h-agent/config.json",
   "workspace": "D:/work/demo",
   "durationMs": 55,
   "checks": [
-    { "name": "config", "status": "ok", "detail": "C:/Users/me/.agent/config.json" },
+    { "name": "config", "status": "ok", "detail": "C:/Users/me/.h-agent/config.json" },
     { "name": "model", "status": "ok", "detail": "HTTP 200 from the configured base URL" },
     { "name": "mcp", "status": "skip", "detail": "not configured", "hint": "install one to see it here" }
   ]
@@ -2790,7 +2790,7 @@ implements `h-agent index`. The server never opens the database itself.
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.agent/index.db",
+  "db": "C:/Users/me/.h-agent/index.db",
   "mode": "read-only",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -2811,7 +2811,7 @@ nothing under `sessions/` is rewritten.
 ```json
 {
   "available": true,
-  "db": "C:/Users/me/.agent/index.db",
+  "db": "C:/Users/me/.h-agent/index.db",
   "mode": "rebuilt",
   "stats": { "sessions": 7, "events": 91, "bytes": 4096 }
 }
@@ -3214,7 +3214,7 @@ silent delete; an unknown bundle is `404`.
 
 ### 4.98 `POST /api/shutdown`
 
-No body is required. Auth, `X-AGENT-Protocol: 1` and a loopback
+No body is required. Auth, `X-H-Agent-Protocol: 1` and a loopback
 `Origin` are required, exactly as every other `POST`. A successful request
 answers `202`:
 
@@ -3257,7 +3257,7 @@ Codes and their HTTP statuses:
 | `code` | Status | When |
 | --- | --- | --- |
 | `bad_request` | 400 | Malformed JSON, missing/invalid member, bad query value. |
-| `protocol_required` | 400 | `X-AGENT-Protocol` missing on an `/api/*` request. |
+| `protocol_required` | 400 | `X-H-Agent-Protocol` missing on an `/api/*` request. |
 | `protocol_unsupported` | 400 | Header present but not a version the server speaks. |
 | `unauthorized` | 401 | Missing/wrong token. |
 | `forbidden` | 403 | Non-loopback peer, or bad `Origin` on POST. |
@@ -3300,9 +3300,9 @@ Codes and their HTTP statuses:
 > the three sites use it.
 >
 > §2 and §3 gained the two browser mechanisms late: the shell sets the
-> `agent_token` cookie for the printed `?token=` URL, and a WebSocket handshake
-> may signal its version with the `agent.v1` subprotocol instead of
-> `X-AGENT-Protocol`. Neither is a wire deviation — both are additive, and a
+> `h_agent_token` cookie for the printed `?token=` URL, and a WebSocket handshake
+> may signal its version with the `h-agent.v1` subprotocol instead of
+> `X-H-Agent-Protocol`. Neither is a wire deviation — both are additive, and a
 > handshake carrying neither signal is still `400`. They exist because the
 > earlier text described a browser flow no browser could perform: the UI's
 > stream retried `401` forever against a real Edge window before these landed.
@@ -3322,7 +3322,7 @@ added; unknown codes must be handled as their HTTP status category.
   version.
 - Breaking changes (removing/renaming members, changing types or semantics,
   changing status codes, dropping an endpoint) require
-  `X-AGENT-Protocol: 2` and a documented overlap window in which the server
+  `X-H-Agent-Protocol: 2` and a documented overlap window in which the server
   accepts both header values.
 - Responses may add members at any time; clients MUST ignore unknown members.
   Clients MUST NOT fail on an unknown event `type` (it is passed through).

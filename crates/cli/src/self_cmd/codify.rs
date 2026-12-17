@@ -42,7 +42,12 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let worktree = run_root.join("worktree");
     let branch = format!("agent-codify-{run_id}");
     let session = format!("s_skill_{}", run_id.replace([':', '+'], "-"));
-    let ledger = match resolve_ledger(options.no_ledger, options.ledger.as_ref(), "h-agent self", stderr) {
+    let ledger = match resolve_ledger(
+        options.no_ledger,
+        options.ledger.as_ref(),
+        "h-agent self",
+        stderr,
+    ) {
         Ok(ledger) => ledger,
         Err(code) => return code,
     };

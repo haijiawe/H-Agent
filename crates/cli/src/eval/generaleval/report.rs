@@ -340,7 +340,11 @@ pub(crate) fn trend_for(
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
-            let _ = writeln!(stderr, "h-agent eval: history: read {}: {err}", dir.display());
+            let _ = writeln!(
+                stderr,
+                "h-agent eval: history: read {}: {err}",
+                dir.display()
+            );
             return EXIT_FAILURE;
         }
     };

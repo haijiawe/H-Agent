@@ -14,7 +14,7 @@ PTY 是 `h-agent-exec` 的会话原语，不是 `shell` 的另一种参数：
 - Windows 由 `crates/exec/src/process/pty_windows.rs` 使用真实 ConPTY：`CreatePipe` 两对、`CreatePseudoConsole`、带 `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` 的 `STARTUPINFOEXW`、`CreateProcessW`、`ResizePseudoConsole`、`ClosePseudoConsole`、`TerminateProcess`；
 - 一个 reader 线程把合并输出交给 `Observer`；`status` 用 `WaitForSingleObject(process, 0)`，`kill` 先 terminate 再 close；
 - `crates/tool/src/builtin/runtime/pty.rs` 在其上提供 `start`/`read`/`write`/`resize`/`kill`/`status`/`list`；
-- 输出写到 `<workspace>/.agent/pty/<id>.log`，8 MiB 封顶，`read` 按字节偏移分页；最多 4 个会话，启动前清理已退出记录；
+- 输出写到 `<workspace>/.h-agent/pty/<id>.log`，8 MiB 封顶，`read` 按字节偏移分页；最多 4 个会话，启动前清理已退出记录；
 - 工具只在 `Options.pty` 为真时注册。CLI 只在 `cfg!(windows) && sandbox == "full-access" && remote_fs.is_none() && remote.is_none()` 置真；
 - `read-only`/`workspace-write` 的策略显式 `DENY`，`full-access` 走兜底 `allow`；`parallel_safe=false`，没有 deadline。
 
@@ -41,7 +41,7 @@ Windows 的 `workspace-write` 边界是 AppContainer + job object。AppContainer
 
 - 命令仍先过 `dangerous()`，与 `shell` 共用同一份危险命令拦截；PTY 不是绕过它的第二条路。
 - `dir` 必须 resolve 到 workspace 内；PTY 不提供 `cd` 出工作区的入口。
-- 日志在 workspace 的 `.agent/pty/` 下，和 job 日志一样按保留-截断写；`read` 不接受负偏移或越界窗口。
+- 日志在 workspace 的 `.h-agent/pty/` 下，和 job 日志一样按保留-截断写；`read` 不接受负偏移或越界窗口。
 - `MAX_SESSIONS = 4`，超过返回 `pty_too_many`；`prune_finished` 只清理已退出记录，不杀活进程。
 - `write` 默认 `submit=true`，追加 `\r`；`text` 上限 64 KiB，避免一次写入把整个日志窗口挤爆。
 - `kill` 与 `Drop` 都会 terminate 并 close；PTY 会话不跨 harness 进程恢复，重启后 `status` 对旧 id 返回 `pty_not_found`。

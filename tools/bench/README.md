@@ -31,7 +31,7 @@ gate: cargo fmt -p h-agent-bench -- --check && cargo clippy -p h-agent-bench --a
 ```
 cargo run --release -q -p h-agent-bench --offline --                          # 只报告
 cargo run --release -q -p h-agent-bench --offline -- -strict                  # CI 门禁
-$env:AGENT_BENCH_OFFLINE = "1"   # 只在离线的开发机上需要
+$env:H_AGENT_BENCH_OFFLINE = "1"   # 只在离线的开发机上需要
 cargo run --release -q -p h-agent-bench --offline -- -out scripts/bench/baseline.json -baseline ""
 ```
 
@@ -39,7 +39,7 @@ cargo run --release -q -p h-agent-bench --offline -- -out scripts/bench/baseline
 debug 构建会比 release 基线低 4–15 倍（同一台机器上 `event_roundtrip` 是
 91,792 对 2,840 ns/op）。
 
-这个工具会自己 `cargo build` 出 `h-agent-cli`；`AGENT_BENCH_OFFLINE=1` 让那次内层构建
+这个工具会自己 `cargo build` 出 `h-agent-cli`；`H_AGENT_BENCH_OFFLINE=1` 让那次内层构建
 带上 `--offline`。托管 runner 上不要设它——空的 registry 配上 `--offline` 正是第一次
 bench 工作流失败的方式。
 

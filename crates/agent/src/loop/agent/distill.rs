@@ -465,7 +465,10 @@ impl Agent {
                 .emit(
                     turn,
                     0,
-                    (h_agent_core::EventType::TURN_OUTLINE, Value::Object(payload)),
+                    (
+                        h_agent_core::EventType::TURN_OUTLINE,
+                        Value::Object(payload),
+                    ),
                 )
                 .map_err(DistillError::Provider)?;
             report.outlined = Some(seq);

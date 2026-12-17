@@ -31,6 +31,9 @@ pub mod control_route;
 /// Private: a wire shape for one route, not part of this crate's boundary.
 #[path = "delivery/delivery_route.rs"]
 mod delivery_route;
+/// Per-route write budget. Public because the HTTP layer owns it and tests use it.
+#[path = "http/diagnostic.rs"]
+mod diagnostic;
 /// The environment report from `h-agent doctor`, produced by a CLI-installed
 /// handle. Public because the trait is implemented outside this crate.
 #[path = "admin/doctor_route.rs"]
@@ -75,9 +78,6 @@ mod present_route;
 /// [`api::Options`]; the HTTP layer only serialises them.
 #[path = "admin/providers_route.rs"]
 pub mod providers_route;
-/// Per-route write budget. Public because the HTTP layer owns it and tests use it.
-#[path = "http/diagnostic.rs"]
-mod diagnostic;
 #[path = "http/ratelimit.rs"]
 pub mod ratelimit;
 /// The HTTP surface as a table, so `capabilities` can print it and a test can

@@ -134,9 +134,7 @@ impl Control {
         if !is_child_id(raw) && !crate::names::is_agent_path(raw) {
             return Err(ToolResult::error(
                 ERR_BAD_ARGS,
-                format!(
-                    "{tool}: `{raw}` is neither a child session id nor an agent name/path"
-                ),
+                format!("{tool}: `{raw}` is neither a child session id nor an agent name/path"),
             ));
         }
         let id = if is_child_id(raw) && child_log_path(&self.data_dir, raw).is_file() {
@@ -516,9 +514,7 @@ impl Tool for WaitAgent {
         };
         if !terminal.is_empty() && !terminal.ends_with(": completed") {
             let next = if last.mode == Some("continuable") {
-                format!(
-                    "task incomplete; continue this same session with subagent resume={id}"
-                )
+                format!("task incomplete; continue this same session with subagent resume={id}")
             } else {
                 "one-shot session ended; start a new child if work remains".to_string()
             };
@@ -604,7 +600,10 @@ impl Tool for SendMessage {
             }
         };
         if args.message.trim().is_empty() {
-            return ToolResult::error(ERR_BAD_ARGS, format!("{SEND_NAME}: message must not be empty"));
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!("{SEND_NAME}: message must not be empty"),
+            );
         }
         let delivery = match args.mode.trim() {
             "" | "steer" => Delivery::Steer,
@@ -644,22 +643,19 @@ impl Tool for SendMessage {
                     .with_meta("mode", json!(mode))
                     .with_meta("state", json!(state))
             }
-            Err(error) if error.kind() == h_agent_core::ErrorKind::Conflict => ToolResult::error(
-                CODE_BUSY,
-                format!("{SEND_NAME}: {}", error.message()),
-            ),
-            Err(error) if error.kind() == h_agent_core::ErrorKind::NotFound => ToolResult::error(
-                CODE_NO_CHILD,
-                format!("{SEND_NAME}: {}", error.message()),
-            ),
+            Err(error) if error.kind() == h_agent_core::ErrorKind::Conflict => {
+                ToolResult::error(CODE_BUSY, format!("{SEND_NAME}: {}", error.message()))
+            }
+            Err(error) if error.kind() == h_agent_core::ErrorKind::NotFound => {
+                ToolResult::error(CODE_NO_CHILD, format!("{SEND_NAME}: {}", error.message()))
+            }
             Err(error) if error.kind() == h_agent_core::ErrorKind::Refused => ToolResult::error(
                 crate::error_code::Code::InputClosed.as_str(),
                 format!("{SEND_NAME}: {}", error.message()),
             ),
-            Err(error) => ToolResult::error(
-                ERR_BAD_ARGS,
-                format!("{SEND_NAME}: {}", error.message()),
-            ),
+            Err(error) => {
+                ToolResult::error(ERR_BAD_ARGS, format!("{SEND_NAME}: {}", error.message()))
+            }
         }
     }
 }
@@ -1021,17 +1017,16 @@ mod tests {
         fn catalog(&self, parent: &str, child_id: &str, name: &str) {
             let path = child_log_path(&self.dir, parent);
             let store = Store::open(&path, h_agent_session::store::configured()).expect("parent");
-            let entry = crate::catalog::CatalogEntry::new(
-                child_id,
-                crate::descriptor::Mode::Continuable,
-            )
-            .with_name(name);
+            let entry =
+                crate::catalog::CatalogEntry::new(child_id, crate::descriptor::Mode::Continuable)
+                    .with_name(name);
             store.append(&entry.event(parent)).expect("catalog row");
         }
 
         fn long_child(&self, id: &str, parent: &str, steps: usize, text_size: usize) {
             let path = child_log_path(&self.dir, id);
-            let store = Store::open(&path, h_agent_session::store::configured()).expect("open child");
+            let store =
+                Store::open(&path, h_agent_session::store::configured()).expect("open child");
             store
                 .append(&Event::new(
                     id,
@@ -1047,7 +1042,11 @@ mod tests {
                 ))
                 .expect("head");
             store
-                .append(&Event::new(id, EventType::TURN_START, Some(json!({"index": 0}))))
+                .append(&Event::new(
+                    id,
+                    EventType::TURN_START,
+                    Some(json!({"index": 0})),
+                ))
                 .expect("turn start");
             for index in 0..steps {
                 store
@@ -1084,7 +1083,8 @@ mod tests {
 
         fn child(&self, id: &str, parent: &str, finish: bool, text: &str) {
             let path = child_log_path(&self.dir, id);
-            let store = Store::open(&path, h_agent_session::store::configured()).expect("open child");
+            let store =
+                Store::open(&path, h_agent_session::store::configured()).expect("open child");
             store
                 .append(&Event::new(
                     id,
@@ -1200,9 +1200,11 @@ mod tests {
         assert_eq!(view.turns, 1);
         assert_eq!(view.steps, 7, "steps outside a tail window still count");
         assert_eq!(view.last_text.as_deref().map(str::len), Some(40 * 1024));
-        assert!(view
-            .last_line
-            .starts_with("last: xxx"), "{}", view.last_line);
+        assert!(
+            view.last_line.starts_with("last: xxx"),
+            "{}",
+            view.last_line
+        );
     }
 
     #[test]
@@ -1222,7 +1224,11 @@ mod tests {
         let first = reader.refresh(&path);
         assert_eq!(first.status, "running");
         store
-            .append(&Event::new(id, EventType::TURN_START, Some(json!({"index": 0}))))
+            .append(&Event::new(
+                id,
+                EventType::TURN_START,
+                Some(json!({"index": 0})),
+            ))
             .expect("turn start");
         store
             .append(&Event::new(
@@ -1366,8 +1372,7 @@ mod tests {
         assert!(!out.is_error, "{}", out.output);
         assert!(out.output.contains("halfway through"), "{}", out.output);
         assert!(
-            out.output.contains("task incomplete")
-                && out.output.contains(&format!("resume={id}")),
+            out.output.contains("task incomplete") && out.output.contains(&format!("resume={id}")),
             "the wait must tell the parent to continue the same session: {}",
             out.output
         );

@@ -1659,7 +1659,11 @@ fn register_subagent(
                 // Gate it exactly like `team`: ask in every sandbox mode.
                 push_bridge_rule(
                     shared_bridge_rules,
-                    h_agent_tool::Rule::new(h_agent_subagent::TOOL_NAME, "", h_agent_tool::ACTION_ASK),
+                    h_agent_tool::Rule::new(
+                        h_agent_subagent::TOOL_NAME,
+                        "",
+                        h_agent_tool::ACTION_ASK,
+                    ),
                 );
                 // Reading the children this process already started is not a new
                 // authority: both tools only fold logs under the data directory,
@@ -1689,7 +1693,12 @@ fn register_context_tools(
     // the loop records that as an event like any other.
     if let Some(log) = &options.log {
         for tool in crate::context_tools::tools(options.limits, log) {
-            register_fixed(registry, tool, Some(h_agent_tool::ACTION_ALLOW), bridge_rules);
+            register_fixed(
+                registry,
+                tool,
+                Some(h_agent_tool::ACTION_ALLOW),
+                bridge_rules,
+            );
         }
     }
 }
@@ -1749,7 +1758,8 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
     // The live half of the policy. MCP refresh tools append a rule here when a
     // server reveals a tool after startup; the overlay reads it on every call.
-    let shared_bridge_rules: Arc<RwLock<Vec<h_agent_tool::Rule>>> = Arc::new(RwLock::new(Vec::new()));
+    let shared_bridge_rules: Arc<RwLock<Vec<h_agent_tool::Rule>>> =
+        Arc::new(RwLock::new(Vec::new()));
 
     // --- Context (addressable compression) ---------------------------------
     register_context_tools(&options, &registry, &mut bridge_rules);

@@ -70,8 +70,8 @@ description: 用 H-Agent 自己的评测失败驱动下一轮改进：读 `h-age
 
     h-agent eval --general --live --repeat 3 \
       --model <model-id> \
-      --history .agent/eval-history \
-      --brief .agent/improvements \
+      --history .h-agent/eval-history \
+      --brief .h-agent/improvements \
       --keep
 
 每次命令会在 `--brief` 下建一个独立运行目录，里面有 `index.md` 和每张失败卡一份 Markdown。卡简报含：失败检查、最终答复、token/工具计数、保留的工作区（带 `--keep` 时）、复现命令，以及“不要改期望值”的约束。没有失败也会写索引，空结果同样留痕。
@@ -192,7 +192,7 @@ description: 用 H-Agent 自己的评测失败驱动下一轮改进：读 `h-age
     h-agent self skill --from G9 --name <slug> --smoke-card G9 --apply
 
 它只允许写 `skills/<name>/SKILL.md`，检查 frontmatter 和四段正文，先装到临时 root，
-再跑仓库门禁；`--smoke-card` 用临时 `AGENT_HOME` 复测该卡。`codified` 才表示安装、
+再跑仓库门禁；`--smoke-card` 用临时 `H_AGENT_HOME` 复测该卡。`codified` 才表示安装、
 门禁和 smoke 都过了；任何一步失败都不合并。
 
 手工路径仍然是：

@@ -411,7 +411,7 @@ impl Server {
             return Err(ApiFailure::new(
                 400,
                 "protocol_required",
-                "the X-AGENT-Protocol header is required",
+                "the X-H-Agent-Protocol header is required",
             ));
         }
         let mut parts = value.split(',');

@@ -27,7 +27,7 @@
 **不主张**（别从产物里读出比这更多的东西）：
 
 - **不发别的平台。** 特别地，**没有** `windows-arm64`、**没有** `linux-arm64`、**没有** `darwin-amd64`（Intel Mac）二进制。交叉编译目标（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）在开发机上只作为本地的**编译检查**存在（见 Makefile 的 `release` 目标）；两者都没有可用的目标链接器，而 `ring` 需要目标平台的 C 编译器，所以**不主张**有一个能跑起来的交叉链接二进制。`macos-latest` 是 Apple 芯片的 runner，因此只有 `darwin/arm64`。
-- **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v0.2.1` 的包自称别的版本或退回工作区构建。
+- **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v0.2.1` 的包自称别的版本或退回工作区构建。
 - **没有安装器、没有包管理源、没有自更新**子命令。升级就是下载一个新二进制。
 - **没有代码签名，没有公证。** macOS 二进制未签名（见 §7）。
 - **CI 里没有运行时/沙箱/性能认证。** 发布作业不跑 provider、工具、沙箱或长会话；那些和打包是两回事。
@@ -41,7 +41,7 @@
 agent <VERSION> (<COMMIT>) <os>/<arch> <rustc>
 ```
 
-对已发布的二进制，`VERSION` 来自 `[workspace.package] version`，`COMMIT` 来自 `AGENT_BUILD_COMMIT`。v0.2.1 的发布包前缀形如 `h-agent 0.2.1 (<12位 commit>) `；工作区构建没有注入 commit，所以显示 `h-agent 0.2.1 (unknown) `。`<os>/<arch>` 反映二进制**为哪个平台构建**（`windows/amd64`、`linux/amd64`、`darwin/arm64`），`<rustc>` 是 `crates/cli/build.rs` 捕获的编译器版本。CI 会断言这个形状、预期的 OS/arch、版本号和注入的 commit，并在发布时核对 tag 与 workspace 版本一致。
+对已发布的二进制，`VERSION` 来自 `[workspace.package] version`，`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`。v0.2.1 的发布包前缀形如 `h-agent 0.2.1 (<12位 commit>) `；工作区构建没有注入 commit，所以显示 `h-agent 0.2.1 (unknown) `。`<os>/<arch>` 反映二进制**为哪个平台构建**（`windows/amd64`、`linux/amd64`、`darwin/arm64`），`<rustc>` 是 `crates/cli/build.rs` 捕获的编译器版本。CI 会断言这个形状、预期的 OS/arch、版本号和注入的 commit，并在发布时核对 tag 与 workspace 版本一致。
 
 ## 4. 本地构建
 
@@ -155,7 +155,7 @@ h-agent web      # 提供内嵌 UI（默认 127.0.0.1:8420）
 h-agent chat     # 交互式会话
 ```
 
-`h-agent --version` 是快路径：它不读配置，所以在什么都没配好之前就能用。数据目录是 `$AGENT_HOME`（如果设了），否则是 `~/.agent`（Windows 上是 `%USERPROFILE%\.agent`）。用户配置在 `$AGENT_HOME/config.json`。provider 设置可以通过环境变量给：`AGENT_BASE_URL`（默认 `https://api.openai.com/v1`）和 `AGENT_API_KEY`；`h-agent doctor` 会报它们的状态。
+`h-agent --version` 是快路径：它不读配置，所以在什么都没配好之前就能用。数据目录是 `$H_AGENT_HOME`（如果设了），否则是 `~/.h-agent`（Windows 上是 `%USERPROFILE%\.h-agent`）。用户配置在 `$H_AGENT_HOME/config.json`。provider 设置可以通过环境变量给：`H_AGENT_BASE_URL`（默认 `https://api.openai.com/v1`）和 `H_AGENT_API_KEY`；`h-agent doctor` 会报它们的状态。
 
 升级就是对新标签重复一遍下载加校验，然后替换二进制。会话日志住在数据目录里，升级时请留着它。
 

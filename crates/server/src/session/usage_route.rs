@@ -150,8 +150,8 @@ mod tests {
     fn totals_are_read_from_assistant_rows_and_never_invented() {
         let dir = scratch("totals");
         let path = dir.join("sessions").join("s1.jsonl");
-        let store =
-            h_agent_session::Store::open(&path, h_agent_session::store::configured()).expect("open");
+        let store = h_agent_session::Store::open(&path, h_agent_session::store::configured())
+            .expect("open");
         append(
             &store,
             "s1",

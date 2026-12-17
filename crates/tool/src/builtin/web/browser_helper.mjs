@@ -65,7 +65,7 @@ function parseRequest() {
 function browserCandidates(explicit) {
   const candidates = [];
   if (explicit) candidates.push(explicit);
-  if (process.env.AGENT_BROWSER) candidates.push(process.env.AGENT_BROWSER);
+  if (process.env.H_AGENT_BROWSER) candidates.push(process.env.H_AGENT_BROWSER);
   if (IS_WINDOWS) {
     for (const root of [
       'C:\\Program Files (x86)',
@@ -109,7 +109,7 @@ function findBrowser(explicit) {
   if (!found) {
     fail(
       'browser_not_found',
-      'no Chromium browser found; install Edge/Chrome/Chromium or set AGENT_BROWSER',
+      'no Chromium browser found; install Edge/Chrome/Chromium or set H_AGENT_BROWSER',
     );
   }
   return found;

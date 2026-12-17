@@ -123,7 +123,8 @@ fn windows_mode_matrix_on_this_host() {
     // available; the restricted token is the fallback. A host with neither has
     // to say filesystem=false rather than claim a boundary.
     let support = available();
-    let backend = h_agent_sandbox::appcontainer_available() || h_agent_sandbox::windows_acl_available();
+    let backend =
+        h_agent_sandbox::appcontainer_available() || h_agent_sandbox::windows_acl_available();
     assert_eq!(
         support.filesystem, backend,
         "filesystem containment must be claimed exactly when a container or restricted token can be built"
@@ -162,7 +163,10 @@ fn windows_mode_matrix_on_this_host() {
     } else {
         assert!(!installed.network);
         assert!(installed.detail.contains("NOT confined"));
-        assert_eq!(enforcer.enforcement(), h_agent_sandbox::Enforcement::Partial);
+        assert_eq!(
+            enforcer.enforcement(),
+            h_agent_sandbox::Enforcement::Partial
+        );
     }
     assert!(enforcer.close().is_ok());
 
@@ -496,7 +500,10 @@ fn windows_net_allowlist_is_not_silently_widened() {
         "the fallback must explain the host allowlist: {}",
         support.detail
     );
-    assert_eq!(enforcer.enforcement(), h_agent_sandbox::Enforcement::Partial);
+    assert_eq!(
+        enforcer.enforcement(),
+        h_agent_sandbox::Enforcement::Partial
+    );
     assert!(enforcer.close().is_ok());
 }
 
@@ -558,7 +565,7 @@ fn windows_temp_is_private_and_writable() {
     );
     let outcome = std::fs::read_to_string(&marker).expect("read marker");
     assert!(
-        outcome.contains("agent-scratch") || outcome.contains(r"Packages\agent.sandbox"),
+        outcome.contains("h-agent-scratch") || outcome.contains(r"Packages\h-agent.sandbox"),
         "the child did not get a private TEMP: {outcome}"
     );
     assert!(

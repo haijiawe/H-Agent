@@ -153,7 +153,6 @@ fn rewrite(root: &Path, rows: &[Delivery]) -> Result<()> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

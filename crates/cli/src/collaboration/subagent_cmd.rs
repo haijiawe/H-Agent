@@ -438,7 +438,12 @@ fn timing(opt: &Options, rest: &[String], stdout: &mut dyn Write, stderr: &mut d
                 EXIT_OK
             }
             Err(err) => {
-                let _ = writeln!(stderr, "h-agent subagent: {}: {}", opt.session, err.message());
+                let _ = writeln!(
+                    stderr,
+                    "h-agent subagent: {}: {}",
+                    opt.session,
+                    err.message()
+                );
                 EXIT_FAILURE
             }
         };
@@ -484,8 +489,12 @@ fn runner_options(
         crate::build_provider(&cfg).map_err(|e| format!("no LLM provider: {}", e.message()))?;
     let data_dir =
         resolve_data_dir(opt).map_err(|_| "cannot resolve the data directory".to_string())?;
-    let mut sub =
-        h_agent_subagent::Options::new(provider, data_dir, workspace.to_string(), model.to_string());
+    let mut sub = h_agent_subagent::Options::new(
+        provider,
+        data_dir,
+        workspace.to_string(),
+        model.to_string(),
+    );
     sub.system = String::new();
     Ok(sub)
 }
@@ -863,7 +872,7 @@ mod tests {
 
     #[test]
     fn interrupt_writes_a_marker_next_to_the_child_log() {
-        let root = std::env::temp_dir().join(format!("agent-cli-int-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("h-agent-cli-int-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let opt = Options {
             data_dir: root.to_string_lossy().into_owned(),
@@ -919,7 +928,7 @@ mod tests {
     /// A data directory holding one session log with only its `session/start`
     /// row: a session that exists and started no children.
     fn seeded_root(label: &str) -> (PathBuf, String) {
-        let root = std::env::temp_dir().join(format!("agent-cli-{label}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("h-agent-cli-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let sessions = root.join("sessions");
         std::fs::create_dir_all(&sessions).expect("sessions dir");
@@ -969,7 +978,8 @@ mod tests {
 
     #[test]
     fn tree_of_a_session_that_never_existed_names_it_in_the_failure() {
-        let root = std::env::temp_dir().join(format!("agent-cli-tree-gone-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("h-agent-cli-tree-gone-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let opt = Options {
             data_dir: root.to_string_lossy().into_owned(),
@@ -1030,7 +1040,8 @@ mod tests {
 
     #[test]
     fn a_caller_that_cannot_be_identified_is_refused_before_the_marker_is_written() {
-        let root = std::env::temp_dir().join(format!("agent-cli-int-deny-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("h-agent-cli-int-deny-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let opt = Options {
             data_dir: root.to_string_lossy().into_owned(),

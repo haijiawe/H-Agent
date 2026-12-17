@@ -34,12 +34,12 @@ use std::path::{Path, PathBuf};
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use crate::job_windows::close_handle;
-use crate::windows::{child_command_line, is_temp_dir};
 #[cfg(test)]
 use crate::windows::quote_argument;
+use crate::windows::{child_command_line, is_temp_dir};
 
 /// The channel the harness uses to tell its own re-executed self what to confine.
-pub(crate) const HELPER_ENV: &str = "AGENT_SANDBOX_ACL_SPEC";
+pub(crate) const HELPER_ENV: &str = "H_AGENT_SANDBOX_ACL_SPEC";
 
 type Sid = *mut c_void;
 type Acl = *mut c_void;
@@ -388,7 +388,7 @@ fn scratch_dir(workspace: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("agent-scratch")
+    base.join("h-agent-scratch")
         .join(format!("{hash:016x}-{}-{nanos}", std::process::id()))
 }
 

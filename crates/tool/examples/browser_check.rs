@@ -71,7 +71,7 @@ fn run() -> Result<(), String> {
 
     // Optional real-network smoke: only runs when the operator supplies a URL.
     // The gate never sets this, so a machine without network still passes.
-    if let Ok(url) = std::env::var("AGENT_BROWSER_REMOTE_URL") {
+    if let Ok(url) = std::env::var("H_AGENT_BROWSER_REMOTE_URL") {
         let remote = BrowserCheck::new().call(Call::new(
             "browser-check-remote",
             "browser_check",

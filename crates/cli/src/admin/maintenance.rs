@@ -109,7 +109,7 @@ impl Admin for Maintenance {
             return Err(map_worktree_error(&result.code, &result.output));
         }
         let root = Path::new(workspace)
-            .join(".agent/worktrees")
+            .join(".h-agent/worktrees")
             .display()
             .to_string();
         let mut worktrees = Vec::new();

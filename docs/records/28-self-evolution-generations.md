@@ -49,7 +49,7 @@ G10 全绿之后，`self skill --from G10 --name xlsx-sheet-selection --smoke-ca
 - `h-agent skill install --force` 能把技能装进临时 root；
 - 正文有 `When to use / Procedure / Verification / Pitfalls` 四段；
 - `cargo test --offline -p h-agent-cli` 通过；
-- 在临时 `AGENT_HOME` 下重跑 G10，技能被同一个扫描器加载，卡仍然 `PASS`。
+- 在临时 `H_AGENT_HOME` 下重跑 G10，技能被同一个扫描器加载，卡仍然 `PASS`。
 
 全部通过后才提交、打 `evolve/gen-0002`、写一条 `baseline="skill"` 的账本。技能正文明确
 写了“`--sheet` 只筛选 sheet，公式仍是字面字符串，`total` 要自己按引用单元格算”，这把
@@ -104,7 +104,7 @@ self habit: this is my work log, not a scorecard.
     H2 [medium] fs_edit keeps hitting a policy refusal, not a tool bug
 ```
 
-产物：`C:\Users\MSUser\.agent\habit\habit-1796474317489-18844-000\report.md`。
+产物：`C:\Users\MSUser\.h-agent\habit\habit-1796474317489-18844-000\report.md`。
 这是本机真实日志的摘要，不是基准排名；下一次复跑同一个 H-Agent 的计数是否下降，才是这一代
 是否有效的判据。
 
@@ -446,7 +446,7 @@ self review（只读审核）: evolve/gen-0001..evolve/gen-0002
 `已进化`。新版审核不会再把两者混在一起：变差的一代显示 `已应用（复测变差）`，
 只有 `better` 才显示 `已进化`。
 
-旧版默认就是中文输出；当前版本仍默认中文，`--lang en` 或 `AGENT_LANG=en` 会切回英文帮助和英文报告，`--json`
+旧版默认就是中文输出；当前版本仍默认中文，`--lang en` 或 `H_AGENT_LANG=en` 会切回英文帮助和英文报告，`--json`
 的键不受影响。需要把审核当门禁时用 `self review --fail-on-worse`：报告照常打印，只要有一侧
 是 `worse` 就以 1 退出。审核还要求 `--from` 是 `--to` 的祖先，并只把 `HEAD` 历史里的
 `evolve/gen-*` 当作主线代际。

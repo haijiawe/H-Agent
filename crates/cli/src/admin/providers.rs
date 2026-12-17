@@ -19,7 +19,7 @@ use h_agent_server::{ModelDefaults, ProviderAccount, ProviderLine, ProviderRepor
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CredentialProbe {
     pub token_file: bool,
-    /// `AGENT_API_KEY` is set and non-blank.
+    /// `H_AGENT_API_KEY` is set and non-blank.
     pub api_key: bool,
 }
 
@@ -41,7 +41,7 @@ impl CredentialProbe {
         } else {
             false
         };
-        let api_key = std::env::var("AGENT_API_KEY")
+        let api_key = std::env::var("H_AGENT_API_KEY")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false);
         Self {
@@ -203,7 +203,7 @@ pub fn report_with(cfg: &Config, model: &str, probe: CredentialProbe) -> Provide
 /// The canonical line id the process is using.
 ///
 /// Order matters: `config.provider` is the operator's explicit dialect, then the
-/// OAuth preset (which is what a token login records), then `AGENT_PROVIDER`,
+/// OAuth preset (which is what a token login records), then `H_AGENT_PROVIDER`,
 /// then the historical OpenAI-compatible default.
 fn active_id(cfg: &Config) -> String {
     let explicit = cfg.provider.trim();
@@ -214,7 +214,7 @@ fn active_id(cfg: &Config) -> String {
     if !preset.trim().is_empty() {
         return canonical(&preset);
     }
-    let env = std::env::var("AGENT_PROVIDER").unwrap_or_default();
+    let env = std::env::var("H_AGENT_PROVIDER").unwrap_or_default();
     if env.trim().is_empty() {
         "openai".to_string()
     } else {
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(report.auth, "api-key");
         assert_eq!(report.credential, "environment");
         let json = serde_json::to_string(&report).expect("encode");
-        assert!(!json.contains("AGENT_API_KEY"));
+        assert!(!json.contains("H_AGENT_API_KEY"));
         assert!(!json.contains("relay-model-secret"));
     }
 

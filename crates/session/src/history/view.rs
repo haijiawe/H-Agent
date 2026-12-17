@@ -53,9 +53,7 @@ pub fn resolve_title(renamed_to: &str, titled: &str, fallback: Option<&str>) -> 
     } else if !titled.trim().is_empty() {
         title_from_text(titled).unwrap_or_default()
     } else {
-        fallback
-            .and_then(title_from_text)
-            .unwrap_or_default()
+        fallback.and_then(title_from_text).unwrap_or_default()
     }
 }
 

@@ -167,7 +167,7 @@ impl Fixture {
         let origin = format!("http://{}", self.addr);
         let content_type = "application/json; charset=utf-8";
         let mut headers = vec![
-            ("X-AGENT-Protocol", "1"),
+            ("X-H-Agent-Protocol", "1"),
             ("Origin", origin.as_str()),
             ("Authorization", bearer.as_str()),
             ("Content-Type", content_type),
@@ -279,7 +279,7 @@ fn connect_ws(fixture: &Fixture, session: &str) -> TcpStream {
          Connection: keep-alive, Upgrade\r\n\
          Sec-WebSocket-Key: {key}\r\n\
          Sec-WebSocket-Version: 13\r\n\
-         X-AGENT-Protocol: 1\r\n\
+         X-H-Agent-Protocol: 1\r\n\
          Origin: {origin}\r\n\
          Authorization: {bearer}\r\n\r\n",
         fixture.addr
@@ -395,7 +395,7 @@ fn websocket_snapshot_backlog_live_ping_and_close() {
          Connection: keep-alive, Upgrade\r\n\
          Sec-WebSocket-Key: {key}\r\n\
          Sec-WebSocket-Version: 13\r\n\
-         X-AGENT-Protocol: 1\r\n\
+         X-H-Agent-Protocol: 1\r\n\
          Origin: {origin}\r\n\
          Authorization: {bearer}\r\n\r\n",
         fixture.addr
@@ -414,7 +414,7 @@ fn websocket_snapshot_backlog_live_ping_and_close() {
         head.starts_with("HTTP/1.1 101 Switching Protocols"),
         "{head}"
     );
-    assert!(head.contains("X-AGENT-Protocol: 1"), "{head}");
+    assert!(head.contains("X-H-Agent-Protocol: 1"), "{head}");
     assert!(head.contains("Sec-WebSocket-Accept:"), "{head}");
 
     let mut accept_value = String::new();
@@ -487,7 +487,7 @@ fn read_upgrade_head(stream: &mut TcpStream) -> String {
 }
 
 /// A browser-shaped upgrade: cookie credential, subprotocol version, and no
-/// `Authorization` or `X-AGENT-Protocol` header at all.
+/// `Authorization` or `X-H-Agent-Protocol` header at all.
 const WS_PADDED_KEY: &str = "4P9nCkKqC5XSj9D3a7utoQ==";
 /// SHA-1 of `WS_PADDED_KEY` plus the RFC 6455 GUID, base64 with padding.
 const WS_PADDED_ACCEPT: &str = "uYxl2aMFAJzUVMCCqNX8cPhh+8U=";
@@ -539,7 +539,7 @@ fn the_shell_sets_the_cookie_for_the_printed_token() {
     assert_eq!(
         cookie,
         format!(
-            "agent_token={}; HttpOnly; SameSite=Strict; Path=/",
+            "h_agent_token={}; HttpOnly; SameSite=Strict; Path=/",
             fixture.token
         )
     );
@@ -560,7 +560,7 @@ fn a_browser_style_upgrade_authenticates_by_cookie_and_names_its_subprotocol() {
         "a handshake with no credential must be refused: {head}"
     );
 
-    let cookie = format!("agent_token={}", fixture.token);
+    let cookie = format!("h_agent_token={}", fixture.token);
     let mut stream = browser_upgrade(&fixture.addr.to_string(), &session, Some(&cookie));
     let head = read_upgrade_head(&mut stream);
     assert!(
@@ -596,7 +596,7 @@ fn websocket_policy_failure_before_upgrade_is_http() {
         "GET",
         &format!("/api/sessions/{session}/stream"),
         &[
-            ("X-AGENT-Protocol", "1"),
+            ("X-H-Agent-Protocol", "1"),
             ("Origin", "http://example.com"),
             ("Authorization", bearer.as_str()),
             ("Connection", "Upgrade"),
@@ -700,11 +700,11 @@ fn shutdown_route_acknowledges_and_requires_post() {
 #[test]
 fn cookie_auth_and_loopback_only_binding() {
     let fixture = Fixture::default();
-    let cookie = format!("agent_token={}", fixture.token);
+    let cookie = format!("h_agent_token={}", fixture.token);
     let (status, _, _) = fixture.raw_request(
         "GET",
         "/api/sessions",
-        &[("X-AGENT-Protocol", "1"), ("Cookie", cookie.as_str())],
+        &[("X-H-Agent-Protocol", "1"), ("Cookie", cookie.as_str())],
         &[],
     );
     assert_eq!(status, 200, "cookie is an accepted credential");
@@ -785,7 +785,7 @@ fn a_non_ascii_or_non_utf8_authorization_header_is_a_401_not_a_panic() {
     let (status, _, _) = fixture.raw_request(
         "GET",
         "/api/sessions",
-        &[("X-AGENT-Protocol", "1"), ("Authorization", "abcdefé")],
+        &[("X-H-Agent-Protocol", "1"), ("Authorization", "abcdefé")],
         &[],
     );
     assert_eq!(status, 401, "a non-ASCII bearer is not a credential");
@@ -794,7 +794,7 @@ fn a_non_ascii_or_non_utf8_authorization_header_is_a_401_not_a_panic() {
     // beginning at byte 5 spans byte 7, which is the other way to cut a code
     // point; send the bytes rather than a Rust `&str` so this stays a wire test.
     let mut request = format!(
-        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nX-AGENT-Protocol: 1\r\nAuthorization: ",
+        "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nX-H-Agent-Protocol: 1\r\nAuthorization: ",
         fixture.addr
     )
     .into_bytes();

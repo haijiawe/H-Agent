@@ -717,7 +717,7 @@ pub struct CustomProviderConfig {
     pub models: Vec<CustomModelConfig>,
 }
 
-/// User-level configuration stored in `$AGENT_HOME/config.json`.
+/// User-level configuration stored in `$H_AGENT_HOME/config.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -727,10 +727,10 @@ pub struct Config {
     pub model: String,
     /// Wire dialect the LLM client speaks: `openai`, `anthropic`, `gemini`,
     /// `responses` or `codex`. Empty keeps the historical behaviour
-    /// (`AGENT_PROVIDER`, then OpenAI-compatible). This names a protocol, not a
+    /// (`H_AGENT_PROVIDER`, then OpenAI-compatible). This names a protocol, not a
     /// vendor: a gateway can expose any of them.
     pub provider: String,
-    /// Provider base URL. Empty falls back to `AGENT_BASE_URL`, then a
+    /// Provider base URL. Empty falls back to `H_AGENT_BASE_URL`, then a
     /// preset's endpoint, then the OpenAI default.
     pub base_url: String,
     /// Operator-defined platforms. Built-in subscription lines stay compiled in;
@@ -1042,7 +1042,7 @@ pub struct SessionConfig {
 pub struct OAuthConfig {
     /// Built-in subscription preset from [`subscription::LINES`]. OAuth lines
     /// fill their public endpoints; API-key lines only record the line and let
-    /// `h-agent auth login` store `AGENT_API_KEY`. Empty means a custom
+    /// `h-agent auth login` store `H_AGENT_API_KEY`. Empty means a custom
     /// registration.
     pub preset: String,
     /// Account name inside a built-in line. Empty is the historical default
@@ -1334,7 +1334,7 @@ impl OAuthConfig {
             }
             "relayone" => {
                 // An API-key line. Selecting the preset only gives the token
-                // store a name; `h-agent auth login` reads AGENT_API_KEY once
+                // store a name; `h-agent auth login` reads H_AGENT_API_KEY once
                 // and keeps it beside the OAuth tokens.
                 out.preset = "relayone".to_string();
             }
@@ -2954,17 +2954,17 @@ pub fn load(path: &Path) -> Result<Config> {
     Config::load(path)
 }
 
-/// `$AGENT_HOME` when set, else `~/.agent`.
+/// `$H_AGENT_HOME` when set, else `~/.h-agent`.
 ///
 /// There is no fallback to the retired name: 0.2.0 is a rename, not a
 /// compatibility layer. Existing local sessions are test data, not a migration
 /// obligation.
 pub fn home_dir() -> Result<PathBuf> {
-    if let Some(value) = nonempty_var("AGENT_HOME") {
+    if let Some(value) = nonempty_var("H_AGENT_HOME") {
         return Ok(PathBuf::from(value));
     }
     match user_home_dir() {
-        Some(home) => Ok(home.join(".agent")),
+        Some(home) => Ok(home.join(".h-agent")),
         None => Err(Error::new(
             ErrorKind::NotFound,
             "config: locate home directory: no home directory in the environment",
@@ -2972,10 +2972,10 @@ pub fn home_dir() -> Result<PathBuf> {
     }
 }
 
-/// The operating system's user home, independent of `AGENT_HOME`.
+/// The operating system's user home, independent of `H_AGENT_HOME`.
 ///
 /// `~` in a skill root means the user's home as the shell means it; using
-/// `home_dir()` there would expand it to `$AGENT_HOME`, which is a different
+/// `home_dir()` there would expand it to `$H_AGENT_HOME`, which is a different
 /// directory when an operator points H at a custom home.
 fn user_home_dir() -> Option<PathBuf> {
     if cfg!(windows) {

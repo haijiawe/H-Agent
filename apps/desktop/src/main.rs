@@ -168,7 +168,7 @@ fn start_server(args: &[String]) -> (Result<String, String>, Option<Child>) {
         Err(error) => {
             return (
                 Err(format!(
-                    "could not start {program}: {error}. Set AGENT_BIN to the path of the H-Agent binary."
+                    "could not start {program}: {error}. Set H_AGENT_BIN to the path of the H-Agent binary."
                 )),
                 None,
             )
@@ -251,12 +251,12 @@ fn wait_for_url(lines: &Receiver<String>) -> Result<String, String> {
 
 /// Where the H-Agent binary is.
 ///
-/// `AGENT_BIN` wins, then a sibling of this executable (the layout the
+/// `H_AGENT_BIN` wins, then a sibling of this executable (the layout the
 /// installer scripts produce), then whatever is on `PATH`. A shell that guessed wrong
 /// silently would start a *different* build than the one beside it, which is the
 /// kind of bug that makes a fixed defect look unfixed.
 fn server_program() -> String {
-    if let Ok(explicit) = std::env::var("AGENT_BIN") {
+    if let Ok(explicit) = std::env::var("H_AGENT_BIN") {
         if !explicit.trim().is_empty() {
             return explicit;
         }
@@ -330,7 +330,7 @@ fn error_script(problem: &str) -> String {
          <p style=\"color:#ff8a3d\">{escaped}</p>\
          <p style=\"color:#8b8f98\">把窗口该用的参数传给它，例如<br>\
          <code>h-agent-desktop --model deepseek-chat</code><br>\
-         或者把 AGENT_BIN 指向 H-Agent 可执行文件。</p></div>"
+         或者把 H_AGENT_BIN 指向 H-Agent 可执行文件。</p></div>"
     );
     let literal = js_string(&html);
     format!(

@@ -717,7 +717,11 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let _ = stdout.write_all(report.markdown.as_bytes());
     if let Some(info) = report.publish.as_ref() {
         if let Some(pull) = info.pull_request.as_ref() {
-            let _ = writeln!(stderr, "h-agent pr: published #{} {}", pull.number, pull.url);
+            let _ = writeln!(
+                stderr,
+                "h-agent pr: published #{} {}",
+                pull.number, pull.url
+            );
         }
         if let Some(error) = info.error.as_deref() {
             let _ = writeln!(stderr, "h-agent pr: publish: {error}");
@@ -1150,7 +1154,7 @@ fn stored_github_token() -> Result<String, String> {
     match crate::github_credential::load() {
         Ok(Some(token)) => crate::github_credential::validate(&token).map(str::to_string),
         Ok(None) => Err(
-            "no GitHub token; run `h-agent github save --token-stdin`, set GITHUB_PAT, GITHUB_TOKEN or GH_TOKEN, or point AGENT_CREDENTIALS at a credentials file"
+            "no GitHub token; run `h-agent github save --token-stdin`, set GITHUB_PAT, GITHUB_TOKEN or GH_TOKEN, or point H_AGENT_CREDENTIALS at a credentials file"
                 .to_string(),
         ),
         Err(error) => Err(error),
@@ -1184,7 +1188,7 @@ fn github_token(from_stdin: bool) -> Result<String, String> {
         }
         return Ok(value.to_string());
     }
-    let Ok(path) = std::env::var("AGENT_CREDENTIALS") else {
+    let Ok(path) = std::env::var("H_AGENT_CREDENTIALS") else {
         // Last resort: the one token saved in the OS credential store. An
         // explicit environment variable or credentials file still wins, so a
         // script that sets a token for one run is not silently overridden.

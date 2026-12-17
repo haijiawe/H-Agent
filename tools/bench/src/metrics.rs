@@ -76,11 +76,11 @@ pub fn find_agent_binary(root: &Path) -> Result<PathBuf, String> {
         .current_dir(root);
     // Network policy belongs to the caller, not to the harness: a hosted
     // runner starts with an empty registry and must be allowed to download,
-    // while the offline development box sets `AGENT_BENCH_OFFLINE=1`. Passing
+    // while the offline development box sets `H_AGENT_BENCH_OFFLINE=1`. Passing
     // `--offline` unconditionally is how the first bench workflow died with
     // "failed to download aho-corasick ... --offline was specified".
     if matches!(
-        std::env::var("AGENT_BENCH_OFFLINE").as_deref(),
+        std::env::var("H_AGENT_BENCH_OFFLINE").as_deref(),
         Ok("1") | Ok("true")
     ) {
         command.arg("--offline");
@@ -593,7 +593,7 @@ pub const METRICS: [(&str, &str); 12] = [
 /// each metric runs in a fresh `h-agent-bench`, so a previous metric's writes,
 /// page cache or disk queue cannot decide this one's number.
 ///
-/// `AGENT_BENCH_BINARY` is set by the parent to the path it already built;
+/// `H_AGENT_BENCH_BINARY` is set by the parent to the path it already built;
 /// when run by hand, `version_startup` falls back to building it.
 pub fn run_metric(name: &str, root: &Path) -> Result<MetricRow, String> {
     let unit = METRICS
@@ -612,7 +612,7 @@ pub fn run_metric(name: &str, root: &Path) -> Result<MetricRow, String> {
         })?;
     let stat = match name {
         "version_startup" => {
-            let binary = match std::env::var_os("AGENT_BENCH_BINARY") {
+            let binary = match std::env::var_os("H_AGENT_BENCH_BINARY") {
                 Some(path) if Path::new(&path).is_file() => PathBuf::from(path),
                 _ => find_agent_binary(root)?,
             };
@@ -684,7 +684,7 @@ fn run_metric_child(
     let output = Command::new(executable)
         .arg("-metric")
         .arg(name)
-        .env("AGENT_BENCH_BINARY", binary)
+        .env("H_AGENT_BENCH_BINARY", binary)
         .current_dir(root)
         .output()
         .map_err(|e| format!("bench: cannot launch the {name} child: {e}"))?;

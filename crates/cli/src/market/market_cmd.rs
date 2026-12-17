@@ -110,7 +110,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "verify" => verify(&store, &opt, &positional, stdout, stderr),
         "pack" => pack(&opt, &positional, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent market: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent market: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -978,7 +981,10 @@ mod tests {
             "the entry was replaced, not duplicated"
         );
         let tarball = std::fs::read(out.join("dup-1.0.0.tar.gz")).expect("tarball");
-        assert_eq!(index.bundles[0].sha256, h_agent_market::sha256_hex(&tarball));
+        assert_eq!(
+            index.bundles[0].sha256,
+            h_agent_market::sha256_hex(&tarball)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

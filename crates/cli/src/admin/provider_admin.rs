@@ -258,7 +258,7 @@ impl ProviderAdmin {
         {
             return "token-file";
         }
-        if std::env::var("AGENT_API_KEY")
+        if std::env::var("H_AGENT_API_KEY")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false)
         {
@@ -999,7 +999,11 @@ impl Admin for ProviderAdmin {
             let api = crate::llm_options(&cfg).api;
             if !matches!(
                 api,
-                Some(h_agent_llm::Api::OpenAi | h_agent_llm::Api::Responses | h_agent_llm::Api::Codex)
+                Some(
+                    h_agent_llm::Api::OpenAi
+                        | h_agent_llm::Api::Responses
+                        | h_agent_llm::Api::Codex
+                )
             ) {
                 return Err(AdminError::bad(
                     "思考强度只对 OpenAI/Responses 协议生效；当前线路没有这个字段",
@@ -1085,7 +1089,11 @@ impl Admin for ProviderAdmin {
             let api = crate::llm_options(&cfg).api;
             if !matches!(
                 api,
-                Some(h_agent_llm::Api::OpenAi | h_agent_llm::Api::Responses | h_agent_llm::Api::Codex)
+                Some(
+                    h_agent_llm::Api::OpenAi
+                        | h_agent_llm::Api::Responses
+                        | h_agent_llm::Api::Codex
+                )
             ) {
                 return Err(AdminError::bad(
                     "思考强度只对 OpenAI/Responses 协议生效；当前线路没有这个字段",
@@ -1215,7 +1223,7 @@ fn probe_failure(
     // The public reply stays one line: a provider body can echo a prompt or a
     // key fragment. A maintainer chasing a transport failure on a hosted runner
     // can ask for the underlying error on stderr without changing the API.
-    if std::env::var_os("AGENT_PROBE_DEBUG").is_some() {
+    if std::env::var_os("H_AGENT_PROBE_DEBUG").is_some() {
         eprintln!(
             "provider probe failed: provider={provider} model={model} kind={:?} message={}",
             error.kind(),
@@ -1317,7 +1325,7 @@ fn catalog_failure(
     started: std::time::Instant,
     error: h_agent_core::Error,
 ) -> CatalogReply {
-    if std::env::var_os("AGENT_PROBE_DEBUG").is_some() {
+    if std::env::var_os("H_AGENT_PROBE_DEBUG").is_some() {
         eprintln!(
             "provider catalogue failed: provider={provider} kind={:?} message={}",
             error.kind(),

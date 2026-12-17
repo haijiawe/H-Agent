@@ -88,7 +88,8 @@ impl MemoryTool {
     }
 
     fn recall(&self, args: &Value, scope: &str, workspace: &str) -> Result {
-        let mut list = match h_agent_server::memory_route::report(&self.data_dir, scope, workspace) {
+        let mut list = match h_agent_server::memory_route::report(&self.data_dir, scope, workspace)
+        {
             Ok(list) => list,
             Err(problem) => return problem_result(problem),
         };

@@ -9,12 +9,12 @@ function worktrees(overrides: Partial<WorktreeReport> = {}): WorktreeReport {
     worktrees: [
       {
         name: 'turn-1',
-        path: 'C:/ws/.agent/worktrees/turn-1',
+        path: 'C:/ws/.h-agent/worktrees/turn-1',
         branch: 'turn-1',
         managed: false,
       },
     ],
-    root: 'C:/ws/.agent/worktrees',
+    root: 'C:/ws/.h-agent/worktrees',
     diagnostics: [],
     ...overrides,
   };
@@ -32,7 +32,7 @@ function checkpoints(overrides: Partial<CheckpointReport> = {}): CheckpointRepor
         bytes: 12,
       },
     ],
-    path: 'C:/ws/.agent/checkpoints',
+    path: 'C:/ws/.h-agent/checkpoints',
     diagnostics: [],
     ...overrides,
   };
@@ -46,7 +46,7 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
         worktrees: [
           {
             name,
-            path: `C:/ws/.agent/worktrees/${name}`,
+            path: `C:/ws/.h-agent/worktrees/${name}`,
             branch: name,
             managed: false,
           },
@@ -73,7 +73,7 @@ describe('MaintenancePanel', () => {
         worktrees: [
           {
             name,
-            path: `C:/ws/.agent/worktrees/${name}`,
+            path: `C:/ws/.h-agent/worktrees/${name}`,
             branch: name,
             managed: false,
           },
@@ -85,7 +85,7 @@ describe('MaintenancePanel', () => {
 
     await waitFor(() => view.container.querySelectorAll('.hs-maint-row').length === 1);
     expect(view.container.textContent).toContain('turn-1');
-    expect(view.container.textContent).toContain('C:/ws/.agent/worktrees');
+    expect(view.container.textContent).toContain('C:/ws/.h-agent/worktrees');
 
     const input = view.container.querySelector<HTMLInputElement>('.hs-maint-field input');
     if (input === null) throw new Error('missing worktree name input');

@@ -7,9 +7,9 @@ mod common;
 
 use std::sync::Arc;
 
+use common::*;
 use h_agent_core::{Event, EventType};
 use h_agent_subagent::{CallContext, Inherit, Options, Runner};
-use common::*;
 use serde_json::json;
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
@@ -77,7 +77,9 @@ fn parent_log(dir: &TempDir) -> h_agent_core::Event {
         Event::new(
             "parent",
             EventType::TOOL_CALL,
-            Some(json!({"callId": "s1", "name": "structured_output", "args": {"answer": "from parent"}})),
+            Some(
+                json!({"callId": "s1", "name": "structured_output", "args": {"answer": "from parent"}}),
+            ),
         ),
         Event::new(
             "parent",
@@ -185,12 +187,19 @@ fn fork_copies_only_completed_parent_turns_and_records_provenance() {
     // structured_output submission must not be mistaken for the child's own.
     assert_eq!(child.usage.input_tokens, 0);
     assert_eq!(child.usage.output_tokens, 0);
-    assert_eq!(child.turns, 1, "copied parent turns are context, not child turns");
+    assert_eq!(
+        child.turns, 1,
+        "copied parent turns are context, not child turns"
+    );
     assert_eq!(child.text, "forked answer");
     let timing = h_agent_subagent::of_child(dir.path(), &child.id).expect("child timing");
     assert_eq!(timing.turns, 1, "timing counts only the child's own turns");
     assert!(child.structured.is_none());
-    assert_eq!(count(&events, "tool/call"), 1, "only the ordinary parent tool call survives");
+    assert_eq!(
+        count(&events, "tool/call"),
+        1,
+        "only the ordinary parent tool call survives"
+    );
     assert_eq!(count(&events, "tool/result"), 1);
     assert_eq!(
         payload(first(&events, "tool/call").expect("tool call"))["name"],
@@ -236,7 +245,10 @@ fn fork_with_no_completed_parent_turn_starts_empty_and_still_records_the_source(
     assert_eq!(descriptor["forkedFrom"], json!("parent"));
     assert_eq!(descriptor["forkedAtSeq"], json!(0));
     assert_eq!(count(&events, "user/message"), 1);
-    assert_eq!(payload(first(&events, "user/message").unwrap())["text"], json!("child task"));
+    assert_eq!(
+        payload(first(&events, "user/message").unwrap())["text"],
+        json!("child task")
+    );
 }
 
 #[test]
@@ -253,7 +265,10 @@ fn fork_with_a_missing_parent_log_fails_closed() {
         err.message()
     );
     assert!(provider.requests().is_empty(), "no model request may run");
-    assert!(child_ids(dir.path()).is_empty(), "no child log may be created");
+    assert!(
+        child_ids(dir.path()).is_empty(),
+        "no child log may be created"
+    );
 }
 
 #[test]
@@ -285,9 +300,15 @@ fn fork_is_a_one_time_snapshot_not_a_live_link() {
         .expect("append");
 
     let after = read_events_at(&dir.sessions().join(format!("{}.jsonl", child.id)));
-    assert_eq!(before.len(), after.len(), "child log must not follow the parent");
+    assert_eq!(
+        before.len(),
+        after.len(),
+        "child log must not follow the parent"
+    );
     assert!(
-        !after.iter().any(|event| payload(event).to_string().contains("later parent answer")),
+        !after
+            .iter()
+            .any(|event| payload(event).to_string().contains("later parent answer")),
         "later parent turns must not enter an existing fork"
     );
     assert_eq!(
@@ -312,7 +333,11 @@ fn fork_carries_a_parent_compaction_summary_and_translates_its_range() {
         ))
         .expect("session");
     store
-        .append(&Event::new("parent", EventType::TURN_START, Some(json!({"number": 1}))))
+        .append(&Event::new(
+            "parent",
+            EventType::TURN_START,
+            Some(json!({"number": 1})),
+        ))
         .expect("turn start");
     let old_user = store
         .append(&Event::new(
@@ -380,7 +405,8 @@ fn fork_carries_a_parent_compaction_summary_and_translates_its_range() {
     assert!(
         events
             .iter()
-            .filter(|event| event.typ.as_str() == "user/message" || event.typ.as_str() == "assistant/message")
+            .filter(|event| event.typ.as_str() == "user/message"
+                || event.typ.as_str() == "assistant/message")
             .map(|event| event.seq)
             .collect::<Vec<_>>()
             .iter()
@@ -398,23 +424,33 @@ fn fork_carries_a_parent_compaction_summary_and_translates_its_range() {
         .map(|message| message.content.as_str())
         .collect();
     assert!(
-        contents.iter().any(|text| text.contains("compacted parent context")),
+        contents
+            .iter()
+            .any(|text| text.contains("compacted parent context")),
         "summary must reach the child model: {contents:?}"
     );
     assert!(
-        contents.iter().any(|text| text.contains("recent parent question")),
+        contents
+            .iter()
+            .any(|text| text.contains("recent parent question")),
         "{contents:?}"
     );
     assert!(
-        contents.iter().any(|text| text.contains("recent parent answer")),
+        contents
+            .iter()
+            .any(|text| text.contains("recent parent answer")),
         "{contents:?}"
     );
     assert!(
-        !contents.iter().any(|text| text.contains("old compacted question")),
+        !contents
+            .iter()
+            .any(|text| text.contains("old compacted question")),
         "summarised parent messages stay hidden: {contents:?}"
     );
     assert!(
-        !contents.iter().any(|text| text.contains("old compacted answer")),
+        !contents
+            .iter()
+            .any(|text| text.contains("old compacted answer")),
         "summarised parent messages stay hidden: {contents:?}"
     );
 }
@@ -422,7 +458,10 @@ fn fork_carries_a_parent_compaction_summary_and_translates_its_range() {
 #[test]
 fn tool_schema_advertises_inherit_and_decode_keeps_it() {
     let schema = h_agent_subagent::tool_schema();
-    assert_eq!(schema["properties"]["inherit"]["enum"], json!(["fresh", "fork"]));
+    assert_eq!(
+        schema["properties"]["inherit"]["enum"],
+        json!(["fresh", "fork"])
+    );
     let parsed: h_agent_subagent::DelegateArgs =
         serde_json::from_value(json!({"prompt": "x", "inherit": "fork"})).expect("args");
     assert_eq!(parsed.inherit.as_deref(), Some("fork"));

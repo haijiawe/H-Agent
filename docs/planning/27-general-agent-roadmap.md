@@ -189,7 +189,7 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
   码和 stdout/stderr，能挡住“模型提前拼好产物文件”的绕过。
 - `h-agent self skill --from <card> --name <slug>` 把已验证的卡固化成可复用技能：只允许
   写 `skills/<name>/SKILL.md`，要求四段正文和合法 frontmatter，先装到临时 root，再跑
-  仓库门禁；`--smoke-card` 会在临时 `AGENT_HOME` 下复测该卡。`--apply` 提交技能、打
+  仓库门禁；`--smoke-card` 会在临时 `H_AGENT_HOME` 下复测该卡。`--apply` 提交技能、打
   `evolve/gen-NNNN` 标签并写 `codified` 账本。这样每一代不仅有代码 diff，还有可安装的
   流程资产。
 - `h-agent doctor` 增加了六行通用能力：`general.office`、`general.browser`、
@@ -214,7 +214,7 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
 `tools` 是工具调用数（G5 跨两轮共 8 次），不是模型步数。同一次 `h-agent doctor` 的通用段：
 `general.office=OK`（原生 DOCX/XLSX/PPTX，`convert=missing`）、`general.browser=OK`
 （找到 Edge/Chrome）、`general.search=SKIP`（没有 `search.provider`/`search.endpoint`）、
-`general.asr=SKIP`（没有 `AGENT_ASR_CMD`）、`general.ocr=SKIP`（PATH 上没有
+`general.asr=SKIP`（没有 `H_AGENT_ASR_CMD`）、`general.ocr=SKIP`（PATH 上没有
 `tesseract`）、`general.data=SKIP`（PATH 上没有 `sqlite3`；CSV/JSON 仍可经
 `fs_read` + shell 读取）。
 
@@ -341,7 +341,7 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
      `cancelled` / `interrupted` 且空闲时，会话页同时给出“继续这一轮”“重试上一轮”
      “放弃这一轮”。继续发送一条明确的新用户消息，让模型从当前进度往下做；重试沿用
      服务端日志里的原提示词；放弃只把这一轮写进本机浏览器的
-     `agent.dismissed-turn.<session>`，不改日志、不伪造事件，刷新后仍不再提示。
+     `h-agent.dismissed-turn.<session>`，不改日志、不伪造事件，刷新后仍不再提示。
 2. **Provider/模型**
    - 已落地 `GET /api/providers/providers.ts`：线路名、provider、模型、协议、端点、上下
      文窗口、凭据来源与备用线路；绝不返回密钥。设置页有“模型与线路”一节。
@@ -421,7 +421,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
    - 不在第一版内置 OAuth 客户端；复用 Provider/MCP 的 token 存储与回调。
 5. **多模态**
    - OCR：接本地或外部命令，输出文本 + 坐标 + 置信度；缺引擎时明确不可用。
-   - ASR：把 `AGENT_ASR_CMD` 升级为一等 `transcribe` 工具；长音频分段、带时间戳。
+   - ASR：把 `H_AGENT_ASR_CMD` 升级为一等 `transcribe` 工具；长音频分段、带时间戳。
    - 图像生成/编辑：先做可选 provider 适配器，不把生成模型塞进核心二进制。
 
 **验收**：G1–G4 各一条 golden 任务产出可打开的文件；研究报告的每个事实句有来源；

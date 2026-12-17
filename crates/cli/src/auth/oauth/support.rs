@@ -506,8 +506,8 @@ pub(crate) fn url_encode(value: &str) -> String {
     h_agent_core::codec::percent_encode(value)
 }
 
-pub(crate) use h_agent_core::codec::percent_decode;
 pub(crate) use h_agent_core::codec::base64_url_decode as base64url_decode;
+pub(crate) use h_agent_core::codec::percent_decode;
 
 pub(super) fn unix_now() -> i64 {
     SystemTime::now()

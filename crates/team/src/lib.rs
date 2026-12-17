@@ -64,12 +64,12 @@ pub mod worker;
 #[path = "execution/workflow.rs"]
 pub mod workflow;
 
-pub use h_agent_run::{
-    valid_name, RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, MAX_NAME_LEN, RUN_FILE,
-};
 pub use board::{
     Board, NewTask, Problem, ProblemKind, ScopeWarning, Status, Task, TaskPatch, BOARD_FILE,
     BOARD_VERSION,
+};
+pub use h_agent_run::{
+    valid_name, RunRecord, RunStatus, RunStore, DEFAULT_LEASE_MS, MAX_NAME_LEN, RUN_FILE,
 };
 pub use journal::{Entry, Journal, JournalRead, LeadTxn, JOURNAL_DIR};
 pub use mailbox::{Drain, Mailbox, Message, INBOX_DIR};

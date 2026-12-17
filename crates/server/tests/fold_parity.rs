@@ -11,9 +11,9 @@
 use std::fs;
 use std::path::Path;
 
+use common::Fixture;
 use h_agent_core::Event;
 use h_agent_session::{Projection, SessionView};
-use common::Fixture;
 use serde_json::{json, Value};
 
 mod common;

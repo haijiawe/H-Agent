@@ -2111,7 +2111,7 @@ const EN_EXTRA: Record<string, string> = {
   "settings.custom.baseUrl": "Base URL",
   "settings.custom.advanced": "Advanced",
   "settings.custom.apiKeyEnv": "Credential environment variable",
-  "settings.custom.apiKeyEnvHint": "Optional. When set, the key is read from this variable; if it is missing, the saved token or the global AGENT_API_KEY is used.",
+  "settings.custom.apiKeyEnvHint": "Optional. When set, the key is read from this variable; if it is missing, the saved token or the global H_AGENT_API_KEY is used.",
   "settings.custom.key": "API key",
   "settings.custom.keyPlaceholder": "sk-… (leave blank to set later)",
   "settings.custom.keyKeepPlaceholder": "Leave blank to keep the stored credential",

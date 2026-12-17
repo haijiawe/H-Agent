@@ -7,10 +7,10 @@ mod common;
 
 use std::sync::Arc;
 
+use common::*;
 use h_agent_agent::Cancel;
 use h_agent_subagent::{CallContext, Delivery, Mode, Options, Runner};
 use h_agent_tool::Call;
-use common::*;
 
 const FIXED_NOW_MS: i64 = 1_777_863_721_000;
 
@@ -42,7 +42,10 @@ fn child_events(dir: &TempDir, id: &str) -> Vec<h_agent_core::Event> {
 fn wait_until(mut ready: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !ready() {
-        assert!(std::time::Instant::now() < deadline, "condition never became true");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition never became true"
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -314,8 +317,9 @@ fn a_spawned_child_leaves_its_settlement_in_the_parent_queue() {
         // a test that hangs forever is worse than one that fails.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            let store = h_agent_session::Store::open(&parent_log, h_agent_session::Options::default())
-                .expect("parent store");
+            let store =
+                h_agent_session::Store::open(&parent_log, h_agent_session::Options::default())
+                    .expect("parent store");
             let mut events = Vec::new();
             store
                 .read_from(0, |ev| {
@@ -550,7 +554,10 @@ fn a_background_delegation_honours_model_system_and_the_requested_mode() {
                 break (path, events);
             }
         }
-        assert!(std::time::Instant::now() < deadline, "background child did not settle");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background child did not settle"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     let (_path, events) = child_id;
@@ -564,7 +571,6 @@ fn a_background_delegation_honours_model_system_and_the_requested_mode() {
         "continuable was not requested, so a background child is one-shot"
     );
     assert_eq!(provider.requests()[0].model, "bg-model");
-
 }
 
 /// Continuing a session asynchronously uses the same child log: the tool
@@ -642,7 +648,11 @@ fn a_background_resume_continues_the_same_child_and_delivers_its_notice_later() 
         let inbox = h_agent_agent::inbox::fold(&events);
         if let Some(msg) = inbox.next_turn.first() {
             assert!(msg.text.contains("second answer"), "{}", msg.text);
-            assert!(msg.text.contains(&id), "the notice names the session: {}", msg.text);
+            assert!(
+                msg.text.contains(&id),
+                "the notice names the session: {}",
+                msg.text
+            );
             assert!(msg.text.contains("continuable"), "{}", msg.text);
             break;
         }
@@ -650,7 +660,11 @@ fn a_background_resume_continues_the_same_child_and_delivers_its_notice_later() 
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let events = child_events(&dir, &id);
-    assert_eq!(count(&events, "turn/end"), 2, "same child log got a second turn");
+    assert_eq!(
+        count(&events, "turn/end"),
+        2,
+        "same child log got a second turn"
+    );
     assert!(last(&events, "session/end").is_none(), "still continuable");
 }
 
@@ -724,7 +738,11 @@ fn an_interrupted_continuable_child_is_resumed_in_place() {
     assert_eq!(resumed.meta["sessionId"], serde_json::json!(id));
     assert_eq!(resumed.meta["turns"], serde_json::json!(2));
     let after = child_events(&dir, &id);
-    assert_eq!(count(&after, "turn/end"), 2, "same child log got the next turn");
+    assert_eq!(
+        count(&after, "turn/end"),
+        2,
+        "same child log got the next turn"
+    );
     assert!(last(&after, "session/end").is_none(), "still continuable");
 }
 

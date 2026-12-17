@@ -4,8 +4,8 @@
 
 mod common;
 
-use h_agent_server::index_route::{Admin, Report, Stats};
 use common::Fixture;
+use h_agent_server::index_route::{Admin, Report, Stats};
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -26,7 +26,7 @@ impl FakeIndex {
     fn report(mode: &str) -> Report {
         Report {
             available: true,
-            db: "C:\\Users\\test\\.agent\\index.db".to_owned(),
+            db: "C:\\Users\\test\\.h-agent\\index.db".to_owned(),
             mode: Some(mode.to_owned()),
             stats: Some(Stats {
                 sessions: 7,
@@ -61,7 +61,7 @@ fn reads_totals_from_the_cli_handle() {
     assert_eq!(status, 200, "{body}");
     let report: Value = serde_json::from_str(&body).expect("JSON report");
     assert_eq!(report["available"], true);
-    assert_eq!(report["db"], "C:\\Users\\test\\.agent\\index.db");
+    assert_eq!(report["db"], "C:\\Users\\test\\.h-agent\\index.db");
     assert_eq!(report["mode"], "read-only");
     assert_eq!(report["stats"]["sessions"], 7);
     assert_eq!(report["stats"]["events"], 91);
@@ -92,7 +92,7 @@ fn a_missing_index_is_reported_as_unavailable_not_zero_rows() {
         struct Missing;
         impl Admin for Missing {
             fn stats(&self) -> Result<Report, String> {
-                Ok(Report::missing("C:\\Users\\test\\.agent\\index.db"))
+                Ok(Report::missing("C:\\Users\\test\\.h-agent\\index.db"))
             }
             fn rebuild(&self) -> Result<Report, String> {
                 unreachable!("the panel only asks for a read first")

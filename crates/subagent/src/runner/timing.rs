@@ -247,4 +247,3 @@ fn take_indexed(open: &mut Vec<(u64, i64)>, index: u64) -> Option<i64> {
     let at = open.iter().position(|(candidate, _)| *candidate == index)?;
     Some(open.remove(at).1)
 }
-

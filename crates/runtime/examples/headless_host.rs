@@ -5,12 +5,12 @@
 //! counterexample to "you must read `crates/cli` to embed the agent".
 //!
 //! Environment:
-//! - `AGENT_MODEL` (required unless the prompt is only `--check`)
-//! - `AGENT_BASE_URL` (optional; the llm client's default is used)
-//! - `AGENT_API_KEY` (optional when the llm client can read it)
-//! - `AGENT_DATA_DIR` (optional; defaults to the config home)
-//! - `AGENT_SESSION` (optional; defaults to `headless`)
-//! - `AGENT_WORKSPACE` (optional; defaults to the current directory)
+//! - `H_AGENT_MODEL` (required unless the prompt is only `--check`)
+//! - `H_AGENT_BASE_URL` (optional; the llm client's default is used)
+//! - `H_AGENT_API_KEY` (optional when the llm client can read it)
+//! - `H_AGENT_DATA_DIR` (optional; defaults to the config home)
+//! - `H_AGENT_SESSION` (optional; defaults to `headless`)
+//! - `H_AGENT_WORKSPACE` (optional; defaults to the current directory)
 //!
 //! Run it with `cargo run -p h-agent-runtime --example headless_host -- --check`
 //! to build the host without spending a model request, then pass a prompt to run
@@ -64,17 +64,17 @@ fn run() -> Result<(), String> {
     cfg.skills.roots.clear();
     cfg.workbench.roots.clear();
 
-    let data_dir = std::env::var("AGENT_DATA_DIR")
+    let data_dir = std::env::var("H_AGENT_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(&cfg.data_dir));
-    let workspace = match std::env::var("AGENT_WORKSPACE") {
+    let workspace = match std::env::var("H_AGENT_WORKSPACE") {
         Ok(path) => PathBuf::from(path),
         Err(_) => std::env::current_dir().map_err(|e| format!("cwd: {e}"))?,
     };
     let workspace = std::fs::canonicalize(&workspace)
         .map_err(|e| format!("workspace {}: {e}", workspace.display()))?;
-    let session = std::env::var("AGENT_SESSION").unwrap_or_else(|_| "headless".into());
-    let model = std::env::var("AGENT_MODEL").unwrap_or_default();
+    let session = std::env::var("H_AGENT_SESSION").unwrap_or_else(|_| "headless".into());
+    let model = std::env::var("H_AGENT_MODEL").unwrap_or_default();
     // `--check` only proves the host can be assembled; it must not require a
     // real model just to construct the loop.
     let model = if check && model.trim().is_empty() {
@@ -90,7 +90,7 @@ fn run() -> Result<(), String> {
 
     let provider: Arc<dyn Provider> = Arc::new(
         Client::new(LlmOptions {
-            base_url: std::env::var("AGENT_BASE_URL").unwrap_or_default(),
+            base_url: std::env::var("H_AGENT_BASE_URL").unwrap_or_default(),
             ..LlmOptions::default()
         })
         .map_err(|e| format!("provider: {}", e.message()))?,
@@ -104,8 +104,8 @@ fn run() -> Result<(), String> {
     spec.wrapper = std::env::current_exe()
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
-    let enforcer =
-        h_agent_sandbox::new(spec.clone(), None).map_err(|e| format!("sandbox: {}", e.message()))?;
+    let enforcer = h_agent_sandbox::new(spec.clone(), None)
+        .map_err(|e| format!("sandbox: {}", e.message()))?;
     let enforcer: Arc<dyn h_agent_sandbox::Enforcer> = Arc::from(enforcer);
     let exec_sandbox = tool_sandbox_with_spec(enforcer, spec);
 
@@ -191,6 +191,6 @@ fn print_usage() {
          \n\
          Builds one sandboxed runtime and one Agent host, then runs one turn.\n\
          --check builds the host without sending a model request.\n\
-         Set AGENT_MODEL before running a prompt."
+         Set H_AGENT_MODEL before running a prompt."
     );
 }

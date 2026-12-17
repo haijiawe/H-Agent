@@ -50,13 +50,7 @@ impl AgentRegistry {
     /// handle; callers that need the old agent stopped must release it first.
     pub fn insert(&self, session_id: impl Into<String>, agent: Arc<Agent>) -> Option<Arc<Agent>> {
         self.lock()
-            .insert(
-                session_id.into(),
-                Entry {
-                    agent,
-                    owner: None,
-                },
-            )
+            .insert(session_id.into(), Entry { agent, owner: None })
             .map(|entry| entry.agent)
     }
 
@@ -414,9 +408,9 @@ impl AgentFactory {
         }
 
         let agent = Arc::new(built);
-        if let Err(error) = self
-            .registry
-            .insert_owned(&self.owner, &data.session_id, Arc::clone(&agent))
+        if let Err(error) =
+            self.registry
+                .insert_owned(&self.owner, &data.session_id, Arc::clone(&agent))
         {
             let _ = agent.cancel(Cause::Disposed, false);
             return Err(error);

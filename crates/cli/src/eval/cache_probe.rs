@@ -314,7 +314,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         }
     };
     if prefix_words == 0 {
-        let _ = writeln!(stderr, "h-agent cache probe: --prefix-words must be positive");
+        let _ = writeln!(
+            stderr,
+            "h-agent cache probe: --prefix-words must be positive"
+        );
         return 2;
     }
 

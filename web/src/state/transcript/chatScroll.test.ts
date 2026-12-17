@@ -20,8 +20,8 @@ describe('会话阅读位置', () => {
   });
 
   it('坏 JSON 与缺字段都当没有，不回一个半个位置', () => {
-    window.localStorage.setItem('agent.chatScroll.broken', '{not json');
-    window.localStorage.setItem('agent.chatScroll.partial', JSON.stringify({ anchorKey: 'x' }));
+    window.localStorage.setItem('h-agent.chatScroll.broken', '{not json');
+    window.localStorage.setItem('h-agent.chatScroll.partial', JSON.stringify({ anchorKey: 'x' }));
     expect(readChatScroll('broken')).toBeNull();
     expect(readChatScroll('partial')).toBeNull();
   });

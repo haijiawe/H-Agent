@@ -560,7 +560,8 @@ fn turn_facts_reads_usage_approvals_and_no_approver_in_one_pass() {
         ))
         .unwrap();
 
-    let facts = h_agent_agent::turn_facts(store.as_ref(), 1, h_agent_tool::executor::CODE_NO_APPROVER);
+    let facts =
+        h_agent_agent::turn_facts(store.as_ref(), 1, h_agent_tool::executor::CODE_NO_APPROVER);
     assert_eq!(facts.usage.input_tokens, 3);
     assert_eq!(facts.usage.output_tokens, 4);
     assert_eq!(facts.approvals.len(), 1);

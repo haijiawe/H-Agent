@@ -45,8 +45,8 @@
 | 同期 | 旧名 `docs/dsh-vs-forge.md`（已改名为右列） | [dsh-vs-agent.md](../comparisons/dsh-vs-agent.md) | 4 处引用 |
 | 2026-12-15 | `h` | `jw` | 26 个 crate 名（`jw-core`…`jw-kernel`）、`jw_*` 模块路径、60 个 `JW_*` 环境变量、`~/.jw`、WS 子协议 `jw.v1`、协议头 `X-JW-Protocol`、`bin/` 下的 `jw.exe`、AppContainer profile 前缀 `jw.sandbox.*`、`localStorage` 的 `jw.*` 键、OpenTelemetry 的 `jw.turn`/`jw.cost.*` 属性名 |
 | 2026-12-16 | `jw` | `wen` | 26 个 crate 名（`wen-core`…`wen-kernel`）、`wen_*` 模块路径、60 个 `WEN_*` 环境变量、`~/.wen`、WS 子协议 `wen.v1`、协议头 `X-WEN-Protocol`、`bin/` 下的 `wen.exe`、AppContainer profile 前缀 `wen.sandbox.*`、`localStorage` 的 `wen.*` 键、OpenTelemetry 的 `wen.turn`/`wen.cost.*` 属性名、`web/package-lock.json` 的 `h-web` 一并归位为 `wen-web` |
-| 2026-12-16（同日） | `wen` | `agent`（大写 `AGENT`） | 26 个 crate 名（`agent-core`…`agent-kernel`）、`agent_*` 模块路径、`AGENT_*` 环境变量、`~/.agent`、WS 子协议 `agent.v1`、协议头 `X-AGENT-Protocol`、`bin/` 下的 `agent.exe`、AppContainer profile 前缀 `agent.sandbox.*`、`localStorage` 的 `agent.*` 键、OpenTelemetry 的 `agent.turn`/`agent.cost.*` 属性名、`web/package-lock.json` 的 `agent-web`（当时一并加入的底层名字锁定已在下一条移除） |
-| 2026-12-17 | `agent`（大写 `AGENT`） | `H-Agent`（机器名 `h-agent`） | 26 个 crate 名（`h-agent-core`…`h-agent-kernel`）、`h_agent_*` 模块路径、CLI 与 `bin/` 下的 `h-agent`/`h-agent.exe`、helper 二进制 `h-agent-exec-helper`/`h-agent-plugin-native`/`h-agent-sandbox-helper`、`web/package-lock.json` 的 `h-agent-web`、根目录 `agent-evolution` → `H-Agent` 及 README/文档/仓库链接；刻意保留 `AGENT_*` 环境变量、`~/.agent`、`X-AGENT-Protocol`、`agent.v1`、cookie `agent_token`、`agent.sandbox.*`、`agent.*` localStorage/OpenTelemetry 键与 DPAPI 魔数 `AGENT_EVOLUTION-DPAPI-1`；`tests/conformance/cases/**` 只读语料未改 |
+| 2026-12-16（同日） | `wen` | `agent`（大写 `AGENT`） | 把 26 个 crate 名、模块路径、环境变量、数据目录、协议头、WebSocket 子协议、AppContainer profile 前缀、localStorage/OpenTelemetry 键与 `web/package-lock.json` 包名统一改为 `agent` 体系；该套名称已在 2026-12-17 全部替换为 `H-Agent` / `h-agent` 体系 |
+| 2026-12-17 | `agent`（大写 `AGENT`） | `H-Agent`（机器名 `h-agent`） | 26 个 crate 名（`h-agent-core`…`h-agent-kernel`）、`h_agent_*` 模块路径、CLI 与 `bin/` 下的 `h-agent`/`h-agent.exe`、helper 二进制 `h-agent-exec-helper`/`h-agent-plugin-native`/`h-agent-sandbox-helper`、`web/package-lock.json` 的 `h-agent-web`、根目录 `H-Agent` 及 README/文档/仓库链接；同轮续清理把环境变量（`H_AGENT_*`）、数据目录（`~/.h-agent`）、协议头（`X-H-Agent-Protocol`）、WebSocket 子协议（`h-agent.v1`）、cookie（`h_agent_token`）、AppContainer profile（`h-agent.sandbox.*`）、localStorage/OpenTelemetry 键与 DPAPI 魔数（`H_AGENT_DPAPI_1`）全部改为 H-Agent 体系，不再保留旧标识兼容层；`tests/conformance/cases/**` 只读语料未改（HTTP 用例里的旧协议头名由测试运行器映射到新头名） |
 
 ## 2026-12-16：移除底层名字锁定
 
@@ -61,7 +61,7 @@
 
 - 契约与注释里的 `forge-go/...`、`cmd/forge`——它们是已删 Go 树里的真实路径，是规则的出处。
 - market 测试语料里那个夹具 tarball 的内部字符串——它是二进制，摘要被钉死在索引里（`fc52df77…`），改内容等于换语料。
-- 凭据文件头 `AGENT_EVOLUTION-DPAPI-1`——它是 Windows DPAPI 加密块的魔数，改了旧机器上已存在的 token 文件就解不开。四次改名都没动它，`crates/cli/src/auth/oauth/mod.rs` 的常量旁有注释。
+- 凭据文件头 `H_AGENT_DPAPI_1`——它是 Windows DPAPI 加密块的魔数；2026-12-17 已随其余标识统一为 H 前缀，不再读取旧魔数的凭据文件（0.2.x 起默认数据目录也迁到 `~/.h-agent`，不保留旧目录兼容层）。
 
 ---
 

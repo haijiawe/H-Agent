@@ -215,23 +215,24 @@ fn approved_exit_plan_mode_unlocks_writes_in_the_same_turn() {
     let agent = Agent::new(opt).expect("agent");
     agent.set_plan_mode(true);
     let (result, error) = agent.run("make a plan");
-    assert!(error.is_none(), "turn failed: {:?}", error.map(|e| e.message().to_string()));
+    assert!(
+        error.is_none(),
+        "turn failed: {:?}",
+        error.map(|e| e.message().to_string())
+    );
     assert_eq!(result.steps, 3);
     assert!(!agent.plan_mode(), "approval turns plan mode off");
     let seen = seen.lock().expect("seen lock").clone();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, "c0");
     assert_eq!(seen[0].1, "change a.rs then test");
-    assert_eq!(runner.ran.lock().expect("ran lock").as_slice(), ["fs_write"]);
+    assert_eq!(
+        runner.ran.lock().expect("ran lock").as_slice(),
+        ["fs_write"]
+    );
     let requests = provider.requests();
-    assert!(requests[1]
-        .tools
-        .iter()
-        .any(|t| t.name == "fs_write"));
-    assert!(!requests[1]
-        .tools
-        .iter()
-        .any(|t| t.name == EXIT_PLAN_TOOL));
+    assert!(requests[1].tools.iter().any(|t| t.name == "fs_write"));
+    assert!(!requests[1].tools.iter().any(|t| t.name == EXIT_PLAN_TOOL));
     let events = read_all(&open_store(&path));
     let modes: Vec<bool> = events
         .iter()
@@ -265,7 +266,11 @@ fn declined_exit_plan_mode_keeps_planning() {
     let agent = Agent::new(opt).expect("agent");
     agent.set_plan_mode(true);
     let (_result, error) = agent.run("make a plan");
-    assert!(error.is_none(), "turn failed: {:?}", error.map(|e| e.message().to_string()));
+    assert!(
+        error.is_none(),
+        "turn failed: {:?}",
+        error.map(|e| e.message().to_string())
+    );
     assert!(*calls.lock().expect("calls lock") == 1);
     assert!(agent.plan_mode(), "declined exit keeps plan mode on");
     assert!(runner.ran.lock().expect("ran lock").is_empty());
@@ -294,7 +299,11 @@ fn missing_plan_reviewer_fails_closed() {
     let agent = Agent::new(opt).expect("agent");
     agent.set_plan_mode(true);
     let (_result, error) = agent.run("make a plan");
-    assert!(error.is_none(), "turn failed: {:?}", error.map(|e| e.message().to_string()));
+    assert!(
+        error.is_none(),
+        "turn failed: {:?}",
+        error.map(|e| e.message().to_string())
+    );
     assert!(agent.plan_mode());
     let events = read_all(&open_store(&path));
     let results = tool_results(&events);

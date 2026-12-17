@@ -29,8 +29,8 @@ pub use crate::sse::{
 };
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
-const ENV_BASE_URL: &str = "AGENT_BASE_URL";
-const ENV_API_KEY: &str = "AGENT_API_KEY";
+const ENV_BASE_URL: &str = "H_AGENT_BASE_URL";
+const ENV_API_KEY: &str = "H_AGENT_API_KEY";
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A connect that never returns turns a dead endpoint into a frozen CLI. The
@@ -153,7 +153,7 @@ pub enum Api {
 
 impl Api {
     fn from_env() -> Self {
-        match std::env::var("AGENT_PROVIDER")
+        match std::env::var("H_AGENT_PROVIDER")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase()
@@ -195,7 +195,7 @@ pub struct Options {
     /// vendor subscription endpoints (`anthropic-beta`, `OpenAI-Beta`,
     /// `originator`) that are not part of any public OpenAI-compatible shape.
     pub extra_headers: Vec<(String, String)>,
-    /// `None` means `AGENT_PROVIDER` (default OpenAI-compatible).
+    /// `None` means `H_AGENT_PROVIDER` (default OpenAI-compatible).
     pub api: Option<Api>,
     /// Optional PEM file holding extra root certificates, such as a private CA.
     /// The certificates are added to the pinned `webpki-roots` bundle, never

@@ -50,7 +50,7 @@ agent <command> [flags]
   EOF（§2.3）；以及 `h-agent chat --approve=prompt`，它每次工具审批读一行（§2.3“工具与审批”）。
   其他所有命令都忽略 stdin，绝不阻塞等待输入。
 - 版本字符串：`0.2.1`（来自 workspace 包版本）。commit：发布构建注入的短 git SHA
-  （`AGENT_BUILD_COMMIT`），工作区构建则为 `unknown`。两者都会被打印；版本跟随源码树，
+  （`H_AGENT_BUILD_COMMIT`），工作区构建则为 `unknown`。两者都会被打印；版本跟随源码树，
   发布 commit 在构建时写入。
 
 ### 退出码
@@ -191,7 +191,7 @@ $ h-agent chat "summarize internal/session"
 The session package owns the append-only event log…
 h-agent chat: model=gpt-4o-mini sandbox=workspace-write tools=21 approve=never
 h-agent chat: session=20260101-120000-a1b2c3
-h-agent chat: log=C:\Users\Administrator\.agent\sessions\20260101-120000-a1b2c3.jsonl
+h-agent chat: log=C:\Users\Administrator\.h-agent\sessions\20260101-120000-a1b2c3.jsonl
 h-agent chat: turn=1 steps=1 reason=completed usage in=812 out=233 total=1045
 ```
 
@@ -261,12 +261,12 @@ stdout/stderr 的分工是契约：
 | `--daemon <url\|auto>` | 字符串 | — | 把这一轮交给已在运行的 `h-agent web` 宿主，而不是在本机构造 runtime。`auto` 表示 `http://127.0.0.1:8420`；只接受命名 `127.0.0.1` 或 `localhost` 的 `http://` URL。token 从 `<dataDir>/token` 读取，因此宿主或 token 不存在时退出 `1`。会话和日志都在宿主上，这个进程不打开本地日志，也不拿本地会话锁。`--model` 只在宿主新建会话时选模型；已有会话保留自己的模型，`--model` 与 `--resume`、`--session` 或 `--continue` 连用是用法错误。`--session` 必须是宿主上已经存在的会话，因为新会话的 id 由宿主分配。`--approve`、`--workbench` 与 `--json` 也受支持。`--approve=never` 把会话设为 `never`；`prompt` 与 `always` 使用宿主的 `web` 模式——`prompt` 在 stderr 上询问且需要终端，`always` 不问直接放行。`Ctrl+C` 会向宿主发送取消请求并以 `130` 退出。`--goal`、`--fork`、`--retry-last`、`--system`、`--no-tools`、`--sandbox`、所有 `--ssh*`、`--max-steps`、`--max-rounds`、`--no-compact` 和 `--cache-friendly` 都是用法错误：这些语义在宿主启动时就固定了。 |
 | `--fork <id>` | string | — | 把会话 `<id>` 复制到它最后一个 `turn/end` 为止（也可以显式切在轮次内部，子会话会用合成修复记录闭合继承的尾部），形成一个新会话，并在那里跑这一轮；父日志永远不会被修改。`--session` 给这份拷贝命名（默认：生成的 id）。与 `--resume` 互斥。 |
 | `--sandbox` | string 枚举 | 配置里的 `sandbox` | 本进程的限定模式：`read-only`、`workspace-write` 或 `full-access`。任何其他值都是用法错误：退出 `2`，`h-agent chat: invalid --sandbox "…": use read-only, workspace-write or full-access`，这个判定发生在任何文件访问之前。本机无法强制执行的模式会在这一轮开始前退出 `1`，并给出 `sandbox: mode "…" cannot be enforced on this host: …`。只被部分强制执行的模式会打印一行警告（§2.8）。 |
-| `--ssh <target>` | string | — | 把 `shell` 命令发给一个 OpenSSH 目标（`user@host` 或 `~/.ssh/config` 里的别名），而不是在本机启动。必须同时给 `--ssh-workspace` 且 `--sandbox full-access`：远端进程不在 H-Agent 的本地沙箱里，受限模式会夸大实际强制的东西（退出 `2`）。OpenSSH 以 `BatchMode=yes` 和 `StrictHostKeyChecking=yes` 运行；缺 host key 或密钥是报错，绝不变成提示。默认情况下 `fs_*`、`read_image`、`read_media` 与 `read_pdf` 仍使用本地工作区。第一轮开始前，会在 `.agent` 下双向写一个标记并检查对端可见；不一致时退出 `1`，不会假装两边是同一棵树。两边都必须可写：只读远端树会以 `remote workspace is not writable` 退出 `1`，不被支持。带 `--ssh-fs` 时五个 `fs_*` 工具改操作远端主机；见该行。 |
+| `--ssh <target>` | string | — | 把 `shell` 命令发给一个 OpenSSH 目标（`user@host` 或 `~/.ssh/config` 里的别名），而不是在本机启动。必须同时给 `--ssh-workspace` 且 `--sandbox full-access`：远端进程不在 H-Agent 的本地沙箱里，受限模式会夸大实际强制的东西（退出 `2`）。OpenSSH 以 `BatchMode=yes` 和 `StrictHostKeyChecking=yes` 运行；缺 host key 或密钥是报错，绝不变成提示。默认情况下 `fs_*`、`read_image`、`read_media` 与 `read_pdf` 仍使用本地工作区。第一轮开始前，会在 `.h-agent` 下双向写一个标记并检查对端可见；不一致时退出 `1`，不会假装两边是同一棵树。两边都必须可写：只读远端树会以 `remote workspace is not writable` 退出 `1`，不被支持。带 `--ssh-fs` 时五个 `fs_*` 工具改操作远端主机；见该行。 |
 | `--ssh-workspace <dir>` | string | — | SSH 主机上运行每条命令的绝对 POSIX 目录（`cd <dir> && /bin/sh -lc <command>`）。必须与 `--ssh` 同时给出；没有 `--ssh-fs` 时，远端树必须通过共享挂载或操作者管理的双向同步与本地工作区是同一棵活的可写树。一次性克隆或单向同步不够。 |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | 非默认 OpenSSH 端口，`1..65535`；需要 `--ssh` 与 `--ssh-workspace`。OpenSSH 收到 `-p <n>`。 |
 | `--ssh-identity <path>` | string | `~/.ssh/config` | OpenSSH 的身份文件（`-i <path>`）；需要 `--ssh` 与 `--ssh-workspace`。该路径由 OpenSSH 读取，H-Agent 不读。 |
-| `--ssh-fs` | bool | `false` | 把 `fs_read`、`fs_write`、`fs_edit`、`fs_glob` 和 `fs_grep` 移到 `--ssh-workspace` 主机，而不是本地工作区。`chat` 下这是整套 `fs_*`；`web` 下还会把浏览器文件树、打开/保存/还原、diff、搜索、终端与交付面板的“打开”动作移到同一棵远端树。远端集合还包括 `read_image`（8 MiB、返回 image part、下一轮经 SSH 重读）、`read_media`（同一套容器解析读远端文件头尾；`attach` 可带 ≤8 MiB 整文件；不跑 `frames`/`transcript`）、`environment`（读远端 `.agent/environment.json`）、`verify`（读同一份远端清单并在同一主机执行声明命令）、`present`（校验远端常规文件后把 `host:/workspace/...` 与 `remote {target, workspace}` 记进本地 manifest）、`worktree`（远端 `git worktree add/list/remove`；checkout 要用 `shell` 进入，因为 `fs_*` 仍固定在远端工作区），以及远端主机有 Node 22 + Chromium 时的 `browser_check`：helper、请求与截图都留在远端，报告带 `remoteTarget`/`screenshotRemotePath`；否则该工具缺席，启动说明会写明原因。`read_pdf` 只在本地注册，此模式下没有远端 PDF 读取器；远端 `read_media` 不跑 ffmpeg/ASR。需要 `--ssh`、`--ssh-workspace` 与 `--sandbox full-access`。此模式下 `chat` 的本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、`environment`、`present` 不注册（远端 `read_media` 替代本地实现）；`shell` 是远端兜底。启动探测只检查远端工作区可写（`check_remote_workspace`），不要求本地共享树。远端工作区缺失或不可写时退出 `1`，错误以 `remote workspace ... is not writable` 说明。 |
-| `--ssh-sandbox` | bool | `false` | 要求一个真正的远端命令沙箱，与 `--sandbox` 分开（后者仍必须是 `full-access`，因为它管的是本地工具）。探测 SSH 主机上的 `bubblewrap`，把每条 `shell` 命令放进 `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`，`HOME=<workspace>/.agent/sandbox-home`、`TMPDIR=/tmp`。命令的 deadline 变成远端 `/usr/bin/timeout -k 2 <seconds>`；本地 SSH 的 deadline 晚三秒，只作为客户端断线的兜底。工具 meta 记 `remoteSandbox:"bubblewrap"` 与 `remoteSandboxFilesystem`/`remoteSandboxProcessTree`。探测失败时 `shell` 返回 `remote_sandbox_unavailable`，不启动命令；绝不静默退回无约束的远端账户。需要 `--ssh` 与 `--ssh-workspace`。它不隔离网络，也不约束浏览器终端或 `fs_*` 的路径检查。 |
+| `--ssh-fs` | bool | `false` | 把 `fs_read`、`fs_write`、`fs_edit`、`fs_glob` 和 `fs_grep` 移到 `--ssh-workspace` 主机，而不是本地工作区。`chat` 下这是整套 `fs_*`；`web` 下还会把浏览器文件树、打开/保存/还原、diff、搜索、终端与交付面板的“打开”动作移到同一棵远端树。远端集合还包括 `read_image`（8 MiB、返回 image part、下一轮经 SSH 重读）、`read_media`（同一套容器解析读远端文件头尾；`attach` 可带 ≤8 MiB 整文件；不跑 `frames`/`transcript`）、`environment`（读远端 `.h-agent/environment.json`）、`verify`（读同一份远端清单并在同一主机执行声明命令）、`present`（校验远端常规文件后把 `host:/workspace/...` 与 `remote {target, workspace}` 记进本地 manifest）、`worktree`（远端 `git worktree add/list/remove`；checkout 要用 `shell` 进入，因为 `fs_*` 仍固定在远端工作区），以及远端主机有 Node 22 + Chromium 时的 `browser_check`：helper、请求与截图都留在远端，报告带 `remoteTarget`/`screenshotRemotePath`；否则该工具缺席，启动说明会写明原因。`read_pdf` 只在本地注册，此模式下没有远端 PDF 读取器；远端 `read_media` 不跑 ffmpeg/ASR。需要 `--ssh`、`--ssh-workspace` 与 `--sandbox full-access`。此模式下 `chat` 的本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、`environment`、`present` 不注册（远端 `read_media` 替代本地实现）；`shell` 是远端兜底。启动探测只检查远端工作区可写（`check_remote_workspace`），不要求本地共享树。远端工作区缺失或不可写时退出 `1`，错误以 `remote workspace ... is not writable` 说明。 |
+| `--ssh-sandbox` | bool | `false` | 要求一个真正的远端命令沙箱，与 `--sandbox` 分开（后者仍必须是 `full-access`，因为它管的是本地工具）。探测 SSH 主机上的 `bubblewrap`，把每条 `shell` 命令放进 `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`，`HOME=<workspace>/.h-agent/sandbox-home`、`TMPDIR=/tmp`。命令的 deadline 变成远端 `/usr/bin/timeout -k 2 <seconds>`；本地 SSH 的 deadline 晚三秒，只作为客户端断线的兜底。工具 meta 记 `remoteSandbox:"bubblewrap"` 与 `remoteSandboxFilesystem`/`remoteSandboxProcessTree`。探测失败时 `shell` 返回 `remote_sandbox_unavailable`，不启动命令；绝不静默退回无约束的远端账户。需要 `--ssh` 与 `--ssh-workspace`。它不隔离网络，也不约束浏览器终端或 `fs_*` 的路径检查。 |
 | `--no-compact` | bool | `false` | 跳过这一轮开始前跑的那一趟压缩（§2.3“压缩”）。 |
 
 `-flag` 与 `--flag` 两种拼写都被接受（`flag` 包）。未定义的 flag 会把 `flag` 包的错误和一段
@@ -274,8 +274,8 @@ stdout/stderr 的分工是契约：
 
 生成的会话 id 是 `YYYYMMDD-HHMMSS-xxxxxx`：本地时间按 `20060102-150405` 格式化，一个连字符，
 然后是三个随机字节产生的六个小写十六进制数字。同一秒内的两次运行也不相同。日志路径是
-`<dataDir>/sessions/<id>.jsonl`，其中 `<dataDir>` 来自配置（默认：`$AGENT_HOME`，否则
-`~/.agent`）——也就是打印在 stderr 上的那个路径。
+`<dataDir>/sessions/<id>.jsonl`，其中 `<dataDir>` 来自配置（默认：`$H_AGENT_HOME`，否则
+`~/.h-agent`）——也就是打印在 stderr 上的那个路径。
 
 每一轮都追加到那份日志，日志遵循 [`events-v1`](events-v1.md)：`turn/start` … `turn/end`，
 其中 `reason` 等于在 stderr 上报告的值，助手文本在 `assistant/message` 里。日志是只追加的；
@@ -353,7 +353,7 @@ stdout/stderr 的分工是契约：
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
 `pty`、本地 `read_media` 与 `read_pdf` 不加入该集合；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
-checkout 在远端 `.agent/worktrees/<name>`，但 `fs_*` 的活动根不变，模型要用 `shell` 进入它。
+checkout 在远端 `.h-agent/worktrees/<name>`，但 `fs_*` 的活动根不变，模型要用 `shell` 进入它。
 远端 `present` 仍把记录追加到本地 data directory 的 manifest，记录路径是 `host:/workspace/...`，
 并带 `remote {target, workspace}`，交付面板据此通过同一条远端文件面打开它。流水线随后再加上
 M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n}` 是注册表里一切东西的计数，
@@ -426,8 +426,8 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 和 `shell` 受同一层约束。`worktree` 仍然 ask，因为它改的是 shell 碰不到的
 仓库状态。
 
-`job` 没有自己的事件类型。每个作业在 `.agent/jobs/<id>.json` 写一份 manifest，在
-`.agent/jobs/<id>.log` 写日志；重启后 `list`、`status` 与 `output` 会读这些 manifest。
+`job` 没有自己的事件类型。每个作业在 `.h-agent/jobs/<id>.json` 写一份 manifest，在
+`.h-agent/jobs/<id>.log` 写日志；重启后 `list`、`status` 与 `output` 会读这些 manifest。
 属于旧进程的记录一律报成 `orphaned`，绝不报 `running` 或 `exited`；活过旧进程的子进程不能被
 新进程接管、resume 或 kill。manifest 是恢复元数据，不是 daemon：没有跨进程 registry，也没有
 live handle。
@@ -488,7 +488,7 @@ pull `textDocument/diagnostic`；服务器不支持时返回 `lsp_unsupported`�
 不写日志。
 
 `pty` 是真实的 Windows ConPTY，不是假装终端的管道：`start`/`read`/`write`/`resize`/`kill`/
-`status`/`list`，最多四个会话，输出写到 `.agent/pty/<id>.log`，8 MiB 封顶、按字节偏移读。
+`status`/`list`，最多四个会话，输出写到 `.h-agent/pty/<id>.log`，8 MiB 封顶、按字节偏移读。
 它只在 `full-access` 注册，因为当前 Windows 执行器装不进 pseudoconsole 的
 `CreateProcessW`；`read-only` 与 `workspace-write` 显式 deny。Unix 在实现 PTY 之前返回
 typed unsupported。
@@ -583,9 +583,9 @@ EOF，`--approve=prompt` 需要把 prompt 作为参数给出；否则审批看�
 
 | 变量 | 效果 |
 | --- | --- |
-| `AGENT_BASE_URL` | provider 的 base URL。默认 `https://api.openai.com/v1`。 |
-| `AGENT_API_KEY` | provider 的 API key，以 `Authorization: Bearer …` 发送。未设置意味着没有 `Authorization` 头；它不是用法错误。 |
-| `AGENT_HOME` | agent home，同 `doctor`；数据目录默认就是它，所以它也决定 `sessions/` 落在哪里。 |
+| `H_AGENT_BASE_URL` | provider 的 base URL。默认 `https://api.openai.com/v1`。 |
+| `H_AGENT_API_KEY` | provider 的 API key，以 `Authorization: Bearer …` 发送。未设置意味着没有 `Authorization` 头；它不是用法错误。 |
+| `H_AGENT_HOME` | agent home，同 `doctor`；数据目录默认就是它，所以它也决定 `sessions/` 落在哪里。 |
 
 endpoint 与 key 的优先级是：显式的 adapter 选项，然后是环境变量，然后是默认值。CLI 不传任何
 显式选项，所以这些变量是把 `h-agent chat` 指向非默认 endpoint 的唯一办法。
@@ -649,7 +649,7 @@ flag：
 | flag | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `-json` / `--json` | bool | `false` | 输出 JSON 报告而不是文本报告。两种拼写都被接受（`flag` 包）。 |
-| `-prune-profiles` / `--prune-profiles` | bool | `false` | 仅 Windows：删除本工具创建的每一个 `agent.sandbox.*` 包 profile，然后打印一行汇总（带 `--json` 时是一个 JSON 对象）。它跑*而不是*那些检查，因为这操作会改动机器，而检查必须保持只读。只要有任何一个 profile 删不掉就退出 `1`。 |
+| `-prune-profiles` / `--prune-profiles` | bool | `false` | 仅 Windows：删除本工具创建的每一个 `h-agent.sandbox.*` 包 profile，然后打印一行汇总（带 `--json` 时是一个 JSON 对象）。它跑*而不是*那些检查，因为这操作会改动机器，而检查必须保持只读。只要有任何一个 profile 删不掉就退出 `1`。 |
 | `-fix` / `--fix` | bool | `false` | 修能安全修的东西，然后照常跑检查并报告修完后的状态。今天只修一种：config 文件无法解析（JSON 坏了）或 `validate()` 失败时，把原文件改名成同目录的 `config.json.invalid-<epoch>`（必要时带 `-1`、`-2` 后缀），再用默认值重新加载。原文件内容一个字节都不改，备份留在原地。读 I/O 错误、schema 能读但无法自动决定的错误不猜，`fail` 保持 `fail`。 |
 
 `--fix` 的修复记录：人读报告在检查表之后、`{n} checks in {d} ms` 之前，每个修复一行
@@ -667,7 +667,7 @@ flag：
 | 4 | `git` | `PATH` 上有一个 `git` 可执行文件。 |
 | 5 | `sandbox` | 验证器为所配置的模式构造真正的执行者，并报告它的能力。`full-access` 下（按设计什么都没被强制）或 spec 非法时是 `skip`；本机无法强制执行该模式时是 `fail`；该模式只被部分强制时是 `warn`。 |
 | 6 | `disk` | 数据目录所在卷的空闲空间：低于 512 MiB 是 `fail`，低于 2 GiB 是 `warn`。 |
-| 7 | `model` | 对 provider 的 base URL 发一个 `HEAD` 请求，超时 2 秒。从不是 `fail`：401/403 时是 `warn`（指向 `AGENT_API_KEY`），传输有问题时是 `warn`，没有配置模型时是 `skip`。 |
+| 7 | `model` | 对 provider 的 base URL 发一个 `HEAD` 请求，超时 2 秒。从不是 `fail`：401/403 时是 `warn`（指向 `H_AGENT_API_KEY`），传输有问题时是 `warn`，没有配置模型时是 `skip`。 |
 | 8 | `mcp` | 只看 MCP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃或重复时是 `warn`（原因在 hint 里），`ok` 时列出被接受的名字。 |
 | 9 | `lsp` | 只看 LSP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃时是 `warn`，`ok` 时列出被接受的名字。 |
 | 10 | `proxy` | HTTP(S) 代理环境变量，如果有。 |
@@ -676,7 +676,7 @@ flag：
 | 13 | `general.office` | 不依赖外部程序的原生文档路径是否完整：DOCX/XLSX/PPTX 全部就绪时是 `ok`，否则是 `skip` 并带上缺什么的汇总。格式转换由 `office` 那一行报告，不在这里。 |
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
 | 15 | `general.search` | `web_search` 有没有 provider（`search.provider` 或 `search.endpoint`）：有则 `ok`，带上种类与 endpoint；两者都没配时是 `skip`。密钥只报告 `set`/`not-set`；不会去连 endpoint。 |
-| 16 | `general.asr` | `AGENT_ASR_CMD` 是否已设置且非空：是则 `ok`，否则 `skip`（`read_media` 的 transcript 不可用）。 |
+| 16 | `general.asr` | `H_AGENT_ASR_CMD` 是否已设置且非空：是则 `ok`，否则 `skip`（`read_media` 的 transcript 不可用）。 |
 | 17 | `general.ocr` | `PATH` 上有没有 `tesseract`：有则 `ok` 并给出路径（只能经 shell 调用；没有第一等 OCR 工具），否则 `skip`。 |
 | 18 | `general.data` | `PATH` 上有没有 `sqlite3`：有则 `ok` 并给出路径，否则 `skip`。两种情况下 CSV/JSON 都能经 `fs_read` 加 shell 读取；这一行报告的是 SQLite 的缺口，不是 harness 故障。 |
 
@@ -687,17 +687,17 @@ flag：
 
 ```text
 h-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
-config     C:\Users\Administrator\.agent\config.json
+config     C:\Users\Administrator\.h-agent\config.json
 workspace  D:\魔改版Agent框架\h
 
 OK    config     using defaults (no config file)
-FAIL  data dir   config: data dir C:\Users\Administrator\.agent is not writable: open C:\Users\Administrator\.agent\.write-probe: Access is denied.
-                 -> pick a writable dataDir in C:\Users\Administrator\.agent\config.json
+FAIL  data dir   config: data dir C:\Users\Administrator\.h-agent is not writable: open C:\Users\Administrator\.h-agent\.write-probe: Access is denied.
+                 -> pick a writable dataDir in C:\Users\Administrator\.h-agent\config.json
 OK    workspace  D:\魔改版Agent框架\h (git repo)
 OK    git        E:\Tools\PortableGit\cmd\git.exe
 WARN  sandbox    windows-job-object: windows job object: process tree (KILL_ON_JOB_CLOSE), process memory 1 GiB, job memory 2 GiB, active processes 64 — filesystem and network are NOT confined
                  -> the enforcer installed, but filesystem writes are not confined on this host; the detail is its own account of what it does enforce
-OK    disk       38.5 GiB free of 149.1 GiB on the volume holding C:\Users\Administrator\.agent
+OK    disk       38.5 GiB free of 149.1 GiB on the volume holding C:\Users\Administrator\.h-agent
 SKIP  model      no model configured
 SKIP  mcp        no MCP servers configured
 SKIP  lsp        no LSP servers configured
@@ -709,7 +709,7 @@ WARN  office     docx=native xlsx=native pptx=native convert=missing
 OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
-SKIP  general.asr      no AGENT_ASR_CMD; read_media transcript is unavailable
+SKIP  general.asr      no H_AGENT_ASR_CMD; read_media transcript is unavailable
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 
@@ -745,7 +745,7 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
   "os": "windows",
   "arch": "amd64",
   "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-  "configPath": "C:\\Users\\Administrator\\.agent\\config.json",
+  "configPath": "C:\\Users\\Administrator\\.h-agent\\config.json",
   "workspace": "D:\\魔改版Agent框架\\h",
   "durationMs": 16,
   "checks": [
@@ -757,8 +757,8 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
     {
       "name": "data dir",
       "status": "fail",
-      "detail": "config: data dir C:\\Users\\Administrator\\.agent is not writable: open C:\\Users\\Administrator\\.agent\\.write-probe: Access is denied.",
-      "hint": "pick a writable dataDir in C:\\Users\\Administrator\\.agent\\config.json"
+      "detail": "config: data dir C:\\Users\\Administrator\\.h-agent is not writable: open C:\\Users\\Administrator\\.h-agent\\.write-probe: Access is denied.",
+      "hint": "pick a writable dataDir in C:\\Users\\Administrator\\.h-agent\\config.json"
     }
   ]
 }
@@ -791,8 +791,8 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
 
 | 变量 | 效果 |
 | --- | --- |
-| `AGENT_HOME` | 覆盖 agent home 目录。配置路径变成 `$AGENT_HOME/config.json`；默认数据目录是 `$AGENT_HOME`。 |
-| *(未设置)* | home 是 `~/.agent`；配置路径 `~/.agent/config.json`。 |
+| `H_AGENT_HOME` | 覆盖 agent home 目录。配置路径变成 `$H_AGENT_HOME/config.json`；默认数据目录是 `$H_AGENT_HOME`。 |
+| *(未设置)* | home 是 `~/.h-agent`；配置路径 `~/.h-agent/config.json`。 |
 
 如果配置路径无法确定（根本没有 home 目录），`doctor` 退出 `1`。本项目开发所在的文件系统沙箱
 只允许在仓库内部写，所以默认 home 目录会报告 `data dir … is not writable`，`doctor` 退出
@@ -1275,7 +1275,7 @@ kernel: success=6/8 (75.0%) steps=31 tools=24 errors=2 tokens=18000/900 cache=12
 `--trend` 不调用模型，打印最新十次归档运行：
 
 ```text
-history: .agent/eval-history (2 runs)
+history: .h-agent/eval-history (2 runs)
   2026-12-04T09:00:00Z  auto/deepseek-v4.1-flash  repeat=1  8/8
   2026-12-04T10:30:00Z  auto/deepseek-v4.1-flash  repeat=3  23/24
 ```
@@ -1360,7 +1360,7 @@ gate: FAIL
 
 ### 2.11 `h-agent verify [flags]`
 
-读取工作区里的 `.agent/environment.json`，按顺序运行 `verify.test`、`verify.lint`、
+读取工作区里的 `.h-agent/environment.json`，按顺序运行 `verify.test`、`verify.lint`、
 `verify.build` 下的命令。它是 `environment` 工具的执行侧对照：工具只报告声明，不启动任何
 东西；这条命令是操作者明确要求运行它们。清单缺失，或某一段没有命令，都退 `1`——"没得跑"
 不是"已验证"。
@@ -1392,12 +1392,12 @@ shell 相同的 `cmd.exe /c`（Windows）或 `/bin/sh -c`（其他平台）调�
 起不来，也都算失败。选中的每条命令都会运行，即使前面已经失败，这样报告覆盖整段而不是在第
 一条红线处停下。没有审批提示，也没有升级：命令是操作者敲的，`--sandbox` 就是边界。不会向
 任何会话日志追加事件。给了 `--ssh` 时，第一条命令之前（`--dry-run` 除外）会在两边的
-`.agent/` 各写一个标记并从对端读回；任一方向不可见就打印 `remote workspace check: …` 并退
+`.h-agent/` 各写一个标记并从对端读回；任一方向不可见就打印 `remote workspace check: …` 并退
 `1`，否则清单和命令描述的就是两棵不同的树。任一侧不可写（只读挂载或权限失败）也会以
 `remote workspace is not writable` 退 `1`；只读远端树不被支持，不会被当成只读模式。
 
 `--remote-check` 在探测后停止。它需要 `--ssh` 与 `--ssh-workspace`，不读
-`.agent/environment.json`，不启动任何命令，且不能与 `--dry-run` 同用。人类可读形态在
+`.h-agent/environment.json`，不启动任何命令，且不能与 `--dry-run` 同用。人类可读形态在
 stdout 打印一行 `remote workspace check: ok (target=<target>, workspace=<remote>, local=<local>)`；
 失败时在 stderr 打印 `h-agent verify: remote workspace check: <reason>` 并退 `1`。给了
 `--json` 时，输出是单一事实而不是 verify 报告：成功为
@@ -1415,7 +1415,7 @@ stdout 打印一行 `remote workspace check: ok (target=<target>, workspace=<rem
 ```json
 {
   "workspace": "E:\\work",
-  "manifest": ".agent/environment.json",
+  "manifest": ".h-agent/environment.json",
   "sandbox": "workspace-write",
   "dryRun": false,
   "passed": 2,
@@ -1454,7 +1454,7 @@ stdout 打印一行 `remote workspace check: ok (target=<target>, workspace=<rem
 从一份会话渲染一份 pull-request 草稿。默认只读：读取
 `<dataDir>/sessions/<id>.jsonl`，向 git 查询工作区状态，然后打印 Markdown。它从不创建分支、
 commit 或 pull request，也从不调用 GitHub。`--verify` 是唯一会启动进程的旗标；它运行与
-`h-agent verify` 相同的 `.agent/environment.json` 段和相同的沙箱；给了 `--ssh` 时走同一条
+`h-agent verify` 相同的 `.h-agent/environment.json` 段和相同的沙箱；给了 `--ssh` 时走同一条
 OpenSSH 路径。
 
 `--publish` 是显式的写入路径。它拒绝脏工作树，并且在 `--verify` 失败时拒绝继续。它可以在
@@ -1513,7 +1513,7 @@ head、base、status 与 diff stat）、**Verification**（未运行、通过、
 publish 的预检是 fail closed：
 
 - token 来自 `--token-stdin`；否则 `GITHUB_PAT`、`GITHUB_TOKEN` 或 `GH_TOKEN`；否则
-  `AGENT_CREDENTIALS` 所指文件里的 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN`；最后才是
+  `H_AGENT_CREDENTIALS` 所指文件里的 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN`；最后才是
   `h-agent github save`（§2.17）保存的那一个。token 只放进 `Authorization` 头，绝不打印。对 HTTPS
   remote，同一个 token 会以作用域化的 Git `http.extraheader` 通过子进程环境提供给 push，所以
   不会出现在 argv 里；SSH 与本地 remote 使用各自的传输。
@@ -1612,7 +1612,7 @@ Markdown，并把原因放进 `publish.error`；顶层 `error` 仍留给会话/g
 
 | 子命令 | 行为 | 退出 |
 | --- | --- | --- |
-| `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | 跑 RFC 8628 设备授权；只配了 `authorizeUrl` 时跑回环授权码 + PKCE。`--manual-code` 使用提供方的 copy-code 回调，从 stdin 读 `code#state`，不绑定回环端口。等待前先打印 URL（和设备码）；`--no-browser` 不会尝试打开浏览器。`workbuddy` 与 `glm-coding-plan` 预置改用各自的浏览器流程；API-key 线路只保存 `AGENT_API_KEY`。`--account <name>` 选择内置线路里的一个已存账号；空名字是默认账号。 | `0` 已登录，`1` 提供方/IO 失败，`2` flag 错误 |
+| `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | 跑 RFC 8628 设备授权；只配了 `authorizeUrl` 时跑回环授权码 + PKCE。`--manual-code` 使用提供方的 copy-code 回调，从 stdin 读 `code#state`，不绑定回环端口。等待前先打印 URL（和设备码）；`--no-browser` 不会尝试打开浏览器。`workbuddy` 与 `glm-coding-plan` 预置改用各自的浏览器流程；API-key 线路只保存 `H_AGENT_API_KEY`。`--account <name>` 选择内置线路里的一个已存账号；空名字是默认账号。 | `0` 已登录，`1` 提供方/IO 失败，`2` flag 错误 |
 | `status [--account <name>]` | 打印 `not logged in`，或 token 的过期时间/scope 与文件路径。不联网。 | `0`，token 文件读不了时 `1` |
 | `logout [--account <name>]` | 删除本线路、本账号的令牌文件；属于另一条线路的旧文件不会被删除。文件本来不存在也算 `0`。 | `0` 或 `1` |
 
@@ -1655,7 +1655,7 @@ API key，没有 refresh token。目录里的 API-key 线路（`relayone`、`ope
 `alibaba-token-plan`、`tencent-tokenhub`、`glm-coding-plan-key`、`glm-coding-plan-key-intl`、
 `xiaomi-mimo`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`opencode-go`、`ollama`、
 `step-code` 及地区变体）
-都走同一条路径：`h-agent auth login` 读取一次 `AGENT_API_KEY` 并存进 token 文件，
+都走同一条路径：`h-agent auth login` 读取一次 `H_AGENT_API_KEY` 并存进 token 文件，
 之后的请求优先用这个文件，再回退到环境变量。`claude-api` 走 Anthropic Messages，
 但不带 Claude Code 的 OAuth 身份头；`opencode-zen` 走 Responses；其余走 OpenAI Chat
 Completions。`workbuddy` 预置没有 OAuth client id，也没有 RFC 8628
@@ -1673,7 +1673,7 @@ bearer 轮询 `GET .../oauth/cli/poll/{flow_id}`，再把 OAuth access token 在
 Coding Plan key（`{apiKeyId}.{secretKey}`）。国区业务面直接用裸 access token；国际区先到
 `/api/auth/z/login` 换业务 JWT。key 以 `agent-glm-coding-plan` 为名创建，并作为 token
 文件的 `accessToken` 保存；`expiresAt` 为 0，因为 key 没有过期字段。`-key` 与
-`-key-intl` 变体跳过浏览器流程，只保存 `AGENT_API_KEY`。
+`-key-intl` 变体跳过浏览器流程，只保存 `H_AGENT_API_KEY`。
 
 `minimax-code` 与 `minimax-code-global` 对 `account.minimax.cn` /
 `account.minimax.io` 跑 RFC 8628 设备码，公开 client 为 `mcode-public`，scope
@@ -1688,7 +1688,7 @@ GitHub access token 到 `oauth.copilotTokenUrl` 换短期 Copilot token。GitHub
 保存在 refresh token 里；过期时间用 `expires_at`（Unix 秒），不是 `expires_in`。
 Copilot 响应里的 `proxy-ep` 决定 API host（`proxy.` 换成 `api.`），缺省回落到
 `https://api.individual.githubcopilot.com`。请求带公开的编辑器与集成头。显式
-`baseUrl`/`AGENT_BASE_URL` 会钉住 host，并关闭 token 提供的动态地址。
+`baseUrl`/`H_AGENT_BASE_URL` 会钉住 host，并关闭 token 提供的动态地址。
 
 ---
 
@@ -1791,8 +1791,8 @@ h-agent job stop [--workspace <dir>] [--json]
 ```
 
 守护进程把 pid、规范化后的工作区、sandbox 名写入
-`<workspace>/.agent/jobs/daemon.json`，并每秒写一次心跳；它消费
-`<workspace>/.agent/jobs/requests` 下的请求文件。只要 pid 仍存活、心跳不超过五秒，
+`<workspace>/.h-agent/jobs/daemon.json`，并每秒写一次心跳；它消费
+`<workspace>/.h-agent/jobs/requests` 下的请求文件。只要 pid 仍存活、心跳不超过五秒，
 任何 harness 进程对同一工作区、同一 sandbox 名的 `job` 启动或 kill 都会提交给它，
 而不是由那个 harness 持有。过期心跳或不同的 sandbox 名不会被接管：job 保持进程内，
 或被报告为 `orphaned`，绝不声称一个本进程没有的活句柄。
@@ -2043,7 +2043,7 @@ h-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
 
 - **分组**：默认 `session`；`model` 与 `provider` 取自该回合的 request header/context，
   `day` 是 `turn/start` 的 UTC 日期。`--since`/`--until` 是 UTC 日期，包含端点。
-- **定价**：与 OTel span 相同的三个环境变量（`AGENT_PRICE_INPUT_PER_M`、
+- **定价**：与 OTel span 相同的三个环境变量（`H_AGENT_PRICE_INPUT_PER_M`、
   `_OUTPUT_PER_M`、`_CACHED_PER_M`，美元/百万 token）。一个都没设时 `priced=false`，
   `costUsd` 不出现。只有部分回合能定价时，`pricedTurns` 与 `unpricedTurns` 明说；
   部分和从不被当成整张账单。价格不可用的回合和没有记录 token 拆分的回合都算
@@ -2140,7 +2140,7 @@ h-agent index [--rebuild] [--stats] [--search TEXT] [--json] [--db <path>]
 
 ```text
 $ h-agent index --rebuild
-index       C:\Users\Administrator\.agent\index.db
+index       C:\Users\Administrator\.h-agent\index.db
 mode        rebuilt
 sessions    3
 events      7
@@ -2753,7 +2753,7 @@ h-agent self habit --help
    否则不开始。未跟踪文件被忽略，因为写在 checkout 下的简报通常就是未跟踪的。
 2. 记下 `HEAD` 作为基线，在 `<temp>/agent-repair/<run-id>/worktree` 创建临时 git
    工作树，分支为 `agent-repair-<run-id>`。模型改的从来不是当前 checkout。工作树的本地
-   git exclude 还会隐藏 `.agent/` 与 `target/`，于是 agent 工具写下的检查点或构建数据
+   git exclude 还会隐藏 `.h-agent/` 与 `target/`，于是 agent 工具写下的检查点或构建数据
    不会出现在 `git status`、patch 或 `--apply` 的提交里。
 3. 在工作树里跑一个修复回合：启动同一个可执行文件的
    `h-agent chat --json --sandbox workspace-write --approve never --session
@@ -2986,7 +2986,7 @@ checkout 已经低于最佳已合并分数；`ledger-failed` 表示运行完成�
 flag 时审核只提供信息，退出 0。门禁开启时，人类报告会写 `门禁: 失败` 或
 `gate: failed`；没有变差则写通过。
 
-人类可读输出默认中文。`AGENT_LANG` 可以改默认值，`--lang <zh|en>` 只管这一次运行；
+人类可读输出默认中文。`H_AGENT_LANG` 可以改默认值，`--lang <zh|en>` 只管这一次运行；
 `--help` 也按同一个选择显示。`--json` 的键保持英文，工具不依赖显示语言。
 
 ### `h-agent self habit`
@@ -3068,7 +3068,7 @@ fixture、live 失败、修复前 `old_total/(old_total+1)` 且首个失败是�
 `skills/<name>/SKILL.md`，frontmatter 必须有 `name` 和 `description`，正文必须有
 `## When to use`、`## Procedure`、`## Verification`、`## Pitfalls`。命令先用
 `h-agent skill install --force` 装到临时 root，再跑仓库门禁；给了 `--smoke-card` 时还会在
-临时 `AGENT_HOME` 下复测该卡，且其 `skills.roots` 指向新技能。`--apply` 会提交技能、
+临时 `H_AGENT_HOME` 下复测该卡，且其 `skills.roots` 指向新技能。`--apply` 会提交技能、
 创建下一个 `evolve/gen-NNNN` 标签，并追加一条 `baseline="skill"`、结果 `codified` 的
 账本。安装、门禁或 smoke 任一失败都不合并。
 
@@ -3094,7 +3094,7 @@ self skill: ok
   "result": "evolved",
   "applied": true,
   "runRoot": "…\\agent-evolve\\…",
-  "ledger": "…\\.agent\\evolve\\ledger.jsonl",
+  "ledger": "…\\.h-agent\\evolve\\ledger.jsonl",
   "bestBefore": "6/8",
   "generation": 2,
   "tag": "evolve/gen-0002",

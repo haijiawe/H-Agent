@@ -72,8 +72,7 @@ const EXCLUDED_SEGMENTS = new Set([
   'dist',
   'dist-old',
   'dist.stale',
-  '.agent',
-  '.wen',
+  '.h-agent',
   'spill',
   'vendor',
 ]);
@@ -180,6 +179,11 @@ function buildRules(opts) {
   push(camel(opts.from), camel(opts.to), 'camel brand');
   push(opts.from, opts.to, 'lowercase name');
   push(opts.from.replace(/-/g, '_'), opts.to.replace(/-/g, '_'), 'snake name');
+  push(
+    opts.from.replace(/-/g, '_').toUpperCase(),
+    opts.to.replace(/-/g, '_').toUpperCase(),
+    'upper snake name',
+  );
   return rules;
 }
 

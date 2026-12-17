@@ -81,7 +81,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "list" => list(&sets, &roots, opt.json, stdout, stderr),
         "show" => show(&sets, &reordered, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "h-agent expert: unknown command {other:?}\n\n{USAGE}");
+            let _ = writeln!(
+                stderr,
+                "h-agent expert: unknown command {other:?}\n\n{USAGE}"
+            );
             EXIT_USAGE
         }
     }
@@ -125,7 +128,8 @@ fn list(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    let experts: Vec<&h_agent_experts::Expert> = sets.iter().flat_map(|set| set.experts()).collect();
+    let experts: Vec<&h_agent_experts::Expert> =
+        sets.iter().flat_map(|set| set.experts()).collect();
     let teams: Vec<&h_agent_experts::Team> = sets.iter().flat_map(|set| set.teams()).collect();
 
     if json {
@@ -260,7 +264,6 @@ fn show(
     );
     EXIT_FAILURE
 }
-
 
 fn known(sets: &[h_agent_experts::Set]) -> String {
     let mut names: Vec<String> = sets

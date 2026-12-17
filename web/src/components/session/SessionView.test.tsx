@@ -667,7 +667,7 @@ describe('SessionView turn controls', () => {
       abandonButton()?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitFor(() => abandonButton() === undefined);
-    expect(window.localStorage.getItem('agent.dismissed-turn.sess-1')).toBe('1');
+    expect(window.localStorage.getItem('h-agent.dismissed-turn.sess-1')).toBe('1');
     expect(api.retryLastTurn).not.toHaveBeenCalled();
     view.unmount();
 

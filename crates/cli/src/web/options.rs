@@ -186,8 +186,8 @@ pub(super) fn web_approve_mode(
 pub(super) fn load_config(
     stderr: &mut dyn Write,
 ) -> std::result::Result<(Config, std::path::PathBuf), i32> {
-    let path =
-        h_agent_config::default_path().map_err(|e| runtime_error(stderr, &format!("config: {e}")))?;
+    let path = h_agent_config::default_path()
+        .map_err(|e| runtime_error(stderr, &format!("config: {e}")))?;
     let cfg = Config::load(&path).map_err(|e| runtime_error(stderr, &format!("config: {e}")))?;
     if let Err(err) = cfg.validate() {
         if !err.message().contains("mcp") {

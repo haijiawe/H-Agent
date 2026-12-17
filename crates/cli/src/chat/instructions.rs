@@ -153,7 +153,7 @@ pub fn load_all(workspace: &str) -> Vec<ProjectInstructions> {
                 let name = name.to_string_lossy();
                 if matches!(
                     name.as_ref(),
-                    ".git" | "target" | "node_modules" | ".agent" | "dist" | "build"
+                    ".git" | "target" | "node_modules" | ".h-agent" | "dist" | "build"
                 ) {
                     continue;
                 }

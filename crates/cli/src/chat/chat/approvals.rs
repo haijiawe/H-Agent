@@ -280,7 +280,8 @@ impl StdinAsker {
     }
 
     pub(super) fn record(&self, turn: u32, step: u32, payload: Value) {
-        let event = h_agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
+        let event =
+            h_agent_runtime::app::approval_decision_event(&self.session, turn, step, payload);
         // A failed write must not pretend the answer was recorded. The
         // question has already been answered by the time this runs, so the
         // honest thing is to keep going and let the missing line be visible

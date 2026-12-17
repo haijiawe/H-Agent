@@ -164,11 +164,11 @@ impl EventType {
     /// appending, claiming the head and clearing all use one shape. The queue is
     /// a fold of these rows, which is what lets a second process see pending
     /// work and a crash lose nothing already accepted.
-    pub const AGENT_INBOX: EventType = EventType("agent/inbox");
+    pub const H_AGENT_INBOX: EventType = EventType("agent/inbox");
     /// One row per phase change of a resident loop (`idle`, `running`,
     /// `maintenance`). Log-only: it describes the agent's own liveness, not
     /// anything the model said, so it never enters model history.
-    pub const AGENT_STATUS: EventType = EventType("agent/status");
+    pub const H_AGENT_STATUS: EventType = EventType("agent/status");
     /// One row per file written through the editor, by the person, not the model.
     ///
     /// It is deliberately not a `tool/call`: the tool channel records what the
@@ -456,8 +456,8 @@ impl EventType {
         EventType::REQUEST_HEADER,
         EventType::REQUEST_CONTEXT,
         EventType::ASSISTANT_ATTEMPT,
-        EventType::AGENT_INBOX,
-        EventType::AGENT_STATUS,
+        EventType::H_AGENT_INBOX,
+        EventType::H_AGENT_STATUS,
         EventType::FILE_WRITE,
         EventType::FILE_REVERT,
         EventType::TERMINAL_RUN,

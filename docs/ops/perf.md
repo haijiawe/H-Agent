@@ -37,7 +37,7 @@
 
 ## Agent 轮次：模型、工具、其它
 
-`collect.mjs agent` 折 `~/.agent/sessions/*.jsonl`，从
+`collect.mjs agent` 折 `~/.h-agent/sessions/*.jsonl`，从
 `assistant/message.payload.durationMs` 和 `tool/result.payload.meta.durationMs` 分别求和。
 新 live kernel 的 8 张卡：
 
@@ -202,14 +202,14 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
 
 # 折我们的会话
-node scripts/perf/collect.mjs agent --agent-sessions "$env:USERPROFILE\.agent\sessions"
+node scripts/perf/collect.mjs agent --h-agent-sessions "$env:USERPROFILE\.h-agent\sessions"
 
 # 折 DSH 最新 20 个会话
 node scripts/perf/collect.mjs dsh --limit 20 --dsh-sessions "$env:USERPROFILE\.dsh\sessions" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # CLI 启动
-node scripts/perf/collect.mjs startup --agent-bin "E:\path\to\h-agent.exe" `
+node scripts/perf/collect.mjs startup --h-agent-bin "E:\path\to\h-agent.exe" `
   --dsh-bin "D:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 # 全部；没有 --yes 时模型段会拒绝发请求
