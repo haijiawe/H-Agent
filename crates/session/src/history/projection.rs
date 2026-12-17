@@ -18,7 +18,8 @@ pub use super::fold::{
     TURN_ABORTED, TURN_COMPLETE, TURN_RUNNING,
 };
 use super::fold::{
-    self, ApprovalDecisionFields, ApprovalRequestFields, SessionFold, TurnEndFields, TurnStartFields,
+    self, ApprovalDecisionFields, ApprovalProjection, ApprovalRequestFields, TurnEndFields,
+    TurnHistory, TurnPreviews, TurnStartFields, UsageProjection,
 };
 use super::meta::{decode, SessionMeta};
 
@@ -362,14 +363,14 @@ pub struct Projection {
     /// Shared with the runtime read model so both readers fold one rule set.
     meta: SessionMeta,
     outlines: Vec<TurnOutline>,
-    /// Shared turn/approval state machine.
-    fold: SessionFold,
+    turn_history: TurnHistory,
+    turn_previews: TurnPreviews,
+    approvals: ApprovalProjection,
+    usage: UsageProjection,
     messages: Vec<Message>,
     tool_calls: Vec<ToolCall>,
     call_index: HashMap<String, usize>,
     steps: usize,
-    prompt_tokens: i64,
-    completion_tokens: i64,
 }
 
 impl Projection {
@@ -451,12 +452,14 @@ impl Projection {
         match event.typ.as_str() {
             "turn/start" => {
                 let payload: TurnStartFields = decode(event)?;
-                self.fold
+                self.turn_history
                     .start_turn(event, payload.number, payload.attempt, payload.retry_of());
+                self.turn_previews.start_turn(event, payload.number);
             }
             "turn/end" => {
                 let payload: TurnEndFields = decode(event)?;
-                self.fold.end_turn(event, &payload.reason);
+                self.turn_history.end_turn(event, &payload.reason);
+                self.turn_previews.end_turn(event);
             }
             "turn/outline" => {
                 let payload: TurnOutlinePayload = decode(event)?;
@@ -495,8 +498,8 @@ impl Projection {
                 let payload: MessagePayload = decode(event)?;
                 let text = take_first_non_empty([payload.text, payload.content]);
                 let shared = fold::user_message(event);
-                self.fold
-                    .user_message(event, &text, shared.steering, shared.plan, shared.attachments);
+                self.turn_previews
+                    .user_message(event, &text, shared.steering);
                 self.push_message(Message {
                     kind: MESSAGE_USER.to_string(),
                     turn: event.turn,
@@ -512,15 +515,13 @@ impl Projection {
             "assistant/message" => {
                 let payload: MessagePayload = decode(event)?;
                 self.steps += 1;
-                if let Some(usage) = fold::message_usage(event.payload.as_ref()) {
-                    self.prompt_tokens += usage.input_tokens;
-                    self.completion_tokens += usage.output_tokens;
-                }
+                self.usage.record_message(event);
                 if !payload.model.is_empty() {
                     self.meta.model = payload.model;
                 }
                 let text = take_first_non_empty([payload.text, payload.content]);
-                self.fold.assistant_message(event, &text);
+                self.turn_history.assistant_message(event);
+                self.turn_previews.assistant_message(event, &text);
                 self.push_message(Message {
                     kind: MESSAGE_ASSISTANT.to_string(),
                     turn: event.turn,
@@ -647,11 +648,11 @@ impl Projection {
         match event.typ.as_str() {
             "approval/request" => {
                 let payload: ApprovalRequestFields = decode(event)?;
-                self.fold.add_approval(payload.into_approval(event));
+                self.approvals.add_approval(payload.into_approval(event));
             }
             "approval/decision" => {
                 let payload: ApprovalDecisionFields = decode(event)?;
-                self.fold
+                self.approvals
                     .decide(event, &payload.id(), &payload.call_id(), &payload.decision);
             }
             _ => {}
@@ -841,10 +842,13 @@ impl Projection {
             ended: self.meta.ended,
             end_reason: self.meta.end_reason.clone(),
             last_seq: self.meta.last_seq,
-            turns: self.fold.turns.clone(),
+            turns: self
+                .turn_history
+                .clone()
+                .into_turns(&self.turn_previews),
             messages: self.messages.clone(),
             tool_calls: self.tool_calls.clone(),
-            pending_approvals: self.fold.pending_sorted(),
+            pending_approvals: self.approvals.pending_sorted(),
             counters: self.counters(),
         }
     }
@@ -857,8 +861,8 @@ impl Projection {
     /// on the next line. This is the same shape with ownership transfer.
     pub fn into_snapshot(mut self) -> Snapshot {
         let counters = self.counters();
-        let turns = std::mem::take(&mut self.fold.turns);
-        let pending_approvals = self.fold.pending_sorted();
+        let turns = std::mem::take(&mut self.turn_history).into_turns(&self.turn_previews);
+        let pending_approvals = self.approvals.pending_sorted();
         Snapshot {
             session_id: self.meta.session_id,
             model: self.meta.model,
@@ -884,13 +888,13 @@ impl Projection {
 
     fn counters(&self) -> Counters {
         Counters {
-            turns: self.fold.turns.len(),
+            turns: self.turn_history.turn_count(),
             steps: self.steps,
             messages: self.messages.len(),
             tool_calls: self.tool_calls.len(),
-            prompt_tokens: self.prompt_tokens,
-            completion_tokens: self.completion_tokens,
-            total_tokens: self.prompt_tokens + self.completion_tokens,
+            prompt_tokens: self.usage.input_tokens,
+            completion_tokens: self.usage.output_tokens,
+            total_tokens: self.usage.total_tokens(),
             skipped: self.skipped,
             duplicates: self.meta.duplicates,
         }

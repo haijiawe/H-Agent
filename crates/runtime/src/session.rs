@@ -10,7 +10,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
 use agent_core::Event;
-use agent_session::history::fold::{self, SessionFold};
+use agent_session::history::fold::{self, ApprovalProjection, TurnState};
 use agent_session::{Approval, SessionMeta};
 use serde_json::Value;
 
@@ -36,9 +36,11 @@ pub struct SessionProjection {
     pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
-    /// Turn/approval state machine shared with the full session projection
-    /// and turn facts.
-    pub fold: SessionFold,
+    /// O(1) host turn state: open/running turn, current steps, latest retry.
+    pub turns: TurnState,
+    /// Pending and answered approvals. Kept separate from turn history so the
+    /// host never retains a full turn list or usage table.
+    pub approvals: ApprovalProjection,
     pub idem: HashMap<String, u64>,
     /// The two durable input queues folded from `agent/inbox` rows.
     pub inbox: agent_agent::Inbox,
@@ -68,7 +70,8 @@ impl SessionProjection {
             archived: false,
             created_at: 0,
             updated_at: 0,
-            fold: SessionFold::default(),
+            turns: TurnState::default(),
+            approvals: ApprovalProjection::default(),
             idem: HashMap::new(),
             inbox: agent_agent::Inbox::default(),
         }
@@ -84,8 +87,8 @@ impl SessionProjection {
         agent_session::status(
             self.meta.ended,
             &self.meta.end_reason,
-            !self.fold.pending.is_empty(),
-            self.fold.turn_open,
+            !self.approvals.pending.is_empty(),
+            self.turns.turn_open,
         )
     }
 
@@ -123,7 +126,7 @@ impl SessionProjection {
                         self.meta.ended = true;
                         self.meta.end_reason = payload_str(payload, &["reason"]);
                     }
-                    self.fold.close_open();
+                    self.turns.close_open();
                 }
                 _ => {}
             }
@@ -138,23 +141,23 @@ impl SessionProjection {
             }
             "turn/start" => {
                 let fields = fold::turn_start(event);
-                self.fold
+                self.turns
                     .start_turn(event, fields.number, fields.attempt, fields.retry_of());
             }
             "step/start" => {
-                self.fold.step_start(event);
+                self.turns.step_start(event);
             }
             "turn/end" => {
                 let reason = fold::turn_end(event).reason;
-                self.fold.end_turn(event, &reason);
+                self.turns.end_turn(event, &reason);
                 // Host policy: a cancelled turn releases its pending approvals
                 // even though the full snapshot keeps them until a decision.
-                self.fold.clear_pending_for_turn(event.turn);
+                self.approvals.clear_pending_for_turn(event.turn);
             }
             "user/message" => {
                 let message = fold::user_message(event);
                 let text = message.text();
-                self.fold.user_message(
+                self.turns.user_message(
                     event,
                     &text,
                     message.steering,
@@ -174,11 +177,11 @@ impl SessionProjection {
                 if fields.raw_id().is_empty() {
                     return;
                 }
-                self.fold.add_approval(fields.into_approval(event));
+                self.approvals.add_approval(fields.into_approval(event));
             }
             "approval/decision" => {
                 let fields = fold::approval_decision(event);
-                self.fold
+                self.approvals
                     .decide(event, &fields.id(), &fields.call_id(), &fields.decision);
             }
             _ => {}
@@ -248,7 +251,7 @@ mod tests {
         ));
         assert_eq!(state.title.as_deref(), Some("real title"));
         assert_eq!(state.status(), "awaiting_approval");
-        let last = state.fold.last_turn().expect("last turn");
+        let last = state.turns.last_turn().expect("last turn");
         assert_eq!(last.text, "real title");
         assert!(last.open);
         state.apply(&event(
@@ -260,7 +263,7 @@ mod tests {
         assert_eq!(state.status(), "running");
         state.apply(&event(7, "turn/end", 1, json!({"reason": "done"})));
         assert_eq!(state.status(), "idle");
-        assert!(!state.fold.last_turn().expect("last turn").open);
+        assert!(!state.turns.last_turn().expect("last turn").open);
     }
 
     #[test]
@@ -329,9 +332,9 @@ mod tests {
         let mut state = SessionProjection::new("s1", PathBuf::from("s1.jsonl"));
         state.apply(&event(1, "session/start", 0, json!({"workspace": "/w"})));
         state.apply(&event(2, "turn/start", 1, json!({"number": 1})));
-        assert!(state.fold.turn_open);
+        assert!(state.turns.turn_open);
         state.apply(&event(3, "session/end", 1, Value::Null));
         assert!(state.ended);
-        assert!(!state.fold.turn_open);
+        assert!(!state.turns.turn_open);
     }
 }

@@ -134,7 +134,7 @@
 
 | 看起来像重复 | 实际分工 | 是否共享实现 |
 | --- | --- | --- |
-| 完整历史投影（`agent_session::Projection`） ↔ 宿主轻量状态投影（`runtime::session::SessionProjection`） ↔ 轮次事实（`agent_agent::turn_facts`） | 前者恢复完整 transcript 供循环/界面渲染；中间者提供宿主需要的轻状态（幂等、重试、运行中轮次）；后者只扫描单个轮次的 usage/审批/错误 | 共享 `SessionMeta`、`agent_agent::Inbox`、`title_from_text`；事件 payload 解码、usage 别名归一、审批行构造/目标解析、审批类型以及**轮次/审批状态机**全部统一在 `agent_session::history::fold::SessionFold`。三者只保留各自输出形状，折叠规则只写一份 |
+| 完整历史投影（`agent_session::Projection`） ↔ 宿主轻量状态投影（`runtime::session::SessionProjection`） ↔ 轮次事实（`agent_agent::turn_facts`） | 前者恢复完整 transcript 供循环/界面渲染；中间者提供宿主需要的轻状态（幂等、重试、运行中轮次）；后者只扫描单个轮次的 usage/审批/错误 | 共享 `SessionMeta`、`agent_agent::Inbox`、`title_from_text`；事件 payload 解码集中在 `agent_session::history::fold::decode`，状态按领域拆成独立投影单元：`TurnState`（宿主与轮次事实用的 O(1) 轮次边界和最新重试信息）、`TurnHistory` / `TurnPreviews`（完整快照的轮次状态与预览）、`ApprovalProjection`（pending / answered / decisions）、`UsageProjection`（按轮次 usage 与总量）。三个读者只组合自己需要的单元，不再持有同一个组合折叠对象 |
 | 会话压缩（`compaction/summary`） ↔ 可寻址压缩块（`context/compressed`） | 前者是窗口满时的一次性摘要替换；后者是模型可显式创建、恢复、搜索的 seq 区间块。一个不回头，一个可回头 | 不共享实现，但都只追加事件 |
 | 配置默认值（`agent-config`） ↔ 运行时默认值（`AgentDefaults`） ↔ 循环默认值（`Options::new`） | 配置是原始声明；`AgentDefaults` 把 `[context]`/`[cache]` 解析成循环要的数字和策略；`Options::new` 只保留循环自身安全默认值 | 单一解析入口在 runtime，宿主不再自行回退 |
 | `Hooks` ↔ `Dispatch` | `Hooks` 能改写请求/消息/工具结果或否决调用；`Dispatch` 只观察已写入事件，不能改日志、不能否决 | 两套独立接缝，互不替代 |

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use agent_core::EventType;
 use agent_llm::Usage;
-use agent_session::history::fold;
+use agent_session::history::fold::{self, ApprovalProjection, TurnState, UsageProjection};
 use serde_json::Value;
 
 use crate::payload::error_class;
@@ -71,23 +71,30 @@ pub struct TurnFacts {
 /// does not depend on `agent-tool`. A read error yields an empty summary, the
 /// same answer the three old readers gave when the log could not be read.
 pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> TurnFacts {
-    let mut fold_state = fold::SessionFold::default();
+    let mut turns = TurnState::default();
+    let mut approvals_state = ApprovalProjection::default();
+    let mut usage = UsageProjection::default();
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut ask_denied = false;
     let mut no_approver = None;
     let mut errors = Vec::new();
     let read = log.read_after(0, &mut |event| {
-        // The same turn/approval fold the projections use: it owns turn
-        // numbering, usage grouping and approval decision attribution.
-        fold_state.observe(event);
+        // The same turn and approval projections the full readers use, but
+        // facts keeps only the turn boundary, approval decisions and the
+        // requested turn's usage — never turn history or previews.
+        turns.observe_turn(event);
+        approvals_state.observe(event);
+        if event.turn == turn {
+            usage.record_message(event);
+        }
         // Older logs wrote `error` with turn=0. The open turn tracked by the
-        // fold is the only fallback allowed, so an old error is not attributed
-        // to every later turn.
+        // turn state is the only fallback allowed, so an old error is not
+        // attributed to every later turn.
         let belongs = event.turn == turn
             || (event.typ == EventType::ERROR.as_str()
                 && event.turn == 0
-                && fold_state.turn_open
-                && fold_state.running == turn);
+                && turns.turn_open
+                && turns.running == turn);
         if !belongs {
             return Ok(());
         }
@@ -174,7 +181,7 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
     if read.is_err() {
         return TurnFacts::default();
     }
-    let mut approvals: Vec<TurnApproval> = fold_state
+    let mut approvals: Vec<TurnApproval> = approvals_state
         .decisions
         .iter()
         .filter(|record| record.turn == turn)
@@ -187,12 +194,7 @@ pub fn turn_facts(log: &dyn EventLog, turn: u32, no_approver_code: &str) -> Turn
         })
         .collect();
     approvals.sort_by(|a, b| a.call_id.cmp(&b.call_id).then(a.tool.cmp(&b.tool)));
-    let parts = fold_state
-        .usage_by_turn
-        .remove(&turn)
-        .unwrap_or_default()
-        .into_iter()
-        .map(record_to_usage);
+    let parts = usage.take_turn(turn).into_iter().map(record_to_usage);
     TurnFacts {
         usage: merge_usage(parts),
         approvals,

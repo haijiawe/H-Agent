@@ -648,7 +648,7 @@ impl Server {
         retry_of: u32,
         factory: &RunnerFactory,
     ) -> ApiResult<PostMessageResponse> {
-        let turn = state.fold.max_turn().max(state.fold.turn_count()) + 1;
+        let turn = state.turns.max_turn().max(state.turns.turn_count()) + 1;
         let turn_start = session_app::turn_start_event(id, turn, attempt, retry_of);
         let _ = self.append_locked(id, &turn_start);
         // Attachment bodies stay in the blob store; the log records only the
@@ -776,7 +776,7 @@ impl Server {
             }
             _ => {}
         }
-        let Some(last) = state.fold.last_turn() else {
+        let Some(last) = state.turns.last_turn() else {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
@@ -820,7 +820,7 @@ impl Server {
                 id,
                 last.number,
                 agent_agent::TURN_INTERRUPTED,
-                state.fold.turn_steps,
+                state.turns.turn_steps,
             );
             self.append_locked(id, &end).map_err(|error| {
                 ApiFailure::new(
@@ -866,13 +866,13 @@ impl Server {
         };
         // A late error from an older worker must not close a newer turn that
         // started after the old one had already written its ending row.
-        if !state.fold.turn_open || state.fold.running != expected_turn {
+        if !state.turns.turn_open || state.turns.running != expected_turn {
             return;
         }
         let turn = expected_turn;
         let error = session_app::error_event(id, turn, message, false);
         let _ = self.append_locked(id, &error);
-        let end = session_app::turn_end_event(id, turn, "error", state.fold.turn_steps);
+        let end = session_app::turn_end_event(id, turn, "error", state.turns.turn_steps);
         let _ = self.append_locked(id, &end);
     }
 
@@ -881,7 +881,7 @@ impl Server {
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if !state.fold.turn_open {
+        if !state.turns.turn_open {
             return Err(ApiFailure::new(409, code::CONFLICT, "no turn is running"));
         }
         let seq = state.last_seq;
@@ -937,12 +937,12 @@ impl Server {
                 },
             ));
         }
-        if !state.fold.turn_open {
+        if !state.turns.turn_open {
             return Err(ApiFailure::new(409, code::CONFLICT, "no turn is running"));
         }
         let event = session_app::user_message_event(
             id,
-            state.fold.running,
+            state.turns.running,
             &body.text,
             &key,
             Vec::new(),
@@ -1076,13 +1076,13 @@ impl Server {
                 "the session has ended",
             ));
         }
-        if state.fold.turn_open {
+        if state.turns.turn_open {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
                 "a turn is running; it keeps the tools and the prompt it started with",
             )
-            .with_details(json!({ "workbench": slug, "turn": state.fold.running })));
+            .with_details(json!({ "workbench": slug, "turn": state.turns.running })));
         }
         let event = Event::new(
             id,
@@ -2010,10 +2010,10 @@ impl Server {
         let state = self
             .fold_session(session_id)
             .map_err(DecisionProblem::Lookup)?;
-        if state.fold.answered.contains(approval_id) {
+        if state.approvals.answered.contains(approval_id) {
             return Err(DecisionProblem::Answered);
         }
-        let Some(pending) = state.fold.pending.get(approval_id) else {
+        let Some(pending) = state.approvals.pending.get(approval_id) else {
             return Err(DecisionProblem::Missing);
         };
         let mut payload = json!({
@@ -2263,7 +2263,7 @@ mod tests {
 
         server.close_failed_turn(id, 1, "old runner failed after turn 1 ended");
         let state = server.fold_session(id).expect("fold the session");
-        assert!(state.fold.turn_open, "turn 2 must stay open");
-        assert_eq!(state.fold.running, 2);
+        assert!(state.turns.turn_open, "turn 2 must stay open");
+        assert_eq!(state.turns.running, 2);
     }
 }

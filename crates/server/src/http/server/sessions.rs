@@ -1918,7 +1918,7 @@ impl Server {
         // The turn in flight, or nothing when the session is idle: a save is not
         // part of a turn and saying it was one would be a claim about ordering
         // the log cannot support.
-        event.turn = state.fold.running;
+        event.turn = state.turns.running;
         self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -1985,7 +1985,7 @@ impl Server {
                 "sha256": written.sha256,
             })),
         );
-        event.turn = state.fold.running;
+        event.turn = state.turns.running;
         self.append_locked(id, &event).map_err(|error| {
             ApiFailure::new(
                 500,
@@ -3063,7 +3063,7 @@ impl Server {
             ));
         }
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if state.fold.turn_open || !state.fold.pending.is_empty() {
+        if state.turns.turn_open || !state.approvals.pending.is_empty() {
             return Err(ApiFailure::new(
                 409,
                 code::CONFLICT,
