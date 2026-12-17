@@ -2134,8 +2134,9 @@ instead of being owned by that harness. A stale heartbeat or a different
 sandbox name is not adopted: the job stays process-local, or is reported as
 `orphaned`, rather than claiming a live handle this process does not have.
 
-`--detach` starts a copy with null standard streams and returns after the child
-pid is visible and alive; it is implemented on Windows only. The daemon holds
+`--detach` starts a copy with null standard streams and a detached process/group
+(Windows `DETACHED_PROCESS`; Unix new process group via `process_group(0)`), and
+returns after the child pid is visible and alive. The daemon holds
 the enforcer built for `--sandbox` (default: `config.json`'s `sandbox`) and the
 same `grants` paths as `chat`, so a daemon started in one mode is not reused by
 a tool set in another. Stopping the daemon cancels the jobs it owns but cannot

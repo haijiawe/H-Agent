@@ -1797,8 +1797,8 @@ h-agent job stop [--workspace <dir>] [--json]
 而不是由那个 harness 持有。过期心跳或不同的 sandbox 名不会被接管：job 保持进程内，
 或被报告为 `orphaned`，绝不声称一个本进程没有的活句柄。
 
-`--detach` 启动一个标准流为空的副本，等子进程 pid 可见且仍存活后返回；只在 Windows
-实现。守护进程持有为 `--sandbox` 构建的 enforcer（默认取 `config.json` 的 `sandbox`）
+`--detach` 启动一个标准流为空的副本（Windows 使用 `DETACHED_PROCESS`，Unix 使用
+`process_group(0)` 建立独立进程组），等子进程 pid 可见且仍存活后返回。守护进程持有为 `--sandbox` 构建的 enforcer（默认取 `config.json` 的 `sandbox`）
 以及与 `chat` 相同的 `grants` 路径，所以用一种模式启动的守护进程不会被另一种模式的
 工具集复用。停止守护进程会取消它持有的 job，但不能保证子进程已经消失；manifest
 保留最后观察到的状态。

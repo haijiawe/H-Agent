@@ -29,7 +29,7 @@ reports a timeout instead of claiming the daemon stopped.
 Flags:
   --workspace <dir>   workspace whose .h-agent/jobs this command owns (default: .)
   --sandbox <mode>    read-only | workspace-write | full-access (default: config)
-  --detach            start a detached copy and return (Windows)
+  --detach            start a detached copy and return
   --json              print one JSON object after a detached start or a stop
 
 exit: 0 daemon started (or stopped cleanly), 1 runtime error, 2 usage error
@@ -251,6 +251,31 @@ fn stop(
     }
 }
 
+/// Build the daemon invocation used by `--detach`: the same binary, no
+/// recursive `--detach`, null standard streams, and a platform-detached
+/// process group so closing the parent terminal/shell does not take it down.
+fn detached_command(
+    exe: &std::path::Path,
+    workspace: &std::path::Path,
+    mode_name: &str,
+) -> std::process::Command {
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(exe);
+    command
+        .arg("job")
+        .arg("daemon")
+        .arg("--workspace")
+        .arg(workspace)
+        .arg("--sandbox")
+        .arg(mode_name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::daemoncmd::detach(&mut command);
+    command
+}
+
 /// Start a copy of this command without `--detach`, with null standard streams.
 /// The parent waits for the child's manifest and verifies its pid is alive, so a
 /// failed spawn is not reported as a running daemon.
@@ -261,95 +286,67 @@ fn detach(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    #[cfg(not(windows))]
-    {
-        let _ = (workspace, mode, json, stdout);
-        let _ = writeln!(
-            stderr,
-            "h-agent job: --detach is implemented only on Windows; run `h-agent job daemon` in a terminal"
-        );
-        EXIT_FAILURE
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-
-        let exe = match std::env::current_exe() {
-            Ok(exe) => exe,
-            Err(err) => {
-                let _ = writeln!(stderr, "h-agent job: current exe: {err}");
-                return EXIT_FAILURE;
-            }
-        };
-        let mode_name = match mode {
-            SandboxMode::ReadOnly => "read-only",
-            SandboxMode::WorkspaceWrite => "workspace-write",
-            SandboxMode::FullAccess => "full-access",
-        };
-        let workspace = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-        let mut command = Command::new(exe);
-        command
-            .arg("job")
-            .arg("daemon")
-            .arg("--workspace")
-            .arg(&workspace)
-            .arg("--sandbox")
-            .arg(mode_name)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(DETACHED_PROCESS);
-        let child = match command.spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                let _ = writeln!(stderr, "h-agent job: could not start the daemon: {err}");
-                return EXIT_FAILURE;
-            }
-        };
-        let manifest = workspace.join(".h-agent").join("jobs").join("daemon.json");
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        loop {
-            if let Ok(bytes) = std::fs::read(&manifest) {
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                    let pid = value.get("pid").and_then(|pid| pid.as_u64()).unwrap_or(0) as u32;
-                    if pid != 0 && h_agent_exec::process_alive(pid) {
-                        if json {
-                            let body = serde_json::json!({
-                                "pid": pid,
-                                "workspace": workspace.to_string_lossy(),
-                                "sandbox": mode_name,
-                            });
-                            let _ = writeln!(
-                                stdout,
-                                "{}",
-                                serde_json::to_string_pretty(&body).unwrap_or_default()
-                            );
-                        } else {
-                            let _ = writeln!(
-                                stdout,
-                                "h-agent job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
-                                workspace.display()
-                            );
-                        }
-                        return EXIT_OK;
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: current exe: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    let mode_name = match mode {
+        SandboxMode::ReadOnly => "read-only",
+        SandboxMode::WorkspaceWrite => "workspace-write",
+        SandboxMode::FullAccess => "full-access",
+    };
+    let workspace = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let command = detached_command(&exe, &workspace, mode_name);
+    let child = match crate::daemoncmd::spawn_detached(command) {
+        Ok(child) => child,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent job: could not start the daemon: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    let manifest = workspace.join(".h-agent").join("jobs").join("daemon.json");
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(bytes) = std::fs::read(&manifest) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                let pid = value.get("pid").and_then(|pid| pid.as_u64()).unwrap_or(0) as u32;
+                if pid != 0 && h_agent_exec::process_alive(pid) {
+                    if json {
+                        let body = serde_json::json!({
+                            "pid": pid,
+                            "workspace": workspace.to_string_lossy(),
+                            "sandbox": mode_name,
+                        });
+                        let _ = writeln!(
+                            stdout,
+                            "{}",
+                            serde_json::to_string_pretty(&body).unwrap_or_default()
+                        );
+                    } else {
+                        let _ = writeln!(
+                            stdout,
+                            "h-agent job daemon: pid {pid}, workspace {}, sandbox {mode_name}",
+                            workspace.display()
+                        );
                     }
+                    return EXIT_OK;
                 }
             }
-            if std::time::Instant::now() >= deadline {
-                let _ = writeln!(
-                    stderr,
-                    "h-agent job: started pid {} but no live daemon manifest appeared at {}; \
-                     check whether another daemon owns this workspace",
-                    child.id(),
-                    manifest.display()
-                );
-                return EXIT_FAILURE;
-            }
-            std::thread::sleep(Duration::from_millis(100));
         }
+        if std::time::Instant::now() >= deadline {
+            let _ = writeln!(
+                stderr,
+                "h-agent job: started pid {} but no live daemon manifest appeared at {}; \
+                 check whether another daemon owns this workspace",
+                child.id(),
+                manifest.display()
+            );
+            return EXIT_FAILURE;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -407,6 +404,30 @@ mod tests {
         let code = parse(&args(&["daemon", "--nope"]), &mut err).unwrap_err();
         assert_eq!(code, EXIT_USAGE);
         assert!(String::from_utf8_lossy(&err).contains("unexpected argument"));
+    }
+
+    #[test]
+    fn detach_invokes_the_daemon_without_recursing_into_detach() {
+        let command = detached_command(
+            std::path::Path::new("h-agent"),
+            std::path::Path::new("repo"),
+            "workspace-write",
+        );
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "job",
+                "daemon",
+                "--workspace",
+                "repo",
+                "--sandbox",
+                "workspace-write"
+            ]
+        );
     }
 
     #[test]

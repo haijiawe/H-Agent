@@ -719,7 +719,7 @@ fn json_state(
 }
 
 #[cfg(windows)]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -727,19 +727,19 @@ fn detach(command: &mut Command) {
 }
 
 #[cfg(unix)]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
 }
 
 #[cfg(unix)]
-fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
+pub(crate) fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
+pub(crate) fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
     use windows_sys::Win32::Foundation::{
         GetHandleInformation, SetHandleInformation, HANDLE_FLAG_INHERIT,
     };

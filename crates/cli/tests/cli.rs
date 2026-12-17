@@ -2183,6 +2183,64 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 }
 
 #[test]
+fn job_daemon_detach_confirms_a_live_daemon_and_stop_ends_it() {
+    let home = TempDir::new("job-detach-home");
+    let workspace = TempDir::new("job-detach-workspace");
+    home.write(
+        "config.json",
+        r#"{"model":"job-test-model","sandbox":"workspace-write"}"#,
+    );
+    let exe = env!("CARGO_BIN_EXE_h-agent");
+    let workspace_arg = workspace.path.to_str().expect("workspace utf8");
+    let output = Command::new(exe)
+        .args([
+            "job",
+            "daemon",
+            "--workspace",
+            workspace_arg,
+            "--sandbox",
+            "workspace-write",
+            "--detach",
+            "--json",
+        ])
+        .env("H_AGENT_HOME", &home.path)
+        .output()
+        .expect("run job daemon --detach");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let started: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("job daemon detach json");
+    let pid = started["pid"].as_u64().expect("daemon pid");
+    assert_ne!(pid, 0);
+    assert_eq!(started["sandbox"], "workspace-write");
+    assert!(workspace.path.join(".h-agent/jobs/daemon.json").is_file());
+
+    let output = Command::new(exe)
+        .args(["job", "stop", "--workspace", workspace_arg, "--json"])
+        .env("H_AGENT_HOME", &home.path)
+        .output()
+        .expect("run job stop");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stopped: serde_json::Value = serde_json::from_slice(&output.stdout).expect("job stop json");
+    assert_eq!(stopped["stopped"], true);
+    assert!(
+        !h_agent_exec::process_alive(pid as u32),
+        "detached job daemon {pid} should be gone after stop"
+    );
+}
+
+#[test]
 fn help_prints_the_usage_text_without_a_config() {
     let dir = TempDir::new("help");
     let _home = AgentHome::set(&dir);
