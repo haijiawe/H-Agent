@@ -96,6 +96,8 @@ agent <command> [flags]
 | `h-agent schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
 | `h-agent job daemon [flags]` | — | stdout 上的守护进程启动行或 JSON；请求日志输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent job ensure [flags]` | — | stdout 上的守护进程复用/启动行或 JSON | `0`、`1` 或 `2` |
+| `h-agent job rerun <id> [flags]` | — | stdout 上的 job 提交行或 JSON | `0`、`1` 或 `2` |
+| `h-agent job kill <id> [flags]` | — | stdout 上的 kill 请求行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job prune [flags]` | — | stdout 上的清理结果或 JSON | `0`、`1` 或 `2` |
 | `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
@@ -163,6 +165,8 @@ usage:
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
   h-agent job ensure [flags]     start or reuse the background-job host for a workspace
+  h-agent job rerun <id> [flags] rerun a terminal or orphaned job as a new job
+  h-agent job kill <id> [flags]  ask the owner or daemon to cancel one job
   h-agent job stop [flags]       ask that host to stop and wait for it
   h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
@@ -433,8 +437,12 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 `job` 没有自己的事件类型。每个作业在 `.h-agent/jobs/<id>.json` 写一份 manifest，在
 `.h-agent/jobs/<id>.log` 写日志；重启后 `list`、`status` 与 `output` 会读这些 manifest。
 属于旧进程的记录一律报成 `orphaned`，绝不报 `running` 或 `exited`；活过旧进程的子进程不能被
-新进程接管、resume 或 kill。manifest 是恢复元数据，不是 daemon：没有跨进程 registry，也没有
-live handle。
+新进程接管、resume 或 kill。工作区里有活 daemon 的 manifest 并不能证明它拥有更早那条
+`running` manifest：恢复出来的记录只有在新鲜 run 记录指明 owner 仍存活且租约未过期时才
+升为 `running`。manifest 是恢复元数据，不是 daemon：没有跨进程 registry，也没有
+live handle。`action=rerun`（以及 `h-agent job rerun <id>`）是显式的恢复入口：用相同命令、
+描述与超时启动一个新 job，在新 manifest 与结果 meta 里记下 `rerunOf`，旧 manifest 与日志
+保持不动；它不是原地 resume，仍在运行的 job 会被拒绝，必须先 kill。
 
 `job` 的 `start` 在轮次同时有会话日志和数据目录时也接受 `idempotencyKey`。它是可选的，
 而且只有 `start` 接受。key 的身份包含会话、workspace、命令、超时与沙箱名，receipt 落在
@@ -1784,14 +1792,16 @@ Windows 用 DPAPI 加密，其它平台 `0600`。过期前自动 refresh；没�
 
 ---
 
-### 2.15 `h-agent job daemon [flags]`、`h-agent job ensure [flags]`、`h-agent job stop [flags]`、`h-agent job prune [flags]`
+### 2.15 `h-agent job daemon [flags]`、`h-agent job ensure [flags]`、`h-agent job rerun <id> [flags]`、`h-agent job kill <id> [flags]`、`h-agent job stop [flags]`、`h-agent job prune [flags]`
 
-为一个工作区运行、确保、停止或清理后台 job 的长期所有者。它是显式的：没有任何工具
-调用会启动它；没有它时，`job` 工具仍是进程内的。
+为一个工作区运行、确保、重跑、取消、停止或清理后台 job 与其长期所有者。它是显式的：
+没有任何工具调用会启动守护进程；没有它时，`job` 工具仍是进程内的。
 
 ```text
 h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
 h-agent job ensure [--workspace <dir>] [--sandbox <mode>] [--json]
+h-agent job rerun <id> [--workspace <dir>] [--sandbox <mode>] [--json]
+h-agent job kill <id> [--workspace <dir>] [--sandbox <mode>] [--json]
 h-agent job stop [--workspace <dir>] [--json]
 h-agent job prune [--workspace <dir>] [--json]
 ```
@@ -1799,7 +1809,7 @@ h-agent job prune [--workspace <dir>] [--json]
 守护进程把 pid、规范化后的工作区、sandbox 后端名、实际执行的策略（模式、额外可写路径、
 网络开关）原子写入 `<workspace>/.h-agent/jobs/daemon.json`，并每秒写一次心跳；它消费
 `<workspace>/.h-agent/jobs/requests` 下的请求文件。只要 pid 仍存活、心跳不超过五秒，
-任何 harness 进程对同一工作区、同一后端且同一策略的 `job` 启动或 kill 都会提交给它，
+任何 harness 进程对同一工作区、同一后端且同一策略的 `job` 启动、rerun 或 kill 都会提交给它，
 而不是由那个 harness 持有。过期心跳、不同后端或不同策略不会被接管：job 保持进程内，
 或被报告为 `orphaned`，绝不声称一个本进程没有的活句柄。必须比较策略，因为
 `windows-job-object+appcontainer` 之类的后端名被多个模式共用。
@@ -1815,6 +1825,16 @@ manifest 不存在或 pid 已死时启动一个新的；pid 仍活但心跳过�
 复用。停止守护进程会取消它持有的 job，但不能保证子进程已经消失；manifest 保留最后观察到
 的状态。
 
+`h-agent job rerun <id>` 先确保策略匹配的守护进程，再读取指定 job 的 manifest，并提交一个
+使用相同命令、描述与超时的新 `start`。它只接受终态或孤儿的 job：仍在运行的 job 会要求先
+kill。新 manifest 带 `rerunOf`，旧 manifest 与日志绝不会被改写；结果明确是一个新 job，
+不是原地 resume。它接受 `--workspace`、`--sandbox` 与 `--json`，`--detach` 是用法错误。
+
+`h-agent job kill <id>` 与 `job` 工具的 kill 语义相同：策略匹配的守护进程会收到 kill 请求，
+仍存活的进程内 owner 会通过共享 run 记录收到取消请求，没有活 owner 的孤儿 job 会如实
+报告 `already orphaned`，而不是声称已经杀掉。它接受 `--workspace`、`--sandbox` 与
+`--json`，且绝不会启动守护进程。
+
 `h-agent job stop` 读取现有 manifest 并写入一个 `stop` 请求；它只接受 `--workspace` 与
 `--json`，因为守护进程的 sandbox 在启动时就已固定。它最多等五秒，看 manifest 里的 pid
 退出。超时是退出 `1`，并说明请求之后仍可能被执行；绝不声称守护进程已经停止。
@@ -1826,16 +1846,20 @@ manifest、日志、对应终态 run 记录，以及没有活守护进程时遗�
 保留并单独报告。
 
 - **stdout**：守护进程启动行；`--detach --json` 或 `ensure --json` 时是一个带 `pid`、
-  `workspace`、`sandbox` 与 `reused` 的 JSON 对象；`stop` 打印停止行或
-  `{"stopped":true,"workspace":"..."}`；`prune` 打印清理摘要或一个带 `pruned`、`count`、
-  `requestsRemoved`、`runRecordsRemoved`、`skippedLive`、`skippedUnreadable` 的 JSON 对象。
+  `workspace`、`sandbox` 与 `reused` 的 JSON 对象；`rerun --json` 输出 `id`、`status`、
+  `daemon` 与 `rerunOf`；`kill --json` 输出 `id`、`status` 与 `daemon`；`stop` 打印停止
+  行或 `{"stopped":true,"workspace":"..."}`；`prune` 打印清理摘要或一个带 `pruned`、
+  `count`、`requestsRemoved`、`runRecordsRemoved`、`skippedLive`、`skippedUnreadable`
+  的 JSON 对象。
 - **stderr**：`h-agent job daemon: <message>`，用于自身生命周期与请求处理。请求文件
   处理后被删除；读不出来的请求也会被删除并记录。
-- **退出 `0`**：守护进程干净停止、清理完成，或确认了 detached 子进程 / 复用了一个活且
-  策略匹配的守护进程。**`1`**：配置/sandbox 失败、同一工作区已有策略冲突的活守护进程、
-  pid 仍活但心跳过期、manifest 不可读、detached 子进程没有发布活 manifest、`stop`
-  超时，或清理时仍有活守护进程/读写失败。**`2`**：用法错误（未知 flag、缺值、未知
-  sandbox 模式，`stop`/`prune` 带了 `--sandbox`/`--detach`，或 `ensure` 带了 `--detach`）。
+- **退出 `0`**：守护进程干净停止、清理完成、rerun 已提交、kill 请求已接受，或确认了
+  detached 子进程 / 复用了一个活且策略匹配的守护进程。**`1`**：配置/sandbox 失败、同一
+  工作区已有策略冲突的活守护进程、pid 仍活但心跳过期、manifest 不可读、rerun 仍在运行
+  或不存在的 job、detached 子进程没有发布活 manifest、`stop` 超时，或清理时仍有活守护
+  进程/读写失败。**`2`**：用法错误（未知 flag、缺值、未知 sandbox 模式，`stop`/`prune`
+  带了 `--sandbox`/`--detach`，`ensure` 带了 `--detach`，`rerun`/`kill` 缺 id，或
+  `rerun`/`kill` 带了 `--detach`）。
 
 ### 2.16 `h-agent office <command>`
 

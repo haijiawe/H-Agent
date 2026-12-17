@@ -77,6 +77,8 @@ struct JobRecord {
     timeout_ms: u64,
     /// This process holds the runner thread. A recovered manifest does not.
     owned: bool,
+    /// Set when this job was started by an explicit rerun of another job.
+    rerun_of: Option<String>,
 }
 
 /// The durable half of a job: one JSON file next to the log. It is written at
@@ -92,6 +94,7 @@ struct JobManifest {
     command: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
     started_unix_ms: u64,
     #[serde(default)]
     finished_unix_ms: Option<u64>,
@@ -102,6 +105,10 @@ struct JobManifest {
     error: Option<String>,
     #[serde(default)]
     timeout_ms: u64,
+    /// The job this one was explicitly rerun from, if any. The old manifest
+    /// and log are never rewritten; this records the lineage on the new job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rerun_of: Option<String>,
 }
 
 fn manifest_version() -> u32 {
@@ -126,6 +133,8 @@ struct DaemonRequest {
     timeout_ms: u64,
     #[serde(default)]
     requested_unix_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rerun_of: Option<String>,
 }
 
 /// The part of a sandbox policy that decides what a daemon's children may do.
@@ -257,6 +266,7 @@ fn run_record_from_job(job: &JobRecord) -> RunRecord {
         "jobStatus": job.status.as_str(),
         "command": job.command,
         "description": job.description,
+        "rerunOf": job.rerun_of,
         "exitCode": job.exit_code,
         "timeoutMs": job.timeout_ms,
         "log": format!("{}/jobs/{}.log", crate::state::DIR, job.id),
@@ -450,12 +460,13 @@ impl JobStatus {
         }
     }
 
-    fn from_manifest(value: &str, owned: bool) -> Self {
-        if !owned && value == "running" {
-            return Self::Orphaned;
-        }
+    /// A manifest alone never proves this process owns a live child. A row that
+    /// still says `running` is treated as orphaned until a fresh run record
+    /// names a live owner for it; an active daemon manifest for the workspace
+    /// does not prove that daemon owns *this* job (it may have just started
+    /// after an older owner died).
+    fn from_manifest(value: &str) -> Self {
         match value {
-            "running" => Self::Running,
             "exited" => Self::Exited,
             "failed" => Self::Failed,
             "timeout" => Self::Timeout,
@@ -555,6 +566,7 @@ impl JobManager {
         command: &str,
         description: &str,
         timeout_ms: u64,
+        rerun_of: Option<&str>,
         workspace: &Path,
     ) -> ToolResult {
         let id = next_job_id();
@@ -566,6 +578,7 @@ impl JobManager {
             description: description.trim().to_string(),
             timeout_ms,
             requested_unix_ms: now_unix_ms(),
+            rerun_of: rerun_of.map(str::to_string),
         };
         if let Err(err) = write_daemon_request(workspace, &request) {
             return ToolResult::error(
@@ -591,6 +604,9 @@ impl JobManager {
                     );
                     out.meta.insert("status".into(), json!(status));
                     out.meta.insert("daemon".into(), json!(true));
+                    if let Some(source) = rerun_of {
+                        out.meta.insert("rerunOf".into(), json!(source));
+                    }
                     return out;
                 }
             }
@@ -618,6 +634,7 @@ impl JobManager {
             description: String::new(),
             timeout_ms: 0,
             requested_unix_ms: now_unix_ms(),
+            rerun_of: None,
         };
         match write_daemon_request(workspace, &request) {
             Ok(()) => ToolResult::ok(format!(
@@ -647,6 +664,7 @@ impl JobManager {
             exit_code: job.exit_code,
             error: job.error.clone(),
             timeout_ms: job.timeout_ms,
+            rerun_of: job.rerun_of.clone(),
         };
         let path = job.log.with_extension("json");
         let mut problems = Vec::new();
@@ -677,16 +695,17 @@ impl JobManager {
 
     /// Recover manifests for this workspace. Only entries this process does not
     /// already own are inserted. A manifest that still says `running` is
-    /// downgraded to `orphaned` unless a live daemon for this workspace and
-    /// sandbox owns it: a new process has no handle, so claiming a live status
-    /// would be the exact lie this registry exists to prevent.
+    /// downgraded to `orphaned` unless a fresh run record proves a live owner
+    /// (owner pid alive and lease unexpired) holds the handle: a new process has
+    /// no handle, and a live daemon for the workspace may not own this older
+    /// manifest, so claiming a live status would be the exact lie this registry
+    /// exists to prevent.
     fn discover(&self, workspace: &Path) {
         let dir = jobs_dir(workspace);
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(_) => return,
         };
-        let daemon_owned = self.active_daemon(workspace).is_some();
         let mut found = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -730,11 +749,8 @@ impl JobManager {
                     bytes = kept;
                 }
             }
-            let mut status = JobStatus::from_manifest(&manifest.status, daemon_owned);
-            if status == JobStatus::Orphaned
-                && !daemon_owned
-                && live_owner_record(workspace, &manifest.id)
-            {
+            let mut status = JobStatus::from_manifest(&manifest.status);
+            if status == JobStatus::Orphaned && live_owner_record(workspace, &manifest.id) {
                 status = JobStatus::Running;
             }
             if let Some(existing) = jobs.get_mut(&manifest.id) {
@@ -745,6 +761,7 @@ impl JobManager {
                 // opinion. Refresh it so a daemon transition (running -> killed)
                 // becomes visible without a restart.
                 existing.status = status;
+                existing.rerun_of = manifest.rerun_of.clone();
                 existing.finished_unix_ms = manifest.finished_unix_ms;
                 existing.exit_code = manifest.exit_code;
                 existing.error = manifest.error.or_else(|| {
@@ -799,6 +816,7 @@ impl JobManager {
                     cancelled: Arc::new(AtomicBool::new(false)),
                     timeout_ms: manifest.timeout_ms,
                     owned: false,
+                    rerun_of: manifest.rerun_of,
                 },
             );
             if let Some(job) = jobs.get(&recovered_id) {
@@ -812,6 +830,17 @@ impl JobManager {
         command: &str,
         description: &str,
         timeout_ms: u64,
+        workspace: &Path,
+    ) -> ToolResult {
+        self.start_with_origin(command, description, timeout_ms, None, workspace)
+    }
+
+    fn start_with_origin(
+        self: &Arc<Self>,
+        command: &str,
+        description: &str,
+        timeout_ms: u64,
+        rerun_of: Option<&str>,
         workspace: &Path,
     ) -> ToolResult {
         let command = command.trim();
@@ -828,9 +857,56 @@ impl JobManager {
             );
         }
         if self.active_daemon(workspace).is_some() {
-            return self.daemon_start(command, description, timeout_ms, workspace);
+            return self.daemon_start(command, description, timeout_ms, rerun_of, workspace);
         }
-        self.start_with_id(command, description, timeout_ms, workspace, next_job_id())
+        self.start_with_id(
+            command,
+            description,
+            timeout_ms,
+            workspace,
+            next_job_id(),
+            rerun_of,
+        )
+    }
+
+    fn rerun(self: &Arc<Self>, id: &str, workspace: &Path) -> ToolResult {
+        self.discover(workspace);
+        let source = {
+            let jobs = match self.jobs.lock() {
+                Ok(jobs) => jobs,
+                Err(_) => {
+                    return ToolResult::error(
+                        "job_table_poisoned",
+                        "job: the job table is unavailable; nothing was started",
+                    )
+                }
+            };
+            let Some(job) = jobs.get(id) else {
+                return ToolResult::error(
+                    "job_not_found",
+                    format!("job: no job {id:?} is known in this workspace; nothing was started"),
+                );
+            };
+            if job.status == JobStatus::Running {
+                return ToolResult::error(
+                    "job_running",
+                    format!(
+                        "job {id} is still running; kill it and wait for a terminal state before rerunning it. Nothing was started"
+                    ),
+                );
+            }
+            (job.command.clone(), job.description.clone(), job.timeout_ms)
+        };
+        let mut result =
+            self.start_with_origin(&source.0, &source.1, source.2, Some(id), workspace);
+        if !result.is_error {
+            result.output = format!(
+                "job rerun of {id} as a new job; the old manifest and log are kept\n{}",
+                result.output
+            );
+            result.meta.insert("rerunOf".into(), json!(id));
+        }
+        result
     }
 
     fn start_with_id(
@@ -840,6 +916,7 @@ impl JobManager {
         timeout_ms: u64,
         workspace: &Path,
         id: String,
+        rerun_of: Option<&str>,
     ) -> ToolResult {
         let command = command.trim();
         if command.is_empty() {
@@ -993,6 +1070,7 @@ impl JobManager {
             cancelled: Arc::clone(&cancelled),
             timeout_ms,
             owned: true,
+            rerun_of: rerun_of.map(str::to_string),
         };
         let mut persist_warning = None;
         if let Ok(mut jobs) = self.jobs.lock() {
@@ -1089,18 +1167,25 @@ impl JobManager {
         let mut output = format!(
             "job started: {id}\ncommand: {command}\nlog: {relative}\n{JOB_SCOPE_NOTE}\nuse action=status or action=output with id={id}"
         );
+        if let Some(source) = rerun_of {
+            output = format!("rerun of: {source}\n{output}");
+        }
         if let Some(warning) = &persist_warning {
             output.push_str(&format!(
                 "\nwarning: the durable job manifest was not written: {warning}; after a restart this job may be invisible"
             ));
         }
-        ToolResult::ok(output)
+        let mut result = ToolResult::ok(output)
             .with_meta("action", json!("start"))
             .with_meta("id", json!(id))
             .with_meta("command", json!(command))
             .with_meta("log", json!(relative))
             .with_meta("status", json!("running"))
-            .with_meta("persisted", json!(persist_warning.is_none()))
+            .with_meta("persisted", json!(persist_warning.is_none()));
+        if let Some(source) = rerun_of {
+            result.meta.insert("rerunOf".into(), json!(source));
+        }
+        result
     }
 
     fn list(&self, workspace: &Path) -> ToolResult {
@@ -1454,6 +1539,7 @@ fn job_row(job: &JobRecord, _workspace: &Path) -> Value {
         "id": job.id,
         "command": job.command,
         "description": job.description,
+        "rerunOf": job.rerun_of,
         "status": job.status.as_str(),
         "exitCode": job.exit_code,
         "error": job.error,
@@ -1519,8 +1605,8 @@ impl Tool for JobTool {
         let mut schema = json!({
             "type":"object",
             "properties":{
-                "action":{"type":"string","enum":["start","list","status","output","kill","runs"],"description":"What to do."},
-                "id":{"type":"string","description":"From start; required by status, output, kill."},
+                "action":{"type":"string","enum":["start","list","status","output","kill","runs","rerun"],"description":"What to do."},
+                "id":{"type":"string","description":"From start; required by status, output, kill and rerun."},
                 "command":{"type":"string","description":"Command line for start."},
                 "description":{"type":"string","description":"Short label for start."},
                 "timeout_ms":{"type":"integer","description":"Deadline for start, ms; 0 means none."},
@@ -1542,7 +1628,7 @@ impl Tool for JobTool {
         }
         h_agent_llm::ToolSpec {
             name: "job".into(),
-            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id).\n\nA start writes a manifest and log under .h-agent/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `h-agent job daemon` live for this workspace and sandbox, starts and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
+            description: format!("Start and observe a background command.\n\nUse this for a long build, test suite, server or watcher that must keep running while the turn continues; use shell when you need the result before the next step.\n\nActions: start (command, optional description, timeout_ms), list, status (id), output (id, optional from byte offset and max_bytes), kill (id), rerun (id: start a new job with that job's command; not a resume, keeps old files).\n\nA start writes a manifest and log under .h-agent/jobs. Without a daemon, a harness restart recovers the manifest as orphaned (never running or exited) and the log stays readable. With `h-agent job daemon` live for this workspace and sandbox, starts, reruns and kills go to it, so a later harness sees the daemon's real running/killed state. A kill is observed on the runner's next poll; do not call a job gone until status says killed or exited. Output is a byte-addressed log capped at 8 MiB; page it with from=next.{idempotency_line}"),
             schema,
         }
     }
@@ -1659,9 +1745,15 @@ impl Tool for JobTool {
                 }
                 self.manager.kill(args.id.trim(), &workspace)
             }
+            "rerun" => {
+                if args.id.trim().is_empty() {
+                    return ToolResult::error(ERR_BAD_ARGS, "job: action=rerun requires id");
+                }
+                self.manager.rerun(args.id.trim(), &workspace)
+            }
             other => ToolResult::error(
                 ERR_BAD_ARGS,
-                format!("job: unknown action {other:?}; use start, list, status, output or kill"),
+                format!("job: unknown action {other:?}; use start, list, status, output, kill, runs or rerun"),
             ),
         }
     }
@@ -1805,6 +1897,7 @@ pub fn stop_daemon(workspace: &Path, timeout: Duration) -> Result<(), String> {
         description: String::new(),
         timeout_ms: 0,
         requested_unix_ms: now_unix_ms(),
+        rerun_of: None,
     };
     write_daemon_request(&workspace, &request)?;
     let deadline = Instant::now() + timeout;
@@ -2037,6 +2130,7 @@ fn handle_daemon_request(
                 request.timeout_ms,
                 workspace,
                 request.id.clone(),
+                request.rerun_of.as_deref(),
             )
         }
         "kill" => manager.kill(&request.id, workspace),
@@ -2204,6 +2298,7 @@ mod tests {
             exit_code: None,
             error: None,
             timeout_ms: 0,
+            rerun_of: None,
         };
         fs::write(
             jobs.join(format!("{id}.json")),
@@ -2529,6 +2624,209 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&log)
         );
+    }
+
+    #[test]
+    fn a_live_daemon_does_not_turn_an_older_running_manifest_into_its_own_job() {
+        let dir = scratch("daemon-stale-manifest");
+        let jobs = jobs_dir(&dir);
+        fs::create_dir_all(&jobs).expect("jobs dir");
+        // A manifest left by a dead owner that still says `running`. The new
+        // daemon has no handle for it, so treating it as running would make
+        // `kill` ask the daemon to kill a job it does not own.
+        let manifest = json!({
+            "id": "stale-job",
+            "command": "echo stale",
+            "startedUnixMs": 1,
+            "status": "running",
+            "timeoutMs": 0,
+        });
+        fs::write(
+            jobs.join("stale-job.json"),
+            serde_json::to_vec(&manifest).expect("encode manifest"),
+        )
+        .expect("write manifest");
+        fs::write(jobs.join("stale-job.log"), "old output\n").expect("write log");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let daemon_stop = Arc::clone(&stop);
+        let daemon_dir = dir.clone();
+        let daemon = thread::spawn(move || {
+            let mut log = Vec::new();
+            let result = serve_daemon(&daemon_dir, None, daemon_stop, &mut log);
+            (result, log)
+        });
+        for _ in 0..50 {
+            if daemon_active(&dir).is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(daemon_active(&dir).is_some(), "daemon did not start");
+
+        let tool = JobTool::new(Limits::default(), None);
+        let status = tool.call(call(&dir, json!({"action":"status","id":"stale-job"})));
+        assert!(!status.is_error, "{}", status.output);
+        assert!(
+            status.output.contains(": orphaned"),
+            "a running manifest with no live owner must stay orphaned even when a daemon exists: {}",
+            status.output
+        );
+        let killed = tool.call(call(&dir, json!({"action":"kill","id":"stale-job"})));
+        assert!(!killed.is_error, "{}", killed.output);
+        assert!(
+            killed.output.contains("already orphaned"),
+            "{}",
+            killed.output
+        );
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            fs::read_dir(requests_dir(&dir))
+                .map(|entries| entries.flatten().count())
+                .unwrap_or(0)
+                == 0,
+            "an orphaned job must not submit a kill request to the daemon"
+        );
+
+        // Rerunning the orphaned manifest through a live daemon creates a new
+        // daemon-owned job and carries the lineage through the request file.
+        let rerun = tool.call(call(&dir, json!({"action":"rerun","id":"stale-job"})));
+        assert!(!rerun.is_error, "{}", rerun.output);
+        assert_eq!(
+            rerun.meta.get("rerunOf").and_then(Value::as_str),
+            Some("stale-job"),
+            "{}",
+            rerun.output
+        );
+        let new_id = rerun
+            .meta
+            .get("id")
+            .and_then(Value::as_str)
+            .expect("rerun id")
+            .to_string();
+        assert_ne!(new_id, "stale-job");
+        wait_for(&tool, &dir, &new_id);
+        let new_manifest: Value = serde_json::from_slice(
+            &fs::read(jobs.join(format!("{new_id}.json"))).expect("new manifest"),
+        )
+        .expect("decode new manifest");
+        assert_eq!(new_manifest["rerunOf"], "stale-job");
+        assert_eq!(new_manifest["status"], "exited");
+
+        stop.store(true, Ordering::Relaxed);
+        let (result, log) = daemon.join().expect("daemon thread");
+        assert!(result.is_ok(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&log).contains("h-agent job daemon: stopped"),
+            "{}",
+            String::from_utf8_lossy(&log)
+        );
+    }
+
+    #[test]
+    fn an_orphaned_job_can_be_rerun_as_a_new_job_without_rewriting_the_old_one() {
+        let dir = scratch("rerun");
+        let jobs = jobs_dir(&dir);
+        fs::create_dir_all(&jobs).expect("jobs dir");
+        let old_manifest = json!({
+            "id": "first",
+            "command": "echo rerun-ok",
+            "description": "retry",
+            "startedUnixMs": 1,
+            "status": "running",
+            "timeoutMs": 0,
+        });
+        let old_bytes = serde_json::to_vec(&old_manifest).expect("encode manifest");
+        fs::write(jobs.join("first.json"), &old_bytes).expect("write manifest");
+        fs::write(jobs.join("first.log"), "old output\n").expect("write log");
+
+        let tool = JobTool::new(Limits::default(), None);
+        let rerun = tool.call(call(&dir, json!({"action":"rerun","id":"first"})));
+        assert!(!rerun.is_error, "{}", rerun.output);
+        assert_eq!(
+            rerun.meta.get("rerunOf").and_then(Value::as_str),
+            Some("first"),
+            "{}",
+            rerun.output
+        );
+        assert!(
+            rerun.output.contains("old manifest and log are kept"),
+            "{}",
+            rerun.output
+        );
+        let new_id = rerun
+            .meta
+            .get("id")
+            .and_then(Value::as_str)
+            .expect("new id")
+            .to_string();
+        assert_ne!(
+            new_id, "first",
+            "a rerun is a new job, not an in-place resume"
+        );
+        wait_for(&tool, &dir, &new_id);
+        let output = tool.call(call(&dir, json!({"action":"output","id":new_id})));
+        assert!(output.output.contains("rerun-ok"), "{}", output.output);
+
+        // The source manifest and log are history and must not be rewritten by
+        // a rerun.
+        assert_eq!(
+            fs::read(jobs.join("first.json")).expect("old manifest"),
+            old_bytes
+        );
+        assert_eq!(
+            fs::read_to_string(jobs.join("first.log")).expect("old log"),
+            "old output\n"
+        );
+        let old_status = tool.call(call(&dir, json!({"action":"status","id":"first"})));
+        assert!(
+            old_status.output.contains(": orphaned"),
+            "{}",
+            old_status.output
+        );
+
+        let new_manifest: Value = serde_json::from_slice(
+            &fs::read(jobs.join(format!("{new_id}.json"))).expect("new manifest"),
+        )
+        .expect("decode new manifest");
+        assert_eq!(new_manifest["rerunOf"], "first");
+    }
+
+    #[test]
+    fn a_running_job_cannot_be_rerun_until_it_is_stopped() {
+        let dir = scratch("rerun-running");
+        let tool = JobTool::new(Limits::default(), None);
+        let command = if cfg!(windows) {
+            "powershell -NoProfile -Command \"Start-Sleep -Seconds 30\""
+        } else {
+            "sleep 30"
+        };
+        let started = tool.call(call(
+            &dir,
+            json!({"action":"start","command":command,"timeout_ms":60000}),
+        ));
+        assert!(!started.is_error, "{}", started.output);
+        let id = started
+            .meta
+            .get("id")
+            .and_then(Value::as_str)
+            .expect("id")
+            .to_string();
+        let rerun = tool.call(call(&dir, json!({"action":"rerun","id":id})));
+        assert!(rerun.is_error, "{}", rerun.output);
+        assert!(rerun.output.contains("still running"), "{}", rerun.output);
+        let killed = tool.call(call(&dir, json!({"action":"kill","id":id})));
+        assert!(!killed.is_error, "{}", killed.output);
+        let mut stopped = false;
+        for _ in 0..250 {
+            let status = tool.call(call(&dir, json!({"action":"status","id":id})));
+            if status.output.contains(": killed") {
+                stopped = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(stopped, "the running test job did not stop");
     }
 
     #[test]
@@ -2992,6 +3290,7 @@ mod tests {
             exit_code: None,
             error: None,
             timeout_ms: 0,
+            rerun_of: None,
         };
         fs::write(
             dir.join(format!("{id}.json")),

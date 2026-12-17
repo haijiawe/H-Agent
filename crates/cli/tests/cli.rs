@@ -18,7 +18,7 @@ use h_agent_cli::{reorder_flags, run, USAGE};
 use h_agent_core::{Event, EventType};
 use h_agent_session::{Options as StoreOptions, Store as SessionStore};
 
-const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job ensure [flags]     start or reuse the background-job host for a workspace\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent job prune [flags]      remove terminal or orphaned job records\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
+const EXPECTED_USAGE: &str = "h-agent — an agent harness\n\nusage:\n  h-agent --version              print version (fast path, no config)\n  h-agent chat [flags] [prompt]  run one turn and stream the answer to stdout\n  h-agent \"<prompt>\"             shorthand for h-agent chat\n  h-agent web [flags]            serve the browser UI on loopback\n  h-agent daemon <command>       start, stop or inspect a resident host\n  h-agent session <command>      operate on a session log without running a turn\n  h-agent config <command>       read or write one config key\n  h-agent trace <sessionId>      summarize one session log for debugging\n  h-agent cost [flags]           aggregate tokens and optional cost across sessions\n  h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)\n  h-agent auth <command>         log in to an OAuth provider (login|status|logout)\n  h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)\n  h-agent eval [flags]           run the deterministic agent-loop eval\n  h-agent verify [flags]         run the repository's declared verify commands\n  h-agent pr [flags]             render a PR draft from a session log\n  h-agent github <command>       save or remove the GitHub token for PR publish\n  h-agent index [flags]          rebuild or query the search index\n  h-agent memory <command>       list, forget, or compact the memory notebook\n  h-agent goal <command>         record, inspect or close a goal\n  h-agent schedule <command>     record recurring prompts and run the ones due\n  h-agent job daemon [flags]     run the background-job host for a workspace\n  h-agent job ensure [flags]     start or reuse the background-job host for a workspace\n  h-agent job rerun <id> [flags] rerun a terminal or orphaned job as a new job\n  h-agent job kill <id> [flags]  ask the owner or daemon to cancel one job\n  h-agent job stop [flags]       ask that host to stop and wait for it\n  h-agent job prune [flags]      remove terminal or orphaned job records\n  h-agent plugin <command>       inspect the installed plugin set\n  h-agent expert <command>       list or show the expert roster\n  h-agent skill <command>        list or show the skills the model was offered\n  h-agent self <command>         repair an eval failure in an isolated worktree\n  h-agent subagent <command>     list, walk, resume, stop, or run a child\n  h-agent team <command>         list teams, or run one over a shared board\n  h-agent market <command>       install or remove plugin bundles\n  h-agent office <command>       read or write Office documents natively\n  h-agent doctor [flags]         check the environment\n  h-agent help                   this message\n\ndocs: docs/README.md\n";
 
 fn env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -2351,6 +2351,225 @@ fn job_ensure_starts_reuses_conflicts_and_restarts_after_stop() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!h_agent_exec::process_alive(pid2 as u32));
+}
+
+#[test]
+fn job_rerun_starts_a_new_daemon_job_and_kill_stops_a_running_one() {
+    let home = TempDir::new("job-rerun-home");
+    let workspace = TempDir::new("job-rerun-workspace");
+    home.write(
+        "config.json",
+        r#"{"model":"job-test-model","sandbox":"workspace-write"}"#,
+    );
+    let exe = env!("CARGO_BIN_EXE_h-agent");
+    let workspace_arg = workspace.path.to_str().expect("workspace utf8");
+    let jobs = workspace.path.join(".h-agent").join("jobs");
+    fs::create_dir_all(&jobs).expect("jobs dir");
+    struct DaemonGuard {
+        exe: &'static str,
+        home: PathBuf,
+        workspace: PathBuf,
+    }
+    impl Drop for DaemonGuard {
+        fn drop(&mut self) {
+            // Keep a failed assertion from leaking a detached daemon that still
+            // holds the test harness's output pipe open.
+            let Some(workspace) = self.workspace.to_str() else {
+                return;
+            };
+            let _ = Command::new(self.exe)
+                .args(["job", "stop", "--workspace", workspace])
+                .env("H_AGENT_HOME", &self.home)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+    let _daemon_guard = DaemonGuard {
+        exe,
+        home: home.path.clone(),
+        workspace: workspace.path.clone(),
+    };
+
+    let old_manifest = serde_json::json!({
+        "id": "first",
+        "command": "echo cli-rerun-ok",
+        "description": "retry",
+        "startedUnixMs": 1,
+        "status": "running",
+        "timeoutMs": 0,
+    });
+    let old_bytes = serde_json::to_vec(&old_manifest).expect("encode old manifest");
+    fs::write(jobs.join("first.json"), &old_bytes).expect("write old manifest");
+    fs::write(jobs.join("first.log"), "old output\n").expect("write old log");
+
+    let output = Command::new(exe)
+        .args([
+            "job",
+            "rerun",
+            "first",
+            "--workspace",
+            workspace_arg,
+            "--sandbox",
+            "workspace-write",
+            "--json",
+        ])
+        .env("H_AGENT_HOME", &home.path)
+        .output()
+        .expect("run job rerun");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rerun: serde_json::Value = serde_json::from_slice(&output.stdout).expect("job rerun json");
+    assert_eq!(rerun["rerunOf"], "first");
+    assert_eq!(rerun["daemon"], true);
+    let new_id = rerun["id"].as_str().expect("new job id").to_string();
+    assert_ne!(new_id, "first");
+
+    // Wait for the daemon to publish the rerun's exit and prove the command ran.
+    let mut final_manifest: Option<serde_json::Value> = None;
+    for _ in 0..200 {
+        if let Ok(bytes) = fs::read(jobs.join(format!("{new_id}.json"))) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if value["status"] == "exited" {
+                    final_manifest = Some(value);
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let final_manifest = final_manifest.expect("rerun job did not exit");
+    assert_eq!(final_manifest["rerunOf"], "first");
+    let log = fs::read_to_string(jobs.join(format!("{new_id}.log"))).expect("new log");
+    assert!(log.contains("cli-rerun-ok"), "{log}");
+    assert_eq!(
+        fs::read(jobs.join("first.json")).expect("old manifest"),
+        old_bytes,
+        "rerun must not rewrite the source manifest"
+    );
+    assert_eq!(
+        fs::read_to_string(jobs.join("first.log")).expect("old log"),
+        "old output\n"
+    );
+
+    // Start a long job by writing the same start request the tool writes, then
+    // check that rerun refuses it while running and kill asks the daemon.
+    let long_id = "long-rerun-test";
+    // A sandboxed daemon on Windows cannot reach pwsh from its private PATH or
+    // ping's IP driver; Windows PowerShell under System32 keeps running inside
+    // the sandbox, so the test can exercise a real kill instead of a fast exit.
+    let sleep_command = if cfg!(windows) {
+        "powershell -NoProfile -Command \"Start-Sleep -Seconds 30\""
+    } else {
+        "sleep 30"
+    };
+    let request = serde_json::json!({
+        "version": 1,
+        "action": "start",
+        "id": long_id,
+        "command": sleep_command,
+        "description": "long",
+        "timeoutMs": 60000,
+        "requestedUnixMs": 1,
+    });
+    let requests = jobs.join("requests");
+    fs::create_dir_all(&requests).expect("requests dir");
+    let request_tmp = requests.join("req-test.tmp");
+    fs::write(
+        &request_tmp,
+        serde_json::to_vec(&request).expect("encode request"),
+    )
+    .expect("write request tmp");
+    fs::rename(&request_tmp, requests.join("req-test.json")).expect("publish request");
+
+    let mut running = false;
+    for _ in 0..200 {
+        if let Ok(bytes) = fs::read(jobs.join(format!("{long_id}.json"))) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if value["status"] == "running" {
+                    running = true;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(running, "daemon did not start the long test job");
+
+    let output = Command::new(exe)
+        .args([
+            "job",
+            "rerun",
+            long_id,
+            "--workspace",
+            workspace_arg,
+            "--sandbox",
+            "workspace-write",
+        ])
+        .env("H_AGENT_HOME", &home.path)
+        .output()
+        .expect("run job rerun on a running job");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("still running"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let output = Command::new(exe)
+        .args([
+            "job",
+            "kill",
+            long_id,
+            "--workspace",
+            workspace_arg,
+            "--sandbox",
+            "workspace-write",
+            "--json",
+        ])
+        .env("H_AGENT_HOME", &home.path)
+        .output()
+        .expect("run job kill");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let killed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("job kill json");
+    assert_eq!(killed["id"], long_id);
+    let mut terminal = false;
+    for _ in 0..300 {
+        if let Ok(bytes) = fs::read(jobs.join(format!("{long_id}.json"))) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if value["status"] == "killed" {
+                    terminal = true;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(terminal, "daemon did not publish the killed state");
+
+    let output = Command::new(exe)
+        .args(["job", "stop", "--workspace", workspace_arg, "--json"])
+        .env("H_AGENT_HOME", &home.path)
+        .output()
+        .expect("run job stop");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

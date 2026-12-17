@@ -110,6 +110,8 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 ```text
 h-agent job daemon --workspace <dir> --sandbox <mode> [--detach]
 h-agent job ensure --workspace <dir> --sandbox <mode>
+h-agent job rerun <id> --workspace <dir> --sandbox <mode>
+h-agent job kill <id> --workspace <dir> --sandbox <mode>
 h-agent job stop --workspace <dir>
 h-agent job prune --workspace <dir>
 ```
@@ -123,6 +125,11 @@ start/kill 就提交给它，后续 harness 能看到 running→killed 的真实
 副本；pid 仍活但心跳过期、manifest 不可读或策略不匹配时拒绝启动第二个。
 `h-agent job daemon --detach` 也走同一套复用与拒绝规则。它仍不是操作系统服务：
 工具调用不会自动启动它，崩溃后再运行一次 `ensure` 恢复，也没有跨机器协调。
+恢复清单里仍是 `running` 的旧作业只有在 run 记录的 owner 仍存活且租约未过期时才会
+显示为 running；不会因为工作区里有一个新 daemon 就误认领。终态或孤儿的作业可用
+`h-agent job rerun <id>`（或工具 `action=rerun`）按原命令重跑为一个新 job：新 manifest
+记 `rerunOf`，旧 manifest/日志保留不动；这不是原地 resume，仍在运行的作业需先 kill。
+`h-agent job kill <id>` 与工具 kill 同语义，孤儿作业只会如实报告 orphaned。
 `h-agent job stop` 写一个 `stop` 请求并最多等五秒看 pid 退出；超时会说明请求
 可能之后仍被执行，不会谎称已经停下。
 `h-agent job prune` 清理终态或孤儿的清单、日志、终态 run 记录和过期请求文件；它不会

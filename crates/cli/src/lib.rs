@@ -394,6 +394,8 @@ usage:
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
   h-agent job ensure [flags]     start or reuse the background-job host for a workspace
+  h-agent job rerun <id> [flags] rerun a terminal or orphaned job as a new job
+  h-agent job kill <id> [flags]  ask the owner or daemon to cancel one job
   h-agent job stop [flags]       ask that host to stop and wait for it
   h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set

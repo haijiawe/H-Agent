@@ -103,6 +103,8 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job daemon [flags]` | — | a daemon startup line or JSON on stdout; request logs go to stderr | `0`, `1` or `2` |
 | `h-agent job ensure [flags]` | — | a daemon reuse/start line or JSON on stdout | `0`, `1` or `2` |
+| `h-agent job rerun <id> [flags]` | — | a job submission line or JSON on stdout | `0`, `1` or `2` |
+| `h-agent job kill <id> [flags]` | — | a kill request line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job prune [flags]` | — | a prune summary or JSON on stdout | `0`, `1` or `2` |
 | `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
@@ -173,6 +175,8 @@ usage:
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
   h-agent job ensure [flags]     start or reuse the background-job host for a workspace
+  h-agent job rerun <id> [flags] rerun a terminal or orphaned job as a new job
+  h-agent job kill <id> [flags]  ask the owner or daemon to cancel one job
   h-agent job stop [flags]       ask that host to stop and wait for it
   h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
@@ -502,8 +506,15 @@ files the shell can reach.
 and `output` read those manifests after a restart. A record owned by an earlier
 process is reported as `orphaned`, never as `running` or `exited`; a child that
 outlived the old process is not adoptable, resumable or killable by the new one.
-The manifest is recovery metadata, not a daemon: there is no cross-process
-registry and no live handle.
+A live daemon manifest for the workspace does not prove that daemon owns an older
+`running` manifest: a recovered row becomes `running` only when a fresh run
+record names a live owner with an unexpired lease. The manifest is recovery
+metadata, not a daemon: there is no cross-process registry and no live handle.
+`action=rerun` (and `h-agent job rerun <id>`) is the explicit recovery path: it
+starts a new job with the same command, description and timeout, records
+`rerunOf` on the new manifest and result meta, and leaves the old manifest and
+log untouched. It is not an in-place resume, and a job that is still running is
+refused until killed.
 
 `job` action `start` also accepts `idempotencyKey` when the turn has a session
 log and a data directory. It is optional and only `start` accepts it. The key
@@ -2119,15 +2130,17 @@ config validation error.
 
 ---
 
-### 2.15 `h-agent job daemon [flags]`, `h-agent job ensure [flags]`, `h-agent job stop [flags]`, `h-agent job prune [flags]`
+### 2.15 `h-agent job daemon [flags]`, `h-agent job ensure [flags]`, `h-agent job rerun <id> [flags]`, `h-agent job kill <id> [flags]`, `h-agent job stop [flags]`, `h-agent job prune [flags]`
 
-Runs, ensures, stops or prunes the workspace-scoped owner for background jobs.
-It is explicit: no tool call starts it, and without it the `job` tool remains
+Runs, ensures, reruns, kills, stops or prunes the workspace-scoped owner and jobs.
+It is explicit: no tool call starts the daemon, and without it the `job` tool stays
 process-local.
 
 ```text
 h-agent job daemon [--workspace <dir>] [--sandbox <mode>] [--detach] [--json]
 h-agent job ensure [--workspace <dir>] [--sandbox <mode>] [--json]
+h-agent job rerun <id> [--workspace <dir>] [--sandbox <mode>] [--json]
+h-agent job kill <id> [--workspace <dir>] [--sandbox <mode>] [--json]
 h-agent job stop [--workspace <dir>] [--json]
 h-agent job prune [--workspace <dir>] [--json]
 ```
@@ -2136,7 +2149,7 @@ The daemon writes `<workspace>/.h-agent/jobs/daemon.json` atomically with its
 pid, canonical workspace, sandbox backend name, enforced policy (mode,
 additional writable roots and network flag) and a heartbeat every second, and
 consumes request files under `<workspace>/.h-agent/jobs/requests`. While its pid
-is alive and the heartbeat is at most five seconds old, a `job` start or kill
+is alive and the heartbeat is at most five seconds old, a `job` start, rerun or kill
 from any harness process for the same workspace with the same backend and policy
 is submitted to it instead of being owned by that harness. A stale heartbeat, a
 different backend or a different policy is not adopted: the job stays
@@ -2159,6 +2172,20 @@ policy is not reused by a tool set in another. Stopping the daemon cancels the
 jobs it owns but cannot promise their children are gone; the manifests keep the
 last observed state.
 
+`h-agent job rerun <id>` ensures a matching daemon, reads the named job's
+manifest, and submits a new `start` with the same command, description and
+timeout. It accepts only a terminal or orphaned job: a job that is still running
+is refused until killed. The new manifest carries `rerunOf`, the old manifest
+and log are never rewritten, and the result is explicitly a new job, not an
+in-place resume. It accepts `--workspace`, `--sandbox` and `--json`; `--detach`
+is a usage error.
+
+`h-agent job kill <id>` runs the same kill semantics as the `job` tool: a daemon
+for the matching policy receives a kill request, a live process-local owner is
+asked to cancel through the shared run record, and an orphaned job with no live
+owner is reported as `already orphaned` rather than claimed killed. It accepts
+`--workspace`, `--sandbox` and `--json`; it never starts a daemon.
+
 `h-agent job stop` reads the existing manifest and writes one `stop` request; it
 accepts only `--workspace` and `--json`, because the daemon's sandbox was fixed
 when it started. It waits up to five seconds for the manifest's pid to exit. A
@@ -2174,21 +2201,24 @@ reports live or unreadable entries separately.
 
 - **stdout**: the daemon startup line; after `--detach --json` or `ensure
   --json`, one JSON object with `pid`, `workspace`, `sandbox` and `reused`;
-  `stop` prints a stopped line or `{"stopped":true,"workspace":"..."}`; `prune`
-  prints a summary or a JSON object with `pruned`, `count`, `requestsRemoved`,
-  `runRecordsRemoved`, `skippedLive` and `skippedUnreadable`.
+  `rerun --json` prints `id`, `status`, `daemon` and `rerunOf`; `kill --json`
+  prints `id`, `status` and `daemon`; `stop` prints a stopped line or
+  `{"stopped":true,"workspace":"..."}`; `prune` prints a summary or a JSON object
+  with `pruned`, `count`, `requestsRemoved`, `runRecordsRemoved`,
+  `skippedLive` and `skippedUnreadable`.
 - **stderr**: `h-agent job daemon: <message>` for its own lifecycle and request
   handling. Request files are deleted after handling; an unreadable request is
   deleted and logged.
-- **Exit `0`**: the daemon stopped cleanly, pruning completed, or a detached
-  child was confirmed or an active matching daemon was reused. **`1`**:
-  config/sandbox failure, another live daemon with a conflicting policy for the
-  workspace, a live pid with a stale heartbeat, an unreadable manifest, a
+- **Exit `0`**: the daemon stopped cleanly, pruning completed, a rerun submitted
+  or a kill request accepted, or a detached child was confirmed or an active
+  matching daemon was reused. **`1`**: config/sandbox failure, another live
+  daemon with a conflicting policy for the workspace, a live pid with a stale
+  heartbeat, an unreadable manifest, a rerun of a running or unknown job, a
   detached child that did not publish a live manifest, a `stop` that timed out,
   or a prune refused/failed while a daemon is alive or a record could not be
   read or removed. **`2`**: usage error (unknown flag, missing value, unknown
-  sandbox mode, a `stop`/`prune` with `--sandbox`/`--detach`, or `ensure` with
-  `--detach`).
+  sandbox mode, a `stop`/`prune` with `--sandbox`/`--detach`, `ensure` with
+  `--detach`, `rerun`/`kill` without an id, or `rerun`/`kill` with `--detach`).
 
 ### 2.16 `h-agent office <command>`
 
