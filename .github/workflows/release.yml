@@ -26,7 +26,7 @@ concurrency:
 #   * the cross targets installed on developer boxes (x86_64-unknown-linux-gnu,
 #     aarch64-apple-darwin) have rustup std but NO target linker;
 #   * macos-latest is an Apple-silicon runner, so it links darwin/arm64 only.
-# See docs/release.md ("Claims and non-claims").
+# See docs/ops/release.md ("Claims and non-claims").
 # ---------------------------------------------------------------------------
 jobs:
   build:

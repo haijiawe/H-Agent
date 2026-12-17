@@ -33,5 +33,5 @@ Copy-Item target\release\agent.exe bin\agent.exe -Force   # 3. 手工放置
 ## 相关
 
 - [web/README.md](../web/README.md) — 内嵌的机制与 `include_dir!` 的位置
-- [docs/release.md](../docs/release.md) — 发布流水线如何产出六个平台的产物与 `SHA256SUMS`
-- [scripts/install.ps1](../scripts/install.ps1) — 把这里的二进制装到 `PATH` 上
+- [docs/ops/release.md](../docs/ops/release.md) — 发布流水线如何产出六个平台的产物与 `SHA256SUMS`
+- [scripts/install/install.ps1](../scripts/install/install.ps1) — 把这里的二进制装到 `PATH` 上

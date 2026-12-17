@@ -10,7 +10,7 @@ describe('MorrowPresents', () => {
     const view = mount(<MorrowPresents presents={model.presents} onClose={() => undefined} />);
     const rows = view.container.querySelectorAll('.mo-present');
     expect(rows.length).toBe(model.presents.length);
-    expect(view.container.textContent ?? '').toContain('docs/18-morrow-shell-execution.md'.split('/').pop() ?? '');
+    expect(view.container.textContent ?? '').toContain('docs/records/18-morrow-shell-execution.md'.split('/').pop() ?? '');
     view.unmount();
   });
 

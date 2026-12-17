@@ -1,7 +1,7 @@
 # agent 手册
 
 > 本文档面向使用者、维护者和评审者，说明 agent 的定位、运行方式、能力边界与验证方法。
-> 它不是决策记录（`docs/08`–`docs/24`），也不是交接文档（[13-handover.md](13-handover.md)）。
+> 它不是决策记录（`docs/08`–`docs/24`），也不是交接文档（[13-handover.md](records/13-handover.md)）。
 > 当本文档与代码、契约或实测结果不一致时，以代码、契约和实测为准，并将差异视为文档缺陷。
 
 ## 怎么读
@@ -50,7 +50,7 @@ CLI 命令表、HTTP/WS 路由、协议与认证、构建验证发布、推送�
 
 - **精确版本只维护一处**：[概述与快速开始 §1.1](manual/overview.md#11-技术栈与版本基线)。
   其他页面提到具体版本时，若与那一节冲突，以那一节为准；历史测量记录会保留当时的版本号。
-- **文件数、crate 数、事件数、语料数由脚本核对**：`scripts/check-doc-counts.cjs` 会读取
+- **文件数、crate 数、事件数、语料数由脚本核对**：`scripts/checks/check-doc-counts.cjs` 会读取
   `architecture.yaml`、`crates/core/src/contract/event.rs` 和 `tests/conformance/cases/`，不从散文里猜。
 - **契约是冻结的**：事件格式、CLI 文本、HTTP/WS 协议和 M4–M6 的 crate 表面在
   [contracts/](contracts/README.md)；改它们要同时改译文和语料。
@@ -63,9 +63,9 @@ CLI 命令表、HTTP/WS 路由、协议与认证、构建验证发布、推送�
 | [../AGENTS.md](../AGENTS.md) | 一次改动必须遵守的规则：三法则、六反模式、依赖预算、推送方式 |
 | [README.md](README.md) | `docs/` 的总索引：决策、记录、对比、运维、契约 |
 | [contracts/](contracts/README.md) | 七份冻结契约 |
-| [13-handover.md](13-handover.md) | 接手这棵树时先读的现状与坑 |
-| [agent-gaps.md](agent-gaps.md) | 还缺什么、优先级与代价 |
-| [bench.md](bench.md)、[ci.md](ci.md)、[release.md](release.md) | 性能、CI、发布的具体记录 |
+| [13-handover.md](records/13-handover.md) | 接手这棵树时先读的现状与坑 |
+| [agent-gaps.md](planning/agent-gaps.md) | 还缺什么、优先级与代价 |
+| [bench.md](ops/bench.md)、[ci.md](ops/ci.md)、[release.md](ops/release.md) | 性能、CI、发布的具体记录 |
 
 ## 维护规则
 
@@ -74,5 +74,5 @@ CLI 命令表、HTTP/WS 路由、协议与认证、构建验证发布、推送�
 3. 新增事件类型要同时改五处：`EventType::ALL`、`contracts/events-v1.md` 的目录行与 §4、
    `tests/conformance/cases/events/` 的用例、用例计数、以及 `docs/README.md` 的语料计数。
 4. 删掉一篇文档时，先改 `docs/README.md` 与所有引用它的链接，再删文件。
-5. 每次文档改动跑 `node scripts/check-links.cjs` 与 `node scripts/check-doc-counts.cjs`；
-   涉及契约时再跑 `node scripts/check-translations.cjs`。
+5. 每次文档改动跑 `node scripts/checks/check-links.cjs` 与 `node scripts/checks/check-doc-counts.cjs`；
+   涉及契约时再跑 `node scripts/checks/check-translations.cjs`。

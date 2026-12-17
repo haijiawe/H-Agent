@@ -1316,7 +1316,7 @@ GET /api/sessions/{id}/search?q=needle&limit=50
 
 One person at a keyboard, one command line at a time, with stdout and stderr streamed
 back as they are produced. It is not a shell: no PTY, no persistent session, no
-interactive stdin (see `docs/14-adr-terminal.md` §6).
+interactive stdin (see `docs/decisions/14-adr-terminal.md` §6).
 
 ```
 GET /api/sessions/{id}/terminal
@@ -1384,7 +1384,7 @@ queued. A refused frame writes no event at all.
   approval prompt protects, so asking them to approve their own keystroke buys
   nothing; the cancel frame, or a closed socket, is how a run ends early. The sandbox
   enforcer is installed on every child, which makes this surface *stricter* than the
-  `shell` tool beside it, not looser. See `docs/14-adr-terminal.md` §5.
+  `shell` tool beside it, not looser. See `docs/decisions/14-adr-terminal.md` §5.
 
 ---
 ---
@@ -1428,7 +1428,7 @@ The capability packs this process can run a session under. Process-wide like
 - `tools` and `deny` are what the pack **asks for**, not the effective set. The
   effective set is what this build registered, narrowed by `tools` and then
   reduced by `deny`; a pack naming a tool the build does not provide fails the
-  turn instead of quietly offering less (`docs/15-workbenches.md` §4).
+  turn instead of quietly offering less (`docs/decisions/15-workbenches.md` §4).
 - `model` appears only when the pack names one. `skills` and `experts` are
   declared slugs: this build parses and reports them but does not yet narrow
   the skill roster or the expert roster by them.

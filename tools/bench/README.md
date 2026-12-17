@@ -52,7 +52,7 @@ bench 工作流失败的方式。
   results:[{name,unit,value,samples,p50,p95,tolerance}]}]}`。顶层放一份旧式单次
   报告也接受，会被包一层。
 - 库模块 `args`、`baseline`、`gate`、`metrics`、`platform`、`stats`、`time`、
-  `workload` 为单测而公开；操作者指南是 `docs/bench.md`。
+  `workload` 为单测而公开；操作者指南是 `docs/ops/bench.md`。
 
 ## 依赖与边界
 
@@ -78,5 +78,5 @@ bench 工作流失败的方式。
 - 不要跨平台、跨架构、跨指标名比较。
 - 不要把跳过写成 `OK`，也不要把报告模式下的回归变成退出 1。
 - 不要加 benchmark 的 CLI 框架、异步运行时或新的工作区依赖；不要从这个 crate 里
-  改 `Makefile`、根 `Cargo.toml`、`architecture.yaml`、`docs/08-rust-port.md`
+  改 `Makefile`、根 `Cargo.toml`、`architecture.yaml`、`docs/decisions/08-rust-port.md`
   或 `crates/**`。

@@ -2,7 +2,7 @@
 //!
 //! This is the same framing `agent-mcp` uses. A length-prefixed binary
 //! format would make Python and Node plugins harder to write without changing
-//! the round-trip cost (`docs/09-platform-tier.md` §2.3).
+//! the round-trip cost (`docs/decisions/09-platform-tier.md` §2.3).
 //!
 //! Every name here is the wire name. `PROTOCOL.md` documents these fields, and
 //! the reference plugin in `tests/reference-node/` is written from that document

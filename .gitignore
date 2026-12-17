@@ -1,7 +1,7 @@
 # Build output is not committed. `target/` is cargo's; `bin/` holds the release
 # binary rebuilt by hand (`npx vite build` → `cargo build --release -p agent-cli`
 # → copy), because the binary embeds web/dist and cargo knows nothing about that.
-# See docs/13-handover.md "Rebuilding the binary".
+# See docs/records/13-handover.md "Rebuilding the binary".
 #
 # Historical note: this used to say the target directory must leave the tree
 # because the checkout path contained non-ASCII characters and cl.exe cannot

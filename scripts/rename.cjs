@@ -13,7 +13,7 @@
 //   node scripts/rename.cjs ... --apply                  # 真改
 // 选项：--root <dir>（在别的仓库根上跑，自测用）、--allow-dirty（允许工作树不干净）。
 //
-// 不做的事（要人决定）：LICENSE / NOTICE / docs/removals.md / scripts/rename.cjs。
+// 不做的事（要人决定）：LICENSE / NOTICE / docs/records/removals.md / scripts/rename.cjs。
 // 改完后按 scripts/README.md 的「改名清单」手动补台账与许可证归属，再跑门禁。
 //
 const fs = require('node:fs');
@@ -77,7 +77,7 @@ const EXCLUDED_SEGMENTS = new Set([
   'spill',
   'vendor',
 ]);
-const EXCLUDED_FILES = new Set(['LICENSE', 'NOTICE', 'docs/removals.md', 'scripts/rename.cjs']);
+const EXCLUDED_FILES = new Set(['LICENSE', 'NOTICE', 'docs/records/removals.md', 'scripts/rename.cjs']);
 const LOCKFILE = 'web/package-lock.json';
 
 function isExcluded(rel) {
@@ -294,9 +294,9 @@ function main() {
 
   console.log('');
   console.log('next:');
-  console.log('  1. manually review LICENSE / NOTICE / docs/removals.md (kept untouched on purpose)');
+  console.log('  1. manually review LICENSE / NOTICE / docs/records/removals.md (kept untouched on purpose)');
   console.log('  2. cargo fmt --all');
-  console.log('  3. node scripts/check-links.cjs && node scripts/check-translations.cjs');
+  console.log('  3. node scripts/checks/check-links.cjs && node scripts/checks/check-translations.cjs');
   console.log('  4. pwsh -File check.ps1   (or make check on Unix)');
 }
 

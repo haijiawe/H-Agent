@@ -89,14 +89,14 @@ Step 'doc' {
         $env:RUSTDOCFLAGS = $old
     }
 }
-Step 'links' { node scripts/check-links.cjs }
-Step 'doc-counts' { node scripts/check-doc-counts.cjs }
-Step 'protocol' { node scripts/check-protocol.cjs }
-Step 'protocol-selftest' { node --test scripts/check-protocol.test.cjs }
-Step 'plugin-example' { node scripts/check-plugin-example.cjs }
-Step 'quality' { node scripts/check-quality.cjs }
-Step 'quality-selftest' { node --test scripts/check-quality.test.cjs }
-Step 'translations' { node scripts/check-translations.cjs }
+Step 'links' { node scripts/checks/check-links.cjs }
+Step 'doc-counts' { node scripts/checks/check-doc-counts.cjs }
+Step 'protocol' { node scripts/checks/check-protocol.cjs }
+Step 'protocol-selftest' { node --test scripts/checks/check-protocol.test.cjs }
+Step 'plugin-example' { node scripts/checks/check-plugin-example.cjs }
+Step 'quality' { node scripts/checks/check-quality.cjs }
+Step 'quality-selftest' { node --test scripts/checks/check-quality.test.cjs }
+Step 'translations' { node scripts/checks/check-translations.cjs }
 Step 'browser-syntax' { node --check tests/browser/check.mjs }
 Step 'arch' { cargo run -q -p archcheck --offline -- }
 Step 'test' { cargo test --workspace --offline }

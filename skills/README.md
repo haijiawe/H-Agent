@@ -32,4 +32,4 @@ skills/<名字>/
 ## 相关
 
 - [crates/skill/README.md](../crates/skill/README.md) — 扫描、路由与延迟加载的实现
-- [docs/office-run.md](../docs/office-run.md) — `office` 技能实际跑出来的产物与限制
+- [docs/ops/office-run.md](../docs/ops/office-run.md) — `office` 技能实际跑出来的产物与限制

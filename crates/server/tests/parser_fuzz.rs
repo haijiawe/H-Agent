@@ -2,7 +2,7 @@
 //!
 //! The hand-written HTTP/1.1 reader in `server.rs` is on the network edge: a
 //! client can send anything, and a panic there takes down every session in the
-//! process. The protocol shape gate (`scripts/check-protocol.cjs`) pins names
+//! process. The protocol shape gate (`scripts/checks/check-protocol.cjs`) pins names
 //! and fields; this test pins the other half — that a garbage request is an
 //! error response or a closed connection, never a dead listener.
 //!

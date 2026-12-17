@@ -388,7 +388,7 @@ export function Button({
  *
  * 原件的 Modal 自带焦点陷阱与浮层度量；这里只保证三件事：真的盖住界面、
  * Escape 与背景点击能关、正文与页脚都在。少了焦点陷阱是可访问性的已知缺口，
- * 写在 docs/16-chat-ui-port.md 的「还没做」里，不假装有。
+ * 写在 docs/decisions/16-chat-ui-port.md 的「还没做」里，不假装有。
  */
 export function Modal({
   open, onClose, closeLabel, title, description, footer, children,

@@ -266,7 +266,7 @@ pub struct Options {
     /// The rewrite / veto seams (`pre-step`, `request`, `request-error`,
     /// `pre-tool`, `post-tool`). Empty by default: the loop is inert and
     /// byte-for-byte what it was until a caller installs a hook. See
-    /// [ADR-0004](../../docs/11-adr-agent-hooks.md) and [`crate::hooks`].
+    /// [ADR-0004](../../docs/decisions/11-adr-agent-hooks.md) and [`crate::hooks`].
     pub hooks: crate::hooks::Hooks,
     /// Observers, not rewriters: every appended event is offered to `emit`, and
     /// `serial` runs at the turn boundary. Empty by default, so a caller that

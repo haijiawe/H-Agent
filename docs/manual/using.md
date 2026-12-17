@@ -220,7 +220,7 @@ bind）或正在运行的双向同步，一次性 clone 不算。启动时（`ve
 各写一个一次性标记并互相读回；任一方向看不见、或任一侧只读/不可写，就在第一轮前退 `1`，
 只读远端树明确不被支持。`agent verify --remote-check --ssh … --ssh-workspace …` 可以单独
 做同一项探测并退出，不要求 environment 清单。接法与失败模式见
-[19-adr-remote-workspace.md](../19-adr-remote-workspace.md)。
+[19-adr-remote-workspace.md](../decisions/19-adr-remote-workspace.md)。
 
 `agent chat --ssh-fs` 与 `agent web --ssh-fs` 是另一种模式：`chat` 把 `fs_read`、`fs_write`、
 `fs_edit`、`fs_glob`、`fs_grep` 五个工具换成远端后端，并补上远端 `read_image`、`read_media`、`environment`、
@@ -235,7 +235,7 @@ diff、搜索与浏览器终端接到同一棵远端树，所以面板里看到�
 `environment`、`present`；它会在远端具备 Node 22 + Chromium 时注册远端 `browser_check`，
 helper、浏览器和截图都留在远端，否则这个工具缺席并在启动时说明。远端路径脚本会用 `realpath`
 检查 workspace 边界，并逐段创建父目录；具体边界与非目标见
-[20-adr-remote-filesystem.md](../20-adr-remote-filesystem.md)。`present` 把
+[20-adr-remote-filesystem.md](../decisions/20-adr-remote-filesystem.md)。`present` 把
 `host:/workspace/...` 与 `remote {target, workspace}` 记进本地 manifest，交付面板据此把条目变成
 workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存的乐观并发用远端读返回的
 `expectedSha256` 做比较，不匹配返回 `409`。
@@ -387,7 +387,7 @@ git 工作树，在工作树里跑一个 `agent chat` 修复回合，写出 `rep
 
 - **子代理**：一次委派跑在全新的子日志上，有深度上限与并发上限。
   `agent subagent list|tree|resolve|timing|prompt|interrupt`，
-  也可以进程外 worker 模式。设计见 [12-subagent-port.md](../12-subagent-port.md)。
+  也可以进程外 worker 模式。设计见 [12-subagent-port.md](../records/12-subagent-port.md)。
 - **团队**：共享任务板 + 并行 worker，每个 worker 一个信箱；看板通过
   `GET /api/collaboration/teams.ts`、`GET /api/teams/{board}` 读。它不依赖某个 provider，也不依赖异步运行时。
 
@@ -422,13 +422,13 @@ git 工作树，在工作树里跑一个 `agent chat` 修复回合，写出 `rep
 **deny 赢 allow**，过滤发生在子代理桥注册之前。包点名了本构建没有的工具时，这一轮**直接失败**。
 **包只减工具，从不授权**——沙箱与审批仍是进程级的两个开关。
 
-细节与未交付的部分（停靠 chrome、手稿页、完整设置页）见 [15-workbenches.md](../15-workbenches.md)。
+细节与未交付的部分（停靠 chrome、手稿页、完整设置页）见 [15-workbenches.md](../decisions/15-workbenches.md)。
 
 ### 5.9 终端
 
 终端是**一次一条命令**的行式通路，不是 shell 复用器：敲一行、跑、输出实时回传，结束就结束。
-`read-only` 会话没有终端。为什么不逐命令审批、它的非目标是什么，见 [14-adr-terminal.md](../14-adr-terminal.md)。
-**Web 终端里的交互式终端（ConPTY + 双向流）没有做**，理由在 [13-handover.md](../13-handover.md)；
+`read-only` 会话没有终端。为什么不逐命令审批、它的非目标是什么，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md)。
+**Web 终端里的交互式终端（ConPTY + 双向流）没有做**，理由在 [13-handover.md](../records/13-handover.md)；
 独立的 `pty` 工具只在 Windows + `full-access` 提供（§5.1）。
 
 ### 5.10 前缀缓存：声明、读数与测量
@@ -471,7 +471,7 @@ agent chat --continue --cache-friendly "继续上一件事"
 
 `--cache-friendly` 不选会话，只跳过压缩并比较上一条 `request/context` 的 `systemFingerprint` / `toolsFingerprint`：没变打印 `cache: prefix unchanged`，变了打印 `cache: prefix drift` 和第一处动过的指纹。动态内容（`AGENTS.md`、memory）在 system 末尾，工具表在同一会话里保持同一份，这两条是代码已经守住的；`--cache-friendly` 只是把「压缩改写历史」这个最大的本地漂移源关掉，并在发请求前把漂移说出来。
 
-**②″ 并发首步只让一个请求先冷启动。** 团队 worker、兄弟子代理如果在同一进程里同时起步，**且 system 与工具表逐字节相同**，本来会各自付一次冷启动。线路声明了 `staticPrefix: true` 时，`agent` 会让组内第一个请求先发，其余最多等 2.5 秒；第一个请求的首个流事件一到，其余立刻出发，吃到已经写好的前缀。它只协调**当前这一波**，不把历史消息算进缓存；没有 `ttlMs` 就不假定下一波还热，未声明 `staticPrefix` 的线路完全不受影响。分组键是完整的 system+tools 指纹；team worker 目前两者为空，所以不同专家的 worker 也会同组，是否命中取决于首条 user message 的公共前缀——同正文的 fan-out 才有实测的 3/4 命中。真实网关的 4 并发对照与 `GatedProvider` 的边界见 [24-adr-prompt-cache.md](../24-adr-prompt-cache.md) §5.5。
+**②″ 并发首步只让一个请求先冷启动。** 团队 worker、兄弟子代理如果在同一进程里同时起步，**且 system 与工具表逐字节相同**，本来会各自付一次冷启动。线路声明了 `staticPrefix: true` 时，`agent` 会让组内第一个请求先发，其余最多等 2.5 秒；第一个请求的首个流事件一到，其余立刻出发，吃到已经写好的前缀。它只协调**当前这一波**，不把历史消息算进缓存；没有 `ttlMs` 就不假定下一波还热，未声明 `staticPrefix` 的线路完全不受影响。分组键是完整的 system+tools 指纹；team worker 目前两者为空，所以不同专家的 worker 也会同组，是否命中取决于首条 user message 的公共前缀——同正文的 fan-out 才有实测的 3/4 命中。真实网关的 4 并发对照与 `GatedProvider` 的边界见 [24-adr-prompt-cache.md](../decisions/24-adr-prompt-cache.md) §5.5。
 
 **③ 测量。** 要打开 `allowsHistoryRewrite`、或想知道一条线路的缓存能活多久，先量：
 

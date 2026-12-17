@@ -1,4 +1,4 @@
-//! `archcheck` — the crate-graph gate described in docs/08-rust-port.md §2.
+//! `archcheck` — the crate-graph gate described in docs/decisions/08-rust-port.md §2.
 //!
 //! Cargo.toml already says which crates depend on which, so this tool does not
 //! parse Rust source. It supplies the two judgements Cargo cannot make: an edge

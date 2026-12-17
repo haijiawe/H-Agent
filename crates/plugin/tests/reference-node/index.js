@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The reference plugin: the whole host protocol in plain Node, no dependencies.
 //
-// It exists to prove the language claim in docs/09-platform-tier.md §2.2 — that
+// It exists to prove the language claim in docs/decisions/09-platform-tier.md §2.2 — that
 // a plugin author writes their language against PROTOCOL.md and the host does
 // not change. So it implements every method, not just the ones the tests call:
 // a host method with no example here is a method nobody can check the document

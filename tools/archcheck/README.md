@@ -68,4 +68,4 @@ cargo run -q -p archcheck --offline -- -root <路径>  # 检查另一棵树
 
 - [architecture.yaml](../../architecture.yaml) — 分层图与 `documented_dirs`
 - [tools/README.md](../README.md) — 这个目录里还有什么
-- [docs/08-rust-port.md](../../docs/08-rust-port.md) §2 — 每一层为什么这么分
+- [docs/decisions/08-rust-port.md](../../docs/decisions/08-rust-port.md) §2 — 每一层为什么这么分

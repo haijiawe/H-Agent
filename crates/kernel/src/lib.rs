@@ -7,7 +7,7 @@
 //!
 //! What is here is a promise: these names keep their meaning across minor
 //! versions. What is not here is not a promise — a nested module, a helper that
-//! only the CLI needs, anything a recipe in `docs/30-extension-recipes.md`
+//! only the CLI needs, anything a recipe in `docs/guides/30-extension-recipes.md`
 //! tells you to edit rather than import. Adding a name to this list is the
 //! cheapest way to promise stability and the easiest way to promise too much,
 //! so the list stays deliberately short: the pieces a host needs to open a log,

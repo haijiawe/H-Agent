@@ -84,7 +84,7 @@ tool/call → tool/result → turn/end，且一个会 panic 的监听器拖不�
 读到的是钩子自己的 code 与 message、`pre-step` 注入的那行字确实进了 provider 的请求。
 
 出现在这里的名字是承诺：minor 版本内不改含义。不在这里的不是承诺——嵌套模块、只给 CLI 用的 helper、
-`docs/30-extension-recipes.md` 里让你去**改**而不是 import 的东西。
+`docs/guides/30-extension-recipes.md` 里让你去**改**而不是 import 的东西。
 
 ## 依赖与边界
 

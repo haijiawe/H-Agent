@@ -1,0 +1,18 @@
+# 决策与 ADR
+
+这里放“为什么是现在这样”的决策、ADR 与伴随的设计记录。改它们之前先确认对应契约与测试是否要求另一件事。
+
+| 文档 | 回答什么 |
+| --- | --- |
+| [08-rust-port.md](08-rust-port.md) | 为什么用 Rust、哪个 crate 拥有什么、选型的代价 |
+| [09-platform-tier.md](09-platform-tier.md) | 平台层当时缺什么、每一部分用什么写的 |
+| [11-adr-agent-hooks.md](11-adr-agent-hooks.md) | agent 钩子为什么只有两个重写缝与一个决策缝 |
+| [14-adr-terminal.md](14-adr-terminal.md) | 终端为什么是行式命令通路而不是 shell 复用器 |
+| [15-workbenches.md](15-workbenches.md) | 工作台能力包的形状、工具收窄与日志选择 |
+| [16-chat-ui-port.md](16-chat-ui-port.md) | 从参考实现移植了哪些界面规则、没搬什么 |
+| [17-morrow-shell-port.md](17-morrow-shell-port.md) | Morrow 视觉壳如何接入 AGENT |
+| [19-adr-remote-workspace.md](19-adr-remote-workspace.md) | `--ssh` 为什么只接受双方可写的共享树 |
+| [20-adr-remote-filesystem.md](20-adr-remote-filesystem.md) | `--ssh-fs` 为什么把文件面与终端整体换成远端后端 |
+| [22-adr-agent-pty.md](22-adr-agent-pty.md) | PTY 为什么是 `agent-exec` 的会话原语 |
+| [24-adr-prompt-cache.md](24-adr-prompt-cache.md) | 前缀缓存为什么不变量治理、哪些明确不做 |
+| [31-adr-host-boundary.md](31-adr-host-boundary.md) | Host 的拥有边界、并发/关闭与 hooks 顺序 |

@@ -39,5 +39,5 @@
 ## 相关
 
 - [architecture.yaml](../architecture.yaml) — archcheck 读的那张分层图
-- [docs/bench.md](../docs/bench.md) — 每个数字是怎么测出来的
-- [docs/ci.md](../docs/ci.md) — 这些门禁在 runner 上抓到过什么
+- [docs/ops/bench.md](../docs/ops/bench.md) — 每个数字是怎么测出来的
+- [docs/ops/ci.md](../docs/ops/ci.md) — 这些门禁在 runner 上抓到过什么

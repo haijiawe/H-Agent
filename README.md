@@ -149,7 +149,7 @@ AGENT 的自我进化不是“模型说自己变强了”，而是一条有证�
 | `rejected` | 复测变差或读不出计数；没有合并，没有标签 |
 
 审核还会检查两个 ref 的祖先关系，并只把 `HEAD` 历史里的 `evolve/gen-*` 当作主线代际；留在旁支修复工作树上的标签不会被误读成一条代际。完整设计见
-[自我进化的代际](docs/28-self-evolution-generations.md)。
+[自我进化的代际](docs/records/28-self-evolution-generations.md)。
 
 ## 架构
 
@@ -182,7 +182,7 @@ AGENT 的自我进化不是“模型说自己变强了”，而是一条有证�
 | [架构与安全](docs/manual/architecture.md) | 事件日志、执行流程、crate 分层 |
 | [参考与运维](docs/manual/reference.md) | CLI、HTTP/WS、构建、发布、边界 |
 | [验证记录与限制](docs/manual/verification.md) | 本机实测证据与明确不声称的能力 |
-| [自我进化的代际](docs/28-self-evolution-generations.md) | 两代记录、审核输出与门禁语义 |
+| [自我进化的代际](docs/records/28-self-evolution-generations.md) | 两代记录、审核输出与门禁语义 |
 | [AGENTS.md](AGENTS.md) | 写代码之前必须遵守的规则 |
 | [docs/contracts/README.md](docs/contracts/README.md) | 冻结的事件、CLI、HTTP/WS 与 crate 表面 |
 
@@ -195,7 +195,7 @@ AGENT 的自我进化不是“模型说自己变强了”，而是一条有证�
 - 交叉目标 release 构建只做编译检查，不链接；真正的原生产物由对应 CI runner 产出。
 - `https://` 与自定义 CA 路径已对着脚本化服务器验证；四种 provider 的真实回合走过 loopback 网关，但没有对每家厂商的 TLS 端点逐一验证。
 
-还缺什么、优先级与代价在 [docs/agent-gaps.md](docs/agent-gaps.md)；完整的验证证据与限制见
+还缺什么、优先级与代价在 [docs/planning/agent-gaps.md](docs/planning/agent-gaps.md)；完整的验证证据与限制见
 [验证记录与限制](docs/manual/verification.md)。
 
 ## 贡献

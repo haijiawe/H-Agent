@@ -102,8 +102,8 @@ const DEMO_SCHEDULES: MorrowSchedule[] = [
 
 /** 合成的交付清单，形状与 GET /api/presents 的 Present 一致。 */
 const DEMO_PRESENTS: MorrowPresent[] = [
-  { ts: 1795624331713, path: 'docs/18-morrow-shell-execution.md', size: 21402, description: '移植执行单：七个波次与验收' },
-  { ts: 1795624300000, path: 'docs/17-morrow-shell-port.md', size: 18877, description: '视觉规格与组件 props' },
+  { ts: 1795624331713, path: 'docs/records/18-morrow-shell-execution.md', size: 21402, description: '移植执行单：七个波次与验收' },
+  { ts: 1795624300000, path: 'docs/decisions/17-morrow-shell-port.md', size: 18877, description: '视觉规格与组件 props' },
 ];
 
 /** 一块合成的工作板，形状与 GET /api/teams 的 TeamBoard 一致。 */
@@ -146,8 +146,8 @@ const FULL_CONVERSATION: MorrowMessage[] = [
     title: '读取 11 个文件',
     status: 'done',
     items: [
-      { id: 'e1', label: 'docs/18-morrow-shell-execution.md', status: 'done' },
-      { id: 'e2', label: 'docs/17-morrow-shell-port.md', status: 'done' },
+      { id: 'e1', label: 'docs/records/18-morrow-shell-execution.md', status: 'done' },
+      { id: 'e2', label: 'docs/decisions/17-morrow-shell-port.md', status: 'done' },
       { id: 'e3', label: 'web/src/App.tsx', status: 'done' },
       { id: 'e4', label: 'Morrow/src/renderer/features/shell.css', status: 'done' },
     ],

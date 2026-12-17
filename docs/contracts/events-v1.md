@@ -919,7 +919,7 @@ output belongs to the terminal panel - that is a view, not the source of truth.
 
 These two rows are the reason a terminal is allowed to exist here at all. A channel that
 can run arbitrary commands without writing them down first would be the one hole in this
-project's single source of truth - see `docs/14-adr-terminal.md`.
+project's single source of truth - see `docs/decisions/14-adr-terminal.md`.
 
 ### 4.0.13 `tool/result` line changes
 

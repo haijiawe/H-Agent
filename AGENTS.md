@@ -62,7 +62,7 @@
 | `tools/` | `archcheck`、`bench` | 只在构建期用；这里的东西不进二进制 |
 | `scripts/` | `sync.cjs`、安装脚本 | 运行时不许依赖它们 |
 | `docs/` | 决策、记录、对比、运维 | 哪份是哪类见 `docs/README.md` |
-| `bin/` | 发布用的二进制，手工重建 | 不是 cargo 产物——见 `docs/13-handover.md` |
+| `bin/` | 发布用的二进制，手工重建 | 不是 cargo 产物——见 `docs/records/13-handover.md` |
 
 ### 源码目录怎么读
 
@@ -77,7 +77,7 @@
 | 加一个 agent 工具 | `crates/tool/src/builtin/`，然后在 `crates/tool/src/safety/policy.rs` 里点名 | 没被点名的工具会被兜底规则静默拒绝 |
 | 加一个 HTTP 路由 | `crates/server/src/<domain>/<x>_route.rs` + `handle_api` 里一个分支 | 路由表刻意就是一个函数 |
 | 加一个 wire 类型 | `crates/protocol/src/protocol.rs` **和** `web/src/api/core/protocol.ts` | 没有生成器；漂移是静默的 |
-| 加一个事件类型 | 五处，缺一处就有一条谎：`EventType::ALL`、`docs/contracts/events-v1.md` **与 `.zh.md`** 的目录表行与 §4 小节、`tests/conformance/cases/events/` 一个用例、`crates/core/tests/conformance.rs` 的用例计数、`docs/README.md` 的语料计数 | 法则 2 让类型可加，而用例才是证明；`crates/core/tests/contract.rs` 会替你核对表格与计数；顺序与另外两处（`docs/agent-gaps.md` 计数、投影折叠规则）见 `docs/30-extension-recipes.md` §6 |
+| 加一个事件类型 | 五处，缺一处就有一条谎：`EventType::ALL`、`docs/contracts/events-v1.md` **与 `.zh.md`** 的目录表行与 §4 小节、`tests/conformance/cases/events/` 一个用例、`crates/core/tests/conformance.rs` 的用例计数、`docs/README.md` 的语料计数 | 法则 2 让类型可加，而用例才是证明；`crates/core/tests/contract.rs` 会替你核对表格与计数；顺序与另外两处（`docs/planning/agent-gaps.md` 计数、投影折叠规则）见 `docs/guides/30-extension-recipes.md` §6 |
 | 加一个平台集成 | 新的 L1 或 L2 crate | crate 才是边界；模块不是 |
 | 加一个由操作者打开的能力 | 一个 `Config` 段 + `runtime/src/wiring.rs`，绝不默认开启 | 缺一个工具是可发现的；一个永远失败的工具不是 |
 | 加一个界面面板 | `web/src/components/<功能域>/`，先读 `web/src/components/README.md`；不先问就不加 npm 依赖 | 目录按功能域收，不在 `components/` 根下平铺 |
@@ -104,7 +104,7 @@
 | Rust 模块 | 新文件用 snake_case；二进制目标可用 kebab-case，因为文件名就是 target 名 | `crates/team/src/board/task-graph.rs` 通过 `#[path]` 接成 `task_graph`；`src/bin/agent-*.rs` 对应二进制名；`crates/cli/src` 有一批历史连写名（如 `doctoradmin.rs`、`evalcmd.rs`），保留不动 |
 | Web 组件 | 组件文件 PascalCase；hook/工具模块 camelCase；测试 `<Component>.test.tsx` | `web/src/components/transcript/chatSeats.tsx` 是插槽/渲染模块；`morrow/shared/icons.tsx`、`inline.tsx` 是工具模块；`vendor/` 保留上游命名 |
 | CSS | 自有 CSS 用 kebab-case；CSS Module 跟随组件名 | `web/src/vendor/**` 保留上游 PascalCase |
-| 文档 | `docs/` 下用两位编号加 kebab-case（如 `docs/08-rust-port.md`），也允许纯 kebab-case；目录入口 `README.md`；契约原文与 `.zh.md` 成对 | 根目录 `AGENTS.md`/`README.md`/`LICENSE` 等约定文件 |
+| 文档 | `docs/` 下用两位编号加 kebab-case（如 `docs/decisions/08-rust-port.md`），也允许纯 kebab-case；目录入口 `README.md`；契约原文与 `.zh.md` 成对 | 根目录 `AGENTS.md`/`README.md`/`LICENSE` 等约定文件 |
 | 临时/交接文件 | 不放仓库根；放 `agent-audit/<date>/` 或删掉 | 当前 `HANDOVER-layout-audit.md` 是未跟踪工作文件，不应提交 |
 
 仓库路径本身是 `E:\GitHub\我的项目\agent-evolution`：项目目录名 `agent-evolution` 符合小写 kebab-case，但父目录含中文，属于构建风险而不是命名违规。直接跑 `cargo` 前按本页「构建与验证」设置 ASCII 的 `CARGO_TARGET_DIR`；`check.ps1` 会自动处理。
@@ -125,8 +125,8 @@ crate 里的一个 trait，不是一句 import。
 cargo test --offline          # 单测 + 一致性测试
 cargo run -q -p archcheck --  # 依赖门禁
 cargo clippy -- -D warnings
-node scripts/check-links.cjs  # 文档链接与反引号里的仓库路径
-node scripts/check-translations.cjs  # 译文与原文的结构没有走散
+node scripts/checks/check-links.cjs  # 文档链接与反引号里的仓库路径
+node scripts/checks/check-translations.cjs  # 译文与原文的结构没有走散
 make check                    # 以上全部，顺序与 CI 一致
 ```
 

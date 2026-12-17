@@ -1,6 +1,6 @@
 //! The loop's six waterfall seams: `pre-step`, `request`, `request-error`,
 //! `turn-stopping`, and the tool lifecycle's `pre-tool` / `post-tool`. See
-//! [ADR-0004](../../docs/11-adr-agent-hooks.md).
+//! [ADR-0004](../../docs/decisions/11-adr-agent-hooks.md).
 //!
 //! A hook is opt-in and logged. With no hook installed the loop is byte-for-byte
 //! the loop it was; a rewrite is only ever reached when a caller sets

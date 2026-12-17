@@ -3,7 +3,7 @@
 // The shape is ported from dsh-client-ui-layout (MIT,
 // @deepseek-ai/dsh-client-ui-layout 0.2.2-rc.5): a sidebar column, a centre
 // column, and a right track whose occupant draws itself. What was taken, what
-// was changed and why is written down in docs/16-chat-ui-port.md.
+// was changed and why is written down in docs/decisions/16-chat-ui-port.md.
 //
 // A hash route is deliberate: this bundle is served from a Rust binary at '/',
 // so /s/<id> would need a fallback route on the server; '#/s/<id>' does not.
@@ -863,7 +863,7 @@ export function App({ baseUrl }: AppProps) {
     return seen;
   }, [prefs.workspaceFolders, prefs.removedWorkspaceFolders, sessions, workspace]);
   // The page preselects general because that is the documented process default
-  // (docs/15-workbenches.md). It is a starting choice, not a claim about the
+  // (docs/decisions/15-workbenches.md). It is a starting choice, not a claim about the
   // server: the create request always names the pack the operator picked.
   const defaultSlug = wb.packs.some((pack) => pack.slug === 'general')
     ? 'general'

@@ -272,7 +272,7 @@ agent web --workspace D:\proj --model <name> --sandbox workspace-write --approve
 - `store.fsync`：`turn`（默认）或 `every`。`turn` 把写盘攒成每 64 条一次、并且每轮
   结束必落一次；`every` 每条都落。差别只在**未完成**的一轮遇到蓝屏/掉电时能丢多少，
   进程自己崩了不丢（字节已在页缓存里）。本机实测两者 append 吞吐差约 15 倍
-  （[bench.md](../bench.md)）。
+  （[bench.md](../ops/bench.md)）。
 - `cache.providers[]`：给内置表不认识的线路声明缓存行为，键是 host（忽略端口），
   一条声明**替换**该 host 的内置行：
   `{"host":"gateway.example.com","mode":"automatic|explicit|unknown",

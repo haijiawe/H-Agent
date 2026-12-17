@@ -12,11 +12,9 @@ Vite 并行跑：
 
 ```powershell
 # 终端 1 —— 127.0.0.1:8848 上的 API（token 打在 stderr）
-cd D:\h
 .\bin\h.exe web --addr 127.0.0.1:8848
 
 # 终端 2 —— 127.0.0.1:5173 上的界面，把 /api 与 /ws 代理到 :8848
-$env:npm_config_cache="D:\h\.cache\npm"
 cd web
 npm run dev
 ```
@@ -39,7 +37,6 @@ http://127.0.0.1:5173/?token=<token>
 工具链是 Node 26.14.0 LTS（根 `.nvmrc`；`web/package.json` 的 `engines` 要求 `>=26.14.0`）。
 
 ```powershell
-$env:npm_config_cache="D:\h\.cache\npm"
 cd web
 npm ci            # 精确锁定的版本，lockfile 进仓库
 npm run typecheck # tsc --noEmit (the wrapper moves the native compiler off a non-ASCII path when needed)
@@ -48,8 +45,7 @@ npm run build     # -> web/dist/index.html + web/dist/assets/*
 node scripts/bundle-budget.cjs   # 两份预算：首屏载荷，以及懒加载那一组
 ```
 
-npm 的缓存必须放在仓库里：沙箱挡住了用户目录下的默认缓存（`E:\Cache\npm`），
-所以裸跑 `npm install` 会失败。上面那两个变量是修法，不是偏好。
+npm 的缓存必须放在仓库外或按本机环境配置（例如 `npm_config_cache` 指向一个有写权限的目录）；不要依赖用户目录默认缓存被其他工具沙箱挡住。上面两条命令只依赖当前仓库，不再引用固定盘符。
 
 `scripts/bundle-budget.cjs` 量两份载荷，因为工作台里有两种 JavaScript。**首屏**那份
 ——`index.html` 加它的静态 import，也就是读者要等的东西——上限是 600 KiB gzip，
@@ -113,7 +109,7 @@ source map 保持关闭（它们会把源码也打进二进制）。
 ## 这个界面必须守的渲染规矩
 
 出自退役树里 `02-architecture.md` §10.1 的设计；这些规矩在这里由测试守着，
-[../docs/web-ui.md](../docs/web-ui.md) 记录了让它们对得起账的实测数字。
+[../docs/ops/web-ui.md](../docs/ops/web-ui.md) 记录了让它们对得起账的实测数字。
 
 1. **DOM 里只有可见窗口 ±1 屏**，不管转录多长。行高在提交后测量、按行键缓存；
    滚动位置做锚定，所以往前面塞旧行不会跳。

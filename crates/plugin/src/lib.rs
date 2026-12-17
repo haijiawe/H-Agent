@@ -3,7 +3,7 @@
 //! Why a process and not a library: the plugin language is the plugin author's
 //! choice, and the only way to honour that is a process boundary. The measured
 //! cost of a round trip is 80.6 µs for an empty result and 343.7 µs for 64 KB
-//! (2,000 Node-to-Node round trips, `docs/09-platform-tier.md` §2.3) — against a
+//! (2,000 Node-to-Node round trips, `docs/decisions/09-platform-tier.md` §2.3) — against a
 //! model round trip of about 1,200 ms, a plugin call is 0.007% of a turn. So the
 //! boundary is cheap, and the alternative (`wasmtime`, or `cdylib` plugins
 //! compiled per language) buys nothing this host needs while adding a toolchain

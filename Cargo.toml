@@ -2,7 +2,7 @@
 #
 # Why so many and not one: a crate is the only dependency edge Cargo enforces at
 # compile time. The layer map in architecture.yaml is a human promise; a crate
-# graph is a compiler-checked one. See docs/08-rust-port.md §2.
+# graph is a compiler-checked one. See docs/decisions/08-rust-port.md §2.
 [workspace]
 resolver = "2"
 members = ["crates/*", "tools/archcheck", "tools/bench", "tests/e2e", "tests/ws"]
@@ -14,7 +14,7 @@ rust-version = "1.100.1"
 license = "PolyForm-Noncommercial-1.0.0"
 
 # The dependency budget. Every entry answers "why not the standard library".
-# Adding a line here is a decision; see docs/08-rust-port.md §3.
+# Adding a line here is a decision; see docs/decisions/08-rust-port.md §3.
 [workspace.dependencies]
 # JSON is the on-disk and on-the-wire format. There is no std JSON.
 serde = { version = "1", features = ["derive"] }

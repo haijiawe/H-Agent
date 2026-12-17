@@ -1,18 +1,27 @@
 # scripts/ — 装东西、发东西、量东西、查东西
 
-六个脚本加一份基线。都不是构建的一部分：`cargo build` 不读这里，`check.ps1` 与 CI 读其中三个。
+这里按用途分子目录，根目录只放维护者脚本：
+
+| 目录/文件 | 干什么 | 谁用 |
+| --- | --- | --- |
+| [`checks/README.md`](checks/README.md) | 文档链接、译文结构、协议形状、质量预算与示例插件检查 | `check.ps1` 与 CI |
+| [`install/README.md`](install/README.md) | `install.ps1` / `install.sh`：把构建好的二进制装到前缀目录 | 想在新机器上用它的人 |
+| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`agent-bench -strict` 的比对对象 | `agent-bench` |
+| [`perf/README.md`](perf/README.md) | 模型调用耗时采集与统计工具 | 性能负责人 |
+| [`sync.cjs`](sync.cjs) | 提交 → 走 API 推送 → 把远端新建的提交在本地重建并核对 SHA | 维护者 |
+| [`rename.cjs`](rename.cjs) | 一键改名：扫包名、路径、帮助文本、契约与 `web/package-lock.json`，默认只统计 | 二改/换品牌的人 |
+| [`fetch-gaia.py`](fetch-gaia.py) | 拉取 GAIA 评测数据到指定目录 | 评测维护者 |
 
 ## 里面有什么
 
 | 文件 | 干什么 | 谁用 |
 | --- | --- | --- |
-| [`install.ps1`](install.ps1) | Windows 安装：把 `bin/agent.exe` 装到前缀目录并加进 `PATH` | 想在一台新机器上用它的人 |
-| [`install.sh`](install.sh) | 同上，POSIX。**本机没有 bash，从未执行过**，标注在文件头 | Linux/macOS |
-| [`sync.cjs`](sync.cjs) | 提交 → 走 API 推送 → 把远端新建的提交在本地重建并核对 SHA | 维护者 |
-| [`rename.cjs`](rename.cjs) | 一键改名：扫包名、路径、帮助文本、契约与 `web/package-lock.json`，默认只统计 | 二改/换品牌的人 |
-| [`check-links.cjs`](check-links.cjs) | 两条：markdown 的相对链接能解析；反引号里写的仓库路径真实存在 | `check.ps1` 与 CI |
-| [`check-translations.cjs`](check-translations.cjs) | `X.zh.md` 与 `X.md` 没有走散（代码块、标题层级、表格行数、互相指名） | `check.ps1` 与 CI |
-| [`bench/baseline.json`](bench/baseline.json) | 三个平台的基准数字，`agent-bench -strict` 的比对对象 | `agent-bench` |
+| [`checks/check-links.cjs`](checks/check-links.cjs) | 两条：markdown 的相对链接能解析；反引号里写的仓库路径真实存在 | `check.ps1` 与 CI |
+| [`checks/check-translations.cjs`](checks/check-translations.cjs) | `X.zh.md` 与 `X.md` 没有走散（代码块、标题层级、表格行数、互相指名） | `check.ps1` 与 CI |
+| [`checks/check-doc-counts.cjs`](checks/check-doc-counts.cjs) | 文档、crate、事件类型与一致性语料计数与源码一致 | `check.ps1` 与 CI |
+| [`checks/check-protocol.cjs`](checks/check-protocol.cjs) | Rust 与 TypeScript 协议字段同名同形 | `check.ps1` 与 CI |
+| [`checks/check-quality.cjs`](checks/check-quality.cjs) | 生产 Rust/TypeScript 的 `unwrap`、`any` 等质量预算 | `check.ps1` 与 CI |
+| [`checks/check-plugin-example.cjs`](checks/check-plugin-example.cjs) | 示例插件能加载并完成一次协议调用 | `check.ps1` 与 CI |
 
 ## 两个检查脚本为什么存在
 
@@ -28,7 +37,7 @@
 东西会报错。它只比对结构：围栏代码块逐字节相同、标题层级序列相同、表格行数相同、
 两份文件互相指名。**散文不比对**——那做不到，也不该假装做到了。
 
-两个脚本都零依赖、只用 Node 内置模块，`node scripts/<名字>.cjs` 直接跑，不需要 `npm ci`。
+三个脚本都零依赖、只用 Node 内置模块，`node scripts/checks/<名字>.cjs` 直接跑，不需要 `npm ci`。
 `check-links.cjs` 支持传一个仓库根做参数，`check-translations.cjs` 同样。
 
 ## rename.cjs 与改名清单
@@ -50,9 +59,9 @@ node scripts/rename.cjs --from agent --from-brand AGENT --to newname --to-brand 
 - 改：所有 tracked 文本（包名、crate/二进制/helper 名、`AGENT_*` 环境变量、`.agent` 目录、
   `X-AGENT-Protocol` 与 `agent.v1`、README/契约/测试夹具/帮助文本）、文件名与目录名、
   `web/package-lock.json` 顶层的 `-web` 包名。
-- 不改（故意留给人）：`LICENSE`、`NOTICE`、`docs/removals.md`、`scripts/rename.cjs` 本身，
+- 不改（故意留给人）：`LICENSE`、`NOTICE`、`docs/records/removals.md`、`scripts/rename.cjs` 本身，
   以及 `web/src/vendor/` 等第三方代码、构建产物与本地状态目录。
-- 改完手动做：更新 `LICENSE`/`NOTICE` 的归属与联系地址；在 `docs/removals.md` 追加一行旧名→新名
+- 改完手动做：更新 `LICENSE`/`NOTICE` 的归属与联系地址；在 `docs/records/removals.md` 追加一行旧名→新名
   （写历史旧路径时注意 `check-links.cjs` 的反引号路径检查，或在同一行写明它是已删除的旧路径）；
   跑 `cargo fmt --all`，再跑 `check-links.cjs`、`check-translations.cjs` 和完整门禁。
 - 文件名与目录名改不了时（Windows 上偶尔 EPERM），脚本会对目录退回到逐文件搬运并报错退出；
@@ -78,12 +87,13 @@ API 流程的备用路径；`git push` 可用时不必经过它。
 
 ## 新东西放哪
 
-- 安装方式 → 同时改 `install.ps1` 与 `install.sh`，两个文件头都写着各自的实测状态。
+- 安装方式 → 同时改 `install/install.ps1` 与 `install/install.sh`，两个文件头都写着各自的实测状态。
 - 一个新的性能指标 → 先加到 `tools/bench/src/`，再 `make bench-record` 更新 `bench/baseline.json`。
   基线只记本平台跑出来的数，不要手抄。
+- 新检查脚本 → 放 `checks/`，并把调用加进 `Makefile`、`check.ps1` 与 `.github/workflows/ci.yml`。
 
 ## 相关
 
-- [docs/release.md](../docs/release.md) — 发布流水线与 `SHA256SUMS`
-- [docs/bench.md](../docs/bench.md) — 六项指标的口径
+- [docs/ops/release.md](../docs/ops/release.md) — 发布流水线与 `SHA256SUMS`
+- [docs/ops/bench.md](../docs/ops/bench.md) — 六项指标的口径
 - [tools/bench/README.md](../tools/bench/README.md) — `-strict` 的判定规则

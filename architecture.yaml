@@ -4,7 +4,7 @@
 # points the wrong way. This file supplies the missing half: a layer per crate,
 # and the rule that an edge may point only to a lower or equal layer.
 #
-# The layer table is the single source of truth. docs/08-rust-port.md §2
+# The layer table is the single source of truth. docs/decisions/08-rust-port.md §2
 # explains why each crate sits where it does; a crate that moves layers moves
 # here first, in the same change.
 version: 1
@@ -40,10 +40,16 @@ documented_dirs:
   - tests/golden
   - tests/e2e
   - tests/ws
+  - tests/browser
+  - tests/ruler
   - tools
   - tools/archcheck
   - tools/bench
   - scripts
+  - scripts/bench
+  - scripts/checks
+  - scripts/install
+  - scripts/perf
   - apps
   - apps/desktop
   - skills
@@ -52,4 +58,13 @@ documented_dirs:
   - bin
   - web
   - docs
+  - docs/assets
+  - docs/comparisons
+  - docs/contracts
+  - docs/decisions
+  - docs/ecosystem
+  - docs/guides
   - docs/manual
+  - docs/ops
+  - docs/planning
+  - docs/records

@@ -1120,7 +1120,7 @@ GET /api/sessions/{id}/search?q=needle&limit=50
 ### 4.23 `GET /api/sessions/{id}/terminal`（WebSocket）
 
 一个人在键盘前，一次一行命令；stdout 与 stderr 边产生边回传。它不是 shell：没有 PTY，
-没有持久会话，也没有交互 stdin（见 `docs/14-adr-terminal.md` §6）。
+没有持久会话，也没有交互 stdin（见 `docs/decisions/14-adr-terminal.md` §6）。
 
 ```
 GET /api/sessions/{id}/terminal
@@ -1177,7 +1177,7 @@ socket 上成立、在这个 socket 上被忘掉。`agent.v1` 被提供了才会
 - **不逐命令审批，也没有超时。** 键盘前的那个人正是审批提示要保护的对象，所以让他批准
   自己的按键什么都买不到；`cancel` 帧或关掉 socket 是一条运行提前结束的方式。沙箱
   enforcer 装在每一条子进程上，这让这个面比它旁边的 `shell` 工具**更严**，不是更松。
-  见 `docs/14-adr-terminal.md` §5。
+  见 `docs/decisions/14-adr-terminal.md` §5。
 
 ---
 ---
@@ -1218,7 +1218,7 @@ socket 上成立、在这个 socket 上被忘掉。`agent.v1` 被提供了才会
   `dock`。两者都是给前端的声明，不是权限。
 - `tools` 与 `deny` 是包**要求的**，不是生效集合。生效集合是本构建注册了的工具，
   先按 `tools` 收窄、再按 `deny` 减；包点名了一个本构建没有的工具时，这一轮直接
-  失败，而不是安静地少给几个（`docs/15-workbenches.md` §4）。
+  失败，而不是安静地少给几个（`docs/decisions/15-workbenches.md` §4）。
 - `model` 只在包点名了模型时出现。`skills` 与 `experts` 是声明的 slug：本构建解析
   并上报它们，但还没有按它们裁剪技能名册或专家名册。
 - 提示词正文**不在**这个答案里。它是系统提示词，每轮组装，并且已经（裁剪到 128 KiB）

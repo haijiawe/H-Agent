@@ -8,7 +8,7 @@
 //! embedding request falls back to lexical ranking instead of making recall
 //! unavailable.
 //!
-//! The split matters for the same reason `docs/agent-gaps.md` keeps the event
+//! The split matters for the same reason `docs/planning/agent-gaps.md` keeps the event
 //! log as the only truth: a hidden vector store would be a second place where
 //! "what the model was told" lives. The vectors here are a derived cache, never
 //! an authority. Deleting them loses speed, not memory.

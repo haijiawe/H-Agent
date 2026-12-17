@@ -33,7 +33,7 @@ Rust 移植逐条实现这些行为，`tests/conformance/cases/{events,http,ws}/
 | `api.md` | [`api.zh.md`](api.zh.md) |
 
 `m4`–`m6` 本来就写成中文，没有另开译文。译文与原文的结构由
-[`scripts/check-translations.cjs`](../../scripts/check-translations.cjs) 守着：围栏代码块必须逐字节相同、
+[`scripts/checks/check-translations.cjs`](../../scripts/checks/check-translations.cjs) 守着：围栏代码块必须逐字节相同、
 标题层级序列相同、表格行数相同、两份文件互相指名。**散文不比对**——那做不到，所以改正文的人
 要记得同时改译文，否则 `check.ps1` 会红在结构上（而那通常意味着你两边只改了一边）。
 

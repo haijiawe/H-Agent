@@ -30,28 +30,28 @@ doc:
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --offline
 
 links:
-	node scripts/check-links.cjs
+	node scripts/checks/check-links.cjs
 
 doc-counts:
-	node scripts/check-doc-counts.cjs
+	node scripts/checks/check-doc-counts.cjs
 
 protocol:
-	node scripts/check-protocol.cjs
+	node scripts/checks/check-protocol.cjs
 
 protocol-selftest:
-	node --test scripts/check-protocol.test.cjs
+	node --test scripts/checks/check-protocol.test.cjs
 
 plugin-example:
-	node scripts/check-plugin-example.cjs
+	node scripts/checks/check-plugin-example.cjs
 
 quality:
-	node scripts/check-quality.cjs
+	node scripts/checks/check-quality.cjs
 
 quality-selftest:
-	node --test scripts/check-quality.test.cjs
+	node --test scripts/checks/check-quality.test.cjs
 
 translations:
-	node scripts/check-translations.cjs
+	node scripts/checks/check-translations.cjs
 
 browser-syntax:
 	node --check tests/browser/check.mjs

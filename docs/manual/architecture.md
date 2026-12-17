@@ -60,7 +60,7 @@
 - **分叉**（`agent session fork`）——在某个 seq 处复制成新会话，默认停在最后一个完成的回合，
   不会带着一个开着的轮次走。
 
-两个改写缝与一个决策缝的设计理由在 [11-adr-agent-hooks.md](../11-adr-agent-hooks.md)。
+两个改写缝与一个决策缝的设计理由在 [11-adr-agent-hooks.md](../decisions/11-adr-agent-hooks.md)。
 
 ## 8. 项目构成
 

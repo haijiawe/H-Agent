@@ -95,7 +95,7 @@
 
 - web 转录在真浏览器里量过：5,000 条消息（10,001 个事件、480,130 px 滚动高度）在挂载 27 行的状态下
   平稳 **60 fps** 滚动，加载约 650 ms，堆约 18 MB。数字、方法与这次测量暴露的三个只属于浏览器的缺陷
-  在 `docs/web-ui.md`。那是 Windows/amd64 上的一个无头 Edge；别的浏览器或 GPU 没有量过。
+  在 `docs/ops/web-ui.md`。那是 Windows/amd64 上的一个无头 Edge；别的浏览器或 GPU 没有量过。
 
 - `LICENSE` 是 MIT，允许商用与再分发，唯一条件是保留版权与许可声明。`Cargo.toml` 在它是私有移植期间
   带的 `UNLICENSED` 已经没有了；这棵树可以按 `LICENSE` 的条款再分发。
@@ -112,7 +112,7 @@
 - OpenAI 兼容、Anthropic Messages、Gemini 与 OpenAI Responses 四种线格式都在本机网关上跑过真实回合
   （含工具调用、缓存读数与首 token 时间），但四者都走明文 loopback；TLS 路径仍未对着真实厂商端点验证。
 
-- 从本机做交叉目标 release 构建只是编译检查；见 [工具链约束](overview.md#26-工具链约束本机实测) 与 `docs/release.md`。
+- 从本机做交叉目标 release 构建只是编译检查；见 [工具链约束](overview.md#26-工具链约束本机实测) 与 `docs/ops/release.md`。
   CI 用它声称的产物的原生 runner。
 
 - `archcheck` 只检查层方向、README 契约、帮助文本指向的路径、以及容器目录有没有说明书。

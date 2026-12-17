@@ -111,7 +111,7 @@ impl EventType {
     pub const CONTEXT_COMPRESSED: EventType = EventType("context/compressed");
     /// One line per rewrite a hook actually applied: a request phase
     /// (`pre-step`/`request`) or a tool result (`post-tool`). See
-    /// docs/11-adr-agent-hooks.md: the loop may be extended, so the rewrite must
+    /// docs/decisions/11-adr-agent-hooks.md: the loop may be extended, so the rewrite must
     /// be on the record — a log with no `hook/rewrite` proves none happened.
     pub const HOOK_REWRITE: EventType = EventType("hook/rewrite");
     /// One row per direct child a parent session created: the stable identity a

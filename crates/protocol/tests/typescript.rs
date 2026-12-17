@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 ///
 /// It sits beside the UI's own hand-maintained `core/protocol.ts` on purpose:
 /// that file carries the constants, the doc comments the UI renders and its
-/// translation calls, and `scripts/check-protocol.cjs` already keeps it in step
+/// translation calls, and `scripts/checks/check-protocol.cjs` already keeps it in step
 /// with the Rust structs. This one is for everybody who speaks the wire but does
 /// not build the UI — a client author gets declared types instead of reading
 /// JSON off a socket and guessing.

@@ -1,6 +1,6 @@
 //! Every published wire shape must survive `Value -> T -> Value` unchanged.
 //!
-//! `scripts/check-protocol.cjs` already guards the field names against the
+//! `scripts/checks/check-protocol.cjs` already guards the field names against the
 //! TypeScript mirror. This test covers the other half: serde's renames,
 //! defaults and `skip_serializing_if` rules must not silently drop a member
 //! that a client sent, and every enum-free shape must accept the same JSON

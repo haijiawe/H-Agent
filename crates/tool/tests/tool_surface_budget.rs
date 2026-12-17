@@ -11,7 +11,7 @@
 //! exact; a gate that is 10% off but never flaky is worth more than a perfect
 //! count that needs a live endpoint.
 //!
-//! The rule this file enforces is the same one `docs/bench.md` uses: crossing a
+//! The rule this file enforces is the same one `docs/ops/bench.md` uses: crossing a
 //! declared boundary is a regression, and the boundary belongs to whoever
 //! changes the surface, not to whoever happens to run the test.
 

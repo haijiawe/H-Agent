@@ -1,6 +1,6 @@
 # general/ — 通用 Agent 的最小任务卡
 
-当前是九张卡：[`docs/27`](../../../docs/27-general-agent-roadmap.md) 的 Wave 0 八张（G1 研究、G2 文档、G3 操作、G4 数据、
+当前是九张卡：[`docs/27`](../../../docs/planning/27-general-agent-roadmap.md) 的 Wave 0 八张（G1 研究、G2 文档、G3 操作、G4 数据、
 G5 长任务、G6 表格、G7 对账、G8 缺失输入），加上后来补的 G10（XLSX 指定工作表）。
 下文保留 2026-12-04 的八卡 live 基线，不要把它读成九卡结果；G10 目前只进离线卡集，
 live 基线还没重录。

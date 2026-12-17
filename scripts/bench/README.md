@@ -2,7 +2,7 @@
 
 这个目录放的是**提交进仓库的**性能基线文档 `baseline.json`——只在有人刻意记录过
 之后才有这个文件。测量工具本身在 `tools/bench`；参数、指标与门禁策略见
-`docs/bench.md`。
+`docs/ops/bench.md`。
 
 `-baseline` 的默认路径就指向这里。文件不存在是一次诚实的跳过，不是错误：报告会打印
 `No baseline file at …` 并以 0 退出，**即使在 `-strict` 下**。

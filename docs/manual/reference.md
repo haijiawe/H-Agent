@@ -76,7 +76,7 @@ image/audio/video 还原成 `ContentPart`，`diff` 仍按文本引用处理。We
 | `npx tsc --noEmit` | 干净 |
 | `cargo build --release -p agent-cli --offline` | 67.7s；`bin/agent.exe` 与 `target/release/agent.exe` SHA-256 一致 |
 
-2026-12-02 把工具链抬到 Rust 1.100.1 / Node 26.14.0 后，重新跑了真实 home 下的 e2e：12/12；完整 `cargo test --workspace --offline --no-fail-fast` 的 151 个 test result 全部 `ok`、0 failed；`cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。这是主动抬高 MSRV，不是依赖倒逼，依赖树里旧的 1.89/1.88 下限仍在。Rust 1.100.0 → 1.100.1 的 9 项 bench 各 3 轮（`event_roundtrip` 10 轮）没有可测提升，差异都在噪声内，也没有回退；测法与数据见 [bench.md](../bench.md)。
+2026-12-02 把工具链抬到 Rust 1.100.1 / Node 26.14.0 后，重新跑了真实 home 下的 e2e：12/12；完整 `cargo test --workspace --offline --no-fail-fast` 的 151 个 test result 全部 `ok`、0 failed；`cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。这是主动抬高 MSRV，不是依赖倒逼，依赖树里旧的 1.89/1.88 下限仍在。Rust 1.100.0 → 1.100.1 的 9 项 bench 各 3 轮（`event_roundtrip` 10 轮）没有可测提升，差异都在噪声内，也没有回退；测法与数据见 [bench.md](../ops/bench.md)。
 
 完整门禁（`check.ps1`）的顺序：
 
@@ -104,7 +104,7 @@ pwsh -File check.ps1 -Browser         # 全量门禁后再跑界面门禁（Edge
 1440×900 与 700×900 两张 PNG 落到 `target/browser-gate/`。`browser_check` 示例再用内置
 工具打开一张临时 `file://` 页面，核对 selector/文本/click/type、截图与控制台，证明 Rust
 包装、Node helper 和本机浏览器在同一条 `Pipe` 路径上工作。找不到浏览器按失败退出，不按
-跳过。细节见 [web-ui.md](../web-ui.md) 与 [../tests/browser/README.md](../../tests/browser/README.md)。
+跳过。细节见 [web-ui.md](../ops/web-ui.md) 与 [../tests/browser/README.md](../../tests/browser/README.md)。
 
 CI（`.github/workflows/`）：
 
@@ -129,8 +129,8 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
 
 - **Web 终端里的交互式终端**没有做。Web 终端只是一次一条命令；要 ConPTY + 双向流，而且一条能跑任意命令的
   UI 通路必须先过策略与审批。独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
-- **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../15-workbenches.md) §8）。
-- **Office 原生读写**已落地：`agent office` 支持 DOCX/XLSX 读写与 PPTX 标题/要点读写；模板、图片、批注、原地编辑仍未做（见 [27](../27-general-agent-roadmap.md) §1.4）。
+- **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../decisions/15-workbenches.md) §8）。
+- **Office 原生读写**已落地：`agent office` 支持 DOCX/XLSX 读写与 PPTX 标题/要点读写；模板、图片、批注、原地编辑仍未做（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
 - **office 的格式转换**不可用（doctor 报 `convert=missing`），需要 LibreOffice。
 - **Windows 没有按主机名的网络 allowlist。** AppContainer 路径的 `allow_net` 是整开整关；
   配置 `net_allowlist` 会退回只限制写的 ACL 受限令牌，`enforcement=partial`、`Support.network=false`
@@ -139,16 +139,16 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
   `doctor --fix` 均已落地；契约见 `docs/contracts/cli.zh.md` §2.19、§2.20、§2.4。`doctor --fix`
   只改一种东西：解析或校验失败的 config 会带时间戳备份到同目录，再用默认值继续；其他失败不猜。
 - **pty** 只在 Windows + `full-access` 提供，不是默认 shell；受限模式没有交互式终端。
-- 还缺什么，账本在 [agent-gaps.md](../agent-gaps.md)。
+- 还缺什么，账本在 [agent-gaps.md](../planning/agent-gaps.md)。
 
 ## 12. 延伸阅读
 
 | 你想 | 读 |
 | --- | --- |
-| 从别人手里接过这棵树 | [13-handover.md](../13-handover.md) |
+| 从别人手里接过这棵树 | [13-handover.md](../records/13-handover.md) |
 | 知道一次改动必须守哪些规则 | [../AGENTS.md](../../AGENTS.md) |
 | 知道什么被冻结 | [contracts/README.md](../contracts/README.md) |
-| 理解 agent 执行层 | [agent-comparison.md](../agent-comparison.md)、[agent-gaps.md](../agent-gaps.md) |
-| 看界面移植的取舍 | [16-chat-ui-port.md](../16-chat-ui-port.md) |
+| 理解 agent 执行层 | [agent-comparison.md](../comparisons/agent-comparison.md)、[agent-gaps.md](../planning/agent-gaps.md) |
+| 看界面移植的取舍 | [16-chat-ui-port.md](../decisions/16-chat-ui-port.md) |
 | 看每个目录放什么 | [架构与安全](architecture.md#82-其它目录)、[../crates/README.md](../../crates/README.md) |
 | 看本机实测证据 | [验证记录与限制](verification.md) |
