@@ -461,6 +461,94 @@ fn a_background_delegation_answers_later_through_the_queue() {
     }
 }
 
+/// Background delegation must carry the same per-call inputs as the foreground
+/// shape: model/system overrides are honoured and a default background child is
+/// one-shot (it writes `session/end` when it settles).
+#[test]
+fn a_background_delegation_honours_model_system_and_the_requested_mode() {
+    let dir = TempDir::new("spawn-overrides");
+    std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
+    let parent_log = dir.sessions().join("parent.jsonl");
+    {
+        let store = agent_session::Store::open(&parent_log, agent_session::Options::default())
+            .expect("parent store");
+        store
+            .append(&agent_core::Event::new(
+                "parent",
+                agent_core::EventType::SESSION_START,
+                Some(serde_json::json!({"workspace": "w", "model": "test-model", "startedBy": "cli"})),
+            ))
+            .expect("append");
+    }
+
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("bg done")]));
+    let mut opt = Options::new(
+        provider.clone(),
+        dir.path(),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+        "test-model".to_string(),
+    );
+    opt.parent_session_id = "parent".into();
+    opt.parent_log = Some(parent_log.clone());
+    let runner = Arc::new(Runner::new(opt).expect("runner"));
+    let out = runner.tool().call(Call::new(
+        "c1",
+        "subagent",
+        serde_json::json!({
+            "prompt": "do it in the background",
+            "background": true,
+            "model": "bg-model",
+            "system": "background rule",
+        }),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+    ));
+    assert!(!out.is_error, "{}", out.output);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let child_id = loop {
+        let path = std::fs::read_dir(dir.sessions())
+            .expect("sessions")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name().and_then(|name| name.to_str()) != Some("parent.jsonl")
+                    && path.extension().and_then(|ext| ext.to_str()) == Some("jsonl")
+            });
+        if let Some(path) = path {
+            let events = read_events_at(&path);
+            if last(&events, "session/end").is_some() {
+                break (path, events);
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "background child did not settle");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let (_path, events) = child_id;
+    let head = first(&events, "session/start").expect("session start");
+    let head = payload(head);
+    assert_eq!(head["model"], serde_json::json!("bg-model"));
+    assert_eq!(head["system"], serde_json::json!("background rule"));
+    assert_eq!(
+        payload(last(&events, "subagent/descriptor").expect("descriptor"))["mode"],
+        serde_json::json!("one-shot"),
+        "continuable was not requested, so a background child is one-shot"
+    );
+    assert_eq!(provider.requests()[0].model, "bg-model");
+
+    let bad = runner.tool().call(Call::new(
+        "c2",
+        "subagent",
+        serde_json::json!({
+            "prompt": "again",
+            "background": true,
+            "resume": "20260101-000000-deadbeef",
+        }),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+    ));
+    assert!(bad.is_error);
+    assert!(bad.output.contains("background cannot be combined with resume"), "{}", bad.output);
+}
+
 /// A backend that records what it was asked. The seam worth checking is what the
 /// runner *sends* to an out-of-process child, not whether a process answered.
 struct Recorder {

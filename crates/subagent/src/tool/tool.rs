@@ -190,6 +190,12 @@ impl Tool for DelegateTool {
         // change the schema (that was fixed when the child was created) and it
         // writes no new catalog row (the child already has one).
         if !args.resume.trim().is_empty() {
+            if args.background {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    "subagent: background cannot be combined with resume; resume runs one turn and returns its answer",
+                );
+            }
             if args.schema.is_some() {
                 return ToolResult::error(
                     ERR_BAD_ARGS,
@@ -309,7 +315,19 @@ impl Tool for DelegateTool {
             } else {
                 Some(args.label.clone())
             };
-            return match self.runner.spawn(ctx, &args.prompt, label) {
+            let mode = if args.continuable {
+                crate::descriptor::Mode::Continuable
+            } else {
+                crate::descriptor::Mode::OneShot
+            };
+            return match self.runner.spawn_with(
+                ctx,
+                &args.prompt,
+                &args.system,
+                &args.model,
+                mode,
+                label,
+            ) {
                 Ok(()) => ToolResult::ok(
                     "subagent: started in the background; its answer will arrive as a message in a later turn.",
                 )

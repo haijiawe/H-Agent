@@ -224,6 +224,14 @@ impl<'a> TaskBoard<'a> {
         Ok(reopened)
     }
 
+    /// Forget a dynamic claim the board no longer accepts. This records one
+    /// failed dynamic task without attempting another board write: used when a
+    /// reopen/complete lost a CAS race, so the stale open entry cannot be
+    /// mistaken for a task this worker can still complete at close-out.
+    pub fn fail_claim(&self, id: &str) {
+        self.tracker.failed(self.owner, id);
+    }
+
     pub(crate) fn close_open(&self, ok: bool, problems: &mut Vec<String>) -> bool {
         self.tracker
             .close_open(self.board, self.owner, ok, problems)

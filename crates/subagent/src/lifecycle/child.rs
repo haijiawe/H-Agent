@@ -366,7 +366,7 @@ pub(crate) fn write_end(store: &Store, child_id: &str, reason: &str, turns: usiz
 /// the run) — mirrored from Go's `readChildFacts`.
 pub(crate) fn read_child_facts(store: &Store) -> ChildFacts {
     let mut facts = ChildFacts::default();
-    let mut events = Vec::new();
+    let mut consumed = agent_agent::consumed::ConsumedWork::default();
     let mut boundary: Option<u64> = None;
     let read = store.read_from(0, |event: &Event| {
         if let Some(end) = crate::fork::fork_boundary(event) {
@@ -377,7 +377,10 @@ pub(crate) fn read_child_facts(store: &Store) -> ChildFacts {
         if boundary.is_some_and(|end| event.seq <= end) {
             return Ok(());
         }
-        events.push(event.clone());
+        // Feed both projections from the same streaming read. Cloning every
+        // event into a Vec just to fold it again doubles peak memory on long
+        // child logs for no reader-visible reason.
+        consumed.apply(event);
         match event.typ.as_str() {
             t if t == EventType::TURN_END.as_str() => facts.turns += 1,
             t if t == EventType::ASSISTANT_MESSAGE.as_str() => {
@@ -399,7 +402,6 @@ pub(crate) fn read_child_facts(store: &Store) -> ChildFacts {
     if read.is_err() {
         return facts;
     }
-    let consumed = agent_agent::fold_consumed_work(&events);
     facts.last_work = consumed.last_turn().map(|turn| turn.status);
     facts.canceled_inputs = consumed.canceled_inputs.len();
     facts

@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::backend::Backend;
 use crate::child::{open_child_log, read_child_facts, reopen_child_log, write_end, ChildRun};
+use crate::control::{INTERRUPT_NAME, LIST_NAME, SEND_NAME, WAIT_NAME};
 use crate::descriptor::{Inherit, Mode, ToolFilter};
 use crate::lock::ChildLock;
 use crate::options::{Options, DEFAULT_MAX_ACTIVE, DEFAULT_MAX_DEPTH};
@@ -129,6 +130,12 @@ pub struct Runner {
     /// Serialises operations on one child's log (resume vs resume). Two callers
     /// appending to one child at once would interleave turns.
     lock: ChildLock,
+}
+
+/// The four tools that act on a session's own children. They are re-bound per
+/// child rather than inherited through the parent's tool runner.
+fn is_control_tool(name: &str) -> bool {
+    matches!(name, LIST_NAME | WAIT_NAME | SEND_NAME | INTERRUPT_NAME)
 }
 
 impl Runner {
@@ -320,12 +327,26 @@ impl Runner {
                 error
             }
         })?;
-        let mut events = Vec::new();
+        // Stream the fold instead of cloning the whole child log into a Vec:
+        // live delivery runs against long-running children and only needs the
+        // inbox queues plus the last lifecycle boundary.
+        let mut pending = agent_agent::inbox::Inbox::default();
+        let mut status = "empty";
+        let mut saw_event = false;
         store.read_from(0, |event| {
-            events.push(event.clone());
+            if !saw_event {
+                saw_event = true;
+                status = "running";
+            }
+            match event.typ.as_str() {
+                "turn/start" => status = "running",
+                "turn/end" => status = "idle",
+                "session/end" => status = "finished",
+                _ => {}
+            }
+            agent_agent::inbox::apply(&mut pending, event);
             Ok(())
         })?;
-        let status = crate::control::status_of(&events);
         if status == "finished" {
             return Err(Error::new(
                 ErrorKind::Refused,
@@ -338,7 +359,6 @@ impl Runner {
                 format!("subagent: child {child_id} is not ready to receive messages ({status})"),
             ));
         }
-        let pending = agent_agent::inbox::fold(&events);
         let mut msg = agent_agent::inbox::Msg::new(text)?;
         if !self.options.parent_session_id.trim().is_empty() {
             msg = msg.with_source(format!("agent:{}", self.options.parent_session_id));
@@ -444,6 +464,26 @@ impl Runner {
         prompt: impl Into<String>,
         label: Option<String>,
     ) -> Result<()> {
+        self.spawn_with(ctx, prompt, "", "", Mode::Continuable, label)
+    }
+
+    /// Start a background child with the full per-call inputs the synchronous
+    /// path already accepts: system override, model override and creation mode.
+    ///
+    /// Kept separate from [`Runner::spawn`] so existing embedders keep the
+    /// historical continuable default while the tool can honour `continuable`
+    /// and per-call overrides for background work too. Dropping those inputs
+    /// here would make a background child silently different from the same
+    /// foreground delegation.
+    pub fn spawn_with(
+        self: &Arc<Self>,
+        ctx: CallContext,
+        prompt: impl Into<String>,
+        system: impl Into<String>,
+        model: impl Into<String>,
+        mode: Mode,
+        label: Option<String>,
+    ) -> Result<()> {
         if self.options.parent_log.is_none() {
             return Err(Error::new(
                 ErrorKind::Invalid,
@@ -452,6 +492,8 @@ impl Runner {
         }
         let runner = Arc::clone(self);
         let prompt = prompt.into();
+        let system = system.into();
+        let model = model.into();
         std::thread::spawn(move || {
             // The slot is taken inside the thread, not by the caller: a caller
             // that acquired it and returned immediately would let every
@@ -466,13 +508,7 @@ impl Runner {
                 return;
             }
             let out = runner.run_child(
-                &ctx,
-                &prompt,
-                "",
-                "",
-                None,
-                Mode::Continuable,
-                label.as_deref(),
+                &ctx, &prompt, &system, &model, None, mode, label.as_deref(),
             );
             runner.semaphore().release();
             let _ = runner.leave_settlement(&out);
@@ -507,12 +543,11 @@ impl Runner {
             ),
         };
         let store = agent_session::Store::open(path, agent_session::Options::default())?;
-        let mut events = Vec::new();
+        let mut pending = agent_agent::inbox::Inbox::default();
         store.read_from(0, |ev| {
-            events.push(ev.clone());
+            agent_agent::inbox::apply(&mut pending, ev);
             Ok(())
         })?;
-        let pending = agent_agent::inbox::fold(&events);
         let msg = agent_agent::inbox::Msg::new(notice)?.with_source("subagent");
         let event = agent_agent::inbox::enqueue(
             &self.options.parent_session_id,
@@ -640,6 +675,13 @@ impl Runner {
                 "subagent: inherit:fork is only supported by the local in-process child; the configured backend cannot receive the parent snapshot",
             ));
         }
+        // Door one: a session that was archived starts no new children. Check
+        // the effective parent (which a CallContext may override), and do it
+        // before any side effect — a refused call must not leave a worktree or
+        // copied snapshot behind.
+        if !parent.trim().is_empty() {
+            crate::archive::admit(&self.options.data_dir, &parent)?;
+        }
         let fork_history = if ctx.inherit == Inherit::Fork {
             if parent.trim().is_empty() {
                 return Err(Error::new(
@@ -659,12 +701,6 @@ impl Runner {
         } else {
             None
         };
-        // Door one: a session that was archived starts no new children. The
-        // check is on the parent, not on the child, because the child has no
-        // log yet — this is the only moment the decision can be made.
-        if !self.options.parent_session_id.is_empty() {
-            crate::archive::admit(&self.options.data_dir, &self.options.parent_session_id)?;
-        }
 
         // A configured backend runs the child somewhere else. We do not open a
         // local child log for it: the worker owns that transcript. We still
@@ -677,8 +713,25 @@ impl Runner {
             if let Some(s) = &schema {
                 request = request.with_schema(s.clone());
             }
-            let mut out = backend.call(&request)?.into_result()?;
+            let called = match backend.call(&request) {
+                Ok(outcome) => outcome.into_result(),
+                Err(error) => Err(error),
+            };
+            let mut out = match called {
+                Ok(out) => out,
+                Err(error) => {
+                    if let Some(tree) = &worktree {
+                        let _ = tree.discard();
+                    }
+                    return Err(error);
+                }
+            };
             out.mode = mode;
+            if let Some(tree) = &worktree {
+                out.worktree = Some(tree.path.to_string_lossy().into_owned());
+                out.worktree_branch = Some(tree.branch.clone());
+                out.worktree_diff = tree.diff(64 * 1024).ok();
+            }
             if let Some(parent_log) = &self.options.parent_log {
                 let committed: std::collections::BTreeSet<String> =
                     crate::list::children_in_log(parent_log)
@@ -736,7 +789,12 @@ impl Runner {
         // and before the agent starts, in one atomic batch. It is copied, not
         // linked: later parent turns never reach this child log.
         if let Some(history) = fork_history {
-            crate::fork::append_to_child(&store, &out.id, history)?;
+            if let Err(error) = crate::fork::append_to_child(&store, &out.id, history) {
+                if let Some(tree) = &worktree {
+                    let _ = tree.discard();
+                }
+                return Err(error);
+            }
         }
 
         // Reserve a sibling name against the parent catalog and prepare the row
@@ -1079,11 +1137,26 @@ impl Runner {
 
         if let Some(parent) = &parent {
             let specs = self.child_specs(tool_filter);
+            // A control tool inherited from the parent is bound to the parent's
+            // session: it lists/steers the parent's children. A child must not
+            // call that object — it would act on its siblings under the wrong
+            // authority. Strip the parent-bound copies here; if this child may
+            // itself delegate, the nested runner below contributes fresh control
+            // tools bound to this child's own id.
+            let advertised_control: Vec<String> = specs
+                .iter()
+                .filter(|spec| is_control_tool(&spec.name))
+                .map(|spec| spec.name.clone())
+                .collect();
+            let inherited: Vec<ToolSpec> = specs
+                .into_iter()
+                .filter(|spec| !is_control_tool(&spec.name))
+                .collect();
             // The child may not inherit a tool the parent filtered out. Auto
             // verify is a child convenience, not a way around the descriptor:
             // if `verify` was not allowed, the child does not run it either.
-            let verify_allowed = specs.iter().any(|spec| spec.name == "verify");
-            for spec in specs {
+            let verify_allowed = inherited.iter().any(|spec| spec.name == "verify");
+            for spec in inherited {
                 let inner: Arc<dyn Tool> = Arc::new(AdaptedTool {
                     spec,
                     runner: Arc::clone(parent),
@@ -1131,8 +1204,21 @@ impl Runner {
                     backend_name: None,
                     child_id: String::new(),
                 };
+                let can_nest = child_depth < self.max_depth;
                 let nested = Arc::new(Runner::new(nested_opt)?);
                 tools.push(guard(nested.tool(), terminated.as_ref()));
+                if can_nest {
+                    for control in nested.control_tools() {
+                        let name = control.spec().name;
+                        let host_advertised = advertised_control.iter().any(|n| n == &name);
+                        let allowed = tool_filter
+                            .map(|filter| filter.allows(&name))
+                            .unwrap_or(true);
+                        if host_advertised && allowed {
+                            tools.push(guard(control, terminated.as_ref()));
+                        }
+                    }
+                }
             }
         }
 
@@ -1262,6 +1348,88 @@ mod filter_tests {
         assert!(names.contains(&"fs_read".to_string()));
         assert!(names.contains(&"fs_write".to_string()));
         assert!(names.contains(&TOOL_NAME.to_string()));
+    }
+
+    struct ControlParentTools;
+
+    impl agent_agent::ToolRunner for ControlParentTools {
+        fn specs(&self) -> Vec<ToolSpec> {
+            ["fs_read", LIST_NAME, SEND_NAME]
+                .into_iter()
+                .map(|name| ToolSpec {
+                    name: name.to_string(),
+                    description: String::new(),
+                    schema: json!({"type":"object"}),
+                })
+                .collect()
+        }
+
+        fn run(&self, call: ToolCall) -> agent_core::Result<ToolResult> {
+            Ok(ToolResult {
+                output: format!("parent-bound:{}", call.name),
+                ..ToolResult::default()
+            })
+        }
+    }
+
+    #[test]
+    fn a_child_does_not_inherit_control_tools_bound_to_its_parent() {
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ControlParentTools);
+        let runner = runner(parent);
+        // DEFAULT_MAX_DEPTH is 1: a child at depth 1 cannot have children, so it
+        // must not see control tools at all — especially not the parent's copies.
+        let child = runner
+            .child_tools("child", "ws", None, 1, None)
+            .expect("tools")
+            .expect("a registry");
+        let names: Vec<String> = child.specs().into_iter().map(|spec| spec.name).collect();
+        assert!(!names.iter().any(|name| is_control_tool(name)), "{names:?}");
+        assert!(names.contains(&"fs_read".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn a_child_that_can_nest_gets_control_tools_bound_to_its_own_session() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-subagent-control-rebind-{}-{}",
+            std::process::id(),
+            agent_core::now_millis()
+        ));
+        let parent: Arc<dyn agent_agent::ToolRunner> = Arc::new(ControlParentTools);
+        let mut options = Options::new(
+            Arc::new(NoProvider),
+            &dir,
+            dir.to_string_lossy().into_owned(),
+            "model",
+        );
+        options.tools = Some(parent);
+        options.parent_session_id = "parent".into();
+        options.max_depth = 2;
+        let runner = Arc::new(Runner::new(options).expect("runner"));
+        let child = runner
+            .child_tools("child", "ws", None, 1, None)
+            .expect("tools")
+            .expect("a registry");
+        let names: Vec<String> = child.specs().into_iter().map(|spec| spec.name).collect();
+        assert!(names.contains(&LIST_NAME.to_string()), "{names:?}");
+        assert!(names.contains(&SEND_NAME.to_string()), "{names:?}");
+        let listed = child
+            .run(ToolCall {
+                id: "c1".to_string(),
+                name: LIST_NAME.to_string(),
+                args: json!({}),
+            })
+            .expect("call");
+        assert!(!listed.is_error, "{}", listed.output);
+        assert!(
+            listed.output.contains("session child"),
+            "the listing must name the child's own session, not the parent's: {}",
+            listed.output
+        );
+        assert!(
+            !listed.output.contains("parent-bound"),
+            "the parent-bound control tool must not have been inherited: {}",
+            listed.output
+        );
     }
 
     #[test]

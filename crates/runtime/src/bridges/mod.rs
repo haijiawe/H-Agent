@@ -1000,30 +1000,51 @@ impl agent_team::WorkerRunner for SubagentWorkers {
                 Ok(Some(task)) => task,
                 Ok(None) => break,
                 Err(error) => {
-                    total.ok = false;
-                    total.note = format!("could not claim the next board task: {}", error.message());
-                    return Ok(total);
+                    // The assigned task already succeeded. A board read error
+                    // while looking for optional extra work must not flip the
+                    // whole worker to failed and reopen that completed task.
+                    total
+                        .note
+                        .push_str(&format!("; could not claim the next board task: {}", error.message()));
+                    break;
                 }
             };
             let mut task_prompt = call.prompt().to_string();
             append_task(&mut task_prompt, &task);
             let result = self.run_one(call, &task_prompt, steering.clone())?;
             if !result.ok {
-                // Leave the claim open: the dispatcher reopens it from the
-                // failed verdict, exactly like an assigned task.
-                return Ok(agent_team::WorkerResult::failed(format!(
-                    "task {} failed: {}",
-                    task.id, result.note
-                )));
+                // Reopen this pulled task explicitly so the dispatcher does
+                // not treat a later failure as a verdict on the already
+                // succeeded assigned task. Report.ok still turns false via
+                // tasks.failed, while the first task and its text survive.
+                let failure = format!("task {} failed: {}", task.id, result.note);
+                match tasks.reopen(&task) {
+                    Ok(_) => total.note.push_str(&format!("; {failure}")),
+                    Err(error) => {
+                        tasks.fail_claim(&task.id);
+                        total.note.push_str(&format!(
+                            "; {failure} (the board refused to reopen it: {})",
+                            error.message()
+                        ));
+                    }
+                }
+                break;
             }
             if let Err(error) = tasks.complete(&task) {
-                total.ok = false;
-                total.note = format!(
+                let failure = format!(
                     "task {} finished but the board refused completion: {}",
                     task.id,
                     error.message()
                 );
-                return Ok(total);
+                // A CAS conflict means another writer moved the task; drop
+                // the stale open entry instead of retrying completion at an
+                // old revision. The board may still hold our claim, so try a
+                // reopen first and only forget it if that is refused too.
+                if tasks.reopen(&task).is_err() {
+                    tasks.fail_claim(&task.id);
+                }
+                total.note.push_str(&format!("; {failure}"));
+                break;
             }
             total.note.push_str(&format!("; task {}: {}", task.id, result.note));
             if !result.text.is_empty() {
@@ -2665,6 +2686,7 @@ mod tests {
                 note: "done".into(),
                 output: "first line\nsecond line".into(),
                 resumed: false,
+                attempts: 1,
             }],
             skipped: Vec::new(),
             tasks: agent_team::TaskCounts::default(),
@@ -3047,6 +3069,95 @@ mod tests {
             .collect();
         assert!(prompts[0].contains("task one"), "{}", prompts[0]);
         assert!(prompts[1].contains("task two"), "{}", prompts[1]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_failed_pulled_task_does_not_reopen_the_already_completed_assigned_task() {
+        use agent_llm::{Delta, Provider, Request, Stream};
+
+        struct FirstThenError {
+            calls: Mutex<usize>,
+        }
+        struct Reply(Option<Delta>);
+        impl Stream for Reply {
+            fn recv(&mut self) -> agent_core::Result<Option<Delta>> {
+                Ok(self.0.take())
+            }
+            fn close(&mut self) {}
+        }
+        impl Provider for FirstThenError {
+            fn stream(&self, _req: &Request) -> agent_core::Result<Box<dyn Stream>> {
+                let mut calls = self.calls.lock().expect("calls");
+                *calls += 1;
+                if *calls == 1 {
+                    Ok(Box::new(Reply(Some(Delta {
+                        text: "first answer".into(),
+                        stop_reason: Some("stop".into()),
+                        ..Default::default()
+                    }))))
+                } else {
+                    Err(agent_core::Error::new(
+                        agent_core::ErrorKind::Invalid,
+                        "second task exploded",
+                    ))
+                }
+            }
+        }
+
+        let base = scratch("pull-failure");
+        let provider = Arc::new(FirstThenError {
+            calls: Mutex::new(0),
+        });
+        let mut opt = agent_subagent::Options::new(
+            provider.clone(),
+            &base,
+            base.to_string_lossy().into_owned(),
+            "test-model",
+        );
+        opt.now = Arc::new(|| 1_777_863_721_000);
+        opt.clock = Arc::new(|| 1_777_863_721_000);
+        let subagent = Arc::new(agent_subagent::Runner::new(opt).expect("subagent runner"));
+        let workers = SubagentWorkers::new(subagent, base.to_string_lossy().into_owned());
+
+        let team_root = base.join("team");
+        let board = agent_team::Board::open(&team_root).expect("board");
+        board
+            .add_task(agent_team::NewTask::new("task one").id("t1"))
+            .expect("add t1");
+        board
+            .add_task(agent_team::NewTask::new("task two").id("t2"))
+            .expect("add t2");
+        let plan = agent_team::Plan::new(&team_root).worker(
+            agent_team::WorkerSpec::new("alpha", "do the work")
+                .task("t1")
+                .pull(true),
+        );
+        let report = agent_team::run::run(&plan, &board, &workers);
+        assert!(!report.ok(), "a failed pulled task must still fail the report: {report:?}");
+        assert_eq!(
+            report.tasks,
+            agent_team::TaskCounts {
+                claimed: 2,
+                completed: 1,
+                failed: 1
+            }
+        );
+        assert_eq!(
+            board.task("t1").expect("t1").status,
+            agent_team::Status::Completed,
+            "the already succeeded assigned task must stay completed"
+        );
+        assert_eq!(
+            board.task("t2").expect("t2").status,
+            agent_team::Status::Pending,
+            "the failed pulled task goes back to pending"
+        );
+        let worker = report.worker("alpha").expect("alpha");
+        assert!(worker.ok, "the assigned task itself succeeded: {worker:?}");
+        assert_eq!(worker.text, "first answer");
+        assert!(worker.note.contains("task t2 failed"), "{}", worker.note);
+        assert_eq!(*provider.calls.lock().expect("calls"), 2);
         let _ = std::fs::remove_dir_all(&base);
     }
 

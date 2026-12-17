@@ -16,7 +16,7 @@
 //! when the caller has one, the call's own `timeoutMs` otherwise. A wait that
 //! ran out is `wait_timeout`, with what it last saw — never an empty success.
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,10 +53,7 @@ pub const CODE_BUSY: &str = "child_busy";
 /// the full head is a few hundred bytes; 4 KiB is two orders of magnitude of
 /// slack for a long system prompt inside it.
 const HEAD_WINDOW: u64 = 4 << 10;
-/// How much of a log's tail one read looks at. Terminal records sit at the end;
-/// a child that just wrote a 200 KiB tool result still has its last events here.
-const TAIL_WINDOW: u64 = 16 << 10;
-/// Between two reads of the same tail.
+/// Between two reads of the same log.
 const POLL: Duration = Duration::from_millis(100);
 /// The default wait, when the caller states neither `timeoutMs` nor a deadline.
 const DEFAULT_WAIT: Duration = Duration::from_secs(120);
@@ -295,9 +292,10 @@ impl ListAgents {
     /// Two sources, in this order, because they answer different questions and
     /// neither can answer the other's:
     ///
-    /// 1. `catalog::descendants` folds the parent log's `subagent/catalog` rows.
-    ///    That is the register: it carries sibling names and modes, survives a
-    ///    restart, and is the same tree `subagent tree` prints.
+    /// 1. `children_in_log` folds the parent log's direct `subagent/catalog`
+    ///    rows. That is the register: it carries sibling names and modes and
+    ///    survives a restart without walking (and rescanning) every descendant
+    ///    log. The full tree is available through `subagent tree`, not here.
     /// 2. A directory scan for logs whose `session/start` names this session as
     ///    parent. A child that is still running has not written a catalog row
     ///    yet — the row is written when the delegation returns — so without this
@@ -306,27 +304,27 @@ impl ListAgents {
     /// The union is by id; the catalog's name and mode win for a child in both.
     fn collect(&self) -> Vec<Row> {
         let mut rows: std::collections::BTreeMap<String, Row> = std::collections::BTreeMap::new();
-        if let Ok(nodes) = crate::list::descendants(&self.control.data_dir, &self.control.parent) {
-            let mut stack: Vec<crate::list::Node> = nodes;
-            while let Some(node) = stack.pop() {
-                let id = node.entry.child_id.clone();
-                let head = read_head(&child_log_path(&self.control.data_dir, &id));
-                let view = peek(&child_log_path(&self.control.data_dir, &id));
+        let parent_log = child_log_path(&self.control.data_dir, &self.control.parent);
+        if let Ok(entries) = crate::list::children_in_log(&parent_log) {
+            for entry in entries {
+                let id = entry.child_id;
+                let path = child_log_path(&self.control.data_dir, &id);
+                let head = read_head(&path);
+                let view = view_all(&path);
                 rows.insert(
                     id.clone(),
                     Row {
-                        mode: match node.entry.mode {
+                        mode: match entry.mode {
                             crate::descriptor::Mode::Continuable => "continuable",
                             crate::descriptor::Mode::OneShot => "one-shot",
                         },
-                        name: node.entry.name.clone(),
-                        label: node.entry.label.clone(),
+                        name: entry.name,
+                        label: entry.label,
                         started_ms: head.map(|event| event.ts).unwrap_or(0),
                         view,
                         id,
                     },
                 );
-                stack.extend(node.children);
             }
         }
         if let Ok(entries) = self.control.sessions().read_dir() {
@@ -366,7 +364,7 @@ impl ListAgents {
                         label: None,
                         mode: "live",
                         started_ms: head.ts,
-                        view: peek(&path),
+                        view: view_all(&path),
                     },
                 );
             }
@@ -477,7 +475,8 @@ impl Tool for WaitAgent {
             Some(deadline) => deadline.min(start + asked),
             None => start + asked,
         };
-        let mut last = peek(&path);
+        let mut reader = ViewReader::new();
+        let mut last = reader.refresh(&path);
         loop {
             if last.terminal.is_some() {
                 break;
@@ -500,7 +499,7 @@ impl Tool for WaitAgent {
                 .with_meta("status", json!(last.status));
             }
             std::thread::sleep(POLL.min(until - now));
-            last = peek(&path);
+            last = reader.refresh(&path);
         }
         let terminal = last.terminal.clone().unwrap_or_default();
         let text = match last.last_text {
@@ -701,7 +700,7 @@ impl Tool for InterruptAgent {
             Err(failed) => return failed,
         };
         let path = child_log_path(&self.control.data_dir, &id);
-        let status = peek(&path).status;
+        let status = view_all(&path).status;
         if status == "finished" || status == "idle" {
             return ToolResult::ok(format!(
                 "child {id} is already {status}; nothing was interrupted"
@@ -747,8 +746,8 @@ impl Tool for InterruptAgent {
 
 // ------------------------------------------------------------------- reading
 
-/// What the tail of a child log says. A view, not a state machine: the tools
-/// render it and never write it back.
+/// What a child log says. A view, not a state machine: the tools render it and
+/// never write it back.
 #[derive(Default)]
 pub(crate) struct View {
     /// `running`, `idle`, `finished`, or `empty`.
@@ -761,44 +760,35 @@ pub(crate) struct View {
     last_line: String,
 }
 
-/// The status a log's events report, independent of which bookkeeping rows
-/// (`agent/status`, inbox rows, …) happen to trail the last turn boundary.
-/// A child writes `agent/status` after `turn/end`, so "last event type" alone
-/// would call a settled continuable child running forever.
-pub(crate) fn status_of(events: &[Event]) -> &'static str {
-    if events.is_empty() {
-        return "empty";
-    }
-    let mut status = "running";
-    for event in events {
-        match event.typ.as_str() {
-            "turn/start" => status = "running",
-            "turn/end" => status = "idle",
-            "session/end" => status = "finished",
-            _ => {}
-        }
-    }
-    status
+/// Fold one child's log into the compact view the control tools render.
+///
+/// The fold is streaming: every event is visited once and only the last
+/// assistant text is retained, so a 100 MiB tool result inside a child log does
+/// not become a 100 MiB `Vec<Event>` in the parent. It covers the whole log (not
+/// a tail window), so totals stay correct and a final message larger than one
+/// read buffer is not lost.
+#[derive(Default)]
+struct ViewFold {
+    status: Option<&'static str>,
+    turns: usize,
+    steps: usize,
+    last_text: Option<String>,
+    last_typ: String,
+    boundary: Option<(&'static str, String)>,
+    saw_event: bool,
 }
 
-pub(crate) fn peek(path: &Path) -> View {
-    let mut view = View {
-        status: "empty",
-        last_line: "(no events yet)".to_string(),
-        ..View::default()
-    };
-    let events = tail_events(path);
-    if events.is_empty() {
-        return view;
-    }
-    let mut boundary: Option<&Event> = None;
-    for event in &events {
-        match event.typ.as_str() {
+impl ViewFold {
+    fn push(&mut self, event: &Event) {
+        self.saw_event = true;
+        let typ = event.typ.as_str();
+        match typ {
             "turn/start" => {
-                view.turns += 1;
-                boundary = None;
+                self.turns += 1;
+                self.status = Some("running");
+                self.boundary = None;
             }
-            "step/start" => view.steps += 1,
+            "step/start" => self.steps += 1,
             "assistant/message" => {
                 if let Some(text) = event
                     .payload
@@ -807,38 +797,133 @@ pub(crate) fn peek(path: &Path) -> View {
                     .and_then(Value::as_str)
                 {
                     if !text.trim().is_empty() {
-                        view.last_text = Some(text.to_string());
+                        self.last_text = Some(text.to_string());
                     }
                 }
             }
-            "turn/end" | "session/end" => boundary = Some(event),
+            "turn/end" | "session/end" => {
+                self.status = Some(if typ == "session/end" {
+                    "finished"
+                } else {
+                    "idle"
+                });
+                self.boundary = Some((
+                    if typ == "session/end" {
+                        "session/end"
+                    } else {
+                        "turn/end"
+                    },
+                    reason_of(event),
+                ));
+            }
             _ => {}
         }
+        self.last_typ = typ.to_string();
     }
-    view.status = status_of(&events);
-    let last = events.last().expect("checked non-empty");
-    match view.status {
-        "finished" => {
-            let end = boundary.unwrap_or(last);
-            view.terminal = Some(format!("session/end: {}", reason_of(end)));
-        }
-        "idle" => {
-            let end = boundary.unwrap_or(last);
-            view.terminal = Some(format!("turn/end: {}", reason_of(end)));
-        }
-        _ => {
-            view.last_line = format!("last event: {}", last.typ);
-            if let Some(text) = &view.last_text {
-                view.last_line = format!("last: {}", clip(text, 80));
-            }
+
+    fn finish(&self) -> View {
+        let mut view = View {
+            status: "empty",
+            turns: self.turns,
+            steps: self.steps,
+            last_text: self.last_text.clone(),
+            terminal: None,
+            last_line: "(no events yet)".to_string(),
+        };
+        if !self.saw_event {
             return view;
         }
+        view.status = self.status.unwrap_or("running");
+        match view.status {
+            "finished" | "idle" => {
+                let (typ, reason) = match &self.boundary {
+                    Some((typ, reason)) => (*typ, reason.as_str()),
+                    None => (self.last_typ.as_str(), "(unstated)"),
+                };
+                view.terminal = Some(format!("{typ}: {reason}"));
+                view.last_line = match &view.last_text {
+                    Some(text) => format!("last: {}", clip(text, 80)),
+                    None => format!("last event: {typ}"),
+                };
+            }
+            _ => {
+                view.last_line = match &view.last_text {
+                    Some(text) => format!("last: {}", clip(text, 80)),
+                    None => format!("last event: {}", self.last_typ),
+                };
+            }
+        }
+        view
     }
-    view.last_line = match &view.last_text {
-        Some(text) => format!("last: {}", clip(text, 80)),
-        None => format!("last event: {}", boundary.unwrap_or(last).typ),
-    };
-    view
+}
+
+/// Incremental reader over one child log. The wait loop polls every 100 ms;
+/// each poll consumes only bytes appended since the previous one instead of
+/// re-reading a tail window (and losing totals/large final messages).
+struct ViewReader {
+    fold: ViewFold,
+    offset: u64,
+}
+
+impl ViewReader {
+    fn new() -> Self {
+        Self {
+            fold: ViewFold::default(),
+            offset: 0,
+        }
+    }
+
+    fn refresh(&mut self, path: &Path) -> View {
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(_) => return self.fold.finish(),
+        };
+        let len = match file.metadata() {
+            Ok(meta) => meta.len(),
+            Err(_) => return self.fold.finish(),
+        };
+        if len < self.offset {
+            // The file was truncated/replaced underneath us. Start over rather
+            // than seek past its end and report the old fold forever.
+            self.fold = ViewFold::default();
+            self.offset = 0;
+        }
+        if len == self.offset {
+            return self.fold.finish();
+        }
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return self.fold.finish();
+        }
+        let mut reader = std::io::BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => read,
+            };
+            // A record without its newline is not committed yet: leave the
+            // cursor before it so the next refresh sees the whole line.
+            if line.last() != Some(&b'\n') {
+                break;
+            }
+            self.offset += read as u64;
+            line.pop();
+            if let Ok(text) = std::str::from_utf8(&line) {
+                if let Ok(event) = serde_json::from_str::<Event>(text.trim()) {
+                    self.fold.push(&event);
+                }
+            }
+        }
+        self.fold.finish()
+    }
+}
+
+/// Read a whole child log once with bounded memory. Used by `list_agents`,
+/// where correctness of totals matters more than the last few kilobytes.
+fn view_all(path: &Path) -> View {
+    let mut reader = ViewReader::new();
+    reader.refresh(path)
 }
 
 fn reason_of(event: &Event) -> String {
@@ -871,37 +956,6 @@ fn read_head(path: &Path) -> Option<Event> {
     serde_json::from_str::<Event>(line.trim()).ok()
 }
 
-/// The last events of a log, from the tail window. A window that starts
-/// mid-line drops that partial line rather than trying to repair it.
-fn tail_events(path: &Path) -> Vec<Event> {
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(_) => return Vec::new(),
-    };
-    let len = match file.metadata() {
-        Ok(meta) => meta.len(),
-        Err(_) => 0,
-    };
-    let start = len.saturating_sub(TAIL_WINDOW);
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        return Vec::new();
-    }
-    let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&buf);
-    let mut lines: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
-    if start > 0 && !lines.is_empty() {
-        // The first line of a non-zero window is almost certainly a fragment.
-        lines.remove(0);
-    }
-    lines
-        .iter()
-        .filter_map(|line| serde_json::from_str::<Event>(line.trim()).ok())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,6 +978,70 @@ mod tests {
 
         fn control(&self, parent: &str) -> Control {
             Control::new(&self.dir, parent)
+        }
+
+        fn catalog(&self, parent: &str, child_id: &str, name: &str) {
+            let path = child_log_path(&self.dir, parent);
+            let store = Store::open(&path, agent_session::store::configured()).expect("parent");
+            let entry = crate::catalog::CatalogEntry::new(
+                child_id,
+                crate::descriptor::Mode::Continuable,
+            )
+            .with_name(name);
+            store.append(&entry.event(parent)).expect("catalog row");
+        }
+
+        fn long_child(&self, id: &str, parent: &str, steps: usize, text_size: usize) {
+            let path = child_log_path(&self.dir, id);
+            let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+            store
+                .append(&Event::new(
+                    id,
+                    EventType::SESSION_START,
+                    Some(json!({
+                        "workspace": ".",
+                        "model": "fake",
+                        "startedBy": "subagent",
+                        "depth": 1,
+                        "delegationDepth": 1,
+                        "parent": parent,
+                    })),
+                ))
+                .expect("head");
+            store
+                .append(&Event::new(id, EventType::TURN_START, Some(json!({"index": 0}))))
+                .expect("turn start");
+            for index in 0..steps {
+                store
+                    .append(&Event::new(
+                        id,
+                        EventType::STEP_START,
+                        Some(json!({"index": index})),
+                    ))
+                    .expect("step");
+            }
+            let big = "x".repeat(text_size);
+            store
+                .append(&Event::new(
+                    id,
+                    EventType::ASSISTANT_MESSAGE,
+                    Some(json!({"text": big})),
+                ))
+                .expect("assistant");
+            store
+                .append(&Event::new(
+                    id,
+                    EventType::TURN_END,
+                    Some(json!({"reason": "completed"})),
+                ))
+                .expect("turn end");
+            store
+                .append(&Event::new(
+                    id,
+                    EventType::SESSION_END,
+                    Some(json!({"reason": "done", "turns": 1})),
+                ))
+                .expect("session end");
         }
 
         fn child(&self, id: &str, parent: &str, finish: bool, text: &str) {
@@ -1014,6 +1132,89 @@ mod tests {
             out.output
         );
         assert!(out.output.contains("1 child agent(s)"), "{}", out.output);
+    }
+
+    #[test]
+    fn the_listing_is_direct_children_only_not_the_whole_subtree() {
+        let scratch = Scratch::new("list-direct");
+        scratch.catalog("s_me", "20260101-aaaaaaaa", "agent-1");
+        scratch.child("20260101-aaaaaaaa", "s_me", true, "direct child");
+        scratch.catalog("20260101-aaaaaaaa", "20260101-bbbbbbbb", "agent-1");
+        scratch.child("20260101-bbbbbbbb", "20260101-aaaaaaaa", true, "grandchild");
+        let out = list(scratch.control("s_me"));
+        assert!(!out.is_error, "{}", out.output);
+        assert!(out.output.contains("20260101-aaaaaaaa"), "{}", out.output);
+        assert!(
+            !out.output.contains("20260101-bbbbbbbb"),
+            "list_agents describes this session's children, not its grandchildren: {}",
+            out.output
+        );
+        assert!(out.output.contains("1 child agent(s)"), "{}", out.output);
+    }
+
+    #[test]
+    fn the_view_counts_every_step_and_keeps_a_final_message_larger_than_a_tail_window() {
+        let scratch = Scratch::new("long-view");
+        scratch.long_child("20260101-ffffffff", "s_me", 7, 40 * 1024);
+        let path = child_log_path(&scratch.dir, "20260101-ffffffff");
+        let view = view_all(&path);
+        assert_eq!(view.status, "finished");
+        assert_eq!(view.turns, 1);
+        assert_eq!(view.steps, 7, "steps outside a tail window still count");
+        assert_eq!(view.last_text.as_deref().map(str::len), Some(40 * 1024));
+        assert!(view
+            .last_line
+            .starts_with("last: xxx"), "{}", view.last_line);
+    }
+
+    #[test]
+    fn the_incremental_wait_reader_picks_up_appended_records_without_rereading() {
+        let scratch = Scratch::new("incremental");
+        let id = "20260101-12345678";
+        let path = child_log_path(&scratch.dir, id);
+        let store = Store::open(&path, agent_session::store::configured()).expect("open child");
+        store
+            .append(&Event::new(
+                id,
+                EventType::SESSION_START,
+                Some(json!({"workspace": ".", "parent": "s_me"})),
+            ))
+            .expect("head");
+        let mut reader = ViewReader::new();
+        let first = reader.refresh(&path);
+        assert_eq!(first.status, "running");
+        store
+            .append(&Event::new(id, EventType::TURN_START, Some(json!({"index": 0}))))
+            .expect("turn start");
+        store
+            .append(&Event::new(
+                id,
+                EventType::ASSISTANT_MESSAGE,
+                Some(json!({"text": "late answer"})),
+            ))
+            .expect("assistant");
+        let second = reader.refresh(&path);
+        assert_eq!(second.turns, 1);
+        assert_eq!(second.last_text.as_deref(), Some("late answer"));
+        let before = reader.offset;
+        store
+            .append(&Event::new(
+                id,
+                EventType::TURN_END,
+                Some(json!({"reason": "completed"})),
+            ))
+            .expect("turn end");
+        store
+            .append(&Event::new(
+                id,
+                EventType::SESSION_END,
+                Some(json!({"reason": "done"})),
+            ))
+            .expect("session end");
+        let third = reader.refresh(&path);
+        assert!(reader.offset > before);
+        assert_eq!(third.status, "finished");
+        assert!(third.terminal.as_deref().unwrap_or("").contains("done"));
     }
 
     #[test]
