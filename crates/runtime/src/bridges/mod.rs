@@ -1469,6 +1469,9 @@ struct WorkflowArgs {
     /// List background jobs recorded under this workspace.
     #[serde(default)]
     list: bool,
+    /// Re-run a recorded workflow synchronously on its existing board.
+    #[serde(default)]
+    resume: String,
 }
 
 /// On-disk state written by earlier builds. New runs use `RunStore`; a legacy
@@ -1747,6 +1750,142 @@ impl WorkflowTool {
         out
     }
 
+    /// Re-run a terminal workflow job on its existing board synchronously.
+    /// Completed steps stay completed; steps that failed, were skipped, or
+    /// were cut off by cancellation run again.
+    fn resume(&self, job_id: &str, workflow: &agent_team::Workflow, background: bool) -> ToolResult {
+        if background {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!(
+                    "{WORKFLOW_TOOL_NAME}: \"resume\" runs synchronously; omit \"background\" \
+                     and use {{\"resume\": \"{job_id}\"}} with \"path\""
+                ),
+            );
+        }
+        if !agent_team::valid_name(job_id) {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!("{WORKFLOW_TOOL_NAME}: {job_id:?} is not a valid job id"),
+            );
+        }
+        let store = self.store();
+        let mut record = match self.load_record(job_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => {
+                return ToolResult::error(
+                    CODE_NOT_FOUND,
+                    format!("{WORKFLOW_TOOL_NAME}: no workflow job {job_id:?}"),
+                )
+            }
+            Err(why) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: {why}"),
+                )
+            }
+        };
+        if record.kind != "workflow" {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!(
+                    "{WORKFLOW_TOOL_NAME}: job {job_id} is a {} run, not a workflow",
+                    record.kind
+                ),
+            );
+        }
+        self.settle_if_stale(&store, job_id, &mut record);
+        if record.status == agent_team::RunStatus::Running {
+            return ToolResult::error(
+                "job_running",
+                format!(
+                    "{WORKFLOW_TOOL_NAME}: job {job_id} is still running; poll \
+                     {{\"{WORKFLOW_TOOL_NAME}\": {{\"job\": \"{job_id}\"}}}} or cancel it first"
+                ),
+            );
+        }
+        let board_root = self.root.join(sanitise(job_id));
+        if !board_root.join(agent_team::BOARD_FILE).exists() {
+            return ToolResult::error(
+                CODE_NOT_FOUND,
+                format!(
+                    "{WORKFLOW_TOOL_NAME}: job {job_id} has no board to resume at {}",
+                    board_root.display()
+                ),
+            );
+        }
+        let board = match agent_team::Board::open(&board_root) {
+            Ok(board) => board,
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!(
+                        "{WORKFLOW_TOOL_NAME}: open board {}: {err}",
+                        board_root.display()
+                    ),
+                )
+            }
+        };
+        let report = match agent_team::run_workflow(
+            workflow,
+            &board,
+            &board_root,
+            self.runner.as_ref(),
+            self.parallel,
+        ) {
+            Ok(report) => report,
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: resume {}: {}", workflow.name, err.message()),
+                )
+            }
+        };
+        let result = match serde_json::to_value(&report) {
+            Ok(value) => value,
+            Err(err) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: encode resumed report: {err}"),
+                )
+            }
+        };
+        let completed = report.ok();
+        record.settle(
+            if completed {
+                agent_team::RunStatus::Completed
+            } else {
+                agent_team::RunStatus::Incomplete
+            },
+            Some(result),
+            if completed {
+                None
+            } else {
+                Some("resumed run left steps incomplete".into())
+            },
+        );
+        record.cancel_requested = false;
+        if let Err(error) = store.save(&record) {
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!("{WORKFLOW_TOOL_NAME}: save resumed job {job_id}: {error}"),
+            );
+        }
+        let (text, cut) = truncate(&render_workflow(&report), effective_limits(self.limits));
+        let mut out = ToolResult::ok(text);
+        out.truncated = cut;
+        out.meta.insert("jobId".into(), json!(job_id));
+        out.meta.insert("status".into(), json!(record.status.as_str()));
+        out.meta.insert("workflow".into(), json!(record.name));
+        out.meta.insert("resumed".into(), json!(true));
+        attach_report_meta(&mut out, &report);
+        if !completed {
+            out.is_error = true;
+            out.code = CODE_WORKFLOW_INCOMPLETE.to_string();
+        }
+        out
+    }
+
     fn cancel(&self, job_id: &str) -> ToolResult {
         if job_id.trim().is_empty() {
             return ToolResult::error(
@@ -1989,9 +2128,10 @@ impl Tool for WorkflowTool {
                  step and why it did or did not run. Pass \"background\": true to start it as a \
                  pollable job (returns a jobId; call again with \"job\": \"<jobId>\" to read \
                  progress and the final report, or \"cancel\": \"<jobId>\" to ask the \
-                 owner process to stop it, or \"list\": true to list recorded jobs). Use this \
-                 when the plan is known before the work starts; use `team` when the split is \
-                 decided per call.",
+                 owner process to stop it, or \"list\": true to list recorded jobs). Pass \
+                 \"resume\": \"<jobId>\" with \"path\" to re-run a settled job synchronously \
+                 on its existing board, keeping completed steps. Use this when the plan is \
+                 known before the work starts; use `team` when the split is decided per call.",
                 self.parallel
             ),
             schema: json!({
@@ -2016,6 +2156,10 @@ impl Tool for WorkflowTool {
                     "list": {
                         "type": "boolean",
                         "description": "List background workflow jobs recorded under this workspace, newest first."
+                    },
+                    "resume": {
+                        "type": "string",
+                        "description": "With \"path\": re-run a settled background workflow job synchronously on its existing board. Completed steps are reused; steps that failed or were skipped run again."
                     }
                 },
                 "anyOf": [
@@ -2081,6 +2225,9 @@ impl Tool for WorkflowTool {
                 );
             }
         };
+        if !args.resume.trim().is_empty() {
+            return self.resume(args.resume.trim(), &workflow, args.background);
+        }
         if args.background {
             return self.start_background(&call.id, workflow);
         }
@@ -2419,6 +2566,90 @@ mod tests {
         };
         let rendered = render_workflow(&report);
         assert!(rendered.contains("  output:\n    first line\n    second line\n"), "{rendered}");
+    }
+
+    #[test]
+    fn a_settled_workflow_job_resumes_on_its_board() {
+        let base = scratch("workflow-resume");
+        std::fs::create_dir_all(base.join("flows")).expect("dir");
+        let doc = json!({
+            "v": 1,
+            "name": "resume",
+            "steps": [
+                {"id": "read", "prompt": "read the diff"},
+                {"id": "test", "prompt": "fail this step", "needs": ["read"]}
+            ]
+        });
+        std::fs::write(base.join("flows/resume.json"), doc.to_string()).expect("write");
+        let boards = base.join("boards");
+        let first_runner = agent_team::RecordingRunner::from_fn(|worker| {
+            if worker.spec.prompt.contains("fail this step") {
+                Ok(agent_team::WorkerResult::failed("not yet"))
+            } else {
+                Ok(agent_team::WorkerResult::ok("read output"))
+            }
+        });
+        let tool = WorkflowTool::new(
+            Arc::new(first_runner),
+            boards.clone(),
+            base.clone(),
+            2,
+            Limits::default(),
+        );
+        let started = tool.call(workflow_call(json!({
+            "path": "flows/resume.json",
+            "background": true
+        })));
+        assert!(!started.is_error, "{}", started.output);
+        let job_id = started
+            .meta
+            .get("jobId")
+            .and_then(Value::as_str)
+            .expect("jobId")
+            .to_string();
+        let mut incomplete = None;
+        for _ in 0..200 {
+            let polled = tool.call(workflow_call(json!({"job": job_id})));
+            if polled.meta.get("status").and_then(Value::as_str) != Some("running") {
+                incomplete = Some(polled);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let incomplete = incomplete.expect("first run settles");
+        assert_eq!(incomplete.meta.get("status"), Some(&json!("incomplete")));
+        assert_eq!(incomplete.meta.get("failed"), Some(&json!(1)));
+        assert_eq!(incomplete.meta.get("steps"), Some(&json!(2)));
+
+        let succeeding = Arc::new(agent_team::RecordingRunner::succeeding());
+        let runner: Arc<dyn agent_team::WorkerRunner> = succeeding.clone();
+        let resumer = WorkflowTool::new(
+            runner,
+            boards.clone(),
+            base.clone(),
+            2,
+            Limits::default(),
+        );
+        let resumed = resumer.call(workflow_call(json!({
+            "path": "flows/resume.json",
+            "resume": job_id
+        })));
+        assert!(!resumed.is_error, "{}", resumed.output);
+        assert_eq!(resumed.meta.get("status"), Some(&json!("completed")));
+        assert_eq!(resumed.meta.get("resumed"), Some(&json!(true)));
+        assert!(resumed.output.contains("read (reused)"), "{}", resumed.output);
+        assert!(resumed.output.contains("test (ok)"), "{}", resumed.output);
+        assert_eq!(succeeding.calls(), 1, "the completed step must not run again");
+        let record = agent_team::RunStore::new(&boards)
+            .load(&job_id)
+            .expect("load")
+            .expect("record");
+        assert_eq!(record.status, agent_team::RunStatus::Completed);
+
+        let running = resumer.call(workflow_call(json!({"path": "flows/resume.json", "resume": job_id, "background": true})));
+        assert!(running.is_error);
+        assert_eq!(running.code, ERR_BAD_ARGS);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
