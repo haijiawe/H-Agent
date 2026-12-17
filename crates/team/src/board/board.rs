@@ -41,7 +41,10 @@ use crate::{lock, valid_name, write_atomic};
 pub const BOARD_FILE: &str = "board.json";
 
 /// Serialises writers across processes; readers rely on [`write_atomic`]'s rename.
+/// A sibling cross-host `<root>/board.lease` complements the OS lock on shared
+/// filesystems whose create-new operation is atomic.
 const BOARD_LOCK_FILE: &str = "board.lock";
+const BOARD_LEASE_FILE: &str = "board.lease";
 const LOCK_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The only board format this build writes or reads.
@@ -976,13 +979,17 @@ fn read_state(path: &Path) -> Result<State> {
     }
 }
 
-/// Cross-process writer lock held by an open file handle.
+/// Cross-process writer lock held by an open file handle plus a cross-host lease.
 ///
 /// The kernel releases `File::lock` when the handle closes, including when the
-/// process dies, so a crash cannot leave a lock that has to be guessed stale.
-/// The file itself may remain on disk; existence alone is not ownership.
+/// process dies, so a crash cannot leave an OS lock that has to be guessed
+/// stale. The lease file orders cooperating hosts that share a filesystem with
+/// atomic create-new; a host that dies leaves `<root>/board.lease` behind and
+/// the next writer fails closed with its path and recorded owner until an
+/// operator removes it.
 struct FileLock {
     _file: std::fs::File,
+    _lease: crate::lease::LeaseGuard,
 }
 
 impl FileLock {
@@ -1003,7 +1010,17 @@ impl FileLock {
         let started = std::time::Instant::now();
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(FileLock { _file: file }),
+                Ok(()) => {
+                    let lease = crate::lease::acquire(
+                        &root.join(BOARD_LEASE_FILE),
+                        "board",
+                        LOCK_WAIT_LIMIT,
+                    )?;
+                    return Ok(FileLock {
+                        _file: file,
+                        _lease: lease,
+                    });
+                }
                 Err(std::fs::TryLockError::WouldBlock) => {
                     if started.elapsed() > LOCK_WAIT_LIMIT {
                         return Err(Error::new(

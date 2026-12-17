@@ -99,7 +99,7 @@
 | 多智能体协作 | 团队共享工作板、并行 worker、任务图与租约回收 | `crates/team` |
 | 工作流工具 | 把脚本/工作流编排成前台或后台运行，每次运行都把记录原子写入 `<boards>/<id>/run.json`，支持轮询、列表、跨进程持久取消请求、在原有任务板上续跑已完成/未完成步骤与遗留运行孤儿化；旧 `job.json` 仍可读 | `crates/runtime`（`bridges/`） |
 | 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、持久取消请求、结果与错误；单次运行文件锁串行化写入，心跳续租并观察取消请求，`orphan_stale`/`reconcile_orphans` 在运行锁内按 owner 存活与租约统一结算孤儿并标记为 `orphaned`，`save_with_guard` 防止恢复视图覆盖活着的 owner，`prune_terminal` 清理超过期限的终态记录；工作流与进程 `job` 共用该记录，进程 job 的拥有线程也续租并观察取消请求，后者保留 `.agent/jobs/<id>.json` 兼容清单；`job` 工具的 `runs` 动作可按 kind/status 列出两类记录 | `crates/run`（`src/lib.rs`） |
-| 工作流文档 | `Workflow` 声明步骤依赖、可选 `maxParallel`、每步失败重试 `retries`、`timeoutMs`（每轮尝试到期翻该 worker 独立取消令牌并判超时）、`onFailure: "continue"`（让无关后续继续、依赖失败步骤者跳过）与 `when: "always"` 门控，按层调度、只重试失败步骤、已完成步骤不重跑、失败层跳过普通后续但仍运行 always 步骤，并在报告保留 worker 输出文本与尝试次数；任务板记录 `attempts`/`lastError`/`maxAttempts` 与 `failed` 终态，journal 以 per-Lead OS 文件锁与原子 `create-new` 租约跨进程/共享文件系统主机仲裁 `seq`（崩溃遗留租约 fail closed） | `crates/team`（`execution/workflow.rs`、`board/`） |
+| 工作流文档 | `Workflow` 声明步骤依赖、可选 `maxParallel`、每步失败重试 `retries`、`timeoutMs`（每轮尝试到期翻该 worker 独立取消令牌并判超时）、`onFailure: "continue"`（让无关后续继续、依赖失败步骤者跳过）与 `when: "always"` 门控，按层调度、只重试失败步骤、已完成步骤不重跑、失败层跳过普通后续但仍运行 always 步骤，并在报告保留 worker 输出文本与尝试次数；任务板记录 `attempts`/`lastError`/`maxAttempts` 与 `failed` 终态；任务板写入与 journal 均以 OS 文件锁加原子 `create-new` 租约（`board.lease` / `<lead>.lease`）跨进程并在共享文件系统主机间仲裁 CAS 写与 `seq`（崩溃遗留租约 fail closed） | `crates/team`（`execution/workflow.rs`、`board/`） |
 
 ## 7. 扩展机制
 

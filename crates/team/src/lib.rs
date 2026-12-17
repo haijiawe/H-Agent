@@ -49,6 +49,8 @@
 pub mod board;
 #[path = "board/journal.rs"]
 pub mod journal;
+#[path = "board/lease.rs"]
+pub(crate) mod lease;
 #[path = "board/mailbox.rs"]
 pub mod mailbox;
 #[path = "execution/run.rs"]

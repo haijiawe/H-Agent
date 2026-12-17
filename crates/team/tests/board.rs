@@ -57,6 +57,10 @@ fn a_leftover_lock_file_without_a_live_owner_does_not_block_writes() {
         root.join("board.lock").exists(),
         "the lock file is the handle's substrate, not something to unlink"
     );
+    assert!(
+        !root.join("board.lease").exists(),
+        "the cross-host lease must be released after the write"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
