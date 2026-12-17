@@ -1552,6 +1552,7 @@ impl WorkflowTool {
             owner_pid: None,
             error: legacy.error,
             lease_until: None,
+            cancel_requested: false,
             result,
         }))
     }
@@ -1681,7 +1682,7 @@ impl WorkflowTool {
             );
         }
         let store = self.store();
-        let record = match store.load(job_id) {
+        let record = match store.request_cancel(job_id) {
             Ok(Some(record)) => record,
             Ok(None) => {
                 return ToolResult::error(
@@ -1705,19 +1706,18 @@ impl WorkflowTool {
                 ),
             );
         }
-        let Some(token) = active_token(&self.root, job_id) else {
-            return ToolResult::error(
-                "job_not_local",
-                format!(
-                    "{WORKFLOW_TOOL_NAME}: job {job_id} is not owned by this process; \
-                     its owner can only be stopped with its own cancel call"
-                ),
-            );
-        };
-        token.store(true, Ordering::SeqCst);
+        let local = active_token(&self.root, job_id);
+        if let Some(token) = &local {
+            token.store(true, Ordering::SeqCst);
+        }
         let mut out = ToolResult::ok(format!(
-            "workflow job {job_id}: cancellation requested; poll with \
-             {{\"{WORKFLOW_TOOL_NAME}\": {{\"job\": \"{job_id}\"}}}} until it settles"
+            "workflow job {job_id}: cancellation requested{}; poll with \
+             {{\"{WORKFLOW_TOOL_NAME}\": {{\"job\": \"{job_id}\"}}}} until it settles",
+            if local.is_none() {
+                " (owner process will observe it on its next heartbeat)"
+            } else {
+                ""
+            }
         ));
         out.meta.insert("jobId".into(), json!(job_id));
         out.meta.insert("status".into(), json!("cancelling"));
@@ -1765,11 +1765,18 @@ impl WorkflowTool {
                     let stop = Arc::clone(&heartbeat_stop);
                     let store = thread_store.clone();
                     let id = thread_job_id.clone();
+                    let cancel = Arc::clone(&thread_cancel);
                     std::thread::Builder::new()
                         .name(format!("workflow-heartbeat-{}", id))
                         .spawn(move || {
                             while !stop.load(Ordering::Relaxed) {
-                                let _ = store.heartbeat(&id, agent_team::DEFAULT_LEASE_MS);
+                                if let Ok(Some(record)) =
+                                    store.heartbeat(&id, agent_team::DEFAULT_LEASE_MS)
+                                {
+                                    if record.cancel_requested {
+                                        cancel.store(true, Ordering::SeqCst);
+                                    }
+                                }
                                 for _ in 0..5 {
                                     if stop.load(Ordering::Relaxed) {
                                         break;
@@ -2295,6 +2302,61 @@ mod tests {
         let missing = tool.call(workflow_call(json!({"job": "wf-missing"})));
         assert!(missing.is_error);
         assert_eq!(missing.code, CODE_NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_durable_cancel_request_is_observed_by_the_heartbeat() {
+        let base = scratch("workflow-cancel-request");
+        std::fs::create_dir_all(base.join("flows")).expect("dir");
+        let doc = json!({
+            "v": 1,
+            "name": "waits2",
+            "steps": [{"id": "slow", "prompt": "wait until cancelled"}]
+        });
+        std::fs::write(base.join("flows/waits2.json"), doc.to_string()).expect("write");
+        let boards = base.join("boards");
+        let tool = WorkflowTool::new(
+            Arc::new(WaitsForCancel),
+            boards.clone(),
+            base.clone(),
+            1,
+            Limits::default(),
+        );
+        let started = tool.call(workflow_call(
+            json!({"path": "flows/waits2.json", "background": true}),
+        ));
+        assert!(!started.is_error, "{}", started.output);
+        let job_id = started
+            .meta
+            .get("jobId")
+            .and_then(Value::as_str)
+            .expect("jobId")
+            .to_string();
+        let store = agent_team::RunStore::new(&boards);
+        let requested = store
+            .request_cancel(&job_id)
+            .expect("request cancel")
+            .expect("record");
+        assert!(requested.cancel_requested);
+
+        let mut settled = None;
+        for _ in 0..250 {
+            let polled = tool.call(workflow_call(json!({"job": job_id})));
+            let status = polled
+                .meta
+                .get("status")
+                .and_then(Value::as_str)
+                .expect("status")
+                .to_string();
+            if status != "running" {
+                settled = Some(polled);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let settled = settled.expect("heartbeat observes cancel and settles the run");
+        assert_eq!(settled.meta.get("status"), Some(&json!("cancelled")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

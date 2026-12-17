@@ -24,6 +24,10 @@ pub const RUN_FILE: &str = "run.json";
 /// Default lease length used by heartbeating background runs.
 pub const DEFAULT_LEASE_MS: i64 = 5_000;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Lifecycle of a background run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +80,10 @@ pub struct RunRecord {
     /// treated as gone. Absent on records written by older builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_until: Option<i64>,
+    /// Set by [`RunStore::request_cancel`]; the owning process observes it on
+    /// its next heartbeat and flips its local cancellation token.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cancel_requested: bool,
     /// Kind-specific result. A workflow stores its `WorkflowReport` here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
@@ -93,6 +101,7 @@ impl RunRecord {
             owner_pid: Some(std::process::id()),
             error: None,
             lease_until: None,
+            cancel_requested: false,
             result: None,
         }
     }
@@ -161,17 +170,65 @@ impl RunStore {
         Ok(self.run_dir(id)?.join(RUN_FILE))
     }
 
-    pub fn save(&self, record: &RunRecord) -> Result<()> {
-        let path = self.record_path(&record.id)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+    /// Lock one run's mutation gate. The file handle is released when dropped
+/// (including on process exit), so a crashed owner never leaves a stale lock.
+    fn lock_run(&self, id: &str) -> Result<std::fs::File> {
+        use std::fs::OpenOptions;
+        let dir = self.run_dir(id)?;
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("run.lock");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| {
+                Error::new(
+                    ErrorKind::Io,
+                    format!("run: cannot open lock {}: {error}", path.display()),
+                )
+            })?;
+        let started = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if started.elapsed() > std::time::Duration::from_secs(10) {
+                        return Err(Error::new(
+                            ErrorKind::Io,
+                            format!("run: timed out waiting for lock {}", path.display()),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(Error::new(
+                        ErrorKind::Io,
+                        format!("run: cannot lock {}: {error}", path.display()),
+                    ))
+                }
+            }
         }
+    }
+
+    fn write_record(&self, record: &RunRecord) -> Result<()> {
+        let path = self.record_path(&record.id)?;
         let bytes = serde_json::to_vec_pretty(record)?;
         write_atomic(&path, &bytes)
     }
 
+    pub fn save(&self, record: &RunRecord) -> Result<()> {
+        let _lock = self.lock_run(&record.id)?;
+        self.write_record(record)
+    }
+
     /// Load one record. `Ok(None)` means there is no record with that id.
     pub fn load(&self, id: &str) -> Result<Option<RunRecord>> {
+        self.load_unlocked(id)
+    }
+
+    fn load_unlocked(&self, id: &str) -> Result<Option<RunRecord>> {
         let path = self.record_path(id)?;
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
@@ -189,12 +246,35 @@ impl RunStore {
 
     /// Renew a running record's lease. A settled or missing record is left alone.
     pub fn heartbeat(&self, id: &str, lease_ms: i64) -> Result<Option<RunRecord>> {
-        let Some(mut record) = self.load(id)? else {
+        let path = self.record_path(id)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let _lock = self.lock_run(id)?;
+        let Some(mut record) = self.load_unlocked(id)? else {
             return Ok(None);
         };
         if record.is_orphan_candidate() {
             record.renew_lease(lease_ms);
-            self.save(&record)?;
+            self.write_record(&record)?;
+        }
+        Ok(Some(record))
+    }
+
+    /// Ask a running job to stop durably. The owner observes the flag on its next
+    /// heartbeat; a settled or missing record is left untouched.
+    pub fn request_cancel(&self, id: &str) -> Result<Option<RunRecord>> {
+        let path = self.record_path(id)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let _lock = self.lock_run(id)?;
+        let Some(mut record) = self.load_unlocked(id)? else {
+            return Ok(None);
+        };
+        if record.is_orphan_candidate() && !record.cancel_requested {
+            record.cancel_requested = true;
+            self.write_record(&record)?;
         }
         Ok(Some(record))
     }
@@ -202,12 +282,17 @@ impl RunStore {
     /// Turn a stale `running` record into an explicit orphan. Returns the
     /// updated record, or `None` when there is no record with that id.
     pub fn orphan(&self, id: &str, message: &str) -> Result<Option<RunRecord>> {
-        let Some(mut record) = self.load(id)? else {
+        let path = self.record_path(id)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let _lock = self.lock_run(id)?;
+        let Some(mut record) = self.load_unlocked(id)? else {
             return Ok(None);
         };
         if record.is_orphan_candidate() {
             record.settle(RunStatus::Orphaned, None, Some(message.to_string()));
-            self.save(&record)?;
+            self.write_record(&record)?;
         }
         Ok(Some(record))
     }
@@ -281,6 +366,13 @@ mod tests {
             .expect("present");
         assert!(renewed.lease_until >= loaded.lease_until);
         assert!(store.heartbeat("missing", DEFAULT_LEASE_MS).expect("missing").is_none());
+        let requested = store
+            .request_cancel("run-1")
+            .expect("request cancel")
+            .expect("present");
+        assert!(requested.cancel_requested);
+        let reloaded = store.load("run-1").expect("load").expect("present");
+        assert!(reloaded.cancel_requested);
 
         record.settle(
             RunStatus::Completed,

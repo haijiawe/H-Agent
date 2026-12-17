@@ -48,7 +48,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 
 `workflow` 工具默认同步返回报告，也支持 `{"background": true}` 在后台线程运行（状态原子写入
 `<workflows>/<jobId>/run.json`），随后用 `{"job": "<jobId>"}` 轮询 `running`/`completed`/`incomplete`/`failed`/`cancelled`/`orphaned`
-和最终步骤报告；用 `{"cancel": "<jobId>"}` 请求本进程持有的后台作业停止，令牌会传给正在执行的层级与 worker。
+和最终步骤报告；用 `{"cancel": "<jobId>"}` 请求后台作业停止：取消请求先持久化到该运行的 `run.json`，本进程持有令牌时立即翻转，其他进程的持有者会在下一次心跳读取到并翻转令牌，令牌再传给正在执行的层级与 worker。
 后台任务沿用同一个 board，因此进程重启后仍可读取结果；运行期间由心跳线程续租 `leaseUntil`，租约过期或失去持有进程的运行会标记为 `orphaned`，旧 `job.json` 仍兼容读取。
 
 `Host` 是客户端最小入口：`Host::from_options(runtime_options, agent_options)` 或

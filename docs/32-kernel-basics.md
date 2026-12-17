@@ -98,7 +98,7 @@
 | 子代理后端 | 进程内 `Agent` 与 `ProcessBackend`（本树自己的 worker，单行 JSONL 协议）；外部客户端子代理后端已移除 | `crates/subagent`（`runner/`） |
 | 多智能体协作 | 团队共享工作板、并行 worker、任务图与租约回收 | `crates/team` |
 | 工作流工具 | 把脚本/工作流编排成前台或后台运行，后台记录原子写入 `<boards>/<id>/run.json`，支持轮询、请求取消与遗留运行孤儿化；旧 `job.json` 仍可读 | `crates/runtime`（`bridges/`） |
-| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、结果与错误；心跳续租，租约过期或失去持有者的遗留运行标记为 `orphaned` | `crates/team`（`execution/run_store.rs`） |
+| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、持久取消请求、结果与错误；单次运行文件锁串行化写入，心跳续租并观察取消请求，租约过期或失去持有者的遗留运行标记为 `orphaned` | `crates/team`（`execution/run_store.rs`） |
 | 工作流文档 | `Workflow` 声明步骤依赖与可选 `maxParallel`，按层调度、已完成步骤不重跑、失败层跳过后续并在报告保留 worker 输出文本 | `crates/team`（`execution/workflow.rs`） |
 
 ## 7. 扩展机制
