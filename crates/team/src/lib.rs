@@ -80,7 +80,8 @@ pub use worker::{
     Call, CommandRunner, RecordingRunner, TaskBoard, WorkerResult, WorkerRunner, WorkerSpec,
 };
 pub use workflow::{
-    run_workflow, Skipped, Step, StepReport, Workflow, WorkflowReport, MAX_STEPS, WORKFLOW_VERSION,
+    run_workflow, run_workflow_with_cancel, Skipped, Step, StepReport, Workflow, WorkflowReport,
+    MAX_STEPS, WORKFLOW_VERSION,
 };
 
 use std::sync::atomic::{AtomicU64, Ordering};

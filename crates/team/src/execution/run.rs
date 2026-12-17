@@ -127,6 +127,13 @@ impl Plan {
         Arc::clone(&self.cancelled)
     }
 
+    /// Share an existing cancellation token instead of creating a fresh one.
+    /// A workflow level can then stop when the enclosing run is cancelled.
+    pub fn with_cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancelled = cancel;
+        self
+    }
+
     /// Has cancellation been requested?
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)

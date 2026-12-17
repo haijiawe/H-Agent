@@ -37,6 +37,8 @@ use agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// The only workflow generation this build reads.
 ///
@@ -321,6 +323,23 @@ pub fn run_workflow(
     runner: &dyn WorkerRunner,
     max_parallel: usize,
 ) -> Result<WorkflowReport> {
+    run_workflow_with_cancel(workflow, board, root, runner, max_parallel, None)
+}
+
+/// Run a workflow with an optional shared cancellation token.
+///
+/// The token is handed to every level's [`Plan`], so in-flight workers see it
+/// as [`Call::cancel`](crate::Call::cancel); a level that has not started yet
+/// is reported as skipped with the cancellation reason. The board stays the
+/// source of truth for which steps finished.
+pub fn run_workflow_with_cancel(
+    workflow: &Workflow,
+    board: &Board,
+    root: &Path,
+    runner: &dyn WorkerRunner,
+    max_parallel: usize,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<WorkflowReport> {
     workflow.check()?;
     let levels = workflow.levels()?;
     let mut report = WorkflowReport {
@@ -332,8 +351,16 @@ pub fn run_workflow(
         problems: Vec::new(),
     };
     let mut stop: Option<String> = None;
+    let cancelled = || {
+        cancel
+            .as_ref()
+            .is_some_and(|token| token.load(Ordering::SeqCst))
+    };
 
     for level in &levels {
+        if stop.is_none() && cancelled() {
+            stop = Some("run was cancelled before this level started".to_string());
+        }
         if let Some(why) = &stop {
             for step in level {
                 report.skipped.push(Skipped {
@@ -365,6 +392,9 @@ pub fn run_workflow(
         }
 
         let mut plan = Plan::new(root).max_parallel(max_parallel);
+        if let Some(token) = &cancel {
+            plan = plan.with_cancel(Arc::clone(token));
+        }
         for step in &pending {
             // The task carries the prompt, so a reader of the board sees what each
             // step was asked to do without the workflow file next to it.
@@ -420,7 +450,9 @@ pub fn run_workflow(
             report.steps.push(row);
         }
 
-        if !failed.is_empty() {
+        if cancelled() {
+            stop = Some("run was cancelled before this level finished".to_string());
+        } else if !failed.is_empty() {
             failed.sort();
             stop = Some(format!(
                 "an earlier level failed at {}; this step was never started",

@@ -1,10 +1,12 @@
 //! The workflow document's acceptance tests: what a saved plan promises before it
 //! starts, and what a second run does with the first run's results.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use agent_team::{
-    run_workflow, Board, RecordingRunner, Step, Workflow, MAX_NAME_LEN, WORKFLOW_VERSION,
+    run_workflow, run_workflow_with_cancel, Board, RecordingRunner, Step, Workflow,
+    MAX_NAME_LEN, WORKFLOW_VERSION,
 };
 
 fn temp_dir(label: &str) -> std::path::PathBuf {
@@ -234,4 +236,42 @@ fn a_second_run_retries_only_what_is_not_completed() {
         .expect("the resumed step is reported");
     assert!(read.resumed);
     assert!(read.ok);
+}
+
+#[test]
+fn a_cancelled_workflow_dispatches_nothing_and_names_skipped_steps() {
+    let dir = temp_dir("cancel");
+    let board = Board::open(dir.join("board")).expect("board");
+    let plan = Workflow {
+        v: WORKFLOW_VERSION,
+        name: "cancelled".into(),
+        description: String::new(),
+        steps: vec![
+            Step {
+                id: "read".into(),
+                prompt: "read".into(),
+                needs: Vec::new(),
+                worker: String::new(),
+            },
+            Step {
+                id: "write".into(),
+                prompt: "write".into(),
+                needs: vec!["read".into()],
+                worker: String::new(),
+            },
+        ],
+    };
+    let runner = RecordingRunner::succeeding();
+    let token = Arc::new(AtomicBool::new(true));
+    let report = run_workflow_with_cancel(&plan, &board, &dir, &runner, 1, Some(token))
+        .expect("cancelled run reports");
+    assert!(!report.ok());
+    assert_eq!(runner.calls(), 0);
+    let skipped: Vec<&str> = report.skipped.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(skipped, vec!["read", "write"]);
+    assert!(report
+        .skipped
+        .iter()
+        .all(|row| row.why.contains("cancelled")));
+    let _ = std::fs::remove_dir_all(&dir);
 }

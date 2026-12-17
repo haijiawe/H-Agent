@@ -17,9 +17,10 @@
 //! 3. **Nothing here spawns at wiring time.** `Host::start` and `Board::open`
 //!    are lazy; a team member is only started when a `team` call arrives.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use agent_llm::ToolSpec;
 use agent_tool::{
@@ -1398,9 +1399,58 @@ pub struct WorkflowTool {
     workspace: PathBuf,
     parallel: usize,
     limits: Limits,
-    /// Background jobs this tool instance still owns in-process. A record left
-    /// `running` after a restart is not in this set and is reported orphaned.
-    active: Arc<Mutex<HashSet<String>>>,
+}
+
+type ActiveRuns = Mutex<HashMap<PathBuf, HashMap<String, Arc<AtomicBool>>>>;
+
+fn active_runs() -> &'static ActiveRuns {
+    static ACTIVE: OnceLock<ActiveRuns> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn active_root(root: &Path) -> PathBuf {
+    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// Register a background run under its root and return the cancellation token
+/// shared by the worker thread and later tool calls.
+fn register_active(root: &Path, job_id: &str) -> Arc<AtomicBool> {
+    let token = Arc::new(AtomicBool::new(false));
+    let mut roots = active_runs()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    roots
+        .entry(active_root(root))
+        .or_default()
+        .insert(job_id.to_string(), Arc::clone(&token));
+    token
+}
+
+fn active_token(root: &Path, job_id: &str) -> Option<Arc<AtomicBool>> {
+    let roots = active_runs()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    roots
+        .get(&active_root(root))
+        .and_then(|jobs| jobs.get(job_id))
+        .cloned()
+}
+
+fn is_active(root: &Path, job_id: &str) -> bool {
+    active_token(root, job_id).is_some()
+}
+
+fn clear_active(root: &Path, job_id: &str) {
+    let mut roots = active_runs()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let key = active_root(root);
+    if let Some(jobs) = roots.get_mut(&key) {
+        jobs.remove(job_id);
+        if jobs.is_empty() {
+            roots.remove(&key);
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1413,6 +1463,9 @@ struct WorkflowArgs {
     /// Poll a background job started by an earlier call.
     #[serde(default)]
     job: String,
+    /// Ask a background job owned by this process to stop.
+    #[serde(default)]
+    cancel: String,
 }
 
 /// On-disk state written by earlier builds. New runs use `RunStore`; a legacy
@@ -1457,7 +1510,6 @@ impl WorkflowTool {
             workspace: workspace.into(),
             parallel: max_parallel.max(1),
             limits,
-            active: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -1466,24 +1518,7 @@ impl WorkflowTool {
     }
 
     fn is_active(&self, job_id: &str) -> bool {
-        self.active
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .contains(job_id)
-    }
-
-    fn set_active(&self, job_id: &str) {
-        self.active
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .insert(job_id.to_string());
-    }
-
-    fn clear_active(active: &Mutex<HashSet<String>>, job_id: &str) {
-        active
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .remove(job_id);
+        is_active(&self.root, job_id)
     }
 
     fn load_record(&self, job_id: &str) -> std::result::Result<Option<agent_team::RunRecord>, String> {
@@ -1589,10 +1624,13 @@ impl WorkflowTool {
                 )
             }
         };
-        // A `running` record not owned by this tool instance belongs to a
-        // process that is gone (or to a different host). Say so instead of
-        // polling forever.
-        if record.is_orphan_candidate() && !self.is_active(job_id) {
+        // A `running` record not owned by this process is only orphaned when
+        // its owner pid is gone. Another live process may still be working on
+        // it; claiming otherwise would turn a healthy run into a false error.
+        let live_owner_elsewhere = record.owner_pid.is_some_and(|pid| {
+            pid != std::process::id() && agent_exec::process_alive(pid)
+        });
+        if record.is_orphan_candidate() && !self.is_active(job_id) && !live_owner_elsewhere {
             record.settle(
                 agent_team::RunStatus::Orphaned,
                 None,
@@ -1633,6 +1671,57 @@ impl WorkflowTool {
         out
     }
 
+    fn cancel(&self, job_id: &str) -> ToolResult {
+        if job_id.trim().is_empty() {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!("{WORKFLOW_TOOL_NAME}: \"cancel\" must name a job"),
+            );
+        }
+        let store = self.store();
+        let record = match store.load(job_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => {
+                return ToolResult::error(
+                    CODE_NOT_FOUND,
+                    format!("{WORKFLOW_TOOL_NAME}: no workflow job {job_id:?}"),
+                )
+            }
+            Err(error) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: {error}"),
+                )
+            }
+        };
+        if record.status != agent_team::RunStatus::Running {
+            return ToolResult::error(
+                "job_not_running",
+                format!(
+                    "{WORKFLOW_TOOL_NAME}: job {job_id} is already {}",
+                    record.status.as_str()
+                ),
+            );
+        }
+        let Some(token) = active_token(&self.root, job_id) else {
+            return ToolResult::error(
+                "job_not_local",
+                format!(
+                    "{WORKFLOW_TOOL_NAME}: job {job_id} is not owned by this process; \
+                     its owner can only be stopped with its own cancel call"
+                ),
+            );
+        };
+        token.store(true, Ordering::SeqCst);
+        let mut out = ToolResult::ok(format!(
+            "workflow job {job_id}: cancellation requested; poll with \
+             {{\"{WORKFLOW_TOOL_NAME}\": {{\"job\": \"{job_id}\"}}}} until it settles"
+        ));
+        out.meta.insert("jobId".into(), json!(job_id));
+        out.meta.insert("status".into(), json!("cancelling"));
+        out
+    }
+
     fn start_background(&self, call_id: &str, workflow: agent_team::Workflow) -> ToolResult {
         let job_id = sanitise(call_id);
         let board_root = self.root.join(&job_id);
@@ -1657,38 +1746,48 @@ impl WorkflowTool {
                 format!("{WORKFLOW_TOOL_NAME}: write run record for {job_id}: {err}"),
             );
         }
-        self.set_active(&job_id);
+        let cancel_token = register_active(&self.root, &job_id);
         let runner = Arc::clone(&self.runner);
         let parallel = self.parallel;
         let thread_record = record.clone();
         let thread_store = store.clone();
-        let thread_active = Arc::clone(&self.active);
+        let thread_root = self.root.clone();
         let thread_job_id = job_id.clone();
+        let thread_cancel = Arc::clone(&cancel_token);
         let spawned = std::thread::Builder::new()
             .name(format!("workflow-{job_id}"))
             .spawn(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                     || -> agent_core::Result<agent_team::WorkflowReport> {
                         let board = agent_team::Board::open(&board_root)?;
-                        agent_team::run_workflow(
+                        agent_team::run_workflow_with_cancel(
                             &workflow,
                             &board,
                             &board_root,
                             runner.as_ref(),
                             parallel,
+                            Some(Arc::clone(&thread_cancel)),
                         )
                     },
                 ));
                 let mut finished = thread_record;
                 match outcome {
                     Ok(Ok(report)) => {
-                        let status = if report.ok() {
-                            agent_team::RunStatus::Completed
-                        } else {
-                            agent_team::RunStatus::Incomplete
-                        };
                         let result = serde_json::to_value(&report).ok();
-                        finished.settle(status, result, None);
+                        if thread_cancel.load(Ordering::SeqCst) && !report.ok() {
+                            finished.settle(
+                                agent_team::RunStatus::Cancelled,
+                                result,
+                                Some("workflow cancelled".into()),
+                            );
+                        } else {
+                            let status = if report.ok() {
+                                agent_team::RunStatus::Completed
+                            } else {
+                                agent_team::RunStatus::Incomplete
+                            };
+                            finished.settle(status, result, None);
+                        }
                     }
                     Ok(Err(err)) => {
                         finished.settle(
@@ -1706,10 +1805,10 @@ impl WorkflowTool {
                     }
                 }
                 let _ = thread_store.save(&finished);
-                Self::clear_active(&thread_active, &thread_job_id);
+                clear_active(&thread_root, &thread_job_id);
             });
         if let Err(err) = spawned {
-            Self::clear_active(&self.active, &job_id);
+            clear_active(&self.root, &job_id);
             record.settle(
                 agent_team::RunStatus::Failed,
                 None,
@@ -1780,7 +1879,8 @@ impl Tool for WorkflowTool {
                  once); a failed step skips everything that needed it. The report lists every \
                  step and why it did or did not run. Pass \"background\": true to start it as a \
                  pollable job (returns a jobId; call again with \"job\": \"<jobId>\" to read \
-                 progress and the final report). Use this when the plan is known before the \
+                 progress and the final report, or \"cancel\": \"<jobId>\" to ask the \
+                 owner process to stop it). Use this when the plan is known before the \
                  work starts; use `team` when the split is decided per call.",
                 self.parallel
             ),
@@ -1798,11 +1898,16 @@ impl Tool for WorkflowTool {
                     "job": {
                         "type": "string",
                         "description": "Return the status and report of a background workflow job started by an earlier call."
+                    },
+                    "cancel": {
+                        "type": "string",
+                        "description": "Ask a running background workflow job owned by this process to stop; poll {\"job\": \"<jobId>\"} until it settles."
                     }
                 },
                 "anyOf": [
                     {"required": ["path"]},
-                    {"required": ["job"]}
+                    {"required": ["job"]},
+                    {"required": ["cancel"]}
                 ]
             }),
         }
@@ -1813,6 +1918,9 @@ impl Tool for WorkflowTool {
             Ok(args) => args,
             Err(fail) => return fail,
         };
+        if !args.cancel.trim().is_empty() {
+            return self.cancel(args.cancel.trim());
+        }
         if !args.job.trim().is_empty() {
             return self.status(&args.job);
         }
@@ -2184,6 +2292,87 @@ mod tests {
         let saved = store.load("wf-orphan").expect("load").expect("record");
         assert_eq!(saved.status, agent_team::RunStatus::Orphaned);
         assert!(saved.finished_at.is_some());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    struct WaitsForCancel;
+
+    impl agent_team::WorkerRunner for WaitsForCancel {
+        fn run(
+            &self,
+            call: &agent_team::Call<'_>,
+        ) -> agent_core::Result<agent_team::WorkerResult> {
+            while !call.cancel.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(agent_team::WorkerResult::failed("cancelled"))
+        }
+    }
+
+    #[test]
+    fn a_second_tool_instance_can_see_and_cancel_a_running_workflow() {
+        let base = scratch("workflow-cancel");
+        std::fs::create_dir_all(base.join("flows")).expect("dir");
+        let doc = json!({
+            "v": 1,
+            "name": "waits",
+            "steps": [{"id": "slow", "prompt": "wait until cancelled"}]
+        });
+        std::fs::write(base.join("flows/waits.json"), doc.to_string()).expect("write");
+        let start_tool = WorkflowTool::new(
+            Arc::new(WaitsForCancel),
+            base.join("boards"),
+            base.clone(),
+            1,
+            Limits::default(),
+        );
+        let started = start_tool.call(workflow_call(
+            json!({"path": "flows/waits.json", "background": true}),
+        ));
+        assert!(!started.is_error, "{}", started.output);
+        let job_id = started
+            .meta
+            .get("jobId")
+            .and_then(Value::as_str)
+            .expect("jobId")
+            .to_string();
+
+        let other = WorkflowTool::new(
+            Arc::new(WaitsForCancel),
+            base.join("boards"),
+            base.clone(),
+            1,
+            Limits::default(),
+        );
+        let polled = other.call(workflow_call(json!({"job": job_id})));
+        assert!(!polled.is_error, "{}", polled.output);
+        assert_eq!(polled.meta.get("status"), Some(&json!("running")));
+
+        let cancelled = other.call(workflow_call(json!({"cancel": job_id})));
+        assert!(!cancelled.is_error, "{}", cancelled.output);
+        assert_eq!(cancelled.meta.get("status"), Some(&json!("cancelling")));
+
+        let mut settled = None;
+        for _ in 0..200 {
+            let polled = other.call(workflow_call(json!({"job": job_id})));
+            let status = polled
+                .meta
+                .get("status")
+                .and_then(Value::as_str)
+                .expect("status")
+                .to_string();
+            if status != "running" {
+                settled = Some(polled);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let settled = settled.expect("cancelled workflow settles");
+        assert_eq!(settled.meta.get("status"), Some(&json!("cancelled")));
+        assert!(settled.is_error, "{}", settled.output);
+        let again = other.call(workflow_call(json!({"cancel": job_id})));
+        assert!(again.is_error);
+        assert_eq!(again.code, "job_not_running");
         let _ = std::fs::remove_dir_all(&base);
     }
 
