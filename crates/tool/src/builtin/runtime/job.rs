@@ -42,7 +42,7 @@ const DAEMON_STALE: Duration = Duration::from_secs(5);
 const DAEMON_ACK: Duration = Duration::from_secs(5);
 const DAEMON_POLL: Duration = Duration::from_millis(100);
 const JOB_SCOPE_NOTE: &str =
-    "jobs without a daemon are process-local: a harness restart cannot resume a live handle. A manifest and its log survive on disk, so a recovered job is reported as orphaned, never as running or exited. With `agent job daemon` running for this workspace and sandbox, a later process can read the same manifest and ask that daemon to kill the job.";
+    "jobs without a daemon are process-local: a harness restart cannot resume a live handle. A manifest and its log survive on disk, so a recovered job is reported as orphaned, never as running or exited. While the owning process is alive it watches the shared run record for cancellation, so another process can still ask it to stop the job; with `agent job daemon` running for this workspace and sandbox, a later process can also ask that daemon to kill the job.";
 static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -201,6 +201,8 @@ fn run_record_from_job(job: &JobRecord) -> RunRecord {
     record.status = status;
     if status.is_terminal() {
         record.lease_until = None;
+    } else if job.owned {
+        record.renew_lease(agent_run::DEFAULT_LEASE_MS);
     }
     record.error = job.error.clone().or_else(|| {
         if job.status == JobStatus::Timeout {
@@ -918,6 +920,26 @@ impl JobManager {
                 format!("job: could not start a background thread: {err}; nothing was started"),
             );
         }
+        // Watch the shared run record for a durable cancellation request from
+        // another process while this process owns the child. Heartbeats extend
+        // the lease; a terminal record or a cancelled request ends the watch.
+        let monitor_store = run_store(workspace);
+        let monitor_id = id.clone();
+        let monitor_cancel = Arc::clone(&cancelled);
+        let _ = thread::Builder::new()
+            .name(format!("agent-job-cancel-{id}"))
+            .spawn(move || loop {
+                match monitor_store.heartbeat(&monitor_id, agent_run::DEFAULT_LEASE_MS) {
+                    Ok(Some(record)) if record.status == RunStatus::Running => {
+                        if record.cancel_requested {
+                            monitor_cancel.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+                thread::sleep(Duration::from_millis(200));
+            });
 
         let relative = format!("{}/jobs/{id}.log", crate::state::DIR);
         let mut output = format!(
@@ -1117,10 +1139,9 @@ impl JobManager {
     }
 
     fn kill(&self, id: &str, workspace: &Path) -> ToolResult {
-        self.discover(workspace);
-        let daemon = daemon_active(workspace)
-            .filter(|daemon| daemon.sandbox == self.sandbox_name())
-            .map(|_| ());
+        let daemon =
+            daemon_active(workspace).filter(|daemon| daemon.sandbox == self.sandbox_name());
+        // A job owned by this tool instance is cancelled in memory.
         {
             let mut jobs = match self.jobs.lock() {
                 Ok(jobs) => jobs,
@@ -1148,6 +1169,48 @@ impl JobManager {
                     .with_meta("id", json!(id))
                     .with_meta("status", json!("killing"));
                 }
+            }
+        }
+        // Without a daemon, a running job may still be owned by another live
+        // process. Ask through the shared run record; its monitor thread
+        // observes the request and cancels the child in that process.
+        if daemon.is_none() {
+            let store = run_store(workspace);
+            if let Ok(Some(record)) = store.load(id) {
+                if record.status == RunStatus::Running
+                    && record.owner_pid.is_some_and(agent_exec::process_alive)
+                {
+                    match store.request_cancel(id) {
+                        Ok(Some(updated)) if updated.status == RunStatus::Running => {
+                            return ToolResult::ok(format!(
+                                "job {id}: cancellation requested; the owner process observes it on its next run-record poll\n{JOB_SCOPE_NOTE}\n"
+                            ))
+                            .with_meta("id", json!(id))
+                            .with_meta("status", json!("killing"));
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            return ToolResult::error(
+                                "job_cancel_unavailable",
+                                format!("job: could not persist cancellation for {id}: {err}"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        self.discover(workspace);
+        {
+            let jobs = match self.jobs.lock() {
+                Ok(jobs) => jobs,
+                Err(_) => {
+                    return ToolResult::error(
+                        "job_table_poisoned",
+                        "job: the job table is unavailable",
+                    )
+                }
+            };
+            if let Some(job) = jobs.get(id) {
                 if job.status != JobStatus::Running {
                     return ToolResult::ok(format!(
                         "job {id}: already {}\n{JOB_SCOPE_NOTE}\n",
@@ -2036,6 +2099,53 @@ mod tests {
         let killed = tool.call(call(&dir, json!({"action":"kill","id":id})));
         assert!(!killed.is_error, "{}", killed.output);
         assert!(killed.output.contains("kill requested") || killed.output.contains("already"));
+    }
+
+    #[test]
+    fn another_instance_cancels_a_running_job_through_the_run_record() {
+        let dir = scratch("cross-cancel");
+        let command = if cfg!(windows) {
+            "pwsh -NoProfile -Command \"Start-Sleep -Seconds 30\""
+        } else {
+            "sleep 30"
+        };
+        let first = JobTool::new(Limits::default(), None);
+        let started = first.call(call(
+            &dir,
+            json!({"action":"start","command":command,"timeout_ms":60000}),
+        ));
+        assert!(!started.is_error, "{}", started.output);
+        let id = started
+            .meta
+            .get("id")
+            .and_then(Value::as_str)
+            .expect("id")
+            .to_string();
+
+        let second = JobTool::new(Limits::default(), None);
+        let killed = second.call(call(&dir, json!({"action":"kill","id":id})));
+        assert!(!killed.is_error, "{}", killed.output);
+        assert_eq!(
+            killed.meta.get("status").and_then(Value::as_str),
+            Some("killing")
+        );
+
+        let mut saw_kill = false;
+        for _ in 0..500 {
+            let status = first.call(call(&dir, json!({"action":"status","id":id})));
+            assert!(!status.is_error, "{}", status.output);
+            if status.output.contains(": killed") {
+                saw_kill = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            saw_kill,
+            "owner process did not observe the cancellation request"
+        );
+        let record = run_store(&dir).load(&id).expect("load").expect("record");
+        assert_eq!(record.status, RunStatus::Cancelled);
     }
 
     #[test]
