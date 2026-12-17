@@ -1463,9 +1463,12 @@ struct WorkflowArgs {
     /// Poll a background job started by an earlier call.
     #[serde(default)]
     job: String,
-    /// Ask a background job owned by this process to stop.
+    /// Ask a background job to stop.
     #[serde(default)]
     cancel: String,
+    /// List background jobs recorded under this workspace.
+    #[serde(default)]
+    list: bool,
 }
 
 /// On-disk state written by earlier builds. New runs use `RunStore`; a legacy
@@ -1626,24 +1629,7 @@ impl WorkflowTool {
                 )
             }
         };
-        // A `running` record not owned by this process is only orphaned when
-        // its owner pid is gone. Another live process may still be working on
-        // it; claiming otherwise would turn a healthy run into a false error.
-        let live_owner_elsewhere = record.owner_pid.is_some_and(|pid| {
-            pid != std::process::id() && agent_exec::process_alive(pid)
-        });
-        let stale_lease = record.lease_expired_now();
-        if record.is_orphan_candidate() && !self.is_active(job_id) && (!live_owner_elsewhere || stale_lease) {
-            record.settle(
-                agent_team::RunStatus::Orphaned,
-                None,
-                Some(format!(
-                    "owner process {} is no longer tracking this run",
-                    record.owner_pid.unwrap_or(0)
-                )),
-            );
-            let _ = store.save(&record);
-        }
+        self.settle_if_stale(&store, job_id, &mut record);
         let report = record
             .result
             .as_ref()
@@ -1671,6 +1657,93 @@ impl WorkflowTool {
             }
             agent_team::RunStatus::Running | agent_team::RunStatus::Completed => {}
         }
+        out
+    }
+
+    /// A `running` record not owned by this process is only orphaned when
+    /// its owner pid is gone or its lease expired. Another live process may
+    /// still be working on it; claiming otherwise would turn a healthy run
+    /// into a false error.
+    fn settle_if_stale(
+        &self,
+        store: &agent_team::RunStore,
+        job_id: &str,
+        record: &mut agent_team::RunRecord,
+    ) {
+        let live_owner_elsewhere = record.owner_pid.is_some_and(|pid| {
+            pid != std::process::id() && agent_exec::process_alive(pid)
+        });
+        let stale_lease = record.lease_expired_now();
+        if record.is_orphan_candidate()
+            && !self.is_active(job_id)
+            && (!live_owner_elsewhere || stale_lease)
+        {
+            record.settle(
+                agent_team::RunStatus::Orphaned,
+                None,
+                Some(format!(
+                    "owner process {} is no longer tracking this run",
+                    record.owner_pid.unwrap_or(0)
+                )),
+            );
+            let _ = store.save(record);
+        }
+    }
+
+    fn list_runs(&self) -> ToolResult {
+        let store = self.store();
+        let mut records = match store.list() {
+            Ok(records) => records,
+            Err(error) => {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{WORKFLOW_TOOL_NAME}: {error}"),
+                )
+            }
+        };
+        records.retain(|record| record.kind == "workflow");
+        for record in &mut records {
+            let id = record.id.clone();
+            self.settle_if_stale(&store, &id, record);
+        }
+        records.sort_by(|left, right| {
+            right
+                .started_at
+                .cmp(&left.started_at)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        let mut out = if records.is_empty() {
+            ToolResult::ok(format!(
+                "workflow: no background jobs under {}",
+                self.root.display()
+            ))
+        } else {
+            let mut text = format!("workflow: {} background job(s)\n", records.len());
+            for record in &records {
+                text.push_str(&format!(
+                    "- {} [{}] {} (started {})\n",
+                    record.id,
+                    record.status.as_str(),
+                    record.name,
+                    record.started_at
+                ));
+            }
+            ToolResult::ok(text)
+        };
+        let jobs: Vec<Value> = records
+            .iter()
+            .map(|record| {
+                json!({
+                    "jobId": record.id,
+                    "status": record.status.as_str(),
+                    "workflow": record.name,
+                    "startedAt": record.started_at,
+                    "finishedAt": record.finished_at,
+                })
+            })
+            .collect();
+        out.meta.insert("jobs".into(), json!(jobs));
+        out.meta.insert("count".into(), json!(records.len()));
         out
     }
 
@@ -1916,8 +1989,9 @@ impl Tool for WorkflowTool {
                  step and why it did or did not run. Pass \"background\": true to start it as a \
                  pollable job (returns a jobId; call again with \"job\": \"<jobId>\" to read \
                  progress and the final report, or \"cancel\": \"<jobId>\" to ask the \
-                 owner process to stop it). Use this when the plan is known before the \
-                 work starts; use `team` when the split is decided per call.",
+                 owner process to stop it, or \"list\": true to list recorded jobs). Use this \
+                 when the plan is known before the work starts; use `team` when the split is \
+                 decided per call.",
                 self.parallel
             ),
             schema: json!({
@@ -1937,13 +2011,18 @@ impl Tool for WorkflowTool {
                     },
                     "cancel": {
                         "type": "string",
-                        "description": "Ask a running background workflow job owned by this process to stop; poll {\"job\": \"<jobId>\"} until it settles."
+                        "description": "Ask a running background workflow job to stop; its owning process observes the request on its next heartbeat. Poll {\"job\": \"<jobId>\"} until it settles."
+                    },
+                    "list": {
+                        "type": "boolean",
+                        "description": "List background workflow jobs recorded under this workspace, newest first."
                     }
                 },
                 "anyOf": [
                     {"required": ["path"]},
                     {"required": ["job"]},
-                    {"required": ["cancel"]}
+                    {"required": ["cancel"]},
+                    {"required": ["list"]}
                 ]
             }),
         }
@@ -1954,6 +2033,9 @@ impl Tool for WorkflowTool {
             Ok(args) => args,
             Err(fail) => return fail,
         };
+        if args.list {
+            return self.list_runs();
+        }
         if !args.cancel.trim().is_empty() {
             return self.cancel(args.cancel.trim());
         }
@@ -2048,6 +2130,12 @@ fn render_workflow(report: &agent_team::WorkflowReport) -> String {
             "ok"
         };
         out.push_str(&format!("- {} ({}): {}\n", step.id, state, step.note));
+        if !step.output.trim().is_empty() {
+            out.push_str("  output:\n");
+            for line in step.output.lines() {
+                out.push_str(&format!("    {line}\n"));
+            }
+        }
     }
     for skip in &report.skipped {
         out.push_str(&format!("- {} skipped: {}\n", skip.id, skip.why));
@@ -2299,10 +2387,38 @@ mod tests {
         assert!(finished.output.contains("read (ok)"), "{}", finished.output);
         assert!(finished.output.contains("test (ok)"), "{}", finished.output);
 
+        let listed = tool.call(workflow_call(json!({"list": true})));
+        assert!(!listed.is_error, "{}", listed.output);
+        assert_eq!(listed.meta.get("count"), Some(&json!(1)));
+        assert_eq!(listed.meta["jobs"][0]["jobId"], json!(job_id));
+        assert_eq!(listed.meta["jobs"][0]["status"], json!("completed"));
+        assert!(listed.output.contains("[completed]"), "{}", listed.output);
+
         let missing = tool.call(workflow_call(json!({"job": "wf-missing"})));
         assert!(missing.is_error);
         assert_eq!(missing.code, CODE_NOT_FOUND);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_rendered_workflow_shows_step_output() {
+        let report = agent_team::WorkflowReport {
+            name: "review".into(),
+            levels: 1,
+            steps: vec![agent_team::StepReport {
+                id: "read".into(),
+                worker: "w-read".into(),
+                ok: true,
+                note: "done".into(),
+                output: "first line\nsecond line".into(),
+                resumed: false,
+            }],
+            skipped: Vec::new(),
+            tasks: agent_team::TaskCounts::default(),
+            problems: Vec::new(),
+        };
+        let rendered = render_workflow(&report);
+        assert!(rendered.contains("  output:\n    first line\n    second line\n"), "{rendered}");
     }
 
     #[test]
