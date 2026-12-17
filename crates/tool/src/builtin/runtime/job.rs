@@ -380,6 +380,10 @@ struct JobArgs {
     from: u64,
     #[serde(default)]
     max_bytes: u64,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    status: String,
     /// Optional stable token for a `start`. Present only when a receipt store
     /// is configured; other actions reject it rather than ignore it.
     #[serde(default, rename = "idempotencyKey")]
@@ -1013,6 +1017,44 @@ impl JobManager {
             .with_meta("jobs", json!(rows))
     }
 
+    fn runs(&self, workspace: &Path, kind: &str, status: &str) -> ToolResult {
+        self.discover(workspace);
+        let mut records = match run_store(workspace).list() {
+            Ok(records) => records,
+            Err(err) => {
+                return ToolResult::error(
+                    "runs_unavailable",
+                    format!("job: could not read run records: {}", err.message()),
+                )
+            }
+        };
+        if !kind.trim().is_empty() {
+            records.retain(|record| record.kind == kind.trim());
+        }
+        if !status.trim().is_empty() {
+            records.retain(|record| record.status.as_str() == status.trim());
+        }
+        records.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let rows: Vec<Value> = records
+            .iter()
+            .filter_map(|record| serde_json::to_value(record).ok())
+            .collect();
+        let mut output = format!("runs: {} record(s)\n", rows.len());
+        for row in &rows {
+            if let Ok(text) = serde_json::to_string(row) {
+                output.push_str(&text);
+                output.push('\n');
+            }
+        }
+        ToolResult::ok(output)
+            .with_meta("count", json!(rows.len()))
+            .with_meta("runs", json!(rows))
+    }
+
     fn status(&self, id: &str, workspace: &Path) -> ToolResult {
         self.discover(workspace);
         let jobs = match self.jobs.lock() {
@@ -1365,11 +1407,13 @@ impl Tool for JobTool {
         let mut schema = json!({
             "type":"object",
             "properties":{
-                "action":{"type":"string","enum":["start","list","status","output","kill"],"description":"What to do."},
+                "action":{"type":"string","enum":["start","list","status","output","kill","runs"],"description":"What to do."},
                 "id":{"type":"string","description":"From start; required by status, output, kill."},
                 "command":{"type":"string","description":"Command line for start."},
                 "description":{"type":"string","description":"Short label for start."},
                 "timeout_ms":{"type":"integer","description":"Deadline for start, ms; 0 means none."},
+                "kind":{"type":"string","description":"For runs: optional kind filter, e.g. process or workflow."},
+                "status":{"type":"string","description":"For runs: optional status filter."},
                 "from":{"type":"integer","description":"Byte offset for output. Default 0."},
                 "max_bytes":{"type":"integer","description":"Output cap. Default 65536, max 524288."}
             },
@@ -1478,6 +1522,7 @@ impl Tool for JobTool {
                 &workspace,
             ),
             "list" => self.manager.list(&workspace),
+            "runs" => self.manager.runs(&workspace, &args.kind, &args.status),
             "status" => {
                 if args.id.trim().is_empty() {
                     return ToolResult::error(ERR_BAD_ARGS, "job: action=status requires id");
@@ -2180,6 +2225,34 @@ mod tests {
         );
         let record = run_store(&dir).load(&id).expect("load").expect("record");
         assert_eq!(record.status, RunStatus::Cancelled);
+    }
+
+    #[test]
+    fn runs_lists_process_and_workflow_records_with_filters() {
+        let dir = scratch("runs");
+        let tool = JobTool::new(Limits::default(), None);
+        let started = tool.call(call(
+            &dir,
+            json!({"action":"start","command":"echo done","description":"echo"}),
+        ));
+        assert!(!started.is_error, "{}", started.output);
+        let mut workflow = RunRecord::new("wf-test", "workflow", "audit");
+        workflow.status = RunStatus::Completed;
+        workflow.finished_at = Some(agent_core::now_millis());
+        run_store(&dir).save(&workflow).expect("save workflow run");
+
+        let all = tool.call(call(&dir, json!({"action":"runs"})));
+        assert!(!all.is_error, "{}", all.output);
+        assert_eq!(all.meta.get("count").and_then(Value::as_u64), Some(2));
+        let workflows = tool.call(call(
+            &dir,
+            json!({"action":"runs","kind":"workflow","status":"completed"}),
+        ));
+        assert!(!workflows.is_error, "{}", workflows.output);
+        assert_eq!(workflows.meta.get("count").and_then(Value::as_u64), Some(1));
+        assert!(workflows.output.contains("wf-test"), "{}", workflows.output);
+        let missing = tool.call(call(&dir, json!({"action":"runs","kind":"ghost"})));
+        assert_eq!(missing.meta.get("count").and_then(Value::as_u64), Some(0));
     }
 
     #[test]

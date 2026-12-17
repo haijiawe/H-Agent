@@ -50,7 +50,7 @@ gate: make arch
 - `SessionLease`：`acquire(data_dir, session_id)` 在 `<data_dir>/leases/<id>.lease`
   上取 OS 文件锁并递增持久 epoch；`ensure_current()` 在每次写前复核 epoch，
   `release()` 在旧句柄仍存活时先放锁。租约不是事件，日志仍是会话事实的唯一来源。
-- `history::registry::ProjectionRegistry`：把事件只分发一次给多个独立领域投影单元（`register`/`register_with`/`apply`/`get`/`get_mut`/`observed_seq`/`stats`/`reset`/`keys`）。每个 `Projection` 单元声明 `KEY`/`VERSION`，单个事件按单元记录的 `observedSeq` 跳过重复，某个单元出错只记录在 `ProjectionStats` 里并继续分发其他单元，`apply` 最后返回第一个错误；`TurnState`、`ApprovalProjection`、`UsageProjection` 已按此接口接入。
+- `history::registry::ProjectionRegistry`：把事件只分发一次给多个独立领域投影单元（`register`/`register_with`/`apply`/`get`/`get_mut`/`observed_seq`/`stats`/`reset`/`keys`）。每个 `Projection` 单元声明 `KEY`/`VERSION`，单个事件按单元记录的 `observedSeq` 跳过重复，某个单元出错只记录在 `ProjectionStats` 里并继续分发其他单元，`apply` 最后返回第一个错误；`TurnState`、`ApprovalProjection`、`UsageProjection`、`SessionMeta` 已按此接口接入，重复序号跳过前会通知单元（`on_duplicate`），因此 `SessionMeta.duplicates` 与独立折叠一致。
 - `Projection` / `Snapshot`：`apply(&Event)` 与 `snapshot()`；未知事件类型计入
   `counters.skipped`，重复序号计入 `counters.duplicates`，已知类型的坏 payload 返回
   `Invalid`。`Snapshot` 可直接序列化为契约 JSON。`SessionMeta` 是 `Projection` 与

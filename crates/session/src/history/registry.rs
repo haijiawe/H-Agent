@@ -24,6 +24,9 @@ pub trait Projection: Default + Send + 'static {
     /// Apply one new event. Returning an error marks this cell failed while
     /// leaving every other cell free to continue.
     fn apply(&mut self, event: &Event) -> Result<()>;
+    /// Notified before this cell skips a repeated sequence number. Units that
+    /// keep their own duplicate counter override this; the default is a no-op.
+    fn on_duplicate(&mut self, _event: &Event) {}
 }
 
 /// Per-cell counters exposed for diagnostics.
@@ -87,6 +90,7 @@ impl<P: Projection> ErasedProjection for Cell<P> {
     fn apply(&mut self, event: &Event) -> Result<()> {
         if event.seq != 0 && event.seq <= self.observed_seq {
             self.skipped = self.skipped.saturating_add(1);
+            self.state.on_duplicate(event);
             return Ok(());
         }
         match self.state.apply(event) {
@@ -236,6 +240,24 @@ impl std::fmt::Debug for ProjectionRegistry {
     }
 }
 
+/// Session metadata unit: title parts, model, modes, workspace, end state and
+/// the duplicate-sequence counter used by every reader.
+impl Projection for super::meta::SessionMeta {
+    const KEY: &'static str = "session-meta";
+    const VERSION: u32 = 1;
+
+    fn apply(&mut self, event: &Event) -> Result<()> {
+        if self.is_duplicate(event) {
+            return Ok(());
+        }
+        super::meta::SessionMeta::apply(self, event)?;
+        Ok(())
+    }
+
+    fn on_duplicate(&mut self, event: &Event) {
+        let _ = self.is_duplicate(event);
+    }
+}
 
 /// Turn lifecycle unit: accepts turn/step/session boundaries.
 impl Projection for super::fold::TurnState {
@@ -320,7 +342,9 @@ mod tests {
     #[test]
     fn one_pass_feeds_every_cell_and_skips_duplicate_seqs_per_cell() {
         let mut registry = ProjectionRegistry::new();
-        registry.register::<Counter>().register::<super::super::fold::ApprovalProjection>();
+        registry
+            .register::<Counter>()
+            .register::<super::super::fold::ApprovalProjection>();
 
         let first = event(1, EventType::TURN_START, json!({"number": 1}));
         let duplicate = first.clone();
@@ -333,7 +357,10 @@ mod tests {
         assert_eq!(counter.seen, vec![1, 2]);
         assert_eq!(registry.observed_seq::<Counter>(), Some(2));
         let stats = registry.stats();
-        let counter_stats = stats.iter().find(|item| item.key == "counter").expect("stats");
+        let counter_stats = stats
+            .iter()
+            .find(|item| item.key == "counter")
+            .expect("stats");
         assert_eq!(counter_stats.applied, 2);
         assert_eq!(counter_stats.skipped, 1);
     }
@@ -357,6 +384,49 @@ mod tests {
         assert_eq!(broken.failed, 1);
         assert_eq!(broken.observed_seq, 1);
         assert_eq!(broken.last_error.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn session_meta_folds_through_the_registry_with_the_same_duplicate_count() {
+        let events = vec![
+            event(
+                1,
+                EventType::SESSION_START,
+                json!({"model": "m1", "workspace": "/w", "approve": "ask"}),
+            ),
+            event(2, EventType::SESSION_RENAMED, json!({"title": "first"})),
+            event(2, EventType::SESSION_RENAMED, json!({"title": "first"})),
+            event(3, EventType::MODEL_SELECTION, json!({"model": "m2"})),
+            event(4, EventType::SESSION_END, json!({"reason": "done"})),
+        ];
+
+        let mut registry = ProjectionRegistry::new();
+        registry.register::<super::super::meta::SessionMeta>();
+        for row in &events {
+            registry.apply(row).expect("apply");
+        }
+        let meta = registry
+            .get::<super::super::meta::SessionMeta>()
+            .expect("session meta cell");
+        assert_eq!(meta.model, "m2");
+        assert_eq!(meta.renamed_to, "first");
+        assert_eq!(meta.workspace, "/w");
+        assert!(meta.ended);
+        assert_eq!(meta.end_reason, "done");
+        assert_eq!(meta.duplicates, 1);
+        assert_eq!(
+            registry.observed_seq::<super::super::meta::SessionMeta>(),
+            Some(4)
+        );
+
+        let mut direct = super::super::meta::SessionMeta::new();
+        for row in &events {
+            if !direct.is_duplicate(row) {
+                direct.apply(row).expect("direct apply");
+            }
+        }
+        assert_eq!(meta, &direct);
+        assert_eq!(registry.keys(), vec![("session-meta", 1)]);
     }
 
     #[test]

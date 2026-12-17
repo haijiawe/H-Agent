@@ -25,7 +25,7 @@
 | 事件信封与契约 | 统一事件 id、时间、会话、turn/step、payload；未知事件类型按数据跳过并计数，未知版本拒绝文件 | `crates/core` |
 | 只追加 JSONL 日志 | 每个会话一份 `<dataDir>/sessions/<id>.jsonl`，追加写入，重启可完整重放 | `crates/session` |
 | 完整历史投影（Session Snapshot） | 从事件流恢复完整 transcript（消息、工具调用、审批、压缩摘要）与会话元数据；`SessionMeta` 统一折叠标题、模型、工作台、沙箱、计划模式等会话级字段 | `crates/session` |
-| 投影注册表（`ProjectionRegistry`） | 一个事件只分发一次给多个独立投影单元；每个单元记录 `observedSeq` 跳过重复，单单元失败隔离并记入 `ProjectionStats`，`TurnState`/审批/usage/计划折叠已接入 | `crates/session`（`history/registry.rs`） |
+| 投影注册表（`ProjectionRegistry`） | 一个事件只分发一次给多个独立投影单元；每个单元记录 `observedSeq` 跳过重复并收到 `on_duplicate` 通知，单单元失败隔离并记入 `ProjectionStats`，`TurnState`/审批/usage/计划折叠/`SessionMeta` 已接入 | `crates/session`（`history/registry.rs`） |
 | 压缩与裁剪 | 上下文压缩块、请求级工具结果修剪（`PruneOptions`），并保留原始事件不变 | `crates/session`、`crates/context` |
 | Fork 与续接 | 从已有会话分叉出子会话，继承必要历史并保留父摘要边界 | `crates/session`、`crates/subagent` |
 | 跨进程会话所有权 | `SessionLease` 保证同一会话不被多个写入者同时持有 | `crates/session` |
@@ -98,7 +98,7 @@
 | 子代理后端 | 进程内 `Agent` 与 `ProcessBackend`（本树自己的 worker，单行 JSONL 协议）；外部客户端子代理后端已移除 | `crates/subagent`（`runner/`） |
 | 多智能体协作 | 团队共享工作板、并行 worker、任务图与租约回收 | `crates/team` |
 | 工作流工具 | 把脚本/工作流编排成前台或后台运行，每次运行都把记录原子写入 `<boards>/<id>/run.json`，支持轮询、列表、跨进程持久取消请求、在原有任务板上续跑已完成/未完成步骤与遗留运行孤儿化；旧 `job.json` 仍可读 | `crates/runtime`（`bridges/`） |
-| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、持久取消请求、结果与错误；单次运行文件锁串行化写入，心跳续租并观察取消请求，租约过期或失去持有者的遗留运行标记为 `orphaned`；工作流与进程 `job` 共用该记录，进程 job 的拥有线程也续租并观察取消请求，后者保留 `.agent/jobs/<id>.json` 兼容清单 | `crates/run`（`src/lib.rs`） |
+| 后台运行记录 | `RunRecord` / `RunStore`：统一记录后台运行的 kind、状态、owner、租约、持久取消请求、结果与错误；单次运行文件锁串行化写入，心跳续租并观察取消请求，租约过期或失去持有者的遗留运行标记为 `orphaned`；工作流与进程 `job` 共用该记录，进程 job 的拥有线程也续租并观察取消请求，后者保留 `.agent/jobs/<id>.json` 兼容清单；`job` 工具的 `runs` 动作可按 kind/status 列出两类记录 | `crates/run`（`src/lib.rs`） |
 | 工作流文档 | `Workflow` 声明步骤依赖、可选 `maxParallel`、每步失败重试 `retries` 与 `when: "always"` 门控，按层调度、只重试失败步骤、已完成步骤不重跑、失败层跳过普通后续但仍运行 always 步骤，并在报告保留 worker 输出文本与尝试次数 | `crates/team`（`execution/workflow.rs`） |
 
 ## 7. 扩展机制
