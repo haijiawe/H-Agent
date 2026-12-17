@@ -284,19 +284,12 @@ pub struct SubagentProviderConfig {
     /// default.
     #[serde(skip_serializing_if = "is_zero_i64")]
     pub timeout_secs: i64,
-    /// Which dialect the program speaks: empty or `"jsonl"` is this tree's own
-    /// one-line protocol, `"acp"` is the Agent Client Protocol, and
-    /// `"claude-code"` / `"codex"` drive that vendor's own one-shot CLI
-    /// (`claude -p … --output-format stream-json`, `codex exec --json …`).
-    /// Anything else is refused rather than guessed at, because these wires are
-    /// not compatible with each other.
+    /// Which dialect the program speaks. Empty or `"jsonl"` is this tree's own
+    /// one-line worker protocol. Other agent clients' protocols (ACP, Claude
+    /// Code, Codex) are not supported; runtime wiring refuses them with a note
+    /// rather than guessing.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub protocol: String,
-    /// ACP only: `"reject"` (the default) answers every permission request with
-    /// `cancelled`, `"allow"` selects the first `allow_once` option the child
-    /// offers. Ignored by `"jsonl"`, which has no permission channel.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub permission: String,
 }
 
 impl SubagentProviderConfig {

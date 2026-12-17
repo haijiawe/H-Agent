@@ -38,8 +38,6 @@ pub mod lock;
 #[path = "lifecycle/options.rs"]
 pub mod options;
 
-#[path = "runner/acp.rs"]
-pub mod acp;
 #[path = "runner/backend.rs"]
 pub mod backend;
 #[path = "runner/providers.rs"]
@@ -48,8 +46,6 @@ pub mod providers;
 pub mod runner;
 #[path = "runner/timing.rs"]
 pub mod timing;
-#[path = "runner/vendor.rs"]
-pub mod vendor;
 #[path = "runner/worktree.rs"]
 pub mod worktree;
 
@@ -62,7 +58,6 @@ pub mod structured;
 #[path = "tool/tool.rs"]
 pub mod tool;
 
-pub use acp::{AcpBackend, Permission, ACP_PROTOCOL_VERSION};
 pub use archive::{admit, is_archived};
 pub use authority::{ancestry, check, describe_ancestry, Caller, Verdict};
 pub use backend::{
@@ -96,8 +91,4 @@ pub use structured::{spec as structured_spec, CODE_TERMINATED, STRUCTURED_OUTPUT
 pub use timing::{of_child, of_log, Timing};
 pub use tool::{
     spec, tool_schema, DelegateArgs, CODE_BAD_OUTPUT, CODE_DEPTH_EXCEEDED, CODE_FAILED, TOOL_NAME,
-};
-pub use vendor::{
-    interpret as interpret_vendor, plan as plan_vendor, Invocation, Vendor, VendorBackend,
-    MAX_PROMPT_CHARS,
 };

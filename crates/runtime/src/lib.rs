@@ -141,6 +141,12 @@ impl Runtime {
         self.inner.hooks()
     }
 
+    /// The runtime approver adapted for `exit_plan_mode`; `None` when this
+    /// runtime has no approver and plan exits must fail closed.
+    pub fn plan_review(&self) -> Option<agent_agent::PlanReview> {
+        self.inner.plan_review()
+    }
+
     /// Warnings collected while wiring (skipped MCP servers, skill problems).
     pub fn notes(&self) -> &[String] {
         &self.inner.notes

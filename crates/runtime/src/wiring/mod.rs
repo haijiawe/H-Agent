@@ -380,6 +380,33 @@ impl WiredTools {
         &self.hooks
     }
 
+    /// Plan-review closure backed by the configured approver, when there is
+    /// one. The review goes through the same approval surface as tool
+    /// escalation, using the planning call's own id so a UI can attach the
+    /// decision to the visible `tool/call` row.
+    pub fn plan_review(&self) -> Option<agent_agent::PlanReview> {
+        let approver = self.approver.clone()?;
+        let workspace = self.workspace.clone();
+        Some(Arc::new(move |call_id: &str, plan: &str| {
+            let call = agent_tool::Call::new(
+                call_id,
+                agent_agent::EXIT_PLAN_TOOL,
+                serde_json::json!({ "plan": plan }),
+                workspace.clone(),
+            );
+            let request = agent_tool::ApprovalRequest {
+                call,
+                reason: "Approve the plan and leave plan mode?".to_string(),
+                approval_id: String::new(),
+            };
+            match approver.approve(request) {
+                Ok(true) => Ok(agent_agent::PlanDecision::Approve),
+                Ok(false) => Ok(agent_agent::PlanDecision::KeepPlanning(String::new())),
+                Err(err) => Err(err),
+            }
+        }))
+    }
+
     /// Close every MCP client. Idempotent; children are killed here, so it must
     /// run before the process exits even on the error paths.
     pub fn close(&mut self) {
@@ -1536,9 +1563,9 @@ fn configure_subagent_providers(
         } else {
             None
         };
-        // Two dialects, two backends. An unknown spelling is refused here rather
-        // than falling back to the other wire: a mismatched protocol would show up
-        // as a mysterious timeout instead of a configuration error.
+        // Only this tree's own one-line JSONL worker protocol is supported.
+        // Other agent clients' protocols (ACP, Claude Code, Codex) were removed:
+        // delegation runs our own child agent, not somebody else's CLI.
         let backend: Arc<dyn agent_subagent::Backend> = match entry.protocol.trim() {
             "" | "jsonl" => {
                 let mut process =
@@ -1548,53 +1575,10 @@ fn configure_subagent_providers(
                 }
                 Arc::new(process)
             }
-            "acp" => {
-                let permission = match entry.permission.trim() {
-                    "" | "reject" => agent_subagent::Permission::Reject,
-                    "allow" => agent_subagent::Permission::AllowOnce,
-                    other => {
-                        notes.push(format!(
-                            "subagent provider {:?} skipped: unknown permission {other:?} \
-                             (expected \"reject\" or \"allow\")",
-                            entry.name
-                        ));
-                        continue;
-                    }
-                };
-                let mut acp = agent_subagent::AcpBackend::new(&entry.program, entry.args.clone())
-                    .with_permission(permission);
-                if let Some(timeout) = timeout {
-                    acp = acp.with_timeout(timeout);
-                }
-                Arc::new(acp)
-            }
-            // A vendor CLI is driven through its own one-shot mode, so its
-            // `permission` setting means nothing here: it would grant or deny
-            // inside somebody else's sandbox, not ours. Saying so beats
-            // accepting the key and ignoring it.
-            "claude-code" | "claude" | "codex" => {
-                if !entry.permission.trim().is_empty() && entry.permission.trim() != "reject" {
-                    notes.push(format!(
-                        "subagent provider {:?}: `permission` does not apply to a vendor CLI \
-                         and was ignored; the vendor owns its own approvals",
-                        entry.name
-                    ));
-                }
-                let vendor = match agent_subagent::Vendor::parse(entry.protocol.trim()) {
-                    Some(vendor) => vendor,
-                    None => continue, // unreachable: the match arm already named it.
-                };
-                let mut backend =
-                    agent_subagent::VendorBackend::new(vendor, &entry.program, entry.args.clone());
-                if let Some(timeout) = timeout {
-                    backend = backend.with_timeout(timeout);
-                }
-                Arc::new(backend)
-            }
             other => {
                 notes.push(format!(
-                    "subagent provider {:?} skipped: unknown protocol {other:?} (expected \
-                     \"jsonl\", \"acp\", \"claude-code\" or \"codex\")",
+                    "subagent provider {:?} skipped: external agent protocol {other:?} is not \
+                     supported (only \"jsonl\"; delegation uses this agent's own worker)",
                     entry.name
                 ));
                 continue;

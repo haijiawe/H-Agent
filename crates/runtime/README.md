@@ -41,7 +41,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
 `session::SessionProjection` 是 CLI 与 HTTP 共用的会话读模型，只从事件日志折叠，不另存一份状态。
-会话头/模型/计划模式/标题/工作台/审批/沙箱/结束等公共折叠统一复用 `agent_session::SessionMeta`；
+会话头/模型/计划模式/标题/工作台/审批/沙箱/结束等公共折叠统一复用 `agent_session::SessionMeta`；`Host` 会用运行时审批器自动补齐 `Options::plan_review`，让计划模式的 `exit_plan_mode` 走现有审批界面（有审批器才可批准，否则拒绝并保持计划模式）；
 `SessionProjection` 只叠加宿主读模型额外需要的状态、幂等键、重试回合与收件箱，不要再复制一份公共折叠规则。
 默认值解析统一走 `Runtime::defaults` / `apply_agent_defaults`；生产 `Runtime` 都从 `Runtime::build` 构建，
 缺失默认值按宿主接线错误失败，不再在 CLI 里保留第二套回退解析。

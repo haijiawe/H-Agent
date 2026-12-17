@@ -2687,3 +2687,76 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
         Some(&json!(true))
     );
 }
+
+/// `Runtime::plan_review` adapts the configured approver into the loop's
+/// `exit_plan_mode` callback, preserving the planning call id for the UI.
+#[test]
+fn runtime_plan_review_routes_exit_plan_mode_through_the_approver() {
+    struct Capture {
+        seen: Mutex<Vec<agent_tool::ApprovalRequest>>,
+        answer: bool,
+    }
+    impl agent_tool::Approver for Capture {
+        fn approve(
+            &self,
+            req: agent_tool::ApprovalRequest,
+        ) -> std::result::Result<bool, String> {
+            self.seen.lock().expect("seen lock").push(req);
+            Ok(self.answer)
+        }
+    }
+
+    let cfg = Config::defaults();
+    let base = scratch("plan-review-approver");
+    let workspace = base.to_string_lossy().to_string();
+    let capture = Arc::new(Capture {
+        seen: Mutex::new(Vec::new()),
+        answer: true,
+    });
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.approver = Some(capture.clone() as Arc<dyn agent_tool::Approver>);
+    let runtime = crate::Runtime::build(options).expect("runtime");
+    let review = runtime.plan_review().expect("approver backed review");
+    let decision = review("call-plan-1", "change a.rs then test").expect("review");
+    assert_eq!(decision, agent_agent::PlanDecision::Approve);
+    let seen = capture.seen.lock().expect("seen lock");
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].call.id, "call-plan-1");
+    assert_eq!(seen[0].call.name, agent_agent::EXIT_PLAN_TOOL);
+    assert_eq!(seen[0].call.args["plan"], "change a.rs then test");
+    assert_eq!(seen[0].call.workspace, workspace);
+    assert!(seen[0].reason.contains("plan"));
+}
+
+/// External agent protocols are refused at assembly time, not silently routed
+/// to our own worker protocol.
+#[test]
+fn external_subagent_protocols_are_rejected_with_a_note() {
+    let mut cfg = Config::defaults();
+    cfg.subagent
+        .providers
+        .push(agent_config::SubagentProviderConfig {
+            name: "zed".to_string(),
+            program: "zed-agent".to_string(),
+            protocol: "acp".to_string(),
+            ..Default::default()
+        });
+    let base = scratch("subagent-external-protocol");
+    let workspace = base.to_string_lossy().to_string();
+    let options = build_options(&cfg, &base, &workspace);
+    let wired = crate::wiring::build(options).expect("build");
+    assert!(
+        wired.notes.iter().any(|note| note.contains("external agent protocol \"acp\"")
+            && note.contains("not supported")),
+        "notes did not explain the refusal: {:?}",
+        wired.notes
+    );
+    assert!(
+        !wired
+            .notes
+            .iter()
+            .any(|note| note.contains("registered")),
+        "the external provider must not be registered: {:?}",
+        wired.notes
+    );
+}

@@ -347,6 +347,9 @@ impl Agent {
             // refusal the model has to learn from instead of a plan.
             if flags.plan {
                 catalog.retain(|spec| crate::plan_allows(&spec.name));
+                let mut specs = catalog.specs().to_vec();
+                specs.push(exit_plan_spec());
+                catalog = ToolCatalog::new(specs);
             }
             // `batch` is an executor-level wrapper: its nested calls do not cross the
             // agent's tool hooks. With hooks installed it must not be advertised, and

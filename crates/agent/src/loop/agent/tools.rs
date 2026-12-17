@@ -206,6 +206,78 @@ impl Agent {
         }
     }
 
+    /// Handle the loop-owned `exit_plan_mode` call while a planning turn runs.
+    ///
+    /// Approval is a human decision supplied by the host through
+    /// [`Options::plan_review`]; without a reviewer the call fails closed. On
+    /// approval the mode turns off for this turn and the rest of the run, and
+    /// the `plan_mode` row is written before the tool result so a cold reader
+    /// sees the same switch the live loop took.
+    fn exit_plan(
+        &self,
+        call: &ToolCall,
+        flags: &mut TurnFlags,
+        turn: u32,
+        step: u32,
+    ) -> Result<ToolResult> {
+        let plan = call
+            .args
+            .get("plan")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if plan.is_empty() {
+            return Ok(ToolResult {
+                output: format!(
+                    "plan review: `{EXIT_PLAN_TOOL}` needs a non-empty `plan` string describing what should change, where, and in what order."
+                ),
+                is_error: true,
+                code: CODE_PLAN_REVIEW.to_string(),
+                ..Default::default()
+            });
+        }
+        let Some(review) = self.opt.plan_review.as_ref() else {
+            return Ok(ToolResult {
+                output: format!(
+                    "plan review: no plan reviewer is configured, so `{EXIT_PLAN_TOOL}` cannot be approved. Plan mode stays on; finish the plan in your reply."
+                ),
+                is_error: true,
+                code: CODE_PLAN_REVIEW.to_string(),
+                ..Default::default()
+            });
+        };
+        match review(&call.id, plan) {
+            Ok(PlanDecision::Approve) => {
+                flags.plan = false;
+                self.set_plan_mode(false);
+                self.emit(turn, step, crate::payload::plan_mode(false, Some(true)))?;
+                Ok(ToolResult {
+                    output: "Plan approved. Plan mode is off; the full tool set is available. Continue with implementation.".to_string(),
+                    ..Default::default()
+                })
+            }
+            Ok(PlanDecision::KeepPlanning(reason)) => Ok(ToolResult {
+                output: if reason.trim().is_empty() {
+                    "Plan not approved. Plan mode stays on; revise the plan and call `exit_plan_mode` again when it is ready.".to_string()
+                } else {
+                    format!(
+                        "Plan not approved. Plan mode stays on; revise the plan and call `exit_plan_mode` again: {}",
+                        reason.trim()
+                    )
+                },
+                is_error: true,
+                code: CODE_PLAN_REVIEW.to_string(),
+                ..Default::default()
+            }),
+            Err(err) => Ok(ToolResult {
+                output: format!("plan review failed: {err}. Plan mode stays on."),
+                is_error: true,
+                code: CODE_PLAN_REVIEW.to_string(),
+                ..Default::default()
+            }),
+        }
+    }
+
     pub(super) fn run_tools(
         &self,
         turn: u32,
@@ -255,6 +327,11 @@ impl Agent {
             // A refused call still gets a result: a call without one is an
             // orphan, and the pairing is what readers rely on. It is not a
             // barrier either, so the reads around it can still overlap.
+            if flags.plan && calls[next].name == EXIT_PLAN_TOOL {
+                outcomes[next] = Some(Ok(self.exit_plan(&calls[next], flags, turn, step)?));
+                next += 1;
+                continue;
+            }
             if flags.plan && !crate::plan_allows(&calls[next].name) {
                 outcomes[next] = Some(Ok(plan_refusal(&calls[next].name)));
                 next += 1;

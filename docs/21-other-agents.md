@@ -41,7 +41,7 @@
 | P1 | 持久浏览器会话 | 多步网页操作：打开、点击、输入、截图、关闭 | 中 |
 | P1 | 只读 LSP | 定义、引用、诊断；比 grep 更懂代码结构 | 中 |
 | P1 | PTY | 交互式终端、REPL；jobs 的进阶版 | 中大 |
-| P2 | 外部 agent 后端 | ACP / Codex / Claude Code 这类专门 agent | 大 |
+| P2 | 外部 agent 后端 | ACP / Codex / Claude Code 这类专门 agent | 不做：已移除，委派只用自己的子代理 |
 
 **先做三件**：`apply_patch`、后台 jobs、session trace 工具化。P0 三件已落地；P1 的 checkpoint、repo_map、只读 LSP、持久浏览器与 Windows PTY 也已落地。  
 **不要抄**：DSH 的 419 包运行时、34k session 迁移链、13k LLM 适配层、JS workflow、Office、插件 HMR。权限预设已按本产品改造成会话内三档（全局默认仍由启动参数决定，设置页不放全局开关）；理由见 [agent-gaps.md](agent-gaps.md) 的汇总表。
@@ -79,7 +79,7 @@
 - **P0 已落地**：`fs_apply_patch`、后台 `job`、只读 `session_trace`。
 - **P1 已落地**：启发式 `repo_map`、写盘前自动 `checkpoint`、持久 `browser_session`、只读 `lsp`、Windows `pty`。
 - **P1 的边界**：`repo_map` 是 regex 启发式，不是 tree-sitter；`checkpoint` 只存工作区内相对路径；`lsp` 只来自显式配置、只做 pull 诊断；`pty` 只在 `full-access` 注册，Unix 返回 typed unsupported。
-- **P2**：外部 agent 后端（ACP/A2A/Codex/Claude Code）只在有具体需求时接。
+- **P2**：外部 agent 后端（ACP/A2A/Codex/Claude Code）不做，已主动移除；委派只用自己的子代理。
 - **不做**：OpenCode 的桌面/移动/SDK 产品面、Goose 的桌面/市场、Gemini 的 A2A 全栈、OpenHands 的 Docker 平台、Codex 的 100+ crate 包装、Crush 的 FSL 代码。
 
 一句话：**AGENT 的 loop 已经够用；P0 补完「能改、能跑、能看历史」，接下来补「能看结构、能回滚」，而不是再写一个更大的 harness。**

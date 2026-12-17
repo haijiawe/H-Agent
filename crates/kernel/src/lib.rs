@@ -21,10 +21,11 @@ pub use agent_agent::{
     fold_consumed_work, is_empty_completion, Agent, AgentData, AgentFactory, AgentHandle,
     AgentRegistry, AttachmentHook, Cancel, Cause,
     Clock, ConsumedWork, ContextBudget, DeltaHook, EventLog, Inbox, ModelSelection, Msg, Options as AgentOptions,
-    PromptSections, PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, Target, TextHook,
+    PlanDecision, PlanReview, PromptSections, PruneOptions, Pruned, ReasoningHook, RunResult,
+    SteeringHook, Target, TextHook,
     ToolAdmission, ToolCatalog, ToolExecutor, ToolInterceptor, ToolResult, ToolRunner,
     TurnConsumption, TurnWork, CODE_ABORTED_BEFORE_DISPATCH, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
-    CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN,
+    CODE_PLAN_REVIEW, CODE_TOOL_NOT_STARTED, CODE_TOOL_OUTCOME_UNKNOWN, EXIT_PLAN_TOOL,
 };
 // The two seams a host uses to take part in a turn it does not own.
 //

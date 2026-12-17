@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{truncate_utf8, Error, Result};
-use agent_llm::{CachePolicy, ContentPart, Message, Provider, Stream, ToolCall, Usage, UNKNOWN};
+use agent_llm::{
+    CachePolicy, ContentPart, Message, Provider, Stream, ToolCall, ToolSpec, Usage, UNKNOWN,
+};
 use agent_session::Projection;
 use serde_json::{json, Map, Value};
 
@@ -34,6 +36,21 @@ pub type DeltaHook = Arc<dyn Fn(u32, u32, &str) + Send + Sync>;
 pub type ReasoningHook = Arc<dyn Fn(u32, u32, &str) + Send + Sync>;
 /// Steering closure, polled before every step after the first.
 pub type SteeringHook = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+/// What a human answered when a planning model asked to leave plan mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanDecision {
+    /// Approve the plan and let this turn continue with write tools.
+    Approve,
+    /// Keep planning; the string carries the reviewer's reason for the model.
+    KeepPlanning(String),
+}
+/// Reviews an `exit_plan_mode` call. Arguments are the call id and the plan text.
+///
+/// The loop never asks a human itself: a surface installs this closure (usually
+/// over its approval UI) so headless runs fail closed instead of silently
+/// granting themselves write access.
+pub type PlanReview =
+    Arc<dyn Fn(&str, &str) -> std::result::Result<PlanDecision, String> + Send + Sync>;
 
 /// Supplies image parts for one projected message, or nothing when the caller has
 /// no bytes for it. Named rather than inlined: a closure type written twice is a
@@ -215,6 +232,10 @@ pub struct Options {
     /// the normal mode, which can write. Losing the lock is a smaller lie than
     /// showing a lock that is not being enforced.
     pub plan_mode: Arc<AtomicBool>,
+    /// Called when a planning model asks to leave plan mode through
+    /// `exit_plan_mode`. `None` fails closed: the tool says no reviewer is
+    /// configured and the turn keeps observing.
+    pub plan_review: Option<PlanReview>,
     /// The HTTP layer already wrote `turn/start` and `user/message`.
     pub prompt_recorded: bool,
     /// The event this turn's `user/message` answers, written as `quoteSeq`.
@@ -323,6 +344,7 @@ impl Options {
             top_p: None,
             reasoning_effort: None,
             plan_mode: Arc::new(AtomicBool::new(false)),
+            plan_review: None,
             prompt_recorded: false,
             quote: None,
             turn_attempt: 0,
@@ -531,6 +553,35 @@ pub fn plan_allows(name: &str) -> bool {
 /// Code on a `tool/result` for a call a plan-mode turn refused to run.
 pub const CODE_PLAN_READ_ONLY: &str = "plan_read_only";
 
+/// Tool a planning model calls to submit its finished plan for approval.
+pub const EXIT_PLAN_TOOL: &str = "exit_plan_mode";
+
+/// Code on a `tool/result` when leaving plan mode was not approved or failed.
+pub const CODE_PLAN_REVIEW: &str = "plan_review";
+
+/// The virtual tool advertised while plan mode is on. It is handled by the
+/// loop itself: the executor has no such tool, and only the loop may flip the
+/// mode and write the `plan_mode` row that explains the switch.
+pub fn exit_plan_spec() -> ToolSpec {
+    ToolSpec {
+        name: EXIT_PLAN_TOOL.to_string(),
+        description: "Submit the finished plan for human approval and leave plan mode. \
+            Call this only when the plan is complete and specific enough to execute. \
+            If approved, plan mode turns off and the full tool set becomes available."
+            .to_string(),
+        schema: json!({
+            "type": "object",
+            "properties": {
+                "plan": {
+                    "type": "string",
+                    "description": "The concrete implementation plan: what changes, where, and in what order."
+                }
+            },
+            "required": ["plan"]
+        }),
+    }
+}
+
 /// Code on a `tool/result` for a call the repeat guard refused to run.
 ///
 /// Its own code, not `plan_read_only`: a reader must be able to tell "this turn
@@ -562,7 +613,7 @@ const SCRIPT_TOOL: &str = "run_script";
 /// What the model is told while plan mode is on. A mode that changes which
 /// tools exist must say so in words too: a model that only discovers the wall
 /// by hitting it spends steps on refusals instead of on the plan.
-const PLAN_BRIEF: &str = "Plan mode is on for this turn. You may only observe: read files, search, and fetch. Nothing you say is written to the workspace, and the tools that would write are not being offered to you. Work out what should change, where, and in what order, then say so as a plan the human can read. Do not claim to have changed anything; the human will leave plan mode and ask you to execute.";
+const PLAN_BRIEF: &str = "Plan mode is on for this turn. You may only observe: read files, search, and fetch. Nothing you say is written to the workspace, and the tools that would write are not being offered to you. Work out what should change, where, and in what order. When the plan is complete, call exit_plan_mode with the full plan text for human approval; after approval plan mode turns off and you may execute. Until then do not claim to have changed anything.";
 
 /// The last few requests of a turn get one instruction that is not a new task:
 /// land the work. It is transient, like `PLAN_BRIEF`, because the step limit is

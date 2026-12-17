@@ -50,10 +50,10 @@ pub mod hooks;
 pub mod inbox;
 
 pub use agent::{
-    pending_from_log, plan_allows, Agent, AttachmentHook, Clock, ContextBudget, DeltaHook,
-    InboxCursor, ModelSelection, Options, PromptSections, PruneOptions, Pruned, ReasoningHook,
-    RunResult, SteeringHook, TextHook, CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY,
-    CODE_SCRIPT_WITH_HOOKS, PLAN_TOOLS,
+    exit_plan_spec, pending_from_log, plan_allows, Agent, AttachmentHook, Clock, ContextBudget,
+    DeltaHook, InboxCursor, ModelSelection, Options, PlanDecision, PlanReview, PromptSections,
+    PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook, CODE_BATCH_WITH_HOOKS,
+    CODE_PLAN_READ_ONLY, CODE_PLAN_REVIEW, CODE_SCRIPT_WITH_HOOKS, EXIT_PLAN_TOOL, PLAN_TOOLS,
 };
 pub use agent::{DistillError, DistillReport, Distiller, Wanted};
 pub use cancel::{Cancel, Cause};

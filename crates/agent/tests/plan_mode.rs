@@ -9,7 +9,10 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use agent_agent::{Agent, Options, ToolResult, ToolRunner, CODE_PLAN_READ_ONLY};
+use agent_agent::{
+    Agent, Options, PlanDecision, ToolResult, ToolRunner, CODE_PLAN_READ_ONLY, CODE_PLAN_REVIEW,
+    EXIT_PLAN_TOOL,
+};
 use agent_core::EventType;
 use agent_llm::{Delta, ToolCall, ToolCallDelta, ToolSpec};
 use serde_json::json;
@@ -51,13 +54,17 @@ impl ToolRunner for TwoTools {
 }
 
 fn call_step(id: &str, name: &str) -> Response {
+    call_step_with_args(id, name, r#"{"path":"a.rs"}"#)
+}
+
+fn call_step_with_args(id: &str, name: &str, args: &str) -> Response {
     Response::Deltas(vec![
         Delta {
             tool_call: Some(ToolCallDelta {
                 index: 0,
                 id: id.to_string(),
                 name: name.to_string(),
-                args_fragment: r#"{"path":"a.rs"}"#.to_string(),
+                args_fragment: args.to_string(),
             }),
             ..Default::default()
         },
@@ -138,7 +145,11 @@ fn plan_mode_does_not_offer_or_run_a_write() {
     let (events, requests, ran) = run("plan-refuse", true);
     assert_eq!(ran, 0, "the write was never dispatched");
     let offered: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(offered, vec!["fs_read"], "only observing tools are offered");
+    assert_eq!(
+        offered,
+        vec!["fs_read", EXIT_PLAN_TOOL],
+        "only observing tools plus the exit request are offered"
+    );
     let results = tool_results(&events);
     assert_eq!(results.len(), 1, "the refused call is still paired");
     assert_eq!(results[0].1.as_deref(), Some(CODE_PLAN_READ_ONLY));
@@ -174,4 +185,120 @@ fn the_plan_brief_is_never_recorded() {
             event.typ
         );
     }
+}
+
+/// An approved `exit_plan_mode` unlocks writes in the same turn and records the
+/// switch in the log.
+#[test]
+fn approved_exit_plan_mode_unlocks_writes_in_the_same_turn() {
+    let path = temp_log("plan-exit-approved");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        call_step_with_args("c0", EXIT_PLAN_TOOL, r#"{"plan":"change a.rs then test"}"#),
+        call_step("c1", "fs_write"),
+        final_text(),
+    ]));
+    let runner = Arc::new(TwoTools {
+        ran: Mutex::new(Vec::new()),
+    });
+    let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let seen_hook = Arc::clone(&seen);
+    let mut opt = Options::new(provider.clone(), Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.tools = Some(runner.clone() as Arc<dyn ToolRunner>);
+    opt.plan_review = Some(Arc::new(move |call_id: &str, plan: &str| {
+        seen_hook
+            .lock()
+            .expect("seen lock")
+            .push((call_id.to_string(), plan.to_string()));
+        Ok(PlanDecision::Approve)
+    }));
+    let agent = Agent::new(opt).expect("agent");
+    agent.set_plan_mode(true);
+    let (result, error) = agent.run("make a plan");
+    assert!(error.is_none(), "turn failed: {:?}", error.map(|e| e.message().to_string()));
+    assert_eq!(result.steps, 3);
+    assert!(!agent.plan_mode(), "approval turns plan mode off");
+    let seen = seen.lock().expect("seen lock").clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, "c0");
+    assert_eq!(seen[0].1, "change a.rs then test");
+    assert_eq!(runner.ran.lock().expect("ran lock").as_slice(), ["fs_write"]);
+    let requests = provider.requests();
+    assert!(requests[1]
+        .tools
+        .iter()
+        .any(|t| t.name == "fs_write"));
+    assert!(!requests[1]
+        .tools
+        .iter()
+        .any(|t| t.name == EXIT_PLAN_TOOL));
+    let events = read_all(&open_store(&path));
+    let modes: Vec<bool> = events
+        .iter()
+        .filter(|e| e.typ == EventType::PLAN_MODE.0)
+        .filter_map(|e| e.payload.as_ref()?.get("active")?.as_bool())
+        .collect();
+    assert_eq!(modes, vec![true, false]);
+}
+
+/// A declined exit keeps the read-only wall and tells the model why.
+#[test]
+fn declined_exit_plan_mode_keeps_planning() {
+    let path = temp_log("plan-exit-declined");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        call_step_with_args("c0", EXIT_PLAN_TOOL, r#"{"plan":"vague"}"#),
+        call_step("c1", "fs_write"),
+        final_text(),
+    ]));
+    let runner = Arc::new(TwoTools {
+        ran: Mutex::new(Vec::new()),
+    });
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_hook = Arc::clone(&calls);
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.tools = Some(runner.clone() as Arc<dyn ToolRunner>);
+    opt.plan_review = Some(Arc::new(move |_id: &str, _plan: &str| {
+        *calls_hook.lock().expect("calls lock") += 1;
+        Ok(PlanDecision::KeepPlanning("name the files".to_string()))
+    }));
+    let agent = Agent::new(opt).expect("agent");
+    agent.set_plan_mode(true);
+    let (_result, error) = agent.run("make a plan");
+    assert!(error.is_none(), "turn failed: {:?}", error.map(|e| e.message().to_string()));
+    assert!(*calls.lock().expect("calls lock") == 1);
+    assert!(agent.plan_mode(), "declined exit keeps plan mode on");
+    assert!(runner.ran.lock().expect("ran lock").is_empty());
+    let events = read_all(&open_store(&path));
+    let results = tool_results(&events);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].1.as_deref(), Some(CODE_PLAN_REVIEW));
+    assert!(results[0].0.contains("name the files"));
+    assert_eq!(results[1].1.as_deref(), Some(CODE_PLAN_READ_ONLY));
+}
+
+/// Without a reviewer the exit fails closed instead of granting write access.
+#[test]
+fn missing_plan_reviewer_fails_closed() {
+    let path = temp_log("plan-exit-no-reviewer");
+    let store = open_store(&path);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        call_step_with_args("c0", EXIT_PLAN_TOOL, r#"{"plan":"do it"}"#),
+        final_text(),
+    ]));
+    let runner = Arc::new(TwoTools {
+        ran: Mutex::new(Vec::new()),
+    });
+    let mut opt = Options::new(provider, Arc::new(store), MODEL, SESSION, WORKSPACE);
+    opt.tools = Some(runner.clone() as Arc<dyn ToolRunner>);
+    let agent = Agent::new(opt).expect("agent");
+    agent.set_plan_mode(true);
+    let (_result, error) = agent.run("make a plan");
+    assert!(error.is_none(), "turn failed: {:?}", error.map(|e| e.message().to_string()));
+    assert!(agent.plan_mode());
+    let events = read_all(&open_store(&path));
+    let results = tool_results(&events);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].1.as_deref(), Some(CODE_PLAN_REVIEW));
+    assert!(results[0].0.contains("no plan reviewer"));
 }

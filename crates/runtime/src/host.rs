@@ -78,6 +78,9 @@ impl Host {
         let mut hooks = runtime.hooks().clone();
         hooks.extend(&options.hooks);
         options.hooks = hooks;
+        if options.plan_review.is_none() {
+            options.plan_review = runtime.plan_review();
+        }
         let agent = Agent::new(options)?;
         Ok(Self { agent, runtime })
     }
