@@ -8,10 +8,10 @@ import { MorrowHostShell } from './MorrowHostShell';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
 import { flush, interact, mount, waitFor } from '../../test/render';
 
-function mountBoard() {
+function mountBoard(model = demoModel(DEMO_PRIMARY_ID)) {
   return mount(
     <MorrowHostShell
-      model={demoModel(DEMO_PRIMARY_ID)}
+      model={model}
       variant="board"
       onNewSession={() => {}}
       onOpenSession={() => {}}
@@ -55,6 +55,34 @@ describe('MorrowHostShell board variant', () => {
     expect(reply?.querySelector('.mo-assistant-bubble .mo-assistant-body')).not.toBeNull();
     expect(view.container.textContent).toContain('已完成');
     expect(view.container.textContent).toContain('等待审批');
+    view.unmount();
+  });
+
+  it('renders every assistant text segment as its own chat reply', () => {
+    const base = demoModel(DEMO_PRIMARY_ID);
+    const model = {
+      ...base,
+      messages: [
+        { kind: 'user' as const, id: 'u1', text: '建个计划再读 README' },
+        { kind: 'assistant' as const, id: 'a1', text: '我先建一个两步计划。' },
+        { kind: 'thinking' as const, id: 'th1', text: '内部推理', done: true },
+        { kind: 'assistant' as const, id: 'a2', text: '计划已建好，接下来读 README.md。' },
+        { kind: 'assistant' as const, id: 'a3', text: '读完了，下面是结论。' },
+      ],
+    };
+    const view = mountBoard(model);
+    const replies = [...view.container.querySelectorAll('.bd-chat .mo-msg-assistant')];
+    expect(replies).toHaveLength(3);
+    expect(replies.map((node) => node.querySelector('.mo-assistant-name')?.textContent)).toEqual([
+      'H-Agent',
+      'H-Agent',
+      'H-Agent',
+    ]);
+    expect(replies.map((node) => node.querySelector('.mo-assistant-body')?.textContent)).toEqual([
+      '我先建一个两步计划。',
+      '计划已建好，接下来读 README.md。',
+      '读完了，下面是结论。',
+    ]);
     view.unmount();
   });
 

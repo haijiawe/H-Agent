@@ -925,6 +925,21 @@ button.bd-cell:hover {
   font-family: var(--bd-ui);
 }
 
+.mo-board-root .bd-chat .mo-assistant-body .mo-inline-code,
+.mo-board-root .bd-chat .mo-assistant-body .mo-inline-file-code {
+  padding: 1px 5px;
+  border: 1px solid var(--bd-line-soft);
+  border-radius: 0;
+  background: #0f172a;
+  color: #f1f5f9;
+  font-family: var(--bd-mono);
+}
+
+.mo-board-root .bd-chat .mo-assistant-body .mo-inline-file,
+.mo-board-root .bd-chat .mo-assistant-body .mo-inline-file:hover {
+  color: var(--bd-green);
+}
+
 .mo-board-root .bd-chat .mo-md-code,
 .mo-board-root .bd-chat .mo-exec-pre {
   border: 2px solid var(--bd-line-soft);
