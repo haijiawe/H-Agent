@@ -857,31 +857,39 @@ button.bd-cell:hover {
   font-size: 9.5px;
 }
 
+.mo-board-root .bd-chat .mo-msg-user {
+  align-items: flex-end;
+}
+
 .mo-board-root .bd-chat .mo-user-bubble {
-  max-width: 86%;
-  padding: 9px 11px;
-  border: 2px solid var(--bd-line);
+  width: fit-content;
+  max-width: 78%;
+  padding: 10px 14px;
+  border: 2px solid rgba(76, 143, 247, 0.55);
   border-radius: 0;
-  background: var(--bd-muted);
+  background: #17325c;
   color: var(--bd-ink);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .mo-board-root .bd-chat .mo-msg-assistant {
-  border: 2px solid var(--bd-line);
-  background: #101827;
+  max-width: 92%;
+  border: 0;
+  background: transparent;
   color: #e2e8f0;
 }
 
 .mo-board-root .bd-chat .mo-assistant-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   margin: 0;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--bd-line-soft);
-  background: #141c2b;
+  padding: 0 2px 5px;
+  border-bottom: 0;
+  background: transparent;
   font-family: var(--bd-mono);
   font-size: 10px;
   letter-spacing: 0.04em;
@@ -892,10 +900,11 @@ button.bd-cell:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border: 1px solid var(--bd-accent);
-  color: var(--bd-accent);
+  background: rgba(76, 143, 247, 0.14);
+  color: var(--bd-blue);
   font-family: var(--bd-ui);
   font-weight: 700;
   line-height: 1;
@@ -907,18 +916,18 @@ button.bd-cell:hover {
 }
 
 .mo-board-root .bd-chat .mo-assistant-tag {
-  margin-left: auto;
+  margin-left: 2px;
   color: var(--bd-dim);
 }
 
 .mo-board-root .bd-chat .mo-assistant-bubble {
-  padding: 11px 12px 8px;
+  padding: 0 2px 0 27px;
 }
 
 .mo-board-root .bd-chat .mo-assistant-body {
-  color: #e2e8f0;
-  font-size: 12.5px;
-  line-height: 1.65;
+  color: #e8eef8;
+  font-size: 13.5px;
+  line-height: 1.72;
 }
 
 .mo-board-root .bd-chat .mo-assistant-body h3,
@@ -1072,15 +1081,16 @@ button.bd-cell:hover {
 
 .bd-composer {
   flex: 0 0 auto;
-  padding: 8px 14px 12px;
-  border-top: 2px solid var(--bd-line);
-  background: #141c2b;
+  padding: 0;
+  border-top: 0;
+  background: transparent;
 }
 
 .bd-composer .app-dock {
   width: 100%;
   max-width: none;
   margin: 0;
+  padding: 0;
 }
 
 .mo-board-root .bd-chat .mo-composer-stack {
@@ -1094,7 +1104,8 @@ button.bd-cell:hover {
   max-width: none;
   margin: 0;
   padding: 0;
-  border: 2px solid var(--bd-line);
+  border: 0;
+  border-top: 2px solid var(--bd-line);
   border-radius: 0;
   background: var(--bd-panel);
   box-shadow: none;
@@ -1102,15 +1113,15 @@ button.bd-cell:hover {
 
 .mo-board-root .bd-chat .composer-input,
 .mo-board-root .bd-chat .mo-composer textarea {
-  min-height: 44px;
-  padding: 10px 10px 6px;
+  min-height: 52px;
+  padding: 12px 14px 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--bd-ink);
   font-family: var(--bd-ui);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.55;
   resize: none;
 }
 
@@ -1122,7 +1133,7 @@ button.bd-cell:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-top: 2px solid var(--bd-line-soft);
   background: var(--bd-muted);
 }
