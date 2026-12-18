@@ -22,6 +22,7 @@ import {
 } from './components/frame/columns';
 import { DockPanel, type DockTab } from './components/dock/DockPanel';
 import { BrowserPanel } from './components/dock/BrowserPanel';
+import { DesktopPanel } from './components/dock/DesktopPanel';
 import { Presents } from './components/delivery/Presents';
 import { openInWorkbench } from './state/workspace/openInWorkbench';
 import { writeBrowserUrl } from './state/workspace/browser';
@@ -52,6 +53,10 @@ const MorrowHostPage = lazy(async () => {
 const SettingsPageLazy = lazy(async () => {
   const module = await import('./components/settings/SettingsPage');
   return { default: module.SettingsPage };
+});
+const SharePageLazy = lazy(async () => {
+  const module = await import('./components/share/SharePage');
+  return { default: module.SharePage };
 });
 // The command surface is the same deal: it is only rendered while open, so a
 // reader who never presses Ctrl+K never downloads it. Both halves share one
@@ -98,9 +103,18 @@ interface HostRoute {
   session: string | null;
 }
 
-type AppRoute = NewRoute | SessionRoute | SettingsRoute | HostRoute;
+interface ShareRoute {
+  name: 'share';
+  token: string;
+}
+
+type AppRoute = NewRoute | SessionRoute | SettingsRoute | HostRoute | ShareRoute;
 
 function parseRoute(hash: string): AppRoute {
+  const share = /^#\/share\/(.+)$/.exec(hash);
+  if (share !== null && share[1] !== undefined && share[1] !== '') {
+    return { name: 'share', token: decodeURIComponent(share[1]) };
+  }
   const hostSession = /^#\/s\/(.+)$/.exec(hash);
   if (hostSession !== null && hostSession[1] !== undefined && hostSession[1] !== '') {
     return { name: 'host', session: decodeURIComponent(hostSession[1]) };
@@ -701,6 +715,7 @@ export function App({ baseUrl }: AppProps) {
     'plan',
     'terminal',
     'browser',
+    'desktop',
   ]);
   // 包详情回来之前，持久化恢复的页签可能不在上面那组默认页里（写作包的「手稿」）。
   // 先把当前页临时放回列表，等包真正报上来再按它收敛；否则 DockPanel 的纠偏会
@@ -870,6 +885,14 @@ export function App({ baseUrl }: AppProps) {
     ? 'general'
     : (wb.packs[0]?.slug ?? '');
 
+  if (route.name === 'share') {
+    return (
+      <Suspense fallback={<div className="morrow-loading" role="status">{t('正在加载…')}</div>}>
+        <SharePageLazy token={route.token} />
+      </Suspense>
+    );
+  }
+
   if (route.name === 'host') {
     return (
       <>
@@ -1026,6 +1049,7 @@ export function App({ baseUrl }: AppProps) {
                 }
                 manuscript={<ManuscriptPage key={viewRoute.id} sessionId={viewRoute.id} />}
                 browser={<BrowserPanel key={`${viewRoute.id}:${String(browserNonce)}`} sessionId={viewRoute.id} />}
+                desktop={<DesktopPanel api={api} />}
               />
             ) : null
           }

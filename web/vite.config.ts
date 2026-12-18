@@ -13,7 +13,11 @@ const devApiTarget = nodeEnv?.['H_DEV_API'] ?? 'http://127.0.0.1:8848';
 
 // Test files that swap a module with `vi.mock`. A mocked module cannot be
 // shared with the next file in the same worker, so these run isolated.
-const MODULE_MOCK_TESTS = ['src/components/ide/EditorPane*.test.tsx'];
+const MODULE_MOCK_TESTS = [
+  'src/components/ide/EditorPane*.test.tsx',
+  'src/components/share/SharePage.test.tsx',
+  'src/components/session/VoiceButton.test.tsx',
+];
 
 export default defineConfig({
   base: '/',

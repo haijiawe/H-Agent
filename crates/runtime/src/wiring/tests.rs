@@ -691,6 +691,42 @@ fn skill_list_is_an_explicit_action_not_a_missing_name() {
 }
 
 #[test]
+fn a_builtin_skill_loads_without_a_file_and_a_scanned_skill_wins() {
+    let builtin = builtin_computer_use_skill();
+    let empty = SkillSet::default();
+    let tool = skill_tool_with_builtins(empty, DefaultLimits, vec![builtin.clone()]);
+    assert!(
+        tool.description.contains("computer-use"),
+        "{}",
+        tool.description
+    );
+    let out = tool.call(Call::new(
+        "c1",
+        SKILL_TOOL_NAME,
+        json!({"name": "computer-use"}),
+        ".",
+    ));
+    assert!(out.is_ok(), "{}", out.output);
+    assert!(out.output.contains("action: \"windows\""), "{}", out.output);
+    assert!(out.output.contains("drag"), "{}", out.output);
+
+    // An operator-installed skill of the same name replaces the built-in.
+    let scanned = SkillSet {
+        skills: vec![skill("computer-use", "custom wording", "")],
+        skipped: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let tool = skill_tool_with_builtins(scanned, DefaultLimits, vec![builtin]);
+    assert_eq!(tool.names, vec!["computer-use"]);
+    assert!(
+        tool.description.contains("custom wording"),
+        "{}",
+        tool.description
+    );
+    assert!(!tool.description.contains("Drive the Windows desktop"));
+}
+
+#[test]
 fn skill_file_read_refuses_to_escape_the_skill_directory() {
     let root = std::env::temp_dir().join(format!("agent-skill-{}", std::process::id()));
     let dir = root.join("alpha");
@@ -805,6 +841,7 @@ fn build_options<'a>(cfg: &'a Config, data_dir: &Path, workspace: &str) -> Build
         // No person is reachable from a unit test, so the question tool
         // stays out of the set — the same rule the real hosts follow.
         asker: None,
+        middleware: None,
         // These tests describe the built-in set; a test that wants an extra
         // pushes it here and says so.
         extra: Vec::new(),
@@ -2179,6 +2216,17 @@ fn the_desktop_tool_exists_only_on_windows_full_access() {
         cfg!(windows),
         "full-access on Windows gets the desktop tool: {names:?}"
     );
+    if cfg!(windows) {
+        let skill = wired
+            .registry
+            .lookup("skill")
+            .expect("the desktop tool brings its built-in skill without installation");
+        assert!(
+            skill.spec().description.contains("computer-use"),
+            "{}",
+            skill.spec().description
+        );
+    }
 
     let options = build_options(&cfg, &data_dir, ".");
     let wired = build(options).expect("build");
@@ -2186,6 +2234,9 @@ fn the_desktop_tool_exists_only_on_windows_full_access() {
         !wired.registry.names().iter().any(|name| name == "computer"),
         "workspace-write must not expose desktop input"
     );
+    if let Some(skill) = wired.registry.lookup("skill") {
+        assert!(!skill.spec().description.contains("computer-use"));
+    }
 
     let mut options = build_options(&cfg, &data_dir, ".");
     options.sandbox = "full-access".to_string();
@@ -2196,6 +2247,9 @@ fn the_desktop_tool_exists_only_on_windows_full_access() {
         !wired.registry.names().iter().any(|name| name == "computer"),
         "a remote file surface has no local desktop"
     );
+    if let Some(skill) = wired.registry.lookup("skill") {
+        assert!(!skill.spec().description.contains("computer-use"));
+    }
 }
 
 #[test]

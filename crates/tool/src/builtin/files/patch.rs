@@ -20,6 +20,7 @@ use crate::builtin::lines;
 use crate::contract::{
     decode_args, Call, Result as ToolResult, CODE_IO_ERROR, CODE_NOT_FOUND, ERR_BAD_ARGS,
 };
+use crate::observation::ObservedFiles;
 use crate::receipt::{self, Lookup, Receipts};
 use crate::Tool;
 
@@ -33,17 +34,26 @@ const MAX_FILE_BYTES: u64 = 8 << 20;
 
 pub struct FsApplyPatch {
     receipts: Option<Receipts>,
+    observation: Option<std::sync::Arc<ObservedFiles>>,
 }
 
 impl FsApplyPatch {
     pub fn new() -> Self {
-        Self { receipts: None }
+        Self {
+            receipts: None,
+            observation: None,
+        }
     }
 
     /// Record a keyed multi-file patch so a crash after some files were written
     /// can be replayed instead of applying the same hunks twice.
     pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
         self.receipts = Some(Receipts::for_session(root, session));
+        self
+    }
+
+    pub fn with_observation(mut self, observation: std::sync::Arc<ObservedFiles>) -> Self {
+        self.observation = Some(observation);
         self
     }
 }
@@ -303,6 +313,21 @@ impl FsApplyPatch {
     }
 
     fn apply(&self, call: &Call, plans: Vec<Planned>) -> ToolResult {
+        if let Some(observation) = &self.observation {
+            for planned in &plans {
+                let checked = match planned.op {
+                    PlanOp::Delete => {
+                        observation.check_present(&planned.path, &planned.rel, "fs_apply_patch")
+                    }
+                    PlanOp::Add | PlanOp::Update => {
+                        observation.check_write(&planned.path, &planned.rel)
+                    }
+                };
+                if let Err(error) = checked {
+                    return ToolResult::error(error.code, error.message);
+                }
+            }
+        }
         let checkpoint_paths: Vec<String> =
             plans.iter().map(|planned| planned.rel.clone()).collect();
         let checkpoint = match checkpoint::before_write(
@@ -343,6 +368,15 @@ impl FsApplyPatch {
                 )
                 .with_meta("partial", json!(!written.is_empty()))
                 .with_meta("written", json!(written));
+            }
+            if let Some(observation) = &self.observation {
+                match planned.op {
+                    PlanOp::Delete => observation.record_deleted(&planned.path),
+                    PlanOp::Add | PlanOp::Update => observation.record_written(
+                        &planned.path,
+                        planned.after.as_deref().unwrap_or_default().as_bytes(),
+                    ),
+                }
             }
             written.push(planned.rel.clone());
         }

@@ -19,6 +19,10 @@ pub(crate) struct RecordingApprover {
     /// When true a successful answer is recorded by somebody else (the HTTP
     /// handler in `h-agent web`), so only the failure path is written here.
     inner_records_decision: bool,
+    /// Optional host-side deadline written as `timeoutMs` into the request row.
+    /// Only surfaces whose server actually arms the timer (browser approval)
+    /// set this; prompt-mode CLI requests leave it absent and wait on stdin.
+    timeout_ms: Option<u64>,
     calls: CallLocator,
 }
 
@@ -37,8 +41,16 @@ impl RecordingApprover {
             inner,
             name: name.into(),
             inner_records_decision,
+            timeout_ms: None,
             calls,
         }
+    }
+
+    /// Ask the server to deny this request if nobody answers within `timeout_ms`.
+    /// The timer lives in the HTTP host so moving over the card can hold it.
+    pub(crate) fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = (timeout_ms > 0).then_some(timeout_ms);
+        self
     }
 }
 
@@ -194,19 +206,23 @@ impl Approver for RecordingApprover {
         } else {
             req.call.args.clone()
         };
-        let request = step_event(
+        let mut payload = json!({
+            "approvalId": id,
+            "callId": req.call.id,
+            "tool": req.call.name,
+            "args": args,
+            "target": h_agent_tool::call_target(&req.call),
+            "reason": req.reason,
+        });
+        if let Some(timeout_ms) = self.timeout_ms {
+            payload["timeoutMs"] = json!(timeout_ms);
+        }
+        let request = crate::chat::step_event(
             &self.session,
             turn,
             step,
             EventType::APPROVAL_REQUEST,
-            json!({
-                "approvalId": id,
-                "callId": req.call.id,
-                "tool": req.call.name,
-                "args": args,
-                "target": h_agent_tool::call_target(&req.call),
-                "reason": req.reason,
-            }),
+            payload,
         );
         self.log
             .append(&request)

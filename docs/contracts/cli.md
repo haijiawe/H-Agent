@@ -114,6 +114,10 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent team <command>` | — | team listings, a worker report, or a board description on stdout | `0`, `1` or `2` |
 | `h-agent market <command>` | — | installed bundles, search hits, an install result or drift on stdout | `0`, `1` or `2` |
 | `h-agent office <command>` | — | a document summary, a write report, or JSON on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent connector <command>` | — | installed connectors, a check result, or the connector's own output on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent share <command>` | — | a share link (view or chat), the share list, or a revoke result on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent forge <command>` | `--json` (list/refresh) | bound PR/MR rows, a bind/refresh result, or a remove result on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent voice <file>` | `--json` | the transcript on stdout (or JSON with `--json`); diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
@@ -186,6 +190,10 @@ usage:
   h-agent team <command>         list teams, or run one over a shared board
   h-agent market <command>       install or remove plugin bundles
   h-agent office <command>       read or write Office documents natively
+  h-agent connector <command>    install, inspect or run third-party CLI connectors
+  h-agent share <command>        create, list or revoke share links (view or chat)
+  h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
+  h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
 
@@ -402,7 +410,7 @@ background command must not become a second way to run unconfined; `session_trac
 and the three context tools join when a session log is supplied; `browser_check`
 and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromium;
 `lsp` joins when `lsp.servers` has at least one usable server; `pty` joins only on
-Windows under `full-access`. Under `--ssh-fs` the unconditional set has different
+Windows and Unix under `full-access`. Under `--ssh-fs` the unconditional set has different
 membership: the five remote `fs_*` tools, remote `read_image`, remote `read_media`, `environment`,
 `verify`, `present`, `progress`, `worktree`, `shell` and `todo_write`; `verify` reads the
 remote manifest and runs the declared commands on the same host; `browser_check` joins only when
@@ -434,9 +442,9 @@ list, not a memorised number, is the authority on what this turn can do.
   keeps falling into;
 - `lsp` when `lsp.servers` has at least one server whose command exists; a
   missing command means that server is skipped, not a tool that fails every call;
-- `pty` on Windows under `full-access` only. A confined mode has no enforcer that
-  can install a write-restricted token before a ConPTY `CreateProcessW`, so it gets no
-  terminal rather than an unconfined one with a misleading label;
+- `pty` on Windows and Unix under `full-access` only. A confined mode has no enforcer that
+  can install restrictions around a ConPTY `CreateProcessW` or a Unix fork/exec pty, so it
+  gets no terminal rather than an unconfined one with a misleading label;
 
 - one tool per MCP tool, named `mcp__<server>__<tool>` with `_` escaped to `__`
   and `.` to `_dot_` (§5 of [`m5-surface`](m5-surface.md)), policy `ask` in every
@@ -591,13 +599,14 @@ than an empty diagnosis. A server whose command is missing is skipped before the
 tool is registered, and `doctor` warns instead of failing the build. Server
 stderr is discarded, not logged.
 
-`pty` is a real Windows ConPTY, not a pipe pretending to be a terminal:
+`pty` is a real pseudoterminal (Windows ConPTY; POSIX `openpty`+`fork`+`execvp` on
+Linux/macOS), not a pipe pretending to be a terminal:
 `start`/`read`/`write`/`resize`/`kill`/`status`/`list`, at most four sessions,
 output in `.h-agent/pty/<id>.log` capped at 8 MiB and read by byte offset. It is
 registered only under `full-access` because the current Windows enforcer cannot
-be installed around the pseudoconsole `CreateProcessW`; `read-only` and
-`workspace-write` deny it explicitly. Unix returns a typed unsupported error
-until a PTY implementation exists there.
+be installed around the pseudoconsole `CreateProcessW` and the Unix sandbox cannot
+wrap a forked pty; `read-only` and `workspace-write` deny it explicitly. Sessions
+are process-local: after a restart an old id returns `pty_not_found`.
 
 `shell` also takes `escalate: true`. The argument does not change what the
 sandbox mode allows: under `read-only` the call is still denied, and under
@@ -812,7 +821,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 8 | `mcp` | The MCP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped or duplicated (the reasons are in the hint), `ok` listing the accepted names. |
 | 9 | `lsp` | The LSP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped, `ok` listing the accepted names. |
 | 10 | `proxy` | HTTP(S) proxy environment variables, if any. |
-| 11 | `pty` | PTY availability. `skip` on windows/linux/darwin with the detail `shell runs on pipes, not a pty: interactive programs will not render` (the shell tool deliberately uses pipes; the M0 spike proved ConPTY works but no PTY is wired into the product); `warn` on any other platform. |
+| 11 | `pty` | PTY availability. `ok` on Windows (ConPTY wired) and on Linux/macOS (POSIX `openpty` wired), `warn` on any other platform; on Windows and Unix the tool itself is registered only in `full-access`. |
 | 12 | `office` | Whether this machine can do document work. DOCX/XLSX write and read and PPTX title-and-bullet write/text read are compiled into `h-agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
@@ -1759,7 +1768,7 @@ h-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--timeout-ms <n>] [--diff]
           [--publish] [--repo <owner/name>] [--remote <name>]
-          [--branch <name>] [--api <url>] [--as-draft] [--json]
+          [--branch <name>] [--api <url>] [--provider <name>] [--as-draft] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1777,12 +1786,13 @@ h-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file passed to OpenSSH as `-i`; requires `--verify` and `--ssh`. |
 | `--timeout-ms <n>` | integer | shell default (`120000`) | Per-command timeout, `1..600000`; only meaningful with `--verify`. |
 | `--diff` | bool | `false` | Include a unified diff excerpt, capped at 32 KiB. |
-| `--publish` | bool | `false` | Push the branch at `HEAD` and create the GitHub pull request. Requires a clean tree and `--base <branch>`. |
-| `--repo <owner/name>` | string | derived from the remote URL | Repository for the GitHub API. Must be exactly `owner/name` with safe characters. |
+| `--publish` | bool | `false` | Push the branch at `HEAD` and create the GitHub pull request or GitLab merge request. Requires a clean tree and `--base <branch>`. |
+| `--repo <owner/name>` | string | derived from the remote URL | Repository for the code-host API. Must be exactly `owner/name` with safe characters. |
 | `--remote <name>` | string | `origin` | Git remote to push to. The remote must exist and be fetchable by `git remote get-url`. |
 | `--branch <name>` | string | current branch | Branch to create at `HEAD` and push. If it already exists, it must point at `HEAD`; the base branch cannot be the head. |
-| `--api <url>` | string | `https://api.github.com` | GitHub REST API base. `http` is accepted only for loopback hosts; fragments and queries are rejected. |
-| `--as-draft` | bool | `false` | Ask GitHub to create the pull request as a draft. Requires `--publish`. |
+| `--api <url>` | string | `https://api.github.com` or `https://gitlab.com/api/v4` | Code-host REST API base. `http` is accepted only for loopback hosts; fragments and queries are rejected. |
+| `--provider <name>` | string | `auto` | `github`, `gitlab` or `auto` (picked from the remote URL or API URL). |
+| `--as-draft` | bool | `false` | Ask the code host to create the pull/merge request as a draft. Requires `--publish`. |
 | `--json` | bool | `false` | One JSON object on stdout instead of the Markdown draft. |
 | `-h`, `--help` | flag | — | Print usage on stdout, exit `0`. |
 
@@ -1810,21 +1820,24 @@ JSON carries the shell-capped output.
 
 Publish preflight is fail closed:
 
-- The token comes from `--token-stdin`, else `GITHUB_PAT`, `GITHUB_TOKEN` or
+- For GitHub the token comes from `--token-stdin`, else `GITHUB_PAT`, `GITHUB_TOKEN` or
   `GH_TOKEN`, else `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` in the file named by
   `H_AGENT_CREDENTIALS`, else the one token saved by `h-agent github save`
-  (§2.17). The token is sent only in the `Authorization` header and
-  is never printed. For an HTTPS remote, the same token is supplied to the push
-  as a scoped Git `http.extraheader` through the child environment, so it never
-  appears in argv; SSH and local remotes use their own transport.
+  (§2.17). For GitLab it comes from `--token-stdin`, else `GITLAB_TOKEN` or
+  `GL_TOKEN`, else `GITLAB_TOKEN`/`GL_TOKEN` in the `H_AGENT_CREDENTIALS` file.
+  The token is sent only in the `Authorization` (GitHub) or `PRIVATE-TOKEN`
+  (GitLab) header and is never printed. For an HTTPS remote, the same token is
+  supplied to the push as a scoped Git `http.extraheader` through the child
+  environment, so it never appears in argv; SSH and local remotes use their own
+  transport.
 - The remote and repository are resolved before any write; `--repo` is
   mandatory when the remote URL does not name `owner/name`.
 - The branch is created only after the token, remote, API and clean-tree checks
   pass. A branch that already exists at another commit is refused.
 - A verification failure, a dirty tree, a token error, a body above 65,000
   bytes or a branch/base collision stops before push.
-- `--publish` is the only path that writes a local branch, pushes, or calls
-  GitHub. The default path remains read-only.
+- `--publish` is the only path that writes a local branch, pushes, or calls the
+  code-host API. The default path remains read-only.
 - If the push succeeds but GitHub returns an error, the branch stays pushed;
   `publish.pushed` is `true` and `publish.error` says what GitHub said.
 

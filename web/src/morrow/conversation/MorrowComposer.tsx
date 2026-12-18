@@ -27,6 +27,7 @@ import { useInboxController } from '../../state/session/useInboxController';
 import type { SlashCommand } from '../../state/composer/slash';
 import { t as ui } from '../../i18n';
 import { MorrowModelPicker } from './MorrowModelPicker';
+import { VoiceButton } from '../../components/session/VoiceButton';
 import { permissionDescription, permissionLabel, needsRiskConfirmation, FULL_ACCESS_PRESET } from '../shared/approval';
 import type { PermissionPreset } from '../../api/core/protocol';
 import type { ProviderCatalog } from '../../api/providers/models';
@@ -1285,6 +1286,13 @@ export function MorrowComposer({
               <PlusIcon />
             </button>
           </div>
+          {inboxApi !== undefined ? (
+            <VoiceButton
+              className="mo-composer-voice-wrap"
+              disabled={blocked || disabled}
+              onText={(text) => changeDraft(draft.trim() === '' ? text : `${draft.trimEnd()} ${text}`)}
+            />
+          ) : null}
 
           <div className="mo-composer-permission-wrap" ref={permissionWrap}>
             <button

@@ -23,6 +23,7 @@ pub(crate) struct WebOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WebApproveMode {
     Web,
+    Auto,
     Never,
     Always,
 }
@@ -31,6 +32,7 @@ impl WebApproveMode {
     pub(super) fn as_str(self) -> &'static str {
         match self {
             WebApproveMode::Web => "web",
+            WebApproveMode::Auto => "auto",
             WebApproveMode::Never => "never",
             WebApproveMode::Always => "always",
         }
@@ -39,6 +41,7 @@ impl WebApproveMode {
     pub(super) fn parse(value: &str) -> Option<Self> {
         match value {
             "web" => Some(WebApproveMode::Web),
+            "auto" => Some(WebApproveMode::Auto),
             "never" => Some(WebApproveMode::Never),
             "always" => Some(WebApproveMode::Always),
             _ => None,
@@ -46,18 +49,20 @@ impl WebApproveMode {
     }
 
     /// Strictness order: `never` is the narrowest, `always` the widest. A
-    /// session may only choose at or below the process's startup cap.
+    /// session may only choose at or below the process's startup cap. `auto`
+    /// sits beside `web`: both escalate a denied/ask call to the browser
+    /// approver, and `auto` adds a model review in front.
     pub(super) fn rank(self) -> u8 {
         match self {
             WebApproveMode::Never => 0,
-            WebApproveMode::Web => 1,
+            WebApproveMode::Web | WebApproveMode::Auto => 1,
             WebApproveMode::Always => 2,
         }
     }
 
     /// Modes a new session may choose under this process cap, narrowest first.
     pub(super) fn allowed(self) -> Vec<String> {
-        ["never", "web", "always"]
+        ["never", "web", "auto", "always"]
             .into_iter()
             .filter(|mode| {
                 WebApproveMode::parse(mode)
@@ -170,6 +175,7 @@ pub(super) fn web_approve_mode(
 ) -> std::result::Result<WebApproveMode, i32> {
     match raw {
         "" | "web" => Ok(WebApproveMode::Web),
+        "auto" => Ok(WebApproveMode::Auto),
         "never" => Ok(WebApproveMode::Never),
         "always" => Ok(WebApproveMode::Always),
         "prompt" => Err(usage_error(
@@ -178,7 +184,7 @@ pub(super) fn web_approve_mode(
         )),
         other => Err(usage_error(
             stderr,
-            &format!("unknown --approve value {other:?}: use web, never or always"),
+            &format!("unknown --approve value {other:?}: use web, auto, never or always"),
         )),
     }
 }

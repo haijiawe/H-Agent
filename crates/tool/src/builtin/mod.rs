@@ -54,6 +54,8 @@ pub mod worktree;
 
 #[path = "runtime/computer.rs"]
 pub mod computer;
+#[path = "runtime/computer_policy.rs"]
+pub mod computer_policy;
 #[path = "runtime/job.rs"]
 pub mod job;
 #[path = "runtime/pty.rs"]
@@ -103,7 +105,9 @@ pub use checkpoint::{
     CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE,
     CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE,
 };
-pub use computer::{ComputerTool, COMPUTER_CODE_FAILED, COMPUTER_CODE_UNAVAILABLE};
+pub use computer::{
+    ComputerTool, COMPUTER_CODE_DENIED, COMPUTER_CODE_FAILED, COMPUTER_CODE_UNAVAILABLE,
+};
 pub use danger::{dangerous, Dangerous};
 pub use data::{
     DataInspectTool, CODE_DATA_MALFORMED, CODE_DATA_UNSUPPORTED, DEFAULT_SAMPLE_ROWS,
@@ -224,6 +228,9 @@ pub struct Options {
     /// Somewhere a human can be reached. Without it ask_user is not registered:
     /// a question nobody can answer must be a missing tool, not a failing one.
     pub asker: Option<Arc<dyn Asker>>,
+    /// Per-turn observed-file state for read-before-write protection. `None`
+    /// keeps the historical unconditional file mutations.
+    pub fs_observation: Option<Arc<crate::observation::ObservedFiles>>,
 }
 
 impl Options {
@@ -337,6 +344,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
         }
         let mut edit = FsEdit::new();
         let mut write = FsWrite::new();
+        let mut read = FsRead::new();
         if let Some(session) = &receipt_session {
             edit = edit.with_receipts(options.data_dir.join("receipts").join("fs_edit"), session);
             write =
@@ -349,8 +357,14 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
                 session,
             );
         }
+        if let Some(observation) = &options.fs_observation {
+            read = read.with_observation(Arc::clone(observation));
+            write = write.with_observation(Arc::clone(observation));
+            edit = edit.with_observation(Arc::clone(observation));
+            patch = patch.with_observation(Arc::clone(observation));
+        }
         vec![
-            Arc::new(FsRead),
+            Arc::new(read),
             Arc::new(write),
             Arc::new(edit),
             Arc::new(patch),
@@ -464,7 +478,9 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // Desktop input is not confinable, so it follows the terminal: Windows and
     // full-access only. Remote file mode has no local desktop to drive.
     if options.computer && options.remote_fs.is_none() {
-        tools.push(Arc::new(ComputerTool::new(limits)));
+        tools.push(Arc::new(
+            ComputerTool::new(limits).with_data_dir(options.data_dir.clone()),
+        ));
     }
 
     if !files_remote {

@@ -12,6 +12,7 @@ export const EN_EXTRA_MORROW: Record<string, string> = {
   "morrow.host.files.emptyNote": "The file workbench reads the active session's workspace. Pick a session on the left first.",
   "morrow.host.files.loading": "Loading the file workbench…",
   "morrow.host.preview": "Browser preview",
+  "morrow.host.desktop": "Desktop preview",
   "morrow.host.panelError": "This panel failed to load; the host and the other panels are still running.",
   "morrow.host.panelRetry": "Reload panel",
   "morrow.host.preview.empty": "No session to preview yet",

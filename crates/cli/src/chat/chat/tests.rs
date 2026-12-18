@@ -670,6 +670,72 @@ fn call_locator_falls_back_when_the_call_predates_its_cursor() {
 /// A cancelled/timed-out/error ask is an audit fact with its own decidedBy;
 /// it must never reuse the approver's name. This pins lead decision m00378.
 #[test]
+fn browser_approval_requests_carry_the_host_deadline() {
+    let (store, _path) = temp_store();
+    let log: Arc<dyn EventLog> = store.clone();
+    let approver = RecordingApprover::new(
+        Arc::clone(&log),
+        "s-test".to_string(),
+        Arc::new(FailingApprover(
+            "cancelled: operator stopped the ask".to_string(),
+        )),
+        "web",
+        true,
+    )
+    .with_timeout_ms(30_000);
+    let request = ApprovalRequest {
+        call: ToolCall::new(
+            "call-timed",
+            "shell",
+            json!({"cmd": "echo hi"}),
+            "D:/workspace",
+        ),
+        reason: "need to run".to_string(),
+        approval_id: String::new(),
+    };
+    let _ = approver.approve(request);
+    let events = store.read_all().unwrap();
+    let asks: Vec<_> = events
+        .iter()
+        .filter(|e| e.typ == EventType::APPROVAL_REQUEST.as_str())
+        .collect();
+    assert_eq!(asks.len(), 1);
+    let payload = asks[0].payload.as_ref().unwrap();
+    assert_eq!(
+        payload.get("timeoutMs").and_then(Value::as_u64),
+        Some(30_000)
+    );
+
+    // Without the builder the key is absent, not null: older requests and CLI
+    // prompt approvals must keep the exact shape readers already parse.
+    let plain = RecordingApprover::new(
+        Arc::clone(&log),
+        "s-test".to_string(),
+        Arc::new(FailingApprover("nope".to_string())),
+        "prompt",
+        false,
+    );
+    let plain_request = ApprovalRequest {
+        call: ToolCall::new(
+            "call-plain",
+            "shell",
+            json!({"cmd": "echo hi"}),
+            "D:/workspace",
+        ),
+        reason: "need to run".to_string(),
+        approval_id: String::new(),
+    };
+    let _ = plain.approve(plain_request);
+    let events = store.read_all().unwrap();
+    let plain_ask = events
+        .iter()
+        .rfind(|e| e.typ == EventType::APPROVAL_REQUEST.as_str())
+        .expect("plain request row");
+    let payload = plain_ask.payload.as_ref().unwrap();
+    assert!(payload.get("timeoutMs").is_none());
+}
+
+#[test]
 fn cancelled_ask_records_decided_by_cancelled() {
     let (store, _path) = temp_store();
     let log: Arc<dyn EventLog> = store.clone();

@@ -20,6 +20,7 @@ export type HostPanelId =
   | 'jobs'
   | 'git'
   | 'preview'
+  | 'desktop'
   | 'terminal';
 
 export type HostPreset = 'general' | 'coding';
@@ -50,6 +51,7 @@ export const HOST_PANELS: readonly HostPanelMeta[] = [
   { id: 'jobs', labelKey: 'morrow.host.jobs', glyph: '⧉', defaultDock: 'right' },
   { id: 'git', labelKey: 'morrow.git.title', glyph: '◆', defaultDock: 'right' },
   { id: 'preview', labelKey: 'morrow.host.preview', glyph: '◫', defaultDock: 'right' },
+  { id: 'desktop', labelKey: 'morrow.host.desktop', glyph: '▣', defaultDock: 'right' },
   { id: 'terminal', labelKey: 'morrow.terminal.title', glyph: '❯', defaultDock: 'bottom' },
 ];
 
@@ -117,7 +119,7 @@ export const HOST_PRESETS: Record<HostPreset, {
   // 协作台默认：左栏会话 + 中列对话 + 右栏详情。右栏以「运行」为首屏，
   // 打开就能看到计划、工具、子代理、交付和团队，而不是空着一张画布。
   general: {
-    right: ['files', 'terminal', 'plan', 'run', 'manuscript', 'preview'],
+    right: ['files', 'terminal', 'plan', 'run', 'manuscript', 'preview', 'desktop'],
     bottom: [],
     activeRight: 'run',
     activeBottom: null,

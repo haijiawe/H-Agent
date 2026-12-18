@@ -837,10 +837,11 @@ fn check_pty() -> Check {
         .with_hint("a Windows build older than 10 1809 has no CreatePseudoConsole; pty.start then reports unsupported"),
         "linux" | "macos" => Check::new(
             "pty",
-            Status::Skip,
-            "pty is Windows-only today; Unix sessions return a typed unsupported error",
+            Status::Ok,
+            "POSIX pty is wired (openpty + fork/exec); the pty tool is registered only in \
+             full-access because the Unix sandbox cannot wrap a forked pseudoterminal",
         )
-        .with_hint("shell still runs on pipes, so interactive programs will not render"),
+        .with_hint("a stripped-down kernel without /dev/ptmx will fail openpty; pty.start reports the OS error"),
         other => Check::new("pty", Status::Warn, format!("unsupported platform {other}"))
             .with_hint("interactive terminal will fall back to pipes"),
     }

@@ -97,9 +97,15 @@ impl Tool for SkillTool {
             return self.read_file(skill, want);
         }
 
-        // Loaded at call time, so wiring 50 skills reads no files and an edited
-        // SKILL.md is picked up by the next call instead of after a restart.
-        let loaded = match skill.load() {
+        // Built-in skills carry their body inline (`path` is empty); scanned
+        // skills are loaded at call time so an edited SKILL.md is picked up by
+        // the next call instead of after a restart.
+        let loaded = if skill.path.trim().is_empty() && !skill.body.trim().is_empty() {
+            Ok(skill.clone())
+        } else {
+            skill.load()
+        };
+        let loaded = match loaded {
             Ok(loaded) => loaded,
             Err(err) => {
                 return ToolResult::error(
@@ -317,7 +323,48 @@ pub(super) fn restrict_skills(set: &mut SkillSet, requested: &[String]) -> Vec<S
     missing
 }
 
+#[cfg(test)]
 pub(super) fn skill_tool(set: SkillSet, limits: Limits) -> SkillTool {
+    skill_tool_with_builtins(set, limits, Vec::new())
+}
+
+/// The provider's own `computer-use` skill, offered whenever the desktop tool
+/// is registered. A scanned skill with the same name wins so an operator can
+/// override the wording without editing the binary.
+pub(super) fn builtin_computer_use_skill() -> Skill {
+    const BODY: &str = "\
+# Computer use
+
+Use the `computer` tool to observe and drive the Windows desktop. It only exists in
+full-access mode, so every action affects the real desktop.
+
+1. Call `action: \"windows\"` to see visible top-level windows with their handles and rectangles.
+2. Call `action: \"focus\"` with a handle before typing. If Windows refuses, say so; do not
+   pretend the window is focused.
+3. Call `action: \"screenshot\"` and then `read_image` on the returned path before acting.
+4. Act in small steps: `move`, `click`, `drag`, `scroll`, `type`, `key`. Coordinates are
+   physical pixels on the primary monitor only. Wait briefly and take another screenshot
+   after each state-changing action instead of chaining blind inputs.
+5. Prefer keyboard shortcuts and visible controls over coordinates when possible. Stop and
+   report the error when a call returns `computer_failed` or `computer_unavailable`.
+
+Never use the desktop to bypass a tool's approval or to touch credentials, payment pages,
+or system security settings without the user's explicit instruction for that action.";
+    Skill {
+        name: "computer-use".into(),
+        description: "Drive the Windows desktop with the computer tool: list/focus windows, screenshot, click, drag, scroll, type and key safely.".into(),
+        dir: String::new(),
+        path: String::new(),
+        body: BODY.into(),
+        files: Vec::new(),
+    }
+}
+
+pub(super) fn skill_tool_with_builtins(
+    set: SkillSet,
+    limits: Limits,
+    builtins: Vec<Skill>,
+) -> SkillTool {
     let mut by_name = BTreeMap::new();
     let mut names = Vec::new();
     for skill in set.skills {
@@ -331,6 +378,14 @@ pub(super) fn skill_tool(set: SkillSet, limits: Limits) -> SkillTool {
         }
         names.push(skill.name.clone());
         by_name.insert(skill.name.clone(), skill);
+    }
+    for skill in builtins {
+        let name = skill.name.trim().to_string();
+        if name.is_empty() || by_name.contains_key(&name) {
+            continue;
+        }
+        names.push(name.clone());
+        by_name.insert(name, skill);
     }
     names.sort();
     let description = skill_description(&names, &by_name);

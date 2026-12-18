@@ -57,6 +57,8 @@ pub mod office;
 pub mod officecmd;
 #[path = "office/office_fmt.rs"]
 pub mod officefmt;
+#[path = "office/office_tools.rs"]
+pub mod officetools;
 
 // collaboration: teams, subagents, experts and their process handles
 #[path = "collaboration/control.rs"]
@@ -128,6 +130,11 @@ pub mod github_credential;
 pub mod githubcmd;
 #[path = "delivery/pr_cmd.rs"]
 pub mod prcmd;
+
+// periphery: operator-configured bridges (connectors, webhooks, IM, shares,
+// voice input and dynamic UI plugins)
+#[path = "periphery/mod.rs"]
+pub mod periphery;
 #[path = "delivery/verify_cmd.rs"]
 pub mod verifycmd;
 
@@ -406,6 +413,10 @@ usage:
   h-agent team <command>         list teams, or run one over a shared board
   h-agent market <command>       install or remove plugin bundles
   h-agent office <command>       read or write Office documents natively
+  h-agent connector <command>    install, inspect or run third-party CLI connectors
+  h-agent share <command>        create, list or revoke share links (view or chat)
+  h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
+  h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
 
@@ -490,6 +501,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "subagent" => subagentcmd::run(&args[1..], stdout, stderr),
         "team" => teamcmd::run(&args[1..], stdout, stderr),
         "market" => marketcmd::run(&args[1..], stdout, stderr),
+        "connector" => periphery::connector::run_cli(&args[1..], stdout, stderr),
+        "share" => periphery::share::run_cli(&args[1..], stdout, stderr),
+        "forge" => periphery::forge::run_cli(&args[1..], stdout, stderr),
+        "voice" => periphery::voice::run_cli(&args[1..], stdout, stderr),
         "session" => sessioncmd::run(&args[1..], stdout, stderr),
         "trace" => tracecmd::run(&args[1..], stdout, stderr),
         "cost" => costcmd::run(&args[1..], stdout, stderr),

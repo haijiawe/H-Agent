@@ -13,7 +13,7 @@ api/
 ├─ control/        capabilities、capabilityAdmin、control、doctor、health、
 │                  inbox、maintenance、usage
 ├─ collaboration/  subagents、teams
-├─ workspace/      workbench（文件/diff/保存）、workbenches（能力包目录）
+├─ workspace/      workbench（文件/diff/保存）、workbenches（能力包目录）、pick、desktop（投屏状态）
 ├─ delivery/       delivery（verify/pr 报告）、goal、presents、schedules
 └─ providers/      providers（模型线路）、models（日志里见过的模型）
 ```

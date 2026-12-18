@@ -218,6 +218,16 @@ describe('AgentClient', () => {
     expect(bodies).toEqual([JSON.stringify({ decision: 'allow' }), JSON.stringify({ decision: 'deny' })]);
   });
 
+  it('posts a hold to the same approval route without writing a decision', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ approvalId: 'a1', held: true }));
+    const client = new AgentClient({ token: 'tok', fetchImpl });
+    await client.holdApproval('s 1', 'a 1');
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toContain('/api/sessions/s%201/approvals/a%201');
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(JSON.stringify({ decision: 'hold' }));
+  });
+
   it('builds the stream URL with the last applied seq', () => {
     expect(streamUrl('http://127.0.0.1:8848', 'sess 1', 42)).toBe(
       'ws://127.0.0.1:8848/api/sessions/sess%201/stream?after=42',
@@ -269,6 +279,58 @@ describe('client route paths', () => {
     await Promise.resolve(call(client)).catch(() => undefined);
 
     expect(fetchImpl.mock.calls[0]?.[0]).toBe(path);
+  });
+});
+
+describe('desktop preview client', () => {
+  it('decodes the state and asks for the frame as a no-store blob with auth', async () => {
+    const state = {
+      width: 1920,
+      height: 1080,
+      pointer: { x: 10, y: 20, action: 'click', atMs: 5 },
+      drag: null,
+    };
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/frame')) {
+        return new Response(new Uint8Array([0x42, 0x4d]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/bmp', [HeaderVersion]: String(Version) },
+        });
+      }
+      return jsonResponse(state, { headers: { [HeaderVersion]: String(Version) } });
+    });
+    const client = new AgentClient({ token: 'tok', fetchImpl });
+
+    const decoded = await client.desktopState();
+    expect(decoded.width).toBe(1920);
+    expect(decoded.pointer?.action).toBe('click');
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('/api/desktop/state');
+
+    const blob = await client.desktopFrame();
+    expect(blob.size).toBe(2);
+    const init = fetchImpl.mock.calls[1]?.[1];
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('/api/desktop/frame');
+    expect(init?.cache).toBe('no-store');
+    expect((init?.headers as Record<string, string> | undefined)?.['Accept']).toBe('image/bmp');
+    expect((init?.headers as Record<string, string> | undefined)?.['Authorization']).toBe(
+      'Bearer tok',
+    );
+  });
+
+  it('surfaces a 501 as an ApiError with the server code', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      jsonResponse(
+        { error: { code: 'not_implemented', message: 'desktop preview is not available' } },
+        { status: 501 },
+      ),
+    );
+    const client = new AgentClient({ token: 'tok', fetchImpl });
+
+    await expect(client.desktopState()).rejects.toMatchObject({
+      code: 'not_implemented',
+      status: 501,
+    });
+    await expect(client.desktopFrame()).rejects.toMatchObject({ status: 501 });
   });
 });
 

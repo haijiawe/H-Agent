@@ -41,6 +41,13 @@ const PRESETS: &[Preset] = &[
         approve: "web",
     },
     Preset {
+        value: "auto",
+        name: "auto",
+        description: "The model reviews each tool call first; denied calls are escalated for your approval. Runs tools with full file access.",
+        sandbox: "full-access",
+        approve: "auto",
+    },
+    Preset {
         value: "danger-full-access",
         name: "danger-full-access",
         description: "Full file access without approval prompts.",
@@ -50,7 +57,7 @@ const PRESETS: &[Preset] = &[
 ];
 
 /// Machine values, in table order, for tests and route documentation.
-pub(super) const VALUES: &[&str] = &["read-only", "workspace-write", "danger-full-access"];
+pub(super) const VALUES: &[&str] = &["read-only", "workspace-write", "auto", "danger-full-access"];
 
 /// The complete catalog for this process. `default_sandbox` is what a session
 /// with nothing recorded runs under.

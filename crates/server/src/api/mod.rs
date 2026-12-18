@@ -222,6 +222,11 @@ pub struct Options {
     /// server was embedded without a CLI, so the route answers 501 rather than
     /// inventing checks it cannot run.
     pub doctor_admin: Option<crate::doctor_route::AdminHandle>,
+    /// The read-only desktop preview for `/api/desktop/state` and
+    /// `/api/desktop/frame`. `None` means this process has no desktop surface
+    /// (read-only or remote sessions, or an embedded server), so the routes
+    /// answer 501 instead of capturing someone else's screen.
+    pub desktop_admin: Option<crate::desktop_route::AdminHandle>,
     /// The derived session index. `None` means this server was embedded without
     /// a CLI, so the index routes answer 501 instead of reading a data
     /// directory they were never told about.
@@ -279,6 +284,11 @@ pub struct Options {
     /// supplies a remote implementation so the file panel and the model's
     /// `fs_*` tools describe the same tree.
     pub workspace_backend: Option<crate::workspace_route::SharedBackend>,
+    /// The CLI-owned periphery handle behind `/api/periphery/*` and the public
+    /// webhook, IM and share routes. `None` means this process was embedded
+    /// without the CLI, so those routes answer 503 instead of pretending the
+    /// capability exists.
+    pub periphery_admin: Option<std::sync::Arc<dyn crate::periphery::Admin>>,
 }
 
 impl Default for Options {
@@ -298,6 +308,7 @@ impl Default for Options {
             capabilities: crate::capabilities::Report::default(),
             providers: crate::providers_route::Report::default(),
             doctor_admin: None,
+            desktop_admin: None,
             index_admin: None,
             provider_admin: None,
             folder_admin: None,
@@ -309,6 +320,7 @@ impl Default for Options {
             default_approve: String::new(),
             workspace_write: false,
             workspace_backend: None,
+            periphery_admin: None,
         }
     }
 }

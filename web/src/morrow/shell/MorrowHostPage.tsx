@@ -332,6 +332,7 @@ export function MorrowHostPage({
       {...(live === null ? {} : { onFork: live.forkAt, onFeedback: live.recordFeedback })}
       pendingApproval={live?.pendingApproval ?? null}
       onDecideApproval={live?.decide}
+      onHoldApproval={live?.holdApproval}
       retryPrompt={retryPrompt}
       actionError={live?.actionError ?? null}
       onDismissActionError={live?.clearActionError}

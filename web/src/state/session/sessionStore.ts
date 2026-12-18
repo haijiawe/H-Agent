@@ -794,6 +794,22 @@ export class SessionStore {
     }
   }
 
+  /**
+   * Cancel the host deadline for the pending card once the person starts
+   * interacting with it. Not an answer: the request stays pending, so there is
+   * no local state transition and a failure is swallowed rather than shown.
+   */
+  async holdApproval(approvalId: string): Promise<boolean> {
+    const hold = this.options.api.holdApproval;
+    if (hold === undefined) return false;
+    try {
+      await hold.call(this.options.api, this.options.sessionId, approvalId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Events seen so far, for tests and diagnostics. */
   eventList(): readonly Event[] {
     return this.machine.state.events;

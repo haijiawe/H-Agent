@@ -8,6 +8,11 @@ description: 用内置的 `h-agent office` 原生读写 DOCX/XLSX，读写 PPTX 
 H-Agent 内置 `h-agent office`，直接生成和解析 OOXML 包。创建和读取 DOCX/XLSX，
 以及写 PPTX 的标题与要点，不需要 Python，不需要 Office 安装，也不需要联网。
 
+在 `h-agent chat` / `h-agent web` 里优先用模型工具 `office_read({path, sheet?})` 与
+`office_write({path, spec, overwrite?})`：参数和结果与下面的 CLI 同构，`spec` 直接传 JSON 对象，
+`office_write` 默认拒绝覆盖已有文件（确认要覆盖时传 `overwrite: true`）。工具不可用（例如只启用了
+shell 的宿主或独立脚本）时，再用下面的 `h-agent office` 命令。
+
 先记住能力边界：
 
 - **DOCX**：写段落、标题、表格；读段落、表格。

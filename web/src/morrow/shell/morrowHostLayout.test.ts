@@ -39,7 +39,7 @@ describe('morrowHostLayout', () => {
   it('starts in General with the right detail rail open and no bottom dock', () => {
     const layout = defaultHostLayout();
     expect(layout.preset).toBe('general');
-    expect(layout.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview']);
+    expect(layout.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview', 'desktop']);
     expect(layout.bottom).toEqual([]);
     expect(layout.activeRight).toBe('run');
     expect(layout.activeBottom).toBeNull();
@@ -60,6 +60,7 @@ describe('morrowHostLayout', () => {
       'jobs',
       'git',
       'preview',
+      'desktop',
       'terminal',
     ]);
   });
@@ -116,7 +117,7 @@ describe('morrowHostLayout', () => {
     expect(coding.rightOpen).toBe(true);
     expect(coding.bottomOpen).toBe(true);
     const general = applyHostPreset(coding, 'general');
-    expect(general.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview']);
+    expect(general.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview', 'desktop']);
     expect(general.bottom).toEqual([]);
     expect(general.activeRight).toBe('run');
     expect(general.rightOpen).toBe(true);
@@ -214,7 +215,7 @@ describe('morrowHostLayout', () => {
       preset: 'general',
       sizes: { left: 248, right: 420, bottom: 190 },
     });
-    expect(oldGeneral.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview']);
+    expect(oldGeneral.right).toEqual(['files', 'terminal', 'plan', 'run', 'manuscript', 'preview', 'desktop']);
     expect(oldGeneral.activeRight).toBe('run');
     expect(oldGeneral.rightOpen).toBe(true);
   });

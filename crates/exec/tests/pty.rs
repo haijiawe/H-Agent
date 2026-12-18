@@ -1,4 +1,4 @@
-//! Live ConPTY acceptance. Run on Windows with a real console host:
+//! Live pseudoterminal acceptance. Run with a real console/PTY host:
 //!
 //! `cargo test -p h-agent-exec --offline --test pty -- --ignored --nocapture`
 
@@ -8,12 +8,8 @@ use std::time::{Duration, Instant};
 use h_agent_exec::{PtyOptions, PtySession, Stream};
 
 #[test]
-#[ignore = "requires a Windows host with ConPTY (Windows 10 1809 or newer)"]
+#[ignore = "requires a host with ConPTY (Windows 10 1809+) or POSIX openpty"]
 fn a_conpty_session_runs_a_command_and_returns_its_output() {
-    if !cfg!(windows) {
-        eprintln!("SKIP: ConPTY is Windows-only");
-        return;
-    }
     let output = Arc::new(Mutex::new(Vec::<u8>::new()));
     let sink = Arc::clone(&output);
     let observer: h_agent_exec::Observer = Arc::new(move |stream, bytes| {

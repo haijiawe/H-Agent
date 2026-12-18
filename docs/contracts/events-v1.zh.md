@@ -169,7 +169,7 @@ v1 的类型目录是**开放的**。今天 `H-Agent` 里这五十三种类型�
 | `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `interrupted`（取消的流留下了部分内容时为 `true`）、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
 | `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象），可选的 `parent`（发起它的那次 `run_script` 调用的 `callId`——§4.0.27） |
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2），可选的 `parent`（§4.0.27） |
-| `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`，可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
+| `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`（宿主截止时间；HTTP 宿主在未被 hold 时追加 `timeout` 拒绝，api.md §4.7），可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
 | `approval/decision` | 用户答复了 | `approvalId`、`callId`、`decision`（`allow` \| `deny`）、`decidedBy`，可选的 `note` |
 | `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围），可选的 `regions`（被折叠范围的有限地图 — §5.1），可选的 `meta`（`{model?, usage?}`） |
 | `error` | 框架让某一步失败了 | `message`，可选的 `code`、`retryable`、`category`（`retryable` \| `configuration` \| `terminal`）、`nextAction` |
@@ -295,8 +295,17 @@ v1 的类型目录是**开放的**。今天 `H-Agent` 里这五十三种类型�
 记录它们；浏览器经 HTTP 答复，所以请求处理器在回包**之前**追加决定——同意必须在发出
 200 之前就在日志里，否则点击与响应之间的一次重启就会丢掉日志存在的意义所要保存的那个
 答复。自己记录决定的审批者用 `tool.DecisionRecorder` 声明这一点，循环于是只写请求。
-两个写者会把一次点击变成两条记录，让审计无法说清一个人被问了几次。*超时*仍然由循环
-记录成带 `note` 的 `deny`：「没人答复」是循环没能拿到答案，不是任何人的决定。
+两个写者会把一次点击变成两条记录，让审计无法说清一个人被问了几次。*超时*记录成
+`deny`，永远不是人的决定：审批循环在自己的等待放弃时写它，HTTP 宿主在请求的 `timeoutMs`
+到期且没人答复、也没有被 hold 时写它（`decidedBy: "timeout"`）。「没人答复」是没有决定，
+不是任何人做的决定。
+
+`approval/request` 上的 `timeoutMs` 表示一个归宿主所有的截止时间。HTTP 宿主在追加请求时
+武装定时器；如果截止时间到了仍没有决定、也没有被 hold，它追加同一条 `decidedBy: "timeout"`
+的 `deny`。`POST /api/sessions/{id}/approvals/{approvalId}` 带 `decision: "hold"`
+（api.md §4.7）会立起一个 hold 标志并取消该定时器，不追加任何事件；请求保持待决，之后仍可
+回答。hold 在定时器武装之前到达时同样会留下已立起的标志，因此定时器根本不会启动。与审批
+卡片的交互会 hold 一次定时请求。
 
 提问是一种同意请求，只不过它等的不是「是/否」而是文字：`ask_user` 写的 `approval/request` 带 `kind: "question"`，答案沿 decision 的 `note` 回来。于是弹窗、路由以及「每个 approvalId 恰好一条 decision」都沿用同一套机制——另起一对事件只会是同一种阻塞的另一个名字。只有 `decision: "allow"` 而没有 `note` 等于什么都没答，所以各个界面都拒绝提交空回答。
 

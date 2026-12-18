@@ -26,3 +26,4 @@ h-agent-tool = { path = "../tool" }
 h-agent-workbench = { path = "../workbench" }
 serde.workspace = true
 serde_json.workspace = true
+regex.workspace = true

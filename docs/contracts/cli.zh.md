@@ -107,6 +107,10 @@ agent <command> [flags]
 | `h-agent team <command>` | — | stdout 上的团队列举、worker 报告或工作板描述 | `0`、`1` 或 `2` |
 | `h-agent market <command>` | — | stdout 上已安装的 bundle、搜索命中、安装结果或漂移 | `0`、`1` 或 `2` |
 | `h-agent office <command>` | — | stdout 上的文档摘要、写入报告或 JSON；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent connector <command>` | — | stdout 上已安装连接器、检查结果或连接器自身输出；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent share <command>` | — | stdout 上的分享链接（view 或 chat）、分享列表或撤销结果；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent forge <command>` | `--json`（list/refresh） | stdout 上的 PR/MR 绑定行、绑定/刷新结果或解绑结果；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent voice <file>` | `--json` | stdout 上的转写文本（`--json` 时为 JSON）；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent mcp <command>` | — | stdout 上的授权 URL、状态块或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent help` | `-h`, `--help`、完全不带参数 | stdout 上的用法文本 | `0` |
@@ -176,6 +180,10 @@ usage:
   h-agent team <command>         list teams, or run one over a shared board
   h-agent market <command>       install or remove plugin bundles
   h-agent office <command>       read or write Office documents natively
+  h-agent connector <command>    install, inspect or run third-party CLI connectors
+  h-agent share <command>        create, list or revoke share links (view or chat)
+  h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
+  h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
 
@@ -356,7 +364,7 @@ stdout/stderr 的分工是契约：
 `read_image`、`read_media`、`read_pdf`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint` 与 `repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
-加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`pty` 只在 Windows `full-access` 加入。
+加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
@@ -376,8 +384,8 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
   工具缺席：它们的运行时是平台能力，一个只能失败的工具是模型会反复掉进去的陷阱；
 - 当 `lsp.servers` 至少有一个命令存在的服务器时的 `lsp`；命令缺失的服务器被跳过，而不是变成一个
   每次调用都失败的工具；
-- 只在 Windows `full-access` 下的 `pty`。受限模式没有能在 ConPTY `CreateProcessW` 之前装好
-  写受限令牌的执行器，所以它拿不到终端，而不是拿一个标签骗人的无约束终端；
+- 只在 Windows/Unix `full-access` 下的 `pty`。受限模式没有能在 ConPTY `CreateProcessW` 或 Unix
+  fork/exec 伪终端之前装好限制的执行器，所以它拿不到终端，而不是拿一个标签骗人的无约束终端；
 
 - 每个 MCP 工具一个工具，命名 `mcp__<server>__<tool>`，其中 `_` 转义为 `__`，`.` 转义为
   `_dot_`（[`m5-surface`](m5-surface.md) §5），任何模式下策略都是 `ask`；
@@ -499,11 +507,12 @@ pull `textDocument/diagnostic`；服务器不支持时返回 `lsp_unsupported`�
 命令缺失的服务器在注册工具前就被跳过，`doctor` 只警告、不拒绝启动。服务器 stderr 被丢弃，
 不写日志。
 
-`pty` 是真实的 Windows ConPTY，不是假装终端的管道：`start`/`read`/`write`/`resize`/`kill`/
-`status`/`list`，最多四个会话，输出写到 `.h-agent/pty/<id>.log`，8 MiB 封顶、按字节偏移读。
+`pty` 是真实伪终端（Windows ConPTY / Unix `openpty`+`fork`+`execvp`），不是假装终端的管道：
+`start`/`read`/`write`/`resize`/`kill`/`status`/`list`，最多四个会话，输出写到
+`.h-agent/pty/<id>.log`，8 MiB 封顶、按字节偏移读。
 它只在 `full-access` 注册，因为当前 Windows 执行器装不进 pseudoconsole 的
-`CreateProcessW`；`read-only` 与 `workspace-write` 显式 deny。Unix 在实现 PTY 之前返回
-typed unsupported。
+`CreateProcessW`，Unix 沙箱也无法包裹 fork/exec 的伪终端；`read-only` 与 `workspace-write`
+显式 deny。会话表是进程本地的，重启后旧 id 返回 `pty_not_found`。
 
 `shell` 还接受 `escalate: true`。这个参数不改变沙箱模式放行什么：在 `read-only` 下调用仍然
 被拒绝，在 `workspace-write` 下普通的 shell 调用仍然 allow。它做的事是把一次本来会 allow 的
@@ -683,7 +692,7 @@ flag：
 | 8 | `mcp` | 只看 MCP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃或重复时是 `warn`（原因在 hint 里），`ok` 时列出被接受的名字。 |
 | 9 | `lsp` | 只看 LSP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃时是 `warn`，`ok` 时列出被接受的名字。 |
 | 10 | `proxy` | HTTP(S) 代理环境变量，如果有。 |
-| 11 | `pty` | PTY 可用性。在 windows/linux/darwin 上是 `skip`，细节是 `shell runs on pipes, not a pty: interactive programs will not render`（shell 工具刻意用管道；M0 的试验证明 ConPTY 能用，但产品里没有接 PTY）；其他任何平台上都是 `warn`。 |
+| 11 | `pty` | PTY 可用性。Windows 报 `ok`（ConPTY 已接线），Linux/macOS 报 `ok`（POSIX `openpty` 已接线），其他平台报 `warn`；两边都只在 `full-access` 注册工具。 |
 | 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写与 PPTX 标题/要点写入、文本读取已编进 `h-agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
 | 13 | `general.office` | 不依赖外部程序的原生文档路径是否完整：DOCX/XLSX/PPTX 全部就绪时是 `ok`，否则是 `skip` 并带上缺什么的汇总。格式转换由 `office` 那一行报告，不在这里。 |
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
@@ -1480,7 +1489,7 @@ h-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
           [--ssh <target> --ssh-workspace <dir>] [--ssh-port <n>] [--ssh-identity <path>]
           [--timeout-ms <n>] [--diff]
           [--publish] [--repo <owner/name>] [--remote <name>]
-          [--branch <name>] [--api <url>] [--as-draft] [--json]
+          [--branch <name>] [--api <url>] [--provider <name>] [--as-draft] [--json]
 ```
 
 | 旗标 | 类型 | 默认 | 含义 |
@@ -1498,12 +1507,13 @@ h-agent pr --session <id> [--data-dir <dir>] [--workspace <dir>] [--base <ref>]
 | `--ssh-identity <path>` | string | `~/.ssh/config` | 传给 OpenSSH 的身份文件（`-i`）；需要 `--verify` 与 `--ssh`。 |
 | `--timeout-ms <n>` | integer | shell 默认（`120000`） | 每条命令的超时，`1..600000`；只在带 `--verify` 时有意义。 |
 | `--diff` | bool | `false` | 附上一段 unified diff 摘录，上限 32 KiB。 |
-| `--publish` | bool | `false` | 推送 `HEAD` 所在分支并创建 GitHub pull request。需要干净工作树和 `--base <branch>`。 |
-| `--repo <owner/name>` | string | 从 remote URL 推导 | GitHub API 的目标仓库。必须恰好是 `owner/name`，字符安全。 |
+| `--publish` | bool | `false` | 推送 `HEAD` 所在分支并创建 GitHub pull request 或 GitLab merge request。需要干净工作树和 `--base <branch>`。 |
+| `--repo <owner/name>` | string | 从 remote URL 推导 | 代码托管 API 的目标仓库。必须恰好是 `owner/name`，字符安全。 |
 | `--remote <name>` | string | `origin` | 要推送的 git remote。remote 必须存在，且 `git remote get-url` 能读到。 |
 | `--branch <name>` | string | 当前分支 | 在 `HEAD` 处创建并推送的分支。若已存在，必须指向 `HEAD`；base 不能与 head 相同。 |
-| `--api <url>` | string | `https://api.github.com` | GitHub REST API 基地址。只有 loopback 主机接受 `http`；拒绝 fragment 和 query。 |
-| `--as-draft` | bool | `false` | 让 GitHub 把 pull request 创建为草稿。需要 `--publish`。 |
+| `--api <url>` | string | `https://api.github.com` 或 `https://gitlab.com/api/v4` | 代码托管 REST API 基地址。只有 loopback 主机接受 `http`；拒绝 fragment 和 query。 |
+| `--provider <name>` | string | `auto` | `github`、`gitlab` 或 `auto`（按 remote URL 或 API URL 推断）。 |
+| `--as-draft` | bool | `false` | 让代码托管把 pull/merge request 创建为草稿。需要 `--publish`。 |
 | `--json` | bool | `false` | stdout 上输出一个 JSON 对象，而不是 Markdown 草稿。 |
 | `-h`, `--help` | flag | — | 在 stdout 上打印用法，退出 `0`。 |
 
@@ -1524,11 +1534,13 @@ head、base、status 与 diff stat）、**Verification**（未运行、通过、
 
 publish 的预检是 fail closed：
 
-- token 来自 `--token-stdin`；否则 `GITHUB_PAT`、`GITHUB_TOKEN` 或 `GH_TOKEN`；否则
+- GitHub 的 token 来自 `--token-stdin`；否则 `GITHUB_PAT`、`GITHUB_TOKEN` 或 `GH_TOKEN`；否则
   `H_AGENT_CREDENTIALS` 所指文件里的 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN`；最后才是
-  `h-agent github save`（§2.17）保存的那一个。token 只放进 `Authorization` 头，绝不打印。对 HTTPS
-  remote，同一个 token 会以作用域化的 Git `http.extraheader` 通过子进程环境提供给 push，所以
-  不会出现在 argv 里；SSH 与本地 remote 使用各自的传输。
+  `h-agent github save`（§2.17）保存的那一个。GitLab 的 token 来自 `--token-stdin`；否则
+  `GITLAB_TOKEN` 或 `GL_TOKEN`；否则 `H_AGENT_CREDENTIALS` 文件里的
+  `GITLAB_TOKEN`/`GL_TOKEN`。token 只放进 `Authorization`（GitHub）或 `PRIVATE-TOKEN`
+  （GitLab）头，绝不打印。对 HTTPS remote，同一个 token 会以作用域化的 Git `http.extraheader`
+  通过子进程环境提供给 push，所以不会出现在 argv 里；SSH 与本地 remote 使用各自的传输。
 - 在第一次写入之前先解析 remote 与仓库；remote URL 不是 `owner/name` 时 `--repo` 必填。
 - 只有在 token、remote、API 与干净工作树检查都通过之后才创建分支。已存在但指向别的 commit
   的分支会被拒绝。

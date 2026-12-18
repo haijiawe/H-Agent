@@ -603,6 +603,8 @@ export const EN_EXTRA_SESSION: Record<string, string> = {
   "notify.complete.body": "{title} finished this turn.",
   "notify.approval.title": "Approval needed",
   "approval.choices": "Suggested answers",
+  "approval.denyCountdown": "Deny ({seconds}s)",
+  "approval.noAnswerCountdown": "Do not answer ({seconds}s)",
   "notify.approval.body": "{title} is waiting for your approval.",
   "new.workspacePlaceholder": "e.g. E:\\h",
   "选择文件夹…": "Choose folder…",

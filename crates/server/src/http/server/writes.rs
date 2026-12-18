@@ -45,6 +45,20 @@ impl Server {
             })
     }
 
+    /// Deliver one inbound message from outside HTTP (webhook, IM bridge).
+    /// The same `accept_message` path the browser uses runs, including its
+    /// status guards and idempotency map; the error keeps the status code the
+    /// HTTP surface would have answered.
+    pub fn deliver_message(
+        &self,
+        id: &str,
+        body: &PostMessageRequest,
+        key: &str,
+    ) -> std::result::Result<PostMessageResponse, (u16, String)> {
+        self.accept_message(id, body, key)
+            .map_err(|failure| (failure.status, failure.message))
+    }
+
     pub(super) fn validate_and_create(
         &self,
         request: &CreateSessionRequest,
@@ -713,6 +727,102 @@ impl Server {
             accepted: true,
             deduplicated: false,
         })
+    }
+
+    /// Deliver a message to another ordinary web session on behalf of the
+    /// `session_send_message` tool. A busy target receives it as a durable
+    /// next-step steer; an idle target opens a new turn. Self-targets, archived
+    /// or ended sessions, and subagent-owned child logs are refused so the tool
+    /// cannot bypass the subagent control plane or resurrect a closed thread.
+    /// Returns `(seq, steered)`.
+    pub fn send_message_between(
+        &self,
+        from_id: &str,
+        target_id: &str,
+        text: &str,
+    ) -> std::result::Result<(u64, bool), String> {
+        let target = target_id.trim();
+        let text = text.trim();
+        if target.is_empty() {
+            return Err("session_id is required".to_string());
+        }
+        if text.is_empty() {
+            return Err("message must not be empty".to_string());
+        }
+        if target == from_id.trim() {
+            return Err("cannot send a message to the current session".to_string());
+        }
+        if !valid_session_id(target) {
+            return Err(format!("invalid session id {target:?}"));
+        }
+        let path = self.session_path(target);
+        if !path.is_file() {
+            return Err(format!("no such session: {target}"));
+        }
+        if session_log_is_subagent(&path) {
+            return Err(
+                "target session belongs to a subagent; use the subagent messaging tools instead"
+                    .to_string(),
+            );
+        }
+        let state = self
+            .fold_session(target)
+            .map_err(|error| error.to_string())?;
+        if state.archived {
+            return Err("target session is archived".to_string());
+        }
+        if matches!(state.status(), status::ENDED | status::ABORTED) {
+            return Err("target session has ended".to_string());
+        }
+        let steered = state.status() == status::RUNNING;
+        static SEND_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let serial = SEND_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key = format!(
+            "session-send-{}-{}-{}",
+            from_id.trim(),
+            h_agent_core::now_millis(),
+            serial
+        );
+        let body = PostMessageRequest {
+            text: text.to_string(),
+            attachments: None,
+            plan: false,
+            mode: if steered {
+                Some("steer".to_string())
+            } else {
+                None
+            },
+        };
+        let response = self
+            .accept_message(target, &body, &key)
+            .map_err(|failure| failure.message)?;
+        Ok((response.seq, steered))
+    }
+
+    /// Open a continuation turn after the host restarted and closed an
+    /// interrupted turn. This is the same path as a browser prompt, without an
+    /// HTTP request: it records `turn/start` + `user/message`, then starts the
+    /// runner on a worker thread. The caller is responsible for the policy
+    /// decision (crash-loop guard, opt-out) before calling this.
+    pub fn auto_resume_turn(&self, id: &str, text: &str) -> std::result::Result<(), String> {
+        let _slot = self.session_lock(id);
+        let _guard = lock_slot(&_slot);
+        let state = self.fold_session(id).map_err(|error| error.to_string())?;
+        match state.status() {
+            status::RUNNING | status::AWAITING_APPROVAL => {
+                return Err("the session is already busy".to_string());
+            }
+            status::ENDED | status::ABORTED => {
+                return Err("the session has ended".to_string());
+            }
+            _ => {}
+        }
+        let factory = self.turn_factory(id).map_err(|failure| failure.message)?;
+        let turn = state.turns.max_turn().max(state.turns.turn_count()) + 1;
+        let key = format!("auto-resume-{turn}");
+        self.begin_turn(id, &state, text, Vec::new(), &key, false, 1, 0, &factory)
+            .map(|_| ())
+            .map_err(|failure| failure.message)
     }
 
     /// `POST /api/sessions/{id}/retry`: open a new attempt of the last turn
@@ -1960,8 +2070,16 @@ impl Server {
                     note: None,
                 });
         let decision = body.decision.trim().to_ascii_lowercase();
+        if decision == "hold" {
+            self.hold_approval(id, approval_id)
+                .map_err(|kind| decision_problem(approval_id, kind))?;
+            return Ok(Response::json(
+                200,
+                &json!({ "approvalId": approval_id, "held": true }),
+            ));
+        }
         if decision != decision::ALLOW && decision != decision::DENY {
-            return Err(ApiFailure::bad("decision must be allow or deny")
+            return Err(ApiFailure::bad("decision must be allow, deny or hold")
                 .with_details(json!({ "decision": body.decision })));
         }
         if body.note.as_deref().map(str::len).unwrap_or(0) > MAX_NOTE {
@@ -1969,24 +2087,7 @@ impl Server {
         }
         let seq = self
             .decide_approval(id, approval_id, &decision, "user", body.note.as_deref())
-            .map_err(|kind| match kind {
-                DecisionProblem::Answered => ApiFailure::new(
-                    409,
-                    code::CONFLICT,
-                    "this approval has already been answered",
-                )
-                .with_details(json!({ "approvalId": approval_id })),
-                DecisionProblem::Missing => {
-                    ApiFailure::new(404, code::NOT_FOUND, "no such pending approval")
-                        .with_details(json!({ "approvalId": approval_id }))
-                }
-                DecisionProblem::Lookup(error) => fold_failure(error),
-                DecisionProblem::Write => ApiFailure::new(
-                    500,
-                    code::INTERNAL,
-                    "could not record the approval decision",
-                ),
-            })?;
+            .map_err(|kind| decision_problem(approval_id, kind))?;
         Ok(Response::json(
             200,
             &ApprovalDecisionResponse {
@@ -1995,6 +2096,123 @@ impl Server {
                 seq,
             },
         ))
+    }
+
+    /// `decision: "hold"` on the approval route: stop the host deadline for a
+    /// card the person is interacting with, without writing an approval event.
+    /// The request stays pending; a later allow/deny still answers it.
+    pub(super) fn hold_approval(
+        &self,
+        session_id: &str,
+        approval_id: &str,
+    ) -> std::result::Result<(), DecisionProblem> {
+        let _slot = self.session_lock(session_id);
+        let _guard = lock_slot(&_slot);
+        let state = self
+            .fold_session(session_id)
+            .map_err(DecisionProblem::Lookup)?;
+        if state.approvals.answered.contains(approval_id) {
+            return Err(DecisionProblem::Answered);
+        }
+        if !state.approvals.pending.contains_key(approval_id) {
+            return Err(DecisionProblem::Missing);
+        }
+        let mut timers = self
+            .shared
+            .approval_timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let flag = timers
+            .entry((session_id.to_string(), approval_id.to_string()))
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)));
+        flag.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// A hold that arrives before the timer was armed leaves a raised flag in
+    /// the map, so the arm sees it and never starts a sleeping thread.
+    pub(super) fn arm_approval_timeout(
+        &self,
+        session_id: &str,
+        approval_id: &str,
+        timeout_ms: i64,
+    ) {
+        if timeout_ms <= 0 {
+            return;
+        }
+        let key = (session_id.to_string(), approval_id.to_string());
+        let flag = {
+            let mut timers = self
+                .shared
+                .approval_timers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = timers.get(&key) {
+                if existing.load(Ordering::SeqCst) {
+                    return;
+                }
+                Arc::clone(existing)
+            } else {
+                let flag = Arc::new(AtomicBool::new(false));
+                timers.insert(key, Arc::clone(&flag));
+                flag
+            }
+        };
+        let worker = self.clone();
+        let session = session_id.to_string();
+        let approval = approval_id.to_string();
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+            loop {
+                if flag.load(Ordering::SeqCst) {
+                    return;
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                thread::sleep((deadline - now).min(Duration::from_millis(100)));
+            }
+            // The hold flag and the decision are checked and written under the
+            // same session lock: a hold that lands first wins, a decision that
+            // lands first makes the hold answer 409.
+            let _slot = worker.session_lock(&session);
+            let _guard = lock_slot(&_slot);
+            if flag.load(Ordering::SeqCst) {
+                return;
+            }
+            let _ =
+                worker.decide_approval_locked(&session, &approval, decision::DENY, "timeout", None);
+            worker.finish_approval_timer(&session, &approval, &flag);
+        });
+    }
+
+    fn finish_approval_timer(&self, session_id: &str, approval_id: &str, flag: &Arc<AtomicBool>) {
+        let mut timers = self
+            .shared
+            .approval_timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let key = (session_id.to_string(), approval_id.to_string());
+        if timers
+            .get(&key)
+            .is_some_and(|current| Arc::ptr_eq(current, flag))
+        {
+            timers.remove(&key);
+        }
+    }
+
+    /// A human decision makes the pending deadline irrelevant; waking the
+    /// timer early lets its thread exit instead of sleeping until the deadline.
+    pub(super) fn cancel_approval_timer(&self, session_id: &str, approval_id: &str) {
+        let mut timers = self
+            .shared
+            .approval_timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(flag) = timers.remove(&(session_id.to_string(), approval_id.to_string())) {
+            flag.store(true, Ordering::SeqCst);
+        }
     }
 
     pub(super) fn decide_approval(
@@ -2007,6 +2225,22 @@ impl Server {
     ) -> std::result::Result<u64, DecisionProblem> {
         let _slot = self.session_lock(session_id);
         let _guard = lock_slot(&_slot);
+        let seq =
+            self.decide_approval_locked(session_id, approval_id, decision, decided_by, note)?;
+        self.cancel_approval_timer(session_id, approval_id);
+        Ok(seq)
+    }
+
+    /// Caller holds the session lock. Split out so the timer can check its hold
+    /// flag and append the deny in one critical section.
+    fn decide_approval_locked(
+        &self,
+        session_id: &str,
+        approval_id: &str,
+        decision: &str,
+        decided_by: &str,
+        note: Option<&str>,
+    ) -> std::result::Result<u64, DecisionProblem> {
         let state = self
             .fold_session(session_id)
             .map_err(DecisionProblem::Lookup)?;
@@ -2032,26 +2266,57 @@ impl Server {
         self.append_locked(session_id, &event)
             .map_err(|_| DecisionProblem::Write)
     }
+}
 
-    /// A timer is a decision too: the log must show who answered, so a timeout
-    /// appends the same event with `decidedBy: "timeout"`.
-    pub(super) fn arm_approval_timeout(
-        &self,
-        session_id: &str,
-        approval_id: &str,
-        timeout_ms: i64,
-    ) {
-        if timeout_ms <= 0 {
-            return;
+fn decision_problem(approval_id: &str, kind: DecisionProblem) -> ApiFailure {
+    match kind {
+        DecisionProblem::Answered => ApiFailure::new(
+            409,
+            code::CONFLICT,
+            "this approval has already been answered",
+        )
+        .with_details(json!({ "approvalId": approval_id })),
+        DecisionProblem::Missing => {
+            ApiFailure::new(404, code::NOT_FOUND, "no such pending approval")
+                .with_details(json!({ "approvalId": approval_id }))
         }
-        let worker = self.clone();
-        let session = session_id.to_string();
-        let approval = approval_id.to_string();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(timeout_ms as u64));
-            let _ = worker.decide_approval(&session, &approval, decision::DENY, "timeout", None);
-        });
+        DecisionProblem::Lookup(error) => fold_failure(error),
+        DecisionProblem::Write => ApiFailure::new(
+            500,
+            code::INTERNAL,
+            "could not record the approval decision",
+        ),
     }
+}
+
+/// True when the log's `session/start` says a subagent owns this session
+/// (`startedBy: "subagent"` or a non-empty `parent`). Only the head is read.
+fn session_log_is_subagent(path: &std::path::Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let reader = BufReader::new(file);
+    for line in reader.lines().take(8).map_while(std::result::Result::ok) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if value.get("type").and_then(serde_json::Value::as_str) != Some("session/start") {
+            continue;
+        }
+        let payload = value.get("payload");
+        let started_by = payload
+            .and_then(|payload| payload.get("startedBy"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let parent = payload
+            .and_then(|payload| payload.get("parent"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim();
+        return started_by == "subagent" || !parent.is_empty();
+    }
+    false
 }
 
 #[cfg(test)]
@@ -2265,5 +2530,204 @@ mod tests {
         let state = server.fold_session(id).expect("fold the session");
         assert!(state.turns.turn_open, "turn 2 must stay open");
         assert_eq!(state.turns.running, 2);
+    }
+
+    fn approval_request_event(id: &str, approval_id: &str, timeout_ms: i64) -> Event {
+        Event::new(
+            id,
+            EventType::APPROVAL_REQUEST,
+            Some(json!({
+                "approvalId": approval_id,
+                "callId": "call-1",
+                "tool": "shell",
+                "args": { "cmd": "echo hi" },
+                "reason": "test approval",
+                "timeoutMs": timeout_ms,
+            })),
+        )
+    }
+
+    fn approval_decisions(scratch: &Scratch, id: &str) -> Vec<Value> {
+        let path = scratch.0.join("sessions").join(format!("{id}.jsonl"));
+        let store = Store::open(path, h_agent_session::store::configured()).expect("open the log");
+        let mut decisions = Vec::new();
+        store
+            .read_after(0, |event| {
+                if event.typ == EventType::APPROVAL_DECISION.as_str() {
+                    if let Some(payload) = &event.payload {
+                        decisions.push(payload.clone());
+                    }
+                }
+                Ok(())
+            })
+            .expect("read the log");
+        decisions
+    }
+
+    #[test]
+    fn a_timed_request_is_denied_by_the_host_when_nobody_answers() {
+        let scratch = scratch("timeout");
+        let server = server(&scratch);
+        let workspace = scratch.0.join("ws");
+        fs::create_dir_all(&workspace).expect("create workspace");
+        let created = server
+            .create_session(&request(
+                &workspace.to_string_lossy(),
+                None,
+                None,
+                Some("web"),
+            ))
+            .expect("create session");
+        let id = created.session.id;
+        <Server as EventWriter>::append(
+            &server,
+            &id,
+            &approval_request_event(&id, "apr-timeout", 120),
+        )
+        .expect("append approval request");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let decisions = approval_decisions(&scratch, &id);
+            if let Some(payload) = decisions.first() {
+                assert_eq!(payload["decision"], json!("deny"));
+                assert_eq!(payload["decidedBy"], json!("timeout"));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the host timer never wrote a timeout decision"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_hold_cancels_the_host_timer_without_answering() {
+        let scratch = scratch("hold");
+        let server = server(&scratch);
+        let workspace = scratch.0.join("ws");
+        fs::create_dir_all(&workspace).expect("create workspace");
+        let created = server
+            .create_session(&request(
+                &workspace.to_string_lossy(),
+                None,
+                None,
+                Some("web"),
+            ))
+            .expect("create session");
+        let id = created.session.id;
+        <Server as EventWriter>::append(&server, &id, &approval_request_event(&id, "apr-hold", 80))
+            .expect("append approval request");
+        server
+            .hold_approval(&id, "apr-hold")
+            .expect("hold the pending request");
+        // A second hold is harmless: the request is still pending.
+        server
+            .hold_approval(&id, "apr-hold")
+            .expect("holding twice stays pending");
+
+        thread::sleep(Duration::from_millis(220));
+        assert!(
+            approval_decisions(&scratch, &id).is_empty(),
+            "a held request must outlive its original deadline"
+        );
+        let state = server.fold_session(&id).expect("fold the session");
+        assert!(
+            state.approvals.pending.contains_key("apr-hold"),
+            "the request is still open"
+        );
+
+        // Once the person actually answers, the hold no longer matters and the
+        // normal decision is recorded after the original deadline.
+        server
+            .decide_approval(&id, "apr-hold", decision::ALLOW, "user", None)
+            .expect("answer the held request");
+        let decisions = approval_decisions(&scratch, &id);
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0]["decision"], json!("allow"));
+        assert_eq!(decisions[0]["decidedBy"], json!("user"));
+    }
+
+    #[test]
+    fn hold_rejects_an_unknown_or_answered_request() {
+        let scratch = scratch("hold-errors");
+        let server = server(&scratch);
+        let workspace = scratch.0.join("ws");
+        fs::create_dir_all(&workspace).expect("create workspace");
+        let created = server
+            .create_session(&request(
+                &workspace.to_string_lossy(),
+                None,
+                None,
+                Some("web"),
+            ))
+            .expect("create session");
+        let id = created.session.id;
+        assert!(matches!(
+            server.hold_approval(&id, "apr-missing"),
+            Err(DecisionProblem::Missing)
+        ));
+        <Server as EventWriter>::append(
+            &server,
+            &id,
+            &approval_request_event(&id, "apr-answered", 0),
+        )
+        .expect("append approval request");
+        server
+            .decide_approval(&id, "apr-answered", decision::DENY, "user", None)
+            .expect("answer the request");
+        assert!(matches!(
+            server.hold_approval(&id, "apr-answered"),
+            Err(DecisionProblem::Answered)
+        ));
+    }
+
+    #[test]
+    fn session_send_message_refuses_self_missing_and_subagent_targets() {
+        let scratch = scratch("send-message");
+        let server = server(&scratch);
+        let workspace = scratch.0.join("ws");
+        fs::create_dir_all(&workspace).expect("create workspace");
+        let created = server
+            .create_session(&request(
+                &workspace.to_string_lossy(),
+                None,
+                None,
+                Some("web"),
+            ))
+            .expect("create session");
+        let id = created.session.id;
+        let self_error = server
+            .send_message_between(&id, &id, "hello")
+            .expect_err("self-target must be refused");
+        assert!(self_error.contains("current session"), "{self_error}");
+        let missing = server
+            .send_message_between(&id, "s_missing", "hello")
+            .expect_err("missing target must be refused");
+        assert!(missing.contains("no such session"), "{missing}");
+        let empty = server
+            .send_message_between(&id, "s_other", "   ")
+            .expect_err("empty text must be refused");
+        assert!(empty.contains("must not be empty"), "{empty}");
+        let bad_id = server
+            .send_message_between(&id, "../escape", "hello")
+            .expect_err("invalid id must be refused");
+        assert!(bad_id.contains("invalid session id"), "{bad_id}");
+
+        // A subagent child log (session/start with startedBy/parent) is not a
+        // valid ordinary-session target even though its log lives beside ours.
+        let sessions = scratch.0.join("sessions");
+        fs::create_dir_all(&sessions).expect("create sessions dir");
+        fs::write(
+            sessions.join("s_child.jsonl"),
+            r#"{"v":2,"seq":1,"id":"e1","ts":1,"session":"s_child","type":"session/start","payload":{"workspace":".","model":"m","startedBy":"subagent","parent":"s_parent"}}
+"#,
+        )
+        .expect("write child log");
+        let child = server
+            .send_message_between(&id, "s_child", "hello")
+            .expect_err("subagent target must be refused");
+        assert!(child.contains("subagent"), "{child}");
     }
 }

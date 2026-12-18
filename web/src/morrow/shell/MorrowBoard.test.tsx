@@ -167,6 +167,40 @@ describe('MorrowHostShell board variant', () => {
     view.unmount();
   });
 
+  it('opens the desktop preview from the board menu for a live session', async () => {
+    const base = demoModel(DEMO_PRIMARY_ID);
+    const liveModel = { ...base, source: 'h' as const, activeSessionId: 's_live' };
+    const stateSpy = vi.spyOn(AgentClient.prototype, 'desktopState').mockResolvedValue({
+      width: 1280,
+      height: 720,
+      pointer: null,
+      drag: null,
+    });
+    const frameSpy = vi.spyOn(AgentClient.prototype, 'desktopFrame').mockResolvedValue(
+      new Blob(['BM'], { type: 'image/bmp' }),
+    );
+    const view = mountBoard(liveModel);
+    try {
+      const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]
+        .find((node) => node.textContent === '面板');
+      if (opener === undefined) throw new Error('missing board panel opener');
+      interact(() => opener.click());
+      const desktop = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-row')]
+        .find((node) => node.textContent?.includes('桌面投屏'));
+      if (desktop === undefined) throw new Error('missing desktop panel row');
+      interact(() => desktop.click());
+      const drawer = view.container.querySelector('.bd-drawer');
+      expect(drawer?.querySelector('[data-testid="desktop-panel"]')).not.toBeNull();
+      await waitFor(() => drawer?.querySelector('[data-testid="desktop-size"]')?.textContent === '1280 × 720');
+      expect(stateSpy).toHaveBeenCalled();
+      expect(frameSpy).toHaveBeenCalled();
+    } finally {
+      stateSpy.mockRestore();
+      frameSpy.mockRestore();
+      view.unmount();
+    }
+  });
+
   it('switches between board and the dockable workbench', () => {
     const view = mountBoard();
     const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]

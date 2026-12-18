@@ -30,6 +30,7 @@ export interface DockPanelProps {
   presents?: ReactNode;
   details?: ReactNode;
   browser?: ReactNode;
+  desktop?: ReactNode;
   /**
    * A compact, always-on strip above the panel stage. The plan summary belongs
    * here: it should stay visible while the reader is on the work area or terminal,
@@ -54,6 +55,7 @@ const META: Record<DockTab, TabMeta> = {
   presents: { label: 'ui.presents.tab', glyph: '◈' },
   details: { label: 'ui.sessionDetails', glyph: '◎' },
   browser: { label: 'dyn.88d650dd4f', glyph: '◫' },
+  desktop: { label: 'ui.desktop.tab', glyph: '▣' },
 };
 
 /** 内容节点是 null/undefined 时说的话：诚实地承认没接上，而不是画一片空白。 */
@@ -75,6 +77,7 @@ export function DockPanel(props: DockPanelProps): React.JSX.Element {
     presents,
     details,
     browser,
+    desktop,
     planSummary,
     overlay = false,
   } = props;
@@ -150,6 +153,8 @@ export function DockPanel(props: DockPanelProps): React.JSX.Element {
         return details;
       case 'browser':
         return browser;
+      case 'desktop':
+        return desktop;
     }
   }
 

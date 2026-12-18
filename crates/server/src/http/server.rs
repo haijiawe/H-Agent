@@ -436,6 +436,11 @@ struct Shared {
     /// entry; the returned `Arc<Mutex<()>>` is the actual serialisation point.
     /// A session's fold-read-append cycle no longer blocks every other session.
     session_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Host-side approval deadlines keyed by `(session, approvalId)`. The flag
+    /// is raised by a hold or a human decision; the timer thread checks it under
+    /// the session lock before writing its deny. A hold that arrives before the
+    /// arm inserts an already-raised flag so the arm cannot start a dead timer.
+    approval_timers: Mutex<HashMap<(String, String), Arc<AtomicBool>>>,
     /// One open append handle per session, guarded by that session's write lock.
     /// The store itself serialises and refreshes its sequence from the file, so
     /// a cached handle still notices writes from `h-agent goal` or a fork.
@@ -785,6 +790,19 @@ impl Server {
                     h_agent_runtime::session::payload_number(Some(payload), &["timeoutMs"]);
                 if !approval_id.is_empty() && timeout_ms > 0 {
                     self.arm_approval_timeout(session_id, &approval_id, timeout_ms);
+                }
+            }
+        } else if event.typ == EventType::APPROVAL_DECISION.as_str() {
+            // A decision appended by a CLI approver (cancel/error) also ends the
+            // host deadline; otherwise the timer thread just sleeps until it
+            // wakes and finds the approval already answered.
+            if let Some(payload) = &event.payload {
+                let approval_id = h_agent_runtime::session::payload_str(
+                    Some(payload),
+                    &["approvalId", "id", "approval_id"],
+                );
+                if !approval_id.is_empty() {
+                    self.cancel_approval_timer(session_id, &approval_id);
                 }
             }
         }

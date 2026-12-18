@@ -21,6 +21,7 @@ interface HarnessProps {
   presents?: ReactNode;
   details?: ReactNode;
   browser?: ReactNode;
+  desktop?: ReactNode;
   planSummary?: ReactNode;
   onClose?: () => void;
   onActiveChange?: (next: DockTab) => void;
@@ -56,6 +57,7 @@ function Harness(props: HarnessProps) {
       presents={props.presents}
       details={props.details}
       browser={props.browser}
+      desktop={props.desktop}
       planSummary={props.planSummary}
     />
   );
@@ -133,6 +135,26 @@ describe('DockPanel', () => {
       'true',
     );
     expect(container.querySelector('[data-testid="browser-body"]')).not.toBeNull();
+  });
+
+  it('carries a read-only desktop tab after the browser', () => {
+    live = mount(
+      <Harness
+        tabs={['files', 'browser', 'desktop']}
+        initialActive="files"
+        files={<div>工作区</div>}
+        desktop={<div data-testid="desktop-body">桌面投屏</div>}
+      />,
+    );
+    const container = live.container;
+    expect(container.querySelector('[data-testid="dock-tab-desktop"] .dock-tab-label')?.textContent).toBe(
+      '桌面',
+    );
+    interact(() => (container.querySelector('[data-testid="dock-tab-desktop"]') as HTMLElement).click());
+    expect(container.querySelector('[data-testid="dock-tab-desktop"]')?.getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(container.querySelector('[data-testid="desktop-body"]')).not.toBeNull();
   });
 
   it('carries a details tab for session facts next to the delivery page', () => {

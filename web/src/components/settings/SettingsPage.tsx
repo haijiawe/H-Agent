@@ -59,6 +59,8 @@ import { ProviderSection } from './ProviderSection';
 import { SectionShell } from './SectionShell';
 import { CapabilityAdmin } from './CapabilityAdmin';
 import { MarketSection } from './MarketSection';
+import { UiPluginsSection } from './UiPluginsSection';
+import { PeripherySection } from './PeripherySection';
 import { DeveloperSection } from './DeveloperSection';
 import { AgentPresetsSection } from './AgentPresetsSection';
 import { DoctorSection } from './DoctorSection';
@@ -1086,6 +1088,8 @@ export function SettingsPage({
                   setReportSeq((n) => n + 1);
                 }}
               />
+              <UiPluginsSection />
+              <PeripherySection />
             </SectionShell>
 
             <SectionShell

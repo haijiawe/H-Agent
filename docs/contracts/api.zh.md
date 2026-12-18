@@ -133,7 +133,7 @@ the Rust signatures live in the crates' README.md files.
 | 4 | `GET` | `/api/sessions/{id}` | 一个会话的元数据/投影 | `200` |
 | 5 | `GET` | `/api/sessions/{id}/events` | 一页事件 | `200` |
 | 6 | `POST` | `/api/sessions/{id}/messages` | 提交一条用户消息 | `202` |
-| 7 | `POST` | `/api/sessions/{id}/approvals/{approvalId}` | 回答一个审批 | `200` |
+| 7 | `POST` | `/api/sessions/{id}/approvals/{approvalId}` | 回答、暂缓或释放一个审批 | `200` |
 | 8 | `GET` | `/api/sessions/{id}/stream` | WebSocket：快照，然后是实时事件 | `101` |
 | 9 | `POST` | `/api/sessions/{id}/cancel` | 停止正在运行的那一轮 | `202` |
 | 10 | `POST` | `/api/sessions/{id}/steer` | 把文本注入正在运行的那一轮 | `202` |
@@ -484,18 +484,30 @@ runner 已经消失却仍在运行的轮次。已经发出的 `202` 响应不会
 {"decision":"allow","note":"generated output, safe to remove"}
 ```
 
-`decision` 是 `allow` 或 `deny`；`note` 可选（最大 4 KiB）。追加一个 `approval/decision`
-事件，并在 `allow` 时恢复被阻塞的工具调用。
+`decision` 是 `allow`、`deny` 或 `hold`；`note` 可选（最大 4 KiB）。
+`allow`/`deny` 追加一个 `approval/decision` 事件，并在 `allow` 时恢复被阻塞的
+工具调用。`hold` **不追加任何事件**：它取消请求里 `timeoutMs` 武装的宿主定时器，
+用于人正在操作卡片的场景；请求保持待决，并 `200` 返回
+`{"approvalId":"apr_01","held":true}`。被 hold 的请求会一直阻塞，直到有人发
+`allow`/`deny` 或取消该轮次。
 
-响应 `200`：
+回答的响应 `200`：
 
 ```json
 {"approvalId":"apr_01","decision":"allow","seq":5}
 ```
 
+定时请求被 hold 的响应 `200`：
+
+```json
+{"approvalId":"apr_01","held":true}
+```
+
 错误：`404 not_found`（没有这个审批，或它不在待决状态）、`409 conflict`（它已经被回答
-过——一次双击不得追加两个决定）、未知 `decision` 取值是 `400`。这个路由是释放一个被阻塞的
-工具调用的唯一途径；超时本身就是服务器追加的一个 `deny` 决定，带 `decidedBy: "timeout"`。
+过——一次双击不得追加两个决定；回答之后再 hold 同样是冲突）、未知 `decision` 取值是
+`400`。这个路由是释放一个被阻塞的工具调用的唯一途径；当请求的 `timeoutMs` 到期且没人
+回答、也没有被 hold 时，服务器追加一个 `deny` 决定，带 `decidedBy: "timeout"`。hold
+会永久取消该定时器；即使 hold 到达时定时器还没有武装，它之后也不会再触发。
 
 ### 4.8 `GET /api/sessions/{id}/stream` (WebSocket)
 
@@ -2794,6 +2806,45 @@ bundle 返回 `404`。
 `h-agent daemon stop` 结束受管宿主的方式；它不是通用的重启或配置重载原语。
 这条路由刻意不出现在 `GET /api/capabilities` 里：它是宿主控制端点，不是 agent 会话
 应该发现并调用的能力；`daemon stop` 直接知道这个路径。
+
+### 4.99 `GET /api/desktop/state` 与 `GET /api/desktop/frame`
+
+本机 Windows 完全访问 Web 会话的只读桌面投屏。浏览器拿不到桌面截图，也看不到
+指针，所以由服务进程截取主屏，并报告 `computer` 工具最近一次动作。两条路由都不
+接收输入：点击与拖拽仍走工具调用及其审批闸门。
+
+`GET /api/desktop/state` 返回物理屏幕尺寸与最近的指针/拖拽活动，不截屏：
+
+```json
+{
+  "width": 1920,
+  "height": 1080,
+  "pointer": { "x": 120, "y": 240, "action": "click", "atMs": 1766000000000 },
+  "drag": {
+    "fromX": 100,
+    "fromY": 200,
+    "toX": 300,
+    "toY": 400,
+    "button": "left",
+    "progress": 0.5,
+    "active": true,
+    "startedMs": 1766000000000,
+    "updatedMs": 1766000000200
+  }
+}
+```
+
+`pointer` 在 `computer` 工具还没碰指针前为 `null`；`drag` 在发生拖拽前为 `null`，
+释放后约 1.6 秒被丢弃。`action` 取 `move`、`click`、`drag`、`scroll`；`button`
+取 `left`、`right`、`middle`；`progress` 从按下点的 `0.0` 到释放点的 `1.0`。
+
+`GET /api/desktop/frame` 每次请求截取一次主屏，返回 32 位 BMP
+（`Content-Type: image/bmp`、`Cache-Control: no-store`、
+`X-Content-Type-Options: nosniff`）。没有后台推流。
+
+没有桌面面的进程（嵌入的 server、只读会话或远程会话）两条路由都返回
+`501 not_implemented`。截屏失败返回 `500 internal`，`error.message` 带系统原因。
+非 `GET` 返回 `405`。
 
 ## 5. 错误信封
 

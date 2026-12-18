@@ -1,6 +1,6 @@
 # ADR-0008 —— PTY 是 exec 的会话原语，只在能约束的平台上出现
 
-- **状态：** 2026-11-29 **已接受**。Windows ConPTY 实现、真实 `powershell.exe` 会话与工具层交互测试已完成；Unix 仍是 typed unsupported。
+- **状态：** 2026-11-29 **已接受**。Windows ConPTY 实现、真实 `powershell.exe` 会话与工具层交互测试已完成；2026-12-19 补齐 Unix POSIX PTY（`openpty`/`posix_openpt` + `fork` + `execvp`），仍只在 `full-access` 注册。
 
 > **2026-12-08 注：** Windows 受限后端已从 AppContainer 换成 `WRITE_RESTRICTED` 受限令牌 + Low IL。本文中 AppContainer 的措辞是作出决定时的背景；结论（PTY 只在 `full-access` 注册）不变。
 - **决策人：** 用户：在 P1 计划获批后要求补齐 agent 动作面，明确不抄 DSH 的包运行时/UI/实验层。
@@ -12,13 +12,14 @@ PTY 是 `h-agent-exec` 的会话原语，不是 `shell` 的另一种参数：
 
 - `crates/exec/src/process/pty.rs` 定义 `PtyOptions`、`PtySession`、`PtyStatus`；
 - Windows 由 `crates/exec/src/process/pty_windows.rs` 使用真实 ConPTY：`CreatePipe` 两对、`CreatePseudoConsole`、带 `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` 的 `STARTUPINFOEXW`、`CreateProcessW`、`ResizePseudoConsole`、`ClosePseudoConsole`、`TerminateProcess`；
-- 一个 reader 线程把合并输出交给 `Observer`；`status` 用 `WaitForSingleObject(process, 0)`，`kill` 先 terminate 再 close；
+- Unix 由 `crates/exec/src/process/pty_unix.rs` 使用 POSIX PTY：Linux 走 `posix_openpt`/`grantpt`/`unlockpt`/`ptsname_r`（不依赖 libutil），macOS/BSD 走 `openpty`；`fork` 后子进程 `setsid` + `TIOCSCTTY` + `dup2` + `execvp`，父进程持有 master fd；
+- 一个 reader 线程把合并输出交给 `Observer`；Windows `status` 用 `WaitForSingleObject(process, 0)`，Unix 用 `waitpid(WNOHANG)`；`kill` 先 terminate 再 close，Unix 对子进程组发 `SIGTERM`，2 秒不退再 `SIGKILL`；
 - `crates/tool/src/builtin/runtime/pty.rs` 在其上提供 `start`/`read`/`write`/`resize`/`kill`/`status`/`list`；
 - 输出写到 `<workspace>/.h-agent/pty/<id>.log`，8 MiB 封顶，`read` 按字节偏移分页；最多 4 个会话，启动前清理已退出记录；
-- 工具只在 `Options.pty` 为真时注册。CLI 只在 `cfg!(windows) && sandbox == "full-access" && remote_fs.is_none() && remote.is_none()` 置真；
+- 工具只在 `Options.pty` 为真时注册。CLI 只在 `cfg!(any(windows, unix)) && sandbox == "full-access" && remote_fs.is_none() && remote.is_none()` 置真；
 - `read-only`/`workspace-write` 的策略显式 `DENY`，`full-access` 走兜底 `allow`；`parallel_safe=false`，没有 deadline。
 
-Unix 上 `PtySession::start` 返回 `ErrorKind::Refused` 与 `exec: pty is only supported on Windows`。这不是“暂时没做”的占位实现：没有 PTY 实现时，工具不注册；调用方拿到的也是 typed unsupported，而不是一个用管道模拟的假终端。
+不在 Windows/Unix 上的平台仍返回 `ErrorKind::Refused` 的 typed unsupported，工具不注册；调用方不会拿到一个用管道模拟的假终端。
 
 ## 2. 为什么是 PTY，而不是给 shell 加一个 interactive 参数
 
@@ -35,7 +36,7 @@ Windows 的 `workspace-write` 边界是 AppContainer + job object。AppContainer
 1. 给 `h-agent-exec` 再造一条“带沙箱的 ConPTY”启动路径，把 AppContainer 的 SID、capability、job object 全部在 `CreateProcessW` 前安装好；
 2. 先不注册，等第 1 条真的做出来。
 
-选 2。一个未受约束却自称受约束的终端，比一个缺席的终端更糟：模型会拿它跑 `npm install`，而操作者以为沙箱还在。`read-only`/`workspace-write` 的显式 `DENY` 还挡住手写工作台包把它放回来。
+选 2。Unix 侧的 `fork`/`execvp` 伪终端同样无法被现有 Unix 沙箱包裹，因此沿用同一条规则：只在 `full-access` 注册。一个未受约束却自称受约束的终端，比一个缺席的终端更糟：模型会拿它跑 `npm install`，而操作者以为沙箱还在。`read-only`/`workspace-write` 的显式 `DENY` 还挡住手写工作台包把它放回来。
 
 ## 4. 安全边界
 
@@ -48,7 +49,6 @@ Windows 的 `workspace-write` 边界是 AppContainer + job object。AppContainer
 
 ## 5. 已知缺口
 
-- **Unix 没有 PTY。** Linux 的 `openpty`/`posix_openpt` 与 macOS 的 `openpty` 都还没有接线；`doctor` 在 Linux/macOS 报 `skip`，在 Windows 报 `Ok`。
-- **受限 PTY 没有实现。** 见 §3；这不是配置开关能补的，需要一条新的带沙箱启动路径。
-- **没有真实 AppContainer + ConPTY 验收。** 当前只在 `full-access` 跑过真实 PowerShell 交互（start → write → read 命中 → resize → status → kill）。
-- **没有跨平台 CI 覆盖。** Windows 测试是 `--ignored` 的真实运行测试；Linux CI 只验证 typed unsupported 与编译。
+- **受限 PTY 没有实现。** 见 §3；这不是配置开关能补的，需要一条新的带沙箱启动路径。Unix 侧已接线（`openpty` + `fork`/`execvp`，`TIOCSCTTY`/`TIOCSWINSZ`，进程组信号），同样只给 `full-access`。
+- **没有真实 AppContainer + ConPTY 验收。** 当前只在 `full-access` 跑过真实 PowerShell 交互（start → write → read 命中 → resize → status → kill）；Unix 的真实 PTY 测试也放在 `--ignored` 的真实运行测试里。
+- **没有跨平台 CI 覆盖。** Windows 与 Unix 的真实运行测试都是 `--ignored`；默认 CI 只跑编译与单测。

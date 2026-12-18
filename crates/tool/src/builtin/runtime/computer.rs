@@ -6,35 +6,78 @@
 //! pointer and keyboard input cannot be confined by the process sandbox.
 //!
 //! Coordinates are physical pixels on the primary monitor. Visible top-level
-//! windows can be listed and focused by handle; multi-monitor geometry and
-//! per-window capture are not implemented, and every action says so rather than
-//! guessing which display or window the caller meant.
+//! windows can be listed, focused and captured by handle. Multi-monitor
+//! geometry is still not implemented and every action says so rather than
+//! guessing which display the caller meant.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::builtin::computer_policy::{
+    append_activity, authorize, load_policy, ComputerActivity, ComputerPolicy,
+    POLICY_MODE_ALLOW_ALL,
+};
 use crate::contract::{Call, Result as ToolResult, CODE_IO_ERROR, ERR_BAD_ARGS};
 use crate::truncate::Limits;
 use crate::Tool;
 
 pub const COMPUTER_CODE_UNAVAILABLE: &str = "computer_unavailable";
 pub const COMPUTER_CODE_FAILED: &str = "computer_failed";
+pub const COMPUTER_CODE_DENIED: &str = "computer_denied";
 
 const MAX_TEXT_CHARS: usize = 4096;
 const MAX_KEY_CHARS: usize = 64;
 const MAX_SCROLL_CLICKS: i32 = 100;
+const DEFAULT_DRAG_MS: u64 = 350;
+const MAX_DRAG_MS: u64 = 5000;
 const MAX_WINDOWS: usize = 200;
 static NEXT_SHOT: AtomicU64 = AtomicU64::new(1);
 
-pub struct ComputerTool;
+pub struct ComputerTool {
+    data_dir: PathBuf,
+}
 
 impl ComputerTool {
     pub fn new(_limits: Limits) -> Self {
-        Self
+        Self {
+            data_dir: PathBuf::new(),
+        }
+    }
+
+    /// Where `computer-policy.json` and `computer/activity.jsonl` live. An
+    /// empty path keeps the default allow-all policy and skips audit writes.
+    pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = data_dir;
+        self
+    }
+
+    fn policy(&self) -> ComputerPolicy {
+        if self.data_dir.as_os_str().is_empty() {
+            ComputerPolicy::default()
+        } else {
+            load_policy(&self.data_dir)
+        }
+    }
+
+    fn record(&self, call: &Call, action: &str, target: &str, allowed: bool, reason: &str) {
+        if self.data_dir.as_os_str().is_empty() {
+            return;
+        }
+        append_activity(
+            &self.data_dir,
+            &ComputerActivity {
+                ts: crate::builtin::computer_policy::now_ms(),
+                action: action.to_string(),
+                target: target.to_string(),
+                allowed,
+                reason: reason.to_string(),
+                call_id: call.id.clone(),
+            },
+        );
     }
 
     fn screenshot(&self, call: &Call) -> ToolResult {
@@ -92,9 +135,92 @@ impl ComputerTool {
         }
     }
 
-    fn windows(&self) -> ToolResult {
+    fn screenshot_window(&self, call: &Call, args: &serde_json::Map<String, Value>) -> ToolResult {
+        let handle = match args.get("handle").and_then(Value::as_i64) {
+            Some(handle) if handle > 0 => handle,
+            Some(_) => {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    "computer: screenshot_window needs a positive integer \"handle\" from action=windows",
+                )
+            }
+            None => {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    "computer: screenshot_window needs an integer \"handle\" from action=windows",
+                )
+            }
+        };
+        let workspace = if call.workspace.trim().is_empty() {
+            "."
+        } else {
+            call.workspace.as_str()
+        };
+        let directory = Path::new(workspace)
+            .join(crate::state::DIR)
+            .join("screenshots");
+        if let Err(err) = fs::create_dir_all(&directory) {
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!(
+                    "computer: create {}: {err}; no screenshot was taken",
+                    directory.display()
+                ),
+            );
+        }
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let sequence = NEXT_SHOT.fetch_add(1, Ordering::Relaxed);
+        let path = directory.join(format!("window-{handle}-{millis}-{sequence}.bmp"));
+        match h_agent_exec::computer::capture_window(&path, handle) {
+            Ok((width, height)) => {
+                let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                let mut out = ToolResult::ok(format!(
+                    "captured window {handle} to {}\n{}x{} physical pixels, {} bytes (32-bit BMP); show it with read_image",
+                    path.display(),
+                    width,
+                    height,
+                    bytes
+                ));
+                out.meta.insert("handle".into(), json!(handle));
+                out.meta
+                    .insert("path".into(), json!(path.to_string_lossy()));
+                out.meta.insert("width".into(), json!(width));
+                out.meta.insert("height".into(), json!(height));
+                out.meta.insert("bytes".into(), json!(bytes));
+                out
+            }
+            Err(message) => {
+                let code = if cfg!(windows) {
+                    COMPUTER_CODE_FAILED
+                } else {
+                    COMPUTER_CODE_UNAVAILABLE
+                };
+                ToolResult::error(
+                    code,
+                    format!("computer: {message}; no screenshot was written"),
+                )
+            }
+        }
+    }
+
+    fn windows(&self, policy: &ComputerPolicy) -> ToolResult {
         match h_agent_exec::computer::windows() {
             Ok(windows) => {
+                let windows: Vec<_> = if policy.mode == POLICY_MODE_ALLOW_ALL {
+                    windows
+                } else {
+                    windows
+                        .into_iter()
+                        .filter(|window| {
+                            let app = h_agent_exec::computer::process_name(window.process_id)
+                                .unwrap_or_else(|| format!("pid:{}", window.process_id));
+                            authorize(policy, &window.title, &app).is_ok()
+                        })
+                        .collect()
+                };
                 let total = windows.len();
                 let shown = total.min(MAX_WINDOWS);
                 let mut output = format!("visible top-level windows: {total}");
@@ -179,19 +305,93 @@ impl ComputerTool {
         if action.is_empty() {
             return ToolResult::error(
                 ERR_BAD_ARGS,
-                "computer: \"action\" is required (windows, focus, screenshot, move, click, scroll, type or key)",
+                "computer: \"action\" is required (windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key)",
             );
         }
-        if action == "windows" {
-            return self.windows();
+        if !matches!(
+            action.as_str(),
+            "windows"
+                | "focus"
+                | "screenshot"
+                | "screenshot_window"
+                | "move"
+                | "click"
+                | "drag"
+                | "scroll"
+                | "type"
+                | "key"
+        ) {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!(
+                    "computer: unknown action {action:?}; use windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key"
+                ),
+            );
         }
-        if action == "focus" {
-            return self.focus(args);
+
+        let policy = self.policy();
+        let handle_arg = args.get("handle").and_then(Value::as_i64);
+        let mut target = handle_arg
+            .map(|handle| format!("window {handle}"))
+            .unwrap_or_else(|| "foreground".to_string());
+        let verdict: Result<(), String> = if policy.mode == POLICY_MODE_ALLOW_ALL
+            || action == "windows"
+        {
+            Ok(())
+        } else if matches!(action.as_str(), "focus" | "screenshot_window") {
+            match handle_arg.and_then(h_agent_exec::computer::window_by_handle) {
+                Some(window) => {
+                    let app = h_agent_exec::computer::process_name(window.process_id)
+                        .unwrap_or_else(|| format!("pid:{}", window.process_id));
+                    target = format!("{} ({})", window.title, app);
+                    authorize(&policy, &window.title, &app)
+                }
+                None => Err(
+                    "window is not live/visible or not listed in action=windows; policy cannot authorize it"
+                        .into(),
+                ),
+            }
+        } else {
+            match h_agent_exec::computer::foreground_window() {
+                Ok(Some(window)) => {
+                    let app = h_agent_exec::computer::process_name(window.process_id)
+                        .unwrap_or_else(|| format!("pid:{}", window.process_id));
+                    target = format!("{} ({})", window.title, app);
+                    authorize(&policy, &window.title, &app)
+                }
+                Ok(None) => Err(
+                    "no foreground window is available for the computer policy allowlist check".into(),
+                ),
+                Err(message) => Err(format!("could not inspect the foreground window: {message}")),
+            }
+        };
+        if let Err(reason) = verdict {
+            self.record(call, &action, &target, false, &reason);
+            return ToolResult::error(COMPUTER_CODE_DENIED, format!("computer: {reason}"));
         }
-        if action == "screenshot" {
-            return self.screenshot(call);
-        }
-        match action.as_str() {
+
+        let result = if action == "windows" {
+            self.windows(&policy)
+        } else if action == "focus" {
+            self.focus(args)
+        } else if action == "screenshot" {
+            self.screenshot(call)
+        } else if action == "screenshot_window" {
+            self.screenshot_window(call, args)
+        } else {
+            self.perform_action(call, &action, args)
+        };
+        self.record(call, &action, &target, true, "");
+        result
+    }
+
+    fn perform_action(
+        &self,
+        _call: &Call,
+        action: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> ToolResult {
+        match action {
             "move" => match point(args) {
                 Ok((x, y)) => match h_agent_exec::computer::move_to(x, y) {
                     Ok(()) => {
@@ -206,25 +406,9 @@ impl ComputerTool {
             },
             "click" => match point(args) {
                 Ok((x, y)) => {
-                    let button = match args
-                        .get("button")
-                        .and_then(Value::as_str)
-                        .unwrap_or("left")
-                        .trim()
-                        .to_ascii_lowercase()
-                        .as_str()
-                    {
-                        "left" => h_agent_exec::computer::Button::Left,
-                        "right" => h_agent_exec::computer::Button::Right,
-                        "middle" => h_agent_exec::computer::Button::Middle,
-                        other => {
-                            return ToolResult::error(
-                                ERR_BAD_ARGS,
-                                format!(
-                                    "computer: unknown button {other:?}; use left, right or middle"
-                                ),
-                            )
-                        }
+                    let button = match parse_button(args) {
+                        Ok(button) => button,
+                        Err(message) => return ToolResult::error(ERR_BAD_ARGS, message),
                     };
                     let double = args.get("double").and_then(Value::as_bool).unwrap_or(false);
                     match h_agent_exec::computer::click(x, y, button, double) {
@@ -245,6 +429,57 @@ impl ComputerTool {
                 }
                 Err(message) => ToolResult::error(ERR_BAD_ARGS, message),
             },
+            "drag" => {
+                let (from_x, from_y) = match named_point(args, "fromX", "fromY") {
+                    Ok(point) => point,
+                    Err(message) => return ToolResult::error(ERR_BAD_ARGS, message),
+                };
+                let (to_x, to_y) = match named_point(args, "toX", "toY") {
+                    Ok(point) => point,
+                    Err(message) => return ToolResult::error(ERR_BAD_ARGS, message),
+                };
+                let button = match parse_button(args) {
+                    Ok(button) => button,
+                    Err(message) => return ToolResult::error(ERR_BAD_ARGS, message),
+                };
+                let duration_ms = match args.get("durationMs") {
+                    None => DEFAULT_DRAG_MS,
+                    Some(value) => match value.as_u64() {
+                        Some(ms) if ms <= MAX_DRAG_MS => ms,
+                        _ => {
+                            return ToolResult::error(
+                                ERR_BAD_ARGS,
+                                format!(
+                                    "computer: drag durationMs must be an integer within 0..{MAX_DRAG_MS}"
+                                ),
+                            )
+                        }
+                    },
+                };
+                match h_agent_exec::computer::drag(
+                    from_x,
+                    from_y,
+                    to_x,
+                    to_y,
+                    button,
+                    duration_ms,
+                ) {
+                    Ok(()) => {
+                        let mut out = ToolResult::ok(format!(
+                            "dragged {} from ({from_x},{from_y}) to ({to_x},{to_y}) in {duration_ms} ms",
+                            button_name(button)
+                        ));
+                        out.meta.insert("fromX".into(), json!(from_x));
+                        out.meta.insert("fromY".into(), json!(from_y));
+                        out.meta.insert("toX".into(), json!(to_x));
+                        out.meta.insert("toY".into(), json!(to_y));
+                        out.meta.insert("button".into(), json!(button_name(button)));
+                        out.meta.insert("durationMs".into(), json!(duration_ms));
+                        out
+                    }
+                    Err(message) => failed(message),
+                }
+            }
             "scroll" => {
                 let amount = match args.get("amount").and_then(Value::as_i64) {
                     Some(value) if value.abs() <= MAX_SCROLL_CLICKS as i64 && value != 0 => {
@@ -332,7 +567,7 @@ impl ComputerTool {
             other => ToolResult::error(
                 ERR_BAD_ARGS,
                 format!(
-                    "computer: unknown action {other:?}; use windows, focus, screenshot, move, click, scroll, type or key"
+                    "computer: unknown action {other:?}; use windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key"
                 ),
             ),
         }
@@ -348,17 +583,22 @@ impl Tool for ComputerTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "computer".into(),
-            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.h-agent/screenshots and returns its path; move/click/scroll/type/key act at physical primary-screen coordinates. Focus, then screenshot, then act. Failures are errors, never silent no-ops.".into(),
+            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.h-agent/screenshots and returns its path; screenshot_window writes a 32-bit BMP of one window by handle (including occluded windows, via PrintWindow) and returns its path. move/click/drag/scroll/type/key act at physical primary-screen coordinates. drag presses a button at fromX/fromY, moves in small steps to toX/toY and always releases it. Focus, then screenshot, then act. Failures are errors, never silent no-ops.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["windows", "focus", "screenshot", "move", "click", "scroll", "type", "key"]
+                        "enum": ["windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key"]
                     },
-                    "handle": {"type": "integer", "description": "Window handle from action=windows, for focus."},
+                    "handle": {"type": "integer", "description": "Window handle from action=windows, for focus or screenshot_window."},
                     "x": {"type": "integer", "description": "Physical x coordinate on the primary monitor."},
                     "y": {"type": "integer", "description": "Physical y coordinate on the primary monitor."},
+                    "fromX": {"type": "integer", "description": "Drag start x coordinate on the primary monitor."},
+                    "fromY": {"type": "integer", "description": "Drag start y coordinate on the primary monitor."},
+                    "toX": {"type": "integer", "description": "Drag end x coordinate on the primary monitor."},
+                    "toY": {"type": "integer", "description": "Drag end y coordinate on the primary monitor."},
+                    "durationMs": {"type": "integer", "description": "Drag duration in milliseconds (0-5000, default 350)."},
                     "button": {"type": "string", "enum": ["left", "right", "middle"]},
                     "double": {"type": "boolean", "description": "Click twice (default false)."},
                     "amount": {"type": "integer", "description": "Wheel clicks for scroll; positive is up."},
@@ -392,15 +632,43 @@ fn button_name(button: h_agent_exec::computer::Button) -> &'static str {
     }
 }
 
+fn parse_button(
+    args: &serde_json::Map<String, Value>,
+) -> Result<h_agent_exec::computer::Button, String> {
+    match args
+        .get("button")
+        .and_then(Value::as_str)
+        .unwrap_or("left")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "left" => Ok(h_agent_exec::computer::Button::Left),
+        "right" => Ok(h_agent_exec::computer::Button::Right),
+        "middle" => Ok(h_agent_exec::computer::Button::Middle),
+        other => Err(format!(
+            "computer: unknown button {other:?}; use left, right or middle"
+        )),
+    }
+}
+
 fn point(args: &serde_json::Map<String, Value>) -> Result<(i32, i32), String> {
+    named_point(args, "x", "y")
+}
+
+fn named_point(
+    args: &serde_json::Map<String, Value>,
+    x_key: &str,
+    y_key: &str,
+) -> Result<(i32, i32), String> {
     let x = args
-        .get("x")
+        .get(x_key)
         .and_then(Value::as_i64)
-        .ok_or_else(|| "computer: this action needs an integer \"x\"".to_string())?;
+        .ok_or_else(|| format!("computer: this action needs an integer \"{x_key}\""))?;
     let y = args
-        .get("y")
+        .get(y_key)
         .and_then(Value::as_i64)
-        .ok_or_else(|| "computer: this action needs an integer \"y\"".to_string())?;
+        .ok_or_else(|| format!("computer: this action needs an integer \"{y_key}\""))?;
     let (width, height) = h_agent_exec::computer::screen_size().map_err(|err| {
         format!("computer: {err}; coordinates cannot be checked on this platform")
     })?;
@@ -445,11 +713,16 @@ mod tests {
             json!({}),
             json!({"action": "move"}),
             json!({"action": "click", "x": 0}),
+            json!({"action": "drag"}),
+            json!({"action": "drag", "fromX": 0, "fromY": 0}),
+            json!({"action": "drag", "fromX": 0, "fromY": 0, "toX": 1, "toY": 1, "durationMs": 6000}),
             json!({"action": "scroll"}),
             json!({"action": "type"}),
             json!({"action": "key"}),
             json!({"action": "focus"}),
             json!({"action": "focus", "handle": 0}),
+            json!({"action": "screenshot_window"}),
+            json!({"action": "screenshot_window", "handle": 0}),
             json!({"action": "wat"}),
         ] {
             let result = tool.call(call(args.clone()));

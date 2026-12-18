@@ -13,3 +13,7 @@ h-agent-core = { path = "../core" }
 # The shell tool receives bytes from cmd.exe, and a GBK console program still
 # writes code-page bytes. Decoding belongs beside the pipe that captured them.
 windows-sys.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# POSIX pseudoterminals: openpty/fork/execvp, TIOCSWINSZ, process-group signals.
+libc = "0.2"

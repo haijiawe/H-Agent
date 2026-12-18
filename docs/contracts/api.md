@@ -154,7 +154,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 4 | `GET` | `/api/sessions/{id}` | One session's metadata/projection | `200` |
 | 5 | `GET` | `/api/sessions/{id}/events` | Page of events | `200` |
 | 6 | `POST` | `/api/sessions/{id}/messages` | Submit a user message | `202` |
-| 7 | `POST` | `/api/sessions/{id}/approvals/{approvalId}` | Answer an approval | `200` |
+| 7 | `POST` | `/api/sessions/{id}/approvals/{approvalId}` | Answer, hold, or release an approval | `200` |
 | 8 | `GET` | `/api/sessions/{id}/stream` | WebSocket: snapshot, then live events | `101` |
 | 9 | `POST` | `/api/sessions/{id}/cancel` | Stop the turn that is running | `202` |
 | 10 | `POST` | `/api/sessions/{id}/steer` | Inject text into the running turn | `202` |
@@ -548,20 +548,34 @@ the rate limit and `503` when this process has no runner.
 {"decision":"allow","note":"generated output, safe to remove"}
 ```
 
-`decision` is `allow` or `deny`; `note` is optional (max 4 KiB). Appends an
-`approval/decision` event and resumes the blocked tool call on `allow`.
+`decision` is `allow`, `deny` or `hold`; `note` is optional (max 4 KiB).
+`allow`/`deny` append an `approval/decision` event and resume the blocked tool
+call on `allow`. `hold` appends **no** event: it cancels the host timer armed by
+the request's `timeoutMs` for a card a person is interacting with, leaves the
+request pending, and answers `200` with `{"approvalId":"apr_01","held":true}`.
+A held request stays blocked until someone sends `allow`/`deny` or cancels the
+turn.
 
-Response `200`:
+Response `200` for an answer:
 
 ```json
 {"approvalId":"apr_01","decision":"allow","seq":5}
 ```
 
+A timed hold answers `200`:
+
+```json
+{"approvalId":"apr_01","held":true}
+```
+
 Errors: `404 not_found` (no such approval, or not pending), `409 conflict` (it was
-already answered — a double-click must not append two decisions), `400` for an
-unknown `decision` value. This endpoint is the only way to release a blocked
-tool call; a timeout is itself a `deny` decision appended by the server, with
-`decidedBy: "timeout"`.
+already answered — a double-click must not append two decisions; a hold after
+the answer is also a conflict), `400` for an unknown `decision` value. This
+endpoint is the only way to release a blocked tool call; when a request's
+`timeoutMs` passes unanswered and unheld, the server appends a `deny` decision
+with `decidedBy: "timeout"`. Holding cancels that timer permanently; the timer
+never fires after a hold, even if it had not been armed yet when the hold
+arrived.
 
 ### 4.8 `GET /api/sessions/{id}/stream` (WebSocket)
 
@@ -3279,6 +3293,51 @@ host is already stopping is also accepted. This route is how
 or configuration-reload primitive. The route is deliberately absent from
 `GET /api/capabilities`: it is a host-control endpoint, not a capability an
 h-agent session should discover and call. `daemon stop` knows the path directly.
+
+### 4.99 `GET /api/desktop/state` and `GET /api/desktop/frame`
+
+Read-only desktop preview for the local Windows full-access web session. The
+browser cannot capture the desktop or read the pointer, so the process serving
+the page captures the primary monitor and reports what the `computer` tool last
+did. Neither route accepts input: clicks and drags still go through tool calls
+and their approval gates.
+
+`GET /api/desktop/state` returns the physical screen size and the latest
+pointer/drag activity without taking a screenshot:
+
+```json
+{
+  "width": 1920,
+  "height": 1080,
+  "pointer": { "x": 120, "y": 240, "action": "click", "atMs": 1766000000000 },
+  "drag": {
+    "fromX": 100,
+    "fromY": 200,
+    "toX": 300,
+    "toY": 400,
+    "button": "left",
+    "progress": 0.5,
+    "active": true,
+    "startedMs": 1766000000000,
+    "updatedMs": 1766000000200
+  }
+}
+```
+
+`pointer` is `null` before the `computer` tool touches the pointer; `drag` is
+`null` until a drag happens and is dropped roughly 1.6 seconds after release.
+`action` is `move`, `click`, `drag` or `scroll`; `button` is `left`, `right` or
+`middle`; `progress` runs from `0.0` at the press point to `1.0` at release.
+
+`GET /api/desktop/frame` captures the primary monitor and returns a 32-bit BMP
+(`Content-Type: image/bmp`, `Cache-Control: no-store`,
+`X-Content-Type-Options: nosniff`). Capture happens on each request; there is no
+background stream.
+
+Both routes answer `501 not_implemented` when this process has no desktop
+surface (an embedded server, a read-only session, or a remote session). A
+failed capture is `500 internal` with the OS reason in `error.message`. Any
+method other than `GET` is `405`.
 
 ## 5. Error envelope
 

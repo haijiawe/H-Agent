@@ -84,6 +84,7 @@ import {
   type WorkspacePickStart,
   type WorkspacePickStatus,
 } from '../workspace/pick';
+import { parseDesktopState, type DesktopState } from '../workspace/desktop';
 import { parseDoctorReport, type DoctorReport } from '../control/doctor';
 import { parseIndexReport, type IndexReport } from './index';
 import { parseGoal, type Goal } from '../delivery/goal';
@@ -505,8 +506,23 @@ export interface AgentApi {
     decision: ApprovalDecision,
     note?: string,
   ): Promise<ApprovalDecisionResponse>;
+  /**
+   * Cancel the host deadline for a timed approval/question without answering
+   * it (`decision: "hold"` on the same route). Optional so existing test
+   * fakes that only exercise allow/deny keep compiling; a surface without it
+   * simply never holds a card.
+   */
+  holdApproval?(id: string, approvalId: string): Promise<void>;
   /** What this process was configured with; one GET, no session involved. */
   capabilities(): Promise<CapabilityReport>;
+  /**
+   * The local desktop preview (Windows full-access only). Optional so fakes
+   * that predate the panel keep compiling; a surface without it renders the
+   * unavailable note instead of guessing a frame.
+   */
+  desktopState?(): Promise<DesktopState>;
+  /** One BMP frame of the primary monitor; the page turns it into a blob URL. */
+  desktopFrame?(): Promise<Blob>;
   /** The model line this process started with; a read-only snapshot. */
   providers(): Promise<ProviderReport>;
   /** The same read-only environment report as `h-agent doctor`. */
@@ -799,7 +815,11 @@ export class AgentClient implements AgentApi {
         ...((init.headers as Record<string, string> | undefined) ?? {}),
       }),
     });
+    await this.ensureOk(response);
+    return (await response.json()) as T;
+  }
 
+  private async ensureOk(response: Response): Promise<void> {
     if (!response.ok) {
       // The envelope is {"error":{"code","message","details"?}}; a proxy or a
       // crashed server may return something else, which must not crash the UI.
@@ -835,7 +855,23 @@ export class AgentClient implements AgentApi {
         response.status,
       );
     }
-    return (await response.json()) as T;
+  }
+
+  private async requestBlob(path: string, accept: string): Promise<Blob> {
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      cache: 'no-store',
+      headers: this.headers({ Accept: accept }),
+    });
+    await this.ensureOk(response);
+    return response.blob();
+  }
+
+  desktopState(): Promise<DesktopState> {
+    return this.request<unknown>('/api/desktop/state').then(parseDesktopState);
+  }
+
+  desktopFrame(): Promise<Blob> {
+    return this.requestBlob('/api/desktop/frame', 'image/bmp');
   }
 
   listSessions(options: ListSessionsOptions = {}): Promise<SessionList> {
@@ -943,6 +979,13 @@ export class AgentClient implements AgentApi {
       `/api/sessions/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`,
       { method: 'POST', body: JSON.stringify(body) },
     );
+  }
+
+  holdApproval(id: string, approvalId: string): Promise<void> {
+    return this.request<{ approvalId: string; held: boolean }>(
+      `/api/sessions/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`,
+      { method: 'POST', body: JSON.stringify({ decision: 'hold' }) },
+    ).then(() => undefined);
   }
 
   /**
@@ -2011,6 +2054,18 @@ export class AgentClient implements AgentApi {
    */
   getJson<T>(path: string): Promise<T> {
     return this.request<T>(path);
+  }
+
+  postJson<T>(path: string, body: unknown = {}): Promise<T> {
+    return this.request<T>(path, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  putJson<T>(path: string, body: unknown = {}): Promise<T> {
+    return this.request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+  }
+
+  deleteJson<T>(path: string): Promise<T> {
+    return this.request<T>(path, { method: 'DELETE' });
   }
 }
 

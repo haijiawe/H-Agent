@@ -34,6 +34,9 @@ import type { ModelSwitchReply, ProviderEffortReply } from '../../api/providers/
 import { MorrowGit } from '../workspace/MorrowGit';
 import { MorrowTerminal } from '../workspace/MorrowTerminal';
 import { BrowserPanel } from '../../components/dock/BrowserPanel';
+import { DesktopPanel } from '../../components/dock/DesktopPanel';
+import type { DesktopPanelApi } from '../../components/dock/DesktopPanel';
+import { AgentClient, captureToken } from '../../api/core/client';
 import { PlanPanel, PlanStrip } from '../../components/goals/PlanPanel';
 import type { MorrowShellModel } from '../shared/types';
 import type { WorkbenchOpenRequest } from '../../components/ide/Workbench';
@@ -265,6 +268,8 @@ export interface MorrowHostShellProps {
   /** 真实会话的待审批；demo 不传，宿主仍能独立渲染。 */
   pendingApproval?: PendingApproval | null;
   onDecideApproval?: (decision: ApprovalDecision, note?: string) => Promise<unknown> | void;
+  /** Live only: cancel the host deadline once the person touches the card. */
+  onHoldApproval?: (approvalId: string) => Promise<unknown> | void;
   /** 真实会话的失败回合；demo 不传，宿主仍能独立渲染。 */
   retryPrompt?: HostRetryPrompt | null;
   /** 发送 / 重试 / 停止等动作的失败；不是日志里的回合错误。 */
@@ -321,6 +326,7 @@ function panelTabLabel(id: HostPanelId): string {
     case 'files': return '文件';
     case 'run': return '详情';
     case 'preview': return '浏览器';
+    case 'desktop': return ui('ui.desktop.tab');
     default: return panelLabel(id);
   }
 }
@@ -399,6 +405,7 @@ interface HostPanelActions {
   onOpenFile: (path: string, line?: number) => void;
   /** Board drawer only: opening a child switches the centre chat. */
   onOpenSubagent?: (row: SubagentRow) => void;
+  desktopApi: DesktopPanelApi;
 }
 
 function panelContent(
@@ -474,6 +481,9 @@ function panelContent(
           <BrowserPanel sessionId={panelModel.activeSessionId} />
         </div>
       );
+    case 'desktop':
+      if (!live) return <HostDemoEmpty />;
+      return <DesktopPanel api={actions.desktopApi} />;
     case 'terminal':
       return <MorrowTerminal model={panelModel} onClose={onClose} />;
   }
@@ -666,6 +676,7 @@ export function MorrowHostShell({
   onFeedback,
   pendingApproval = null,
   onDecideApproval,
+  onHoldApproval,
   retryPrompt = null,
   actionError = null,
   onDismissActionError,
@@ -1214,6 +1225,14 @@ export function MorrowHostShell({
     });
   }, [menuQuery]);
 
+  const desktopApi = useMemo<DesktopPanelApi>(() => {
+    const client = new AgentClient({ token: captureToken() });
+    return {
+      desktopState: () => client.desktopState(),
+      desktopFrame: () => client.desktopFrame(),
+    };
+  }, []);
+
   const renderPanel = useCallback(
     (id: HostPanelId, guardDemo = false, board = false): JSX.Element => panelContent(id, model, close, {
       fileRequest,
@@ -1221,8 +1240,9 @@ export function MorrowHostShell({
       changesTurn,
       onOpenFile: openFile,
       ...(board ? { onOpenSubagent: openBoardSubagent } : {}),
+      desktopApi,
     }, guardDemo),
-    [model, close, fileRequest, changesRequest, changesTurn, openFile, openBoardSubagent],
+    [model, close, fileRequest, changesRequest, changesTurn, openFile, openBoardSubagent, desktopApi],
   );
 
   const renderDockBody = (dock: HostDock, ids: readonly HostPanelId[], active: HostPanelId | null): JSX.Element => (
@@ -1664,6 +1684,7 @@ export function MorrowHostShell({
               onDecide={async (decision, note) => {
                 await onDecideApproval(decision, note);
               }}
+              onHold={onHoldApproval}
             />
           ) : null}
 
@@ -2056,6 +2077,7 @@ export function MorrowHostShell({
             onDecide={async (decision, note) => {
               await onDecideApproval(decision, note);
             }}
+            onHold={onHoldApproval}
           />
         ) : null}
 

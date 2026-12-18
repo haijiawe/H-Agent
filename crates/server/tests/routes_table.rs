@@ -186,6 +186,12 @@ fn concrete(path: &str, session: &str) -> String {
         .replace("{approvalId}", "no-such-approval")
         .replace("{attachmentId}", "00000000000000000000000000000000")
         .replace("{checkpointId}", "0123456789abcdef0123456789abcdef")
+        .replace("{shareId}", "share_missing")
+        .replace("{plugin}", "no-such-plugin")
+        .replace("{asset}", "index.html")
+        .replace("{source}", "no-such-source")
+        .replace("{connector}", "no-such-connector")
+        .replace("{token}", "no-such-token")
 }
 
 /// The body a `POST` route needs to get past `prepare_post`.

@@ -104,6 +104,7 @@ impl Config {
             lsp: LspConfig::default(),
             subagent: SubagentConfig::default(),
             sandbox_access: SandboxAccessConfig::default(),
+            files: FilesConfig::default(),
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
             session: SessionConfig::default(),
@@ -231,7 +232,7 @@ impl Config {
             raw.custom_providers,
             raw.ca_file,
         );
-        self.apply_paths(raw.data_dir, raw.sandbox, raw.debug);
+        self.apply_paths(raw.data_dir, raw.sandbox, raw.debug, raw.files);
         self.apply_capabilities(raw.mcp, raw.skills, raw.lsp);
         self.apply_subagent(raw.subagent, raw.sandbox_access);
         self.apply_content(
@@ -250,6 +251,8 @@ impl Config {
             raw.model_defaults,
             raw.oauth,
             raw.fallback,
+            raw.session,
+            raw.ptc,
         );
     }
 
@@ -287,6 +290,7 @@ impl Config {
         data_dir: Option<String>,
         sandbox: Option<String>,
         debug: Option<bool>,
+        files: Option<RawFilesConfig>,
     ) {
         if let Some(v) = data_dir {
             self.data_dir = v;
@@ -296,6 +300,11 @@ impl Config {
         }
         if let Some(v) = debug {
             self.debug = v;
+        }
+        if let Some(v) = files {
+            if let Some(on) = v.read_before_write {
+                self.files.read_before_write = on;
+            }
         }
     }
 
@@ -424,6 +433,12 @@ impl Config {
             if let Some(idle) = v.resident_idle_secs {
                 self.web.resident_idle_secs = idle;
             }
+            if let Some(auto_resume) = v.auto_resume {
+                self.web.auto_resume = auto_resume;
+            }
+            if let Some(settle) = v.auto_resume_settle_secs {
+                self.web.auto_resume_settle_secs = settle;
+            }
         }
         if let Some(v) = store {
             if let Some(fsync) = v.fsync {
@@ -432,6 +447,7 @@ impl Config {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_runtime(
         &mut self,
         cache: Option<CacheConfig>,
@@ -440,6 +456,8 @@ impl Config {
         model_defaults: Option<Vec<ModelDefaultConfig>>,
         oauth: Option<OAuthConfig>,
         fallback: Option<Vec<FallbackRouteConfig>>,
+        session: Option<SessionConfig>,
+        ptc: Option<PtcConfig>,
     ) {
         if let Some(v) = cache {
             self.cache = v;
@@ -458,6 +476,12 @@ impl Config {
         }
         if let Some(v) = fallback {
             self.fallback = v;
+        }
+        if let Some(v) = session {
+            self.session = v;
+        }
+        if let Some(v) = ptc {
+            self.ptc = v;
         }
     }
 
@@ -1744,8 +1768,10 @@ struct RawConfig {
     lsp: Option<RawLspConfig>,
     subagent: Option<RawSubagentConfig>,
     sandbox_access: Option<RawSandboxAccessConfig>,
+    files: Option<RawFilesConfig>,
     search: Option<SearchConfig>,
     memory: Option<MemoryConfig>,
+    session: Option<SessionConfig>,
     plugins: Option<RawPluginsConfig>,
     experts: Option<RawExpertsConfig>,
     workbench: Option<RawWorkbenchConfig>,
@@ -1758,6 +1784,13 @@ struct RawConfig {
     model_defaults: Option<Vec<ModelDefaultConfig>>,
     oauth: Option<OAuthConfig>,
     fallback: Option<Vec<FallbackRouteConfig>>,
+    ptc: Option<PtcConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawFilesConfig {
+    read_before_write: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1842,4 +1875,6 @@ struct RawTeamConfig {
 struct RawWebConfig {
     max_resident_sessions: Option<u64>,
     resident_idle_secs: Option<u64>,
+    auto_resume: Option<bool>,
+    auto_resume_settle_secs: Option<u64>,
 }

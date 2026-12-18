@@ -486,6 +486,10 @@ export function SessionView({
     },
     [store],
   );
+  const holdApproval = useCallback(
+    (approvalId: string) => store.holdApproval(approvalId),
+    [store],
+  );
   const dismiss = useCallback(() => store.clearActionError(), [store]);
 
   const running = state.status === 'running';
@@ -737,7 +741,7 @@ export function SessionView({
       )}
 
       {state.pendingApproval !== null && (
-        <ApprovalDialog pending={state.pendingApproval} onDecide={decide} />
+        <ApprovalDialog pending={state.pendingApproval} onDecide={decide} onHold={holdApproval} />
       )}
 
       {/* The newest turn failed, or the operator stopped it: offer the three

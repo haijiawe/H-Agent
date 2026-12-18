@@ -14,7 +14,8 @@ export type DockTab =
   | 'plan'
   | 'presents'
   | 'details'
-  | 'browser';
+  | 'browser'
+  | 'desktop';
 
 /** 界面真有的停靠页闭集；包里的字符串先过这一关。 */
 export const KNOWN_DOCK_TABS: readonly DockTab[] = [
@@ -25,6 +26,7 @@ export const KNOWN_DOCK_TABS: readonly DockTab[] = [
   'presents',
   'details',
   'browser',
+  'desktop',
 ];
 
 export interface DockState {
@@ -229,7 +231,8 @@ export class DockStore {
  * `tabs` 里声明。计划放在第一页之后（工作区是主视图），交付跟在计划后面，
  * 详情再跟在交付后面——工具、子代理、成本、团队是读者要查的账，不是主视图。
  * 执行不在右栏：它已经内联进对话的时间线，另开一页只会把同一条日志画两次。
- * 浏览器放最后，不抢工作区与终端的主位。已经声明过的页不重复添加。
+ * 浏览器放最后，不抢工作区与终端的主位；桌面投屏跟在浏览器后面，同为只读
+ * 观察面，不依赖包声明。已经声明过的页不重复添加。
  */
 export function withGlobalDockTabs(declared: readonly DockTab[]): DockTab[] {
   const ordered = [...declared];
@@ -243,5 +246,6 @@ export function withGlobalDockTabs(declared: readonly DockTab[]): DockTab[] {
     ordered.splice(afterPresents < 0 ? ordered.length : afterPresents + 1, 0, 'details');
   }
   if (!ordered.includes('browser')) ordered.push('browser');
+  if (!ordered.includes('desktop')) ordered.push('desktop');
   return ordered;
 }

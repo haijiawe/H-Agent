@@ -9,6 +9,7 @@ export const ZH_MORROW: Record<string, string> = {
   "morrow.host.files.emptyNote": "文件工作台读的是当前会话的工作区；先在左侧选一条会话。",
   "morrow.host.files.loading": "正在加载文件工作台…",
   "morrow.host.preview": "浏览器预览",
+  "morrow.host.desktop": "桌面投屏",
   "morrow.host.panelError": "这个面板加载失败，宿主和其它面板还在。",
   "morrow.host.panelRetry": "重新加载面板",
   "morrow.host.preview.empty": "还没有可预览的会话",

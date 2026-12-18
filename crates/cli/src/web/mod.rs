@@ -48,7 +48,7 @@ Serve the browser UI on loopback (default 127.0.0.1:8420).\n\n\
   --ssh-sandbox       confine remote shell commands with bubblewrap on the SSH host (workspace-write only)\n\
   --ssh-port <n>      non-default OpenSSH port (with --ssh; otherwise uses ~/.ssh/config)\n\
   --ssh-identity <path> identity file passed to OpenSSH as -i (with --ssh)\n\
-  --approve <mode>    web, never or always (default web)\n\
+  --approve <mode>    web, auto, never or always (default web; auto lets the model review each call and falls back to the browser on deny/error)\n\
   --workbench <slug>  capability pack to start in (default general)\n\n\
 exit: 0 clean shutdown, 1 error, 2 usage error, 130 interrupted\n";
 
@@ -70,14 +70,20 @@ const DEFAULT_ADDR: &str = "127.0.0.1:8420";
 /// appending a record that can never be removed.
 const WEB_COMPACT_MESSAGE_EVENTS: u64 = 200;
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
+/// Host-side deadline for browser approvals and questions. The request payload
+/// carries it as `timeoutMs`; the server owns the timer so interacting with the
+/// card can hold it, and the CLI simply waits for the decision the server writes.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
 const APPROVAL_POLL: Duration = Duration::from_millis(150);
 
 mod approvals;
+mod desktop;
 mod log;
 mod options;
+mod resume;
 mod run;
 mod runner;
+mod session_message;
 
 pub(crate) use options::{parse_web_flags, WebOptions};
 
@@ -281,7 +287,7 @@ mod tests {
             run(&args(&["--approve=bogus"]), &mut Vec::new(), &mut err),
             EXIT_USAGE
         );
-        assert!(String::from_utf8_lossy(&err).contains("use web, never or always"));
+        assert!(String::from_utf8_lossy(&err).contains("use web, auto, never or always"));
     }
 
     #[test]
@@ -289,6 +295,7 @@ mod tests {
         let mut err = Vec::new();
         assert_eq!(web_approve_mode("", &mut err), Ok(WebApproveMode::Web));
         assert_eq!(web_approve_mode("web", &mut err), Ok(WebApproveMode::Web));
+        assert_eq!(web_approve_mode("auto", &mut err), Ok(WebApproveMode::Auto));
         assert_eq!(
             web_approve_mode("never", &mut err),
             Ok(WebApproveMode::Never)
@@ -302,13 +309,14 @@ mod tests {
     #[test]
     fn approval_caps_only_offer_what_the_flag_allows() {
         assert_eq!(WebApproveMode::Never.allowed(), vec!["never"]);
-        assert_eq!(WebApproveMode::Web.allowed(), vec!["never", "web"]);
+        assert_eq!(WebApproveMode::Web.allowed(), vec!["never", "web", "auto"]);
         assert_eq!(
             WebApproveMode::Always.allowed(),
-            vec!["never", "web", "always"]
+            vec!["never", "web", "auto", "always"]
         );
         assert!(WebApproveMode::Never.rank() < WebApproveMode::Web.rank());
-        assert!(WebApproveMode::Web.rank() < WebApproveMode::Always.rank());
+        assert_eq!(WebApproveMode::Web.rank(), WebApproveMode::Auto.rank());
+        assert!(WebApproveMode::Auto.rank() < WebApproveMode::Always.rank());
     }
 
     #[test]

@@ -54,7 +54,9 @@ use serde_json::{json, Value};
 
 use crate::bridges;
 
+pub mod auto_review;
 mod executor;
+pub mod external_hooks;
 mod mcp;
 mod options;
 mod skills;
@@ -70,7 +72,9 @@ use mcp::{
 #[cfg(test)]
 use mcp::{missing_required_prompt_args, render_block};
 pub use options::{BuildOptions, BuildOptionsBuilder};
-use skills::{restrict_skills, skill_tool};
+#[cfg(test)]
+use skills::skill_tool;
+use skills::{builtin_computer_use_skill, restrict_skills, skill_tool_with_builtins};
 
 /// Prefix of every bridged MCP tool name.
 pub const MCP_NAME_PREFIX: &str = "mcp__";
@@ -200,6 +204,7 @@ pub struct WiredTools {
     pub policy: Arc<dyn Policy>,
     pub notes: Notes,
     approver: Option<Arc<dyn h_agent_tool::Approver>>,
+    middleware: Option<Arc<dyn h_agent_tool::ToolMiddleware>>,
     limits: Limits,
     workspace: String,
     clients: Vec<Arc<Mutex<Box<dyn Client>>>>,
@@ -246,7 +251,7 @@ impl WiredTools {
                 workspace: self.workspace.clone(),
                 spill_bytes: h_agent_tool::executor::DEFAULT_SPILL_BYTES,
                 batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
-                middleware: None,
+                middleware: self.middleware.clone(),
             },
         );
         self.install_script(&executor);
@@ -557,6 +562,10 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
     tool_options.goal = options.goal;
     tool_options.session_log = options.log.clone();
     tool_options.asker = options.asker.clone();
+    if options.cfg.files.read_before_write {
+        tool_options.fs_observation =
+            Some(Arc::new(h_agent_tool::observation::ObservedFiles::new()));
+    }
     // The shell tool starts children; this is the enforcer they are submitted to.
     tool_options.sandbox = options.exec_sandbox.clone();
     // Remote shell is an execution surface: only `shell` talks to it. The file
@@ -589,11 +598,12 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
     if !tool_options.browser {
         notes.push("browser_check disabled: Node 22 and Edge/Chrome/Chromium are required".into());
     }
-    // A real terminal is a full-access capability on this platform. The
+    // A real terminal is a full-access capability on Windows and Unix. The
     // Windows enforcer cannot install an AppContainer on ConPTY's raw
-    // CreateProcessW, so confined modes get no `pty` tool rather than a
-    // terminal that silently is not confined.
-    tool_options.pty = cfg!(windows)
+    // CreateProcessW and the Unix sandbox cannot wrap a fork/exec pseudoterminal,
+    // so confined modes get no `pty` tool rather than a terminal that silently
+    // is not confined.
+    tool_options.pty = cfg!(any(windows, unix))
         && options.sandbox == "full-access"
         && options.remote_fs.is_none()
         && options.remote.is_none();
@@ -1908,6 +1918,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         policy,
         notes,
         approver: options.approver,
+        middleware: options.middleware,
         limits: options.limits,
         workspace: options.workspace,
         clients,

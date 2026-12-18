@@ -18,6 +18,8 @@ pub mod contract;
 #[path = "execution/executor.rs"]
 pub mod executor;
 pub mod lsp;
+#[path = "safety/observation.rs"]
+pub mod observation;
 #[path = "safety/path.rs"]
 pub mod path;
 #[path = "safety/policy.rs"]

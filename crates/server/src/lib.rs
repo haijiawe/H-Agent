@@ -31,6 +31,11 @@ pub mod control_route;
 /// Private: a wire shape for one route, not part of this crate's boundary.
 #[path = "delivery/delivery_route.rs"]
 mod delivery_route;
+/// Read-only desktop preview: the primary monitor and the computer tool's
+/// pointer activity. Public because `h-agent-cli` implements
+/// [`desktop_route::Source`] and hands it over in [`api::Options`].
+#[path = "admin/desktop_route.rs"]
+pub mod desktop_route;
 /// Per-route write budget. Public because the HTTP layer owns it and tests use it.
 #[path = "http/diagnostic.rs"]
 mod diagnostic;
@@ -69,6 +74,10 @@ pub mod memory_route;
 /// Private: a wire shape for one route, not part of this crate's boundary.
 #[path = "admin/model_route.rs"]
 mod model_route;
+/// Product-level periphery routes (webhooks, IM bridges, read-only shares,
+/// voice input, connectors and dynamic UI plugin assets), implemented outside
+/// this crate and plugged in through [`api::Options::periphery_admin`].
+pub mod periphery;
 /// The files the model handed over with `present`, read from the manifest the
 /// tool appends to. Private for the same reason as `teams` and `goal_route`.
 #[path = "delivery/present_route.rs"]

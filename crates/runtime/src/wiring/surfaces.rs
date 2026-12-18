@@ -17,7 +17,9 @@ use h_agent_tool::{Registry, Rule, Tool, ACTION_ALLOW};
 
 use crate::bridges;
 
-use super::{restrict_skills, skill_tool, BuildOptions, Notes};
+use super::{
+    builtin_computer_use_skill, restrict_skills, skill_tool_with_builtins, BuildOptions, Notes,
+};
 
 /// Scan the operator's expert roots and apply the workbench's expert selection.
 ///
@@ -118,42 +120,60 @@ pub(super) fn add_skills(
             ));
         }
     }
-    if roots.is_empty() {
-        return;
-    }
-    match scan(&roots) {
-        Ok(set) => {
-            let mut set = set;
-            for warning in &set.warnings {
-                notes.push(format!("skill: {warning}"));
-            }
-            for skipped in &set.skipped {
-                notes.push(format!("skill skipped: {skipped}"));
-            }
-            if let Some(pack) = options.workbench {
-                if !pack.skills.is_empty() {
-                    for name in restrict_skills(&mut set, &pack.skills) {
-                        notes.push(format!(
-                            "workbench {:?}: skill {:?} is not installed",
-                            pack.slug, name
-                        ));
-                    }
+    let mut set = h_agent_skill::Set::default();
+    if !roots.is_empty() {
+        match scan(&roots) {
+            Ok(scanned) => {
+                for warning in &scanned.warnings {
+                    notes.push(format!("skill: {warning}"));
                 }
+                for skipped in &scanned.skipped {
+                    notes.push(format!("skill skipped: {skipped}"));
+                }
+                set = scanned;
             }
-            if !set.skills.is_empty() {
-                // The skill tool only reads the operator-configured skill
-                // roots. Like memory, it must stay available in every
-                // sandbox mode; without this rule the confined modes fall
-                // through to `deny` and advertise a tool that cannot run.
-                super::register_fixed(
-                    registry,
-                    Arc::new(skill_tool(set, options.limits)),
-                    Some(ACTION_ALLOW),
-                    bridge_rules,
-                );
+            Err(err) => notes.push(format!("skill: scan: {}", err.message())),
+        }
+    }
+    if let Some(pack) = options.workbench {
+        if !pack.skills.is_empty() {
+            for name in restrict_skills(&mut set, &pack.skills) {
+                notes.push(format!(
+                    "workbench {:?}: skill {:?} is not installed",
+                    pack.slug, name
+                ));
             }
         }
-        Err(err) => notes.push(format!("skill: scan: {}", err.message())),
+    }
+    // The desktop capability carries its own built-in skill, offered without
+    // installation just like the provider-level skill in DSH. It is added after
+    // the workbench's installed-skill filter: it is not an installed skill the
+    // pack could name, and a pack that does not want it removes the `skill`
+    // tool itself. A scanned skill with the same name still wins.
+    let mut builtins = Vec::new();
+    // Check the pack as well as the registry: a custom pack that does not
+    // allow `computer` must not advertise a skill for a tool it removed.
+    let pack_allows_computer = match options.workbench {
+        None => true,
+        Some(pack) => h_agent_workbench::effective_tools(pack, &["computer".to_string()])
+            .iter()
+            .any(|name| name == "computer"),
+    };
+    if registry.lookup("computer").is_some() && pack_allows_computer {
+        builtins.push(builtin_computer_use_skill());
+        notes.push("skill: built-in computer-use offered with the desktop tool".into());
+    }
+    if !set.skills.is_empty() || !builtins.is_empty() {
+        // The skill tool only reads the operator-configured skill roots. Like
+        // memory, it must stay available in every sandbox mode; without this
+        // rule the confined modes fall through to `deny` and advertise a tool
+        // that cannot run.
+        super::register_fixed(
+            registry,
+            Arc::new(skill_tool_with_builtins(set, options.limits, builtins)),
+            Some(ACTION_ALLOW),
+            bridge_rules,
+        );
     }
 }
 

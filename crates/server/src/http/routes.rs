@@ -61,6 +61,16 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/desktop/state",
+        purpose: "主屏尺寸与 computer 工具最近一次指针/拖拽活动；不截屏，用于只读投屏叠层",
+    },
+    Route {
+        method: "GET",
+        path: "/api/desktop/frame",
+        purpose: "主屏当前画面的 BMP 截图（Cache-Control: no-store）；只读观察，不接收输入",
+    },
+    Route {
+        method: "GET",
         path: "/api/index",
         purpose: "与 `h-agent index` 相同的索引总数；索引不存在时 available=false，不编造 0 行",
     },
@@ -595,6 +605,156 @@ pub const ROUTES: &[Route] = &[
         method: "POST",
         path: "/api/memory/compact",
         purpose: "整理历史近义重复：dryRun 只预览，实际运行只追加 forget 行",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/connectors",
+        purpose: "已安装的连接器清单与内置模板（清单 + 本机命令解析结果，不执行命令）",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/connectors",
+        purpose: "安装一个连接器：{name, command?, description?, force?}",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/periphery/connectors/{name}",
+        purpose: "卸载一个连接器（仅删除清单，不执行命令）",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/webhooks",
+        purpose: "webhook 来源与最近投递日志（不回显密钥与请求体）",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/periphery/webhooks/sources/{name}",
+        purpose: "新建或更新 webhook 来源；省略 secret 时保留原密钥",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/periphery/webhooks/sources/{name}",
+        purpose: "删除一个 webhook 来源",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/im",
+        purpose: "IM 桥接器与聊天映射清单（不回显密钥与回发 token）",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/im/send",
+        purpose: "通过 IM 连接器的 replyUrl 发送一条出站消息：{connector, chatId, text}",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/im/poll",
+        purpose: "立即执行一轮 IM 自动回发轮询，返回已回发数与错误",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/periphery/im/connectors/{name}",
+        purpose: "新建或更新 IM 连接器（认证模式、字段路径、模板、自动回发）",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/periphery/im/connectors/{name}",
+        purpose: "删除 IM 连接器及其聊天映射",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/shares",
+        purpose: "分享链接列表（view/chat 分层、过期时间与撤销状态）",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/shares",
+        purpose: "创建分享链接：{sessionId, ttlSecs?, label?, tier?}，tier 为 view 或 chat",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/periphery/shares/{shareId}",
+        purpose: "撤销一个分享链接，之后的读取与发言一律拒绝",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/voice",
+        purpose: "语音转写能力状态：是否配置 H_AGENT_ASR_CMD、上限与支持格式",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/voice/transcribe",
+        purpose: "上传 base64 音频并用 H_AGENT_ASR_CMD 转写为文本，不写会话事件",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/forge/bindings",
+        purpose: "已绑定的 PR/MR 列表（provider、仓库、编号、状态、会话与最近错误）",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/forge/bindings",
+        purpose: "绑定一个 PR/MR URL 到会话并尝试立即刷新：{url, sessionId?, provider?, api?}",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/forge/refresh",
+        purpose: "刷新全部 Forge 绑定状态",
+    },
+    Route {
+        method: "POST",
+        path: "/api/periphery/forge/bindings/{id}/refresh",
+        purpose: "刷新一个 Forge 绑定状态",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/periphery/forge/bindings/{id}",
+        purpose: "删除一个 Forge 绑定",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/computer",
+        purpose: "桌面 computer 工具授权策略与最近活动审计",
+    },
+    Route {
+        method: "PUT",
+        path: "/api/periphery/computer/policy",
+        purpose: "更新桌面 computer 工具策略：{mode, allowedApps, allowedWindows}",
+    },
+    Route {
+        method: "DELETE",
+        path: "/api/periphery/computer/activity",
+        purpose: "清空桌面工具活动审计日志",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/ui",
+        purpose: "动态 UI 插件清单（<dataDir>/ui-plugins，静态资源，不执行宿主代码）",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/ui/{plugin}/{asset}",
+        purpose: "读取动态 UI 插件的静态文件，禁止路径逃逸",
+    },
+    Route {
+        method: "POST",
+        path: "/api/webhooks/{source}",
+        purpose: "外部投递入口：按 webhooks.json 校验 HMAC 签名后创建或续写会话",
+    },
+    Route {
+        method: "POST",
+        path: "/api/im/{connector}/inbound",
+        purpose: "IM 入站桥：按连接器配置的 secret 或 HMAC 校验后投递到对应聊天会话",
+    },
+    Route {
+        method: "GET",
+        path: "/api/shares/{token}",
+        purpose: "分享查看入口：凭分享 token 读取会话标题、事件快照与可发言标记",
+    },
+    Route {
+        method: "POST",
+        path: "/api/shares/{token}/messages",
+        purpose: "chat 层分享发言入口：向绑定的会话投递一条有长度上限的消息",
     },
 ];
 

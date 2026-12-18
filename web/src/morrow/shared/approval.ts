@@ -38,13 +38,18 @@ export function presetOf(
   return match === undefined ? CUSTOM_PRESET : match.value;
 }
 
-/** 是否要把风险确认摆出来：放宽到完全权限的那一档。 */
+/** 是否要把风险确认摆出来：放宽到完全权限（含自动审查）的那一档。 */
 export function needsRiskConfirmation(
   options: readonly PermissionPreset[],
   from: string,
   to: string,
 ): boolean {
-  if (to !== FULL_ACCESS_PRESET && to !== 'full-access') return false;
+  const target = options.find((option) => option.value === to);
+  if (target !== undefined) {
+    if (target.sandbox !== 'full-access') return false;
+  } else if (to !== FULL_ACCESS_PRESET && to !== 'full-access') {
+    return false;
+  }
   const current = options.find((option) => option.value === from);
   return current === undefined || current.sandbox !== 'full-access';
 }

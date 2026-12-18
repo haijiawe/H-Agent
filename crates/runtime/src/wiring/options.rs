@@ -79,6 +79,9 @@ pub struct BuildOptions<'a> {
     /// `ask_user` tool at all: with nobody reachable, offering the tool would
     /// only teach the model to fail in a way that looks like a policy problem.
     pub asker: Option<Arc<dyn Asker>>,
+    /// Per-call middleware installed on every executor this wiring builds,
+    /// including nested `batch`/script calls. `None` keeps the old behaviour.
+    pub middleware: Option<Arc<dyn h_agent_tool::ToolMiddleware>>,
     /// Tools this host adds to the built set, each with the class that decides
     /// how every sandbox mode treats it.
     ///
@@ -131,6 +134,7 @@ impl<'a> BuildOptions<'a> {
                 goal: false,
                 workbench: None,
                 asker: None,
+                middleware: None,
                 extra: Vec::new(),
             },
         }
@@ -224,6 +228,11 @@ impl<'a> BuildOptionsBuilder<'a> {
 
     pub fn asker(mut self, asker: Option<Arc<dyn Asker>>) -> Self {
         self.options.asker = asker;
+        self
+    }
+
+    pub fn middleware(mut self, middleware: Option<Arc<dyn h_agent_tool::ToolMiddleware>>) -> Self {
+        self.options.middleware = middleware;
         self
     }
 

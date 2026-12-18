@@ -148,6 +148,7 @@ pub(super) enum CreateProblem {
     Internal(String),
 }
 
+#[derive(Debug)]
 pub(super) enum DecisionProblem {
     Answered,
     Missing,

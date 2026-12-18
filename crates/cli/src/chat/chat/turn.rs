@@ -840,6 +840,19 @@ fn build_agent(
             "h-agent: runtime carries no captured defaults",
         ));
     }
+    // Same external hook bridge as `h-agent web`: `.claude/hooks.json` and
+    // friends run on the loop's seams; a broken config is a note, never a
+    // failed turn. Host::from_runtime appends these after plugin hooks.
+    let external_hooks =
+        h_agent_runtime::wiring::external_hooks::load(std::path::Path::new(inputs.workspace));
+    if !external_hooks.notes.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "h-agent chat: hooks: {}",
+            external_hooks.notes.join("; ")
+        );
+    }
+    options.hooks.extend(&external_hooks.hooks);
     // `Host::from_runtime` treats `None` as "install the runtime executor";
     // a tool-less turn means the opposite. Using the default here would put the
     // 31-tool schema back on the wire after the prompt had already stopped
@@ -906,6 +919,14 @@ fn build_runtime(
     .parent_session(inputs.session_id.to_string())
     .goal(inputs.goal_open)
     .workbench(Some(pack))
+    .tool(
+        Arc::new(crate::officetools::OfficeReadTool),
+        h_agent_tool::Class::Read,
+    )
+    .tool(
+        Arc::new(crate::officetools::OfficeWriteTool),
+        h_agent_tool::Class::Write,
+    )
     .asker(setup.asker.clone())
     .build();
     let runtime = h_agent_runtime::Runtime::build(runtime)

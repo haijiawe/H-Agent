@@ -1,0 +1,748 @@
+//! External command-hook bridge: read Claude Code / Codex `hooks.json` (or a
+//! settings file carrying a `hooks` object) and run its command hooks at the
+//! matching H-Agent seams.
+//!
+//! Supported events: `UserPromptSubmit` (pre-step), `PreToolUse` (pre-tool),
+//! `PostToolUse` (post-tool), `Stop` (turn-stopping). `SessionStart` and
+//! `SubagentStart`/`SubagentStop` have no hook seam in this loop yet and are
+//! skipped with a note. Command hooks receive the event payload as JSON on
+//! stdin; exit code 2 blocks with stderr as the reason; exit 0 with a JSON
+//! object reads `decision`/`reason` and `hookSpecificOutput` exactly like the
+//! Claude Code / Codex hook protocol (`permissionDecision`, `additionalContext`).
+//! Every other failure (spawn error, timeout, unexpected exit code) is
+//! fail-open, matching the reference bridges.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use h_agent_agent::{Hook, HookCall, HookOutcome, Hooks, ToolResult};
+use h_agent_llm::Message;
+use regex::Regex;
+use serde_json::{json, Value};
+
+const DEFAULT_TIMEOUT_SECS: u64 = 600;
+const MAX_CONTEXT_CHARS: usize = 16_000;
+const MAX_STOP_BLOCKS_PER_TURN: u32 = 8;
+const EVENTS: &[&str] = &[
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+    "SubagentStart",
+    "SubagentStop",
+];
+
+/// Loaded external hooks plus the notes the host should log once.
+pub struct ExternalHooks {
+    pub hooks: Hooks,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CommandHook {
+    event: String,
+    command: String,
+    timeout: Duration,
+    matcher: Option<Regex>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Decoded {
+    /// One of `allow`, `ask`, `deny`, `block`, `approve`.
+    decision: Option<String>,
+    reason: Option<String>,
+    context: Option<String>,
+}
+
+struct Bridge {
+    workspace: PathBuf,
+    hooks: HashMap<String, Vec<CommandHook>>,
+    stop_blocks: Mutex<HashMap<u32, u32>>,
+}
+
+/// Discover and load external hook configs for `workspace`.
+///
+/// Precedence is the explicit `H_AGENT_HOOKS_CONFIG` env var (a single path),
+/// otherwise every existing file among `.claude/hooks.json`,
+/// `.claude/settings.json`, `.claude/settings.local.json`, and
+/// `.codex/hooks.json`. A broken file contributes a note and no hooks.
+pub fn load(workspace: impl AsRef<Path>) -> ExternalHooks {
+    let workspace = workspace.as_ref();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Ok(explicit) = std::env::var("H_AGENT_HOOKS_CONFIG") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed));
+        }
+    } else {
+        for relative in [
+            ".claude/hooks.json",
+            ".claude/settings.json",
+            ".claude/settings.local.json",
+            ".codex/hooks.json",
+        ] {
+            let candidate = workspace.join(relative);
+            if candidate.is_file() {
+                paths.push(candidate);
+            }
+        }
+    }
+    load_paths(workspace, &paths)
+}
+
+/// Load a fixed list of config files (used by tests and embedders with an
+/// explicit config path).
+pub fn load_paths(workspace: &Path, paths: &[PathBuf]) -> ExternalHooks {
+    let mut commands: Vec<CommandHook> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for path in paths {
+        match std::fs::read_to_string(path) {
+            Ok(text) => match parse_config(&text, workspace) {
+                Ok((mut parsed, mut warnings)) => {
+                    commands.append(&mut parsed);
+                    notes.append(&mut warnings);
+                }
+                Err(error) => notes.push(format!(
+                    "external hooks: could not parse {}: {error}; its hooks are not registered",
+                    path.display()
+                )),
+            },
+            Err(error) => notes.push(format!(
+                "external hooks: could not read {}: {error}; its hooks are not registered",
+                path.display()
+            )),
+        }
+    }
+    let mut hooks = Hooks::none();
+    if commands.is_empty() {
+        return ExternalHooks { hooks, notes };
+    }
+    // SessionStart / Subagent* have no seam here; tell the operator once.
+    for event in ["SessionStart", "SubagentStart", "SubagentStop"] {
+        if commands.iter().any(|hook| hook.event == event) {
+            notes.push(format!(
+                "external hooks: {event} has no matching seam in this runtime yet; its hooks are skipped"
+            ));
+        }
+        commands.retain(|hook| hook.event != event);
+    }
+    if commands.is_empty() {
+        return ExternalHooks { hooks, notes };
+    }
+    let mut by_event: HashMap<String, Vec<CommandHook>> = HashMap::new();
+    for hook in commands {
+        by_event.entry(hook.event.clone()).or_default().push(hook);
+    }
+    let bridge = std::sync::Arc::new(Bridge {
+        workspace: workspace.to_path_buf(),
+        hooks: by_event,
+        stop_blocks: Mutex::new(HashMap::new()),
+    });
+    let run_bridge = std::sync::Arc::clone(&bridge);
+    hooks.push(Hook::new("external-hooks", move |call| {
+        Ok(run_bridge.dispatch(call))
+    }));
+    ExternalHooks { hooks, notes }
+}
+
+fn parse_config(
+    text: &str,
+    workspace: &Path,
+) -> std::result::Result<(Vec<CommandHook>, Vec<String>), String> {
+    let root: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let hooks_map = root
+        .get("hooks")
+        .filter(|value| value.is_object())
+        .unwrap_or(&root);
+    let object = hooks_map
+        .as_object()
+        .ok_or_else(|| "expected a hooks object".to_string())?;
+    let project_dir = workspace.to_string_lossy().replace('\\', "/");
+    let mut parsed = Vec::new();
+    let mut notes = Vec::new();
+    for event in EVENTS {
+        let Some(groups) = object.get(*event).and_then(Value::as_array) else {
+            continue;
+        };
+        for group in groups {
+            let Some(commands) = group.get("hooks").and_then(Value::as_array) else {
+                continue;
+            };
+            let matcher_text = if *event == "UserPromptSubmit" || *event == "Stop" {
+                None
+            } else {
+                group
+                    .get("matcher")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            };
+            let matcher = match matcher_text {
+                Some(text) if text != "*" => match Regex::new(text) {
+                    Ok(regex) => Some(regex),
+                    Err(error) => {
+                        return Err(format!("invalid matcher {text:?} on {event}: {error}"));
+                    }
+                },
+                _ => None,
+            };
+            for hook in commands {
+                let hook_type = hook
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("command");
+                if hook_type != "command" {
+                    notes.push(format!(
+                        "external hooks: skipping unsupported \"{hook_type}\" hook on {event}"
+                    ));
+                    continue;
+                }
+                if hook.get("async").and_then(Value::as_bool) == Some(true) {
+                    notes.push(format!("external hooks: skipping async hook on {event}"));
+                    continue;
+                }
+                let Some(command) = hook.get("command").and_then(Value::as_str) else {
+                    continue;
+                };
+                let command = command.replace("${CLAUDE_PROJECT_DIR}", &project_dir);
+                let timeout_secs = hook
+                    .get("timeout")
+                    .or_else(|| hook.get("timeoutSec"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(DEFAULT_TIMEOUT_SECS)
+                    .clamp(1, DEFAULT_TIMEOUT_SECS);
+                parsed.push(CommandHook {
+                    event: (*event).to_string(),
+                    command,
+                    timeout: Duration::from_secs(timeout_secs),
+                    matcher: matcher.clone(),
+                });
+            }
+        }
+    }
+    Ok((parsed, notes))
+}
+
+impl Bridge {
+    fn dispatch(&self, call: &HookCall<'_>) -> HookOutcome {
+        match call {
+            HookCall::PreStep {
+                turn,
+                step,
+                messages,
+            } => {
+                if *step == 0 {
+                    if let Ok(mut blocks) = self.stop_blocks.lock() {
+                        blocks.remove(turn);
+                    }
+                    let prompt = messages
+                        .iter()
+                        .rev()
+                        .find(|message| message.role == h_agent_llm::Role::User)
+                        .map(|message| message.content.clone())
+                        .unwrap_or_default();
+                    let payload = json!({
+                        "hook_event_name": "UserPromptSubmit",
+                        "cwd": self.workspace,
+                        "prompt": prompt,
+                        "turn_id": turn,
+                    });
+                    let decoded = self.run_event("UserPromptSubmit", "", &payload);
+                    if is_block(&decoded) {
+                        return HookOutcome::Reject {
+                            code: Some(h_agent_agent::CODE_HOOK_DENIED.to_string()),
+                            message: decoded
+                                .reason
+                                .unwrap_or_else(|| "blocked by UserPromptSubmit hook".to_string()),
+                        };
+                    }
+                    if let Some(context) = decoded.context {
+                        let mut next = messages.to_vec();
+                        next.push(Message::user(format!(
+                            "[hook context]\n{}",
+                            truncate_context(&context)
+                        )));
+                        return HookOutcome::Messages(next);
+                    }
+                }
+                HookOutcome::Unchanged
+            }
+            HookCall::PreTool { turn, call, .. } => {
+                let payload = json!({
+                    "hook_event_name": "PreToolUse",
+                    "cwd": self.workspace,
+                    "turn_id": turn,
+                    "tool_name": call.name,
+                    "tool_input": call.args,
+                    "tool_use_id": call.id,
+                });
+                let decoded = self.run_event("PreToolUse", &call.name, &payload);
+                if is_block(&decoded) || decoded.decision.as_deref() == Some("ask") {
+                    let default_reason = if decoded.decision.as_deref() == Some("ask") {
+                        "hook requested approval, which this bridge does not support; blocked"
+                    } else {
+                        "blocked by PreToolUse hook"
+                    };
+                    return HookOutcome::DenyTool {
+                        code: h_agent_agent::CODE_HOOK_DENIED.to_string(),
+                        message: decoded.reason.unwrap_or_else(|| default_reason.to_string()),
+                    };
+                }
+                HookOutcome::Unchanged
+            }
+            HookCall::PostTool {
+                turn, call, result, ..
+            } => {
+                let payload = json!({
+                    "hook_event_name": "PostToolUse",
+                    "cwd": self.workspace,
+                    "turn_id": turn,
+                    "tool_name": call.name,
+                    "tool_input": call.args,
+                    "tool_use_id": call.id,
+                    "tool_response": result.output,
+                });
+                let decoded = self.run_event("PostToolUse", &call.name, &payload);
+                if !is_block(&decoded) && decoded.context.is_none() {
+                    return HookOutcome::Unchanged;
+                }
+                let mut next: ToolResult = (*result).clone();
+                if is_block(&decoded) {
+                    next.is_error = true;
+                    next.code = "hook_blocked".to_string();
+                    next.output = decoded
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| "blocked by PostToolUse hook".to_string());
+                }
+                if let Some(context) = decoded.context {
+                    if !next.output.is_empty() && !next.output.ends_with('\n') {
+                        next.output.push('\n');
+                    }
+                    next.output.push_str("\n[hook context]\n");
+                    next.output.push_str(&truncate_context(&context));
+                }
+                HookOutcome::ToolResult(next)
+            }
+            HookCall::TurnStopping { turn, .. } => {
+                let payload = json!({
+                    "hook_event_name": "Stop",
+                    "cwd": self.workspace,
+                    "turn_id": turn,
+                    "stop_hook_active": false,
+                    "last_assistant_message": null,
+                });
+                let decoded = self.run_event("Stop", "", &payload);
+                if !is_block(&decoded) {
+                    return HookOutcome::Unchanged;
+                }
+                if let Ok(mut blocks) = self.stop_blocks.lock() {
+                    let count = blocks.entry(*turn).or_insert(0);
+                    if *count >= MAX_STOP_BLOCKS_PER_TURN {
+                        return HookOutcome::Unchanged;
+                    }
+                    *count += 1;
+                }
+                let reason = decoded
+                    .reason
+                    .unwrap_or_else(|| "continue: blocked by Stop hook".to_string());
+                HookOutcome::Steer(reason)
+            }
+            HookCall::Request { .. } | HookCall::RequestError { .. } => HookOutcome::Unchanged,
+        }
+    }
+
+    fn run_event(&self, event: &str, query: &str, payload: &Value) -> Decoded {
+        let Some(hooks) = self.hooks.get(event) else {
+            return Decoded::default();
+        };
+        let mut decoded = Decoded::default();
+        let mut rank = 0u8;
+        let mut reasons: Vec<String> = Vec::new();
+        let mut contexts: Vec<String> = Vec::new();
+        for hook in hooks {
+            if let Some(matcher) = &hook.matcher {
+                if !matcher.is_match(query) {
+                    continue;
+                }
+            }
+            let Some((code, stdout, stderr)) =
+                run_command(&hook.command, hook.timeout, payload, &self.workspace)
+            else {
+                continue;
+            };
+            let output = decode_output(code, &stdout, &stderr, event);
+            let output_rank = match output.decision.as_deref() {
+                Some("deny") | Some("block") => 3,
+                Some("ask") => 2,
+                Some("allow") | Some("approve") => 1,
+                _ => 0,
+            };
+            if output_rank >= 2 {
+                if let Some(reason) = output.reason.clone() {
+                    if !reason.is_empty() {
+                        reasons.push(reason);
+                    }
+                }
+            }
+            if output_rank > rank {
+                rank = output_rank;
+                decoded.decision = output.decision;
+            }
+            if let Some(context) = output.context {
+                if !context.trim().is_empty() {
+                    contexts.push(context);
+                }
+            }
+        }
+        if !reasons.is_empty() {
+            decoded.reason = Some(reasons.join("\n\n"));
+        }
+        if !contexts.is_empty() {
+            decoded.context = Some(contexts.join("\n\n"));
+        }
+        decoded
+    }
+}
+
+fn is_block(decoded: &Decoded) -> bool {
+    matches!(decoded.decision.as_deref(), Some("deny") | Some("block"))
+}
+
+fn truncate_context(text: &str) -> String {
+    if text.chars().count() <= MAX_CONTEXT_CHARS {
+        return text.to_string();
+    }
+    let mut clipped: String = text.chars().take(MAX_CONTEXT_CHARS).collect();
+    clipped.push_str("\n[hook context truncated]");
+    clipped
+}
+
+fn run_command(
+    command: &str,
+    timeout: Duration,
+    payload: &Value,
+    workspace: &Path,
+) -> Option<(i32, String, String)> {
+    let mut child = shell_command(command);
+    child
+        .current_dir(workspace)
+        .env("CLAUDE_PROJECT_DIR", workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = child.spawn().ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let body = format!("{payload}\n");
+        let _ = stdin.write_all(body.as_bytes());
+    }
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let read_stdout = std::thread::spawn(move || read_all(stdout));
+    let read_stderr = std::thread::spawn(move || read_all(stderr));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => break None,
+        }
+    };
+    let stdout = read_stdout.join().unwrap_or_default();
+    let stderr = read_stderr.join().unwrap_or_default();
+    let status = status?;
+    let code = status.code().unwrap_or(-1);
+    Some((code, stdout, stderr))
+}
+
+fn read_all<R: Read + Send + 'static>(reader: Option<R>) -> String {
+    let Some(mut reader) = reader else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    let _ = reader.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[cfg(windows)]
+fn shell_command(command: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("cmd");
+    cmd.arg("/C");
+    // Raw: a hook command is already a shell line (it may contain quotes or
+    // `&&`), so std's argv quoting must not rewrite it before cmd parses it.
+    cmd.raw_arg(command);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn shell_command(command: &str) -> Command {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", command]);
+    cmd
+}
+
+fn decode_output(exit_code: i32, stdout: &str, stderr: &str, event: &str) -> Decoded {
+    let trimmed_err = stderr.trim();
+    let trimmed_out = stdout.trim();
+    let mut decoded = Decoded::default();
+    if exit_code == 2 {
+        decoded.decision = Some("block".to_string());
+        if !trimmed_err.is_empty() {
+            decoded.reason = Some(trimmed_err.to_string());
+        }
+        return decoded;
+    }
+    if exit_code != 0 || !trimmed_out.starts_with('{') {
+        return decoded;
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(trimmed_out) else {
+        return decoded;
+    };
+    if parsed.get("continue").and_then(Value::as_bool) == Some(false) {
+        decoded.decision = Some("block".to_string());
+        if let Some(reason) = parsed
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            decoded.reason = Some(reason.to_string());
+        }
+    }
+    if let Some(decision) = parsed.get("decision").and_then(Value::as_str) {
+        // The reference protocol only documents `approve`/`block` at the top
+        // level, but accepting `deny` as a block costs nothing and matches what
+        // hook authors commonly write.
+        if matches!(decision, "approve" | "block" | "deny") {
+            decoded.decision = Some(decision.to_string());
+        }
+    }
+    if let Some(reason) = parsed.get("reason").and_then(Value::as_str) {
+        if !reason.is_empty() {
+            decoded.reason = Some(reason.to_string());
+        }
+    }
+    if let Some(hso) = parsed.get("hookSpecificOutput").and_then(Value::as_object) {
+        // Event-scoped fields only apply when the discriminator names this event.
+        if hso.get("hookEventName").and_then(Value::as_str) == Some(event) {
+            if let Some(permission) = hso.get("permissionDecision").and_then(Value::as_str) {
+                if matches!(permission, "allow" | "deny" | "ask") {
+                    decoded.decision = Some(permission.to_string());
+                }
+            }
+            if let Some(reason) = hso
+                .get("permissionDecisionReason")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            {
+                decoded.reason = Some(reason.to_string());
+            }
+            if let Some(context) = hso.get("additionalContext").and_then(Value::as_str) {
+                if !context.trim().is_empty() {
+                    decoded.context = Some(context.to_string());
+                }
+            }
+        }
+    }
+    decoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-ext-hooks-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    /// Write a tiny executable hook script for the current platform and return
+    /// the command string that runs it. Quoting JSON through `cmd /C echo` is
+    /// fragile; a script file keeps the test about the bridge, not the shell.
+    #[cfg(windows)]
+    fn hook_script(dir: &Path, name: &str, windows_body: &str, _unix_body: &str) -> String {
+        let path = dir.join(format!("{name}.cmd"));
+        std::fs::write(&path, format!("@echo off\r\n{windows_body}\r\n"))
+            .expect("write hook script");
+        format!("\"{}\"", path.display())
+    }
+
+    #[cfg(not(windows))]
+    fn hook_script(dir: &Path, name: &str, _windows_body: &str, unix_body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(format!("{name}.sh"));
+        std::fs::write(&path, format!("#!/bin/sh\n{unix_body}\n")).expect("write hook script");
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+        format!("'{}'", path.display())
+    }
+
+    #[test]
+    fn parses_claude_settings_and_discards_prompt_matchers() {
+        let workspace = temp_dir("parse");
+        let (hooks, notes) = parse_config(
+            r#"{
+              "hooks": {
+                "UserPromptSubmit": [
+                  {"matcher": "ignored", "hooks": [{"type": "command", "command": "echo ${CLAUDE_PROJECT_DIR}"}]}
+                ],
+                "PreToolUse": [
+                  {"matcher": "Bash|shell", "hooks": [
+                    {"type": "command", "command": "guard", "timeout": 30},
+                    {"type": "prompt", "command": "x"},
+                    {"type": "command", "command": "later", "async": true}
+                  ]}
+                ],
+                "SessionStart": [{"hooks": [{"type": "command", "command": "start"}]}]
+              }
+            }"#,
+            &workspace,
+        )
+        .expect("parses");
+        assert_eq!(hooks.len(), 3);
+        let prompt = hooks
+            .iter()
+            .find(|hook| hook.event == "UserPromptSubmit")
+            .unwrap();
+        assert!(prompt.matcher.is_none());
+        assert!(prompt
+            .command
+            .contains(&workspace.to_string_lossy().replace('\\', "/")));
+        let tool = hooks
+            .iter()
+            .find(|hook| hook.event == "PreToolUse")
+            .unwrap();
+        assert_eq!(tool.timeout, Duration::from_secs(30));
+        assert!(tool.matcher.as_ref().unwrap().is_match("Bash"));
+        assert!(tool.matcher.as_ref().unwrap().is_match("shell"));
+        assert!(!tool.matcher.as_ref().unwrap().is_match("fs_read"));
+        assert_eq!(notes.len(), 2, "non-command and async hooks are noted");
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn decodes_exit_two_and_hook_specific_output() {
+        let blocked = decode_output(2, "", "dangerous command\n", "PreToolUse");
+        assert_eq!(blocked.decision.as_deref(), Some("block"));
+        assert_eq!(blocked.reason.as_deref(), Some("dangerous command"));
+
+        let out = decode_output(
+            0,
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no writes"}}"#,
+            "",
+            "PreToolUse",
+        );
+        assert_eq!(out.decision.as_deref(), Some("deny"));
+        assert_eq!(out.reason.as_deref(), Some("no writes"));
+
+        let mismatch = decode_output(
+            0,
+            r#"{"hookSpecificOutput":{"hookEventName":"Stop","permissionDecision":"deny"}}"#,
+            "",
+            "PreToolUse",
+        );
+        assert_eq!(
+            mismatch.decision, None,
+            "a foreign hookEventName is ignored"
+        );
+
+        let context = decode_output(
+            0,
+            r#"{"decision":"approve","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"remember the style guide"}}"#,
+            "",
+            "UserPromptSubmit",
+        );
+        assert_eq!(context.decision.as_deref(), Some("approve"));
+        assert_eq!(context.context.as_deref(), Some("remember the style guide"));
+    }
+
+    #[test]
+    fn end_to_end_pre_tool_hook_blocks_and_allows() {
+        let workspace = temp_dir("e2e");
+        let blocking = hook_script(
+            &workspace,
+            "deny",
+            r#"echo {"decision":"deny","reason":"blocked by policy"}"#,
+            r#"printf '%s' '{"decision":"deny","reason":"blocked by policy"}'"#,
+        );
+        let config = json!({
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "shell", "hooks": [{"type": "command", "command": blocking}]}
+                ]
+            }
+        });
+        let file = workspace.join("hooks.json");
+        std::fs::write(&file, config.to_string()).unwrap();
+        let loaded = load_paths(&workspace, &[file]);
+        assert_eq!(loaded.hooks.len(), 1);
+        let call = h_agent_llm::ToolCall {
+            id: "c1".to_string(),
+            name: "shell".to_string(),
+            args: json!({"command": "echo hi"}),
+        };
+        let outcome = loaded.hooks.run_pre_tool(1, 0, &call).expect("hook runs");
+        assert!(outcome.is_some(), "deny must be turned into a tool refusal");
+        let allowed = h_agent_llm::ToolCall {
+            id: "c2".to_string(),
+            name: "fs_read".to_string(),
+            args: json!({"path": "a"}),
+        };
+        assert!(loaded
+            .hooks
+            .run_pre_tool(1, 0, &allowed)
+            .expect("hook runs")
+            .is_none());
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn pre_prompt_context_is_appended_and_block_becomes_reject() {
+        let workspace = temp_dir("prompt");
+        let context_cmd = hook_script(
+            &workspace,
+            "context",
+            r#"echo {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"use tabs"}}"#,
+            r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"use tabs"}}'"#,
+        );
+        let config = json!({
+            "hooks": {
+                "UserPromptSubmit": [{"hooks": [{"type": "command", "command": context_cmd}]}]
+            }
+        });
+        let file = workspace.join("hooks.json");
+        std::fs::write(&file, config.to_string()).unwrap();
+        let loaded = load_paths(&workspace, &[file]);
+        let messages = vec![Message::user("hello")];
+        let outcome = loaded
+            .hooks
+            .run_pre_step(1, 0, messages)
+            .expect("hook runs");
+        let messages = outcome.0;
+        assert_eq!(messages.len(), 2);
+        assert!(messages[1].content.contains("use tabs"));
+        assert_eq!(outcome.1, vec!["external-hooks".to_string()]);
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+}

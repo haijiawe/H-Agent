@@ -47,7 +47,7 @@ components/
 ├─ settings/                     SettingsPage 与各设置分节
 ├─ frame/                        AppFrame、列宽与外壳
 ├─ nav/                          Sidebar、NewSessionPage、导航格式
-├─ dock/                         右栏停靠：DockPanel、BrowserPanel
+├─ dock/                         右栏停靠：DockPanel、BrowserPanel、DesktopPanel
 ├─ ide/                          工作台：Workbench、EditorPane、DiffList、终端；monaco-editor-internal.d.ts 是 Monaco 内部入口的类型补丁
 ├─ manuscript/                   手稿页
 └─ vendor/                       上游代码，保留原命名；不要按本地规则改名

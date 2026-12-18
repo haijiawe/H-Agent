@@ -167,23 +167,28 @@ loopback 与工作区 `file://`，`allowRemote:true` 才放开普通 `http(s)`�
 `textDocument/diagnostic`，服务器不支持时返回 `lsp_unsupported`，不会伪装成“没有诊断”。
 语言服务器的 stderr 当前被丢弃，不进日志——这是本实现的已知缺口。
 
-`pty` 是 Windows ConPTY 上的真实终端，不是管道模拟：`start`/`read`/`write`/`resize`/
-`kill`/`status`/`list`，输出按字节偏移写到 `.h-agent/pty/<id>.log`（8 MiB 封顶），最多
-4 个会话。它只在 `full-access` 注册，因为 Windows enforcer 需要重写
-`std::process::Command` 才能装受限令牌，而 ConPTY 需要带 pseudoconsole 属性的
-`CreateProcessW`；与其给一个未受约束却自称受约束的终端，不如让它缺席。Unix 上
-`PtySession::start` 返回 typed unsupported，`doctor` 报 `skip`。
+`pty` 是真实伪终端（Windows 用 ConPTY，Linux/macOS 用 `openpty`+`fork`+`execvp`），不是管道
+模拟：`start`/`read`/`write`/`resize`/`kill`/`status`/`list`，输出按字节偏移写到
+`.h-agent/pty/<id>.log`（8 MiB 封顶），最多 4 个会话。它只在 `full-access` 注册，因为
+Windows enforcer 需要重写 `std::process::Command` 才能装受限令牌，而 ConPTY 需要带
+pseudoconsole 属性的 `CreateProcessW`；Unix 沙箱也无法包裹直接 fork/exec 的伪终端。与其给
+一个未受约束却自称受约束的终端，不如让它缺席。`doctor` 在 Windows 与 Linux/macOS 都报 `ok`。
+会话表是进程本地的，重启后旧 id 返回 `pty_not_found`，日志文件仍留在 workspace。
 
 `computer` 与 `pty` 同一道门：Windows + `full-access`，有一层远端文件面时不注册。动作是
-`windows`/`focus`/`screenshot`/`move`/`click`/`scroll`/`type`/`key`；`windows` 列出可见顶层
+`windows`/`focus`/`screenshot`/`move`/`click`/`drag`/`scroll`/`type`/`key`；`windows` 列出可见顶层
 窗口的 handle、标题、进程号、矩形与最小化状态（最多 200 条），`focus` 按 handle 尝试切前台，
 Windows 拒绝时返回 `computer_failed` 而不是假装成功。`screenshot` 把主屏写成
 `<workspace>/.h-agent/screenshots/screen-<time>-<n>.bmp`（32 位 BMP），返回 `path` 与像素尺寸，
 可用 `read_image` 读回。坐标是主屏物理像素；越界坐标在输入前拒绝。`click` 可选
-`left`/`right`/`middle` 与 `double`，`scroll` 的 `amount` 是滚轮格数（正数向上，±100 内），
+`left`/`right`/`middle` 与 `double`，`drag` 用 `fromX/fromY/toX/toY` 按下后分段移动到终点，
+即使中途移动失败也会松开按键，`durationMs` 可省略（默认 350，范围 0..5000）；`scroll` 的
+`amount` 是滚轮格数（正数向上，±100 内），
 `key` 接受 `ENTER`、`TAB`、`ESC`、方向键、`F1`-`F12`、单字母/数字以及 `CTRL+S` 这类组合。
 GDI 或 `SendInput` 失败会返回 `computer_failed`，不会静默当成成功。多显示器和按窗口截图
-尚未实现。
+尚未实现。`computer` 注册时，`skill` 工具会自动多提供一个未落盘的 `computer-use` 技能
+（即使没有安装任何技能根）；已安装的同名技能优先覆盖它，工作台不提供 `skill` 工具或 `computer`
+未注册时不会出现。
 
 ### 5.2 沙箱与审批
 
@@ -442,6 +447,11 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 **包只减工具，从不授权**——沙箱与审批仍是进程级的两个开关。
 
 细节与未交付的部分（停靠 chrome、手稿页、完整设置页）见 [15-workbenches.md](../decisions/15-workbenches.md)。
+
+工作台右栏的**桌面**页签（构建台里从**面板 → 桌面投屏**打开抽屉）是只读投屏：仅本机 Windows 的 `full-access` Web 会话提供，走
+`GET /api/desktop/state` 与 `GET /api/desktop/frame` 轮询主屏 BMP 与 `computer`
+工具的指针/拖拽活动，页面上画虚拟指针、点击脉冲和拖拽线。它不接收输入，点击与拖拽
+仍走模型工具调用及审批闸门；只读、远程会话或未接入桌面的进程打开该页时显示不可用说明。
 
 ### 5.9 终端
 

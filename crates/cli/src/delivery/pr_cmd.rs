@@ -44,8 +44,8 @@ pub const USAGE: &str = "usage: h-agent pr --session <id> [flags]
 Render a pull-request draft from one session log, the workspace diff and, with
 --verify, the repository's declared verification commands. The draft is
 read-only unless --publish is given: --publish pushes the branch at HEAD and
-opens a GitHub pull request; it never commits or force-pushes. --verify is the
-only flag that starts local processes.
+opens a pull request (GitHub) or merge request (GitLab); it never commits or
+force-pushes. --verify is the only flag that starts local processes.
 
 Flags:
   --session <id>    session to describe (required)
@@ -67,9 +67,11 @@ Flags:
   --repo <owner/name>  repository for --publish (default: from the remote URL)
   --remote <name>   git remote to push to (default: origin)
   --branch <name>   branch to create at HEAD and push (default: current branch)
-  --api <url>       GitHub API base (default: https://api.github.com)
-  --as-draft        create the pull request as a draft
-  --token-stdin     read one GitHub token line from stdin (never argv/env)
+  --api <url>       code-host API base (defaults: https://api.github.com or
+                    https://gitlab.com/api/v4)
+  --provider <name> github, gitlab or auto (default: auto from remote/API URL)
+  --as-draft        create the pull/merge request as a draft
+  --token-stdin     read one provider token line from stdin (never argv/env)
   --json            print one JSON object instead of the Markdown draft
   -h, --help        print this message
 
@@ -79,6 +81,7 @@ exit: 0 draft written and, with --publish, the pull request created;
 ";
 
 const GITHUB_API: &str = "https://api.github.com";
+const GITLAB_API: &str = "https://gitlab.com/api/v4";
 const API_TIMEOUT: Duration = Duration::from_secs(30);
 const API_MAX_BYTES: usize = 1 << 20;
 /// GitHub rejects a pull-request body above 65536 bytes. Leave a little room
@@ -113,8 +116,9 @@ struct Options {
     remote: String,
     branch: Option<String>,
     api: String,
+    provider: String,
     as_draft: bool,
-    /// Read one GitHub token line from stdin instead of environment/files.
+    /// Read one provider token line from stdin instead of environment/files.
     token_stdin: bool,
     json: bool,
 }
@@ -221,6 +225,7 @@ struct PublishInfo {
     requested: bool,
     attempted: bool,
     pushed: bool,
+    provider: String,
     remote: String,
     branch: String,
     repo: String,
@@ -240,6 +245,7 @@ struct PullRequestInfo {
 }
 
 struct PublishContext {
+    provider: String,
     token: String,
     api: String,
     repo: String,
@@ -271,7 +277,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     let mut repo: Option<String> = None;
     let mut remote = "origin".to_string();
     let mut branch: Option<String> = None;
-    let mut api = GITHUB_API.to_string();
+    let mut api = String::new();
+    let mut provider = "auto".to_string();
     let mut as_draft = false;
     let mut token_stdin = false;
     let mut publish_only = false;
@@ -380,6 +387,20 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                     let _ = writeln!(stderr, "h-agent pr: --api {message}\n\n{USAGE}");
                     EXIT_USAGE
                 })?;
+                publish_only = true;
+            }
+            "provider" => {
+                let raw = value(name, inline, args, &mut index, stderr)?;
+                let normalized = raw.trim().to_ascii_lowercase();
+                if !matches!(normalized.as_str(), "github" | "gitlab" | "auto") {
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent pr: --provider must be github, gitlab or auto, not {:?}\n\n{USAGE}",
+                        one_line(&raw)
+                    );
+                    return Err(EXIT_USAGE);
+                }
+                provider = normalized;
                 publish_only = true;
             }
             "sandbox" => {
@@ -505,6 +526,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         remote,
         branch,
         api,
+        provider,
         as_draft,
         token_stdin,
         json,
@@ -788,10 +810,20 @@ fn fail(
 }
 
 fn initial_publish(options: &Options, git: &GitInfo) -> PublishInfo {
+    let detected_provider = if options.provider == "auto" {
+        if options.api.is_empty() {
+            "auto"
+        } else {
+            options.provider.as_str()
+        }
+    } else {
+        options.provider.as_str()
+    };
     PublishInfo {
         requested: true,
         attempted: false,
         pushed: false,
+        provider: detected_provider.to_string(),
         remote: options.remote.clone(),
         branch: options.branch.clone().unwrap_or_else(|| git.branch.clone()),
         repo: options.repo.clone().unwrap_or_default(),
@@ -818,11 +850,12 @@ fn publish_attempt(
     info.repo = context.repo.clone();
     info.branch = context.branch.clone();
     info.api = context.api.clone();
+    info.provider = context.provider.clone();
     info.remote = context.remote.clone();
 
     if markdown.len() > PR_BODY_BYTES {
         info.error = Some(format!(
-            "pull request body is {} bytes; GitHub caps it at 65536 (try without --diff or with shorter verification output)",
+            "pull request body is {} bytes; the code host caps it near 65536 (try without --diff or with shorter verification output)",
             markdown.len()
         ));
         return;
@@ -846,6 +879,7 @@ fn publish_attempt(
         &context.branch,
         &context.token,
         &context.remote_url,
+        &context.provider,
     ) {
         info.error = Some(message);
         return;
@@ -890,8 +924,21 @@ fn prepare_context(options: &Options, git: &GitInfo) -> Result<PublishContext, S
         })?,
     };
 
-    let api = normalize_api(&options.api)?;
-    let token = github_token(options.token_stdin)?;
+    let provider = resolve_provider(&options.provider, remote_url.trim(), &options.api)?;
+    let api = if options.api.trim().is_empty() {
+        if provider == "gitlab" {
+            GITLAB_API.to_string()
+        } else {
+            GITHUB_API.to_string()
+        }
+    } else {
+        normalize_api(&options.api)?
+    };
+    let token = if provider == "gitlab" {
+        gitlab_token(options.token_stdin)?
+    } else {
+        github_token(options.token_stdin)?
+    };
 
     let branch = match &options.branch {
         Some(branch) => branch.clone(),
@@ -913,6 +960,7 @@ fn prepare_context(options: &Options, git: &GitInfo) -> Result<PublishContext, S
     }
 
     Ok(PublishContext {
+        provider,
         token,
         api,
         repo: repo_slug,
@@ -977,6 +1025,7 @@ fn push_branch(
     branch: &str,
     token: &str,
     remote_url: &str,
+    provider: &str,
 ) -> Result<(), String> {
     let auth_key = http_auth_key(remote_url);
     let mut command = Command::new("git");
@@ -992,9 +1041,14 @@ fn push_branch(
         // Use the same token for an HTTPS push. Git reads this as an extra
         // header, so the token never enters argv. Disabling the credential
         // helper keeps a stale stored credential from taking over.
+        let username = if provider == "gitlab" {
+            "oauth2"
+        } else {
+            "x-access-token"
+        };
         let value = format!(
             "Authorization: Basic {}",
-            base64_encode(format!("x-access-token:{token}").as_bytes())
+            base64_encode(format!("{username}:{token}").as_bytes())
         );
         command
             .env("GIT_CONFIG_COUNT", "1")
@@ -1057,7 +1111,119 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn resolve_provider(raw: &str, remote_url: &str, api: &str) -> Result<String, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "github" => Ok("github".to_string()),
+        "gitlab" => Ok("gitlab".to_string()),
+        "auto" | "" => {
+            let remote = remote_url.to_ascii_lowercase();
+            let api = api.to_ascii_lowercase();
+            if remote.contains("gitlab") || api.contains("gitlab") {
+                Ok("gitlab".to_string())
+            } else {
+                Ok("github".to_string())
+            }
+        }
+        other => Err(format!(
+            "unsupported code host provider {other:?}; use github or gitlab"
+        )),
+    }
+}
+
+fn gitlab_project_id(repo: &str) -> String {
+    repo.replace('/', "%2F")
+}
+
 fn create_pull(
+    context: &PublishContext,
+    title: &str,
+    markdown: &str,
+    as_draft: bool,
+) -> Result<PullRequestInfo, String> {
+    if context.provider == "gitlab" {
+        create_gitlab_merge_request(context, title, markdown, as_draft)
+    } else {
+        create_github_pull(context, title, markdown, as_draft)
+    }
+}
+
+fn create_gitlab_merge_request(
+    context: &PublishContext,
+    title: &str,
+    markdown: &str,
+    as_draft: bool,
+) -> Result<PullRequestInfo, String> {
+    let endpoint = format!(
+        "{}/projects/{}/merge_requests",
+        context.api.trim_end_matches('/'),
+        gitlab_project_id(&context.repo)
+    );
+    if markdown.len() > PR_BODY_BYTES {
+        return Err(format!(
+            "merge request body is {} bytes; the cap is 65000 (try without --diff or with shorter verification output)",
+            markdown.len()
+        ));
+    }
+    let effective_title = if as_draft {
+        format!("Draft: {title}")
+    } else {
+        title.to_string()
+    };
+    let payload = serde_json::to_vec(&json!({
+        "source_branch": context.branch,
+        "target_branch": context.base,
+        "title": effective_title,
+        "description": markdown,
+    }))
+    .map_err(|err| format!("encode GitLab request: {err}"))?;
+    let client = Client::new(ClientOptions {
+        timeout: API_TIMEOUT,
+        max_bytes: API_MAX_BYTES,
+        ..Default::default()
+    })
+    .map_err(|err| format!("GitLab client: {}", one_line(err.message())))?;
+    let headers = vec![("PRIVATE-TOKEN".to_string(), context.token.clone())];
+    let response = client
+        .post_json_with_headers(&endpoint, &headers, &payload)
+        .map_err(|err| format!("GitLab API: {}", one_line(err.message())))?;
+    if !response.is_success() {
+        return Err(gitlab_error(&response));
+    }
+    let value: Value = serde_json::from_slice(&response.body)
+        .map_err(|err| format!("GitLab API returned invalid JSON: {err}"))?;
+    let number = value
+        .get("iid")
+        .and_then(Value::as_u64)
+        .or_else(|| value.get("id").and_then(Value::as_u64))
+        .ok_or_else(|| "GitLab API response has no merge request iid".to_string())?;
+    let url = value
+        .get("web_url")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| "GitLab API response has no web_url".to_string())?
+        .to_string();
+    let state = match value
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("opened")
+    {
+        "opened" => "open",
+        other => other,
+    };
+    Ok(PullRequestInfo {
+        number,
+        url,
+        state: state.to_string(),
+        draft: as_draft,
+        title: value
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(&effective_title)
+            .to_string(),
+    })
+}
+
+fn create_github_pull(
     context: &PublishContext,
     title: &str,
     markdown: &str,
@@ -1128,6 +1294,90 @@ fn create_pull(
             .unwrap_or(title)
             .to_string(),
     })
+}
+
+fn gitlab_error(response: &h_agent_net::Response) -> String {
+    let body = response.text();
+    let message = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            for key in ["message", "error", "error_description"] {
+                if let Some(text) = value.get(key).and_then(Value::as_str) {
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
+                }
+            }
+            value
+                .get("message")
+                .and_then(Value::as_object)
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|(key, value)| format!("{key}: {value}"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+        })
+        .unwrap_or_else(|| clip_chars(&one_line(&body), SESSION_TEXT_CHARS));
+    if message.is_empty() {
+        response.error_summary()
+    } else {
+        format!("{}: {message}", response.error_summary())
+    }
+}
+
+fn gitlab_token(from_stdin: bool) -> Result<String, String> {
+    if from_stdin {
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line)
+            .map_err(|err| format!("read the GitLab token from stdin: {err}"))?;
+        let token = line.trim();
+        if token.is_empty() {
+            return Err("--token-stdin received an empty token".to_string());
+        }
+        return Ok(token.to_string());
+    }
+    for name in ["GITLAB_TOKEN", "GL_TOKEN"] {
+        let Ok(value) = std::env::var(name) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if value.contains(['\r', '\n']) {
+            return Err(format!("{name} contains a line break"));
+        }
+        return Ok(value.to_string());
+    }
+    if let Ok(path) = std::env::var("H_AGENT_CREDENTIALS") {
+        let path = PathBuf::from(path);
+        let text = fs::read_to_string(&path)
+            .map_err(|err| format!("read credentials {}: {err}", path.display()))?;
+        for line in text.lines() {
+            let line = line.trim();
+            for key in ["GITLAB_TOKEN:", "GL_TOKEN:"] {
+                let Some(rest) = line.strip_prefix(key) else {
+                    continue;
+                };
+                let token = rest.trim().trim_matches('"').trim_matches('\'');
+                if token.is_empty() {
+                    continue;
+                }
+                if token.contains(['\r', '\n']) {
+                    return Err(format!("{} contains a line break", path.display()));
+                }
+                return Ok(token.to_string());
+            }
+        }
+        return Err(format!("no GitLab token in {}", path.display()));
+    }
+    Err(
+        "no GitLab token; set GITLAB_TOKEN or GL_TOKEN, pass --token-stdin, or point H_AGENT_CREDENTIALS at a credentials file"
+            .to_string(),
+    )
 }
 
 fn github_error(response: &h_agent_net::Response) -> String {
@@ -2060,5 +2310,37 @@ mod tests {
             redact_remote_url("git@github.com:owner/repo.git"),
             "git@github.com:owner/repo.git"
         );
+    }
+
+    #[test]
+    fn provider_auto_detects_gitlab_from_remote_or_api() {
+        assert_eq!(
+            resolve_provider("auto", "https://gitlab.com/group/app.git", "").expect("provider"),
+            "gitlab"
+        );
+        assert_eq!(
+            resolve_provider(
+                "auto",
+                "https://example.com/group/app.git",
+                "https://gitlab.example.com/api/v4"
+            )
+            .expect("provider"),
+            "gitlab"
+        );
+        assert_eq!(
+            resolve_provider("auto", "https://github.com/owner/repo.git", "").expect("provider"),
+            "github"
+        );
+        assert_eq!(
+            resolve_provider("gitlab", "https://github.com/owner/repo.git", "").expect("explicit"),
+            "gitlab"
+        );
+        assert!(resolve_provider("bitbucket", "", "").is_err());
+    }
+
+    #[test]
+    fn gitlab_project_ids_encode_the_namespace_separator() {
+        assert_eq!(gitlab_project_id("group/sub/app"), "group%2Fsub%2Fapp");
+        assert_eq!(gitlab_project_id("owner/repo"), "owner%2Frepo");
     }
 }

@@ -238,6 +238,7 @@ impl Server {
             Some("capabilities") if segments.len() == 1 => self.handle_capabilities(request),
             Some("index") => self.handle_index(request, segments),
             Some("doctor") if segments.len() == 1 => self.handle_doctor(request),
+            Some("desktop") => self.handle_desktop(request, segments),
             Some("providers") => self.handle_providers(request, segments),
             Some("github") => self.handle_github(request, segments),
             Some("market") => self.dispatch_market(request, segments),
@@ -252,6 +253,7 @@ impl Server {
             Some("memory") => self.handle_memory(request, segments),
             Some("search") if segments.len() == 1 => self.handle_search(request),
             Some("sessions") => self.handle_sessions(request, segments),
+            Some("periphery") => self.handle_periphery(request, segments),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
     }
@@ -261,6 +263,64 @@ impl Server {
             "GET" => Ok(Response::json(200, &self.capability_report())),
             _ => Err(method_not_allowed("GET")),
         }
+    }
+
+    /// Routes that authenticate themselves instead of using the process
+    /// bearer token. Shared with the socket transport so `Server::call` sees
+    /// the same table.
+    pub(super) fn public_periphery(
+        &self,
+        request: &Request,
+        segments: &[&str],
+    ) -> Option<Response> {
+        let public = matches!(
+            (request.method.as_str(), segments),
+            ("POST", ["webhooks", _])
+                | ("POST", ["im", _, "inbound"])
+                | ("GET", ["shares", _])
+                | ("POST", ["shares", _, "messages"])
+                | ("GET", ["periphery", "ui", ..])
+        );
+        if !public {
+            return None;
+        }
+        Some(self.forward_periphery(request, segments))
+    }
+
+    fn forward_periphery(&self, request: &Request, segments: &[&str]) -> Response {
+        let Some(admin) = self.shared.options.periphery_admin.as_ref() else {
+            return Response::json(
+                503,
+                &json!({
+                    "error": {
+                        "code": code::NOT_IMPLEMENTED,
+                        "message": "the periphery bridge is not available in this process"
+                    }
+                }),
+            );
+        };
+        let answer = admin.handle(crate::periphery::Request {
+            method: request.method.clone(),
+            segments: segments.iter().map(|part| (*part).to_string()).collect(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+        });
+        Response {
+            status: answer.status,
+            headers: answer.headers,
+            body: answer.body,
+        }
+    }
+
+    fn handle_periphery(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        if self.shared.options.periphery_admin.is_none() {
+            return Err(ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "the periphery bridge is not available in this process",
+            ));
+        }
+        Ok(self.forward_periphery(request, segments))
     }
 
     fn handle_index(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
@@ -325,6 +385,47 @@ impl Server {
                     })
             }
             _ => Err(method_not_allowed("GET")),
+        }
+    }
+
+    fn handle_desktop(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        let admin = || {
+            self.shared.options.desktop_admin.as_ref().ok_or_else(|| {
+                ApiFailure::new(
+                    501,
+                    code::NOT_IMPLEMENTED,
+                    "desktop preview is not available in this process",
+                )
+            })
+        };
+        match (segments.len(), request.method.as_str()) {
+            (2, "GET") if segments[1] == "state" => admin()?
+                .state()
+                .map(|state| Response::json(200, &state))
+                .map_err(|message| {
+                    ApiFailure::new(
+                        500,
+                        code::INTERNAL,
+                        format!("desktop state could not be read: {message}"),
+                    )
+                }),
+            (2, "GET") if segments[1] == "frame" => {
+                let frame = admin()?.frame().map_err(|message| {
+                    ApiFailure::new(
+                        500,
+                        code::INTERNAL,
+                        format!("the desktop could not be captured: {message}"),
+                    )
+                })?;
+                Ok(Response::new(200, frame.bytes)
+                    .header("Content-Type", "image/bmp")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Cache-Control", "no-store"))
+            }
+            (2, _) if segments[1] == "state" || segments[1] == "frame" => {
+                Err(method_not_allowed("GET"))
+            }
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
     }
 

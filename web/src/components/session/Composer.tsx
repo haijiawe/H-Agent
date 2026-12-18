@@ -34,6 +34,7 @@ import { onAskRequested, snippetFor } from '../../state/composer/ask';
 import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraft';
 import type { SlashCommand } from '../../state/composer/slash';
 import { t as ui } from '../../i18n';
+import { VoiceButton } from './VoiceButton';
 
 export interface ComposerProps {
   /** True while the composer must not accept input (an approval is pending). */
@@ -540,6 +541,10 @@ export function Composer({
             onChange={(event) => {
               void pick(event);
             }}
+          />
+          <VoiceButton
+            disabled={blocked || disabled}
+            onText={(text) => changeDraft(draft.trim() === '' ? text : `${draft.trimEnd()} ${text}`)}
           />
           <button
             type="button"

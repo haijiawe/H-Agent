@@ -81,7 +81,7 @@ fn describe_tool(name: &str) -> &'static str {
         }
         "browser_session" => "在同一个本机页面上连续导航、点按、输入、截图；进程重启即失",
         "lsp" => "向已配置的语言服务器查询符号、定义、引用、悬停与诊断（只读）",
-        "pty" => "在本机 ConPTY 里开一个可交互的终端会话（仅 full-access、Windows）",
+        "pty" => "在本机伪终端（Windows ConPTY / Unix POSIX pty）里开一个可交互的终端会话（仅 full-access）",
         "web_fetch" => "抓一个 URL 并抽成文本",
         "web_search" => "向已配置的搜索端点查询",
         "skill" => "按需读取一个技能",

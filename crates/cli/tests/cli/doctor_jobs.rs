@@ -826,7 +826,7 @@ fn doctor_invalid_sandbox_config_is_exit_one_and_shows_fail() {
 }
 
 #[test]
-fn doctor_skips_unconfigured_model_mcp_and_lsp_but_reports_pty_on_windows() {
+fn doctor_skips_unconfigured_model_mcp_and_lsp_but_reports_pty_on_supported_platforms() {
     let dir = TempDir::new("doctor-skips");
     dir.write("config.json", r#"{"model": "", "sandbox": "full-access"}"#);
     let _home = AgentHome::set(&dir);
@@ -844,12 +844,12 @@ fn doctor_skips_unconfigured_model_mcp_and_lsp_but_reports_pty_on_windows() {
     assert_eq!(status("model"), "skip");
     assert_eq!(status("mcp"), "skip");
     assert_eq!(status("lsp"), "skip");
-    // PTY is a platform check, not a configuration one: on Windows it is wired
-    // even when full-access is the only mode that registers the tool.
-    if cfg!(windows) {
+    // PTY is a platform check, not a configuration one: on Windows and Unix it
+    // is wired even when full-access is the only mode that registers the tool.
+    if cfg!(any(windows, unix)) {
         assert_eq!(status("pty"), "ok");
     } else {
-        assert_eq!(status("pty"), "skip");
+        assert_eq!(status("pty"), "warn");
     }
 }
 

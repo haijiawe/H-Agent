@@ -30,6 +30,7 @@ impl Server {
                 started: Instant::now(),
                 state: Arc::new(Mutex::new(ServerState::default())),
                 session_locks: Mutex::new(HashMap::new()),
+                approval_timers: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
                 states: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -239,6 +240,16 @@ impl Server {
         let is_api = request.path == "/api" || request.path.starts_with("/api/");
         if !is_api {
             return Some(self.serve_static(request));
+        }
+        // External deliveries and read-only share links carry their own
+        // credential (webhook HMAC, IM secret, share token) or are public UI
+        // assets; they are dispatched before the process bearer token check.
+        {
+            let rest = request.path.trim_start_matches("/api/");
+            let segments: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+            if let Some(response) = self.public_periphery(request, &segments) {
+                return Some(response);
+            }
         }
         if let Err(failure) = self
             .authorize(request)

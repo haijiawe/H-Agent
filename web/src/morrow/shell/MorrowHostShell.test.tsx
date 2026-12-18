@@ -120,6 +120,7 @@ describe('MorrowHostShell retry prompt', () => {
       '后台任务',
       '改动',
       '浏览器预览',
+      '桌面投屏',
       '终端',
     ]);
     const run = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-row'))

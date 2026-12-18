@@ -4,7 +4,7 @@
 // answers a second POST for the same approvalId with 409 (api.md §5.3), so a
 // double click must not even reach the network. A `ref` guard is used rather
 // than state, because two clicks can be dispatched before React re-renders.
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalDecision, PendingApproval } from '../../../api/core/types';
 import { t as ui } from '../../../i18n';
 import { approvalRiskOf, riskActionText, riskLevelText, riskScopeText } from './approvalRisk';
@@ -15,6 +15,14 @@ export interface ApprovalDialogProps {
   /** True while another action (e.g. the previous decision) is in flight. */
   busy?: boolean;
   onDecide: (decision: ApprovalDecision, note?: string) => Promise<void> | void;
+  /** Cancel the host deadline once the person starts interacting with the card. */
+  onHold?: (approvalId: string) => Promise<unknown> | void;
+}
+
+/** Milliseconds left before the host's `timeoutMs` deadline; null when untimed. */
+function remainingUntilDeadline(pending: PendingApproval): number | null {
+  if (pending.timeoutMs === undefined || pending.timeoutMs <= 0) return null;
+  return Math.max(0, pending.requestedAt + pending.timeoutMs - Date.now());
 }
 
 function formatArgs(args: unknown): string {
@@ -73,11 +81,50 @@ function escalationKind(pending: PendingApproval): 'shell' | 'file' | null {
   return null;
 }
 
-export function ApprovalDialog({ pending, busy = false, onDecide }: ApprovalDialogProps) {
+export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: ApprovalDialogProps) {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const deadline = useMemo(() => {
+    if (pending.timeoutMs === undefined || pending.timeoutMs <= 0) return null;
+    return pending.requestedAt + pending.timeoutMs;
+  }, [pending.requestedAt, pending.timeoutMs]);
+  const [held, setHeld] = useState(false);
+  const heldRef = useRef(false);
+  const [remainingMs, setRemainingMs] = useState<number | null>(() => remainingUntilDeadline(pending));
+  // A new request starts a fresh deadline even when the dialog stays mounted
+  // across two consecutive approvals.
+  useEffect(() => {
+    heldRef.current = false;
+    setHeld(false);
+    setRemainingMs(deadline === null ? null : Math.max(0, deadline - Date.now()));
+  }, [deadline, pending.approvalId]);
+  useEffect(() => {
+    if (deadline === null || held) return undefined;
+    const tick = (): void => {
+      setRemainingMs(Math.max(0, deadline - Date.now()));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [deadline, held]);
+  // Any pointer, key or focus landing on the card is a person showing up: hold
+  // the host deadline once. The server stops its timer; the card stays open
+  // until someone actually allows, denies or cancels the turn.
+  const hold = (): void => {
+    if (deadline === null || heldRef.current) return;
+    heldRef.current = true;
+    setHeld(true);
+    try {
+      void Promise.resolve(onHold?.(pending.approvalId)).catch(() => undefined);
+    } catch {
+      // Holding is best-effort: a failed hold leaves the server deadline alone
+      // and the person can still answer before it fires.
+    }
+  };
+  const showCountdown = deadline !== null && !held;
+  const countdownSeconds = remainingMs === null ? 0 : Math.ceil(remainingMs / 1000);
   const args = useMemo(() => formatArgs(pending.args), [pending.args]);
   const disabled = submitting || busy || inFlight.current;
   // A question is an approval with a text answer: the turn is blocked on a
@@ -127,7 +174,17 @@ export function ApprovalDialog({ pending, busy = false, onDecide }: ApprovalDial
 
   return (
     <div className="approval-backdrop" role="presentation">
-      <div className="approval-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-title">
+      <div
+        className="approval-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="approval-title"
+        onPointerMove={hold}
+        onPointerDownCapture={hold}
+        onMouseMove={hold}
+        onFocusCapture={hold}
+        onKeyDownCapture={hold}
+      >
         <h2 id="approval-title">{question ? ui("dyn.490fe2010f") : ui("dyn.36dcca9ad5")}</h2>
         <p className="approval-reason">
           {pending.reason ?? (question ? ui("dyn.7dfbeaa387") : ui("dyn.b54fa80460"))}
@@ -214,7 +271,15 @@ export function ApprovalDialog({ pending, busy = false, onDecide }: ApprovalDial
 
         <div className="approval-actions">
           <button type="button" className="button button-danger" disabled={disabled} onClick={() => void submit('deny')}>
-            {submitting ? ui("dyn.10b2dbd578") : question ? ui("dyn.747ef7c51d") : ui("dyn.03e210a66d")}
+            {submitting
+              ? ui("dyn.10b2dbd578")
+              : question
+                ? showCountdown
+                  ? ui('approval.noAnswerCountdown', { seconds: countdownSeconds })
+                  : ui("dyn.747ef7c51d")
+                : showCountdown
+                  ? ui('approval.denyCountdown', { seconds: countdownSeconds })
+                  : ui("dyn.03e210a66d")}
           </button>
           <button type="button" className="button button-primary" disabled={disabled} onClick={() => void submit('allow')}>
             {submitting ? ui("dyn.10b2dbd578") : question ? ui("dyn.065b457050") : ui("dyn.4c0c0aed67")}

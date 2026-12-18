@@ -1,4 +1,4 @@
-//! Live `pty` tool acceptance. Run on Windows:
+//! Live `pty` tool acceptance. Run on Windows (ConPTY) or Linux/macOS (POSIX pty):
 //!
 //! `cargo test -p h-agent-tool --offline --test pty_live -- --ignored --nocapture`
 
@@ -23,20 +23,25 @@ fn call(workspace: &std::path::Path, args: Value) -> Call {
 }
 
 #[test]
-#[ignore = "requires Windows ConPTY and powershell.exe"]
+#[ignore = "requires Windows ConPTY or POSIX openpty plus a shell"]
 fn a_live_pty_start_write_read_resize_and_kill() {
-    if !cfg!(windows) {
-        eprintln!("SKIP: pty is Windows-only");
-        return;
-    }
     let dir = scratch("live");
     let tool = PtyTool::new(Limits::default());
+    let (command, args, marker): (&str, Vec<&str>, &str) = if cfg!(windows) {
+        (
+            "powershell.exe",
+            vec!["-NoLogo", "-NoProfile", "-NoExit"],
+            "Write-Output pty-tool-live",
+        )
+    } else {
+        ("/bin/sh", Vec::new(), "echo pty-tool-live")
+    };
     let started = tool.call(call(
         &dir,
         json!({
             "action": "start",
-            "command": "powershell.exe",
-            "args": ["-NoLogo", "-NoProfile", "-NoExit"],
+            "command": command,
+            "args": args,
             "cols": 80,
             "rows": 24
         }),
@@ -51,7 +56,7 @@ fn a_live_pty_start_write_read_resize_and_kill() {
 
     let wrote = tool.call(call(
         &dir,
-        json!({"action": "write", "id": id, "text": "Write-Output pty-tool-live"}),
+        json!({"action": "write", "id": id, "text": marker}),
     ));
     assert!(!wrote.is_error, "write: {} {}", wrote.code, wrote.output);
 

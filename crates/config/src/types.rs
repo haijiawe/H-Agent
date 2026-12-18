@@ -403,6 +403,12 @@ pub struct WebConfig {
     /// Evict a host idle for at least this many seconds. Zero means never
     /// evict on time alone.
     pub resident_idle_secs: u64,
+    /// Continue sessions whose latest turn was interrupted by a host restart.
+    /// A restart that stops again before `auto_resume_settle_secs` passes is
+    /// treated as a crash loop and skips resumption until a later start settles.
+    pub auto_resume: bool,
+    /// How long a starting host must stay alive before it counts as settled.
+    pub auto_resume_settle_secs: u64,
 }
 
 impl Default for WebConfig {
@@ -410,6 +416,8 @@ impl Default for WebConfig {
         WebConfig {
             max_resident_sessions: 64,
             resident_idle_secs: 1800,
+            auto_resume: true,
+            auto_resume_settle_secs: 60,
         }
     }
 }
@@ -701,6 +709,9 @@ pub struct Config {
     pub subagent: SubagentConfig,
     /// Extra paths the sandboxed child may read or write.
     pub sandbox_access: SandboxAccessConfig,
+    /// Local filesystem write protection. Off by default to preserve the
+    /// historical unconditional mutation behaviour.
+    pub files: FilesConfig,
     /// Web search endpoint. Absent means `web_search` is not registered at all.
     pub search: SearchConfig,
     /// Cross-session memory recall. Empty embedding endpoint keeps the
@@ -767,6 +778,15 @@ pub struct PtcConfig {
     /// widening this tree refuses. On, a script-started agent is a worker on the
     /// same path `team` uses — same tool gate, same limits, same event log.
     pub agents: bool,
+}
+
+/// Local filesystem safety settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FilesConfig {
+    /// Require a prior read before overwriting an existing file, and reject
+    /// writes/edits whose bytes changed after the last observation.
+    pub read_before_write: bool,
 }
 
 impl Default for PtcConfig {

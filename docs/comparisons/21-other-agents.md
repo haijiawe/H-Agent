@@ -77,8 +77,8 @@
 ## 对 H-Agent 的新增结论
 
 - **P0 已落地**：`fs_apply_patch`、后台 `job`、只读 `session_trace`。
-- **P1 已落地**：启发式 `repo_map`、写盘前自动 `checkpoint`、持久 `browser_session`、只读 `lsp`、Windows `pty`。
-- **P1 的边界**：`repo_map` 是 regex 启发式，不是 tree-sitter；`checkpoint` 只存工作区内相对路径；`lsp` 只来自显式配置、只做 pull 诊断；`pty` 只在 `full-access` 注册，Unix 返回 typed unsupported。
+- **P1 已落地**：启发式 `repo_map`、写盘前自动 `checkpoint`、持久 `browser_session`、只读 `lsp`、跨平台 `pty`（Windows ConPTY / Unix POSIX PTY）。
+- **P1 的边界**：`repo_map` 是 regex 启发式，不是 tree-sitter；`checkpoint` 只存工作区内相对路径；`lsp` 只来自显式配置、只做 pull 诊断；`pty` 只在 `full-access` 注册，会话表是进程本地的（重启丢失，日志保留）。
 - **P2**：外部 agent 后端（ACP/A2A/Codex/Claude Code）不做，已主动移除；委派只用自己的子代理。
 - **不做**：OpenCode 的桌面/移动/SDK 产品面、Goose 的桌面/市场、Gemini 的 A2A 全栈、OpenHands 的 Docker 平台、Codex 的 100+ crate 包装、Crush 的 FSL 代码。
 

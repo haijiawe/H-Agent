@@ -18,7 +18,9 @@ impl Approver for WebApprover {
             );
         }
         let mut watcher = DecisionWatcher::new(&self.path);
-        let deadline = Instant::now() + APPROVAL_TIMEOUT;
+        // The server owns the deadline (`timeoutMs` on the request row) and
+        // appends the deny itself, so a card the person is interacting with can
+        // hold the timer without this poll loop timing out underneath it.
         loop {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: web approval interrupted".to_string());
@@ -27,12 +29,6 @@ impl Approver for WebApprover {
                 Ok(Some(decision)) => return Ok(decision.decision == decision::ALLOW),
                 Ok(None) => {}
                 Err(e) => return Err(format!("error: {e}")),
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "timeout: no decision in {}s",
-                    APPROVAL_TIMEOUT.as_secs()
-                ));
             }
             thread::sleep(APPROVAL_POLL);
         }
@@ -91,7 +87,8 @@ impl Approver for WebChildApprover {
             .append(&event)
             .map_err(|e| e.message().to_string())?;
 
-        let deadline = Instant::now() + APPROVAL_TIMEOUT;
+        // The server owns the deadline from `timeoutMs`; a held card simply
+        // keeps waiting for the decision the HTTP handler appends.
         loop {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: web approval interrupted".to_string());
@@ -100,12 +97,6 @@ impl Approver for WebChildApprover {
                 Ok(Some(decision)) => return Ok(decision.decision == decision::ALLOW),
                 Ok(None) => {}
                 Err(e) => return Err(format!("error: {e}")),
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "timeout: no decision in {}s",
-                    APPROVAL_TIMEOUT.as_secs()
-                ));
             }
             thread::sleep(APPROVAL_POLL);
         }
@@ -177,6 +168,7 @@ impl h_agent_tool::Asker for WebAsker {
                 "args": args,
                 "reason": request.question,
                 "kind": "question",
+                "timeoutMs": APPROVAL_TIMEOUT.as_millis() as u64,
             }),
         );
         self.log
@@ -184,7 +176,9 @@ impl h_agent_tool::Asker for WebAsker {
             .map_err(|e| e.message().to_string())?;
 
         let mut watcher = DecisionWatcher::new(&self.path);
-        let deadline = Instant::now() + APPROVAL_TIMEOUT;
+        // The server owns the deadline from `timeoutMs`: when it passes, the
+        // server appends a deny with `decidedBy: "timeout"` and this loop sees
+        // it like any other decision. Holding the card cancels that timer.
         loop {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: the question was not answered".to_string());
@@ -203,12 +197,6 @@ impl h_agent_tool::Asker for WebAsker {
                 }
                 Ok(None) => {}
                 Err(e) => return Err(format!("error: {e}")),
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "no answer in {}s; ask again or continue without it",
-                    APPROVAL_TIMEOUT.as_secs()
-                ));
             }
             thread::sleep(APPROVAL_POLL);
         }

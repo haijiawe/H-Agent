@@ -3,8 +3,9 @@
 //! The session itself lives in `h-agent-exec`; this tool owns the table, the
 //! append-only log and the offsets a caller reads by. It is registered only in
 //! `full-access`, because the Windows enforcer cannot install an AppContainer
-//! onto a raw `CreateProcessW` call with a pseudoconsole attribute. Saying that
-//! out loud is better than offering a "confined" terminal that is not confined.
+//! onto a raw `CreateProcessW` call with a pseudoconsole attribute and the Unix
+//! sandbox cannot wrap a fork/exec pseudoterminal. Saying that out loud is
+//! better than offering a "confined" terminal that is not confined.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -487,7 +488,7 @@ impl Tool for PtyTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "pty".into(),
-            description: "Run a real terminal (Windows ConPTY) when a program needs a TTY instead of pipes. Actions: start, read, write, resize, kill, status, list. Output appends to a workspace log read by byte offset, so a chatty session cannot grow without bound. Sessions are process-local and capped, and only offered in full-access because the Windows sandbox cannot install itself on a pseudoconsole. Prefer shell for ordinary commands."
+            description: "Run a real terminal (Windows ConPTY; POSIX pty on Linux/macOS) when a program needs a TTY instead of pipes. Actions: start, read, write, resize, kill, status, list. Output appends to a workspace log read by byte offset, so a chatty session cannot grow without bound. Sessions are process-local and capped, and only offered in full-access because the sandbox cannot install itself on a pseudoconsole process. Prefer shell for ordinary commands."
                 .into(),
             schema: json!({
                 "type": "object",
@@ -495,7 +496,7 @@ impl Tool for PtyTool {
                 "properties": {
                     "action": {"type": "string", "enum": ["start", "read", "write", "resize", "kill", "status", "list"]},
                     "id": {"type": "string", "description": "Session id from start."},
-                    "command": {"type": "string", "description": "Executable. Default: powershell.exe."},
+                    "command": {"type": "string", "description": "Executable. Default: powershell.exe on Windows, /bin/sh on Unix."},
                     "args": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
                     "dir": {"type": "string", "description": "Working directory inside the workspace. Default: root."},
                     "cols": {"type": "integer", "minimum": 1, "maximum": 32767, "description": "Default 120."},

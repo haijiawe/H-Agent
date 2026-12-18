@@ -148,6 +148,51 @@ describe('ApprovalDialog', () => {
     view.unmount();
   });
 
+  it('counts down a host deadline and holds it once on the first interaction', () => {
+    const onHold = vi.fn();
+    const timed: PendingApproval = {
+      ...pending,
+      timeoutMs: 30_000,
+      requestedAt: Date.now(),
+    };
+    const view = mount(<ApprovalDialog pending={timed} onDecide={() => undefined} onHold={onHold} />);
+    expect(view.container.textContent).toContain('拒绝（30s）');
+    const dialog = view.container.querySelector('.approval-dialog');
+    if (dialog === null) throw new Error('no approval dialog');
+    interact(() => {
+      dialog.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    expect(onHold).toHaveBeenCalledTimes(1);
+    expect(onHold).toHaveBeenCalledWith('apr-1');
+    // The countdown is gone for the rest of this card's life: showing up once
+    // holds the timer, and moving again or typing must not keep posting.
+    const label = Array.from(view.container.querySelectorAll('button')).find(
+      (button) => button.textContent === '拒绝',
+    );
+    expect(label).toBeDefined();
+    expect(view.container.textContent).not.toMatch(/拒绝（\d+s）/);
+    interact(() => {
+      dialog.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    expect(onHold).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('shows the countdown on a question with the do-not-answer wording', () => {
+    const question: PendingApproval = {
+      approvalId: 'apr-timed-question',
+      callId: 'call-timed',
+      tool: 'ask_user',
+      reason: 'which database?',
+      requestedAt: Date.now(),
+      timeoutMs: 30_000,
+    };
+    const view = mount(<ApprovalDialog pending={question} onDecide={() => undefined} />);
+    expect(view.container.textContent).toContain('不回答（');
+    expect(view.container.textContent).toMatch(/不回答（\d+s）/);
+    view.unmount();
+  });
+
   it('renders an ask_user request as a question, not a permission', () => {
     const question: PendingApproval = {
       approvalId: 'apr-2',

@@ -95,11 +95,20 @@ pub fn system_with_memory_query_and_tools_opt(
         );
     }
     let mut entries = Vec::new();
-    for (scope, workspace) in [
-        (memory_scope::PROJECT, workspace),
-        (memory_scope::GLOBAL, ""),
-    ] {
-        if let Ok(list) = memory_route::report(data_dir, scope, workspace) {
+    // A conversation pack has no tools, so it also gets no workspace-scoped
+    // context: project memories describe this tree and would pull a pure Q&A
+    // turn back toward acting on it. Global memories stay: they belong to the
+    // person, not to a working directory.
+    let scopes: Vec<(&str, &str)> = if conversation_only {
+        vec![(memory_scope::GLOBAL, "")]
+    } else {
+        vec![
+            (memory_scope::PROJECT, workspace),
+            (memory_scope::GLOBAL, ""),
+        ]
+    };
+    for (scope, scope_workspace) in scopes {
+        if let Ok(list) = memory_route::report(data_dir, scope, scope_workspace) {
             entries.extend(list.entries);
         }
     }
@@ -250,6 +259,49 @@ mod tests {
             "",
         );
         assert!(prompt.contains("project instructions"), "{prompt}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_conversation_pack_leaves_out_workspace_scoped_memory_and_the_workspace_path() {
+        let dir = scratch("conversation-memory");
+        let workspace = dir.join("workspace");
+        fs::create_dir_all(&workspace).expect("workspace");
+        let workspace_text = workspace.to_string_lossy().into_owned();
+        memory_route::remember(
+            &dir,
+            memory_scope::PROJECT,
+            &workspace_text,
+            "PROJECT-ONLY: run cargo test before touching this tree",
+            1,
+        )
+        .expect("project memory");
+        memory_route::remember(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "GLOBAL-ONLY: answer in Chinese",
+            2,
+        )
+        .expect("global memory");
+
+        let set = h_agent_workbench::builtin().expect("builtin");
+        let chat = set.get("chat").expect("chat pack");
+        let prompt = system_with_memory_query(Some(chat), "base", &dir, &workspace_text, "");
+        assert!(
+            prompt.contains("GLOBAL-ONLY: answer in Chinese"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("PROJECT-ONLY"), "{prompt}");
+        assert!(
+            !prompt.contains(&workspace_text),
+            "the chat prompt must not carry the working directory: {prompt}"
+        );
+
+        let general = set.get("general").expect("general pack");
+        let prompt = system_with_memory_query(Some(general), "base", &dir, &workspace_text, "");
+        assert!(prompt.contains("PROJECT-ONLY"), "{prompt}");
+        assert!(prompt.contains("GLOBAL-ONLY"), "{prompt}");
         let _ = fs::remove_dir_all(dir);
     }
 

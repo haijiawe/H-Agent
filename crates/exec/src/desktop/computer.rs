@@ -38,6 +38,204 @@ pub enum Button {
     Middle,
 }
 
+impl Button {
+    /// The wire spelling used by the desktop preview (and its overlay).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Middle => "middle",
+        }
+    }
+}
+
+/// What the last pointer action was. The preview uses it to draw a click pulse
+/// and to tell a plain move from a drag step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerAction {
+    Move,
+    Click,
+    Drag,
+    Scroll,
+}
+
+impl PointerAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::Click => "click",
+            Self::Drag => "drag",
+            Self::Scroll => "scroll",
+        }
+    }
+}
+
+/// Where the pointer was last seen and what it just did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pointer {
+    pub x: i32,
+    pub y: i32,
+    pub action: PointerAction,
+    pub at_ms: u64,
+}
+
+/// The latest drag, kept for a short while after release so a polling preview
+/// does not miss a drag that finished between two frames.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drag {
+    pub from_x: i32,
+    pub from_y: i32,
+    pub to_x: i32,
+    pub to_y: i32,
+    pub button: Button,
+    /// 0.0 at the press point, 1.0 at the release point.
+    pub progress: f64,
+    pub active: bool,
+    pub started_ms: u64,
+    pub updated_ms: u64,
+}
+
+/// A small in-process mirror of what the computer tool is doing. It is
+/// advisory only: screen capture never reads it, and a lost update only costs
+/// one frame of the preview overlay.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Activity {
+    pub pointer: Option<Pointer>,
+    pub drag: Option<Drag>,
+}
+
+/// A finished drag stays visible for this long so the next poll can draw it.
+const DRAG_LINGER_MS: u64 = 1_600;
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl Activity {
+    fn note_pointer(&mut self, x: i32, y: i32, action: PointerAction, now: u64) {
+        self.pointer = Some(Pointer {
+            x,
+            y,
+            action,
+            at_ms: now,
+        });
+        if self.drag.as_ref().is_some_and(|drag| !drag.active) {
+            self.drag = None;
+        }
+    }
+
+    fn begin_drag(
+        &mut self,
+        from_x: i32,
+        from_y: i32,
+        to_x: i32,
+        to_y: i32,
+        button: Button,
+        now: u64,
+    ) {
+        self.pointer = Some(Pointer {
+            x: from_x,
+            y: from_y,
+            action: PointerAction::Drag,
+            at_ms: now,
+        });
+        self.drag = Some(Drag {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            button,
+            progress: 0.0,
+            active: true,
+            started_ms: now,
+            updated_ms: now,
+        });
+    }
+
+    fn advance_drag(&mut self, x: i32, y: i32, progress: f64, now: u64) {
+        let progress = progress.clamp(0.0, 1.0);
+        self.pointer = Some(Pointer {
+            x,
+            y,
+            action: PointerAction::Drag,
+            at_ms: now,
+        });
+        if let Some(drag) = &mut self.drag {
+            drag.progress = progress;
+            drag.updated_ms = now;
+        }
+    }
+
+    fn finish_drag(&mut self, x: i32, y: i32, progress: f64, now: u64) {
+        let progress = progress.clamp(0.0, 1.0);
+        self.pointer = Some(Pointer {
+            x,
+            y,
+            action: PointerAction::Drag,
+            at_ms: now,
+        });
+        if let Some(drag) = &mut self.drag {
+            drag.active = false;
+            drag.progress = progress;
+            drag.updated_ms = now;
+        }
+    }
+
+    fn prune(&mut self, now: u64) {
+        if let Some(drag) = &self.drag {
+            if !drag.active && now.saturating_sub(drag.updated_ms) > DRAG_LINGER_MS {
+                self.drag = None;
+            }
+        }
+    }
+}
+
+static ACTIVITY: std::sync::Mutex<Activity> = std::sync::Mutex::new(Activity {
+    pointer: None,
+    drag: None,
+});
+
+fn with_activity<R>(change: impl FnOnce(&mut Activity) -> R) -> R {
+    let mut guard = match ACTIVITY.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    change(&mut guard)
+}
+
+fn note_pointer(x: i32, y: i32, action: PointerAction) {
+    let now = unix_ms();
+    with_activity(|activity| activity.note_pointer(x, y, action, now));
+}
+
+fn begin_drag(from_x: i32, from_y: i32, to_x: i32, to_y: i32, button: Button) {
+    let now = unix_ms();
+    with_activity(|activity| activity.begin_drag(from_x, from_y, to_x, to_y, button, now));
+}
+
+fn advance_drag(x: i32, y: i32, progress: f64) {
+    let now = unix_ms();
+    with_activity(|activity| activity.advance_drag(x, y, progress, now));
+}
+
+fn finish_drag(x: i32, y: i32, progress: f64) {
+    let now = unix_ms();
+    with_activity(|activity| activity.finish_drag(x, y, progress, now));
+}
+
+/// What the computer tool last did on screen. Finished drags are dropped once
+/// 1.6 seconds have passed since release.
+pub fn activity() -> Activity {
+    let now = unix_ms();
+    with_activity(|activity| {
+        activity.prune(now);
+        activity.clone()
+    })
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
@@ -172,11 +370,20 @@ mod imp {
         fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
         fn SetFocus(hwnd: Hwnd) -> Hwnd;
         fn AttachThreadInput(attach: u32, attach_to: u32, yes: i32) -> i32;
+        fn PrintWindow(hwnd: Hwnd, hdc: Hdc, flags: u32) -> i32;
     }
 
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentThreadId() -> u32;
+        fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(
+            process: *mut c_void,
+            flags: u32,
+            buffer: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
     }
 
     #[link(name = "gdi32")]
@@ -310,6 +517,83 @@ mod imp {
         Ok(found)
     }
 
+    fn describe_window(hwnd: Hwnd) -> Option<super::Window> {
+        if hwnd == 0 {
+            return None;
+        }
+        // SAFETY: handles come from Win32; buffers are local and sized before use.
+        unsafe {
+            if IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+                return None;
+            }
+            let title = title_of(hwnd)?;
+            let mut rect = Rect::default();
+            let has_rect = GetWindowRect(hwnd, &mut rect) != 0;
+            let mut process_id = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut process_id);
+            Some(super::Window {
+                handle: hwnd as i64,
+                title,
+                process_id,
+                x: if has_rect { rect.left } else { 0 },
+                y: if has_rect { rect.top } else { 0 },
+                width: if has_rect {
+                    rect.right.saturating_sub(rect.left)
+                } else {
+                    0
+                },
+                height: if has_rect {
+                    rect.bottom.saturating_sub(rect.top)
+                } else {
+                    0
+                },
+                minimized: IsIconic(hwnd) != 0,
+            })
+        }
+    }
+
+    /// Describe one live, visible top-level window by handle.
+    pub fn window_by_handle(handle: i64) -> Option<super::Window> {
+        describe_window(handle as Hwnd)
+    }
+
+    /// The window that currently has keyboard focus, when there is one.
+    pub fn foreground_window() -> Result<Option<super::Window>, String> {
+        // SAFETY: GetForegroundWindow returns an HWND or null; no memory is shared.
+        let hwnd = unsafe { GetForegroundWindow() };
+        Ok(describe_window(hwnd))
+    }
+
+    /// Executable path of `pid` via `QueryFullProcessImageNameW`.
+    pub fn process_name(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        // PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        // SAFETY: the handle is closed on every path; the UTF-16 buffer lives
+        // until after the call and its length is passed explicitly.
+        unsafe {
+            let handle = OpenProcess(0x1000, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut buffer = vec![0u16; 1024];
+            let mut size = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size);
+            CloseHandle(handle);
+            if ok == 0 || size == 0 {
+                return None;
+            }
+            let text = String::from_utf16_lossy(&buffer[..size as usize]);
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+    }
+
     pub fn focus(handle: i64) -> Result<String, String> {
         let hwnd = handle as Hwnd;
         // SAFETY: all calls take plain handles/ids and return values are
@@ -362,7 +646,9 @@ mod imp {
         }
     }
 
-    pub fn capture_primary(path: &Path) -> Result<(i32, i32), String> {
+    /// Capture the primary monitor as a 32-bit BMP. No temporary file: the
+    /// Web desktop preview streams these bytes straight to the browser.
+    pub fn capture_primary_bytes() -> Result<(Vec<u8>, i32, i32), String> {
         let (width, height) = screen_size()?;
         let screen = unsafe { GetDC(0) };
         if screen == 0 {
@@ -455,24 +741,171 @@ mod imp {
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&pixels);
-        fs::write(path, out).map_err(|err| format!("write {}: {err}", path.display()))?;
+        Ok((out, width, height))
+    }
+
+    pub fn capture_primary(path: &Path) -> Result<(i32, i32), String> {
+        let (bytes, width, height) = capture_primary_bytes()?;
+        fs::write(path, bytes).map_err(|err| format!("write {}: {err}", path.display()))?;
         Ok((width, height))
     }
 
-    pub fn move_to(x: i32, y: i32) -> Result<(), String> {
+    /// Capture one top-level window as a 32-bit BMP. `PrintWindow` renders the
+    /// window's own subtree instead of whatever happens to be on top of it, so
+    /// occluded windows are still captured; `PW_RENDERFULLCONTENT` (2) is tried
+    /// first and the legacy flag 0 is the fallback for older surfaces.
+    pub fn capture_window_bytes(handle: i64) -> Result<(Vec<u8>, i32, i32), String> {
+        dpi_aware();
+        if handle == 0 {
+            return Err("window handle is zero".into());
+        }
+        let hwnd = handle as Hwnd;
+        // SAFETY: `hwnd` is a plain integer handle supplied by the caller; the
+        // Win32 calls below validate it and never dereference Rust memory.
+        unsafe {
+            if IsWindow(hwnd) == 0 {
+                return Err(format!("window handle {handle} is no longer valid"));
+            }
+            if IsIconic(hwnd) != 0 {
+                return Err("window is minimized; restore it before capturing".into());
+            }
+        }
+        let mut rect = Rect::default();
+        // SAFETY: `rect` is a live out-parameter for this call.
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return Err(format!("GetWindowRect({handle}) failed"));
+        }
+        let width = rect.right.saturating_sub(rect.left);
+        let height = rect.bottom.saturating_sub(rect.top);
+        if width <= 0 || height <= 0 {
+            return Err(format!(
+                "window {handle} reported an empty rectangle ({width}x{height})"
+            ));
+        }
+        if width > 16_384 || height > 16_384 {
+            return Err(format!(
+                "window {handle} is too large to capture ({width}x{height})"
+            ));
+        }
+        let screen = unsafe { GetDC(0) };
+        if screen == 0 {
+            return Err("GetDC(NULL) returned no device context".into());
+        }
+        let memory = unsafe { CreateCompatibleDC(screen) };
+        if memory == 0 {
+            unsafe { ReleaseDC(0, screen) };
+            return Err("CreateCompatibleDC failed".into());
+        }
+        let bitmap = unsafe { CreateCompatibleBitmap(screen, width, height) };
+        if bitmap == 0 {
+            unsafe {
+                DeleteDC(memory);
+                ReleaseDC(0, screen);
+            }
+            return Err("CreateCompatibleBitmap failed".into());
+        }
+        let old = unsafe { SelectObject(memory, bitmap) };
+        // SAFETY: `memory` owns a bitmap of exactly `width`x`height`; PrintWindow
+        // copies the window subtree into that device context.
+        let mut printed = unsafe { PrintWindow(hwnd, memory, 2) };
+        if printed == 0 {
+            printed = unsafe { PrintWindow(hwnd, memory, 0) };
+        }
+        if printed == 0 {
+            unsafe {
+                if old != 0 {
+                    SelectObject(memory, old);
+                }
+                DeleteObject(bitmap);
+                DeleteDC(memory);
+                ReleaseDC(0, screen);
+            }
+            return Err("PrintWindow could not capture the window".into());
+        }
+        let row = width as usize * 4;
+        let image_size = row * height as usize;
+        let mut pixels = vec![0u8; image_size];
+        let mut info = BitmapInfo {
+            header: BitmapInfoHeader {
+                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                width,
+                height: -height,
+                planes: 1,
+                bit_count: 32,
+                compression: BI_RGB,
+                size_image: image_size as u32,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                clr_used: 0,
+                clr_important: 0,
+            },
+            colors: [0],
+        };
+        let lines = unsafe {
+            GetDIBits(
+                screen,
+                bitmap,
+                0,
+                height as u32,
+                pixels.as_mut_ptr().cast(),
+                &mut info,
+                DIB_RGB_COLORS,
+            )
+        };
+        unsafe {
+            if old != 0 {
+                SelectObject(memory, old);
+            }
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
+        }
+        if lines != height {
+            return Err(format!("GetDIBits returned {lines} of {height} scan lines"));
+        }
+        let file_size = 14 + 40 + image_size;
+        let mut out = Vec::with_capacity(file_size);
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&(file_size as u32).to_le_bytes());
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&54u32.to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&(-height).to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&BI_RGB.to_le_bytes());
+        out.extend_from_slice(&(image_size as u32).to_le_bytes());
+        out.extend_from_slice(&0i32.to_le_bytes());
+        out.extend_from_slice(&0i32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&pixels);
+        Ok((out, width, height))
+    }
+
+    pub fn capture_window(path: &Path, handle: i64) -> Result<(i32, i32), String> {
+        let (bytes, width, height) = capture_window_bytes(handle)?;
+        fs::write(path, bytes).map_err(|err| format!("write {}: {err}", path.display()))?;
+        Ok((width, height))
+    }
+
+    fn set_cursor(x: i32, y: i32) -> Result<(), String> {
         if unsafe { SetCursorPos(x, y) } == 0 {
             return Err(format!("SetCursorPos({x},{y}) failed"));
         }
         Ok(())
     }
 
+    pub fn move_to(x: i32, y: i32) -> Result<(), String> {
+        set_cursor(x, y)?;
+        super::note_pointer(x, y, super::PointerAction::Move);
+        Ok(())
+    }
+
     pub fn click(x: i32, y: i32, button: super::Button, double: bool) -> Result<(), String> {
-        let (down, up) = match button {
-            super::Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-            super::Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-            super::Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-        };
-        move_to(x, y)?;
+        let (down, up) = button_events(button);
+        set_cursor(x, y)?;
         let clicks = if double { 2 } else { 1 };
         for _ in 0..clicks {
             unsafe {
@@ -483,7 +916,57 @@ mod imp {
                 std::thread::sleep(std::time::Duration::from_millis(60));
             }
         }
+        super::note_pointer(x, y, super::PointerAction::Click);
         Ok(())
+    }
+
+    fn button_events(button: super::Button) -> (u32, u32) {
+        match button {
+            super::Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+            super::Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+            super::Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        }
+    }
+
+    /// Press `button` at the start point, move in small steps to the end point,
+    /// and always release the button afterwards (even when a move fails, so a
+    /// drag cannot leave the desktop stuck in a pressed state).
+    pub fn drag(
+        from_x: i32,
+        from_y: i32,
+        to_x: i32,
+        to_y: i32,
+        button: super::Button,
+        duration_ms: u64,
+    ) -> Result<(), String> {
+        let (down, up) = button_events(button);
+        set_cursor(from_x, from_y)?;
+        super::begin_drag(from_x, from_y, to_x, to_y, button);
+        let steps = ((duration_ms / 15).clamp(1, 80)) as i32;
+        let delay = duration_ms / steps as u64;
+        unsafe { mouse_event(down, 0, 0, 0, 0) };
+        let mut outcome = Ok(());
+        let mut progress = 0.0;
+        let mut last_x = from_x;
+        let mut last_y = from_y;
+        for step in 1..=steps {
+            progress = f64::from(step) / f64::from(steps);
+            let x = from_x + ((f64::from(to_x) - f64::from(from_x)) * progress).round() as i32;
+            let y = from_y + ((f64::from(to_y) - f64::from(from_y)) * progress).round() as i32;
+            if let Err(message) = set_cursor(x, y) {
+                outcome = Err(message);
+                break;
+            }
+            last_x = x;
+            last_y = y;
+            super::advance_drag(x, y, progress);
+            if delay > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+        }
+        unsafe { mouse_event(up, 0, 0, 0, 0) };
+        super::finish_drag(last_x, last_y, progress);
+        outcome
     }
 
     pub fn scroll(amount: i32) -> Result<(), String> {
@@ -491,6 +974,12 @@ mod imp {
             return Err("scroll amount must not be zero".into());
         }
         unsafe { mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (amount * WHEEL_DELTA) as u32, 0) };
+        super::with_activity(|activity| {
+            if let Some(pointer) = &mut activity.pointer {
+                pointer.action = super::PointerAction::Scroll;
+                pointer.at_ms = super::unix_ms();
+            }
+        });
         Ok(())
     }
 
@@ -680,7 +1169,9 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{
-    capture_primary, click, focus, move_to, press_key, screen_size, scroll, type_text, windows,
+    capture_primary, capture_primary_bytes, capture_window, capture_window_bytes, click, drag,
+    focus, foreground_window, move_to, press_key, process_name, screen_size, scroll, type_text,
+    window_by_handle, windows,
 };
 
 #[cfg(not(windows))]
@@ -697,11 +1188,34 @@ mod fallback {
         Err(UNSUPPORTED.into())
     }
 
+    pub fn capture_primary_bytes() -> Result<(Vec<u8>, i32, i32), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn capture_window(_path: &Path, _handle: i64) -> Result<(i32, i32), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn capture_window_bytes(_handle: i64) -> Result<(Vec<u8>, i32, i32), String> {
+        Err(UNSUPPORTED.into())
+    }
+
     pub fn move_to(_x: i32, _y: i32) -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
 
     pub fn click(_x: i32, _y: i32, _button: super::Button, _double: bool) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn drag(
+        _from_x: i32,
+        _from_y: i32,
+        _to_x: i32,
+        _to_y: i32,
+        _button: super::Button,
+        _duration_ms: u64,
+    ) -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
 
@@ -724,14 +1238,82 @@ mod fallback {
     pub fn focus(_handle: i64) -> Result<String, String> {
         Err(UNSUPPORTED.into())
     }
+
+    pub fn window_by_handle(_handle: i64) -> Option<super::Window> {
+        None
+    }
+
+    pub fn foreground_window() -> Result<Option<super::Window>, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn process_name(_pid: u32) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(not(windows))]
 pub use fallback::{
-    capture_primary, click, focus, move_to, press_key, screen_size, scroll, type_text, windows,
+    capture_primary, capture_primary_bytes, capture_window, capture_window_bytes, click, drag,
+    focus, foreground_window, move_to, press_key, process_name, screen_size, scroll, type_text,
+    window_by_handle, windows,
 };
 
 /// Capture the primary monitor as a 32-bit BMP. Returns its physical size.
 pub fn screenshot(path: &Path) -> Result<(i32, i32), String> {
     capture_primary(path)
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_and_drag_steps_are_recorded_and_old_drags_prune() {
+        let mut activity = Activity::default();
+
+        activity.note_pointer(10, 20, PointerAction::Move, 100);
+        let pointer = activity.pointer.as_ref().expect("pointer");
+        assert_eq!((pointer.x, pointer.y), (10, 20));
+        assert_eq!(pointer.action, PointerAction::Move);
+
+        activity.begin_drag(10, 20, 110, 220, Button::Left, 200);
+        assert_eq!(activity.drag.as_ref().map(|drag| drag.active), Some(true));
+
+        activity.advance_drag(60, 120, 0.5, 250);
+        let drag = activity.drag.as_ref().expect("drag");
+        assert_eq!(drag.progress, 0.5);
+        assert_eq!(
+            activity.pointer.as_ref().map(|p| (p.x, p.y)),
+            Some((60, 120))
+        );
+
+        activity.finish_drag(110, 220, 1.0, 300);
+        assert_eq!(activity.drag.as_ref().map(|drag| drag.active), Some(false));
+
+        activity.prune(300 + DRAG_LINGER_MS);
+        assert!(
+            activity.drag.is_some(),
+            "a fresh finished drag stays visible"
+        );
+        activity.prune(300 + DRAG_LINGER_MS + 1);
+        assert!(activity.drag.is_none(), "a stale finished drag is dropped");
+        assert!(activity.pointer.is_some(), "the pointer itself stays");
+
+        activity.note_pointer(1, 2, PointerAction::Click, 5000);
+        assert_eq!(
+            activity.pointer.as_ref().map(|p| p.action),
+            Some(PointerAction::Click)
+        );
+    }
+
+    #[test]
+    fn a_new_move_clears_a_finished_drag() {
+        let mut activity = Activity::default();
+        activity.begin_drag(0, 0, 10, 10, Button::Right, 10);
+        activity.finish_drag(10, 10, 1.0, 20);
+        activity.note_pointer(50, 60, PointerAction::Move, 30);
+        assert!(activity.drag.is_none());
+        assert_eq!(activity.pointer.as_ref().map(|p| p.x), Some(50));
+    }
 }

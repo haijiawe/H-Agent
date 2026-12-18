@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use regex::Regex;
@@ -16,6 +17,7 @@ use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
     CODE_TIMEOUT, ERR_BAD_ARGS,
 };
+use crate::observation::ObservedFiles;
 use crate::receipt::{self, Lookup, Receipts};
 use crate::truncate::{truncate, DefaultLimits};
 use crate::Tool;
@@ -113,23 +115,52 @@ const SKIP_DIRS: [&str; 7] = [
     "bin",
 ];
 
-pub struct FsRead;
+pub struct FsRead {
+    observation: Option<Arc<ObservedFiles>>,
+}
 pub struct FsWrite {
     receipts: Option<Receipts>,
+    observation: Option<Arc<ObservedFiles>>,
 }
 pub struct FsEdit {
     receipts: Option<Receipts>,
+    observation: Option<Arc<ObservedFiles>>,
+}
+
+impl FsRead {
+    pub fn new() -> Self {
+        Self { observation: None }
+    }
+
+    pub fn with_observation(mut self, observation: Arc<ObservedFiles>) -> Self {
+        self.observation = Some(observation);
+        self
+    }
+}
+
+impl Default for FsRead {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FsWrite {
     pub fn new() -> Self {
-        Self { receipts: None }
+        Self {
+            receipts: None,
+            observation: None,
+        }
     }
 
     /// Record each keyed write so a process that dies after the bytes land but
     /// before the tool result can be replayed instead of rewriting the file.
     pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
         self.receipts = Some(Receipts::for_session(root, session));
+        self
+    }
+
+    pub fn with_observation(mut self, observation: Arc<ObservedFiles>) -> Self {
+        self.observation = Some(observation);
         self
     }
 }
@@ -144,13 +175,21 @@ pub struct FsGrep;
 
 impl FsEdit {
     pub fn new() -> Self {
-        Self { receipts: None }
+        Self {
+            receipts: None,
+            observation: None,
+        }
     }
 
     /// Record each keyed edit so a process that dies after the write but before
     /// the tool result can be replayed instead of applied a second time.
     pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
         self.receipts = Some(Receipts::for_session(root, session));
+        self
+    }
+
+    pub fn with_observation(mut self, observation: Arc<ObservedFiles>) -> Self {
+        self.observation = Some(observation);
         self
     }
 }
@@ -260,6 +299,11 @@ impl Tool for FsRead {
             Err(result) => return result,
         };
         let rel = display_path(&call, &absolute);
+        if let Some(observation) = &self.observation {
+            // A missing path records an authoritative absence; a present file
+            // records the hash of what the model just saw.
+            let _ = observation.record_read(&absolute);
+        }
         let metadata = match fs::metadata(&absolute) {
             Ok(meta) => meta,
             Err(err) => return path_error("fs_read", &rel, err),
@@ -454,6 +498,11 @@ impl FsWrite {
                 );
             }
         }
+        if let Some(observation) = &self.observation {
+            if let Err(error) = observation.check_write(&absolute, &rel) {
+                return Result::error(error.code, error.message);
+            }
+        }
         let bytes = args.content.as_bytes();
         // A retry after a crash may re-issue the same write. If the bytes on disk
         // already equal the request, the side effect happened: do not write again,
@@ -462,6 +511,9 @@ impl FsWrite {
         // intent.
         if let Ok(existing) = fs::read(&absolute) {
             if existing == bytes {
+                if let Some(observation) = &self.observation {
+                    observation.record_written(&absolute, bytes);
+                }
                 return Result::ok(format!(
                     "{} already has the requested content ({} bytes); nothing was written",
                     rel,
@@ -519,6 +571,9 @@ impl FsWrite {
 
         if let Err(err) = write_atomic(&absolute, bytes) {
             return path_error("fs_write", &rel, err);
+        }
+        if let Some(observation) = &self.observation {
+            observation.record_written(&absolute, bytes);
         }
         let mut result = Result::ok(format!("wrote {} bytes to {rel}", bytes.len()))
             .with_meta("bytes", json!(bytes.len()))
@@ -675,6 +730,11 @@ impl FsEdit {
             Err(result) => return result,
         };
         let rel = display_path(call, &absolute);
+        if let Some(observation) = &self.observation {
+            if let Err(error) = observation.check_present(&absolute, &rel, "fs_edit") {
+                return Result::error(error.code, error.message);
+            }
+        }
         let metadata = match fs::metadata(&absolute) {
             Ok(meta) => meta,
             Err(err) => return path_error("fs_edit", &rel, err),
@@ -728,6 +788,9 @@ impl FsEdit {
         };
         if let Err(err) = write_atomic(&absolute, updated.as_bytes()) {
             return path_error("fs_edit", &rel, err);
+        }
+        if let Some(observation) = &self.observation {
+            observation.record_written(&absolute, updated.as_bytes());
         }
         let mut result = Result::ok(format!("replaced {replacements} occurrence(s) in {rel}"))
             .with_meta("replacements", json!(replacements))
@@ -1374,7 +1437,7 @@ mod tests {
     fn the_five_path_tools_advertise_escalation() {
         let edit = FsEdit::new();
         let write = FsWrite::new();
-        let tools: [&dyn Tool; 5] = [&FsRead, &write, &edit, &FsGlob, &FsGrep];
+        let tools: [&dyn Tool; 5] = [&FsRead::new(), &write, &edit, &FsGlob, &FsGrep];
         for tool in tools {
             let spec = tool.spec();
             assert_eq!(

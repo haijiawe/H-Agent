@@ -352,6 +352,8 @@ export const ZH_SESSION: Record<string, string> = {
   "approval.fileEscalation.title": "工作区外访问",
   "approval.fileEscalation.body": "批准后，这次调用可以读取或修改工作区外的指定路径，不受文件工具的工作区限制。批准只对这一次调用生效。",
   "approval.choices": "可选答案",
+  "approval.denyCountdown": "拒绝（{seconds}s）",
+  "approval.noAnswerCountdown": "不回答（{seconds}s）",
   "未命名": "未命名",
   "上下文账：展开查看最近一次请求携带了什么": "上下文账：展开查看最近一次请求携带了什么",
   "上下文": "上下文",

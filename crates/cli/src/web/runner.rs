@@ -868,16 +868,19 @@ impl WebRunner {
                 "flag:--approve=always",
                 false,
             ))),
-            WebApproveMode::Web => Some(Arc::new(RecordingApprover::new(
-                Arc::clone(&log),
-                session_id.to_string(),
-                Arc::new(WebApprover {
-                    path: log_path.clone(),
-                    cancel: cancel.clone(),
-                }),
-                "web",
-                true,
-            ))),
+            WebApproveMode::Web | WebApproveMode::Auto => Some(Arc::new(
+                RecordingApprover::new(
+                    Arc::clone(&log),
+                    session_id.to_string(),
+                    Arc::new(WebApprover {
+                        path: log_path.clone(),
+                        cancel: cancel.clone(),
+                    }),
+                    "web",
+                    true,
+                )
+                .with_timeout_ms(APPROVAL_TIMEOUT.as_millis() as u64),
+            )),
         };
 
         // A child approval belongs to the parent's browser card. `Always`
@@ -886,12 +889,21 @@ impl WebRunner {
         let child_approver: Option<Arc<dyn Approver>> = match approve {
             WebApproveMode::Never => None,
             WebApproveMode::Always => approver.clone(),
-            WebApproveMode::Web => Some(Arc::new(WebChildApprover {
+            WebApproveMode::Web | WebApproveMode::Auto => Some(Arc::new(WebChildApprover {
                 log: Arc::clone(&log),
                 session: session_id.to_string(),
                 path: log_path.clone(),
                 cancel: cancel.clone(),
             })),
+        };
+        let auto_review = if approve == WebApproveMode::Auto {
+            Some(h_agent_runtime::wiring::auto_review::middleware(
+                Arc::clone(&self.provider),
+                model.clone(),
+                approver.clone(),
+            ))
+        } else {
+            None
         };
 
         // A no-tool workbench must not install the executor adapter: its
@@ -914,6 +926,7 @@ impl WebRunner {
             .exec_sandbox(exec_sandbox)
             .approver(approver)
             .child_approver(child_approver)
+            .middleware(auto_review)
             .mcp_auth(Some(Arc::new(crate::runtime_host::HostMcpAuth)))
             .memory(Some(Arc::new(
                 crate::memory_tool::MemoryTool::from_config(
@@ -925,6 +938,21 @@ impl WebRunner {
             .system(self.env.system.clone())
             .parent_session(session_id.to_string())
             .workbench(Some(&pack))
+            .tool(
+                Arc::new(session_message::SessionMessageTool::new(
+                    Arc::clone(&self.server),
+                    session_id.to_string(),
+                )),
+                h_agent_tool::Class::Network,
+            )
+            .tool(
+                Arc::new(crate::officetools::OfficeReadTool),
+                h_agent_tool::Class::Read,
+            )
+            .tool(
+                Arc::new(crate::officetools::OfficeWriteTool),
+                h_agent_tool::Class::Write,
+            )
             .asker(Some(Arc::new(WebAsker {
                 calls: crate::chat::CallLocator::new(Arc::clone(&log)),
                 log: Arc::clone(&log),
@@ -1038,6 +1066,15 @@ impl WebRunner {
             tooling,
         );
         opts.workbench = slug.clone();
+        // Claude Code / Codex command hooks configured in the workspace run on
+        // the loop's existing seams; a broken config is a note, never a failed
+        // turn. Host::from_runtime appends these after the plugin hooks.
+        let external_hooks =
+            h_agent_runtime::wiring::external_hooks::load(Path::new(&self.workspace));
+        if !external_hooks.notes.is_empty() {
+            note_diagnostics(&self.env.data_dir, &external_hooks.notes);
+        }
+        opts.hooks.extend(&external_hooks.hooks);
 
         let host = match h_agent_runtime::Host::from_runtime_without_default_runner(runtime, opts) {
             Ok(host) => host,

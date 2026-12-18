@@ -530,6 +530,8 @@ export interface LiveModel extends MorrowShellModel {
   /** 最近一次动作错误（发送、重试、停止等）；null 表示没有。 */
   actionError: string | null;
   decide(decision: ApprovalDecision, note?: string): Promise<boolean>;
+  /** Cancel the host deadline for the pending approval once the person interacts. */
+  holdApproval?: (approvalId: string) => Promise<boolean>;
   send(text: string): Promise<boolean>;
   /** 带附件与计划位的同一发送路径；宿主输入区用它，旧调用仍可只送文本。 */
   sendMessage(
@@ -813,6 +815,7 @@ export function useAgentModel(sessionId: string | null, version = ''): LiveModel
     failedTurn: state.status === 'idle' ? lastFailedTurn(state.rows) : null,
     actionError: state.actionError,
     decide: (decision: ApprovalDecision, note?: string) => store.decide(decision, note),
+    holdApproval: (approvalId: string) => store.holdApproval(approvalId),
     send: (text: string) => store.sendMessage(text, [], false),
     sendMessage: (text: string, attachments: readonly OutgoingAttachment[], plan: boolean) =>
       store.sendMessage(text, attachments, plan),

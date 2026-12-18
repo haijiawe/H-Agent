@@ -1048,7 +1048,8 @@ mod tests {
         let file = dir.join("a.txt");
         fs::write(&file, "hello from a script\n").expect("write fixture");
         let workspace = dir.to_string_lossy().into_owned();
-        let (executor, _slot) = executor_with(vec![Arc::new(FsRead) as Arc<dyn Tool>], &workspace);
+        let (executor, _slot) =
+            executor_with(vec![Arc::new(FsRead::new()) as Arc<dyn Tool>], &workspace);
 
         let result = run_script_in(
             &executor,

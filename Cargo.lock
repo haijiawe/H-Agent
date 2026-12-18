@@ -272,6 +272,7 @@ name = "h-agent-exec"
 version = "0.2.1"
 dependencies = [
  "h-agent-core",
+ "libc",
  "windows-sys 0.52.0",
 ]
 
@@ -390,6 +391,7 @@ dependencies = [
  "h-agent-team",
  "h-agent-tool",
  "h-agent-workbench",
+ "regex",
  "serde",
  "serde_json",
 ]

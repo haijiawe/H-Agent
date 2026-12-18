@@ -421,6 +421,12 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
         &run.data_dir,
     );
     let server_slot: Arc<Mutex<Option<Arc<h_agent_server::Server>>>> = Arc::new(Mutex::new(None));
+    server_options.periphery_admin = Some(Arc::new(crate::periphery::AdminHandle::new(
+        run.data_dir.clone(),
+        run.workspace_str.clone(),
+        Arc::clone(&server_slot),
+    )));
+    crate::periphery::spawn_background(run.data_dir.clone(), Arc::clone(&server_slot));
     install_runner_factory(
         &run,
         &mut server_options,
@@ -435,14 +441,31 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
             Ok(started) => started,
             Err(code) => return code,
         };
-    let session_id = match create_startup_session(&run, &server, stderr) {
-        Ok(session_id) => session_id,
+    let (session_id, recovered) = match create_startup_session(&run, &server, stderr) {
+        Ok(started) => started,
         Err(code) => {
             let _ = server.shutdown();
             return code;
         }
     };
     let open_url = announce(&run, &server, &bound_addr, &session_id, stderr);
+    if run.cfg.web.auto_resume {
+        let (dispatched, failures) = resume::resume_interrupted(
+            &server,
+            &run.data_dir,
+            Duration::from_secs(run.cfg.web.auto_resume_settle_secs),
+            &recovered,
+        );
+        for id in &dispatched {
+            let _ = writeln!(stderr, "h-agent web: auto-resumed interrupted session {id}");
+        }
+        for (id, error) in &failures {
+            let _ = writeln!(
+                stderr,
+                "h-agent web: auto-resume of session {id} failed: {error}"
+            );
+        }
+    }
     wait_for_shutdown(&server, serve_rx, run.opts.no_browser, open_url, stderr)
 }
 
@@ -489,6 +512,11 @@ fn build_server_options(
     remote_fs: Option<h_agent_tool::RemoteShell>,
     data_dir: &std::path::Path,
 ) -> ServerOptions {
+    // The preview mirrors the same desktop the computer tool can reach: only
+    // a local Windows full-access session has that tool, so a read-only or
+    // remote session must not expose a capture route the model itself lacks.
+    let desktop_preview =
+        cfg!(windows) && run.sandbox == SandboxMode::FullAccess && remote_fs.is_none();
     let mut options = ServerOptions {
         addr: run.opts.addr.trim().to_string(),
         data_dir: PathBuf::from(run.cfg.data_dir.trim()),
@@ -537,6 +565,9 @@ fn build_server_options(
         ..Default::default()
     };
     fill_server_admins(&mut options, run, exec_sandbox, data_dir);
+    if desktop_preview {
+        options.desktop_admin = Some(super::desktop::admin());
+    }
     options
 }
 
@@ -777,7 +808,7 @@ fn create_startup_session(
     run: &WebRun,
     server: &h_agent_server::Server,
     stderr: &mut dyn Write,
-) -> std::result::Result<String, i32> {
+) -> std::result::Result<(String, Vec<h_agent_server::OpenTurn>), i32> {
     let request = CreateSessionRequest {
         workspace: run.workspace_str.clone(),
         model: Some(run.model.clone()),
@@ -793,7 +824,7 @@ fn create_startup_session(
     // Sweep before creating: a crashed session for this workspace would answer
     // `409`, and every other crashed session would read `running` forever in
     // the sidebar. The lease still decides; a live host is skipped.
-    match recover_dead_turns(server, &run.data_dir) {
+    let recovered = match recover_dead_turns(server, &run.data_dir) {
         Ok(recovered) => {
             for open in &recovered {
                 let _ = writeln!(
@@ -809,6 +840,7 @@ fn create_startup_session(
                     recovered.len()
                 );
             }
+            recovered
         }
         Err(e) => {
             return Err(runtime_error(
@@ -816,7 +848,7 @@ fn create_startup_session(
                 &format!("recover unfinished turns: {}", e.message()),
             ))
         }
-    }
+    };
 
     let session = create_session_with_retry(run, server, &request, stderr)?;
     let session_id = session.session.id;
@@ -842,7 +874,7 @@ fn create_startup_session(
             ))
         }
     }
-    Ok(session_id)
+    Ok((session_id, recovered))
 }
 
 fn announce(
