@@ -1,0 +1,15 @@
+=== Makefile test/deps targets ===
+> E:\GitHub\我的项目\H-Agent\Makefile:19:deps:
+  E:\GitHub\我的项目\H-Agent\Makefile:20:	cargo fetch
+  E:\GitHub\我的项目\H-Agent\Makefile:21:
+> E:\GitHub\我的项目\H-Agent\Makefile:22:build:
+  E:\GitHub\我的项目\H-Agent\Makefile:23:	cargo build --release --offline
+  E:\GitHub\我的项目\H-Agent\Makefile:24:
+> E:\GitHub\我的项目\H-Agent\Makefile:25:test:
+  E:\GitHub\我的项目\H-Agent\Makefile:26:	cargo test --offline -j 1
+  E:\GitHub\我的项目\H-Agent\Makefile:27:
+=== check.ps1 test step ===
+109: Step 'test' { cargo test --workspace --offline -j 1 }
+=== AGENTS test command ===
+15: - 全量测试：`cargo test --offline -j 1`；Web：`cd web; npm test`
+46: 1. 每次改动后跑相关单测 + lint；提交前跑全量测试/门禁；失败不得声称任务完成。（适用：所有代码改动）

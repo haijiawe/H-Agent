@@ -129,8 +129,7 @@ impl ReceiptFold {
         };
         if event.typ.as_str() == EventType::TOOL_CALL.as_str() {
             if let Some(args) = payload.get("args") {
-                if serde_json::to_vec(args).map(|raw| raw.len()).unwrap_or(0) <= MAX_RECEIPT_BYTES
-                {
+                if serde_json::to_vec(args).map(|raw| raw.len()).unwrap_or(0) <= MAX_RECEIPT_BYTES {
                     self.calls.insert(call_id.to_string(), args.clone());
                 }
             }
@@ -220,7 +219,11 @@ mod tests {
 
     #[test]
     fn no_submission_is_no_receipt() {
-        let events = vec![event(1, EventType::TURN_END, json!({ "reason": "completed" }))];
+        let events = vec![event(
+            1,
+            EventType::TURN_END,
+            json!({ "reason": "completed" }),
+        )];
         assert_eq!(of_events(&events), None);
     }
 

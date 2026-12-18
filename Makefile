@@ -2,7 +2,7 @@
 # Every recipe assumes only .cargo/config.toml: no exported CC, no PATH edits,
 # no environment variables beyond what cargo reads itself.
 
-.PHONY: web web-check build test fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch eval eval-gate browser-check check bench bench-run bench-record bench-check release
+.PHONY: web web-check deps build test fmt lint doc links doc-counts protocol protocol-selftest plugin-example quality quality-selftest translations browser-syntax arch eval eval-gate browser-check check bench bench-run bench-record bench-check release
 
 EVAL_BASELINE ?= .h-agent/general-baseline.json
 EVAL_HISTORY ?= .h-agent/eval-history
@@ -14,11 +14,16 @@ web:
 web-check:
 	cd web; npm run audit:i18n; npm run audit:light; npm run typecheck; npm test; npm run build; npm run budget
 
+# One-time dependency acquisition; needs network (or a configured local mirror).
+# Everything below runs offline against the cache this fills.
+deps:
+	cargo fetch
+
 build:
 	cargo build --release --offline
 
 test:
-	cargo test --offline
+	cargo test --offline -j 1
 
 fmt:
 	cargo fmt --check

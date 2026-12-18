@@ -1,0 +1,5592 @@
+
+> h-agent-web@0.2.1 audit:i18n
+> node scripts/audit-i18n.cjs && node scripts/audit-strings2.mjs && node scripts/audit-module-t.mjs
+
+{
+ "zhKeys": 3079,
+ "cjkValues": 2494,
+ "enValues": 1469,
+ "missingEn": [],
+ "usedKeys": 3104,
+ "unknown": []
+}
+{
+ "count": 824,
+ "unique": 627,
+ "values": [
+  "可持续对话",
+  "一次性",
+  "服务端没有返回可编辑的技能内容",
+  "服务端没有确认技能状态已改变",
+  "服务端没有确认技能说明已保存",
+  "服务端没有确认技能已安装",
+  "服务端没有确认技能已创建",
+  "服务端没有确认技能已删除",
+  "服务端没有返回打开结果",
+  "服务端没有确认 MCP 状态已改变",
+  "服务端没有确认 MCP 配置已保存",
+  "服务端没有确认 MCP 条目已写入",
+  "服务端没有确认条目已删除",
+  "服务端没有返回探测结果",
+  "服务端没有返回 OAuth 状态",
+  "服务端没有确认登录已启动",
+  "服务端没有返回退出结果",
+  "服务端没有确认插件已安装",
+  "服务端没有确认插件已卸载",
+  "服务端没有确认发布进程已启动",
+  "用量回执里没有会话标识",
+  "服务端没有确认子代理进程已启动",
+  "服务端没有确认这一轮已被接受",
+  "服务端没有确认取消标记已写入",
+  "派工回执里没有板名",
+  "重试回执里没有板名",
+  "服务端没有确认收到了停止请求",
+  "服务端没有确认智能体定义已删除",
+  "默认",
+  "删除会话「{title}」？日志会被移除，不能撤销。",
+  "第一句话没发出去：{v1}",
+  "重发",
+  "知道了",
+  "正在加载…",
+  "收起",
+  "新建子代理",
+  "已创建子代理；它写入自己的日志，完成后出现在列表里",
+  "新建一个纯对话子代理（不装配工具）。它有自己的会话日志，父会话只记录目录行。",
+  "这个子代理要做什么",
+  "新子代理的指令",
+  "创建中…",
+  "创建",
+  "子代理操作失败：{v1}",
+  "没有子代理。",
+  "查看 {v1} 的对话",
+  "对话",
+  "派工",
+  "已请求停止 {v1}",
+  "停止中…",
+  "停止",
+  "已派工给 {v1}；进度看子代理日志",
+  "追加一轮的指令",
+  "给 {v1} 的指令",
+  "派工中…",
+  "发送",
+  "取消",
+  "日志不可读",
+  "读取中…",
+  "运行中",
+  "已结束",
+  "日志尚未写入",
+  "等待开始",
+  "子代理对话",
+  "刷新",
+  "关闭子代理对话",
+  "子代理日志读取失败",
+  "这个子代理的日志很长；这里只显示前 {v1} 条事件。",
+  "读取子代理日志…",
+  "子代理还没有写下任何事件。",
+  "日志不可读；上面的错误说明了原因。",
+  "子代理还没有说话。",
+  "只读 · 父会话仍在中列",
+  "运行中，自动刷新",
+  "依赖",
+  "本进程启动的团队会收到取消请求并在宽限后终止；别的进程启动的板只写取消文件",
+  "已停止：{v1}",
+  "已请求停止：{v1}；该进程由别处启动，将在 worker 边界退出",
+  "在同一块板上重跑这支队伍；已完成任务跳过，待办任务重新认领",
+  "已重试：{v1}（pid {v2}）",
+  "重试中…",
+  "重试待办",
+  "读取日志…",
+  "收起日志",
+  "日志",
+  "停止失败：{v1}",
+  "重试失败：{v1}",
+  "日志读取失败：{v1}",
+  "日志超过 1 MiB，以下只显示前 1 MiB；完整内容请在本机打开。",
+  "（日志为空）",
+  "已派工：{v1}（pid {v2}）",
+  "这个挂载没有停止入口",
+  "已请求停止：{v1}（另一个进程持有）",
+  "这个挂载没有重试入口",
+  "名册读取失败：{v1}（仍可手填 slug）",
+  "队伍",
+  "队名 slug",
+  "队伍 slug",
+  "并行",
+  "最大并行数",
+  "派工失败：{v1}",
+  "键盘快捷键",
+  "关闭",
+  "全局",
+  "打开命令面板",
+  "打开这张表",
+  "新建会话",
+  "折叠或展开左栏",
+  "关闭浮层",
+  "命令面板",
+  "移动选择",
+  "执行选中的一项",
+  "工作台",
+  "保存当前文件",
+  "只列出真实实现的快捷键；浏览器保留的组合键不在这里冒充可用。",
+  "动作",
+  "打开设置",
+  "打开工作台宿主",
+  "打开计划面板",
+  "查看本回合改动",
+  "会话",
+  "当前",
+  "消息",
+  "（没有摘要）",
+  "输入命令、会话标题或消息内容…",
+  "命令面板结果",
+  "正在搜索消息…",
+  "消息搜索失败：{error}",
+  "没有匹配的命令、会话或消息",
+  "移动",
+  "打开",
+  "搜索会查会话消息，不只查标题",
+  "表格是空的。",
+  "交付预览",
+  "在工作台打开",
+  "正在读取文件…",
+  "读取失败：",
+  "只显示前 1 MiB；完整内容请在工作台打开。",
+  "JSON 解析失败，按原文显示：",
+  "HTML 预览在空沙箱里渲染：脚本不会运行，表单不会提交。",
+  "HTML 预览",
+  "这是二进制文件，不能在这里按文本预览。",
+  "验证结果",
+  "验证",
+  "只规划，未运行",
+  "阶段",
+  "命令",
+  "结果",
+  "耗时",
+  "失败输出",
+  "PR 草稿",
+  "（无标题）",
+  "分支",
+  "基于",
+  "个文件改动",
+  "工作树干净",
+  "已创建 PR #{v1}：",
+  "发布失败：{v1}",
+  "发布已尝试，没有返回 PR",
+  "仅草稿，未发布",
+  "创建 PR",
+  "运行",
+  "：工作树必须干净，不会提交或强推。token 可以只随这一次请求发送，也可以使用下方已保存的系统凭据；两者都不回显。创建结果写入本会话的",
+  "，完成后刷新本面板。",
+  "仓库",
+  "基分支",
+  "标题（可选）",
+  "（留空使用已保存凭据）",
+  "留空则使用系统凭据",
+  "作为草稿 PR 创建",
+  "启动中…",
+  "创建失败：{v1}",
+  "GitHub 系统凭据",
+  "保存在本机操作系统凭据存储（Windows Credential Manager），不写配置文件、不回显。这里只保存一个令牌；创建 PR 时可以留空自动使用它。",
+  "已保存 · {v1}",
+  "未保存 · {v1}",
+  "新 token",
+  "保存中…",
+  "保存到系统凭据",
+  "删除已保存凭据",
+  "凭据操作失败：{v1}",
+  "读取系统凭据状态失败",
+  "交付检查",
+  "verify 仍由命令行运行：",
+  "，刷新后读取报告。创建 PR 可用下方表单，也可运行",
+  "已启动 PR 创建（日志",
+  "）。完成后刷新本面板查看结果。",
+  "系统凭据状态读取失败：{v1}",
+  "交付报告读取失败：{v1}",
+  "还没有记录。这个会话没有跑过 verify，也没有生成过 PR 草稿。",
+  "正在预览",
+  "预览",
+  "远端交付物不在本机工作区，不能在这里预览；用工作台打开。",
+  "这个交付物没有可预览的工作区相对路径；用工作台打开。",
+  "停靠面板",
+  "这个会话还没有目标。",
+  "{v1} · 第 {v2} / {v3} 轮",
+  "写一句要持续做的事，再记录目标。",
+  "轮数至少是 1。",
+  "服务端没有返回目标；刷新后再看一次日志。",
+  "目标",
+  "已继续 {v1} 次",
+  " · 没有下一轮承诺",
+  " · 下一轮 {v1}",
+  "结束备注（可选）",
+  "为什么停在这里",
+  "标记完成",
+  "标记受阻",
+  "要持续做什么",
+  "下一个目标",
+  "例如：把 P1 的写路径补齐，并让每条拒绝都有测试",
+  "轮数预算",
+  "记录目标",
+  "记录不会自动开启下一轮；发消息或由 CLI 的 goal 回合继续。",
+  "想做什么？",
+  "工作区",
+  "先选一个文件夹；之后每条会话都在其中读写文件。",
+  "这个会话将在这个文件夹里工作。",
+  "选择一个文件夹作为工作区",
+  "选择工作区文件夹",
+  "当前工作区 {v1}，点击更换",
+  "选择文件夹",
+  "等待选择…",
+  "选择",
+  "更换文件夹",
+  "最近使用",
+  "描述你要做的事，Enter 开始，Shift+Enter 换行",
+  "要做什么",
+  "审批",
+  "默认模型",
+  "开始",
+  "取消固定",
+  "固定",
+  "归档",
+  "删除",
+  "选择会话 {title}",
+  "已固定",
+  "已归档",
+  "会话操作",
+  "取消固定 {title}",
+  "固定 {title}",
+  "固定到顶部",
+  "归档 {title}",
+  "归档：不再开始新工作，但保留日志",
+  "删除 {title}",
+  "删除：移除会话日志，不能撤销",
+  "正在等待系统文件夹对话框",
+  "搜索标题、项目、模型或 id",
+  "搜索会话",
+  "筛选会话",
+  "全部",
+  "待批",
+  "批量归档",
+  "批量操作",
+  "取消全选",
+  "全选",
+  "已选 {count} 个",
+  "归档所选",
+  "没有符合条件的会话",
+  "清除筛选",
+  "在这个文件夹新建对话",
+  "在 {v1} 新建对话",
+  "加载更多",
+  "风险",
+  "原始参数",
+  "运行一条命令",
+  "运行命令：{target}",
+  "写入文件",
+  "写入：{target}",
+  "读取文件",
+  "读取：{target}",
+  "访问网络",
+  "访问网络：{target}",
+  "向你提问，等你的回答",
+  "删除数据",
+  "删除：{target}",
+  "调用工具 {tool}",
+  "这个调用请求越过沙箱边界（escalate: true）。",
+  "命令命中破坏性模式；这只说明值得看一眼，不代表它一定会执行。",
+  "这个工具会删除数据。",
+  "这个调用会修改文件或执行写入。",
+  "命令内容需要人来判断；沙箱内执行也不等于无副作用。",
+  "这个调用会把请求发到工作区之外。",
+  "只读，但读取的内容可能包含工作区外的路径。",
+  "这不是工具执行，是代理在等你的回答。",
+  "工具形状未识别；按原始参数判断。",
+  "命令命中破坏性模式。",
+  "没有匹配到需要升级的风险特征。",
+  "范围：工作区外 · 只对这一次调用生效",
+  "范围：未申请越界 · 只对这一次调用生效",
+  "范围：网络 · 只对这一次调用生效",
+  "范围：工作区内 · 只对这一次调用生效",
+  "极高",
+  "高",
+  "中",
+  "低",
+  "来源 {v1}",
+  "没有待处理的消息。",
+  "编辑排队消息",
+  "保存",
+  "在这条队列里上移一位",
+  "上移",
+  "在这条队列里下移一位",
+  "下移",
+  "编辑",
+  "把这条排队消息转成当前回合的插话",
+  "只有回合运行时才能插话",
+  "插话",
+  "在 agent 领取之前撤回这条消息",
+  "撤回中…",
+  "撤回",
+  "输入队列",
+  "空",
+  "{v1} 条待处理",
+  "恢复后，下一次领取才会投递排队的消息",
+  "保留队列，但停止领取；不取消已经运行的回合",
+  "写入中…",
+  "恢复投递",
+  "暂停投递",
+  "重新读取队列",
+  "读不出来：{v1}",
+  "队列已暂停：消息会保留，但不会被领取；恢复投递后从队头继续。",
+  "下一轮",
+  "这一轮结束后，作为新提示开一轮。",
+  "下一步",
+  "下一次模型调用前注入，不打断当前步骤。",
+  "队列折到日志第 {v1} 行；已被领取的消息不在这里。",
+  "这个工作区不是 Git 仓库，工作树需要一个仓库才能用。",
+  "列不出工作树。",
+  "技术细节",
+  "再试一次",
+  "时间未记录",
+  "子代理",
+  "合并",
+  "回收",
+  "写前快照",
+  "个文件",
+  "丢弃",
+  "已创建工作树 {v1}",
+  "已合并 {v1}",
+  "已回收 {v1}",
+  "已删除 {v1}",
+  "工作树名字不能为空。",
+  "部分恢复：{v1}",
+  "有文件没有写回",
+  "已恢复 {v1} 个文件",
+  "已丢弃这个恢复点",
+  "工作树与恢复点",
+  "维护类型",
+  "工作树",
+  "恢复点",
+  "新工作树",
+  "例如 turn-2",
+  "还没有工作树。新建一个后，模型可以在里面改文件而不弄脏主工作区。",
+  "再点一次“删除”会丢弃这个工作树里未提交的改动。",
+  "再点一次“回收”会删除这个已经合并且干净的工作树。",
+  "还没有恢复点。文件工具在第一次写入前会自动留一个。",
+  "再点一次“丢弃”会删掉这个快照；工作区里的文件不会被改动。",
+  "处理中…",
+  "排队消息",
+  "队列 · {v1} 条",
+  "已暂停投递",
+  "排队等待下一轮",
+  "下一步插话",
+  "继续上一轮：从上次停止的地方接着做。先检查当前状态，不要重复已经成功的工作。",
+  "第 {turn} 轮没有完成",
+  "继续中…",
+  "继续这一轮",
+  "重试上一轮",
+  "只是不再提示这一轮，不改会话日志。",
+  "放弃这一轮",
+  "继续会从当前进度往下做；重试会重跑这一轮；放弃只收起提示，不改日志。",
+  "重命名",
+  "搜索",
+  "记忆",
+  "定时",
+  "队列",
+  "会话工具",
+  "搜索工作区",
+  "定时任务",
+  "每天 09:00",
+  "每周一 09:00",
+  "每小时",
+  "规则和提示都要填。",
+  "已排队：下一次 tick 会运行这条任务。",
+  "提示",
+  "到点时要 agent 做什么",
+  "规则",
+  "规则预设",
+  "新建任务",
+  "排队一次手工运行；真正开回合的是下一次 schedule tick",
+  "排队中…",
+  "立即运行",
+  "修改这条定时任务的规则或提示",
+  "恢复后下一次到点会重新开回合",
+  "暂停后保留规则与历史，但不再到点开回合",
+  "切换中…",
+  "恢复",
+  "暂停",
+  "删除这条定时任务",
+  "删除中…",
+  "关闭工具面板",
+  "交付报告读取失败",
+  "会话用量",
+  "只汇总日志里",
+  "写下的 token；本版本没有价格表，不显示金额。",
+  "用量读取失败：{v1}",
+  "模型",
+  "未知",
+  "轮次",
+  "输入 token",
+  "输出 token",
+  "缓存读",
+  "缓存写",
+  "最近上下文",
+  "压缩次数",
+  "这次会话的上游没有回报 usage，token 数值不可知，不是 0。",
+  "已汇总 {v1} 条带 usage 的助手消息。",
+  "{v1} 副本",
+  "slug 只能用小写字母、数字和短横线，1–64 位，并以字母或数字开头。",
+  "名称不能为空。",
+  "至少写一个工具；要允许全部工具就写 *。",
+  "已保存 {v1}；新会话现在可以选择它。",
+  "已删除 {v1}。",
+  "新建智能体定义",
+  "编辑 {v1}",
+  "保存时会写回工作台根下的 WORKBENCH.md，并由同一个解析器校验。",
+  "slug（目录名，保存后不可改）",
+  "名称",
+  "说明",
+  "图标",
+  "Dock 页面",
+  "Tabs（逗号分隔）",
+  "工具（* 或逗号分隔）",
+  "拒绝的工具",
+  "MCP 服务器（空=全部）",
+  "技能（逗号分隔）",
+  "专家（逗号分隔）",
+  "模型覆盖（空=跟随进程）",
+  "搜索模式：先只展示 Core 工具，其余通过 tool_search 按需加载",
+  "Core 工具（逗号分隔）",
+  "系统提示词",
+  "新建智能体",
+  "正在读取智能体定义…",
+  "定义清单读取失败：{v1}",
+  "重试",
+  "还没有智能体定义。新建一份，或从内置包克隆。",
+  "内置",
+  "自定义",
+  "没有说明。",
+  "工具 {v1}",
+  "技能 {v1}",
+  "专家 {v1}",
+  "模型 {v1}",
+  "跟随进程",
+  "克隆",
+  "确认删除",
+  "已启用",
+  "已停用",
+  "停用",
+  "启用",
+  "安装",
+  "代码审查",
+  "审查当前工作区的改动，报告回归风险、缺失测试与可复现证据，不直接改代码。",
+  "# 代码审查\n\n用户要求审查当前改动时使用。\n\n1. 先读 \\`git diff\\` 与它触碰的文件，不凭文件名猜内容。\n2. 每条问题写出文件、行号、失败方式和严重度；只报告这次改动引入或激活的问题。\n3. 跑最小相关的测试或检查；跑不起来就明说，不用“看起来没问题”代替。\n4. 除非用户要求，否则不改代码；最后按“必须修 / 建议修 / 可以不修”分组。",
+  "自我进化复盘",
+  "从会话日志复盘一次工作回合，找出重复摩擦，交付一个最小改进并用同一任务复测。",
+  "# 自我进化复盘\n\n一次较大的工作回合结束后，用户问“哪里还能变好”时使用。\n\n1. 读 \\`<dataDir>/sessions/<id>.jsonl\\` 里这一回合的事件，不凭记忆复盘。\n2. 找重复摩擦：被拒绝的工具调用、重试的命令、缺失的上下文、手工步骤。\n3. 只选一个能本地修掉的摩擦，做最小且持久的改动。\n4. 用同一个任务或同一道门禁复测，前后各留一条证据；没有证据就不说“变快了”。\n5. 同类流程出现两次以上，就固化成新技能，而不是继续写在正文里。",
+  "文档交付",
+  "用内置 office CLI 写并读回 DOCX/XLSX/PPTX，报告实际字段，不交付空文件。",
+  "# Office 文档交付\n\n任务要产出 DOCX、XLSX 或 PPTX 时使用。\n\n1. 先探测 \\`hearth office --help\\` 或任务的完整二进制路径。\n2. 一个文档一个 JSON spec，再跑 \\`hearth office write\\`。\n3. 用 \\`hearth office read --json\\` 读回，检查段落、工作表或幻灯片。\n4. 只报告真的读到的字段；退出码为 0 不等于文件写全了。\n5. 需要 LibreOffice 而 \\`hearth doctor\\` 说缺失时，明确拒绝，不写 0 字节文件。",
+  "文件系统",
+  "官方参考服务器；最后一个参数是目录，`.` 表示宿主当前工作目录，也可以换成绝对路径。",
+  "官方参考服务器，本地知识图谱；不需要账号，数据留在本机。",
+  "顺序思考",
+  "官方参考服务器，把复杂任务拆成可检查的推理步骤。",
+  "自己写一个",
+  "从空白 stdio 配置开始：把入口换成你的脚本，实现 initialize 与 tools/list，再用“测试连接”验收。",
+  "已达到本次回复的 token 上限，回答可能被截断。",
+  " 等 ",
+  " 项",
+  "上下文账：展开查看最近一次请求携带了什么",
+  "上下文",
+  "上下文账",
+  "最近一次请求",
+  "模型未记录",
+  "线路",
+  "工具",
+  "系统提示",
+  "输出上限",
+  "声明窗口",
+  "未记录",
+  "输入占用",
+  "未声明窗口，无法计算百分比",
+  "这次请求还没有可拆开的输入用量。",
+  "未命中输入",
+  "缓存读取",
+  "缓存写入",
+  "输出",
+  "本次裁剪",
+  "无",
+  "数字来自事件日志；没有记录的一律写作「—」，不按模型名猜。",
+  "自动刷新中",
+  "停止失败",
+  "交接回执",
+  "证据",
+  "未知位置",
+  "试过",
+  "未解",
+  "子代理正在运行，结束后再发下一轮指令",
+  "给子代理下达下一轮指令…",
+  "运行中…",
+  "Enter 发送 · Shift+Enter 换行",
+  "发送中…",
+  "发送失败",
+  "一次性子代理",
+  "对话只读，不能再追问。新建的子代理默认「可继续」，中断或额度用尽后能接着下指令。",
+  "返回父代理",
+  "临时",
+  "未命名",
+  "更早",
+  "今天",
+  "昨天",
+  "这是二进制文件，预览不显示",
+  "（这个文件是空的）",
+  "（已截断）",
+  "画布",
+  "尚未接入",
+  "文档",
+  "把 Morrow 的壳移植进 H",
+  "项目",
+  "按 docs/18 的 Wave 1 先把壳立起来：token、三栏、标题栏、空态。不要碰 AppFrame，也不要把 Morrow 的 store 搬进来。",
+  "Wave 1 只搬看得见的东西：Morrow 的墨夜色板、44px 标题栏、240px 左栏和 800px 阅读列。所有选择器都挂在 .morrow-root 下，H 的 :root 一个字节没动。",
+  "修复 durable 队列与 Composer 信箱",
+  "2 小时前",
+  "Composer 那 53 处 store 要不要照搬？",
+  "不照搬。先把草稿、附件、slash、计划模式和发送/停止抽成无 DOM 的 hook，Morrow 的外壳只收 props。这样发送逻辑只有一份。",
+  "重构 TeamBoards 跨进程 CAS",
+  "PDF 和 Office 预览要不要一起做成吗？",
+  "第一版只做 54px 画布头与文档页壳。PDF 与 Office 显示「尚未接入」的明确空态，不做点了没反应的按钮。",
+  "补齐子代理实时控制工具",
+  "docs/18 里那张源码行数表还对吗？",
+  "表里 shell 972、chat 1549、composer 1932、artifacts 4017、components 2237、store 2726 都是旧值；当前磁盘是 1044 / 1642 / 2024 / 4236 / 2380 / 2887。以源码为准。",
+  "修复浏览器 helper 临时文件安全",
+  "周一",
+  "强调色怎么用才不像霓虹？",
+  "金色只给关键动作、焦点环和画布编号。背景永远是 --bg 加右上暖金 glow、底部 vignette 和 0.026 的 grain，不做纯黑。",
+  "补齐可落地的内核缺口",
+  "还缺什么可以落地的部分？",
+  "按优先级把能验证的缺口拆成小步，每一项都留下测试和证据。",
+  "把当天的改动过一遍，写下没做完的部分",
+  "跑一遍夜间回归并汇报失败项",
+  "这条规则没有下一次触发",
+  "移植执行单：七个波次与验收",
+  "视觉规格与组件 props",
+  "核对 docs/18 的源码行数表",
+  "把样式细节状态补到 Morrow 规模",
+  "画布接真实文档",
+  "跑 typecheck / test / build 验收",
+  "对齐 17 号决策与实现",
+  "复核右栏与底栏停靠状态",
+  "6 个文件读完 · 3 条结论",
+  "24 条规则 · 已回写工作区",
+  "画布已挂载 · 正在同步文档视图",
+  "被 cargo test 审批阻塞 · 在对话里处理",
+  "已比对 4 处差异 · 正在补记录",
+  "尚未分配 · 等待认领",
+  "先读 docs/18 与 docs/17，再核对 Morrow 源码里 shell.css 的几何：标题栏 44、左栏 264、中列 800、画布 420。",
+  "读取 11 个文件",
+  "壳的形状定下来了：标题栏 44px 三段网格（工作区 / 会话标题 / 状态与画布开关），左栏 240px 取截图档、可切 264px 默认档，中列最大 800px 居中，右画布 360px。\n\nMorrow 的 :root 不进来，所有令牌改挂 .morrow-root；.app / .sidebar / .titlebar 这些和 H 重名的类全部前缀化，所以新会话页和设置页一行都不受影响。",
+  "构建与门禁",
+  "左下角这条计划条与输入区同宽，34px 高，文案只有「计划完成 5/5」——它复述日志里已经写下的事，不在界面上现算进度。\n\n### 三个不变量\n\n1. 只有用户消息做气泡，assistant 直接落在正文上。\n2. 工具组收起 32px，状态色是 `running` 金、`done` patina、`error` rust。\n3. 金色只给关键动作与焦点，`--gold` 不做大面积背景。\n\n```css\n.morrow-root {\n  --bg: #0b0d10;\n}\n```\n\n> 这些规则在 docs/17 §4.4 里，不在组件里。",
+  "llm openai: transport: 连接尝试失败 (os error 10060)。这一轮没有回答，日志里留着这行。",
+  "右画布的文档页先给个 demo 就行，PDF 和 Office 别假装能打开。",
+  "收到。画布先只有 54px 的画布头与明确的空态，文档页在 Wave 5 接上；PDF 与 Office 一律写「尚未接入」。",
+  "下一步：把标题栏和左栏从 MorrowShell 里拆成独立文件（Wave 2）。",
+  "移植色板与字体",
+  "搭出三栏骨架与左栏会话",
+  "把对话流与工具组接进中列",
+  "接入输入区与右画布",
+  "跑三档宽度与浏览器验收",
+  "把 Morrow 的壳移植进 H，保留 React/Vite/Rust",
+  "工作区内修改",
+  "移植说明",
+  "移植说明.md",
+  "画布头 54px、文档页在 360 宽时 padding 22、字号 14.5、行高 1.78。\n\n文档页本身在 Wave 5 接上；PDF 与 Office 到那时也只有「尚未接入」的空态。",
+  "编程模式",
+  "通用模式",
+  "未命名会话",
+  "工作区：",
+  "## 目标",
+  "## 计划",
+  "## 进展",
+  "## 改动",
+  "默认工作区",
+  "已复制",
+  "复制 Markdown",
+  "连接中",
+  "就绪",
+  "同步中",
+  "文件",
+  "详情",
+  "浏览器",
+  "已连接 · 实时同步",
+  "墨黑",
+  "纸白",
+  "展开侧栏",
+  "收起侧栏",
+  "切换纸白 / 墨黑",
+  "我",
+  "仅查看",
+  " 个附件",
+  "（空消息）",
+  " 条消息",
+  " 个工具",
+  "模型调用",
+  "模型回复",
+  "没有对应的 tool/call",
+  "无输出",
+  "没有对应的 tool/call · ",
+  " · 已截断",
+  "等待回答",
+  "未知错误",
+  "执行失败",
+  "当前客户端没有切换审批方式的入口",
+  "当前客户端没有切换权限的入口",
+  "当前客户端没有重命名入口",
+  "当前客户端没有重试入口"
+ ],
+ "rows": [
+  {
+   "rel": "api/collaboration/subagents.ts",
+   "kind": "string",
+   "value": "可持续对话",
+   "start": 10761
+  },
+  {
+   "rel": "api/collaboration/subagents.ts",
+   "kind": "string",
+   "value": "一次性",
+   "start": 10808
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有返回可编辑的技能内容",
+   "start": 52735
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认技能状态已改变",
+   "start": 53378
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认技能说明已保存",
+   "start": 53804
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认技能已安装",
+   "start": 54200
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认技能已创建",
+   "start": 54583
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认技能已删除",
+   "start": 54944
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有返回打开结果",
+   "start": 55356
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认 MCP 状态已改变",
+   "start": 56235
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认 MCP 配置已保存",
+   "start": 56655
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认 MCP 条目已写入",
+   "start": 57045
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认条目已删除",
+   "start": 57417
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有返回探测结果",
+   "start": 57773
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有返回 OAuth 状态",
+   "start": 58106
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认登录已启动",
+   "start": 58484
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有返回退出结果",
+   "start": 58863
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认插件已安装",
+   "start": 59608
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认插件已卸载",
+   "start": 59998
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认发布进程已启动",
+   "start": 60435
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "用量回执里没有会话标识",
+   "start": 61345
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认子代理进程已启动",
+   "start": 61808
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认这一轮已被接受",
+   "start": 62295
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认取消标记已写入",
+   "start": 62747
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "派工回执里没有板名",
+   "start": 63365
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "重试回执里没有板名",
+   "start": 63904
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认收到了停止请求",
+   "start": 64585
+  },
+  {
+   "rel": "api/core/client.ts",
+   "kind": "string",
+   "value": "服务端没有确认智能体定义已删除",
+   "start": 66931
+  },
+  {
+   "rel": "api/providers/providers.ts",
+   "kind": "string",
+   "value": "默认",
+   "start": 7400
+  },
+  {
+   "rel": "App.tsx",
+   "kind": "string",
+   "value": "删除会话「{title}」？日志会被移除，不能撤销。",
+   "start": 15988
+  },
+  {
+   "rel": "App.tsx",
+   "kind": "string",
+   "value": "第一句话没发出去：{v1}",
+   "start": 22097
+  },
+  {
+   "rel": "App.tsx",
+   "kind": "string",
+   "value": "重发",
+   "start": 22304
+  },
+  {
+   "rel": "App.tsx",
+   "kind": "string",
+   "value": "知道了",
+   "start": 22440
+  },
+  {
+   "rel": "App.tsx",
+   "kind": "string",
+   "value": "正在加载…",
+   "start": 35731
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 3509
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "新建子代理",
+   "start": 3520
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "已创建子代理；它写入自己的日志，完成后出现在列表里",
+   "start": 4091
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "新建一个纯对话子代理（不装配工具）。它有自己的会话日志，父会话只记录目录行。",
+   "start": 4405
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "这个子代理要做什么",
+   "start": 4601
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "新子代理的指令",
+   "start": 4640
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "创建中…",
+   "start": 4978
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "创建",
+   "start": 4991
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "子代理操作失败：{v1}",
+   "start": 5599
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "没有子代理。",
+   "start": 5758
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "查看 {v1} 的对话",
+   "start": 6804
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "对话",
+   "start": 6935
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "派工",
+   "start": 7401
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "已请求停止 {v1}",
+   "start": 7803
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "停止中…",
+   "start": 7944
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "停止",
+   "start": 7957
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "已派工给 {v1}；进度看子代理日志",
+   "start": 8486
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "追加一轮的指令",
+   "start": 8775
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "给 {v1} 的指令",
+   "start": 8820
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "派工中…",
+   "start": 9250
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "发送",
+   "start": 9263
+  },
+  {
+   "rel": "components/collaboration/SubagentPanel.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 9555
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "日志不可读",
+   "start": 5597
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 5690
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "运行中",
+   "start": 5761
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "已结束",
+   "start": 5828
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "已结束",
+   "start": 6301
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "日志尚未写入",
+   "start": 6394
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "等待开始",
+   "start": 6454
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "子代理对话",
+   "start": 7464
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 8017
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "刷新",
+   "start": 8030
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "关闭子代理对话",
+   "start": 8263
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "关闭子代理对话",
+   "start": 8299
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "子代理日志读取失败",
+   "start": 8609
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "这个子代理的日志很长；这里只显示前 {v1} 条事件。",
+   "start": 8804
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "读取子代理日志…",
+   "start": 9067
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "子代理还没有写下任何事件。",
+   "start": 9223
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "日志不可读；上面的错误说明了原因。",
+   "start": 9261
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "子代理还没有说话。",
+   "start": 9448
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "只读 · 父会话仍在中列",
+   "start": 9576
+  },
+  {
+   "rel": "components/collaboration/SubagentWindow.tsx",
+   "kind": "string",
+   "value": "运行中，自动刷新",
+   "start": 9631
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "依赖",
+   "start": 6019
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "本进程启动的团队会收到取消请求并在宽限后终止；别的进程启动的板只写取消文件",
+   "start": 12536
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已停止：{v1}",
+   "start": 12872
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已请求停止：{v1}；该进程由别处启动，将在 worker 边界退出",
+   "start": 12932
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "停止中…",
+   "start": 13295
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "停止",
+   "start": 13308
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "在同一块板上重跑这支队伍；已完成任务跳过，待办任务重新认领",
+   "start": 13594
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已重试：{v1}（pid {v2}）",
+   "start": 13879
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "重试中…",
+   "start": 14230
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "重试待办",
+   "start": 14243
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "读取日志…",
+   "start": 15097
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "收起日志",
+   "start": 15121
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "日志",
+   "start": 15134
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "停止失败：{v1}",
+   "start": 15308
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "重试失败：{v1}",
+   "start": 15666
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "日志读取失败：{v1}",
+   "start": 16072
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 16226
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "日志超过 1 MiB，以下只显示前 1 MiB；完整内容请在本机打开。",
+   "start": 16359
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "（日志为空）",
+   "start": 16508
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已派工：{v1}（pid {v2}）",
+   "start": 20395
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "这个挂载没有停止入口",
+   "start": 20835
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已停止：{v1}",
+   "start": 20953
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已请求停止：{v1}（另一个进程持有）",
+   "start": 20995
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "这个挂载没有重试入口",
+   "start": 21279
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "已重试：{v1}（pid {v2}）",
+   "start": 21369
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "名册读取失败：{v1}（仍可手填 slug）",
+   "start": 22232
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "队伍",
+   "start": 22462
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "队名 slug",
+   "start": 22726
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "队伍 slug",
+   "start": 22767
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "并行",
+   "start": 23232
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "默认",
+   "start": 23528
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "最大并行数",
+   "start": 23564
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "派工中…",
+   "start": 23811
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "派工",
+   "start": 23824
+  },
+  {
+   "rel": "components/collaboration/TeamBoards.tsx",
+   "kind": "string",
+   "value": "派工失败：{v1}",
+   "start": 24083
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "键盘快捷键",
+   "start": 2811
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "键盘快捷键",
+   "start": 2904
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "关闭",
+   "start": 3024
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "全局",
+   "start": 3119
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "打开命令面板",
+   "start": 3169
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "打开这张表",
+   "start": 3224
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "新建会话",
+   "start": 3282
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "折叠或展开左栏",
+   "start": 3340
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "关闭浮层",
+   "start": 3398
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "命令面板",
+   "start": 3436
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "移动选择",
+   "start": 3485
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "执行选中的一项",
+   "start": 3542
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "工作台",
+   "start": 3583
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "保存当前文件",
+   "start": 3634
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "只列出真实实现的快捷键；浏览器保留的组合键不在这里冒充可用。",
+   "start": 3700
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 5559
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "新建会话",
+   "start": 5576
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 5659
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "打开设置",
+   "start": 5676
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 5745
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "打开工作台宿主",
+   "start": 5762
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 5853
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "折叠或展开左栏",
+   "start": 5878
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 6015
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "键盘快捷键",
+   "start": 6040
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 6207
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "打开计划面板",
+   "start": 6224
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "动作",
+   "start": 6300
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "查看本回合改动",
+   "start": 6317
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "会话",
+   "start": 6945
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "当前",
+   "start": 7387
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "消息",
+   "start": 7692
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "（没有摘要）",
+   "start": 7749
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "命令面板",
+   "start": 8691
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "输入命令、会话标题或消息内容…",
+   "start": 8897
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "命令面板",
+   "start": 8944
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "命令面板结果",
+   "start": 10078
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "正在搜索消息…",
+   "start": 11217
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "消息搜索失败：{error}",
+   "start": 11323
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "没有匹配的命令、会话或消息",
+   "start": 11473
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "移动",
+   "start": 11595
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "打开",
+   "start": 11646
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "关闭",
+   "start": 11695
+  },
+  {
+   "rel": "components/command/CommandPalette.tsx",
+   "kind": "string",
+   "value": "搜索会查会话消息，不只查标题",
+   "start": 11757
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "表格是空的。",
+   "start": 3113
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "交付预览",
+   "start": 5088
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "在工作台打开",
+   "start": 5467
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "正在读取文件…",
+   "start": 5583
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "读取失败：",
+   "start": 5692
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "只显示前 1 MiB；完整内容请在工作台打开。",
+   "start": 5849
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "JSON 解析失败，按原文显示：",
+   "start": 6175
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "HTML 预览在空沙箱里渲染：脚本不会运行，表单不会提交。",
+   "start": 6500
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "HTML 预览",
+   "start": 6628
+  },
+  {
+   "rel": "components/delivery/ArtifactPreview.tsx",
+   "kind": "string",
+   "value": "这是二进制文件，不能在这里按文本预览。",
+   "start": 6931
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "验证结果",
+   "start": 1771
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "验证",
+   "start": 1874
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "只规划，未运行",
+   "start": 2334
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "阶段",
+   "start": 2733
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "命令",
+   "start": 2779
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "结果",
+   "start": 2825
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "耗时",
+   "start": 2871
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "失败输出",
+   "start": 3757
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "PR 草稿",
+   "start": 4264
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "PR 草稿",
+   "start": 4368
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "（无标题）",
+   "start": 4540
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "分支",
+   "start": 4810
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "基于",
+   "start": 4856
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "个文件改动",
+   "start": 4941
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "工作树干净",
+   "start": 4990
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "已创建 PR #{v1}：",
+   "start": 5227
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "发布失败：{v1}",
+   "start": 5540
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "发布已尝试，没有返回 PR",
+   "start": 5648
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "仅草稿，未发布",
+   "start": 5703
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "创建 PR",
+   "start": 7573
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "运行",
+   "start": 7642
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "：工作树必须干净，不会提交或强推。token 可以只随这一次请求发送，也可以使用下方已保存的系统凭据；两者都不回显。创建结果写入本会话的",
+   "start": 7695
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "，完成后刷新本面板。",
+   "start": 7805
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "仓库",
+   "start": 7906
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "基分支",
+   "start": 8196
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "标题（可选）",
+   "start": 8481
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "（留空使用已保存凭据）",
+   "start": 8747
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "留空则使用系统凭据",
+   "start": 8976
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "作为草稿 PR 创建",
+   "start": 9352
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "启动中…",
+   "start": 9657
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "创建 PR",
+   "start": 9670
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "创建失败：{v1}",
+   "start": 9789
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "GitHub 系统凭据",
+   "start": 10997
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "GitHub 系统凭据",
+   "start": 11061
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "保存在本机操作系统凭据存储（Windows Credential Manager），不写配置文件、不回显。这里只保存一个令牌；创建 PR 时可以留空自动使用它。",
+   "start": 11136
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 11360
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "已保存 · {v1}",
+   "start": 11410
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "未保存 · {v1}",
+   "start": 11498
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "新 token",
+   "start": 11733
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "保存中…",
+   "start": 12276
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "保存到系统凭据",
+   "start": 12289
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "删除已保存凭据",
+   "start": 12534
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "凭据操作失败：{v1}",
+   "start": 12699
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "读取系统凭据状态失败",
+   "start": 13599
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "交付检查",
+   "start": 14145
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "verify 仍由命令行运行：",
+   "start": 14461
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "，刷新后读取报告。创建 PR 可用下方表单，也可运行",
+   "start": 14533
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "已启动 PR 创建（日志",
+   "start": 14759
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "）。完成后刷新本面板查看结果。",
+   "start": 14807
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "系统凭据状态读取失败：{v1}",
+   "start": 15238
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "交付报告读取失败：{v1}",
+   "start": 15628
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 15772
+  },
+  {
+   "rel": "components/delivery/DeliveryPanel.tsx",
+   "kind": "string",
+   "value": "还没有记录。这个会话没有跑过 verify，也没有生成过 PR 草稿。",
+   "start": 15912
+  },
+  {
+   "rel": "components/delivery/Presents.tsx",
+   "kind": "string",
+   "value": "正在预览",
+   "start": 6475
+  },
+  {
+   "rel": "components/delivery/Presents.tsx",
+   "kind": "string",
+   "value": "预览",
+   "start": 6488
+  },
+  {
+   "rel": "components/delivery/Presents.tsx",
+   "kind": "string",
+   "value": "远端交付物不在本机工作区，不能在这里预览；用工作台打开。",
+   "start": 11760
+  },
+  {
+   "rel": "components/delivery/Presents.tsx",
+   "kind": "string",
+   "value": "这个交付物没有可预览的工作区相对路径；用工作台打开。",
+   "start": 11813
+  },
+  {
+   "rel": "components/frame/AppFrame.tsx",
+   "kind": "string",
+   "value": "停靠面板",
+   "start": 14597
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "这个会话还没有目标。",
+   "start": 1673
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "{v1} · 第 {v2} / {v3} 轮",
+   "start": 1696
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "写一句要持续做的事，再记录目标。",
+   "start": 2026
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "轮数至少是 1。",
+   "start": 2136
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "服务端没有返回目标；刷新后再看一次日志。",
+   "start": 2331
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "服务端没有返回目标；刷新后再看一次日志。",
+   "start": 2835
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "目标",
+   "start": 3138
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "目标",
+   "start": 3246
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 3385
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 3407
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "已继续 {v1} 次",
+   "start": 3802
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": " · 没有下一轮承诺",
+   "start": 3917
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": " · 下一轮 {v1}",
+   "start": 3952
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "结束备注（可选）",
+   "start": 4173
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "为什么停在这里",
+   "start": 4374
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "标记完成",
+   "start": 4681
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "标记受阻",
+   "start": 4929
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "要持续做什么",
+   "start": 5137
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "下一个目标",
+   "start": 5152
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "例如：把 P1 的写路径补齐，并让每条拒绝都有测试",
+   "start": 5378
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "轮数预算",
+   "start": 5525
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "记录目标",
+   "start": 5976
+  },
+  {
+   "rel": "components/goals/GoalPanel.tsx",
+   "kind": "string",
+   "value": "记录不会自动开启下一轮；发消息或由 CLI 的 goal 回合继续。",
+   "start": 6063
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "想做什么？",
+   "start": 8853
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "工作区",
+   "start": 9141
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "先选一个文件夹；之后每条会话都在其中读写文件。",
+   "start": 9269
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "这个会话将在这个文件夹里工作。",
+   "start": 9319
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "选择一个文件夹作为工作区",
+   "start": 9605
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "选择工作区文件夹",
+   "start": 9713
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "当前工作区 {v1}，点击更换",
+   "start": 9748
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "选择文件夹",
+   "start": 10077
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "等待选择…",
+   "start": 10277
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "选择",
+   "start": 10346
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "更换文件夹",
+   "start": 10377
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "最近使用",
+   "start": 10593
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "描述你要做的事，Enter 开始，Shift+Enter 换行",
+   "start": 12440
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "要做什么",
+   "start": 12505
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "工作台",
+   "start": 13943
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "审批",
+   "start": 15201
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "默认模型",
+   "start": 16120
+  },
+  {
+   "rel": "components/nav/NewSessionPage.tsx",
+   "kind": "string",
+   "value": "开始",
+   "start": 17018
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "取消固定",
+   "start": 13684
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "固定",
+   "start": 13697
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "归档",
+   "start": 13864
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "删除",
+   "start": 14000
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "选择会话 {title}",
+   "start": 14682
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "已固定",
+   "start": 16417
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "已固定",
+   "start": 16435
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "已归档",
+   "start": 16551
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "会话操作",
+   "start": 17048
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "会话操作",
+   "start": 17090
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "取消固定 {title}",
+   "start": 17667
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "固定 {title}",
+   "start": 17706
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "取消固定",
+   "start": 17774
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "固定到顶部",
+   "start": 17787
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "归档 {title}",
+   "start": 18121
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "归档：不再开始新工作，但保留日志",
+   "start": 18180
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "删除 {title}",
+   "start": 18531
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "删除：移除会话日志，不能撤销",
+   "start": 18590
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "正在等待系统文件夹对话框",
+   "start": 20700
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "选择一个文件夹作为工作区",
+   "start": 20813
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "选择工作区文件夹",
+   "start": 20995
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "当前工作区 {v1}，点击更换",
+   "start": 21028
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "等待选择…",
+   "start": 21447
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "选择文件夹",
+   "start": 21553
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "最近使用",
+   "start": 22333
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "搜索标题、项目、模型或 id",
+   "start": 23338
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "搜索会话",
+   "start": 23386
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "筛选会话",
+   "start": 23771
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "全部",
+   "start": 23839
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "待批",
+   "start": 23878
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "固定",
+   "start": 23916
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "归档",
+   "start": 23956
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "批量归档",
+   "start": 24831
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 25025
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "选择",
+   "start": 25036
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "批量操作",
+   "start": 25175
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "取消全选",
+   "start": 25372
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "全选",
+   "start": 25385
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "已选 {count} 个",
+   "start": 25468
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "归档所选",
+   "start": 25763
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "没有符合条件的会话",
+   "start": 26716
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "清除筛选",
+   "start": 26980
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "在这个文件夹新建对话",
+   "start": 28245
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "在 {v1} 新建对话",
+   "start": 28295
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "正在加载…",
+   "start": 29004
+  },
+  {
+   "rel": "components/nav/Sidebar.tsx",
+   "kind": "string",
+   "value": "加载更多",
+   "start": 29018
+  },
+  {
+   "rel": "components/session/approvals/ApprovalDialog.tsx",
+   "kind": "string",
+   "value": "风险",
+   "start": 5642
+  },
+  {
+   "rel": "components/session/approvals/ApprovalDialog.tsx",
+   "kind": "string",
+   "value": "原始参数",
+   "start": 7004
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "运行一条命令",
+   "start": 3400
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "运行命令：{target}",
+   "start": 3415
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "写入文件",
+   "start": 3497
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "写入：{target}",
+   "start": 3510
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "读取文件",
+   "start": 3589
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "读取：{target}",
+   "start": 3602
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "访问网络",
+   "start": 3684
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "访问网络：{target}",
+   "start": 3697
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "向你提问，等你的回答",
+   "start": 3759
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "删除数据",
+   "start": 3827
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "删除：{target}",
+   "start": 3840
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "调用工具 {tool}",
+   "start": 3897
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "这个调用请求越过沙箱边界（escalate: true）。",
+   "start": 5755
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "命令命中破坏性模式；这只说明值得看一眼，不代表它一定会执行。",
+   "start": 5878
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "这个工具会删除数据。",
+   "start": 6022
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "这个调用会修改文件或执行写入。",
+   "start": 6113
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "命令内容需要人来判断；沙箱内执行也不等于无副作用。",
+   "start": 6232
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "这个调用会把请求发到工作区之外。",
+   "start": 6363
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "只读，但读取的内容可能包含工作区外的路径。",
+   "start": 6482
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "这不是工具执行，是代理在等你的回答。",
+   "start": 6562
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "工具形状未识别；按原始参数判断。",
+   "start": 6617
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "命令命中破坏性模式。",
+   "start": 6750
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "没有匹配到需要升级的风险特征。",
+   "start": 6838
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "范围：工作区外 · 只对这一次调用生效",
+   "start": 7764
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "范围：未申请越界 · 只对这一次调用生效",
+   "start": 7867
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "范围：网络 · 只对这一次调用生效",
+   "start": 7935
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "范围：工作区内 · 只对这一次调用生效",
+   "start": 8054
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "极高",
+   "start": 8222
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "高",
+   "start": 8262
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "中",
+   "start": 8303
+  },
+  {
+   "rel": "components/session/approvals/approvalRisk.ts",
+   "kind": "string",
+   "value": "低",
+   "start": 8338
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "来源 {v1}",
+   "start": 1161
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "没有待处理的消息。",
+   "start": 2539
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "编辑排队消息",
+   "start": 2998
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "保存",
+   "start": 4073
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 4327
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "在这条队列里上移一位",
+   "start": 4726
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "上移",
+   "start": 4778
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "在这条队列里下移一位",
+   "start": 5220
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "下移",
+   "start": 5272
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "编辑",
+   "start": 5723
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "把这条排队消息转成当前回合的插话",
+   "start": 6088
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "只有回合运行时才能插话",
+   "start": 6141
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "插话",
+   "start": 6290
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "在 agent 领取之前撤回这条消息",
+   "start": 6634
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "撤回中…",
+   "start": 6725
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "撤回",
+   "start": 6738
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "输入队列",
+   "start": 7665
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "输入队列",
+   "start": 7775
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "空",
+   "start": 7850
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "{v1} 条待处理",
+   "start": 7860
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "恢复后，下一次领取才会投递排队的消息",
+   "start": 8308
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "保留队列，但停止领取；不取消已经运行的回合",
+   "start": 8349
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "写入中…",
+   "start": 8420
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "恢复投递",
+   "start": 8459
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "暂停投递",
+   "start": 8472
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "重新读取队列",
+   "start": 8635
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "刷新",
+   "start": 8670
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 8857
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 8888
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "读不出来：{v1}",
+   "start": 9066
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 9186
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "队列已暂停：消息会保留，但不会被领取；恢复投递后从队头继续。",
+   "start": 9337
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "下一轮",
+   "start": 9456
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "这一轮结束后，作为新提示开一轮。",
+   "start": 9487
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "下一步",
+   "start": 9931
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "下一次模型调用前注入，不打断当前步骤。",
+   "start": 9962
+  },
+  {
+   "rel": "components/session/panels/InboxPanel.tsx",
+   "kind": "string",
+   "value": "队列折到日志第 {v1} 行；已被领取的消息不在这里。",
+   "start": 10630
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "这个工作区不是 Git 仓库，工作树需要一个仓库才能用。",
+   "start": 888
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "列不出工作树。",
+   "start": 977
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "读不出来：{v1}",
+   "start": 1203
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "技术细节",
+   "start": 1313
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "再试一次",
+   "start": 1453
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "时间未记录",
+   "start": 1789
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "子代理",
+   "start": 2345
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "合并",
+   "start": 2641
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "回收",
+   "start": 2791
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "删除",
+   "start": 2956
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "写前快照",
+   "start": 3487
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "个文件",
+   "start": 3612
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "丢弃",
+   "start": 3984
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "已创建工作树 {v1}",
+   "start": 5837
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "已合并 {v1}",
+   "start": 5916
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "已回收 {v1}",
+   "start": 5998
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "已删除 {v1}",
+   "start": 6045
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "工作树名字不能为空。",
+   "start": 6386
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "部分恢复：{v1}",
+   "start": 6768
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "有文件没有写回",
+   "start": 6806
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "已恢复 {v1} 个文件",
+   "start": 6835
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "已丢弃这个恢复点",
+   "start": 7251
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "工作树与恢复点",
+   "start": 7545
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "工作树与恢复点",
+   "start": 7646
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "维护类型",
+   "start": 7734
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "工作树",
+   "start": 8012
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "恢复点",
+   "start": 8314
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 8436
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "新工作树",
+   "start": 8995
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "例如 turn-2",
+   "start": 9190
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "创建中…",
+   "start": 9403
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "创建",
+   "start": 9416
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 9648
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "还没有工作树。新建一个后，模型可以在里面改文件而不弄脏主工作区。",
+   "start": 10026
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "再点一次“删除”会丢弃这个工作树里未提交的改动。",
+   "start": 10788
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "再点一次“回收”会删除这个已经合并且干净的工作树。",
+   "start": 10853
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 11460
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "还没有恢复点。文件工具在第一次写入前会自动留一个。",
+   "start": 11848
+  },
+  {
+   "rel": "components/session/panels/MaintenancePanel.tsx",
+   "kind": "string",
+   "value": "再点一次“丢弃”会删掉这个快照；工作区里的文件不会被改动。",
+   "start": 12425
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "编辑排队消息",
+   "start": 2111
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "保存",
+   "start": 2932
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 3079
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "编辑",
+   "start": 3452
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "把这条排队消息转成当前回合的插话",
+   "start": 3705
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "只有回合运行时才能插话",
+   "start": 3730
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "插话",
+   "start": 3851
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "在 agent 领取之前撤回这条消息",
+   "start": 4082
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "处理中…",
+   "start": 4212
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "撤回",
+   "start": 4225
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "排队消息",
+   "start": 4463
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "队列 · {v1} 条",
+   "start": 4582
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "已暂停投递",
+   "start": 4734
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "排队等待下一轮",
+   "start": 4865
+  },
+  {
+   "rel": "components/session/QueueDock.tsx",
+   "kind": "string",
+   "value": "下一步插话",
+   "start": 5070
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "继续上一轮：从上次停止的地方接着做。先检查当前状态，不要重复已经成功的工作。",
+   "start": 369
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "第 {turn} 轮没有完成",
+   "start": 1131
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "继续中…",
+   "start": 1482
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "继续这一轮",
+   "start": 1495
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "重试中…",
+   "start": 1730
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "重试上一轮",
+   "start": 1743
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "只是不再提示这一轮，不改会话日志。",
+   "start": 1932
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "放弃这一轮",
+   "start": 2020
+  },
+  {
+   "rel": "components/session/RetryTurnBanner.tsx",
+   "kind": "string",
+   "value": "继续会从当前进度往下做；重试会重跑这一轮；放弃只收起提示，不改日志。",
+   "start": 2138
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "重命名",
+   "start": 1767
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "搜索",
+   "start": 2109
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "工作台",
+   "start": 2198
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "记忆",
+   "start": 2392
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "目标",
+   "start": 2457
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "定时",
+   "start": 2525
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "队列",
+   "start": 2594
+  },
+  {
+   "rel": "components/session/SessionHeader.tsx",
+   "kind": "string",
+   "value": "会话工具",
+   "start": 5772
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "搜索工作区",
+   "start": 2209
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "记忆",
+   "start": 2255
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "目标",
+   "start": 2296
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "输入队列",
+   "start": 2338
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "工作树与恢复点",
+   "start": 2388
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "定时任务",
+   "start": 2412
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 2859
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "收起",
+   "start": 2881
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "每天 09:00",
+   "start": 3578
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "每周一 09:00",
+   "start": 3643
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "每小时",
+   "start": 3719
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "规则和提示都要填。",
+   "start": 5264
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "已排队：下一次 tick 会运行这条任务。",
+   "start": 7109
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "定时任务",
+   "start": 7615
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "读不出来：{v1}",
+   "start": 7633
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "定时任务",
+   "start": 7748
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 7766
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "提示",
+   "start": 8114
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "到点时要 agent 做什么",
+   "start": 8303
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "规则",
+   "start": 8447
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "规则预设",
+   "start": 8788
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "保存中…",
+   "start": 9344
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "创建",
+   "start": 9378
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "保存",
+   "start": 9389
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 9728
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "新建任务",
+   "start": 10008
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "排队一次手工运行；真正开回合的是下一次 schedule tick",
+   "start": 10768
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "排队中…",
+   "start": 10858
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "立即运行",
+   "start": 10871
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "修改这条定时任务的规则或提示",
+   "start": 11120
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "编辑",
+   "start": 11167
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "恢复后下一次到点会重新开回合",
+   "start": 11522
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "暂停后保留规则与历史，但不再到点开回合",
+   "start": 11561
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "切换中…",
+   "start": 11651
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "恢复",
+   "start": 11687
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "暂停",
+   "start": 11698
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "删除这条定时任务",
+   "start": 11952
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "删除中…",
+   "start": 12018
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "删除",
+   "start": 12031
+  },
+  {
+   "rel": "components/session/SessionUtilities.tsx",
+   "kind": "string",
+   "value": "关闭工具面板",
+   "start": 12488
+  },
+  {
+   "rel": "components/session/SessionView.tsx",
+   "kind": "string",
+   "value": "交付报告读取失败",
+   "start": 12881
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "会话用量",
+   "start": 1597
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "会话用量",
+   "start": 1682
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 1928
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "刷新",
+   "start": 1941
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "只汇总日志里",
+   "start": 2030
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "写下的 token；本版本没有价格表，不显示金额。",
+   "start": 2081
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "用量读取失败：{v1}",
+   "start": 2226
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 2345
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "模型",
+   "start": 2466
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "未知",
+   "start": 2538
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "轮次",
+   "start": 2623
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "输入 token",
+   "start": 2759
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "输出 token",
+   "start": 2907
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "缓存读",
+   "start": 3056
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "缓存写",
+   "start": 3203
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "最近上下文",
+   "start": 3351
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "压缩次数",
+   "start": 3498
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "这次会话的上游没有回报 usage，token 数值不可知，不是 0。",
+   "start": 3746
+  },
+  {
+   "rel": "components/session/UsagePanel.tsx",
+   "kind": "string",
+   "value": "已汇总 {v1} 条带 usage 的助手消息。",
+   "start": 3886
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "全部",
+   "start": 3103
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "{v1} 副本",
+   "start": 4617
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "slug 只能用小写字母、数字和短横线，1–64 位，并以字母或数字开头。",
+   "start": 4948
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "名称不能为空。",
+   "start": 5058
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "至少写一个工具；要允许全部工具就写 *。",
+   "start": 5145
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "已保存 {v1}；新会话现在可以选择它。",
+   "start": 5407
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "已删除 {v1}。",
+   "start": 5794
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "新建智能体定义",
+   "start": 6183
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "编辑 {v1}",
+   "start": 6198
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "保存时会写回工作台根下的 WORKBENCH.md，并由同一个解析器校验。",
+   "start": 6251
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "slug（目录名，保存后不可改）",
+   "start": 6646
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "名称",
+   "start": 7114
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "说明",
+   "start": 7555
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "图标",
+   "start": 7960
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "Dock 页面",
+   "start": 8353
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "Tabs（逗号分隔）",
+   "start": 8891
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "工具（* 或逗号分隔）",
+   "start": 9290
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "拒绝的工具",
+   "start": 9743
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "MCP 服务器（空=全部）",
+   "start": 10137
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "技能（逗号分隔）",
+   "start": 10537
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "专家（逗号分隔）",
+   "start": 10938
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "模型覆盖（空=跟随进程）",
+   "start": 11341
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "搜索模式：先只展示 Core 工具，其余通过 tool_search 按需加载",
+   "start": 11994
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "Core 工具（逗号分隔）",
+   "start": 12182
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "系统提示词",
+   "start": 12591
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 13096
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "保存中…",
+   "start": 13363
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "保存",
+   "start": 13375
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "新建智能体",
+   "start": 14015
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "正在读取智能体定义…",
+   "start": 14137
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "定义清单读取失败：{v1}",
+   "start": 14284
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "重试",
+   "start": 14393
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "还没有智能体定义。新建一份，或从内置包克隆。",
+   "start": 14497
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "内置",
+   "start": 15112
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "自定义",
+   "start": 15119
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "没有说明。",
+   "start": 15243
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "工具 {v1}",
+   "start": 15332
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "技能 {v1}",
+   "start": 15405
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "专家 {v1}",
+   "start": 15479
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "模型 {v1}",
+   "start": 15827
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "跟随进程",
+   "start": 15872
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "克隆",
+   "start": 16301
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "编辑",
+   "start": 16701
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "确认删除",
+   "start": 17179
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 17353
+  },
+  {
+   "rel": "components/settings/AgentDefinitionsSection.tsx",
+   "kind": "string",
+   "value": "删除",
+   "start": 17790
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已启用",
+   "start": 10946
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已停用",
+   "start": 10958
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已启用",
+   "start": 19389
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 24803
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "写入中…",
+   "start": 28528
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 29723
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "写入中…",
+   "start": 30086
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "保存",
+   "start": 30099
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已启用",
+   "start": 33947
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已停用",
+   "start": 33959
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "编辑",
+   "start": 34853
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "停用",
+   "start": 37006
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "启用",
+   "start": 37051
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 38987
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "删除",
+   "start": 39589
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "安装",
+   "start": 41840
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 44758
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已启用",
+   "start": 46261
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已停用",
+   "start": 46273
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "写入中…",
+   "start": 55769
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "保存",
+   "start": 55806
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "已启用",
+   "start": 58132
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "编辑",
+   "start": 69410
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "停用",
+   "start": 70294
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "启用",
+   "start": 70305
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 72229
+  },
+  {
+   "rel": "components/settings/CapabilityAdmin.tsx",
+   "kind": "string",
+   "value": "删除",
+   "start": 72824
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "代码审查",
+   "start": 1174
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "审查当前工作区的改动，报告回归风险、缺失测试与可复现证据，不直接改代码。",
+   "start": 1232
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "template",
+   "value": "# 代码审查\n\n用户要求审查当前改动时使用。\n\n1. 先读 \\`git diff\\` 与它触碰的文件，不凭文件名猜内容。\n2. 每条问题写出文件、行号、失败方式和严重度；只报告这次改动引入或激活的问题。\n3. 跑最小相关的测试或检查；跑不起来就明说，不用“看起来没问题”代替。\n4. 除非用户要求，否则不改代码；最后按“必须修 / 建议修 / 可以不修”分组。",
+   "start": 1444
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "自我进化复盘",
+   "start": 2238
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "从会话日志复盘一次工作回合，找出重复摩擦，交付一个最小改进并用同一任务复测。",
+   "start": 2307
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "template",
+   "value": "# 自我进化复盘\n\n一次较大的工作回合结束后，用户问“哪里还能变好”时使用。\n\n1. 读 \\`<dataDir>/sessions/<id>.jsonl\\` 里这一回合的事件，不凭记忆复盘。\n2. 找重复摩擦：被拒绝的工具调用、重试的命令、缺失的上下文、手工步骤。\n3. 只选一个能本地修掉的摩擦，做最小且持久的改动。\n4. 用同一个任务或同一道门禁复测，前后各留一条证据；没有证据就不说“变快了”。\n5. 同类流程出现两次以上，就固化成新技能，而不是继续写在正文里。",
+   "start": 2513
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "文档交付",
+   "start": 3444
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "用内置 office CLI 写并读回 DOCX/XLSX/PPTX，报告实际字段，不交付空文件。",
+   "start": 3506
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "template",
+   "value": "# Office 文档交付\n\n任务要产出 DOCX、XLSX 或 PPTX 时使用。\n\n1. 先探测 \\`hearth office --help\\` 或任务的完整二进制路径。\n2. 一个文档一个 JSON spec，再跑 \\`hearth office write\\`。\n3. 用 \\`hearth office read --json\\` 读回，检查段落、工作表或幻灯片。\n4. 只报告真的读到的字段；退出码为 0 不等于文件写全了。\n5. 需要 LibreOffice 而 \\`hearth doctor\\` 说缺失时，明确拒绝，不写 0 字节文件。",
+   "start": 3723
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "文件系统",
+   "start": 4646
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "官方参考服务器；最后一个参数是目录，`.` 表示宿主当前工作目录，也可以换成绝对路径。",
+   "start": 4699
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "记忆",
+   "start": 5132
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "官方参考服务器，本地知识图谱；不需要账号，数据留在本机。",
+   "start": 5179
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "顺序思考",
+   "start": 5561
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "官方参考服务器，把复杂任务拆成可检查的推理步骤。",
+   "start": 5623
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "自己写一个",
+   "start": 6001
+  },
+  {
+   "rel": "components/settings/capabilityExamples.ts",
+   "kind": "string",
+   "value": "从空白 stdio 配置开始：把入口换成你的脚本，实现 initialize 与 tools/list，再用“测试连接”验收。",
+   "start": 6059
+  },
+  {
+   "rel": "components/settings/McpEditor.tsx",
+   "kind": "string",
+   "value": "取消",
+   "start": 5511
+  },
+  {
+   "rel": "components/settings/McpEditor.tsx",
+   "kind": "string",
+   "value": "写入中…",
+   "start": 9626
+  },
+  {
+   "rel": "components/transcript/ChatAssistantMessage.tsx",
+   "kind": "string",
+   "value": "已达到本次回复的 token 上限，回答可能被截断。",
+   "start": 3405
+  },
+  {
+   "rel": "components/transcript/ChatProcessGroup.tsx",
+   "kind": "template",
+   "value": " 等 ",
+   "start": 2232
+  },
+  {
+   "rel": "components/transcript/ChatProcessGroup.tsx",
+   "kind": "template",
+   "value": " 项",
+   "start": 2250
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "上下文账：展开查看最近一次请求携带了什么",
+   "start": 2112
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "上下文",
+   "start": 2193
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "上下文账",
+   "start": 2541
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "最近一次请求",
+   "start": 2617
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "模型未记录",
+   "start": 2689
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "线路",
+   "start": 2776
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "消息",
+   "start": 2865
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "工具",
+   "start": 2937
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "系统提示",
+   "start": 3006
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "输出上限",
+   "start": 3083
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "声明窗口",
+   "start": 3218
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "未记录",
+   "start": 3285
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "输入占用",
+   "start": 3480
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "未声明窗口，无法计算百分比",
+   "start": 3601
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "这次请求还没有可拆开的输入用量。",
+   "start": 4154
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "未命中输入",
+   "start": 4283
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "缓存读取",
+   "start": 4369
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "缓存写入",
+   "start": 4450
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "输出",
+   "start": 4532
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "本次裁剪",
+   "start": 4608
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "无",
+   "start": 4660
+  },
+  {
+   "rel": "components/transcript/ContextLedger.tsx",
+   "kind": "string",
+   "value": "数字来自事件日志；没有记录的一律写作「—」，不按模型名猜。",
+   "start": 4782
+  },
+  {
+   "rel": "components/transcript/ToolCard.tsx",
+   "kind": "string",
+   "value": "耗时",
+   "start": 7896
+  },
+  {
+   "rel": "components/ui/ModelChip.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 5325
+  },
+  {
+   "rel": "components/ui/ModelChip.tsx",
+   "kind": "string",
+   "value": "默认模型",
+   "start": 5338
+  },
+  {
+   "rel": "components/ui/ModelChip.tsx",
+   "kind": "string",
+   "value": "重试",
+   "start": 5756
+  },
+  {
+   "rel": "components/ui/ModelChip.tsx",
+   "kind": "string",
+   "value": "默认模型",
+   "start": 7240
+  },
+  {
+   "rel": "morrow/conversation/MorrowComposer.tsx",
+   "kind": "string",
+   "value": "已暂停投递",
+   "start": 55316
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "日志不可读",
+   "start": 6118
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 6211
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "运行中",
+   "start": 6282
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "已结束",
+   "start": 6528
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "日志尚未写入",
+   "start": 6765
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "等待开始",
+   "start": 6825
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "已请求停止 {v1}",
+   "start": 8008
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "子代理对话",
+   "start": 8770
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "自动刷新中",
+   "start": 9134
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "停止中…",
+   "start": 9486
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "停止",
+   "start": 9499
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "读取中…",
+   "start": 9763
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "刷新",
+   "start": 9776
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "停止失败",
+   "start": 10080
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "子代理日志读取失败",
+   "start": 10239
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "这个子代理的日志很长；这里只显示前 {v1} 条事件。",
+   "start": 10366
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "交接回执",
+   "start": 10568
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "交接回执",
+   "start": 10673
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "下一步",
+   "start": 10792
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "证据",
+   "start": 11188
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "未知位置",
+   "start": 11429
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "试过",
+   "start": 11887
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "未解",
+   "start": 12278
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "读取子代理日志…",
+   "start": 12697
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "子代理还没有写下任何事件。",
+   "start": 12827
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "日志不可读；上面的错误说明了原因。",
+   "start": 12849
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "子代理还没有说话。",
+   "start": 13024
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "子代理正在运行，结束后再发下一轮指令",
+   "start": 13627
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "给子代理下达下一轮指令…",
+   "start": 13674
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "给 {v1} 的指令",
+   "start": 13739
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "运行中…",
+   "start": 14095
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "Enter 发送 · Shift+Enter 换行",
+   "start": 14108
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "发送中…",
+   "start": 14281
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "发送",
+   "start": 14294
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "发送失败",
+   "start": 14476
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "一次性子代理",
+   "start": 14776
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "对话只读，不能再追问。新建的子代理默认「可继续」，中断或额度用尽后能接着下指令。",
+   "start": 14835
+  },
+  {
+   "rel": "morrow/conversation/MorrowSubagentChat.tsx",
+   "kind": "string",
+   "value": "返回父代理",
+   "start": 14995
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "临时",
+   "start": 8885
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "临时",
+   "start": 9078
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "未命名",
+   "start": 10012
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "更早",
+   "start": 10072
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "更早",
+   "start": 10952
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "今天",
+   "start": 11165
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "昨天",
+   "start": 11217
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "更早",
+   "start": 11232
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "这是二进制文件，预览不显示",
+   "start": 14158
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "（这个文件是空的）",
+   "start": 14241
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "（已截断）",
+   "start": 14592
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "画布",
+   "start": 15765
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "尚未接入",
+   "start": 15804
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "画布",
+   "start": 15868
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "画布",
+   "start": 15935
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "文档",
+   "start": 15972
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "未记录",
+   "start": 17846
+  },
+  {
+   "rel": "morrow/shared/agentAdapter.ts",
+   "kind": "string",
+   "value": "默认",
+   "start": 17977
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "把 Morrow 的壳移植进 H",
+   "start": 792
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "项目",
+   "start": 823
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "按 docs/18 的 Wave 1 先把壳立起来：token、三栏、标题栏、空态。不要碰 AppFrame，也不要把 Morrow 的 store 搬进来。",
+   "start": 885
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "Wave 1 只搬看得见的东西：Morrow 的墨夜色板、44px 标题栏、240px 左栏和 800px 阅读列。所有选择器都挂在 .morrow-root 下，H 的 :root 一个字节没动。",
+   "start": 986
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "修复 durable 队列与 Composer 信箱",
+   "start": 1134
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "项目",
+   "start": 1175
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "2 小时前",
+   "start": 1191
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "Composer 那 53 处 store 要不要照搬？",
+   "start": 1235
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "不照搬。先把草稿、附件、slash、计划模式和发送/停止抽成无 DOM 的 hook，Morrow 的外壳只收 props。这样发送逻辑只有一份。",
+   "start": 1285
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "重构 TeamBoards 跨进程 CAS",
+   "start": 1405
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "项目",
+   "start": 1441
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "昨天",
+   "start": 1457
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "PDF 和 Office 预览要不要一起做成吗？",
+   "start": 1477
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "第一版只做 54px 画布头与文档页壳。PDF 与 Office 显示「尚未接入」的明确空态，不做点了没反应的按钮。",
+   "start": 1523
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "补齐子代理实时控制工具",
+   "start": 1627
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "项目",
+   "start": 1653
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "昨天",
+   "start": 1669
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "docs/18 里那张源码行数表还对吗？",
+   "start": 1689
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "表里 shell 972、chat 1549、composer 1932、artifacts 4017、components 2237、store 2726 都是旧值；当前磁盘是 1044 / 1642 / 2024 / 4236 / 2380 / 2887。以源码为准。",
+   "start": 1731
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "修复浏览器 helper 临时文件安全",
+   "start": 1914
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "临时",
+   "start": 1948
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "周一",
+   "start": 1964
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "强调色怎么用才不像霓虹？",
+   "start": 1984
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "金色只给关键动作、焦点环和画布编号。背景永远是 --bg 加右上暖金 glow、底部 vignette 和 0.026 的 grain，不做纯黑。",
+   "start": 2018
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "补齐可落地的内核缺口",
+   "start": 2138
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "临时",
+   "start": 2163
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "昨天",
+   "start": 2179
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "还缺什么可以落地的部分？",
+   "start": 2199
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "按优先级把能验证的缺口拆成小步，每一项都留下测试和证据。",
+   "start": 2227
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "把当天的改动过一遍，写下没做完的部分",
+   "start": 2476
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "跑一遍夜间回归并汇报失败项",
+   "start": 2688
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "这条规则没有下一次触发",
+   "start": 2775
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "移植执行单：七个波次与验收",
+   "start": 2992
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "视觉规格与组件 props",
+   "start": 3108
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "核对 docs/18 的源码行数表",
+   "start": 3358
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "把样式细节状态补到 Morrow 规模",
+   "start": 3446
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "画布接真实文档",
+   "start": 3537
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "跑 typecheck / test / build 验收",
+   "start": 3618
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "对齐 17 号决策与实现",
+   "start": 3720
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "复核右栏与底栏停靠状态",
+   "start": 3808
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "6 个文件读完 · 3 条结论",
+   "start": 3928
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "24 条规则 · 已回写工作区",
+   "start": 4014
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "画布已挂载 · 正在同步文档视图",
+   "start": 4099
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "被 cargo test 审批阻塞 · 在对话里处理",
+   "start": 4183
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "已比对 4 处差异 · 正在补记录",
+   "start": 4280
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "尚未分配 · 等待认领",
+   "start": 4367
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "按 docs/18 的 Wave 1 先把壳立起来：token、三栏、标题栏、空态。不要碰 AppFrame，也不要把 Morrow 的 store 搬进来。",
+   "start": 5934
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "先读 docs/18 与 docs/17，再核对 Morrow 源码里 shell.css 的几何：标题栏 44、左栏 264、中列 800、画布 420。",
+   "start": 6072
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "读取 11 个文件",
+   "start": 6222
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "壳的形状定下来了：标题栏 44px 三段网格（工作区 / 会话标题 / 状态与画布开关），左栏 240px 取截图档、可切 264px 默认档，中列最大 800px 居中，右画布 360px。\n\nMorrow 的 :root 不进来，所有令牌改挂 .morrow-root；.app / .sidebar / .titlebar 这些和 H 重名的类全部前缀化，所以新会话页和设置页一行都不受影响。",
+   "start": 6651
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "构建与门禁",
+   "start": 6908
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "左下角这条计划条与输入区同宽，34px 高，文案只有「计划完成 5/5」——它复述日志里已经写下的事，不在界面上现算进度。\n\n### 三个不变量\n\n1. 只有用户消息做气泡，assistant 直接落在正文上。\n2. 工具组收起 32px，状态色是 `running` 金、`done` patina、`error` rust。\n3. 金色只给关键动作与焦点，`--gold` 不做大面积背景。\n\n```css\n.morrow-root {\n  --bg: #0b0d10;\n}\n```\n\n> 这些规则在 docs/17 §4.4 里，不在组件里。",
+   "start": 7199
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "llm openai: transport: 连接尝试失败 (os error 10060)。这一轮没有回答，日志里留着这行。",
+   "start": 7569
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "右画布的文档页先给个 demo 就行，PDF 和 Office 别假装能打开。",
+   "start": 7747
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "收到。画布先只有 54px 的画布头与明确的空态，文档页在 Wave 5 接上；PDF 与 Office 一律写「尚未接入」。",
+   "start": 7846
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "下一步：把标题栏和左栏从 MorrowShell 里拆成独立文件（Wave 2）。",
+   "start": 7968
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "移植色板与字体",
+   "start": 8478
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "搭出三栏骨架与左栏会话",
+   "start": 8524
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "把对话流与工具组接进中列",
+   "start": 8574
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "接入输入区与右画布",
+   "start": 8625
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "跑三档宽度与浏览器验收",
+   "start": 8673
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "把 Morrow 的壳移植进 H，保留 React/Vite/Rust",
+   "start": 9669
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "默认",
+   "start": 10080
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "工作区内修改",
+   "start": 10104
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "移植说明",
+   "start": 10597
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "移植说明.md",
+   "start": 10642
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "移植说明",
+   "start": 10737
+  },
+  {
+   "rel": "morrow/shared/demo.ts",
+   "kind": "string",
+   "value": "画布头 54px、文档页在 360 宽时 padding 22、字号 14.5、行高 1.78。\n\n文档页本身在 Wave 5 接上；PDF 与 Office 到那时也只有「尚未接入」的空态。",
+   "start": 10763
+  },
+  {
+   "rel": "morrow/shell/HostBoardPanels.tsx",
+   "kind": "string",
+   "value": "查看 {v1} 的对话",
+   "start": 12380
+  },
+  {
+   "rel": "morrow/shell/HostBoardPanels.tsx",
+   "kind": "string",
+   "value": "查看 {v1} 的对话",
+   "start": 12455
+  },
+  {
+   "rel": "morrow/shell/HostConvHeader.tsx",
+   "kind": "string",
+   "value": "编程模式",
+   "start": 1273
+  },
+  {
+   "rel": "morrow/shell/HostConvHeader.tsx",
+   "kind": "string",
+   "value": "通用模式",
+   "start": 1282
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "未命名会话",
+   "start": 1270
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "template",
+   "value": "工作区：",
+   "start": 1329
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "## 目标",
+   "start": 1400
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "## 计划",
+   "start": 1480
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "## 计划",
+   "start": 1696
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "## 进展",
+   "start": 1806
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "## 改动",
+   "start": 2022
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "默认工作区",
+   "start": 2618
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "已复制",
+   "start": 2759
+  },
+  {
+   "rel": "morrow/shell/HostManuscript.tsx",
+   "kind": "string",
+   "value": "复制 Markdown",
+   "start": 2767
+  },
+  {
+   "rel": "morrow/shell/HostTaskBar.tsx",
+   "kind": "string",
+   "value": "连接中",
+   "start": 369
+  },
+  {
+   "rel": "morrow/shell/HostTaskBar.tsx",
+   "kind": "string",
+   "value": "就绪",
+   "start": 384
+  },
+  {
+   "rel": "morrow/shell/HostTaskBar.tsx",
+   "kind": "string",
+   "value": "同步中",
+   "start": 400
+  },
+  {
+   "rel": "morrow/shell/HostTaskBar.tsx",
+   "kind": "string",
+   "value": "已结束",
+   "start": 416
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "文件",
+   "start": 12075
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "详情",
+   "start": 12104
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "浏览器",
+   "start": 12137
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "返回父代理",
+   "start": 54176
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "可持续对话",
+   "start": 54490
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "一次性",
+   "start": 54504
+  },
+  {
+   "rel": "morrow/shell/MorrowHostShell.tsx",
+   "kind": "string",
+   "value": "子代理对话",
+   "start": 54676
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "今天",
+   "start": 19343
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "昨天",
+   "start": 19408
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "更早",
+   "start": 19477
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "项目",
+   "start": 19544
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "临时",
+   "start": 19612
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "昨天",
+   "start": 20045
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "周一",
+   "start": 20108
+  },
+  {
+   "rel": "morrow/shell/MorrowSidebar.tsx",
+   "kind": "string",
+   "value": "已连接 · 实时同步",
+   "start": 45830
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "墨黑",
+   "start": 2617
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "纸白",
+   "start": 2624
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "展开侧栏",
+   "start": 3163
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "收起侧栏",
+   "start": 3172
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "展开侧栏",
+   "start": 3220
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "收起侧栏",
+   "start": 3229
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "切换纸白 / 墨黑",
+   "start": 7177
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "切换纸白 / 墨黑",
+   "start": 7212
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "我",
+   "start": 7841
+  },
+  {
+   "rel": "morrow/shell/MorrowTitlebar.tsx",
+   "kind": "string",
+   "value": "我",
+   "start": 7856
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "仅查看",
+   "start": 11936
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "template",
+   "value": " 个附件",
+   "start": 12070
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "（空消息）",
+   "start": 12152
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "template",
+   "value": " 条消息",
+   "start": 12680
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "template",
+   "value": " 个工具",
+   "start": 12714
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "模型调用",
+   "start": 12832
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "模型回复",
+   "start": 13442
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "工具",
+   "start": 14603
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "工具",
+   "start": 15653
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "没有对应的 tool/call",
+   "start": 15830
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "没有对应的 tool/call",
+   "start": 16376
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "template",
+   "value": "无输出",
+   "start": 16396
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "template",
+   "value": "没有对应的 tool/call · ",
+   "start": 16452
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "template",
+   "value": " · 已截断",
+   "start": 16581
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "等待回答",
+   "start": 17208
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "审批",
+   "start": 17231
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "审批",
+   "start": 18499
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "未知错误",
+   "start": 20481
+  },
+  {
+   "rel": "state/execution/graph.ts",
+   "kind": "string",
+   "value": "执行失败",
+   "start": 20532
+  },
+  {
+   "rel": "state/session/sessionStore.ts",
+   "kind": "string",
+   "value": "当前客户端没有切换审批方式的入口",
+   "start": 22704
+  },
+  {
+   "rel": "state/session/sessionStore.ts",
+   "kind": "string",
+   "value": "当前客户端没有切换权限的入口",
+   "start": 23718
+  },
+  {
+   "rel": "state/session/sessionStore.ts",
+   "kind": "string",
+   "value": "当前客户端没有重命名入口",
+   "start": 24355
+  },
+  {
+   "rel": "state/session/sessionStore.ts",
+   "kind": "string",
+   "value": "当前客户端没有重试入口",
+   "start": 27410
+  }
+ ]
+}
+[]

@@ -13,7 +13,7 @@ function walk(dir) {
     if (stat.isDirectory()) {
       if (name === 'vendor' || name === 'test') continue;
       walk(full);
-    } else if ((name.endsWith('.ts') || name.endsWith('.tsx')) && !name.endsWith('.test.ts') && !name.endsWith('.test.tsx') && name !== 'i18n.ts') {
+    } else if ((name.endsWith('.ts') || name.endsWith('.tsx')) && !name.endsWith('.test.ts') && !name.endsWith('.test.tsx') && !name.startsWith('i18n.') && name !== 'i18n.ts') {
       files.push(full);
     }
   }

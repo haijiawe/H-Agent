@@ -1,0 +1,3 @@
+checked 3 translation pair(s) in docs\contracts
+1 problem(s):
+  api.md ↔ api.zh.md: 第 24 个代码块不一致：原文 995 bytes, 首行内容 "200 OK" / 译文 925 bytes, 首行内容 "200 OK"

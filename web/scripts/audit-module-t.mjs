@@ -10,7 +10,7 @@ function walk(dir) {
     const full = path.join(dir, name);
     const stat = fs.statSync(full);
     if (stat.isDirectory()) { if (name === 'vendor' || name === 'test' || name === 'styles') continue; walk(full); }
-    else if ((name.endsWith('.ts') || name.endsWith('.tsx')) && !name.includes('.test.') && name !== 'i18n.ts') files.push(full);
+    else if ((name.endsWith('.ts') || name.endsWith('.tsx')) && !name.includes('.test.') && !name.startsWith('i18n.') && name !== 'i18n.ts') files.push(full);
   }
 }
 walk(root);

@@ -188,12 +188,13 @@ export function App({ baseUrl }: AppProps) {
     [token, baseUrl, noteFailure],
   );
 
-  // 左栏版本号与设置页「关于」读的是同一条 /healthz。读不到就保持空串，Sidebar
-  // 会画「—」；这里不编版本，也不阻塞任何路由。
+  // 左栏版本号与设置页「关于」读的是同一条 /healthz。未带 token 时服务端只回
+  // status/protocol，带 token 才回 version；读不到就保持空串，Sidebar 会画「—」，
+  // 这里不编版本，也不阻塞任何路由。
   const [version, setVersion] = useState('');
   useEffect(() => {
     let live = true;
-    fetchHealth(api.baseUrl).then(
+    fetchHealth(api.baseUrl, token).then(
       (health) => {
         if (live) setVersion(health.version);
       },

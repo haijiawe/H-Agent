@@ -1,0 +1,541 @@
+
+> h-agent-web@0.2.1 test
+> vitest run
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mE:/GitHub/我的项目/H-Agent/web[39m
+
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/Workbench.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 5477[2mms[22m[39m
+   [32m✓[39m Workbench [2m(20)[22m
+     [33m[2m✓[22m[39m keeps a failed diff read visible, with a retry[33m 4647[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/SettingsPage.test.tsx [2m([22m[2m33 tests[22m[2m)[22m[33m 1964[2mms[22m[39m
+[90mstderr[2m | src/morrow/shell/MorrowHostShell.test.tsx[2m > [22m[2mMorrowHostShell retry prompt[2m > [22m[2mkeeps keyboard focus in the mobile sheet and closes it with Escape
+[22m[39mA suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowHostShell.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 1231[2mms[22m[39m
+[90mstderr[2m | src/state/manuscript/manuscript.test.ts[2m > [22m[2mManuscriptStore directory[2m > [22m[2mcollects .md/.markdown/.txt recursively and shows relative paths
+[22m[39mA suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+A suspended resource finished loading inside a test, but the event was not wrapped in act(...).
+
+When testing, code that resolves suspended data should be wrapped into act(...):
+
+act(() => {
+  /* finish loading suspended data */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ [32m✓[39m [30m[42m shared [49m[39m src/state/manuscript/manuscript.test.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 1801[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowFind.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 1864[2mms[22m[39m
+   [32m✓[39m MorrowFind [2m(7)[22m
+     [33m[2m✓[22m[39m does not request empty input and sends once after typing stops[33m 406[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps loading, failure, empty, and idle visually distinct[33m 483[2mms[22m[39m
+     [33m[2m✓[22m[39m retry after failure issues a second request[33m 313[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/SessionView.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 1032[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/CapabilityAdmin.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 1018[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/App.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 748[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowSearch.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 1202[2mms[22m[39m
+   [32m✓[39m MorrowSearch [2m(6)[22m
+     [33m[2m✓[22m[39m sends exactly one request after the typing stops, and none for an empty box[33m 383[2mms[22m[39m
+     [33m[2m✓[22m[39m says "nothing found" and "could not search" in two different ways[33m 328[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/workbench.test.ts [2m([22m[2m46 tests[22m[2m)[22m[33m 1177[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/Transcript.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 754[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/ProviderSection.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 572[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/conversation/MorrowComposer.test.tsx [2m([22m[2m20 tests[22m[2m)[22m[33m 510[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowBoard.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 616[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/collaboration/TeamBoards.test.tsx [2m([22m[2m20 tests[22m[2m)[22m[33m 478[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/workbenches.test.ts [2m([22m[2m15 tests[22m[2m)[22m[33m 504[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/command/CommandPalette.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 504[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowGit.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 454[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/manuscript/ManuscriptPage.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 395[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/session/sessionStore.test.ts [2m([22m[2m22 tests[22m[2m)[22m[33m 313[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/Composer.test.tsx [2m([22m[2m26 tests[22m[2m)[22m[33m 301[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/memory/MorrowMemory.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[32m 276[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/virtual/virtualizer.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 260[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowSidebar.test.tsx [2m([22m[2m20 tests[22m[2m)[22m[32m 247[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowShell.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 348[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/delivery/Presents.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[32m 172[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/composer/attachments.test.ts [2m([22m[2m30 tests[22m[2m)[22m[32m 202[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowProjects.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 188[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/panels/InboxPanel.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 198[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/conversation/MorrowSubagentChat.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 225[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowCheckpoints.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[32m 168[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowFileTree.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 151[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/collaboration/SubagentWindow.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 174[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/execution/ExecutionPanel.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[32m 229[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowSkills.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 151[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/MarketSection.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 141[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/delivery/ArtifactPreview.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 122[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/IndexSection.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 100[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/dock/BrowserPanel.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 209[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/nav/Sidebar.test.tsx [2m([22m[2m28 tests[22m[2m)[22m[32m 209[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowGoal.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[32m 103[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowProgress.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 80[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/TerminalPanel.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 157[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/nav/NewSessionPage.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[32m 100[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowSuperAgent.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 87[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowTodos.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 85[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/delivery/DeliveryPanel.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 104[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowShellRightRail.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 122[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/SessionUtilities.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 101[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/DoctorSection.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 71[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/dock/DockPanel.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[32m 65[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/conversation/MorrowConversation.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[32m 87[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowConnectors.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 65[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/ChatSlice.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[32m 68[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/goals/GoalPanel.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 54[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/SessionHeader.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[32m 73[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/panels/MaintenancePanel.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 50[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/ChatViewHost.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 73[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/collaboration/SubagentPanel.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[32m 45[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/approvals/ApprovalDialog.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 64[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/ChatFlow.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 52[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/panels/CapabilityPanel.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[32m 78[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/i18n.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 47[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowHostDetails.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/WorkbenchPicker.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/Workbench.turns.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/rows.test.tsx [2m([22m[2m49 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/Composer.ask.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/ChatStatsBar.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[32m 42[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/frame/AppFrame.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[32m 37[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/TranscriptRow.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowPalette.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/ToolCard.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/TaskBar.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowTerminal.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/StatusBar.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/SessionDetails.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/TurnChanges.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/FileTree.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/SearchPanel.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/core/client.test.ts [2m([22m[2m26 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/goals/GoalPill.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ui/ModelChip.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/work/MorrowBoards.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/transcript/ContextLedger.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shared/inline.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ide/DiffList.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/frame/AppErrorBoundary.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/settings/DeveloperSection.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/WorkSurfaceDetails.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowTitlebar.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/execution/graph.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/providers/providers.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/workspace/MorrowDocPage.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/goals/PlanPanel.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/goals/PlanStrip.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/memory/MorrowSchedules.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/workspace/workbenches.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ui/ErrorBanner.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/core/stream.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shared/agentAdapter.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/chatEntries.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/presets/agentPresets.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/delivery/MorrowPresents.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/sessionStats.test.ts [2m([22m[2m23 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/preferences/preferences.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/ui/Markdown.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/preferences/theme.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/delivery/presents.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/collaboration/subagents.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/morrowHostLayout.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/session/capabilities.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/media/imageLoader.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/approvals/approvalRisk.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/dock.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/diff.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/collaboration/teams.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/composer/ask.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/changed.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/turnChanges.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/chatSnapshot.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/session/retryTurn.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/app/runtimeDiagnostics.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/HostTeamPanel.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/workspace/pick.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/chatNodes.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/delivery/goal.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/control/control.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/styles/shell/session-footer.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/markdown/parse.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/control/capabilities.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/firstScreen.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/core/index.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/app/frame.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/browser.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/frame/columns.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/composer/slash.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/session/sessionStatus.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/transcript/chatScroll.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/app/pins.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/MorrowResizeHandle.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/session/plan.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/vendor/chat/chat/ReasoningRow.layout.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/components/session/echoAttachments.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/api/control/doctor.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/workbenchPolicy.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/session/attention.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/state/workspace/openInWorkbench.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m shared [49m[39m src/morrow/shell/canvasWidth.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[46m isolated [49m[39m src/components/ide/EditorPane.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 112[2mms[22m[39m
+ [32m✓[39m [30m[46m isolated [49m[39m src/components/ide/EditorPane.changed.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 71[2mms[22m[39m
+ [32m✓[39m [30m[46m isolated [49m[39m src/components/ide/EditorPane.marks.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m [30m[46m isolated [49m[39m src/components/ide/EditorPane.ask.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m [30m[46m isolated [49m[39m src/components/ide/EditorPane.monaco.ask.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 50[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m154 passed[39m[22m[90m (154)[39m
+[2m      Tests [22m [1m[32m1549 passed[39m[22m[90m (1549)[39m
+[2m   Start at [22m 00:25:55
+[2m   Duration [22m 40.33s[2m (tests 76%, environment 15%, transform 5%, import 5%)[22m
+

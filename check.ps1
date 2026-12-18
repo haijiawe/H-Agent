@@ -106,7 +106,7 @@ Step 'quality-selftest' { node --test scripts/checks/check-quality.test.cjs }
 Step 'translations' { node scripts/checks/check-translations.cjs }
 Step 'browser-syntax' { node --check tests/browser/check.mjs }
 Step 'arch' { cargo run -q -p archcheck --offline -- }
-Step 'test' { cargo test --workspace --offline }
+Step 'test' { cargo test --workspace --offline -j 1 }
 Step 'eval' { cargo run -q -p h-agent-cli --offline -- eval }
 Step 'web-audit-i18n' { Push-Location web; try { npm run audit:i18n } finally { Pop-Location } }
 Step 'web-audit-light' { Push-Location web; try { npm run audit:light } finally { Pop-Location } }

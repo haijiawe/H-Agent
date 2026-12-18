@@ -1,0 +1,31 @@
+browser-check: binary=C:\h-agent-target\rust-target\release\h-agent.exe
+browser-check: browser=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+PASS cookie h_agent_token HttpOnly SameSite=Strict path=/
+PASS websocket 101 subprotocol=h-agent.v1
+PASS ui title="未命名会话" status="在线" dock=360.0625px
+PASS editor file="gate-note.md · 62 字节" text=68 chars
+PASS subagent window child="agent-1" parent=586px
+PASS a11y 49 buttons named, 4 fields labelled, one main landmark
+PASS diagnostics 18 checks (9 ok, 6 skip)
+PASS index 2 个会话 · 18 个事件 · 5270 字节 (已重建)
+PASS console sidebar search filters=4 empty-search reset
+PASS command palette Ctrl+K open Escape close
+PASS goal panel open close
+PASS inbox panel open close
+PASS drawer buttons schedules
+PASS provider panel custom form only
+PASS turn reply="BROWSER GATE TURN OK" requests=2
+PASS context ledger "上下文"
+PASS approval tool=call_browser_gate reply="BROWSER GATE APPROVAL OK" requests=4
+PASS present preview gate-note.md markdown
+PASS details tabs 工具 / 子代理 / 交付 / 成本 / 团队; delivery empty read-only panel; team boards roster datalist and dispatch form
+PASS wide 1440px session column, header and forms fit
+PASS screenshot 1440x900 E:\GitHub\我的项目\H-Agent\audit\实施\验证证据\browser-gate-final-edge\browser-gate-2026-12-18_17-29-50-932-1440.png (109181 bytes)
+PASS narrow 700px drawer button visible; right slide-over opens and closes; forms fit
+PASS screenshot 700x900 E:\GitHub\我的项目\H-Agent\audit\实施\验证证据\browser-gate-final-edge\browser-gate-2026-12-18_17-29-50-932-700.png (59218 bytes)
+PASS phone 320px header wraps all eight tools; right slide-over opens and closes; composer holds the floor
+PASS phone settings admin blocks=1 cards=1 search=165px no horizontal overflow
+PASS phone subagent window 320px full-width, header intact
+PASS screenshot 320x900 E:\GitHub\我的项目\H-Agent\audit\实施\验证证据\browser-gate-final-edge\browser-gate-2026-12-18_17-29-50-932-320.png (15552 bytes)
+PASS host coding tabs=文件,改动,浏览器 bottom=终端 keyboard=420->404 reset=420 run=工具,子代理,交付,成本,团队 workspace=C:\Users\MSUser\AppData\Local\Temp\agent-browser-gate-8f1Vue\workspace
+browser-check: ok (28 checks)

@@ -1,0 +1,7 @@
+
+> h-agent-web@0.2.1 budget
+> node scripts/bundle-budget.cjs
+
+eager   17 file(s)     940824 raw    286544 gzip  (cap 614400 gzip, 2006851 raw)
+total   43 file(s)    5577418 raw   1488593 gzip  (cap 1638400 gzip)
+lazy    26 file(s)    4636594 raw   1202049 gzip  (dynamic imports: Monaco and its grammars, fetched when a file is opened)

@@ -56,6 +56,16 @@ fn a_request_with_no_socket_still_gets_an_answer() {
     let body = health.json().expect("health body is JSON");
     assert_eq!(body["status"], "ok");
     assert_eq!(body["protocol"], VERSION);
+    assert!(
+        body.get("version").is_none() && body.get("uptimeMs").is_none(),
+        "anonymous liveness must not expose build details: {body}"
+    );
+
+    let signed_health = server.call(signed(Call::get("/healthz")));
+    assert_eq!(signed_health.status, 200);
+    let signed_body = signed_health.json().expect("signed health body is JSON");
+    assert_eq!(signed_body["version"], "seam-test");
+    assert!(signed_body["uptimeMs"].as_i64().is_some_and(|ms| ms >= 0));
 
     let list = server.call(signed(Call::get("/api/sessions")));
     assert_eq!(

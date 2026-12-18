@@ -102,7 +102,8 @@ pub mod attachment_kind {
     pub const DIFF: &str = "diff";
 }
 
-/// `GET /healthz`. Unauthenticated, no disk access: it claims only that the
+/// `GET /healthz` with a valid token. Unauthenticated callers get only
+/// `status` and `protocol`; no disk access either way: it claims only that the
 /// process is alive, not that a provider is reachable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {

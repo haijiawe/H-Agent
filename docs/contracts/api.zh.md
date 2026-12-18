@@ -108,7 +108,7 @@ the Rust signatures live in the crates' README.md files.
   （`401`），最后才检查协议头（`400`）。因此，一个既无令牌也无协议头的请求得到的是
   `401 unauthorized`，而不是 `400 protocol_required`——服务器不会告诉一个未认证的调用方
   它讲的是哪个协议。
-- `GET /healthz` 免于版本协商与认证（§4.1）。
+- `GET /healthz` 免于版本协商且不要求认证（§4.1）；带上有效凭据只会让响应多出构建信息。
 - WebSocket 客户端在升级请求上发送这个头；每个服务器帧也携带 `"protocol": 1`，这样剥离
   头的代理无法悄悄降级一条流。
   - 浏览器根本无法在 WebSocket 握手上发送请求头。因此这类客户端改为在
@@ -127,7 +127,7 @@ the Rust signatures live in the crates' README.md files.
 
 | # | 方法 | 路径 | 用途 | 成功 |
 | --- | --- | --- | --- | --- |
-| 1 | `GET` | `/healthz` | 存活探测，无认证，无版本头 | `200` |
+| 1 | `GET` | `/healthz` | 存活探测，不要求认证，无版本头；带 token 多回构建信息 | `200` |
 | 2 | `GET` | `/api/sessions` | 列出会话 | `200` |
 | 3 | `POST` | `/api/sessions` | 创建一个会话 | `201` |
 | 4 | `GET` | `/api/sessions/{id}` | 一个会话的元数据/投影 | `200` |
@@ -240,7 +240,16 @@ the Rust signatures live in the crates' README.md files.
 
 ### 4.1 `GET /healthz`
 
-无认证，无 `X-H-Agent-Protocol`，无请求体。`200`，内容为：
+不要求认证，无 `X-H-Agent-Protocol`，无请求体。`200`。
+
+未认证的调用方只拿到存活信息，不含构建版本与运行时长：
+
+```json
+{"status":"ok","protocol":1}
+```
+
+带有效 token（与 `/api/*` 相同的 `Authorization: Bearer <token>` 或
+`h_agent_token` cookie）的请求还额外拿到构建版本与运行时长：
 
 ```json
 {"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
@@ -894,11 +903,11 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
       "depth": 1,
       "timing": { "settledMs": 4210, "active": false, "turns": 2, "lastTurnCompleted": 1763643003300 },
       "receipt": {
-        "answer": "README 的安装段落后缺一句 Node 版本要求，已补。",
-        "evidence": [{ "file": "README.md", "line": 42, "note": "安装步骤" }],
-        "tried": ["读了 README 与 package.json"],
-        "open": ["CI 里没有 Windows 矩阵"],
-        "next": "要不要顺手补 CI 矩阵"
+        "answer": "The install section never said which Node version it needs; added.",
+        "evidence": [{ "file": "README.md", "line": 42, "note": "install steps" }],
+        "tried": ["read README and package.json"],
+        "open": ["CI has no Windows matrix"],
+        "next": "add the missing CI matrix?"
       },
       "children": []
     },
@@ -2868,7 +2877,7 @@ bundle 返回 `404`。
   `X-H-Agent-Protocol: 2`，以及一个有文档记载的重叠窗口，在窗口里服务器同时接受两个头值。
 - 响应可以随时增加成员；客户端必须忽略未知成员。客户端不得因为未知的事件 `type` 而失败
   （它是透传的）。
-- `/healthz` 里的 `version` 字段是构建版本（`0.2.1` 那种）而**不是**协议版本；不要用
+- 带认证的 `/healthz` 响应里的 `version` 字段是构建版本（`0.2.1` 那种）而**不是**协议版本；不要用
   它来开关特性。
 - 规范在它明确的地方是权威，但最终的实现加上它的一致性测试才是真相（`AGENTS.md`）：当
   它们不一致时，在修代码的同一次改动里修这份文档。

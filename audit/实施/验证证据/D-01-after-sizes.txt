@@ -1,0 +1,27 @@
+D-01 after split line counts (Node split(\"\\n\").length):
+  150  web/src/i18n.ts
+   34  web/src/i18n.en.ts
+  991  web/src/i18n.zh.chrome.ts
+  433  web/src/i18n.zh.settings.ts
+  843  web/src/i18n.zh.session.ts
+  828  web/src/i18n.zh.morrow.ts
+ 1021  web/src/i18n.en.chrome.ts
+  407  web/src/i18n.en.settings.ts
+  744  web/src/i18n.en.session.ts
+  825  web/src/i18n.en.morrow.ts
+ 2187  crates/tool/src/builtin/runtime/job.rs
+ 1311  crates/tool/src/builtin/runtime/job_test.rs
+ 2456  crates/runtime/src/bridges/mod.rs
+  823  crates/runtime/src/bridges/tests.rs
+ 1148  crates/server/src/http/server/sessions.rs
+ 1294  crates/server/src/http/server/sessions_session.rs
+  937  crates/server/src/http/server/sessions_admin.rs
+ 1845  crates/config/src/lib.rs
+ 1297  crates/config/src/types.rs
+ 2662  crates/cli/src/eval/eval_cmd.rs
+  449  crates/cli/src/eval/eval_test.rs
+  729  crates/cli/tests/cli/main.rs
+  490  crates/cli/tests/cli/observability.rs
+  810  crates/cli/tests/cli/delivery.rs
+  943  crates/cli/tests/cli/doctor_jobs.rs
+ 1069  crates/cli/tests/cli/runtime_flows.rs

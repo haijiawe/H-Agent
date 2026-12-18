@@ -496,10 +496,7 @@ impl h_agent_subagent::Backend for ForkRecorder {
     }
 }
 
-fn backend_runner(
-    dir: &TempDir,
-    recorder: Arc<ForkRecorder>,
-) -> Arc<Runner> {
+fn backend_runner(dir: &TempDir, recorder: Arc<ForkRecorder>) -> Arc<Runner> {
     let mut opt = Options::new(
         Arc::new(ScriptedProvider::new(vec![])),
         dir.path(),

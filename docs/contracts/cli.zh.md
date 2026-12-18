@@ -23,7 +23,7 @@ the Rust signatures live in the crates' README.md files.
 > **`--json`** 出现时输出稳定的键集而不是给人看的排版，脚本应该只用这种形态。
 >
 > 改动时必须同步两处：① `crates/cli/src/lib.rs` 的 `USAGE` 常量——
-> `crates/cli/tests/cli.rs` 的 `usage_is_byte_equal_to_the_frozen_contract` 会逐字节比对它；
+> `crates/cli/tests/cli/observability.rs` 的 `usage_is_byte_equal_to_the_frozen_contract` 会逐字节比对它；
 > ② 本文对应的那一节。只改代码不改本文，或者只改本文不改代码，都会红。
 
 状态：**对今天存在的命令具有规范性**，由当前 Rust 二进制在版本 `0.2.1` 下实现。
@@ -186,7 +186,7 @@ docs: docs/README.md
 让描述都从同一列开始；然后一个空行，最后是 `docs:` 那行。整块以一个 `\n` 结尾。不会往 stderr
 写任何东西，也不会发生任何配置或文件系统访问。
 
-`crates/cli/tests/cli.rs` 把这段文本与二进制打印的常量逐字节钉住，所以两者不会漂移：加一个命令
+`crates/cli/tests/cli/observability.rs` 把这段文本与二进制打印的常量逐字节钉住，所以两者不会漂移：加一个命令
 意味着在同一次改动里编辑那个常量、这一块和那个测试。
 
 ### 2.3 `h-agent chat [flags] [prompt]`

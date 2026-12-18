@@ -16,3 +16,4 @@
 | [22-adr-agent-pty.md](22-adr-agent-pty.md) | PTY 为什么是 `h-agent-exec` 的会话原语 |
 | [24-adr-prompt-cache.md](24-adr-prompt-cache.md) | 前缀缓存为什么不变量治理、哪些明确不做 |
 | [31-adr-host-boundary.md](31-adr-host-boundary.md) | Host 的拥有边界、并发/关闭与 hooks 顺序 |
+| [32-adr-healthz-liveness.md](32-adr-healthz-liveness.md) | `/healthz` 匿名只回存活信息，带 token 才回版本与运行时长 |

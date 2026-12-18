@@ -152,9 +152,10 @@ export type AttachmentKind =
   | typeof AttachmentDiff;
 
 /**
- * Health is GET /healthz. It is unauthenticated and must not touch the disk: a
- * process that can answer it is alive, which is all it claims. It says nothing
- * about model providers, so a healthy process with no network still reports ok.
+ * Health is GET /healthz with a valid token. Unauthenticated callers get only
+ * status and protocol. It must not touch the disk: a process that can answer
+ * it is alive, which is all it claims. It says nothing about model providers,
+ * so a healthy process with no network still reports ok.
  */
 export interface Health {
   status: string;

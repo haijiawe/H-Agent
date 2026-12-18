@@ -339,7 +339,7 @@ export function SettingsPage({
   useEffect(() => {
     let live = true;
     setHealth((current) => ({ ...current, loading: true, error: null }));
-    fetchHealth(clientFor().baseUrl).then(
+    fetchHealth(clientFor().baseUrl, readToken()).then(
       (health) => {
         if (!live) return;
         setHealth({ health, loading: false, error: null });

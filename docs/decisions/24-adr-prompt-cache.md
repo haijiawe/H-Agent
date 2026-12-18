@@ -64,7 +64,7 @@
 - **已知盲区（必须写进输出文档，不许含糊）：** 原先是两条。工具描述那条由 W5 关掉；系统块那条由 W6 关掉。**仍然剩下一条**：hook 改写的是历史中段某条消息的正文（不是 system 块、不是工具表）时，`messages` 数量不变、两个摘要也不变，本读者看不见——要看见它需要按步对消息列表做一份前缀摘要，代价是每步 O(上下文)，不在本轮范围内。
 - **验收：** `crates/cli/tests` 一个 fixture 会话，断言三件事：两次同指纹 + 同工具表 → 不计数；一次工具增删 → 1 break 且原因带名字；`messages` 变少 → 记 compaction 而非 break。
 - **成本：** 小到中。这是四件里唯一「只读既有数据」的一件，建议先做。
-- **已交付（2026-11-29）。** 比较发生在 `llm/call`：`request/context` 只把 `systemFingerprint` 与 `provider` 暂存，等同一请求的 `llm/call` 到达后合成一条记录，**一个请求只比较一次**。结果进 `Summary.prefix`；人类输出多一行 `prefix N breaks (first turn T step S: 原因)  compaction M  requests K`，JSON 是 `summary.prefix`。没有 `llm/call` 时打印 `prefix unknown (no llm/call records; drift not measured)`，不打印三个像「没有漂移」的 0。测试：`crates/cli/tests/cli.rs` 的 `trace_counts_prefix_breaks_and_the_cache_hit_ratio` 与 `trace_says_unknown_instead_of_zero_when_nothing_was_measured`。
+- **已交付（2026-11-29）。** 比较发生在 `llm/call`：`request/context` 只把 `systemFingerprint` 与 `provider` 暂存，等同一请求的 `llm/call` 到达后合成一条记录，**一个请求只比较一次**。结果进 `Summary.prefix`；人类输出多一行 `prefix N breaks (first turn T step S: 原因)  compaction M  requests K`，JSON 是 `summary.prefix`。没有 `llm/call` 时打印 `prefix unknown (no llm/call records; drift not measured)`，不打印三个像「没有漂移」的 0。测试：`crates/cli/tests/cli/observability.rs` 的 `trace_counts_prefix_breaks_and_the_cache_hit_ratio` 与 `trace_says_unknown_instead_of_zero_when_nothing_was_measured`。
 
 ### W3 —— 「改历史」的许可闸门
 
@@ -93,7 +93,7 @@
 - **契约：** `docs/contracts/events-v1.md` §4.0.9 与目录表同步加了这个成员（`zh` 译文同改）。这是**可加的**成员：法则 2 允许新成员，读者不得强制，旧日志照旧可读。
 - **验收：** `h-agent-llm` 四例（改描述 → 指纹变而名字不变；schema 键序不同 → 指纹相同；换序 → 指纹不同；空表 → 仍然是 16 位摘要）；`h-agent-cli` 一例（名字相同、摘要从 `t1` 变 `t2` → 1 次 break 且原因为 `tools edited`，随后一行缺摘要 → 不新增 break）。
 - **成本：** 小。一次每步几十 KB 的哈希，量级是微秒。
-- **已交付（2026-11-29）。** 同时更新了 `crates/agent/tests/golden/two_step_turn.json`——这份 golden 是逐字节比对，`request/context` 多一个成员就必须显式改它；这是契约变更的可见成本，不是为了让测试变绿而改。测试：`crates/llm/src/contract/cache.rs` 的四个新例、`crates/cli/tests/cli.rs` 的 `trace_sees_an_edited_tool_description_and_stays_silent_when_it_cannot`。
+- **已交付（2026-11-29）。** 同时更新了 `crates/agent/tests/golden/two_step_turn.json`——这份 golden 是逐字节比对，`request/context` 多一个成员就必须显式改它；这是契约变更的可见成本，不是为了让测试变绿而改。测试：`crates/llm/src/contract/cache.rs` 的四个新例、`crates/cli/tests/cli/observability.rs` 的 `trace_sees_an_edited_tool_description_and_stays_silent_when_it_cannot`。
 
 ### W6 —— 发送前的系统指纹
 
@@ -151,11 +151,11 @@ still warm at the last mark: ttl >= 35m (the marks stop before the entry did)
 
 **W7：策略必须随请求入日志（2026-11-29，被一条端到端用例逼出来的）。** 写第一条端到端用例时发现，`trace` 的 `cache policy` 行是**自己按 `policy_for(provider)` 重算**的，根本没读 `[cache]` 声明——所以一个操作者声明了 `automatic/shared` 的网关，在 `chat` 里确实按声明的策略跑了，`trace` 却仍打印 `unknown/unknown`。这不是显示瑕疵，是两条法则的冲突：日志里的字节，在一台没装那份 `config.json` 的机器上会改变含义。修法是让写入方负责——`request/context` 多三个成员 `cacheMode`/`cacheScope`/`cacheRewrite`（值就是循环真正用的那份 `CachePolicy`），`trace` 优先读它们，只有在读一份本成员出现之前写下的旧日志时才回落到自己的表。`CacheMode`/`CacheScope` 各加一个 `label()`，让配置、日志与输出共用同一套拼写。
 
-**端到端测试台：一个假 provider，不碰网络。** 在 `crates/cli/tests/cli.rs` 里加了一个进程内的 `FakeLlm`：`TcpListener` 绑定 `127.0.0.1:0`，解析 `POST /v1/chat/completions` 的请求体，回一条文本 delta、一个 `finish_reason: stop`、一个 `usage` 块（第一次 `prompt_cache_hit_tokens: 0`，之后 `90`），再 `[DONE]`。它让三条用例第一次真正走完「请求字节 → usage → `llm/call` → `h-agent trace`」：
+**端到端测试台：一个假 provider，不碰网络。** 在 `crates/cli/tests/cli/main.rs` 里加了一个进程内的 `FakeLlm`：`TcpListener` 绑定 `127.0.0.1:0`，解析 `POST /v1/chat/completions` 的请求体，回一条文本 delta、一个 `finish_reason: stop`、一个 `usage` 块（第一次 `prompt_cache_hit_tokens: 0`，之后 `90`），再 `[DONE]`。它让三条用例第一次真正走完「请求字节 → usage → `llm/call` → `h-agent trace`」：
 
 - 两轮 `h-agent chat --resume`：`trace` 必须报 `cacheRead=90`、`uncachedInput=110`、`hit=0.45`、`prefix 0 breaks`，且未声明时策略是 `unknown/unknown`。
 - 一份声明了 `automatic`/`shared` 的 `config.json`：`trace` 必须报 `automatic/shared`——这条用例在修 W7 之前是红的，它就是那个发现的证据。
-- 一份声明了「允许改历史」并打开 `prune`（`keepRecent=0`、`maxOutputBytes=128`）的 `config.json`：假 provider 先回一个 `fs_read` 工具调用，`fs_read` 真读 `crates/cli/tests/cli.rs`（几十 KB），第二轮请求时 `trace` 必须报 `prune 1 requests trimmed 1 results`，策略行必须写 `history rewrite allowed`，且不得出现 `prune blocked`。这是 W3「允许裁剪」分支第一次被端到端触发——在此之前它只在 `h-agent-agent` 的单元里被构造过。
+- 一份声明了「允许改历史」并打开 `prune`（`keepRecent=0`、`maxOutputBytes=128`）的 `config.json`：假 provider 先回一个 `fs_read` 工具调用，`fs_read` 真读 `crates/cli/tests/cli/main.rs`（几十 KB），第二轮请求时 `trace` 必须报 `prune 1 requests trimmed 1 results`，策略行必须写 `history rewrite allowed`，且不得出现 `prune blocked`。这是 W3「允许裁剪」分支第一次被端到端触发——在此之前它只在 `h-agent-agent` 的单元里被构造过。
 - 第四条把 `h-agent web` 真的起起来：`Command` 起 `h-agent web --addr 127.0.0.1:<port> --no-browser`，从数据目录读 `token`，`POST /api/sessions` 建会话、`POST /api/sessions/{id}/messages` 排一条消息（带 `Idempotency-Key` 与 `Origin`），等日志里出现 `assistant/message`，然后断言那一行 `request/context` 写的是声明过的 `"cacheMode":"automatic"`/`"cacheScope":"shared"`。子进程由 `WebChild` 的 `Drop` 杀掉，断言失败也不会留一个服务在跑。它覆盖的是 HTTP 写路径，不是 WebSocket 流；浏览器界面由 §5.3 的截图验收，不在这条自动化用例里。
 
 代价要说清：这是假 provider，它证明的是**我们的路径**，不是某家供应商的真实行为；真实行为只有 §5.1 那次 35 分钟实测。
@@ -241,14 +241,14 @@ gate off   7915 input,    0 cacheRead  (four workers, four cold starts)
 
 - 新增本文件；[docs/README.md](../README.md) 的决策表加一行，目录计数从 28 改成 29。
 - W1：新增 `crates/llm/src/contract/cache.rs`（能力表与 `policy_for`，四个单测）；`crates/llm/src/lib.rs` 导出。
-- W2/W4：`crates/cli/src/chat/trace_cmd.rs` 加 `Prefix`/`Break`/`LastRequest`/`tools_change` 与 `Tokens::hit`；`crates/cli/tests/cli.rs` 加两个用例。
+- W2/W4：`crates/cli/src/chat/trace_cmd.rs` 加 `Prefix`/`Break`/`LastRequest`/`tools_change` 与 `Tokens::hit`；`crates/cli/tests/cli/observability.rs` 加两个用例。
 - W5：`cache.rs` 加 `tools_fingerprint` 与四个单测；`crates/agent/src/context/payload.rs` 的 `request_context` 多一个参数与可选成员；`crates/agent/src/loop/agent.rs` 在发出前算一次；`crates/cli/src/chat/trace_cmd.rs` 比较两份摘要；契约两份同步；`crates/agent/tests/golden/two_step_turn.json` 显式更新。
 - W6：`crates/agent/src/loop/agent.rs` 的两个 `systemBytes`/`systemFingerprint` 参数改从请求本身取；`crates/agent/tests/agent.rs` 加一例改写用例；`crates/agent/src/context/payload.rs` 的文档注释与契约两份说明「摘要描述实发」。golden 不变（无 hook 时两个值本来就相等）。
 - W3：`crates/agent/src/loop/agent.rs` 加 `PruneOptions`/`Pruned`、`Options.cache`、`Options.prune` 与 `prune_snapshot`（修剪在快照上、闸门在调用点、不省字节的修剪不施加）；`Options::steps`/`step` 多带一个 `Pruned`；`crates/agent/Cargo.toml` 加 `h-agent-context` 依赖；`crates/agent/src/context/payload.rs` 的 `request_context` 多三个可选成员；`crates/cli/src/chat/trace_cmd.rs` 加 `summary.prune` 与两行人话。
 - W3 接线：`crates/config/src/lib.rs` 加 `CacheConfig`/`CacheProviderConfig`/`PruneConfig`、六个常量、`RawConfig.cache` 与 `validate()` 四处校验；`crates/llm/src/contract/cache.rs` 把 host 归一化提为 `pub fn host_key`；新增 `crates/cli/src/eval/cache_wire.rs`（`policy`/`prune`/`apply` 与三条单测）；`chat.rs`、`web.rs` 各调一次（`apply` 收 provider 标签并自己写 `provider_name`，顺序问题被结构消掉）；`docs/manual/overview.md` 的配置段说明同步。
 - 续热前置：新增 `crates/cli/src/eval/cache_probe.rs`（`h-agent cache probe`，含 `parse_duration`/`parse_marks`/`bracket`/`render_table`/`render_verdict`/`prefix_text` 与七条单测）；`lib.rs` 注册 `cache` 子命令与帮助行；`docs/manual/reference.md` 命令表加一行；两条 CLI 用例（不带 `--yes` 拒绝、窗口必须递增）。
 - W7：`crates/agent/src/context/payload.rs` 的 `request_context` 多一个 `&h_agent_llm::CachePolicy` 参数与 `cacheMode`/`cacheScope`/`cacheRewrite` 三个成员；`crates/agent/src/loop/agent.rs` 传入 `self.opt.cache`；`crates/llm/src/contract/cache.rs` 给两个枚举加 `label()`；`crates/cli/src/chat/trace_cmd.rs` 的 `Summary` 加三个可选字段，渲染优先读日志、只有旧日志才回落到 `policy_for`；契约两份同步（目录表行、语法行、成员表行）。`crates/agent/tests/golden/two_step_turn.json` 因此显式更新——这是写入方的契约变更，不是为让测试变绿。
-- 端到端测试台：`crates/cli/tests/cli.rs` 加进程内 `FakeLlm`（SSE + 可预测的 `usage`，可脚本化一次工具调用）与四个用例：`a_second_chat_turn_reports_its_provider_cache_hits_in_the_trace`、`a_declared_cache_policy_reaches_the_trace`、`a_trim_on_a_line_that_allows_it_reaches_the_wire_and_the_trace`、`web_turns_apply_the_declared_cache_policy`（后者的工具函数是 `web_request`/`free_loopback_port`/`WebChild`：一个最小 HTTP 客户端、一个随机回环端口、一个负责杀子进程的 `Drop`）。第二条在 W7 之前是红的；第三条是 W3 允许分支第一次端到端跑通；第四条是 `web` 唯一一次被真起起来。
+- 端到端测试台：`crates/cli/tests/cli/` 加进程内 `FakeLlm`（SSE + 可预测的 `usage`，可脚本化一次工具调用）与四个用例：`a_second_chat_turn_reports_its_provider_cache_hits_in_the_trace`、`a_declared_cache_policy_reaches_the_trace`、`a_trim_on_a_line_that_allows_it_reaches_the_wire_and_the_trace`、`web_turns_apply_the_declared_cache_policy`（后者的工具函数是 `web_request`/`free_loopback_port`/`WebChild`：一个最小 HTTP 客户端、一个随机回环端口、一个负责杀子进程的 `Drop`）。第二条在 W7 之前是红的；第三条是 W3 允许分支第一次端到端跑通；第四条是 `web` 唯一一次被真起起来。
 - 测试：agent 两条（修好/被拒）、CLI 一条 trace 用例 + 两条探针用例、config 三条（读取与默认、拼写拒绝、重复 host 与零字节上限）、cachewire 三条、cacheprobe 七条。未新增事件类型（只加可选成员），`crates/context` 未改。
 - W8（界面）：`web/src/api/core/events.ts` 镜像七个成员；`web/src/state/transcript/rows.ts` 透传并保持缺席；`web/src/state/transcript/sessionStats.ts` 加 `cacheFactsOf`；`web/src/components/transcript/ChatStatsBar.tsx` 加只读徽标；`web/src/i18n.ts` 与 `web/src/i18n.en.ts` 各 16 条；`web/src/styles/chat/chat.css` 一处；测试 `web/src/state/transcript/sessionStats.test.ts`、`web/src/components/transcript/ChatStatsBar.test.tsx`、`web/src/state/transcript/rows.test.tsx`。
 - W9（并发冷启动）：新增 `crates/llm/src/routing/gate.rs`（`GatedProvider`/`PrefixGate`/`Lease`/`prefix_group_key` 与 9 条单测）；`crates/llm/src/lib.rs` 导出；`crates/cli/src/lib.rs` 的 `gated_route` 按 `cachewire::policy` 包装 primary 与每条 fallback，`staticPrefix=false` 或 `mode=unknown` 不包，并加一条 `only_a_declared_static_prefix_is_gated` 接线单测。没有新增依赖、没有改 wire 字节、没有新增事件类型。

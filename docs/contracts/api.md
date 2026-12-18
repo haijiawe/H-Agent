@@ -125,7 +125,8 @@ Version: **1**. Negotiated with the `X-H-Agent-Protocol` header (§3).
   then the protocol header (`400`). A request carrying neither a token nor the
   header therefore gets `401 unauthorized`, not `400 protocol_required` — the
   server will not tell an unauthenticated caller which protocol it speaks.
-- `GET /healthz` is exempt from version negotiation and auth (§4.1).
+- `GET /healthz` is exempt from version negotiation and does not require
+  auth (§4.1); valid credentials only add build details to the response.
 - WebSocket clients send the header on the upgrade request; each server frame
   also carries `"protocol": 1` so a proxy that strips headers cannot silently
   downgrade a stream.
@@ -147,7 +148,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 
 | # | Method | Path | Purpose | Success |
 | --- | --- | --- | --- | --- |
-| 1 | `GET` | `/healthz` | Liveness, no auth, no version header | `200` |
+| 1 | `GET` | `/healthz` | Liveness, no auth required, no version header; token adds build details | `200` |
 | 2 | `GET` | `/api/sessions` | List sessions | `200` |
 | 3 | `POST` | `/api/sessions` | Create a session | `201` |
 | 4 | `GET` | `/api/sessions/{id}` | One session's metadata/projection | `200` |
@@ -260,7 +261,16 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 
 ### 4.1 `GET /healthz`
 
-No auth, no `X-H-Agent-Protocol`, no body. `200` with:
+No auth required, no `X-H-Agent-Protocol`, no body. `200`.
+
+An unauthenticated caller gets liveness only — no build version or uptime:
+
+```json
+{"status":"ok","protocol":1}
+```
+
+A request with a valid token (the same `Authorization: Bearer <token>` or
+`h_agent_token` cookie as `/api/*`) also gets the build version and uptime:
 
 ```json
 {"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
@@ -3364,8 +3374,9 @@ added; unknown codes must be handled as their HTTP status category.
   accepts both header values.
 - Responses may add members at any time; clients MUST ignore unknown members.
   Clients MUST NOT fail on an unknown event `type` (it is passed through).
-- The `version` field in `/healthz` is the build version (`0.2.1` style) and
-  is **not** the protocol version; do not gate features on it.
+- The `version` field in an authenticated `/healthz` response is the build
+  version (`0.2.1` style) and is **not** the protocol version; do not gate
+  features on it.
 - The spec is authoritative where it is explicit, but the eventual implementation
   plus its conformance tests are the truth (`AGENTS.md`): when they disagree, fix
   this document in the same change that fixes the code.

@@ -1,0 +1,29 @@
+release binary: C:\h-agent-target\rust-target\release\h-agent.exe
+server_ready=True token_found=True
+--- GET /healthz (no Authorization) ---
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+X-H-Agent-Protocol: 1
+Content-Length: 28
+Connection: close
+
+{"protocol":1,"status":"ok"}
+--- GET /healthz (Authorization: Bearer <token>) ---
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+X-H-Agent-Protocol: 1
+Content-Length: 61
+Connection: close
+
+{"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":265}
+--- GET /healthz (bad Authorization) ---
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+X-H-Agent-Protocol: 1
+Content-Length: 28
+Connection: close
+
+{"protocol":1,"status":"ok"}
+--- GET / header CSP ---
+HTTP/1.1 200 OK
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-src 'self' http: https:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'

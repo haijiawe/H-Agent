@@ -1,0 +1,404 @@
+{
+  "schema": "audit-issues/v1",
+  "audit_id": "2026-12-18T00:00+08:00",
+  "mode": "full",
+  "budget": {
+    "tier": "L",
+    "minutes": 130
+  },
+  "base": {
+    "commit": "ff812105",
+    "runtime": "rustc 1.100.1 / cargo 1.100.1 / node v22.23.2 / npm 10.9.8",
+    "db": "SQLite FTS5 (rusqlite bundled)",
+    "env": "本地（Windows，墨白）"
+  },
+  "counts": {
+    "P0": 0,
+    "P1": 2,
+    "P2": 3,
+    "P3": 6,
+    "recur": 0
+  },
+  "issues": [
+    {
+      "id": "A-01",
+      "title": "契约译文示例代码块不一致导致翻译门禁失败",
+      "severity": "P1",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "docs/contracts/api.zh.md",
+        "line": 883
+      },
+      "evidence": [
+        "audit/evidence/baseline-check-translations.log",
+        "audit/evidence/verify-A-01-repro.log",
+        "audit/evidence/translation-mismatch-block24.txt",
+        "audit/evidence/translation-mismatch-list.txt",
+        "audit/实施/验证证据/A-01-check-translations.log"
+      ],
+      "repro": {
+        "kind": "cmd",
+        "cmd": "node scripts/checks/check-translations.cjs",
+        "expect": "exit 0（3 对契约译文代码块一致）",
+        "actual": "exit 1：api.md ↔ api.zh.md 第 24 个代码块不一致（原文 995 bytes / 译文 925 bytes，首行均为 200 OK）；修复后：api.zh.md 第 24 块 receipt 示例改回与 api.md 一致的英文原字面量，node scripts/checks/check-translations.cjs exit 0（checked 3 translation pair(s), translations match the originals）"
+      },
+      "impact": "契约原文与译文不一致；check-translations exit 1，ci.yml 的 markdown job（162-163 行）与 check.ps1 门禁失败，合并/发布受阻",
+      "not_fixed_consequence": "CI markdown job 持续红色，所有 PR/推送无法通过必需检查；读中文契约的调用方会照抄出与英文原文不一致的示例",
+      "cost": "S",
+      "batch": "一批",
+      "domain": "API / 契约",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "G-01",
+      "title": "cargo fmt 检查失败致 CI lint 必红",
+      "severity": "P1",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "crates/cli/src/collaboration/team_cmd.rs",
+        "line": 260
+      },
+      "evidence": [
+        "audit/evidence/baseline-fmt.log",
+        "audit/evidence/verify-G-01-repro.log",
+        "audit/实施/验证证据/G-01-fmt.log"
+      ],
+      "repro": {
+        "kind": "cmd",
+        "cmd": "cargo fmt --all -- --check",
+        "expect": "exit 0（无 diff）",
+        "actual": "exit 1：4 个文件 7 处 diff（team_cmd.rs:260,1033、receipt.rs:129,220,231、fork.rs:496、structured.rs:468）；修复后：cargo fmt --all 后 cargo fmt --all -- --check exit 0（4 文件 15 增 15 删，仅格式重排）；cargo clippy --offline -j 2 --all-targets -- -D warnings exit 0"
+      },
+      "impact": "rustfmt 检查失败；ci.yml 的 lint job（305-306 行）与 check.ps1 第一步 fmt 必失败，主干 CI 直接红",
+      "not_fixed_consequence": "主干 CI lint job 持续失败；后续提交被格式噪音覆盖，review 无法区分布局改动与真实逻辑改动",
+      "cost": "S",
+      "batch": "一批",
+      "domain": "工程化 / CI / 部署 / IaC",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "E-01",
+      "title": "默认并行 cargo test 编译失败且脚本未带 -j 1",
+      "severity": "P2",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "Makefile",
+        "line": 21
+      },
+      "evidence": [
+        "audit/evidence/baseline-rust-test.log",
+        "audit/evidence/baseline-rust-test.status",
+        "audit/evidence/baseline-rust-test-j1.log",
+        "audit/evidence/baseline-rust-test-j1.status",
+        "audit/evidence/baseline-rust-test-j1.summary",
+        "audit/实施/验证证据/E-01-scripts-j1.txt",
+        "audit/实施/验证证据/E-01-cargo-test-j1-part1.log",
+        "audit/实施/验证证据/E-01-cargo-test-j1-part1.status",
+        "audit/实施/验证证据/E-01-cargo-test-j1-part2.log",
+        "audit/实施/验证证据/E-01-cargo-test-j1-part2.status",
+        "audit/实施/验证证据/E-01-cargo-test-j1-part3.log",
+        "audit/实施/验证证据/E-01-cargo-test-j1-part3.status"
+      ],
+      "repro": {
+        "kind": "cmd",
+        "cmd": "cargo test --workspace --offline",
+        "expect": "exit 0（全量测试通过）",
+        "actual": "exit 101：编译错误 E0463 / metadata stub（crates/cli/src/office/office_fmt.rs:1308、crates/server/tests/compaction_race.rs:6）；加 -j 1 后 exit 0（183 suites / 3318 passed / 13 ignored）；修复后：Makefile test 目标与 check.ps1 test 步均补 -j 1；按无重叠分组跑完全部 workspace 包（part1 除 cli/e2e/bench + part2 cli + part3 e2e/bench），cargo test --workspace --offline -j 1 等效结果 exit 0：183 suites / 3318 passed / 0 failed / 13 ignored（与基线一致）；裸并行根因仍在 Cargo 工具链，标准门禁已绕开"
+      },
+      "impact": "按 Makefile:21 与 check.ps1:109 执行全量测试会编译失败；AGENTS.md:15 要求 -j 1 但脚本未同步，本地标准门禁 test 步不稳定；根因未完全隔离",
+      "not_fixed_consequence": "本地 check.ps1 / make check 在 test 步稳定失败，团队被迫手动绕过，新环境遇到同样错误无文档可循",
+      "cost": "S",
+      "batch": "二批",
+      "domain": "测试覆盖 / 测试质量",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "G-02",
+      "title": "cargo fetch --offline 失败依赖不可重装",
+      "severity": "P2",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "Makefile",
+        "line": 18
+      },
+      "evidence": [
+        "audit/evidence/baseline-cargo-fetch-offline.log",
+        "audit/evidence/baseline-rust-build.log",
+        "audit/实施/验证证据/G-02-cargo-fetch-offline.log"
+      ],
+      "repro": {
+        "kind": "cmd",
+        "cmd": "cargo fetch --offline",
+        "expect": "exit 0（依赖可获取/缓存补齐）",
+        "actual": "exit 101：failed to download `nix v0.31.3`（attempting to make an HTTP request, but --offline was specified）；修复后：联网跑一次 cargo fetch 补齐缓存（含 nix v0.31.3），随后 cargo fetch --offline exit 0、cargo fetch --offline --target x86_64-pc-windows-msvc exit 0；Makefile 新增 deps: cargo fetch，README/AGENTS 增加首次联网拉取与 Windows target 自检说明"
+      },
+      "impact": "现有暖缓存下 build/test 可跑；缓存被清、换机或 CI 首次拉依赖时，Makefile/check.ps1 的 --offline 命令无法补齐缺失 crate，构建与门禁不可复现；AGENTS.md:12 已记录同一失败",
+      "not_fixed_consequence": "新环境 / CI 首次构建失败，只能依赖某台机器的暖缓存；发布与回归无法在干净环境复现",
+      "cost": "M",
+      "batch": "二批",
+      "domain": "依赖（过时 / 体积 / 许可证）",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "G-03",
+      "title": "tests/ws 未使用依赖产生构建警告",
+      "severity": "P3",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "tests/ws/Cargo.toml",
+        "line": 17
+      },
+      "evidence": [
+        "audit/evidence/baseline-rust-build.log",
+        "audit/evidence/baseline-rust-test.log",
+        "audit/实施/验证证据/G-03-build-no-warnings.log"
+      ],
+      "repro": {
+        "kind": "cmd",
+        "cmd": "cargo build --release --offline",
+        "expect": "无构建警告",
+        "actual": "warning: unused dependency h-agent-server（tests/ws/Cargo.toml:17）；修复后：tests/ws/Cargo.toml 的 serde_json/h-agent-core/h-agent-server 移入 [dev-dependencies]（src/lib.rs 全在 #![cfg(test)] 下）；cargo clean -p h-agent-ws 后 cargo build --release --offline exit 0、0 条 warning；cargo test -p h-agent-ws --no-run exit 0"
+      },
+      "impact": "Rust unused_dependencies 警告持续污染构建与测试输出，干扰依赖梳理与告警识别",
+      "not_fixed_consequence": "构建日志长期带警告，真正的新警告容易被淹没",
+      "cost": "S",
+      "batch": "二批",
+      "domain": "工程化 / CI / 部署 / IaC",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "G-04",
+      "title": "Node engines 声明与实测环境不一致",
+      "severity": "P3",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "web/package.json",
+        "line": 7
+      },
+      "evidence": [
+        "audit/evidence/baseline-web-typecheck.log",
+        "audit/evidence/baseline-web-test.log",
+        "audit/evidence/baseline-web-build.log",
+        "audit/evidence/baseline-web-budget.log",
+        "audit/实施/验证证据/G-04-node-env.txt",
+        "audit/实施/验证证据/G-04-web-typecheck.log",
+        "audit/实施/验证证据/G-04-web-test.log",
+        "audit/实施/验证证据/G-04-web-build.log",
+        "audit/实施/验证证据/G-04-web-budget.log",
+        "audit/实施/验证证据/G-04-web-audit-i18n.log",
+        "audit/实施/验证证据/G-04-web-audit-light.log"
+      ],
+      "repro": {
+        "kind": "cmd",
+        "cmd": "node -v",
+        "expect": "v26.14.0 或更高（web/package.json:7 engines.node >=26.14.0）",
+        "actual": "v22.23.2；此版本下 web typecheck / vitest 1549 passed / build / budget 全过（engine-strict=false）；修复后：web/package.json engines.node 改为 >=22.12.0，README 改为 Node.js 22.12.0+（CI 保持 26.14.0）；Node v22.23.2 下 typecheck / vitest 1549 passed / build / budget / audit:i18n / audit:light 全 exit 0"
+      },
+      "impact": "engines 声明 >=26.14.0、README.md:74 与 CI 用 26.14.0，但本机 Node 22 全部门禁通过；Node 22 贡献者会看到 EBADENGINE 警告，声明与实测能力不一致",
+      "not_fixed_consequence": "新成员环境报错或误以为构建坏了；CI 与本地版本口径长期漂移",
+      "cost": "S",
+      "batch": "二批",
+      "domain": "兼容性 / 开发体验",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "G-05",
+      "title": "上线门槛回滚与备份记录未找到",
+      "severity": "P3",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "docs/ops/release.md",
+        "line": 1
+      },
+      "evidence": [
+        "audit/evidence/g-release-gate-existence.txt",
+        "audit/实施/验证证据/G-05-release-rollback-backup.txt",
+        "audit/实施/验证证据/G-05-check-links.log",
+        "audit/实施/验证证据/G-05-check-doc-counts.log"
+      ],
+      "repro": {
+        "kind": "manual",
+        "manual": true,
+        "steps": [
+          "读 docs/ops/release.md 查找回滚/备份/RUNBOOK 步骤",
+          "检索仓库 .env*、备份脚本或最近备份记录"
+        ],
+        "expect": "存在回滚步骤与备份配置/记录（或明确说明不适用）",
+        "actual": "docs/ops/release.md 检索备份/回滚/RUNBOOK/backup/staging/.env 无命中；根目录无 .env*；未找到备份脚本或最近备份记录；修复后：docs/ops/release.md §6 新增「回滚与备份」小节（升级前备份二进制与数据目录并记录版本/时间，回滚时校验并恢复二进制与数据目录，最后用 --version 与 /healthz 确认）；check-links / check-doc-counts exit 0。代码库外真实备份记录仍由用户按该步骤留存（单机本地应用无自动化备份系统）"
+      },
+      "impact": "G⑥ 存在性核对：回滚步骤=未找到、备份配置/最近备份记录=未找到·可能不在代码库、dev/staging/prod 配置分离=未找到（单机本地应用）；seed 仅在临时 workspace（docs/contracts/cli.md:1304）；按 G⑥ 不升 P0",
+      "not_fixed_consequence": "发布后出问题没有书面回滚步骤可照做；用户升级前不知道数据目录（sessions/）如何备份",
+      "cost": "S",
+      "batch": "三批",
+      "domain": "工程化 / CI / 部署 / IaC",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "D-01",
+      "title": "核心文件超 3000 行且 i18n 改动热点集中",
+      "severity": "P2",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "crates/tool/src/builtin/runtime/job.rs",
+        "line": 1
+      },
+      "evidence": [
+        "audit/evidence/d-structure-metrics.txt",
+        "audit/实施/验证证据/D-01-split-plan.txt",
+        "audit/实施/验证证据/D-01-after-sizes.txt",
+        "audit/实施/验证证据/D-01-fmt-check.log",
+        "audit/实施/验证证据/D-01-clippy.log",
+        "audit/实施/验证证据/D-01-cargo-test-j1-part1.log",
+        "audit/实施/验证证据/D-01-cargo-test-j1-part2.log",
+        "audit/实施/验证证据/D-01-cargo-test-j1-part3.log",
+        "audit/实施/验证证据/D-01-web-vitest.log",
+        "audit/实施/验证证据/D-01-browser-gate-chrome.log"
+      ],
+      "repro": {
+        "kind": "manual",
+        "manual": true,
+        "steps": [
+          "统计源文件行数（Get-Content <file>.Count）",
+          "git log --since=\"6 months ago\" --name-only --pretty=format: 按文件聚合计数"
+        ],
+        "expect": "核心文件体量可控、改动热点不集中",
+        "actual": "已按 §12.2 授权拆完 8 个目标：i18n 中英按 chrome/settings/session/morrow 四域拆分并保留薄入口（i18n.ts 150 行、i18n.en.ts 34 行）；job.rs 2187 + job_test.rs 1311；bridges/mod.rs 2456 + bridges/tests.rs 823；eval_cmd.rs 2662 + eval_test.rs 449；sessions.rs 1148 + sessions_session.rs 1294 + sessions_admin.rs 937；config/lib.rs 1845 + types.rs 1297；tests/cli.rs 拆为 tests/cli/ 5 文件（main 729、observability 490、delivery 810、doctor_jobs 943、runtime_flows 1069）。全部文件 <3000 行，接口/路由/事件与测试行为兼容，全套门禁通过（183 suites / 3318 passed / 0 failed / 13 ignored；web 1549 passed；Chrome/Edge 浏览器门禁 28 checks）。"
+      },
+      "impact": "多核心文件 >3000 行，i18n 中英双份 3000+ 行靠脚本守卫；review 成本高、合并冲突高、回归面大；docs/contracts/cli.md（104 次）等高频同步文档同类",
+      "not_fixed_consequence": "高频改动文件持续膨胀，改文案与核心逻辑时冲突和漏改概率上升，回归范围难以收窄",
+      "cost": "L",
+      "batch": "三批",
+      "domain": "代码质量 / 可维护性",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期）"
+    },
+    {
+      "id": "D-02",
+      "title": "README 构建路径说明与配置矛盾",
+      "severity": "P3",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "README.md",
+        "line": 77
+      },
+      "evidence": [
+        "audit/evidence/baseline-rust-build.log",
+        "audit/evidence/baseline-startup-help.log",
+        "audit/实施/验证证据/D-02-readme-build-path.txt"
+      ],
+      "repro": {
+        "kind": "manual",
+        "manual": true,
+        "steps": [
+          "读 README.md:70-80",
+          "对照 .cargo/config.toml:1-30 与本次构建记录（仓库含中文，设 ASCII CARGO_TARGET_DIR）"
+        ],
+        "expect": "README 与配置说明一致且可执行",
+        "actual": "README.md:77 写『构建路径必须是 ASCII』，.cargo/config.toml:17 写仅 target 目录需 ASCII、源码树可含中文；本次中文源树 + ASCII CARGO_TARGET_DIR 构建 exit 0；修复后：README 环境段改为「源仓库路径可含中文，cargo target 目录必须是 ASCII；含中文 checkout 时设 CARGO_TARGET_DIR（check.ps1 自动设置）」，并补暖缓存与首次 cargo fetch 说明"
+      },
+      "impact": "README 同句前后矛盾（既说路径必须 ASCII 又说 checkout 含中文需改 CARGO_TARGET_DIR）；新成员可能误搬仓库路径或不知道 check.ps1 已自动设置",
+      "not_fixed_consequence": "新环境按 README 照做可能走弯路；暖缓存与默认 target 路径差异继续靠口口相传",
+      "cost": "S",
+      "batch": "二批",
+      "domain": "代码质量 / 可维护性",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "F-01",
+      "title": "HTML CSP 缺少 script-src 等脚本约束",
+      "severity": "P3",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "file": "crates/server/src/http/server/static_assets.rs",
+        "line": 144
+      },
+      "evidence": [
+        "audit/evidence/live-auth-probe.txt",
+        "audit/实施/验证证据/F-01-csp-live.txt",
+        "audit/实施/验证证据/F-01-headless-dom.txt",
+        "audit/实施/验证证据/F-01-static-assets-test.log"
+      ],
+      "repro": {
+        "kind": "manual",
+        "manual": true,
+        "steps": [
+          "用临时 H_AGENT_HOME 启动 h-agent web --addr 127.0.0.1:18421 --model audit-stub --no-browser --sandbox read-only",
+          "curl -s -D - -o NUL http://127.0.0.1:18421/",
+          "查看 Content-Security-Policy 响应头"
+        ],
+        "expect": "CSP 包含 default-src/script-src 等脚本约束",
+        "actual": "仅 frame-ancestors 'none'; base-uri 'self'; object-src 'none'；修复后：HTML CSP 响应头含 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-src 'self' http: https:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'；live curl 确认头生效；static_assets 单测 3 passed；headless Chrome #/host 正常渲染（通用/编程按钮可见）"
+      },
+      "impact": "若出现 HTML/脚本注入或内嵌脚本被篡改，CSP 不提供 script-src/default-src 层缓解；当前无生产 dangerouslySetInnerHTML、带 nosniff 与 no-referrer，现实风险低",
+      "not_fixed_consequence": "缺失脚本加载白名单防线，未来引入第三方脚本或模板注入时更易演变为 XSS",
+      "cost": "S",
+      "batch": "三批",
+      "domain": "安全 / 依赖漏洞 / SCA",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期复测）"
+    },
+    {
+      "id": "F-02",
+      "title": "/healthz 无鉴权返回版本与运行时长",
+      "severity": "P3",
+      "status": "已修",
+      "category": "defect",
+      "location": {
+        "route": "GET /healthz"
+      },
+      "evidence": [
+        "audit/evidence/live-auth-probe.txt",
+        "audit/实施/验证证据/F-02-healthz-live.txt",
+        "audit/实施/验证证据/F-02-http-conformance-cases.log",
+        "audit/实施/验证证据/F-02-transport-seam.log",
+        "audit/实施/验证证据/D-01-browser-gate-chrome.log",
+        "audit/实施/验证证据/D-01-browser-gate-edge.log"
+      ],
+      "repro": {
+        "kind": "manual",
+        "manual": true,
+        "steps": [
+          "本地启动服务后执行 curl -s -i http://127.0.0.1:18421/healthz（不带 token）"
+        ],
+        "expect": "不暴露 version/uptimeMs 或要求鉴权",
+        "actual": "已修：匿名或错误 token 的 GET /healthz 仍 200 但仅返回 {\"status\":\"ok\",\"protocol\":1}（不含 version/uptimeMs）；有效 token（Bearer 或 cookie）才返回完整 Health；Web 端 fetchHealth 带 token 读取版本；ADR 32 与 api.md/api.zh.md §4.1、healthz_200_without_auth.json 同步；release 实启探针与 Chrome/Edge 门禁通过"
+      },
+      "impact": "任何本机进程或可访问 loopback 的页面可无鉴权探测服务是否运行、确切版本号与运行时长；不返回会话/文件等业务数据",
+      "not_fixed_consequence": "本机其他程序/页面可长期探测版本与运行状态，版本指纹暴露增加定向利用便利",
+      "cost": "S",
+      "batch": "三批",
+      "domain": "安全 / 依赖漏洞 / SCA",
+      "recurrence": 0,
+      "verified": true,
+      "verified_by": "主代理（实施期）"
+    }
+  ]
+}

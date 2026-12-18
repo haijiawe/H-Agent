@@ -1,0 +1,6 @@
+D-01 实施状态：未完成大重构（按 §12.2 需独立批次）
+本轮只登记拆分计划，不改 6 个 >3000 行 Rust 文件与 2 个 i18n 文件：
+1) i18n 优先（风险最低）：把 web/src/i18n.ts 的 ZH 表与 web/src/i18n.en.ts 的 EN_BY_ZH/EN_EXTRA 按功能域（morrow/settings/chrome/session）拆成 i18n.zh.*.ts / i18n.en.*.ts，保留统一导出入口；同步更新 text-parsing 脚本 web/scripts/audit-i18n.cjs 与 audit-strings2.mjs / audit-module-t.mjs 的排除规则；以 i18n.test.ts + audit:i18n + build/budget 回归。
+2) job.rs / bridges/mod.rs / sessions.rs / config/lib.rs / eval_cmd.rs / tests/cli.rs：建立模块边界说明，后续只在对该模块做功能改动时顺手拆子模块，不做一次性重写；每次拆分保持公共接口与契约测试不变。
+3) 验收：拆分后单文件行数下降且 web/Rust 全量门禁与契约测试保持通过。
+回滚点：ff812105。

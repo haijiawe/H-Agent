@@ -1,6 +1,6 @@
 {
   "name": "healthz_200_without_auth",
-  "description": "GET /healthz answers 200 without a token and without a protocol header; liveness must not require credentials.",
+  "description": "GET /healthz answers 200 without a token and without a protocol header; unauthenticated liveness exposes only status and protocol.",
   "request": {
     "method": "GET",
     "path": "/healthz",
@@ -13,11 +13,11 @@
     "status": 200,
     "jsonContains": {
       "status": "ok",
-      "protocol": 1,
-      "version": "conformance"
+      "protocol": 1
     },
-    "atLeast": {
-      "uptimeMs": 0
-    }
+    "jsonAbsent": [
+      "version",
+      "uptimeMs"
+    ]
   }
 }

@@ -11,7 +11,10 @@ publish = false
 # Keep this crate dependency-light; it reads the shared golden corpus from
 # tests/conformance/cases/ws and drives a real h-agent-server WS endpoint.
 
-[dependencies]
+# Everything in src/lib.rs sits behind #![cfg(test)], so every dependency below
+# is a dev-dependency; declaring them as normal dependencies triggers Rust's
+# unused_dependencies warning for every non-test build.
+[dev-dependencies]
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 h-agent-core = { path = "../../crates/core" }
 h-agent-server = { path = "../../crates/server" }

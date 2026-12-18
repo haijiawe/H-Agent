@@ -1487,9 +1487,26 @@ fn http_surface_matches_oracle_protocol_and_event_contract() {
     let port = web.port;
     let token = &web.token;
 
-    let health = http(port, "GET", "/healthz", &[], None);
+    let public_health = http(port, "GET", "/healthz", &[], None);
+    assert_eq!(public_health.status, 200, "healthz: {}", public_health.body);
+    assert_eq!(public_health.header("x-h-agent-protocol"), Some("1"));
+    let public_health_json = public_health.json();
+    assert_eq!(str_field(&public_health_json, "status"), "ok");
+    assert_eq!(public_health_json["protocol"].as_u64(), Some(1));
+    assert!(
+        public_health_json.get("version").is_none() && public_health_json.get("uptimeMs").is_none(),
+        "anonymous liveness must not expose build details: {public_health_json}"
+    );
+
+    let health_headers = auth_headers(token);
+    let health = http(
+        port,
+        "GET",
+        "/healthz",
+        &as_str_pairs(&health_headers),
+        None,
+    );
     assert_eq!(health.status, 200, "healthz: {}", health.body);
-    assert_eq!(health.header("x-h-agent-protocol"), Some("1"));
     let health_json = health.json();
     assert_eq!(str_field(&health_json, "status"), "ok");
     assert_eq!(health_json["protocol"].as_u64(), Some(1));

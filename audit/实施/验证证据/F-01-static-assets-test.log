@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+     Running unittests src\lib.rs (C:\h-agent-target\rust-target\debug\build\h-agent-server/22938621ec607dea\out\h_agent_server-22938621ec607dea.exe)
+
+running 3 tests
+test server::static_assets::tests::the_shell_refuses_to_be_framed_and_sniffs_nothing ... ok
+test server::static_assets::tests::an_asset_gets_nosniff_without_a_frame_policy ... ok
+test server::static_assets::tests::a_windows_drive_relative_path_is_not_a_static_asset ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 127 filtered out; finished in 0.01s
+

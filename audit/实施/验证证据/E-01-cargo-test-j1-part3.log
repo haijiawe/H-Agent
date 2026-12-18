@@ -1,0 +1,88 @@
+   Compiling hashbrown v0.17.1
+   Compiling hashlink v0.12.2
+   Compiling rusqlite v0.43.0
+   Compiling h-agent-session v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\session)
+   Compiling h-agent-agent v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\agent)
+   Compiling h-agent-bench v0.2.1 (E:\GitHub\我的项目\H-Agent\tools\bench)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.46s
+     Running unittests src\lib.rs (C:\h-agent-target\rust-target\debug\build\h-agent-bench/25b590009addf714\out\h_agent_bench-25b590009addf714.exe)
+
+running 45 tests
+test args::tests::stops_at_first_positional_argument ... ok
+test baseline::tests::select_exact_newest_and_no_match ... ok
+test args::tests::parses_single_dash_double_dash_and_equals_forms ... ok
+test baseline::tests::select_keeps_first_on_timestamp_tie_and_parseable_beats_garbage ... ok
+test baseline::tests::upsert_replaces_in_place_appends_and_dedupes ... ok
+test args::tests::rejects_unknown_flags_and_bad_values ... ok
+test gate::tests::default_bounds_are_platform_aware ... ok
+test gate::tests::compare_respects_direction_tolerance_and_fallback ... ok
+test gate::tests::default_tolerances_match_the_metric_table ... ok
+test gate::tests::floor_overrides_the_relative_batch_tolerance ... ok
+test baseline::tests::marshal_format_is_stable_two_space_lf_with_one_trailing_newline ... ok
+test baseline::tests::parses_current_set_shape_and_preserves_fields ... ok
+test baseline::tests::parses_legacy_single_report_into_one_record_set ... ok
+test baseline::tests::rejects_unknown_version_and_unusable_documents ... ok
+test gate::tests::missing_document_skips_even_under_strict_and_fails_only_on_require ... ok
+test gate::tests::missing_platform_record_skips_with_platform_list_and_record_command ... ok
+test gate::tests::ceiling_accepts_a_loaded_startup_but_rejects_a_real_one ... ok
+test args::tests::defaults_match_the_go_oracle ... ok
+test gate::tests::new_and_removed_rows_never_fail ... ok
+test gate::tests::report_mode_regression_exits_zero_strict_exits_one ... ok
+test gate::tests::recording_mode_never_compares ... ok
+test gate::tests::rust_version_mismatch_is_noted_but_gate_still_applies ... ok
+test gate::tests::zero_baseline_value_is_skipped_not_a_regression ... ok
+test metrics::tests::constants_match_the_go_oracle ... ok
+test metrics::tests::row_carries_the_metric_tolerance ... ok
+test metrics::tests::unknown_metric_is_rejected_before_any_measurement ... ok
+test platform::tests::platform_names_are_non_empty_and_arch_is_go_shaped ... ok
+test metrics::tests::generated_event_is_roughly_4kb_and_roundtrips ... ok
+test stats::tests::fastest_phase_direction_depends_on_unit ... ok
+test stats::tests::measure_phase_reports_body_errors ... ok
+test stats::tests::nearest_rank_percentiles ... ok
+test stats::tests::rounding_and_number_format_match_oracle_thresholds ... ok
+test stats::tests::summarize_drops_low_outliers_but_keeps_small_samples ... ok
+test time::tests::civil_conversion_roundtrips_epoch_and_leap_day ... ok
+test time::tests::now_is_parseable_utc_second_precision ... ok
+test time::tests::parses_utc_and_offset_offsets_to_the_same_instant ... ok
+test time::tests::rejects_malformed_timestamps ... ok
+test time::tests::timestamp_after_prefers_parseable_and_keeps_first_on_tie ... ok
+test baseline::tests::load_missing_or_empty_path_returns_none ... ok
+test platform::tests::discover_root_finds_repository_from_a_nested_path ... ok
+test baseline::tests::write_baseline_merges_platforms_and_refuses_garbage ... ok
+test metrics::tests::small_append_run_uses_the_real_session_store ... ok
+test workload::tests::the_scripted_workload_completes ... ok
+test platform::tests::rust_version_never_empty ... ok
+test workload::tests::the_team_benchmark_reports_milliseconds_per_dispatch ... ok
+
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running unittests src\main.rs (C:\h-agent-target\rust-target\debug\build\h-agent-bench/31aa72bfa8a6791f\out\h_agent_bench-31aa72bfa8a6791f.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\acceptance.rs (C:\h-agent-target\rust-target\debug\build\h-agent-e2e/da6aa93c04942802\out\acceptance-da6aa93c04942802.exe)
+
+running 12 tests
+test cli_full_access_does_not_ask_for_a_redundant_escalation ... ok
+test cli_read_image_escalates_an_outside_path_once ... ok
+test cli_plain_turn_streams_text_and_writes_dense_event_log ... ok
+test http_surface_matches_oracle_protocol_and_event_contract ... ok
+test cli_fs_write_escalates_an_outside_path_once ... ok
+test cli_unknown_workbench_is_a_usage_error_and_creates_no_session ... ok
+test cli_full_access_writes_an_outside_path_without_an_approval ... ok
+test cli_shell_runs_in_workspace_write_without_asking_for_approval ... ok
+test cli_two_turn_resume_replays_history_and_uses_the_remembered_fact ... ok
+test cli_shell_runs_under_never_because_the_sandbox_is_the_boundary ... ok
+test cli_writing_workbench_withholds_the_shell_and_records_the_pack ... ok
+test cli_a_failed_turn_is_resumable_without_an_empty_assistant_message ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+
+   Doc-tests h_agent_bench
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,58 @@
+TAP version 13
+# Subtest: missing string constant
+ok 1 - missing string constant
+  ---
+  duration_ms: 78.5362
+  type: 'test'
+  ...
+# Subtest: missing interface member
+ok 2 - missing interface member
+  ---
+  duration_ms: 73.6913
+  type: 'test'
+  ...
+# Subtest: Option member became required
+ok 3 - Option member became required
+  ---
+  duration_ms: 79.0714
+  type: 'test'
+  ...
+# Subtest: the real tree passes
+ok 4 - the real tree passes
+  ---
+  duration_ms: 76.1476
+  type: 'test'
+  ...
+# Subtest: clean production code passes
+ok 5 - clean production code passes
+  ---
+  duration_ms: 75.8841
+  type: 'test'
+  ...
+# Subtest: a production unwrap fails the gate
+ok 6 - a production unwrap fails the gate
+  ---
+  duration_ms: 75.2553
+  type: 'test'
+  ...
+# Subtest: a web any escape fails the gate
+ok 7 - a web any escape fails the gate
+  ---
+  duration_ms: 74.1616
+  type: 'test'
+  ...
+# Subtest: test modules may unwrap without failing production rules
+ok 8 - test modules may unwrap without failing production rules
+  ---
+  duration_ms: 71.7085
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 417.826

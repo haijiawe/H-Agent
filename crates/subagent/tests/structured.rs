@@ -468,9 +468,8 @@ fn make_background_runner(
     std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
     let parent_log = dir.sessions().join("parent.jsonl");
     {
-        let store =
-            h_agent_session::Store::open(&parent_log, h_agent_session::Options::default())
-                .expect("parent store");
+        let store = h_agent_session::Store::open(&parent_log, h_agent_session::Options::default())
+            .expect("parent store");
         store
             .append(&h_agent_core::Event::new(
                 "parent",

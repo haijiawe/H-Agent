@@ -9,7 +9,7 @@
 - 技术栈：Rust 2021 workspace（27 个产品 crate，L0–L3，MSVC + `--offline`）；React 19 + TypeScript + Vite（`web/`）；Tauri 2（`apps/desktop/`，独立 workspace）；Node 门禁脚本（`scripts/checks/`）。
 - 入口：CLI `crates/cli/src/main.rs` → `crates/cli/src/lib.rs::run`；HTTP `crates/server/src/http/routes.rs` + `crates/server/src/http/server.rs::handle_api`；工具装配 `crates/runtime/src/wiring/mod.rs`；Web `web/src/main.tsx`。
 - 常用命令（本机已跑过；仓库路径含中文，直接跑 cargo 前先设 ASCII `CARGO_TARGET_DIR`，如 `D:\Dev\cargo-target-cur`；`check.ps1` 自动设置）：
-  - 依赖：离线使用已有 cargo 缓存与 `web/node_modules`；`cargo fetch --offline` 本机失败（exit 101，缺 `nix v0.31.3`），勿当安装命令。
+  - 依赖：离线使用已有 cargo 缓存与 `web/node_modules`；缓存被清或换机时先联网跑一次 `cargo fetch`（或 `make deps`），Windows 上 `cargo fetch --offline` 会尝试所有 target 而因 Unix-only 的 `nix` 报错，离线自检用 `cargo fetch --offline --target x86_64-pc-windows-msvc`。
   - 启动入口快检：`cargo run --offline -q -p h-agent-cli -- --help`
   - 单文件测试：`cargo test --offline -j 2 -p h-agent-core --test contract`
   - 全量测试：`cargo test --offline -j 1`；Web：`cd web; npm test`

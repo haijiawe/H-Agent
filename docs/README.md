@@ -2,7 +2,7 @@
 
 这棵树是 `H-Agent`，一个 Rust 实现：二十七个 crate 架在一条只追加的事件日志之上，[architecture.yaml](../architecture.yaml) 说明哪个 crate 可以 import 哪个，[tools/archcheck](../tools/archcheck) 在依赖边指向上层时让构建失败。冻结的东西是 [contracts/](contracts/README.md)——v1 事件格式、CLI 文本、HTTP/WS 协议以及 M4–M6 的 crate 接口面——因为一个要由别的实现来遵守的承诺不能悄悄挪动。[tests/](../tests) 下的语料才是证明 Rust 读取器守住了这个承诺的东西：43 个事件用例、57 个 HTTP 用例、8 个 WS 用例、5 份 fixture 日志、`tests/golden/` 与 `crates/agent/tests/golden/` 下的 3 个 golden，以及内联在 `crates/llm/tests/openai.rs` 里的 SSE 转录——全部语言中立。
 
-文档按用途分目录存放：`manual/` 是手册分册，`decisions/` 是决策与 ADR，`records/` 是执行记录与交接，`planning/` 是路线与缺口账本，`guides/` 是扩展与内核清单，`ops/` 是构建、发布和测量记录，`comparisons/` 是对比记录，`ecosystem/` 是对树外的人承诺什么，`contracts/` 是冻结契约，`assets/` 是截图与设计稿。当前 `docs/` 下共 62 篇 Markdown。根目录只保留本索引与 [manual.md](manual.md) 手册总览；`ls docs` 看到的是分类目录，不再是一长串编号文件。
+文档按用途分目录存放：`manual/` 是手册分册，`decisions/` 是决策与 ADR，`records/` 是执行记录与交接，`planning/` 是路线与缺口账本，`guides/` 是扩展与内核清单，`ops/` 是构建、发布和测量记录，`comparisons/` 是对比记录，`ecosystem/` 是对树外的人承诺什么，`contracts/` 是冻结契约，`assets/` 是截图与设计稿。当前 `docs/` 下共 63 篇 Markdown。根目录只保留本索引与 [manual.md](manual.md) 手册总览；`ls docs` 看到的是分类目录，不再是一长串编号文件。
 
 ## 从这里开始
 

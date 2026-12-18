@@ -1,6 +1,7 @@
 // GET /healthz is the one endpoint that says what process the reader is looking
-// at. It is unauthenticated and the version is a build version, not the wire
-// protocol; callers must not use it to gate features.
+// at. Unauthenticated callers only get status/protocol; the build version is
+// returned when a token is sent with the request. It is a build version, not
+// the wire protocol; callers must not use it to gate features.
 import { HeaderVersion } from '../core/protocol';
 import type { Health } from '../core/types';
 import { t as tx } from '../../i18n';
@@ -32,15 +33,20 @@ export function readHealth(body: unknown): Health | null {
 }
 
 /**
- * Fetch the running process's health. No token is added: the route is open by
- * contract, and the sidebar only needs the version.
+ * Fetch the running process's health. The version is only returned when the
+ * request carries the token, so callers that need it must pass one.
  *
  * @param baseUrl - origin of the server; '' means the page's own origin.
+ * @param token - bearer token; empty means an unauthenticated liveness probe.
  * @returns the health record once both the HTTP response and body are usable.
  */
-export async function fetchHealth(baseUrl = ''): Promise<Health> {
+export async function fetchHealth(baseUrl = '', token = ''): Promise<Health> {
   const response = await fetch(`${trimTrailingSlash(baseUrl)}/healthz`, {
-    headers: { Accept: 'application/json', [HeaderVersion]: '1' },
+    headers: {
+      Accept: 'application/json',
+      [HeaderVersion]: '1',
+      ...(token === '' ? {} : { Authorization: `Bearer ${token}` }),
+    },
   });
   if (!response.ok) throw new Error(tx("dyn.74e3fb55f7", { v1: String(response.status) }));
   const health = readHealth((await response.json()) as unknown);

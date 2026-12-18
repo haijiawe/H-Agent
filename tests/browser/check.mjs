@@ -2472,6 +2472,32 @@ async function assertSubagentWindowPhone(cdp, timeoutMs, screenshotDir) {
 async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
   await cdp.evaluate(`window.location.hash = '#/host'; true`);
   await waitSelector(cdp, '[data-testid="host-shell"]', timeoutMs, 'the host shell');
+  // The host opens in the board variant; the dockable panel layout this check
+  // drives is one menu action away. Switch explicitly instead of assuming the
+  // old default shell.
+  const isBoard = await cdp.evaluate(
+    `document.querySelector('[data-testid="host-shell"][data-variant="board"]') !== null`,
+  );
+  if (isBoard) {
+    const menuOpened = await cdp.evaluate(`(() => {
+      const button = Array.from(document.querySelectorAll('.bd-chat-head .bd-btn'))
+        .find((node) => (node.textContent || '').trim() === '面板');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!menuOpened) fail('browser-check: the board host has no panel menu');
+    await waitSelector(cdp, '.mo-host-menu', timeoutMs, 'the board panel menu');
+    const workbench = await cdp.evaluate(`(() => {
+      const button = Array.from(document.querySelectorAll('.bd-menu-actions button'))
+        .find((node) => (node.textContent || '').trim() === '可停靠工作台');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!workbench) fail('browser-check: the board menu has no dockable workbench action');
+    await waitSelector(cdp, '.mo-host-preset', timeoutMs, 'the dockable workbench presets');
+  }
   const switched = await cdp.evaluate(`(() => {
     const button = Array.from(document.querySelectorAll('.mo-host-preset'))
       .find((node) => (node.textContent || '').trim() === '编程');

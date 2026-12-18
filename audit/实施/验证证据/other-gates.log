@@ -1,0 +1,5 @@
+node --test scripts/checks/check-protocol.test.cjs => exit=0 :: # duration_ms 547.7561
+node --check tests/browser/check.mjs => exit=0 :: 
+node --test scripts/checks/check-quality.test.cjs => exit=0 :: # duration_ms 508.7296
+node scripts/checks/check-plugin-example.cjs => exit=0 :: check-plugin-example: ok (initialize, tools/list, greet, shutdown)
+cargo run -p h-agent-cli -- eval => exit=0 :: 4/4 tasks passed; correctness 4/4, latency probes 0/0

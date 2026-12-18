@@ -345,6 +345,15 @@ impl Server {
         if request.method != "GET" {
             return Err(method_not_allowed("GET"));
         }
+        // Liveness is public: an unauthenticated caller only sees that the
+        // process is alive and which wire protocol it speaks. Build version and
+        // uptime stay behind the same token as the rest of the control plane.
+        if self.authorize(request).is_err() {
+            return Ok(Response::json(
+                200,
+                &json!({ "status": "ok", "protocol": VERSION }),
+            ));
+        }
         let uptime = self.shared.started.elapsed().as_millis() as i64;
         Ok(Response::json(
             200,

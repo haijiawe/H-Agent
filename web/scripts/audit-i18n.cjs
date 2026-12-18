@@ -1,31 +1,44 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, '..', 'src');
-const text = fs.readFileSync(path.join(root, 'i18n.ts'), 'utf8').replace(/^\uFEFF/, '');
-// The English tables moved to `i18n.en.ts` when they became a lazy chunk. This
-// script parses text rather than an AST, so it has to be told where they are:
-// reading only `i18n.ts` now finds no translations and reports every CJK value
-// as missing, which is a false alarm rather than a finding.
-const enText = fs.readFileSync(path.join(root, 'i18n.en.ts'), 'utf8').replace(/^\uFEFF/, '');
-const zhStart = text.indexOf('const ZH: Record<string, string> = {');
-const zhClose = /\r?\n\};/.exec(text.slice(zhStart));
-const zhEnd = zhStart + (zhClose ? zhClose.index : text.length);
-const zh = {};
-for (const m of text.slice(zhStart, zhEnd).matchAll(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$/gm)) zh[JSON.parse('"' + m[1] + '"')] = JSON.parse('"' + m[2] + '"');
-const enStart = enText.indexOf('const EN_BY_ZH: Record<string, string> = {');
-const enClose = /\r?\n\};/.exec(enText.slice(enStart));
-const enEnd = enStart + (enClose ? enClose.index : enText.length);
-const en = {};
-for (const m of enText.slice(enStart, enEnd).matchAll(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$/gm)) {
-  const key = JSON.parse('"' + m[1] + '"');
-  const value = JSON.parse('"' + m[2] + '"');
-  en[key] = value;
+// The copy tables were split by domain in D-01: Chinese lives in
+// `i18n.zh.<domain>.ts`, English in `i18n.en.<domain>.ts`, and `i18n.ts` /
+// `i18n.en.ts` only keep the runtime and the merged maps. This script parses
+// text rather than an AST, so it reads every domain file and excludes all of
+// them from the call-site scan below.
+const names = fs.readdirSync(root);
+const zhFiles = names.filter((name) => /^i18n\.zh\..*\.ts$/.test(name)).sort();
+const enFiles = names.filter((name) => /^i18n\.en\..*\.ts$/.test(name)).sort();
+if (zhFiles.length === 0 || enFiles.length === 0) {
+  console.error('audit-i18n: missing i18n.zh.* / i18n.en.* domain files');
+  process.exit(1);
 }
-const keyedStart = enText.indexOf('const EN_EXTRA: Record<string, string> = {');
-const keyedClose = /\r?\n\};/.exec(enText.slice(keyedStart));
-const keyedEnd = keyedStart + (keyedClose ? keyedClose.index : enText.length);
+const zh = {};
+for (const name of zhFiles) {
+  const text = fs.readFileSync(path.join(root, name), 'utf8').replace(/^\uFEFF/, '');
+  for (const m of text.matchAll(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$/gm)) {
+    zh[JSON.parse('"' + m[1] + '"')] = JSON.parse('"' + m[2] + '"');
+  }
+}
+const en = {};
 const keyedEn = new Set();
-for (const m of enText.slice(keyedStart, keyedEnd).matchAll(/"([^"]+)"\s*:/g)) keyedEn.add(m[1]);
+for (const name of enFiles) {
+  const text = fs.readFileSync(path.join(root, name), 'utf8').replace(/^\uFEFF/, '');
+  let section = '';
+  for (const line of text.split(/\r?\n/)) {
+    if (/^export const EN_BY_ZH_/.test(line)) { section = 'by'; continue; }
+    if (/^export const EN_EXTRA_/.test(line)) { section = 'extra'; continue; }
+    const m = /^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$/.exec(line);
+    if (!m) continue;
+    if (section === 'by') {
+      const key = JSON.parse('"' + m[1] + '"');
+      const value = JSON.parse('"' + m[2] + '"');
+      en[key] = value;
+    } else if (section === 'extra') {
+      keyedEn.add(JSON.parse('"' + m[1] + '"'));
+    }
+  }
+}
 const missingEn = Object.entries(zh).filter(([key, value]) => /[\u4e00-\u9fff]/.test(value) && !en[value] && !keyedEn.has(key));
 
 const files = [];
@@ -36,7 +49,7 @@ function walk(dir) {
     if (stat.isDirectory()) {
       if (name === 'vendor' || name === 'test' || name === 'styles') continue;
       walk(full);
-    } else if ((name.endsWith('.ts') || name.endsWith('.tsx')) && !name.includes('.test.') && name !== 'i18n.ts') files.push(full);
+    } else if ((name.endsWith('.ts') || name.endsWith('.tsx')) && !name.includes('.test.') && !name.startsWith('i18n.') && name !== 'i18n.ts') files.push(full);
   }
 }
 walk(root);

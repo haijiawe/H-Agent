@@ -143,7 +143,7 @@ pub(super) fn static_response(name: &str, body: Vec<u8>, head_only: bool) -> Res
         // does not cover on newer browsers.
         return response.header("X-Frame-Options", "DENY").header(
             "Content-Security-Policy",
-            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-src 'self' http: https:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
         );
     }
     response
@@ -175,8 +175,11 @@ mod tests {
         };
         assert_eq!(header("X-Frame-Options"), Some("DENY"));
         assert_eq!(header("X-Content-Type-Options"), Some("nosniff"));
-        assert!(header("Content-Security-Policy")
-            .is_some_and(|value| value.contains("frame-ancestors 'none'")));
+        assert!(header("Content-Security-Policy").is_some_and(|value| {
+            value.contains("default-src 'self'")
+                && value.contains("script-src 'self'")
+                && value.contains("frame-ancestors 'none'")
+        }));
     }
 
     #[test]

@@ -1,0 +1,6 @@
+F-01 修复后 headless Chrome DOM 探测（release 二进制 + 临时 H_AGENT_HOME/workspace）:
+- 页面 URL: http://127.0.0.1:<port>/?token=<redacted>#/host
+- dump-dom 长度: 14392
+- has_host_shell=True
+- .mo-host-preset 按钮: 通用、编程
+=> 新 CSP 下宿主壳与前端 chunk 正常加载渲染。tests/browser/check.mjs 全量门禁另因 'the host has no Coding preset' 失败（该脚本自身顺序/语言状态问题，与 CSP 无关；见 F-01-browser-gate.log）。

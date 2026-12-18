@@ -260,9 +260,7 @@ fn apply_worker_tools(
     }
     let allow = h_agent_subagent::tools::allow_list(spec, dir)?;
     sub.tools = Some(h_agent_subagent::tools::builtin_runner(
-        workspace,
-        dir,
-        sub.limits,
+        workspace, dir, sub.limits,
     ));
     sub.tool_filter = Some(h_agent_subagent::tools::filter(allow));
     Ok(())
@@ -1033,7 +1031,10 @@ mod tests {
         };
         apply_worker_tools(&mut sub, &opt, ".", &std::env::temp_dir()).expect("none");
         assert!(sub.tools.is_none());
-        assert_eq!(sub.tool_filter.as_ref().and_then(|f| f.allow.clone()), Some(Vec::new()));
+        assert_eq!(
+            sub.tool_filter.as_ref().and_then(|f| f.allow.clone()),
+            Some(Vec::new())
+        );
     }
 
     #[test]

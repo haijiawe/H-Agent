@@ -22,7 +22,7 @@ the Rust signatures live in the crates' README.md files.
 > **`--json`** 出现时输出稳定的键集而不是给人看的排版，脚本应该只用这种形态。
 >
 > 改动时必须同步两处：① `crates/cli/src/lib.rs` 的 `USAGE` 常量——
-> `crates/cli/tests/cli.rs` 的 `usage_is_byte_equal_to_the_frozen_contract` 会逐字节比对它；
+> `crates/cli/tests/cli/observability.rs` 的 `usage_is_byte_equal_to_the_frozen_contract` 会逐字节比对它；
 > ② 本文对应的那一节。只改代码不改本文，或者只改本文不改代码，都会红。
 
 Status: **normative for the commands that exist today**, as implemented by the
@@ -197,7 +197,7 @@ twenty-four two-space-indented command lines padded so descriptions start in the
 column, a blank line, then the `docs:` line. The block ends with a single `\n`.
 Nothing is written to stderr, and no config or filesystem access happens.
 
-`crates/cli/tests/cli.rs` pins this text byte-for-byte against the constant the
+`crates/cli/tests/cli/observability.rs` pins this text byte-for-byte against the constant the
 binary prints, so the two cannot drift: adding a command means editing the
 constant, this block and that test in one change.
 
