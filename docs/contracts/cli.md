@@ -3082,7 +3082,7 @@ The columns are `name` (durable sibling name), `child` (child session id, and th
 `--json` prints a JSON array of catalog payloads, each `{version, childId, mode,
 label?, name?}` — the row shape from events-v1 §4.0.5.
 
-### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--receipt] [--data-dir <dir>]`
+### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--receipt] [--tools <spec>] [--workspace <dir>] [--data-dir <dir>]`
 
 Appends one turn to a **continuable** child and prints its answer. This is the
 same cold resume the `subagent` tool's `resume` argument performs (a child is
@@ -3097,7 +3097,19 @@ fails closed, so a turn can only produce one receipt. Each resumed turn is asked
 again, so a `continuable` child can submit several and the later one wins;
 `GET /api/sessions/{id}/subagents` reports the last.
 
-### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--data-dir <dir>]`
+`--tools` picks the builtin tools the child may call. Omitted or `read-only`
+gives the read-only set (`fs_read`, `fs_glob`, `fs_grep`, `repo_map`,
+`read_pdf`, `read_image`, `data_inspect`): it can look at the workspace and
+cite real files, and cannot write or execute; `none` gives no tools; a
+comma-separated list of builtin names (e.g. `fs_read,fs_write`) widens it
+explicitly, and a name this process cannot build is a usage error (exit 2).
+`--workspace <dir>` is the directory the child works in (default: the current
+directory); on `prompt` the workspace recorded in the child's own log wins and
+this flag is only the fallback. On resume the surface is narrowed by the
+`toolFilter` recorded on the child's descriptor: a child created with write
+tools still gets them, one created without them stays read-only.
+
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--tools <spec>] [--workspace <dir>] [--data-dir <dir>]`
 
 Creates one child for a catalog row the caller already recorded — this is the
 process the browser's "new subagent" button starts, so it never writes the
@@ -3106,9 +3118,12 @@ is a usage error. The mode decides whether the child can be continued: a
 `continuable` child leaves its log open at `turn/end`, so `subagent prompt` can
 append another turn after an interruption, a crash or a spent token budget,
 while a `one-shot` child writes `session/end` and is finished. `--receipt` means
-what it means on `prompt`, for this first turn. The child builds no tool
-registry: it is a conversation branch, not a second coding agent — `--receipt`
-is the one exception, registering `structured_output` as its only terminal tool.
+what it means on `prompt`, for this first turn. The child runs with the builtin
+tool set `--tools` picks (read-only by default, same as `prompt`) inside
+`--workspace`; `--receipt` additionally registers `structured_output` as its
+terminal tool. Read-only means it can list, read and cite real files but cannot
+write or execute unless the caller names those tools; it never gets the nested
+delegation tool.
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 

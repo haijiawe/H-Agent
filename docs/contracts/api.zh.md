@@ -2148,8 +2148,11 @@ spawn 之后的失败属于日志。`404` 表示会话未知，`422` 表示必�
 `continuable`，其它值一律 `422`。`202` 回
 `{"session","child","name","accepted":true,"log"}`。**服务端**选 child id 与
 下一个 `agent-N` 名字，先把 `subagent/catalog` 行追加进父日志，然后才启动
-`h-agent subagent start --mode …`。子代理**没有工具**：这条路由是一个对话
-分支，不是带着父权限的第二个代理。
+`h-agent subagent start --mode … --tools read-only --workspace <工作区>`。子代理带一组
+**只读**内置工具（`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、
+`data_inspect`），在服务端本次的 `--workspace` 目录里工作：能看目录、读文件、在回执证据里
+引用真实文件，但不能写、不能执行，也不会获得嵌套派工工具；`--receipt` 仍让它以
+`structured_output` 交回回执。
 
 `mode` 是调用方唯一真正要做的选择。`continuable` 子代理在每次 `turn/end` 之后
 不关闭日志，所以之后可以用 `…/prompt` 再追加一轮——被中断、进程崩了、额度用尽，

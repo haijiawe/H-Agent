@@ -2534,8 +2534,12 @@ omitted) or `continuable`, and a value outside those two is `422`. `202`
 answers `{"session","child","name","accepted":true,"log"}`. The **server**
 chooses the child id and the next `agent-N` name, writes the
 `subagent/catalog` row into the parent log, and only then starts
-`h-agent subagent start --mode …`. The child has **no tools**: this route
-is a conversation branch, not a second agent with the parent's authority.
+`h-agent subagent start --mode … --tools read-only --workspace <workspace>`. The child
+runs with the **read-only** builtin tool set (`fs_read`, `fs_glob`, `fs_grep`,
+`repo_map`, `read_pdf`, `read_image`, `data_inspect`) inside the server's own
+`--workspace`: it can list the directory, read files and cite real files in its
+receipt, and cannot write, execute or delegate further; `--receipt` still makes
+it submit the handoff receipt through `structured_output`.
 
 The mode is the caller's one real choice. A `continuable` child leaves its log
 open at every `turn/end`, so a later `…/prompt` can append another turn after an

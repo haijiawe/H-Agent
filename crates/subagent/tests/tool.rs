@@ -26,6 +26,17 @@ fn spec_is_valid_and_acceptable_to_the_provider_request() {
     assert!(props.contains_key("prompt"));
     assert!(props.contains_key("system"));
     assert!(props.contains_key("model"));
+    assert!(props.contains_key("receipt"));
+    assert!(props.contains_key("brief"));
+    assert_eq!(props["receipt"]["type"], json!("boolean"));
+    assert_eq!(props["brief"]["type"], json!("object"));
+    assert_eq!(props["brief"]["additionalProperties"], json!(false));
+    for field in ["goal", "context", "files", "constraints", "avoid", "done"] {
+        assert!(
+            props["brief"]["properties"].get(field).is_some(),
+            "brief.{field} missing"
+        );
+    }
 
     let req = Request {
         model: "test-model".into(),

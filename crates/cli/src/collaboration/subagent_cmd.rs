@@ -47,6 +47,13 @@ flags:
   --receipt            require a structured receipt (`structured_output`) at the
                        end of every turn, so the caller can read the result as
                        `answer`/`evidence`/`tried`/`open`/`next` instead of prose
+  --tools <spec>       which builtin tools `start` and `prompt` give the child:
+                       `read-only` (the default: fs_read, fs_glob, fs_grep,
+                       repo_map, read_pdf, read_image, data_inspect), `none`, or
+                       a comma-separated list of builtin names (fs_read,
+                       fs_write, fs_edit, fs_apply_patch, shell, ...)
+  --workspace <dir>    the workspace directory the child works in (`start`,
+                       `prompt`; default: the current directory)
   --model <name>       override the model for `prompt`
   --as <id|user>       who is asking, for `interrupt` (default: user)
   --data-dir <dir>     data directory (default: the h home's configured dataDir)
@@ -59,10 +66,19 @@ exit codes: 0 ok, 1 failure, 2 usage
 ";
 
 const VALUE_FLAGS: &[&str] = &[
-    "data-dir", "session", "text", "model", "as", "child", "name", "mode",
+    "data-dir",
+    "session",
+    "text",
+    "model",
+    "as",
+    "child",
+    "name",
+    "mode",
+    "tools",
+    "workspace",
 ];
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Options {
     json: bool,
     data_dir: String,
@@ -74,6 +90,12 @@ struct Options {
     name: String,
     mode: String,
     receipt: bool,
+    /// `--tools`: `read-only`, `none`, or a comma-separated builtin allow-list.
+    /// Empty means "not given": `start`/`prompt` default it to `read-only`,
+    /// `worker` keeps it empty (no tool registry, the historical behaviour).
+    tools: String,
+    /// `--workspace`: the directory the child reads and writes.
+    workspace: String,
     positionals: Vec<String>,
 }
 
@@ -98,8 +120,18 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "tree" => tree(&opt, &rest, stdout, stderr),
         "resolve" => resolve(&opt, &rest, stdout, stderr),
         "timing" => timing(&opt, &rest, stdout, stderr),
-        "prompt" => prompt(&opt, &rest, stdout, stderr),
-        "start" => start(&opt, stdout, stderr),
+        "prompt" => {
+            if let Err(code) = check_tools(&opt, stderr) {
+                return code;
+            }
+            prompt(&opt, &rest, stdout, stderr)
+        }
+        "start" => {
+            if let Err(code) = check_tools(&opt, stderr) {
+                return code;
+            }
+            start(&opt, stdout, stderr)
+        }
         "providers" => providers(&opt, stdout),
         "interrupt" => interrupt(&opt, &rest, stdout, stderr),
         "worker" => worker(stdout),
@@ -155,6 +187,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "name" => opt.name = take(&mut i)?,
             "mode" => opt.mode = take(&mut i)?,
             "receipt" => opt.receipt = true,
+            "tools" => opt.tools = take(&mut i)?,
+            "workspace" => opt.workspace = take(&mut i)?,
             other => {
                 let _ = writeln!(stderr, "h-agent subagent: unknown flag --{other}");
                 return Err(EXIT_USAGE);
@@ -487,6 +521,47 @@ fn timing_line(timing: &h_agent_subagent::Timing) -> String {
 }
 
 /// Build the provider, data directory and empty-system options shared by the
+/// `start` and `prompt` default `--tools` to the read-only set: a child that a
+/// person or the board starts should be able to see the workspace, and must
+/// not be able to write or execute unless the caller asks for those tools by
+/// name.
+fn child_options(opt: &Options) -> Options {
+    let mut child = opt.clone();
+    if child.tools.trim().is_empty() {
+        child.tools = "read-only".to_string();
+    }
+    child
+}
+
+/// `--workspace` when given, the current directory otherwise. The server
+/// passes the session's workspace explicitly, because a spawned process would
+/// otherwise inherit the server's own start-up directory.
+fn workspace_of(opt: &Options) -> String {
+    if !opt.workspace.trim().is_empty() {
+        opt.workspace.trim().to_string()
+    } else {
+        std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+/// Reject an unknown `--tools` name as a usage error before any model runs.
+fn check_tools(opt: &Options, stderr: &mut dyn Write) -> std::result::Result<(), i32> {
+    let spec = if opt.tools.trim().is_empty() {
+        "read-only"
+    } else {
+        opt.tools.trim()
+    };
+    let dir = resolve_data_dir(opt).unwrap_or_else(|_| PathBuf::from("."));
+    h_agent_subagent::tools::allow_list(spec, &dir)
+        .map(|_| ())
+        .map_err(|message| {
+            let _ = writeln!(stderr, "h-agent subagent: --tools: {message}");
+            EXIT_USAGE
+        })
+}
+
 /// one-shot and server-created subagent runners.
 fn runner_options(
     opt: &Options,
@@ -500,7 +575,7 @@ fn runner_options(
         resolve_data_dir(opt).map_err(|_| "cannot resolve the data directory".to_string())?;
     let mut sub = h_agent_subagent::Options::new(
         provider,
-        data_dir,
+        data_dir.clone(),
         workspace.to_string(),
         model.to_string(),
     );
@@ -510,6 +585,21 @@ fn runner_options(
     // the result back out of the child log instead of parsing prose.
     if opt.receipt {
         sub.structured_schema = Some(h_agent_subagent::receipt::schema());
+    }
+    // `--tools` decides the child's surface. The registry is built whole and
+    // narrowed by `tool_filter` when the child's tools are assembled, so a
+    // resumed child can still receive the allow-list its own descriptor fixed
+    // at creation, not only the allow-list this invocation names.
+    let tools_spec = opt.tools.trim();
+    if tools_spec == "none" {
+        sub.tools = None;
+        sub.tool_filter = Some(h_agent_subagent::tools::filter(Vec::new()));
+    } else if !tools_spec.is_empty() {
+        let allow = h_agent_subagent::tools::allow_list(tools_spec, &data_dir)?;
+        sub.tools = Some(h_agent_subagent::tools::builtin_runner(
+            workspace, &data_dir, sub.limits,
+        ));
+        sub.tool_filter = Some(h_agent_subagent::tools::filter(allow));
     }
     Ok(sub)
 }
@@ -538,10 +628,9 @@ fn prompt(opt: &Options, rest: &[String], stdout: &mut dyn Write, stderr: &mut d
     } else {
         cfg.as_ref().map(|c| c.model.clone()).unwrap_or_default()
     };
-    let workspace = std::env::current_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let runner = match build_runner(opt, &workspace, &model) {
+    let workspace = workspace_of(opt);
+    let opt = child_options(opt);
+    let runner = match build_runner(&opt, &workspace, &model) {
         Ok(runner) => runner,
         Err(message) => {
             let _ = writeln!(stderr, "h-agent subagent: {message}");
@@ -562,10 +651,11 @@ fn prompt(opt: &Options, rest: &[String], stdout: &mut dyn Write, stderr: &mut d
 
 /// Create one child whose catalog row the server already wrote.
 ///
-/// The child builds no tool registry: this command is the orchestration half of
-/// the browser's "new subagent" button, and a coding executor belongs to a
-/// session runner, not to a detached process. The child can still read a prompt
-/// and answer, and its own log is the transcript the tree route serves.
+/// The child gets its own builtin tool surface, narrowed by `--tools` (the
+/// read-only set by default) inside `--workspace`, so a server-started child
+/// can look at the workspace and cite real files instead of guessing. It is
+/// still not a second coding agent unless the caller names writing tools: the
+/// default cannot create, edit, delete or execute.
 fn build_start_runner(
     opt: &Options,
     workspace: &str,
@@ -600,10 +690,9 @@ fn start(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     } else {
         cfg.as_ref().map(|c| c.model.clone()).unwrap_or_default()
     };
-    let workspace = std::env::current_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let runner = match build_start_runner(opt, &workspace, &model) {
+    let workspace = workspace_of(opt);
+    let opt = child_options(opt);
+    let runner = match build_start_runner(&opt, &workspace, &model) {
         Ok(runner) => runner,
         Err(message) => {
             let _ = writeln!(stderr, "h-agent subagent: {message}");

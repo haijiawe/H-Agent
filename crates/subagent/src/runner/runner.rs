@@ -2399,6 +2399,27 @@ impl ToolRunner for ChildToolRunner {
     }
 }
 
+/// A ready-made runner for a child that has no parent runner to inherit from
+/// (a server-spawned `h-agent subagent start` process).
+///
+/// No policy and no approver: the registry holds only what the caller's
+/// allow-list permits, so the allow-list is the policy. The executor still
+/// runs every call in `workspace` and applies the same limits as an inherited
+/// runner.
+pub(crate) fn standalone_runner(
+    registry: Arc<Registry>,
+    limits: Limits,
+    workspace: String,
+) -> Arc<dyn ToolRunner> {
+    Arc::new(ChildToolRunner {
+        registry,
+        policy: None,
+        approver: None,
+        limits,
+        workspace,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

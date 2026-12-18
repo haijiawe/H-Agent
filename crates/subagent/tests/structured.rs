@@ -155,3 +155,154 @@ fn a_per_call_schema_argument_reaches_the_child() {
         "a per-call schema must still register the terminal tool"
     );
 }
+
+/// `receipt: true` is the shortcut for the built-in handoff receipt: the child
+/// is offered `structured_output` with the receipt schema, and the submitted
+/// object comes back both in `meta.structured` and as the parsed output.
+#[test]
+fn receipt_true_uses_the_builtin_receipt_schema() {
+    let dir = TempDir::new("receipt-shortcut");
+    let receipt = json!({
+        "answer": "顶层有 2 个目录和 1 个文件",
+        "evidence": [{"file": "README.md", "line": 1, "note": "目录说明"}],
+        "tried": [],
+        "open": [],
+        "next": "按目录顺序逐个读"
+    });
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(vec![
+            tool_delta(0, "tc-1", STRUCTURED_OUTPUT_TOOL, &receipt.to_string()),
+            stop("tool_calls"),
+        ]),
+        text_response("done"),
+    ]));
+    let runner = make_runner(&dir, provider.clone(), None);
+
+    let res = call_tool(
+        &runner,
+        "call-1",
+        json!({"prompt": "看看顶层", "receipt": true}),
+    );
+
+    assert!(
+        res.is_ok(),
+        "a submitted receipt must be a success: {res:?}"
+    );
+    assert_eq!(res.meta["structured"], receipt);
+    let parsed: Value = serde_json::from_str(&res.output).expect("output is JSON");
+    assert_eq!(parsed, receipt);
+    let terminal = provider.requests()[0]
+        .tools
+        .iter()
+        .find(|t| t.name == STRUCTURED_OUTPUT_TOOL)
+        .expect("structured_output advertised")
+        .clone();
+    assert!(
+        terminal.schema["required"] == json!(["answer"]),
+        "the receipt schema requires `answer`: {}",
+        terminal.schema
+    );
+    for field in ["answer", "evidence", "tried", "open", "next"] {
+        assert!(
+            terminal.schema["properties"].get(field).is_some(),
+            "{field} missing from the receipt schema"
+        );
+    }
+}
+
+#[test]
+fn receipt_and_schema_together_are_refused() {
+    let dir = TempDir::new("receipt-schema-both");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("never runs")]));
+    let runner = make_runner(&dir, provider.clone(), None);
+
+    let res = call_tool(
+        &runner,
+        "call-1",
+        json!({"prompt": "x", "receipt": true, "schema": result_schema()}),
+    );
+
+    assert_eq!(res.code, "bad_args", "{res:?}");
+    assert!(res.output.contains("mutually exclusive"), "{}", res.output);
+    assert!(provider.requests().is_empty(), "no model call may happen");
+}
+
+/// A `brief` is rendered under the prompt as the child's first user message:
+/// task first, then the handoff sheet with only the sections that were filled.
+#[test]
+fn a_brief_is_rendered_into_the_child_first_message() {
+    let dir = TempDir::new("brief-rendered");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("done")]));
+    let runner = make_runner(&dir, provider.clone(), None);
+
+    let res = call_tool(
+        &runner,
+        "call-1",
+        json!({
+            "prompt": "列出 demo-workspace 的顶层目录。",
+            "brief": {
+                "goal": "确认工作区顶层有哪些目录",
+                "context": "父代理已经看过 Cargo.toml，没有额外的 workspace 成员。",
+                "files": ["Cargo.toml", "crates/"],
+                "constraints": ["只读，不要改任何文件"],
+                "avoid": ["别再跑 cargo build"],
+                "done": "给出顶层目录清单和依据文件"
+            }
+        }),
+    );
+
+    assert!(res.is_ok(), "{res:?}");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let content = &requests[0].messages.last().unwrap().content;
+    assert!(
+        content.starts_with("列出 demo-workspace 的顶层目录。"),
+        "{content}"
+    );
+    assert!(content.contains("**交接单（父代理附上）**"), "{content}");
+    assert!(
+        content.contains("**目标**：确认工作区顶层有哪些目录"),
+        "{content}"
+    );
+    assert!(content.contains("父代理已经看过 Cargo.toml"), "{content}");
+    assert!(content.contains("- `Cargo.toml`"), "{content}");
+    assert!(content.contains("- 只读，不要改任何文件"), "{content}");
+    assert!(content.contains("- 别再跑 cargo build"), "{content}");
+    assert!(
+        content.contains("**完成标准**：给出顶层目录清单和依据文件"),
+        "{content}"
+    );
+}
+
+#[test]
+fn an_unknown_brief_field_is_bad_args_before_any_model_call() {
+    let dir = TempDir::new("brief-unknown");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("never runs")]));
+    let runner = make_runner(&dir, provider.clone(), None);
+
+    let res = call_tool(
+        &runner,
+        "call-1",
+        json!({"prompt": "x", "brief": {"goals": "typo"}}),
+    );
+
+    assert_eq!(res.code, "bad_args", "{res:?}");
+    assert!(res.output.contains("goals"), "{}", res.output);
+    assert!(provider.requests().is_empty(), "no model call may happen");
+}
+
+/// Without a brief the child's first message is exactly the prompt: the
+/// handoff sheet is additive, never a second copy of the task.
+#[test]
+fn without_a_brief_the_prompt_is_sent_unchanged() {
+    let dir = TempDir::new("brief-absent");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("done")]));
+    let runner = make_runner(&dir, provider.clone(), None);
+
+    let res = call_tool(&runner, "call-1", json!({"prompt": "just the task"}));
+
+    assert!(res.is_ok(), "{res:?}");
+    let requests = provider.requests();
+    let content = &requests[0].messages.last().unwrap().content;
+    assert_eq!(content, "just the task");
+}

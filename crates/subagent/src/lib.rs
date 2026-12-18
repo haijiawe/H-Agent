@@ -38,7 +38,9 @@ pub mod lock;
 #[path = "lifecycle/options.rs"]
 pub mod options;
 
+pub mod brief;
 pub mod receipt;
+pub mod tools;
 
 #[path = "runner/backend.rs"]
 pub mod backend;

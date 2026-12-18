@@ -30,7 +30,7 @@ pub const CODE_DEPTH_EXCEEDED: &str = "depth_exceeded";
 /// calling `structured_output`. This is a failure, never a success.
 pub const CODE_BAD_OUTPUT: &str = "bad_output";
 
-const DESCRIPTION: &str = "Delegate a self-contained, small task to a child agent. By default the child starts with a fresh context and does not see this conversation; set inherit:\"fork\" only when the child must continue from this conversation's completed turns (a one-time snapshot, not a live link). Use only for independent research you can specify from scratch or work that genuinely needs the existing context; do NOT delegate tasks you can do directly, or tasks requiring approval (children fail closed and cannot ask).";
+const DESCRIPTION: &str = "Delegate a self-contained, small task to a child agent. By default the child starts with a fresh context and does not see this conversation; set inherit:\"fork\" only when the child must continue from this conversation's completed turns (a one-time snapshot, not a live link). Attach a `brief` handoff sheet (what you already did and found, files to start from, constraints, dead ends, what done looks like) so the child does not re-read or re-try your work; set `receipt:true` to get the handoff receipt back as structured JSON (answer, evidence, tried, open, next). Use only for independent research you can specify from scratch or work that genuinely needs the existing context; do NOT delegate tasks you can do directly, or tasks requiring approval (children fail closed and cannot ask).";
 
 /// The tool's JSON Schema. A fresh tree on every call so a caller cannot
 /// mutate a cached schema and poison later requests.
@@ -54,6 +54,11 @@ pub fn tool_schema() -> Value {
                 "type": "object",
                 "description": "Optional JSON schema (subset: type/required/properties/items). When present the child must finish by calling structured_output with arguments that satisfy it; the result comes back structured."
             },
+            "receipt": {
+                "type": "boolean",
+                "description": "Shortcut for the built-in handoff receipt schema: the child must finish by submitting {answer, evidence:[{file,line,note}], tried, open, next}, and the result comes back as that JSON. Use it whenever you need to know what the child concluded and on what evidence, so you can decide the next step. Cannot be combined with `schema`."
+            },
+            "brief": crate::brief::schema(),
             "continuable": {
                 "type": "boolean",
                 "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with resume (foreground or background). Defaults to false (one-shot). Set true for long or multi-step work that may be interrupted, so the same session can continue instead of starting over."
@@ -117,6 +122,14 @@ pub struct DelegateArgs {
     /// Optional per-call result schema; overrides `Options::structured_schema`.
     #[serde(default)]
     pub schema: Option<Value>,
+    /// Require the built-in handoff receipt (`crate::receipt::schema()`).
+    /// Mutually exclusive with `schema`.
+    #[serde(default)]
+    pub receipt: bool,
+    /// Optional handoff sheet rendered under `prompt` as the child's first
+    /// user message. See [`crate::brief`].
+    #[serde(default)]
+    pub brief: Option<Value>,
     /// When true the child is created continuable: its log is left open (no
     /// `session/end`) so a later `Runner::resume` can append another turn.
     #[serde(default)]
@@ -184,16 +197,35 @@ impl Tool for DelegateTool {
         if args.prompt.trim().is_empty() {
             return ToolResult::error(ERR_BAD_ARGS, "subagent: prompt must not be empty");
         }
+        if args.receipt && args.schema.is_some() {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                "subagent: receipt and schema are mutually exclusive; receipt is the built-in handoff receipt schema",
+            );
+        }
+        // A brief is rendered under the prompt (both for a fresh child and for a
+        // resume turn, where it is this turn's handoff); the prompt stays the
+        // task itself and is required even when a brief is given.
+        let brief = match &args.brief {
+            Some(value) => match crate::brief::Brief::parse(value) {
+                Ok(brief) => brief,
+                Err(error) => {
+                    return ToolResult::error(ERR_BAD_ARGS, format!("subagent: {error}"));
+                }
+            },
+            None => crate::brief::Brief::default(),
+        };
+        let prompt = brief.render(&args.prompt);
 
         // A resume continues an existing continuable child's log. It shares the
         // cancellation and pool paths with a fresh delegation, but it cannot
         // change the schema (that was fixed when the child was created) and it
         // writes no new catalog row (the child already has one).
         if !args.resume.trim().is_empty() {
-            if args.schema.is_some() {
+            if args.schema.is_some() || args.receipt {
                 return ToolResult::error(
                     ERR_BAD_ARGS,
-                    "subagent: resume cannot set schema; the schema is fixed when the child is created",
+                    "subagent: resume cannot set schema or receipt; the schema is fixed when the child is created",
                 );
             }
             if args.tools.is_some() || !args.persona.trim().is_empty() {
@@ -212,7 +244,7 @@ impl Tool for DelegateTool {
                 let id = args.resume.trim().to_string();
                 return match self.runner.spawn_resume(
                     &id,
-                    &args.prompt,
+                    &prompt,
                     &args.system,
                     &args.model,
                 ) {
@@ -242,7 +274,7 @@ impl Tool for DelegateTool {
             };
             let run =
                 self.runner
-                    .resume(args.resume.trim(), &args.prompt, &args.system, &args.model);
+                    .resume(args.resume.trim(), &prompt, &args.system, &args.model);
             drop(release);
             drop(unregister);
             return match run {
@@ -257,13 +289,17 @@ impl Tool for DelegateTool {
             };
         }
 
-        // A per-call schema overrides whatever the runner was built with. The
-        // effective schema drives both the child's terminal tool and how this
-        // result is shaped (a missing submission becomes `bad_output`).
-        let schema = args
-            .schema
-            .clone()
-            .or_else(|| self.runner.options().structured_schema.clone());
+        // A per-call schema (or the receipt shortcut) overrides whatever the
+        // runner was built with. The effective schema drives both the child's
+        // terminal tool and how this result is shaped (a missing submission
+        // becomes `bad_output`).
+        let schema = if args.receipt {
+            Some(crate::receipt::schema())
+        } else {
+            args.schema
+                .clone()
+                .or_else(|| self.runner.options().structured_schema.clone())
+        };
 
         let canceller = &self.runner.options().canceller;
         if canceller.is_cancelled() {
@@ -330,7 +366,7 @@ impl Tool for DelegateTool {
             };
             return match self.runner.spawn_prepared(
                 ctx,
-                &args.prompt,
+                &prompt,
                 &args.system,
                 &args.model,
                 None,
@@ -437,7 +473,7 @@ impl Tool for DelegateTool {
         };
         let run = self.runner.run_child(
             &ctx,
-            &args.prompt,
+            &prompt,
             &args.system,
             &args.model,
             schema.clone(),

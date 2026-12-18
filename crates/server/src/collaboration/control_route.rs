@@ -192,8 +192,10 @@ pub struct PrPublishReply {
 
 /// `POST /api/sessions/{id}/subagents`: create one new child session.
 ///
-/// The child runs without tools (`h-agent subagent start`), because this process
-/// cannot assemble a per-session executor for another process. The reply says
+/// The child is started as a separate `h-agent subagent start` process. It gets
+/// its own builtin tool surface (the read-only set by default) inside the
+/// session's workspace, so it can look at the workspace and cite real files; it
+/// cannot write or execute unless the spawner names those tools. The reply says
 /// what was started; the tree route shows the child and its own log.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -573,8 +575,9 @@ pub trait Admin: Send + Sync {
 
     /// Start one new child of `parent`. The caller has already chosen and
     /// recorded the child id and name; the implementation must use both. The
-    /// child has no tool runner: `h-agent subagent start` builds a conversation
-    /// child, not a second coding agent.
+    /// child is `h-agent subagent start` run in the session's workspace with
+    /// the read-only builtin tool set (and the receipt schema), so it can read
+    /// and cite files without being able to write or execute.
     fn spawn_subagent(
         &self,
         parent: &str,

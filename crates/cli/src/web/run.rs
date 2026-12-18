@@ -590,6 +590,7 @@ fn fill_server_admins(
         data_dir.to_path_buf(),
         Arc::clone(&run.packs),
         run.model.clone(),
+        PathBuf::from(&run.workspace_str),
     )
     .ok()
     .map(|control| std::sync::Arc::new(control) as h_agent_server::control_route::AdminHandle);

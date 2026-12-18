@@ -35,6 +35,10 @@ pub struct Control {
     /// model was ever named), and `subagent start` refuses to guess: an empty
     /// model is a hard error inside the child.
     model: String,
+    /// The workspace directory this server was started for. A spawned child
+    /// would otherwise inherit the server's start-up directory, which is not
+    /// the workspace its session belongs to.
+    workspace: PathBuf,
     /// The live pack set shared with the web runner. Saving a definition reloads
     /// this set, so the next session can pick it without a process restart.
     packs: Option<Arc<crate::workbenches::Packs>>,
@@ -118,11 +122,13 @@ impl Control {
         data_dir: PathBuf,
         packs: Arc<crate::workbenches::Packs>,
         model: String,
+        workspace: PathBuf,
     ) -> std::io::Result<Control> {
         Ok(Control {
             data_dir,
             program: std::env::current_exe()?,
             model,
+            workspace,
             packs: Some(packs),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
@@ -272,6 +278,7 @@ impl Admin for Control {
         }
         let (path, log) = self.log_file("subagents", child)?;
         let data_dir = self.data_dir.to_string_lossy().into_owned();
+        let workspace = self.workspace.to_string_lossy().into_owned();
         let mode = request.mode.trim();
         let mut args: Vec<&str> = vec![
             "subagent",
@@ -287,6 +294,14 @@ impl Admin for Control {
             // A child started from the board owes a receipt: the parent session
             // can then show `answer` without reading the whole child log.
             "--receipt",
+            // Read-only by default: the child can look at the session's
+            // workspace and cite real files, and cannot write or execute.
+            "--tools",
+            "read-only",
+            // Without this the child inherits the server's own start-up
+            // directory instead of the workspace its session belongs to.
+            "--workspace",
+            &workspace,
         ];
         if !mode.is_empty() {
             args.push("--mode");
@@ -320,7 +335,19 @@ impl Admin for Control {
     fn prompt_child(&self, _parent: &str, child: &str, text: &str) -> Result<PromptReply, Problem> {
         let (_path, log) = self.log_file("subagents", child)?;
         let data_dir = self.data_dir.to_string_lossy().into_owned();
-        let mut args: Vec<&str> = vec!["subagent", "prompt", child, "--text", text, "--receipt"];
+        let workspace = self.workspace.to_string_lossy().into_owned();
+        let mut args: Vec<&str> = vec![
+            "subagent",
+            "prompt",
+            child,
+            "--text",
+            text,
+            "--receipt",
+            // The child's own log carries the workspace it was created in; this
+            // is the fallback for a log that predates the field.
+            "--workspace",
+            &workspace,
+        ];
         // Same reason as spawn: a child process has no config to fall back on, and
         // `subagent prompt` refuses to build a runner around an empty model.
         if !self.model.trim().is_empty() {
@@ -1002,6 +1029,8 @@ mod tests {
         let control = Control {
             data_dir: root.clone(),
             program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
             packs: None,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),

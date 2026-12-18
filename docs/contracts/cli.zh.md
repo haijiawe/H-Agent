@@ -2608,7 +2608,7 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `--json` 打印一个 catalog payload 的 JSON 数组，每个
 `{version, childId, mode, label?, name?}`——events-v1 §4.0.5 里的行形状。
 
-### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--receipt] [--data-dir <dir>]`
+### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--receipt] [--tools <spec>] [--workspace <dir>] [--data-dir <dir>]`
 
 往一个 **continuable** 子会话追加一轮，并打印它的答案。这就是 `subagent` 工具的 `resume`
 参数所执行的那次冷恢复（一个子会话完全由它的持久日志驱动，所以一个不同的进程也能继续它）。
@@ -2621,15 +2621,25 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `continuable` 子会话因此可以交多张，后一张覆盖前一张；`GET /api/sessions/{id}/subagents`
 读的是最后一张。
 
-### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--data-dir <dir>]`
+`--tools` 决定这个子会话能用的内置工具，省略或 `read-only` 时给只读一组（`fs_read`、
+`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`）：能看工作区、
+能引用真实文件，但不能写也不能执行；`none` 不给任何工具；也可以写逗号分隔的内置工具名（如
+`fs_read,fs_write`）显式放宽，本进程构建不出来的名字是用法错误（退出码 2）。`--workspace <dir>`
+指定子会话的工作区目录，省略时用当前目录；`prompt` 续写时以子日志 `session/start` 里记下的
+工作区为准，这个 flag 只作回退。续写时工具表按子会话 descriptor 里记录的 `toolFilter` 过滤：
+创建时给了写工具的子会话续写时仍然拿得到，创建时没给的仍然只有只读。
+
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--tools <spec>] [--workspace <dir>] [--data-dir <dir>]`
 
 为调用方已经写好的目录行创建一个子会话——浏览器「新建子代理」按下的就是这个进程，所以它从不
 写父日志。`--mode` 是 `one-shot`（默认）或 `continuable`，其它值是用法错误。模式决定这个子会话
 之后还能不能被继续：`continuable` 子会话在 `turn/end` 之后不关闭日志，所以被中断、进程崩了或
 额度用尽之后，`subagent prompt` 还能再追加一轮；`one-shot` 子会话会写 `session/end`，就此结束。
 `--receipt` 与 `prompt` 上的同名 flag 同义，作用在这一轮。
-子会话不构建工具表：它是一个对话分支，不是第二个编码代理；唯独 `--receipt` 会让它注册
-`structured_output` 这一个终端工具。
+子会话带着 `--tools` 决定的内置工具表（默认只读，同 `prompt`）在 `--workspace` 指定的目录里
+工作；`--receipt` 另外注册 `structured_output` 这一个终端工具。默认只读的意思是能列目录、读
+文件、在回执的证据里写出真实文件，但不能改文件也不能执行命令——除非调用方在 `--tools` 里点名
+给出写工具；它不会自动获得嵌套派工工具。
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 
