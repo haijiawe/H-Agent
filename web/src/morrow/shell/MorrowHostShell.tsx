@@ -128,9 +128,11 @@ function HostDemoEmpty(): JSX.Element {
 function HostRunPanel({
   model,
   onOpenFile,
+  board = false,
 }: {
   model: MorrowShellModel;
   onOpenFile: (path: string, line?: number) => void;
+  board?: boolean;
 }): JSX.Element {
   const [planOpen, setPlanOpen] = useState(true);
   const workspace = model.sessions.find((session) => session.id === model.activeSessionId)?.workspace;
@@ -160,6 +162,7 @@ function HostRunPanel({
             presents={model.presents ?? []}
             {...(workspace === undefined ? {} : { workspace })}
             onOpenFile={onOpenFile}
+            board={board}
           />
         </Suspense>
       </div>
@@ -392,6 +395,7 @@ interface HostPanelActions {
   changesRequest: number;
   changesTurn: number | null;
   onOpenFile: (path: string, line?: number) => void;
+  board?: boolean;
 }
 
 function panelContent(
@@ -400,6 +404,7 @@ function panelContent(
   close: (id: HostPanelId) => void,
   actions: HostPanelActions,
   guardDemo = false,
+  board = false,
 ): JSX.Element {
   const onClose = (): void => close(id);
   const demoBlocked = guardDemo && model.source !== 'h';
@@ -436,7 +441,7 @@ function panelContent(
         </Suspense>
       );
     case 'run':
-      return <HostRunPanel model={panelModel} onOpenFile={actions.onOpenFile} />;
+      return <HostRunPanel model={panelModel} onOpenFile={actions.onOpenFile} board={board || actions.board === true} />;
     case 'plan':
       return <HostPlanPanel model={panelModel} />;
     case 'manuscript':
@@ -1188,12 +1193,12 @@ export function MorrowHostShell({
   }, [menuQuery]);
 
   const renderPanel = useCallback(
-    (id: HostPanelId, guardDemo = false): JSX.Element => panelContent(id, model, close, {
+    (id: HostPanelId, guardDemo = false, board = false): JSX.Element => panelContent(id, model, close, {
       fileRequest,
       changesRequest,
       changesTurn,
       onOpenFile: openFile,
-    }, guardDemo),
+    }, guardDemo, board),
     [model, close, fileRequest, changesRequest, changesTurn, openFile],
   );
 
@@ -1594,7 +1599,7 @@ export function MorrowHostShell({
                   </button>
                 </header>
                 <div className="bd-drawer-body">
-                  <PanelBoundary label={panelLabel(boardPanel)}>{renderPanel(boardPanel, true)}</PanelBoundary>
+                  <PanelBoundary label={panelLabel(boardPanel)}>{renderPanel(boardPanel, true, true)}</PanelBoundary>
                 </div>
               </aside>
             </>

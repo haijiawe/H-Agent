@@ -1913,11 +1913,99 @@ button.bd-cell:hover {
   min-height: 0;
 }
 
+/* 子代理对话通过 portal 挂到 body 上，脱离了 .mo-board-root。把同一套构建台
+ * 深色令牌与布局约束带过去，避免亮色主题下在这个深色界面上弹出一块白底面板。 */
+.bd-subagent-theme {
+  --bd-bg: #0f172a;
+  --bd-panel: #1b2336;
+  --bd-muted: #272f42;
+  --bd-line: #475569;
+  --bd-line-soft: #334155;
+  --bd-ink: #f8fafc;
+  --bd-dim: #94a3b8;
+  --bd-green: #22c55e;
+  --bd-green-ink: #052e16;
+  --bd-accent: #4c8ff7;
+  --bd-accent-ink: #06152d;
+  --bd-blue: #60a5fa;
+  --bd-amber: #f59e0b;
+  --bd-red: #ef4444;
+  --bd-mono: 'Cascadia Mono', Consolas, 'JetBrains Mono', 'SFMono-Regular', monospace;
+  --bd-ui: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color-scheme: dark;
+  font-family: var(--bd-ui);
+}
+
+.bd-subagent-theme .subagent-window {
+  width: min(520px, calc(100vw - 16px));
+  border-inline-start: 2px solid var(--bd-line);
+  background: var(--bd-panel);
+  box-shadow: none;
+  color: var(--bd-ink);
+  font-family: var(--bd-ui);
+}
+
+.bd-subagent-theme .subagent-window-head {
+  border-bottom: 2px solid var(--bd-line);
+  background: var(--bd-muted);
+}
+
+.bd-subagent-theme .subagent-window-kicker,
+.bd-subagent-theme .subagent-window-path,
+.bd-subagent-theme .subagent-window-mode,
+.bd-subagent-theme .subagent-window-meta {
+  color: var(--bd-dim);
+  font-family: var(--bd-mono);
+}
+
+.bd-subagent-theme .subagent-window-title {
+  color: var(--bd-ink);
+  font-family: var(--bd-mono);
+}
+
+.bd-subagent-theme .subagent-window-refresh {
+  border: 1px solid var(--bd-line);
+  border-radius: 0;
+  background: var(--bd-panel);
+  color: var(--bd-ink);
+  font-family: var(--bd-mono);
+}
+
+.bd-subagent-theme .subagent-window-refresh:hover {
+  border-color: var(--bd-accent);
+  background: var(--bd-muted);
+}
+
+.bd-subagent-theme .subagent-window-close {
+  border: 1px solid var(--bd-line);
+  border-radius: 0;
+  background: var(--bd-panel);
+  color: var(--bd-ink);
+}
+
+.bd-subagent-theme .subagent-window-close:hover {
+  border-color: var(--bd-accent);
+  background: var(--bd-muted);
+  color: var(--bd-ink);
+}
+
+.bd-subagent-theme .subagent-window-body {
+  background: var(--bd-panel);
+}
+
+.bd-subagent-theme .subagent-window-foot {
+  border-top: 2px solid var(--bd-line);
+  background: var(--bd-muted);
+  color: var(--bd-dim);
+  font-family: var(--bd-mono);
+}
+
 /* 构建台会话里既有抽屉中的经典宿主面板（计划、文件工作台、运行等），也有宿主
  * 弹层（审批对话框、菜单）。它们读的是 H/Morrow 的全局语义变量；用户若把应用
  * 切到亮色主题，这些变量会变成白底或透明白字，和构建台的深色面板撞在一起。
  * 这里在整棵构建台子树里把它们重新指向构建台的深色令牌，而不是只补抽屉。 */
-.mo-board-root .mo-board {
+.mo-board-root .mo-board,
+.bd-subagent-theme {
   --bg: #0f172a;
   --bg-elev: #141c2b;
   --bg-raised: #1b2336;

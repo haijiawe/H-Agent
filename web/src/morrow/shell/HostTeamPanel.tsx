@@ -37,6 +37,8 @@ export interface HostTeamPanelProps {
   workspace?: string;
   /** Open a workspace-relative file in the files panel. */
   onOpenFile?: (path: string, line?: number) => void;
+  /** The board renders its overlays outside `.mo-board-root`; tag them so dark tokens follow. */
+  board?: boolean;
 }
 
 function reason(failure: unknown): string {
@@ -52,6 +54,7 @@ export function HostTeamPanel({
   presents = [],
   workspace,
   onOpenFile,
+  board = false,
 }: HostTeamPanelProps): JSX.Element {
   const api = useMemo(() => new AgentClient({ token: captureToken() }), []);
   const [section, setSection] = useState<SessionDetailSection>(TEAM_SECTION);
@@ -241,12 +244,23 @@ export function HostTeamPanel({
       {watching === null
         ? null
         : createPortal(
-            <SubagentWindow
-              api={api}
-              child={watching}
-              live={watching.timing?.active === true}
-              onClose={() => setWatching(null)}
-            />,
+            board ? (
+              <div className="bd-subagent-theme">
+                <SubagentWindow
+                  api={api}
+                  child={watching}
+                  live={watching.timing?.active === true}
+                  onClose={() => setWatching(null)}
+                />
+              </div>
+            ) : (
+              <SubagentWindow
+                api={api}
+                child={watching}
+                live={watching.timing?.active === true}
+                onClose={() => setWatching(null)}
+              />
+            ),
             document.body,
           )}
     </div>
