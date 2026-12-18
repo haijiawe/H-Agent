@@ -1435,6 +1435,82 @@ button.bd-cell:hover {
   font-size: 11px;
 }
 
+.bd-spawn-opts {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+.bd-spawn-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bd-dim);
+  font-family: var(--bd-mono);
+  font-size: 9.5px;
+}
+
+.bd-spawn-select {
+  height: 24px;
+  padding: 0 4px;
+  border: 2px solid var(--bd-line);
+  background: var(--bd-panel);
+  color: var(--bd-ink);
+  font-family: var(--bd-ui);
+  font-size: 10.5px;
+}
+
+.bd-spawn-brief-toggle {
+  min-height: 24px;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 9.5px;
+}
+
+.bd-spawn-brief {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.bd-spawn-field {
+  display: grid;
+  gap: 2px;
+}
+
+.bd-spawn-field > span {
+  color: var(--bd-dim);
+  font-family: var(--bd-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.bd-spawn-field input,
+.bd-spawn-field textarea {
+  width: 100%;
+  padding: 3px 6px;
+  border: 2px solid var(--bd-line);
+  background: var(--bd-panel);
+  color: var(--bd-ink);
+  font-family: var(--bd-ui);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.bd-spawn-field textarea {
+  min-height: 40px;
+  resize: vertical;
+}
+
+.bd-spawn-select:focus-visible,
+.bd-spawn-field input:focus-visible,
+.bd-spawn-field textarea:focus-visible {
+  outline: 2px solid var(--bd-accent);
+  outline-offset: -3px;
+}
+
 .bd-spawn-error {
   flex: 1 1 100%;
   color: #fecaca;

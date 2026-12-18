@@ -3118,7 +3118,7 @@ this flag is only the fallback. On resume the surface is narrowed by the
 `toolFilter` recorded on the child's descriptor: a child created with write
 tools still gets them, one created without them stays read-only.
 
-### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--tools <spec>] [--workspace <dir>] [--data-dir <dir>]`
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--tools <spec>] [--brief <json>] [--workspace <dir>] [--data-dir <dir>]`
 
 Creates one child for a catalog row the caller already recorded — this is the
 process the browser's "new subagent" button starts, so it never writes the
@@ -3132,7 +3132,12 @@ tool set `--tools` picks (read-only by default, same as `prompt`) inside
 `--workspace`; `--receipt` additionally registers `structured_output` as its
 terminal tool. Read-only means it can list, read and cite real files but cannot
 write or execute unless the caller names those tools; it never gets the nested
-delegation tool.
+delegation tool. `--brief <json>` attaches a handoff sheet to the first prompt
+(the same shape as the `subagent` tool's `brief`: `goal`/`context`/`files`/
+`constraints`/`avoid`/`done`; unknown keys are a usage error), rendered under
+`--text` so the child knows what the parent already found, the constraints and
+what done looks like. Invalid JSON or a bad field is refused with exit code 2
+before any model is built.
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 

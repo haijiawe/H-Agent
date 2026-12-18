@@ -6,7 +6,7 @@ import type { SubagentRow } from '../../api/collaboration/subagents';
 import { BoardTeam } from './HostBoardPanels';
 import { MorrowHostShell } from './MorrowHostShell';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
-import { flush, interact, mount, waitFor } from '../../test/render';
+import { flush, interact, mount, typeInto, waitFor } from '../../test/render';
 
 function mountBoard(model = demoModel(DEMO_PRIMARY_ID)) {
   return mount(
@@ -286,6 +286,70 @@ describe('MorrowHostShell board variant', () => {
     expect(view.container.querySelector('[data-testid="board-subagent-view"]')).toBeNull();
     expect(view.container.querySelector('.bd-chat-title strong')?.textContent).toBe(liveModel.title);
     spyEvents.mockRestore();
+    spySubagents.mockRestore();
+    view.unmount();
+  });
+
+  it('sends the chosen tools and the handoff sheet when spawning from the board', async () => {
+    const base = demoModel(DEMO_PRIMARY_ID);
+    const liveModel = { ...base, source: 'h' as const, activeSessionId: 's_live', boards: [] };
+    const spySubagents = vi.spyOn(AgentClient.prototype, 'subagents').mockResolvedValue({
+      session: 's_live',
+      count: 0,
+      subagents: [],
+    });
+    const spySpawn = vi.spyOn(AgentClient.prototype, 'spawnSubagent').mockResolvedValue({
+      session: 's_live',
+      child: '20261218-000000-abcdef01',
+      name: 'agent-1',
+      accepted: true,
+      log: 'C:/data/subagents/x.log',
+    });
+    const view = mount(<BoardTeam model={liveModel} onOpenPanel={() => {}} />);
+    await waitFor(() => spySubagents.mock.calls.length === 1);
+    await flush();
+    const open = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-team-foot button')]
+      .find((node) => node.textContent?.includes('新建子代理'));
+    if (open === undefined) throw new Error('missing new subagent button');
+    interact(() => open.click());
+    typeInto(view.container.querySelector<HTMLInputElement>('.bd-spawn-input')!, '列出顶层目录');
+    const select = view.container.querySelector<HTMLSelectElement>('.bd-spawn-select');
+    if (select === null) throw new Error('missing tools select');
+    interact(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      setter?.call(select, 'all');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const toggle = view.container.querySelector<HTMLButtonElement>('.bd-spawn-brief-toggle');
+    if (toggle === null) throw new Error('missing brief toggle');
+    interact(() => toggle.click());
+    const fields = [...view.container.querySelectorAll<HTMLInputElement>('.bd-spawn-field input')];
+    expect(fields).toHaveLength(5);
+    typeInto(fields[0]!, '列出顶层目录');
+    typeInto(view.container.querySelector<HTMLTextAreaElement>('.bd-spawn-field textarea')!, '已经看过 README');
+    typeInto(fields[1]!, 'Cargo.toml, crates/');
+    typeInto(fields[2]!, '只读');
+    typeInto(fields[4]!, '给出目录清单');
+    const form = view.container.querySelector<HTMLFormElement>('.bd-spawn');
+    if (form === null) throw new Error('missing spawn form');
+    interact(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => spySpawn.mock.calls.length === 1);
+    expect(spySpawn.mock.calls[0]?.[1]).toEqual({
+      prompt: '列出顶层目录',
+      mode: 'continuable',
+      tools: ['all'],
+      brief: {
+        goal: '列出顶层目录',
+        context: '已经看过 README',
+        files: ['Cargo.toml', 'crates/'],
+        constraints: ['只读'],
+        done: '给出目录清单',
+      },
+    });
+    await waitFor(() => view.container.querySelector('.bd-spawn') === null);
+    spySpawn.mockRestore();
     spySubagents.mockRestore();
     view.unmount();
   });

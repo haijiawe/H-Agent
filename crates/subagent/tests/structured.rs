@@ -458,3 +458,140 @@ fn a_resumed_turn_without_a_submission_is_bad_output_not_the_old_receipt() {
     );
     assert!(res2.meta.get("structured").is_none(), "{:?}", res2.meta);
 }
+
+/// A runner whose parent log exists, so a background delegation has somewhere
+/// to leave its settlement notice.
+fn make_background_runner(
+    dir: &TempDir,
+    provider: Arc<ScriptedProvider>,
+) -> (Arc<Runner>, std::path::PathBuf) {
+    std::fs::create_dir_all(dir.sessions()).expect("sessions dir");
+    let parent_log = dir.sessions().join("parent.jsonl");
+    {
+        let store =
+            h_agent_session::Store::open(&parent_log, h_agent_session::Options::default())
+                .expect("parent store");
+        store
+            .append(&h_agent_core::Event::new(
+                "parent",
+                h_agent_core::EventType::SESSION_START,
+                Some(json!({"workspace": "w", "model": "test-model", "startedBy": "cli"})),
+            ))
+            .expect("append");
+    }
+    let mut opt = Options::new(
+        provider,
+        dir.path(),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+        "test-model",
+    );
+    opt.now = Arc::new(|| FIXED_NOW_MS);
+    opt.clock = Arc::new(|| FIXED_NOW_MS);
+    opt.parent_session_id = "parent".into();
+    opt.parent_log = Some(parent_log.clone());
+    (Arc::new(Runner::new(opt).expect("runner")), parent_log)
+}
+
+/// Poll the parent log's next-turn inbox until the settlement notice arrives.
+fn wait_for_notice(parent_log: &std::path::Path) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Ok(store) =
+            h_agent_session::Store::open(parent_log, h_agent_session::Options::default())
+        {
+            let mut events = Vec::new();
+            let _ = store.read_from(0, |ev| {
+                events.push(ev.clone());
+                Ok(())
+            });
+            let inbox = h_agent_agent::inbox::fold(&events);
+            if let Some(msg) = inbox.next_turn.first() {
+                return msg.text.clone();
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no settlement notice arrived"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A background child can carry a receipt just like a foreground one: it is
+/// offered `structured_output`, and the later settlement message quotes the
+/// submitted receipt (plus the session id it already returned).
+#[test]
+fn a_background_child_with_a_receipt_carries_it_in_the_settlement_message() {
+    let dir = TempDir::new("bg-receipt");
+    let submitted = receipt("后台子代理的结论");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Response::Deltas(vec![
+            tool_delta(0, "tc-1", STRUCTURED_OUTPUT_TOOL, &submitted.to_string()),
+            stop("tool_calls"),
+        ]),
+        text_response("done"),
+    ]));
+    let (runner, parent_log) = make_background_runner(&dir, provider.clone());
+
+    let res = call_tool(
+        &runner,
+        "call-1",
+        json!({"prompt": "后台做", "background": true, "receipt": true}),
+    );
+    assert!(
+        res.is_ok(),
+        "starting a background child with a receipt must succeed: {res:?}"
+    );
+    assert!(
+        res.output.contains("structured result is required"),
+        "the caller is told a receipt is due: {}",
+        res.output
+    );
+    let id = res.meta["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let notice = wait_for_notice(&parent_log);
+    assert!(
+        provider.requests()[0]
+            .tools
+            .iter()
+            .any(|t| t.name == STRUCTURED_OUTPUT_TOOL),
+        "the background child must be offered structured_output"
+    );
+    assert!(notice.contains(&id), "the notice names the child: {notice}");
+    assert!(
+        notice.contains("Structured result: "),
+        "the notice carries the receipt: {notice}"
+    );
+    assert!(notice.contains("后台子代理的结论"), "{notice}");
+    assert!(!notice.contains("bad output"), "{notice}");
+}
+
+/// A background child that finishes in prose despite its receipt contract is
+/// reported as bad output in the settlement message, not passed off as a
+/// receipt and not silently dropped.
+#[test]
+fn a_background_child_that_skips_its_receipt_is_reported_as_bad_output() {
+    let dir = TempDir::new("bg-receipt-missing");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response(
+        "后台做完了但没有交回执",
+    )]));
+    let (runner, parent_log) = make_background_runner(&dir, provider.clone());
+
+    let res = call_tool(
+        &runner,
+        "call-1",
+        json!({"prompt": "后台做", "background": true, "receipt": true}),
+    );
+    assert!(res.is_ok(), "the start itself succeeds: {res:?}");
+
+    let notice = wait_for_notice(&parent_log);
+    assert!(notice.contains("bad output"), "{notice}");
+    assert!(
+        notice.contains("without submitting the structured result"),
+        "{notice}"
+    );
+    assert!(notice.contains("后台做完了但没有交回执"), "{notice}");
+    assert!(!notice.contains("Structured result:"), "{notice}");
+}

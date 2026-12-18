@@ -53,6 +53,20 @@ export interface SubagentTree {
   subagents: SubagentRow[];
 }
 
+/**
+ * Optional handoff sheet attached under the prompt, the same shape the parent's
+ * `subagent` tool takes. The server renders it into the child's first user
+ * message; empty fields are omitted.
+ */
+export interface SubagentBrief {
+  goal?: string;
+  context?: string;
+  files?: string[];
+  constraints?: string[];
+  avoid?: string[];
+  done?: string;
+}
+
 export interface SubagentSpawnRequest {
   prompt: string;
   label?: string;
@@ -62,6 +76,12 @@ export interface SubagentSpawnRequest {
    * follow-up prompt resume a child that was interrupted or ran out of budget.
    */
   mode?: 'one-shot' | 'continuable';
+  /**
+   * Builtin tool names the child may use, or the presets `read-only`, `none`,
+   * `all`. Omitted means the server default (`read-only`); `[]` means no tools.
+   */
+  tools?: string[];
+  brief?: SubagentBrief;
 }
 
 export interface SubagentSpawnAccepted {

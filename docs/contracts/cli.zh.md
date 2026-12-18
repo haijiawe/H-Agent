@@ -2635,7 +2635,7 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 工作区为准，这个 flag 只作回退。续写时工具表按子会话 descriptor 里记录的 `toolFilter` 过滤：
 创建时给了写工具的子会话续写时仍然拿得到，创建时没给的仍然只有只读。
 
-### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--tools <spec>] [--workspace <dir>] [--data-dir <dir>]`
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--tools <spec>] [--brief <json>] [--workspace <dir>] [--data-dir <dir>]`
 
 为调用方已经写好的目录行创建一个子会话——浏览器「新建子代理」按下的就是这个进程，所以它从不
 写父日志。`--mode` 是 `one-shot`（默认）或 `continuable`，其它值是用法错误。模式决定这个子会话
@@ -2645,7 +2645,10 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 子会话带着 `--tools` 决定的内置工具表（默认只读，同 `prompt`）在 `--workspace` 指定的目录里
 工作；`--receipt` 另外注册 `structured_output` 这一个终端工具。默认只读的意思是能列目录、读
 文件、在回执的证据里写出真实文件，但不能改文件也不能执行命令——除非调用方在 `--tools` 里点名
-给出写工具；它不会自动获得嵌套派工工具。
+给出写工具；它不会自动获得嵌套派工工具。`--brief <json>` 给首条提问附一份交接单（与
+`subagent` 工具的 `brief` 同形：`goal`/`context`/`files`/`constraints`/`avoid`/`done`，
+未知字段用法错误），渲染在 `--text` 下方，让子会话知道父代理已经查到了什么、约束是什么、
+什么样算完成；JSON 不合法或字段不对在构造模型之前就以退出码 2 拒绝。
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 

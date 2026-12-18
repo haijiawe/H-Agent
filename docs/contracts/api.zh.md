@@ -2143,23 +2143,27 @@ spawn 之后的失败属于日志。`404` 表示会话未知，`422` 表示必�
 
 ### 4.69 `POST /api/sessions/{id}/subagents`
 
-启动一个对话子代理并写进父会话目录。请求体：`{"prompt":"…","label":"…","mode":"continuable"}`；
-`prompt` 必填，`label` 与 `mode` 可省。`mode` 是 `one-shot`（省略时的默认）或
-`continuable`，其它值一律 `422`。`202` 回
+启动一个对话子代理并写进父会话目录。请求体：
+`{"prompt":"…","label":"…","mode":"continuable","tools":["read-only"],"brief":{…}}`；
+`prompt` 必填，`label`、`mode`、`tools`、`brief` 可省。`mode` 是 `one-shot`（省略时的默认）或
+`continuable`，其它值一律 `422`。`tools` 是内置工具名数组，也认预设词：`read-only`（省略时的
+默认：`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`）、
+`none` 或空数组（不给任何工具）、`all`（这台机器能构建的全部内置工具，可写文件、执行命令）；
+未知工具名、`all` 与其它名字混用都是 `422`，在启动任何进程之前拒绝。`brief` 与 `subagent` 工具的
+交接单同形（`goal`/`context`/`files`/`constraints`/`avoid`/`done`，未知字段 `422`），非空时由
+`subagent start --brief` 渲染在首条提问下方。`202` 回
 `{"session","child","name","accepted":true,"log"}`。**服务端**选 child id 与
 下一个 `agent-N` 名字，先把 `subagent/catalog` 行追加进父日志，然后才启动
-`h-agent subagent start --mode … --tools read-only --workspace <工作区>`。子代理带一组
-**只读**内置工具（`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、
-`data_inspect`），在服务端本次的 `--workspace` 目录里工作：能看目录、读文件、在回执证据里
-引用真实文件，但不能写、不能执行，也不会获得嵌套派工工具；`--receipt` 仍让它以
-`structured_output` 交回回执。
+`h-agent subagent start --mode … --tools <spec> --brief <json> --workspace <工作区>`。子代理在
+服务端本次的 `--workspace` 目录里工作：默认只读，能看目录、读文件、在回执证据里引用真实文件，
+但不能写、不能执行；也拿不到嵌套派工工具；`--receipt` 仍让它以 `structured_output` 交回回执。
 
-`mode` 是调用方唯一真正要做的选择。`continuable` 子代理在每次 `turn/end` 之后
+`mode` 与 `tools` 是调用方真正要做的选择。`continuable` 子代理在每次 `turn/end` 之后
 不关闭日志，所以之后可以用 `…/prompt` 再追加一轮——被中断、进程崩了、额度用尽，
 都还能接着干；`one-shot` 子代理会写 `session/end`，之后再派工是 `409`。目录行记录的
 mode 与进程启动时的 mode 是同一个值，两者不可能对不上。
 
-`404` 表示父会话未知，`422` 表示 prompt 为空或 mode 不认识，`501` 表示服务端没有
+`404` 表示父会话未知，`422` 表示 prompt 为空、mode 不认识、工具名未知或 brief 字段不对，`501` 表示服务端没有
 进程运行器。目录行可以先于 child 自己的日志存在；树会显示该行但 timing 为空，不会假装
 子代理已经完成。
 

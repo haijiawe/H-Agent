@@ -37,6 +37,10 @@ flags:
   --board <name>       write into <dataDir>/teams/<name> instead of a stamped
                        directory; the name must be new
   --model <name>       model for the workers (default: whatever the provider reads)
+  --tools <spec>       which builtin tools the workers get: `read-only` (the
+                       default: fs_read, fs_glob, fs_grep, repo_map, read_pdf,
+                       read_image, data_inspect), `none`, or a comma-separated
+                       list of builtin names (fs_read, fs_write, fs_edit, ...)
   --cancel-file <path> stop before starting further workers once this file exists;
                        a running worker is allowed to finish
   --resume             run into an existing --board, skipping completed tasks
@@ -67,6 +71,7 @@ const VALUE_FLAGS: &[&str] = &[
     "model",
     "board",
     "cancel-file",
+    "tools",
 ];
 
 #[derive(Debug, Default)]
@@ -78,6 +83,9 @@ struct Options {
     board: String,
     model: String,
     cancel_file: String,
+    /// `--tools`: `read-only`, `none`, or a comma-separated builtin allow-list.
+    /// Empty means "not given": workers default to `read-only`.
+    tools: String,
     resume: bool,
     pull: bool,
     lease_ms: Option<u64>,
@@ -165,6 +173,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "model" => opt.model = take(&mut i)?,
             "board" => opt.board = take(&mut i)?,
             "cancel-file" => opt.cancel_file = take(&mut i)?,
+            "tools" => opt.tools = take(&mut i)?,
             "lease-ms" => {
                 let raw = take(&mut i)?;
                 match raw.parse::<u64>() {
@@ -225,6 +234,38 @@ fn config_for(opt: &Options) -> h_agent_config::Config {
 fn data_dir(opt: &Options) -> PathBuf {
     let cfg = config_for(opt);
     crate::paths::configured_dir(&cfg.data_dir)
+}
+
+/// Give the team's subagent runner a builtin tool surface, narrowed by
+/// `--tools` with the same grammar (and the same read-only default) as
+/// `h-agent subagent`. Without it a team worker runs with no tools at all: it
+/// cannot even read the files its duty names, so it can only answer from the
+/// prompt. The registry is built whole and narrowed by `tool_filter` so a
+/// worker's own descriptor allow-list still decides when it is resumed.
+fn apply_worker_tools(
+    sub: &mut h_agent_subagent::Options,
+    opt: &Options,
+    workspace: &str,
+    dir: &std::path::Path,
+) -> std::result::Result<(), String> {
+    let spec = if opt.tools.trim().is_empty() {
+        "read-only"
+    } else {
+        opt.tools.trim()
+    };
+    if spec == "none" {
+        sub.tools = None;
+        sub.tool_filter = Some(h_agent_subagent::tools::filter(Vec::new()));
+        return Ok(());
+    }
+    let allow = h_agent_subagent::tools::allow_list(spec, dir)?;
+    sub.tools = Some(h_agent_subagent::tools::builtin_runner(
+        workspace,
+        dir,
+        sub.limits,
+    ));
+    sub.tool_filter = Some(h_agent_subagent::tools::filter(allow));
+    Ok(())
 }
 
 fn scan_roots(
@@ -445,13 +486,18 @@ fn run_team(
         );
         return EXIT_FAILURE;
     }
+    let dir = data_dir(opt);
     let mut sub = h_agent_subagent::Options::new(
         Arc::clone(&provider),
-        data_dir(opt),
+        dir.clone(),
         workspace.clone(),
         model,
     );
     sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
+    if let Err(message) = apply_worker_tools(&mut sub, opt, &workspace, &dir) {
+        let _ = writeln!(stderr, "h-agent team: --tools: {message}");
+        return EXIT_USAGE;
+    }
     let runner = match h_agent_subagent::Runner::new(sub) {
         Ok(runner) => Arc::new(runner),
         Err(err) => {
@@ -714,13 +760,18 @@ fn workflow_run(
         );
         return EXIT_FAILURE;
     }
+    let dir = data_dir(opt);
     let mut sub = h_agent_subagent::Options::new(
         Arc::clone(&provider),
-        data_dir(opt),
+        dir.clone(),
         workspace.clone(),
         model,
     );
     sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
+    if let Err(message) = apply_worker_tools(&mut sub, opt, &workspace, &dir) {
+        let _ = writeln!(stderr, "h-agent team: --tools: {message}");
+        return EXIT_USAGE;
+    }
     let runner = match h_agent_subagent::Runner::new(sub) {
         Ok(runner) => Arc::new(runner),
         Err(err) => {
@@ -916,6 +967,84 @@ mod tests {
         let mut err = Vec::new();
         let opt = parse(&args(&["run", "reviewers", "--pull"]), &mut err).expect("parse");
         assert!(opt.pull);
+    }
+
+    struct NoProvider;
+
+    impl h_agent_llm::Provider for NoProvider {
+        fn stream(
+            &self,
+            _req: &h_agent_llm::Request,
+        ) -> h_agent_core::Result<Box<dyn h_agent_llm::Stream>> {
+            Err(h_agent_core::Error::new(
+                h_agent_core::ErrorKind::Invalid,
+                "unused",
+            ))
+        }
+    }
+
+    fn bare_subagent_options() -> h_agent_subagent::Options {
+        h_agent_subagent::Options::new(
+            Arc::new(NoProvider),
+            std::env::temp_dir(),
+            ".".to_string(),
+            "test-model".to_string(),
+        )
+    }
+
+    #[test]
+    fn a_tools_flag_is_kept_for_the_workers() {
+        let mut err = Vec::new();
+        let opt = parse(
+            &args(&["workflow", "plan.json", "--tools", "fs_read,fs_grep"]),
+            &mut err,
+        )
+        .expect("parse");
+        assert_eq!(opt.tools, "fs_read,fs_grep");
+    }
+
+    #[test]
+    fn team_workers_get_the_read_only_tools_by_default() {
+        let mut sub = bare_subagent_options();
+        let opt = Options::default();
+        apply_worker_tools(&mut sub, &opt, ".", &std::env::temp_dir()).expect("default tools");
+        assert!(
+            sub.tools.is_some(),
+            "a worker without a registry has no tools at all"
+        );
+        let allow = sub
+            .tool_filter
+            .as_ref()
+            .and_then(|filter| filter.allow.clone())
+            .expect("allow-list");
+        let expect: Vec<String> = h_agent_subagent::tools::READ_ONLY
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        assert_eq!(allow, expect);
+    }
+
+    #[test]
+    fn team_workers_tools_none_means_no_tools() {
+        let mut sub = bare_subagent_options();
+        let opt = Options {
+            tools: "none".to_string(),
+            ..Options::default()
+        };
+        apply_worker_tools(&mut sub, &opt, ".", &std::env::temp_dir()).expect("none");
+        assert!(sub.tools.is_none());
+        assert_eq!(sub.tool_filter.as_ref().and_then(|f| f.allow.clone()), Some(Vec::new()));
+    }
+
+    #[test]
+    fn an_unknown_worker_tool_is_refused() {
+        let mut sub = bare_subagent_options();
+        let opt = Options {
+            tools: "fs_teleport".to_string(),
+            ..Options::default()
+        };
+        let error = apply_worker_tools(&mut sub, &opt, ".", &std::env::temp_dir()).unwrap_err();
+        assert!(error.contains("fs_teleport"), "{error}");
     }
 
     #[test]

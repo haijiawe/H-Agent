@@ -651,6 +651,8 @@ fn a_new_subagent_gets_an_id_a_name_and_a_catalog_row_before_the_process_starts(
     assert_eq!(calls[0].2, "agent-1");
     assert_eq!(calls[0].3.prompt, "summarise the tree");
     assert_eq!(calls[0].3.label, "note");
+    assert_eq!(calls[0].3.tools, "read-only");
+    assert_eq!(calls[0].3.brief, "");
     drop(calls);
 
     // The parent log now carries the row, and the tree route reads it as a child
@@ -674,6 +676,87 @@ fn a_spawn_without_a_prompt_is_refused_before_any_process_starts() {
         Some(&json!({"prompt": "   "})),
     );
     assert_eq!(status, 422);
+    assert!(fixture.admin.spawns.lock().expect("spawns").is_empty());
+}
+
+#[test]
+fn a_spawn_carries_the_chosen_tools_and_the_handoff_sheet() {
+    let fixture = Fixture::start("spawn-tools-brief", true);
+    let parent = fixture.create_session();
+    let available = h_agent_subagent::tools::available_names(&fixture.data_dir);
+    assert!(!available.is_empty());
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents"),
+        Some(&json!({
+            "prompt": "列出目录",
+            "mode": "continuable",
+            "tools": ["all"],
+            "brief": {"goal": "列出顶层目录", "files": ["Cargo.toml"], "context": "已经看过 README"}
+        })),
+    );
+    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&bytes));
+    {
+        let calls = fixture.admin.spawns.lock().expect("spawns");
+        assert_eq!(calls.len(), 1);
+        let spawn = &calls[0].3;
+        assert_eq!(spawn.mode, "continuable");
+        let wanted: Vec<&str> = spawn.tools.split(',').collect();
+        assert_eq!(
+            wanted,
+            available.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        let brief: Value = serde_json::from_str(&spawn.brief).expect("brief json");
+        assert_eq!(brief["goal"], json!("列出顶层目录"));
+        assert_eq!(brief["files"], json!(["Cargo.toml"]));
+    }
+
+    let parent = fixture.create_session();
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents"),
+        Some(&json!({"prompt": "看看", "tools": ["fs_read"]})),
+    );
+    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&bytes));
+    {
+        let calls = fixture.admin.spawns.lock().expect("spawns");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].3.tools, "fs_read");
+        assert_eq!(calls[1].3.brief, "");
+    }
+
+    // An explicit empty list means "no tools at all", not the read-only default.
+    let parent = fixture.create_session();
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents"),
+        Some(&json!({"prompt": "看看", "tools": []})),
+    );
+    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&bytes));
+    let calls = fixture.admin.spawns.lock().expect("spawns");
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2].3.tools, "none");
+}
+
+#[test]
+fn a_spawn_with_an_unknown_tool_or_a_bad_brief_is_refused_before_any_process_starts() {
+    let fixture = Fixture::start("spawn-bad-tools", true);
+    let parent = fixture.create_session();
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents"),
+        Some(&json!({"prompt": "go", "tools": ["fs_teleport"]})),
+    );
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    assert!(String::from_utf8_lossy(&bytes).contains("fs_teleport"));
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents"),
+        Some(&json!({"prompt": "go", "brief": {"goals": "typo"}})),
+    );
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    assert!(String::from_utf8_lossy(&bytes).contains("goals"));
     assert!(fixture.admin.spawns.lock().expect("spawns").is_empty());
 }
 

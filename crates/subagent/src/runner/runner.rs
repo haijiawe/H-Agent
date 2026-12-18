@@ -777,6 +777,17 @@ impl Runner {
                     &run.text,
                     run.structured.as_ref(),
                 );
+                // A background child can carry a schema (a receipt) just like a
+                // foreground one; when it settles cleanly without submitting it,
+                // say so instead of letting its prose pass for the receipt.
+                if run.structured_required
+                    && run.structured.is_none()
+                    && run.stop_reason() == "completed"
+                {
+                    notice.push_str(
+                        "\nbad output: the child finished without submitting the structured result that was required — its closing text is not a receipt",
+                    );
+                }
                 // A background result arrives a turn later, when the original
                 // tool result is out of reach. Carry the session id with the
                 // notice so the parent can steer or resume the same child
@@ -951,11 +962,19 @@ impl Runner {
         let depth = self.options.depth + 1;
         let schema = structured_schema.or_else(|| self.options.structured_schema.clone());
         let backend = self.resolve_backend()?;
-        if backend.is_some() && ctx.inherit == Inherit::Fork {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                "subagent: inherit:fork is only supported by the local in-process child; the configured backend cannot receive the parent snapshot",
-            ));
+        // A backend that does not advertise fork support is refused before any
+        // request is sent: silently dropping the parent snapshot would give the
+        // caller a child that does not know what the parent already did.
+        if let Some(backend) = &backend {
+            if ctx.inherit == Inherit::Fork && !backend.forks_parent_history() {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    format!(
+                        "subagent: inherit:fork is not supported by backend {:?} (it does not advertise fork support); use the local child or a backend that can receive the parent snapshot",
+                        backend.name()
+                    ),
+                ));
+            }
         }
         // Door one: a session that was archived starts no new children. Check
         // the effective parent (which a CallContext may override), and do it
@@ -1089,12 +1108,19 @@ impl Runner {
             mode,
             parent,
             label,
+            fork_history,
             ..
         } = plan;
         let mut request = crate::backend::BackendRequest::run(prompt, mode, workspace.clone())
             .with_system(system.clone())
             .with_model(model.clone())
             .with_data_dir(self.options.data_dir.to_string_lossy().into_owned());
+        if fork_history.is_some() {
+            // The worker reads the parent log from `dataDir` itself and copies
+            // the completed turns before its own first turn; the request only
+            // says whether to fork.
+            request = request.with_inherit("fork");
+        }
         if !parent.trim().is_empty() {
             request = request.with_parent(parent);
         }

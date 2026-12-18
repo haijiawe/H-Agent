@@ -2528,30 +2528,39 @@ required field is empty, `501` means the server has no process runner.
 ### 4.69 `POST /api/sessions/{id}/subagents`
 
 Start one conversational child and record it in the parent's catalog. Body:
-`{"prompt":"…","label":"…","mode":"continuable"}`; `prompt` is required,
-`label` and `mode` are optional. `mode` is `one-shot` (the default when
-omitted) or `continuable`, and a value outside those two is `422`. `202`
-answers `{"session","child","name","accepted":true,"log"}`. The **server**
+`{"prompt":"…","label":"…","mode":"continuable","tools":["read-only"],"brief":{…}}`;
+`prompt` is required and `label`, `mode`, `tools` and `brief` are optional. `mode`
+is `one-shot` (the default when omitted) or `continuable`, and a value outside
+those two is `422`. `tools` is an array of builtin tool names or a preset:
+`read-only` (the default when omitted: `fs_read`, `fs_glob`, `fs_grep`,
+`repo_map`, `read_pdf`, `read_image`, `data_inspect`), `none` or an empty array
+(no tools), `all` (every builtin tool this machine can build — writes and
+commands included). An unknown name or `all` mixed with other names is `422`
+before any process starts. `brief` has the same shape as the `subagent` tool's
+handoff sheet (`goal`/`context`/`files`/`constraints`/`avoid`/`done`, unknown
+keys `422`); a non-empty one is rendered under the first prompt by
+`subagent start --brief`. `202` answers
+`{"session","child","name","accepted":true,"log"}`. The **server**
 chooses the child id and the next `agent-N` name, writes the
 `subagent/catalog` row into the parent log, and only then starts
-`h-agent subagent start --mode … --tools read-only --workspace <workspace>`. The child
-runs with the **read-only** builtin tool set (`fs_read`, `fs_glob`, `fs_grep`,
-`repo_map`, `read_pdf`, `read_image`, `data_inspect`) inside the server's own
-`--workspace`: it can list the directory, read files and cite real files in its
-receipt, and cannot write, execute or delegate further; `--receipt` still makes
-it submit the handoff receipt through `structured_output`.
+`h-agent subagent start --mode … --tools <spec> --brief <json> --workspace <workspace>`.
+The child runs inside the server's own `--workspace`: read-only by default, so
+it can list the directory, read files and cite real files in its receipt, and
+cannot write, execute or delegate further; `--receipt` still makes it submit
+the handoff receipt through `structured_output`.
 
-The mode is the caller's one real choice. A `continuable` child leaves its log
-open at every `turn/end`, so a later `…/prompt` can append another turn after an
-interruption, a crash or a spent token budget; a `one-shot` child writes
-`session/end` and cannot be resumed (the prompt route answers `409` for it). The
-catalog row records the same mode the process was started with, so the two can
-never disagree.
+The mode and the tools are the caller's real choices. A `continuable` child
+leaves its log open at every `turn/end`, so a later `…/prompt` can append
+another turn after an interruption, a crash or a spent token budget; a
+`one-shot` child writes `session/end` and cannot be resumed (the prompt route
+answers `409` for it). The catalog row records the same mode the process was
+started with, so the two can never disagree.
 
-`404` means the parent session is unknown, `422` means the prompt is empty or
-the mode is unknown, `501` means the server has no process runner. A catalog row
-can exist before the child's own log does; the tree shows the row with empty
-timing rather than pretending the child finished.
+`404` means the parent session is unknown, `422` means the prompt is empty, the
+mode is unknown, a tool name is unknown or the brief has a bad field, and `501`
+means the server has no process runner. A catalog row can exist before the
+child's own log does; the tree shows the row with empty timing rather than
+pretending the child finished.
 
 ### 4.70 `GET /api/providers/models`
 

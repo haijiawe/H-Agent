@@ -44,6 +44,11 @@ flags:
                        continuable child keeps its log open, so `prompt` can add
                        another turn after an interruption or a spent budget
   --text <prompt>      the prompt for `prompt` or `start`
+  --brief <json>       for `start`: a handoff sheet (交接单) as a JSON object
+                       {goal, context, files, constraints, avoid, done},
+                       rendered under --text, so a child started from the
+                       board knows what the caller already found and what a
+                       complete answer looks like
   --receipt            require a structured receipt (`structured_output`) at the
                        end of every turn, so the caller can read the result as
                        `answer`/`evidence`/`tried`/`open`/`next` instead of prose
@@ -76,6 +81,7 @@ const VALUE_FLAGS: &[&str] = &[
     "mode",
     "tools",
     "workspace",
+    "brief",
 ];
 
 #[derive(Debug, Default, Clone)]
@@ -96,6 +102,8 @@ struct Options {
     tools: String,
     /// `--workspace`: the directory the child reads and writes.
     workspace: String,
+    /// `--brief`: a handoff sheet as a JSON object, rendered under `--text`.
+    brief: String,
     positionals: Vec<String>,
 }
 
@@ -189,6 +197,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "receipt" => opt.receipt = true,
             "tools" => opt.tools = take(&mut i)?,
             "workspace" => opt.workspace = take(&mut i)?,
+            "brief" => opt.brief = take(&mut i)?,
             other => {
                 let _ = writeln!(stderr, "h-agent subagent: unknown flag --{other}");
                 return Err(EXIT_USAGE);
@@ -684,6 +693,26 @@ fn start(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
         let _ = writeln!(stderr, "h-agent subagent: start needs --text <prompt>");
         return EXIT_USAGE;
     }
+    let mut prompt = opt.text.clone();
+    if !opt.brief.trim().is_empty() {
+        let value: serde_json::Value = match serde_json::from_str(opt.brief.trim()) {
+            Ok(value) => value,
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent subagent: --brief is not a JSON object: {err}"
+                );
+                return EXIT_USAGE;
+            }
+        };
+        match h_agent_subagent::brief::Brief::parse(&value) {
+            Ok(brief) => prompt = brief.render(&prompt),
+            Err(message) => {
+                let _ = writeln!(stderr, "h-agent subagent: --brief: {message}");
+                return EXIT_USAGE;
+            }
+        }
+    }
     let cfg = load_config();
     let model = if !opt.model.is_empty() {
         opt.model.clone()
@@ -722,7 +751,7 @@ fn start(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     };
     match runner.run_child(
         &h_agent_subagent::CallContext::default(),
-        &opt.text,
+        &prompt,
         "",
         "",
         None,
@@ -832,6 +861,20 @@ fn worker(stdout: &mut dyn Write) -> i32 {
 }
 
 fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::BackendOutcome {
+    // What the child starts with. `fork` copies the parent's completed turns
+    // from the parent log in `dataDir` (the parent and this worker share the
+    // data directory), the same snapshot a local fork takes. An unknown value
+    // is refused before any provider or child log is touched.
+    let inherit = match request.inherit.as_deref().map(str::trim) {
+        None | Some("") | Some("fresh") => h_agent_subagent::Inherit::Fresh,
+        Some("fork") => h_agent_subagent::Inherit::Fork,
+        Some(other) => {
+            return h_agent_subagent::BackendOutcome::failure(
+                "bad_request",
+                format!("inherit must be \"fresh\" or \"fork\", got {other:?}"),
+            )
+        }
+    };
     let cfg = load_config();
     let model = request
         .model
@@ -908,6 +951,7 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
         cancel: h_agent_agent::Cancel::default(),
         parent_session_id: request.parent.clone().unwrap_or_default(),
         workspace: workspace.clone(),
+        inherit,
         ..h_agent_subagent::CallContext::default()
     };
     match runner.run_child(
@@ -1033,6 +1077,43 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(String::from_utf8(err).unwrap().contains("--session"));
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn brief_is_a_start_flag_value() {
+        let mut err = Vec::new();
+        let opt = parse(
+            &args(&[
+                "start",
+                "--session",
+                "s1",
+                "--child",
+                "20260101-000000-deadbeef",
+                "--text",
+                "go",
+                "--brief",
+                r#"{"goal":"x"}"#,
+            ]),
+            &mut err,
+        )
+        .expect("parses");
+        assert_eq!(opt.brief, r#"{"goal":"x"}"#);
+    }
+
+    #[test]
+    fn a_bad_brief_is_refused_before_any_model_is_built() {
+        let opt = Options {
+            session: "s1".to_string(),
+            child: "20260101-000000-deadbeef".to_string(),
+            text: "go".to_string(),
+            brief: r#"{"goals":"typo"}"#.to_string(),
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = start(&opt, &mut out, &mut err);
+        assert_eq!(code, EXIT_USAGE);
+        assert!(String::from_utf8(err).unwrap().contains("--brief"));
     }
 
     #[test]
@@ -1182,5 +1263,19 @@ mod tests {
             "a denied request must not leave transport behind"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_worker_refuses_an_unknown_inherit_value() {
+        let request =
+            h_agent_subagent::BackendRequest::run("do it", h_agent_subagent::Mode::OneShot, ".")
+                .with_inherit("sometimes");
+        let outcome = run_worker(&request);
+        assert!(!outcome.ok, "{outcome:?}");
+        assert_eq!(outcome.code.as_deref(), Some("bad_request"));
+        assert!(
+            outcome.error.as_deref().unwrap_or("").contains("sometimes"),
+            "{outcome:?}"
+        );
     }
 }

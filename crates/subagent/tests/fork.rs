@@ -466,3 +466,116 @@ fn tool_schema_advertises_inherit_and_decode_keeps_it() {
         serde_json::from_value(json!({"prompt": "x", "inherit": "fork"})).expect("args");
     assert_eq!(parsed.inherit.as_deref(), Some("fork"));
 }
+
+/// A backend that says whether it can start a child from the parent snapshot.
+struct ForkRecorder {
+    fork: bool,
+    seen: std::sync::Mutex<Vec<h_agent_subagent::BackendRequest>>,
+}
+
+impl h_agent_subagent::Backend for ForkRecorder {
+    fn name(&self) -> &str {
+        "fork-recorder"
+    }
+
+    fn forks_parent_history(&self) -> bool {
+        self.fork
+    }
+
+    fn call(
+        &self,
+        request: &h_agent_subagent::BackendRequest,
+    ) -> h_agent_core::Result<h_agent_subagent::BackendOutcome> {
+        self.seen.lock().expect("seen").push(request.clone());
+        Ok(h_agent_subagent::BackendOutcome::success(
+            "sess-9",
+            "forked out of process",
+            1,
+            1,
+        ))
+    }
+}
+
+fn backend_runner(
+    dir: &TempDir,
+    recorder: Arc<ForkRecorder>,
+) -> Arc<Runner> {
+    let mut opt = Options::new(
+        Arc::new(ScriptedProvider::new(vec![])),
+        dir.path(),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+        "test-model",
+    );
+    opt.now = Arc::new(|| FIXED_NOW_MS);
+    opt.clock = Arc::new(|| FIXED_NOW_MS);
+    let registered: Arc<dyn h_agent_subagent::Backend> = recorder.clone();
+    opt.providers
+        .register(registered)
+        .expect("register fork recorder");
+    opt.backend_name = Some("fork-recorder".into());
+    Arc::new(Runner::new(opt).expect("runner"))
+}
+
+/// The out-of-process backend that advertises fork support is asked to fork;
+/// one that does not is refused before any request is sent (fail closed).
+#[test]
+fn a_fork_capable_backend_is_asked_to_fork_and_a_plain_one_is_refused() {
+    let dir = TempDir::new("fork-backend");
+    parent_log(&dir);
+
+    let plain = Arc::new(ForkRecorder {
+        fork: false,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let runner = backend_runner(&dir, plain.clone());
+    let error = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect_err("a backend that cannot fork must fail closed");
+    assert!(
+        error.message().contains("does not advertise fork support"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        plain.seen.lock().expect("seen").is_empty(),
+        "no request may be sent to a backend that cannot fork"
+    );
+
+    let forking = Arc::new(ForkRecorder {
+        fork: true,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let runner = backend_runner(&dir, forking.clone());
+    let child = runner
+        .run(&ctx(Inherit::Fork), "child task", "", "")
+        .expect("a fork-capable backend runs the child");
+    assert_eq!(child.id, "sess-9");
+    {
+        let seen = forking.seen.lock().expect("seen");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].op, "run");
+        assert_eq!(
+            seen[0].inherit.as_deref(),
+            Some("fork"),
+            "the worker is told to copy the parent's completed turns"
+        );
+        assert_eq!(seen[0].parent.as_deref(), Some("parent"));
+        assert_eq!(
+            seen[0].data_dir.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref()),
+            "the worker reads the parent log from the same data directory"
+        );
+    }
+
+    // A fresh child to the same backend carries no inherit field.
+    runner
+        .run(&ctx(Inherit::Fresh), "another task", "", "")
+        .expect("fresh child runs");
+    let seen = forking.seen.lock().expect("seen");
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen[1].inherit.is_none(),
+        "fresh must not ask the worker to fork: {:?}",
+        seen[1].inherit
+    );
+}

@@ -395,8 +395,7 @@ fn spawn_without_a_parent_log_is_refused() {
 
 /// The tool-level shape of a background delegation: the call returns at once
 /// with no answer, and the answer shows up later on the parent log as an
-/// inbox message. A schema is refused because a background child has nowhere
-/// to put a structured result.
+/// inbox message.
 #[test]
 fn a_background_delegation_answers_later_through_the_queue() {
     let dir = TempDir::new("spawn-tool");
@@ -465,19 +464,6 @@ fn a_background_delegation_answers_later_through_the_queue() {
         out.meta.get("subagentCatalog").is_some(),
         "the catalog row is handed to the parent loop on the start result"
     );
-
-    // A schema has no path back: the answer arrives as prose, not as a tool
-    // result, so promising structured output would be a lie.
-    let bad = tool.call(Call::new(
-        "c2",
-        "subagent",
-        serde_json::json!({"prompt": "x", "background": true, "schema": {"type": "object"}}),
-        dir.path().join("workspace").to_string_lossy().into_owned(),
-    ));
-    assert!(bad.is_error);
-    assert!(bad
-        .output
-        .contains("background child cannot report a schema"));
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {

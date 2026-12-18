@@ -280,6 +280,14 @@ impl Admin for Control {
         let data_dir = self.data_dir.to_string_lossy().into_owned();
         let workspace = self.workspace.to_string_lossy().into_owned();
         let mode = request.mode.trim();
+        // Read-only by default: the child can look at the session's workspace
+        // and cite real files, and cannot write or execute. The spawn route has
+        // already validated a caller-chosen spec against the builtin list.
+        let tools = match request.tools.trim() {
+            "" => "read-only",
+            spec => spec,
+        };
+        let brief = request.brief.trim();
         let mut args: Vec<&str> = vec![
             "subagent",
             "start",
@@ -294,10 +302,8 @@ impl Admin for Control {
             // A child started from the board owes a receipt: the parent session
             // can then show `answer` without reading the whole child log.
             "--receipt",
-            // Read-only by default: the child can look at the session's
-            // workspace and cite real files, and cannot write or execute.
             "--tools",
-            "read-only",
+            tools,
             // Without this the child inherits the server's own start-up
             // directory instead of the workspace its session belongs to.
             "--workspace",
@@ -306,6 +312,10 @@ impl Admin for Control {
         if !mode.is_empty() {
             args.push("--mode");
             args.push(mode);
+        }
+        if !brief.is_empty() {
+            args.push("--brief");
+            args.push(brief);
         }
         if !self.model.trim().is_empty() {
             args.push("--model");

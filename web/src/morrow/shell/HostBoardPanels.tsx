@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, JSX, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
-import { modeLabel, type SubagentRow } from '../../api/collaboration/subagents';
+import { modeLabel, type SubagentBrief, type SubagentRow } from '../../api/collaboration/subagents';
 import type { PendingApproval } from '../../api/core/types';
 import { t as ui } from '../../i18n';
 import type { HostPanelId } from './morrowHostLayout';
@@ -144,6 +144,16 @@ export interface BoardTeamProps {
   onOpenSubagent?: (row: SubagentRow) => void;
 }
 
+type SpawnTools = 'read-only' | 'none' | 'all';
+
+/** Split comma/newline separated list fields of the handoff sheet. */
+function briefItems(text: string): string[] {
+  return text
+    .split(/[\n,，]/)
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
+
 export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps): JSX.Element {
   const live = model.source === 'h' && model.activeSessionId !== null;
   const api = useMemo(() => new AgentClient({ token: captureToken() }), []);
@@ -154,6 +164,14 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
   const [prompt, setPrompt] = useState('');
   const [spawnError, setSpawnError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tools, setTools] = useState<SpawnTools>('read-only');
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [goal, setGoal] = useState('');
+  const [context, setContext] = useState('');
+  const [files, setFiles] = useState('');
+  const [constraints, setConstraints] = useState('');
+  const [avoid, setAvoid] = useState('');
+  const [done, setDone] = useState('');
 
   useEffect(() => {
     if (!live || model.activeSessionId === null) {
@@ -213,14 +231,34 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
     if (!live || model.activeSessionId === null) return;
     const text = prompt.trim();
     if (text === '') return;
+    const sheet: SubagentBrief = {};
+    if (goal.trim() !== '') sheet.goal = goal.trim();
+    if (context.trim() !== '') sheet.context = context.trim();
+    const fileList = briefItems(files);
+    if (fileList.length > 0) sheet.files = fileList;
+    const ruleList = briefItems(constraints);
+    if (ruleList.length > 0) sheet.constraints = ruleList;
+    const deadEnds = briefItems(avoid);
+    if (deadEnds.length > 0) sheet.avoid = deadEnds;
+    if (done.trim() !== '') sheet.done = done.trim();
+    const hasBrief = Object.keys(sheet).length > 0;
     setBusy(true);
     setSpawnError(null);
     try {
       await api.spawnSubagent(model.activeSessionId, {
         prompt: text,
         mode: 'continuable',
+        tools: [tools],
+        ...(hasBrief ? { brief: sheet } : {}),
       });
       setPrompt('');
+      setGoal('');
+      setContext('');
+      setFiles('');
+      setConstraints('');
+      setAvoid('');
+      setDone('');
+      setBriefOpen(false);
       setSpawning(false);
       setAttempt((value) => value + 1);
     } catch (failure) {
@@ -228,7 +266,7 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
     } finally {
       setBusy(false);
     }
-  }, [api, live, model.activeSessionId, prompt]);
+  }, [api, live, model.activeSessionId, prompt, tools, goal, context, files, constraints, avoid, done]);
 
   const summary = [
     counts.done > 0 ? ui('morrow.board.team.sum.done', { v1: String(counts.done) }) : '',
@@ -336,6 +374,96 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
           <button type="button" className="bd-btn" onClick={() => { setSpawning(false); setSpawnError(null); }} disabled={busy}>
             {ui('morrow.board.team.cancel')}
           </button>
+          <div className="bd-spawn-opts">
+            <label className="bd-spawn-tool">
+              <span>{ui('morrow.board.team.tools')}</span>
+              <select
+                className="bd-spawn-select"
+                value={tools}
+                onChange={(event) => setTools(event.target.value as SpawnTools)}
+                disabled={busy}
+              >
+                <option value="read-only" title={ui('morrow.board.team.tools.readOnlyHint')}>
+                  {ui('morrow.board.team.tools.readOnly')}
+                </option>
+                <option value="none" title={ui('morrow.board.team.tools.noneHint')}>
+                  {ui('morrow.board.team.tools.none')}
+                </option>
+                <option value="all" title={ui('morrow.board.team.tools.allHint')}>
+                  {ui('morrow.board.team.tools.all')}
+                </option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="bd-btn bd-spawn-brief-toggle"
+              aria-expanded={briefOpen}
+              title={ui('morrow.board.team.briefHint')}
+              onClick={() => setBriefOpen((value) => !value)}
+              disabled={busy}
+            >
+              {briefOpen ? ui('morrow.board.team.briefClose') : ui('morrow.board.team.brief')}
+            </button>
+          </div>
+          {briefOpen ? (
+            <div className="bd-spawn-brief">
+              <label className="bd-spawn-field">
+                <span>{ui('morrow.board.team.brief.goal')}</span>
+                <input
+                  value={goal}
+                  onChange={(event) => setGoal(event.target.value)}
+                  placeholder={ui('morrow.board.team.brief.goalHint')}
+                  disabled={busy}
+                />
+              </label>
+              <label className="bd-spawn-field">
+                <span>{ui('morrow.board.team.brief.context')}</span>
+                <textarea
+                  rows={2}
+                  value={context}
+                  onChange={(event) => setContext(event.target.value)}
+                  placeholder={ui('morrow.board.team.brief.contextHint')}
+                  disabled={busy}
+                />
+              </label>
+              <label className="bd-spawn-field">
+                <span>{ui('morrow.board.team.brief.files')}</span>
+                <input
+                  value={files}
+                  onChange={(event) => setFiles(event.target.value)}
+                  placeholder={ui('morrow.board.team.brief.filesHint')}
+                  disabled={busy}
+                />
+              </label>
+              <label className="bd-spawn-field">
+                <span>{ui('morrow.board.team.brief.constraints')}</span>
+                <input
+                  value={constraints}
+                  onChange={(event) => setConstraints(event.target.value)}
+                  placeholder={ui('morrow.board.team.brief.constraintsHint')}
+                  disabled={busy}
+                />
+              </label>
+              <label className="bd-spawn-field">
+                <span>{ui('morrow.board.team.brief.avoid')}</span>
+                <input
+                  value={avoid}
+                  onChange={(event) => setAvoid(event.target.value)}
+                  placeholder={ui('morrow.board.team.brief.avoidHint')}
+                  disabled={busy}
+                />
+              </label>
+              <label className="bd-spawn-field">
+                <span>{ui('morrow.board.team.brief.done')}</span>
+                <input
+                  value={done}
+                  onChange={(event) => setDone(event.target.value)}
+                  placeholder={ui('morrow.board.team.brief.doneHint')}
+                  disabled={busy}
+                />
+              </label>
+            </div>
+          ) : null}
           {spawnError === null ? null : <span className="bd-spawn-error" role="alert">{spawnError}</span>}
         </form>
       ) : null}

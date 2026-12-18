@@ -73,7 +73,7 @@ pub fn tool_schema() -> Value {
             },
             "background": {
                 "type": "boolean",
-                "description": "Start the child and return immediately with its session id instead of waiting for its answer. The answer arrives later as a message containing the same session id, so you can keep working, steer it with send_message, or resume it later. With resume set, continues that session asynchronously. Cannot be combined with `schema`."
+                "description": "Start the child and return immediately with its session id instead of waiting for its answer. The answer arrives later as a message containing the same session id, so you can keep working, steer it with send_message, or resume it later. With resume set, continues that session asynchronously. A `schema` or `receipt` applies to the background child too: its later settlement message carries the structured result (or says the receipt was missing)."
             },
             "tools": {
                 "type": "array",
@@ -350,13 +350,10 @@ impl Tool for DelegateTool {
         // A background delegation returns before the child has said anything.
         // Its result arrives later as a `next-turn` message on the parent log,
         // which is the only place it can arrive: this call is long gone by then.
+        // A schema (or receipt) travels with the child all the same: the
+        // settlement notice quotes the structured result, or says it was due
+        // and not submitted.
         if args.background {
-            if schema.is_some() {
-                return ToolResult::error(
-                    ERR_BAD_ARGS,
-                    "subagent: a background child cannot report a schema result; its answer arrives as a message",
-                );
-            }
             let label = if args.label.trim().is_empty() {
                 None
             } else {
@@ -372,12 +369,12 @@ impl Tool for DelegateTool {
                 &prompt,
                 &args.system,
                 &args.model,
-                None,
+                schema.clone(),
                 mode,
                 label,
             ) {
                 Ok(started) => {
-                    let text = if started.id.is_empty() {
+                    let mut text = if started.id.is_empty() {
                         "subagent: started in the background; its answer will arrive as a message in a later turn.".to_string()
                     } else if mode == crate::descriptor::Mode::Continuable {
                         format!(
@@ -390,6 +387,9 @@ impl Tool for DelegateTool {
                             started.id
                         )
                     };
+                    if schema.is_some() {
+                        text.push_str(" A structured result is required; the settlement message carries it, or says it was missing.");
+                    }
                     let mut out = ToolResult::ok(text)
                         .with_meta("background", json!(true))
                         .with_meta("mode", json!(mode.as_str()))

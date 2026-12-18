@@ -2106,7 +2106,7 @@ impl Server {
         if !valid_session_id(parent) || !self.session_path(parent).is_file() {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
         }
-        let parsed: crate::control_route::SubagentSpawnRequest =
+        let parsed: crate::control_route::SubagentSpawnBody =
             self.parse_json(request)?.ok_or_else(|| {
                 ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
             })?;
@@ -2118,6 +2118,69 @@ impl Server {
                 "a new subagent needs a non-empty prompt",
             ));
         }
+        // Tools and the handoff sheet are both the caller's choice; check them
+        // here so a typo is a 422 and no child process is started. The CLI
+        // re-resolves the spec against the same builtin list when it starts.
+        let data_dir = &self.shared.options.data_dir;
+        let tools = match &parsed.tools {
+            None => String::from("read-only"),
+            Some(names) => {
+                let wanted: Vec<String> = names
+                    .iter()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect();
+                let resolved = if wanted.iter().any(|name| name == "all") {
+                    if wanted.iter().any(|name| name != "all") {
+                        return Err(ApiFailure::new(
+                            422,
+                            code::UNPROCESSABLE,
+                            "\"all\" cannot be combined with other tool names",
+                        ));
+                    }
+                    h_agent_subagent::tools::available_names(data_dir)
+                } else {
+                    h_agent_subagent::tools::resolve_tool_names(&wanted)
+                };
+                if resolved.is_empty() {
+                    String::from("none")
+                } else {
+                    let available = h_agent_subagent::tools::available_names(data_dir);
+                    if let Some(unknown) = resolved
+                        .iter()
+                        .find(|name| !available.iter().any(|known| known == *name))
+                    {
+                        return Err(ApiFailure::new(
+                            422,
+                            code::UNPROCESSABLE,
+                            format!(
+                                "unknown tool {unknown:?}; available here: {}",
+                                available.join(", ")
+                            ),
+                        ));
+                    }
+                    resolved.join(",")
+                }
+            }
+        };
+        let brief = match &parsed.brief {
+            None | Some(serde_json::Value::Null) => String::new(),
+            Some(value) => {
+                let sheet = h_agent_subagent::brief::Brief::parse(value)
+                    .map_err(|message| ApiFailure::new(422, code::UNPROCESSABLE, message))?;
+                if sheet.is_empty() {
+                    String::new()
+                } else {
+                    serde_json::to_string(value).map_err(|error| {
+                        ApiFailure::new(
+                            422,
+                            code::UNPROCESSABLE,
+                            format!("brief could not be stored: {error}"),
+                        )
+                    })?
+                }
+            }
+        };
         let Some(admin) = self.shared.options.control_admin.as_ref() else {
             return Err(ApiFailure::new(
                 501,
@@ -2173,6 +2236,8 @@ impl Server {
             prompt,
             label: parsed.label.trim().to_string(),
             mode: mode.as_str().to_string(),
+            tools,
+            brief,
         };
         let reply = admin
             .spawn_subagent(parent, &child, &name, &request)

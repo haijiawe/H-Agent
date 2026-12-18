@@ -209,6 +209,36 @@ pub struct SubagentSpawnRequest {
     /// child writes `session/end` and is finished for good.
     #[serde(default)]
     pub mode: String,
+    /// `--tools` spec for the child: comma-separated builtin names, or the
+    /// presets `read-only` / `none`. Empty means the default, `read-only`.
+    #[serde(default)]
+    pub tools: String,
+    /// `--brief` handoff sheet (交接单) as a JSON object string. Empty means the
+    /// child only gets `prompt`.
+    #[serde(default)]
+    pub brief: String,
+}
+
+/// The JSON body of `POST /api/sessions/{id}/subagents`.
+///
+/// `tools` is an array of builtin tool names (or the presets `read-only`,
+/// `none`, `all`); the route validates it against this machine's builtin tool
+/// list and turns it into the CLI's `--tools` spec. `brief` is the same
+/// handoff object the `subagent` tool takes; unknown keys are refused here so a
+/// typo does not silently drop the sheet, exactly like the delegation tool.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentSpawnBody {
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    #[serde(default)]
+    pub brief: Option<serde_json::Value>,
 }
 
 /// What the browser gets once the child process has started.

@@ -89,6 +89,13 @@ pub struct BackendRequest {
     /// fresh child.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// What the child starts with: absent/`"fresh"` is a new context, `"fork"`
+    /// asks the worker to copy the parent's completed turns before its own
+    /// first turn. Only sent to backends that advertise `forks_parent_history`;
+    /// the worker reads the parent log from `dataDir` itself, because the
+    /// snapshot can be much larger than one request line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inherit: Option<String>,
 }
 
 impl BackendRequest {
@@ -108,6 +115,7 @@ impl BackendRequest {
             child_id: None,
             data_dir: None,
             parent: None,
+            inherit: None,
         }
     }
 
@@ -127,6 +135,7 @@ impl BackendRequest {
             child_id: None,
             data_dir: None,
             parent: None,
+            inherit: None,
         }
     }
 
@@ -177,6 +186,13 @@ impl BackendRequest {
     /// Attach the caller's label to a fresh child descriptor.
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Ask the worker to start the child from the parent's completed turns
+    /// (`"fork"`). Only sent to a backend that advertises `forks_parent_history`.
+    pub fn with_inherit(mut self, inherit: impl Into<String>) -> Self {
+        self.inherit = Some(inherit.into());
         self
     }
 
@@ -321,6 +337,13 @@ pub trait Backend: Send + Sync {
     fn preallocates_child_id(&self) -> bool {
         false
     }
+    /// Whether a `run` request may carry `inherit: "fork"` and this backend
+    /// knows how to start the child from a copy of the parent's completed
+    /// turns. A backend that says no is refused before any request is sent
+    /// (fail closed) instead of silently forgetting the parent history.
+    fn forks_parent_history(&self) -> bool {
+        false
+    }
     /// Send one request and wait for one outcome.
     fn call(&self, request: &BackendRequest) -> Result<BackendOutcome>;
 }
@@ -355,6 +378,12 @@ impl Backend for ProcessBackend {
     }
 
     fn preallocates_child_id(&self) -> bool {
+        true
+    }
+
+    /// The shipped worker (`h-agent subagent worker`) opens the parent log in
+    /// `dataDir` and forks it itself; see `run_worker` in `subagent_cmd.rs`.
+    fn forks_parent_history(&self) -> bool {
         true
     }
 
@@ -500,7 +529,8 @@ mod tests {
             .with_child_id("20260101-000000-deadbeef")
             .with_data_dir("/data")
             .with_parent("parent-1")
-            .with_label("worker");
+            .with_label("worker")
+            .with_inherit("fork");
         let line = req.to_line().unwrap();
         assert!(line.ends_with('\n'));
         let back: BackendRequest = serde_json::from_str(line.trim_end()).unwrap();
@@ -510,11 +540,13 @@ mod tests {
         assert_eq!(back.child_id.as_deref(), Some("20260101-000000-deadbeef"));
         assert_eq!(back.data_dir.as_deref(), Some("/data"));
         assert_eq!(back.parent.as_deref(), Some("parent-1"));
+        assert_eq!(back.inherit.as_deref(), Some("fork"));
         // An older worker ignores the extra field and still parses the request.
         let old: BackendRequest =
             serde_json::from_str(r#"{"v":1,"op":"run","prompt":"hi","mode":"one-shot"}"#).unwrap();
         assert!(old.child_id.is_none());
         assert!(old.data_dir.is_none());
+        assert!(old.inherit.is_none());
     }
 
     #[test]
@@ -621,6 +653,7 @@ mod tests {
             .collect();
         let backend = ProcessBackend::new(shell(), args);
         assert!(backend.preallocates_child_id());
+        assert!(backend.forks_parent_history());
         let out = backend
             .call(&BackendRequest::run("hi", Mode::OneShot, "/w"))
             .unwrap();
