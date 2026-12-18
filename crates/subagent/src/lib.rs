@@ -38,6 +38,8 @@ pub mod lock;
 #[path = "lifecycle/options.rs"]
 pub mod options;
 
+pub mod receipt;
+
 #[path = "runner/backend.rs"]
 pub mod backend;
 #[path = "runner/providers.rs"]

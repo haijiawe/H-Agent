@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeState, flatten, formatSettled, modeLabel, parseTree } from './subagents';
+import { describeState, flatten, formatSettled, modeLabel, parseTree, receiptOfEvents } from './subagents';
 
 describe('modeLabel', () => {
   it('speaks the same language as the rest of the panel', () => {
@@ -79,6 +79,57 @@ describe('flatten', () => {
       ],
     });
     expect(flatten(tree.subagents).map((row) => row.sessionId)).toEqual(['a', 'a1', 'b']);
+  });
+});
+
+describe('receiptOfEvents', () => {
+  const call = (seq: number, callId: string, args: unknown) => ({
+    type: 'tool/call',
+    payload: { tool: 'structured_output', callId, args },
+  });
+  const result = (callId: string, ok: boolean) => ({
+    type: 'tool/result',
+    payload: { tool: 'structured_output', callId, ok },
+  });
+
+  it('returns the accepted submission', () => {
+    expect(
+      receiptOfEvents([
+        call(1, 'c1', { answer: '读完了，没问题', next: '可以合并' }),
+        result('c1', true),
+        { type: 'assistant/message', payload: { text: '好了' } },
+      ]),
+    ).toEqual({ answer: '读完了，没问题', next: '可以合并' });
+  });
+
+  it('ignores a submission the guard rejected', () => {
+    expect(
+      receiptOfEvents([call(1, 'c1', { tried: ['ls'] }), result('c1', false)]),
+    ).toBeUndefined();
+  });
+
+  it('keeps the last accepted submission on a continuable child', () => {
+    expect(
+      receiptOfEvents([
+        call(1, 'c1', { answer: '第一轮' }),
+        result('c1', true),
+        call(2, 'c2', { answer: '第二轮' }),
+        result('c2', true),
+      ]),
+    ).toEqual({ answer: '第二轮' });
+  });
+
+  it('ignores a result whose call was never written', () => {
+    expect(receiptOfEvents([result('ghost', true)])).toBeUndefined();
+  });
+
+  it('ignores other tools', () => {
+    expect(
+      receiptOfEvents([
+        { type: 'tool/call', payload: { tool: 'bash', callId: 'c1', args: { answer: 'x' } } },
+        { type: 'tool/result', payload: { tool: 'bash', callId: 'c1', ok: true } },
+      ]),
+    ).toBeUndefined();
   });
 });
 

@@ -44,6 +44,9 @@ flags:
                        continuable child keeps its log open, so `prompt` can add
                        another turn after an interruption or a spent budget
   --text <prompt>      the prompt for `prompt` or `start`
+  --receipt            require a structured receipt (`structured_output`) at the
+                       end of every turn, so the caller can read the result as
+                       `answer`/`evidence`/`tried`/`open`/`next` instead of prose
   --model <name>       override the model for `prompt`
   --as <id|user>       who is asking, for `interrupt` (default: user)
   --data-dir <dir>     data directory (default: the h home's configured dataDir)
@@ -70,6 +73,7 @@ struct Options {
     child: String,
     name: String,
     mode: String,
+    receipt: bool,
     positionals: Vec<String>,
 }
 
@@ -150,6 +154,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "child" => opt.child = take(&mut i)?,
             "name" => opt.name = take(&mut i)?,
             "mode" => opt.mode = take(&mut i)?,
+            "receipt" => opt.receipt = true,
             other => {
                 let _ = writeln!(stderr, "h-agent subagent: unknown flag --{other}");
                 return Err(EXIT_USAGE);
@@ -500,6 +505,12 @@ fn runner_options(
         model.to_string(),
     );
     sub.system = String::new();
+    // `--receipt` is the caller's contract, not the child's idea: with it every
+    // turn must end by submitting `structured_output`, and the caller can read
+    // the result back out of the child log instead of parsing prose.
+    if opt.receipt {
+        sub.structured_schema = Some(h_agent_subagent::receipt::schema());
+    }
     Ok(sub)
 }
 

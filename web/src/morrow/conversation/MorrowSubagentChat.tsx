@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AgentClient, captureToken, type AgentApi } from '../../api/core/client';
 import type { Event } from '../../api/core/events';
-import { describeState, modeLabel, type SubagentRow } from '../../api/collaboration/subagents';
+import { describeState, modeLabel, receiptOfEvents, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
 import { Transcript } from '../../components/transcript/Transcript';
 import { SUBAGENT_MAX_EVENTS, readSubagentLog } from '../../components/collaboration/subagentLog';
@@ -146,6 +146,14 @@ export function MorrowSubagentChat({
     return { rows: accumulator.rows, rowKeys: accumulator.rowKeys() };
   }, [events]);
 
+  // The child's last receipt: read from the events we already polled, so a
+  // submission made during this visit appears without a second round trip. The
+  // row snapshot is only the first paint, before any event has arrived.
+  const receipt = useMemo(
+    () => receiptOfEvents(events) ?? child.receipt,
+    [events, child.receipt],
+  );
+
   const state = useMemo(() => {
     if (error !== null) return { label: ui('日志不可读'), tone: 'bad' as const };
     if (loading && events.length === 0) return { label: ui('读取中…'), tone: 'muted' as const };
@@ -216,6 +224,57 @@ export function MorrowSubagentChat({
           {ui('这个子代理的日志很长；这里只显示前 {v1} 条事件。', { v1: String(SUBAGENT_MAX_EVENTS) })}
         </p>
       ) : null}
+      {receipt === undefined ? null : (
+        <section className="bd-subagent-receipt" aria-label={ui('交接回执')}>
+          <header className="bd-receipt-head">
+            <span className="bd-mini-label">{ui('交接回执')}</span>
+            {receipt.next === undefined ? null : (
+              <span className="bd-receipt-next">{ui('下一步')}：{receipt.next}</span>
+            )}
+          </header>
+          {receipt.answer === undefined ? null : (
+            <p className="bd-receipt-answer">{receipt.answer}</p>
+          )}
+          <div className="bd-receipt-grid">
+            {receipt.evidence === undefined ? null : (
+              <div className="bd-receipt-col">
+                <span className="bd-receipt-label">{ui('证据')}</span>
+                <ul>
+                  {receipt.evidence.map((item, index) => (
+                    <li key={`evidence-${String(index)}`} title={item.note}>
+                      <code>
+                        {item.file ?? ui('未知位置')}
+                        {item.line === undefined ? '' : `:${String(item.line)}`}
+                      </code>
+                      {item.note === undefined ? null : <em>{item.note}</em>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {receipt.tried === undefined ? null : (
+              <div className="bd-receipt-col">
+                <span className="bd-receipt-label">{ui('试过')}</span>
+                <ul>
+                  {receipt.tried.map((item, index) => (
+                    <li key={`tried-${String(index)}`}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {receipt.open === undefined ? null : (
+              <div className="bd-receipt-col">
+                <span className="bd-receipt-label">{ui('未解')}</span>
+                <ul>
+                  {receipt.open.map((item, index) => (
+                    <li key={`open-${String(index)}`}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
       <div className="bd-subagent-transcript">
         {loading && events.length === 0 ? (
           <p className="bd-subagent-empty">{ui('读取子代理日志…')}</p>

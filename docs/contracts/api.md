@@ -1041,6 +1041,13 @@ number is a number that will disagree later.
       "path": "lead/agent-1",
       "depth": 1,
       "timing": { "settledMs": 4210, "active": false, "turns": 2, "lastTurnCompleted": 1763643003300 },
+      "receipt": {
+        "answer": "The install section never said which Node version it needs; added.",
+        "evidence": [{ "file": "README.md", "line": 42, "note": "install steps" }],
+        "tried": ["read README and package.json"],
+        "open": ["CI has no Windows matrix"],
+        "next": "add the missing CI matrix?"
+      },
       "children": []
     },
     {
@@ -1070,6 +1077,15 @@ number is a number that will disagree later.
   a version this build reads), `unavailable` (no log file at all). **The row
   stays**: dropping it would make a broken child look like a child that never
   existed, which is the one thing an operator must be able to tell apart.
+- `receipt` is the handoff receipt the child returned on its last turn — the
+  fields the parent decides its next step from: `answer` (the conclusion,
+  required), `evidence` (`{file,line,note}` pointers), `tried` (what was
+  attempted, so the parent does not re-run a dead end), `open` (what is still
+  unsolved), `next` (the suggested next step). It comes only from an
+  **accepted** `structured_output` submission: refused ones, ones over 16 KiB,
+  and other tools' calls do not count; on a `continuable` child the later
+  submission wins. A child that never submitted omits the field rather than
+  sending `{}`, which would read as "submitted an empty receipt".
 - `name` and `label` are omitted when the parent never assigned them.
 - A session with a log but no delegations answers `{"session":…,"count":0,"subagents":[]}`
   with `200`. A session with **no log at all** is `404 no such session`, because

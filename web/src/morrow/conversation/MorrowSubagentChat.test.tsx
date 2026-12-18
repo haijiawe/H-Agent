@@ -157,6 +157,60 @@ describe('MorrowSubagentChat', () => {
     view.unmount();
   });
 
+  it('shows the receipt the child submitted, conclusion first', async () => {
+    const { api } = fakeApi({
+      batches: [
+        [
+          event(1, 'user/message', { text: '核对间距' }),
+          event(2, 'tool/call', {
+            tool: 'structured_output',
+            callId: 'c1',
+            args: {
+              answer: '间距已统一，只剩一处 6px 偏差。',
+              evidence: [{ file: 'web/src/morrow/shell/morrow-board.css', line: 1300, note: '.bd-team-copy' }],
+              tried: ['读了三个面板的 CSS'],
+              open: ['窄屏 1366 下仍偏挤'],
+              next: '把窄屏断点交给下一轮',
+            },
+          }),
+          event(3, 'tool/result', { tool: 'structured_output', callId: 'c1', ok: true }),
+          event(4, 'assistant/message', { text: '完成了。' }),
+        ],
+      ],
+    });
+    const view = mount(
+      <MorrowSubagentChat parentSessionId="parent-1" child={child()} onBack={() => undefined} api={api} />,
+    );
+    await waitFor(() => (view.container.textContent ?? '').includes('间距已统一'));
+
+    const card = view.container.querySelector('.bd-subagent-receipt');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('交接回执');
+    expect(card?.textContent).toContain('间距已统一，只剩一处 6px 偏差。');
+    expect(card?.querySelector('.bd-receipt-next')?.textContent).toContain('把窄屏断点交给下一轮');
+    expect(card?.querySelector('.bd-receipt-col code')?.textContent).toBe(
+      'web/src/morrow/shell/morrow-board.css:1300',
+    );
+    expect(card?.textContent).toContain('读了三个面板的 CSS');
+    expect(card?.textContent).toContain('窄屏 1366 下仍偏挤');
+    view.unmount();
+  });
+
+  it('falls back to the receipt the tree already carried', async () => {
+    const { api } = fakeApi({ batches: [[]] });
+    const view = mount(
+      <MorrowSubagentChat
+        parentSessionId="parent-1"
+        child={child({ receipt: { answer: '上一轮就交过了', tried: ['a'] } })}
+        onBack={() => undefined}
+        api={api}
+      />,
+    );
+    await waitFor(() => (view.container.textContent ?? '').includes('上一轮就交过了'));
+    expect(view.container.querySelector('.bd-subagent-receipt')?.textContent).toContain('试过');
+    view.unmount();
+  });
+
   it('surfaces a refused follow-up without clearing what the reader typed', async () => {
     const { api } = fakeApi({
       batches: [[event(1, 'assistant/message', { text: '完成' })]],

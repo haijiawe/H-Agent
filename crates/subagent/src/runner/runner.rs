@@ -1493,7 +1493,16 @@ impl Runner {
 
         let system = self.system_with_catalog(system, tool_filter.as_ref());
 
-        let tools = self.child_tools(&out.id, &workspace, None, out.depth, tool_filter.as_ref())?;
+        // A cold resume keeps the runner's own contract: when this process was
+        // started with a result schema, every resumed turn still has to submit
+        // one. Without this a continued child would silently drop the receipt.
+        let tools = self.child_tools(
+            &out.id,
+            &workspace,
+            self.options.structured_schema.as_ref(),
+            out.depth,
+            tool_filter.as_ref(),
+        )?;
         let store = Arc::new(store);
         let log: Arc<dyn EventLog> = store.clone();
         let mut agent_opt = h_agent_agent::Options::new(

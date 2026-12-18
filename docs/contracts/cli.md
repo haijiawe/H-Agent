@@ -3082,7 +3082,7 @@ The columns are `name` (durable sibling name), `child` (child session id, and th
 `--json` prints a JSON array of catalog payloads, each `{version, childId, mode,
 label?, name?}` — the row shape from events-v1 §4.0.5.
 
-### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
+### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--receipt] [--data-dir <dir>]`
 
 Appends one turn to a **continuable** child and prints its answer. This is the
 same cold resume the `subagent` tool's `resume` argument performs (a child is
@@ -3090,7 +3090,14 @@ driven entirely by its durable log, so a different process can continue it). A
 `one-shot` child, a child that already wrote `session/end`, or an id that is not
 a child id all fail before a single event is written. `--text` is required.
 
-### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--data-dir <dir>]`
+`--receipt` puts a handoff receipt schema on the turn: the child must call
+`structured_output` with `answer` (the conclusion) and may add `evidence`
+(`{file,line,note}`), `tried`, `open`, `next`. Once it submits, every other tool
+fails closed, so a turn can only produce one receipt. Each resumed turn is asked
+again, so a `continuable` child can submit several and the later one wins;
+`GET /api/sessions/{id}/subagents` reports the last.
+
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--data-dir <dir>]`
 
 Creates one child for a catalog row the caller already recorded — this is the
 process the browser's "new subagent" button starts, so it never writes the
@@ -3098,8 +3105,10 @@ parent log. `--mode` is `one-shot` (default) or `continuable`; an unknown value
 is a usage error. The mode decides whether the child can be continued: a
 `continuable` child leaves its log open at `turn/end`, so `subagent prompt` can
 append another turn after an interruption, a crash or a spent token budget,
-while a `one-shot` child writes `session/end` and is finished. The child builds
-no tool registry: it is a conversation branch, not a second coding agent.
+while a `one-shot` child writes `session/end` and is finished. `--receipt` means
+what it means on `prompt`, for this first turn. The child builds no tool
+registry: it is a conversation branch, not a second coding agent — `--receipt`
+is the one exception, registering `structured_output` as its only terminal tool.
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 

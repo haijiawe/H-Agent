@@ -65,7 +65,7 @@ pub struct DiagnosticRow {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
     pub session_id: String,
@@ -78,6 +78,11 @@ pub struct Row {
     pub depth: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<TimingRow>,
+    /// The last accepted `structured_output` submission, read from the child's
+    /// own log. This is the receipt the parent acts on: `answer`, `evidence`,
+    /// `tried`, `open`, `next`. A child that submitted none has no receipt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<DiagnosticRow>,
     pub children: Vec<Row>,
@@ -86,7 +91,7 @@ pub struct Row {
 /// The whole answer. `count` is the number of rows in the tree, not the number
 /// of direct children, because "how many subagents did this session start" is
 /// the question a reader is actually asking.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub session: String,
@@ -128,6 +133,7 @@ fn rows_of(data_dir: &Path, nodes: &[Node], count: &mut usize) -> Vec<Row> {
                 path: node.path.clone(),
                 depth: node.depth,
                 timing: timing_of(data_dir, &node.entry.child_id),
+                receipt: receipt_of(data_dir, &node.entry.child_id),
                 diagnostic: node.diagnostic.as_ref().map(diagnostic_row),
                 children: rows_of(data_dir, &node.children, count),
             }
@@ -147,6 +153,12 @@ fn timing_of(data_dir: &Path, child_id: &str) -> Option<TimingRow> {
             last_turn_completed: found.last_turn_completed,
             turns: found.turns,
         })
+}
+
+/// The child's last accepted `structured_output` submission, when it wrote one.
+/// A child that never submitted is a normal child: `None`, not an error.
+fn receipt_of(data_dir: &Path, child_id: &str) -> Option<serde_json::Value> {
+    h_agent_subagent::receipt::of_child(data_dir, child_id)
 }
 
 fn diagnostic_row(diagnostic: &Diagnostic) -> DiagnosticRow {
@@ -190,14 +202,37 @@ mod tests {
             path: "lead/agent-1".to_string(),
             depth: 1,
             timing: None,
+            receipt: None,
             diagnostic: None,
             children: Vec::new(),
         };
         let value = serde_json::to_value(&row).expect("row serialises");
         assert!(value.get("name").is_none());
         assert!(value.get("timing").is_none());
+        assert!(value.get("receipt").is_none());
         assert!(value.get("diagnostic").is_none());
         assert_eq!(value["mode"], serde_json::json!("one-shot"));
+    }
+
+    #[test]
+    fn a_receipt_rides_on_the_row_it_belongs_to() {
+        let row = Row {
+            session_id: "child".to_string(),
+            name: Some("agent-2".to_string()),
+            mode: "continuable".to_string(),
+            label: None,
+            path: "lead/agent-2".to_string(),
+            depth: 1,
+            timing: None,
+            receipt: Some(serde_json::json!({ "answer": "two events, the second is the bug" })),
+            diagnostic: None,
+            children: Vec::new(),
+        };
+        let value = serde_json::to_value(&row).expect("row serialises");
+        assert_eq!(
+            value["receipt"]["answer"],
+            serde_json::json!("two events, the second is the bug")
+        );
     }
 
     #[test]

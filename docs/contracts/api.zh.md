@@ -893,6 +893,13 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
       "path": "lead/agent-1",
       "depth": 1,
       "timing": { "settledMs": 4210, "active": false, "turns": 2, "lastTurnCompleted": 1763643003300 },
+      "receipt": {
+        "answer": "README 的安装段落后缺一句 Node 版本要求，已补。",
+        "evidence": [{ "file": "README.md", "line": 42, "note": "安装步骤" }],
+        "tried": ["读了 README 与 package.json"],
+        "open": ["CI 里没有 Windows 矩阵"],
+        "next": "要不要顺手补 CI 矩阵"
+      },
       "children": []
     },
     {
@@ -917,6 +924,12 @@ opcode），`1011` 服务器失败（包括“客户端太慢”）。服务器�
   `corrupt`（坏 JSON、坏信封、不密集的序列、重复的 id）、`unsupported`（没有这个构建能读的
   版本的 `subagent/descriptor`）、`unavailable`（根本没有日志文件）。**这一行留着**：丢掉它
   会让一个坏掉的子代理看起来像一个从不存在的子代理，而这是操作者必须能分辨的那一件事。
+- `receipt` 是子代理最后一轮交回的交接回执，也就是父代理据此决定下一步的那几个字段：
+  `answer`（结论，必填）、`evidence`（`{file,line,note}`，指向证据）、`tried`（试过什么，
+  免得重试同一条死路）、`open`（没解决什么）、`next`（建议的下一步）。它只来自**被接受的**
+  `structured_output` 提交：被拒的、超过 16 KiB 的、其它工具的调用都不算；子代理是
+  `continuable` 时后一次提交覆盖前一次。没有提交过就省略这个字段，而不是给一个空对象——
+  空对象会被读成“交过一张什么都没有的回执”。
 - 父会话从未赋予 `name` 与 `label` 时，它们被省略。
 - 有日志但没有委派的会话以 `200` 回答 `{"session":…,"count":0,"subagents":[]}`。**完全没有
   日志**的会话是 `404 no such session`，因为“这个会话不存在”和“这个会话没有子代理”是不同

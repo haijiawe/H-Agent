@@ -2608,20 +2608,28 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `--json` 打印一个 catalog payload 的 JSON 数组，每个
 `{version, childId, mode, label?, name?}`——events-v1 §4.0.5 里的行形状。
 
-### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--data-dir <dir>]`
+### `h-agent subagent prompt <child> --text <prompt> [--model <name>] [--receipt] [--data-dir <dir>]`
 
 往一个 **continuable** 子会话追加一轮，并打印它的答案。这就是 `subagent` 工具的 `resume`
 参数所执行的那次冷恢复（一个子会话完全由它的持久日志驱动，所以一个不同的进程也能继续它）。
 一个 `one-shot` 子会话、一个已经写过 `session/end` 的子会话，或者一个不是子会话 id 的 id，
 都会在一个事件被写出之前就失败。`--text` 是必需的。
 
-### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--data-dir <dir>]`
+`--receipt` 让这一轮带上交接回执的 schema：子会话必须调用 `structured_output` 交回
+`answer`（结论），可选给 `evidence`（`{file,line,note}`）、`tried`、`open`、`next`。
+交回之后其它工具一律拒绝，所以一轮只可能有一张回执。续写的每一轮都会被重新要求交，
+`continuable` 子会话因此可以交多张，后一张覆盖前一张；`GET /api/sessions/{id}/subagents`
+读的是最后一张。
+
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--receipt] [--data-dir <dir>]`
 
 为调用方已经写好的目录行创建一个子会话——浏览器「新建子代理」按下的就是这个进程，所以它从不
 写父日志。`--mode` 是 `one-shot`（默认）或 `continuable`，其它值是用法错误。模式决定这个子会话
 之后还能不能被继续：`continuable` 子会话在 `turn/end` 之后不关闭日志，所以被中断、进程崩了或
 额度用尽之后，`subagent prompt` 还能再追加一轮；`one-shot` 子会话会写 `session/end`，就此结束。
-子会话不构建工具表：它是一个对话分支，不是第二个编码代理。
+`--receipt` 与 `prompt` 上的同名 flag 同义，作用在这一轮。
+子会话不构建工具表：它是一个对话分支，不是第二个编码代理；唯独 `--receipt` 会让它注册
+`structured_output` 这一个终端工具。
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 

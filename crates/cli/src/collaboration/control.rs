@@ -284,6 +284,9 @@ impl Admin for Control {
             name,
             "--text",
             &request.prompt,
+            // A child started from the board owes a receipt: the parent session
+            // can then show `answer` without reading the whole child log.
+            "--receipt",
         ];
         if !mode.is_empty() {
             args.push("--mode");
@@ -317,7 +320,7 @@ impl Admin for Control {
     fn prompt_child(&self, _parent: &str, child: &str, text: &str) -> Result<PromptReply, Problem> {
         let (_path, log) = self.log_file("subagents", child)?;
         let data_dir = self.data_dir.to_string_lossy().into_owned();
-        let mut args: Vec<&str> = vec!["subagent", "prompt", child, "--text", text];
+        let mut args: Vec<&str> = vec!["subagent", "prompt", child, "--text", text, "--receipt"];
         // Same reason as spawn: a child process has no config to fall back on, and
         // `subagent prompt` refuses to build a runner around an empty model.
         if !self.model.trim().is_empty() {

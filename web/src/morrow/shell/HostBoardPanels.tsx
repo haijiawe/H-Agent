@@ -20,6 +20,8 @@ export interface BoardTeamRow {
   name: string;
   task: string;
   note: string;
+  /** The one-line conclusion from the child's receipt, when it submitted one. */
+  answer?: string;
   progress?: number;
   tone: BoardTone;
   /** Live sessions keep the original child row so a click can open its transcript. */
@@ -127,6 +129,7 @@ function fromSubagents(rows: readonly SubagentRow[]): BoardTeamRow[] {
       name,
       task: row.label ?? modeLabel(row.mode),
       note,
+      ...(row.receipt?.answer === undefined ? {} : { answer: row.receipt.answer }),
       ...(tone === 'done' ? { progress: 100 } : {}),
       tone,
       child: row,
@@ -290,6 +293,9 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
                   <span className="bd-team-copy">
                     <b>{row.task}</b>
                     <small>{row.note}</small>
+                    {row.answer === undefined ? null : (
+                      <em className="bd-team-answer" title={row.answer}>{row.answer}</em>
+                    )}
                   </span>
                   <span className="bd-team-progress">
                     <span className="bd-bar">

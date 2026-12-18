@@ -25,6 +25,14 @@ export interface SubagentDiagnostic {
   detail: string;
 }
 
+export interface SubagentReceipt {
+  answer?: string;
+  evidence?: { file?: string; line?: number; note?: string }[];
+  tried?: string[];
+  open?: string[];
+  next?: string;
+}
+
 export interface SubagentRow {
   sessionId: string;
   name?: string;
@@ -33,6 +41,8 @@ export interface SubagentRow {
   path: string;
   depth: number;
   timing?: SubagentTiming;
+  /** The child's last accepted structured submission; what the parent acts on. */
+  receipt?: SubagentReceipt;
   diagnostic?: SubagentDiagnostic;
   children: SubagentRow[];
 }
@@ -112,6 +122,48 @@ function parseDiagnostic(value: unknown): SubagentDiagnostic | undefined {
   return { kind, detail: optionalString(record['detail']) ?? '' };
 }
 
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+}
+
+/**
+ * A receipt is whatever the child submitted, so an unknown server shape must
+ * degrade to "no receipt" rather than to a half-filled card: a blank `answer`
+ * that was never written is worse than no card at all.
+ */
+function parseReceipt(value: unknown): SubagentReceipt | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const receipt: SubagentReceipt = {};
+  const answer = optionalString(record['answer']);
+  if (answer !== undefined) receipt.answer = answer;
+  const next = optionalString(record['next']);
+  if (next !== undefined) receipt.next = next;
+  const tried = stringList(record['tried']);
+  if (tried.length > 0) receipt.tried = tried;
+  const open = stringList(record['open']);
+  if (open.length > 0) receipt.open = open;
+  if (Array.isArray(record['evidence'])) {
+    const evidence: { file?: string; line?: number; note?: string }[] = [];
+    for (const item of record['evidence']) {
+      if (typeof item !== 'object' || item === null) continue;
+      const entry = item as Record<string, unknown>;
+      const line = optionalNumber(entry['line']);
+      const note = optionalString(entry['note']);
+      const file = optionalString(entry['file']);
+      if (file === undefined && note === undefined && line === undefined) continue;
+      evidence.push({
+        ...(file === undefined ? {} : { file }),
+        ...(line === undefined ? {} : { line }),
+        ...(note === undefined ? {} : { note }),
+      });
+    }
+    if (evidence.length > 0) receipt.evidence = evidence;
+  }
+  return Object.keys(receipt).length === 0 ? undefined : receipt;
+}
+
 function parseRow(value: unknown): SubagentRow | null {
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -138,9 +190,41 @@ function parseRow(value: unknown): SubagentRow | null {
   if (label !== undefined) row.label = label;
   const timing = parseTiming(record['timing']);
   if (timing !== undefined) row.timing = timing;
+  const receipt = parseReceipt(record['receipt']);
+  if (receipt !== undefined) row.receipt = receipt;
   const diagnostic = parseDiagnostic(record['diagnostic']);
   if (diagnostic !== undefined) row.diagnostic = diagnostic;
   return row;
+}
+
+/**
+ * The child's latest accepted receipt, read straight from its own events.
+ *
+ * The tree route already carries `receipt`, but the inline chat keeps polling
+ * events: a receipt submitted during this visit must show up without a second
+ * round trip. Same rule as the server — only an accepted `structured_output`
+ * submission counts, and the last one wins on a continuable child.
+ */
+export function receiptOfEvents(
+  events: readonly { type: string; payload?: unknown }[],
+): SubagentReceipt | undefined {
+  const calls = new Map<string, unknown>();
+  const accepted: string[] = [];
+  for (const event of events) {
+    const payload = event.payload;
+    if (typeof payload !== 'object' || payload === null) continue;
+    const record = payload as Record<string, unknown>;
+    if (record['tool'] !== 'structured_output') continue;
+    const callId = optionalString(record['callId']);
+    if (callId === undefined) continue;
+    if (event.type === 'tool/call') calls.set(callId, record['args']);
+    else if (event.type === 'tool/result' && record['ok'] === true) accepted.push(callId);
+  }
+  for (let index = accepted.length - 1; index >= 0; index -= 1) {
+    const found = parseReceipt(calls.get(accepted[index]!));
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 /** Decode the answer. Anything unrecognisable degrades to an empty tree. */
