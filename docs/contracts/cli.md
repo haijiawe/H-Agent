@@ -3097,6 +3097,15 @@ fails closed, so a turn can only produce one receipt. Each resumed turn is asked
 again, so a `continuable` child can submit several and the later one wins;
 `GET /api/sessions/{id}/subagents` reports the last.
 
+The receipt schema is part of the child, not just the turn: `start` or `prompt`
+with `--receipt` records it on the child descriptor as `resultSchema`, so a
+later turn still advertises `structured_output` and still owes a receipt even
+when that invocation omits `--receipt` (the `subagent` tool's `receipt:true` is
+recorded the same way and `resume` cannot change it). A turn that never submits
+has no `structured` value of its own — the previous turn's receipt is never
+reported as this turn's answer, and the `subagent` tool reports the absence as
+`bad_output`.
+
 `--tools` picks the builtin tools the child may call. Omitted or `read-only`
 gives the read-only set (`fs_read`, `fs_glob`, `fs_grep`, `repo_map`,
 `read_pdf`, `read_image`, `data_inspect`): it can look at the workspace and

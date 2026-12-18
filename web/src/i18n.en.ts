@@ -1304,6 +1304,7 @@ const EN_BY_ZH: Record<string, string> = {
   "派工": "Dispatch",
   "已请求停止 {v1}": "Stop requested for {v1}",
   "停止中…": "Stopping…",
+  "停止失败": "Stop failed",
   "已派工给 {v1}；进度看子代理日志": "Dispatched to {v1}; follow its subagent log for progress",
   "追加一轮的指令": "Instructions for another turn",
   "给 {v1} 的指令": "Instructions for {v1}",

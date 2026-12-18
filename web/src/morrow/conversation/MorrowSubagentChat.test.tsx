@@ -32,13 +32,16 @@ function event(seq: number, type: string, payload: unknown): Record<string, unkn
 function fakeApi(options: {
   batches: readonly unknown[][];
   promptSubagent?: (parent: string, child: string, text: string) => Promise<unknown>;
+  interruptSubagent?: (parent: string, child: string) => Promise<unknown>;
 }): {
   api: AgentApi;
   calls: Array<[string, number, number]>;
   promptCalls: Array<[string, string, string]>;
+  interruptCalls: Array<[string, string]>;
 } {
   const calls: Array<[string, number, number]> = [];
   const promptCalls: Array<[string, string, string]> = [];
+  const interruptCalls: Array<[string, string]> = [];
   const events = vi.fn(async (id: string, after: number, limit: number) => {
     calls.push([id, after, limit]);
     const batch = options.batches[Math.min(calls.length - 1, options.batches.length - 1)] ?? [];
@@ -63,10 +66,16 @@ function fakeApi(options: {
     if (options.promptSubagent === undefined) return { accepted: true };
     return options.promptSubagent(parent, childId, text);
   });
+  const interruptSubagent = vi.fn(async (parent: string, childId: string) => {
+    interruptCalls.push([parent, childId]);
+    if (options.interruptSubagent === undefined) return { accepted: true };
+    return options.interruptSubagent(parent, childId);
+  });
   return {
-    api: { events, promptSubagent } as unknown as AgentApi,
+    api: { events, promptSubagent, interruptSubagent } as unknown as AgentApi,
     calls,
     promptCalls,
+    interruptCalls,
   };
 }
 
@@ -193,6 +202,61 @@ describe('MorrowSubagentChat', () => {
     );
     expect(card?.textContent).toContain('读了三个面板的 CSS');
     expect(card?.textContent).toContain('窄屏 1366 下仍偏挤');
+    view.unmount();
+  });
+
+  it('stops a running child from the board header and says a stop was requested', async () => {
+    const { api, interruptCalls } = fakeApi({
+      batches: [
+        [
+          event(1, 'turn/start', { turn: 1 }),
+          event(2, 'user/message', { text: '慢慢做，别急' }),
+        ],
+      ],
+    });
+    const view = mount(
+      <MorrowSubagentChat
+        parentSessionId="parent-1"
+        child={child({ mode: 'continuable', timing: { settledMs: 0, active: true, turns: 1 } })}
+        onBack={() => undefined}
+        api={api}
+      />,
+    );
+    await waitFor(() => (view.container.textContent ?? '').includes('慢慢做，别急'));
+    const stop = view.container.querySelector<HTMLButtonElement>('[data-testid="board-subagent-stop"]');
+    expect(stop).not.toBeNull();
+    expect(stop?.textContent).toBe('停止');
+    interact(() => stop?.click());
+    await waitFor(() => interruptCalls.length === 1);
+    expect(interruptCalls).toEqual([['parent-1', 'child-a']]);
+    await waitFor(() => (view.container.textContent ?? '').includes('已请求停止 agent-1'));
+    view.unmount();
+  });
+
+  it('shows why a stop request was refused', async () => {
+    const { api } = fakeApi({
+      batches: [
+        [
+          event(1, 'turn/start', { turn: 1 }),
+          event(2, 'user/message', { text: '跑着呢' }),
+        ],
+      ],
+      interruptSubagent: async () => {
+        throw new Error('409 child already finished');
+      },
+    });
+    const view = mount(
+      <MorrowSubagentChat
+        parentSessionId="parent-1"
+        child={child({ mode: 'continuable', timing: { settledMs: 0, active: true, turns: 1 } })}
+        onBack={() => undefined}
+        api={api}
+      />,
+    );
+    await waitFor(() => (view.container.textContent ?? '').includes('跑着呢'));
+    const stop = view.container.querySelector<HTMLButtonElement>('[data-testid="board-subagent-stop"]');
+    interact(() => stop?.click());
+    await waitFor(() => (view.container.textContent ?? '').includes('停止失败：409 child already finished'));
     view.unmount();
   });
 

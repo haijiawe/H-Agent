@@ -83,7 +83,7 @@ describe('flatten', () => {
 });
 
 describe('receiptOfEvents', () => {
-  const call = (seq: number, callId: string, args: unknown) => ({
+  const call = (_seq: number, callId: string, args: unknown) => ({
     type: 'tool/call',
     payload: { tool: 'structured_output', callId, args },
   });

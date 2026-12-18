@@ -6,8 +6,10 @@
 //! and it is what a cold resume reads to decide whether the child can be resumed
 //! at all: a `one-shot` child cannot, a `continuable` child can. It is log-only:
 //! it never enters model history and survives compaction, and it deliberately
-//! does **not** carry depth or the output schema — depth is the envelope's job
-//! and a schema belongs to the run that required it, not to the identity.
+//! does **not** carry depth — depth is the envelope's job. It does carry the
+//! result schema the child was created under (when one was): that contract is
+//! fixed at creation, and a resume that lost it would silently drop the
+//! `structured_output` terminal tool after the first turn.
 
 use h_agent_core::event::{Event, EventType};
 use serde_json::{json, Value};
@@ -110,6 +112,10 @@ pub struct Descriptor {
     pub agent_reasoning_effort: Option<String>,
     pub persona: Option<String>,
     pub tool_filter: Option<ToolFilter>,
+    /// The result schema this child must satisfy through `structured_output`.
+    /// Written once at creation so every later turn of a continuable child
+    /// restores the same terminal tool and the same receipt contract.
+    pub result_schema: Option<Value>,
     /// When this child was forked from a parent, that parent's session id.
     pub forked_from: Option<String>,
     /// The parent event seq included in the fork snapshot (0 when the parent
@@ -133,6 +139,7 @@ impl Descriptor {
             agent_reasoning_effort: None,
             persona: None,
             tool_filter: None,
+            result_schema: None,
             forked_from: None,
             forked_at_seq: None,
             forked_events: None,
@@ -150,6 +157,7 @@ impl Descriptor {
             agent_reasoning_effort: None,
             persona: None,
             tool_filter: None,
+            result_schema: None,
             forked_from: None,
             forked_at_seq: None,
             forked_events: None,
@@ -170,6 +178,14 @@ impl Descriptor {
     /// Record the tool allow/deny filter that the runner applies to this child.
     pub fn with_tool_filter(mut self, filter: ToolFilter) -> Self {
         self.tool_filter = Some(filter);
+        self
+    }
+
+    /// Record the result schema this child was created under. A resumed turn of
+    /// a continuable child reads it back so the `structured_output` contract is
+    /// as fixed as its tool filter.
+    pub fn with_result_schema(mut self, schema: Value) -> Self {
+        self.result_schema = Some(schema);
         self
     }
 
@@ -216,6 +232,9 @@ impl Descriptor {
                 object.insert("deny".into(), json!(deny));
             }
             payload.insert("toolFilter".into(), Value::Object(object));
+        }
+        if let Some(schema) = &self.result_schema {
+            payload.insert("resultSchema".into(), schema.clone());
         }
         if let Some(parent) = &self.forked_from {
             payload.insert("forkedFrom".into(), json!(parent));
@@ -278,6 +297,7 @@ impl Descriptor {
             agent_reasoning_effort: string("agentReasoningEffort"),
             persona: string("persona"),
             tool_filter,
+            result_schema: object.get("resultSchema").cloned(),
             forked_from: string("forkedFrom"),
             forked_at_seq: object.get("forkedAtSeq").and_then(Value::as_u64),
             forked_events: object.get("forkedEvents").and_then(Value::as_u64),
@@ -357,6 +377,26 @@ mod tests {
         assert_eq!(payload["label"], json!("research"));
         assert_eq!(payload["agentModel"], json!("gpt-5"));
         assert_eq!(Descriptor::from_payload(&payload), Some(descriptor));
+    }
+
+    #[test]
+    fn a_result_schema_survives_the_descriptor_round_trip() {
+        let schema = json!({"type": "object", "required": ["answer"]});
+        let descriptor =
+            Descriptor::continuable("local", "tool-check").with_result_schema(schema.clone());
+        let payload = descriptor.to_payload();
+        assert_eq!(payload["resultSchema"], schema);
+        let back = Descriptor::from_payload(&payload).expect("reads back");
+        assert_eq!(back.result_schema, Some(schema));
+        // An older log written before the member existed folds without one.
+        let old = Descriptor::continuable("local", "tool-check").to_payload();
+        assert!(old.get("resultSchema").is_none(), "absent when no schema");
+        assert_eq!(
+            Descriptor::from_payload(&old)
+                .expect("reads back")
+                .result_schema,
+            None
+        );
     }
 
     #[test]

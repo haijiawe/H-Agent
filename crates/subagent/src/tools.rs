@@ -100,6 +100,36 @@ pub fn filter(allow: Vec<String>) -> ToolFilter {
     }
 }
 
+/// Resolve the `tools` list an in-process parent hands to the `subagent` tool.
+///
+/// The list is normally tool names, but the two preset words the CLI's
+/// `--tools` accepts mean the same thing here: a lone `read-only` expands to
+/// [`READ_ONLY`] and a lone `none` to an empty allow-list. Without this a
+/// parent that writes `["read-only"]` would be recording a tool literally named
+/// `read-only`, which no registry advertises — the child would silently get no
+/// tools at all. Any other list is taken verbatim, deduplicated in order.
+pub fn resolve_tool_names(names: &[String]) -> Vec<String> {
+    let cleaned: Vec<&str> = names
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if cleaned.len() == 1 {
+        match cleaned[0] {
+            "read-only" => return READ_ONLY.iter().map(|name| (*name).to_string()).collect(),
+            "none" => return Vec::new(),
+            _ => {}
+        }
+    }
+    let mut allow: Vec<String> = Vec::new();
+    for name in cleaned {
+        if !allow.iter().any(|item| item == name) {
+            allow.push(name.to_string());
+        }
+    }
+    allow
+}
+
 /// A runner over every builtin tool this process can build.
 ///
 /// The registry is deliberately built whole and then narrowed by the child's
@@ -205,5 +235,30 @@ mod tests {
                 "{name} missing from {names:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_lone_preset_word_resolves_like_the_cli_flag() {
+        let read_only = resolve_tool_names(&["read-only".to_string()]);
+        assert_eq!(
+            read_only,
+            READ_ONLY
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            resolve_tool_names(&["none".to_string()]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            resolve_tool_names(&[
+                " fs_read ".to_string(),
+                "fs_read".to_string(),
+                "fs_grep".to_string()
+            ]),
+            vec!["fs_read".to_string(), "fs_grep".to_string()]
+        );
+        assert_eq!(resolve_tool_names(&[]), Vec::<String>::new());
     }
 }

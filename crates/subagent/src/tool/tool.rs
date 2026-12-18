@@ -61,7 +61,7 @@ pub fn tool_schema() -> Value {
             "brief": crate::brief::schema(),
             "continuable": {
                 "type": "boolean",
-                "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with resume (foreground or background). Defaults to false (one-shot). Set true for long or multi-step work that may be interrupted, so the same session can continue instead of starting over."
+                "description": "Create the child continuable: it stays resumable by its session id after it settles, so you can send it more work later with resume (foreground or background). Defaults to false (one-shot). Set true for long or multi-step work that may be interrupted, so the same session can continue instead of starting over. The result of a continuable child ends with a bracketed line carrying its session id and the resume spelling to use."
             },
             "label": {
                 "type": "string",
@@ -78,7 +78,7 @@ pub fn tool_schema() -> Value {
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional allow-list of tool names for this child. Omit to inherit the parent surface; an empty array means the child may call no tools. A tool outside the list is not advertised and cannot be called."
+                "description": "Optional allow-list of tool names for this child. Omit to inherit the parent surface; an empty array means the child may call no tools. A single [\"read-only\"] grants the read-only set (fs_read, fs_glob, fs_grep, repo_map, read_pdf, read_image, data_inspect) and [\"none\"] grants no tools. A tool outside the list is not advertised and cannot be called."
             },
             "persona": {
                 "type": "string",
@@ -272,13 +272,19 @@ impl Tool for DelegateTool {
             let release = ReleaseGuard {
                 sem: self.runner.semaphore(),
             };
-            let run =
-                self.runner
-                    .resume(args.resume.trim(), &prompt, &args.system, &args.model);
+            let run = self
+                .runner
+                .resume(args.resume.trim(), &prompt, &args.system, &args.model);
             drop(release);
             drop(unregister);
             return match run {
-                Ok(out) => result(out, None, false),
+                Ok(out) => {
+                    // The schema was fixed when the child was created; a resumed
+                    // turn that never submits `structured_output` owes one just
+                    // like the first turn did.
+                    let expects = out.structured_required;
+                    result(out, None, expects)
+                }
                 Err(e) => {
                     if h_agent_agent::is_cancelled(&e) {
                         cancelled_result("")
@@ -330,10 +336,7 @@ impl Tool for DelegateTool {
             tool_filter: args
                 .tools
                 .clone()
-                .map(|allow| crate::descriptor::ToolFilter {
-                    allow: Some(allow),
-                    deny: None,
-                }),
+                .map(|allow| crate::tools::filter(crate::tools::resolve_tool_names(&allow))),
             persona: if args.persona.trim().is_empty() {
                 None
             } else {
@@ -447,10 +450,7 @@ impl Tool for DelegateTool {
             tool_filter: args
                 .tools
                 .clone()
-                .map(|allow| crate::descriptor::ToolFilter {
-                    allow: Some(allow),
-                    deny: None,
-                }),
+                .map(|allow| crate::tools::filter(crate::tools::resolve_tool_names(&allow))),
             persona: if args.persona.trim().is_empty() {
                 None
             } else {
@@ -636,6 +636,22 @@ pub(crate) fn result(
     } else {
         ToolResult::ok(out.text.clone())
     };
+    if r.code.is_empty() {
+        // A successful result is the child's own words (or its structured
+        // receipt); neither carries the session id the parent needs to come
+        // back to it. A continuable child therefore always gets its id and the
+        // resume spelling appended, and a child that stopped short of
+        // finishing (stop reason other than completed) is named incomplete —
+        // the same guidance the background settlement notice carries. A
+        // completed one-shot child gets nothing: its guidance is empty.
+        let guidance =
+            crate::continuation::settlement_guidance(out.stop_reason(), out.mode, &out.id);
+        if !guidance.is_empty() {
+            r.output.push_str("\n\n[");
+            r.output.push_str(&guidance);
+            r.output.push(']');
+        }
+    }
     if out.structured.is_none() {
         if let Some(note) = worktree_note {
             r.output.push_str(&note);

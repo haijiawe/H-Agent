@@ -71,6 +71,10 @@ pub struct ChildRun {
     /// from its own log. `None` when the child never submitted one (or when no
     /// schema was requested for this delegation).
     pub structured: Option<Value>,
+    /// Whether this child was created under a result schema. The schema is
+    /// fixed at creation, so a resumed turn still owes it: a result without a
+    /// submission is `bad_output`, never prose passed off as the answer.
+    pub structured_required: bool,
     /// Set when the agent loop started and then failed. Setup failures are
     /// returned as `Err` from `Runner::run` instead.
     pub error: Option<h_agent_core::Error>,
@@ -220,6 +224,7 @@ pub(crate) fn open_child_log(
     mode: Mode,
     label: Option<&str>,
     tool_filter: Option<&ToolFilter>,
+    result_schema: Option<&Value>,
     persona: Option<&str>,
     forked_from: Option<(&str, u64, usize)>,
 ) -> Result<(ChildRun, Store)> {
@@ -281,6 +286,13 @@ pub(crate) fn open_child_log(
         };
         let descriptor = match tool_filter {
             Some(filter) => descriptor.with_tool_filter(filter.clone()),
+            None => descriptor,
+        };
+        // The result schema is part of the child's identity, not a per-turn
+        // option: a resumed turn must advertise the same `structured_output`
+        // terminal tool or the contract quietly disappears after turn one.
+        let descriptor = match result_schema {
+            Some(schema) => descriptor.with_result_schema(schema.clone()),
             None => descriptor,
         };
         let descriptor = match persona {

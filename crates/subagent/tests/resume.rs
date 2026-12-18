@@ -153,11 +153,21 @@ fn the_subagent_tool_resumes_a_continuable_child_by_id() {
         "",
     ));
     assert!(first.is_ok(), "{first:?}");
-    assert_eq!(first.output, "first answer");
+    // A continuable child's result carries its own words plus the bracketed
+    // guidance naming the session id to resume: the parent model reads the
+    // output text, not the tool result meta.
+    assert!(first.output.starts_with("first answer"), "{}", first.output);
     let id = first.meta["sessionId"]
         .as_str()
         .expect("session id")
         .to_string();
+    assert!(
+        first.output.ends_with(&format!(
+            "[continuable; continue this session with subagent resume={id}]"
+        )),
+        "{}",
+        first.output
+    );
 
     let second = tool.call(Call::new(
         "c2",
@@ -166,7 +176,16 @@ fn the_subagent_tool_resumes_a_continuable_child_by_id() {
         "",
     ));
     assert!(second.is_ok(), "{second:?}");
-    assert_eq!(second.output, "second answer");
+    assert!(
+        second.output.starts_with("second answer"),
+        "{}",
+        second.output
+    );
+    assert!(
+        second.output.contains(&format!("subagent resume={id}")),
+        "{}",
+        second.output
+    );
     assert_eq!(second.meta["turns"], serde_json::json!(2));
 }
 
@@ -734,7 +753,16 @@ fn an_interrupted_continuable_child_is_resumed_in_place() {
         workspace,
     ));
     assert!(!resumed.is_error, "{}", resumed.output);
-    assert_eq!(resumed.output, "finished after resume");
+    assert!(
+        resumed.output.starts_with("finished after resume"),
+        "{}",
+        resumed.output
+    );
+    assert!(
+        resumed.output.contains(&format!("subagent resume={id}")),
+        "{}",
+        resumed.output
+    );
     assert_eq!(resumed.meta["sessionId"], serde_json::json!(id));
     assert_eq!(resumed.meta["turns"], serde_json::json!(2));
     let after = child_events(&dir, &id);

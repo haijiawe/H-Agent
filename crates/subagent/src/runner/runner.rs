@@ -509,12 +509,13 @@ impl Runner {
                 "subagent: an external backend child has no local inbox to wake",
             ));
         }
-        let (mut out, store, agent, cancel, _model) =
+        let (mut out, store, agent, cancel, _model, _schema) =
             self.open_continuable_agent(child_id, "", "")?;
         self.options
             .canceller
             .register(out.id.clone(), cancel.clone());
         let (watch_done, watcher) = self.watch_cancel(&out.id);
+        let floor = store.last_seq();
         let (results, loop_error) = agent.kick();
         self.options.canceller.unregister(&out.id);
         watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -537,7 +538,7 @@ impl Runner {
                 .unwrap_or(false);
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
-        out.structured = read_structured(&store);
+        out.structured = read_structured(&store, floor);
         Ok(Some(out))
     }
 
@@ -1144,6 +1145,7 @@ impl Runner {
             }
         };
         out.mode = mode;
+        out.structured_required = schema.is_some();
         if out.model.is_empty() {
             out.model = model;
         }
@@ -1199,6 +1201,7 @@ impl Runner {
             mode,
             label.as_deref(),
             tool_filter.as_ref(),
+            schema.as_ref(),
             persona.as_deref(),
             fork_point,
         );
@@ -1211,6 +1214,7 @@ impl Runner {
                 return Err(error);
             }
         };
+        out.structured_required = schema.is_some();
         out.worktree = worktree
             .as_ref()
             .map(|tree| tree.path.to_string_lossy().into_owned());
@@ -1307,6 +1311,10 @@ impl Runner {
             .canceller
             .register(out.id.clone(), cancel.clone());
         let (watch_done, watcher) = self.watch_cancel(&out.id);
+        // Only a structured submission recorded after this boundary belongs to
+        // this run: an earlier turn's receipt must never be reported as this
+        // turn's result.
+        let floor = store.last_seq();
         let (run_result, loop_error) = agent.run(prompt);
         let (run_result, loop_error) =
             self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
@@ -1326,7 +1334,7 @@ impl Runner {
 
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
-        out.structured = read_structured(&store);
+        out.structured = read_structured(&store, floor);
 
         out.mode = mode;
         let reason = if out.error.is_some() {
@@ -1419,12 +1427,17 @@ impl Runner {
         // the id's shape is validated: an id that is not a child id must be
         // reported as such, not as an archive problem. Reopening writes nothing,
         // so no work has been admitted when the archive check runs.
-        let (mut out, store, agent, cancel, model) =
+        let (mut out, store, agent, cancel, model, schema) =
             self.open_continuable_agent(child_id, system_override, model_override)?;
+        out.structured_required = schema.is_some();
         self.options
             .canceller
             .register(out.id.clone(), cancel.clone());
         let (watch_done, watcher) = self.watch_cancel(&out.id);
+        // This turn's receipt must be submitted in this turn. Without the
+        // boundary, the previous turn's receipt would be re-read from the log
+        // and passed off as the answer to the new prompt.
+        let floor = store.last_seq();
         let (run_result, loop_error) = agent.run(prompt);
         let (run_result, loop_error) =
             self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
@@ -1444,13 +1457,19 @@ impl Runner {
                 .unwrap_or(false);
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
-        out.structured = read_structured(&store);
+        out.structured = read_structured(&store, floor);
         Ok(out)
     }
 
     /// Reopen a continuable child and build its agent for another turn or a
     /// wake drain. Both resume and wake share this so their model, tools,
     /// workspace and depth cannot drift apart.
+    ///
+    /// Returns the result schema the reopened agent was built with (the one
+    /// recorded on the child's descriptor, else the runner's own): the caller
+    /// needs it to decide whether a missing `structured_output` submission is
+    /// an error for this turn.
+    #[allow(clippy::type_complexity)]
     fn open_continuable_agent(
         &self,
         child_id: &str,
@@ -1462,6 +1481,7 @@ impl Runner {
         h_agent_agent::Agent,
         Cancel,
         String,
+        Option<Value>,
     )> {
         let (out, store) = reopen_child_log(&self.options, child_id)?;
         crate::archive::admit(&self.options.data_dir, child_id)?;
@@ -1493,13 +1513,20 @@ impl Runner {
 
         let system = self.system_with_catalog(system, tool_filter.as_ref());
 
-        // A cold resume keeps the runner's own contract: when this process was
-        // started with a result schema, every resumed turn still has to submit
-        // one. Without this a continued child would silently drop the receipt.
+        // The result contract is the child's, fixed when it was created. Read
+        // it back from the descriptor first; the runner's own schema is only a
+        // fallback for logs written before the descriptor carried one. Without
+        // this a resumed child would silently lose `structured_output` after
+        // its first turn.
+        let result_schema = out
+            .descriptor
+            .as_ref()
+            .and_then(|descriptor| descriptor.result_schema.clone())
+            .or_else(|| self.options.structured_schema.clone());
         let tools = self.child_tools(
             &out.id,
             &workspace,
-            self.options.structured_schema.as_ref(),
+            result_schema.as_ref(),
             out.depth,
             tool_filter.as_ref(),
         )?;
@@ -1524,7 +1551,7 @@ impl Runner {
         ));
 
         let agent = h_agent_agent::Agent::new(agent_opt)?;
-        Ok((out, store, agent, cancel, model))
+        Ok((out, store, agent, cancel, model, result_schema))
     }
 
     /// After a child's turn ends, drain durable `next-step`/`next-turn` rows
@@ -2183,11 +2210,16 @@ fn read_child_inbox(
 /// successful `structured_output` result, then read `args` from the `tool/call`
 /// with that same `callId`. Only the last successful submission can exist
 /// because the guard rejects every later call.
-fn read_structured(store: &h_agent_session::Store) -> Option<Value> {
+///
+/// `after_seq` is the log length before this run started: only a submission
+/// recorded after it counts. A continuable child keeps its whole history across
+/// turns, so without this boundary a resumed turn that never called
+/// `structured_output` would report the previous turn's receipt as its answer.
+fn read_structured(store: &h_agent_session::Store, after_seq: u64) -> Option<Value> {
     let mut accepted: std::collections::HashSet<String> = std::collections::HashSet::new();
     if store
-        .read_from(0, |event: &h_agent_core::Event| {
-            if event.typ.as_str() != EventType::TOOL_RESULT.as_str() {
+        .read_from(after_seq, |event: &h_agent_core::Event| {
+            if event.seq <= after_seq || event.typ.as_str() != EventType::TOOL_RESULT.as_str() {
                 return Ok(());
             }
             if let Some(payload) = &event.payload {
@@ -2212,8 +2244,8 @@ fn read_structured(store: &h_agent_session::Store) -> Option<Value> {
 
     let mut structured = None;
     if store
-        .read_from(0, |event: &h_agent_core::Event| {
-            if event.typ.as_str() != EventType::TOOL_CALL.as_str() {
+        .read_from(after_seq, |event: &h_agent_core::Event| {
+            if event.seq <= after_seq || event.typ.as_str() != EventType::TOOL_CALL.as_str() {
                 return Ok(());
             }
             if let Some(payload) = &event.payload {

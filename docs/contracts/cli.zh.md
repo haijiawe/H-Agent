@@ -2621,6 +2621,12 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `continuable` 子会话因此可以交多张，后一张覆盖前一张；`GET /api/sessions/{id}/subagents`
 读的是最后一张。
 
+回执 schema 是子会话的一部分：`start` 或 `prompt` 带 `--receipt` 时会记进子会话 descriptor
+的 `resultSchema`，之后续写即使不带 `--receipt`，这个子会话这一轮仍然带 `structured_output`、
+仍然应当交回执（`subagent` 工具的 `receipt:true` 也一样，按子会话记下，`resume` 不能改）。
+某一轮没有交回执时这一轮的 `structured` 为空，不会把上一轮的回执当成这一轮的答案；
+`subagent` 工具把这种缺席按 `bad_output` 报给父代理。
+
 `--tools` 决定这个子会话能用的内置工具，省略或 `read-only` 时给只读一组（`fs_read`、
 `fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`）：能看工作区、
 能引用真实文件，但不能写也不能执行；`none` 不给任何工具；也可以写逗号分隔的内置工具名（如

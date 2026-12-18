@@ -58,6 +58,9 @@ export function MorrowSubagentChat({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
   const cursor = useRef(0);
   const promptBase = useRef<number | null>(null);
 
@@ -72,6 +75,9 @@ export function MorrowSubagentChat({
     setDraft('');
     setSending(false);
     setSendError(null);
+    setStopping(false);
+    setStopNotice(null);
+    setStopError(null);
     promptBase.current = null;
   }, [childId]);
 
@@ -186,6 +192,24 @@ export function MorrowSubagentChat({
     }
   }, [childId, client, continuable, draft, parentSessionId, running, sending]);
 
+  // Stop a child that is still running. The stop is a request: the server
+  // writes the child's cancel marker and its running turn ends at the next
+  // boundary; a continuable child can then be given another turn below.
+  const stop = useCallback(async (): Promise<void> => {
+    if (!running || stopping || parentSessionId === '') return;
+    setStopping(true);
+    setStopError(null);
+    try {
+      await client.interruptSubagent(parentSessionId, childId);
+      setStopNotice(ui('已请求停止 {v1}', { v1: child.name ?? childId }));
+      setAttempt((value) => value + 1);
+    } catch (cause) {
+      setStopError(errorText(cause));
+    } finally {
+      setStopping(false);
+    }
+  }, [child.name, childId, client, parentSessionId, running, stopping]);
+
   const onComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -203,6 +227,19 @@ export function MorrowSubagentChat({
         <span className={`bd-subagent-state is-${state.tone}`}>{state.label}</span>
         <span className="bd-spacer" />
         {running ? <span className="bd-subagent-live">{ui('自动刷新中')}</span> : null}
+        {running && parentSessionId !== '' ? (
+          <button
+            type="button"
+            className="bd-btn bd-subagent-stop"
+            data-testid="board-subagent-stop"
+            disabled={stopping}
+            onClick={() => {
+              void stop();
+            }}
+          >
+            {stopping ? ui('停止中…') : ui('停止')}
+          </button>
+        ) : null}
         <button
           type="button"
           className="bd-link"
@@ -214,6 +251,16 @@ export function MorrowSubagentChat({
           {loading ? ui('读取中…') : ui('刷新')}
         </button>
       </div>
+      {stopNotice !== null && running ? (
+        <p className="bd-subagent-note" role="status">
+          {stopNotice}
+        </p>
+      ) : null}
+      {stopError !== null ? (
+        <p className="bd-subagent-error" role="alert" title={stopError}>
+          {ui('停止失败')}：{stopError}
+        </p>
+      ) : null}
       {error !== null ? (
         <p className="bd-subagent-error" role="alert" title={error}>
           {ui('子代理日志读取失败')}：{error}
