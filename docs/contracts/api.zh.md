@@ -2130,15 +2130,21 @@ spawn 之后的失败属于日志。`404` 表示会话未知，`422` 表示必�
 
 ### 4.69 `POST /api/sessions/{id}/subagents`
 
-启动一个对话子代理并写进父会话目录。请求体：`{"prompt":"…","label":"…"}`；
-`prompt` 必填，`label` 可省。`202` 回
+启动一个对话子代理并写进父会话目录。请求体：`{"prompt":"…","label":"…","mode":"continuable"}`；
+`prompt` 必填，`label` 与 `mode` 可省。`mode` 是 `one-shot`（省略时的默认）或
+`continuable`，其它值一律 `422`。`202` 回
 `{"session","child","name","accepted":true,"log"}`。**服务端**选 child id 与
 下一个 `agent-N` 名字，先把 `subagent/catalog` 行追加进父日志，然后才启动
-`h-agent subagent start`。子代理是 one-shot 且**没有工具**：这条路由是一个对话
+`h-agent subagent start --mode …`。子代理**没有工具**：这条路由是一个对话
 分支，不是带着父权限的第二个代理。
 
-`404` 表示父会话未知，`422` 表示 prompt 为空，`501` 表示服务端没有进程运行器。
-目录行可以先于 child 自己的日志存在；树会显示该行但 timing 为空，不会假装
+`mode` 是调用方唯一真正要做的选择。`continuable` 子代理在每次 `turn/end` 之后
+不关闭日志，所以之后可以用 `…/prompt` 再追加一轮——被中断、进程崩了、额度用尽，
+都还能接着干；`one-shot` 子代理会写 `session/end`，之后再派工是 `409`。目录行记录的
+mode 与进程启动时的 mode 是同一个值，两者不可能对不上。
+
+`404` 表示父会话未知，`422` 表示 prompt 为空或 mode 不认识，`501` 表示服务端没有
+进程运行器。目录行可以先于 child 自己的日志存在；树会显示该行但 timing 为空，不会假装
 子代理已经完成。
 
 ### 4.70 `GET /api/providers/models`

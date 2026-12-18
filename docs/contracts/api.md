@@ -2512,17 +2512,26 @@ required field is empty, `501` means the server has no process runner.
 ### 4.69 `POST /api/sessions/{id}/subagents`
 
 Start one conversational child and record it in the parent's catalog. Body:
-`{"prompt":"…","label":"…"}`; `prompt` is required, `label` is optional. `202`
+`{"prompt":"…","label":"…","mode":"continuable"}`; `prompt` is required,
+`label` and `mode` are optional. `mode` is `one-shot` (the default when
+omitted) or `continuable`, and a value outside those two is `422`. `202`
 answers `{"session","child","name","accepted":true,"log"}`. The **server**
 chooses the child id and the next `agent-N` name, writes the
 `subagent/catalog` row into the parent log, and only then starts
-`h-agent subagent start`. The child is one-shot and has **no tools**: this route
+`h-agent subagent start --mode …`. The child has **no tools**: this route
 is a conversation branch, not a second agent with the parent's authority.
 
-`404` means the parent session is unknown, `422` means the prompt is empty,
-`501` means the server has no process runner. A catalog row can exist before the
-child's own log does; the tree shows the row with empty timing rather than
-pretending the child finished.
+The mode is the caller's one real choice. A `continuable` child leaves its log
+open at every `turn/end`, so a later `…/prompt` can append another turn after an
+interruption, a crash or a spent token budget; a `one-shot` child writes
+`session/end` and cannot be resumed (the prompt route answers `409` for it). The
+catalog row records the same mode the process was started with, so the two can
+never disagree.
+
+`404` means the parent session is unknown, `422` means the prompt is empty or
+the mode is unknown, `501` means the server has no process runner. A catalog row
+can exist before the child's own log does; the tree shows the row with empty
+timing rather than pretending the child finished.
 
 ### 4.70 `GET /api/providers/models`
 

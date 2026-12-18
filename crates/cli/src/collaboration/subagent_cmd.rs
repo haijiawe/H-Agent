@@ -27,9 +27,8 @@ commands:
   resolve <root> <name>  the session id that a lead-relative name points at
   timing <child>       how long a child has been settled, and whether it is active
   prompt <child>       append a turn to a continuable child
-  start                create one one-shot child from a prompt (the server
-                       records the catalog row, so this process never writes
-                       the parent log)
+  start                create one child from a prompt (the server records the
+                       catalog row, so this process never writes the parent log)
   interrupt <child>    request that a running child stop (drops a marker file
                        that a Runner running that child honours)
   providers            the out-of-process backends named in config
@@ -41,6 +40,9 @@ flags:
   --child <id>         the pre-minted child id (start; the server already
                        recorded it in the parent catalog)
   --name <agent-N>     the sibling name already recorded for this child (start)
+  --mode <mode>        `one-shot` (default) or `continuable` for `start`; a
+                       continuable child keeps its log open, so `prompt` can add
+                       another turn after an interruption or a spent budget
   --text <prompt>      the prompt for `prompt` or `start`
   --model <name>       override the model for `prompt`
   --as <id|user>       who is asking, for `interrupt` (default: user)
@@ -54,7 +56,7 @@ exit codes: 0 ok, 1 failure, 2 usage
 ";
 
 const VALUE_FLAGS: &[&str] = &[
-    "data-dir", "session", "text", "model", "as", "child", "name",
+    "data-dir", "session", "text", "model", "as", "child", "name", "mode",
 ];
 
 #[derive(Debug, Default)]
@@ -67,6 +69,7 @@ struct Options {
     actor: String,
     child: String,
     name: String,
+    mode: String,
     positionals: Vec<String>,
 }
 
@@ -146,6 +149,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "as" => opt.actor = take(&mut i)?,
             "child" => opt.child = take(&mut i)?,
             "name" => opt.name = take(&mut i)?,
+            "mode" => opt.mode = take(&mut i)?,
             other => {
                 let _ = writeln!(stderr, "h-agent subagent: unknown flag --{other}");
                 return Err(EXIT_USAGE);
@@ -545,7 +549,7 @@ fn prompt(opt: &Options, rest: &[String], stdout: &mut dyn Write, stderr: &mut d
     }
 }
 
-/// Create one one-shot child whose catalog row the server already wrote.
+/// Create one child whose catalog row the server already wrote.
 ///
 /// The child builds no tool registry: this command is the orchestration half of
 /// the browser's "new subagent" button, and a coding executor belongs to a
@@ -600,13 +604,29 @@ fn start(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     } else {
         Some(opt.name.trim())
     };
+    // A continuable child leaves its log open at `turn/end`, which is the only
+    // thing that lets `subagent prompt` append another turn later. One-shot stays
+    // the default so an older caller that never sends a mode keeps its meaning.
+    let mode = match opt.mode.trim() {
+        "" => h_agent_subagent::Mode::OneShot,
+        value => match h_agent_subagent::Mode::parse(value) {
+            Some(mode) => mode,
+            None => {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent subagent: --mode must be one-shot or continuable, not {value:?}"
+                );
+                return EXIT_USAGE;
+            }
+        },
+    };
     match runner.run_child(
         &h_agent_subagent::CallContext::default(),
         &opt.text,
         "",
         "",
         None,
-        h_agent_subagent::Mode::OneShot,
+        mode,
         label,
     ) {
         Ok(run) => {

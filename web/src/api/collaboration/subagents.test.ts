@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { describeState, flatten, formatSettled, parseTree } from './subagents';
+import { describeState, flatten, formatSettled, modeLabel, parseTree } from './subagents';
+
+describe('modeLabel', () => {
+  it('speaks the same language as the rest of the panel', () => {
+    expect(modeLabel('continuable')).toBe('可持续对话');
+    expect(modeLabel('one-shot')).toBe('一次性');
+    // An unknown mode is shown as-is rather than hidden behind a guess.
+    expect(modeLabel('future-mode')).toBe('future-mode');
+  });
+});
 
 describe('parseTree', () => {
   it('reads a full answer', () => {

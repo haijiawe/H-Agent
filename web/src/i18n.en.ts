@@ -2971,8 +2971,8 @@ const EN_EXTRA: Record<string, string> = {
   "发送中…": "Sending…",
   "发送失败": "Send failed",
   "一次性子代理": "One-shot subagent",
-  "对话记录只读，不能再追问；回到父代理继续下达任务。":
-    "This conversation is read-only and cannot be followed up; go back to the parent agent to assign more work.",
+  "对话只读，不能再追问。新建的子代理默认「可继续」，中断或额度用尽后能接着下指令。":
+    "Read-only: this one can no longer be prompted. New subagents are continuable by default, so an interruption or a spent budget can be picked up with another instruction.",
   "返回父代理": "Back to parent agent",
   "可持续对话": "Continuable",
   "一次性": "One-shot",

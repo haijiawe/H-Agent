@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, JSX, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
-import type { SubagentRow } from '../../api/collaboration/subagents';
+import { modeLabel, type SubagentRow } from '../../api/collaboration/subagents';
 import type { PendingApproval } from '../../api/core/types';
 import { t as ui } from '../../i18n';
 import type { HostPanelId } from './morrowHostLayout';
@@ -125,7 +125,7 @@ function fromSubagents(rows: readonly SubagentRow[]): BoardTeamRow[] {
             : ui('morrow.board.team.lastTurn', { v1: completedAt }));
     return {
       name,
-      task: row.label ?? row.mode,
+      task: row.label ?? modeLabel(row.mode),
       note,
       ...(tone === 'done' ? { progress: 100 } : {}),
       tone,
@@ -213,7 +213,10 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
     setBusy(true);
     setSpawnError(null);
     try {
-      await api.spawnSubagent(model.activeSessionId, { prompt: text });
+      await api.spawnSubagent(model.activeSessionId, {
+        prompt: text,
+        mode: 'continuable',
+      });
       setPrompt('');
       setSpawning(false);
       setAttempt((value) => value + 1);

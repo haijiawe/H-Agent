@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentApi } from '../../api/core/client';
 import type { Event } from '../../api/core/events';
-import { describeState, type SubagentRow } from '../../api/collaboration/subagents';
+import { describeState, modeLabel, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
 import { Transcript } from '../transcript/Transcript';
 import { SUBAGENT_MAX_EVENTS, readSubagentLog } from './subagentLog';
@@ -161,7 +161,7 @@ export function SubagentWindow({ api, child, live, onClose }: SubagentWindowProp
       <span className="mono subagent-window-path" title={child.sessionId}>
         {child.path}
       </span>
-      <span className="subagent-window-mode">{child.mode}</span>
+      <span className="subagent-window-mode">{modeLabel(child.mode)}</span>
       <span className={`subagent-window-state subagent-window-state-${state.tone}`}>
         {state.label}
       </span>

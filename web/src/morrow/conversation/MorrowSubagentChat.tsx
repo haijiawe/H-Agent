@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AgentClient, captureToken, type AgentApi } from '../../api/core/client';
 import type { Event } from '../../api/core/events';
-import { describeState, type SubagentRow } from '../../api/collaboration/subagents';
+import { describeState, modeLabel, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
 import { Transcript } from '../../components/transcript/Transcript';
 import { SUBAGENT_MAX_EVENTS, readSubagentLog } from '../../components/collaboration/subagentLog';
@@ -191,7 +191,7 @@ export function MorrowSubagentChat({
       <div className="bd-subagent-meta">
         <span className="bd-mini-label">{ui('子代理对话')}</span>
         <span className="mono bd-subagent-path" title={child.sessionId}>{child.path}</span>
-        <span className="bd-subagent-mode">{child.mode}</span>
+        <span className="bd-subagent-mode">{modeLabel(child.mode)}</span>
         <span className={`bd-subagent-state is-${state.tone}`}>{state.label}</span>
         <span className="bd-spacer" />
         {running ? <span className="bd-subagent-live">{ui('自动刷新中')}</span> : null}
@@ -280,7 +280,7 @@ export function MorrowSubagentChat({
               <span>
                 <b>{ui('一次性子代理')}</b>
                 {' · '}
-                {ui('对话记录只读，不能再追问；回到父代理继续下达任务。')}
+                {ui('对话只读，不能再追问。新建的子代理默认「可继续」，中断或额度用尽后能接着下指令。')}
               </span>
               <button type="button" className="bd-btn" onClick={onBack}>
                 {ui('返回父代理')}

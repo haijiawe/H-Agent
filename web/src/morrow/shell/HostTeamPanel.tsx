@@ -135,7 +135,9 @@ export function HostTeamPanel({
   const spawnSubagent = useCallback(
     async (prompt: string): Promise<void> => {
       if (sessionId === null) return;
-      await api.spawnSubagent(sessionId, { prompt });
+      // Continuable by default: a child that can be prompted again survives an
+      // interruption or a spent token budget instead of becoming a dead record.
+      await api.spawnSubagent(sessionId, { prompt, mode: 'continuable' });
       setSubagentAttempt((attempt) => attempt + 1);
     },
     [api, sessionId],

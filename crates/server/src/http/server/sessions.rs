@@ -2088,13 +2088,15 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
-    /// `POST /api/sessions/{id}/subagents`: create one new one-shot child.
+    /// `POST /api/sessions/{id}/subagents`: create one new child.
     ///
     /// The server chooses the child id and sibling name, records the
     /// `subagent/catalog` row itself (it is this log's writer), then asks the
     /// CLI to start a process for that id. The child writes its own log; it
     /// never appends to this one. If the process cannot start, the catalog row
     /// is still a true record that a child was created and failed to launch.
+    /// The caller may ask for a `continuable` child; that mode is what makes a
+    /// later `…/prompt` possible after an interruption or a spent budget.
     pub(super) fn handle_subagent_spawn(
         &self,
         request: &Request,
@@ -2152,16 +2154,31 @@ impl Server {
             .unwrap_or(0);
         let child = h_agent_subagent::new_child_id(now_ms)
             .map_err(|error| ApiFailure::new(500, code::INTERNAL, error.message()))?;
+        // The mode is the caller's one real choice: a continuable child can be
+        // resumed after an interruption or a spent token budget, a one-shot child
+        // cannot. The catalog row must record the same mode the process is
+        // started with, because `prompt` later trusts this row.
+        let mode = match parsed.mode.trim() {
+            "" | "one-shot" => h_agent_subagent::Mode::OneShot,
+            "continuable" => h_agent_subagent::Mode::Continuable,
+            other => {
+                return Err(ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    format!("mode must be one-shot or continuable, not {other:?}"),
+                ))
+            }
+        };
         let request = crate::control_route::SubagentSpawnRequest {
             prompt,
             label: parsed.label.trim().to_string(),
+            mode: mode.as_str().to_string(),
         };
         let reply = admin
             .spawn_subagent(parent, &child, &name, &request)
             .map_err(control_failure)?;
         let entry =
-            h_agent_subagent::CatalogEntry::new(child.clone(), h_agent_subagent::Mode::OneShot)
-                .with_name(name.clone());
+            h_agent_subagent::CatalogEntry::new(child.clone(), mode).with_name(name.clone());
         let mut event = Event::new(
             parent,
             EventType::SUBAGENT_CATALOG,

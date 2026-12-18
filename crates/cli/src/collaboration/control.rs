@@ -30,6 +30,11 @@ use h_agent_server::control_route::{
 pub struct Control {
     data_dir: PathBuf,
     program: PathBuf,
+    /// The model this server runs. A spawned child cannot be expected to find a
+    /// config file on its own (`h-agent web --model` may be the only place the
+    /// model was ever named), and `subagent start` refuses to guess: an empty
+    /// model is a hard error inside the child.
+    model: String,
     /// The live pack set shared with the web runner. Saving a definition reloads
     /// this set, so the next session can pick it without a process restart.
     packs: Option<Arc<crate::workbenches::Packs>>,
@@ -112,10 +117,12 @@ impl Control {
     pub fn new(
         data_dir: PathBuf,
         packs: Arc<crate::workbenches::Packs>,
+        model: String,
     ) -> std::io::Result<Control> {
         Ok(Control {
             data_dir,
             program: std::env::current_exe()?,
+            model,
             packs: Some(packs),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
@@ -264,23 +271,31 @@ impl Admin for Control {
             ));
         }
         let (path, log) = self.log_file("subagents", child)?;
-        let child_process = self.spawn(
-            &[
-                "subagent",
-                "start",
-                "--session",
-                parent,
-                "--child",
-                child,
-                "--name",
-                name,
-                "--text",
-                &request.prompt,
-                "--data-dir",
-                &self.data_dir.to_string_lossy(),
-            ],
-            log,
-        )?;
+        let data_dir = self.data_dir.to_string_lossy().into_owned();
+        let mode = request.mode.trim();
+        let mut args: Vec<&str> = vec![
+            "subagent",
+            "start",
+            "--session",
+            parent,
+            "--child",
+            child,
+            "--name",
+            name,
+            "--text",
+            &request.prompt,
+        ];
+        if !mode.is_empty() {
+            args.push("--mode");
+            args.push(mode);
+        }
+        if !self.model.trim().is_empty() {
+            args.push("--model");
+            args.push(self.model.trim());
+        }
+        args.push("--data-dir");
+        args.push(&data_dir);
+        let child_process = self.spawn(&args, log)?;
         let log_path = path.to_string_lossy().into_owned();
         match self.prompts.lock() {
             Ok(mut prompts) => prompts.push(child_process),
@@ -301,18 +316,17 @@ impl Admin for Control {
 
     fn prompt_child(&self, _parent: &str, child: &str, text: &str) -> Result<PromptReply, Problem> {
         let (_path, log) = self.log_file("subagents", child)?;
-        let child_process = self.spawn(
-            &[
-                "subagent",
-                "prompt",
-                child,
-                "--text",
-                text,
-                "--data-dir",
-                &self.data_dir.to_string_lossy(),
-            ],
-            log,
-        )?;
+        let data_dir = self.data_dir.to_string_lossy().into_owned();
+        let mut args: Vec<&str> = vec!["subagent", "prompt", child, "--text", text];
+        // Same reason as spawn: a child process has no config to fall back on, and
+        // `subagent prompt` refuses to build a runner around an empty model.
+        if !self.model.trim().is_empty() {
+            args.push("--model");
+            args.push(self.model.trim());
+        }
+        args.push("--data-dir");
+        args.push(&data_dir);
+        let child_process = self.spawn(&args, log)?;
         // Reap finished prompts without blocking the route: a prompt process
         // can run for minutes, and `try_wait` on each new request is enough.
         if let Ok(mut prompts) = self.prompts.lock() {

@@ -201,6 +201,12 @@ pub struct SubagentSpawnRequest {
     pub prompt: String,
     #[serde(default)]
     pub label: String,
+    /// `"one-shot"` (the default when omitted) or `"continuable"`. A continuable
+    /// child keeps its log open between turns, so an interruption, a spent token
+    /// budget or a crash can be picked up again with another prompt; a one-shot
+    /// child writes `session/end` and is finished for good.
+    #[serde(default)]
+    pub mode: String,
 }
 
 /// What the browser gets once the child process has started.

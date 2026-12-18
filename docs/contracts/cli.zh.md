@@ -2615,6 +2615,14 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 一个 `one-shot` 子会话、一个已经写过 `session/end` 的子会话，或者一个不是子会话 id 的 id，
 都会在一个事件被写出之前就失败。`--text` 是必需的。
 
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--data-dir <dir>]`
+
+为调用方已经写好的目录行创建一个子会话——浏览器「新建子代理」按下的就是这个进程，所以它从不
+写父日志。`--mode` 是 `one-shot`（默认）或 `continuable`，其它值是用法错误。模式决定这个子会话
+之后还能不能被继续：`continuable` 子会话在 `turn/end` 之后不关闭日志，所以被中断、进程崩了或
+额度用尽之后，`subagent prompt` 还能再追加一轮；`one-shot` 子会话会写 `session/end`，就此结束。
+子会话不构建工具表：它是一个对话分支，不是第二个编码代理。
+
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 
 按前序走遍 `<root>` 之下的每一个后代，每个节点一行缩进，每行带着子会话的持久名字、会话 id 与

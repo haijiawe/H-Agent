@@ -3057,7 +3057,8 @@ config and says whether each program can be found. `worker` is the other end of
 the process backend: it reads one request line on stdin and writes one response
 line on stdout, running that child in *this* process.
 `list`, `tree`, `resolve` and `timing` never start anything; `prompt` resumes only
-a child that already exists; `interrupt` checks who is asking and then writes a
+a child that already exists; `start` creates one child whose catalog row the
+caller already wrote; `interrupt` checks who is asking and then writes a
 marker file that a `Runner` running that child honours; `worker` is normally
 spawned by the harness, not typed by a person.
 
@@ -3088,6 +3089,17 @@ same cold resume the `subagent` tool's `resume` argument performs (a child is
 driven entirely by its durable log, so a different process can continue it). A
 `one-shot` child, a child that already wrote `session/end`, or an id that is not
 a child id all fail before a single event is written. `--text` is required.
+
+### `h-agent subagent start --session <id> --child <id> --text <prompt> [--name <agent-N>] [--mode <mode>] [--data-dir <dir>]`
+
+Creates one child for a catalog row the caller already recorded — this is the
+process the browser's "new subagent" button starts, so it never writes the
+parent log. `--mode` is `one-shot` (default) or `continuable`; an unknown value
+is a usage error. The mode decides whether the child can be continued: a
+`continuable` child leaves its log open at `turn/end`, so `subagent prompt` can
+append another turn after an interruption, a crash or a spent token budget,
+while a `one-shot` child writes `session/end` and is finished. The child builds
+no tool registry: it is a conversation branch, not a second coding agent.
 
 ### `h-agent subagent tree <root> [--json] [--data-dir <dir>]`
 

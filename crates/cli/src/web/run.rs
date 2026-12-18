@@ -586,12 +586,13 @@ fn fill_server_admins(
     // Prompting a child and dispatching a team re-enter this same binary.
     // A process that cannot find itself still serves every read route; the
     // two writes answer 501 rather than guessing another executable.
-    options.control_admin =
-        crate::control::Control::new(data_dir.to_path_buf(), Arc::clone(&run.packs))
-            .ok()
-            .map(|control| {
-                std::sync::Arc::new(control) as h_agent_server::control_route::AdminHandle
-            });
+    options.control_admin = crate::control::Control::new(
+        data_dir.to_path_buf(),
+        Arc::clone(&run.packs),
+        run.model.clone(),
+    )
+    .ok()
+    .map(|control| std::sync::Arc::new(control) as h_agent_server::control_route::AdminHandle);
     // The packs this process can run, handed over for the same reason as
     // `capabilities`. The catalog carries no prompt body: the prompt belongs
     // to the model, not to a browser that only picks.

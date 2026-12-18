@@ -13,7 +13,7 @@
 //   sessions still works and the operator still has `h-agent subagent tree`;
 // - a child whose log is unreadable keeps its row with the diagnostic, since
 //   hiding it would make it look like a child that never existed.
-import { describeState, flatten, type SubagentRow, type SubagentTree } from '../../api/collaboration/subagents';
+import { describeState, flatten, modeLabel, type SubagentRow, type SubagentTree } from '../../api/collaboration/subagents';
 import { t as ui } from '../../i18n';
 import { useState } from 'react';
 
@@ -39,7 +39,7 @@ export interface SubagentPanelProps {
 }
 
 function title(row: SubagentRow): string {
-  const parts = [row.path, row.mode];
+  const parts = [row.path, modeLabel(row.mode)];
   if (row.label !== undefined) parts.push(row.label);
   return parts.join(' · ');
 }
@@ -164,7 +164,7 @@ export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onO
             title={title(row)}
           >
             <span className="mono subagent-name">{row.name ?? ui("dyn.3670405e6d")}</span>
-            <span className="mono subagent-mode">{row.mode}</span>
+            <span className="mono subagent-mode">{modeLabel(row.mode)}</span>
             <span
               className={
                 row.diagnostic !== undefined

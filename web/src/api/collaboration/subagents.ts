@@ -46,6 +46,12 @@ export interface SubagentTree {
 export interface SubagentSpawnRequest {
   prompt: string;
   label?: string;
+  /**
+   * `one-shot` ends the child's log when its turn finishes, so nothing can be
+   * appended afterwards. `continuable` keeps the log open, which is what lets a
+   * follow-up prompt resume a child that was interrupted or ran out of budget.
+   */
+  mode?: 'one-shot' | 'continuable';
 }
 
 export interface SubagentSpawnAccepted {
@@ -182,6 +188,13 @@ export function formatSettled(ms: number): string {
   if (ms < 1000) return `${String(Math.round(ms))} ms`;
   const seconds = ms / 1000;
   return seconds >= 10 ? `${String(Math.round(seconds))} s` : `${seconds.toFixed(1)} s`;
+}
+
+/** `one-shot` / `continuable` in the language the rest of the UI speaks. */
+export function modeLabel(mode: string): string {
+  if (mode === 'continuable') return tx('可持续对话');
+  if (mode === 'one-shot') return tx('一次性');
+  return mode;
 }
 
 /** The one-line state of a child: working, finished, or unreadable. */

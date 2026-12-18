@@ -90,7 +90,8 @@ describe('MorrowSubagentChat', () => {
     expect(view.container.querySelector('.bd-subagent-path')?.textContent).toBe('lead/agent-1');
     expect(view.container.querySelector('.bd-subagent-input')).toBeNull();
     expect(view.container.textContent).toContain('一次性子代理');
-    expect(view.container.textContent).toContain('对话记录只读');
+    expect(view.container.textContent).toContain('对话只读');
+    expect(view.container.textContent).toContain('可继续');
 
     const back = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(
       (node) => node.textContent === '返回父代理',
