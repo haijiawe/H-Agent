@@ -841,10 +841,21 @@ button.bd-cell:hover {
   max-width: none;
   margin: 0;
   padding: 0;
+  gap: 0;
 }
 
 .mo-board-root .bd-chat .mo-msg {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
+}
+
+.mo-board-root .bd-chat .mo-msg-thinking,
+.mo-board-root .bd-chat .mo-msg-exec {
+  margin-bottom: 6px;
+}
+
+.mo-board-root .bd-chat .mo-msg-turn {
+  flex-direction: row;
+  margin: 2px 0 10px;
 }
 
 .mo-board-root .bd-chat .mo-turn-rule {
