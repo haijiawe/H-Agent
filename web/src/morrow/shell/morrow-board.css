@@ -11,7 +11,9 @@
   --bd-dim: #94a3b8;
   --bd-green: #22c55e;
   --bd-green-ink: #052e16;
-  --bd-blue: #3b82f6;
+  --bd-accent: #4c8ff7;
+  --bd-accent-ink: #06152d;
+  --bd-blue: #60a5fa;
   --bd-amber: #f59e0b;
   --bd-red: #ef4444;
   --bd-mono: 'Cascadia Mono', Consolas, 'JetBrains Mono', 'SFMono-Regular', monospace;
@@ -55,9 +57,9 @@
   align-items: stretch;
   gap: 0;
   padding: 0;
-  border: 2px solid var(--bd-green);
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  border: 2px solid var(--bd-accent);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
   font-family: var(--bd-ui);
   text-align: left;
   cursor: pointer;
@@ -69,9 +71,9 @@
   justify-content: center;
   width: 46px;
   flex: 0 0 auto;
-  border-right: 2px solid var(--bd-green-ink);
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  border-right: 2px solid var(--bd-accent-ink);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
   font-family: var(--bd-mono);
   font-size: 26px;
   font-weight: 800;
@@ -92,7 +94,7 @@
 }
 
 .bd-brand-name small {
-  color: #166534;
+  color: #071c45;
   font-family: var(--bd-ui);
   font-size: 9px;
   font-weight: 600;
@@ -101,7 +103,7 @@
 
 .bd-brand-name strong {
   overflow: hidden;
-  color: var(--bd-green-ink);
+  color: var(--bd-accent-ink);
   font-family: var(--bd-mono);
   font-size: 12px;
   text-overflow: ellipsis;
@@ -125,7 +127,7 @@
 }
 
 .bd-command:hover {
-  border-color: var(--bd-green);
+  border-color: var(--bd-accent);
   color: var(--bd-ink);
 }
 
@@ -181,13 +183,13 @@ button.bd-cell {
 }
 
 button.bd-cell:hover {
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
 }
 
 .bd-cell.is-on {
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
 }
 
 .bd-cell-dot {
@@ -347,16 +349,16 @@ button.bd-cell:hover {
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: var(--bd-green);
+  color: var(--bd-accent);
   font-family: var(--bd-mono);
   font-size: 10px;
 }
 
 .bd-btn:hover:not(:disabled),
 .bd-link:hover {
-  border-color: var(--bd-green);
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  border-color: var(--bd-accent);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
 }
 
 .bd-link:hover {
@@ -367,9 +369,9 @@ button.bd-cell:hover {
 }
 
 .bd-btn.is-primary {
-  border-color: var(--bd-green);
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  border-color: var(--bd-accent);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
 }
 
 .bd-btn.is-primary:hover:not(:disabled) {
@@ -390,7 +392,7 @@ button.bd-cell:hover {
 .bd-cell:focus-visible,
 .bd-diff-file:focus-visible,
 .bd-diff-line:focus-visible {
-  outline: 2px solid var(--bd-green);
+  outline: 2px solid var(--bd-accent);
   outline-offset: -3px;
 }
 
@@ -445,7 +447,7 @@ button.bd-cell:hover {
 }
 
 .bd-history-head em {
-  color: var(--bd-green);
+  color: var(--bd-accent);
   font-family: var(--bd-mono);
   font-size: 11px;
   font-style: normal;
@@ -537,7 +539,7 @@ button.bd-cell:hover {
 }
 
 .mo-board-root .bd-history .sb-workspace.is-active {
-  border-color: var(--bd-green);
+  border-color: var(--bd-accent);
   background: var(--bd-muted);
   color: var(--bd-ink);
 }
@@ -623,14 +625,14 @@ button.bd-cell:hover {
 }
 
 .mo-board-root .bd-history .sb-session.is-active .sb-session-main {
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
   font-weight: 700;
 }
 
 .mo-board-root .bd-history .sb-session.is-active .sb-session-time,
 .mo-board-root .bd-history .sb-session.is-active .sb-session-flag {
-  color: var(--bd-green-ink);
+  color: var(--bd-accent-ink);
 }
 
 .mo-board-root .bd-history .sb-session-flag {
@@ -645,11 +647,11 @@ button.bd-cell:hover {
 }
 
 .mo-board-root .bd-history .sb-session-flag.is-running {
-  background: var(--bd-green);
+  background: var(--bd-blue);
 }
 
 .mo-board-root .bd-history .sb-session.is-active .sb-session-flag.is-running {
-  background: var(--bd-green-ink);
+  background: var(--bd-accent-ink);
 }
 
 .mo-board-root .bd-history .sb-session-archive,
@@ -719,7 +721,7 @@ button.bd-cell:hover {
 
 .bd-activity-kind {
   overflow: hidden;
-  color: var(--bd-green);
+  color: var(--bd-accent);
   font-family: var(--bd-mono);
   font-size: 9.5px;
   text-overflow: ellipsis;
@@ -797,7 +799,7 @@ button.bd-cell:hover {
 
 .bd-round {
   flex: 0 0 auto;
-  color: var(--bd-green);
+  color: var(--bd-accent);
   font-family: var(--bd-mono);
   font-size: 10px;
   white-space: nowrap;
@@ -892,8 +894,8 @@ button.bd-cell:hover {
   justify-content: center;
   width: 18px;
   height: 18px;
-  border: 1px solid var(--bd-green);
-  color: var(--bd-green);
+  border: 1px solid var(--bd-accent);
+  color: var(--bd-accent);
   font-family: var(--bd-ui);
   font-weight: 700;
   line-height: 1;
@@ -937,7 +939,7 @@ button.bd-cell:hover {
 
 .mo-board-root .bd-chat .mo-assistant-body .mo-inline-file,
 .mo-board-root .bd-chat .mo-assistant-body .mo-inline-file:hover {
-  color: var(--bd-green);
+  color: var(--bd-accent);
 }
 
 .mo-board-root .bd-chat .mo-md-code,
@@ -1049,7 +1051,7 @@ button.bd-cell:hover {
 }
 
 .bd-delivery:hover {
-  border-color: var(--bd-green);
+  border-color: var(--bd-accent);
 }
 
 .bd-delivery b {
@@ -1133,10 +1135,10 @@ button.bd-cell:hover {
 .mo-board-root .bd-chat .mo-composer-primary {
   height: 26px;
   padding: 0 10px;
-  border: 2px solid var(--bd-green);
+  border: 2px solid var(--bd-accent);
   border-radius: 0;
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
   font-family: var(--bd-mono);
   font-size: 10.5px;
   font-weight: 700;
@@ -1792,13 +1794,13 @@ button.bd-cell:hover {
 }
 
 .mo-board .mo-host-menu-row.is-open {
-  border-color: var(--bd-green);
+  border-color: var(--bd-accent);
 }
 
 .mo-board .mo-host-menu-glyph {
   border: 1px solid var(--bd-line);
   border-radius: 0;
-  color: var(--bd-green);
+  color: var(--bd-accent);
 }
 
 .mo-board .mo-host-menu-foot {
@@ -1813,9 +1815,9 @@ button.bd-cell:hover {
 }
 
 .mo-board .mo-host-menu-foot button:hover {
-  border-color: var(--bd-green);
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  border-color: var(--bd-accent);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
 }
 
 .bd-menu-actions {
@@ -1897,38 +1899,38 @@ button.bd-cell:hover {
   --surface-inset: #101827;
   --line: #334155;
   --line-strong: #475569;
-  --line-gold: #22c55e;
+  --line-gold: var(--bd-accent);
   --border: #334155;
   --border-strong: #475569;
   --border-subtle: #334155;
   --text: #f8fafc;
   --text-2: #cbd5e1;
   --text-3: #94a3b8;
-  --text-invert: #052e16;
+  --text-invert: var(--bd-accent-ink);
   --text-muted: #cbd5e1;
   --text-faint: #94a3b8;
-  --gold: #22c55e;
-  --gold-deep: #16a34a;
-  --gold-bright: #4ade80;
-  --gold-fill: #22c55e;
-  --gold-fill-deep: #16a34a;
-  --gold-fill-hover: #4ade80;
-  --gold-dim: rgb(34 197 94 / 14%);
-  --gold-ghost: rgb(34 197 94 / 8%);
-  --patina: #22c55e;
+  --gold: var(--bd-accent);
+  --gold-deep: #2563eb;
+  --gold-bright: #60a5fa;
+  --gold-fill: var(--bd-accent);
+  --gold-fill-deep: #2563eb;
+  --gold-fill-hover: #60a5fa;
+  --gold-dim: rgb(76 143 247 / 16%);
+  --gold-ghost: rgb(76 143 247 / 8%);
+  --patina: var(--bd-accent);
   --rust: #ef4444;
   --amber: #f59e0b;
   --danger: #ef4444;
-  --accent: #22c55e;
-  --on-accent: #052e16;
+  --accent: var(--bd-accent);
+  --on-accent: var(--bd-accent-ink);
   --good: #22c55e;
   --warn: #f59e0b;
   --bad: #ef4444;
   --paper-rule: #334155;
   --console-rule: #334155;
-  --action-primary: #22c55e;
-  --action-primary-text: #052e16;
-  --action-primary-hover: #4ade80;
+  --action-primary: var(--bd-accent);
+  --action-primary-text: var(--bd-accent-ink);
+  --action-primary-hover: #60a5fa;
   --scrim: rgb(2 6 23 / 78%);
   --shadow-dialog: none;
   --mono: var(--bd-mono);
@@ -1936,7 +1938,7 @@ button.bd-cell:hover {
   color: var(--bd-ink);
 }
 
-/* 审批对话框是构建台会话里的阻断面：保持粗野构建台的黑底、2px 边框和绿色主按钮，
+/* 审批对话框是构建台会话里的阻断面：保持粗野构建台的黑底、2px 边框和蓝色主按钮，
  * 不能因为宿主默认亮色样式变成白底白字。 */
 .mo-board-root .approval-backdrop {
   background: var(--scrim);
@@ -1967,9 +1969,9 @@ button.bd-cell:hover {
 }
 
 .mo-board-root .approval-dialog .button-primary {
-  border-color: var(--bd-green);
-  background: var(--bd-green);
-  color: var(--bd-green-ink);
+  border-color: var(--bd-accent);
+  background: var(--bd-accent);
+  color: var(--bd-accent-ink);
   font-weight: 700;
 }
 
