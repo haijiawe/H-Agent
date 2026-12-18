@@ -1,6 +1,6 @@
 // 构建台（方案 A）的接线：子代理是语义名单而非卡片，右栏可收起，
 // 面板从抽屉打开，并且能在构建台与经典可停靠工作台之间切回。
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentClient } from '../../api/core/client';
 import type { SubagentRow } from '../../api/collaboration/subagents';
 import { BoardTeam } from './HostBoardPanels';
@@ -26,6 +26,10 @@ function mountBoard() {
   );
 }
 
+afterEach(() => {
+  window.localStorage.clear();
+});
+
 describe('MorrowHostShell board variant', () => {
   it('renders the board shell with a semantic subagent list', () => {
     const view = mountBoard();
@@ -46,6 +50,9 @@ describe('MorrowHostShell board variant', () => {
       'reviewer',
     ]);
     expect(view.container.querySelector('.mo-board-worker')).toBeNull();
+    const reply = view.container.querySelector('.bd-chat .mo-msg-assistant');
+    expect(reply?.querySelector('.mo-assistant-name')?.textContent).toBe('H-Agent');
+    expect(reply?.querySelector('.mo-assistant-bubble .mo-assistant-body')).not.toBeNull();
     expect(view.container.textContent).toContain('已完成');
     expect(view.container.textContent).toContain('等待审批');
     view.unmount();

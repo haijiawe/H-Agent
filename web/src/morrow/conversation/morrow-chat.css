@@ -39,6 +39,12 @@
   font-size: var(--h-agent-font-size-text, var(--fs-body));
 }
 
+/* The board variant gives assistant replies an explicit speaker header;
+   the classic workbench keeps the original unlabeled reading flow. */
+.mo-assistant-head {
+  display: none;
+}
+
 .morrow-root .mo-assistant-text {
   margin: 0;
   color: var(--text);

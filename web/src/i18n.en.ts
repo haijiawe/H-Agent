@@ -2464,6 +2464,8 @@ const EN_EXTRA: Record<string, string> = {
   "morrow.canvas.resize": "Drag to resize the canvas (arrow keys to nudge, double-click to reset)",
   "morrow.chat.thinking": "Thinking",
   "morrow.chat.thinkingActive": "Thinking…",
+  "morrow.chat.reply": "Reply",
+  "morrow.chat.replying": "Replying…",
   "morrow.chat.plan": "Plan {v1}/{v2}",
   "morrow.chat.retryable": "Retryable",
   "morrow.chat.turn": "Turn {v1}",

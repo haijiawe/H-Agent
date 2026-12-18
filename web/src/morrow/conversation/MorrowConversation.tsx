@@ -505,14 +505,23 @@ function Message({
     case 'assistant':
       return (
         <article className="mo-msg mo-msg-assistant">
-          <AssistantBody text={message.text} streaming={message.streaming === true} onFile={onFile} />
-          {message.streaming === true ? null : (
-            <MessageActions
-              text={message.text}
-              {...(message.seq === undefined ? {} : { targetSeq: message.seq })}
-              {...(onFeedback === undefined ? {} : { onFeedback })}
-            />
-          )}
+          <header className="mo-assistant-head">
+            <span className="mo-assistant-avatar" aria-hidden="true">H</span>
+            <span className="mo-assistant-name">{ui('app.title')}</span>
+            <span className="mo-assistant-tag">
+              {message.streaming === true ? ui('morrow.chat.replying') : ui('morrow.chat.reply')}
+            </span>
+          </header>
+          <div className="mo-assistant-bubble">
+            <AssistantBody text={message.text} streaming={message.streaming === true} onFile={onFile} />
+            {message.streaming === true ? null : (
+              <MessageActions
+                text={message.text}
+                {...(message.seq === undefined ? {} : { targetSeq: message.seq })}
+                {...(onFeedback === undefined ? {} : { onFeedback })}
+              />
+            )}
+          </div>
         </article>
       );
     case 'thinking':

@@ -2522,6 +2522,8 @@ const ZH: Record<string, string> = {
   "morrow.canvas.resize": "拖动调整画布宽度（方向键微调，双击恢复默认）",
   "morrow.chat.thinking": "思考过程",
   "morrow.chat.thinkingActive": "正在思考…",
+  "morrow.chat.reply": "回复",
+  "morrow.chat.replying": "正在回复…",
   "morrow.chat.plan": "计划完成 {v1}/{v2}",
   "morrow.chat.retryable": "可重试",
   "morrow.chat.turn": "第 {v1} 轮",

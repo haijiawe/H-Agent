@@ -867,7 +867,50 @@ button.bd-cell:hover {
 }
 
 .mo-board-root .bd-chat .mo-msg-assistant {
+  border: 2px solid var(--bd-line);
+  background: #101827;
   color: #e2e8f0;
+}
+
+.mo-board-root .bd-chat .mo-assistant-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--bd-line-soft);
+  background: #141c2b;
+  font-family: var(--bd-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.mo-board-root .bd-chat .mo-assistant-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--bd-green);
+  color: var(--bd-green);
+  font-family: var(--bd-ui);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.mo-board-root .bd-chat .mo-assistant-name {
+  color: var(--bd-ink);
+  font-weight: 700;
+}
+
+.mo-board-root .bd-chat .mo-assistant-tag {
+  margin-left: auto;
+  color: var(--bd-dim);
+}
+
+.mo-board-root .bd-chat .mo-assistant-bubble {
+  padding: 11px 12px 8px;
 }
 
 .mo-board-root .bd-chat .mo-assistant-body {
