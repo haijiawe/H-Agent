@@ -37,8 +37,8 @@ export interface HostTeamPanelProps {
   workspace?: string;
   /** Open a workspace-relative file in the files panel. */
   onOpenFile?: (path: string, line?: number) => void;
-  /** The board renders its overlays outside `.mo-board-root`; tag them so dark tokens follow. */
-  board?: boolean;
+  /** Board only: switch the centre chat to this child instead of opening the overlay. */
+  onOpenSubagent?: (row: SubagentRow) => void;
 }
 
 function reason(failure: unknown): string {
@@ -54,7 +54,7 @@ export function HostTeamPanel({
   presents = [],
   workspace,
   onOpenFile,
-  board = false,
+  onOpenSubagent,
 }: HostTeamPanelProps): JSX.Element {
   const api = useMemo(() => new AgentClient({ token: captureToken() }), []);
   const [section, setSection] = useState<SessionDetailSection>(TEAM_SECTION);
@@ -141,6 +141,14 @@ export function HostTeamPanel({
     [api, sessionId],
   );
 
+  const openChild = useCallback(
+    (row: SubagentRow): void => {
+      if (onOpenSubagent !== undefined) onOpenSubagent(row);
+      else setWatching(row);
+    },
+    [onOpenSubagent],
+  );
+
   // A fresh credential API object per mount keeps the token form's read and
   // write paths on the same client. It is memoized because DeliveryPanel holds
   // the object in a ref for its one-time status read.
@@ -189,7 +197,7 @@ export function HostTeamPanel({
         onPrompt={promptSubagent}
         onInterrupt={interruptSubagent}
         onSpawn={spawnSubagent}
-        onOpen={setWatching}
+        onOpen={openChild}
       />
     ),
     delivery: (
@@ -244,23 +252,12 @@ export function HostTeamPanel({
       {watching === null
         ? null
         : createPortal(
-            board ? (
-              <div className="bd-subagent-theme">
-                <SubagentWindow
-                  api={api}
-                  child={watching}
-                  live={watching.timing?.active === true}
-                  onClose={() => setWatching(null)}
-                />
-              </div>
-            ) : (
-              <SubagentWindow
-                api={api}
-                child={watching}
-                live={watching.timing?.active === true}
-                onClose={() => setWatching(null)}
-              />
-            ),
+            <SubagentWindow
+              api={api}
+              child={watching}
+              live={watching.timing?.active === true}
+              onClose={() => setWatching(null)}
+            />,
             document.body,
           )}
     </div>

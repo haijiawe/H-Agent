@@ -6,7 +6,7 @@
 //   * 本轮改动只列日志记下的文件与行号，不编造 diff 正文；
 //   * 子代理是语义列表（ol > li），不是一叠各自带边框的卡片。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, JSX } from 'react';
+import type { CSSProperties, JSX, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
 import type { SubagentRow } from '../../api/collaboration/subagents';
 import type { PendingApproval } from '../../api/core/types';
@@ -22,6 +22,8 @@ export interface BoardTeamRow {
   note: string;
   progress?: number;
   tone: BoardTone;
+  /** Live sessions keep the original child row so a click can open its transcript. */
+  child?: SubagentRow;
 }
 
 function shortPath(path: string): string {
@@ -127,6 +129,7 @@ function fromSubagents(rows: readonly SubagentRow[]): BoardTeamRow[] {
       note,
       ...(tone === 'done' ? { progress: 100 } : {}),
       tone,
+      child: row,
     };
   });
 }
@@ -134,9 +137,11 @@ function fromSubagents(rows: readonly SubagentRow[]): BoardTeamRow[] {
 export interface BoardTeamProps {
   model: MorrowShellModel;
   onOpenPanel: (id: HostPanelId) => void;
+  /** Switch the centre chat to this child's own transcript. */
+  onOpenSubagent?: (row: SubagentRow) => void;
 }
 
-export function BoardTeam({ model, onOpenPanel }: BoardTeamProps): JSX.Element {
+export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps): JSX.Element {
   const live = model.source === 'h' && model.activeSessionId !== null;
   const api = useMemo(() => new AgentClient({ token: captureToken() }), []);
   const [liveRows, setLiveRows] = useState<BoardTeamRow[] | null>(null);
@@ -256,26 +261,46 @@ export function BoardTeam({ model, onOpenPanel }: BoardTeamProps): JSX.Element {
           <p className="bd-empty">{ui('morrow.board.team.empty')}</p>
         ) : (
           <ol className="bd-team-list">
-            {rows.map((row, index) => (
-              <li key={`${row.name}-${String(index)}`} className={`bd-team-row ${toneClass(row.tone)}`}>
-                <span className="bd-team-index">{String(index + 1).padStart(2, '0')}</span>
-                <span className="bd-team-name">{row.name}</span>
-                <span className="bd-team-copy">
-                  <b>{row.task}</b>
-                  <small>{row.note}</small>
-                </span>
-                <span className="bd-team-progress">
-                  <span className="bd-bar">
-                    <span
-                      className="bd-bar-fill"
-                      style={{ '--bd-progress': `${String(row.progress ?? 0)}%` } as CSSProperties}
-                    />
+            {rows.map((row, index) => {
+              const open = row.child !== undefined && onOpenSubagent !== undefined;
+              return (
+                <li
+                  key={`${row.name}-${String(index)}`}
+                  className={`bd-team-row ${toneClass(row.tone)}${open ? ' is-clickable' : ''}`}
+                  {...(open
+                    ? {
+                        role: 'button',
+                        tabIndex: 0,
+                        title: ui('查看 {v1} 的对话', { v1: row.name }),
+                        'aria-label': ui('查看 {v1} 的对话', { v1: row.name }),
+                        onClick: () => onOpenSubagent(row.child!),
+                        onKeyDown: (event: ReactKeyboardEvent<HTMLLIElement>) => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return;
+                          event.preventDefault();
+                          onOpenSubagent(row.child!);
+                        },
+                      }
+                    : {})}
+                >
+                  <span className="bd-team-index">{String(index + 1).padStart(2, '0')}</span>
+                  <span className="bd-team-name">{row.name}</span>
+                  <span className="bd-team-copy">
+                    <b>{row.task}</b>
+                    <small>{row.note}</small>
                   </span>
-                  <span className="bd-team-percent">{percent(row.progress)}</span>
-                </span>
-                <span className="bd-team-state">{toneLabel(row.tone)}</span>
-              </li>
-            ))}
+                  <span className="bd-team-progress">
+                    <span className="bd-bar">
+                      <span
+                        className="bd-bar-fill"
+                        style={{ '--bd-progress': `${String(row.progress ?? 0)}%` } as CSSProperties}
+                      />
+                    </span>
+                    <span className="bd-team-percent">{percent(row.progress)}</span>
+                  </span>
+                  <span className="bd-team-state">{toneLabel(row.tone)}</span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </div>

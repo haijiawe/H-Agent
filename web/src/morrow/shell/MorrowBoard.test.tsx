@@ -232,4 +232,61 @@ describe('MorrowHostShell board variant', () => {
     spy.mockRestore();
     view.unmount();
   });
+
+  it('switches the centre chat to a live subagent and back without opening a panel', async () => {
+    const base = demoModel(DEMO_PRIMARY_ID);
+    const liveModel = {
+      ...base,
+      source: 'h' as const,
+      activeSessionId: 's_live',
+      boards: [],
+    };
+    const childRow: SubagentRow = {
+      sessionId: 'child-live-1',
+      name: 'agent-1',
+      mode: 'one-shot',
+      path: 'lead/agent-1',
+      depth: 1,
+      timing: { settledMs: 1200, active: false, turns: 1 },
+      children: [],
+    };
+    const spySubagents = vi.spyOn(AgentClient.prototype, 'subagents').mockResolvedValue({
+      session: 's_live',
+      count: 1,
+      subagents: [childRow],
+    });
+    const spyEvents = vi.spyOn(AgentClient.prototype, 'events').mockResolvedValue({
+      sessionId: 'child-live-1',
+      from: 1,
+      to: 2,
+      lastSeq: 2,
+      nextAfter: 2,
+      events: [
+        { v: 1, seq: 1, id: 'e1', ts: 1001, session: 'child-live-1', type: 'user/message', payload: { text: '子代理任务' } },
+        { v: 1, seq: 2, id: 'e2', ts: 1002, session: 'child-live-1', type: 'assistant/message', payload: { text: '子代理结果' } },
+      ],
+    });
+    const view = mountBoard(liveModel);
+    await waitFor(() => view.container.querySelector('li.bd-team-row.is-clickable') !== null);
+    const row = view.container.querySelector<HTMLLIElement>('li.bd-team-row.is-clickable');
+    expect(row?.getAttribute('role')).toBe('button');
+    interact(() => row?.click());
+
+    await waitFor(() => (view.container.textContent ?? '').includes('子代理结果'));
+    expect(view.container.querySelector('[data-testid="board-subagent-view"]')).not.toBeNull();
+    expect(view.container.querySelector('.bd-subagent-path')?.textContent).toBe('lead/agent-1');
+    expect(view.container.querySelector('.subagent-window')).toBeNull();
+    expect(view.container.querySelector('.bd-drawer')).toBeNull();
+    expect(view.container.querySelector('.mo-host-conversation')).toBeNull();
+    const back = view.container.querySelector<HTMLButtonElement>('.bd-subagent-back');
+    expect(back?.textContent).toContain('返回父代理');
+
+    interact(() => back?.click());
+    await waitFor(() => view.container.querySelector('.mo-host-conversation') !== null);
+    expect(view.container.querySelector('[data-testid="board-subagent-view"]')).toBeNull();
+    expect(view.container.querySelector('.bd-chat-title strong')?.textContent).toBe(liveModel.title);
+    spyEvents.mockRestore();
+    spySubagents.mockRestore();
+    view.unmount();
+  });
 });

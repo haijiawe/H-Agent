@@ -1251,6 +1251,19 @@ button.bd-cell:hover {
   background: var(--bd-muted);
 }
 
+.bd-team-row.is-clickable {
+  cursor: pointer;
+}
+
+.bd-team-row.is-clickable:hover .bd-team-name {
+  color: var(--bd-blue);
+}
+
+.bd-team-row.is-clickable:focus-visible {
+  outline: 2px solid var(--bd-accent);
+  outline-offset: -2px;
+}
+
 .bd-team-index {
   color: var(--bd-dim);
   font-family: var(--bd-mono);
@@ -1913,8 +1926,8 @@ button.bd-cell:hover {
   min-height: 0;
 }
 
-/* 子代理对话通过 portal 挂到 body 上，脱离了 .mo-board-root。把同一套构建台
- * 深色令牌与布局约束带过去，避免亮色主题下在这个深色界面上弹出一块白底面板。 */
+/* 构建台把中间对话区切换到某个子代理时，整个视图仍留在 .mo-board-root 内；
+ * 这个类同时给独立的测试/挂载面提供同一套深色令牌与硬边控件。 */
 .bd-subagent-theme {
   --bd-bg: #0f172a;
   --bd-panel: #1b2336;
@@ -1940,68 +1953,201 @@ button.bd-cell:hover {
   font-family: var(--bd-ui);
 }
 
-.bd-subagent-theme .subagent-window {
-  width: min(520px, calc(100vw - 16px));
-  border-inline-start: 2px solid var(--bd-line);
+.bd-subagent-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
   background: var(--bd-panel);
-  box-shadow: none;
   color: var(--bd-ink);
-  font-family: var(--bd-ui);
 }
 
-.bd-subagent-theme .subagent-window-head {
-  border-bottom: 2px solid var(--bd-line);
-  background: var(--bd-muted);
-}
-
-.bd-subagent-theme .subagent-window-kicker,
-.bd-subagent-theme .subagent-window-path,
-.bd-subagent-theme .subagent-window-mode,
-.bd-subagent-theme .subagent-window-meta {
+.bd-subagent-meta {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--bd-line-soft);
+  background: var(--bd-bg);
   color: var(--bd-dim);
   font-family: var(--bd-mono);
+  font-size: 10px;
 }
 
-.bd-subagent-theme .subagent-window-title {
+.bd-subagent-path {
+  overflow: hidden;
   color: var(--bd-ink);
-  font-family: var(--bd-mono);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.bd-subagent-theme .subagent-window-refresh {
-  border: 1px solid var(--bd-line);
-  border-radius: 0;
+.bd-subagent-mode {
+  padding: 1px 5px;
+  border: 1px solid var(--bd-line-soft);
+  background: var(--bd-panel);
+  color: var(--bd-dim);
+  font-size: 9.5px;
+}
+
+.bd-subagent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--bd-dim);
+  white-space: nowrap;
+}
+
+.bd-subagent-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
+
+.bd-subagent-state.is-live {
+  color: var(--bd-green);
+}
+
+.bd-subagent-state.is-bad {
+  color: var(--bd-red);
+}
+
+.bd-subagent-live {
+  color: var(--bd-green);
+  white-space: nowrap;
+}
+
+.bd-subagent-meta .bd-link {
+  min-height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--bd-line-soft);
   background: var(--bd-panel);
   color: var(--bd-ink);
   font-family: var(--bd-mono);
+  font-size: 9.5px;
 }
 
-.bd-subagent-theme .subagent-window-refresh:hover {
+.bd-subagent-meta .bd-link:hover:not(:disabled) {
   border-color: var(--bd-accent);
-  background: var(--bd-muted);
+  color: var(--bd-blue);
 }
 
-.bd-subagent-theme .subagent-window-close {
-  border: 1px solid var(--bd-line);
-  border-radius: 0;
+.bd-subagent-error,
+.bd-subagent-note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--bd-line-soft);
+  font-family: var(--bd-mono);
+  font-size: 10.5px;
+}
+
+.bd-subagent-error {
+  background: rgb(239 68 68 / 12%);
+  color: #fca5a5;
+}
+
+.bd-subagent-note {
+  background: rgb(245 158 11 / 10%);
+  color: #fcd34d;
+}
+
+.bd-subagent-transcript {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bd-subagent-transcript > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.bd-subagent-empty {
+  margin: 0;
+  padding: 18px 16px;
+  color: var(--bd-dim);
+  font-family: var(--bd-mono);
+  font-size: 11px;
+}
+
+.bd-subagent-readonly {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-top: 2px solid var(--bd-line);
   background: var(--bd-panel);
+  color: var(--bd-dim);
+  font-size: 11px;
+}
+
+.bd-subagent-readonly b {
   color: var(--bd-ink);
 }
 
-.bd-subagent-theme .subagent-window-close:hover {
-  border-color: var(--bd-accent);
-  background: var(--bd-muted);
-  color: var(--bd-ink);
-}
-
-.bd-subagent-theme .subagent-window-body {
-  background: var(--bd-panel);
-}
-
-.bd-subagent-theme .subagent-window-foot {
+.bd-subagent-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
   border-top: 2px solid var(--bd-line);
   background: var(--bd-muted);
+}
+
+.bd-subagent-input {
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid var(--bd-line);
+  border-radius: 0;
+  outline: none;
+  background: var(--bd-bg);
+  color: var(--bd-ink);
+  font-family: var(--bd-ui);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.bd-subagent-input:focus {
+  border-color: var(--bd-accent);
+  box-shadow: inset 3px 0 0 var(--bd-accent);
+}
+
+.bd-subagent-input:disabled {
+  opacity: 0.6;
+}
+
+.bd-subagent-input::placeholder {
+  color: var(--bd-dim);
+}
+
+.bd-subagent-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bd-subagent-hint {
   color: var(--bd-dim);
   font-family: var(--bd-mono);
+  font-size: 9.5px;
+}
+
+.bd-subagent-send-error {
+  margin: 0;
+  color: #fca5a5;
+  font-family: var(--bd-mono);
+  font-size: 10px;
 }
 
 /* 对话内容复用经典 Transcript 的组件 CSS（console.css / styles.css 里对用户气泡用了

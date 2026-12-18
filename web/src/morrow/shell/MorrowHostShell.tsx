@@ -25,6 +25,8 @@ import { BoardActivity, BoardContext, BoardDiff, BoardPlan, BoardTeam } from './
 import { MorrowSidebar } from './MorrowSidebar';
 import { MorrowPalette } from './MorrowPalette';
 import { MorrowConversation } from '../conversation/MorrowConversation';
+import { MorrowSubagentChat } from '../conversation/MorrowSubagentChat';
+import type { SubagentRow } from '../../api/collaboration/subagents';
 import { HostJobsPanel, HostTrajectoryPanel, HostWorkPanel } from './HostWorkPanels';
 import { MorrowComposer } from '../conversation/MorrowComposer';
 import type { ProviderCatalog } from '../../api/providers/models';
@@ -128,11 +130,11 @@ function HostDemoEmpty(): JSX.Element {
 function HostRunPanel({
   model,
   onOpenFile,
-  board = false,
+  onOpenSubagent,
 }: {
   model: MorrowShellModel;
   onOpenFile: (path: string, line?: number) => void;
-  board?: boolean;
+  onOpenSubagent?: (row: SubagentRow) => void;
 }): JSX.Element {
   const [planOpen, setPlanOpen] = useState(true);
   const workspace = model.sessions.find((session) => session.id === model.activeSessionId)?.workspace;
@@ -162,7 +164,7 @@ function HostRunPanel({
             presents={model.presents ?? []}
             {...(workspace === undefined ? {} : { workspace })}
             onOpenFile={onOpenFile}
-            board={board}
+            {...(onOpenSubagent === undefined ? {} : { onOpenSubagent })}
           />
         </Suspense>
       </div>
@@ -395,7 +397,8 @@ interface HostPanelActions {
   changesRequest: number;
   changesTurn: number | null;
   onOpenFile: (path: string, line?: number) => void;
-  board?: boolean;
+  /** Board drawer only: opening a child switches the centre chat. */
+  onOpenSubagent?: (row: SubagentRow) => void;
 }
 
 function panelContent(
@@ -404,7 +407,6 @@ function panelContent(
   close: (id: HostPanelId) => void,
   actions: HostPanelActions,
   guardDemo = false,
-  board = false,
 ): JSX.Element {
   const onClose = (): void => close(id);
   const demoBlocked = guardDemo && model.source !== 'h';
@@ -441,7 +443,13 @@ function panelContent(
         </Suspense>
       );
     case 'run':
-      return <HostRunPanel model={panelModel} onOpenFile={actions.onOpenFile} board={board || actions.board === true} />;
+      return (
+        <HostRunPanel
+          model={panelModel}
+          onOpenFile={actions.onOpenFile}
+          {...(actions.onOpenSubagent === undefined ? {} : { onOpenSubagent: actions.onOpenSubagent })}
+        />
+      );
     case 'plan':
       return <HostPlanPanel model={panelModel} />;
     case 'manuscript':
@@ -746,6 +754,7 @@ export function MorrowHostShell({
   const [boardMode, setBoardMode] = useState(variant === 'board');
   const [boardRightOpen, setBoardRightOpen] = useState(true);
   const [boardPanel, setBoardPanel] = useState<HostPanelId | null>(null);
+  const [boardSubagent, setBoardSubagent] = useState<SubagentRow | null>(null);
   const useBoard = boardMode && !compact && variant === 'board';
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -774,6 +783,10 @@ export function MorrowHostShell({
   const sheetRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    setBoardSubagent(null);
+  }, [activeSessionId]);
+
+  useEffect(() => {
     if (!useBoard) return undefined;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
@@ -783,11 +796,14 @@ export function MorrowHostShell({
       } else if (menuOpen) {
         event.preventDefault();
         setMenuOpen(false);
+      } else if (boardSubagent !== null) {
+        event.preventDefault();
+        setBoardSubagent(null);
       }
     };
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('keydown', onKey); };
-  }, [useBoard, boardPanel, menuOpen]);
+  }, [useBoard, boardPanel, menuOpen, boardSubagent]);
 
   useEffect(() => {
     saveHostLayout(storage, layout);
@@ -961,6 +977,12 @@ export function MorrowHostShell({
     },
     [compact, useBoard],
   );
+
+  const openBoardSubagent = useCallback((row: SubagentRow): void => {
+    setBoardSubagent(row);
+    setBoardPanel(null);
+    setMenuOpen(false);
+  }, []);
 
   /**
    * 聊天里的文件引用先落到宿主的请求上，再打开文件面板。请求是 state，不是
@@ -1198,8 +1220,9 @@ export function MorrowHostShell({
       changesRequest,
       changesTurn,
       onOpenFile: openFile,
-    }, guardDemo, board),
-    [model, close, fileRequest, changesRequest, changesTurn, openFile],
+      ...(board ? { onOpenSubagent: openBoardSubagent } : {}),
+    }, guardDemo),
+    [model, close, fileRequest, changesRequest, changesTurn, openFile, openBoardSubagent],
   );
 
   const renderDockBody = (dock: HostDock, ids: readonly HostPanelId[], active: HostPanelId | null): JSX.Element => (
@@ -1366,36 +1389,65 @@ export function MorrowHostShell({
 
             <section className="bd-panel bd-chat" aria-label={model.title || ui('morrow.board.shell.chat')}>
               <header className="bd-chat-head">
-                <div className="bd-chat-title">
-                  <strong>{model.title || ui('morrow.board.shell.untitled')}</strong>
-                  <span className="bd-round">
-                    {ui('morrow.board.context.turn', { v1: String(Math.max(1, turnNumber)) })}
-                    {streaming ? ui('morrow.board.shell.streaming') : ''}
-                  </span>
-                </div>
-                <span className="bd-spacer" />
-                <button
-                  type="button"
-                  className="bd-btn"
-                  aria-expanded={menuOpen}
-                  onClick={() => setMenuOpen((value) => !value)}
-                >
-                  {ui('morrow.host.panel')}
-                </button>
-                <button
-                  type="button"
-                  className="bd-btn"
-                  onClick={() => {
-                    reset();
-                    setBoardPanel(null);
-                    setBoardRightOpen(true);
-                  }}
-                >
-                  {ui('morrow.host.reset')}
-                </button>
+                {boardSubagent === null ? (
+                  <>
+                    <div className="bd-chat-title">
+                      <strong>{model.title || ui('morrow.board.shell.untitled')}</strong>
+                      <span className="bd-round">
+                        {ui('morrow.board.context.turn', { v1: String(Math.max(1, turnNumber)) })}
+                        {streaming ? ui('morrow.board.shell.streaming') : ''}
+                      </span>
+                    </div>
+                    <span className="bd-spacer" />
+                    <button
+                      type="button"
+                      className="bd-btn"
+                      aria-expanded={menuOpen}
+                      onClick={() => setMenuOpen((value) => !value)}
+                    >
+                      {ui('morrow.host.panel')}
+                    </button>
+                    <button
+                      type="button"
+                      className="bd-btn"
+                      onClick={() => {
+                        reset();
+                        setBoardPanel(null);
+                        setBoardRightOpen(true);
+                      }}
+                    >
+                      {ui('morrow.host.reset')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="bd-btn bd-subagent-back"
+                      onClick={() => setBoardSubagent(null)}
+                    >
+                      ← {ui('返回父代理')}
+                    </button>
+                    <div className="bd-chat-title">
+                      <strong>{boardSubagent.label ?? boardSubagent.name ?? boardSubagent.path}</strong>
+                      <span className="bd-round">
+                        {boardSubagent.mode === 'continuable' ? ui('可持续对话') : ui('一次性')}
+                      </span>
+                    </div>
+                    <span className="bd-spacer" />
+                    <span className="bd-mini-label">{ui('子代理对话')}</span>
+                  </>
+                )}
               </header>
 
               <div className="bd-chat-scroll">
+                {boardSubagent !== null ? (
+                  <MorrowSubagentChat
+                    parentSessionId={activeSessionId ?? ''}
+                    child={boardSubagent}
+                    onBack={() => setBoardSubagent(null)}
+                  />
+                ) : (
                 <div className="mo-host-conversation">
                   <MorrowConversation
                     model={model}
@@ -1496,12 +1548,13 @@ export function MorrowHostShell({
                     </div>
                   </div>
                 </div>
+                )}
               </div>
             </section>
 
             {boardRightOpen ? (
               <>
-                <BoardTeam model={model} onOpenPanel={open} />
+                <BoardTeam model={model} onOpenPanel={open} onOpenSubagent={openBoardSubagent} />
                 <BoardPlan model={model} onOpenPanel={open} />
                 <BoardContext
                   model={model}

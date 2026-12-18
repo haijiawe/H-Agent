@@ -15,53 +15,17 @@
 // half-rendered as a conversation that looks complete.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentApi } from '../../api/core/client';
-import { decodeEvent, type Event } from '../../api/core/events';
+import type { Event } from '../../api/core/events';
 import { describeState, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
 import { Transcript } from '../transcript/Transcript';
+import { SUBAGENT_MAX_EVENTS, readSubagentLog } from './subagentLog';
 import { t as ui } from '../../i18n';
 import '../../styles/panels/subagent-window.css';
 
-/** One page is the server maximum: a child log is normally far smaller. */
-const PAGE_SIZE = 1000;
 /** A guard against a pathological child log freezing the reader. */
-const MAX_EVENTS = 20_000;
+const MAX_EVENTS = SUBAGENT_MAX_EVENTS;
 const POLL_MS = 2500;
-
-interface LogBatch {
-  events: Event[];
-  next: number;
-  truncated: boolean;
-}
-
-/**
- * Read from `after` to the head, one page at a time. The server's `after` is a
- * seq, not an offset, so a page boundary cannot duplicate a row.
- */
-async function readLog(api: AgentApi, child: string, after: number): Promise<LogBatch> {
-  const events: Event[] = [];
-  let cursor = after;
-  let truncated = false;
-  for (let page = 0; page < 20; page += 1) {
-    const answer = await api.events(child, cursor, PAGE_SIZE);
-    for (const raw of answer.events) events.push(decodeEvent(raw));
-    if (answer.events.length === 0) break;
-    if (answer.nextAfter <= cursor) {
-      // A server that cannot advance would otherwise make this loop read the
-      // same page twenty times. Trust `lastSeq` and stop; the next poll will
-      // ask from the new head.
-      cursor = answer.lastSeq;
-      break;
-    }
-    cursor = answer.nextAfter;
-    if (cursor >= answer.lastSeq) break;
-    if (events.length >= MAX_EVENTS) {
-      truncated = true;
-      break;
-    }
-  }
-  return { events, next: cursor, truncated };
-}
 
 export interface SubagentWindowProps {
   api: AgentApi;
@@ -104,7 +68,7 @@ export function SubagentWindow({ api, child, live, onClose }: SubagentWindowProp
 
   useEffect(() => {
     let alive = true;
-    readLog(api, childId, cursor.current).then(
+    readSubagentLog(api, childId, cursor.current).then(
       (batch) => {
         if (!alive) return;
         cursor.current = batch.next;
