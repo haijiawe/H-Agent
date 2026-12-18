@@ -21,6 +21,7 @@ import { MorrowTitlebar } from './MorrowTitlebar';
 import { HostConvHeader } from './HostConvHeader';
 import { HostTaskBar } from './HostTaskBar';
 import { HostManuscript } from './HostManuscript';
+import { BoardActivity, BoardContext, BoardDiff, BoardPlan, BoardTeam } from './HostBoardPanels';
 import { MorrowSidebar } from './MorrowSidebar';
 import { MorrowPalette } from './MorrowPalette';
 import { MorrowConversation } from '../conversation/MorrowConversation';
@@ -68,6 +69,7 @@ import type { FailedTurn } from '../../state/session/retryTurn';
 import { t as ui } from '../../i18n';
 import './morrow-host.css';
 import './morrow-host-shell.css';
+import './morrow-board.css';
 
 /**
  * 文件工作台按需加载：宿主首屏不该为 Monaco 和文件树付一份 eager 预算。
@@ -103,6 +105,16 @@ function HostPreviewEmpty(): JSX.Element {
     <div className="mo-host-files-empty">
       <p className="mo-host-files-empty-title">{ui('morrow.host.preview.empty')}</p>
       <p className="mo-host-files-empty-note">{ui('morrow.host.preview.emptyNote')}</p>
+    </div>
+  );
+}
+
+/** 只有前端 fixture 的示例会话没有后端可读：别拿演示 id 去请求真实路由。 */
+function HostDemoEmpty(): JSX.Element {
+  return (
+    <div className="mo-host-files-empty">
+      <p className="mo-host-files-empty-title">{ui('morrow.board.panel.demoTitle')}</p>
+      <p className="mo-host-files-empty-note">{ui('morrow.board.panel.demoNote')}</p>
     </div>
   );
 }
@@ -184,6 +196,8 @@ export interface HostRetryPrompt {
 
 export interface MorrowHostShellProps {
   model: MorrowShellModel;
+  /** 默认是可停靠工作台；构建台（方案 A）由宿主页传入 board。 */
+  variant?: 'workbench' | 'board';
   onNewSession: () => void;
   /** Start the next conversation inside one folder, without a global chip. */
   onNewSessionIn?: (workspace: string) => void;
@@ -315,6 +329,11 @@ function panelGlyph(id: HostPanelId): string {
   return HOST_PANELS.find((panel) => panel.id === id)?.glyph ?? '·';
 }
 
+function shortPresentName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length === 0 ? path : parts[parts.length - 1]!;
+}
+
 function hostTabId(dock: HostDock, id: HostPanelId): string {
   return `mo-host-tab-${dock}-${id}`;
 }
@@ -380,11 +399,18 @@ function panelContent(
   model: MorrowShellModel,
   close: (id: HostPanelId) => void,
   actions: HostPanelActions,
+  guardDemo = false,
 ): JSX.Element {
   const onClose = (): void => close(id);
+  const demoBlocked = guardDemo && model.source !== 'h';
+  const live = !demoBlocked;
+  // 示例会话的 activeSessionId 只是 fixture 标识，不是后端日志里的会话。
+  // 构建台抽屉里拿 null，避免拿演示 id 去请求文件、轨迹、终端等真实路由。
+  const panelModel: MorrowShellModel = demoBlocked ? { ...model, activeSessionId: null } : model;
   switch (id) {
     case 'files':
-      if (model.activeSessionId === null) return <HostFilesEmpty />;
+      if (!live) return <HostDemoEmpty />;
+      if (panelModel.activeSessionId === null) return <HostFilesEmpty />;
       return (
         <Suspense
           fallback={(
@@ -397,7 +423,7 @@ function panelContent(
             <LazyWorkbench
               dock
               compact={false}
-              sessionId={model.activeSessionId}
+              sessionId={panelModel.activeSessionId}
               connecting={model.status === 'connecting'}
               needsResync={model.status === 'resync'}
               turnChanges={model.turnChanges ?? []}
@@ -410,28 +436,33 @@ function panelContent(
         </Suspense>
       );
     case 'run':
-      return <HostRunPanel model={model} onOpenFile={actions.onOpenFile} />;
+      return <HostRunPanel model={panelModel} onOpenFile={actions.onOpenFile} />;
     case 'plan':
-      return <HostPlanPanel model={model} />;
+      return <HostPlanPanel model={panelModel} />;
     case 'manuscript':
-      return <HostManuscript model={model} />;
+      return <HostManuscript model={panelModel} />;
     case 'work':
-      return <HostWorkPanel model={model} onClose={onClose} />;
+      if (!live) return <HostDemoEmpty />;
+      return <HostWorkPanel model={panelModel} onClose={onClose} />;
     case 'trajectory':
-      return <HostTrajectoryPanel sessionId={model.activeSessionId} />;
+      if (!live) return <HostDemoEmpty />;
+      return <HostTrajectoryPanel sessionId={panelModel.activeSessionId} />;
     case 'jobs':
-      return <HostJobsPanel sessionId={model.activeSessionId} />;
+      if (!live) return <HostDemoEmpty />;
+      return <HostJobsPanel sessionId={panelModel.activeSessionId} />;
     case 'git':
-      return <MorrowGit model={model} onClose={onClose} />;
+      if (!live) return <HostDemoEmpty />;
+      return <MorrowGit model={panelModel} onClose={onClose} />;
     case 'preview':
-      if (model.activeSessionId === null) return <HostPreviewEmpty />;
+      if (!live) return <HostDemoEmpty />;
+      if (panelModel.activeSessionId === null) return <HostPreviewEmpty />;
       return (
         <div className="mo-host-preview">
-          <BrowserPanel sessionId={model.activeSessionId} />
+          <BrowserPanel sessionId={panelModel.activeSessionId} />
         </div>
       );
     case 'terminal':
-      return <MorrowTerminal model={model} onClose={onClose} />;
+      return <MorrowTerminal model={panelModel} onClose={onClose} />;
   }
 }
 
@@ -583,6 +614,7 @@ function DockTabs({
 
 export function MorrowHostShell({
   model,
+  variant = 'workbench',
   onNewSession,
   onNewSessionIn,
   workspaces = [],
@@ -706,6 +738,10 @@ export function MorrowHostShell({
     }
   }, [model.workbench, model.activeSessionId, commitLayout]);
   const [compact, setCompact] = useState(readCompact);
+  const [boardMode, setBoardMode] = useState(variant === 'board');
+  const [boardRightOpen, setBoardRightOpen] = useState(true);
+  const [boardPanel, setBoardPanel] = useState<HostPanelId | null>(null);
+  const useBoard = boardMode && !compact && variant === 'board';
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [fileRequest, setFileRequest] = useState<WorkbenchOpenRequest | null>(null);
@@ -731,6 +767,22 @@ export function MorrowHostShell({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!useBoard) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      if (boardPanel !== null) {
+        event.preventDefault();
+        setBoardPanel(null);
+      } else if (menuOpen) {
+        event.preventDefault();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); };
+  }, [useBoard, boardPanel, menuOpen]);
 
   useEffect(() => {
     saveHostLayout(storage, layout);
@@ -887,6 +939,7 @@ export function MorrowHostShell({
   const close = useCallback((id: HostPanelId) => {
     commitLayout((current) => closeHostPanel(current, id));
     setMobilePanel((current) => (current === id ? null : current));
+    setBoardPanel((current) => (current === id ? null : current));
   }, []);
 
   const activate = useCallback((dock: HostDock, id: HostPanelId) => {
@@ -898,9 +951,10 @@ export function MorrowHostShell({
       commitLayout((current) => openHostPanel(current, id));
       setMenuOpen(false);
       setMenuQuery('');
+      if (useBoard) setBoardPanel(id);
       if (compact) setMobilePanel(id);
     },
-    [compact],
+    [compact, useBoard],
   );
 
   /**
@@ -1134,12 +1188,12 @@ export function MorrowHostShell({
   }, [menuQuery]);
 
   const renderPanel = useCallback(
-    (id: HostPanelId): JSX.Element => panelContent(id, model, close, {
+    (id: HostPanelId, guardDemo = false): JSX.Element => panelContent(id, model, close, {
       fileRequest,
       changesRequest,
       changesTurn,
       onOpenFile: openFile,
-    }),
+    }, guardDemo),
     [model, close, fileRequest, changesRequest, changesTurn, openFile],
   );
 
@@ -1196,6 +1250,385 @@ export function MorrowHostShell({
   const titlebarModel = workspaceLabel === '' || model.workspace === workspaceLabel
     ? model
     : { ...model, workspace: workspaceLabel };
+
+  if (useBoard) {
+    const latestTurn = [...model.messages].reverse().find((message) => message.kind === 'turn');
+    const turnNumber = latestTurn !== undefined && latestTurn.kind === 'turn' ? latestTurn.turn : 1;
+    const streaming = model.messages.some((message) => message.kind === 'assistant' && message.streaming === true);
+    const statusLabel = ui(`morrow.status.${model.status}`);
+    const modeLabel = model.workbench === 'coding'
+      ? ui('morrow.board.shell.mode.coding')
+      : ui('morrow.board.shell.mode.general');
+    const presents = model.presents ?? [];
+
+    return (
+      <div className={`${rootClass} mo-board-root`} data-testid="host-shell" data-variant="board">
+        <div className="mo-board">
+          <header className="bd-topbar">
+            <button type="button" className="bd-brand" onClick={onLeave} title={ui('morrow.board.shell.back')}>
+              <span className="bd-brand-mark" aria-hidden="true">H</span>
+              <span className="bd-brand-name">
+                <small>{ui('morrow.board.shell.workspace')}</small>
+                <strong>{workspaceLabel || ui('morrow.board.shell.noWorkspace')}</strong>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="bd-command"
+              onClick={() => setPaletteOpen(true)}
+              aria-label={ui('morrow.sidebar.palette')}
+            >
+              <span className="bd-command-label"><span aria-hidden="true">⌕</span>{ui('morrow.sidebar.palette')}</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <div className="bd-top-cells">
+              <span className={`bd-cell is-${model.status}`} role="status" aria-label={ui('morrow.board.shell.statusAria', { v1: statusLabel })}>
+                <i className="bd-cell-dot" aria-hidden="true" />
+                {statusLabel}
+              </span>
+              <span className="bd-cell" title={ui('morrow.board.shell.modeTitle')}>{modeLabel}</span>
+              <span className="bd-cell" title={model.composer.model || ui('morrow.board.shell.modelTitle')}>
+                {model.composer.model || ui('morrow.board.shell.noModel')}
+              </span>
+              <button
+                type="button"
+                className={'bd-cell' + (boardRightOpen ? ' is-on' : '')}
+                aria-pressed={boardRightOpen}
+                title={ui('morrow.host.right')}
+                onClick={() => setBoardRightOpen((value) => !value)}
+              >
+                {ui('morrow.host.right')}
+              </button>
+              <button type="button" className="bd-cell bd-avatar" onClick={onOpenSettings} title={ui('morrow.board.shell.settings')}>
+                {ui('morrow.board.shell.me')}
+              </button>
+            </div>
+          </header>
+
+          <main className={'bd-grid' + (boardRightOpen ? '' : ' is-right-closed')}>
+            <section className="bd-panel bd-history" aria-label={ui('morrow.board.shell.history')}>
+              <header className="bd-history-head">
+                <span>
+                  <b>{ui('morrow.board.shell.history')}</b>
+                  <em>{String(model.sessions.length).padStart(2, '0')}</em>
+                </span>
+                <button type="button" className="bd-btn" onClick={onNewSession}>{ui('morrow.board.shell.newChat')}</button>
+              </header>
+              <div className="bd-history-body">
+                <MorrowSidebar
+                  model={model}
+                  open={false}
+                  onClose={() => undefined}
+                  onNewSession={onNewSession}
+                  {...(onNewSessionIn === undefined ? {} : { onNewSessionIn })}
+                  workspaces={workspaces}
+                  {...(workspaceTitles === undefined ? {} : { workspaceTitles })}
+                  {...(removedWorkspaces === undefined ? {} : { removedWorkspaces })}
+                  workspace={workspace}
+                  {...(onPickWorkspace === undefined ? {} : { onPickWorkspace })}
+                  {...(onRemoveWorkspace === undefined ? {} : { onRemoveWorkspace })}
+                  {...(onRenameWorkspace === undefined ? {} : { onRenameWorkspace })}
+                  {...(sidebarGroupBy === undefined ? {} : { sidebarGroupBy })}
+                  {...(onSidebarGroupBy === undefined ? {} : { onSidebarGroupBy })}
+                  {...(sidebarArchived === undefined ? {} : { sidebarArchived })}
+                  {...(onSidebarArchived === undefined ? {} : { onSidebarArchived })}
+                  {...(pins === undefined ? {} : { pins })}
+                  {...(onTogglePin === undefined ? {} : { onTogglePin })}
+                  workspacePicking={workspacePicking}
+                  workspaceError={workspaceError}
+                  onOpenSession={onOpenSession}
+                  onOpenSettings={onOpenSettings}
+                  query={query}
+                  onQueryChange={setQuery}
+                  searchRef={searchRef}
+                  onOpenPalette={() => setPaletteOpen(true)}
+                  onRename={onRenameSession}
+                  onArchive={onArchiveSession}
+                  onDelete={onDeleteSession}
+                />
+              </div>
+              <footer className="bd-history-foot">
+                <span><i aria-hidden="true" />{ui('morrow.board.shell.workspaceStatus', { v1: statusLabel })}</span>
+                <span>v{model.version || '—'}</span>
+              </footer>
+            </section>
+
+            <BoardActivity
+              model={model}
+              pendingApproval={pendingApproval}
+              {...(model.source === 'h' && activeSessionId !== null ? { onDownloadLog: downloadSessionLogFile } : {})}
+            />
+
+            <section className="bd-panel bd-chat" aria-label={model.title || ui('morrow.board.shell.chat')}>
+              <header className="bd-chat-head">
+                <div className="bd-chat-title">
+                  <strong>{model.title || ui('morrow.board.shell.untitled')}</strong>
+                  <span className="bd-round">
+                    {ui('morrow.board.context.turn', { v1: String(Math.max(1, turnNumber)) })}
+                    {streaming ? ui('morrow.board.shell.streaming') : ''}
+                  </span>
+                </div>
+                <span className="bd-spacer" />
+                <button
+                  type="button"
+                  className="bd-btn"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((value) => !value)}
+                >
+                  {ui('morrow.host.panel')}
+                </button>
+                <button
+                  type="button"
+                  className="bd-btn"
+                  onClick={() => {
+                    reset();
+                    setBoardPanel(null);
+                    setBoardRightOpen(true);
+                  }}
+                >
+                  {ui('morrow.host.reset')}
+                </button>
+              </header>
+
+              <div className="bd-chat-scroll">
+                <div className="mo-host-conversation">
+                  <MorrowConversation
+                    model={model}
+                    onOpenFile={(target) => openFile(target.path, target.line)}
+                    onOpenChanges={openChanges}
+                    turnChanges={model.turnChanges ?? []}
+                    {...(onFeedback === undefined ? {} : { onFeedback })}
+                    {...(onFork === undefined ? {} : {
+                      onBranch: (atSeq: number) => onFork(atSeq).then(() => true, () => false),
+                    })}
+                  />
+                  {actionError !== null ? (
+                    <div className="mo-host-action-error" data-testid="host-action-error">
+                      <ErrorBanner
+                        detail={actionError}
+                        action={
+                          onDismissActionError === undefined
+                            ? undefined
+                            : { label: ui('close'), onClick: onDismissActionError }
+                        }
+                      />
+                    </div>
+                  ) : null}
+                  {commandNotice === '' ? null : (
+                    <div className="mo-host-command-notice" role="status">
+                      <span>{commandNotice}</span>
+                      <button
+                        type="button"
+                        className="mo-host-command-notice-close"
+                        aria-label={ui('close')}
+                        onClick={() => { setCommandNotice(''); }}
+                      >×</button>
+                    </div>
+                  )}
+                  {retryPrompt !== null ? (
+                    <div className="mo-host-retry" data-testid="host-retry-turn">
+                      <RetryTurnBanner
+                        target={retryPrompt.target}
+                        busy={retryPrompt.busy}
+                        onContinue={retryPrompt.onContinue}
+                        onRetry={retryPrompt.onRetry}
+                        onAbandon={retryPrompt.onAbandon}
+                      />
+                    </div>
+                  ) : null}
+                  {presents.length === 0 ? null : (
+                    <div className="bd-deliveries" aria-label={ui('morrow.board.shell.deliveries')}>
+                      <span className="bd-mini-label">{ui('morrow.board.shell.deliveries')}</span>
+                      {presents.slice(-2).map((present) => (
+                        <button
+                          key={`${String(present.ts)}-${present.path}`}
+                          type="button"
+                          className="bd-delivery"
+                          title={present.path}
+                          onClick={() => {
+                            if (present.remote === undefined) openFile(present.path);
+                            else onOpenSettings();
+                          }}
+                        >
+                          <b>{shortPresentName(present.path)}</b>
+                          <span>{(present.size / 1024).toFixed(1)} KB</span>
+                          <small>{present.description}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="bd-composer">
+                    <div className="app-dock">
+                      <MorrowComposer
+                        value={draft}
+                        onChange={setDraft}
+                        onSend={onSend}
+                        onSendRich={onSendRich}
+                        onQueueMessage={onQueueMessage}
+                        inboxApi={inboxApi}
+                        inboxSessionId={inboxSessionId}
+                        inboxSeq={inboxSeq}
+                        onSteer={onSteer}
+                        onLoadModels={modelOptions}
+                        onSelectModel={onSelectModel}
+                        effort={effort}
+                        effortSupported={effortSupported}
+                        onSelectEffort={onSelectEffort}
+                        onStop={onStop}
+                        disabled={model.composer.disabled}
+                        running={model.composer.running}
+                        model={model.composer.model}
+                        mode={model.composer.mode}
+                        permission={model.composer.permission}
+                        permissionValue={model.composer.permissionValue}
+                        permissionOptions={model.composer.permissionOptions}
+                        onSelectPermission={onSelectPermission}
+                        onSearchPaths={searchWorkspacePaths}
+                        mentionSessions={model.sessions.map((session) => ({ id: session.id, title: session.title }))}
+                        onDownloadLog={activeSessionId === null ? undefined : downloadSessionLogFile}
+                        onCompact={activeSessionId === null ? undefined : compactSessionHistory}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {boardRightOpen ? (
+              <>
+                <BoardTeam model={model} onOpenPanel={open} />
+                <BoardPlan model={model} onOpenPanel={open} />
+                <BoardContext
+                  model={model}
+                  {...(activeSessionId === null ? {} : { onCompact: compactSessionHistory })}
+                />
+                <BoardDiff model={model} onOpenPanel={open} onOpenFile={openFile} />
+              </>
+            ) : null}
+          </main>
+
+          {menuOpen ? (
+            <>
+              <button
+                type="button"
+                className="mo-host-menu-scrim"
+                aria-label={ui('morrow.host.close')}
+                onClick={() => setMenuOpen(false)}
+              />
+              <section className="mo-host-menu" role="dialog" aria-label={ui('morrow.host.menu')}>
+                <header className="mo-host-menu-head">
+                  <strong>{ui('morrow.host.menu')}</strong>
+                  <span className="mo-host-menu-hint">{ui('morrow.host.dragHint')}</span>
+                </header>
+                <input
+                  className="mo-host-menu-search"
+                  value={menuQuery}
+                  onChange={(event) => setMenuQuery(event.target.value)}
+                  placeholder={ui('morrow.host.search')}
+                  aria-label={ui('morrow.host.search')}
+                  autoFocus
+                />
+                <div className="mo-host-menu-list">
+                  {filteredPanels.map((panel) => {
+                    const opened = boardPanel === panel.id;
+                    return (
+                      <button
+                        key={panel.id}
+                        type="button"
+                        className={'mo-host-menu-row' + (opened ? ' is-open' : '')}
+                        onClick={() => open(panel.id)}
+                      >
+                        <span className="mo-host-menu-glyph" aria-hidden="true">{panel.glyph}</span>
+                        <span className="mo-host-menu-copy">
+                          <span className="mo-host-menu-label">{ui(panel.labelKey)}</span>
+                          <span className="mo-host-menu-desc">
+                            {opened ? ui('morrow.board.shell.menu.opened') : ui('morrow.board.shell.menu.openDrawer')}
+                          </span>
+                        </span>
+                        <span className="mo-host-menu-state" aria-hidden="true">{opened ? '•' : '+'}</span>
+                      </button>
+                    );
+                  })}
+                  {filteredPanels.length === 0 ? <p className="mo-host-empty">{ui('morrow.host.empty')}</p> : null}
+                </div>
+                <footer className="mo-host-menu-foot">
+                  <span>{ui('morrow.host.apiHint')}</span>
+                  <div className="bd-menu-actions">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoardMode(false);
+                        setBoardPanel(null);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      {ui('morrow.board.shell.menu.workbench')}
+                    </button>
+                    <button type="button" onClick={() => void copyLayout()}>
+                      {layoutCopied ? ui('morrow.host.copied') : ui('morrow.host.copyLayout')}
+                    </button>
+                  </div>
+                </footer>
+              </section>
+            </>
+          ) : null}
+
+          {boardPanel !== null ? (
+            <>
+              <button
+                type="button"
+                className="bd-drawer-scrim"
+                aria-label={ui('morrow.host.close')}
+                onClick={() => setBoardPanel(null)}
+              />
+              <aside
+                className="bd-drawer"
+                role="dialog"
+                aria-modal="true"
+                aria-label={panelLabel(boardPanel)}
+              >
+                <header className="bd-drawer-head">
+                  <strong>{panelLabel(boardPanel)}</strong>
+                  <button type="button" className="bd-btn" onClick={() => setBoardPanel(null)}>
+                    {ui('morrow.host.close')} ×
+                  </button>
+                </header>
+                <div className="bd-drawer-body">
+                  <PanelBoundary label={panelLabel(boardPanel)}>{renderPanel(boardPanel, true)}</PanelBoundary>
+                </div>
+              </aside>
+            </>
+          ) : null}
+
+          {pendingApproval !== null && onDecideApproval !== undefined ? (
+            <ApprovalDialog
+              pending={pendingApproval}
+              onDecide={async (decision, note) => {
+                await onDecideApproval(decision, note);
+              }}
+            />
+          ) : null}
+
+          <MorrowPalette
+            open={paletteOpen}
+            sessions={model.sessions}
+            activeSessionId={model.activeSessionId}
+            panels={HOST_PANELS.map((panel) => ({ id: panel.id, label: ui(panel.labelKey) }))}
+            onOpenPanel={(id) => {
+              setPaletteOpen(false);
+              if ((HOST_PANEL_IDS as readonly string[]).includes(id)) open(id as HostPanelId);
+            }}
+            onClose={() => setPaletteOpen(false)}
+            onOpenSession={(id) => {
+              setPaletteOpen(false);
+              onOpenSession(id);
+            }}
+            onInsertCommand={(text) => setDraft(text)}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={rootClass} data-testid="host-shell">
@@ -1338,9 +1771,23 @@ export function MorrowHostShell({
                   </div>
                   <footer className="mo-host-menu-foot">
                     <span>{ui('morrow.host.apiHint')}</span>
-                    <button type="button" onClick={() => void copyLayout()}>
-                      {layoutCopied ? ui('morrow.host.copied') : ui('morrow.host.copyLayout')}
-                    </button>
+                    <div className="bd-menu-actions">
+                      {variant === 'board' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBoardMode(true);
+                            setMenuOpen(false);
+                            setMobilePanel(null);
+                          }}
+                        >
+                          {ui('morrow.board.shell.menu.board')}
+                        </button>
+                      ) : null}
+                      <button type="button" onClick={() => void copyLayout()}>
+                        {layoutCopied ? ui('morrow.host.copied') : ui('morrow.host.copyLayout')}
+                      </button>
+                    </div>
                   </footer>
                 </section>
               </>

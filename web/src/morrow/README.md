@@ -3,8 +3,16 @@
 这是生产工作台 `#/s/<id>`（以及独立整页 `#/host`）的宿主壳，派生自
 `youyuwangzi0001/Morrow@1cc508d`（MIT，见 `LICENSE`）。入口是
 `shell/MorrowHostPage.tsx`，由 `web/src/App.tsx` 懒加载；`shell/MorrowHostShell.tsx`
-负责固定左栏/中列与可停靠右栏/底栏。旧的 `#/morrow` 预览入口已经退休，书签会被送到
+默认渲染「粗野构建台」（`variant="board"`）的固定 Bento 布局，窄屏或从面板菜单
+切回时仍渲染经典的可停靠左栏/中列/右栏/底栏工作台（`variant="workbench"`，也是
+组件默认值，旧调用与测试不受影响）。旧的 `#/morrow` 预览入口已经退休，书签会被送到
 宿主；`shell/MorrowPreviewPage.tsx` 只留作样式与布局的对照夹具，不再进入产品路由。
+
+构建台的右栏直接挂 `HostBoardPanels.tsx` 的子代理名单、任务计划、上下文账与本轮
+改动；子代理是 `ol > li` 语义列表，不是卡片。面板菜单打开的是右侧抽屉，里面复用
+经典宿主面板（文件工作台、运行、终端等），抽屉子树会把语义变量切到构建台的深色
+令牌；示例会话里依赖后端的抽屉面板显示「没有后端连接」空态，不会用演示会话 id
+请求真实接口。其余经典面板仍通过菜单/抽屉可达。
 
 生产会话页的对话、审批和输入仍由 `web/src/components/session/` 负责，宿主通过
 `shared/agentAdapter.ts` 接上同一份 `SessionStore`。
@@ -17,10 +25,10 @@
 
 ```text
 morrow/
-├─ shell/          宿主与兼容夹具：HostPage、HostShell、HostTeamPanel、Sidebar、
-│                  Titlebar、ResizeHandle、canvasWidth、Find、Palette
+├─ shell/          宿主与兼容夹具：HostPage、HostShell、HostBoardPanels、HostTeamPanel、
+│                  Sidebar、Titlebar、ResizeHandle、canvasWidth、Find、Palette
 │                  morrow.css、morrow-shell.css、morrow-tokens.css、
-│                  morrow-primitives.css、morrow-find.css
+│                  morrow-primitives.css、morrow-find.css、morrow-board.css
 ├─ shared/         types、icons、inline、fonts、demo、agentAdapter
 ├─ conversation/   MorrowConversation、MorrowComposer
 │                  morrow-chat.css、morrow-composer.css

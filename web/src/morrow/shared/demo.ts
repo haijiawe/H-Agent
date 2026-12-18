@@ -12,8 +12,10 @@ import type {
   MorrowPresent,
   MorrowSchedule,
   MorrowShellModel,
+  MorrowUsage,
   NavSession,
 } from './types';
+import type { TurnChangeTurn } from '../../state/transcript/turnChanges';
 
 /** 一条会话的 fixture 规格：标题、用户那句话、assistant 的答复。 */
 interface DemoSessionSpec {
@@ -41,7 +43,7 @@ const SPECS: DemoSessionSpec[] = [
   },
   {
     id: 'demo-composer',
-    title: 'Composer 抽 hook 还是先做静态壳',
+    title: '修复 durable 队列与 Composer 信箱',
     group: '项目',
     meta: '2 小时前',
     attention: true,
@@ -51,7 +53,7 @@ const SPECS: DemoSessionSpec[] = [
   },
   {
     id: 'demo-canvas',
-    title: '右画布的先停范围',
+    title: '重构 TeamBoards 跨进程 CAS',
     group: '项目',
     meta: '昨天',
     question: 'PDF 和 Office 预览要不要一起做成吗？',
@@ -60,8 +62,8 @@ const SPECS: DemoSessionSpec[] = [
   },
   {
     id: 'demo-audit',
-    title: '核对 Morrow 源码的行数',
-    group: '临时',
+    title: '补齐子代理实时控制工具',
+    group: '项目',
     meta: '昨天',
     question: 'docs/18 里那张源码行数表还对吗？',
     answer:
@@ -69,12 +71,20 @@ const SPECS: DemoSessionSpec[] = [
   },
   {
     id: 'demo-tokens',
-    title: '金色只出现在三个地方',
+    title: '修复浏览器 helper 临时文件安全',
     group: '临时',
     meta: '周一',
     question: '强调色怎么用才不像霓虹？',
     answer:
       '金色只给关键动作、焦点环和画布编号。背景永远是 --bg 加右上暖金 glow、底部 vignette 和 0.026 的 grain，不做纯黑。',
+  },
+  {
+    id: 'demo-kernel',
+    title: '补齐可落地的内核缺口',
+    group: '临时',
+    meta: '昨天',
+    question: '还缺什么可以落地的部分？',
+    answer: '按优先级把能验证的缺口拆成小步，每一项都留下测试和证据。',
   },
 ];
 
@@ -114,15 +124,50 @@ const DEMO_BOARD: MorrowBoard[] = [
     createdAt: '2026-11-26T09:30:00Z',
     tasks: [
       { id: 't1', subject: '核对 docs/18 的源码行数表', status: 'completed', owner: 'reader' },
-      { id: 't2', subject: '把 CSS 细节状态补到 Morrow 规模', status: 'completed', owner: 'stylist' },
-      { id: 't3', subject: '画布接真实文档', status: 'pending', owner: null },
+      { id: 't2', subject: '把样式细节状态补到 Morrow 规模', status: 'completed', owner: 'stylist' },
+      { id: 't3', subject: '画布接真实文档', status: 'in_progress', owner: 'painter' },
+      { id: 't4', subject: '跑 typecheck / test / build 验收', status: 'in_progress', owner: 'tester' },
+      { id: 't5', subject: '对齐 17 号决策与实现', status: 'in_progress', owner: 'archivist' },
+      { id: 't6', subject: '复核右栏与底栏停靠状态', status: 'pending', owner: null },
     ],
     workers: [
-      { name: 'reader', state: 'finished', note: '6 个文件读完' },
-      { name: 'stylist', state: 'finished', note: '24 条规则' },
-      { name: 'painter', state: 'unknown', note: '被终止，没有 end 行' },
+      { name: 'reader', state: 'finished', note: '6 个文件读完 · 3 条结论', progress: 100 },
+      { name: 'stylist', state: 'finished', note: '24 条规则 · 已回写工作区', progress: 100 },
+      { name: 'painter', state: 'running', note: '画布已挂载 · 正在同步文档视图', progress: 64 },
+      { name: 'tester', state: 'waiting', note: '被 cargo test 审批阻塞 · 在对话里处理', progress: 52 },
+      { name: 'archivist', state: 'running', note: '已比对 4 处差异 · 正在补记录', progress: 71 },
+      { name: 'reviewer', state: 'unknown', note: '尚未分配 · 等待认领', progress: 0 },
     ],
     diagnostics: [],
+  },
+];
+
+/** 上下文账 fixture：真实路由下由 /usage 覆盖。 */
+const DEMO_USAGE: MorrowUsage = {
+  contextTokens: 87200,
+  contextWindow: 128000,
+  inputTokens: 42100,
+  outputTokens: 17800,
+  cacheReadTokens: 18900,
+  compactions: 0,
+  turns: 1,
+  reportedMessages: 4,
+};
+
+/** 本轮改动 fixture：只带行号范围和增删行数，不编造代码正文。 */
+const DEMO_TURN_CHANGES: TurnChangeTurn[] = [
+  {
+    turn: 1,
+    added: 148,
+    removed: 39,
+    files: [
+      { path: 'web/src/morrow/shell/MorrowHostShell.tsx', added: 48, removed: 12, ranges: [{ from: 1200, to: 1260 }], coarse: false, cut: false, writes: 1 },
+      { path: 'web/src/morrow/shell/MorrowTitlebar.tsx', added: 12, removed: 4, ranges: [{ from: 48, to: 70 }], coarse: false, cut: false, writes: 1 },
+      { path: 'web/src/morrow/shell/HostConvHeader.tsx', added: 14, removed: 6, ranges: [{ from: 60, to: 92 }], coarse: false, cut: false, writes: 1 },
+      { path: 'web/src/state/queue/QueueDock.tsx', added: 9, removed: 2, ranges: [{ from: 30, to: 58 }], coarse: false, cut: false, writes: 1 },
+      { path: 'web/src/morrow/shell/MorrowSidebar.tsx', added: 31, removed: 9, ranges: [{ from: 610, to: 680 }], coarse: false, cut: false, writes: 1 },
+      { path: 'web/src/components/goals/PlanPanel.tsx', added: 34, removed: 6, ranges: [{ from: 70, to: 130 }], coarse: false, cut: false, writes: 1 },
+    ],
   },
 ];
 
@@ -211,15 +256,15 @@ export const demoSessions: NavSession[] = SPECS.map((spec) => ({
 /** 参考图那条会话的 id：默认打开它，尺寸验收也按它量。 */
 export const DEMO_PRIMARY_ID = 'demo-morrow';
 
-/** 预览里的完整计划；`plan` 的 5/5 就是从这五项数出来的。 */
+/** 预览里的完整计划：前四步完成、第五步进行中，与界面上的 4/5 一致。 */
 const DEMO_PLAN = {
   seq: 1,
   items: [
-    { text: '移植 token 与字体', status: 'completed' },
+    { text: '移植色板与字体', status: 'completed' },
     { text: '搭出三栏骨架与左栏会话', status: 'completed' },
     { text: '把对话流与工具组接进中列', status: 'completed' },
     { text: '接入输入区与右画布', status: 'completed' },
-    { text: '跑三档宽度与浏览器验收', status: 'completed' },
+    { text: '跑三档宽度与浏览器验收', status: 'in_progress' },
   ],
 } as const;
 
@@ -238,15 +283,17 @@ export function demoModel(sessionId?: string | null): MorrowShellModel {
       ];
   return {
     source: 'demo',
-    workspace: 'agent-master',
-    version: '0.4.0',
+    workspace: 'H-Agent',
+    version: '0.2.1',
     sessions: demoSessions,
     activeSessionId: spec.id,
     title: spec.title,
     status: primary ? 'live' : 'ended',
     messages,
-    plan: primary ? { done: 5, total: 5 } : null,
+    plan: primary ? { done: 4, total: 5 } : null,
     planDetail: primary ? DEMO_PLAN : null,
+    turnChanges: primary ? DEMO_TURN_CHANGES : [],
+    usage: primary ? DEMO_USAGE : null,
     goal: primary
       ? { text: '把 Morrow 的壳移植进 H，保留 React/Vite/Rust', status: 'active', round: 2, maxRounds: 5 }
       : null,

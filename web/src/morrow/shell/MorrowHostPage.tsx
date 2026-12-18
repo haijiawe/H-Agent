@@ -294,6 +294,7 @@ export function MorrowHostPage({
   return (
     <MorrowHostShell
       model={shown}
+      variant="board"
       onNewSession={onNewSession}
       {...(onNewSessionIn === undefined ? {} : { onNewSessionIn })}
       workspaces={workspaces}

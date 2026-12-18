@@ -140,8 +140,10 @@ export interface MorrowShellModel {
   turnChanges?: readonly TurnChangeTurn[];
   /** 最新一次文件写入；Workbench 用它判断正在看的文件是否已被代理改写。 */
   agentWrite?: { seq: number; path: string } | null;
-  /** 最新一次请求真正带给模型的工具名；详情页的工具分面用它。 */
+  /** 最近一次请求真正带给模型的工具名；详情页的工具分面用它。 */
   toolNames?: readonly string[];
+  /** 会话用量：真实会话从 GET /api/sessions/{id}/usage 读取；fixture 可以直接给。 */
+  usage?: MorrowUsage | null;
   composer: MorrowComposerModel;
   canvas: MorrowCanvasModel | null;
   /**
@@ -192,13 +194,31 @@ export interface MorrowPresent {
   remote?: { target: string; workspace: string };
 }
 
+/** 与 GET /api/sessions/{id}/usage 同形；contextWindow 只在能确认时出现。 */
+export interface MorrowUsage {
+  contextTokens: number;
+  contextWindow?: number | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  compactions: number;
+  turns: number;
+  reportedMessages: number;
+}
+
 /** 与 web/src/api/teams 的 TeamBoard 同形，只带画布要显示的字段。 */
 export interface MorrowBoard {
   board: string;
   team: string;
   createdAt: string | null;
   tasks: Array<{ id: string; subject: string; status: string; owner: string | null }>;
-  workers: Array<{ name: string; state: 'finished' | 'failed' | 'unknown'; note: string }>;
+  workers: Array<{
+    name: string;
+    state: 'finished' | 'failed' | 'unknown' | 'running' | 'waiting';
+    note: string;
+    /** 只有运行中的 worker 才会写显式进度；缺省时不画一条假进度条。 */
+    progress?: number;
+  }>;
   diagnostics: string[];
 }
 

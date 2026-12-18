@@ -1,0 +1,155 @@
+// 构建台（方案 A）的接线：子代理是语义名单而非卡片，右栏可收起，
+// 面板从抽屉打开，并且能在构建台与经典可停靠工作台之间切回。
+import { describe, expect, it } from 'vitest';
+import { MorrowHostShell } from './MorrowHostShell';
+import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
+import { interact, mount } from '../../test/render';
+
+function mountBoard() {
+  return mount(
+    <MorrowHostShell
+      model={demoModel(DEMO_PRIMARY_ID)}
+      variant="board"
+      onNewSession={() => {}}
+      onOpenSession={() => {}}
+      onOpenSettings={() => {}}
+      onLeave={() => {}}
+      onSend={() => Promise.resolve(true)}
+      onStop={() => Promise.resolve(true)}
+      onRenameSession={() => {}}
+      onArchiveSession={() => {}}
+      onDeleteSession={() => {}}
+    />,
+  );
+}
+
+describe('MorrowHostShell board variant', () => {
+  it('renders the board shell with a semantic subagent list', () => {
+    const view = mountBoard();
+    const root = view.container.querySelector('[data-testid="host-shell"]');
+    expect(root?.getAttribute('data-variant')).toBe('board');
+    expect(root?.querySelector('.mo-board')).not.toBeNull();
+
+    const list = view.container.querySelector('ol.bd-team-list');
+    expect(list).not.toBeNull();
+    const rows = [...(list?.querySelectorAll(':scope > li.bd-team-row') ?? [])];
+    expect(rows).toHaveLength(6);
+    expect(rows.map((row) => row.querySelector('.bd-team-name')?.textContent)).toEqual([
+      'reader',
+      'stylist',
+      'painter',
+      'tester',
+      'archivist',
+      'reviewer',
+    ]);
+    expect(view.container.querySelector('.mo-board-worker')).toBeNull();
+    expect(view.container.textContent).toContain('已完成');
+    expect(view.container.textContent).toContain('等待审批');
+    view.unmount();
+  });
+
+  it('toggles the right board rail', () => {
+    const view = mountBoard();
+    const toggle = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-top-cells button')]
+      .find((node) => node.textContent === '右栏');
+    if (toggle === undefined) throw new Error('missing right rail toggle');
+    expect(view.container.querySelector('.bd-team')).not.toBeNull();
+    expect(view.container.querySelector('.bd-diff')).not.toBeNull();
+
+    interact(() => toggle.click());
+    expect(view.container.querySelector('.bd-team')).toBeNull();
+    expect(view.container.querySelector('.bd-diff')).toBeNull();
+    expect(view.container.querySelector('.bd-grid')?.classList.contains('is-right-closed')).toBe(true);
+
+    interact(() => toggle.click());
+    expect(view.container.querySelector('.bd-team')).not.toBeNull();
+    view.unmount();
+  });
+
+  it('opens a panel from the board menu as a drawer', () => {
+    const view = mountBoard();
+    const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]
+      .find((node) => node.textContent === '面板');
+    if (opener === undefined) throw new Error('missing board panel opener');
+    interact(() => opener.click());
+
+    const run = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-row')]
+      .find((node) => node.textContent?.includes('运行'));
+    if (run === undefined) throw new Error('missing run panel row');
+    interact(() => run.click());
+
+    const drawer = view.container.querySelector('.bd-drawer');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.textContent).toContain('4 / 5');
+    expect(view.container.querySelector('.mo-host-menu')).toBeNull();
+
+    const close = [...(drawer?.querySelectorAll<HTMLButtonElement>('.bd-drawer-head button') ?? [])][0];
+    interact(() => close?.click());
+    expect(view.container.querySelector('.bd-drawer')).toBeNull();
+    view.unmount();
+  });
+
+  it('closes the board menu and drawer with Escape', () => {
+    const view = mountBoard();
+    const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]
+      .find((node) => node.textContent === '面板');
+    if (opener === undefined) throw new Error('missing board panel opener');
+    interact(() => opener.click());
+    expect(view.container.querySelector('.mo-host-menu')).not.toBeNull();
+    interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(view.container.querySelector('.mo-host-menu')).toBeNull();
+
+    interact(() => opener.click());
+    const run = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-row')]
+      .find((node) => node.textContent?.includes('运行'));
+    if (run === undefined) throw new Error('missing run panel row');
+    interact(() => run.click());
+    expect(view.container.querySelector('.bd-drawer')).not.toBeNull();
+    interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(view.container.querySelector('.bd-drawer')).toBeNull();
+    view.unmount();
+  });
+
+  it('shows a demo notice for live-only panels instead of fetching a demo session id', () => {
+    const view = mountBoard();
+    const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]
+      .find((node) => node.textContent === '面板');
+    interact(() => opener?.click());
+    const files = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-row')]
+      .find((node) => node.textContent?.includes('文件工作台'));
+    if (files === undefined) throw new Error('missing files panel row');
+    interact(() => files.click());
+    const drawer = view.container.querySelector('.bd-drawer');
+    expect(drawer?.textContent).toContain('示例会话没有后端连接');
+    expect(drawer?.querySelector('.mo-host-files')).toBeNull();
+    view.unmount();
+  });
+
+  it('switches between board and the dockable workbench', () => {
+    const view = mountBoard();
+    const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]
+      .find((node) => node.textContent === '面板');
+    interact(() => opener?.click());
+    const classic = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-foot button')]
+      .find((node) => node.textContent === '可停靠工作台');
+    if (classic === undefined) throw new Error('missing workbench switch');
+    interact(() => classic.click());
+    expect(view.container.querySelector('.mo-board')).toBeNull();
+    expect(view.container.querySelector('.mo-host')).not.toBeNull();
+
+    const panels = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-action.mo-host-desktop-only')]
+      .find((node) => node.textContent?.startsWith('面板'));
+    interact(() => panels?.click());
+    const board = [...view.container.querySelectorAll<HTMLButtonElement>('.mo-host-menu-foot button')]
+      .find((node) => node.textContent === '构建台');
+    if (board === undefined) throw new Error('missing board switch');
+    interact(() => board.click());
+    expect(view.container.querySelector('.mo-board')).not.toBeNull();
+    expect(view.container.querySelector('.bd-team-list')).not.toBeNull();
+    view.unmount();
+  });
+});

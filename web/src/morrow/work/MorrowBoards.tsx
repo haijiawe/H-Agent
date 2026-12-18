@@ -22,6 +22,8 @@ const WORKER_LABEL: Record<MorrowBoard['workers'][number]['state'], string> = {
   finished: 'morrow.boards.worker.finished',
   failed: 'morrow.boards.worker.failed',
   unknown: 'morrow.boards.worker.unknown',
+  running: 'morrow.boards.worker.running',
+  waiting: 'morrow.boards.worker.waiting',
 };
 
 const TASK_LABEL: Record<string, string> = {
