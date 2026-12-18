@@ -699,15 +699,16 @@ button.bd-cell:hover {
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
 
 .bd-activity-row {
   display: grid;
   grid-template-columns: 22px 54px minmax(0, 1fr);
-  align-items: baseline;
+  align-items: start;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--bd-line-soft);
   font-size: 10.5px;
   line-height: 1.35;
@@ -741,10 +742,15 @@ button.bd-cell:hover {
 }
 
 .bd-activity-text {
+  display: -webkit-box;
   overflow: hidden;
   color: #cbd5e1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .bd-activity-foot {
@@ -2397,6 +2403,18 @@ button.bd-cell:hover {
   .bd-team-cols,
   .bd-team-row {
     grid-template-columns: 28px 82px minmax(0, 1fr) 92px 72px;
+  }
+}
+
+/* 屏幕不高时，左侧会话列表不必一直占满前两行；让最近活动拿到后两行，
+ * 否则 1366×768 下它只剩不到 100px，只能看到一两条记录。 */
+@media (max-height: 900px) {
+  .mo-board-root .bd-history {
+    grid-row: 1;
+  }
+
+  .bd-activity {
+    grid-row: 2 / span 2;
   }
 }
 
