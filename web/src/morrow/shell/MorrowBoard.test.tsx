@@ -1,9 +1,12 @@
 // 构建台（方案 A）的接线：子代理是语义名单而非卡片，右栏可收起，
 // 面板从抽屉打开，并且能在构建台与经典可停靠工作台之间切回。
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { AgentClient } from '../../api/core/client';
+import type { SubagentRow } from '../../api/collaboration/subagents';
+import { BoardTeam } from './HostBoardPanels';
 import { MorrowHostShell } from './MorrowHostShell';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
-import { interact, mount } from '../../test/render';
+import { flush, interact, mount, waitFor } from '../../test/render';
 
 function mountBoard() {
   return mount(
@@ -150,6 +153,48 @@ describe('MorrowHostShell board variant', () => {
     interact(() => board.click());
     expect(view.container.querySelector('.mo-board')).not.toBeNull();
     expect(view.container.querySelector('.bd-team-list')).not.toBeNull();
+    view.unmount();
+  });
+
+  it('refreshes the live subagent list when a turn finishes', async () => {
+    const base = demoModel(DEMO_PRIMARY_ID);
+    const liveModel = {
+      ...base,
+      source: 'h' as const,
+      activeSessionId: 's_live',
+      boards: [],
+      composer: { ...base.composer, running: true },
+    };
+    const rows: SubagentRow[] = [];
+    const spy = vi.spyOn(AgentClient.prototype, 'subagents').mockImplementation(() =>
+      Promise.resolve({ session: 's_live', count: rows.length, subagents: rows }),
+    );
+    const view = mount(<BoardTeam model={liveModel} onOpenPanel={() => {}} />);
+    await waitFor(() => spy.mock.calls.length === 1);
+    await flush();
+    expect(view.container.querySelectorAll('ol.bd-team-list > li')).toHaveLength(0);
+
+    rows.push({
+      sessionId: '20261218-012504-098d228f',
+      name: 'agent-1',
+      mode: 'one-shot',
+      path: 'lead/agent-1',
+      depth: 1,
+      timing: { settledMs: 4045, active: false, lastTurnCompleted: 1797557108888, turns: 1 },
+      children: [],
+    } as SubagentRow);
+    view.rerender(
+      <BoardTeam
+        model={{ ...liveModel, composer: { ...liveModel.composer, running: false } }}
+        onOpenPanel={() => {}}
+      />,
+    );
+    await waitFor(() => view.container.querySelectorAll('ol.bd-team-list > li').length === 1);
+    expect(view.container.querySelector('.bd-team-name')?.textContent).toBe('agent-1');
+    expect(view.container.textContent).toContain('已完成');
+    expect(view.container.textContent).toContain('最近完成于');
+    expect(view.container.textContent).not.toContain('1797557108888');
+    spy.mockRestore();
     view.unmount();
   });
 });

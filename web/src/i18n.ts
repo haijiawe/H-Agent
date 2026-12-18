@@ -2281,7 +2281,7 @@ const ZH: Record<string, string> = {
   "morrow.board.team.timing": "{v1} 轮 · {v2}",
   "morrow.board.team.active": "进行中",
   "morrow.board.team.ended": "已结束",
-  "morrow.board.team.lastTurn": " · 最近完成第 {v1} 轮",
+  "morrow.board.team.lastTurn": " · 最近完成于 {v1}",
   "morrow.board.team.sum.done": "{v1} 完成",
   "morrow.board.team.sum.running": "{v1} 运行",
   "morrow.board.team.sum.waiting": "{v1} 等待审批",

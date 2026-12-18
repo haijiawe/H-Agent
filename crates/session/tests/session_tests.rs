@@ -1090,6 +1090,66 @@ fn approval_watcher_ignores_old_decisions_for_a_reused_call_id() {
     assert_eq!(found.approval_id, "a_new");
 }
 
+#[test]
+fn approval_watcher_accepts_a_decision_with_both_approval_id_spellings() {
+    let dir = TempDir::new("decision-approval-id-aliases");
+    let path = dir.join("log.jsonl");
+    // The HTTP decision writer emits every alias so older and newer readers
+    // can both find the id. Serde treats an alias as the same field and
+    // rejects a payload that carries both; the watcher must not.
+    let decision = event(
+        1,
+        "approval/decision",
+        1,
+        0,
+        json!({
+            "approvalId": "a_both",
+            "id": "a_both",
+            "approval_id": "a_both",
+            "callId": "call_both",
+            "call_id": "call_both",
+            "decision": "allow",
+            "decidedBy": "user"
+        }),
+    );
+    fs::write(&path, format!("{}\n", decision.canonical().unwrap())).unwrap();
+
+    let mut watcher = DecisionWatcher::new(&path);
+    let found = watcher
+        .poll_approval("a_both")
+        .expect("both aliases in one payload are valid")
+        .expect("the decision");
+    assert_eq!(found.call_id, "call_both");
+    assert_eq!(found.approval_id, "a_both");
+    assert_eq!(found.decision, "allow");
+}
+
+#[test]
+fn approval_watcher_falls_back_to_the_snake_case_approval_id() {
+    let dir = TempDir::new("decision-approval-id-snake");
+    let path = dir.join("log.jsonl");
+    let decision = event(
+        1,
+        "approval/decision",
+        1,
+        0,
+        json!({
+            "approval_id": "a_snake",
+            "call_id": "call_snake",
+            "decision": "deny"
+        }),
+    );
+    fs::write(&path, format!("{}\n", decision.canonical().unwrap())).unwrap();
+
+    let mut watcher = DecisionWatcher::new(&path);
+    let found = watcher
+        .poll_approval("a_snake")
+        .unwrap()
+        .expect("the snake_case id still identifies the decision");
+    assert_eq!(found.approval_id, "a_snake");
+    assert_eq!(found.decision, "deny");
+}
+
 fn write_parent_log(path: &Path, turns: usize) {
     let store = Store::open(
         path,

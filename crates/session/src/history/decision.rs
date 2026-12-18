@@ -41,8 +41,14 @@ pub struct Decision {
 struct DecisionPayload {
     #[serde(rename = "callId")]
     call_id_camel: String,
-    #[serde(alias = "approvalId", default)]
-    approval_id: String,
+    // The HTTP writer records the approval id under both spellings in one
+    // payload for readers that only know one of them. Keeping them as two
+    // fields (instead of a serde alias) makes a payload that carries both
+    // valid, while `approval_id()` still prefers the camelCase name.
+    #[serde(rename = "approval_id", default)]
+    approval_id_snake: String,
+    #[serde(rename = "approvalId", default)]
+    approval_id_camel: String,
     id: String,
     decision: String,
     #[serde(default)]
@@ -58,6 +64,13 @@ impl DecisionPayload {
         // only as a fallback: a decision that names its call is unambiguous,
         // while an `id` could in principle be the approval's own id.
         self.id.clone()
+    }
+
+    fn approval_id(&self) -> String {
+        if !self.approval_id_camel.is_empty() {
+            return self.approval_id_camel.clone();
+        }
+        self.approval_id_snake.clone()
     }
 }
 
@@ -185,7 +198,7 @@ impl DecisionWatcher {
             };
             let decision = Decision {
                 call_id: payload.call_id(),
-                approval_id: payload.approval_id,
+                approval_id: payload.approval_id(),
                 decision: payload.decision,
                 note: payload.note,
             };

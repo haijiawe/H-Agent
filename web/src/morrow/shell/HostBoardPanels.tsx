@@ -5,7 +5,7 @@
 //   * 上下文账读 /usage，未回报时明确写「未回报」而不是 0；
 //   * 本轮改动只列日志记下的文件与行号，不编造 diff 正文；
 //   * 子代理是语义列表（ol > li），不是一叠各自带边框的卡片。
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, JSX } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
 import type { SubagentRow } from '../../api/collaboration/subagents';
@@ -38,6 +38,12 @@ function fmtTokens(value: number): string {
 function percent(progress: number | undefined): string {
   if (progress === undefined || !Number.isFinite(progress)) return '—';
   return `${String(Math.max(0, Math.min(100, Math.round(progress))))}%`;
+}
+
+function clockTime(ms: number): string {
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
 function toneLabel(tone: BoardTone): string {
@@ -102,6 +108,9 @@ function fromSubagents(rows: readonly SubagentRow[]): BoardTeamRow[] {
           ? 'done'
           : 'unknown';
     const name = row.name ?? row.label ?? shortPath(row.sessionId);
+    const completedAt = row.timing?.lastTurnCompleted === undefined
+      ? ''
+      : clockTime(row.timing.lastTurnCompleted);
     const note = row.diagnostic !== undefined
       ? `${row.diagnostic.kind}${row.diagnostic.detail === '' ? '' : ' · ' + row.diagnostic.detail}`
       : row.timing === undefined
@@ -109,9 +118,9 @@ function fromSubagents(rows: readonly SubagentRow[]): BoardTeamRow[] {
         : ui('morrow.board.team.timing', {
             v1: String(row.timing.turns),
             v2: row.timing.active ? ui('morrow.board.team.active') : ui('morrow.board.team.ended'),
-          }) + (row.timing.lastTurnCompleted === undefined
+          }) + (completedAt === ''
             ? ''
-            : ui('morrow.board.team.lastTurn', { v1: String(row.timing.lastTurnCompleted) }));
+            : ui('morrow.board.team.lastTurn', { v1: completedAt }));
     return {
       name,
       task: row.label ?? row.mode,
@@ -160,6 +169,29 @@ export function BoardTeam({ model, onOpenPanel }: BoardTeamProps): JSX.Element {
       alive = false;
     };
   }, [api, live, model.activeSessionId, attempt]);
+
+  // 子代理是当前回合跑出来的：回合进行中每 3 秒重读一次 /subagents，让名单
+  // 在子代理出现、推进和结束时跟着变；回合结束再补一次收口，不等用户手点刷新。
+  // 不能直接依赖整个 model，流式 delta 会让 model 每几十毫秒换一个对象。
+  useEffect(() => {
+    if (!live || !model.composer.running) return undefined;
+    const timer = window.setInterval(() => setAttempt((value) => value + 1), 3000);
+    return () => window.clearInterval(timer);
+  }, [live, model.activeSessionId, model.composer.running]);
+
+  const wasRunning = useRef({ session: model.activeSessionId, running: model.composer.running });
+  useEffect(() => {
+    const previous = wasRunning.current;
+    wasRunning.current = { session: model.activeSessionId, running: model.composer.running };
+    if (
+      live &&
+      previous.session === model.activeSessionId &&
+      previous.running &&
+      !model.composer.running
+    ) {
+      setAttempt((value) => value + 1);
+    }
+  }, [live, model.activeSessionId, model.composer.running]);
 
   const board = model.boards.length > 0 ? model.boards[model.boards.length - 1] : undefined;
   const rows = live ? (liveRows ?? []) : fromBoard(board);

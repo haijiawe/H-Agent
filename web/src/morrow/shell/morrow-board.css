@@ -1823,10 +1823,11 @@ button.bd-cell:hover {
   min-height: 0;
 }
 
-/* 抽屉里装的是经典宿主面板（计划、文件工作台、运行等）。它们读的是 H/Morrow
- * 的全局语义变量；用户若把应用切到亮色主题，这些变量会变成白底，和构建台的
- * 深色抽屉撞在一起。这里只在抽屉子树里把它们重新指向构建台的深色令牌。 */
-.mo-board-root .bd-drawer-body {
+/* 构建台会话里既有抽屉中的经典宿主面板（计划、文件工作台、运行等），也有宿主
+ * 弹层（审批对话框、菜单）。它们读的是 H/Morrow 的全局语义变量；用户若把应用
+ * 切到亮色主题，这些变量会变成白底或透明白字，和构建台的深色面板撞在一起。
+ * 这里在整棵构建台子树里把它们重新指向构建台的深色令牌，而不是只补抽屉。 */
+.mo-board-root .mo-board {
   --bg: #0f172a;
   --bg-elev: #141c2b;
   --bg-raised: #1b2336;
@@ -1861,6 +1862,7 @@ button.bd-cell:hover {
   --amber: #f59e0b;
   --danger: #ef4444;
   --accent: #22c55e;
+  --on-accent: #052e16;
   --good: #22c55e;
   --warn: #f59e0b;
   --bad: #ef4444;
@@ -1869,9 +1871,48 @@ button.bd-cell:hover {
   --action-primary: #22c55e;
   --action-primary-text: #052e16;
   --action-primary-hover: #4ade80;
+  --scrim: rgb(2 6 23 / 78%);
+  --shadow-dialog: none;
   --mono: var(--bd-mono);
   --sans: var(--bd-ui);
   color: var(--bd-ink);
+}
+
+/* 审批对话框是构建台会话里的阻断面：保持粗野构建台的黑底、2px 边框和绿色主按钮，
+ * 不能因为宿主默认亮色样式变成白底白字。 */
+.mo-board-root .approval-backdrop {
+  background: var(--scrim);
+}
+
+.mo-board-root .approval-dialog {
+  border: 2px solid var(--bd-line);
+  background: var(--bd-panel);
+  color: var(--bd-ink);
+  box-shadow: none;
+}
+
+.mo-board-root .approval-risk {
+  border-color: var(--bd-line-soft);
+  background: var(--bd-bg);
+}
+
+.mo-board-root .approval-note textarea {
+  border: 1px solid var(--bd-line);
+  background: var(--bd-bg);
+  color: var(--bd-ink);
+}
+
+.mo-board-root .approval-dialog .button {
+  border: 1px solid var(--bd-line);
+  background: var(--bd-muted);
+  color: var(--bd-ink);
+}
+
+.mo-board-root .approval-dialog .button-primary {
+  border-color: var(--bd-green);
+  background: var(--bd-green);
+  color: var(--bd-green-ink);
+  font-weight: 700;
 }
 
 .mo-board-root .bd-drawer-body .plan-panel {

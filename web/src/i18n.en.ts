@@ -2223,7 +2223,7 @@ const EN_EXTRA: Record<string, string> = {
   "morrow.board.team.timing": "{v1} turns · {v2}",
   "morrow.board.team.active": "active",
   "morrow.board.team.ended": "ended",
-  "morrow.board.team.lastTurn": " · last completed turn {v1}",
+  "morrow.board.team.lastTurn": " · last turn finished {v1}",
   "morrow.board.team.sum.done": "{v1} done",
   "morrow.board.team.sum.running": "{v1} running",
   "morrow.board.team.sum.waiting": "{v1} awaiting approval",
