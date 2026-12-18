@@ -1932,6 +1932,10 @@ button.bd-cell:hover {
   --bd-red: #ef4444;
   --bd-mono: 'Cascadia Mono', Consolas, 'JetBrains Mono', 'SFMono-Regular', monospace;
   --bd-ui: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ui-radius-xs: 0;
+  --ui-radius-sm: 0;
+  --ui-radius-md: 0;
+  --ui-radius-lg: 0;
   color-scheme: dark;
   font-family: var(--bd-ui);
 }
@@ -2000,12 +2004,43 @@ button.bd-cell:hover {
   font-family: var(--bd-mono);
 }
 
+/* 对话内容复用经典 Transcript 的组件 CSS（console.css / styles.css 里对用户气泡用了
+ * !important 的圆角卡片），子代理对话里要跟构建台聊天流一致：右对齐、硬边、深蓝底、蓝描边。 */
+.bd-subagent-theme .row-user [data-message-bubble],
+.bd-subagent-theme .row-user .user-bubble {
+  width: fit-content !important;
+  max-width: 88% !important;
+  margin-left: auto !important;
+  padding: 10px 14px !important;
+  border: 2px solid rgb(76 143 247 / 55%) !important;
+  border-radius: 0 !important;
+  background: #17325c !important;
+  box-shadow: none !important;
+  color: var(--bd-ink) !important;
+}
+
+.bd-subagent-theme .transcript-detail {
+  border: 1px solid var(--bd-line) !important;
+  border-radius: 0 !important;
+  background: var(--bd-bg);
+}
+
+.bd-subagent-theme .transcript-detail-option {
+  border-radius: 0 !important;
+  font-family: var(--bd-mono);
+}
+
+.bd-subagent-theme .transcript-detail-option[aria-pressed='true'] {
+  background: var(--bd-muted) !important;
+  color: var(--bd-ink) !important;
+}
+
 /* 构建台会话里既有抽屉中的经典宿主面板（计划、文件工作台、运行等），也有宿主
  * 弹层（审批对话框、菜单）。它们读的是 H/Morrow 的全局语义变量；用户若把应用
  * 切到亮色主题，这些变量会变成白底或透明白字，和构建台的深色面板撞在一起。
  * 这里在整棵构建台子树里把它们重新指向构建台的深色令牌，而不是只补抽屉。 */
 .mo-board-root .mo-board,
-.bd-subagent-theme {
+.bd-subagent-theme.bd-subagent-theme {
   --bg: #0f172a;
   --bg-elev: #141c2b;
   --bg-raised: #1b2336;
@@ -2053,6 +2088,41 @@ button.bd-cell:hover {
   --shadow-dialog: none;
   --mono: var(--bd-mono);
   --sans: var(--bd-ui);
+  /* vendor/chat（子代理对话 Transcript、Markdown、思考行）直接消费 DSH 的 alias 令牌；
+   * 这些令牌挂在 html[data-theme] 上，不跟着 --bg/--text 走，亮色主题下正文和思考标题
+   * 会是近黑色 (#050506)。在构建台子树里统一改指向深色。 */
+  --alias-bg-base: #0f172a;
+  --alias-bg-nav: #141c2b;
+  --alias-bg-layer-1: #141c2b;
+  --alias-bg-layer-2: #1b2336;
+  --alias-bg-layer-3: #272f42;
+  --alias-border-l1: #334155;
+  --alias-border-l2: #334155;
+  --alias-border-l3: #475569;
+  --alias-label-primary: #f8fafc;
+  --alias-label-secondary: #cbd5e1;
+  --alias-label-tertiary: #94a3b8;
+  --alias-label-caption: #94a3b8;
+  --alias-label-primary-foreground: #0f172a;
+  --alias-brand-primary: var(--bd-accent);
+  --alias-link: #60a5fa;
+  --alias-state-success-primary: #22c55e;
+  --alias-state-warn-primary: #f59e0b;
+  --alias-state-error-primary: #ef4444;
+  --alias-state-business-primary: var(--bd-accent);
+  --alias-interactive-bg-hover: #272f42;
+  --alias-interactive-bg-hover-solid: #272f42;
+  --alias-markdown-code-block: #101827;
+  --alias-turn-trigger-bg: #141c2b;
+  --alias-turn-trigger-bg-hover: #1b2336;
+  --alias-button-floating-fill: #1b2336;
+  --alias-button-floating-hover: #272f42;
+  --alias-separator-primary: #334155;
+  --alias-scrollbar-bg-l2: #334155;
+  --alias-scrollbar-hover-l2: #475569;
+  --alias-label-shimmer: #94a3b8;
+  --alias-label-deep-diving: var(--bd-accent);
+  --alias-label-deep-diving-shimmer: #60a5fa;
   color: var(--bd-ink);
 }
 
