@@ -281,7 +281,7 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
   }, [live]);
 
   return (
-    <section className="bd-panel bd-team" aria-label={ui('morrow.board.team')}>
+    <section className={`bd-panel bd-team${spawning ? ' is-spawning' : ''}${spawning && briefOpen ? ' is-sheet-open' : ''}`} aria-label={ui('morrow.board.team')}>
       <header className="bd-panel-head">
         <h2>{ui('morrow.board.team')}</h2>
         {live ? (
@@ -407,7 +407,7 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
           </div>
           {briefOpen ? (
             <div className="bd-spawn-brief">
-              <label className="bd-spawn-field">
+              <label className="bd-spawn-field is-wide">
                 <span>{ui('morrow.board.team.brief.goal')}</span>
                 <input
                   value={goal}
@@ -416,7 +416,7 @@ export function BoardTeam({ model, onOpenPanel, onOpenSubagent }: BoardTeamProps
                   disabled={busy}
                 />
               </label>
-              <label className="bd-spawn-field">
+              <label className="bd-spawn-field is-wide">
                 <span>{ui('morrow.board.team.brief.context')}</span>
                 <textarea
                   rows={2}
