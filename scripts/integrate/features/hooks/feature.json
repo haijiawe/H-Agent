@@ -1,0 +1,7 @@
+{
+  "id": "hooks",
+  "order": 60,
+  "label": "事件观察与钩子",
+  "description": "Dispatch/Listener 只读监听；pre-step / request / pre-tool / post-tool / turn-stopping 钩子",
+  "crates": []
+}

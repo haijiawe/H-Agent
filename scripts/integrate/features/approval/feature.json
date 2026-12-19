@@ -1,0 +1,7 @@
+{
+  "id": "approval",
+  "order": 50,
+  "label": "审批与追问",
+  "description": "Approver / Asker 接缝，ask 默认拒绝；交互宿主把 UI 结果映射为批准/拒绝",
+  "crates": []
+}

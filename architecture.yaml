@@ -46,6 +46,8 @@ documented_dirs:
   - tools/archcheck
   - tools/bench
   - scripts
+  - scripts/integrate
+  - scripts/integrate/features
   - scripts/bench
   - scripts/checks
   - scripts/install

@@ -1,0 +1,7 @@
+{
+  "id": "periphery",
+  "order": 90,
+  "label": "通用外围能力",
+  "description": "连接器登记、通用 Webhook/IM 桥、view/chat 分享链接、Forge 绑定、语音转写与朗读、桌面工具策略与动态 UI 插件（走 h-agent web 的管理接口）",
+  "crates": []
+}

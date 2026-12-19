@@ -15,10 +15,10 @@ description: 把一个项目接入 H-Agent agent 内核（Rust 同进程嵌入�
 node <H-Agent>/scripts/integrate/install-agent.mjs --list
 ```
 
-然后用选择题问用户（基础层已必选，不重复问）：
+然后用选择题问用户（基础层已必选，不重复问）。功能清单按模块放在 `<H-Agent>/scripts/integrate/features/<id>/`，每个目录有 `feature.json` 与 `README.md`，需要了解某项能力时直接读对应目录。
 
 1. **接入形态**：`kernel`（项目是 Rust，同进程嵌入 `h-agent-kernel`）还是 `sidecar`（任意语言，用 `h-agent web` + 协议 1，开箱拿到完整产品面）。
-2. **可选功能**（可多选）：`llm` 内置模型客户端、`tools` 工具执行、`sandbox` 真实进程沙箱、`workbench` 工作台能力包、`approval` 审批与追问、`hooks` 事件观察与钩子、`store` 跨会话 SQLite 检索、`multi-agent` 多智能体与长任务、`sidecar-ui` 完整产品面。
+2. **可选功能**（可多选）：`llm` 内置模型客户端、`tools` 工具执行与 MCP（含跨工具配置导入）、`sandbox` 真实进程沙箱、`workbench` 工作台能力包与 `context.progressUpdates` 进度提示、`approval` 审批与追问、`hooks` 事件观察与钩子、`store` 跨会话 SQLite 检索、`multi-agent` 多智能体与长任务、`periphery` 通用外围能力、`sidecar-ui` 完整产品面。
 3. 也可以请用户直接选预设：`minimal`（基础 + 模型客户端）、`coding`（编码/办公助手）、`full`（全部）。
 
 用户没选的功能不要擅自加。用户选 `multi-agent` 或 `sidecar-ui` 时，提醒 kernel 模式不包含完整产品面，若项目不是 Rust 或想要现成 UI，建议改选 `sidecar`。

@@ -1,0 +1,8 @@
+{
+  "id": "basic",
+  "order": 0,
+  "required": true,
+  "label": "基础层（必选）",
+  "description": "事件日志、模型 Provider 接口、回合循环；依赖 h-agent-kernel",
+  "crates": ["h-agent-kernel"]
+}

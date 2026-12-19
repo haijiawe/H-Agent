@@ -1,0 +1,7 @@
+{
+  "id": "multi-agent",
+  "order": 80,
+  "label": "多智能体与长任务",
+  "description": "子代理、团队任务板、目标、定时调度、工作流运行记录（h-agent-subagent/team/goal/schedule/run）",
+  "crates": ["h-agent-subagent", "h-agent-team", "h-agent-goal", "h-agent-schedule", "h-agent-run"]
+}

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { install, resolveFeatures, resolveConnectors, cratesFor, CONNECTOR_TEMPLATES } from './install-agent.mjs';
+import { FEATURES, FEATURES_DIR, install, resolveFeatures, resolveConnectors, cratesFor, CONNECTOR_TEMPLATES } from './install-agent.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./install-agent.mjs', import.meta.url));
 const SOURCE = path.resolve(path.dirname(SCRIPT), '..', '..');
@@ -13,6 +13,26 @@ const SOURCE = path.resolve(path.dirname(SCRIPT), '..', '..');
 function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `h-agent-install-${tag}-`));
 }
+
+test('every feature is one folder with its own manifest and README', () => {
+  const folders = fs
+    .readdirSync(FEATURES_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  assert.deepEqual(folders, FEATURES.map((feature) => feature.id).sort());
+  for (const feature of FEATURES) {
+    const dir = path.join(FEATURES_DIR, feature.id);
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'feature.json'), 'utf8'));
+    assert.equal(manifest.id, feature.id);
+    assert.ok(feature.label.length > 0);
+    assert.ok(feature.description.length > 0);
+    assert.ok(Array.isArray(feature.crates));
+    assert.ok(fs.existsSync(path.join(dir, 'README.md')), `${feature.id} needs README.md`);
+  }
+  const listed = JSON.parse(spawnSync(process.execPath, [SCRIPT, '--list'], { encoding: 'utf8' }).stdout);
+  assert.ok(listed.optional.every((entry) => entry.module === `scripts/integrate/features/${entry.id}`));
+});
 
 test('resolveFeatures always includes basic and expands presets', () => {
   assert.deepEqual(resolveFeatures('llm', null), ['basic', 'llm']);

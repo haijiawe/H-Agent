@@ -1,0 +1,7 @@
+{
+  "id": "workbench",
+  "order": 40,
+  "label": "工作台能力包",
+  "description": "general / coding / writing / chat 等工具白名单与提示词收窄；宿主提示词装配按 context.progressUpdates 注入多步进度指引（通过 kernel/runtime 配置）",
+  "crates": []
+}

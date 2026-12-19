@@ -1,0 +1,7 @@
+{
+  "id": "llm",
+  "order": 10,
+  "label": "内置模型客户端",
+  "description": "OpenAI 兼容 / Anthropic / Gemini / Responses 四条线路（h-agent-llm）",
+  "crates": ["h-agent-llm"]
+}

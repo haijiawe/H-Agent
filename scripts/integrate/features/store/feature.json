@@ -1,0 +1,7 @@
+{
+  "id": "store",
+  "order": 70,
+  "label": "跨会话检索（SQLite FTS5）",
+  "description": "在 JSONL 日志之外建立可删除重建的全文搜索索引（h-agent-store）",
+  "crates": ["h-agent-store"]
+}

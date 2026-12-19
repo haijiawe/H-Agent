@@ -22,75 +22,38 @@ const MANIFEST_DIR = '.h-agent';
 const MANIFEST_FILE = 'integration.json';
 const DOC_FILE = 'H-AGENT-INTEGRATION.md';
 
-export const FEATURES = [
-  {
-    id: 'basic',
-    required: true,
-    label: '基础层（必选）',
-    description: '事件日志、模型 Provider 接口、回合循环；依赖 h-agent-kernel',
-    crates: ['h-agent-kernel'],
-  },
-  {
-    id: 'llm',
-    label: '内置模型客户端',
-    description: 'OpenAI 兼容 / Anthropic / Gemini / Responses 四条线路（h-agent-llm）',
-    crates: ['h-agent-llm'],
-  },
-  {
-    id: 'tools',
-    label: '工具执行',
-    description: '文件读写搜索、Shell、图片/PDF、present、worktree 等工具目录与执行器（h-agent-runtime）',
-    crates: ['h-agent-runtime'],
-  },
-  {
-    id: 'sandbox',
-    label: '真实进程沙箱',
-    description: 'read-only / workspace-write 真正约束子进程，失败即拒绝（h-agent-sandbox + h-agent-runtime）',
-    crates: ['h-agent-sandbox', 'h-agent-runtime'],
-  },
-  {
-    id: 'workbench',
-    label: '工作台能力包',
-    description: 'general / coding / writing / chat 等工具白名单与提示词收窄（通过 kernel/runtime 配置）',
-    crates: [],
-  },
-  {
-    id: 'approval',
-    label: '审批与追问',
-    description: 'Approver / Asker 接缝，ask 默认拒绝；交互宿主把 UI 结果映射为批准/拒绝',
-    crates: [],
-  },
-  {
-    id: 'hooks',
-    label: '事件观察与钩子',
-    description: 'Dispatch/Listener 只读监听；pre-step / request / pre-tool / post-tool / turn-stopping 钩子',
-    crates: [],
-  },
-  {
-    id: 'store',
-    label: '跨会话检索（SQLite FTS5）',
-    description: '在 JSONL 日志之外建立可删除重建的全文搜索索引（h-agent-store）',
-    crates: ['h-agent-store'],
-  },
-  {
-    id: 'multi-agent',
-    label: '多智能体与长任务',
-    description: '子代理、团队任务板、目标、定时调度、工作流运行记录（h-agent-subagent/team/goal/schedule/run）',
-    crates: ['h-agent-subagent', 'h-agent-team', 'h-agent-goal', 'h-agent-schedule', 'h-agent-run'],
-  },
-  {
-    id: 'periphery',
-    label: '通用外围能力',
-    description: '连接器登记、通用 Webhook/IM 桥、view/chat 分享链接、Forge 绑定、语音转写与桌面工具策略（走 h-agent web 的管理接口）',
-    crates: [],
-  },
-  {
-    id: 'sidecar-ui',
-    label: '完整产品面（sidecar / Web UI）',
-    description: '不写 Rust 宿主，用 `h-agent web` 提供会话、文件工作台、终端、子代理、技能与 Web UI',
-    crates: [],
-  },
-];
+export const FEATURES_DIR = path.join(HERE, 'features');
+
+// Each selectable feature is one folder under features/<id>/ with a
+// feature.json manifest and a README. The folder name is the feature id; the
+// installer reads the catalog from disk so a feature module can be inspected,
+// linked, or copied out as a unit without touching this script.
+function loadFeatures() {
+  if (!fs.existsSync(FEATURES_DIR)) throw new Error(`missing features directory: ${FEATURES_DIR}`);
+  const features = fs
+    .readdirSync(FEATURES_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => {
+      const file = path.join(FEATURES_DIR, entry.name, 'feature.json');
+      const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (spec.id !== entry.name) {
+        throw new Error(`feature folder "${entry.name}" has manifest id "${spec.id}"`);
+      }
+      if (typeof spec.label !== 'string' || typeof spec.description !== 'string') {
+        throw new Error(`feature "${entry.name}" needs label and description`);
+      }
+      return {
+        ...spec,
+        crates: Array.isArray(spec.crates) ? spec.crates : [],
+        order: Number.isFinite(spec.order) ? spec.order : 999,
+      };
+    })
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  if (features.length === 0) throw new Error('features directory has no feature folders');
+  return features;
+}
+
+export const FEATURES = loadFeatures();
 
 export const CONNECTOR_TEMPLATES = [
   { id: 'feishu', command: 'lark-cli', label: '飞书 / Lark', description: '通过 lark-cli 操作飞书文档、表格与消息' },
@@ -180,8 +143,19 @@ export function catalog() {
       { id: 'kernel', label: 'Rust 同进程嵌入', description: '项目是 Rust，写入 Cargo.toml 依赖与接入模块骨架' },
       { id: 'sidecar', label: '本机 sidecar', description: '任意语言，通过 `h-agent web` + 协议 1 接入完整产品面' },
     ],
-    base: FEATURES.filter((feature) => feature.required).map(({ id, label, description }) => ({ id, label, description })),
-    optional: FEATURES.filter((feature) => !feature.required).map(({ id, label, description, crates }) => ({ id, label, description, crates })),
+    base: FEATURES.filter((feature) => feature.required).map(({ id, label, description }) => ({
+      id,
+      label,
+      description,
+      module: `scripts/integrate/features/${id}`,
+    })),
+    optional: FEATURES.filter((feature) => !feature.required).map(({ id, label, description, crates }) => ({
+      id,
+      label,
+      description,
+      crates,
+      module: `scripts/integrate/features/${id}`,
+    })),
     connectors: CONNECTOR_TEMPLATES.map(({ id, label, description, command }) => ({ id, label, description, command })),
     presets: PRESETS,
   };

@@ -1,0 +1,7 @@
+{
+  "id": "sandbox",
+  "order": 30,
+  "label": "真实进程沙箱",
+  "description": "read-only / workspace-write 真正约束子进程，失败即拒绝（h-agent-sandbox + h-agent-runtime）",
+  "crates": ["h-agent-sandbox", "h-agent-runtime"]
+}

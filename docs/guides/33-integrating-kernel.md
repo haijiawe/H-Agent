@@ -67,6 +67,8 @@
 
   `kernel` 模式只往目标 `Cargo.toml` 的 `[dependencies]` 追加选中功能需要的 `h-agent-*` 依赖，并生成 `src/h_agent_integration.rs`；`sidecar` 模式只写 `.h-agent/integration.json` 与 `H-AGENT-INTEGRATION.md`。选中 `periphery` 时向导会再问要登记哪些连接器（`--connectors feishu,github` 或 `none`），把选择写进 `.h-agent/connectors.json` 与文档里的 `h-agent connector install` 命令。其他项目的 agent 可加载 `skills/h-agent-install/SKILL.md`，它会先问用户要哪些功能再安装。
 
+- **功能目录按模块分文件夹**：每个可勾选功能在 `scripts/integrate/features/<id>/` 有独立目录，内含 `feature.json`（标签、说明、`crates`、展示顺序）与 `README.md`（提供什么、源码位置）；安装器的 `--list` 直接读取这些目录，所以其他项目按目录查看和选择模块即可。`tools` 模块含 MCP 跨工具配置导入的宿主侧配套，`workbench` 模块含 `context.progressUpdates` 多步进度提示；具体使用走下面的 Rust 依赖 / sidecar 接口，不复制整个 H-Agent 源码目录。
+
 - **宿主侧 Cargo 只加真正用到的箱子**：`h-agent-kernel` 是唯一必选；`h-agent-llm`、`h-agent-sandbox`、`h-agent-runtime`、`h-agent-store` 按需加。多智能体、工作台数据、插件、MCP 等能力大多已经通过内核/运行时装配面可用，取舍靠 `BuildOptions` / `Config` / workbench，而不是另外发明开关。
 - **不需要的功能不要打开**：不传 `.workbench` 就不收窄，但也不该把用不到的工具和 roots 全塞进去；不配 `plugins.enabled` 就不会加载插件；不提供 `asker` 就不会出现 `ask_user`。
 - **安全相关的可选默认要选**：只要开了工具或子进程，审批器与真实沙箱就不是“锦上添花”；`ask` 默认拒绝，`exec_sandbox: None` 只适合测试。

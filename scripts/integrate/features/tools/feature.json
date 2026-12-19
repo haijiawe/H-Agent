@@ -1,0 +1,7 @@
+{
+  "id": "tools",
+  "order": 20,
+  "label": "工具执行",
+  "description": "工具执行与 MCP：文件读写搜索、Shell、图片/PDF、present、worktree 等工具目录与执行器；MCP stdio/HTTP 接入与 sidecar 跨工具配置导入（h-agent-runtime）",
+  "crates": ["h-agent-runtime"]
+}
