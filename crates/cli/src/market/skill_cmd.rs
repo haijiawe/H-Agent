@@ -95,6 +95,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     };
     let roots = resolve_roots(&opt);
 
+    // `install` copies into the first root and re-scans it to verify the copy.
+    // It does not need the roster first — and scanning first would warn
+    // "root does not exist (yet); skipped" about the very directory this
+    // command is about to create, which reads like the install failed.
+    if command == "install" {
+        return install(&opt, &roots, stdout, stderr);
+    }
+
     // One scan over every root, not one scan per root: `scan` already handles
     // several roots as a single set, and that is what makes a duplicate name
     // across roots resolvable (the first root wins, the second is reported). Per
@@ -115,7 +123,6 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "show" => show(&set, &reordered, opt.json, stdout, stderr),
         "disable" => toggle(&set, &roots, &reordered, false, stdout, stderr),
         "enable" => toggle(&set, &roots, &reordered, true, stdout, stderr),
-        "install" => install(&opt, &roots, stdout, stderr),
         other => {
             let _ = writeln!(
                 stderr,
@@ -1635,6 +1642,24 @@ mod tests {
             !absent.exists(),
             "a listing must not create the root it looked in"
         );
+    }
+
+    #[test]
+    fn installing_into_a_fresh_root_does_not_warn_that_the_root_is_missing() {
+        let source = TempRoot::new("install-src");
+        source.write("demo/SKILL.md", &skill_file("demo", "A demo", "body\n"));
+        let dest = TempRoot::new("install-dst");
+        let fresh = dest.path.join("fresh-root");
+        let fresh_text = fresh.to_string_lossy().into_owned();
+        let from = source.path.join("demo").to_string_lossy().into_owned();
+        let (code, out, err) = run_bytes(&["install", "--from", &from, "--root", &fresh_text]);
+        assert_eq!(code, EXIT_OK, "stderr: {err}");
+        assert!(out.contains("installed demo"), "stdout: {out}");
+        assert!(
+            !err.contains("does not exist (yet)"),
+            "installing into a fresh root must not warn that the root is missing: {err}"
+        );
+        assert!(fresh.join("demo").join("SKILL.md").is_file());
     }
 
     #[test]
