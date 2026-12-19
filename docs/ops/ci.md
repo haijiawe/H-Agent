@@ -1,6 +1,6 @@
 # CI：跑什么、抓到过什么、还有什么没演练
 
-仓库是 `github.com/haijiawe/H-Agent`（2026-11-21 起公开），代码采用 PolyForm Noncommercial 1.0.0 许可（商业用途需另行取得作者授权，联系 QQ 3253932980 或 https://github.com/haijiawe ）。这里的每个工作流现在都在托管 runner 上执行过，包括 `release.yml`（通过它的 `workflow_dispatch` 干跑模式）和手动的 `bench.yml`。
+仓库是 `github.com/haijiawe/H-Agent`（2026-11-21 起公开），代码采用 PolyForm Noncommercial 1.0.0 许可（商业用途需另行取得作者授权，联系 QQ 1391358293 或 https://github.com/haijiawe ）。这里的每个工作流现在都在托管 runner 上执行过，包括 `release.yml`（通过它的 `workflow_dispatch` 干跑模式）和手动的 `bench.yml`。
 
 诚实的头条：**早期的 CI 运行不是走形式。** 头二十四次里有十一次抓到了 Windows 开发机看不见的缺陷，其中好几次是测试本身的缺陷——那种在单台机器上会无限期隐藏下去的缺陷。
 

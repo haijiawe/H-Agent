@@ -183,7 +183,7 @@ chmod +x ./h-agent-darwin-arm64
 
 本 workspace 采用 PolyForm Noncommercial License 1.0.0：`LICENSE` 放着许可证全文，`Cargo.toml` 声明 `license = "PolyForm-Noncommercial-1.0.0"`。
 个人学习、研究、实验及非商业组织等非商业用途允许使用、修改与分发；任何商业用途必须另行取得作者授权
-（联系 QQ 3253932980 或 https://github.com/haijiawe ）。分发时必须保留许可条款与 `NOTICE` 中的 `Required Notice`；软件按原样提供，不附带任何担保。
+（联系 QQ 1391358293 或 https://github.com/haijiawe ）。分发时必须保留许可条款与 `NOTICE` 中的 `Required Notice`；软件按原样提供，不附带任何担保。
 
 本项目源自的 DeepSeek Harness 上游代码仍保留其 MIT 许可；`web/node_modules/`、`web/src/vendor/`
 与 `web/src/morrow/` 等目录里的第三方代码也仍属于那些项目，按各自许可证分发。
