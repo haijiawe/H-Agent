@@ -57,6 +57,7 @@ pub const LABELS: &[(&str, &[&str])] = &[
     ("fs_edit", &["改文件"]),
     ("fs_glob", &["找文件"]),
     ("fs_grep", &["搜内容"]),
+    ("run_script", &["脚本", "批处理", "批量调用", "PTC", "程序"]),
 ];
 
 fn aliases_for(name: &str) -> &'static [&'static str] {

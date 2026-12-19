@@ -44,7 +44,8 @@
 | **事件观察与钩子** | 只读监听每个事件（进度条、用量、镜像）；或在 `pre-step`、`request`、`request-error`、`pre-tool`、`post-tool`、`turn-stopping` 改写请求、否决工具、收尾前继续 | `Dispatch` + `Listener`；`Hooks` + `Hook` | 回合仍能跑，但宿主无法实时展示或介入；只有 `Host::from_runtime` / `from_options` 这类宿主接缝才能拿到 hooks |
 | **会话高级控制** | 取消、步间 steering、持久 inbox/followup、计划模式、常驻注册表、步内模型切换 | `Cancel`、`Inbox`、`Hooks`、`AgentRegistry`、`AgentFactory`、`AgentHandle`；部分需要 `AgentOptions` / 宿主循环配合 | 只跑一次性 `agent.run(...)`；单轮也能用取消与步数上限 |
 | **跨会话检索（SQLite FTS5）** | 在 JSONL 之外建一份可删可重建的 SQLite 搜索索引 | 宿主额外依赖 `h-agent-store`，或直接用 `h-agent web` 的搜索路由 | 已有 JSONL 事件日志和会话级投影；只是没有跨会话全文搜索 |
-| **MCP / 插件 / 技能 / 专家** | 接 stdio/HTTP MCP 服务；加载 JSON-RPC 插件；发现 Markdown 工作台与技能；专家名册 | `Config` 的 roots 与 `plugins.enabled` 等配置，加上 `RuntimeOptions` 的 `mcp_auth` 等 setter；插件默认关闭 | 不配置就不加载；它们是扩展面，不是回合循环必需 |
+| **MCP / 插件 / 技能 / 专家** | 接 stdio/HTTP MCP 服务；加载 JSON-RPC 插件；发现 Markdown 工作台与技能；专家名册 | `Config` 的 roots 与 `plugins.enabled` 等配置，加上 `RuntimeOptions` 的 `mcp_auth` 等 setter；插件默认关闭；见 `scripts/integrate/features/plugins/README.md` | 不配置就不加载；它们是扩展面，不是回合循环必需 |
+| **PTC 语句级脚本工具** | 可选的 `run_script`：一次模型调用运行 JavaScript 程序，内部 `tools.<name>(args)` 调用仍受策略、审批与日志约束；支持后台作业与进度 | `Config.ptc.enabled = true`（默认关闭）；`ptc.memoryMb` / `ptc.wallMs` 控制资源，`ptc.agents` 另控脚本内子代理；见 `scripts/integrate/features/ptc/README.md` | 模型只能逐个调用工具；不影响基础循环 |
 | **多智能体与长任务** | 子代理目录/创建/fork/恢复/取消/实时控制；团队任务板与并行 worker；目标（Goal）、定时调度、工作流运行记录与恢复 | 需要更大的装配面：按需依赖 `h-agent-subagent`、`h-agent-team`、`h-agent-goal`、`h-agent-schedule`、`h-agent-run` 等，或直接用 sidecar 的对应路由 | 只做单 Agent；小型宿主不要默认接这一层 |
 | **通用外围能力（periphery）** | 连接器登记、通用 Webhook/IM 桥、view/chat 分享链接、Forge 绑定、语音输入与朗读（多 Provider STT/TTS）、桌面工具策略与动态 UI 插件（§7） | 通过 `h-agent web` 的 `/api/periphery/*` 管理接口与设置页「扩展与集成」使用；安装向导 `--features periphery --connectors feishu,github` | 未选时这些外围能力保持关闭，内核与 sidecar 基础功能不受影响 |
 
@@ -65,7 +66,7 @@
     --target <你的项目> --mode kernel --features llm,tools,sandbox,hooks --h-agent <H-Agent>
   ```
 
-  `kernel` 模式只往目标 `Cargo.toml` 的 `[dependencies]` 追加选中功能需要的 `h-agent-*` 依赖，并生成 `src/h_agent_integration.rs`；`sidecar` 模式只写 `.h-agent/integration.json` 与 `H-AGENT-INTEGRATION.md`。选中 `periphery` 时向导会再问要登记哪些连接器（`--connectors feishu,github` 或 `none`），把选择写进 `.h-agent/connectors.json` 与文档里的 `h-agent connector install` 命令。其他项目的 agent 可加载 `skills/h-agent-install/SKILL.md`，它会先问用户要哪些功能再安装。
+  `kernel` 模式只往目标 `Cargo.toml` 的 `[dependencies]` 追加选中功能需要的 `h-agent-*` 依赖，并生成 `src/h_agent_integration.rs`；选 `tools` / `plugins` 时会附一个可编译的自定义 `HostTool` + `with_host_tool(builder)` 骨架，选 `ptc` 时 `default_config()` 会打开 `ptc.enabled`。`sidecar` 模式只写 `.h-agent/integration.json` 与 `H-AGENT-INTEGRATION.md`。选中 `periphery` 时向导会再问要登记哪些连接器（`--connectors feishu,github` 或 `none`），把选择写进 `.h-agent/connectors.json` 与文档里的 `h-agent connector install` 命令。其他项目的 agent 可加载 `skills/h-agent-install/SKILL.md`，它会先问用户要哪些功能再安装。
 
 - **功能目录按模块分文件夹**：每个可勾选功能在 `scripts/integrate/features/<id>/` 有独立目录，内含 `feature.json`（标签、说明、`crates`、展示顺序）与 `README.md`（提供什么、源码位置）；安装器的 `--list` 直接读取这些目录，所以其他项目按目录查看和选择模块即可。`tools` 模块含 MCP 跨工具配置导入的宿主侧配套，`workbench` 模块含 `context.progressUpdates` 多步进度提示；具体使用走下面的 Rust 依赖 / sidecar 接口，不复制整个 H-Agent 源码目录。
 

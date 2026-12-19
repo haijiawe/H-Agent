@@ -246,7 +246,10 @@ function ensureCargoDeps(cargoPath, crates, sourceDir, options, actions) {
   const wanted = [];
   for (const crate of crates) {
     if (lines.some((line) => new RegExp(`^\\s*${crate.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\s*=`).test(line))) continue;
-    wanted.push(`${crate} = { path = ${tomlString(sourceDir)} }`);
+    // The checkout root is a Cargo workspace (virtual manifest); a path
+    // dependency must point at the member crate, e.g. crates/kernel.
+    const member = path.join(sourceDir, 'crates', crate.replace(/^h-agent-/, ''));
+    wanted.push(`${crate} = { path = ${tomlString(member)} }`);
   }
   if (wanted.length === 0) return [];
   let next;
@@ -268,6 +271,38 @@ function ensureCargoDeps(cargoPath, crates, sourceDir, options, actions) {
 }
 
 function generatedModule(features, mode) {
+  const ptc = features.includes('ptc');
+  const tools = features.includes('tools') || features.includes('plugins');
+  const configBody = ptc
+    ? `    let mut cfg = h_agent_kernel::Config::default();
+    cfg.ptc.enabled = true;
+    // cfg.ptc.agents = true; // opt in to agent()/agents() inside scripts
+    cfg`
+    : `    h_agent_kernel::Config::default()`;
+  const hostTool = tools
+    ? `
+/// Example host-owned tool: replace the spec and call body with your project's logic.
+pub struct HostTool;
+
+impl h_agent_kernel::Tool for HostTool {
+    fn spec(&self) -> h_agent_kernel::ToolSpec {
+        h_agent_kernel::ToolSpec::of("host_tool", "host project's own tool")
+    }
+
+    fn call(&self, call: h_agent_kernel::Call) -> h_agent_kernel::CallResult {
+        h_agent_kernel::CallResult::ok(format!("host_tool called with {}", call.args))
+    }
+}
+
+/// Attach \`HostTool\` to a \`BuildOptions\` builder. The \`Class\` is required:
+/// it tells the policy whether the host tool is read-only or mutating.
+pub fn with_host_tool<'a>(
+    builder: h_agent_kernel::BuildOptionsBuilder<'a>,
+) -> h_agent_kernel::BuildOptionsBuilder<'a> {
+    builder.tool(std::sync::Arc::new(HostTool), h_agent_kernel::Class::Read)
+}
+`
+    : '';
   return `// ${MARKER} — do not edit by hand unless you remove this marker.
 //! H-Agent integration entry for this project.
 //!
@@ -278,12 +313,13 @@ function generatedModule(features, mode) {
 pub const MODE: &str = ${JSON.stringify(mode)};
 pub const H_AGENT_FEATURES: &[&str] = &[${features.map((id) => JSON.stringify(id)).join(', ')}];
 
-/// Config with the kernel's defaults. Hosts that picked \`tools\`/\`sandbox\`
-/// should build a \`Runtime\` + \`Host\` around it; see docs/guides/33-integrating-kernel.md.
+/// Config with the kernel's defaults and the selected feature defaults.
+/// Hosts that picked \`tools\`/\`sandbox\` should build a \`Runtime\` + \`Host\`
+/// around it; see docs/guides/33-integrating-kernel.md.
 pub fn default_config() -> h_agent_kernel::Config {
-    h_agent_kernel::Config::default()
+${configBody}
 }
-`;
+${hostTool}`;
 }
 
 function generatedDoc({ mode, features, crates, sourceDir, connectors = [] }) {
@@ -298,6 +334,35 @@ function generatedDoc({ mode, features, crates, sourceDir, connectors = [] }) {
     `- 接入详情：见 \`${MANIFEST_DIR}/${MANIFEST_FILE}\` 与 H-Agent 的 \`docs/guides/33-integrating-kernel.md\``,
     '',
   ];
+  if (features.includes('plugins')) {
+    lines.push(
+      '## 外部插件与自定义工具',
+      '',
+      '- 进程外插件（Node / Python / Go / exec 均可）：`h-agent plugin new my-tool --runtime node` 生成骨架，`h-agent plugin doctor` 查看插件根目录，',
+      '  `h-agent plugin call my-tool <tool> --args <json>` 本地试调，然后在 H-Agent 配置里写 `"plugins": { "enabled": ["my-tool"] }`；模型看到的工具名是 `my-tool.<tool>`。',
+      '- MCP：已有 MCP 服务直接写进配置的 `mcp` 段，或运行 `h-agent mcp import`；工具名带 `mcp__<server>__<tool>` 前缀。',
+      '- Rust 宿主：实现 `h_agent_kernel::Tool`（`spec()` 返回名字/描述/JSON Schema，`call()` 处理参数），用 `BuildOptions::builder(...).tool(Arc::new(MyTool), Class::Read)` 注入。',
+      ...(mode === 'kernel'
+        ? ['  生成的 `src/h_agent_integration.rs` 已带 `HostTool` 和 `with_host_tool(builder)` 示例，替换成自己的逻辑即可。']
+        : ['  sidecar 宿主把自己的工具做成插件或 MCP 服务，由 H-Agent 进程按配置加载。']),
+      '- 插件协议：`crates/plugin/PROTOCOL.md`；最小样例：`examples/plugins/hello/`。',
+      '',
+    );
+  }
+  if (features.includes('ptc')) {
+    lines.push(
+      '## PTC 脚本工具（run_script）',
+      '',
+      '`run_script` 让模型一次调用运行 JavaScript 程序，内部通过 `tools.<name>(args)` 调用当前会话已注册的工具；',
+      '每个内部调用仍经过策略、审批、输出预算和事件日志。脚本默认最多 64 MiB 堆 / 20 秒墙钟，支持 `runInBackground` 后台作业。',
+      '',
+      ...(mode === 'kernel'
+        ? ['生成的 `default_config()` 已设置 `cfg.ptc.enabled = true`；需要脚本内启动子代理时再显式设置 `cfg.ptc.agents = true`。']
+        : ['启用：`h-agent config set ptc.enabled true`；需要脚本内启动子代理时再运行 `h-agent config set ptc.agents true`。']),
+      '当前实现是附加工具：普通工具仍然可见，适合把可批处理的工具调用收敛到一次模型回合。',
+      '',
+    );
+  }
   if (features.includes('periphery')) {
     lines.push(
       '## 通用外围能力',
@@ -345,6 +410,7 @@ function generatedDoc({ mode, features, crates, sourceDir, connectors = [] }) {
       '```',
       '',
       '浏览器打开命令输出的本地地址；非 Rust 宿主通过协议 1（HTTP/WebSocket，只监听 127.0.0.1）接入。',
+      '不想走 HTTP 时，也可以用 `h-agent sdk` 启动 stdio JSON-RPC 2.0 嵌入接口（`initialize` / `session/new` / `session/prompt`）。',
       '如需关闭未选的功能，可在 H-Agent 的配置或工作台能力包里收窄工具白名单。',
       '',
     );

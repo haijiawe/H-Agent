@@ -7,6 +7,8 @@
 | `basic/` | 基础层：事件日志、模型 Provider 接口、回合循环 | 是 |
 | `llm/` | 内置模型客户端 | 否 |
 | `tools/` | 工具执行与 MCP（含 sidecar 跨工具配置导入） | 否 |
+| `plugins/` | 外部插件与自定义工具（stdio JSON-RPC 插件、MCP、Rust 内核自定义 `Tool`） | 否 |
+| `ptc/` | PTC 语句级脚本工具 `run_script`（默认关闭，`ptc.enabled` 开启） | 否 |
 | `sandbox/` | 真实进程沙箱 | 否 |
 | `workbench/` | 工作台能力包与 `context.progressUpdates` 进度提示 | 否 |
 | `approval/` | 审批与追问 | 否 |

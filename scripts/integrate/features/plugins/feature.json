@@ -1,0 +1,7 @@
+{
+  "id": "plugins",
+  "order": 30,
+  "label": "外部插件与自定义工具",
+  "description": "让其他项目把自己的工具接进 H-Agent：任意语言的 stdio JSON-RPC 插件（工具名 <plugin>.<tool>）、MCP 服务、或 Rust 内核 BuildOptions::builder(...).tool(...) 自定义工具；Config.plugins.enabled 按名字启用插件",
+  "crates": []
+}

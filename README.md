@@ -128,7 +128,7 @@ GNU make 的机器上可用；没有 make 时直接跑 `check.ps1`，不要声�
 - **任意语言 sidecar**：拉起 `h-agent web`，通过 HTTP/WebSocket 协议 1 使用完整产品面。
 - **让 agent 帮你选装**：目标项目加载 [`skills/h-agent-install/SKILL.md`](skills/h-agent-install/SKILL.md)，或运行 `node scripts/integrate/install-agent.mjs --list` 查看功能目录并让用户勾选。
 
-功能目录按模块分文件夹放在 [`scripts/integrate/features/`](scripts/integrate/features/)（`basic`、`llm`、`tools`、`sandbox`、`workbench`、`approval`、`hooks`、`store`、`multi-agent`、`periphery`、`sidecar-ui`）。详见 [接入内核](docs/guides/33-integrating-kernel.md) 与 [内核基础](docs/guides/32-kernel-basics.md)。
+功能目录按模块分文件夹放在 [`scripts/integrate/features/`](scripts/integrate/features/)（`basic`、`llm`、`tools`、`plugins`、`ptc`、`sandbox`、`workbench`、`approval`、`hooks`、`store`、`multi-agent`、`periphery`、`sidecar-ui`）。其中 `plugins` 说明如何把其他项目自己的工具通过进程外插件、MCP 或 Rust `Tool` 接进内核，`ptc` 说明可选的 `run_script` 语句级脚本工具。详见 [接入内核](docs/guides/33-integrating-kernel.md) 与 [内核基础](docs/guides/32-kernel-basics.md)。
 
 ## 自我进化
 

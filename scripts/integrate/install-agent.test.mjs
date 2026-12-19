@@ -37,7 +37,10 @@ test('every feature is one folder with its own manifest and README', () => {
 test('resolveFeatures always includes basic and expands presets', () => {
   assert.deepEqual(resolveFeatures('llm', null), ['basic', 'llm']);
   assert.deepEqual(resolveFeatures(null, 'minimal'), ['basic', 'llm']);
-  assert.ok(resolveFeatures('full', null).includes('multi-agent'));
+  const full = resolveFeatures('full', null);
+  assert.ok(full.includes('multi-agent'));
+  assert.ok(full.includes('plugins'));
+  assert.ok(full.includes('ptc'));
   assert.throws(() => resolveFeatures('nope', null), /unknown feature/);
 });
 
@@ -49,7 +52,8 @@ test('kernel install adds only the selected crates and is idempotent', () => {
   assert.deepEqual(first.addedDeps, ['h-agent-kernel', 'h-agent-llm', 'h-agent-runtime', 'h-agent-sandbox']);
   const cargo = fs.readFileSync(path.join(target, 'Cargo.toml'), 'utf8');
   assert.match(cargo, /serde = "1"/);
-  assert.match(cargo, /h-agent-kernel = \{ path = /);
+  assert.match(cargo, /h-agent-kernel = \{ path = ".*\/crates\/kernel" \}/);
+  assert.match(cargo, /h-agent-llm = \{ path = ".*\/crates\/llm" \}/);
   assert.doesNotMatch(cargo, /h-agent-store/);
   const module = fs.readFileSync(path.join(target, 'src', 'h_agent_integration.rs'), 'utf8');
   assert.match(module, /H_AGENT_FEATURES/);
@@ -115,6 +119,40 @@ test('dry-run writes nothing and native files without the marker are protected',
 test('cratesFor maps selected features to the documented crates', () => {
   assert.deepEqual(cratesFor(['basic', 'workbench']), ['h-agent-kernel']);
   assert.deepEqual(cratesFor(['basic', 'sandbox']), ['h-agent-kernel', 'h-agent-sandbox', 'h-agent-runtime']);
+  assert.deepEqual(cratesFor(['basic', 'plugins', 'ptc']), ['h-agent-kernel']);
+});
+
+test('plugins and ptc modules generate actionable integration docs and kernel skeletons', () => {
+  const target = tempDir('extensions');
+  fs.writeFileSync(path.join(target, 'Cargo.toml'), '[package]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\n', 'utf8');
+  const features = resolveFeatures('plugins,ptc', null);
+  const result = install({ target, mode: 'kernel', features, hAgent: SOURCE, dryRun: false, force: false });
+  assert.deepEqual(result.addedDeps, ['h-agent-kernel']);
+  assert.match(
+    fs.readFileSync(path.join(target, 'Cargo.toml'), 'utf8'),
+    /h-agent-kernel = \{ path = ".*\/crates\/kernel" \}/,
+  );
+  const module = fs.readFileSync(path.join(target, 'src', 'h_agent_integration.rs'), 'utf8');
+  assert.match(module, /cfg\.ptc\.enabled = true;/);
+  assert.match(module, /impl h_agent_kernel::Tool for HostTool/);
+  assert.match(module, /pub fn with_host_tool/);
+  assert.match(module, /Class::Read/);
+  const doc = fs.readFileSync(path.join(target, 'H-AGENT-INTEGRATION.md'), 'utf8');
+  assert.match(doc, /外部插件与自定义工具/);
+  assert.match(doc, /h-agent plugin new my-tool/);
+  assert.match(doc, /plugins.*enabled/);
+  assert.match(doc, /PTC 脚本工具/);
+  assert.match(doc, /run_script/);
+  assert.match(doc, /cfg\.ptc\.enabled = true/);
+  fs.rmSync(target, { recursive: true, force: true });
+
+  const sidecar = tempDir('extensions-sidecar');
+  install({ target: sidecar, mode: 'sidecar', features: resolveFeatures('plugins,ptc', null), hAgent: SOURCE, dryRun: false, force: false });
+  const sidecarDoc = fs.readFileSync(path.join(sidecar, 'H-AGENT-INTEGRATION.md'), 'utf8');
+  assert.match(sidecarDoc, /h-agent config set ptc\.enabled true/);
+  assert.match(sidecarDoc, /h-agent sdk/);
+  assert.equal(fs.existsSync(path.join(sidecar, 'src', 'h_agent_integration.rs')), false);
+  fs.rmSync(sidecar, { recursive: true, force: true });
 });
 
 test('resolveConnectors accepts templates and rejects unknown ids', () => {
