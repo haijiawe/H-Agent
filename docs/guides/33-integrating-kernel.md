@@ -326,7 +326,7 @@ h-agent sdk --workspace <你的项目路径> --model <模型名> --mode read-onl
 - [ ] 交互式宿主实现并传入 `Approver`（以及需要的 `Asker`）；无人值守宿主明确接受 fail-closed 行为。
 - [ ] 约定会话日志目录和 `<dataDir>/sessions/<id>.jsonl` 命名；同一会话跨进程写入前获取 `SessionLease`。
 - [ ] 非 Rust 宿主按 `docs/contracts/api.md` 实现协议 1：Bearer token、`X-H-Agent-Protocol: 1`、`Origin`、`Idempotency-Key`、WebSocket 流。
-- [ ] 确认许可证：H-Agent 采用 PolyForm Noncommercial 1.0.0，商业用途需要另行取得作者授权，并随分发附带 `LICENSE` 与 `NOTICE`。
+- [ ] 确认许可证：H-Agent 采用 PolyForm Noncommercial 1.0.0，商业用途需要另行取得作者授权（联系 QQ 3253932980 或 https://github.com/haijiawe ），并随分发附带 `LICENSE` 与 `NOTICE`。
 
 ## 7. 产品级外围（可选，不随内核默认开启）
 

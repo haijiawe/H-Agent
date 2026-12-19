@@ -216,7 +216,7 @@ pwsh -File check.ps1
 
 本项目采用 **PolyForm Noncommercial License 1.0.0**（SPDX：`PolyForm-Noncommercial-1.0.0`）：
 允许个人学习、研究、实验、业余项目以及慈善、教育、公共研究、公共安全/卫生、环保、政府机构等**非商业用途**，
-可修改与分发；**任何商业用途必须另行取得作者授权**，商业授权联系：https://github.com/haijiawe 。
+可修改与分发；**任何商业用途必须另行取得作者授权**，商业授权联系：QQ 3253932980 或 https://github.com/haijiawe 。
 分发时必须附带许可条款与 `Required Notice` 声明（见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）；软件按原样提供，不附带任何担保。
 这是源码公开的非商业许可，不是 OSI 认可的开源许可。
 
