@@ -278,6 +278,10 @@ pub struct WorkbenchInfo {
     pub mcp: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ptc_root: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// True for the packs compiled into the binary. A built-in can be overlaid by
@@ -309,11 +313,35 @@ pub struct WorkbenchDetail {
     pub core: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<String>,
+    /// Resolved preset plugins: what each contributes and which tools it surfaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_details: Vec<WorkbenchPluginDetail>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ptc_root: bool,
     pub model: String,
-    /// The system prompt, verbatim.
+    /// The system prompt, verbatim (the pack body, without plugin sections).
     pub prompt: String,
+    /// The final persona prompt after plugin sections are appended.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resolved_prompt: String,
     pub builtin: bool,
     pub path: String,
+}
+
+/// One resolved preset plugin, for the configuration view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchPluginDetail {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// The editable fields of one agent definition.
@@ -348,6 +376,8 @@ pub struct WorkbenchDraft {
     pub skills: Vec<String>,
     #[serde(default)]
     pub experts: Vec<String>,
+    #[serde(default)]
+    pub plugins: Vec<String>,
     #[serde(default)]
     pub model: String,
     #[serde(default)]

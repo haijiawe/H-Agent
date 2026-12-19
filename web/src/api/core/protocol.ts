@@ -291,6 +291,10 @@ export interface WorkbenchInfo {
   mcp?: string[];
   skills: string[];
   experts: string[];
+  /** Built-in preset plugin ids composed by this pack. */
+  plugins?: string[];
+  /** True when a composed plugin requests the PTC root presentation. */
+  ptcRoot?: boolean;
   model?: string;
   builtin: boolean;
   path: string;
@@ -301,6 +305,15 @@ export interface WorkbenchInfo {
  * fields an editor needs, including the prompt body. Loading the catalog never
  * ships prompts; opening one definition does.
  */
+export interface WorkbenchPluginDetail {
+  id: string;
+  name: string;
+  description: string;
+  tools: string[];
+  prompt?: string;
+  mode?: string;
+}
+
 export interface WorkbenchDetail {
   slug: string;
   name: string;
@@ -315,8 +328,13 @@ export interface WorkbenchDetail {
   core: string[];
   skills: string[];
   experts: string[];
+  plugins?: string[];
+  pluginDetails?: WorkbenchPluginDetail[];
+  ptcRoot?: boolean;
   model: string;
   prompt: string;
+  /** Final persona prompt after plugin sections are appended. */
+  resolvedPrompt?: string;
   builtin: boolean;
   path: string;
 }
@@ -340,6 +358,7 @@ export interface WorkbenchDraft {
   core: string[];
   skills: string[];
   experts: string[];
+  plugins: string[];
   model: string;
   prompt: string;
 }

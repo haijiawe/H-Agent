@@ -294,7 +294,10 @@ fn the_packs_shipped_in_this_tree_validate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workbenches");
     let set = scan(&root).expect("the shipped packs must scan");
     let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
-    assert_eq!(slugs, ["chat", "coding", "general", "writing"]);
+    assert_eq!(slugs, ["chat", "coding", "general", "ptc", "writing"]);
+    let ptc = set.get("ptc").expect("ptc");
+    assert!(ptc.ptc_root());
+    assert!(ptc.unrestricted());
     let general = set.get("general").expect("general");
     assert!(
         general.search,
@@ -376,10 +379,11 @@ fn an_overlay_replaces_only_the_slugs_it_defines() {
     let set = h_agent_workbench::builtin().expect("builtin").overlay(user);
     // general, chat and writing survive: a user who writes their own coding
     // must not thereby lose the slug a session falls back to.
-    assert_eq!(set.len(), 4);
+    assert_eq!(set.len(), 5);
     assert!(set.get("general").is_some());
     assert!(set.get("chat").is_some());
     assert!(set.get("writing").is_some());
+    assert!(set.get("ptc").is_some());
     let coding = set.get("coding").expect("coding");
     assert_eq!(coding.prompt, "my body\n");
     assert_eq!(coding.tools, ["fs_read".to_string()]);
@@ -399,4 +403,74 @@ fn an_overlay_of_an_empty_set_changes_nothing() {
         assert_eq!(a.slug, b.slug);
         assert_eq!(a.path, b.path);
     }
+}
+
+#[test]
+fn preset_plugins_are_validated_when_a_pack_is_read() {
+    let temp = Temp::new("plugins");
+    temp.pack(
+        "unknown",
+        "---\nslug: unknown\nname: U\ntools: [\"*\"]\nplugins: [files, nope]\n---\n",
+    );
+    let err = refusal(temp.root());
+    assert_eq!(err.kind(), ErrorKind::BadFrontmatter);
+    assert!(err.message().contains("nope"), "{}", err.message());
+    assert!(err.message().contains("available:"), "{}", err.message());
+
+    let temp = Temp::new("plugins-dup");
+    temp.pack(
+        "dup",
+        "---\nslug: dup\nname: D\ntools: [\"*\"]\nplugins: [files, files]\n---\n",
+    );
+    let err = refusal(temp.root());
+    assert!(err.message().contains("twice"), "{}", err.message());
+}
+
+#[test]
+fn plugin_tools_join_an_explicit_allow_list_and_deny_still_wins() {
+    let temp = Temp::new("plugins-policy");
+    temp.pack(
+        "composer",
+        "---\nslug: composer\nname: C\ntools: [fs_read]\ndeny: [shell]\nplugins: [files, shell]\n---\nbody\n",
+    );
+    let set = scan(temp.root()).expect("scan");
+    let pack = set.get("composer").expect("composer");
+    let available = [
+        "fs_read".to_string(),
+        "fs_write".to_string(),
+        "shell".to_string(),
+        "computer".to_string(),
+    ];
+    assert_eq!(
+        effective_tools(pack, &available),
+        ["fs_read".to_string(), "fs_write".to_string()]
+    );
+    assert!(
+        missing_tools(pack, &available).is_empty(),
+        "plugin tools must not be strict like the pack's own tools list"
+    );
+}
+
+#[test]
+fn a_ptc_root_pack_must_allow_run_script() {
+    let temp = Temp::new("plugins-ptc-denied");
+    temp.pack(
+        "ptc",
+        "---\nslug: ptc\nname: P\ntools: [fs_read]\nplugins: [ptc-root]\n---\n",
+    );
+    let err = refusal(temp.root());
+    assert_eq!(err.kind(), ErrorKind::BadToolList);
+    assert!(err.message().contains("run_script"), "{}", err.message());
+
+    let temp = Temp::new("plugins-ptc-ok");
+    temp.pack(
+        "ptc",
+        "---\nslug: ptc\nname: P\ntools: [run_script, fs_read]\nplugins: [files, ptc-root]\n---\nbody\n",
+    );
+    let set = scan(temp.root()).expect("scan");
+    let pack = set.get("ptc").expect("ptc");
+    assert!(pack.ptc_root());
+    assert_eq!(pack.plugins, ["files", "ptc-root"]);
+    assert_eq!(pack.plugin_descriptors().len(), 2);
+    assert_eq!(pack.full_prompt(), "body\n");
 }

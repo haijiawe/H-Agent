@@ -55,6 +55,8 @@ fn pack(slug: &str, dock: &str, deny: &[&str]) -> h_agent_protocol::WorkbenchInf
         mcp: Vec::new(),
         skills: Vec::new(),
         experts: Vec::new(),
+        plugins: Vec::new(),
+        ptc_root: false,
         model: None,
         builtin: true,
         path: format!("workbenches/{slug}/WORKBENCH.md"),

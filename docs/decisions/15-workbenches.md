@@ -39,7 +39,7 @@ agent 此前只有一种助手：同一份系统提示词、同一套工具，�
 
 ## 3. 包从哪来
 
-- 内置四个（general / chat / coding / writing）用 include_str! 编进二进制，永远可达，目录里 builtin 为 true。它们是 `workbenches/general/WORKBENCH.md` 这样的真实文件，不是代码里的字符串常量。
+- 内置五个（general / chat / coding / writing / ptc）用 include_str! 编进二进制，永远可达，目录里 builtin 为 true。它们是 `workbenches/general/WORKBENCH.md` 这样的真实文件，不是代码里的字符串常量。`ptc` 是 PTC 模式预设，通过下面的预设插件机制组合能力。
 - 扫描根来自配置的 workbench.roots，默认是数据目录下的 workbenches/，与技能、专家名册同一套规矩。**第一个扫出非空结果的根**按 slug 覆盖内置包，不是替换整个集合：用户自己写一个 coding，替换的是内置 coding，general、chat 与 writing 还在。
 - 读不出来的根记一条 note，指名路径与拒绝理由，然后继续下一个根。操作者写了包，就该知道它被拒绝了，而不是看着它安静消失。
 - 仓库里的 workbenches/ 是内置包的**源文件**，不是运行时扫描根。二进制装到别的机器上就没有仓库，运行时也没有「仓库根」这个概念；技能与专家名册同样只认配置根。要改内置包，把改好的包放进配置根。
@@ -53,6 +53,21 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 
 保存成功后进程内的扫描结果会重载，下一次建会话就能选中新定义，不需要重启宿主。slug 是身份，
 保存时不能改名；要换身份就克隆一个新包。
+
+### 3.2 预设插件（preset plugins）
+
+工作台可以在 frontmatter 写 `plugins: [files, shell, ptc-root]`，组合内置预设插件
+（`crates/workbench/src/plugins.rs`）。插件是通用贡献单元：可声明它提供的工具（非通配符
+`tools` 策略下并入允许名单，本构建缺失的插件工具忽略，`deny` 最后减；配置查看也会列出）、
+向系统提示词追加一段（`Workbench::full_prompt`）、请求运行模式（今天的模式是 `ptc-root`，对应
+`Workbench::ptc_root()`）。未知或重复 id 在读取包时拒绝；`ptc-root` 还要求 `tools` 允许 `run_script`
+且 `deny` 不拒绝它，否则按 `BadToolList` 拒绝。
+
+运行时在 `build` 中读取当前工作台的 `ptc_root()`：一旦为真，即使全局 `ptc.enabled` 为 false 也会注册
+`run_script` 并切换到根工具面（只广告 `run_script`，其他工具在脚本内经 `tools.<name>(args)` 调用，
+`help(name)` 查完整 schema）。全局 `ptc.enabled + ptc.root` 仍可用于没有 PTC 工作台时的强制根模式。
+设置页“智能体定义”的“查看配置”展示 `WorkbenchDetail` 的 `pluginDetails` 与 `resolvedPrompt`，
+编辑器保留并编辑 `plugins` 字段。
 
 ## 4. 工具怎么被收窄
 

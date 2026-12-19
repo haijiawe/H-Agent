@@ -356,7 +356,7 @@ pub struct ExpertsConfig {
 /// non-empty one wins, exactly like [`ExpertsConfig`], so a machine that has
 /// never created the directory still starts.
 ///
-/// Unlike the expert roster, the four built-in packs are always reachable: they
+/// Unlike the expert roster, the five built-in packs are always reachable: they
 /// are compiled into the binary, and a scanned root *overlays* them by slug
 /// rather than replacing the set. A user who writes their own `coding` pack
 /// must not thereby lose `general`, which is the default a session falls back

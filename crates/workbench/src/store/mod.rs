@@ -36,6 +36,7 @@ pub struct Draft {
     pub core: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
+    pub plugins: Vec<String>,
     pub model: String,
     pub prompt: String,
 }
@@ -59,6 +60,7 @@ impl Draft {
             core: Vec::new(),
             skills: Vec::new(),
             experts: Vec::new(),
+            plugins: Vec::new(),
             model: String::new(),
             prompt: format!("# {slug}\n\nDescribe how this agent should behave.\n"),
         }
@@ -218,6 +220,9 @@ fn render(draft: &Draft) -> Result<String> {
     flow(&mut out, "core", &draft.core)?;
     flow(&mut out, "skills", &draft.skills)?;
     flow(&mut out, "experts", &draft.experts)?;
+    if !draft.plugins.is_empty() {
+        flow(&mut out, "plugins", &draft.plugins)?;
+    }
     if draft.model.trim().is_empty() {
         out.push_str("model: \"\"\n");
     } else {
@@ -307,6 +312,7 @@ mod tests {
             core: Vec::new(),
             skills: vec!["review".to_string()],
             experts: Vec::new(),
+            plugins: vec!["files".to_string(), "shell".to_string()],
             model: "test-model".to_string(),
             prompt: "你是审阅者。\n\n只读，不改文件。\n".to_string(),
         };
@@ -315,6 +321,7 @@ mod tests {
         let pack = set.get("reviewer").expect("pack");
         assert_eq!(pack.name, "审阅者");
         assert_eq!(pack.mcp, vec!["github"]);
+        assert_eq!(pack.plugins, vec!["files", "shell"]);
         assert_eq!(pack.prompt, draft.prompt);
         assert_eq!(pack.dock, Dock::Files);
         let _ = fs::remove_dir_all(root);

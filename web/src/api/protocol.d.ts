@@ -77,9 +77,20 @@ export interface WorkbenchInfo {
   mcp?: string[];
   skills: string[];
   experts: string[];
+  plugins?: string[];
+  ptcRoot?: boolean;
   model?: string;
   builtin: boolean;
   path: string;
+}
+
+export interface WorkbenchPluginDetail {
+  id: string;
+  name: string;
+  description: string;
+  tools: string[];
+  prompt?: string;
+  mode?: string;
 }
 
 export interface WorkbenchDetail {
@@ -96,8 +107,12 @@ export interface WorkbenchDetail {
   core: string[];
   skills: string[];
   experts: string[];
+  plugins?: string[];
+  pluginDetails?: WorkbenchPluginDetail[];
+  ptcRoot?: boolean;
   model: string;
   prompt: string;
+  resolvedPrompt?: string;
   builtin: boolean;
   path: string;
 }
@@ -116,6 +131,7 @@ export interface WorkbenchDraft {
   core: string[];
   skills: string[];
   experts: string[];
+  plugins: string[];
   model: string;
   prompt: string;
 }

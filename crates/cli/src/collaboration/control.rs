@@ -530,6 +530,7 @@ impl Admin for Control {
             core: draft.core.iter().map(|s| s.trim().to_string()).collect(),
             skills: draft.skills.iter().map(|s| s.trim().to_string()).collect(),
             experts: draft.experts.iter().map(|s| s.trim().to_string()).collect(),
+            plugins: draft.plugins.iter().map(|s| s.trim().to_string()).collect(),
             model: draft.model.trim().to_string(),
             prompt: draft.prompt.clone(),
         };

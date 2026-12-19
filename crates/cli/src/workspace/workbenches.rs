@@ -3,7 +3,7 @@
 //! Two questions, answered in one place so `chat`, `web` and the capability
 //! panel cannot disagree about them:
 //!
-//! 1. **Which packs exist?** The four built-ins are compiled into the binary and
+//! 1. **Which packs exist?** The five built-ins are compiled into the binary and
 //!    always reachable. The first configured root that scans non-empty overlays
 //!    them by slug, so a user's own `coding` replaces the built-in one without
 //!    removing `general`. A root that cannot be read is a note naming the path and
@@ -229,6 +229,8 @@ pub fn infos(set: &Set) -> Vec<h_agent_protocol::WorkbenchInfo> {
             mcp: entry.mcp,
             skills: entry.skills,
             experts: entry.experts,
+            plugins: entry.plugins,
+            ptc_root: entry.ptc_root,
             model: entry.model,
             builtin: entry.builtin,
             path: entry.path,
@@ -259,8 +261,23 @@ pub fn detail(pack: &h_agent_workbench::Workbench) -> h_agent_protocol::Workbenc
         core: pack.core.clone(),
         skills: pack.skills.clone(),
         experts: pack.experts.clone(),
+        plugins: pack.plugins.clone(),
+        plugin_details: pack
+            .plugin_descriptors()
+            .into_iter()
+            .map(|plugin| h_agent_protocol::WorkbenchPluginDetail {
+                id: plugin.id.to_string(),
+                name: plugin.name.to_string(),
+                description: plugin.description.to_string(),
+                tools: plugin.tools.iter().map(|tool| tool.to_string()).collect(),
+                prompt: plugin.prompt.to_string(),
+                mode: plugin.mode.map(|mode| mode.to_string()),
+            })
+            .collect(),
+        ptc_root: pack.ptc_root(),
         model: pack.model.clone().unwrap_or_default(),
         prompt: pack.prompt.clone(),
+        resolved_prompt: pack.full_prompt(),
         builtin: pack.builtin,
         path: pack.path.clone(),
     }
@@ -290,6 +307,30 @@ mod tests {
             notes: RwLock::new(notes),
             roots: vec![root.to_path_buf()],
         }
+    }
+
+    #[test]
+    fn the_ptc_builtin_detail_exposes_its_plugins_and_root_mode() {
+        let set = h_agent_workbench::builtin().expect("builtin");
+        let pack = set.get("ptc").expect("ptc pack");
+        let detail = detail(pack);
+        assert!(detail.ptc_root);
+        assert!(!detail.search);
+        assert!(detail.plugins.iter().any(|id| id == "ptc-root"));
+        assert!(
+            detail.plugin_details.iter().any(|plugin| {
+                plugin.id == "ptc-root" && plugin.mode.as_deref() == Some("ptc-root")
+            }),
+            "{:?}",
+            detail.plugin_details
+        );
+        assert!(detail.resolved_prompt.contains("你是 H-Agent 的 PTC 模式"));
+        let info = infos(&set)
+            .into_iter()
+            .find(|info| info.slug == "ptc")
+            .expect("ptc info");
+        assert!(info.ptc_root);
+        assert!(info.plugins.iter().any(|id| id == "ptc-root"));
     }
 
     #[test]

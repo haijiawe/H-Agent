@@ -40,6 +40,7 @@ interface Draft {
   mcp: string;
   skills: string;
   experts: string;
+  plugins: string;
   model: string;
   search: boolean;
   core: string;
@@ -73,6 +74,7 @@ function blank(): Draft {
     mcp: '',
     skills: '',
     experts: '',
+    plugins: '',
     model: '',
     search: false,
     core: '',
@@ -93,6 +95,7 @@ function fromDetail(pack: WorkbenchDetail, slug: string, name: string): Draft {
     mcp: joinList(pack.mcp),
     skills: joinList(pack.skills),
     experts: joinList(pack.experts),
+    plugins: joinList(pack.plugins ?? []),
     model: pack.model,
     search: pack.search,
     core: joinList(pack.core),
@@ -113,6 +116,7 @@ function payload(draft: Draft): WorkbenchDraft {
     mcp: splitList(draft.mcp),
     skills: splitList(draft.skills),
     experts: splitList(draft.experts),
+    plugins: splitList(draft.plugins),
     model: draft.model.trim(),
     search: draft.search,
     core: splitList(draft.core),
@@ -139,6 +143,11 @@ export function AgentDefinitionsSection({
 }: AgentDefinitionsSectionProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [creating, setCreating] = useState(false);
+  const [viewing, setViewing] = useState<{
+    slug: string;
+    name: string;
+    detail: WorkbenchDetail;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -156,6 +165,20 @@ export function AgentDefinitionsSection({
     setCreating(true);
     setNotice(null);
     setProblem(null);
+  };
+
+  const startView = async (pack: WorkbenchInfo): Promise<void> => {
+    setNotice(null);
+    setProblem(null);
+    setBusy(true);
+    try {
+      const detail = await workbenchDetail(pack.slug);
+      setViewing({ slug: pack.slug, name: pack.name, detail });
+    } catch (failure) {
+      setProblem(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const startEdit = async (pack: WorkbenchInfo): Promise<void> => {
@@ -379,6 +402,18 @@ export function AgentDefinitionsSection({
             />
           </label>
           <label className="settings-field">
+            <span className="settings-label">{t('预设插件（逗号分隔，如 files, shell, ptc-root）')}</span>
+            <input
+              className="settings-input"
+              data-testid="agent-definition-plugins"
+              value={draft.plugins}
+              disabled={busy}
+              onChange={(event) => {
+                setDraft({ ...draft, plugins: event.currentTarget.value });
+              }}
+            />
+          </label>
+          <label className="settings-field">
             <span className="settings-label">{t('模型覆盖（空=跟随进程）')}</span>
             <input
               className="settings-input"
@@ -444,6 +479,92 @@ export function AgentDefinitionsSection({
     );
   }
 
+  if (viewing !== null) {
+    const { detail } = viewing;
+    const modeLabel = detail.ptcRoot
+      ? t('PTC 根模式：只向模型暴露 run_script，其他工具在脚本内调用')
+      : detail.search
+        ? t('搜索模式：先展示 Core 工具，其余通过 tool_search 按需加载')
+        : t('完整工具面：直接展示全部允许工具的 schema');
+    const plugins = detail.pluginDetails ?? [];
+    return (
+      <section
+        className="settings-general-block"
+        data-testid="agent-definition-config"
+        data-slug={viewing.slug}
+      >
+        <div className="settings-general-head">
+          <h3>{t('查看配置 · {v1}', { v1: viewing.name })}</h3>
+          <p>
+            <code className="settings-pack-code">{detail.slug}</code> · {detail.path}
+          </p>
+        </div>
+        <p className="settings-pack-facts">
+          <span>{t('运行模式 {v1}', { v1: modeLabel })}</span>
+          <span>{t('模型 {v1}', { v1: detail.model || t('跟随进程') })}</span>
+          <span>{t('搜索模式 {v1}', { v1: detail.search ? t('开') : t('关') })}</span>
+        </p>
+        <p className="settings-pack-facts">
+          <span>{t('允许工具 {v1}', { v1: summary(detail.tools) })}</span>
+          <span>{t('拒绝工具 {v1}', { v1: summary(detail.deny) })}</span>
+          <span>{t('MCP {v1}', { v1: summary(detail.mcp) })}</span>
+          <span>{t('技能 {v1}', { v1: summary(detail.skills) })}</span>
+          <span>{t('专家 {v1}', { v1: summary(detail.experts) })}</span>
+          {detail.search && <span>{t('Core {v1}', { v1: summary(detail.core) })}</span>}
+        </p>
+        <div className="settings-card-list">
+          {plugins.length === 0 ? (
+            <p className="settings-note">{t('没有组合预设插件。')}</p>
+          ) : (
+            plugins.map((plugin) => (
+              <article
+                className="settings-card"
+                key={plugin.id}
+                data-testid="agent-definition-config-plugin"
+                data-plugin={plugin.id}
+              >
+                <div className="settings-card-title">
+                  <span>{plugin.name}</span>
+                  <code className="settings-pack-code">{plugin.id}</code>
+                  {plugin.mode && (
+                    <span className="settings-badge settings-badge-accent">{plugin.mode}</span>
+                  )}
+                </div>
+                <p className="settings-card-text">{plugin.description}</p>
+                <p className="settings-pack-facts">
+                  <span>{t('提供工具 {v1}', { v1: summary(plugin.tools) })}</span>
+                </p>
+                {plugin.prompt && (
+                  <pre className="input settings-admin-textarea is-body">{plugin.prompt}</pre>
+                )}
+              </article>
+            ))
+          )}
+        </div>
+        <label className="settings-field">
+          <span className="settings-label">{t('角色提示词（含插件追加段）')}</span>
+          <pre
+            className="input settings-admin-textarea is-body"
+            data-testid="agent-definition-config-prompt"
+          >
+            {detail.resolvedPrompt || detail.prompt}
+          </pre>
+        </label>
+        <div className="settings-actions">
+          <button
+            type="button"
+            className="button button-primary"
+            data-testid="agent-definition-config-back"
+            onClick={() => setViewing(null)}
+            disabled={busy}
+          >
+            {t('返回')}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <div data-testid="agent-definitions">
       {notice !== null && (
@@ -496,6 +617,10 @@ export function AgentDefinitionsSection({
                 <span>{t('技能 {v1}', { v1: summary(pack.skills) })}</span>
                 <span>{t('专家 {v1}', { v1: summary(pack.experts) })}</span>
                 <span>{t('MCP {v1}', { v1: summary(pack.mcp ?? []) })}</span>
+                <span>
+                  {t('插件 {v1}', { v1: summary(pack.plugins ?? []) })}
+                </span>
+                {pack.ptcRoot && <span className="settings-badge settings-badge-accent">PTC</span>}
               </p>
               <p className="settings-pack-facts">
                 <span>
@@ -504,6 +629,15 @@ export function AgentDefinitionsSection({
                 <span>{t('模型 {v1}', { v1: pack.model ? pack.model : t('跟随进程') })}</span>
               </p>
               <div className="settings-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-testid={`agent-definition-config-${pack.slug}`}
+                  onClick={() => void startView(pack)}
+                  disabled={busy}
+                >
+                  {t('查看配置')}
+                </button>
                 {pack.builtin ? (
                   <button
                     type="button"

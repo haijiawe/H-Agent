@@ -1489,9 +1489,13 @@ The capability packs this process can run a session under. Process-wide like
 ```
 
 - One entry per pack, in the order a chooser should show them: the built-in
-  four (`general`, `chat`, `coding`, `writing`) first, then whatever a scanned root
+  five (`general`, `chat`, `coding`, `writing`, `ptc`) first, then whatever a scanned root
   added. A scanned root **overlays by slug**: a user-written `coding` replaces
   the built-in one and does not remove `general`.
+- `plugins` lists the preset plugin ids composed by the pack; `ptcRoot` is true
+  when one of them requests the PTC root presentation (`ptc-root`). The detail
+  shape additionally carries `pluginDetails` (id/name/description/tools/prompt/mode)
+  and `resolvedPrompt` (pack body plus plugin prompt sections).
 - `dock` is the pane the workbench opens by default (`none`, `files`,
   `terminal`, `manuscript`); `tabs` is the set its dock may show, and it always
   contains `dock` unless `dock` is `none`. Both are declarations for the front

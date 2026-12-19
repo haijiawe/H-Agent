@@ -37,7 +37,7 @@ pub const DOCKS: [&str; 4] = ["none", "files", "terminal", "manuscript"];
 pub const TABS: [&str; 3] = ["files", "terminal", "manuscript"];
 
 /// Every frontmatter key this reader accepts. Closed on purpose.
-pub const KEYS: [&str; 14] = [
+pub const KEYS: [&str; 15] = [
     "slug",
     "name",
     "description",
@@ -52,6 +52,7 @@ pub const KEYS: [&str; 14] = [
     "skills",
     "experts",
     "model",
+    "plugins",
 ];
 
 /// How deep a root may nest before the walker refuses.
@@ -160,6 +161,8 @@ pub struct Workbench {
     pub experts: Vec<String>,
     /// A model override, when the pack names one.
     pub model: Option<String>,
+    /// Built-in preset plugin ids composed by this pack, in declaration order.
+    pub plugins: Vec<String>,
     /// The body after the fence, byte for byte. This is the system prompt.
     pub prompt: String,
     /// Where it came from, forward slashes, for diagnostics.
@@ -172,6 +175,37 @@ impl Workbench {
     /// True when the allow list is the wildcard, i.e. no restriction.
     pub fn unrestricted(&self) -> bool {
         self.tools.iter().any(|name| name == "*")
+    }
+
+    /// The preset plugin descriptors this pack composes, in declaration order.
+    /// A pack produced by parsing has validated ids; an unknown id cannot be
+    /// present here, and a silently edited struct still yields only known ones.
+    pub fn plugin_descriptors(&self) -> Vec<&'static crate::plugins::PresetPlugin> {
+        self.plugins
+            .iter()
+            .filter_map(|id| crate::plugins::find(id))
+            .collect()
+    }
+
+    /// The persona body plus every composed plugin's prompt section.
+    pub fn full_prompt(&self) -> String {
+        crate::plugins::compose_prompt(&self.prompt, &self.plugin_descriptors())
+    }
+
+    /// Whether a composed plugin requests the PTC root presentation.
+    pub fn ptc_root(&self) -> bool {
+        self.plugin_descriptors()
+            .iter()
+            .any(|plugin| plugin.mode == Some("ptc-root"))
+    }
+
+    /// Tools contributed by composed plugins. A pack that is not the wildcard
+    /// allows these alongside its own `tools`; deny still subtracts afterwards.
+    pub fn plugin_tools(&self) -> Vec<&'static str> {
+        self.plugin_descriptors()
+            .iter()
+            .flat_map(|plugin| plugin.tools.iter().copied())
+            .collect()
     }
 }
 
@@ -192,7 +226,9 @@ pub struct CatalogEntry {
     pub mcp: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
+    pub plugins: Vec<String>,
     pub model: Option<String>,
+    pub ptc_root: bool,
     pub builtin: bool,
     pub path: String,
 }
@@ -249,7 +285,9 @@ impl Set {
                 mcp: item.mcp.clone(),
                 skills: item.skills.clone(),
                 experts: item.experts.clone(),
+                plugins: item.plugins.clone(),
                 model: item.model.clone(),
+                ptc_root: item.ptc_root(),
                 builtin: item.builtin,
                 path: item.path.clone(),
             })
@@ -391,12 +429,14 @@ pub fn builtin() -> Result<Set> {
     const CHAT: &str = include_str!("../../../../workbenches/chat/WORKBENCH.md");
     const CODING: &str = include_str!("../../../../workbenches/coding/WORKBENCH.md");
     const WRITING: &str = include_str!("../../../../workbenches/writing/WORKBENCH.md");
+    const PTC: &str = include_str!("../../../../workbenches/ptc/WORKBENCH.md");
     let mut items = Vec::new();
     for (slug, text) in [
         ("general", GENERAL),
         ("chat", CHAT),
         ("coding", CODING),
         ("writing", WRITING),
+        ("ptc", PTC),
     ] {
         let source = format!("workbenches/{slug}/{PACK_FILE}");
         items.push(parse_pack(text.as_bytes(), &source, Some(slug), true)?);
@@ -430,12 +470,22 @@ pub fn missing_tools(pack: &Workbench, available: &[String]) -> Vec<String> {
 
 /// The effective tool names: allow first, then deny, in `available` order.
 ///
+/// Tool names contributed by composed preset plugins count as allowed too.
+/// A plugin's list describes what the plugin surfaces; tools this build does
+/// not provide are ignored here (only the pack's own `tools` list is strict),
+/// because plugins such as `jobs` cover host-dependent tools like `computer`.
+///
 /// Deny wins over allow, so a pack cannot re-grant what it subtracted. The order
 /// is the caller's, which keeps a registry's sorted listing sorted.
 pub fn effective_tools(pack: &Workbench, available: &[String]) -> Vec<String> {
+    let plugin_tools = pack.plugin_tools();
     available
         .iter()
-        .filter(|name| pack.unrestricted() || pack.tools.iter().any(|want| want == *name))
+        .filter(|name| {
+            pack.unrestricted()
+                || pack.tools.iter().any(|want| want == *name)
+                || plugin_tools.iter().any(|want| want == name)
+        })
         .filter(|name| !pack.deny.iter().any(|blocked| blocked == *name))
         .cloned()
         .collect()
@@ -789,6 +839,23 @@ pub(crate) fn parse_pack(
 
     let skills = slug_list(&fm, "skills", source)?;
     let experts = slug_list(&fm, "experts", source)?;
+    let plugins = optional_list(&fm, "plugins", source)?;
+    let resolved_plugins = crate::plugins::resolve(&plugins, source)?;
+    let wants_ptc_root = resolved_plugins
+        .iter()
+        .any(|plugin| plugin.mode == Some("ptc-root"));
+    if wants_ptc_root {
+        let allows_script = tools.iter().any(|tool| tool == "*" || tool == "run_script");
+        let denies_script = deny.iter().any(|tool| tool == "run_script");
+        if !allows_script || denies_script {
+            return Err(Error::new(
+                ErrorKind::BadToolList,
+                format!(
+                    "{source}: plugin ptc-root needs run_script in tools and not in deny; allow \"*\" or run_script"
+                ),
+            ));
+        }
+    }
     let model = optional_scalar(&fm, "model", source)?;
     let description = optional_scalar(&fm, "description", source)?.unwrap_or_default();
     let emoji = optional_scalar(&fm, "emoji", source)?.unwrap_or_default();
@@ -807,6 +874,7 @@ pub(crate) fn parse_pack(
         core,
         skills,
         experts,
+        plugins,
         model,
         prompt: fm.body,
         path: source.to_string(),

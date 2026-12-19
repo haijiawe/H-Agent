@@ -2,7 +2,7 @@
 dir: crates/workbench
 layer: L1
 role: 把 Markdown 写的工作台能力包读成可校验的声明
-public: [Error, ErrorKind, Result, Workbench, Set, CatalogEntry, Dock, Tab, scan, builtin, prompt_for, missing_tools, effective_tools, valid_slug, ERROR_CODES, DOCKS, TABS, KEYS, PACK_FILE]
+public: [Error, ErrorKind, Result, Workbench, Set, CatalogEntry, Dock, Tab, PresetPlugin, scan, builtin, prompt_for, missing_tools, effective_tools, valid_slug, ERROR_CODES, DOCKS, TABS, KEYS, PACK_FILE]
 may_import: []
 must_not: [h-agent-core, h-agent-config, h-agent-session, h-agent-tool, serde, tokio]
 gate: cargo test -p h-agent-workbench --offline
@@ -31,6 +31,7 @@ gate: cargo test -p h-agent-workbench --offline
 | `support/` | 共享的 frontmatter 解析、文件读取、错误和引用工具 |
 | `pack/` | 读取 `WORKBENCH.md`、内置包、工具收窄（`pack/mod.rs`） |
 | `store/` | 把工作台包写回磁盘：`Draft` 序列化并回读校验（`store/mod.rs`） |
+| `plugins.rs` | 内置预设插件注册表：id、说明、工具元数据、提示词追加段与运行模式（`ptc-root`） |
 
 `src/lib.rs` 只放模块清单和 re-export。
 
@@ -39,7 +40,8 @@ gate: cargo test -p h-agent-workbench --offline
 | 项 | 是什么 |
 | --- | --- |
 | `scan(root)` | 读一棵树。root 不存在 = 空集（正常机器）；root 是文件 = 拒绝 |
-| `builtin()` | 编译进二进制的四个包。**可失败**，不 panic |
+| `builtin()` | 编译进二进制的五个包（general/chat/coding/writing/ptc）。**可失败**，不 panic |
+| `Plugins` / `PresetPlugin` | `plugins:` 解析校验、追加提示词（`full_prompt`）和 `ptc_root()` 模式推导 |
 | `Set::get` / `workbenches` / `catalog` | 按 slug 查、按 walk 顺序列、给序列化用的纯数据视图 |
 | `prompt_for(set, slug)` | 正文原样；未知 slug 返回 None |
 | `missing_tools(pack, available)` | 包点名但本构建没有的工具。通配符时为空 |

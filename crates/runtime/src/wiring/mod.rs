@@ -543,11 +543,13 @@ pub fn system_for_with_tools_mode(
     tools: &[ToolSpec],
     ptc_root: bool,
 ) -> String {
+    let ptc_root = ptc_root || pack.is_some_and(|pack| pack.ptc_root());
     let mut out = String::new();
     if let Some(pack) = pack {
         out.push_str(&format!(
             "<!-- workbench:{} -->\n\n{}",
-            pack.slug, pack.prompt
+            pack.slug,
+            pack.full_prompt()
         ));
     }
     if ptc_root {
@@ -1841,7 +1843,12 @@ fn register_extra_tools(
 pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     let mut notes: Notes = Vec::new();
     let logger = NoteLogger::default();
-    if options.cfg.ptc.root && !options.cfg.ptc.enabled {
+    // A workbench can request the PTC root presentation through its preset
+    // plugins (`ptc-root`); that turns the script engine on for this build even
+    // when `ptc.enabled` is off globally.
+    let pack_ptc_root = options.workbench.is_some_and(|pack| pack.ptc_root());
+    let ptc_enabled = options.cfg.ptc.enabled || pack_ptc_root;
+    if options.cfg.ptc.root && !options.cfg.ptc.enabled && !pack_ptc_root {
         return Err(h_agent_core::Error::new(
             h_agent_core::ErrorKind::Invalid,
             "ptc.root requires ptc.enabled = true: turn on the script engine before hiding the normal tool surface"
@@ -1881,7 +1888,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     // installed by `WiredTools::executor`, because the executor is built from
     // this registry: the tool cannot hold the thing that holds it.
     let mut agents_slot: Option<h_agent_tool::ptc::AgentSlot> = None;
-    let (script_slot, script_cancel) = if options.cfg.ptc.enabled {
+    let (script_slot, script_cancel) = if ptc_enabled {
         let tool = h_agent_tool::ptc::RunScriptTool::new(
             options.cfg.ptc.memory_bytes(),
             options.cfg.ptc.wall(),
@@ -1948,7 +1955,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     // turn holding tools the pack denied — the one thing a deny list must not do.
     let (registry, allowed) =
         surfaces::apply_workbench(&options, registry, team_wanted, &mut notes)?;
-    let ptc_root = options.cfg.ptc.enabled && options.cfg.ptc.root;
+    let ptc_root = pack_ptc_root || (options.cfg.ptc.enabled && options.cfg.ptc.root);
     if ptc_root && registry.lookup(h_agent_tool::ptc::SCRIPT_TOOL).is_none() {
         return Err(h_agent_core::Error::new(
             h_agent_core::ErrorKind::Invalid,

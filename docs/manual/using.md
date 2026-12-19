@@ -430,10 +430,14 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 一个工作台是一个 Markdown 能力包：一份提示词、一份工具要求、一份界面声明。会话跑在哪个包下
 是**日志里的事实**（`workbench/switch`），重启之后还在。
 
-内置四个：`general`、`chat`、`coding`、`writing`（源文件在 `workbenches/<slug>/WORKBENCH.md`，
+内置五个：`general`、`chat`、`coding`、`writing`、`ptc`（源文件在 `workbenches/<slug>/WORKBENCH.md`，
 用 `include_str!` 编进二进制）。`general` 是默认工作台，不预设行业或任务类型；`coding` 只是其中一个
 可切换的 profile，不是产品身份。`chat` 是纯问答包：`tools: []`，也不注入仓库的 `AGENTS.md`，
 所以问一句概念不会被两万 token 的工程上下文拖慢。自定义包放进配置根（默认 `<dataDir>/workbenches/`）。
+`ptc` 是 **PTC 模式**预设：frontmatter 用 `plugins:` 组合预设插件（如 `files`、`shell`、`ptc-root`），
+其中 `ptc-root` 会自动开启脚本引擎并只向模型暴露 `run_script`，其他工具在脚本里经 `tools.<名字>(参数)`
+调用、完整 schema 用 `help(name)` 按需查。插件可贡献工具元数据、提示词追加段和运行模式；`plugins`
+中的未知或重复 id 在读取包时拒绝。设置页的“智能体定义”里可点“查看配置”看角色提示词、插件与工具清单。
 
 `general` 与 `coding` 都声明了 `search: true` 和一份 `core`：`core` 的工具每一步直接广告，
 其余工具只出现在原生工具目录里，模型按名字发 `tool_search` 加载 schema 后再调用。`general`

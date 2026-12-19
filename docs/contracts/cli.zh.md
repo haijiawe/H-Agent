@@ -270,7 +270,7 @@ stdout/stderr 的分工是契约：
 | `--model` | string | 配置里的 `model` | 按原样发给 provider 的模型 id。flag 与配置都没有时：退出 `1`，`h-agent chat: no model configured: …`，且在任何网络调用之前。 |
 | `--session` | string | 生成的 | 会话 id，它同时也是日志文件名。必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`；否则退出 `2`，`h-agent chat: invalid --session "…": …`，这个判定发生在配置、stdin 或任何文件访问之前。已存在的 id 会追加到那个会话的日志。 |
 | `--system` | string | 空 | 这一轮的额外指令，接在工作台提示词下面、用一条 `---` 分隔。组装后的提示词作为第一条模型消息发送，并记进 `session/start`（`system`，会被裁剪；裁过就带 `systemTruncated` 与 `systemBytes`）。工作台提示词为空且没给 `--system` 时，完全没有 system 消息。 |
-| `--workbench` | string | `general` | 这个会话跑在哪个能力包下：它提供系统提示词并过滤工具注册表（`docs/decisions/15-workbenches.md`）。**日志里记着的包赢过这个 flag**，所以 `--resume` 会保留通过 API 切过去的包。未知 slug 是用法错误：退出 `2`，`h-agent chat: unknown --workbench "…": this build offers general, chat, coding, writing`。包点名了本构建没有的工具、或日志记着本构建不提供的包，都在这一轮开始前退出 `1`。 |
+| `--workbench` | string | `general` | 这个会话跑在哪个能力包下：它提供系统提示词并过滤工具注册表（`docs/decisions/15-workbenches.md`）。**日志里记着的包赢过这个 flag**，所以 `--resume` 会保留通过 API 切过去的包。未知 slug 是用法错误：退出 `2`，`h-agent chat: unknown --workbench "…": this build offers general, chat, coding, writing, ptc`。包点名了本构建没有的工具、或日志记着本构建不提供的包，都在这一轮开始前退出 `1`。 |
 | `--approve` | string 枚举 | `never` | 对沙箱策略标为 `ask` 的工具调用给出的同意：`never`（拒绝，不问任何人）、`always`（放行每一次调用，记录为 `flag:--approve=always`）、`prompt`（在 stderr 上提问，从 stdin 读一行）。任何其他值都是用法错误：退出 `2`，`h-agent chat: invalid --approve "…": use never, always or prompt`。 |
 | `--no-tools` | bool | `false` | 让会话完全不带工具启动：请求不宣告任何工具（见下文“工具与审批”）。把它与 `never` 之外的任何 `--approve` 值组合都是用法错误，退出 `2`。 |
 | `--json` | bool | `false` | 在 stdout 上写一个报告对象，而不是流式输出（见下文）。诊断仍然去 stderr。 |

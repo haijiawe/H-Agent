@@ -1166,6 +1166,50 @@ fn ptc_root_requires_the_script_engine_and_an_allowing_workbench() {
     );
 }
 
+/// A preset pack that composes the `ptc-root` plugin turns the script engine
+/// and the root presentation on by itself, with `ptc.enabled` left at its
+/// default off. The pack prompt and the generated SDK section both arrive.
+#[test]
+fn ptc_preset_pack_enables_root_mode_without_global_ptc_config() {
+    let base = scratch("ptc-preset");
+    let workspace = base.to_string_lossy().to_string();
+    std::fs::write(base.join("note.txt"), "preset hello").expect("fixture");
+    let set = h_agent_workbench::builtin().expect("builtin packs");
+    let ptc = set.get("ptc").expect("ptc pack");
+    let cfg = Config::defaults();
+    assert!(
+        !cfg.ptc.enabled && !cfg.ptc.root,
+        "global defaults stay off"
+    );
+
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(ptc);
+    let runtime = build(options).expect("wire the PTC preset");
+    assert!(runtime.ptc_root());
+
+    let runner = runtime.runner();
+    let names: Vec<String> = runner.specs().into_iter().map(|spec| spec.name).collect();
+    assert_eq!(names, vec!["run_script".to_string()]);
+    let system = runtime.system("BASE");
+    assert!(system.contains("<!-- workbench:ptc -->"), "{system}");
+    assert!(system.contains("你是 H-Agent 的 PTC 模式"), "{system}");
+    assert!(system.contains("## PTC 根模式"), "{system}");
+    assert!(!system.contains("## 原生工具目录"), "{system}");
+    assert!(system.ends_with("BASE"), "{system}");
+
+    let scripted = runner
+        .run(ToolCall {
+            id: "preset-script".into(),
+            name: "run_script".into(),
+            args: json!({
+                "script": "const r = tools.fs_read({path: 'note.txt'}); if (!r.ok) throw new Error(r.output); r.output.trim()"
+            }),
+        })
+        .expect("scripted call result");
+    assert!(!scripted.is_error, "{}", scripted.output);
+    assert_eq!(scripted.output, "preset hello");
+}
+
 /// Copy the plugin crate's reference plugin into a scratch root, because
 /// `h-agent-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (
@@ -1747,6 +1791,7 @@ fn a_workbench_expert_list_filters_the_roster_tool() {
         core: Vec::new(),
         skills: Vec::new(),
         experts: vec!["api-reviewer".into()],
+        plugins: Vec::new(),
         model: None,
         prompt: String::new(),
         path: "test".into(),

@@ -292,6 +292,8 @@ export const EN_BY_ZH_CHROME: Record<string, string> = {
   "面向一个真实仓库的工程师。默认打开文件页，改动走读—改—验证三步。": "An engineer for a real repository. Opens the file pane by default; changes follow read–edit–verify.",
   "写作": "Writing",
   "长篇散文与小说。默认打开手稿页，按字符数字数，不跑命令。": "Long-form prose and fiction. Opens the manuscript pane by default, counts characters, and runs no commands.",
+  "PTC 模式": "PTC mode",
+  "把全部工具收拢到 run_script 一个入口：用 JavaScript 在脚本里编排多步调用，参数按需用 help 查。": "Collapses every tool behind run_script: orchestrate multi-step calls in JavaScript and look up arguments with help on demand.",
   "\n（选区还有 {v1} 行没有附上）": "\n({v1} more selected lines were not attached)",
   "文件 {v1}，{v2}：\n{v3}\n{v4}\n{v5}{v6}\n\n": "File {v1}, {v2}:\n{v3}\n{v4}\n{v5}{v6}\n\n",
   "新会话": "New session",

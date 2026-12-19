@@ -62,6 +62,8 @@ export const ZH_CHROME: Record<string, string> = {
   "workbench.coding.description": "面向一个真实仓库的工程师。默认打开文件页，改动走读—改—验证三步。",
   "workbench.writing.name": "写作",
   "workbench.writing.description": "长篇散文与小说。默认打开手稿页，按字符数字数，不跑命令。",
+  "workbench.ptc.name": "PTC 模式",
+  "workbench.ptc.description": "把全部工具收拢到 run_script 一个入口：用 JavaScript 在脚本里编排多步调用，参数按需用 help 查。",
   "tool.fs_read": "读取文件",
   "tool.fs_write": "写入文件",
   "tool.fs_edit": "编辑文件",

@@ -34,6 +34,8 @@ pub use pack::{
     builtin, effective_tools, missing_tools, prompt_for, scan, valid_slug, CatalogEntry, Dock, Set,
     Tab, Workbench, DOCKS, KEYS, PACK_FILE, TABS,
 };
+pub mod plugins;
+pub use plugins::PresetPlugin;
 pub use store::{default_root, remove, save, Draft};
 pub use support::error::{Error, ErrorKind, Result};
 
@@ -89,9 +91,9 @@ mod tests {
     #[test]
     fn the_builtin_packs_parse_and_declare_their_docks() {
         let set = builtin().expect("the compiled-in packs must parse");
-        assert_eq!(set.len(), 4);
+        assert_eq!(set.len(), 5);
         let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
-        assert_eq!(slugs, ["general", "chat", "coding", "writing"]);
+        assert_eq!(slugs, ["general", "chat", "coding", "writing", "ptc"]);
         assert_eq!(set.get("general").expect("general").dock, Dock::None);
         let general = set.get("general").expect("general");
         assert!(
@@ -115,6 +117,19 @@ mod tests {
             set.get("chat").expect("chat").tools.is_empty(),
             "chat must not carry tools"
         );
+        let ptc = set.get("ptc").expect("ptc");
+        assert_eq!(ptc.name, "PTC 模式");
+        assert!(ptc.ptc_root(), "the PTC preset must request root mode");
+        assert!(!ptc.search, "root mode does not need tool_search catalog");
+        assert!(ptc.plugins.iter().any(|id| id == "ptc-root"));
+        assert_eq!(ptc.full_prompt(), ptc.prompt);
+        let catalog = set.catalog();
+        let ptc_entry = catalog
+            .iter()
+            .find(|entry| entry.slug == "ptc")
+            .expect("ptc entry");
+        assert!(ptc_entry.ptc_root);
+        assert!(ptc_entry.plugins.iter().any(|id| id == "ptc-root"));
         assert_eq!(set.get("coding").expect("coding").dock, Dock::Files);
         let coding = set.get("coding").expect("coding");
         assert!(coding.search, "coding must load long-tail tools on demand");
