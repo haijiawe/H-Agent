@@ -81,15 +81,37 @@ fn runtime_available(command: &str) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .is_ok()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 fn node_available() -> bool {
     runtime_available("node")
 }
 
+/// Whether a real Python 3 answers.
+///
+/// On Windows, `python` often resolves to the Microsoft Store alias: spawning it
+/// "succeeds", but `--version` exits non-zero (or opens the Store), and running
+/// `python script.py` never speaks the protocol. Checking the exit status and
+/// the reported major version skips that stub instead of waiting for a reply
+/// that will never come.
 fn python_available() -> bool {
-    runtime_available("python")
+    let output = match std::process::Command::new("python")
+        .arg("--version")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return false,
+    };
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    text.trim_start().starts_with("Python 3")
 }
 
 /// Whether this Node can execute `.ts` without a flag or a build.
