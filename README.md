@@ -17,7 +17,7 @@
 
 </div>
 
-![H-Agent 构建台会话界面](docs/assets/h-agent-session.png)
+![H-Agent 构建台会话界面](docs/assets/h-agent-session-20261219.png)
 
 <p align="center"><sub>真实两轮会话：左侧历史会话与最近活动，中间是会话、工具与计划，右侧是子代理团队、任务计划、上下文账和本轮改动。</sub></p>
 
@@ -52,7 +52,7 @@
 
 子代理在独立中栏里展开对话与回执，右侧信息栏继续显示子代理团队、任务计划、上下文账和本轮改动：
 
-![H-Agent 子代理对话与右侧信息栏](docs/assets/h-agent-details.png)
+![H-Agent 子代理对话与右侧信息栏](docs/assets/h-agent-details-20261219.png)
 
 ## 为什么是 H-Agent
 
