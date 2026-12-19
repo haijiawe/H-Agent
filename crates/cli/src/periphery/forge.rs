@@ -164,11 +164,7 @@ pub fn parse_url(
         let number = segments[index + 1]
             .parse::<u64>()
             .map_err(|_| "merge request IID is not a number".to_string())?;
-        (
-            "gitlab".to_string(),
-            repo_segments.join("/"),
-            number,
-        )
+        ("gitlab".to_string(), repo_segments.join("/"), number)
     } else if let Some(index) = lower
         .iter()
         .position(|part| part == "pull" || part == "pulls" || part == "merge_requests")
@@ -190,7 +186,11 @@ pub fn parse_url(
     let provider = match provider_hint.map(|value| value.trim().to_ascii_lowercase()) {
         Some(value) if value == "github" || value == "gitlab" => value,
         Some(value) if value.is_empty() || value == "auto" => detected.clone(),
-        Some(value) => return Err(format!("unknown provider {value:?}; use auto, github or gitlab")),
+        Some(value) => {
+            return Err(format!(
+                "unknown provider {value:?}; use auto, github or gitlab"
+            ))
+        }
         None => detected.clone(),
     };
     if provider != detected {
@@ -200,9 +200,13 @@ pub fn parse_url(
     }
     let api = match api_hint.map(str::trim).filter(|value| !value.is_empty()) {
         Some(api) => normalize_api(api)?,
-        None if provider == "github" && host == "github.com" => "https://api.github.com".to_string(),
+        None if provider == "github" && host == "github.com" => {
+            "https://api.github.com".to_string()
+        }
         None if provider == "github" => format!("https://{host}/api/v3"),
-        None if provider == "gitlab" && host == "gitlab.com" => "https://gitlab.com/api/v4".to_string(),
+        None if provider == "gitlab" && host == "gitlab.com" => {
+            "https://gitlab.com/api/v4".to_string()
+        }
         None => format!("https://{host}/api/v4"),
     };
     Ok(ParsedTarget {
@@ -227,7 +231,10 @@ fn credential_file_value(keys: &[&str]) -> Option<String> {
             continue;
         };
         let key = key.trim();
-        if keys.iter().any(|candidate| key.eq_ignore_ascii_case(candidate)) {
+        if keys
+            .iter()
+            .any(|candidate| key.eq_ignore_ascii_case(candidate))
+        {
             let value = value.trim().trim_matches('"').trim_matches('\'').trim();
             if !value.is_empty() {
                 return Some(value.to_string());
@@ -411,7 +418,10 @@ pub fn fetch_status(binding: &Binding) -> Result<StatusUpdate, String> {
     let headers = match binding.provider.as_str() {
         "github" => vec![
             ("Authorization".to_string(), format!("Bearer {token}")),
-            ("Accept".to_string(), "application/vnd.github+json".to_string()),
+            (
+                "Accept".to_string(),
+                "application/vnd.github+json".to_string(),
+            ),
             ("User-Agent".to_string(), "h-agent".to_string()),
         ],
         _ => vec![("PRIVATE-TOKEN".to_string(), token)],
@@ -622,7 +632,11 @@ pub fn handle_refresh(data_dir: &Path, id: &str) -> Response {
         Err(message) => {
             let missing = message.starts_with("no forge binding");
             let status = if missing { 404 } else { 502 };
-            let code = if missing { "not_found" } else { "upstream_failed" };
+            let code = if missing {
+                "not_found"
+            } else {
+                "upstream_failed"
+            };
             Response::error(status, code, message)
         }
     }
@@ -687,29 +701,39 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         if let Some(value) = arg.strip_prefix("--data-dir=") {
             data_dir = Some(PathBuf::from(value));
         } else if arg == "--data-dir" {
-            let Some(value) = take_value("--data-dir") else { return 2 };
+            let Some(value) = take_value("--data-dir") else {
+                return 2;
+            };
             data_dir = Some(PathBuf::from(value));
         } else if arg == "--json" {
             json = true;
         } else if let Some(value) = arg.strip_prefix("--session=") {
             session_id = Some(value.to_string());
         } else if arg == "--session" {
-            let Some(value) = take_value("--session") else { return 2 };
+            let Some(value) = take_value("--session") else {
+                return 2;
+            };
             session_id = Some(value);
         } else if let Some(value) = arg.strip_prefix("--provider=") {
             provider = Some(value.to_string());
         } else if arg == "--provider" {
-            let Some(value) = take_value("--provider") else { return 2 };
+            let Some(value) = take_value("--provider") else {
+                return 2;
+            };
             provider = Some(value);
         } else if let Some(value) = arg.strip_prefix("--api=") {
             api = Some(value.to_string());
         } else if arg == "--api" {
-            let Some(value) = take_value("--api") else { return 2 };
+            let Some(value) = take_value("--api") else {
+                return 2;
+            };
             api = Some(value);
         } else if let Some(value) = arg.strip_prefix("--title=") {
             title = Some(value.to_string());
         } else if arg == "--title" {
-            let Some(value) = take_value("--title") else { return 2 };
+            let Some(value) = take_value("--title") else {
+                return 2;
+            };
             title = Some(value);
         } else if arg.starts_with("--") {
             let _ = writeln!(stderr, "forge: unknown flag {arg}");
@@ -783,7 +807,11 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                     }
                     Err(message) => {
                         if json {
-                            let _ = writeln!(stdout, "{}", json!({"binding": binding, "error": message}));
+                            let _ = writeln!(
+                                stdout,
+                                "{}",
+                                json!({"binding": binding, "error": message})
+                            );
                         } else {
                             let _ = writeln!(
                                 stdout,
@@ -810,7 +838,11 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                             let _ = writeln!(
                                 stdout,
                                 "{} {}/{}#{} state={}",
-                                binding.id, binding.provider, binding.repo, binding.number, binding.state
+                                binding.id,
+                                binding.provider,
+                                binding.repo,
+                                binding.number,
+                                binding.state
                             );
                         }
                         0
@@ -840,7 +872,10 @@ pub fn run_cli(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
                         );
                     }
                 }
-                if report["errors"].as_array().is_some_and(|rows| rows.is_empty()) {
+                if report["errors"]
+                    .as_array()
+                    .is_some_and(|rows| rows.is_empty())
+                {
                     0
                 } else {
                     1
@@ -912,12 +947,7 @@ mod tests {
         .unwrap();
         assert_eq!(custom.api, "https://github.example.com/api/v3");
         assert!(parse_url("https://github.com/acme/web/issues/1", None, None).is_err());
-        assert!(parse_url(
-            "https://github.com/acme/web/pull/3",
-            Some("gitlab"),
-            None
-        )
-        .is_err());
+        assert!(parse_url("https://github.com/acme/web/pull/3", Some("gitlab"), None).is_err());
     }
 
     #[test]

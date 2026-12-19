@@ -934,21 +934,37 @@ mod tests {
         let settings = json!({
             "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo stop"}]}]}
         });
-        std::fs::write(workspace.join(".claude/settings.json"), settings.to_string()).unwrap();
+        std::fs::write(
+            workspace.join(".claude/settings.json"),
+            settings.to_string(),
+        )
+        .unwrap();
 
         let report = report(&workspace);
         assert_eq!(report.files.len(), 2, "{:?}", report.files);
         assert!(report.files[0].ends_with("hooks.json"));
         assert!(report.files[1].ends_with("settings.json"));
         assert_eq!(report.hooks.len(), 3, "{:?}", report.hooks);
-        let pre = report.hooks.iter().find(|hook| hook.event == "PreToolUse").unwrap();
+        let pre = report
+            .hooks
+            .iter()
+            .find(|hook| hook.event == "PreToolUse")
+            .unwrap();
         assert_eq!(pre.command, "echo pre");
         assert_eq!(pre.matcher.as_deref(), Some("shell"));
         assert_eq!(pre.timeout_secs, 12);
         assert!(pre.active);
-        let start = report.hooks.iter().find(|hook| hook.event == "SessionStart").unwrap();
+        let start = report
+            .hooks
+            .iter()
+            .find(|hook| hook.event == "SessionStart")
+            .unwrap();
         assert!(start.active);
-        let stop = report.hooks.iter().find(|hook| hook.event == "Stop").unwrap();
+        let stop = report
+            .hooks
+            .iter()
+            .find(|hook| hook.event == "Stop")
+            .unwrap();
         assert!(stop.active);
         assert_eq!(stop.timeout_secs, 600);
         assert!(
@@ -973,7 +989,10 @@ mod tests {
         assert_eq!(broken.files.len(), 1);
         assert!(broken.hooks.is_empty());
         assert!(
-            broken.notes.iter().any(|note| note.contains("could not parse")),
+            broken
+                .notes
+                .iter()
+                .any(|note| note.contains("could not parse")),
             "{:?}",
             broken.notes
         );

@@ -202,8 +202,7 @@ pub trait PtyProcess: Send {
     fn pid(&self) -> u32;
 }
 
-pub type PtyFactory =
-    Arc<dyn Fn(&str, PtySpawn) -> Result<Box<dyn PtyProcess>> + Send + Sync>;
+pub type PtyFactory = Arc<dyn Fn(&str, PtySpawn) -> Result<Box<dyn PtyProcess>> + Send + Sync>;
 
 /// Runs one terminal command line for one session.
 ///

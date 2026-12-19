@@ -1322,9 +1322,7 @@ fn run_plugin_hook(
         // plugin phase: a plugin hook stays inert there.
         h_agent_agent::HookCall::SessionStart { .. }
         | h_agent_agent::HookCall::SubagentStart { .. }
-        | h_agent_agent::HookCall::SubagentStop { .. } => {
-            Ok(h_agent_agent::HookOutcome::Unchanged)
-        }
+        | h_agent_agent::HookCall::SubagentStop { .. } => Ok(h_agent_agent::HookOutcome::Unchanged),
     }
 }
 

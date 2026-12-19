@@ -231,7 +231,6 @@ pub(super) fn read_raw_events(path: &Path, after: u64, limit: usize) -> Result<V
     Ok(out)
 }
 
-
 // ---------------------------------------------------------------------------
 // Mutations. Every one appends through its session's write lock; nothing about a
 // session is stored in memory that a restart could not reconstruct from the log.

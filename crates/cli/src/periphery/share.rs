@@ -71,7 +71,6 @@ pub fn normalize_tier(tier: &str) -> Result<String, String> {
     }
 }
 
-
 pub fn create_tier(
     data_dir: &Path,
     session_id: &str,
@@ -209,10 +208,18 @@ fn active_share(data_dir: &Path, token: &str, now: i64) -> Result<Share, Respons
         .into_iter()
         .find(|share| constant_time_eq(share.token.as_bytes(), token.as_bytes()))
     else {
-        return Err(Response::error(404, "not_found", "unknown or revoked share"));
+        return Err(Response::error(
+            404,
+            "not_found",
+            "unknown or revoked share",
+        ));
     };
     if share.revoked {
-        return Err(Response::error(404, "not_found", "unknown or revoked share"));
+        return Err(Response::error(
+            404,
+            "not_found",
+            "unknown or revoked share",
+        ));
     }
     if share.expired(now) {
         return Err(Response::error(410, "gone", "this share link has expired"));
@@ -328,13 +335,7 @@ pub fn handle_post_message(
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(|id| format!("share:{}:{}", share.id, id))
-        .unwrap_or_else(|| {
-            format!(
-                "share:{}:{}",
-                share.id,
-                h_agent_core::sha256_hex(body)
-            )
-        });
+        .unwrap_or_else(|| format!("share:{}:{}", share.id, h_agent_core::sha256_hex(body)));
     let message = PostMessageRequest {
         text: text.to_string(),
         attachments: None,
@@ -563,7 +564,14 @@ mod tests {
     #[test]
     fn create_list_expire_and_revoke() {
         let dir = temp_dir("roundtrip");
-        let share = create_tier(&dir, "s_abcdefghij0123456789", Some(60), Some("demo"), TIER_VIEW).expect("create");
+        let share = create_tier(
+            &dir,
+            "s_abcdefghij0123456789",
+            Some(60),
+            Some("demo"),
+            TIER_VIEW,
+        )
+        .expect("create");
         assert_eq!(list(&dir).len(), 1);
         assert!(!share.expired(share.created_at));
         assert!(share.expired(share.expires_at + 1));
@@ -587,7 +595,8 @@ mod tests {
     #[test]
     fn chat_tier_validates_body_and_view_tier_rejects_messages() {
         let dir = temp_dir("chat");
-        let view = create_tier(&dir, "s_abcdefghij0123456789", None, None, TIER_VIEW).expect("view");
+        let view =
+            create_tier(&dir, "s_abcdefghij0123456789", None, None, TIER_VIEW).expect("view");
         let server = Server::new(h_agent_server::api::Options {
             data_dir: dir.join("data"),
             token: "test-token".into(),
@@ -602,14 +611,8 @@ mod tests {
             br#"{"text":"hi"}"#,
         );
         assert_eq!(response.status, 403);
-        let chat = create_tier(
-            &dir,
-            "s_abcdefghij0123456789",
-            None,
-            None,
-            TIER_CHAT,
-        )
-        .expect("chat");
+        let chat =
+            create_tier(&dir, "s_abcdefghij0123456789", None, None, TIER_CHAT).expect("chat");
         let response = handle_post_message(&dir, &chat.token, &server, "test-token", b"{}");
         assert_eq!(response.status, 400);
         let response = handle_post_message(&dir, "missing", &server, "test-token", b"{}");

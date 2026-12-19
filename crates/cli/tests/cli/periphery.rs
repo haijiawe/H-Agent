@@ -28,7 +28,9 @@ impl MockHttp {
     {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock http");
         let port = listener.local_addr().expect("mock http address").port();
-        listener.set_nonblocking(true).expect("mock http nonblocking");
+        listener
+            .set_nonblocking(true)
+            .expect("mock http nonblocking");
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let seen = Arc::clone(&requests);
@@ -146,7 +148,9 @@ fn raw_http(
     }
     request.push_str("\r\n");
     request.push_str(body);
-    stream.write_all(request.as_bytes()).expect("write raw request");
+    stream
+        .write_all(request.as_bytes())
+        .expect("write raw request");
     let mut raw = String::new();
     let _ = stream.read_to_string(&mut raw);
     let status = raw
@@ -636,7 +640,10 @@ fn periphery_end_to_end_over_a_real_web_process() {
     assert_eq!(status, 202, "{body}");
     let accepted = json_of(&body);
     assert_eq!(accepted["accepted"], true, "{body}");
-    let webhook_session = accepted["sessionId"].as_str().expect("session id").to_string();
+    let webhook_session = accepted["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
     let (status, body) = raw_http(
         port,
         "POST",
@@ -666,7 +673,10 @@ fn periphery_end_to_end_over_a_real_web_process() {
     );
     assert_eq!(status, 201, "{body}");
     let view_share = json_of(&body);
-    let view_token = view_share["token"].as_str().expect("view token").to_string();
+    let view_token = view_share["token"]
+        .as_str()
+        .expect("view token")
+        .to_string();
     let (status, body) = raw_http(port, "GET", &format!("/api/shares/{view_token}"), &[], "");
     assert_eq!(status, 200, "{body}");
     let snapshot = json_of(&body);
@@ -691,8 +701,14 @@ fn periphery_end_to_end_over_a_real_web_process() {
     );
     assert_eq!(status, 201, "{body}");
     let chat_share = json_of(&body);
-    let chat_token = chat_share["token"].as_str().expect("chat token").to_string();
-    let chat_share_id = chat_share["id"].as_str().expect("chat share id").to_string();
+    let chat_token = chat_share["token"]
+        .as_str()
+        .expect("chat token")
+        .to_string();
+    let chat_share_id = chat_share["id"]
+        .as_str()
+        .expect("chat share id")
+        .to_string();
     let first_post = r#"{"text":"from public visitor","messageId":"visitor-1"}"#;
     let (status, body) = raw_http(
         port,
@@ -712,10 +728,15 @@ fn periphery_end_to_end_over_a_real_web_process() {
     );
     assert_eq!(status, 202, "{body}");
     assert_eq!(json_of(&body)["deduplicated"], true, "{body}");
-    wait_until("public message in shared snapshot", Duration::from_secs(10), || {
-        let (status, body) = raw_http(port, "GET", &format!("/api/shares/{chat_token}"), &[], "");
-        status == 200 && body.contains("from public visitor")
-    });
+    wait_until(
+        "public message in shared snapshot",
+        Duration::from_secs(10),
+        || {
+            let (status, body) =
+                raw_http(port, "GET", &format!("/api/shares/{chat_token}"), &[], "");
+            status == 200 && body.contains("from public visitor")
+        },
+    );
     let (status, body) = raw_http(port, "GET", &format!("/api/shares/{chat_token}"), &[], "");
     assert_eq!(status, 200, "{body}");
     assert_eq!(json_of(&body)["canChat"], true, "{body}");
@@ -773,17 +794,24 @@ fn periphery_end_to_end_over_a_real_web_process() {
     );
     assert_eq!(status, 202, "{body}");
     let im_accepted = json_of(&body);
-    let im_session = im_accepted["sessionId"].as_str().expect("im session").to_string();
+    let im_session = im_accepted["sessionId"]
+        .as_str()
+        .expect("im session")
+        .to_string();
     assert_eq!(im_accepted["accepted"], true, "{body}");
     wait_turn_done(port, &token, &im_session);
     let (status, body) = web_request(port, "POST", "/api/periphery/im/poll", &token, "", "");
     assert_eq!(status, 200, "{body}");
-    wait_until("IM auto reply outbound request", Duration::from_secs(10), || {
-        external
-            .requests()
-            .iter()
-            .any(|request| request.method == "POST" && request.path == "/im/reply")
-    });
+    wait_until(
+        "IM auto reply outbound request",
+        Duration::from_secs(10),
+        || {
+            external
+                .requests()
+                .iter()
+                .any(|request| request.method == "POST" && request.path == "/im/reply")
+        },
+    );
     let outbound = external
         .requests()
         .into_iter()
@@ -834,7 +862,10 @@ fn periphery_end_to_end_over_a_real_web_process() {
     assert_eq!(github_binding["targetBranch"], "main", "{body}");
     assert_eq!(github_binding["author"], "octo", "{body}");
     assert_eq!(github_binding["mergeable"], "mergeable", "{body}");
-    let github_id = github_binding["id"].as_str().expect("github binding id").to_string();
+    let github_id = github_binding["id"]
+        .as_str()
+        .expect("github binding id")
+        .to_string();
     *github_merged.lock().unwrap_or_else(|p| p.into_inner()) = true;
     let (status, body) = web_request(
         port,
@@ -870,7 +901,11 @@ fn periphery_end_to_end_over_a_real_web_process() {
     assert_eq!(gitlab_binding["mergeable"], "mergeable", "{body}");
     let (status, body) = web_request(port, "GET", "/api/periphery/forge/bindings", &token, "", "");
     assert_eq!(status, 200, "{body}");
-    assert_eq!(json_of(&body)["bindings"].as_array().map(Vec::len), Some(2), "{body}");
+    assert_eq!(
+        json_of(&body)["bindings"].as_array().map(Vec::len),
+        Some(2),
+        "{body}"
+    );
 
     let requests = external.requests();
     let gh_request = requests
@@ -887,7 +922,12 @@ fn periphery_end_to_end_over_a_real_web_process() {
     );
     let gl_request = requests
         .iter()
-        .find(|request| request.path.to_ascii_lowercase().contains("merge_requests/3"))
+        .find(|request| {
+            request
+                .path
+                .to_ascii_lowercase()
+                .contains("merge_requests/3")
+        })
         .expect("gitlab request");
     assert!(
         gl_request

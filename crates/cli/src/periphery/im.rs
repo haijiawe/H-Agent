@@ -15,8 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::store::{
-    clip, constant_time_eq, header, hmac_sha256_hex, now_ms, parse_json_body, read_json,
-    write_json,
+    clip, constant_time_eq, header, hmac_sha256_hex, now_ms, parse_json_body, read_json, write_json,
 };
 use crate::periphery::Response;
 
@@ -168,7 +167,9 @@ fn load_chats(data_dir: &Path) -> BTreeMap<String, ChatState> {
     let raw: BTreeMap<String, StoredChat> = read_json(&chats_path(data_dir))
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    raw.into_iter().map(|(key, state)| (key, state.into())).collect()
+    raw.into_iter()
+        .map(|(key, state)| (key, state.into()))
+        .collect()
 }
 
 fn save_chats(data_dir: &Path, chats: &BTreeMap<String, ChatState>) -> Result<(), String> {
@@ -280,7 +281,9 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<ImConnecto
         ));
     }
     if matches!(auth_mode.as_str(), AUTH_SECRET | AUTH_HMAC) && secret.trim().is_empty() {
-        return Err(format!("authMode {auth_mode:?} requires a non-empty secret"));
+        return Err(format!(
+            "authMode {auth_mode:?} requires a non-empty secret"
+        ));
     }
     let reply_token = match payload.get("replyToken") {
         Some(Value::Null) => None,
@@ -293,7 +296,9 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<ImConnecto
     let reply_template = pick_text(
         payload,
         "replyTemplate",
-        previous.as_ref().and_then(|item| item.reply_template.as_ref()),
+        previous
+            .as_ref()
+            .and_then(|item| item.reply_template.as_ref()),
     );
     if let Some(template) = reply_template.as_deref() {
         // Validate by rendering with representative values.
@@ -301,7 +306,11 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<ImConnecto
             return Err("replyTemplate is not valid JSON after placeholder expansion".into());
         }
     }
-    let auto_reply = pick_bool(payload, "autoReply", previous.as_ref().is_some_and(|item| item.auto_reply));
+    let auto_reply = pick_bool(
+        payload,
+        "autoReply",
+        previous.as_ref().is_some_and(|item| item.auto_reply),
+    );
     let reply_url = pick_text(
         payload,
         "replyUrl",
@@ -325,7 +334,9 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<ImConnecto
     let timestamp_header = match payload.get("timestampHeader") {
         Some(Value::Null) => None,
         Some(value) => optional_text(Some(value)),
-        None => previous.as_ref().and_then(|item| item.timestamp_header.clone()),
+        None => previous
+            .as_ref()
+            .and_then(|item| item.timestamp_header.clone()),
     };
     let max_skew_secs = payload
         .get("maxSkewSecs")
@@ -373,11 +384,31 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<ImConnecto
         signature_prefix,
         timestamp_header,
         max_skew_secs,
-        enabled: pick_bool(payload, "enabled", previous.as_ref().is_none_or(|item| item.enabled)),
-        workspace: pick_text(payload, "workspace", previous.as_ref().and_then(|item| item.workspace.as_ref())),
-        model: pick_text(payload, "model", previous.as_ref().and_then(|item| item.model.as_ref())),
-        profile: pick_text(payload, "profile", previous.as_ref().and_then(|item| item.profile.as_ref())),
-        workbench: pick_text(payload, "workbench", previous.as_ref().and_then(|item| item.workbench.as_ref())),
+        enabled: pick_bool(
+            payload,
+            "enabled",
+            previous.as_ref().is_none_or(|item| item.enabled),
+        ),
+        workspace: pick_text(
+            payload,
+            "workspace",
+            previous.as_ref().and_then(|item| item.workspace.as_ref()),
+        ),
+        model: pick_text(
+            payload,
+            "model",
+            previous.as_ref().and_then(|item| item.model.as_ref()),
+        ),
+        profile: pick_text(
+            payload,
+            "profile",
+            previous.as_ref().and_then(|item| item.profile.as_ref()),
+        ),
+        workbench: pick_text(
+            payload,
+            "workbench",
+            previous.as_ref().and_then(|item| item.workbench.as_ref()),
+        ),
         reply_url,
         reply_token,
         reply_template,
@@ -550,12 +581,18 @@ pub fn verify_request(
             signed.extend_from_slice(body);
             let expected = hmac_sha256_hex(connector.secret.as_bytes(), &signed);
             if candidate.is_empty()
-                || !constant_time_eq(candidate.to_ascii_lowercase().as_bytes(), expected.as_bytes())
+                || !constant_time_eq(
+                    candidate.to_ascii_lowercase().as_bytes(),
+                    expected.as_bytes(),
+                )
             {
                 return Err(Response::error(
                     401,
                     "unauthorized",
-                    format!("missing or invalid {} signature", connector.signature_header),
+                    format!(
+                        "missing or invalid {} signature",
+                        connector.signature_header
+                    ),
                 ));
             }
             Ok(())
@@ -752,7 +789,12 @@ fn send_outbound(
         .as_deref()
         .map(str::trim)
         .filter(|url| !url.is_empty())
-        .ok_or_else(|| format!("IM connector {:?} has no replyUrl configured", connector.name))?;
+        .ok_or_else(|| {
+            format!(
+                "IM connector {:?} has no replyUrl configured",
+                connector.name
+            )
+        })?;
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("replyUrl must start with http:// or https://".into());
     }
@@ -762,9 +804,7 @@ fn send_outbound(
         .map(str::trim)
         .filter(|template| !template.is_empty())
     {
-        Some(template) => {
-            render_payload(template, &connector.name, chat_id, text, session_id)?
-        }
+        Some(template) => render_payload(template, &connector.name, chat_id, text, session_id)?,
         None => serde_json::to_vec(&json!({
             "connector": connector.name,
             "chatId": chat_id,
@@ -832,7 +872,11 @@ pub fn handle_send(data_dir: &Path, body: &[u8]) -> Response {
             format!("unknown IM connector {connector_name:?}"),
         );
     };
-    if connector.reply_url.as_deref().is_none_or(|url| url.trim().is_empty()) {
+    if connector
+        .reply_url
+        .as_deref()
+        .is_none_or(|url| url.trim().is_empty())
+    {
         return Response::error(
             503,
             "not_configured",
@@ -903,11 +947,9 @@ pub fn poll_deliveries(data_dir: &Path, server: &h_agent_server::Server) -> Poll
     let mut report = PollReport::default();
     let mut dirty = false;
     let token = server.token().to_string();
-    for connector in file
-        .connectors
-        .iter()
-        .filter(|connector| connector.enabled && connector.auto_reply && connector.reply_url.is_some())
-    {
+    for connector in file.connectors.iter().filter(|connector| {
+        connector.enabled && connector.auto_reply && connector.reply_url.is_some()
+    }) {
         let prefix = format!("{}:", connector.name);
         let keys: Vec<String> = chats
             .keys()
@@ -936,24 +978,23 @@ pub fn poll_deliveries(data_dir: &Path, server: &h_agent_server::Server) -> Poll
                 continue;
             }
             let Some(page) = reply.json() else {
-                report.errors.push(format!("{key}: events response was not JSON"));
+                report
+                    .errors
+                    .push(format!("{key}: events response was not JSON"));
                 continue;
             };
             let Some(events) = page.get("events").and_then(Value::as_array) else {
                 continue;
             };
-            let chat_id = key
-                .strip_prefix(&prefix)
-                .unwrap_or(&key)
-                .to_string();
+            let chat_id = key.strip_prefix(&prefix).unwrap_or(&key).to_string();
             let mut cursor = state.last_delivered_seq;
             for event in events {
                 let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(cursor);
                 if seq <= cursor {
                     continue;
                 }
-                let is_assistant = event.get("type").and_then(Value::as_str)
-                    == Some("assistant/message");
+                let is_assistant =
+                    event.get("type").and_then(Value::as_str) == Some("assistant/message");
                 if is_assistant {
                     let payload = event.get("payload").cloned().unwrap_or(Value::Null);
                     let text = payload
@@ -1095,8 +1136,14 @@ mod tests {
     #[test]
     fn nested_field_paths_and_outbound_template_render() {
         let payload = json!({"data":{"chat":{"id":"c1"},"message":{"text":"hi"}}});
-        assert_eq!(extract_text(&payload, "data.chat.id").as_deref(), Some("c1"));
-        assert_eq!(extract_text(&payload, "data.message.text").as_deref(), Some("hi"));
+        assert_eq!(
+            extract_text(&payload, "data.chat.id").as_deref(),
+            Some("c1")
+        );
+        assert_eq!(
+            extract_text(&payload, "data.message.text").as_deref(),
+            Some("hi")
+        );
         let bytes = render_payload(
             r#"{"chat":"{{chatId}}","body":{"text":"{{text}}"},"session":"{{sessionId}}"}"#,
             "feishu",

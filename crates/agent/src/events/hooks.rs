@@ -113,10 +113,7 @@ pub enum HookCall<'a> {
     /// `session-start`: a session's first turn in this process is about to run.
     /// `source` is `"startup"` or `"resume"`. A [`HookOutcome::Context`] is
     /// injected into the first model step as hook context.
-    SessionStart {
-        session: &'a str,
-        source: &'a str,
-    },
+    SessionStart { session: &'a str, source: &'a str },
     /// `subagent-start`: a delegated child is about to run. `parent` is the
     /// parent session id and `agent_type` is the generic subagent kind.
     SubagentStart {
@@ -327,7 +324,11 @@ impl Hooks {
                     return Err(hook_wrong_phase(&hook.name, "pre-step", "post-tool result"));
                 }
                 HookOutcome::Context(_) => {
-                    return Err(hook_wrong_phase(&hook.name, "pre-step", "lifecycle context"));
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "pre-step",
+                        "lifecycle context",
+                    ));
                 }
                 HookOutcome::Steer(_) => {
                     return Err(hook_wrong_phase(
@@ -561,7 +562,11 @@ impl Hooks {
                     return Err(hook_wrong_phase(&hook.name, "pre-tool", "post-tool result"));
                 }
                 HookOutcome::Context(_) => {
-                    return Err(hook_wrong_phase(&hook.name, "pre-tool", "lifecycle context"));
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "pre-tool",
+                        "lifecycle context",
+                    ));
                 }
             }
         }
@@ -636,7 +641,11 @@ impl Hooks {
                     return Err(hook_wrong_phase(&hook.name, "post-tool", "pre-tool deny"));
                 }
                 HookOutcome::Context(_) => {
-                    return Err(hook_wrong_phase(&hook.name, "post-tool", "lifecycle context"));
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "post-tool",
+                        "lifecycle context",
+                    ));
                 }
             }
         }
@@ -854,18 +863,21 @@ mod tests {
             vec!["session source=startup".to_string()]
         );
         assert_eq!(
-            hooks.run_subagent_start("c1", "s1", "general-purpose")
+            hooks
+                .run_subagent_start("c1", "s1", "general-purpose")
                 .unwrap(),
             vec!["child=c1".to_string()]
         );
-        hooks.run_subagent_stop("c1", "s1", "general-purpose", "completed")
+        hooks
+            .run_subagent_stop("c1", "s1", "general-purpose", "completed")
             .unwrap();
 
         let mut wrong = Hooks::none();
         wrong.push(Hook::new("wrong", |_| {
             Ok(HookOutcome::Messages(Vec::new()))
         }));
-        let err = wrong.run_subagent_stop("c1", "s1", "general-purpose", "completed")
+        let err = wrong
+            .run_subagent_stop("c1", "s1", "general-purpose", "completed")
             .unwrap_err();
         assert!(err.message().contains("subagent-stop"), "{}", err.message());
     }

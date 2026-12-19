@@ -2136,8 +2136,8 @@ async function assertPhone(cdp, timeoutMs) {
       })(),
     };
   })()`);
-  if (layout.tools !== 8) {
-    fail(`browser-check: phone header rendered ${layout.tools} of 8 session tools: ${JSON.stringify(layout)}`);
+  if (layout.tools !== 10) {
+    fail(`browser-check: phone header rendered ${layout.tools} of 10 session tools: ${JSON.stringify(layout)}`);
   }
   if (layout.toolsClipped.length > 0) {
     fail(`browser-check: phone header clips session tools: ${JSON.stringify(layout)}`);
@@ -2180,7 +2180,7 @@ async function assertPhone(cdp, timeoutMs) {
     }
   }
   // The phone header keeps one visible entry to the slide-over; inside it the
-  // six tabs lose their glyphs, so each tab must still carry a readable label
+  // seven tabs lose their glyphs, so each tab must still carry a readable label
   // and an accessible name, and the close button must return focus to the toggle.
   await waitVisible(cdp, '[data-testid="session-right-toggle"]', timeoutMs, 'phone right toggle');
   await cdp.evaluate(`(() => {
@@ -2224,7 +2224,7 @@ async function assertPhone(cdp, timeoutMs) {
       }),
     };
   })()`);
-  if (dock.tabs !== 6 || dock.unnamed > 0 || dock.clipped > 0 || !dock.close) {
+  if (dock.tabs !== 7 || dock.unnamed > 0 || dock.clipped > 0 || !dock.close) {
     fail(`browser-check: the phone right slide-over is not usable: ${JSON.stringify(dock)}`);
   }
   if (dock.focus !== 'dock-close') {
@@ -2242,7 +2242,7 @@ async function assertPhone(cdp, timeoutMs) {
     timeoutMs,
     'the phone right slide-over to close and return focus',
   );
-  return 'phone 320px header wraps all eight tools; right slide-over opens and closes; composer holds the floor';
+  return 'phone 320px header wraps all ten tools; right slide-over opens and closes; composer holds the floor';
 }
 
 /**
@@ -2621,7 +2621,7 @@ async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
   );
   if (
     JSON.stringify(panelLabels) !==
-    JSON.stringify(['文件工作台', '运行', '计划', '手稿', '目标与定时', '轨迹', '后台任务', '改动', '浏览器预览', '终端'])
+    JSON.stringify(['文件工作台', '运行', '计划', '手稿', '目标与定时', '轨迹', '后台任务', '改动', '浏览器预览', '桌面投屏', '终端'])
   ) {
     fail(`browser-check: host panel menu is ${JSON.stringify(panelLabels)}`);
   }

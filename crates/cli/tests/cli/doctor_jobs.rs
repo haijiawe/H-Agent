@@ -410,8 +410,10 @@ fn job_rerun_starts_a_new_daemon_job_and_kill_stops_a_running_one() {
     assert_ne!(new_id, "first");
 
     // Wait for the daemon to publish the rerun's exit and prove the command ran.
+    // On a cold Windows runner the first sandboxed command pays one-time
+    // AppContainer profile and ACL setup, which can take longer than a minute.
     let mut final_manifest: Option<serde_json::Value> = None;
-    for _ in 0..200 {
+    for _ in 0..2400 {
         if let Ok(bytes) = fs::read(jobs.join(format!("{new_id}.json"))) {
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                 if value["status"] == "exited" {

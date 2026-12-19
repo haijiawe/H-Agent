@@ -803,7 +803,9 @@ fn lifecycle_hooks_fire_and_inject_context_into_the_child() {
             log.lock().unwrap().push(format!("session:{source}"));
             Ok(h_agent_agent::HookOutcome::Context("session brief".into()))
         }
-        h_agent_agent::HookCall::SubagentStart { session, parent, .. } => {
+        h_agent_agent::HookCall::SubagentStart {
+            session, parent, ..
+        } => {
             log.lock()
                 .unwrap()
                 .push(format!("child-start:{parent}->{session}"));
@@ -812,7 +814,9 @@ fn lifecycle_hooks_fire_and_inject_context_into_the_child() {
         h_agent_agent::HookCall::SubagentStop {
             session, reason, ..
         } => {
-            log.lock().unwrap().push(format!("child-stop:{session}:{reason}"));
+            log.lock()
+                .unwrap()
+                .push(format!("child-stop:{session}:{reason}"));
             Ok(h_agent_agent::HookOutcome::Unchanged)
         }
         _ => Ok(h_agent_agent::HookOutcome::Unchanged),

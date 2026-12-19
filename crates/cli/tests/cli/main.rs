@@ -248,6 +248,7 @@ impl FakeLlm {
                     }
                     Err(_) => break,
                 };
+                let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
                 let mut reader = BufReader::new(stream.try_clone().expect("fake llm stream clone"));
                 let mut head = String::new();
@@ -418,8 +419,19 @@ fn web_request(
     stream
         .write_all(request.as_bytes())
         .expect("write web request");
-    let mut raw = String::new();
-    let _ = stream.read_to_string(&mut raw);
+    // Keep the bytes already read if Windows turns the server's close into an
+    // RST under load: `read_to_string` would discard the whole response on the
+    // error, turning a valid 200 into status 0.
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match std::io::Read::read(&mut stream, &mut chunk) {
+            Ok(0) => break,
+            Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+            Err(_) => break,
+        }
+    }
+    let raw = String::from_utf8_lossy(&bytes);
     let status = raw
         .lines()
         .next()

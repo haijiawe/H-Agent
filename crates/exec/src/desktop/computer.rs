@@ -115,6 +115,7 @@ fn unix_ms() -> u64 {
 }
 
 impl Activity {
+    #[cfg(any(windows, test))]
     fn note_pointer(&mut self, x: i32, y: i32, action: PointerAction, now: u64) {
         self.pointer = Some(Pointer {
             x,
@@ -127,6 +128,7 @@ impl Activity {
         }
     }
 
+    #[cfg(any(windows, test))]
     fn begin_drag(
         &mut self,
         from_x: i32,
@@ -155,6 +157,7 @@ impl Activity {
         });
     }
 
+    #[cfg(any(windows, test))]
     fn advance_drag(&mut self, x: i32, y: i32, progress: f64, now: u64) {
         let progress = progress.clamp(0.0, 1.0);
         self.pointer = Some(Pointer {
@@ -169,6 +172,7 @@ impl Activity {
         }
     }
 
+    #[cfg(any(windows, test))]
     fn finish_drag(&mut self, x: i32, y: i32, progress: f64, now: u64) {
         let progress = progress.clamp(0.0, 1.0);
         self.pointer = Some(Pointer {
@@ -206,21 +210,25 @@ fn with_activity<R>(change: impl FnOnce(&mut Activity) -> R) -> R {
     change(&mut guard)
 }
 
+#[cfg(windows)]
 fn note_pointer(x: i32, y: i32, action: PointerAction) {
     let now = unix_ms();
     with_activity(|activity| activity.note_pointer(x, y, action, now));
 }
 
+#[cfg(windows)]
 fn begin_drag(from_x: i32, from_y: i32, to_x: i32, to_y: i32, button: Button) {
     let now = unix_ms();
     with_activity(|activity| activity.begin_drag(from_x, from_y, to_x, to_y, button, now));
 }
 
+#[cfg(windows)]
 fn advance_drag(x: i32, y: i32, progress: f64) {
     let now = unix_ms();
     with_activity(|activity| activity.advance_drag(x, y, progress, now));
 }
 
+#[cfg(windows)]
 fn finish_drag(x: i32, y: i32, progress: f64) {
     let now = unix_ms();
     with_activity(|activity| activity.finish_drag(x, y, progress, now));

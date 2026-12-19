@@ -935,8 +935,9 @@ impl Server {
         if let Some(before) = before {
             // 向前读：取 before 之前最后 limit 条匹配事件，按 seq 升序，让客户端能
             // prepend 到已有事件前面。`from > 1` 就是可能还有更早一页的判据。
-            let (records, types) = read_event_window(&state.path, None, Some(before), limit, &filter)
-                .map_err(|_| fold_failure(FoldError::Read))?;
+            let (records, types) =
+                read_event_window(&state.path, None, Some(before), limit, &filter)
+                    .map_err(|_| fold_failure(FoldError::Read))?;
             page.types = Some(types);
             if records.is_empty() {
                 page.next_after = state.last_seq;

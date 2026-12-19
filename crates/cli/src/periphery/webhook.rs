@@ -14,8 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::store::{
-    clip, constant_time_eq, header, hmac_sha256_hex, now_ms, parse_json_body, read_json,
-    write_json,
+    clip, constant_time_eq, header, hmac_sha256_hex, now_ms, parse_json_body, read_json, write_json,
 };
 use crate::periphery::Response;
 
@@ -147,7 +146,9 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<WebhookSou
     let delivery_header = match payload.get("deliveryHeader") {
         Some(Value::Null) => None,
         Some(value) => optional_text(Some(value)),
-        None => previous.as_ref().and_then(|source| source.delivery_header.clone()),
+        None => previous
+            .as_ref()
+            .and_then(|source| source.delivery_header.clone()),
     };
     fn pick_text(payload: &Value, key: &str, old: Option<&String>) -> Option<String> {
         match payload.get(key) {
@@ -162,11 +163,31 @@ pub fn upsert(data_dir: &Path, name: &str, payload: &Value) -> Result<WebhookSou
         header,
         enabled,
         delivery_header,
-        workspace: pick_text(payload, "workspace", previous.as_ref().and_then(|s| s.workspace.as_ref())),
-        model: pick_text(payload, "model", previous.as_ref().and_then(|s| s.model.as_ref())),
-        profile: pick_text(payload, "profile", previous.as_ref().and_then(|s| s.profile.as_ref())),
-        workbench: pick_text(payload, "workbench", previous.as_ref().and_then(|s| s.workbench.as_ref())),
-        prompt: pick_text(payload, "prompt", previous.as_ref().and_then(|s| s.prompt.as_ref())),
+        workspace: pick_text(
+            payload,
+            "workspace",
+            previous.as_ref().and_then(|s| s.workspace.as_ref()),
+        ),
+        model: pick_text(
+            payload,
+            "model",
+            previous.as_ref().and_then(|s| s.model.as_ref()),
+        ),
+        profile: pick_text(
+            payload,
+            "profile",
+            previous.as_ref().and_then(|s| s.profile.as_ref()),
+        ),
+        workbench: pick_text(
+            payload,
+            "workbench",
+            previous.as_ref().and_then(|s| s.workbench.as_ref()),
+        ),
+        prompt: pick_text(
+            payload,
+            "prompt",
+            previous.as_ref().and_then(|s| s.prompt.as_ref()),
+        ),
     };
     if let Some(index) = existing {
         file.sources[index] = source.clone();
@@ -613,7 +634,10 @@ mod tests {
         assert!(rows[0].get("deliveryKey").is_none());
         assert_eq!(rows[1]["sessionId"], "s1");
         assert_eq!(rows[1]["deliveryKey"], "delivery-1");
-        assert_eq!(accepted_session_for_key(&dir, "delivery-1").as_deref(), Some("s1"));
+        assert_eq!(
+            accepted_session_for_key(&dir, "delivery-1").as_deref(),
+            Some("s1")
+        );
         assert_eq!(accepted_session_for_key(&dir, "other"), None);
         let _ = fs::remove_dir_all(&dir);
     }

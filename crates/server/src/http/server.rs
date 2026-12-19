@@ -22,9 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 use h_agent_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
 use h_agent_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
 use h_agent_protocol::*;
-use h_agent_session::{
-    read_values_after, title_from_text, visit_values, Blobs, Store, Tail,
-};
+use h_agent_session::{read_values_after, title_from_text, visit_values, Blobs, Store, Tail};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -34,9 +32,8 @@ use crate::ws::{
 };
 
 use crate::api::{
-    CancelToken, DeltaSink, EventWriter, Options, PtySink, PtySpawn, StaticSource,
-    SteeringSource, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink, TurnContext,
-    TurnRunner,
+    CancelToken, DeltaSink, EventWriter, Options, PtySink, PtySpawn, StaticSource, SteeringSource,
+    TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink, TurnContext, TurnRunner,
 };
 use crate::ratelimit::RateLimiter;
 use crate::teams;
@@ -46,14 +43,14 @@ use crate::teams;
 // failure.
 include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 
+#[path = "server/guard.rs"]
+mod guard;
+#[path = "server/pty.rs"]
+mod pty;
 #[path = "server/static_assets.rs"]
 mod static_assets;
 #[path = "server/terminal.rs"]
 mod terminal;
-#[path = "server/pty.rs"]
-mod pty;
-#[path = "server/guard.rs"]
-mod guard;
 use self::static_assets::*;
 #[path = "server/http.rs"]
 mod http;

@@ -72,7 +72,8 @@ impl PtyProcess for FakeProcess {
         if let Ok(mut state) = self.shared.lock() {
             state.resizes.push((cols, rows));
         }
-        self.sink.output(format!("resize:{cols}x{rows}\n").as_bytes());
+        self.sink
+            .output(format!("resize:{cols}x{rows}\n").as_bytes());
         Ok(())
     }
 
@@ -143,9 +144,12 @@ impl Fixture {
         let new_pty: Option<PtyFactory> = if offer_pty {
             Some(Arc::new(move |session: &str, spawn: PtySpawn| {
                 if let Ok(mut state) = active_shared.lock() {
-                    state
-                        .spawns
-                        .push((session.to_string(), spawn.cwd.clone(), spawn.cols, spawn.rows));
+                    state.spawns.push((
+                        session.to_string(),
+                        spawn.cwd.clone(),
+                        spawn.cols,
+                        spawn.rows,
+                    ));
                 }
                 Ok(Box::new(FakeProcess {
                     shared: Arc::clone(&active_shared),
@@ -155,8 +159,7 @@ impl Fixture {
         } else {
             None
         };
-        type TerminalFactory =
-            Option<Arc<dyn Fn(&str) -> Arc<dyn TerminalRunner> + Send + Sync>>;
+        type TerminalFactory = Option<Arc<dyn Fn(&str) -> Arc<dyn TerminalRunner> + Send + Sync>>;
         let new_terminal: TerminalFactory = if offer_terminal {
             Some(Arc::new(|_session: &str| {
                 Arc::new(NoopRunner) as Arc<dyn TerminalRunner>
@@ -170,11 +173,7 @@ impl Fixture {
             version: "pty-test".to_string(),
             poll_interval: Duration::from_millis(2),
             delta_interval: Duration::from_millis(2),
-            approvals: vec![
-                "web".to_string(),
-                "auto".to_string(),
-                "never".to_string(),
-            ],
+            approvals: vec!["web".to_string(), "auto".to_string(), "never".to_string()],
             default_approve: default_approve.to_string(),
             new_pty,
             new_terminal,
@@ -251,11 +250,7 @@ impl Fixture {
             .filter_map(|line| line.split_once(':'))
             .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
             .collect();
-        (
-            status,
-            parsed,
-            response[split + 4..].to_vec(),
-        )
+        (status, parsed, response[split + 4..].to_vec())
     }
 
     fn api(
@@ -434,7 +429,6 @@ fn decode_base64(text: &str) -> Vec<u8> {
     out
 }
 
-
 #[test]
 fn pty_is_refused_before_upgrade_when_the_host_offers_none() {
     let fixture = Fixture::start(false, true, "web");
@@ -502,9 +496,7 @@ fn pty_refuses_a_read_only_session_even_when_the_host_has_a_factory() {
 fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
     let fixture = Fixture::start(true, true, "web");
     let session = fixture.create_session();
-    let mut stream = fixture.upgrade(&format!(
-        "/api/sessions/{session}/pty?cols=100&rows=40"
-    ));
+    let mut stream = fixture.upgrade(&format!("/api/sessions/{session}/pty?cols=100&rows=40"));
     let head = read_upgrade_head(&mut stream);
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");
     assert!(
@@ -528,16 +520,20 @@ fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
     let boot = read_json(&mut stream);
     assert_eq!(boot["kind"], "output");
     assert_eq!(boot["protocol"], 1);
-    assert_eq!(decode_base64(boot["data"].as_str().expect("data")), b"boot\r\n");
+    assert_eq!(
+        decode_base64(boot["data"].as_str().expect("data")),
+        b"boot\r\n"
+    );
 
-    send_json(&mut stream, &json!({ "kind": "input", "text": "echo hi\n" }));
+    send_json(
+        &mut stream,
+        &json!({ "kind": "input", "text": "echo hi\n" }),
+    );
     let echoed = loop {
         let frame = read_json(&mut stream);
         if frame["kind"] == "output" {
-            let text = String::from_utf8(decode_base64(
-                frame["data"].as_str().expect("data"),
-            ))
-            .expect("utf8 output");
+            let text = String::from_utf8(decode_base64(frame["data"].as_str().expect("data")))
+                .expect("utf8 output");
             if text.contains("echo:echo hi") {
                 break text;
             }
@@ -551,14 +547,15 @@ fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
         b"echo hi\n"
     );
 
-    send_json(&mut stream, &json!({ "kind": "resize", "cols": 132, "rows": 43 }));
+    send_json(
+        &mut stream,
+        &json!({ "kind": "resize", "cols": 132, "rows": 43 }),
+    );
     let resized = loop {
         let frame = read_json(&mut stream);
         if frame["kind"] == "output" {
-            let text = String::from_utf8(decode_base64(
-                frame["data"].as_str().expect("data"),
-            ))
-            .expect("utf8 output");
+            let text = String::from_utf8(decode_base64(frame["data"].as_str().expect("data")))
+                .expect("utf8 output");
             if text.contains("resize:132x43") {
                 break text;
             }
@@ -573,7 +570,10 @@ fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
     );
 
     // An out-of-bounds resize is denied and never reaches the process.
-    send_json(&mut stream, &json!({ "kind": "resize", "cols": 5, "rows": 43 }));
+    send_json(
+        &mut stream,
+        &json!({ "kind": "resize", "cols": 5, "rows": 43 }),
+    );
     let denied = read_json(&mut stream);
     assert_eq!(denied["kind"], "denied");
     assert!(
@@ -608,7 +608,10 @@ fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
         if kills >= 1 {
             break;
         }
-        assert!(Instant::now() < deadline, "closing the socket must kill the shell");
+        assert!(
+            Instant::now() < deadline,
+            "closing the socket must kill the shell"
+        );
         thread::sleep(Duration::from_millis(10));
     }
 
@@ -623,9 +626,7 @@ fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
 fn pty_socket_close_kills_the_shell_and_clamps_requested_dimensions() {
     let fixture = Fixture::start(true, true, "web");
     let session = fixture.create_session();
-    let mut stream = fixture.upgrade(&format!(
-        "/api/sessions/{session}/pty?cols=5&rows=9999"
-    ));
+    let mut stream = fixture.upgrade(&format!("/api/sessions/{session}/pty?cols=5&rows=9999"));
     let head = read_upgrade_head(&mut stream);
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");
     let ready = read_json(&mut stream);
@@ -673,12 +674,8 @@ fn guard_reports_auto_review_hooks_and_terminal_capabilities() {
     });
     fs::write(hook_dir.join("hooks.json"), hooks.to_string()).expect("write hooks");
 
-    let (status, guard) = fixture.api_json(
-        "GET",
-        &format!("/api/sessions/{session}/guard"),
-        None,
-        &[],
-    );
+    let (status, guard) =
+        fixture.api_json("GET", &format!("/api/sessions/{session}/guard"), None, &[]);
     assert_eq!(status, 200, "guard: {guard}");
     assert_eq!(guard["sessionId"], session);
     assert_eq!(guard["autoReview"]["active"], false);
@@ -720,12 +717,8 @@ fn guard_reports_auto_review_hooks_and_terminal_capabilities() {
         &[("Idempotency-Key", "approve-auto")],
     );
     assert_eq!(status, 201, "approve: {changed}");
-    let (status, guard) = fixture.api_json(
-        "GET",
-        &format!("/api/sessions/{session}/guard"),
-        None,
-        &[],
-    );
+    let (status, guard) =
+        fixture.api_json("GET", &format!("/api/sessions/{session}/guard"), None, &[]);
     assert_eq!(status, 200, "guard: {guard}");
     assert_eq!(guard["autoReview"]["active"], true);
     assert_eq!(guard["autoReview"]["mode"], "auto");
@@ -743,12 +736,8 @@ fn guard_keeps_auto_review_inactive_when_the_process_cap_is_never() {
         &[("Idempotency-Key", "approve-auto-no-pty")],
     );
     assert_eq!(status, 201, "approve: {changed}");
-    let (status, guard) = fixture.api_json(
-        "GET",
-        &format!("/api/sessions/{session}/guard"),
-        None,
-        &[],
-    );
+    let (status, guard) =
+        fixture.api_json("GET", &format!("/api/sessions/{session}/guard"), None, &[]);
     assert_eq!(status, 200, "guard: {guard}");
     assert_eq!(guard["autoReview"]["active"], false);
     assert_eq!(guard["autoReview"]["mode"], "auto");
@@ -759,11 +748,6 @@ fn guard_keeps_auto_review_inactive_when_the_process_cap_is_never() {
     assert_eq!(guard["externalHooks"]["hooks"], json!([]));
     assert_eq!(guard["externalHooks"]["notes"], json!([]));
 
-    let (status, missing) = fixture.api_json(
-        "GET",
-        "/api/sessions/sess_missing/guard",
-        None,
-        &[],
-    );
+    let (status, missing) = fixture.api_json("GET", "/api/sessions/sess_missing/guard", None, &[]);
     assert_eq!(status, 404, "missing guard: {missing}");
 }
