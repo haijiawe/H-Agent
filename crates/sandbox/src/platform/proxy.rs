@@ -164,6 +164,12 @@ fn accept_loop_tcp(listener: TcpListener, allow: Vec<String>, stop: Arc<AtomicBo
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
+                // BSD/macOS accepts inherit O_NONBLOCK from the listener, so
+                // the accepted stream must be switched back to blocking before
+                // it is handed to a proxy connection thread. Otherwise a read
+                // that races ahead of the next client bytes returns WouldBlock
+                // and the relay silently gives up.
+                let _ = stream.set_nonblocking(false);
                 let allow = allow.clone();
                 let _ = std::thread::Builder::new()
                     .name("ae-sandbox-proxy-conn".to_string())
@@ -183,6 +189,9 @@ fn accept_loop_unix(listener: UnixListener, allow: Vec<String>, stop: Arc<Atomic
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
+                // Same BSD inheritance rule as the TCP listener: reset the
+                // accepted stream to blocking before serving it.
+                let _ = stream.set_nonblocking(false);
                 let allow = allow.clone();
                 let _ = std::thread::Builder::new()
                     .name("ae-sandbox-proxy-unix-conn".to_string())
