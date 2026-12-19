@@ -12,7 +12,7 @@
 | `h-agent-linux-amd64` | `ubuntu-latest`（`x86_64-unknown-linux-gnu`） | 是 | 是，按字节标记校验过 |
 | `h-agent-darwin-arm64` | `macos-latest`（`aarch64-apple-darwin`） | 是 | 是，按字节标记校验过 |
 
-`SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 也会随同一份 release 发布，以满足 MIT 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布）。
+`SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 与 `NOTICE` 也会随同一份 release 发布，以满足 PolyForm Noncommercial License 1.0.0 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布）。
 
 ## 2. 主张与不主张
 
@@ -21,7 +21,7 @@
 - 上面三个二进制在各自的 runner 上能编译、链接、**运行**（`--version`），并在输出里报出正确的操作系统与架构。
 - `web/dist/` 是在 `cargo build` **之前**用 `npm ci && npm run build` 从 `web/` 构建出来的，所以 `crates/server/build.rs` 内嵌的是真 UI，而不是它自带的占位页面。`web/dist/index.html` 非空，`web/dist/assets/` 至少含一个 JS bundle，且链出的二进制里含 `assets/index-` 标记（Vite 带哈希的入口 bundle）。
 - `SHA256SUMS` 与上传的文件一致；在发布任何东西之前，校验那一步会用 `sha256sum --check` 再验一遍。
-- release 里带着 `LICENSE` 全文，下载者能读到 MIT 的条款与版权声明。
+- release 里带着 `LICENSE` 全文与 `NOTICE`，下载者能读到非商业许可条款、版权与商业授权联系方式。
 - 发布只用内置的 `GITHUB_TOKEN`，并以 `v*` 标签为门槛。
 
 **不主张**（别从产物里读出比这更多的东西）：
@@ -31,7 +31,6 @@
 - **没有安装器、没有包管理源、没有自更新**子命令。升级就是下载一个新二进制。
 - **没有代码签名，没有公证。** macOS 二进制未签名（见 §7）。
 - **CI 里没有运行时/沙箱/性能认证。** 发布作业不跑 provider、工具、沙箱或长会话；那些和打包是两回事。
-- **没有包含 LICENSE**，且 workspace 声明为 `UNLICENSED`（见 §8）。
 
 ## 3. 版本字符串
 
