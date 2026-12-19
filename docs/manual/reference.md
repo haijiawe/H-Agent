@@ -127,8 +127,9 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
 
 这份说明书同样要说清**没做什么**：
 
-- **Web 终端里的交互式终端**没有做。Web 终端只是一次一条命令；要 ConPTY + 双向流，而且一条能跑任意命令的
-  UI 通路必须先过策略与审批。独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
+- **受限模式没有 Web 交互式终端。** Web 终端平时是一次一条命令的行式通路；本机 `full-access` 会话额外提供
+  「交互 PTY」模式（ConPTY / POSIX PTY，双向流 + xterm 模拟，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md) §7）。
+  独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
 - **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../decisions/15-workbenches.md) §8）。
 - **Office 原生读写**已落地：`h-agent office` 支持 DOCX/XLSX 读写与 PPTX 标题/要点读写；模板、图片、批注、原地编辑仍未做（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
 - **office 的格式转换**不可用（doctor 报 `convert=missing`），需要 LibreOffice。
@@ -138,7 +139,7 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
 - **CLI 没有保留而未实现的命令了**。`session list`/`show`/`export`、`config get`/`set` 与
   `doctor --fix` 均已落地；契约见 `docs/contracts/cli.zh.md` §2.19、§2.20、§2.4。`doctor --fix`
   只改一种东西：解析或校验失败的 config 会带时间戳备份到同目录，再用默认值继续；其他失败不猜。
-- **pty** 只在 Windows + `full-access` 提供，不是默认 shell；受限模式没有交互式终端。
+- **pty** 只在 Windows/Unix + `full-access` 提供，不是默认 shell；受限模式没有交互式终端。
 - 还缺什么，账本在 [agent-gaps.md](../planning/agent-gaps.md)。
 
 ## 12. 延伸阅读

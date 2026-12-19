@@ -98,7 +98,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `browser_check` | 本机有 Node 22 与 Edge/Chrome/Chromium |
 | `browser_session` | 同上；持久会话只在本机，进程重启即失 |
 | `lsp` | 配置了 `lsp.servers` 且至少一个服务器的命令可找到 |
-| `pty` | Windows + `full-access`（现有 enforcer 装不进 ConPTY 进程） |
+| `pty` | Windows/Unix + `full-access`（受约束模式装不进 PTY 进程） |
 | `computer` | Windows + `full-access`；主屏抓屏、窗口枚举/聚焦与鼠标键盘输入 |
 | `web_fetch` | 配置了 `net` |
 | `web_search` | 配置了搜索提供方 |
@@ -175,7 +175,7 @@ pseudoconsole 属性的 `CreateProcessW`；Unix 沙箱也无法包裹直接 fork
 一个未受约束却自称受约束的终端，不如让它缺席。`doctor` 在 Windows 与 Linux/macOS 都报 `ok`。
 会话表是进程本地的，重启后旧 id 返回 `pty_not_found`，日志文件仍留在 workspace。
 
-`computer` 与 `pty` 同一道门：Windows + `full-access`，有一层远端文件面时不注册。动作是
+`computer` 是独立能力：Windows + `full-access`，有一层远端文件面时不注册。动作是
 `windows`/`focus`/`screenshot`/`move`/`click`/`drag`/`scroll`/`type`/`key`；`windows` 列出可见顶层
 窗口的 handle、标题、进程号、矩形与最小化状态（最多 200 条），`focus` 按 handle 尝试切前台，
 Windows 拒绝时返回 `computer_failed` 而不是假装成功。`screenshot` 把主屏写成
@@ -484,10 +484,14 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 
 ### 5.9 终端
 
-终端是**一次一条命令**的行式通路，不是 shell 复用器：敲一行、跑、输出实时回传，结束就结束。
-`read-only` 会话没有终端。为什么不逐命令审批、它的非目标是什么，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md)。
-**Web 终端里的交互式终端（ConPTY + 双向流）没有做**，理由在 [13-handover.md](../records/13-handover.md)；
-独立的 `pty` 工具只在 Windows + `full-access` 提供（§5.1）。
+终端面板有两种模式：
+
+- **命令行**：一次一条命令的行式通路，不是 shell 复用器：敲一行、跑、输出实时回传，结束就结束。
+  `read-only` 会话没有终端。为什么不逐命令审批、它的非目标是什么，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md)。
+- **交互 PTY**：保持状态的持久伪终端，支持双向输入、`resize` 与全屏 TUI，浏览器端用 xterm 做完整
+  VT 模拟；只在本机 `full-access` 会话提供，关掉面板/连接即结束进程，不写逐键事件日志，见同文档 §7。
+
+独立的 `pty` 工具（§5.1）是给模型调用的会话表，与这条面板通路平行。
 
 ### 5.10 前缀缓存：声明、读数与测量
 
@@ -558,7 +562,7 @@ h-agent cache probe --model <name> --wait 25m,30m,35m --yes
 | 编辑器 | `EditorPane`（Monaco，懒加载）、`FileTree`、`Tabs` | 读写文件、草稿、外部写盘提示 |
 | 搜索 | `SearchPanel` | 整个工作区按子串搜，点命中跳到那一行并高亮 |
 | 工作台 | `Workbench`、`WorkbenchPicker` | 切换能力包、标签页、停靠区 |
-| 终端 | `TerminalPanel` | 一次一条命令 |
+| 终端 | `TerminalPanel` | 命令行一次一条命令；本机 `full-access` 另有交互 PTY（xterm） |
 | 目标 / 子代理 / 团队 | `GoalPill`、`SubagentPanel`、`TeamBoards` | 目标状态、子代理树、共享任务板 |
 | 交付物 | `Presents` | `present` 登记过的文件清单 |
 | 设置 | `SettingsPage`、`CapabilityPanel` | 外观与本进程被配置成了什么 |
