@@ -983,6 +983,79 @@ export type TerminalServerFrame =
 /** Every frame a client can send to a terminal. */
 export type TerminalClientFrame = TerminalRunFrame | TerminalCancelFrame;
 
+/** PTYReadyFrame is the server's first frame on the interactive terminal. */
+export interface PtyReadyFrame {
+  kind: "ready";
+  protocol: number;
+  pid: number;
+  cwd: string;
+  cols: number;
+  rows: number;
+}
+
+/** PTYOutputFrame carries terminal bytes, base64 encoded so split UTF-8 survives. */
+export interface PtyOutputFrame {
+  kind: "output";
+  protocol: number;
+  data: string;
+}
+
+/** PTYExitFrame is the last frame for one shell process. */
+export interface PtyExitFrame {
+  kind: "exit";
+  protocol: number;
+  exitCode: number;
+}
+
+/** PTYDeniedFrame refuses one action; the socket remains usable. */
+export interface PtyDeniedFrame {
+  kind: "denied";
+  protocol: number;
+  reason: string;
+}
+
+export type PtyServerFrame = PtyReadyFrame | PtyOutputFrame | PtyExitFrame | PtyDeniedFrame;
+
+export interface PtyInputFrame {
+  kind: "input";
+  text: string;
+}
+
+export interface PtyResizeFrame {
+  kind: "resize";
+  cols: number;
+  rows: number;
+}
+
+export interface PtyKillFrame {
+  kind: "kill";
+}
+
+export type PtyClientFrame = PtyInputFrame | PtyResizeFrame | PtyKillFrame;
+
+/** Parse one interactive PTY frame; unknown kinds are an error. */
+export function decodePtyFrame(raw: string): PtyServerFrame {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("pty frame is not valid JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("pty frame is not a JSON object");
+  }
+  const kind = (parsed as { kind?: unknown }).kind;
+  if (
+    kind !== "ready" &&
+    kind !== "output" &&
+    kind !== "exit" &&
+    kind !== "denied"
+  ) {
+    throw new Error(tx("dyn.62d267d4c6", { v1: String(kind) }));
+  }
+  return parsed as PtyServerFrame;
+}
+
 /**
  * decodeFrame parses one server frame and returns it narrowed by `kind`.
  *

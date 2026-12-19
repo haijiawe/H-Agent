@@ -51,6 +51,27 @@ struct CommandHook {
     matcher: Option<Regex>,
 }
 
+/// Read-only description of one configured external hook for the UI.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ExternalHookRow {
+    pub event: String,
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+    #[serde(rename = "timeoutSec")]
+    pub timeout_secs: u64,
+    /// False when the event has no seam in this runtime yet and is skipped.
+    pub active: bool,
+}
+
+/// What `external_hooks` discovery found for one workspace.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ExternalHookReport {
+    pub files: Vec<String>,
+    pub hooks: Vec<ExternalHookRow>,
+    pub notes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Decoded {
     /// One of `allow`, `ask`, `deny`, `block`, `approve`.
@@ -73,26 +94,96 @@ struct Bridge {
 /// `.codex/hooks.json`. A broken file contributes a note and no hooks.
 pub fn load(workspace: impl AsRef<Path>) -> ExternalHooks {
     let workspace = workspace.as_ref();
-    let mut paths: Vec<PathBuf> = Vec::new();
+    let paths = config_paths(workspace);
+    load_paths(workspace, &paths)
+}
+
+/// Describe the external hooks discoverable for `workspace` without loading
+/// them onto a runtime. The settings/guard UI uses this so it can show which
+/// files were read, which events are live, and which hooks are skipped.
+pub fn report(workspace: impl AsRef<Path>) -> ExternalHookReport {
+    let workspace = workspace.as_ref();
+    let paths = config_paths(workspace);
+    let files: Vec<String> = paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let mut rows: Vec<ExternalHookRow> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for path in &paths {
+        match std::fs::read_to_string(path) {
+            Ok(text) => match parse_config(&text, workspace) {
+                Ok((parsed, mut warnings)) => {
+                    notes.append(&mut warnings);
+                    for hook in parsed {
+                        rows.push(ExternalHookRow {
+                            event: hook.event,
+                            command: hook.command,
+                            matcher: hook.matcher.map(|regex| regex.as_str().to_string()),
+                            timeout_secs: hook.timeout.as_secs(),
+                            active: true,
+                        });
+                    }
+                }
+                Err(error) => notes.push(format!(
+                    "external hooks: could not parse {}: {error}; its hooks are not registered",
+                    path.display()
+                )),
+            },
+            Err(error) => notes.push(format!(
+                "external hooks: could not read {}: {error}; its hooks are not registered",
+                path.display()
+            )),
+        }
+    }
+    for event in ["SessionStart", "SubagentStart", "SubagentStop"] {
+        let mut seen = false;
+        for row in &mut rows {
+            if row.event == event {
+                seen = true;
+                row.active = false;
+            }
+        }
+        if seen {
+            notes.push(format!(
+                "external hooks: {event} has no matching seam in this runtime yet; its hooks are skipped"
+            ));
+        }
+    }
+    rows.sort_by(|left, right| {
+        left.event
+            .cmp(&right.event)
+            .then_with(|| left.command.cmp(&right.command))
+    });
+    notes.sort();
+    notes.dedup();
+    ExternalHookReport {
+        files,
+        hooks: rows,
+        notes,
+    }
+}
+
+fn config_paths(workspace: &Path) -> Vec<PathBuf> {
     if let Ok(explicit) = std::env::var("H_AGENT_HOOKS_CONFIG") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            paths.push(PathBuf::from(trimmed));
-        }
-    } else {
-        for relative in [
-            ".claude/hooks.json",
-            ".claude/settings.json",
-            ".claude/settings.local.json",
-            ".codex/hooks.json",
-        ] {
-            let candidate = workspace.join(relative);
-            if candidate.is_file() {
-                paths.push(candidate);
-            }
+            return vec![PathBuf::from(trimmed)];
         }
     }
-    load_paths(workspace, &paths)
+    let mut paths = Vec::new();
+    for relative in [
+        ".claude/hooks.json",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".codex/hooks.json",
+    ] {
+        let candidate = workspace.join(relative);
+        if candidate.is_file() {
+            paths.push(candidate);
+        }
+    }
+    paths
 }
 
 /// Load a fixed list of config files (used by tests and embedders with an
@@ -743,6 +834,75 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert!(messages[1].content.contains("use tabs"));
         assert_eq!(outcome.1, vec!["external-hooks".to_string()]);
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn report_lists_discovered_files_active_and_skipped_hooks() {
+        let workspace = temp_dir("report");
+        std::fs::create_dir_all(workspace.join(".claude")).unwrap();
+        let hooks = json!({
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "shell", "hooks": [
+                        {"type": "command", "command": "echo pre", "timeout": 12}
+                    ]}
+                ],
+                "SessionStart": [
+                    {"hooks": [{"type": "command", "command": "echo start"}]}
+                ]
+            }
+        });
+        std::fs::write(workspace.join(".claude/hooks.json"), hooks.to_string()).unwrap();
+        let settings = json!({
+            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo stop"}]}]}
+        });
+        std::fs::write(workspace.join(".claude/settings.json"), settings.to_string()).unwrap();
+
+        let report = report(&workspace);
+        assert_eq!(report.files.len(), 2, "{:?}", report.files);
+        assert!(report.files[0].ends_with("hooks.json"));
+        assert!(report.files[1].ends_with("settings.json"));
+        assert_eq!(report.hooks.len(), 3, "{:?}", report.hooks);
+        let pre = report.hooks.iter().find(|hook| hook.event == "PreToolUse").unwrap();
+        assert_eq!(pre.command, "echo pre");
+        assert_eq!(pre.matcher.as_deref(), Some("shell"));
+        assert_eq!(pre.timeout_secs, 12);
+        assert!(pre.active);
+        let start = report.hooks.iter().find(|hook| hook.event == "SessionStart").unwrap();
+        assert!(!start.active);
+        let stop = report.hooks.iter().find(|hook| hook.event == "Stop").unwrap();
+        assert!(stop.active);
+        assert_eq!(stop.timeout_secs, 600);
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains("SessionStart") && note.contains("skipped")),
+            "{:?}",
+            report.notes
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn report_is_empty_for_a_workspace_without_hook_files_and_notes_broken_ones() {
+        let workspace = temp_dir("report-empty");
+        let empty = report(&workspace);
+        assert!(empty.files.is_empty());
+        assert!(empty.hooks.is_empty());
+        assert!(empty.notes.is_empty());
+
+        std::fs::create_dir_all(workspace.join(".codex")).unwrap();
+        std::fs::write(workspace.join(".codex/hooks.json"), "{ not json").unwrap();
+        let broken = report(&workspace);
+        assert_eq!(broken.files.len(), 1);
+        assert!(broken.hooks.is_empty());
+        assert!(
+            broken.notes.iter().any(|note| note.contains("could not parse")),
+            "{:?}",
+            broken.notes
+        );
         let _ = std::fs::remove_dir_all(&workspace);
     }
 }

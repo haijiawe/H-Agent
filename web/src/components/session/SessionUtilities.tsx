@@ -13,6 +13,8 @@ import type { ScheduleReport } from '../../api/delivery/schedules';
 import { GoalPanel } from '../goals/GoalPanel';
 import { InboxPanel } from './panels/InboxPanel';
 import { MaintenancePanel } from './panels/MaintenancePanel';
+import { GuardPanel } from './panels/GuardPanel';
+import { SessionInspector } from './panels/SessionInspector';
 import { MorrowMemory } from '../../morrow/memory/MorrowMemory';
 import { MorrowSchedules } from '../../morrow/memory/MorrowSchedules';
 import { MorrowSearch } from '../../morrow/workspace/MorrowSearch';
@@ -29,7 +31,9 @@ export type SessionUtilityPanel =
   | 'schedules'
   | 'goal'
   | 'inbox'
-  | 'maintenance';
+  | 'maintenance'
+  | 'guard'
+  | 'inspector';
 
 export interface SessionUtilitiesProps {
   api: AgentApi;
@@ -57,6 +61,8 @@ function titleOf(panel: SessionUtilityPanel): string {
   if (panel === 'goal') return ui('目标');
   if (panel === 'inbox') return ui('输入队列');
   if (panel === 'maintenance') return ui('工作树与恢复点');
+  if (panel === 'guard') return ui('护栏与审查');
+  if (panel === 'inspector') return ui('会话检查器');
   return ui('定时任务');
 }
 
@@ -439,6 +445,12 @@ export function SessionUtilities({
         ) : null}
         {panel === 'maintenance' ? (
           <MaintenancePanel api={api} sessionId={sessionId} onClose={onClose} />
+        ) : null}
+        {panel === 'guard' ? (
+          <GuardPanel api={api} sessionId={sessionId} onClose={onClose} />
+        ) : null}
+        {panel === 'inspector' ? (
+          <SessionInspector api={api} sessionId={sessionId} onClose={onClose} />
         ) : null}
       </div>
     </div>

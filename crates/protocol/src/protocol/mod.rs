@@ -868,6 +868,63 @@ pub struct TerminalDeniedFrame {
     pub reason: String,
 }
 
+/// `GET /api/sessions/{id}/pty`, client to server: bytes typed into the shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyInputFrame {
+    pub kind: String,
+    pub text: String,
+}
+
+/// `GET /api/sessions/{id}/pty`, client to server: resize the terminal grid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyResizeFrame {
+    pub kind: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `GET /api/sessions/{id}/pty`, client to server: end the shell process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyKillFrame {
+    pub kind: String,
+}
+
+/// `GET /api/sessions/{id}/pty`, server to client: the shell process exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyReadyFrame {
+    pub kind: String,
+    pub protocol: u8,
+    pub pid: u32,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `GET /api/sessions/{id}/pty`, server to client: base64 merged PTY bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyOutputFrame {
+    pub kind: String,
+    pub protocol: u8,
+    pub data: String,
+}
+
+/// `GET /api/sessions/{id}/pty`, server to client: the shell process ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyExitFrame {
+    pub kind: String,
+    pub protocol: u8,
+    #[serde(rename = "exitCode")]
+    pub exit_code: i32,
+}
+
+/// `GET /api/sessions/{id}/pty`, server to client: one frame was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyDeniedFrame {
+    pub kind: String,
+    pub protocol: u8,
+    pub reason: String,
+}
+
 /// 记忆的作用域。与 Morrow 的 `'project' | 'global'` 一一对应：全局的那份跨工作区，
 /// 项目的那份必须指名一个工作区。这两个词是线上契约，所以它和别的词汇表一样住在
 /// 这个文件里，而不是散落在路由实现里。

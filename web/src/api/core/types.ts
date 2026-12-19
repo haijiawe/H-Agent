@@ -82,4 +82,13 @@ export type {
   TerminalDeniedFrame,
   TerminalServerFrame,
   TerminalClientFrame,
+  PtyReadyFrame,
+  PtyOutputFrame,
+  PtyExitFrame,
+  PtyDeniedFrame,
+  PtyServerFrame,
+  PtyInputFrame,
+  PtyResizeFrame,
+  PtyKillFrame,
+  PtyClientFrame,
 } from './protocol';

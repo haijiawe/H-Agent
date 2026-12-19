@@ -258,6 +258,8 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 108 | `GET` | `/api/workbenches/{slug}` | One definition, including its prompt body | `200` |
 | 109 | `PUT` | `/api/workbenches/{slug}` | Replace an editable definition; `DELETE` removes a user pack | `200` |
 | 110 | `POST` | `/api/shutdown` | Ask the resident host to stop after in-flight turns end | `202` |
+| 111 | `GET` | `/api/sessions/{id}/pty` | WebSocket: one persistent interactive shell (full-access hosts only) | `101` |
+| 112 | `GET` | `/api/sessions/{id}/guard` | Read-only auto-review, external hook and terminal posture | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1356,7 +1358,8 @@ GET /api/sessions/{id}/search?q=needle&limit=50
 
 One person at a keyboard, one command line at a time, with stdout and stderr streamed
 back as they are produced. It is not a shell: no PTY, no persistent session, no
-interactive stdin (see `docs/decisions/14-adr-terminal.md` §6).
+interactive stdin (see `docs/decisions/14-adr-terminal.md` §6). For the persistent
+interactive shell, see §4.100.
 
 ```
 GET /api/sessions/{id}/terminal
@@ -3338,6 +3341,105 @@ Both routes answer `501 not_implemented` when this process has no desktop
 surface (an embedded server, a read-only session, or a remote session). A
 failed capture is `500 internal` with the OS reason in `error.message`. Any
 method other than `GET` is `405`.
+
+### 4.100 `GET /api/sessions/{id}/pty` (WebSocket)
+
+One persistent interactive shell (a real PTY: ConPTY on Windows, POSIX PTY on
+Unix) with keystrokes, cursor-addressed output and resize. This is a separate
+product surface from §4.23: the command terminal keeps its two logged events and
+per-command sandbox, while the PTY records no per-keystroke events and therefore
+is offered only when the host started with full access and no remote session.
+
+```
+GET /api/sessions/{id}/pty?cols=120&rows=30
+Sec-WebSocket-Protocol: h-agent.v1
+```
+
+Query parameters `cols` and `rows` set the initial grid; they default to
+`120x30` and are clamped to `20..400` columns and `5..200` rows. The same
+`ws_upgrade` handshake as §4.8/§4.23 applies. Refusals happen **before** the
+upgrade as JSON errors:
+
+- `403 forbidden` — this host wired no PTY factory (a sandboxed or read-only
+  server; the message names full-access and the command terminal), or the
+  session is `read-only` (`"this session is read-only: switch to a wider
+  permission preset first"`).
+- `404 not_found` — unknown session id.
+- `409 conflict` — the session workspace no longer exists on this host.
+
+Client to server frames:
+
+```json
+{"kind":"input","text":"ls\r"}
+{"kind":"resize","cols":132,"rows":43}
+{"kind":"kill"}
+```
+
+`input` carries UTF-8 text (at most 64 KiB; empty text is ignored) and is sent
+verbatim to the shell. `resize` validates the same bounds as the query and is
+`denied` (without resizing) when out of range. `kill` ends the shell process.
+An unknown kind, malformed JSON, an oversized input or a process write/resize
+error answers one `denied` frame and leaves the socket open.
+
+Server to client frames, all carrying `"protocol": 1`:
+
+```json
+{"kind":"ready","protocol":1,"pid":4242,"cwd":"C:\\work","cols":120,"rows":30}
+{"kind":"output","protocol":1,"data":"<base64 bytes>"}
+{"kind":"exit","protocol":1,"exitCode":0}
+{"kind":"denied","protocol":1,"reason":"resize needs cols and rows within bounds"}
+```
+
+`ready` is sent once, after the process exists. `output.data` is padded base64
+of the merged PTY byte stream, so the client decodes bytes before interpreting
+UTF-8 or terminal control sequences. `exit` is sent when the monitor observes
+the process exit. Closing the browser socket kills the shell (`kill` is
+idempotent), so a closed tab cannot leave an unseen shell behind. The PTY writes
+no session events; a client inspecting history uses the command terminal §4.23
+or the event log.
+
+### 4.101 `GET /api/sessions/{id}/guard`
+
+Read-only safety posture for one session, used by the guard drawer and the
+session inspector:
+
+```json
+{
+  "sessionId": "s_…",
+  "autoReview": {
+    "active": true,
+    "mode": "auto",
+    "processCap": "auto",
+    "sandbox": "full-access"
+  },
+  "externalHooks": {
+    "files": ["…/.claude/hooks.json"],
+    "hooks": [
+      {"event":"PreToolUse","command":"echo pre","matcher":"shell","timeoutSec":12,"active":true},
+      {"event":"SessionStart","command":"echo start","timeoutSec":600,"active":false}
+    ],
+    "notes": ["external hooks: SessionStart has no matching seam in this runtime yet; its hooks are skipped"]
+  },
+  "terminal": {"command": true, "interactive": true}
+}
+```
+
+- `mode` is the session's recorded approval mode, falling back to the process
+  `default_approve` when none is recorded; `processCap` is that process default.
+- `active` is true only when `mode` is `auto` and `processCap` is not `never`.
+- `externalHooks` is produced by `h_agent_runtime::wiring::external_hooks::report`:
+  `files` lists the existing files among `.claude/hooks.json`,
+  `.claude/settings.json`, `.claude/settings.local.json` and
+  `.codex/hooks.json` (or the single `H_AGENT_HOOKS_CONFIG` path). `hooks` is
+  sorted by `event` then `command`, with `matcher` omitted when absent and
+  `active: false` for `SessionStart`/`SubagentStart`/`SubagentStop` (no seam
+  yet); `notes` carries parse/read warnings and skip notes, sorted and
+  deduplicated.
+- `terminal.command` reports whether the §4.23 command terminal is wired;
+  `terminal.interactive` reports whether §4.100 is wired. Neither says the
+  current session may use it — read-only session refusals still apply per route.
+- `404 not_found` for an unknown session. The route writes nothing and accepts
+  only `GET`.
 
 ## 5. Error envelope
 

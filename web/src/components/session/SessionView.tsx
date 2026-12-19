@@ -938,6 +938,8 @@ export function SessionView({
         onOpenGoal={() => setUtility('goal')}
         onOpenInbox={() => setUtility('inbox')}
         onOpenMaintenance={() => setUtility('maintenance')}
+        onOpenGuard={() => setUtility('guard')}
+        onOpenInspector={() => setUtility('inspector')}
         onBack={onBack}
       />
       <TaskBar

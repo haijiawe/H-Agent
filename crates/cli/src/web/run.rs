@@ -517,6 +517,10 @@ fn build_server_options(
     // remote session must not expose a capture route the model itself lacks.
     let desktop_preview =
         cfg!(windows) && run.sandbox == SandboxMode::FullAccess && remote_fs.is_none();
+    // A persistent PTY bypasses the workspace enforcer, so it is offered only
+    // when the host is already full-access and local. Evaluated before
+    // `remote_terminal` is moved into `new_terminal` below.
+    let pty_available = run.sandbox == SandboxMode::FullAccess && remote_terminal.is_none();
     let mut options = ServerOptions {
         addr: run.opts.addr.trim().to_string(),
         data_dir: PathBuf::from(run.cfg.data_dir.trim()),
@@ -545,6 +549,16 @@ fn build_server_options(
                 Arc::new(crate::terminal::Terminal::new(Arc::clone(&enforcer)))
                     as Arc<dyn h_agent_server::api::TerminalRunner>
             }))
+        },
+        // A persistent PTY bypasses the workspace enforcer, so it is offered
+        // only when the host is already full-access and local. Sandboxed and
+        // remote sessions keep the command terminal above.
+        new_pty: if pty_available {
+            Some(Arc::new(|_session: &str, request| {
+                crate::terminal::InteractiveTerminal::spawn(request)
+            }))
+        } else {
+            None
         },
         // A snapshot, not a query: plugins are loaded once, so what the model
         // can reach does not change while this process runs. Discovering it here

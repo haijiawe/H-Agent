@@ -65,3 +65,15 @@ ConPTY 买得到的是 `vim`、`htop`、进度条原地刷新。这些是**人�
   放 runner 而不是放前端，是因为**只有 runner 知道自己在哪个控制台上起了子进程**；协议与前端因此一行没改，也不必知道 936 是什么。起草时写的是"让帧改传字节、前端按代码页解码"，实现没走那条路。
   仍然做不到的：候选页里两个都能"干净"解码时（单字节页对任何字节都有个字母，无法自证），由候选顺序裁定——顺序来自控制台，不是猜出来的；真正的二进制输出照样会变成替换字符，因为这一层不猜"这不是文本"。
 - **不是沙箱的替代品。** 命令照样过 `crates/exec` 的沙箱钩子，enforcer 逐条装在子进程上；但它**没有超时**——一个 build 要多久就多久，面板不是"人在前面所以不用沙箱"的口子，也不是"反正有超时"的保证。
+
+## 7. 修订（2026-12-19）：并行增加持久交互 PTY
+
+§1、§2、§6 的"不提供持久 shell / 不是 PTY"约束仍然约束的是 **§3–§6 定义的命令终端 `/terminal`**，它一条命令一次运行、写两条事件、挂沙箱，未改变。
+
+在此之外新增了**第二个、显式受限**的产品面：`GET /api/sessions/{id}/pty`（`api.md` §4.100），给人在面板里开一个保持状态的交互 shell（REPL、ssh、`vim`/进度条类光标重绘由前端轻量缓冲解释）。边界如下：
+
+- **只在 full-access 且非远端会话的主机上接线。** CLI 仅在 `SandboxMode::FullAccess && remote_terminal.is_none()` 时注入 `Options.new_pty`；没有工厂时升级前 403，read-only 会话升级前 403。PTY 不能像逐命令终端那样被工作区沙箱包住，因此它不假装能：它只对本来就没有工作区沙箱的主机开放，是命令终端的平行能力，不是给沙箱会话开后门。
+- **不写事件日志。** 开 shell 之后每条按键不逐条落事件；需要可审计历史时继续走 `/terminal`（两条事件）或事件日志。PTY 会话的状态归浏览器连接所有：关 socket 即 `kill` 进程（幂等），监控线程退出，不留下不可见 shell。
+- **独立帧协议，字节流不混入命令终端。** 客户端发 `input{text}` / `resize{cols,rows}` / `kill`；服务端回 `ready{pid,cwd,cols,rows}`、`output{data}`（base64 合并 PTY 字节流，按字节而非 UTF-8 切块）、`exit{exitCode}`、`denied{reason}`。`cols/rows` 默认 120x30、钳制 20..400 × 5..200；`input` 上限 64 KiB。
+- **前端渲染器自足。** `web/src/state/workspace/ptyBuffer.ts` 处理 CR/LF/BS/Tab 与常用 CSI 光标/清屏/插删行序列，跨 chunk 的半截转义序列会暂存；不引入 xterm 依赖，也不把原始控制序列直接打印出来。UI 在 `TerminalPanel` 头部用「命令行 / 交互 PTY」切换，切回命令行再切回交互不会重连或杀死同一个 shell；卸载面板才清理。
+- **护栏可观测。** `GET /api/sessions/{id}/guard`（`api.md` §4.101）只读返回自动审查是否生效（需 `approve=auto` 且进程默认不是 `never`）、外部 Hook 发现结果（`.claude/*`、`.codex/hooks.json` 或 `H_AGENT_HOOKS_CONFIG`；`SessionStart`/`Subagent*` 标 `active:false` 并带 note）以及本主机是否提供命令行/交互终端两档，供「护栏与审查」面板展示。

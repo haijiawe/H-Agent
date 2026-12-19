@@ -44,6 +44,7 @@ import {
   type ProviderReport,
 } from '../providers/providers';
 import { parseBoards, type TeamBoardReport } from '../collaboration/teams';
+import { parseGuardReport, type SessionGuardReport } from '../control/guard';
 import {
   parseMcp,
   parseMcpOAuth,
@@ -466,6 +467,8 @@ export interface AgentApi {
   listSessions(options?: ListSessionsOptions): Promise<SessionList>;
   getSession(id: string): Promise<SessionDetail>;
   events(id: string, after: number, limit?: number, before?: number): Promise<EventsPage>;
+  /** Read-only guard posture: auto-review, external hooks and terminal modes. */
+  guard?(id: string): Promise<SessionGuardReport>;
   /** The session's raw JSONL log, for the `/download-log` command. */
   downloadLog(id: string): Promise<Blob>;
   /** Fold older history into a summary; false means nothing was worth folding. */
@@ -890,6 +893,12 @@ export class AgentClient implements AgentApi {
     const query = new URLSearchParams({ after: String(after), limit: String(limit) });
     if (before !== undefined) query.set('before', String(before));
     return this.request<EventsPage>(`/api/sessions/${encodeURIComponent(id)}/events?${query.toString()}`);
+  }
+
+  guard(id: string): Promise<SessionGuardReport> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(id)}/guard`).then(
+      parseGuardReport,
+    );
   }
 
   downloadLog(id: string): Promise<Blob> {
@@ -2112,6 +2121,17 @@ export function streamUrl(baseUrl: string, sessionId: string, after: number): st
  */
 export function terminalUrl(baseUrl: string, sessionId: string): string {
   return `${wsOrigin(baseUrl)}/api/sessions/${encodeURIComponent(sessionId)}/terminal`;
+}
+
+/** WebSocket URL for a persistent interactive PTY attached to one session. */
+export function ptyTerminalUrl(
+  baseUrl: string,
+  sessionId: string,
+  cols: number,
+  rows: number,
+): string {
+  const query = new URLSearchParams({ cols: String(cols), rows: String(rows) });
+  return `${wsOrigin(baseUrl)}/api/sessions/${encodeURIComponent(sessionId)}/pty?${query.toString()}`;
 }
 
 export const TOKEN_STORAGE_KEY = 'h-agent.token';

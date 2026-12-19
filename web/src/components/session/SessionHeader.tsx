@@ -37,6 +37,8 @@ export interface SessionHeaderProps {
   onOpenGoal?(): void;
   onOpenInbox?(): void;
   onOpenMaintenance?(): void;
+  onOpenGuard?(): void;
+  onOpenInspector?(): void;
   onBack(): void;
 }
 
@@ -62,6 +64,8 @@ export function SessionHeader({
   onOpenGoal,
   onOpenInbox,
   onOpenMaintenance,
+  onOpenGuard,
+  onOpenInspector,
   onBack,
 }: SessionHeaderProps) {
   const word = ui(STATUS_WORDS[status]);
@@ -85,6 +89,8 @@ export function SessionHeader({
     { id: 'schedules', label: '定时', glyph: '◷', open: onOpenSchedules },
     { id: 'inbox', label: '队列', glyph: '⇥', open: onOpenInbox },
     { id: 'maintenance', label: 'tool.worktree', glyph: '⑂', open: onOpenMaintenance },
+    { id: 'guard', label: '护栏', glyph: '⚖', open: onOpenGuard },
+    { id: 'inspector', label: '检查器', glyph: '≣', open: onOpenInspector },
   ].filter((tool) => tool.open !== undefined);
 
   return (

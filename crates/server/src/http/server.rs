@@ -34,8 +34,9 @@ use crate::ws::{
 };
 
 use crate::api::{
-    CancelToken, DeltaSink, EventWriter, Options, StaticSource, SteeringSource, TerminalOutcome,
-    TerminalRequest, TerminalRunner, TerminalSink, TurnContext, TurnRunner,
+    CancelToken, DeltaSink, EventWriter, Options, PtySink, PtySpawn, StaticSource,
+    SteeringSource, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink, TurnContext,
+    TurnRunner,
 };
 use crate::ratelimit::RateLimiter;
 use crate::teams;
@@ -49,6 +50,10 @@ include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 mod static_assets;
 #[path = "server/terminal.rs"]
 mod terminal;
+#[path = "server/pty.rs"]
+mod pty;
+#[path = "server/guard.rs"]
+mod guard;
 use self::static_assets::*;
 #[path = "server/http.rs"]
 mod http;

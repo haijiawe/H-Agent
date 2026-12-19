@@ -1,0 +1,306 @@
+/* Raw event inspector drawer. Two panes: a scannable event index and the
+ * verbatim JSON of the selected row. Uses the Morrow drawer tokens. */
+
+.hs-insp {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--ink);
+}
+
+.hs-insp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.hs-insp-heading {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.morrow-root .hs-insp-close,
+.morrow-root .hs-insp-refresh,
+.morrow-root .hs-insp-retry,
+.morrow-root .hs-insp-copy,
+.morrow-root .hs-insp-more {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.morrow-root .hs-insp-close {
+  padding-right: 0;
+}
+
+.morrow-root .hs-insp-follow {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.morrow-root .hs-insp-follow.is-on {
+  border-color: color-mix(in srgb, var(--good, #2f9e6e) 45%, var(--line));
+  background: color-mix(in srgb, var(--good, #2f9e6e) 14%, transparent);
+  color: var(--good, #2f9e6e);
+}
+
+.morrow-root .hs-insp-follow:disabled,
+.morrow-root .hs-insp-refresh:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.morrow-root .hs-insp-retry,
+.morrow-root .hs-insp-more,
+.morrow-root .hs-insp-copy {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.hs-insp-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 16px 18px;
+  overflow: auto;
+}
+
+.hs-insp-idle {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.hs-insp-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--bad, #c0392b) 40%, var(--line));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad, #c0392b) 8%, transparent);
+  font-size: 12px;
+}
+
+.hs-insp-error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hs-insp-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.hs-insp-search,
+.hs-insp-type {
+  height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.hs-insp-search {
+  flex: 1;
+  min-width: 120px;
+}
+
+.hs-insp-search:focus,
+.hs-insp-type:focus {
+  outline: none;
+  border-color: var(--accent, #6f7bd8);
+}
+
+.hs-insp-count {
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.hs-insp-warning {
+  margin: 0;
+  padding: 7px 16px;
+  background: color-mix(in srgb, var(--warn, #b7791f) 12%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.hs-insp-follow-note {
+  margin: 0;
+  padding: 6px 16px;
+  background: color-mix(in srgb, var(--good, #2f9e6e) 9%, transparent);
+  color: var(--ink-muted);
+  font-size: 11.5px;
+}
+
+.hs-insp-main {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 16px 16px;
+}
+
+.hs-insp-list {
+  display: flex;
+  flex: 0 0 42%;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.morrow-root .hs-insp-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.morrow-root .hs-insp-row:hover {
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.morrow-root .hs-insp-row.is-on {
+  border-color: color-mix(in srgb, var(--accent, #6f7bd8) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent, #6f7bd8) 13%, transparent);
+}
+
+.hs-insp-seq {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.hs-insp-row-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.hs-insp-ts {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+}
+
+.morrow-root .hs-insp-more {
+  flex: 0 0 auto;
+  align-self: stretch;
+  margin: 3px 0;
+  border-style: dashed;
+}
+
+.morrow-root .hs-insp-more.is-new {
+  border-color: color-mix(in srgb, var(--accent, #6f7bd8) 45%, var(--line));
+  color: var(--ink);
+}
+
+.hs-insp-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.hs-insp-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.hs-insp-detail-meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hs-insp-detail-type {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.hs-insp-detail-time {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.hs-insp-json {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.hs-insp-detail > .hs-insp-idle {
+  padding: 10px;
+}
+
+@media (max-width: 900px) {
+  .hs-insp-main {
+    flex-direction: column;
+  }
+
+  .hs-insp-list {
+    flex: 0 0 auto;
+    max-height: 42%;
+  }
+}

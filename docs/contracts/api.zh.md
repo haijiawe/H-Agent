@@ -237,6 +237,8 @@ the Rust signatures live in the crates' README.md files.
 | 108 | `GET` | `/api/workbenches/{slug}` | 一份定义，包含提示词正文 | `200` |
 | 109 | `PUT` | `/api/workbenches/{slug}` | 替换一份可编辑定义；`DELETE` 删除自定义包 | `200` |
 | 110 | `POST` | `/api/shutdown` | 请求常驻宿主在在飞回合结束后停止 | `202` |
+| 111 | `GET` | `/api/sessions/{id}/pty` | WebSocket：一条常驻交互 shell（仅完全访问宿主） | `101` |
+| 112 | `GET` | `/api/sessions/{id}/guard` | 只读的自动审查、外部 Hook 与终端姿态 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1154,7 +1156,8 @@ GET /api/sessions/{id}/search?q=needle&limit=50
 ### 4.23 `GET /api/sessions/{id}/terminal`（WebSocket）
 
 一个人在键盘前，一次一行命令；stdout 与 stderr 边产生边回传。它不是 shell：没有 PTY，
-没有持久会话，也没有交互 stdin（见 `docs/decisions/14-adr-terminal.md` §6）。
+没有持久会话，也没有交互 stdin（见 `docs/decisions/14-adr-terminal.md` §6）。常驻交互
+shell 见 §4.100。
 
 ```
 GET /api/sessions/{id}/terminal
@@ -2845,6 +2848,91 @@ bundle 返回 `404`。
 没有桌面面的进程（嵌入的 server、只读会话或远程会话）两条路由都返回
 `501 not_implemented`。截屏失败返回 `500 internal`，`error.message` 带系统原因。
 非 `GET` 返回 `405`。
+
+### 4.100 `GET /api/sessions/{id}/pty`（WebSocket）
+
+一条常驻交互 shell（真实 PTY：Windows 上为 ConPTY，Unix 上为 POSIX PTY），支持按键输入、
+光标定位输出与尺寸调整。它与 §4.23 是不同的产品面：命令终端保留两条已记事件与逐命令
+沙箱，PTY 不记录逐键事件，因此只在宿主以完全访问启动且不是远端会话时开放。
+
+```
+GET /api/sessions/{id}/pty?cols=120&rows=30
+Sec-WebSocket-Protocol: h-agent.v1
+```
+
+查询参数 `cols` 与 `rows` 设置初始网格；默认 `120x30`，列钳制到 `20..400`，行钳制到
+`5..200`。握手与 §4.8/§4.23 使用同一个 `ws_upgrade`。拒绝发生在升级**之前**，以 JSON
+错误返回：
+
+- `403 forbidden` —— 该宿主没有接入 PTY 工厂（沙箱化或只读服务；消息会点名完全访问与
+  命令终端），或会话是 `read-only`（`"this session is read-only: switch to a wider
+  permission preset first"`）。
+- `404 not_found` —— 未知会话 id。
+- `409 conflict` —— 会话工作区在此宿主上已不存在。
+
+客户端 → 服务端帧：
+
+```json
+{"kind":"input","text":"ls\r"}
+{"kind":"resize","cols":132,"rows":43}
+{"kind":"kill"}
+```
+
+`input` 携带 UTF-8 文本（最多 64 KiB；空文本忽略），原样发给 shell。`resize` 校验与查询
+参数相同的边界，越界时返回 `denied`（且不调整尺寸）。`kill` 结束 shell 进程。未知 kind、
+非法 JSON、超大输入或进程写/调整尺寸失败都会回答一帧 `denied`，并保持 socket 打开。
+
+服务端 → 客户端帧，均携带 `"protocol": 1`：
+
+```json
+{"kind":"ready","protocol":1,"pid":4242,"cwd":"C:\\work","cols":120,"rows":30}
+{"kind":"output","protocol":1,"data":"<base64 bytes>"}
+{"kind":"exit","protocol":1,"exitCode":0}
+{"kind":"denied","protocol":1,"reason":"resize needs cols and rows within bounds"}
+```
+
+`ready` 在进程存在后发送一次。`output.data` 是合并后 PTY 字节流的带填充 base64，客户端
+必须先解码字节，再解释 UTF-8 或终端控制序列。监控线程观察到进程退出时发送 `exit`。关闭
+浏览器 socket 会杀掉 shell（`kill` 幂等），因此关掉的标签页不会留下看不见的 shell。PTY
+不写会话事件；要检查历史的客户端使用 §4.23 命令终端或事件日志。
+
+### 4.101 `GET /api/sessions/{id}/guard`
+
+一个会话的只读安全姿态，供护栏抽屉与会话检查器使用：
+
+```json
+{
+  "sessionId": "s_…",
+  "autoReview": {
+    "active": true,
+    "mode": "auto",
+    "processCap": "auto",
+    "sandbox": "full-access"
+  },
+  "externalHooks": {
+    "files": ["…/.claude/hooks.json"],
+    "hooks": [
+      {"event":"PreToolUse","command":"echo pre","matcher":"shell","timeoutSec":12,"active":true},
+      {"event":"SessionStart","command":"echo start","timeoutSec":600,"active":false}
+    ],
+    "notes": ["external hooks: SessionStart has no matching seam in this runtime yet; its hooks are skipped"]
+  },
+  "terminal": {"command": true, "interactive": true}
+}
+```
+
+- `mode` 是会话记录的审批模式，未记录时回落到进程的 `default_approve`；`processCap` 是
+  该进程默认值。
+- 仅当 `mode` 为 `auto` 且 `processCap` 不是 `never` 时 `active` 为 true。
+- `externalHooks` 由 `h_agent_runtime::wiring::external_hooks::report` 生成：`files` 列出
+  `.claude/hooks.json`、`.claude/settings.json`、`.claude/settings.local.json` 与
+  `.codex/hooks.json` 中存在的文件（或单一的 `H_AGENT_HOOKS_CONFIG` 路径）。`hooks` 按
+  `event` 再按 `command` 排序；没有 matcher 时省略；`SessionStart`/`SubagentStart`/
+  `SubagentStop` 标记 `active: false`（尚无接缝）；`notes` 携带解析/读取警告与跳过说明，
+  排序并去重。
+- `terminal.command` 表示 §4.23 命令终端是否接入；`terminal.interactive` 表示 §4.100
+  是否接入。两者都不表示当前会话一定能用 —— 只读会话的拒绝仍按路由生效。
+- 未知会话返回 `404 not_found`。该路由不写入任何内容，只接受 `GET`。
 
 ## 5. 错误信封
 

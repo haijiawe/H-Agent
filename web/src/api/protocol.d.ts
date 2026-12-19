@@ -404,6 +404,48 @@ export interface TerminalDeniedFrame {
   reason: string;
 }
 
+export interface PtyInputFrame {
+  kind: string;
+  text: string;
+}
+
+export interface PtyResizeFrame {
+  kind: string;
+  cols: number;
+  rows: number;
+}
+
+export interface PtyKillFrame {
+  kind: string;
+}
+
+export interface PtyReadyFrame {
+  kind: string;
+  protocol: number;
+  pid: number;
+  cwd: string;
+  cols: number;
+  rows: number;
+}
+
+export interface PtyOutputFrame {
+  kind: string;
+  protocol: number;
+  data: string;
+}
+
+export interface PtyExitFrame {
+  kind: string;
+  protocol: number;
+  exitCode: number;
+}
+
+export interface PtyDeniedFrame {
+  kind: string;
+  protocol: number;
+  reason: string;
+}
+
 export interface MemoryEntry {
   v: number;
   seq: number;

@@ -261,7 +261,7 @@ impl Server {
         let segments: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
         if segments.len() == 3
             && request.method == "GET"
-            && (segments[2] == "stream" || segments[2] == "terminal")
+            && (segments[2] == "stream" || segments[2] == "terminal" || segments[2] == "pty")
         {
             let Some(stream) = stream else {
                 return Some(error_response(
@@ -275,6 +275,12 @@ impl Server {
             return if segments[2] == "stream" {
                 match self.handle_stream(request, stream, segments[1]) {
                     Ok(None) => None, // upgraded: handle_stream owns the connection now
+                    Ok(Some(response)) => Some(response),
+                    Err(failure) => Some(failure.into_response()),
+                }
+            } else if segments[2] == "pty" {
+                match self.handle_pty(request, stream, segments[1]) {
+                    Ok(None) => None, // upgraded: handle_pty owns the connection now
                     Ok(Some(response)) => Some(response),
                     Err(failure) => Some(failure.into_response()),
                 }

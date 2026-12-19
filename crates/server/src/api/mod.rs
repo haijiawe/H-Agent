@@ -161,6 +161,41 @@ pub struct TerminalOutcome {
     pub message: String,
 }
 
+/// Bytes merged from a persistent terminal's output stream.
+///
+/// The callback runs on the PTY reader thread, so it must not block: a slow
+/// sink stalls the child's terminal.
+pub trait PtySink: Send + Sync {
+    fn output(&self, bytes: &[u8]);
+}
+
+/// How to open one persistent interactive terminal.
+pub struct PtySpawn {
+    /// Absolute directory inside the session workspace, already resolved by
+    /// the server. The shell starts here and may later `cd` on its own.
+    pub cwd: PathBuf,
+    pub cols: u16,
+    pub rows: u16,
+    pub sink: Arc<dyn PtySink>,
+}
+
+/// One live interactive shell owned by a browser socket.
+///
+/// `poll_exit` is called from a monitor thread while the connection thread
+/// writes input and resizes. Implementations serialize that access, and
+/// `kill` must be idempotent because both the monitor and a closing socket can
+/// reach it.
+pub trait PtyProcess: Send {
+    fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<()>;
+    fn kill(&mut self);
+    fn poll_exit(&mut self) -> Option<i32>;
+    fn pid(&self) -> u32;
+}
+
+pub type PtyFactory =
+    Arc<dyn Fn(&str, PtySpawn) -> Result<Box<dyn PtyProcess>> + Send + Sync>;
+
 /// Runs one terminal command line for one session.
 ///
 /// Implementations must be usable from the connection thread and must return
@@ -197,6 +232,9 @@ pub struct Options {
     /// read-only session refuses it. The CLI supplies the process-starting half
     /// because this crate must not know how to spawn anything.
     pub new_terminal: Option<Arc<dyn Fn(&str) -> Arc<dyn TerminalRunner> + Send + Sync>>,
+    /// `None` means no interactive PTY: a PTY cannot be wrapped by the
+    /// workspace sandbox, so the CLI supplies this only for full-access hosts.
+    pub new_pty: Option<PtyFactory>,
     pub static_source: StaticSource,
     pub poll_interval: Duration,
     pub ping_interval: Duration,
@@ -300,6 +338,7 @@ impl Default for Options {
             token: String::new(),
             new_runner: None,
             new_terminal: None,
+            new_pty: None,
             static_source: StaticSource::Embedded,
             poll_interval: Duration::from_millis(25),
             ping_interval: Duration::from_secs(30),

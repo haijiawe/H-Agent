@@ -22,9 +22,12 @@ use std::time::{Duration, Instant};
 
 use h_agent_core::Result;
 use h_agent_exec::{
-    console_code_pages, decode_pages, is_lead_byte, Command, Pipe, Stream as ExecStream,
+    console_code_pages, decode_pages, is_lead_byte, Command, Pipe, PtyOptions, PtySession,
+    Stream as ExecStream,
 };
-use h_agent_server::api::{TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink};
+use h_agent_server::api::{
+    PtyProcess, PtySpawn, TerminalOutcome, TerminalRequest, TerminalRunner, TerminalSink,
+};
 
 /// How much of each stream `terminal/end` keeps.
 ///
@@ -77,6 +80,92 @@ impl TerminalRunner for Terminal {
             command = command.cmd_line(line);
         }
         run_prepared(command, request, sink, started)
+    }
+}
+
+/// A persistent interactive shell attached to a real pseudoterminal.
+///
+/// The command terminal above runs one line under the workspace sandbox and
+/// exits. A PTY cannot be wrapped by that enforcer (ConPTY and Unix openpty
+/// both create the child themselves), so the web host only installs this
+/// factory in `full-access`; sandboxed sessions keep the command terminal.
+pub struct InteractiveTerminal;
+
+struct InteractiveProcess {
+    session: PtySession,
+}
+
+impl InteractiveTerminal {
+    pub fn spawn(request: PtySpawn) -> Result<Box<dyn PtyProcess>> {
+        let (command, args) = interactive_shell();
+        let sink = request.sink;
+        let observe: h_agent_exec::Observer = Arc::new(move |_stream, bytes| {
+            sink.output(bytes);
+        });
+        let session = PtySession::start(PtyOptions {
+            command,
+            args,
+            dir: Some(request.cwd.to_string_lossy().into_owned()),
+            cols: request.cols,
+            rows: request.rows,
+            observe: Some(observe),
+        })?;
+        Ok(Box::new(InteractiveProcess { session }))
+    }
+}
+
+impl PtyProcess for InteractiveProcess {
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.session.write(bytes)
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        self.session.resize(cols, rows)
+    }
+
+    fn kill(&mut self) {
+        let _ = self.session.kill();
+    }
+
+    fn poll_exit(&mut self) -> Option<i32> {
+        let status = self.session.status();
+        if status.running {
+            None
+        } else {
+            Some(status.exit_code.unwrap_or(-1))
+        }
+    }
+
+    fn pid(&self) -> u32 {
+        self.session.pid()
+    }
+}
+
+/// The shell a person expects when they open a terminal on this host.
+fn interactive_shell() -> (String, Vec<String>) {
+    if let Ok(explicit) = std::env::var("H_AGENT_SHELL") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return (trimmed.to_string(), Vec::new());
+        }
+    }
+    #[cfg(windows)]
+    {
+        // powershell.exe ships with every supported Windows version. ConPTY
+        // gives it a real console, so line editing and colours work.
+        ("powershell.exe".to_string(), vec!["-NoLogo".to_string()])
+    }
+    #[cfg(unix)]
+    {
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_string());
+        (shell, vec!["-i".to_string()])
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        ("sh".to_string(), Vec::new())
     }
 }
 

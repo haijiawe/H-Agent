@@ -925,7 +925,7 @@ impl Server {
     fn session_methods(action: &str) -> Option<&'static str> {
         match action {
             "events" | "log" | "inbox" | "todos" | "usage" | "activity" | "delivery"
-            | "checkpoints" | "files" | "diff" | "search" | "stream" => Some("GET"),
+            | "checkpoints" | "files" | "diff" | "search" | "stream" | "guard" => Some("GET"),
             "delete" | "fork" | "messages" | "retry" | "cancel" | "steer" | "workbench"
             | "approve" | "permission" | "rename" | "archive" | "command" | "compact"
             | "feedback" | "revert" => Some("POST"),
@@ -955,6 +955,7 @@ impl Server {
             "activity" => self.handle_activity(request, segments[1]),
             "subagents" => self.handle_subagents(segments[1]),
             "delivery" => self.handle_delivery(segments[1]),
+            "guard" => self.handle_guard(segments[1]),
             "worktrees" => self.handle_worktrees(request, segments[1]),
             "checkpoints" => self.handle_checkpoints(segments[1]),
             "files" => self.handle_workspace_files(request, segments[1]),
