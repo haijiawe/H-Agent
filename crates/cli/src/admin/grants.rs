@@ -93,7 +93,15 @@ pub struct Grants {
 /// Both lists are absolute and possibly empty. `allow_net` comes from
 /// [`Config::sandbox_allow_net`], which is `false` unless the file says `true`.
 pub fn effective(cfg: &Config) -> Grants {
-    let home = home_dir();
+    effective_with_home(cfg, home_dir())
+}
+
+/// Same as [`effective`], with the home directory named by the caller.
+///
+/// Tests use a temporary home so the default read-grant scan never depends on
+/// which files happen to live on a developer or CI machine, nor on whether a
+/// cold directory walk crosses its time budget.
+fn effective_with_home(cfg: &Config, home: Option<PathBuf>) -> Grants {
     let read = match &cfg.sandbox_access.read {
         Some(explicit) => expand_all(explicit, home.as_deref()),
         None => candidates(home.as_deref(), READ_CANDIDATES)
@@ -348,22 +356,36 @@ mod tests {
 
     #[test]
     fn an_explicit_true_wins_over_the_default() {
+        let home = std::env::temp_dir().join(format!(
+            "agent-grants-home-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".cargo")).expect("create cargo dir");
+        std::fs::create_dir_all(home.join(".rustup")).expect("create rustup dir");
+
+        let baseline = effective_with_home(&Config::defaults(), Some(home.clone()));
+        assert!(
+            baseline.read.iter().any(|path| path.ends_with(".rustup")),
+            "a small temporary home must contribute its rustup grant: {:?}",
+            baseline.read
+        );
         let mut cfg = Config::defaults();
         cfg.sandbox_access.network = Some(true);
-        let grants = effective(&cfg);
+        let grants = effective_with_home(&cfg, Some(home.clone()));
         assert!(grants.allow_net, "an explicit true must be honoured");
-        // And it does not disturb the paths: one member's presence is not a
-        // statement about the other two. Windows AppContainer consumes read
-        // grants; the restricted-token fallback ignores them, but the resolver
-        // still keeps the same defaults a network-neutral config resolves so a
-        // later AppContainer run can use them. Compare against the baseline
-        // rather than asserting non-empty: on a CI runner whose `~/.cargo` and
-        // `~/.rustup` exceed the cheap-tree cap every default may be skipped.
-        let baseline = effective(&Config::defaults());
+        // One member's presence is not a statement about the other two:
+        // flipping the network switch must leave the resolved path grants
+        // untouched.
         assert_eq!(
             grants.read, baseline.read,
             "`network: true` must not change the default read grants"
         );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
