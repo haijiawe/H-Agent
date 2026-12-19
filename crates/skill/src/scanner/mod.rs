@@ -29,7 +29,11 @@ pub struct Skill {
     pub path: String,
     /// File body, loaded only by [`Skill::load`].
     pub body: String,
-    /// Sorted relative paths of sibling regular files, excluding `SKILL.md`.
+    /// Sorted relative paths (forward slashes) of the regular files inside the
+    /// skill directory, excluding the root `SKILL.md`. The scan walks nested
+    /// directories at most four path parts deep and lists at most 200 files;
+    /// hidden entries (a leading `.`), symlinked directories and broken
+    /// symlinks are skipped.
     pub files: Vec<String>,
 }
 
@@ -261,14 +265,19 @@ fn scan_dir(fs: &dyn Fs, dir: &str, set: &mut Set, providers: &mut BTreeMap<Stri
         return;
     }
 
-    let files = match list_files(fs, dir) {
-        Ok(files) => files,
+    let (files, truncated) = match list_files(fs, dir) {
+        Ok(listed) => listed,
         Err(err) => {
             set.warnings
                 .push(format!("{dir}: cannot list files: {}", describe_io(&err)));
-            Vec::new()
+            (Vec::new(), false)
         }
     };
+    if truncated {
+        set.warnings.push(format!(
+            "{dir}: more than {MAX_LISTED_FILES} files; only the first {MAX_LISTED_FILES} are listed"
+        ));
+    }
     providers.insert(name.clone(), dir.to_string());
     set.skills.push(Skill {
         name,
@@ -280,29 +289,82 @@ fn scan_dir(fs: &dyn Fs, dir: &str, set: &mut Set, providers: &mut BTreeMap<Stri
     });
 }
 
-/// Only regular sibling files, relative and sorted; `SKILL.md` is excluded.
-fn list_files(fs: &dyn Fs, dir: &str) -> io::Result<Vec<String>> {
+/// How many parts (`a/b/c/file.md` is four) a listed relative path may have.
+/// Deeper directories are not walked: the list is a hint for the model, not a
+/// mirror of a tree that could be a checkout of thousands of files.
+const MAX_LISTED_PATH_PARTS: usize = 4;
+/// Most relative paths one skill reports. The scan warns when a directory
+/// holds more instead of cutting the list silently.
+const MAX_LISTED_FILES: usize = 200;
+
+/// Regular files inside the skill directory, relative and sorted, at most
+/// [`MAX_LISTED_PATH_PARTS`] parts long. The root `SKILL.md` and hidden entries
+/// (a leading `.`) are excluded; a symlink is listed only when it points at a
+/// regular file, and symlinked directories are never followed. An unreadable
+/// subdirectory is skipped instead of failing the whole list.
+///
+/// The second value is true when the directory holds more than
+/// [`MAX_LISTED_FILES`] files and the returned list was cut at that cap.
+fn list_files(fs: &dyn Fs, dir: &str) -> io::Result<(Vec<String>, bool)> {
     let mut files = Vec::new();
-    for entry in fs.read_dir(Path::new(dir))? {
-        let Entry {
-            name,
-            is_dir,
-            is_symlink,
-        } = entry;
-        if name == SKILL_FILE_NAME || is_dir {
+    walk_files(fs, Path::new(dir), "", 0, &mut files)?;
+    files.sort();
+    let truncated = files.len() > MAX_LISTED_FILES;
+    if truncated {
+        files.truncate(MAX_LISTED_FILES);
+    }
+    Ok((files, truncated))
+}
+
+/// Collects the entries of `dir` under `prefix` (empty at the skill root).
+/// `depth` counts the directory parts already in `prefix`.
+fn walk_files(
+    fs: &dyn Fs,
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    files: &mut Vec<String>,
+) -> io::Result<()> {
+    let mut entries = fs.read_dir(dir)?;
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    for Entry {
+        name,
+        is_dir,
+        is_symlink,
+    } in entries
+    {
+        if files.len() > MAX_LISTED_FILES {
+            // One past the cap is enough to know the list has to be cut.
+            return Ok(());
+        }
+        if name.starts_with('.') || (depth == 0 && name == SKILL_FILE_NAME) {
             continue;
         }
+        let relative = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let full = dir.join(&name);
         if is_symlink {
-            let full = format!("{dir}/{name}");
-            match fs.metadata(Path::new(&full)) {
-                Ok(Meta { is_dir: true }) | Err(_) => continue,
-                Ok(_) => {}
+            // A link to a regular file is listed like the file; a link to a
+            // directory could lead outside the skill or loop, so it is not.
+            if let Ok(Meta { is_dir: false }) = fs.metadata(&full) {
+                files.push(relative);
             }
+            continue;
         }
-        files.push(name);
+        if is_dir {
+            if depth + 1 < MAX_LISTED_PATH_PARTS {
+                // An unreadable subdirectory costs its own files, not the
+                // rest of the list.
+                let _ = walk_files(fs, &full, &relative, depth + 1, files);
+            }
+            continue;
+        }
+        files.push(relative);
     }
-    files.sort();
-    Ok(files)
+    Ok(())
 }
 
 fn real_key(fs: &dyn Fs, path: &Path) -> String {
@@ -554,7 +616,7 @@ mod tests {
     fn cases() -> Vec<ScanCase> {
         vec![
             ScanCase {
-                name: "basic with sorted files, subdirectory not listed",
+                name: "basic lists sorted files including nested ones",
                 files: vec![
                     ("root/alpha/SKILL.md", valid("alpha", "An alpha skill")),
                     ("root/alpha/zeta.md", "z".to_string()),
@@ -564,7 +626,7 @@ mod tests {
                 dirs: vec![],
                 roots: vec!["root"],
                 seam: Seam::None,
-                want_skills: vec!["alpha: An alpha skill [mid.txt zeta.md]"],
+                want_skills: vec!["alpha: An alpha skill [examples/deep/inner mid.txt zeta.md]"],
                 want_skipped: vec![],
                 want_warnings: vec![],
             },
@@ -1127,10 +1189,84 @@ mod tests {
         fs.metadata_dirs.push("link-to-dir".to_string());
         fs.metadata_errors
             .push(("broken-link".to_string(), io::ErrorKind::NotFound));
+        let (files, truncated) = list_files(&fs, dir).expect("list");
+        assert_eq!(files, vec!["notes.txt".to_string()]);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn list_files_walks_nested_directories_with_a_depth_cap() {
+        let tree = TempTree::new("nested");
+        tree.write("r/s/SKILL.md", &valid("s", "Nested"));
+        tree.write("r/s/top.md", "top");
+        tree.write("r/s/refs/guide.md", "guide");
+        tree.write("r/s/refs/.draft.md", "hidden file");
+        tree.write("r/s/.git/config", "hidden dir");
+        // a/b/c/deep.md is four parts and stays; one part deeper is cut.
+        tree.write("r/s/a/b/c/deep.md", "deep");
+        tree.write("r/s/a/b/c/d/too-deep.md", "cut");
+        let set = scan(&[tree.path("r")]).expect("scan");
+        assert_eq!(set.skills.len(), 1);
         assert_eq!(
-            list_files(&fs, dir).expect("list"),
-            vec!["notes.txt".to_string()]
+            set.skills[0].files,
+            vec![
+                "a/b/c/deep.md".to_string(),
+                "refs/guide.md".to_string(),
+                "top.md".to_string()
+            ]
         );
+        assert_eq!(set.warnings, Vec::<String>::new());
+        assert_invariants(&set);
+    }
+
+    #[test]
+    fn list_files_caps_the_count_and_the_scan_warns() {
+        let tree = TempTree::new("cap");
+        tree.write("r/s/SKILL.md", &valid("s", "Many"));
+        for index in 0..(MAX_LISTED_FILES + 5) {
+            tree.write(&format!("r/s/f{index:03}.txt"), "x");
+        }
+        let set = scan(&[tree.path("r")]).expect("scan");
+        assert_eq!(set.skills.len(), 1);
+        let files = &set.skills[0].files;
+        assert_eq!(files.len(), MAX_LISTED_FILES);
+        assert_eq!(files.first().map(String::as_str), Some("f000.txt"));
+        let last = format!("f{:03}.txt", MAX_LISTED_FILES - 1);
+        assert_eq!(files.last().map(String::as_str), Some(last.as_str()));
+        assert_eq!(
+            set.warnings,
+            vec![format!(
+                "{}: more than {MAX_LISTED_FILES} files; only the first {MAX_LISTED_FILES} are listed",
+                display(&tree.path("r/s"))
+            )]
+        );
+        assert_invariants(&set);
+    }
+
+    #[test]
+    fn list_files_skips_an_unreadable_subdirectory_but_keeps_the_rest() {
+        let dir = "/virtual/skill";
+        let mut fs = FakeFs::default();
+        fs.read_dir_overrides.push((
+            dir.to_string(),
+            vec![
+                Entry {
+                    name: "notes.txt".to_string(),
+                    is_dir: false,
+                    is_symlink: false,
+                },
+                Entry {
+                    name: "blocked".to_string(),
+                    is_dir: true,
+                    is_symlink: false,
+                },
+            ],
+        ));
+        fs.read_dir_errors
+            .push((format!("{dir}/blocked"), io::ErrorKind::PermissionDenied));
+        let (files, truncated) = list_files(&fs, dir).expect("list");
+        assert_eq!(files, vec!["notes.txt".to_string()]);
+        assert!(!truncated);
     }
 
     #[test]

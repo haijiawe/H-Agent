@@ -7,7 +7,7 @@
 
 ### 5.1 内置工具
 
-本构建在本地无条件注册的固定十八件（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算：
+本构建在本地无条件注册的固定十九件（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect` 只读本地文件，远端集合里没有它）：
 
 | 工具 | 做什么 |
 | --- | --- |
@@ -19,6 +19,7 @@
 | `fs_grep` | 按正则搜索文件内容；可对一次工作区外搜索请求审批 |
 | `read_image` | 把一张图片读进对话；可对一次工作区外读取请求审批 |
 | `read_pdf` | 提取 PDF 的文本层，可用 `pages` 选页、`max_chars` 限预算；加密文件拒绝，扫描件明确说没有文本；不做 OCR、解密或页面渲染 |
+| `data_inspect` | 描述一张表而不是查询：读 ≤32 MiB 的 UTF-8 CSV/TSV/JSON/Markdown 表，返回行列数、列名、推断类型、空值计数与有界样本（`rows` 默认 8、上限 50）；只在本地注册 |
 | `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `H_AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
 | `shell` | 在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制 |
 | `todo_write` | 维护本轮的任务清单 |
@@ -315,6 +316,14 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 | 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `h-agent plugin new|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
 | 市场 | 带摘要校验的安装、能发现篡改的卸载 | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
 
+`skill` 工具用一份 schema 暴露所有已装技能：描述里列出最多 24 个技能的名字与一句话简介
+（`{"list": true}` 可随时列出完整名册）；`{"name": ...}` 加载正文，并在末尾附上
+`Skill directory: <技能目录绝对路径>` 与 `Files in this skill's directory: <相对路径列表>`
+——清单会走进子目录（最多 4 段、最多 200 个文件，隐藏项、指向目录的符号链接与坏链接不列，
+超出时扫描写一条告警）；`{"file": "references/guide.md"}` 按相对路径读其中一个附件，不能
+跳出技能目录。`general` 工作台把 `skill` 放进 `core`：装了技能后它的 schema（以及名册）
+每一步都直接广告；一个技能都没装时工具不注册，`core` 里这个名字只是空项，工作台照常可用。
+
 #### 市场：本地插件包
 
 `market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。
@@ -466,7 +475,8 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 
 `general` 与 `coding` 都声明了 `search: true` 和一份 `core`：`core` 的工具每一步直接广告，
 其余工具只出现在原生工具目录里，模型按名字发 `tool_search` 加载 schema 后再调用。`general`
-的 `core` 是跨行业常用工具，`repo_map`、`worktree`、`verify` 这类编码长尾留给 `coding` 或按需加载。
+的 `core` 是跨行业常用工具（含 `skill`：装了技能时技能名册随它每一步可见），`repo_map`、
+`worktree`、`verify` 这类编码长尾留给 `coding` 或按需加载。
 
 解析是**拒绝式**的：`tools` 必填（漏写等于完全不限制）、key 是闭集（`tool:` 这种 typo 会被拒，
 而不是被忽略）、`slug` 必须等于目录名。

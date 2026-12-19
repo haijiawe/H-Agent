@@ -118,9 +118,7 @@ impl Tool for SkillTool {
         if out.is_empty() && loaded.files.is_empty() {
             out = format!("Skill {name:?} has an empty body.");
         }
-        if !loaded.files.is_empty() {
-            out = append_file_list(out, &loaded.files);
-        }
+        out = append_skill_footer(out, &loaded.dir, &loaded.files);
         let (text, cut) = truncate(&out, effective_limits(self.limits));
         let mut result = ToolResult::ok(text);
         result.truncated = cut;
@@ -128,6 +126,9 @@ impl Tool for SkillTool {
         result
             .meta
             .insert("files".into(), json!(loaded.files.len()));
+        if !loaded.dir.trim().is_empty() {
+            result.meta.insert("dir".into(), json!(loaded.dir));
+        }
         result
     }
 }
@@ -218,15 +219,21 @@ impl SkillTool {
             }
         };
         if meta.is_dir() {
+            let under = files_under(&skill.files, want);
+            let listed = if under.is_empty() {
+                skill.files.clone()
+            } else {
+                under
+            };
             return ToolResult::error(
                 CODE_IO_ERROR,
                 format!(
                     "{SKILL_TOOL_NAME}: {want:?} is a directory in skill {:?}, not a file; its files are: {}",
                     skill.name,
-                    if skill.files.is_empty() {
+                    if listed.is_empty() {
                         "none".to_string()
                     } else {
-                        skill.files.join(", ")
+                        listed.join(", ")
                     }
                 ),
             );
@@ -251,14 +258,47 @@ impl SkillTool {
     }
 }
 
-fn append_file_list(body: String, files: &[String]) -> String {
+/// Appends where the skill lives on disk and the relative paths of the files
+/// inside it. The directory is what lets a script shipped with a skill run by
+/// absolute path (the session's working directory is the workspace, not the
+/// skill); the file list is relative to that directory, `/`-joined on every OS.
+fn append_skill_footer(body: String, dir: &str, files: &[String]) -> String {
+    let dir = dir.trim();
+    let mut lines: Vec<String> = Vec::new();
+    if !dir.is_empty() {
+        lines.push(format!("Skill directory: {dir}"));
+    }
+    if !files.is_empty() {
+        lines.push(format!(
+            "Files in this skill's directory: {}",
+            files.join(", ")
+        ));
+    }
+    if lines.is_empty() {
+        return body;
+    }
     let mut out = body;
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    out.push_str("Files in this skill's directory: ");
-    out.push_str(&files.join(", "));
+    out.push_str(&lines.join("\n"));
     out
+}
+
+/// The listed files below `dir` when the caller named a subdirectory of the
+/// skill (`references`, `references/`, `references\\methods`). Both separators
+/// are accepted because the model may write either; the scan stores `/`.
+fn files_under(files: &[String], dir: &str) -> Vec<String> {
+    let normalized = dir.trim().trim_matches(|ch| ch == '/' || ch == '\\');
+    if normalized.is_empty() || normalized == "." {
+        return files.to_vec();
+    }
+    let prefix = format!("{}/", normalized.replace('\\', "/"));
+    files
+        .iter()
+        .filter(|file| file.starts_with(&prefix))
+        .cloned()
+        .collect()
 }
 
 fn describe(err: &h_agent_tool::PathError) -> String {
@@ -267,7 +307,7 @@ fn describe(err: &h_agent_tool::PathError) -> String {
 
 fn skill_description(names: &[String], by_name: &BTreeMap<String, Skill>) -> String {
     let mut out = String::from(
-        "Load an installed skill: the full instructions for a task, kept in a skill directory. Call with {\"name\": ...}; pass \"file\" to read one auxiliary file from that skill's directory. Call with {\"list\": true} to list the installed skills without loading one.",
+        "Load an installed skill: the full instructions for a task, kept in a skill directory. Call with {\"name\": ...}; the result names the skill's directory on disk and lists its files (relative paths), and pass \"file\" to read one of them. Call with {\"list\": true} to list the installed skills without loading one.",
     );
     if names.is_empty() {
         out.push_str(" No skills are installed in this session.");

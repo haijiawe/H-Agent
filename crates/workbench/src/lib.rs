@@ -103,7 +103,14 @@ mod tests {
             general.search,
             "general must load long-tail tools on demand"
         );
-        for name in ["fs_read", "fs_write", "shell", "web_fetch", "data_inspect"] {
+        for name in [
+            "skill",
+            "fs_read",
+            "fs_write",
+            "shell",
+            "web_fetch",
+            "data_inspect",
+        ] {
             assert!(
                 general.core.iter().any(|tool| tool == name),
                 "general core must carry {name}"

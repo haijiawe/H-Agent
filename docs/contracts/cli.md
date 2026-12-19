@@ -407,9 +407,9 @@ the session log is opened; if that fails the command exits `1` with
 The same value is passed to the agent (recorded in `session/start`) and to the
 tool executor.
 
-Eighteen tools are registered locally no matter what: the six file/process tools
+Nineteen tools are registered locally no matter what: the six file/process tools
 (`fs_read`, `fs_write`, `fs_edit`, `fs_apply_patch`, `fs_glob`, `fs_grep`),
-`read_image`, `read_pdf`, `read_media`, `shell`, `todo_write`, `progress`, `environment`, `verify`, `present`,
+`read_image`, `read_pdf`, `read_media`, `data_inspect`, `shell`, `todo_write`, `progress`, `environment`, `verify`, `present`,
 `worktree`, `checkpoint` and `repo_map`. `job` joins when an enforcer is supplied, because a
 background command must not become a second way to run unconfined; `session_trace`
 and the three context tools join when a session log is supplied; `browser_check`
@@ -473,13 +473,13 @@ model reads the tool list and knows what this turn can do. A bad `caFile` costs
 `--json` `tools` is the sorted name list of everything advertised, bridges
 included. A misconfigured MCP server or skill root is never fatal: that bridge
 contributes nothing and writes one warning to stderr. The table below is the
-policy for the eighteen unconditional tools, the sandbox-gated `job`, the four
+policy for the nineteen unconditional tools, the sandbox-gated `job`, the four
 that ride on a session log, the conditional platform tools, and the `skill`
 and `subagent` bridges.
 
 | Tool | Sandbox policy `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`, `fs_glob`, `fs_grep`, `read_image`, `read_pdf`, `read_media`, `repo_map` | allow | allow | allow |
+| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `read_image`, `read_pdf`, `read_media`, `repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`, `fs_edit`, `fs_apply_patch` | deny | allow inside the workspace | allow |
 | `checkpoint` | deny | allow | allow |

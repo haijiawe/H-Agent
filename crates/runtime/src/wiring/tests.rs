@@ -762,6 +762,99 @@ fn skill_file_read_refuses_to_escape_the_skill_directory() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn skill_load_reports_the_directory_and_nested_files() {
+    let root = std::env::temp_dir().join(format!("agent-skill-dir-{}", std::process::id()));
+    let dir = root.join("alpha");
+    std::fs::create_dir_all(dir.join("references")).expect("create skill dir");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: alpha\ndescription: A\n---\nUse the guide.\n",
+    )
+    .expect("write skill");
+    std::fs::write(dir.join("references").join("guide.md"), "guide").expect("write guide");
+    std::fs::write(dir.join("run.py"), "print(1)").expect("write script");
+    // The scanner normalises separators to `/`, so the fixture does too.
+    let dir_text = dir.to_str().expect("utf-8 path").replace('\\', "/");
+    let mut entry = skill("alpha", "A", &dir_text);
+    entry.files = vec!["references/guide.md".to_string(), "run.py".to_string()];
+    let tool = skill_tool(
+        SkillSet {
+            skills: vec![entry],
+            skipped: Vec::new(),
+            warnings: Vec::new(),
+        },
+        DefaultLimits,
+    );
+
+    let out = tool.call(Call::new(
+        "c1",
+        SKILL_TOOL_NAME,
+        json!({"name":"alpha"}),
+        ".",
+    ));
+    assert!(out.is_ok(), "{}", out.output);
+    assert!(out.output.contains("Use the guide."), "{}", out.output);
+    assert!(
+        out.output.contains(&format!("Skill directory: {dir_text}")),
+        "the directory is what lets a bundled script run by absolute path: {}",
+        out.output
+    );
+    assert!(
+        out.output
+            .contains("Files in this skill's directory: references/guide.md, run.py"),
+        "{}",
+        out.output
+    );
+    assert_eq!(
+        out.meta.get("dir").and_then(Value::as_str),
+        Some(dir_text.as_str()),
+        "{}",
+        out.output
+    );
+    assert_eq!(out.meta.get("files").and_then(Value::as_u64), Some(2));
+
+    // Naming a subdirectory lists only the files below it.
+    let out = tool.call(Call::new(
+        "c2",
+        SKILL_TOOL_NAME,
+        json!({"name":"alpha","file":"references"}),
+        ".",
+    ));
+    assert_eq!(out.code, h_agent_tool::CODE_IO_ERROR, "{}", out.output);
+    assert!(out.output.contains("references/guide.md"), "{}", out.output);
+    assert!(
+        !out.output.contains("run.py"),
+        "a subdirectory lists only its own files: {}",
+        out.output
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_skill_without_a_directory_adds_no_footer() {
+    let builtin = builtin_computer_use_skill();
+    let tool = skill_tool_with_builtins(SkillSet::default(), DefaultLimits, vec![builtin]);
+    let out = tool.call(Call::new(
+        "c1",
+        SKILL_TOOL_NAME,
+        json!({"name": "computer-use"}),
+        ".",
+    ));
+    assert!(out.is_ok(), "{}", out.output);
+    assert!(
+        !out.output.contains("Skill directory:"),
+        "an in-memory skill has no directory to name: {}",
+        out.output
+    );
+    assert!(
+        !out.output.contains("Files in this skill's directory:"),
+        "{}",
+        out.output
+    );
+}
+
 // -----------------------------------------------------------------------
 // The three bridges: what they add to a turn, and what gates them.
 //
@@ -2129,6 +2222,79 @@ fn a_skill_tool_is_allowed_in_every_sandbox_mode() {
             got[0].2
         );
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn general_workbench_advertises_an_installed_skill_tool_up_front() {
+    let set = h_agent_workbench::builtin().expect("builtin packs");
+    let general = set.get("general").expect("general");
+    assert!(
+        general.core.iter().any(|name| name == "skill"),
+        "general core must keep the skill tool visible every step: {:?}",
+        general.core
+    );
+
+    let dir = scratch("general-skill-core");
+
+    // No skill installed: the core name has no registry entry and the pack
+    // still builds; the runner simply advertises nothing under that name.
+    // Pin the roots so a skill installed in the real home directory cannot
+    // leak into this arm.
+    let empty_root = dir.join("empty-skills");
+    std::fs::create_dir_all(&empty_root).expect("create empty skills root");
+    let mut cfg = Config::defaults();
+    cfg.skills.roots = vec![empty_root.to_string_lossy().into_owned()];
+    let mut options = build_options(&cfg, &dir, ".");
+    options.workbench = Some(general);
+    let wired = build(options).expect("general builds without any installed skill");
+    assert!(wired.registry.lookup(SKILL_TOOL_NAME).is_none());
+    assert!(!wired
+        .runner()
+        .specs()
+        .iter()
+        .any(|spec| spec.name == SKILL_TOOL_NAME));
+
+    // With one skill installed the schema (and the roster in its description)
+    // is sent every step instead of hiding behind tool_search.
+    let skill_dir = dir.join("skills").join("audit-demo");
+    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: audit-demo\ndescription: a general-workbench probe\n---\n\n# Probe\n",
+    )
+    .expect("write skill");
+    cfg.skills.roots = vec![dir.join("skills").to_string_lossy().into_owned()];
+    let mut options = build_options(&cfg, &dir, ".");
+    options.workbench = Some(general);
+    let wired = build(options).expect("build");
+    let capability = wired
+        .capabilities()
+        .into_iter()
+        .find(|cap| cap.name == SKILL_TOOL_NAME)
+        .expect("the installed skill registers the tool");
+    assert!(
+        !capability.deferred,
+        "general must advertise the skill tool every step, not hide it behind tool_search"
+    );
+    assert!(
+        wired
+            .runner()
+            .specs()
+            .iter()
+            .any(|spec| spec.name == SKILL_TOOL_NAME),
+        "the runner must send the skill schema up front"
+    );
+    let prompt = wired.system("");
+    assert!(
+        prompt.contains("`repo_map` —"),
+        "the long-tail catalog is still rendered: {prompt}"
+    );
+    assert!(
+        !prompt.contains("`skill` —"),
+        "a core tool is not repeated in the catalog: {prompt}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

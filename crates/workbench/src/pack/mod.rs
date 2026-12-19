@@ -439,7 +439,7 @@ fn walk(fs: &dyn Fs, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result
     Ok(())
 }
 
-/// The four packs compiled into the binary, used when no root has any.
+/// The built-in packs compiled into the binary, used when no root has any.
 ///
 /// Fallible rather than panicking: these files are parsed like any other, and a
 /// broken one is a build bug that must be loud at the call site, not a panic in

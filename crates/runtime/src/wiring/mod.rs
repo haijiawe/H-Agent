@@ -102,7 +102,7 @@ const SKILL_TOOL_SCHEMA: &str = r#"{
   "type": "object",
   "properties": {
     "name": {"type": "string", "description": "Name of the skill to load."},
-    "file": {"type": "string", "description": "Optional path of an auxiliary file inside that skill's directory (for example \"reference.md\"). Omit to get the skill body."},
+    "file": {"type": "string", "description": "Optional relative path of an auxiliary file inside that skill's directory (for example \"references/guide.md\"). The loaded skill names its directory and lists its files. Omit to get the skill body."},
     "list": {"type": "boolean", "description": "List the installed skills and their descriptions without loading one. When true, name is optional."}
   },
   "anyOf": [

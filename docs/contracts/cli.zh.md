@@ -365,8 +365,8 @@ stdout/stderr 的分工是契约：
 退出 `1`，而不是回退到一个空路径。同一个值被传给 agent（记录在 `session/start` 里）和工具
 执行器。
 
-本地无论什么配置都注册十八个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
-`read_image`、`read_media`、`read_pdf`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint` 与 `repo_map`。
+本地无论什么配置都注册十九个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
+`read_image`、`read_pdf`、`read_media`、`data_inspect`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint` 与 `repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
 加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
@@ -409,13 +409,13 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 能做什么。一个坏的 `caFile` 会让 `web_fetch` 和 `web_search` 缺席，并往 stderr 写一条警告。
 
 `--json` 的 `tools` 是所宣告的一切的排序名字列表，桥接包含在内。一个配置坏了的 MCP 服务器或
-技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那十八个无条件
+技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那十九个无条件
 工具、受执行器门控的 `job`、搭在会话日志上的那四个工具、条件式平台工具，以及 `skill` 与
 `subagent` 两个桥接的策略。
 
 | 工具 | 沙箱策略 `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`、`fs_glob`、`fs_grep`、`read_image`、`read_pdf`、`read_media`、`repo_map` | allow | allow | allow |
+| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`read_image`、`read_pdf`、`read_media`、`repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`、`fs_edit`、`fs_apply_patch` | deny | allow，但仅限工作区内部 | allow |
 | `checkpoint` | deny | allow | allow |
