@@ -671,9 +671,7 @@ fn call_path_arg(call: &Call) -> CallPath {
             path,
             state: PathState::Ok,
         },
-        Err(error) if crate::path::is_outside(&error) => {
-            CallPath::new(path, PathState::Outside)
-        }
+        Err(error) if crate::path::is_outside(&error) => CallPath::new(path, PathState::Outside),
         // An unreadable path (for example a dangling symlink) falls back to the
         // lexical path; the filesystem tools will fail their own resolve, and
         // the policy does not widen an allow rule because resolution failed.

@@ -354,10 +354,9 @@ mod tests {
             .expect("plugin assets carry a CSP");
         assert!(csp.contains("sandbox allow-scripts"), "{csp}");
         assert!(!csp.contains("allow-same-origin"), "{csp}");
-        assert!(entry
-            .headers
-            .iter()
-            .any(|(name, value)| name.eq_ignore_ascii_case("X-Content-Type-Options") && value == "nosniff"));
+        assert!(entry.headers.iter().any(|(name, value)| name
+            .eq_ignore_ascii_case("X-Content-Type-Options")
+            && value == "nosniff"));
         assert_eq!(handle_get(&dir, &["demo", "..", "secret.txt"]).status, 400);
         assert_eq!(handle_get(&dir, &["missing"]).status, 404);
         let _ = fs::remove_dir_all(&dir);

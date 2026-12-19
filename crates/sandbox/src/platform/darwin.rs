@@ -80,7 +80,8 @@ impl Platform for DarwinPlatform {
             None
         };
         let proxy_url = proxy.as_ref().and_then(|proxy| proxy.tcp_url());
-        let profile_path = write_profile(&seatbelt_profile(spec, proxy.as_ref().map(|p| p.port())))?;
+        let profile_path =
+            write_profile(&seatbelt_profile(spec, proxy.as_ref().map(|p| p.port())))?;
         Ok(Box::new(SeatbeltEnforcer {
             profile_path,
             proxy_url,

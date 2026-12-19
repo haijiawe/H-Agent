@@ -375,6 +375,21 @@ fn reject(client: &mut dyn Write, reason: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    fn read_response_head(reader: &mut impl Read) -> String {
+        // Read byte-by-byte until the blank line so tunneled bytes that arrive
+        // in the same TCP segment (common on macOS) stay in the stream for the
+        // caller's read_exact instead of being swallowed by a wide read.
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            reader
+                .read_exact(&mut byte)
+                .expect("read the proxy response head");
+            head.push(byte[0]);
+        }
+        String::from_utf8_lossy(&head).into_owned()
+    }
+
     #[test]
     fn exact_and_wildcard_hosts_match_but_suffix_tricks_do_not() {
         let allow = vec!["api.example.com".to_string(), "*.trusted.test".to_string()];
@@ -433,12 +448,10 @@ mod tests {
                 .as_bytes(),
             )
             .expect("send CONNECT");
-        let mut reply = [0u8; 64];
-        let read = client.read(&mut reply).expect("read the proxy answer");
+        let reply = read_response_head(&mut client);
         assert!(
-            String::from_utf8_lossy(&reply[..read]).starts_with("HTTP/1.1 200"),
-            "the allowed CONNECT must be established: {}",
-            String::from_utf8_lossy(&reply[..read])
+            reply.starts_with("HTTP/1.1 200"),
+            "the allowed CONNECT must be established: {reply}"
         );
         client.write_all(b"ping").expect("send tunneled bytes");
         let mut answer = [0u8; 4];
@@ -455,12 +468,10 @@ mod tests {
                 b"CONNECT blocked.example.com:80 HTTP/1.1\r\nHost: blocked.example.com\r\n\r\n",
             )
             .expect("send a denied CONNECT");
-        let mut reply = [0u8; 64];
-        let read = denied.read(&mut reply).expect("read the denial");
+        let reply = read_response_head(&mut denied);
         assert!(
-            String::from_utf8_lossy(&reply[..read]).starts_with("HTTP/1.1 403"),
-            "a host outside the allowlist must be rejected: {}",
-            String::from_utf8_lossy(&reply[..read])
+            reply.starts_with("HTTP/1.1 403"),
+            "a host outside the allowlist must be rejected: {reply}"
         );
     }
 
@@ -494,9 +505,11 @@ mod tests {
                 .as_bytes(),
             )
             .expect("send CONNECT");
-        let mut reply = [0u8; 64];
-        let read = client.read(&mut reply).expect("read the proxy answer");
-        assert!(String::from_utf8_lossy(&reply[..read]).starts_with("HTTP/1.1 200"));
+        let reply = read_response_head(&mut client);
+        assert!(
+            reply.starts_with("HTTP/1.1 200"),
+            "the allowed CONNECT over the unix socket must be established: {reply}"
+        );
         client.write_all(b"ping").expect("send tunneled bytes");
         let mut answer = [0u8; 4];
         client.read_exact(&mut answer).expect("read tunneled bytes");

@@ -87,9 +87,8 @@ impl TerminalRunner for HoldRunner {
 }
 
 /// The factory the server calls once per session — `Options.new_terminal`'s type.
-type TerminalFactory = Option<
-    Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>,
->;
+type TerminalFactory =
+    Option<Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>>;
 
 struct Fixture {
     addr: String,

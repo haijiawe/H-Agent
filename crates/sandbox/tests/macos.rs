@@ -295,9 +295,8 @@ fn network_allowlist_only_reaches_listed_hosts_through_the_proxy() {
         if let Ok((mut stream, _)) = upstream.accept() {
             let mut request = [0u8; 1024];
             let _ = stream.read(&mut request);
-            let _ = stream.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-            );
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         }
     });
     let allowed_marker = workspace.join("allowlisted.txt");

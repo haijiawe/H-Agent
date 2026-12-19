@@ -159,9 +159,8 @@ impl Fixture {
         } else {
             None
         };
-        type TerminalFactory = Option<
-    Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>,
->;
+        type TerminalFactory =
+            Option<Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>>;
         let new_terminal: TerminalFactory = if offer_terminal {
             Some(Arc::new(|_session: &str, _mode: &str| {
                 Some(Arc::new(NoopRunner) as Arc<dyn TerminalRunner>)

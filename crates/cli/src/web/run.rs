@@ -549,8 +549,10 @@ fn build_server_options(
             None
         } else if let Some(remote) = remote_terminal {
             Some(Arc::new(move |_session: &str, _mode: &str| {
-                Some(Arc::new(crate::terminal::RemoteTerminal::new(remote.clone()))
-                    as Arc<dyn h_agent_server::api::TerminalRunner>)
+                Some(
+                    Arc::new(crate::terminal::RemoteTerminal::new(remote.clone()))
+                        as Arc<dyn h_agent_server::api::TerminalRunner>,
+                )
             }))
         } else {
             // Select the enforcer for the session's own recorded sandbox, not

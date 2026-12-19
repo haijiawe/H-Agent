@@ -308,7 +308,11 @@ fn a_keyring_of_another_generation_or_shape_is_refused_whole() {
         .as_bytes(),
     )
     .expect_err("a post-quantum key that is not 1952 bytes");
-    assert!(short_pq.message().contains("1952"), "{}", short_pq.message());
+    assert!(
+        short_pq.message().contains("1952"),
+        "{}",
+        short_pq.message()
+    );
     let twice = TrustedKeys::parse(
         format!(
             r#"{{"version":2,"keys":[
@@ -346,7 +350,11 @@ fn both_halves_of_the_hybrid_signature_must_verify() {
         },
     )
     .expect_err("a wrong Ed25519 half is refused even with a valid ML-DSA-65 half");
-    assert!(error.message().contains(ERR_SIGNATURE_INVALID), "{}", error.message());
+    assert!(
+        error.message().contains(ERR_SIGNATURE_INVALID),
+        "{}",
+        error.message()
+    );
 
     let mut bad_ml_dsa = pristine.clone();
     bad_ml_dsa.ml_dsa65 = flip_base64(&bad_ml_dsa.ml_dsa65);
@@ -361,7 +369,11 @@ fn both_halves_of_the_hybrid_signature_must_verify() {
         },
     )
     .expect_err("a wrong ML-DSA-65 half is refused even with a valid Ed25519 half");
-    assert!(error.message().contains(ERR_SIGNATURE_INVALID), "{}", error.message());
+    assert!(
+        error.message().contains(ERR_SIGNATURE_INVALID),
+        "{}",
+        error.message()
+    );
     assert!(!store.bundle_dir("signed-plugin").exists());
 }
 

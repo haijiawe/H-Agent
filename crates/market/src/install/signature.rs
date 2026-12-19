@@ -55,7 +55,9 @@
 //!   with version 2.
 
 use h_agent_core::codec::{base64_decode, base64_encode_padded};
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature as MlDsaSignature, Verifier};
+use ml_dsa::{
+    EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature as MlDsaSignature, Verifier,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
@@ -288,7 +290,10 @@ pub fn verify(bundle: &Bundle, keys: &TrustedKeys) -> h_agent_core::Result<Strin
     let Some(pq_public_key) = base64_decode(&key.ml_dsa65) else {
         return Err(invalid_with(
             ERR_TRUSTED_KEYS,
-            format!("key {:?} has an ML-DSA-65 public key that is not standard base64", key.id),
+            format!(
+                "key {:?} has an ML-DSA-65 public key that is not standard base64",
+                key.id
+            ),
         ));
     };
     if pq_public_key.len() != ML_DSA_65_PUBLIC_KEY_BYTES {
@@ -358,15 +363,31 @@ pub fn verify(bundle: &Bundle, keys: &TrustedKeys) -> h_agent_core::Result<Strin
     {
         return Err(invalid("Ed25519"));
     }
-    let encoded_key = EncodedVerifyingKey::<MlDsa65>::try_from(pq_public_key.as_slice())
-        .map_err(|_| invalid_with(ERR_TRUSTED_KEYS, format!("key {:?} has an invalid ML-DSA-65 public key", key.id)))?;
+    let encoded_key =
+        EncodedVerifyingKey::<MlDsa65>::try_from(pq_public_key.as_slice()).map_err(|_| {
+            invalid_with(
+                ERR_TRUSTED_KEYS,
+                format!("key {:?} has an invalid ML-DSA-65 public key", key.id),
+            )
+        })?;
     let verifying_key = ml_dsa::VerifyingKey::<MlDsa65>::decode(&encoded_key);
-    let encoded_signature = EncodedSignature::<MlDsa65>::try_from(pq_bytes.as_slice())
-        .map_err(|_| invalid_with(ERR_SIGNATURE_SHAPE, format!("{} {}: invalid ML-DSA-65 signature encoding", bundle.name, bundle.version)))?;
+    let encoded_signature =
+        EncodedSignature::<MlDsa65>::try_from(pq_bytes.as_slice()).map_err(|_| {
+            invalid_with(
+                ERR_SIGNATURE_SHAPE,
+                format!(
+                    "{} {}: invalid ML-DSA-65 signature encoding",
+                    bundle.name, bundle.version
+                ),
+            )
+        })?;
     let Some(pq_signature) = MlDsaSignature::<MlDsa65>::decode(&encoded_signature) else {
         return Err(invalid("ML-DSA-65"));
     };
-    if verifying_key.verify(message.as_bytes(), &pq_signature).is_err() {
+    if verifying_key
+        .verify(message.as_bytes(), &pq_signature)
+        .is_err()
+    {
         return Err(invalid("ML-DSA-65"));
     }
     Ok(key.id.clone())
