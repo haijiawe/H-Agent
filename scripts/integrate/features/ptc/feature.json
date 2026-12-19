@@ -2,6 +2,6 @@
   "id": "ptc",
   "order": 35,
   "label": "PTC 语句级脚本工具",
-  "description": "可选启用 run_script（Config.ptc.enabled，默认关闭）：一次模型调用运行 JavaScript 程序，内部用 tools.<name>(args) 调用同一套受策略、审批和日志约束的工具；ptc.agents 另控脚本内子代理",
+  "description": "可选启用 run_script（Config.ptc.enabled，默认关闭）：一次模型调用运行 JavaScript 程序，内部用 tools.<name>(args) 调用同一套受策略、审批和日志约束的工具；ptc.root 提供只暴露 run_script 的根模式（紧凑 SDK 摘要 + help(name) 按需 schema），ptc.agents 另控脚本内子代理",
   "crates": []
 }

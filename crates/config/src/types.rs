@@ -772,6 +772,14 @@ pub struct Config {
 pub struct PtcConfig {
     /// Whether `run_script` is registered at all.
     pub enabled: bool,
+    /// Root-only presentation. When true (and `enabled` is true), the model is
+    /// shown only `run_script`; every other tool remains registered and can be
+    /// called from inside a script as `tools.<name>(args)`. The system prompt
+    /// carries a compact SDK summary instead of every tool schema, and the
+    /// script built-in `help(name)` returns one tool's full schema on demand.
+    /// Off by default, and requires `enabled: true`: enabling the engine is one
+    /// decision, hiding the normal tool surface is another.
+    pub root: bool,
     /// Heap ceiling for one script, in mebibytes. Zero means the default.
     pub memory_mb: u64,
     /// Wall clock for one script, in milliseconds. Zero means the default. The
@@ -822,6 +830,7 @@ impl Default for PtcConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            root: false,
             memory_mb: 64,
             wall_ms: 20_000,
             agents: false,

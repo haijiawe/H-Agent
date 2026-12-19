@@ -16,6 +16,10 @@ use h_agent_server::memory_route;
 /// natural checkpoints, saying what was found or finished and what comes next.
 pub const PROGRESS_RULE: &str = "For multi-step work, call the `progress` tool with a 1–2 sentence update before starting and at natural checkpoints so the person you work for can follow along. Say what you just found or finished, and what you're doing next.";
 
+/// Progress guidance in PTC root mode, where `progress` is not directly
+/// advertised and must be called from inside `run_script`.
+pub const PROGRESS_RULE_PTC_ROOT: &str = "For multi-step work, call `tools.progress({...})` inside `run_script` with a 1–2 sentence update before starting and at natural checkpoints so the person you work for can follow along, or use `phase(name, detail)` / `log(message, level)` in the script. Say what you just found or finished, and what you're doing next.";
+
 /// The system prompt with the repository's standing instructions and the
 /// memories the model is allowed to see.
 ///
@@ -90,6 +94,7 @@ pub fn system_with_memory_query_and_tools_opt(
         PromptFlags {
             tooling,
             progress_updates: true,
+            ptc_root: false,
         },
     )
 }
@@ -103,6 +108,9 @@ pub struct PromptFlags {
     /// `context.progressUpdates`: ask the model to post short progress notes
     /// through the `progress` tool before starting and at natural checkpoints.
     pub progress_updates: bool,
+    /// The turn runs in PTC root mode: only `run_script` is advertised, and
+    /// tool guidance names use the script SDK instead of direct calls.
+    pub ptc_root: bool,
 }
 
 /// The same prompt, with explicit switches for tools and multi-step progress
@@ -120,13 +128,19 @@ pub fn system_with_memory_query_and_tools_with(
     let PromptFlags {
         tooling,
         progress_updates,
+        ptc_root,
     } = flags;
-    let mut out = h_agent_runtime::wiring::system_for_with_tools(pack, base, tools);
+    let mut out =
+        h_agent_runtime::wiring::system_for_with_tools_mode(pack, base, tools, ptc_root && tooling);
     out.push_str("\n\n");
     out.push_str(TRUST_RULE);
     if tooling && progress_updates {
         out.push_str("\n\n");
-        out.push_str(PROGRESS_RULE);
+        out.push_str(if ptc_root {
+            PROGRESS_RULE_PTC_ROOT
+        } else {
+            PROGRESS_RULE
+        });
     }
     // A pack that grants no tools is a conversation pack. Repository
     // instructions describe how to change this tree; injecting them into a
@@ -138,11 +152,19 @@ pub fn system_with_memory_query_and_tools_with(
         }
     }
     if !conversation_only {
-        out.push_str(
-            "\n\nMemory: the `memory` tool is available. When the user states a durable preference, \
-             constraint, or project fact that should survive this session, store one short entry. \
-             Never store secrets, tokens, or transient task state.",
-        );
+        if ptc_root {
+            out.push_str(
+                "\n\nMemory: the `memory` tool is available inside `run_script` as `tools.memory({...})`. When the user states a durable preference, \
+                 constraint, or project fact that should survive this session, store one short entry. \
+                 Never store secrets, tokens, or transient task state.",
+            );
+        } else {
+            out.push_str(
+                "\n\nMemory: the `memory` tool is available. When the user states a durable preference, \
+                 constraint, or project fact that should survive this session, store one short entry. \
+                 Never store secrets, tokens, or transient task state.",
+            );
+        }
     }
     let mut entries = Vec::new();
     // A conversation pack has no tools, so it also gets no workspace-scoped
@@ -191,9 +213,15 @@ pub fn system_with_memory_query_and_tools_with(
         out.push_str(&lines.join("\n"));
         out.push_str("\n</memory>\n");
         if !conversation_only {
-            out.push_str(
-                "\nUse the `memory` tool to recall more, remember a new fact, or forget one.",
-            );
+            if ptc_root {
+                out.push_str(
+                    "\nUse `tools.memory({...})` inside `run_script` to recall more, remember a new fact, or forget one.",
+                );
+            } else {
+                out.push_str(
+                    "\nUse the `memory` tool to recall more, remember a new fact, or forget one.",
+                );
+            }
         }
     }
     out
@@ -406,11 +434,54 @@ mod tests {
     }
 
     #[test]
+    fn ptc_root_guidance_names_the_script_sdk_instead_of_direct_calls() {
+        let dir = scratch("ptc-root-guidance");
+        let workspace = dir.join("workspace");
+        fs::create_dir_all(&workspace).expect("workspace");
+        fs::write(workspace.join("AGENTS.md"), "ROOT-RULE").expect("agents");
+        let set = h_agent_workbench::builtin().expect("builtin");
+        let general = set.get("general").expect("general pack");
+        let tools = vec![h_agent_llm::ToolSpec {
+            name: "fs_read".into(),
+            description: "Read a file".into(),
+            schema: serde_json::json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"]
+            }),
+        }];
+        let prompt = system_with_memory_query_and_tools_with(
+            Some(general),
+            "base",
+            &dir,
+            &workspace.to_string_lossy(),
+            "",
+            &tools,
+            PromptFlags {
+                tooling: true,
+                progress_updates: true,
+                ptc_root: true,
+            },
+        );
+        assert!(prompt.contains("## PTC 根模式"), "{prompt}");
+        assert!(prompt.contains("`fs_read(path: string)`"), "{prompt}");
+        assert!(prompt.contains(PROGRESS_RULE_PTC_ROOT), "{prompt}");
+        assert!(prompt.contains("`tools.memory({...})`"), "{prompt}");
+        assert!(prompt.contains("ROOT-RULE"), "{prompt}");
+        assert!(
+            !prompt.contains("For multi-step work, call the `progress` tool"),
+            "root mode must not ask for a direct progress call: {prompt}"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn progress_guidance_is_on_for_tooling_and_switchable() {
         let dir = scratch("progress-guidance");
         let flags = |tooling, progress_updates| PromptFlags {
             tooling,
             progress_updates,
+            ptc_root: false,
         };
         let on = system_with_memory_query_and_tools_with(
             None,

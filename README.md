@@ -46,7 +46,7 @@
 | **沙箱与审批** | Windows 默认 AppContainer（package SID 管文件、`internetClient` 管网络、Job Object 管进程树与资源），无 AppContainer 时回退写受限令牌；Linux bwrap 优先 / 严格网络 allowlist / Landlock 回退；macOS `sandbox-exec`；一个约束都装不上就拒绝启动 |
 | **会话生命周期** | 中断恢复、继续、分叉、压缩、检查点恢复、定时提问、标题刷新、导入、SQLite FTS5 检索 |
 | **多模型与语音** | OpenAI-compatible、Anthropic、Gemini、Responses；共用 SSE、取消和用量记录；语音输入与朗读可接多 Provider STT/TTS |
-| **工具与扩展** | 内置工具、PTC `run_script`（结构化结果 / 后台作业 / 取消）、MCP（含 `h-agent mcp import` 跨工具导入）、Skills、工作台、专家名册、动态 UI 插件、Office 页面渲染与公式重算 |
+| **工具与扩展** | 内置工具、PTC `run_script`（结构化结果 / 后台作业 / 取消 / 只暴露 `run_script` 的根模式与按需 schema）、MCP（含 `h-agent mcp import` 跨工具导入）、Skills、工作台、专家名册、动态 UI 插件、Office 页面渲染与公式重算 |
 | **子代理与团队** | 子代理目录、一次性 / fork / 进程后端、实时信箱与取消、结构化回执、并行 worker、共享任务板（租约与 CAS）；长任务可以拆开跑 |
 | **自动化与外围** | 生命周期 Hook（含外部 Hook 可视化）、连接器账号、Webhook/IM 回复桥、GitHub/GitLab forge、分享 / LiveShare、电脑操作治理 |
 | **Web 构建台** | 历史会话 / 最近活动、会话与子代理对话、右栏团队 / 任务计划 / 上下文账 / 本轮改动；可停靠文件工作台、运行、计划、手稿、轨迹、后台任务、改动、浏览器预览、桌面投屏和终端（行式终端 + `full-access` 下的持久交互 PTY） |
@@ -128,7 +128,7 @@ GNU make 的机器上可用；没有 make 时直接跑 `check.ps1`，不要声�
 - **任意语言 sidecar**：拉起 `h-agent web`，通过 HTTP/WebSocket 协议 1 使用完整产品面。
 - **让 agent 帮你选装**：目标项目加载 [`skills/h-agent-install/SKILL.md`](skills/h-agent-install/SKILL.md)，或运行 `node scripts/integrate/install-agent.mjs --list` 查看功能目录并让用户勾选。
 
-功能目录按模块分文件夹放在 [`scripts/integrate/features/`](scripts/integrate/features/)（`basic`、`llm`、`tools`、`plugins`、`ptc`、`sandbox`、`workbench`、`approval`、`hooks`、`store`、`multi-agent`、`periphery`、`sidecar-ui`）。其中 `plugins` 说明如何把其他项目自己的工具通过进程外插件、MCP 或 Rust `Tool` 接进内核，`ptc` 说明可选的 `run_script` 语句级脚本工具。详见 [接入内核](docs/guides/33-integrating-kernel.md) 与 [内核基础](docs/guides/32-kernel-basics.md)。
+功能目录按模块分文件夹放在 [`scripts/integrate/features/`](scripts/integrate/features/)（`basic`、`llm`、`tools`、`plugins`、`ptc`、`sandbox`、`workbench`、`approval`、`hooks`、`store`、`multi-agent`、`periphery`、`sidecar-ui`）。其中 `plugins` 说明如何把其他项目自己的工具通过进程外插件、MCP 或 Rust `Tool` 接进内核，`ptc` 说明可选的 `run_script` 语句级脚本工具及其 `ptc.root` 根模式（模型只看到 `run_script`，内部工具经 `tools.<name>(args)` 调用）。详见 [接入内核](docs/guides/33-integrating-kernel.md) 与 [内核基础](docs/guides/32-kernel-basics.md)。
 
 ## 自我进化
 

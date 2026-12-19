@@ -134,6 +134,7 @@ test('plugins and ptc modules generate actionable integration docs and kernel sk
   );
   const module = fs.readFileSync(path.join(target, 'src', 'h_agent_integration.rs'), 'utf8');
   assert.match(module, /cfg\.ptc\.enabled = true;/);
+  assert.match(module, /cfg\.ptc\.root = true;/);
   assert.match(module, /impl h_agent_kernel::Tool for HostTool/);
   assert.match(module, /pub fn with_host_tool/);
   assert.match(module, /Class::Read/);
@@ -144,12 +145,14 @@ test('plugins and ptc modules generate actionable integration docs and kernel sk
   assert.match(doc, /PTC 脚本工具/);
   assert.match(doc, /run_script/);
   assert.match(doc, /cfg\.ptc\.enabled = true/);
+  assert.match(doc, /cfg\.ptc\.root = true/);
   fs.rmSync(target, { recursive: true, force: true });
 
   const sidecar = tempDir('extensions-sidecar');
   install({ target: sidecar, mode: 'sidecar', features: resolveFeatures('plugins,ptc', null), hAgent: SOURCE, dryRun: false, force: false });
   const sidecarDoc = fs.readFileSync(path.join(sidecar, 'H-AGENT-INTEGRATION.md'), 'utf8');
   assert.match(sidecarDoc, /h-agent config set ptc\.enabled true/);
+  assert.match(sidecarDoc, /h-agent config set ptc\.root true/);
   assert.match(sidecarDoc, /h-agent sdk/);
   assert.equal(fs.existsSync(path.join(sidecar, 'src', 'h_agent_integration.rs')), false);
   fs.rmSync(sidecar, { recursive: true, force: true });

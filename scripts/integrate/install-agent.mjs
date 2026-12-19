@@ -276,6 +276,7 @@ function generatedModule(features, mode) {
   const configBody = ptc
     ? `    let mut cfg = h_agent_kernel::Config::default();
     cfg.ptc.enabled = true;
+    // cfg.ptc.root = true; // root mode: advertise only run_script + compact SDK summary
     // cfg.ptc.agents = true; // opt in to agent()/agents() inside scripts
     cfg`
     : `    h_agent_kernel::Config::default()`;
@@ -357,9 +358,9 @@ function generatedDoc({ mode, features, crates, sourceDir, connectors = [] }) {
       '每个内部调用仍经过策略、审批、输出预算和事件日志。脚本默认最多 64 MiB 堆 / 20 秒墙钟，支持 `runInBackground` 后台作业。',
       '',
       ...(mode === 'kernel'
-        ? ['生成的 `default_config()` 已设置 `cfg.ptc.enabled = true`；需要脚本内启动子代理时再显式设置 `cfg.ptc.agents = true`。']
-        : ['启用：`h-agent config set ptc.enabled true`；需要脚本内启动子代理时再运行 `h-agent config set ptc.agents true`。']),
-      '当前实现是附加工具：普通工具仍然可见，适合把可批处理的工具调用收敛到一次模型回合。',
+        ? ['生成的 `default_config()` 已设置 `cfg.ptc.enabled = true`；需要只暴露 `run_script` 的根模式时设置 `cfg.ptc.root = true`，需要脚本内启动子代理时再显式设置 `cfg.ptc.agents = true`。']
+        : ['启用：`h-agent config set ptc.enabled true`；需要根模式时再运行 `h-agent config set ptc.root true`（只暴露 `run_script` + 紧凑 SDK 摘要，内部工具用 `tools.<name>(args)` 调用）；需要脚本内启动子代理时再运行 `h-agent config set ptc.agents true`。']),
+      '默认是附加工具（普通工具仍可见）；`ptc.root=true` 时模型只看到 `run_script`，完整参数 schema 用脚本内置 `help("工具名")` 按需查。',
       '',
     );
   }

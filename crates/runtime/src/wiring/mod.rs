@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 #[cfg(test)]
 use h_agent_config::Config;
-use h_agent_llm::ToolSpec;
+use h_agent_llm::{ToolCall, ToolSpec};
 #[cfg(test)]
 use h_agent_mcp::ToolDef;
 #[cfg(test)]
@@ -59,6 +59,7 @@ mod executor;
 pub mod external_hooks;
 mod mcp;
 mod options;
+mod ptc_root;
 mod skills;
 mod surfaces;
 
@@ -197,6 +198,26 @@ impl Policy for OverlayPolicy {
     }
 }
 
+/// A fail-closed runner for the unreachable case where root mode was selected
+/// but the built registry no longer carries `run_script`. It advertises no
+/// tools and refuses any call rather than falling back to the full surface.
+struct RefusingRunner {
+    reason: String,
+}
+
+impl h_agent_agent::ToolRunner for RefusingRunner {
+    fn specs(&self) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
+    fn run(&self, _call: ToolCall) -> h_agent_core::Result<h_agent_agent::tool::ToolResult> {
+        Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
+            self.reason.clone(),
+        ))
+    }
+}
+
 /// The result of wiring: a registry the loop reads specs from, the policy that
 /// gates it, and the MCP clients that must be closed on exit.
 pub struct WiredTools {
@@ -234,10 +255,15 @@ pub struct WiredTools {
     /// long tail behind a search.
     search_core: Option<Vec<String>>,
     /// The pack's half of the system prompt, already composed: header, prompt,
-    /// and — for a `search: true` pack — the long-tail catalog. Built here
-    /// because the pack and the final registry are both in scope, and a host
-    /// should not have to name the `Workbench` type to get its own prompt.
+    /// and — for a `search: true` pack — the long-tail catalog, or — in PTC
+    /// root mode — the compact SDK summary. Built here because the pack and
+    /// the final registry are both in scope, and a host should not have to
+    /// name the `Workbench` type to get its own prompt.
     workbench_prompt: Option<String>,
+    /// Whether the model-visible tool surface is the PTC root mode: only
+    /// `run_script` advertised, every other allowed tool reachable from inside
+    /// a script. Computed once at build from `ptc.enabled && ptc.root`.
+    ptc_root: bool,
     /// `tools.spillBytes` / `tools.spillPreviewBytes` resolved at build time.
     spill_bytes: usize,
     spill_preview_bytes: usize,
@@ -311,6 +337,19 @@ impl WiredTools {
             executor: self.executor(),
             auto_verify: self.auto_verify.clone(),
         });
+        if self.ptc_root {
+            return match h_agent_agent::ptc_root::PtcRootRunner::new(base) {
+                Some(root) => Arc::new(root),
+                // `build` refuses root mode before construction when
+                // `run_script` is missing, so this branch only guards a host
+                // that mutated state outside the builder's view.
+                None => Arc::new(RefusingRunner {
+                    reason:
+                        "PTC root mode requires run_script, but this runtime no longer provides it"
+                            .to_string(),
+                }),
+            };
+        }
         match &self.search_core {
             Some(core) => Arc::new(h_agent_agent::search::SearchingRunner::new(
                 base,
@@ -318,6 +357,11 @@ impl WiredTools {
             )),
             None => base,
         }
+    }
+
+    /// Whether this runtime presents the PTC root tool surface.
+    pub fn ptc_root(&self) -> bool {
+        self.ptc_root
     }
 
     /// The `core` list of the `search: true` pack this turn runs under, or `None`.
@@ -373,6 +417,10 @@ impl WiredTools {
 
     /// Every registered capability, classified by source and search deferral.
     pub fn capabilities(&self) -> Vec<crate::capability::CapabilityDescriptor> {
+        if self.ptc_root {
+            let visible = [h_agent_agent::ptc_root::ROOT_TOOL.to_string()];
+            return crate::capability::describe_all(&self.registry.names(), Some(&visible));
+        }
         crate::capability::describe_all(&self.registry.names(), self.search_core.as_deref())
     }
 
@@ -480,17 +528,44 @@ pub fn system_for_with_tools(
     base: &str,
     tools: &[ToolSpec],
 ) -> String {
-    let Some(pack) = pack else {
-        return base.to_string();
-    };
-    let mut out = format!("<!-- workbench:{} -->\n\n{}", pack.slug, pack.prompt);
-    let catalog = native_catalog(pack, tools);
-    if !catalog.is_empty() {
-        out.push_str("\n\n");
-        out.push_str(&catalog);
+    system_for_with_tools_mode(pack, base, tools, false)
+}
+
+/// The same composition with the PTC root-mode switch.
+///
+/// In root mode the native-tool catalog is replaced by a compact SDK summary:
+/// signatures for every registered tool plus a pointer to `help(name)` for the
+/// full schema. The pack body stays so repository rules survive; the root
+/// section says explicitly that it overrides the pack's own tool-layer wording.
+pub fn system_for_with_tools_mode(
+    pack: Option<&h_agent_workbench::Workbench>,
+    base: &str,
+    tools: &[ToolSpec],
+    ptc_root: bool,
+) -> String {
+    let mut out = String::new();
+    if let Some(pack) = pack {
+        out.push_str(&format!(
+            "<!-- workbench:{} -->\n\n{}",
+            pack.slug, pack.prompt
+        ));
+    }
+    if ptc_root {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&ptc_root::root_prompt(tools));
+    } else if let Some(pack) = pack {
+        let catalog = native_catalog(pack, tools);
+        if !catalog.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(&catalog);
+        }
     }
     if !base.trim().is_empty() {
-        out.push_str("\n\n---\n\n");
+        if !out.is_empty() {
+            out.push_str("\n\n---\n\n");
+        }
         out.push_str(base);
     }
     out
@@ -1766,6 +1841,13 @@ fn register_extra_tools(
 pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     let mut notes: Notes = Vec::new();
     let logger = NoteLogger::default();
+    if options.cfg.ptc.root && !options.cfg.ptc.enabled {
+        return Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
+            "ptc.root requires ptc.enabled = true: turn on the script engine before hiding the normal tool surface"
+                .to_string(),
+        ));
+    }
 
     // --- Platform tools ----------------------------------------------------
     // The network client is built once per command, not per turn: TLS roots are
@@ -1866,6 +1948,14 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     // turn holding tools the pack denied — the one thing a deny list must not do.
     let (registry, allowed) =
         surfaces::apply_workbench(&options, registry, team_wanted, &mut notes)?;
+    let ptc_root = options.cfg.ptc.enabled && options.cfg.ptc.root;
+    if ptc_root && registry.lookup(h_agent_tool::ptc::SCRIPT_TOOL).is_none() {
+        return Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
+            "ptc.root requires run_script, but the active workbench filters it out; allow run_script in the pack or turn ptc.root off"
+                .to_string(),
+        ));
+    }
 
     // --- Policy ------------------------------------------------------------
     let base = h_agent_tool::default_rules(&options.sandbox);
@@ -1927,15 +2017,20 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     let auto_verify = auto_verify_group(&registry, options.cfg);
     // A search: true pack keeps the tools array small on purpose. Without this
     // the runner would hand every schema back and undo the pack at the last step.
-    let search_core = options
-        .workbench
-        .filter(|pack| pack.search)
-        .map(|pack| pack.core.clone());
+    let search_core = if ptc_root {
+        None
+    } else {
+        options
+            .workbench
+            .filter(|pack| pack.search)
+            .map(|pack| pack.core.clone())
+    };
     // Same reason on the prompt side: the catalog names the tools the runner is
     // keeping out of the array, so the two halves are computed from one registry.
+    // Root mode replaces the catalog with its compact SDK summary.
     let workbench_prompt = options
         .workbench
-        .map(|pack| system_for_with_tools(Some(pack), "", &registry.specs()));
+        .map(|pack| system_for_with_tools_mode(Some(pack), "", &registry.specs(), ptc_root));
 
     Ok(WiredTools {
         registry,
@@ -1953,6 +2048,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         auto_verify,
         search_core,
         workbench_prompt,
+        ptc_root,
         spill_bytes: options.cfg.tools.spill_bytes,
         spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
     })

@@ -1036,6 +1036,136 @@ fn a_script_may_start_an_agent_only_when_agents_are_on() {
     );
 }
 
+/// Root mode is a presentation switch, not a second registry: the model sees
+/// only `run_script`, direct calls are refused, and a script reaches the tools
+/// the workbench allowed.
+#[test]
+fn ptc_root_mode_exposes_only_run_script_and_runs_tools_inside_scripts() {
+    let base = scratch("ptc-root");
+    let workspace = base.to_string_lossy().to_string();
+    std::fs::write(base.join("note.txt"), "root hello").expect("fixture");
+    let set = h_agent_workbench::builtin().expect("builtin packs");
+    let coding = set.get("coding").expect("coding pack");
+
+    let mut cfg = Config::defaults();
+    cfg.ptc.enabled = true;
+    cfg.ptc.root = true;
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(coding);
+    let runtime = crate::Runtime::build(options).expect("wire root mode");
+    assert!(runtime.ptc_root());
+
+    let runner = runtime.runner();
+    let names: Vec<String> = runner.specs().into_iter().map(|spec| spec.name).collect();
+    assert_eq!(
+        names,
+        vec!["run_script".to_string()],
+        "root mode must advertise only run_script"
+    );
+    let capabilities = runtime.capabilities();
+    assert!(
+        capabilities
+            .iter()
+            .all(|row| row.deferred == (row.name != "run_script")),
+        "root mode defers everything except run_script: {capabilities:?}"
+    );
+
+    let direct = runner
+        .run(ToolCall {
+            id: "direct".into(),
+            name: "fs_read".into(),
+            args: json!({"path": "note.txt"}),
+        })
+        .expect("direct call result");
+    assert!(direct.is_error, "{}", direct.output);
+    assert_eq!(direct.code, h_agent_agent::ptc_root::CODE_ROOT_ONLY);
+    assert!(
+        direct.output.contains("tools.fs_read(args)"),
+        "{}",
+        direct.output
+    );
+
+    let scripted = runner
+        .run(ToolCall {
+            id: "scripted".into(),
+            name: "run_script".into(),
+            args: json!({
+                "script": "const r = tools.fs_read({path: 'note.txt'}); if (!r.ok) throw new Error(r.output); r.output.trim()"
+            }),
+        })
+        .expect("scripted call result");
+    assert!(!scripted.is_error, "{}", scripted.output);
+    assert_eq!(scripted.output, "root hello");
+}
+
+/// The prompt half of root mode: pack body kept, native catalog replaced by a
+/// compact signature list, full schemas left to `help(name)`.
+#[test]
+fn ptc_root_mode_prompt_is_a_compact_sdk_not_the_native_catalog() {
+    let base = scratch("ptc-root-prompt");
+    let workspace = base.to_string_lossy().to_string();
+    let set = h_agent_workbench::builtin().expect("builtin packs");
+    let coding = set.get("coding").expect("coding pack");
+
+    let mut cfg = Config::defaults();
+    cfg.ptc.enabled = true;
+    cfg.ptc.root = true;
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(coding);
+    let runtime = crate::Runtime::build(options).expect("wire root mode");
+
+    let prompt = system_for_with_tools_mode(Some(coding), "BASE", &runtime.catalog(), true);
+    assert!(prompt.contains("<!-- workbench:coding -->"), "{prompt}");
+    assert!(prompt.contains("## PTC 根模式"), "{prompt}");
+    assert!(prompt.contains("`help(\"工具名\")`"), "{prompt}");
+    assert!(
+        prompt.lines().any(|line| line.starts_with("- `fs_read(")),
+        "the SDK list must carry fs_read's signature: {prompt}"
+    );
+    assert!(
+        !prompt.contains("## 原生工具目录"),
+        "root mode must not render the native tool catalog: {prompt}"
+    );
+    assert!(prompt.ends_with("BASE"), "{prompt}");
+    assert!(
+        prompt.chars().count() < 10_000,
+        "root prompt should stay compact (was {} characters)",
+        prompt.chars().count()
+    );
+}
+
+#[test]
+fn ptc_root_requires_the_script_engine_and_an_allowing_workbench() {
+    let base = scratch("ptc-root-guards");
+    let workspace = base.to_string_lossy().to_string();
+
+    let mut cfg = Config::defaults();
+    cfg.ptc.root = true;
+    let err = crate::Runtime::build(build_options(&cfg, &base, &workspace))
+        .err()
+        .expect("root without enabled must fail");
+    assert!(
+        err.message()
+            .contains("ptc.root requires ptc.enabled = true"),
+        "{}",
+        err.message()
+    );
+
+    cfg.ptc.enabled = true;
+    let set = h_agent_workbench::builtin().expect("builtin packs");
+    let chat = set.get("chat").expect("chat pack");
+    let mut options = build_options(&cfg, &base, &workspace);
+    options.workbench = Some(chat);
+    let err = crate::Runtime::build(options)
+        .err()
+        .expect("a workbench that filters run_script must fail closed");
+    assert!(
+        err.message().contains("filters it out"),
+        "{}",
+        err.message()
+    );
+}
+
 /// Copy the plugin crate's reference plugin into a scratch root, because
 /// `h-agent-plugin` owns the fixture and the CLI must not link its test tree.
 const REFERENCE_PLUGIN: (&str, &str) = (

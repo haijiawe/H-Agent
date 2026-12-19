@@ -807,6 +807,7 @@ fn build_agent(
         crate::memory_prompt::PromptFlags {
             tooling: !tool_less,
             progress_updates: inputs.cfg.context.progress_updates,
+            ptc_root: runtime.ptc_root(),
         },
     );
     let tools: Option<Arc<dyn h_agent_agent::ToolRunner>> = if tool_less {

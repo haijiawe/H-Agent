@@ -123,6 +123,12 @@ impl Runtime {
         self.inner.runner()
     }
 
+    /// Whether this runtime presents the PTC root tool surface: only
+    /// `run_script` advertised, other allowed tools called from inside a script.
+    pub fn ptc_root(&self) -> bool {
+        self.inner.ptc_root()
+    }
+
     /// Bind `run_script` to the session's cancellation token so a user cancel
     /// interrupts a running script, not only the model stream.
     pub fn bind_cancel(&self, cancel: &h_agent_agent::Cancel) {

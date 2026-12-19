@@ -22,8 +22,9 @@ pub enum CapabilitySource {
 pub struct CapabilityDescriptor {
     pub name: String,
     pub source: CapabilitySource,
-    /// True when the tool exists in the registry but is hidden behind
-    /// `tool_search` instead of being sent in the request's `tools` array.
+    /// True when the tool exists in the registry but is hidden behind an on-demand
+    /// layer instead of being sent in the request's `tools` array: `tool_search`
+    /// in a search workbench, or `run_script` in PTC root mode.
     pub deferred: bool,
     /// The builtin policy class, when the tool is in the policy table.
     pub policy_class: Option<h_agent_tool::Class>,

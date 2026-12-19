@@ -1114,6 +1114,7 @@ impl WebRunner {
             crate::memory_prompt::PromptFlags {
                 tooling,
                 progress_updates: self.env.cfg.context.progress_updates,
+                ptc_root: runtime.ptc_root(),
             },
         );
         opts.workbench = slug.clone();

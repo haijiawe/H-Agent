@@ -12,6 +12,8 @@ pub mod agent;
 pub mod budget;
 #[path = "loop/cancel.rs"]
 pub mod cancel;
+#[path = "loop/ptc_root.rs"]
+pub mod ptc_root;
 #[path = "loop/registry.rs"]
 pub mod registry;
 #[path = "loop/repeat.rs"]

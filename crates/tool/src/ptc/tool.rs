@@ -217,7 +217,9 @@ impl Tool for RunScriptTool {
                 "parent field naming this call. Call a tool as tools.fs_read({path: \"a.txt\"}) ",
                 "and read the envelope {ok, output, code}; a call that ran and failed is an ",
                 "envelope with ok:false unless throwOnError is true, which throws instead. ",
-                "remaining() reports {remainingMs, calls}. When the session has an agent ",
+                "remaining() reports {remainingMs, calls}. help(name) returns that tool's full ",
+                "description and argument schema on demand; help() lists the available names. ",
+                "When the session has an agent ",
                 "runner, agent({prompt, name}) starts one child agent and answers ",
                 "{ok, name, text, note}, and agents([...]) runs up to 4 at once and answers ",
                 "one result per spec (at most 64 agents per script); a script may not start a background agent; use runInBackground for the whole script. The value of the last expression is the tool ",
@@ -894,6 +896,7 @@ fn run_agent(
 fn tools_prelude(specs: &[ToolSpec]) -> String {
     let mut out =
         String::from("globalThis.tools = (function () {\n  const t = Object.create(null);\n");
+    let mut docs = Map::new();
     for spec in specs {
         if spec.name == SCRIPT_TOOL {
             continue;
@@ -902,8 +905,22 @@ fn tools_prelude(specs: &[ToolSpec]) -> String {
         out.push_str(&format!(
             "  t[{quoted}] = function (args) {{ return JSON.parse(callTool({quoted}, JSON.stringify(args === undefined ? {{}} : args))); }};\n"
         ));
+        docs.insert(
+            spec.name.clone(),
+            json!({
+                "description": spec.description,
+                "schema": spec.schema,
+            }),
+        );
     }
     out.push_str("  return t;\n})();\n");
+    // Full schemas stay in the script runtime rather than in the prompt: a
+    // script that is unsure of one tool's arguments asks for that one doc
+    // with `help(name)`, and every other tool costs nothing.
+    let docs = Value::Object(docs).to_string();
+    out.push_str(&format!(
+        "globalThis.help = (function () {{\n  const docs = {docs};\n  return function (name) {{\n    if (name === undefined || name === null) return {{ ok: true, tools: Object.keys(docs) }};\n    const doc = Object.prototype.hasOwnProperty.call(docs, name) ? docs[name] : null;\n    if (!doc) return {{ ok: false, error: 'unknown tool: ' + String(name), available: Object.keys(docs) }};\n    return {{ ok: true, name: name, description: doc.description, schema: doc.schema }};\n  }};\n}})();\n"
+    ));
     out
 }
 
@@ -1248,6 +1265,18 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].get("tool"), Some(&json!("fs_read")));
         assert_eq!(rows[0].get("ok"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn help_returns_one_tool_schema_on_demand() {
+        let (executor, _slot) = executor_with(vec![probe("alpha")], "/ws");
+        let result = run_script(
+            &executor,
+            "c-help",
+            json!({"script": "const d = help('alpha'); const all = help(); const miss = help('nope'); d.ok + ':' + d.name + ':' + d.schema.properties.text.type + ':' + d.schema.required[0] + ':' + all.tools.includes('alpha') + ':' + all.tools.includes('run_script') + ':' + miss.ok"}),
+        );
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.output, "true:alpha:string:text:true:false:false");
     }
 
     #[test]
