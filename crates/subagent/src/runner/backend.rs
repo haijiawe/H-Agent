@@ -970,14 +970,14 @@ fn write_line(stdin: &mut impl Write, request: &BackendRequest) -> Result<()> {
 fn send_posix_signal(child: &Child, signal: &str) -> bool {
     #[cfg(unix)]
     {
-        return Command::new("kill")
+        Command::new("kill")
             .arg(signal)
             .arg(child.id().to_string())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .map(|status| status.success())
-            .unwrap_or(false);
+            .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {

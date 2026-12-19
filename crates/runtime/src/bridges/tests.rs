@@ -555,7 +555,12 @@ fn a_workflow_path_outside_the_workspace_is_refused_by_shape() {
     assert_eq!(up.code, ERR_BAD_ARGS);
     assert!(up.output.contains("\"..\""), "{}", up.output);
 
-    let absolute = tool.call(workflow_call(json!({"path": "C:\\\\flows\\\\x.json"})));
+    let absolute_path = if cfg!(windows) {
+        "C:\\\\flows\\\\x.json"
+    } else {
+        "/etc/flows/x.json"
+    };
+    let absolute = tool.call(workflow_call(json!({"path": absolute_path})));
     assert!(absolute.is_error);
     assert_eq!(absolute.code, ERR_BAD_ARGS);
     assert!(absolute.output.contains("relative"), "{}", absolute.output);
