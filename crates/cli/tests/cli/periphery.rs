@@ -303,6 +303,11 @@ fn periphery_end_to_end_over_a_real_web_process() {
         fake.base_url(),
         &stderr_path,
         &[
+            // Other tests in this binary (`delivery.rs`) share the process
+            // environment and may hold GITHUB_PAT while running in parallel.
+            // An inherited GITHUB_PAT outranks GITHUB_TOKEN in forge.rs, so
+            // clear it for the child to keep this test's token deterministic.
+            ("GITHUB_PAT", ""),
             ("GITHUB_TOKEN", "ghp_test"),
             ("GITLAB_TOKEN", "glpat_test"),
             ("H_AGENT_ASR_CMD", asr_command),
